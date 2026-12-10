@@ -202,6 +202,9 @@ fn rewrite(
                 .and_then(|node| spelling(node, image, &tag, input));
             if !image && reference.as_ref().is_some_and(|r| r.plain_text) && around.images == 0 {
                 flatten_plain_reference(events, input, index..=close);
+                if let Some(&link) = around.links.last() {
+                    around.textual.insert(link);
+                }
                 index += 1;
                 continue;
             }

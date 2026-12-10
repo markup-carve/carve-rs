@@ -52,3 +52,11 @@ fn nested_image_reference_keeps_plain_alt_text() {
     assert_eq!(imported("![*a*][[l](u)]\n"), "!\\[a]\\[\\[l](u)]\n");
     assert_eq!(imported("![`a`][[l](u)]\n"), "!\\[a]\\[\\[l](u)]\n");
 }
+
+#[test]
+fn nested_destination_keeps_enclosing_reference_key() {
+    assert_eq!(
+        imported("[[a][[l](u)] y][k]\n\n[k]: outer\n"),
+        "[\\[a\\]\\[\\[l\\](u)\\] y][k]\n\n[k]: outer\n"
+    );
+}
