@@ -88,10 +88,6 @@ fn always_escaped(value: &[u8], at: usize, flags: u32, c: &mut BraceQuote) -> bo
     let code = value.get(at).copied().unwrap_or(0);
     (code == b'\\' && doubles(value, at, c))
         || (flags & IN_CELL != 0 && code == b'|' && !quoted_pipe_already_escaped(value, at, c))
-        || (code == b'['
-            && at > 0
-            && value.get(at - 1) == Some(&b']')
-            && value.get(at + 1) == Some(&b'['))
 }
 
 /// The index of the first entry of `offsets` that is not below `from`.
