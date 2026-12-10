@@ -1,6 +1,6 @@
 //! The nesting bound of a ProseMirror document, checked before the bridge recurses.
 
-use serde_json::Value;
+use super::Value;
 
 use crate::api::{Error, TreeError, TreeErrorReason};
 use crate::import::MAX_FOREIGN_DEPTH;
