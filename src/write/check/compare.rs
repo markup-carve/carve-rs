@@ -256,8 +256,10 @@ pub(super) fn reads_extra_bracket_construct(
         }
         total
     }
-    kind(e) == NodeKind::InlineFootnote
-        && count(a) > count(e)
+    matches!(
+        kind(e),
+        NodeKind::Span | NodeKind::InlineFootnote | NodeKind::InlineExtension
+    ) && count(a) > count(e)
         && scan_lone_brackets(w, c, e)
             .iter()
             .all(|&(n, at, nested)| !nested && text(n).as_bytes().get(at) == Some(&b'['))

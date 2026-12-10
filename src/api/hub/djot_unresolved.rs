@@ -7,7 +7,7 @@ use crate::jotdown::{
 };
 use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 type Spanned<'s> = (Event<'s>, Range<usize>);
 
@@ -200,6 +200,11 @@ fn rewrite(
             let reference = events
                 .get(index..=close)
                 .and_then(|node| spelling(node, image, &tag, input));
+            if reference.as_ref().is_some_and(|r| r.plain_text) && around.images == 0 {
+                flatten_plain_reference(events, input, index..=close);
+                index += 1;
+                continue;
+            }
             if (!image || reference.is_some()) && !reference.as_ref().is_some_and(|r| r.plain_text)
             {
                 losses.push(image);
@@ -224,6 +229,41 @@ fn rewrite(
         index += 1;
     }
     around.textual
+}
+
+/// A nested destination makes an unresolved Djot reference literal text. Read its authored
+/// span with Djot's punctuation escapes before the HTML bridge sees it.
+fn flatten_plain_reference(
+    events: &mut Vec<Spanned<'_>>,
+    input: &str,
+    node: RangeInclusive<usize>,
+) {
+    let Some((_, first)) = events.get(*node.start()) else {
+        return;
+    };
+    let Some((_, last)) = events.get(*node.end()) else {
+        return;
+    };
+    let span = first.start..last.end;
+    let Some(source) = input.get(span.clone()) else {
+        return;
+    };
+    let mut text = String::with_capacity(source.len());
+    let mut chars = source.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\\'
+            && chars
+                .peek()
+                .is_some_and(|next| next.is_ascii_punctuation() || *next == ' ')
+        {
+            if let Some(next) = chars.next() {
+                text.push(next);
+            }
+        } else {
+            text.push(ch);
+        }
+    }
+    events.splice(node, [(Event::Str(text.into()), span)]);
 }
 
 /// The losses of the references in an image whose events give way to its alt text.

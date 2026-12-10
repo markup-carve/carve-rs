@@ -1,0 +1,25 @@
+//! Djot bracket text keeps the reference writer spelling.
+
+use carve::api::{self, ImportFormat, ImportOptions};
+
+fn imported(input: &str) -> String {
+    api::import_document(input, &ImportOptions::new(ImportFormat::Djot))
+        .expect("Djot import")
+        .source
+}
+
+#[test]
+fn link_bracket_variant_keeps_its_readable_spelling() {
+    assert_eq!(
+        imported("#  z\\[{#x}[l](u)]{#x}][\\]\n"),
+        "= [z\\[]{#x}[l](u)[\\]]{#x}]\\[]\n"
+    );
+}
+
+#[test]
+fn image_bracket_variant_keeps_its_readable_spelling() {
+    assert_eq!(
+        imported("- [][![i](p)\\]]\\]][[]\n"),
+        "- \\[]\\[!\\[i](p)]]]]\\[[]\n"
+    );
+}

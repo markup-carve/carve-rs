@@ -3,6 +3,7 @@ mod djot_attribute_import_5140_5143;
 mod djot_blank_code_line_7835;
 mod djot_block_attribute_owner_5304_5305;
 mod djot_block_attributes_7402;
+mod djot_bracket_spelling_5773;
 mod djot_caret_7600;
 mod djot_closer_chain_5776;
 mod djot_code_fence_column_5700;
