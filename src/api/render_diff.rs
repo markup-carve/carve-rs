@@ -7,6 +7,7 @@ mod items;
 mod layout;
 mod lcs;
 mod profile;
+mod resolution;
 
 use layout::indent_html;
 
@@ -43,6 +44,9 @@ struct Diff<'a> {
     next_base: Value,
     opts: &'a Options,
     old_tasks: profile::OldTasks,
+    /// The whole-tree resolution the fragments of each side read.
+    old_facts: Option<std::rc::Rc<crate::resolve::fragment::Facts>>,
+    next_facts: Option<std::rc::Rc<crate::resolve::fragment::Facts>>,
     /// Blocks inside a container: headings there render without a section wrapper.
     nested: std::cell::Cell<usize>,
 }
@@ -80,6 +84,9 @@ impl Carve {
             .iter()
             .chain(children(&next))
             .any(|n| kind(n) == "footnote");
+        // C2-H-096: fragments resolve against the authored trees, as the profile degrades after resolution.
+        let old_facts = self.fragment_facts(&old, opts)?;
+        let next_facts = self.fragment_facts(&next, opts)?;
         // C2-H-219: the blocks are compared in the form the profile writes them (C2-H-165).
         let labels = self.degrade_profile_blocks(&mut next, after, opts)?;
         let old_labels = self.degrade_profile_blocks(&mut old, before, opts)?;
@@ -91,6 +98,8 @@ impl Carve {
             next_base: fragment_base(&next),
             opts,
             old_tasks: profile::OldTasks::new(old_labels, &old),
+            old_facts,
+            next_facts,
             nested: std::cell::Cell::new(0),
         };
         let a = children(&old);
@@ -626,12 +635,12 @@ impl Diff<'_> {
         Ok(out.join("\n"))
     }
     fn fragment(&self, doc: &Value, node: &Value, deleted: bool) -> Result<String, Error> {
-        let base = if std::ptr::eq(doc, self.old) {
-            &self.old_base
+        let (base, facts) = if std::ptr::eq(doc, self.old) {
+            (&self.old_base, self.old_facts.as_ref())
         } else if std::ptr::eq(doc, self.next) {
-            &self.next_base
+            (&self.next_base, self.next_facts.as_ref())
         } else {
-            &fragment_base(doc)
+            (&fragment_base(doc), None)
         };
         let mut one = base.clone();
         if let Some(Value::Array(kept)) = one.get_mut("children") {
@@ -648,7 +657,8 @@ impl Diff<'_> {
         }
         let inert_host = deleted.then(|| self.old_host());
         let host = inert_host.as_ref().unwrap_or(self.host);
-        let mut html = host.render_tree(&tree, &options)?;
+        let mut html =
+            crate::resolve::fragment::Facts::scope(facts, || host.render_tree(&tree, &options))?;
         if let Some(at) = html.find("\n<section role=\"doc-endnotes\"") {
             html.truncate(at);
         }

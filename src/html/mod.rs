@@ -749,9 +749,12 @@ impl<'r, 'a> Renderer<'r, 'a> {
             .smart_typography
             .then(|| self.hook.and_then(|h| h.quotes()))
             .flatten();
-        for (id, text, title) in
-            target_texts(&self.order, self.opts, quotes, self.opts.smart_typography)
-        {
+        // C2-H-219: a diff fragment reads the targets of its whole tree.
+        let texts = crate::resolve::fragment::with_target_texts(|seeded| seeded.map(<[_]>::to_vec))
+            .unwrap_or_else(|| {
+                target_texts(&self.order, self.opts, quotes, self.opts.smart_typography)
+            });
+        for (id, text, title) in texts {
             if self.opts.xref_display {
                 if let Entry::Vacant(slot) = self.xref_text.entry(id.clone()) {
                     if let Some(title) = title {
@@ -1005,6 +1008,15 @@ pub(crate) fn xref_targets_with_quotes(
         texts.entry(id).or_insert(text);
     }
     texts
+}
+
+/// The targets of a resolved document in order, before the first-wins rule.
+pub(crate) fn document_target_texts(
+    doc: &Document<'_>,
+    opts: &Options,
+    quotes: Option<&crate::resolve::plain::QuoteGlyphs>,
+) -> Vec<(String, String, Option<String>)> {
+    target_texts(&Order::build(doc), opts, quotes, opts.smart_typography)
 }
 
 /// The targets in document order, before the first-wins rule.

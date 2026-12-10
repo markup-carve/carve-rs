@@ -6,6 +6,7 @@
 //! then written in one mutable pass.
 
 pub mod files;
+pub(crate) mod fragment;
 pub mod order;
 pub mod plain;
 pub mod slug;
@@ -221,7 +222,8 @@ fn compute<'a>(
     });
     let (ids, needs) = heading_ids(&all, &order, opts.heading_ids, &mut res, arena, dups);
     let captions = caption_numbers(&order, opts, &mut res);
-    let mut index = Index::new(doc, &order, &ids, &captions, needs);
+    fragment::renumber(&order, opts, &mut res);
+    let mut index = Index::new(doc, &order, &ids, &captions, needs, arena);
     index.files = files;
     for n in all {
         index.reference(n, &mut res, arena);
@@ -603,6 +605,7 @@ impl<'a> Index<'a, '_> {
         ids: &AddrMap<usize, &'a str>,
         owners: &AddrSet<usize>,
         needs: Needs,
+        arena: &'a Arena,
     ) -> Self {
         let mut links = HashMap::new();
         let mut abbrs = HashMap::new();
@@ -617,7 +620,11 @@ impl<'a> Index<'a, '_> {
                 _ => {}
             }
         }
-        let (heading_ids, heading_by_text, targets) = lookups(order, ids, owners, needs);
+        let (heading_ids, heading_by_text, targets) = if needs.headings || needs.targets {
+            fragment::lookups_of(arena).unwrap_or_else(|| lookups(order, ids, owners, needs))
+        } else {
+            lookups(order, ids, owners, needs)
+        };
         Index {
             files: None,
             links,
