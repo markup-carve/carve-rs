@@ -421,7 +421,7 @@ impl ProseMirrorOptions {
         let fields = match value {
             Value::Null => return Ok(out),
             Value::Object(fields) => fields,
-            _ => return Err(Error::option("options", "expected an object").into()),
+            _ => return Err(Error::option("options", "expected an object")),
         };
         for (key, field) in fields {
             match key.as_str() {
@@ -434,8 +434,7 @@ impl ProseMirrorOptions {
                     return Err(Error::unknown_option(
                         other,
                         "not an option of the ProseMirror bridge",
-                    )
-                    .into());
+                    ));
                 }
             }
         }
@@ -611,6 +610,7 @@ fn with_document<T: Send>(
             then(value)
         }
         ProseMirrorInput::Node(node) => {
+            depth::check_node(node)?;
             let value = node::pm_to_value(node)?;
             depth::check_value(&ProseMirrorInput::Value(&value))?;
             then(&value)

@@ -3,7 +3,9 @@
 use carve::api::prosemirror::{
     Declared, Mapping, Placement, PmNode, ProseMirrorOptions, from_prosemirror, to_prosemirror,
 };
-use carve::api::{Carve, Error, Options, ProseMirrorErrorReason, TreeReadOptions, decode_tree};
+use carve::api::{
+    Carve, Error, Options, ProseMirrorErrorReason, TreeErrorReason, TreeReadOptions, decode_tree,
+};
 use serde_json::json;
 
 #[test]
@@ -31,6 +33,21 @@ fn malformed_mapping_uses_the_shared_error_and_reason() {
     assert!(matches!(error, Error::ProseMirror {
         pointer, reason: ProseMirrorErrorReason::InvalidMapping, ..
     } if pointer == "/nodes/badge"));
+}
+
+#[test]
+fn typed_editor_nodes_are_depth_checked_before_encoding() {
+    let mut node = PmNode::new("text");
+    node.text = Some("x".into());
+    for _ in 0..700 {
+        let mut parent = PmNode::new("paragraph");
+        parent.content = Some(vec![node]);
+        node = parent;
+    }
+    let mut doc = PmNode::new("doc");
+    doc.content = Some(vec![node]);
+    let result = from_prosemirror(&Carve::new(), &doc, &ProseMirrorOptions::default());
+    assert!(matches!(result, Err(Error::Tree(error)) if error.reason == TreeErrorReason::TooDeep));
 }
 
 #[test]

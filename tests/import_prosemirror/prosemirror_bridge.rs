@@ -511,6 +511,25 @@ fn callback_entries_convert_both_ways() {
         report.pointer_for("/children/0/children/0"),
         Some("/content/0/content/0")
     );
+    let repeated = json!({"type":"doc","content":[{"type":"poll","content":[
+        {"type":"paragraph","content":[{"type":"text","text":"same"}]},
+        {"type":"paragraph","content":[{"type":"text","text":"same"}]}
+    ]}]});
+    let report = save_report(&repeated, &options).expect("repeated siblings");
+    assert_eq!(
+        report.pointer_for("/children/0/children/0"),
+        Some("/content/0/content/0")
+    );
+    assert_eq!(
+        report.pointer_for("/children/0/children/1"),
+        Some("/content/0/content/1")
+    );
+    let malformed = json!({"type":"doc","content":[{"type":"poll","attrs":"bad"}]});
+    assert!(
+        matches!(save_report(&malformed, &options), Err(Error::ProseMirror {
+        pointer, ..
+    }) if pointer == "/content/0")
+    );
     let loaded = render_with(&parse(&source), &options).expect("render");
     assert_eq!(pm_value(&loaded.doc)["content"][0]["type"], "poll");
     assert_eq!(

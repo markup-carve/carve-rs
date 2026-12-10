@@ -41,19 +41,17 @@ pub(super) fn ast_from_value(value: Value) -> Result<ast::Node, Error> {
 }
 
 fn strip_editor_pointer(value: &mut Value) {
-    match value {
-        Value::Object(map) if map.get("type").is_some_and(Value::is_string) => {
+    if let Some(map) = value.as_object_mut() {
+        if map.get("type").and_then(|tag| tag.as_str()).is_some() {
             map.remove("$pointer");
-            for child in map.values_mut() {
-                strip_editor_pointer(child);
-            }
         }
-        Value::Array(children) => {
-            for child in children {
-                strip_editor_pointer(child);
-            }
+        for child in map.values_mut() {
+            strip_editor_pointer(child);
         }
-        _ => {}
+    } else if let Some(children) = value.as_array_mut() {
+        for child in children {
+            strip_editor_pointer(child);
+        }
     }
 }
 

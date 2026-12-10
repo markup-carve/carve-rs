@@ -173,7 +173,7 @@ codes! {
 }
 
 codes! {
-    /// Why the ProseMirror bridge refused an editor document or mapping.
+    /// Why the `ProseMirror` bridge refused an editor document or mapping.
     ProseMirrorErrorReason {
         /// A document node or mark cannot be converted.
         InvalidDocument => "invalid-document",

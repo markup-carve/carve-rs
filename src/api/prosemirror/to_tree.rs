@@ -1,5 +1,4 @@
-//! ProseMirror JSON to a tree. A node or mark with no Carve node in the kit
-//! or the mapping is an error, not a skip.
+//! ProseMirror JSON to a tree.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -12,7 +11,11 @@ use super::kit::{
 use super::legacy::Spelled;
 use super::node::{ast_from_map, ast_to_map, pm_from_map, pm_to_map};
 use super::pointer::PointerOrigins;
-use super::to_tree_helpers::*;
+use super::to_tree_helpers::{
+    Leaf, POINTER, READ, RUN, Row, assemble, body_after, cell_content, code_block, content,
+    covered, filled, find, fresh, image, is_placeholder, leading_head, leaf_node, mapped_attrs,
+    mark_key, marker, place, section_type, spanned, table_sections, tag, task_checked, text_of,
+};
 use super::{
     Callback, Context, Error, IgnoredAttribute, Mapping, MappingEntry, Placement,
     ProseMirrorOptions, sealed,
@@ -250,9 +253,11 @@ impl Saver {
                     pointer: pointer.to_string(),
                     origins: PointerOrigins::default(),
                 };
-                let node = to_tree(&pm_from_map(pm)?, &mut ctx)
-                    .map_err(|e| e.at_prosemirror_pointer(pointer))?;
-                let mut mapped = ast_to_map(&node)?;
+                let editor = pm_from_map(pm).map_err(|e| e.at_prosemirror_pointer(pointer))?;
+                let node =
+                    to_tree(&editor, &mut ctx).map_err(|e| e.at_prosemirror_pointer(pointer))?;
+                let mut mapped =
+                    ast_to_map(&node).map_err(|e| e.at_prosemirror_pointer(pointer))?;
                 ctx.origins.restore(&mut mapped);
                 return Ok(mapped);
             }
@@ -735,9 +740,11 @@ impl Saver {
                     pointer: String::new(),
                     origins: PointerOrigins::default(),
                 };
-                let node = to_tree(&pm_from_map(mark)?, &mut ctx)
-                    .map_err(|e| e.at_prosemirror_pointer(pointer))?;
-                let mut mapped = ast_to_map(&node)?;
+                let editor = pm_from_map(mark).map_err(|e| e.at_prosemirror_pointer(pointer))?;
+                let node =
+                    to_tree(&editor, &mut ctx).map_err(|e| e.at_prosemirror_pointer(pointer))?;
+                let mut mapped =
+                    ast_to_map(&node).map_err(|e| e.at_prosemirror_pointer(pointer))?;
                 ctx.origins.restore(&mut mapped);
                 mapped
             }

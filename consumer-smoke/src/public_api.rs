@@ -100,8 +100,8 @@ pub fn check() {
     let _ = api::ImportFormat::Html;
     let _ = api::extension::Channel::Interactive;
     let _ = extensions::Form::Fence;
-    let mut declared = api::prosemirror::Declared::new(api::prosemirror::Position::Block, "x");
+    let mut declared = api::prosemirror::Declared::new(api::prosemirror::Placement::Block, "x");
     declared.content = true;
     let _ = api::prosemirror::MappingEntry::from(declared);
-    let _ = api::prosemirror::ProseMirrorError::document("/content/0", "refused");
+    let _ = api::Error::prosemirror_document("/content/0", "refused");
 }

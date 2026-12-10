@@ -139,7 +139,7 @@ pub enum Error {
         /// The number of further losses the cap left out.
         suppressed_diagnostics: usize,
     },
-    /// An editor document or mapping that the ProseMirror bridge refuses.
+    /// An editor document or mapping that the `ProseMirror` bridge refuses.
     #[non_exhaustive]
     ProseMirror {
         /// JSON pointer into the document or mapping.
@@ -156,7 +156,7 @@ fn pointer_to(name: &str) -> String {
 }
 
 impl Error {
-    /// A refusal of a ProseMirror document node or mark.
+    /// A refusal of a `ProseMirror` document node or mark.
     #[must_use]
     pub fn prosemirror_document(pointer: impl Into<String>, message: impl Into<String>) -> Self {
         Self::ProseMirror {
@@ -166,7 +166,7 @@ impl Error {
         }
     }
 
-    /// A refusal of a ProseMirror mapping entry.
+    /// A refusal of a `ProseMirror` mapping entry.
     #[must_use]
     pub fn prosemirror_mapping(pointer: impl Into<String>, message: impl Into<String>) -> Self {
         Self::ProseMirror {
