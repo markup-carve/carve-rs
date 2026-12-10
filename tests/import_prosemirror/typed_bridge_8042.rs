@@ -271,13 +271,11 @@ fn callback_children_keep_editor_pointers() {
         {"type":"paragraph","content":[{"type":"text","text":"same"}]}
     ]}]});
     let report = from_prosemirror(&carve, &repeated, &options).expect("repeated siblings");
+    assert!(!report.pointers.contains_key("/children/0/children/0"));
+    assert!(!report.pointers.contains_key("/children/0/children/1"));
     assert_eq!(
         report.pointer_for("/children/0/children/0"),
-        Some("/content/0/content/0")
-    );
-    assert_eq!(
-        report.pointer_for("/children/0/children/1"),
-        Some("/content/0/content/1")
+        Some("/content/0")
     );
     let edited = json!({"type":"doc","content":[{"type":"poll","content":[
         {"type":"paragraph","content":[{"type":"text","text":"edit me"}]}

@@ -71,7 +71,7 @@ impl PointerOrigins {
         let mut actual = BTreeMap::new();
         count_exact_keys(node, &expected, &mut actual);
         for (key, count) in expected {
-            if actual.get(&key) != Some(&count)
+            if (count > 1 || actual.get(&key) != Some(&count))
                 && let Some(kind) = kinds.get(&key)
             {
                 ambiguous.insert(kind.clone());
@@ -318,7 +318,8 @@ fn ambiguous_pair_kinds(children: &Items, clean: &Items) -> BTreeSet<String> {
     original_counts
         .into_iter()
         .filter(|(kind, counts)| {
-            counts.values().sum::<usize>() > 1 && current_counts.get(kind) != Some(counts)
+            counts.values().any(|count| *count > 1)
+                || (counts.values().sum::<usize>() > 1 && current_counts.get(kind) != Some(counts))
         })
         .map(|(kind, _)| kind)
         .collect()
@@ -425,6 +426,22 @@ mod tests {
     }
 
     #[test]
+    fn identical_reordered_siblings_have_no_child_origin() {
+        let child = json!({"type":"paragraph","children":[{"type":"text","value":"same"}]});
+        let mut origins = PointerOrigins::default();
+        for index in 0..2 {
+            let mut raw = object(child.clone());
+            raw.insert("$pointer".into(), json!(format!("/content/{index}")));
+            origins.remember(object(child.clone()), raw);
+        }
+        let mut out = object(json!({"type":"div","children":[child.clone(),child]}));
+        origins.restore(&mut out);
+        let out = Value::Object(out);
+        assert!(out.pointer("/children/0/$pointer").is_none());
+        assert!(out.pointer("/children/1/$pointer").is_none());
+    }
+
+    #[test]
     fn matching_extension_payload_does_not_receive_origin_pointer() {
         let clean = json!({"type":"paragraph","children":[{"type":"text","value":"x"}]});
         let mut origins = PointerOrigins::default();
@@ -480,6 +497,23 @@ mod tests {
         let changed = Value::Object(changed);
         assert_eq!(changed.pointer("/$pointer"), Some(&json!("/content/0")));
         assert!(changed.pointer("/children/0/$pointer").is_none());
+    }
+
+    #[test]
+    fn nested_identical_siblings_have_no_reordered_origin() {
+        let child = json!({"type":"paragraph","children":[{"type":"text","value":"same"}]});
+        let clean = object(json!({"type":"block_quote","children":[child.clone(),child.clone()]}));
+        let raw = object(
+            json!({"type":"block_quote","$pointer":"/content/0","children":[
+                {"type":"paragraph","$pointer":"/content/0/content/0","children":[{"type":"text","value":"same"}]},
+                {"type":"paragraph","$pointer":"/content/0/content/1","children":[{"type":"text","value":"same"}]}
+            ]}),
+        );
+        let mut changed = object(json!({"type":"block_quote","children":[child.clone(),child]}));
+        overlay(&mut changed, &clean, &raw);
+        let changed = Value::Object(changed);
+        assert!(changed.pointer("/children/0/$pointer").is_none());
+        assert!(changed.pointer("/children/1/$pointer").is_none());
     }
 
     #[test]
