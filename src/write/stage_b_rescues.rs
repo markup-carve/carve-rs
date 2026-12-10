@@ -346,5 +346,35 @@ fn add_requested<'t>(w: &mut Writer<'t>, group: Arr<'t>, failed: &Check<'t>) -> 
             added = true;
         }
     }
+    for (node, at) in later_closers(failed) {
+        if !w.escapes_of(node).contains(&at) {
+            w.add_escape(node, at);
+        }
+    }
     added
+}
+
+/// The later braced closers `m}` of the text that holds an early closer the parse asked to escape, up to the
+/// first opener `{m`: each closes the same span early once the one before it is escaped, so the rounds would
+/// ask for them one by one (carve-rs#5776).
+fn later_closers<'c, 't>(failed: &'c Check<'t>) -> impl Iterator<Item = (N<'t>, usize)> + 'c {
+    failed
+        .escapes
+        .iter()
+        .filter(|(node, at)| failed.closers.contains(&(id(*node), *at)))
+        .flat_map(|&(node, at)| {
+            let b = text(node).as_bytes();
+            let mark = b.get(at).copied();
+            let braced = b.get(at + 1) == Some(&b'}');
+            let rest = if braced {
+                b.get(at + 2..).unwrap_or(&[])
+            } else {
+                &[]
+            };
+            let mut open = false;
+            rest.windows(2).enumerate().filter_map(move |(i, pair)| {
+                open |= pair[0] == b'{' && Some(pair[1]) == mark;
+                (!open && Some(pair[0]) == mark && pair[1] == b'}').then_some((node, at + 2 + i))
+            })
+        })
 }
