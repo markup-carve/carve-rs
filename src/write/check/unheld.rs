@@ -33,6 +33,9 @@ pub(super) struct WrittenMap<'t> {
     held: HashSet<(NodeKind, usize)>,
     /// The content span of each mapped node, by id.
     spans: HashMap<usize, (usize, usize)>,
+    /// Where the last `value_offset` walk stopped: text index, spelled and value offset. Openers come in source
+    /// order, so the next walk in the same text resumes there instead of from its start.
+    walked: std::cell::Cell<Option<(usize, usize, usize)>>,
 }
 
 /// Nesting past this depth is not mapped.
@@ -118,15 +121,20 @@ fn written_children(e: N<'_>) -> Vec<N<'_>> {
     kids
 }
 
-/// The byte of the value of `t` that its spelling holds at content offset `at`, where it is one; a backslash the
-/// writer added is none.
-pub(super) fn value_offset(content: &str, t: &WrittenText<'_>, at: usize) -> Option<usize> {
+/// The byte of the value of text `k` of `map` that its spelling holds at content offset `at`, where it is one; a
+/// backslash the writer added is none.
+fn value_offset(map: &WrittenMap<'_>, content: &str, k: usize, at: usize) -> Option<usize> {
+    let t = map.texts.get(k)?;
     let value = text(t.node).as_bytes();
     let spelled = content.as_bytes().get(t.start..t.end)?;
-    let (mut vi, mut si) = (0, 0);
+    let (mut si, mut vi) = match map.walked.get() {
+        Some((walked, si, vi)) if walked == k && t.start + si <= at => (si, vi),
+        _ => (0, 0),
+    };
     while si < spelled.len() && vi < value.len() {
         if spelled.get(si) == value.get(vi) {
             if t.start + si == at {
+                map.walked.set(Some((k, si, vi)));
                 return Some(vi);
             }
             vi += 1;
@@ -247,7 +255,7 @@ pub(super) fn unheld_opener<'m, 't>(
             .partition_point(|x| x.start <= at)
             .checked_sub(1)?;
         let x = map.texts.get(k).filter(|x| at < x.end)?;
-        Some((x, value_offset(content, x, at)?))
+        Some((x, value_offset(map, content, k, at)?))
     };
     let shift = opener_shift(node);
     owner_of(at + shift).or_else(|| (shift > 0).then(|| owner_of(at)).flatten())

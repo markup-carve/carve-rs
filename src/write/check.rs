@@ -18,6 +18,7 @@ use std::collections::{HashMap, HashSet};
 
 mod across;
 mod brackets;
+mod closer_chain;
 mod compare;
 mod escape;
 mod match_chars;
@@ -41,6 +42,7 @@ use across::{
 pub use brackets::holds_caret_link;
 use brackets::holds_caret_pair;
 pub use brackets::{drop_dependent_trials, drop_early_trials, extend_chains};
+pub(in crate::write) use closer_chain::later_closers;
 pub use compare::has_no_spelling;
 use compare::{compare_block, compare_inline, compare_written, missing_block, with_lost_content};
 pub use escape::escape_at;
@@ -211,6 +213,9 @@ pub struct Check<'t> {
     /// Escapes of a closer that ended a node early (C2-W-125 case five): a
     /// probe round gives them no kind (C2-W-088, CC-1568).
     pub closers: HashSet<(usize, usize)>,
+    /// C2-W-088: where a text whose closer ended its node early starts in `source`, and the flags it was written
+    /// with, by node.
+    pub text_starts: AddrMap<usize, (usize, u32)>,
     /// An apparent construct that reads on from a tree node's own opener.
     pub read_on: HashSet<(usize, usize)>,
     /// C2-W-088: the escapes of block openers behind the marker of another block on the same line, which give no kind.

@@ -1,6 +1,6 @@
 //! The C2-W-088 rescue candidates after the reported-openers-only fallback: quote-aware, depth-cap and kind.
 
-use super::super::check::Check;
+use super::super::check::{Check, later_closers};
 use super::super::node::{N, id, text};
 use super::super::state::Writer;
 use super::super::{
@@ -8,7 +8,7 @@ use super::super::{
 };
 use super::{brackets, may_parse};
 use crate::ast::NodeKind;
-use crate::view::Arr;
+use crate::view::{Arr, V};
 use crate::write::node::kind;
 
 pub(super) fn quote_rescue<'t>(
@@ -315,7 +315,7 @@ fn kind_rescue<'t>(
         if round.equal {
             return KindRescue::Kept;
         }
-        if !add_requested(w, group, &failed) {
+        if !add_requested(w, group, &failed, round.last) {
             break;
         }
     }
@@ -325,7 +325,14 @@ fn kind_rescue<'t>(
 
 /// Adds the repairs, forms and kinds a failed rescue parse asks for; false where it asks for nothing the candidate
 /// lacks. A kind it reports newly is escaped at every potential opener of its leaf block (carve-js#6427).
-fn add_requested<'t>(w: &mut Writer<'t>, group: Arr<'t>, failed: &Check<'t>) -> bool {
+fn add_requested<'t>(
+    w: &mut Writer<'t>,
+    group: Arr<'t>,
+    failed: &Check<'t>,
+    parsed: Option<V<'_>>,
+) -> bool {
+    // Read against the escapes the failed parse was written with, before this round adds any.
+    let later = later_closers(w, failed, parsed);
     let mut added = false;
     let mut kinds = Check::seeded(&failed.constructs);
     escape_kinds(w, &mut kinds, group);
@@ -335,7 +342,7 @@ fn add_requested<'t>(w: &mut Writer<'t>, group: Arr<'t>, failed: &Check<'t>) -> 
         .copied()
         .chain(requested_escapes(failed))
     {
-        if !w.escapes_of(node).contains(&at) {
+        if w.escapes_of(node).binary_search(&at).is_err() {
             w.add_escape(node, at);
             added = true;
         }
@@ -343,6 +350,12 @@ fn add_requested<'t>(w: &mut Writer<'t>, group: Arr<'t>, failed: &Check<'t>) -> 
     for node in &failed.forms {
         if w.form(*node) == 0 {
             w.add_form(id(*node));
+            added = true;
+        }
+    }
+    for (node, at) in later {
+        if w.escapes_of(node).binary_search(&at).is_err() {
+            w.add_escape(node, at);
             added = true;
         }
     }
