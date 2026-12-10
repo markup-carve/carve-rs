@@ -20,6 +20,7 @@
 // ProseMirror and Tiptap are product names, not code.
 #![allow(clippy::doc_markdown)]
 
+mod depth;
 mod kit;
 mod legacy;
 mod render;
@@ -632,18 +633,37 @@ pub fn from_prosemirror_unchecked<'a>(
     })
 }
 
-fn with_document<T>(
+fn with_document<T: Send>(
     doc: ProseMirrorInput<'_>,
-    then: impl FnOnce(&Value) -> Result<T, ProseMirrorError>,
+    then: impl FnOnce(&Value) -> Result<T, ProseMirrorError> + Send,
 ) -> Result<T, ProseMirrorError> {
-    match doc {
+    if let ProseMirrorInput::Json(json) = doc {
+        depth::check_text(json)?;
+    }
+    let convert = move || match doc {
         ProseMirrorInput::Json(json) => {
             let decoded = super::deep_json(json)
                 .map_err(|e| ProseMirrorError::document("", format!("ProseMirror JSON: {e}")))?;
+            depth::check_value(&ProseMirrorInput::Value(&decoded))?;
             then(&decoded)
         }
-        ProseMirrorInput::Value(value) => then(value),
+        ProseMirrorInput::Value(value) => {
+            depth::check_value(&ProseMirrorInput::Value(value))?;
+            then(value)
+        }
+    };
+    if cfg!(target_family = "wasm") {
+        return convert();
     }
+    // Decoding and the bridge recurse once per level, as the tree reader does (C2-A-171).
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(128 * 1024 * 1024)
+            .spawn_scoped(scope, convert)
+            .map_err(|e| ProseMirrorError::document("", e.to_string()))?
+            .join()
+            .map_err(|_| ProseMirrorError::document("", "the ProseMirror conversion failed"))?
+    })
 }
 
 /// The length of the JSON text of `value`, without building it.
