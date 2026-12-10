@@ -32,13 +32,15 @@ impl FragmentContext {
 
     pub(super) fn for_node(&self, node: &Value) -> Value {
         let mut one = self.base.clone();
-        let mut names = NoteNames::default();
-        names.collect(node);
         if let Some(Value::Array(kept)) = one.get_mut("children") {
             kept.insert(0, node.clone());
-            for name in names.names {
-                if let Some(note) = self.notes.get(name) {
-                    kept.push(note.clone());
+            if !self.notes.is_empty() {
+                let mut names = NoteNames::default();
+                names.collect(node);
+                for name in names.names {
+                    if let Some(note) = self.notes.get(name) {
+                        kept.push(note.clone());
+                    }
                 }
             }
         }

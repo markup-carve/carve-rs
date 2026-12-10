@@ -223,16 +223,20 @@ fn gap<'a>(old: &'a [Value], next: &'a [Value], can_pair: CanPair) -> Vec<Step<'
 fn align<'a>(old: &'a [Value], next: &'a [Value], can_pair: CanPair) -> Vec<Step<'a>> {
     let old_keys = old.iter().map(Authored).collect::<Vec<_>>();
     let next_keys = next.iter().map(Authored).collect::<Vec<_>>();
-    let old_hashes = old
-        .iter()
-        .map(compare::authored_fingerprint)
-        .collect::<Vec<_>>();
-    let next_hashes = next
-        .iter()
-        .map(compare::authored_fingerprint)
-        .collect::<Vec<_>>();
-    let found = lcs::align_unique(&old_keys, &next_keys, &old_hashes, &next_hashes)
-        .unwrap_or_else(|| lcs::align(&old_keys, &next_keys));
+    let found = if old.len().saturating_mul(next.len()) <= 4_096 {
+        lcs::align(&old_keys, &next_keys)
+    } else {
+        let old_hashes = old
+            .iter()
+            .map(compare::authored_fingerprint)
+            .collect::<Vec<_>>();
+        let next_hashes = next
+            .iter()
+            .map(compare::authored_fingerprint)
+            .collect::<Vec<_>>();
+        lcs::align_unique(&old_keys, &next_keys, &old_hashes, &next_hashes)
+            .unwrap_or_else(|| lcs::align(&old_keys, &next_keys))
+    };
     let can_pair = can_pair.filter(|_| found.aligned);
     let mut out = Vec::new();
     let (mut oi, mut ni) = (0, 0);
