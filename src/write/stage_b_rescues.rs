@@ -374,8 +374,11 @@ fn later_closers<'c, 't>(failed: &'c Check<'t>) -> impl Iterator<Item = (N<'t>, 
             };
             let mut open = false;
             rest.windows(2).enumerate().filter_map(move |(i, pair)| {
-                open |= pair[0] == b'{' && Some(pair[1]) == mark;
-                (!open && Some(pair[0]) == mark && pair[1] == b'}').then_some((node, at + 2 + i))
+                let &[first, second] = pair else {
+                    return None;
+                };
+                open |= first == b'{' && Some(second) == mark;
+                (!open && Some(first) == mark && second == b'}').then_some((node, at + 2 + i))
             })
         })
 }
