@@ -223,10 +223,22 @@ pub(super) enum Edit {
     Label,
 }
 
+/// Whether a backslash stands in the run of address characters around some `@`, the only place an escape can
+/// change what the email scan reads.
 fn has_email_escape(input: &str) -> bool {
-    ["\\+", "\\.", "\\-", "\\_"]
-        .iter()
-        .any(|escape| input.contains(escape))
+    let bytes = input.as_bytes();
+    let address = |b: &u8| b.is_ascii_alphanumeric() || b"._+-\\".contains(b);
+    let signs = bytes.iter().enumerate().filter(|&(_, &b)| b == b'@');
+    signs.map(|(at, _)| at).any(|at| {
+        let before = bytes.get(..at).unwrap_or_default();
+        let after = bytes.get(at + 1..).unwrap_or_default();
+        before
+            .iter()
+            .rev()
+            .take_while(|b| address(b))
+            .any(|&b| b == b'\\')
+            || after.iter().take_while(|b| address(b)).any(|&b| b == b'\\')
+    })
 }
 
 pub(super) fn line_starts(input: &str) -> Vec<usize> {
