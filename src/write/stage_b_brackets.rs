@@ -141,6 +141,26 @@ pub(super) fn repair_nested_closers<'t>(w: &Writer<'t>, check: &mut Check<'t>, g
     }
 }
 
+/// C2-I-118: whether the texts of the group hold as many `[` as the reader's depth cap, the least a capped
+/// opener needs.
+pub(super) fn reaches_cap(group: Arr<'_>) -> bool {
+    let mut count = 0;
+    let mut pending: Vec<_> = group.iter().collect();
+    while let Some(node) = pending.pop() {
+        if kind(node) == NodeKind::Text {
+            count += text(node).bytes().filter(|&byte| byte == b'[').count();
+            if count >= crate::tables::INLINE_DEPTH {
+                return true;
+            }
+            continue;
+        }
+        super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
+            pending.extend(slot.iter());
+        });
+    }
+    false
+}
+
 pub(super) fn capped(group: Arr<'_>) -> Vec<(N<'_>, usize)> {
     let mut out = Vec::new();
     let mut pending: Vec<_> = group.iter().collect();
