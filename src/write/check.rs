@@ -14,7 +14,7 @@ use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
 use crate::write::node::kind;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 mod across;
 mod brackets;
@@ -341,59 +341,6 @@ impl<'t> Check<'t> {
     /// Takes every escape of `escapes` at byte `at` of the node `node` out.
     pub fn drop_escapes(&mut self, node: usize, at: usize) {
         while self.drop_escape(node, at) {}
-    }
-
-    /// Repairs after an unheld opener were inferred from a parse that still holds
-    /// that opener. Let the verified comparison request them again if they remain.
-    /// A repair placed before the construct was reported, as a C2-W-125 row, stays.
-    pub fn drop_repairs_behind_constructs(&mut self, group: Arr<'t>) {
-        if !self.lone_kinds.is_empty() || self.constructs.len() != 1 || self.escapes.len() != 2 {
-            return;
-        }
-        if self.constructs.first().is_some_and(|&(node, at)| {
-            self.escapes
-                .last()
-                .is_some_and(|&(e, a)| id(e) == id(node) && a == at)
-        }) {
-            return;
-        }
-        let mut order = HashMap::new();
-        let mut stack: Vec<_> = group.iter().rev().collect();
-        while let Some(node) = stack.pop() {
-            if kind(node) == NodeKind::Text {
-                order.insert(id(node), order.len());
-                continue;
-            }
-            let mut next = Vec::new();
-            super::node::for_each_slot(node, false, &mut |slot, _, _| next.extend(slot.iter()));
-            stack.extend(next.into_iter().rev());
-        }
-        let first = self
-            .constructs
-            .iter()
-            .filter_map(|(node, at)| order.get(&id(*node)).map(|position| (*position, *at)))
-            .min();
-        let Some(first) = first else { return };
-        let reported: HashSet<_> = self
-            .constructs
-            .iter()
-            .map(|(node, at)| (id(*node), *at))
-            .collect();
-        let tick_construct = self
-            .constructs
-            .iter()
-            .any(|(node, at)| text(*node).as_bytes().get(*at) == Some(&b'`'));
-        for (node, at) in self.escapes.clone() {
-            let key = (id(node), at);
-            if !reported.contains(&key)
-                && (!tick_construct || text(node).as_bytes().get(at) != Some(&b'`'))
-                && order
-                    .get(&id(node))
-                    .is_some_and(|position| (*position, at) > first)
-            {
-                self.drop_escapes(key.0, at);
-            }
-        }
     }
 
     /// Repair a name that consumes following text before an earlier literal brace.

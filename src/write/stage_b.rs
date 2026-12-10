@@ -203,7 +203,6 @@ impl<'t> StageB<'_, 't, '_> {
     }
 
     fn prepare(&mut self, bare: &mut Check<'t>) -> Choices<'t> {
-        bare.drop_repairs_behind_constructs(self.group);
         if !bare.constructs.is_empty() {
             brackets::drop_behind_except_backticks(bare);
             let holders: HashSet<_> = bare.constructs.iter().map(|(node, _)| id(*node)).collect();
