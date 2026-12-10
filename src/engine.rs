@@ -528,6 +528,11 @@ pub fn try_render(input: &str, opts: &Options) -> Result<String, RenderError> {
     if input.len() > limit {
         return Err(RenderError::TooLong { profile, limit });
     }
+    render_text(input, opts)
+}
+
+/// [`try_render`] after the length check.
+fn render_text(input: &str, opts: &Options) -> Result<String, RenderError> {
     if let Some(html) = fast_plain::render(input, opts) {
         #[cfg(debug_assertions)]
         {
@@ -1662,18 +1667,8 @@ pub fn try_render_bytes(input: &[u8], opts: &Options) -> Result<String, RenderEr
     if input.len() > limit {
         return Err(RenderError::TooLong { profile, limit });
     }
-    let src = source::Source::from_bytes(input);
-    let arena = Arena::for_input(src.text());
-    let out = block::scan(&src);
-    let mut doc = tree::build(&src, &arena, out.events, &out.own_starts);
-    heading_shift::apply(doc.children, opts.heading_shift);
-    let ordered = resolve::resolve_ordered(&mut doc, opts, &arena);
-    let (out, losses) = html::render_mapped_source(&doc, opts, src.render_view(), ordered, None);
-    let losses = unallowed(losses, opts);
-    if opts.strict_losses && !losses.is_empty() {
-        return Err(RenderError::Losses(losses));
-    }
-    Ok(out)
+    // The limit applies to the input bytes; the decoded text may be longer.
+    render_text(&String::from_utf8_lossy(input), opts)
 }
 
 #[doc(hidden)]
