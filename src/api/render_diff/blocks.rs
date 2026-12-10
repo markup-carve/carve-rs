@@ -39,7 +39,8 @@ impl Diff<'_> {
             )),
             (Kind::Same, Some(old), Some(next)) => self.same_block(old, next),
             (Kind::Pair, Some(old), Some(next)) => {
-                self.paired_block(old, next, self.fragment(self.next, next, false)?)
+                let after = self.fragment(self.next, next, false)?;
+                self.paired_block(old, next, &after)
             }
             _ => Ok(String::new()),
         }
@@ -56,19 +57,19 @@ impl Diff<'_> {
         {
             Ok(after)
         } else {
-            self.paired_block(old, next, after)
+            self.paired_block(old, next, &after)
         }
     }
 
-    fn paired_block(&self, a: &Value, b: &Value, after: String) -> Result<String, Error> {
+    fn paired_block(&self, a: &Value, b: &Value, after: &str) -> Result<String, Error> {
         if matches!(kind(b), "paragraph" | "heading" | "cell_paragraph") {
-            return self.paired_text_block(a, b, &after);
+            return self.paired_text_block(a, b, after);
         }
         if kind(b) == "table" {
             return self.table(a, b);
         }
         if kind(b) == "block_quote" {
-            return self.paired_quote(a, b, &after);
+            return self.paired_quote(a, b, after);
         }
         if kind(b) == "list" {
             return self.list(a, b);
@@ -78,7 +79,7 @@ impl Diff<'_> {
         }
         Ok([
             block_marker(Kind::Old, &self.fragment(self.old, a, true)?),
-            block_marker(Kind::New, &after),
+            block_marker(Kind::New, after),
         ]
         .into_iter()
         .filter(|s| !s.is_empty())
