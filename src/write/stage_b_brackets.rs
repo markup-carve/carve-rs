@@ -40,14 +40,29 @@ pub(super) fn drop_behind_except_backticks(check: &mut Check<'_>) {
         .constructs
         .iter()
         .any(|(node, at)| text(*node).as_bytes().get(*at) == Some(&b'`'));
-    for (node, at) in check.behind.clone() {
+    let reported_in: HashSet<usize> = check.constructs.iter().map(|(n, _)| id(*n)).collect();
+    for ((node, at), owner) in check.behind.clone() {
         let backtick = check.escapes.iter().any(|(entry, offset)| {
             id(*entry) == node && *offset == at && text(*entry).as_bytes().get(at) == Some(&b'`')
         });
-        if !tick_construct || !backtick {
+        // A kind reported elsewhere, such as a line kind on another line, leaves the node missing: its case-six
+        // escape stays (carve-js#6456). Only a kind that opens inside the node repairs it in bulk (carve#7701).
+        if (!tick_construct || !backtick) && holds_text(owner, &reported_in) {
             check.drop_escapes(node, at);
         }
     }
+}
+
+/// Whether `root` is one of the texts `texts` or holds one.
+fn holds_text(root: N<'_>, texts: &HashSet<usize>) -> bool {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if kind(node) == NodeKind::Text && texts.contains(&id(node)) {
+            return true;
+        }
+        pending.extend(children(node).iter());
+    }
+    false
 }
 
 pub(super) fn repaired_below(check: &Check<'_>, root: N<'_>) -> bool {

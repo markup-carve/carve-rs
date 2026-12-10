@@ -422,7 +422,9 @@ pub(super) fn escape_after<'t>(w: &Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], 
     if !escape_at(w, c, node, 0) {
         return false;
     }
-    c.behind.insert((id(node), 0));
+    if let Some(&owner) = es.get(i) {
+        c.behind.insert((id(node), 0), owner);
+    }
     true
 }
 

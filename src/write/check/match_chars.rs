@@ -212,13 +212,12 @@ pub(super) fn match_characters<'t>(
         if !escape_at(w, c, e, at.vi + k) {
             lose_value(c, e, at.vi + k);
         } else if at.vi + k == 0
-            && at
-                .i
-                .checked_sub(1)
-                .and_then(|i| es.get(i))
-                .is_some_and(|prior| closing_mark(kind(*prior)) == value.first().copied())
+            && let Some(&prior) =
+                at.i.checked_sub(1)
+                    .and_then(|i| es.get(i))
+                    .filter(|prior| closing_mark(kind(**prior)) == value.first().copied())
         {
-            c.behind.insert((id(e), 0));
+            c.behind.insert((id(e), 0), prior);
         }
         return false;
     }
@@ -298,7 +297,7 @@ pub(super) fn parse_ends_in_text<'t>(
             return false;
         }
         if starts_with_closer(p, Some(t)) && escape_at(w, c, t, 0) {
-            c.behind.insert((id(t), 0));
+            c.behind.insert((id(t), 0), p);
             return false;
         }
     }

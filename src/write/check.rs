@@ -14,7 +14,7 @@ use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
 use crate::write::node::kind;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 mod across;
 mod brackets;
@@ -182,7 +182,7 @@ pub struct Check<'t> {
     pub(super) escaped: AddrMap<usize, usize>,
     pub retracted: Vec<(N<'t>, usize)>,
     /// Repairs behind a node that its own earlier repair may close in place.
-    pub behind: HashSet<(usize, usize)>,
+    pub behind: HashMap<(usize, usize), N<'t>>,
     /// A trailing text repair before a tree node; a construct in that text can replace it.
     pub before_node: Vec<(N<'t>, usize)>,
     /// C2-W-125: escapes an earlier case placed in the text a brace of case one now repairs; they come
@@ -303,11 +303,18 @@ impl ParsedSpan {
 
     /// What the parse holds on the lines `start..=end`.
     pub(super) fn on_lines(spans: &[Self], start: i64, end: i64) -> ParsedInlines {
-        let mut held = spans.iter().filter(|s| s.start <= end && s.end >= start);
-        match held.clone().all(|s| s.is_break) {
-            true if held.next().is_none() => ParsedInlines::TextOnly,
-            true => ParsedInlines::TextAndBreaks,
-            false => ParsedInlines::Other,
+        let held = spans.iter().filter(|s| s.start <= end && s.end >= start);
+        let mut breaks = false;
+        for span in held {
+            if !span.is_break {
+                return ParsedInlines::Other;
+            }
+            breaks = true;
+        }
+        if breaks {
+            ParsedInlines::TextAndBreaks
+        } else {
+            ParsedInlines::TextOnly
         }
     }
 }

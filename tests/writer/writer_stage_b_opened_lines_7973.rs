@@ -97,3 +97,30 @@ fn row_one_covers_every_tag_of_a_text_brace() {
         (":\n#a\\_ y\n\\:::\n", "\\:\n#a\\_ y\n\\:::\n"),
     ]);
 }
+
+/// Variants the sweep of this port found: a second tag of a text brace across a line break, a tag brace line
+/// below a mention line, and a row-six repair beside a reported footnote reference on another line.
+#[test]
+fn sweep_variants_follow_carve_js() {
+    assert_formats(&[
+        ("x\n\\{#id #b}\n", "x\n\\{#id #b}\n"),
+        ("\\{#a}\nx\n\\{#id #b}\n", "\\{#a}\nx\n\\{#id #b}\n"),
+        ("\\{#a}\n\\{@m #n}\n\\{#a}\n", "\\{#a}\n{@m #n}\n\\{#a}\n"),
+        (
+            "> \\{#a}\n> \\{#i @m #j}\n> \\{#id #b}\n",
+            "> \\{#a}\n> {#i @m #j}\n> \\{#id #b}\n",
+        ),
+        (
+            "\\# h\nx #a\\-é\n\\# h \\[^a]\n",
+            "\\# h\nx #a\\-é\n\\# h \\[^a]\n",
+        ),
+        (
+            "\\# h \\[^a]\n\\{#id #b}\n\\{#i @m #j}\n",
+            "\\# h \\[^a]\n{#id #b\\}\n{#i @m #j}\n",
+        ),
+        (
+            "\\# h \\[^a]\n\\{#id #b}\nx `c` y\n",
+            "\\# h \\[^a]\n\\{#id #b\\}\nx `c` y\n",
+        ),
+    ]);
+}
