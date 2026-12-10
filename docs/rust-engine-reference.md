@@ -241,22 +241,23 @@ use carve::api::prosemirror::{from_prosemirror, to_prosemirror, ProseMirrorOptio
 let carve = Carve::new();
 let options = ProseMirrorOptions::default();
 let tree = carve.parse("== Notes\n\nSome *bold* text.\n", &Options::default())?;
-let doc = to_prosemirror(&carve, &tree, &options)?; // doc.json() for the editor's setContent()
-assert_eq!(doc.doc["content"][1]["content"][1]["marks"][0]["type"], "bold");
+let doc = to_prosemirror(&tree, &options)?;
+assert_eq!(doc.doc.name, "doc"); // Typed PmNode; doc.json() is for setContent().
 
 let saved = from_prosemirror(&carve, &doc.json(), &options)?; // from editor.getJSON()
 assert_eq!(carve.write(&saved.tree, &WriteOptions::default())?, "== Notes\n\nSome *bold* text.\n");
 assert!(saved.ignored.is_empty());
 assert_eq!(saved.pointer_for("/children/1/children/1"), Some("/content/1/content/1/marks/0"));
-# Ok::<(), carve::api::prosemirror::ProseMirrorError>(())
+# Ok::<(), carve::api::Error>(())
 ```
 
-Both calls take the host and the bridge options. `from_prosemirror` reads the tree with the host's extension declarations, so a tree that needs a registered extension saves through the host that registered it.
+`from_prosemirror` reads the tree with the host's extension declarations, so a tree that needs a registered extension saves through the host that registered it.
 
 - `to_prosemirror` renders a tree; a node the editor content model cannot hold becomes a `carveBlock` or `carveInline` atom carrying it whole. A link or image destination the URL policy denies is null in the attribute the editor renders and kept in `carve`; `ProseMirrorDoc::blanked` lists them, and `ProseMirrorDoc::json()` gives the document as JSON text.
-- `from_prosemirror` saves a document, given as JSON text or as a `serde_json::Value`, as a checked `Tree` with the report: `origins` (the index of the loaded block each top-level block came from), `pointers` (tree path to the JSON pointer of the editor node, for placing lint findings; `pointer_for` walks up to the nearest ancestor) and `ignored` (each attribute the save did not read, such as a `textAlign`). `Carve::write` of the tree gives the canonical source. `from_prosemirror_unchecked` returns the tree value as the kit's `toTree` builds it, before the reader.
-- A node or mark with no Carve node is `ProseMirrorError::Document`, not a skip; its `pointer` is the JSON pointer of the node or mark. A malformed mapping entry is `ProseMirrorError::Mapping`, with the pointer of the entry (`/nodes/<name>`). A mapping callback refuses its node with `ProseMirrorError::document("", reason)`; when saving, the bridge fills in the pointer of the node or mark.
-- `ProseMirrorOptions::mapping` gives the application's own nodes and marks a Carve node: a `Declared` entry (`Declared::new(Position::Inline, "class")`, or `Mapping::from_json` of `{"nodes": {"name": {"as": "span", "class": "...", "attributes": [...]}}}`, as the kit takes it) or a `Callback` entry of `ToTree` / `FromTree` closures.
+- `from_prosemirror` accepts JSON text, a `serde_json::Value`, or a typed `PmNode`. It returns a checked `Tree` with `origins` (the loaded block index for each saved top-level block), `pointers` (tree paths to editor JSON pointers), and `ignored` (editor attributes the mapping did not read). `pointer_for` walks up to the nearest known ancestor. `Carve::write` gives the canonical source.
+- An invalid editor node or mapping returns `api::Error::ProseMirror { pointer, reason, message }`. A callback can return `Error::prosemirror_document("", message)`; the bridge fills in the editor pointer. Tree reader and option errors retain their own `api::Error` variants.
+- `ProseMirrorOptions::mapping` holds typed `Declared` or `Callback` entries. Use `Declared::new(Placement::Inline, "class")` for an inline node or mark. `attributes` lists values preserved in Carve; `ignored_attributes` lists values deliberately left out and reported in `ignored`. `ToTree` receives a `PmNode` and returns an owned `ast::Node`; `FromTree` takes an owned `ast::Node` and returns a `PmNode`. Child conversion through `Context::blocks` and `inlines` is typed in each direction.
+- The default kit handles Tiptap `strike` and `link` marks. Each text range carries at most one mark of each type.
 - `carve_type_for` gives the tree type of a kit node or mark name; `prosemirror_names` lists every pair as a `KitName` (`prosemirror`, `tree_type`).
 
 Content from a stock Tiptap editor saves too: `colspan` and `rowspan` become the Carve spans, leading header rows become the head, a block-level `image` is an image paragraph, and an image with no alt text saves as `![](src)`. A Mention extension's `mention` node saves as the mention its `id` names, or its `label` when there is no `id` (`@alice`); a name that `@name` does not read back as one mention is written as text (`\@Lea Thompson`). Text kept directly in a table cell is the cell's paragraph. Documents saved by the 0.1 kit also load for its inline nodes `carveMention`, `carveTag` (`#name`), `carveLiteral` and `carveCommentInline`.

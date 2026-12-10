@@ -7,15 +7,19 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 
 use super::kit::{self, array, carve_attr, carve_of, clean, fields, str_of, type_of, typed};
+use super::node::{ast_from_map, ast_to_map, pm_from_map, pm_to_map};
+use super::render_helpers::{
+    attrs1, bare_spans, block_atom, code_block, code_like, declared, declared_attrs, inline_atom,
+    list, put, task_checked, with_marks,
+};
 use super::{
-    Callback, Context, Declared, Mapping, MappingEntry, Position, ProseMirrorError,
-    ProseMirrorOptions, sealed,
+    Callback, Context, Error, Mapping, MappingEntry, Placement, ProseMirrorOptions, sealed,
 };
 use crate::api::Tree;
 use crate::options::UrlPolicy;
 
 type Node = Map<String, Value>;
-type Result<T> = std::result::Result<T, ProseMirrorError>;
+type Result<T> = std::result::Result<T, Error>;
 
 /// The wire form of `tree`, resolved anew as `render` resolves its input.
 pub(super) fn resolved_value(tree: &Tree) -> Result<Value> {
@@ -24,7 +28,7 @@ pub(super) fn resolved_value(tree: &Tree) -> Result<Value> {
     crate::resolve_tree(&mut doc, &crate::Options::default(), &arena);
     let json = crate::owned_json(&doc.owned());
     crate::api::deep_json(&json)
-        .map_err(|e| ProseMirrorError::document("", format!("tree JSON: {e}")))
+        .map_err(|e| Error::prosemirror_document("", format!("tree JSON: {e}")))
 }
 
 pub(super) struct Renderer {
@@ -46,7 +50,7 @@ impl Renderer {
 
     pub(super) fn render(mut self, tree: &Value) -> Result<(Value, Vec<String>)> {
         let Some(tree) = tree.as_object().filter(|t| type_of(t) == "document") else {
-            return Err(ProseMirrorError::document(
+            return Err(Error::prosemirror_document(
                 "",
                 "ProseMirrorRenderer expects a Carve document tree",
             ));
@@ -105,7 +109,7 @@ impl Renderer {
         if node.contains_key("caption") && ty != "caption" {
             return self.captioned(node);
         }
-        if let Some(mapped) = self.load_mapped(node, Position::Block)? {
+        if let Some(mapped) = self.load_mapped(node, Placement::Block)? {
             return Ok(mapped);
         }
         self.kit_block(node, &ty)
@@ -140,7 +144,7 @@ impl Renderer {
     }
 
     /// The host node a tree node loads as, or `None`.
-    fn load_mapped(&mut self, node: &Node, position: Position) -> Result<Option<Node>> {
+    fn load_mapped(&mut self, node: &Node, position: Placement) -> Result<Option<Node>> {
         let mapping = Arc::clone(&self.mapping);
         for (name, entry) in &mapping.nodes {
             match entry {
@@ -150,10 +154,8 @@ impl Renderer {
                         renderer: self,
                         position,
                     };
-                    if let Some(Value::Object(pm)) =
-                        from_tree(&Value::Object(node.clone()), &mut ctx)?
-                    {
-                        return Ok(Some(pm));
+                    if let Some(pm) = from_tree(&ast_from_map(node)?, &mut ctx)? {
+                        return Ok(Some(pm_to_map(&pm)?));
                     }
                 }
                 MappingEntry::Declared(entry) => {
@@ -167,7 +169,7 @@ impl Renderer {
                     }
                     let children = list(node.get("children"));
                     if !children.is_empty() {
-                        let content = if position == Position::Block {
+                        let content = if position == Placement::Block {
                             self.blocks(&children)?
                         } else {
                             self.inlines(&children)?
@@ -190,16 +192,14 @@ impl Renderer {
                     let Some(from_tree) = from_tree else { continue };
                     let mut ctx = Ctx {
                         renderer: self,
-                        position: Position::Inline,
+                        position: Placement::Inline,
                     };
-                    if let Some(Value::Object(mark)) =
-                        from_tree(&Value::Object(node.clone()), &mut ctx)?
-                    {
-                        return Ok(Some(mark));
+                    if let Some(mark) = from_tree(&ast_from_map(node)?, &mut ctx)? {
+                        return Ok(Some(pm_to_map(&mark)?));
                     }
                 }
                 MappingEntry::Declared(entry) => {
-                    if !declared(entry, node, Position::Inline, false) {
+                    if !declared(entry, node, Placement::Inline, false) {
                         continue;
                     }
                     let mut mark = typed(name);
@@ -566,7 +566,7 @@ impl Renderer {
                     continue;
                 }
             }
-            if let Some(host_node) = self.load_mapped(child, Position::Inline)? {
+            if let Some(host_node) = self.load_mapped(child, Placement::Inline)? {
                 out.push(with_marks(host_node, marks));
                 continue;
             }
@@ -698,7 +698,7 @@ impl Renderer {
         all.push(code);
         let mut pm = typed("text");
         pm.insert("text".into(), Value::String(value));
-        pm.insert("marks".into(), array(all));
+        pm.insert("marks".into(), array(super::marks::unique(&all)));
         pm
     }
 
@@ -737,218 +737,40 @@ impl Renderer {
 /// children.
 struct Ctx<'r> {
     renderer: &'r mut Renderer,
-    position: Position,
+    position: Placement,
 }
 
 impl sealed::Sealed for Ctx<'_> {}
 
 impl Context for Ctx<'_> {
-    fn position(&self) -> Position {
+    type Input = crate::api::ast::Node;
+    type Output = super::PmNode;
+
+    fn position(&self) -> Placement {
         self.position
     }
 
-    fn blocks(&mut self, children: &Value) -> Result<Vec<Value>> {
-        let nodes = list(Some(children));
-        Ok(self
-            .renderer
-            .blocks(&nodes)?
-            .into_iter()
-            .map(Value::Object)
-            .collect())
-    }
-
-    fn inlines(&mut self, children: &Value) -> Result<Vec<Value>> {
-        let nodes = list(Some(children));
-        Ok(self
-            .renderer
-            .inlines(&nodes)?
-            .into_iter()
-            .map(Value::Object)
-            .collect())
-    }
-}
-
-/// The objects of a JSON array; PHP's `is_array` list check.
-fn list(value: Option<&Value>) -> Vec<Node> {
-    match value {
-        Some(Value::Array(items)) => items
+    fn blocks(&mut self, children: &[Self::Input]) -> Result<Vec<Self::Output>> {
+        let nodes = children
             .iter()
-            .map(|v| v.as_object().cloned().unwrap_or_default())
-            .collect(),
-        _ => Vec::new(),
+            .map(ast_to_map)
+            .collect::<Result<Vec<_>>>()?;
+        self.renderer
+            .blocks(&nodes)?
+            .iter()
+            .map(pm_from_map)
+            .collect()
     }
-}
 
-fn attrs1(key: &str, value: Value) -> Value {
-    let mut m = Map::new();
-    m.insert(key.into(), value);
-    Value::Object(m)
-}
-
-fn put(attrs: &mut Value, key: &str, value: Value) {
-    if let Value::Object(m) = attrs {
-        m.insert(key.into(), value);
+    fn inlines(&mut self, children: &[Self::Input]) -> Result<Vec<Self::Output>> {
+        let nodes = children
+            .iter()
+            .map(ast_to_map)
+            .collect::<Result<Vec<_>>>()?;
+        self.renderer
+            .inlines(&nodes)?
+            .iter()
+            .map(pm_from_map)
+            .collect()
     }
-}
-
-fn block_atom(node: &Node) -> Node {
-    let mut pm = typed("carveBlock");
-    pm.insert(
-        "attrs".into(),
-        attrs1("carve", clean(&Value::Object(node.clone()))),
-    );
-    pm
-}
-
-fn inline_atom(node: &Node, marks: &[Node]) -> Node {
-    let mut pm = typed("carveInline");
-    pm.insert(
-        "attrs".into(),
-        attrs1("carve", clean(&Value::Object(node.clone()))),
-    );
-    with_marks(pm, marks)
-}
-
-fn with_marks(mut pm: Node, marks: &[Node]) -> Node {
-    if !marks.is_empty() {
-        pm.insert("marks".into(), array(marks.to_vec()));
-    }
-    pm
-}
-
-fn code_like(node: &Node, name: &str) -> Node {
-    let value = str_of(node.get("value"));
-    let mut pm = typed(name);
-    pm.insert(
-        "attrs".into(),
-        attrs1("carve", carve_attr(fields(node, &["value"]))),
-    );
-    if !value.is_empty() {
-        let mut text = typed("text");
-        text.insert("text".into(), Value::String(value));
-        pm.insert("content".into(), array(vec![text]));
-    }
-    pm
-}
-
-fn code_block(node: &Node) -> Node {
-    let value = str_of(node.get("value"));
-    let newline = value.ends_with('\n');
-    let text = if newline && !value.ends_with("\n\n") {
-        value.get(..value.len() - 1).unwrap_or_default().to_string()
-    } else {
-        value
-    };
-    let mut carve = fields(node, &["value", "syntax"]);
-    if !newline {
-        carve.insert("$newline".into(), Value::Bool(false));
-    }
-    let mut attrs = Map::new();
-    attrs.insert(
-        "language".into(),
-        node.get("syntax").cloned().unwrap_or(Value::Null),
-    );
-    attrs.insert("carve".into(), carve_attr(carve));
-    let mut pm = typed("codeBlock");
-    pm.insert("attrs".into(), Value::Object(attrs));
-    if !text.is_empty() {
-        let mut t = typed("text");
-        t.insert("text".into(), Value::String(text));
-        pm.insert("content".into(), array(vec![t]));
-    }
-    pm
-}
-
-fn task_checked(task: Option<&Value>) -> bool {
-    matches!(
-        task.and_then(|t| t.get("mark")).and_then(Value::as_str),
-        Some("x" | "X")
-    )
-}
-
-/// Whether the table has counts and no mark cells: an imported span
-/// (C2-A-093), which saves back without marks.
-fn bare_spans(node: &Node) -> bool {
-    let mut counted = false;
-    for section in list(node.get("children")) {
-        for row in list(section.get("children")) {
-            for cell in list(row.get("children")) {
-                if cell.contains_key("span") {
-                    return false;
-                }
-                let above_one = |key: &str| {
-                    cell.get(key)
-                        .filter(|v| !v.is_null())
-                        .and_then(Value::as_f64)
-                        .is_some_and(|n| n > 1.0)
-                };
-                counted = counted || above_one("colspan") || above_one("rowspan");
-            }
-        }
-    }
-    counted
-}
-
-/// Whether `node` is exactly what a declared entry saves, so loading it as
-/// the host type loses nothing.
-pub(super) fn declared(entry: &Declared, node: &Node, position: Position, atom: bool) -> bool {
-    let Declared {
-        class, attributes, ..
-    } = entry;
-    if entry.position != position
-        || node.get("type").and_then(Value::as_str) != Some(position.tree_type())
-        || !fields(node, &["children", "attrs"]).is_empty()
-    {
-        return false;
-    }
-    if atom && !kit::nodes(node.get("children")).is_empty() {
-        return false;
-    }
-    let attrs = kit::map(node.get("attrs"));
-    if attrs.keys().any(|k| k != "classes" && k != "keyValues")
-        || attrs.get("classes") != Some(&Value::Array(vec![Value::String(class.clone())]))
-    {
-        return false;
-    }
-    declared_pairs(attributes, attrs.get("keyValues"))
-}
-
-/// Whether `pairs` are key/value pairs of distinct keys the entry declares.
-fn declared_pairs(attributes: &[String], pairs: Option<&Value>) -> bool {
-    let pairs = match pairs {
-        None | Some(Value::Null) => return true,
-        Some(Value::Array(pairs)) => pairs,
-        Some(_) => return false,
-    };
-    let mut seen: Vec<&str> = Vec::new();
-    for pair in pairs {
-        let Some(key) = pair.get(0).and_then(Value::as_str) else {
-            return false;
-        };
-        if !pair.get(1).is_some_and(Value::is_string)
-            || seen.contains(&key)
-            || !attributes.iter().any(|a| a == key)
-        {
-            return false;
-        }
-        seen.push(key);
-    }
-    true
-}
-
-/// The ProseMirror attributes of a declared node: its key/value pairs.
-fn declared_attrs(node: &Node) -> Map<String, Value> {
-    let mut out = Map::new();
-    let attrs = kit::map(node.get("attrs"));
-    if let Some(Value::Array(pairs)) = attrs.get("keyValues") {
-        for pair in pairs {
-            if let (Some(k), Some(v)) = (
-                pair.get(0).and_then(Value::as_str),
-                pair.get(1).and_then(Value::as_str),
-            ) {
-                out.insert(k.into(), Value::String(v.into()));
-            }
-        }
-    }
-    out
 }

@@ -4,10 +4,7 @@
 // ProseMirror is a product name, not code.
 #![allow(clippy::doc_markdown)]
 
-use carve::api::prosemirror::{
-    ProseMirrorError, ProseMirrorInput, ProseMirrorOptions, from_prosemirror,
-    from_prosemirror_unchecked,
-};
+use carve::api::prosemirror::{ProseMirrorInput, ProseMirrorOptions, from_prosemirror};
 use carve::api::{Carve, Error, TreeErrorReason};
 
 fn quotes(depth: usize) -> String {
@@ -18,10 +15,10 @@ fn quotes(depth: usize) -> String {
     )
 }
 
-fn too_deep<T>(result: &Result<T, ProseMirrorError>) -> bool {
+fn too_deep<T>(result: &Result<T, Error>) -> bool {
     matches!(
         result,
-        Err(ProseMirrorError::Carve(Error::Tree(e))) if e.reason == TreeErrorReason::TooDeep
+        Err(Error::Tree(e)) if e.reason == TreeErrorReason::TooDeep
     )
 }
 
@@ -39,7 +36,7 @@ fn on_main_sized_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
     })
 }
 
-fn import_json(json: &str) -> Result<carve::api::prosemirror::ProseMirrorImport, ProseMirrorError> {
+fn import_json(json: &str) -> Result<carve::api::prosemirror::ProseMirrorImport, Error> {
     from_prosemirror(
         &Carve::new(),
         ProseMirrorInput::Json(json),
@@ -55,14 +52,6 @@ fn deep_json_text_is_refused_without_a_stack_overflow() {
             on_main_sized_stack(|| too_deep(&import_json(&json))),
             "depth {depth}"
         );
-        let unchecked = on_main_sized_stack(|| {
-            from_prosemirror_unchecked(
-                &Carve::new(),
-                ProseMirrorInput::Json(&json),
-                &ProseMirrorOptions::default(),
-            )
-        });
-        assert!(too_deep(&unchecked), "unchecked, depth {depth}");
     }
 }
 
@@ -97,7 +86,7 @@ fn nesting_at_the_bound_still_reaches_the_tree_reader() {
     // 616 nodes: the doc, the paragraph, the text and 613 quotes. The reader then refuses
     // the 613 block levels as before, with its own message.
     let result = on_main_sized_stack(|| import_json(&quotes(613)));
-    let Err(ProseMirrorError::Carve(Error::Tree(e))) = result else {
+    let Err(Error::Tree(e)) = result else {
         panic!("tree error expected");
     };
     assert_eq!(e.reason, TreeErrorReason::TooDeep);
