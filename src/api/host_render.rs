@@ -403,6 +403,35 @@ impl Carve {
         )
     }
 
+    /// The resolved view the registered transforms return for `tree`, `None` without a transform.
+    pub(super) fn transformed_view(&self, tree: &Tree, opts: &Options) -> Option<Tree> {
+        if !self.extensions.has_transforms() {
+            return None;
+        }
+        let run = || {
+            let (mut resolved, _, mut kept) =
+                crate::resolved_owned_expanded(tree.document(), opts, &mut Vec::new());
+            if self.extensions.owned_transforms_only() {
+                crate::snippet::expand::transforming(&mut kept, || {
+                    self.extensions.transform_owned(&mut resolved);
+                });
+                return Tree::render_view(resolved, tree.top.clone());
+            }
+            let view = Tree::lazy_view(resolved, tree.top.clone());
+            crate::snippet::expand::transforming(&mut kept, || self.extensions.transform(view)).0
+        };
+        Some(crate::resolve::view::with_renderers(
+            self.extensions.rendered_in(opts, self.standard),
+            || {
+                crate::resolve::plain::with_text_typography(
+                    opts.smart_typography,
+                    self.text_quotes(opts),
+                    run,
+                )
+            },
+        ))
+    }
+
     fn render_view_quoted(
         &self,
         tree: Tree,

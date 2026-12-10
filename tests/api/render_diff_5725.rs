@@ -330,3 +330,22 @@ fn a_target_a_transform_changes_reads_its_changed_text() {
     assert!(whole.contains(">Changed </a>"), "{whole}");
     assert!(html.contains(">Changed </a>"), "{html}");
 }
+
+#[test]
+fn a_reference_reads_a_target_a_transform_changes_in_another_block() {
+    let mut declaration = api::ExtensionDeclaration::new("", "");
+    declaration.name = "test.rename".into();
+    declaration.version = "1".into();
+    declaration.required = false;
+    declaration.slots = Vec::new();
+    let mut host = api::Carve::new();
+    host.register_extension(api::Extension::new(declaration).with_transform(RenameHeading))
+        .unwrap();
+    let opts = Options::default();
+    let old = api::parse("{#t}\n# Original *x*\n\nP\n", &opts).unwrap();
+    let next = api::parse("{#t}\n# Original *x*\n\nSee </#t>.\n", &opts).unwrap();
+    let html = host.render_diff(&old, &next, &opts).unwrap();
+    let whole = host.render_tree(&next, &opts).unwrap();
+    assert!(whole.contains("<a href=\"#t\">Changed x</a>"), "{whole}");
+    assert!(html.contains("<a href=\"#t\">Changed x</a>"), "{html}");
+}

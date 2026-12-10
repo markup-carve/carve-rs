@@ -78,12 +78,19 @@ impl Carve {
         if !xrefs {
             return Some(Rc::new(facts));
         }
-        let _ = crate::resolve_tree(&mut doc, opts, &arena);
         let quotes = opts
             .smart_typography
             .then_some(self.quote_glyphs.as_ref())
             .flatten();
-        let texts = crate::html::document_target_texts(&doc, opts, quotes);
+        // C2-X-053: a cross-reference shows its target as the transforms leave it.
+        let texts = if let Some(view) = self.transformed_view(tree, opts) {
+            let mut doc = view.document().in_arena(&arena);
+            let _ = crate::resolve_tree(&mut doc, opts, &arena);
+            crate::html::document_target_texts(&doc, opts, quotes)
+        } else {
+            let _ = crate::resolve_tree(&mut doc, opts, &arena);
+            crate::html::document_target_texts(&doc, opts, quotes)
+        };
         Some(Rc::new(facts.with_texts(texts)))
     }
 }
