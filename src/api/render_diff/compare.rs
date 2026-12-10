@@ -4,6 +4,7 @@
 use super::{Diff, Error, Kind, Step, Value, inert, marker};
 use crate::view::JsonTree;
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::sync::LazyLock;
 
 /// Fields considered when matching authored nodes and their rendered form.
@@ -61,6 +62,47 @@ fn compared_equal<T: JsonTree + PartialEq>(a: &T, b: &T, compared: Compared) -> 
 }
 
 pub(super) struct Authored<'a>(pub(super) &'a Value);
+
+/// A prefilter for exact authored equality. Collisions fall back to the ordinary LCS.
+pub(super) fn authored_fingerprint(node: &Value) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    hash_authored(node, &mut hasher);
+    hasher.finish()
+}
+
+fn hash_authored(node: &Value, hasher: &mut impl Hasher) {
+    match node {
+        Value::Null => 0u8.hash(hasher),
+        Value::Bool(value) => {
+            1u8.hash(hasher);
+            value.hash(hasher);
+        }
+        Value::Number(value) => {
+            2u8.hash(hasher);
+            value.to_string().hash(hasher);
+        }
+        Value::String(value) => {
+            3u8.hash(hasher);
+            value.hash(hasher);
+        }
+        Value::Array(values) => {
+            4u8.hash(hasher);
+            values.len().hash(hasher);
+            for value in values {
+                hash_authored(value, hasher);
+            }
+        }
+        Value::Object(fields) => {
+            5u8.hash(hasher);
+            for (key, value) in fields {
+                if included(node, key, Compared::Authored) {
+                    key.hash(hasher);
+                    hash_authored(value, hasher);
+                }
+            }
+        }
+    }
+}
 
 impl PartialEq for Authored<'_> {
     fn eq(&self, other: &Self) -> bool {

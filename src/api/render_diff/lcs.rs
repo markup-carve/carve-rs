@@ -1,6 +1,8 @@
 //! C2-H-220, C2-H-221: the anchors of a longest common subsequence of two lists, earliest old
 //! index first, then earliest new index, within the pair budget.
 
+use std::collections::{HashMap, HashSet};
+
 /// C2-H-220: the most old by new item pairs between the common leading and trailing runs that
 /// are aligned.
 pub(super) const PAIR_BUDGET: usize = 4_000_000;
@@ -56,6 +58,108 @@ pub(super) fn align<T: PartialEq>(old: &[T], next: &[T]) -> Alignment {
         aligned: true,
     }
 }
+
+/// Exact LCS when no authored item repeats on either side. Each match is a unique pair;
+/// its longest increasing subsequence has the same earliest-old tie rule as `align`.
+pub(super) fn align_unique<T: PartialEq>(
+    old: &[T],
+    next: &[T],
+    old_hashes: &[u64],
+    next_hashes: &[u64],
+) -> Option<Alignment> {
+    let runs = Runs::of(old, next);
+    let middle_old = old.len() - runs.head - runs.tail;
+    let middle_next = next.len() - runs.head - runs.tail;
+    if middle_old.saturating_mul(middle_next) > PAIR_BUDGET {
+        return None;
+    }
+    let pairs = unique_pairs(old, next, old_hashes, next_hashes)?;
+    let anchors = earliest_increasing(&pairs, next.len());
+    Some(Alignment {
+        anchors,
+        aligned: true,
+    })
+}
+
+fn unique_pairs<T: PartialEq>(
+    old: &[T],
+    next: &[T],
+    old_hashes: &[u64],
+    next_hashes: &[u64],
+) -> Option<Vec<(usize, usize)>> {
+    let mut positions = HashMap::new();
+    for (index, key) in next_hashes.iter().enumerate() {
+        if positions.insert(*key, index).is_some() {
+            return None;
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut pairs = Vec::new();
+    for (index, key) in old_hashes.iter().enumerate() {
+        if !seen.insert(*key) {
+            return None;
+        }
+        if let Some(&other) = positions.get(key) {
+            if old[index] != next[other] {
+                return None;
+            }
+            pairs.push((index, other));
+        }
+    }
+    Some(pairs)
+}
+
+fn earliest_increasing(pairs: &[(usize, usize)], width: usize) -> Vec<(usize, usize)> {
+    let mut tree = Fenwick::new(width);
+    let mut lengths = vec![0usize; pairs.len()];
+    for (index, &(_, column)) in pairs.iter().enumerate().rev() {
+        let reversed = width - column;
+        lengths[index] = 1 + tree.max(reversed - 1);
+        tree.raise(reversed, lengths[index]);
+    }
+    let mut left = tree.max(width);
+    let mut last = None;
+    let mut anchors = Vec::with_capacity(left);
+    for (index, &(row, column)) in pairs.iter().enumerate() {
+        if left > 0 && last.is_none_or(|last| column > last) && lengths[index] >= left {
+            anchors.push((row, column));
+            last = Some(column);
+            left -= 1;
+        }
+    }
+    anchors
+}
+
+struct Fenwick {
+    tree: Vec<usize>,
+}
+
+impl Fenwick {
+    fn new(width: usize) -> Self {
+        Self {
+            tree: vec![0; width + 1],
+        }
+    }
+
+    fn max(&self, mut at: usize) -> usize {
+        let mut best = 0;
+        while at > 0 {
+            best = best.max(self.tree[at]);
+            at &= at - 1;
+        }
+        best
+    }
+
+    fn raise(&mut self, mut at: usize, value: usize) {
+        while at < self.tree.len() {
+            self.tree[at] = self.tree[at].max(value);
+            at += at & (!at + 1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod unique_tests;
 
 /// Two direction bits per cell between the common runs: 2 takes the pair, 1 moves right in the
 /// new list, 0 moves down in the old list.

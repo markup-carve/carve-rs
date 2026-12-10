@@ -5,6 +5,7 @@
 
 mod blocks;
 mod compare;
+mod fragment_context;
 mod items;
 mod layout;
 mod lcs;
@@ -13,6 +14,7 @@ mod resolution;
 
 use compare::Authored;
 use compare::{Source, compatible, equal, results_differ};
+use fragment_context::FragmentContext;
 use layout::indent_html;
 
 use super::{Carve, Error, RenderOptions, Tree};
@@ -43,9 +45,9 @@ struct Diff<'a> {
     host: &'a Carve,
     old: &'a Value,
     next: &'a Value,
-    /// Each side without its blocks but with its definitions, which every fragment renders with.
-    old_base: Value,
-    next_base: Value,
+    /// Definitions each fragment may read, with notes selected by its references.
+    old_base: FragmentContext,
+    next_base: FragmentContext,
     opts: &'a RenderOptions,
     old_tasks: profile::OldTasks,
     /// The whole-tree resolution the fragments of each side read.
@@ -106,8 +108,8 @@ impl Carve {
             old: &old,
             next: &next,
             changed: compare::ChangedDefinitions::between(&old_base, &next_base),
-            old_base,
-            next_base,
+            old_base: FragmentContext::new(&old_base),
+            next_base: FragmentContext::new(&next_base),
             opts,
             old_tasks: profile::OldTasks::new(old_labels, &old),
             old_facts,
@@ -221,7 +223,16 @@ fn gap<'a>(old: &'a [Value], next: &'a [Value], can_pair: CanPair) -> Vec<Step<'
 fn align<'a>(old: &'a [Value], next: &'a [Value], can_pair: CanPair) -> Vec<Step<'a>> {
     let old_keys = old.iter().map(Authored).collect::<Vec<_>>();
     let next_keys = next.iter().map(Authored).collect::<Vec<_>>();
-    let found = lcs::align(&old_keys, &next_keys);
+    let old_hashes = old
+        .iter()
+        .map(compare::authored_fingerprint)
+        .collect::<Vec<_>>();
+    let next_hashes = next
+        .iter()
+        .map(compare::authored_fingerprint)
+        .collect::<Vec<_>>();
+    let found = lcs::align_unique(&old_keys, &next_keys, &old_hashes, &next_hashes)
+        .unwrap_or_else(|| lcs::align(&old_keys, &next_keys));
     let can_pair = can_pair.filter(|_| found.aligned);
     let mut out = Vec::new();
     let (mut oi, mut ni) = (0, 0);
@@ -604,18 +615,13 @@ impl Diff<'_> {
         Ok(out.join("\n"))
     }
     fn fragment(&self, doc: &Value, node: &Value, deleted: bool) -> Result<String, Error> {
+        debug_assert!(std::ptr::eq(doc, self.old) || std::ptr::eq(doc, self.next));
         let (base, facts) = if std::ptr::eq(doc, self.old) {
             (&self.old_base, self.old_facts.as_ref())
-        } else if std::ptr::eq(doc, self.next) {
-            (&self.next_base, self.next_facts.as_ref())
         } else {
-            (&fragment_base(doc), None)
+            (&self.next_base, self.next_facts.as_ref())
         };
-        let mut one = base.clone();
-        if let Some(Value::Array(kept)) = one.get_mut("children") {
-            kept.insert(0, node.clone());
-        }
-        let tree = Tree::trusted_view(one, None)?;
+        let tree = Tree::trusted_view(base.for_node(node), None)?;
         let mut options = if deleted {
             self.old_options()
         } else {
