@@ -55,7 +55,9 @@ macro_rules! visit_variants {
                     $visitor.json(value, &format!("{}/data", $path), owner);
                 }
                 if let Some(value) = n.metadata.as_deref_mut() {
-                    $visitor.json(value, &format!("{}/metadata", $path), owner);
+                    crate::ast::owned::with_typed_json_mut(value, |json| {
+                        $visitor.json(json, &format!("{}/metadata", $path), owner);
+                    });
                 }
                 $( visit_field!($visitor, n, $path, $field, $kind); )*
             } ),*,
@@ -216,11 +218,27 @@ fn visit_opaque_fields<V: Visit + ?Sized>(node: &mut Node, path: &str, visitor: 
             visit_extension(&mut n.payload, &mut n.props, &mut visit);
             visit_slots(n.slots.as_mut(), path, visitor);
         }
-        Node::Citation(n) => visit("locator", n.locator.as_mut()),
-        Node::Include(n) => visit("options", n.options.as_mut()),
+        Node::Citation(n) => {
+            if let Some(value) = n.locator.as_mut() {
+                crate::ast::owned::with_typed_json_mut(value, |json| visit("locator", Some(json)));
+            }
+        }
+        Node::Include(n) => {
+            if let Some(value) = n.options.as_mut() {
+                crate::ast::owned::with_typed_json_mut(value, |json| visit("options", Some(json)));
+            }
+        }
         Node::Document(n) => {
-            visit("extensions", n.extensions.as_mut());
-            visit("resources", n.resources.as_mut());
+            if let Some(value) = n.extensions.as_mut() {
+                crate::ast::owned::with_typed_json_mut(value, |json| {
+                    visit("extensions", Some(json))
+                });
+            }
+            if let Some(value) = n.resources.as_mut() {
+                crate::ast::owned::with_typed_json_mut(value, |json| {
+                    visit("resources", Some(json))
+                });
+            }
         }
         _ => {}
     }
@@ -288,13 +306,19 @@ fn visit_document_json<V: Visit>(doc: &mut Document, visitor: &mut V) {
         visitor.json(value, "/data", "document");
     }
     if let Some(value) = doc.metadata.as_deref_mut() {
-        visitor.json(value, "/metadata", "document");
+        crate::ast::owned::with_typed_json_mut(value, |json| {
+            visitor.json(json, "/metadata", "document");
+        });
     }
     if let Some(value) = doc.extensions.as_mut() {
-        visitor.json(value, "/extensions", "document");
+        crate::ast::owned::with_typed_json_mut(value, |json| {
+            visitor.json(json, "/extensions", "document");
+        });
     }
     if let Some(value) = doc.resources.as_mut() {
-        visitor.json(value, "/resources", "document");
+        crate::ast::owned::with_typed_json_mut(value, |json| {
+            visitor.json(json, "/resources", "document");
+        });
     }
 }
 

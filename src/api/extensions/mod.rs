@@ -301,8 +301,13 @@ impl Matchers {
             owned_walk(node, &mut pass, 0)?;
         }
         let (used, entries) = (pass.used, pass.entries);
-        if let Some(extensions) = declare_used(&used, doc.extensions.as_ref()) {
-            doc.extensions = Some(extensions);
+        let current = doc
+            .extensions
+            .as_ref()
+            .map(|items| serde_json::to_value(items).expect("declarations serialize"));
+        if let Some(extensions) = declare_used(&used, current.as_ref()) {
+            doc.extensions =
+                Some(serde_json::from_value(extensions).expect("declarations follow the schema"));
         }
         Ok(entries)
     }

@@ -149,6 +149,12 @@ fn transform_slots(node: &mut Node, quotes: &QuoteCharacters) {
         SlotMut::List(children) => transform_list(children, quotes),
         SlotMut::One(child) => transform_list(std::slice::from_mut(child), quotes),
         SlotMut::Json(value, key) => json_slots::transform(value, key, document, quotes),
+        SlotMut::Metadata(value) => crate::ast::owned::with_typed_json_mut(value, |json| {
+            json_slots::transform(json, "metadata", document, quotes);
+        }),
+        SlotMut::Locator(value) => crate::ast::owned::with_typed_json_mut(value, |json| {
+            json_slots::transform(json, "locator", document, quotes);
+        }),
     });
 }
 

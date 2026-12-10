@@ -20,3 +20,19 @@ Mapping entries now have `ignored_attributes`. Set it to the names of editor att
 Bridge refusals carry a reason and category: invalid editor input uses `invalid-document` and `import-input-invalid`; invalid mappings use `invalid-mapping` and `usage`; refusals while rendering a Carve tree use `render-refused` and `render-loss`.
 
 The default kit mapping handles Tiptap `strike` and `link` marks. Nested instances of one mark type use one editor mark on each text range. Review custom callbacks that relied on duplicate marks: the editor document now carries one mark of each type per range.
+
+## Typed AST fields
+
+The public `api::ast` node structs now type the fields that the AST schema defines. Code that constructs or edits these fields must use the named types. AST JSON and `api::encode_tree` output are unchanged.
+
+| Before | After |
+|---|---|
+| `node.metadata: Option<Box<serde_json::Value>>` | `Option<Box<api::ast::Metadata>>`; use `MetadataValue` for custom fields |
+| `node.dir: Option<Box<Str>>` | `Option<Box<api::ast::Dir>>` with `Ltr`, `Rtl`, or `Auto` |
+| `document.extensions: Option<serde_json::Value>` | `Option<Vec<api::ExtensionDeclaration>>` |
+| `document.resources: Option<serde_json::Value>` | `Option<Vec<api::ast::Resource>>` |
+| `document.stages: Option<Vec<String>>` | `Option<Vec<api::ast::Stage>>` |
+| `include.options: Option<serde_json::Value>` | `Option<api::ast::IncludeOptions>` |
+| `citation.locator: Option<serde_json::Value>` | `Option<api::ast::CitationLocator>` |
+
+For example, set `node.dir = Some(Box::new(api::ast::Dir::Rtl))` in place of `Some(Box::new("rtl".into()))`. Use `api::decode_tree` and `api::encode_tree` for the JSON boundary.

@@ -432,12 +432,8 @@ fn declared_view_length(doc: &owned::Document) -> usize {
         serde_json::to_vec(&crate::ast::owned::Ser(doc)).map_or(usize::MAX, |json| json.len());
     match &doc.extensions {
         None => length + r#","extensions":[]"#.len() + PLACEMENT_DECLARATION.len(),
-        Some(Value::Array(list)) if list.is_empty() => length + PLACEMENT_DECLARATION.len(),
-        Some(Value::Array(list))
-            if !list
-                .iter()
-                .any(|e| e.get("name").and_then(Value::as_str) == Some("carve.tocPlacement")) =>
-        {
+        Some(list) if list.is_empty() => length + PLACEMENT_DECLARATION.len(),
+        Some(list) if !list.iter().any(|e| e.name == "carve.tocPlacement") => {
             length + 1 + PLACEMENT_DECLARATION.len()
         }
         Some(_) => length,
