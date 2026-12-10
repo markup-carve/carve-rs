@@ -212,6 +212,14 @@ impl Sink {
         }
     }
 
+    /// Whether `id` is an element named `local`, read without cloning its name.
+    fn local_is(&self, id: Id, local: Option<&LocalName>) -> bool {
+        match self.nodes.borrow().get(id).map(|n| &n.data) {
+            Some(Built::Element { name, .. }) => local == Some(&name.local),
+            _ => local.is_none(),
+        }
+    }
+
     /// An element created during this token goes on the stack when it is first inserted.
     fn inserted(&self, parent: Option<Id>, child: Id) {
         if !self.t.created.borrow().contains(&child) || self.t.stack.borrow().contains(child) {
@@ -343,8 +351,13 @@ impl TreeSink for Sink {
         DOCUMENT
     }
     fn elem_name<'a>(&'a self, target: &'a Id) -> Name {
+        // A probe reads only the handle; `current_node` discards the name.
         if self.probing.get() {
             self.probed.set(Some(*target));
+            return Name {
+                ns: ns!(),
+                local: local_name!(""),
+            };
         }
         match self.nodes.borrow().get(*target).map(|n| &n.data) {
             Some(Built::Element { name, .. }) => Name {
@@ -372,21 +385,21 @@ impl TreeSink for Sink {
         h
     }
     fn create_comment(&self, text: StrTendril) -> Id {
-        let h = self.push(Built::Comment(text.to_string()));
+        let h = self.push(Built::Comment(String::from(&*text)));
         if let Current::Other(s, e) = self.t.current.get() {
             self.set_span(h, (s, e));
         }
         h
     }
     fn create_pi(&self, _target: StrTendril, data: StrTendril) -> Id {
-        self.push(Built::Comment(data.to_string()))
+        self.push(Built::Comment(String::from(&*data)))
     }
     fn append(&self, parent: &Id, child: NodeOrText<Id>) {
         match child {
             NodeOrText::AppendText(text) => {
                 let last = self.last_child(*parent);
                 if !self.merge_text(last, &text) {
-                    let node = self.push(Built::Text(text.to_string()));
+                    let node = self.push(Built::Text(String::from(&*text)));
                     self.attach(*parent, node);
                 }
                 if let Some(last) = self.last_child(*parent) {
@@ -459,7 +472,7 @@ impl TreeSink for Sink {
                     }
                     return;
                 }
-                let node = self.push(Built::Text(text.to_string()));
+                let node = self.push(Built::Text(String::from(&*text)));
                 // The tree builder promises no text node after the insertion point.
                 let mut nodes = self.nodes.borrow_mut();
                 Self::detach(&mut nodes, node);
@@ -520,7 +533,7 @@ impl TreeSink for Sink {
         if !self.t.at_end.get() {
             // The adoption agency of an `<a>` or `<nobr>` start tag removes the old element last.
             if matches!(self.t.current.get(), Current::Start(..))
-                && self.local(*node).as_ref() == self.t.current_name.borrow().as_ref()
+                && self.local_is(*node, self.t.current_name.borrow().as_ref())
             {
                 self.t.adoption_copies.set(self.t.created.borrow().len());
             }
@@ -642,7 +655,7 @@ impl Located {
         let rearranged = t.misplaced.replace(false)
             || adoption_copies > 0
             || (formatting_end && !created.is_empty());
-        let popped = self.update_stack(rearranged);
+        let mut popped = self.update_stack(rearranged);
         if let (Current::End(start, end), Some(name)) = (current, t.current_name.borrow().as_ref())
         {
             self.end_root(name, start, end);
@@ -654,9 +667,11 @@ impl Located {
             adoption_copies
         };
         let replacements = self.replacements(created.get(..adopted).unwrap_or_default());
-        for id in popped {
+        for &id in &popped {
             self.end_popped(id, own, &replacements);
         }
+        popped.clear();
+        t.stack.borrow_mut().give_back(popped);
         for &copy in created.get(adopted..).unwrap_or_default() {
             if Some(copy) != own
                 && let Some(local) = self.tb.sink.html_local(copy)
@@ -762,7 +777,7 @@ impl Located {
             .iter()
             .rev()
             .copied()
-            .find(|&id| self.tb.sink.local(id).as_ref() == name.as_ref())?;
+            .find(|&id| self.tb.sink.local_is(id, name.as_ref()))?;
         if let Some(n) = self.tb.sink.nodes.borrow_mut().get_mut(own) {
             n.span = Some((s, e));
             n.open = true;
@@ -983,12 +998,12 @@ fn kind_of(data: Built) -> Kind {
             attrs: attrs
                 .into_iter()
                 .map(|a| {
-                    let local = a.name.local.to_string();
+                    let local = String::from(&*a.name.local);
                     let name = match &a.name.prefix {
                         Some(p) => format!("{p}:{local}"),
                         None => local,
                     };
-                    (name, a.value.to_string())
+                    (name, String::from(&*a.value))
                 })
                 .collect(),
         },

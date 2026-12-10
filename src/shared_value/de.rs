@@ -111,8 +111,16 @@ impl<'de> de::Deserializer<'de> for Value {
     where
         V: Visitor<'de>,
     {
-        serde::de::Deserializer::deserialize_enum(self.into_json(), name, variants, visitor)
-            .map_err(de::Error::custom)
+        match self {
+            Self::String(variant) => visitor.visit_enum(variant.into_deserializer()),
+            value => serde::de::Deserializer::deserialize_enum(
+                value.into_json(),
+                name,
+                variants,
+                visitor,
+            )
+            .map_err(de::Error::custom),
+        }
     }
 
     forward_to_deserialize_any! {

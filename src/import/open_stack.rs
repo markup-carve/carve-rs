@@ -191,6 +191,13 @@ impl OpenStack {
     pub(crate) fn take_popped(&mut self) -> Vec<Id> {
         std::mem::take(&mut self.popped)
     }
+
+    /// Returns the emptied buffer [`Self::take_popped`] handed out, so the next token reuses it.
+    pub(crate) fn give_back(&mut self, emptied: Vec<Id>) {
+        if self.popped.is_empty() && self.popped.capacity() < emptied.capacity() {
+            self.popped = emptied;
+        }
+    }
 }
 
 /// The HTML elements that end the default scope (C2-M-002 follows the current parsing rules, `select` included).
