@@ -41,3 +41,8 @@ fn nested_destination_keeps_literal_backslashes() {
         "\\[a]\\[\\[l](u) x\\\\ y]\n"
     );
 }
+
+#[test]
+fn nested_destination_keeps_first_label_markup() {
+    assert_eq!(imported("[*a*][[l](u)]\n"), "\\[*a*]\\[\\[l](u)]\n");
+}

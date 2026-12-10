@@ -231,25 +231,35 @@ fn rewrite(
     around.textual
 }
 
-/// A nested destination makes an unresolved Djot reference literal text. Read its authored
-/// span with Djot's punctuation escapes before the HTML bridge sees it.
+/// A nested destination makes the outer reference brackets literal. Keep the
+/// first label's parsed inline events and flatten only the outer delimiters.
 fn flatten_plain_reference(
     events: &mut Vec<Spanned<'_>>,
     input: &str,
     node: RangeInclusive<usize>,
 ) {
-    let Some((_, first)) = events.get(*node.start()) else {
+    let start = *node.start();
+    let end = *node.end();
+    let Some((_, first)) = events.get(start) else {
         return;
     };
-    let Some((_, last)) = events.get(*node.end()) else {
+    let Some((_, last)) = events.get(end) else {
         return;
     };
-    let span = first.start..last.end;
-    let Some(source) = input.get(span.clone()) else {
+    let opening = first.clone();
+    let closing = last.clone();
+    let (Some(prefix), Some(suffix)) = (input.get(opening.clone()), input.get(closing.clone()))
+    else {
         return;
     };
-    let text = super::djot_plain_text::decode(source);
-    events.splice(node, [(Event::Str(text.into()), span)]);
+    events[start] = (
+        Event::Str(super::djot_plain_text::decode(prefix).into()),
+        opening,
+    );
+    events[end] = (
+        Event::Str(super::djot_plain_text::decode(suffix).into()),
+        closing,
+    );
 }
 
 /// The losses of the references in an image whose events give way to its alt text.
