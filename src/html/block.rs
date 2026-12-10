@@ -85,12 +85,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
             }
             return;
         }
-        if matches!(
-            n,
-            Node::Paragraph(_) | Node::CodeBlock(_) | Node::BlockQuote(_) | Node::BlockExtension(_)
-        ) && caption_of(n).is_some()
-        {
-            if !self.profile_allows_type("figure", true) || self.past_bound() {
+        if super::profile::captioned(n) {
+            if self.figure_outside() {
                 self.degrade_captioned(n, depth);
             } else {
                 self.figure(n, depth, false);
