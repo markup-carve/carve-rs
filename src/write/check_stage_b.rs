@@ -89,10 +89,32 @@ impl<'t> Repair<'_, 't> {
             .checked_sub(1)
             .and_then(|at| text_at(self.nodes, at))
             .is_some_and(|before| text(before).ends_with('{'));
-        glued
-            && kind(self.node) != NodeKind::Text
-            && parsed.text_or_breaks()
-            && self.last_brace_on_line()
+        let across = kind(self.node) != NodeKind::Text && parsed.text_or_breaks();
+        // Past another node, a brace this round already escaped reads on into this one too: one overlapping
+        // stretch, which needs no row of its own across line breaks either (carve-js#6468).
+        across
+            && (if glued {
+                self.last_brace_on_line()
+            } else {
+                self.escaped_brace_past_node()
+            })
+    }
+
+    /// The nearest brace before the node on its line stands past another node and this round escaped it.
+    fn escaped_brace_past_node(&self) -> bool {
+        let before = self.nodes.get(..self.index).unwrap_or_default();
+        let mut crossed = false;
+        for &node in before.iter().rev() {
+            if is_break(Some(node)) {
+                break;
+            }
+            if kind(node) != NodeKind::Text {
+                crossed = true;
+            } else if let Some(brace) = text(node).rfind('{') {
+                return crossed && is_escaped(self.w, self.check, node, brace);
+            }
+        }
+        false
     }
 
     /// Row one: the nearest brace before the node on its line. Past another node, only a brace this round already
@@ -100,7 +122,7 @@ impl<'t> Repair<'_, 't> {
     fn last_brace_on_line(&mut self) -> bool {
         let before = self.nodes.get(..self.index).unwrap_or_default();
         let mut crossed = false;
-        for &node in before.iter().rev() {
+        for (k, &node) in before.iter().enumerate().rev() {
             if is_break(Some(node)) {
                 break;
             }
@@ -111,11 +133,15 @@ impl<'t> Repair<'_, 't> {
             let Some(brace) = text(node).rfind('{') else {
                 continue;
             };
-            return if crossed {
-                is_escaped(self.w, self.check, node, brace)
-            } else {
-                escape_at(self.w, self.check, node, brace)
-            };
+            if crossed {
+                return is_escaped(self.w, self.check, node, brace);
+            }
+            let placed = escape_at(self.w, self.check, node, brace);
+            // C2-W-088: the backslash of a line-start brace that reads on into the line's inline node gives no kind.
+            if placed && brace == 0 && (k == 0 || is_break(before.get(k - 1).copied())) {
+                self.check.text_braces.insert((id(node), 0));
+            }
+            return placed;
         }
         false
     }
