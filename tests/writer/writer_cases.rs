@@ -12,18 +12,7 @@ use holds::{Gate, Holds};
 use serde_json::Value;
 
 /// `(entry id, reason)` of the `write` and `format` clause cases.
-const HELD: Holds = &[
-    ("CC-3515", "carve#7973 carve-rs line, carve-rs#5792"),
-    ("CC-3517", "carve#7974 carve-rs line, carve-rs#5792"),
-    ("CC-3518", "carve#7960 carve-rs line, carve-rs#5792"),
-    ("CC-3521", "carve#7962 carve-rs line, carve-rs#5792"),
-    ("CC-3522", "carve#7961 sibling shape, carve-rs#5792"),
-    ("CC-3523", "carve#7962 carve-rs line, carve-rs#5792"),
-    ("CC-3525", "carve#7975 carve-rs line, carve-rs#5792"),
-    ("CC-3526", "carve#7975 carve-rs line, carve-rs#5792"),
-    ("CC-3527", "carve#7975 carve-rs line, carve-rs#5792"),
-    ("CC-3528", "carve#7976 carve-rs line, carve-rs#5792"),
-];
+const HELD: Holds = &[];
 
 /// `(example id, reason)` of the `write` examples.
 const EXAMPLES_HELD: Holds = &[];

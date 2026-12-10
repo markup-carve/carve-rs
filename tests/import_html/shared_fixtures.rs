@@ -242,10 +242,8 @@ fn loss_problems(expected: &Expected, imported: api::Imported) -> Vec<String> {
 
 /// Pinned fixtures whose expected bytes a later fix moved, as carve-js and carve main already have them. Each entry
 /// gives the bytes that replace the pinned `carve` and drops its losses; drop the entry once the fixture at the pin
-/// agrees. carve#7975 (carve#7998): the dash runs on the line that opened the table repair in the bulk candidate, so
-/// line one keeps its `|` escape, as in 0.2.0.
-const CORRECTED_AHEAD_OF_PIN: &[(&str, &str)] =
-    &[("test-gfm-7433b3af55", "\\| a | b\n\\| -\\-- | -\\-- |\n")];
+/// agrees.
+const CORRECTED_AHEAD_OF_PIN: &[(&str, &str)] = &[];
 
 fn check_case(case: &Case, format: ImportFormat) -> Vec<String> {
     if let Some((_, carve)) = CORRECTED_AHEAD_OF_PIN.iter().find(|(id, _)| *id == case.id) {
@@ -312,14 +310,6 @@ fn shared_html_import_cases() {
         .expect("fixture run");
 }
 
-/// `(format, fixture id, cause)`: fixtures the pinned manifest expects carve-rs to pass that wait for a carve-rs
-/// port; the gate fails once one passes, so the port drops its entry.
-const HELD_BEHIND_PIN: &[(&str, &str, &str)] = &[(
-    "gfm",
-    "test-gfm-7433b3af55",
-    "carve#7975 carve-rs line, carve-rs#5792",
-)];
-
 /// Holds of the pinned manifest that carve-rs passes ahead of the pin, with the carve PR that retires them. Once the
 /// pin carries that PR the id is no longer held, and the run asks to drop it here.
 const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
@@ -383,12 +373,6 @@ fn run_shared_import_cases() {
                     .iter()
                     .any(|(retired, _)| retired == id)
             })
-            .chain(
-                HELD_BEHIND_PIN
-                    .iter()
-                    .filter(|(format, _, _)| format == name)
-                    .map(|(_, id, _)| *id),
-            )
             .collect();
         let mut gate = Gate::by_id(&format!("shared {name} import"), &held);
         let mut seen = BTreeSet::new();
