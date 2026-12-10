@@ -52,6 +52,7 @@ mod markdown_frontmatter_6939;
 mod markdown_heading_break_fold_7078;
 mod markdown_heading_hash_whitespace_7078;
 mod markdown_import_batch_5589_5622;
+mod markdown_import_batch_5732_5735;
 mod markdown_lazy_html_7503;
 mod markdown_mark_runs_and_cells_7048;
 mod markdown_note_keys_depth_7491;
