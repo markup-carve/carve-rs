@@ -224,6 +224,14 @@ pub(super) fn record_capped<'t>(
     }
 }
 
+/// C2-I-118: a bracket construct the tree does not hold may open on the last bracket a capped reader pushed and run
+/// past its text, so its opener is recorded with the end of the text (carve-rs#5816).
+pub(super) fn record_unheld_capped<'t>(c: &mut Check<'t>, e: N<'t>, opener: usize) {
+    if text(e).as_bytes().get(opener) == Some(&b'[') {
+        c.capped.push((e, opener, text(e).len()));
+    }
+}
+
 /// C2-I-118: past the depth cap the reader pushes no more openers and reads the brackets behind them as text, so
 /// a construct opens on the last bracket it pushed. Its escape frees one entry and the next round reads the same
 /// construct one bracket later. Where the escape of such an opener is all a round asks, the escapes of every bare

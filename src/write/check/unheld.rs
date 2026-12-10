@@ -182,11 +182,7 @@ pub(super) fn report_unheld<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
             c.closers.remove(&(id(x.node), offset));
             c.constructs.push((x.node, offset));
             c.unheld.push((x.node, offset));
-            // C2-I-118: a bracket construct the tree does not hold may open on the last bracket a capped reader
-            // pushed and run past this text.
-            if text(x.node).as_bytes().get(offset) == Some(&b'[') {
-                c.capped.push((x.node, offset, text(x.node).len()));
-            }
+            super::match_nodes::record_unheld_capped(c, x.node, offset);
         }
     }
 }
