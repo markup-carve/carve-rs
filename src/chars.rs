@@ -70,12 +70,6 @@ pub fn is_control_or_format(c: char) -> bool {
     }
 }
 
-/// Space or tab.
-#[must_use]
-pub const fn is_blank(c: char) -> bool {
-    c == ' ' || c == '\t'
-}
-
 /// Whitespace in the sense of the preliminaries: space, tab or line break.
 #[must_use]
 pub const fn is_ws(c: char) -> bool {

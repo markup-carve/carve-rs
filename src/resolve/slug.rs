@@ -123,12 +123,6 @@ impl Taken {
         self.set.insert(id.to_string())
     }
 
-    /// True when `id` is taken.
-    #[must_use]
-    pub fn contains(&self, id: &str) -> bool {
-        self.set.contains(id)
-    }
-
     /// The id [`Taken::unique`] would give `base`, not reserved, with the
     /// suffix search state that taking it leaves.
     #[must_use]

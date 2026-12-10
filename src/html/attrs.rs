@@ -83,7 +83,6 @@ pub struct El<'a> {
 /// The render switches the filter reads.
 #[derive(Clone, Copy)]
 pub struct Filter<'p> {
-    pub roundtrip: bool,
     /// C2-H-161: the tokens of a URL list attribute meet the policy too.
     pub policy: Option<&'p crate::options::UrlPolicy>,
     pub id_prefix: &'p str,
@@ -460,7 +459,6 @@ mod tests {
         let el = El::new(Some(&a), Some("en"));
         assert_eq!(
             el.write(Filter {
-                roundtrip: false,
                 policy: None,
                 id_prefix: "",
             }),
@@ -481,7 +479,6 @@ mod tests {
         };
         assert_eq!(
             el.write(Filter {
-                roundtrip: false,
                 policy: None,
                 id_prefix: "",
             }),
@@ -501,7 +498,6 @@ mod tests {
         };
         assert_eq!(
             el.write(Filter {
-                roundtrip: false,
                 policy: None,
                 id_prefix: "",
             }),
@@ -517,7 +513,6 @@ mod tests {
         };
         assert_eq!(
             El::new(Some(&a), None).write(Filter {
-                roundtrip: true,
                 policy: None,
                 id_prefix: "",
             }),
@@ -525,7 +520,6 @@ mod tests {
         );
         assert_eq!(
             El::new(Some(&a), None).write(Filter {
-                roundtrip: false,
                 policy: None,
                 id_prefix: "",
             }),

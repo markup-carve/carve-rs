@@ -34,6 +34,7 @@ use std::collections::{HashMap, HashSet};
 
 /// Renders a resolved tree (C2-H-001).
 #[must_use]
+#[cfg(any(test, carve_internal))]
 pub fn render(doc: &Document<'_>, opts: &Options) -> String {
     let mut r = Renderer::new(doc, opts, &crate::STANDARD_SPELLER);
     r.document();
@@ -121,6 +122,7 @@ pub(crate) fn render_body_parts<'a>(
 /// degraded inline nodes. For a tree parsed from bytes, use
 /// [`render_with_losses_source_bytes`] (C2-B-218).
 #[must_use]
+#[cfg(any(test, carve_internal))]
 pub fn render_with_losses_source(
     doc: &Document<'_>,
     opts: &Options,
@@ -137,6 +139,7 @@ pub fn render_with_losses_source(
 /// C2-B-218: renders a tree parsed from the same byte source, retaining its
 /// original byte positions when a profile degrades inline nodes.
 #[must_use]
+#[cfg(any(test, carve_internal))]
 pub fn render_with_losses_source_bytes(
     doc: &Document<'_>,
     opts: &Options,
@@ -650,7 +653,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
     fn filter(&self) -> Filter<'r> {
         Filter {
-            roundtrip: self.opts.roundtrip,
             policy: Some(&self.opts.url_policy),
             id_prefix: &self.opts.id_prefix,
         }

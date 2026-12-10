@@ -86,6 +86,9 @@ where
 /// so the engine's own tests reach them. The published package has no
 /// `tests/`, so a downstream build sees only `api`, `export`, `profile` and
 /// `run_command_line`.
+/// The private form keeps `dead_code` on: CI's public-view clippy step fails on
+/// an engine function nothing in the library calls (test-only helpers are
+/// `#[cfg(any(test, carve_internal))]`).
 macro_rules! engine_modules {
     ($($(#[$attr:meta])* $name:ident;)*) => {$(
         $(#[$attr])*
@@ -94,7 +97,7 @@ macro_rules! engine_modules {
         pub mod $name;
         $(#[$attr])*
         #[cfg(not(carve_internal))]
-        #[allow(dead_code, unreachable_pub)]
+        #[allow(unreachable_pub)]
         mod $name;
     )*};
 }

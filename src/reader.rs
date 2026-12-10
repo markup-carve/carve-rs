@@ -591,6 +591,7 @@ fn envelope(
 
 /// C2-A-165: writes the accepted wire tree without dropping fields absent from the owned AST.
 #[must_use]
+#[cfg(any(test, carve_internal))]
 pub fn write_tree_json(tree: &ReadTree) -> String {
     crate::tree_number::to_string(&tree.wire)
 }

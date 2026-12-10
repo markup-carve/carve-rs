@@ -228,7 +228,6 @@ impl RenderContext<'_> {
         }
         element.style_after = style_after;
         element.write(Filter {
-            roundtrip: self.host.opts.roundtrip,
             policy: Some(&self.host.opts.url_policy),
             id_prefix: &self.host.opts.id_prefix,
         })
@@ -252,7 +251,6 @@ impl RenderContext<'_> {
             element.source_line = pos.map(|p| p.start_line);
         }
         element.write(Filter {
-            roundtrip: self.host.opts.roundtrip,
             policy: Some(&self.host.opts.url_policy),
             id_prefix: &self.host.opts.id_prefix,
         })
