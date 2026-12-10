@@ -35,3 +35,11 @@ fn an_entity_before_the_escaped_host_stays_decoded() {
         "& [www.xy\u{7f}\\\\+](http://www.xy%7F\\+)\n"
     );
 }
+
+#[test]
+fn an_escaped_ampersand_before_the_host_stays_literal() {
+    assert_eq!(
+        imported("\\&amp; www.xy\u{7f}\\+\n"),
+        "&amp; [www.xy\u{7f}\\\\+](http://www.xy%7F\\+)\n"
+    );
+}

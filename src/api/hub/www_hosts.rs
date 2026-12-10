@@ -57,7 +57,14 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
         }
         let spans = spans(read, start, raw.len());
         if !spans.is_empty() {
-            split(arena, node, raw, pos, &spans);
+            let escaped_prefix = read[..start]
+                .bytes()
+                .rev()
+                .take_while(|&b| b == b'\\')
+                .count()
+                % 2
+                == 1;
+            split(arena, node, raw, pos, &spans, escaped_prefix);
         }
     }
 }
@@ -152,6 +159,7 @@ fn split<'a>(
     text: &str,
     pos: Sourcepos,
     spans: &[(usize, usize)],
+    escaped_prefix: bool,
 ) {
     let line = pos.start.line;
     let column = |offset: usize| pos.start.column + offset;
@@ -159,7 +167,14 @@ fn split<'a>(
     let text_node = |from: usize, to: usize, preserve_escapes| {
         arena.alloc(
             comrak::nodes::Ast::new_with_sourcepos(
-                NodeValue::Text(decode_source(&text[from..to], preserve_escapes).into()),
+                NodeValue::Text(
+                    decode_source(
+                        &text[from..to],
+                        preserve_escapes,
+                        escaped_prefix && from == 0,
+                    )
+                    .into(),
+                ),
                 at(from, to),
             )
             .into(),
@@ -170,7 +185,7 @@ fn split<'a>(
         if done < from {
             node.insert_before(text_node(done, from, false));
         }
-        let span = decode_source(&text[from..to], true);
+        let span = decode_source(&text[from..to], true, escaped_prefix && from == 0);
         let link = arena.alloc(
             comrak::nodes::Ast::new_with_sourcepos(
                 NodeValue::Link(Box::new(NodeLink::new(
@@ -193,22 +208,25 @@ fn split<'a>(
 
 /// Comrak's text value decodes entities and punctuation escapes. A recovered
 /// link keeps authored backslashes so the writer can spell its label and URL.
-fn decode_source(raw: &str, preserve_escapes: bool) -> String {
+fn decode_source(raw: &str, preserve_escapes: bool, escaped_prefix: bool) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut at = 0;
     while let Some(ch) = raw.get(at..).and_then(|rest| rest.chars().next()) {
-        if ch == '&'
+        if ch == '\\'
+            && let Some(next) = raw.as_bytes().get(at + 1)
+            && next.is_ascii_punctuation()
+        {
+            if preserve_escapes {
+                out.push('\\');
+            }
+            out.push(char::from(*next));
+            at += 2;
+        } else if ch == '&'
+            && !(at == 0 && escaped_prefix)
             && let Some((decoded, end)) = super::character_reference(raw, at)
         {
             out.push_str(&decoded);
             at = end;
-        } else if ch == '\\'
-            && !preserve_escapes
-            && let Some(next) = raw.as_bytes().get(at + 1)
-            && next.is_ascii_punctuation()
-        {
-            out.push(char::from(*next));
-            at += 2;
         } else {
             out.push(ch);
             at += ch.len_utf8();
