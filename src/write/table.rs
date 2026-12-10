@@ -369,12 +369,10 @@ fn cell_marks(w: &mut Writer<'_>, cell: V<'_>) -> String {
     if valign.is_some() && vertical.is_empty() {
         lose(w, cell, Some("valign"));
     }
-    let horizontal = if !vertical.is_empty() && horizontal.is_empty() {
-        "?"
-    } else {
-        horizontal
-    };
-    [horizontal, vertical].concat()
+    match (horizontal, vertical) {
+        ("", v) if !v.is_empty() => ["?", v].concat(),
+        (h, v) => [h, v].concat(),
+    }
 }
 
 fn cell_prefix(w: &mut Writer<'_>, cell: V<'_>, bare: bool) -> String {
