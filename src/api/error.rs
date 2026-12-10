@@ -180,11 +180,11 @@ impl Error {
         match self {
             Self::ProseMirror {
                 pointer,
-                reason,
+                reason: ProseMirrorErrorReason::InvalidDocument,
                 message,
             } if pointer.is_empty() => Self::ProseMirror {
                 pointer: at.into(),
-                reason,
+                reason: ProseMirrorErrorReason::InvalidDocument,
                 message,
             },
             other => other,
@@ -337,7 +337,11 @@ impl Error {
     #[must_use]
     pub const fn category(&self) -> ErrorCategory {
         match self {
-            Self::Option { .. } => ErrorCategory::Usage,
+            Self::Option { .. }
+            | Self::ProseMirror {
+                reason: ProseMirrorErrorReason::InvalidMapping,
+                ..
+            } => ErrorCategory::Usage,
             Self::Input { .. } => ErrorCategory::InputInvalid,
             Self::Render { .. } | Self::Export { .. } | Self::Preservation { .. } => {
                 ErrorCategory::RenderLoss

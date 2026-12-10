@@ -8,8 +8,8 @@ use carve::api::prosemirror::{
     to_prosemirror,
 };
 use carve::api::{
-    Carve, Error, Options, ProseMirrorErrorReason, TreeErrorReason, TreeReadOptions, WriteOptions,
-    decode_tree,
+    Carve, Error, ErrorCategory, Options, ProseMirrorErrorReason, TreeErrorReason, TreeReadOptions,
+    WriteOptions, decode_tree,
 };
 use serde_json::json;
 
@@ -35,9 +35,28 @@ fn a_declared_mapping_names_attributes_it_drops() {
 fn malformed_mapping_uses_the_shared_error_and_reason() {
     let bad = json!({"nodes":{"badge":{"as":"div","class":"badge","ignoredAttributes":7}}});
     let error = Mapping::from_json(&bad).expect_err("invalid mapping");
+    assert_eq!(error.category(), ErrorCategory::Usage);
     assert!(matches!(error, Error::ProseMirror {
         pointer, reason: ProseMirrorErrorReason::InvalidMapping, ..
     } if pointer == "/nodes/badge"));
+}
+
+#[test]
+fn mapping_callback_failure_keeps_the_mapping_root_pointer() {
+    let to_tree: carve::api::prosemirror::ToTree =
+        Arc::new(|_, _| Err(Error::prosemirror_mapping("", "invalid callback mapping")));
+    let from_tree: carve::api::prosemirror::FromTree = Arc::new(|_, _| Ok(None));
+    let mut mapping = Mapping::default();
+    mapping
+        .nodes
+        .push(("bad".into(), Callback::new(to_tree, from_tree).into()));
+    let mut options = ProseMirrorOptions::default();
+    options.mapping = mapping;
+    let doc = json!({"type":"doc","content":[{"type":"bad"}]});
+    let error = from_prosemirror(&Carve::new(), &doc, &options).expect_err("mapping refusal");
+    assert!(matches!(error, Error::ProseMirror {
+        pointer, reason: ProseMirrorErrorReason::InvalidMapping, ..
+    } if pointer.is_empty()));
 }
 
 #[test]
