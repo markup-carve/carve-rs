@@ -2,7 +2,7 @@
 
 use super::layout::indent_html;
 use super::{
-    Diff, Kind, Step, align, block_marker, children, compatible, inside, kind, marker,
+    Diff, Kind, Source, Step, align, block_marker, children, compatible, inside, kind, marker,
     replace_text_element, with_inside,
 };
 use crate::api::Error;
@@ -21,8 +21,9 @@ static LEAD_PARAGRAPH: LazyLock<regex::Regex> =
 static PARAGRAPH_OPEN: LazyLock<regex::Regex> = LazyLock::new(|| fixed(r"^<p[\s>]"));
 static PARAGRAPH_TAG: LazyLock<regex::Regex> = LazyLock::new(|| fixed(r"^(<p\b[^>]*>)"));
 static ANY_PARAGRAPH: LazyLock<regex::Regex> = LazyLock::new(|| fixed(r"<p[\s>]"));
-static ITEM_HEAD: LazyLock<regex::Regex> =
+static TASK_HEAD: LazyLock<regex::Regex> =
     LazyLock::new(|| fixed(r"^<li\b[^>]*>(?:<input\b[^>]*>)?\s*(<p\b[^>]*>)?"));
+static ITEM_HEAD: LazyLock<regex::Regex> = LazyLock::new(|| fixed(r"^<li\b[^>]*>\s*(<p\b[^>]*>)?"));
 static TERM: LazyLock<regex::Regex> = LazyLock::new(|| fixed(r"(?s)<dt\b[^>]*>.*?</dt>"));
 static DESCRIPTION: LazyLock<regex::Regex> = LazyLock::new(|| fixed(r"(?s)<dd\b[^>]*>.*?</dd>"));
 
@@ -35,11 +36,14 @@ struct Opening<'h> {
 }
 
 impl<'h> Opening<'h> {
-    fn read(html: &'h str) -> Option<Self> {
+    /// Only a task item opens with a checkbox; raw HTML in an ordinary item is content (DR-036).
+    fn read(html: &'h str, task: bool) -> Option<Self> {
         let found = ITEM_OPEN.captures(html)?;
         let open = found.get(0)?.as_str();
         let tag = found.get(1)?.as_str();
-        let control = CONTROL.find(&html[open.len()..]).map(|m| m.as_str());
+        let control = task
+            .then(|| CONTROL.find(&html[open.len()..]).map(|m| m.as_str()))
+            .flatten();
         let rest = &html[open.len() + control.map_or(0, str::len)..];
         Some(Self {
             open,
@@ -107,8 +111,13 @@ fn definition_inlines(node: &Value) -> Option<&[Value]> {
     }
 }
 
-fn replace_item_text(html: &str, body: &str) -> String {
-    let Some(head) = ITEM_HEAD.captures(html) else {
+fn is_task(item: &Value) -> bool {
+    item.get("task").is_some_and(|task| !task.is_null())
+}
+
+fn replace_item_text(html: &str, body: &str, task: bool) -> String {
+    let head = if task { &TASK_HEAD } else { &ITEM_HEAD };
+    let Some(head) = head.captures(html) else {
         return replace_text_element(html, body);
     };
     let start = head.get(0).map_or(0, |m| m.end());
@@ -136,10 +145,10 @@ impl Diff<'_> {
         out
     }
 
-    fn list_item(&self, list: &Value, item: &Value, deleted: bool) -> Result<String, Error> {
+    fn list_item(&self, list: &Value, item: &Value, source: Source) -> Result<String, Error> {
         let one = only_child(list, item);
-        let mut html = self.fragment(if deleted { self.old } else { self.next }, &one, deleted)?;
-        if deleted {
+        let mut html = self.source_fragment(source, &one)?;
+        if source == Source::Deleted {
             html = self.old_tasks.restore(item, html);
         }
         let (Some(start), Some(end)) = (html.find("<li"), html.rfind("</li>")) else {
@@ -186,25 +195,32 @@ impl Diff<'_> {
     }
 
     fn list_item_step(&self, a: &Value, b: &Value, step: Step<'_>) -> Result<String, Error> {
+        let step = self.settled(step, |source, item| {
+            self.list_item(if source == Source::Next { b } else { a }, item, source)
+        })?;
         match (step.kind, step.old, step.next) {
             (Kind::Old, Some(old), _) => {
-                let html = self.list_item(a, old, true)?;
-                self.marked_blocks(Kind::Old, children(old), &html)
+                let html = self.list_item(a, old, Source::Deleted)?;
+                self.marked_blocks(Kind::Old, children(old), is_task(old), &html)
             }
             (Kind::New, _, Some(next)) => {
-                let html = self.list_item(b, next, false)?;
-                self.marked_blocks(Kind::New, children(next), &html)
+                let html = self.list_item(b, next, Source::Next)?;
+                self.marked_blocks(Kind::New, children(next), is_task(next), &html)
             }
-            (Kind::Same, _, Some(next)) => self.list_item(b, next, false),
+            (Kind::Same, _, Some(next)) => self.list_item(b, next, Source::Next),
             (Kind::Pair, Some(old), Some(next)) => {
-                let html = self.list_item(b, next, false)?;
+                let html = self.list_item(b, next, Source::Next)?;
                 match (item_text(old), item_text(next)) {
                     (Some(left), Some(right))
                         if children(old).len() == 1 && children(next).len() == 1 =>
                     {
-                        Ok(replace_item_text(&html, &self.inlines(left, right)?))
+                        Ok(replace_item_text(
+                            &html,
+                            &self.inlines(left, right)?,
+                            is_task(next),
+                        ))
                     }
-                    _ => self.nested_blocks(children(old), children(next), &html),
+                    _ => self.nested_blocks(children(old), children(next), is_task(next), &html),
                 }
             }
             _ => Ok(String::new()),
@@ -213,8 +229,14 @@ impl Diff<'_> {
 
     /// The blocks of an item or description as render lays them out: the first paragraph on the
     /// opening line when render puts it there, the other blocks one step in, the closing tag on its own line.
-    fn nested_blocks(&self, a: &[Value], b: &[Value], next_html: &str) -> Result<String, Error> {
-        let Some(opening) = Opening::read(next_html) else {
+    fn nested_blocks(
+        &self,
+        a: &[Value],
+        b: &[Value],
+        task: bool,
+        next_html: &str,
+    ) -> Result<String, Error> {
+        let Some(opening) = Opening::read(next_html, task) else {
             return Ok(next_html.to_string());
         };
         let (mut first, mut rest) = self.with_inner(|| {
@@ -313,8 +335,14 @@ impl Diff<'_> {
     }
 
     /// A whole inserted or deleted item or description, marked block by block in render's layout (carve#7966).
-    fn marked_blocks(&self, side: Kind, blocks: &[Value], html: &str) -> Result<String, Error> {
-        let Some(opening) = Opening::read(html) else {
+    fn marked_blocks(
+        &self,
+        side: Kind,
+        blocks: &[Value],
+        task: bool,
+        html: &str,
+    ) -> Result<String, Error> {
+        let Some(opening) = Opening::read(html, task) else {
             return Ok(marked_whole(html, side));
         };
         let deleted = side == Kind::Old;
@@ -353,11 +381,11 @@ impl Diff<'_> {
         &self,
         list: &Value,
         item: &Value,
-        deleted: bool,
+        source: Source,
     ) -> Result<String, Error> {
         let one = only_child(list, item);
-        let mut html = self.fragment(if deleted { self.old } else { self.next }, &one, deleted)?;
-        if deleted {
+        let mut html = self.source_fragment(source, &one)?;
+        if source == Source::Deleted {
             html = self.old_tasks.restore(item, html);
         }
         let element = match kind(item) {
@@ -376,14 +404,19 @@ impl Diff<'_> {
         let html = self.fragment(self.next, b, false)?;
         let mut parts = Vec::new();
         for step in align(children(a), children(b), Some(compatible)) {
+            let step = self.settled(step, |source, element| {
+                self.definition_element(if source == Source::Next { b } else { a }, element, source)
+            })?;
             let written = match (step.kind, step.old, step.next) {
-                (Kind::Same, _, Some(next)) => vec![self.definition_element(b, next, false)?],
+                (Kind::Same, _, Some(next)) => {
+                    vec![self.definition_element(b, next, Source::Next)?]
+                }
                 (Kind::Old, Some(old), _) => {
-                    let html = self.definition_element(a, old, true)?;
+                    let html = self.definition_element(a, old, Source::Deleted)?;
                     vec![self.whole_definition(Kind::Old, old, &html)?]
                 }
                 (Kind::New, _, Some(next)) => {
-                    let html = self.definition_element(b, next, false)?;
+                    let html = self.definition_element(b, next, Source::Next)?;
                     vec![self.whole_definition(Kind::New, next, &html)?]
                 }
                 (Kind::Pair, Some(old), Some(next)) => self.paired_definition(a, b, old, next)?,
@@ -396,7 +429,7 @@ impl Diff<'_> {
 
     fn whole_definition(&self, side: Kind, node: &Value, html: &str) -> Result<String, Error> {
         if kind(node) == "definition_description" {
-            self.marked_blocks(side, children(node), html)
+            self.marked_blocks(side, children(node), false, html)
         } else {
             Ok(marked_whole(html, side))
         }
@@ -409,7 +442,7 @@ impl Diff<'_> {
         old: &Value,
         next: &Value,
     ) -> Result<Vec<String>, Error> {
-        let next_html = self.definition_element(b, next, false)?;
+        let next_html = self.definition_element(b, next, Source::Next)?;
         if let (Some(left), Some(right)) = (definition_inlines(old), definition_inlines(next))
             && !ANY_PARAGRAPH.is_match(&next_html)
         {
@@ -419,10 +452,11 @@ impl Diff<'_> {
             return Ok(vec![self.nested_blocks(
                 children(old),
                 children(next),
+                false,
                 &next_html,
             )?]);
         }
-        let old_html = self.definition_element(a, old, true)?;
+        let old_html = self.definition_element(a, old, Source::Deleted)?;
         Ok(vec![
             marked_whole(&old_html, Kind::Old),
             marked_whole(&next_html, Kind::New),

@@ -1,0 +1,93 @@
+//! Every staged renderDiff case of the shared corpus (spec-conformance/diff-render.json).
+
+use carve::api::{self, Options};
+use carve::options::Profile;
+use serde_json::Value;
+
+fn options(case: &Value) -> Options {
+    let mut opts = Options::default();
+    if let Some(name) = case.pointer("/options/profile").and_then(Value::as_str) {
+        opts.profile = Profile::from_name(name).unwrap();
+    }
+    if let Some(raw) = case.pointer("/options/rawHtml").and_then(Value::as_bool) {
+        opts.raw_html = raw;
+    }
+    opts
+}
+
+#[test]
+fn every_staged_diff_render_case_passes() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/spec-conformance/diff-render.json"
+    );
+    let corpus: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let mut failures = Vec::new();
+    for case in corpus["cases"].as_array().unwrap() {
+        let id = case["id"].as_str().unwrap();
+        let known = [
+            "options", "id", "summary", "clauses", "before", "after", "expected",
+        ];
+        assert!(
+            case.as_object()
+                .unwrap()
+                .keys()
+                .all(|k| known.contains(&k.as_str())),
+            "{id}: unknown case field"
+        );
+        for key in case["options"].as_object().unwrap().keys() {
+            assert!(
+                matches!(key.as_str(), "profile" | "rawHtml"),
+                "{id}: option {key}"
+            );
+        }
+        let opts = options(case);
+        let old = api::parse(case["before"].as_str().unwrap(), &opts).unwrap();
+        let next = api::parse(case["after"].as_str().unwrap(), &opts).unwrap();
+        let actual = api::render_diff(&old, &next, &opts).unwrap();
+        if actual != case["expected"]["html"].as_str().unwrap() {
+            failures.push(format!("{id}:\n{actual}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+fn diff(before: &str, after: &str, opts: &Options) -> String {
+    let old = api::parse(before, opts).unwrap();
+    let next = api::parse(after, opts).unwrap();
+    api::render_diff(&old, &next, opts).unwrap()
+}
+
+#[test]
+fn degraded_blocks_resolve_against_the_authored_definitions() {
+    let mut opts = Options::default();
+    opts.profile = Profile::Comment;
+    assert_eq!(
+        diff("[a]: /url\n\nSee [a].\n", "[a]: /url\n\nSee [a]!\n", &opts),
+        "<p>See <a href=\"/url\" rel=\"nofollow ugc\">a</a><del class=\"carve-diff\">.</del><ins class=\"carve-diff\">!</ins></p>",
+    );
+}
+
+#[test]
+fn a_changed_definition_attribute_marks_the_anchored_use() {
+    assert_eq!(
+        diff(
+            "{.c}\n[a]: /url\n\nA [text][a] b\n",
+            "[a]: /url\n\nA [text][a] b\n",
+            &Options::default()
+        ),
+        "<p>A <del class=\"carve-diff\"><a href=\"/url\" class=\"c\">text</a></del><ins class=\"carve-diff\"><a href=\"/url\">text</a></ins> b</p>",
+    );
+}
+
+#[test]
+fn a_fragment_keeps_the_abbreviation_definitions() {
+    assert_eq!(
+        diff(
+            "Old.\n\n*[HTML]: Hyper\n",
+            "HTML here.\n\n*[HTML]: Hyper\n",
+            &Options::default()
+        ),
+        "<p><ins class=\"carve-diff\"><abbr title=\"Hyper\">HTML</abbr></ins><del class=\"carve-diff\">Old</del><ins class=\"carve-diff\"> here</ins>.</p>",
+    );
+}
