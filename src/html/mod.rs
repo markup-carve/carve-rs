@@ -744,35 +744,58 @@ impl<'r, 'a> Renderer<'r, 'a> {
         {
             return;
         }
+        if let Some(facts) = crate::resolve::fragment::current() {
+            self.fragment_targets(&facts);
+            return;
+        }
         let quotes = self
             .opts
             .smart_typography
             .then(|| self.hook.and_then(|h| h.quotes()))
             .flatten();
-        // C2-H-219: a diff fragment reads the targets of its whole tree.
-        let texts = crate::resolve::fragment::with_target_texts(|seeded| seeded.map(<[_]>::to_vec))
-            .unwrap_or_else(|| {
-                target_texts(&self.order, self.opts, quotes, self.opts.smart_typography)
-            });
-        for (id, text, title) in texts {
-            if self.opts.xref_display {
-                if let Entry::Vacant(slot) = self.xref_text.entry(id.clone()) {
-                    if let Some(title) = title {
-                        let full = if title.is_empty() {
-                            text.clone()
-                        } else {
-                            format!("{text}: {title}")
-                        };
-                        self.xref_forms
-                            .insert(id, (esc::text_str(&title), esc::text_str(&full)));
-                    }
-                    slot.insert(esc::text_str(&text));
-                }
-            } else {
-                self.xref_text
-                    .entry(id)
-                    .or_insert_with(|| esc::text_str(&text));
+        for (id, text, title) in
+            target_texts(&self.order, self.opts, quotes, self.opts.smart_typography)
+        {
+            self.add_target(id, &text, title);
+        }
+    }
+
+    /// C2-H-219: a diff fragment reads the targets its cross-references name from its whole tree.
+    fn fragment_targets(&mut self, facts: &crate::resolve::fragment::Facts) {
+        let ids: Vec<String> = self
+            .order
+            .visits
+            .iter()
+            .filter_map(|v| match v.node {
+                Node::Xref(x) => x.href.map(|href| href.strip_prefix('#').unwrap_or(href).to_string()),
+                _ => None,
+            })
+            .collect();
+        for id in ids {
+            if let Some((text, title)) = facts.target_text(&id) {
+                self.add_target(id, text, title.clone());
             }
+        }
+    }
+
+    fn add_target(&mut self, id: String, text: &str, title: Option<String>) {
+        if self.opts.xref_display {
+            if let Entry::Vacant(slot) = self.xref_text.entry(id.clone()) {
+                if let Some(title) = title {
+                    let full = if title.is_empty() {
+                        text.to_string()
+                    } else {
+                        format!("{text}: {title}")
+                    };
+                    self.xref_forms
+                        .insert(id, (esc::text_str(&title), esc::text_str(&full)));
+                }
+                slot.insert(esc::text_str(text));
+            }
+        } else {
+            self.xref_text
+                .entry(id)
+                .or_insert_with(|| esc::text_str(text));
         }
     }
 

@@ -223,7 +223,7 @@ fn compute<'a>(
     let (ids, needs) = heading_ids(&all, &order, opts.heading_ids, &mut res, arena, dups);
     let captions = caption_numbers(&order, opts, &mut res);
     fragment::renumber(&order, opts, &mut res);
-    let mut index = Index::new(doc, &order, &ids, &captions, needs, arena);
+    let mut index = Index::new(doc, &order, &ids, &captions, needs);
     index.files = files;
     for n in all {
         index.reference(n, &mut res, arena);
@@ -596,6 +596,8 @@ struct Index<'a, 'f> {
     heading_ids: Vec<&'a str>,
     heading_by_text: HashMap<String, usize>,
     targets: HashMap<String, &'a str>,
+    /// The facts of the whole tree of a diff fragment, read in place of the tables above.
+    facts: Option<std::rc::Rc<fragment::Facts>>,
 }
 
 impl<'a> Index<'a, '_> {
@@ -605,7 +607,6 @@ impl<'a> Index<'a, '_> {
         ids: &AddrMap<usize, &'a str>,
         owners: &AddrSet<usize>,
         needs: Needs,
-        arena: &'a Arena,
     ) -> Self {
         let mut links = HashMap::new();
         let mut abbrs = HashMap::new();
@@ -620,11 +621,10 @@ impl<'a> Index<'a, '_> {
                 _ => {}
             }
         }
-        let (heading_ids, heading_by_text, targets) = if needs.headings || needs.targets {
-            fragment::lookups_of(arena).unwrap_or_else(|| lookups(order, ids, owners, needs))
-        } else {
-            lookups(order, ids, owners, needs)
-        };
+        // C2-H-219: a diff fragment looks its targets up in the facts of its whole tree.
+        let facts = fragment::current();
+        let own = if facts.is_some() { Needs::default() } else { needs };
+        let (heading_ids, heading_by_text, targets) = lookups(order, ids, owners, own);
         Index {
             files: None,
             links,
@@ -632,6 +632,7 @@ impl<'a> Index<'a, '_> {
             heading_ids,
             heading_by_text,
             targets,
+            facts,
         }
     }
 
@@ -655,7 +656,12 @@ impl<'a> Index<'a, '_> {
                 }
             }
             Node::Xref(x) => {
-                if let Some(id) = self.targets.get(&nfc(x.key)) {
+                let key = nfc(x.key);
+                let id = match &self.facts {
+                    Some(facts) => facts.target(&key),
+                    None => self.targets.get(&key).copied(),
+                };
+                if let Some(id) = id {
                     res.insert(a, Res::Href(arena.str(&format!("#{id}"))));
                 }
             }
@@ -682,9 +688,10 @@ impl<'a> Index<'a, '_> {
         }
     }
 
-    fn heading_target(&self, key: &str, arena: &Arena) -> Option<&'a str> {
+    fn heading_target(&self, key: &str, arena: &'a Arena) -> Option<&'a str> {
         // The key is parsed as inline content only to look it up, so without a heading nothing is read.
-        if self.heading_by_text.is_empty() {
+        let any = self.facts.as_ref().map_or(!self.heading_by_text.is_empty(), |f| f.has_headings());
+        if !any {
             return None;
         }
         let plain_key = if key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b' ') {
@@ -694,6 +701,9 @@ impl<'a> Index<'a, '_> {
         };
         if plain_key.is_empty() {
             return None;
+        }
+        if let Some(facts) = &self.facts {
+            return facts.heading(plain_key.as_ref()).map(|id| arena.str(id));
         }
         self.heading_by_text
             .get(plain_key.as_ref())

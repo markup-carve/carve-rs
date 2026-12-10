@@ -202,3 +202,40 @@ $$`x`
 </ul>"#
     );
 }
+
+fn without_positions(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.remove("pos");
+            map.values_mut().for_each(without_positions);
+        }
+        Value::Array(items) => items.iter_mut().for_each(without_positions),
+        _ => {}
+    }
+}
+
+fn positionless(src: &str) -> api::Tree {
+    let mut value: Value = serde_json::from_str(&api::encode_tree(
+        &api::parse(src, &Options::default()).unwrap(),
+    ))
+    .unwrap();
+    without_positions(&mut value);
+    api::decode_tree(&value.to_string(), &api::TreeReadOptions::default()).unwrap()
+}
+
+#[test]
+fn a_tree_without_positions_keeps_its_document_numbers() {
+    let before = "{#e1}\n$$`x`\n^ Equation #: A\n\nP\n";
+    let after = "{#e1}\n$$`x`\n^ Equation #: A\n\n{#e2}\n$$`y`\n^ Equation #: B\n\nSee </#e2>.\n";
+    let html = api::render_diff(
+        &positionless(before),
+        &positionless(after),
+        &Options::default(),
+    )
+    .unwrap();
+    assert!(
+        html.contains("<figcaption>Equation 2: B</figcaption>"),
+        "{html}"
+    );
+    assert!(html.contains("<a href=\"#e2\">Equation 2</a>"), "{html}");
+}
