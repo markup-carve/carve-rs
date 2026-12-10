@@ -19,6 +19,7 @@ type MediaQueues = HashMap<(String, String, String), VecDeque<usize>>;
 pub(super) struct Evidence {
     media: Vec<Media>,
     definitions: Vec<Definition>,
+    colliding_keys: HashSet<String>,
     /// The labels of the note definitions in source order.
     pub(super) notes: Vec<String>,
     /// The top-level blocks that hold a note definition, each once.
@@ -158,9 +159,10 @@ pub(super) fn collect<'a>(
     if gfm {
         evidence.notes = note_labels(noted.unwrap_or(root), &lines);
     }
-    let (definitions, assessed) = sets.scan(&lines, gfm);
+    let (definitions, assessed, colliding_keys) = sets.scan(&lines, gfm);
     evidence.definitions = definitions;
     evidence.assessed = assessed;
+    evidence.colliding_keys = colliding_keys;
     if let Some(noted) = noted {
         evidence.note_blocks = note_blocks(noted, &lines);
     }
@@ -336,16 +338,17 @@ fn unquoted(depth: usize, raw: &str) -> Cow<'_, str> {
 fn resolve_reference_keys(evidence: &mut Evidence) {
     let mut keys = HashMap::new();
     for definition in &evidence.definitions {
-        keys.entry(label_key(&unescape(&definition.key)))
-            .or_insert(definition);
+        let key = label_key(&unescape(&definition.key));
+        keys.entry(key).or_insert(definition);
     }
     for entry in &mut evidence.media {
         if let Some(key) = entry.key.as_ref()
-            && let Some(&definition) = keys.get(&label_key(&unescape(key)))
+            && let decoded = label_key(&unescape(key))
+            && let Some(&definition) = keys.get(&decoded)
         {
             // The authored GFM label may select a different definition whose
             // decoded key collides with this Carve key. Keep that link inline.
-            if entry.href != definition.href {
+            if evidence.colliding_keys.contains(&decoded) && entry.href != definition.href {
                 entry.key = None;
                 entry.form = None;
                 continue;
@@ -370,10 +373,15 @@ fn scan_definitions(
     text_lines: &HashSet<usize>,
     literal_lines: &HashSet<usize>,
     gfm: bool,
-) -> (Vec<Definition>, Vec<(usize, usize, String)>) {
+) -> (
+    Vec<Definition>,
+    Vec<(usize, usize, String)>,
+    HashSet<String>,
+) {
     let mut definitions = Vec::new();
     let mut assessed = Vec::new();
     let mut seen = HashSet::new();
+    let mut colliding_keys = HashSet::new();
     let mut open = false;
     let mut at = 0;
     while let Some(&raw) = lines.get(at) {
@@ -408,11 +416,14 @@ fn scan_definitions(
             definition.href.clone(),
         ));
         at += definition.source.lines().count().saturating_sub(1);
-        if seen.insert(case_fold(&definition.key)) {
+        let folded = case_fold(&definition.key);
+        if seen.insert(folded.clone()) {
             definitions.push(definition);
+        } else {
+            colliding_keys.insert(label_key(&unescape(&definition.key)));
         }
     }
-    (definitions, assessed)
+    (definitions, assessed, colliding_keys)
 }
 
 /// `text` after the quote, list and note markers that open it. `CommonMark` reads

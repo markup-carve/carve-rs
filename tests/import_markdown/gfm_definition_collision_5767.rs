@@ -1,17 +1,11 @@
 //! Distinct GFM labels can decode to the same Carve reference key.
 
-use carve::api::json::call;
-use serde_json::{Value, json};
+use carve::api::{self, ImportFormat, ImportOptions};
 
 fn imported(input: &str) -> String {
-    let result: Value = serde_json::from_str(&call(
-        &json!({"call": "importDocument", "from": "gfm", "source": input}).to_string(),
-    ))
-    .expect("JSON response");
-    result["ok"]["source"]
-        .as_str()
-        .expect("Carve source")
-        .to_owned()
+    api::import_document(input, &ImportOptions::new(ImportFormat::Gfm))
+        .expect("GFM import")
+        .source
 }
 
 #[test]

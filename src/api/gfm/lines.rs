@@ -46,7 +46,11 @@ impl LineSets {
         &self,
         lines: &[&str],
         gfm: bool,
-    ) -> (Vec<Definition>, Vec<(usize, usize, String)>) {
+    ) -> (
+        Vec<Definition>,
+        Vec<(usize, usize, String)>,
+        HashSet<String>,
+    ) {
         scan_definitions(lines, &self.code, &self.text, &self.literal, gfm)
     }
 }
@@ -58,7 +62,7 @@ pub(in crate::api) fn definition_labels(root: Node<'_>, source: &str) -> Vec<(us
     let starts: Vec<usize> = std::iter::once(0)
         .chain(source.match_indices('\n').map(|(at, _)| at + 1))
         .collect();
-    let (_, assessed) = LineSets::of(root, &lines).scan(&lines, true);
+    let (_, assessed, _) = LineSets::of(root, &lines).scan(&lines, true);
     assessed
         .into_iter()
         .filter_map(|(line, column, _)| {
