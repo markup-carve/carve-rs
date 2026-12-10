@@ -330,3 +330,38 @@ fn ambiguous_edited_siblings_keep_only_the_parent_pointer() {
         Some("/content/0")
     );
 }
+
+#[test]
+fn callback_keeps_pointer_named_data_in_extension_payloads() {
+    let to_tree: carve::api::prosemirror::ToTree = Arc::new(|node, ctx| {
+        let children = ctx.blocks(node.content.as_deref().unwrap_or(&[]))?;
+        let Some(ast::Node::BlockExtension(extension)) = children.first() else {
+            panic!("expected extension child");
+        };
+        let pointer = extension
+            .payload
+            .as_ref()
+            .and_then(|items| items.first())
+            .and_then(|item| item.value.get("$pointer"))
+            .and_then(|value| value.as_str());
+        assert_eq!(pointer, Some("user-value"));
+        Ok(ast::Node::Div(Box::default()))
+    });
+    let from_tree: carve::api::prosemirror::FromTree = Arc::new(|_, _| Ok(None));
+    let mut mapping = Mapping::default();
+    mapping.nodes.push((
+        "payloadHost".into(),
+        Callback::new(to_tree, from_tree).into(),
+    ));
+    let mut options = ProseMirrorOptions::default();
+    options.mapping = mapping;
+    let doc = json!({"type":"doc","content":[{"type":"payloadHost","content":[
+        {"type":"carveBlock","attrs":{"carve":{
+            "type":"block_extension","name":"x.sample","version":"1",
+            "children":[],"fallback":[],"payload":[{"format":"application/json","value":{
+                "type":"item","$pointer":"user-value"
+            }}]
+        }}}
+    ]}]});
+    from_prosemirror(&Carve::new(), &doc, &options).expect("preserve payload data");
+}

@@ -20,7 +20,7 @@ pub(super) fn pm_to_value(node: &PmNode) -> Result<Value, Error> {
 }
 
 pub(super) fn pm_from_map(node: &Map<String, Value>) -> Result<PmNode, Error> {
-    pm_from_value(Value::Object(node.clone()))
+    pm_from_value(node.clone().into())
 }
 
 pub(super) fn pm_to_map(node: &PmNode) -> Result<Map<String, Value>, Error> {
@@ -41,17 +41,52 @@ pub(super) fn ast_from_value(value: Value) -> Result<ast::Node, Error> {
 }
 
 fn strip_editor_pointer(value: &mut Value) {
-    if let Some(map) = value.as_object_mut() {
-        if map.get("type").and_then(|tag| tag.as_str()).is_some() {
-            map.remove("$pointer");
+    let Some(node) = value.as_object_mut() else {
+        return;
+    };
+    node.remove("$pointer");
+    for key in [
+        "children",
+        "caption",
+        "title",
+        "short",
+        "prefix",
+        "suffix",
+        "fallback",
+        "base",
+        "annotation",
+        "columns",
+        "pairs",
+        "longDescription",
+    ] {
+        if let Some(children) = node.get_mut(key) {
+            strip_nodes(children);
         }
-        for child in map.values_mut() {
-            strip_editor_pointer(child);
+    }
+    if let Some(slots) = node
+        .get_mut("slots")
+        .and_then(|value| value.as_object_mut())
+    {
+        for children in slots.values_mut() {
+            strip_nodes(children);
         }
-    } else if let Some(children) = value.as_array_mut() {
+    }
+    if let Some(locator) = node
+        .get_mut("locator")
+        .and_then(|value| value.as_object_mut())
+        && let Some(children) = locator.get_mut("children")
+    {
+        strip_nodes(children);
+    }
+}
+
+fn strip_nodes(value: &mut Value) {
+    if let Some(children) = value.as_array_mut() {
         for child in children {
             strip_editor_pointer(child);
         }
+    } else if value.as_object().is_some() {
+        strip_editor_pointer(value);
     }
 }
 
