@@ -20,7 +20,7 @@ impl From<serde_json::Value> for Value {
                     .collect();
                 // Sorted already unless a dependency turns on `preserve_order`.
                 entries.sort_by(|(a, _), (b, _)| a.as_str().cmp(b.as_str()));
-                Self::Object(Map(entries))
+                Self::Object(Map::from_entries(entries))
             }
         }
     }

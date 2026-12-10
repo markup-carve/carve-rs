@@ -5,7 +5,7 @@ use super::node::{N, id, ty};
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::V;
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 /// C2-L-020: where one continuation row broke the content of a cell.
 #[derive(Debug, Clone, PartialEq)]
@@ -175,13 +175,13 @@ pub struct Writer<'t> {
     /// A bracket kind reported in this group's kind pass; its potential openers survive pruning.
     pub bracket_kind_reported: bool,
     /// Potential openers placed by a reported kind in the current group.
-    pub reported_openers: HashSet<(usize, usize)>,
+    pub reported_openers: AddrSet<(usize, usize)>,
     /// C2-W-088, C2-W-091: star escapes of a reported `*` kind outside a reference block, which the prune keeps.
-    pub reported_stars: HashSet<(usize, usize)>,
+    pub reported_stars: AddrSet<(usize, usize)>,
     /// Trials kept before later repairs that may become idle once the group settles.
     pub kept_trials: Vec<(N<'t>, usize)>,
     /// Notes beside a text `^[` that Stage B repairs by its C2-W-125 rows in every round of the group.
-    pub table_notes: HashSet<usize>,
+    pub table_notes: AddrSet<usize>,
     /// No text of a JSON tree holds a C2-W-146 mark byte, so no group asks for a pair escape.
     pub no_mark_text: bool,
     /// C2-W-088, C2-W-005: true while a group whose closer repairs gave no kind lost a node is written again with them.
@@ -247,16 +247,16 @@ pub struct Writer<'t> {
     /// C2-W-088: the rounds report the constructs behind a comparison's stop.
     pub report_behind: bool,
     /// The references a verbatim trial writes from the tree.
-    pub tree_ref_ids: HashSet<usize>,
+    pub tree_ref_ids: AddrSet<usize>,
     /// The last write of a group that keeps a loss: the bare pairs that cannot pair take their braced form.
     pub strict_pairs: bool,
     /// Emptied child lists, reused by the inline writes so a nested mark allocates none.
     pub kid_lists: Vec<Vec<N<'t>>>,
     /// While a written map is built, the spelling of each inline node by id and flags, so a level reuses the write
     /// of the level above instead of writing its subtree again (carve-rs#5718).
-    pub inline_spellings: Option<HashMap<(usize, u32), String>>,
+    pub inline_spellings: Option<AddrMap<(usize, u32), String>>,
     /// The nodes whose spellings the map visits; only those are recorded.
-    pub spelling_ids: HashSet<usize>,
+    pub spelling_ids: AddrSet<usize>,
     /// C2-I-118: the escapes the comparison placed at once behind capped openers, in the order the rounds would
     /// place them.
     pub capped_runs: Vec<(N<'t>, usize)>,
@@ -265,7 +265,7 @@ pub struct Writer<'t> {
     /// C2-W-088: the source the tree was read from, for the authored-block fallback; `None` without one.
     pub authored: Option<String>,
     /// C2-W-088: the leaf blocks written with their authored content while that fallback tries them.
-    pub authored_leaves: HashMap<usize, String>,
+    pub authored_leaves: AddrMap<usize, String>,
     /// A source-backed paragraph whose authored spelling passed the early readback.
     pub authored_counter_settled: bool,
     /// C2-W-088: the kind rescue of the last group, waiting for its authored-block fallback (carve#7879).
@@ -347,10 +347,10 @@ impl<'t> Writer<'t> {
             open_colons: crate::hash::AddrSet::default(),
             kind_escapes: true,
             bracket_kind_reported: false,
-            reported_openers: HashSet::new(),
-            reported_stars: HashSet::new(),
+            reported_openers: AddrSet::default(),
+            reported_stars: AddrSet::default(),
             kept_trials: Vec::new(),
-            table_notes: HashSet::new(),
+            table_notes: AddrSet::default(),
             no_mark_text: false,
             closer_kinds: false,
             whole_trials: false,
@@ -385,16 +385,16 @@ impl<'t> Writer<'t> {
             unknown_alts: AddrSet::default(),
             unknown_srcs: AddrSet::default(),
             tree_refs: false,
-            tree_ref_ids: HashSet::new(),
+            tree_ref_ids: AddrSet::default(),
             report_behind: false,
             strict_pairs: false,
             kid_lists: Vec::new(),
             inline_spellings: None,
-            spelling_ids: HashSet::new(),
+            spelling_ids: AddrSet::default(),
             capped_runs: Vec::new(),
             group_ids: std::cell::RefCell::default(),
             authored: None,
-            authored_leaves: HashMap::new(),
+            authored_leaves: AddrMap::default(),
             authored_counter_settled: false,
             deferred_kind_rescue: None,
             collapsed_reads: AddrMap::default(),

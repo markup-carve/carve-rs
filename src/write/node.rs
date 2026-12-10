@@ -10,6 +10,12 @@ use serde_json::Value;
 use std::borrow::Cow;
 use std::sync::OnceLock;
 
+#[path = "node_basic.rs"]
+mod basic;
+pub use basic::{children, id, is, kind, same_type, ty, written_inlines};
+#[path = "node_access.rs"]
+mod access;
+pub use access::{list, s, text};
 #[path = "node_fields.rs"]
 mod fields;
 #[path = "node_lists.rs"]
@@ -19,118 +25,6 @@ mod scalars;
 pub use fields::{has, marker, marker_start, task, task_mark, width};
 
 pub type N<'t> = V<'t>;
-
-/// The identity of a node: its address, stable while the tree is borrowed.
-pub fn id<'t>(n: impl Into<V<'t>>) -> usize {
-    let n: V<'t> = n.into();
-    n.addr()
-}
-
-#[inline]
-pub fn ty<'t>(n: impl Into<V<'t>>) -> &'t str {
-    let n: V<'t> = n.into();
-    match n {
-        V::Node(node) => node.type_name(),
-        _ => n.get("type").and_then(V::as_str).unwrap_or(""),
-    }
-}
-
-/// The kind of `n`: a parsed node's own, else the one its `type` names.
-#[inline]
-pub fn kind<'t>(n: impl Into<V<'t>>) -> NodeKind {
-    let n: V<'t> = n.into();
-    match n {
-        V::Node(node) => node.kind(),
-        V::Doc(_) => NodeKind::Document,
-        _ => NodeKind::from_name(ty(n)),
-    }
-}
-
-/// Whether `a` and `b` have one type; two unknown types compare by name.
-pub fn same_type<'t, 'u>(a: impl Into<V<'t>>, b: impl Into<V<'u>>) -> bool {
-    let (a, b): (V<'t>, V<'u>) = (a.into(), b.into());
-    let k = kind(a);
-    k == kind(b) && (k != NodeKind::Unknown || ty(a) == ty(b))
-}
-
-pub fn is(n: Option<V<'_>>, k: NodeKind) -> bool {
-    n.is_some_and(|n| kind(n) == k)
-}
-
-#[inline]
-pub fn children<'t>(n: impl Into<V<'t>>) -> Arr<'t> {
-    let n: V<'t> = n.into();
-    match n {
-        V::Doc(doc) => Arr::Nodes(&*doc.children),
-        V::Node(node) => node.children().map_or_else(Arr::empty, Arr::Nodes),
-        _ => n
-            .get("children")
-            .and_then(V::as_array)
-            .unwrap_or_else(Arr::empty),
-    }
-}
-
-/// C2-A-175: the inline content of `n` in written order; a ruby gives each base, then its annotation.
-pub fn written_inlines<'t>(n: impl Into<V<'t>>) -> Vec<V<'t>> {
-    let n: V<'t> = n.into();
-    if kind(n) != NodeKind::Ruby {
-        return children(n).iter().collect();
-    }
-    let mut out = Vec::new();
-    for pair in list(n, "pairs").unwrap_or_else(Arr::empty) {
-        out.extend(list(pair, "base").unwrap_or_else(Arr::empty).iter());
-        out.extend(list(pair, "annotation").unwrap_or_else(Arr::empty).iter());
-    }
-    out
-}
-
-#[inline]
-pub fn list<'t>(n: impl Into<V<'t>>, field: &str) -> Option<Arr<'t>> {
-    let n: V<'t> = n.into();
-    match n {
-        V::Doc(doc) if field == "children" => return Some(Arr::Nodes(doc.children)),
-        V::Node(node) => {
-            if let Some(items) = lists::get(node, field) {
-                return Some(items);
-            }
-        }
-        _ => {}
-    }
-    n.get(field).and_then(V::as_array)
-}
-
-#[inline]
-pub fn s<'t>(n: impl Into<V<'t>>, field: &str) -> Option<&'t str> {
-    let n: V<'t> = n.into();
-    if let V::Node(node) = n
-        && let Some(value) = scalars::text(node, field)
-    {
-        return Some(value);
-    }
-    if let V::Marker(marker) = n {
-        return match field {
-            "kind" => Some(marker.kind),
-            "char" => marker.bullet,
-            "style" => marker.style,
-            "delimiter" => marker.delimiter,
-            _ => None,
-        };
-    }
-    if let V::Task(task) = n
-        && field == "mark"
-    {
-        return Some(task.mark);
-    }
-    n.get(field).and_then(V::as_str)
-}
-
-pub fn text<'t>(n: impl Into<V<'t>>) -> &'t str {
-    let n: V<'t> = n.into();
-    if let V::Node(crate::ast::Node::Text(t)) = n {
-        return t.value;
-    }
-    s(n, "value").unwrap_or("")
-}
 
 pub fn flag<'t>(n: impl Into<V<'t>>, field: &str) -> bool {
     let n: V<'t> = n.into();

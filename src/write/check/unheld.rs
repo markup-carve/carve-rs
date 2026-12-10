@@ -11,10 +11,10 @@ use super::{
     missing_block, opener_offsets, opener_shift, reads_into_closer, refs, run_offset, text_at,
 };
 use crate::ast::NodeKind;
-use crate::hash::AddrSet;
+use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
 use crate::write::node::kind;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// A text of the tree as written in a paragraph: its node, the node holding it, and the byte range of its spelling
 /// in the paragraph's content.
@@ -30,9 +30,9 @@ pub(super) struct WrittenText<'t> {
 pub(super) struct WrittenMap<'t> {
     texts: Vec<WrittenText<'t>>,
     /// The type and content offset of each other inline node.
-    held: HashSet<(NodeKind, usize)>,
+    held: AddrSet<(NodeKind, usize)>,
     /// The content span of each mapped node, by id.
-    spans: HashMap<usize, (usize, usize)>,
+    spans: AddrMap<usize, (usize, usize)>,
     /// Where the last `value_offset` walk stopped: text index, spelled and value offset. Openers come in source
     /// order, so the next walk in the same text resumes there instead of from its start.
     walked: std::cell::Cell<Option<(usize, usize, usize)>>,
@@ -41,7 +41,9 @@ pub(super) struct WrittenMap<'t> {
 /// Nesting past this depth is not mapped.
 pub(super) const MAP_DEPTH: usize = 64;
 
+mod children;
 mod spellings;
+use children::{pair_flags, written_children};
 #[cfg(test)]
 pub(super) use spellings::map_written;
 use spellings::{end_spellings, find_spelled, record_spellings};
@@ -93,32 +95,6 @@ fn map_level<'t>(
             }
         }
     }
-}
-
-/// C2-W-069, C2-W-070: an emphasis or strong inside a pair of its kind is braced, so its content is written with
-/// that pair's flags.
-fn pair_flags(n: N<'_>, flags: u32) -> u32 {
-    use super::super::inline::{AT_PAIRED_END, IN_EMPHASIS, IN_STRONG};
-    match kind(n) {
-        NodeKind::Emphasis => (flags & !AT_PAIRED_END) | IN_EMPHASIS | AT_PAIRED_END,
-        NodeKind::Strong => (flags & !AT_PAIRED_END) | IN_STRONG | AT_PAIRED_END,
-        _ => flags,
-    }
-}
-
-/// C2-B-024: the line comments that end a line of a line block are written as lazy lines below its content.
-fn written_children(e: N<'_>) -> Vec<N<'_>> {
-    let mut kids = refs(children(e));
-    if kind(e) == NodeKind::Line {
-        while kids.len() > 1
-            && kids.last().is_some_and(|n| {
-                kind(*n) == NodeKind::Comment && super::super::node::s(*n, "form") == Some("line")
-            })
-        {
-            kids.pop();
-        }
-    }
-    kids
 }
 
 /// The byte of the value of text `k` of `map` that its spelling holds at content offset `at`, where it is one; a
