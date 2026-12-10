@@ -332,7 +332,7 @@ fn add_requested<'t>(
     parsed: Option<V<'_>>,
 ) -> bool {
     // Read against the escapes the failed parse was written with, before this round adds any.
-    let later = later_closers(w, failed, parsed);
+    let later = later_closers(w, failed, parsed, group);
     let mut added = false;
     let mut kinds = Check::seeded(&failed.constructs);
     escape_kinds(w, &mut kinds, group);
