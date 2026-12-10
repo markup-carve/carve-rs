@@ -65,7 +65,8 @@ impl<'de> de::Deserializer<'de> for Value {
                     Err(de::Error::custom("unsupported JSON number"))
                 }
             }
-            Self::String(value) => visitor.visit_string(value),
+            Self::String(Cow::Borrowed(value)) => visitor.visit_borrowed_str(value),
+            Self::String(Cow::Owned(value)) => visitor.visit_string(value),
             Self::Array(values) => {
                 visitor.visit_seq(de::value::SeqDeserializer::new(values.into_iter()))
             }
@@ -177,11 +178,11 @@ impl<'de> Visitor<'de> for ValueVisitor {
     }
 
     fn visit_str<E: de::Error>(self, v: &str) -> Result<Value, E> {
-        Ok(Value::String(v.to_owned()))
+        Ok(Value::String(Cow::Owned(v.to_owned())))
     }
 
     fn visit_string<E: de::Error>(self, v: String) -> Result<Value, E> {
-        Ok(Value::String(v))
+        Ok(Value::String(Cow::Owned(v)))
     }
 
     fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {

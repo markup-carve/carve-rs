@@ -182,6 +182,6 @@ fn slot_order(map: &Map) -> impl Iterator<Item = &str> {
 fn set_id(heading: &mut Map, id: &str) {
     let attrs = heading.entry_or_insert_with("attrs".into(), || Value::Object(Map::new()));
     if let Some(Value::Object(attrs)) = attrs {
-        attrs.insert("id".into(), Value::String(id.to_owned()));
+        attrs.insert("id".into(), Value::String(id.to_owned().into()));
     }
 }

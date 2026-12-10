@@ -348,7 +348,8 @@ pub(crate) enum Value {
     Null,
     Bool(bool),
     Number(serde_json::Number),
-    String(String),
+    /// A node type name is borrowed from the schema, so the importer allocates no type string.
+    String(Cow<'static, str>),
     Array(Vec<Value>),
     Object(Map),
 }
@@ -440,7 +441,7 @@ impl Value {
 
     pub(crate) fn as_str(&self) -> Option<&str> {
         match self {
-            Self::String(s) => Some(s),
+            Self::String(s) => Some(s.as_ref()),
             _ => None,
         }
     }
@@ -532,7 +533,7 @@ impl Value {
             Self::Null => serde_json::Value::Null,
             Self::Bool(b) => serde_json::Value::Bool(*b),
             Self::Number(n) => serde_json::Value::Number(n.clone()),
-            Self::String(s) => serde_json::Value::String(s.clone()),
+            Self::String(s) => serde_json::Value::String(s.to_string()),
             Self::Array(items) => {
                 serde_json::Value::Array(items.iter().map(Self::to_json).collect())
             }
@@ -550,7 +551,7 @@ impl Value {
             Self::Null => serde_json::Value::Null,
             Self::Bool(b) => serde_json::Value::Bool(b),
             Self::Number(n) => serde_json::Value::Number(n),
-            Self::String(s) => serde_json::Value::String(s),
+            Self::String(s) => serde_json::Value::String(s.into_owned()),
             Self::Array(items) => {
                 serde_json::Value::Array(items.into_iter().map(Self::into_json).collect())
             }
@@ -595,7 +596,7 @@ impl From<serde_json::Value> for Value {
             serde_json::Value::Null => Self::Null,
             serde_json::Value::Bool(b) => Self::Bool(b),
             serde_json::Value::Number(n) => Self::Number(n),
-            serde_json::Value::String(s) => Self::String(s),
+            serde_json::Value::String(s) => Self::String(Cow::Owned(s)),
             serde_json::Value::Array(items) => {
                 Self::Array(items.into_iter().map(Self::from).collect())
             }
@@ -612,27 +613,37 @@ impl From<serde_json::Value> for Value {
     }
 }
 
+/// `s`, borrowed from the schema where it is a node type name.
+fn text(s: &str) -> Cow<'static, str> {
+    crate::ast::owned::Node::tag_index(s)
+        .and_then(|at| crate::ast::owned::NODE_TYPES.get(usize::from(at)))
+        .map_or_else(|| Cow::Owned(s.to_owned()), |name| Cow::Borrowed(*name))
+}
+
 impl From<&str> for Value {
     fn from(s: &str) -> Self {
-        Self::String(s.to_string())
+        Self::String(text(s))
     }
 }
 
 impl From<&String> for Value {
     fn from(s: &String) -> Self {
-        Self::String(s.clone())
+        Self::String(text(s))
     }
 }
 
 impl From<String> for Value {
     fn from(s: String) -> Self {
-        Self::String(s)
+        Self::String(Cow::Owned(s))
     }
 }
 
 impl From<Cow<'_, str>> for Value {
     fn from(s: Cow<'_, str>) -> Self {
-        Self::String(s.into_owned())
+        match s {
+            Cow::Borrowed(s) => Self::String(text(s)),
+            Cow::Owned(s) => Self::String(Cow::Owned(s)),
+        }
     }
 }
 
