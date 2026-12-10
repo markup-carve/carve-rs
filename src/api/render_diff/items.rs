@@ -376,26 +376,17 @@ impl Diff<'_> {
         let html = self.fragment(self.next, b, false)?;
         let mut parts = Vec::new();
         for step in align(children(a), children(b), Some(compatible)) {
-            let (old, next) = (step.old, step.next);
-            let old_html = match old {
-                Some(old) => self.definition_element(a, old, true)?,
-                None => String::new(),
-            };
-            let next_html = match next {
-                Some(next) => self.definition_element(b, next, false)?,
-                None => String::new(),
-            };
-            let written = match (step.kind, old, next) {
-                (Kind::Same, _, Some(_)) => vec![next_html],
+            let written = match (step.kind, step.old, step.next) {
+                (Kind::Same, _, Some(next)) => vec![self.definition_element(b, next, false)?],
                 (Kind::Old, Some(old), _) => {
-                    vec![self.whole_definition(Kind::Old, old, &old_html)?]
+                    let html = self.definition_element(a, old, true)?;
+                    vec![self.whole_definition(Kind::Old, old, &html)?]
                 }
                 (Kind::New, _, Some(next)) => {
-                    vec![self.whole_definition(Kind::New, next, &next_html)?]
+                    let html = self.definition_element(b, next, false)?;
+                    vec![self.whole_definition(Kind::New, next, &html)?]
                 }
-                (Kind::Pair, Some(old), Some(next)) => {
-                    self.paired_definition(old, next, &old_html, &next_html)?
-                }
+                (Kind::Pair, Some(old), Some(next)) => self.paired_definition(a, b, old, next)?,
                 _ => Vec::new(),
             };
             parts.extend(written.iter().map(|part| indent_html(part, 1)));
@@ -413,26 +404,28 @@ impl Diff<'_> {
 
     fn paired_definition(
         &self,
+        a: &Value,
+        b: &Value,
         old: &Value,
         next: &Value,
-        old_html: &str,
-        next_html: &str,
     ) -> Result<Vec<String>, Error> {
+        let next_html = self.definition_element(b, next, false)?;
         if let (Some(left), Some(right)) = (definition_inlines(old), definition_inlines(next))
-            && !ANY_PARAGRAPH.is_match(next_html)
+            && !ANY_PARAGRAPH.is_match(&next_html)
         {
-            return Ok(vec![with_inside(next_html, &self.inlines(left, right)?)]);
+            return Ok(vec![with_inside(&next_html, &self.inlines(left, right)?)]);
         }
         if kind(old) == "definition_description" && kind(next) == "definition_description" {
             return Ok(vec![self.nested_blocks(
                 children(old),
                 children(next),
-                next_html,
+                &next_html,
             )?]);
         }
+        let old_html = self.definition_element(a, old, true)?;
         Ok(vec![
-            marked_whole(old_html, Kind::Old),
-            marked_whole(next_html, Kind::New),
+            marked_whole(&old_html, Kind::Old),
+            marked_whole(&next_html, Kind::New),
         ])
     }
 }
