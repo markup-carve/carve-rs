@@ -3,7 +3,8 @@
 Seeds: every input of the conformance corpus (examples, clause cases,
 extension cases) and the .crv files under tests/. The targets that read a
 selector byte first (render, ext, safety, export, import) get the input behind fixed
-selectors; decode gets the trees of spec-trees/. Usage: python3 fuzz/seeds.py <repo root> [--smoke] [extra Markdown file...]
+selectors; decode gets the trees of spec-trees/, bbcode the BBCode import cases and
+prosemirror the documents of the ProseMirror fixtures. Usage: python3 fuzz/seeds.py <repo root> [--smoke] [extra Markdown file...]
 """
 
 import hashlib
@@ -84,10 +85,27 @@ for s in html:
 for s in markdown:
     put("import", b"\x01" + s.encode())
     put("import", b"\x02" + s.encode())
+bbcode = 0
+for f in sorted((root / "spec-conformance/import/bbcode").glob("*.json")):
+    for c in json.loads(f.read_text(encoding="utf-8")).get("cases", []):
+        if isinstance(c.get("input"), str):
+            put("bbcode", c["input"])
+            bbcode += 1
+pm = 0
+kit = json.loads((root / "tests/fixtures/prosemirror/kit-wire.json").read_text(encoding="utf-8"))
+bridge = json.loads((root / "tests/fixtures/prosemirror/carve-php-bridge.json").read_text(encoding="utf-8"))
+# The kit's mapped cases need their mapping, which the target does not load.
+for row in kit["loaded"] + kit["edited"] + bridge["rows"]:
+    if isinstance(row.get("pm"), dict):
+        put("prosemirror", json.dumps(row["pm"], ensure_ascii=False, separators=(",", ":")))
+        pm += 1
 trees = 0
 for f in sorted((root / "spec-trees").glob("*.json")):
     for t in json.loads(f.read_text(encoding="utf-8")).get("trees", []):
         if isinstance(t.get("tree"), dict):
             put("decode", json.dumps(t["tree"], ensure_ascii=False, separators=(",", ":")))
             trees += 1
-print(f"{trees} trees, {len(carve)} Carve, {len(html)} HTML, {len(markdown)} Markdown seeds")
+print(
+    f"{trees} trees, {len(carve)} Carve, {len(html)} HTML, {len(markdown)} Markdown, "
+    f"{bbcode} BBCode, {pm} ProseMirror seeds"
+)
