@@ -187,7 +187,7 @@ fn is_task(node: &Value) -> bool {
 }
 
 /// Whether `node` or a node below it satisfies `found`.
-pub(super) fn holds(node: &Value, found: fn(&Value) -> bool, depth: usize) -> bool {
+fn holds(node: &Value, found: fn(&Value) -> bool, depth: usize) -> bool {
     if depth > crate::resolve::WALK_CAP {
         return false;
     }

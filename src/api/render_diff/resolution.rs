@@ -17,49 +17,60 @@ struct Reads {
 }
 
 fn reads(tree: &Value) -> Reads {
+    let mut seen = Seen::default();
+    seen.walk(tree, 0);
     let defined: HashSet<&str> = super::children(tree)
         .iter()
         .filter(|n| kind(n) == Some("link_reference_definition"))
         .filter_map(|n| n.get("key").and_then(Value::as_str))
         .collect();
-    let headings = super::profile::holds(tree, |n| kind(n) == Some("heading"), 0);
-    let xrefs = super::profile::holds(tree, |n| kind(n) == Some("xref"), 0);
-    let mut other = super::profile::holds(
-        tree,
-        |n| match kind(n) {
-            Some("caption_number") => true,
-            Some("math") => n.get("numberPrefix").is_some(),
-            _ => false,
-        },
-        0,
-    );
-    if !other && headings {
-        let mut links = Vec::new();
-        keyed_links(tree, &mut links, 0);
-        other = links.iter().any(|key| !defined.contains(key));
+    let other =
+        seen.numbered || (seen.headings && seen.link_keys.iter().any(|key| !defined.contains(key)));
+    Reads {
+        xrefs: seen.xrefs,
+        other,
     }
-    Reads { xrefs, other }
 }
 
-fn keyed_links<'v>(node: &'v Value, out: &mut Vec<&'v str>, depth: usize) {
-    if depth > crate::resolve::WALK_CAP {
-        return;
-    }
-    match node {
-        Value::Array(items) => items
-            .iter()
-            .for_each(|item| keyed_links(item, out, depth + 1)),
-        Value::Object(map) => {
-            if kind(node) == Some("link")
-                && let Some(key) = node.get("key").and_then(Value::as_str)
-            {
-                out.push(key);
-            }
-            map.iter()
-                .filter(|(key, _)| *key != "pos")
-                .for_each(|(_, value)| keyed_links(value, out, depth + 1));
+/// One walk over a tree, noting the nodes [`reads`] asks about.
+#[derive(Default)]
+struct Seen<'v> {
+    xrefs: bool,
+    numbered: bool,
+    headings: bool,
+    link_keys: Vec<&'v str>,
+}
+
+impl<'v> Seen<'v> {
+    fn walk(&mut self, node: &'v Value, depth: usize) {
+        if depth > crate::resolve::WALK_CAP {
+            return;
         }
-        _ => {}
+        match node {
+            Value::Array(items) => items.iter().for_each(|item| self.walk(item, depth + 1)),
+            Value::Object(map) => {
+                self.note(node);
+                map.iter()
+                    .filter(|(key, _)| *key != "pos")
+                    .for_each(|(_, value)| self.walk(value, depth + 1));
+            }
+            _ => {}
+        }
+    }
+
+    fn note(&mut self, node: &'v Value) {
+        match kind(node) {
+            Some("xref") => self.xrefs = true,
+            Some("heading") => self.headings = true,
+            Some("caption_number") => self.numbered = true,
+            Some("math") if node.get("numberPrefix").is_some() => self.numbered = true,
+            Some("link") => {
+                if let Some(key) = node.get("key").and_then(Value::as_str) {
+                    self.link_keys.push(key);
+                }
+            }
+            _ => {}
+        }
     }
 }
 
