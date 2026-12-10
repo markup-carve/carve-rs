@@ -235,21 +235,6 @@ fn trim(text: &str, s: usize, e: usize) -> (usize, usize) {
     (a, z)
 }
 
-/// Splits a row line (`text` is the whole source, `s..e` the cell area
-/// between the outer pipes).
-#[must_use]
-pub fn parse_cells(text: &str, s: usize, e: usize) -> Vec<Cell> {
-    let area = text.get(s..e).unwrap_or("");
-    let mut cells = Vec::new();
-    let mut start = s;
-    each_separator(area, |p| {
-        cells.push(parse_cell(text, start, s + p));
-        start = s + p + 1;
-    });
-    cells.push(parse_cell(text, start, e));
-    cells
-}
-
 /// Splits a recognized row using its separator positions. `base` is the
 /// source offset of the cursor's rest; separator offsets are relative to it.
 #[allow(clippy::indexing_slicing)] // Every `windows(2)` item has exactly two offsets.

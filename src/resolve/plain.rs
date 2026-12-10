@@ -23,12 +23,6 @@ pub fn with_text_typography<T>(
     run()
 }
 
-/// Runs `run` with the selected quote glyphs while smart typography is on.
-/// Kept for callers of the earlier render-text scope.
-pub fn with_text_quotes<T>(quotes: Option<&QuoteGlyphs>, run: impl FnOnce() -> T) -> T {
-    with_text_typography(true, quotes, run)
-}
-
 /// Whether the current render writes smart punctuation as glyphs.
 #[must_use]
 pub fn generated_smart() -> bool {
@@ -313,38 +307,5 @@ pub fn symbol_text(map: &BTreeMap<String, String>, name: &str, out: &mut String)
         out.push(':');
         out.push_str(name);
         out.push(':');
-    }
-}
-
-/// A canonical source spelling of inline content, for the heading match of
-/// C2-I-084 on a tree without its source (gap HTML-002): delimiter pairs in
-/// their bare form, code spans in one backtick, every other node as its plain
-/// text.
-pub fn source_text(nodes: &[Node], out: &mut String, depth: usize) {
-    if depth > crate::resolve::WALK_CAP {
-        return;
-    }
-    for n in nodes {
-        let mark = match n {
-            Node::Strong(_) => "*",
-            Node::Emphasis(_) => "/",
-            Node::SmartPunctuation(s) => {
-                out.push_str(s.source);
-                continue;
-            }
-            Node::Code(c) => {
-                out.push('`');
-                out.push_str(c.value);
-                out.push('`');
-                continue;
-            }
-            _ => {
-                node_text(n, Symbols::Nothing, None, true, out, depth, None);
-                continue;
-            }
-        };
-        out.push_str(mark);
-        source_text(n.children().unwrap_or_default(), out, depth + 1);
-        out.push_str(mark);
     }
 }

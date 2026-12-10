@@ -11,8 +11,9 @@ mod controls;
 mod copied_notes;
 mod data_attrs;
 mod data_model;
+#[cfg(any(test, carve_internal, feature = "fs"))]
 mod fix_heading_ids;
-#[cfg(any(carve_internal, feature = "fs"))]
+#[cfg(any(test, carve_internal, feature = "fs"))]
 #[doc(hidden)]
 pub use fix_heading_ids::apply as fix_heading_ids;
 mod data_rules;
@@ -25,7 +26,7 @@ mod pairs;
 mod plus;
 mod semantic_names;
 // The command line (fs feature) and the conformance tests call it.
-#[cfg_attr(not(feature = "fs"), allow(unused_imports))]
+#[cfg(any(test, carve_internal, feature = "fs"))]
 #[doc(hidden)]
 pub use plus::fixes as plus_fixes;
 mod snippets;
@@ -211,6 +212,7 @@ fn declares_below_0_2(tree: V<'_>) -> bool {
 
 /// Runs enabled lint rules and returns catalog diagnostics in source order.
 #[must_use]
+#[cfg(any(test, carve_internal))]
 pub fn lint(source: &str, opts: &LintOptions) -> Vec<Diagnostic> {
     lint_keeping(source, opts, None)
 }

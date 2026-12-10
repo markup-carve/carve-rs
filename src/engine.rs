@@ -3,7 +3,7 @@
 
 use crate::{
     ast, attr, block, canonical_json, diagnostic, export, fast_plain, heading_shift, html,
-    include, options, owned_str, resolve, snippet, source, tables, tree, tree_number,
+    include, options, resolve, snippet, source, tables, tree, tree_number,
 };
 
 pub use crate::arena::Arena;
@@ -96,10 +96,11 @@ pub fn try_parse_resolved_bytes_in<'a>(
 /// # Errors
 ///
 /// [`RenderError::TooLong`] when positions cannot fit in `u32`.
+#[cfg(any(test, carve_internal))]
 pub fn parse(input: &str) -> Result<ast::owned::Document, RenderError> {
     check_source_length(input.len())?;
     let arena = Arena::for_input(input);
-    Ok(parse_in(input, &arena)?.owned_with(&owned_str::Texts::of(input)))
+    Ok(parse_in(input, &arena)?.owned_with(&crate::owned_str::Texts::of(input)))
 }
 
 #[doc(hidden)]
@@ -108,10 +109,11 @@ pub fn parse(input: &str) -> Result<ast::owned::Document, RenderError> {
 /// # Errors
 ///
 /// [`RenderError::TooLong`] when positions cannot fit in `u32`.
+#[cfg(any(test, carve_internal))]
 pub fn parse_resolved(input: &str, opts: &Options) -> Result<ast::owned::Document, RenderError> {
     check_source_length(input.len())?;
     let arena = Arena::for_input(input);
-    Ok(parse_resolved_in(input, opts, &arena)?.owned_with(&owned_str::Texts::of(input)))
+    Ok(parse_resolved_in(input, opts, &arena)?.owned_with(&crate::owned_str::Texts::of(input)))
 }
 
 /// C2-N-091: expands the snippet uses of a supplied tree in its render arena;
@@ -477,6 +479,7 @@ fn tree_loss_diagnostics(
 /// Parses, resolves and renders HTML. A refused render (`try_render`)
 /// gives no output, the empty string.
 #[must_use]
+#[cfg(any(test, carve_internal))]
 pub fn render(input: &str, opts: &Options) -> String {
     try_render(input, opts).unwrap_or_default()
 }
@@ -1160,6 +1163,7 @@ pub struct Rendered {
 impl Rendered {
     /// The codes of the findings, in order.
     #[must_use]
+    #[cfg(any(test, carve_internal))]
     pub fn codes(&self) -> Vec<String> {
         self.diagnostics
             .iter()
@@ -1547,6 +1551,7 @@ fn derived_overflow_pos(input: &str, opts: &Options) -> Option<ast::Pos> {
 /// order, each with its path as written, its including file and, when the
 /// file was read, its id. With no resolver every directive is unread.
 #[must_use]
+#[cfg(any(test, carve_internal))]
 pub fn dependencies(input: &str, opts: &Options) -> Vec<include::Dependency> {
     let arena = Arena::for_input(input);
     let mut out = Vec::new();
@@ -1570,16 +1575,6 @@ pub fn tree_json(input: &str, opts: &Options) -> String {
         return to_json(&doc);
     }
     tree_number::to_string(&stamped_value(&doc))
-}
-
-#[doc(hidden)]
-/// [`tree_json`] together with the owned tree of the same parse, for a
-/// caller that needs both without reading its own output back through the
-/// tree reader. `None` where [`tree_json`] gives no tree.
-#[must_use]
-pub fn tree_parts(input: &str, opts: &Options) -> Option<(String, ast::owned::Document)> {
-    let (json, doc, _) = tree_parts_with_sources(input, opts, &mut Vec::new())?;
-    Some((json.unwrap_or_else(|| owned_json(&doc)), doc))
 }
 
 /// The parsed tree and the source of each expanded include, keyed by file id.

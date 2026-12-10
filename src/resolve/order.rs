@@ -23,8 +23,6 @@ pub struct Visit<'r, 'a> {
     pub panel: bool,
     /// Inside a `figure` or `figure_group` whose caption has a mark (C2-H-151).
     pub in_marked_figure: bool,
-    /// Inside the body of note N, 0 for the document body.
-    pub note: usize,
 }
 
 /// A note of the footnote sequence: a `footnote` definition or an
@@ -199,7 +197,6 @@ impl<'r, 'a> Order<'r, 'a> {
             node: n,
             panel: ctx.panel,
             in_marked_figure: ctx.in_marked_figure,
-            note: ctx.note,
         });
         if self.in_snippet_definition(n, defs, ctx, depth) {
             return;
