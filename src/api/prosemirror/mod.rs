@@ -10,11 +10,11 @@
 //! let carve = Carve::new();
 //! let options = ProseMirrorOptions::default();
 //! let tree = carve.parse("Some *bold* text.\n", &Options::default())?;
-//! let doc = to_prosemirror(&carve, &tree, &options)?;
+//! let doc = to_prosemirror(&tree, &options)?;
 //! let saved = from_prosemirror(&carve, &doc.json(), &options)?;
 //! let back = carve.write(&saved.tree, &WriteOptions::default())?;
 //! assert_eq!(back, "Some *bold* text.\n");
-//! # Ok::<(), carve::api::prosemirror::ProseMirrorError>(())
+//! # Ok::<(), carve::api::Error>(())
 //! ```
 
 // ProseMirror and Tiptap are product names, not code.
@@ -23,8 +23,15 @@
 mod depth;
 mod kit;
 mod legacy;
+mod marks;
+mod node;
+mod pointer;
 mod render;
+mod render_helpers;
 mod to_tree;
+mod to_tree_helpers;
+
+pub use node::{PmMark, PmNode};
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -34,100 +41,18 @@ use serde_json::{Map, Value};
 
 use super::{Carve, Error, Tree, UrlPolicy};
 
-/// Why the bridge refused.
-#[derive(Debug, Clone, PartialEq)]
-#[non_exhaustive]
-pub enum ProseMirrorError {
-    /// A value of the converted document the bridge cannot convert: the
-    /// ProseMirror document when saving, the tree when loading. Also what a
-    /// mapping callback returns to refuse its node.
-    #[non_exhaustive]
-    Document {
-        /// The JSON pointer of the refused node or mark in the saved
-        /// ProseMirror document; empty for the document itself and for a
-        /// refusal while loading a tree.
-        pointer: String,
-        /// Why it was refused.
-        reason: String,
-    },
-    /// A malformed `mapping` entry.
-    #[non_exhaustive]
-    Mapping {
-        /// The JSON pointer of the entry in the mapping's JSON form, such as
-        /// `/nodes/callout`; empty for the mapping itself.
-        pointer: String,
-        /// Why it was refused.
-        reason: String,
-    },
-    /// An engine call refused (the tree reader, the Carve writer).
-    Carve(Error),
-}
-
-impl ProseMirrorError {
-    /// A [`ProseMirrorError::Document`] refusal. A mapping callback returns
-    /// one with an empty pointer; saving, the bridge fills in the pointer
-    /// of the node or mark the callback was given.
-    #[must_use]
-    pub fn document(pointer: impl Into<String>, reason: impl Into<String>) -> Self {
-        Self::Document {
-            pointer: pointer.into(),
-            reason: reason.into(),
-        }
-    }
-
-    fn mapping(kind: &str, name: &str, reason: impl Into<String>) -> Self {
-        let name = name.replace('~', "~0").replace('/', "~1");
-        Self::Mapping {
-            pointer: format!("/{kind}/{name}"),
-            reason: reason.into(),
-        }
-    }
-
-    /// A callback refusal without a pointer gets the pointer of its node.
-    fn at(self, at: &str) -> Self {
-        match self {
-            Self::Document { pointer, reason } if pointer.is_empty() => Self::document(at, reason),
-            other => other,
-        }
-    }
-}
-
-impl fmt::Display for ProseMirrorError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Document { reason, .. } | Self::Mapping { reason, .. } => f.write_str(reason),
-            Self::Carve(error) => write!(f, "{error}"),
-        }
-    }
-}
-
-impl std::error::Error for ProseMirrorError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Carve(error) => Some(error),
-            _ => None,
-        }
-    }
-}
-
-impl From<Error> for ProseMirrorError {
-    fn from(error: Error) -> Self {
-        Self::Carve(error)
-    }
-}
-
 /// Where a mapped node stands, and so what it is saved as: a block as a
 /// `div`, an inline as a `span`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum Position {
+pub enum Placement {
     /// A block, saved as a `div`.
     Block,
     /// An inline, saved as a `span`. A mark is always inline.
     Inline,
 }
 
-impl Position {
+impl Placement {
     /// The tree type a declared entry saves to: `div` or `span`.
     #[must_use]
     pub const fn tree_type(self) -> &'static str {
@@ -153,31 +78,47 @@ mod sealed {
 /// What a mapping callback can call back into: the conversion of the node's
 /// content, `blocks` and `inlines`. Only the bridge implements it.
 pub trait Context: sealed::Sealed {
+    /// The child type passed to this direction of conversion.
+    type Input;
+    /// The child type returned by this direction of conversion.
+    type Output;
     /// Where the node stands.
-    fn position(&self) -> Position;
+    fn position(&self) -> Placement;
     /// The children converted as blocks. Saving, they are ProseMirror nodes
     /// and the result tree nodes; loading, the other way round.
     ///
     /// # Errors
     ///
     /// As the conversion.
-    fn blocks(&mut self, children: &Value) -> Result<Vec<Value>, ProseMirrorError>;
+    fn blocks(&mut self, children: &[Self::Input]) -> Result<Vec<Self::Output>, Error>;
     /// The children converted as inlines.
     ///
     /// # Errors
     ///
     /// As the conversion.
-    fn inlines(&mut self, children: &Value) -> Result<Vec<Value>, ProseMirrorError>;
+    fn inlines(&mut self, children: &[Self::Input]) -> Result<Vec<Self::Output>, Error>;
 }
 
 /// A `toTree` callback: the ProseMirror node (or mark) to a tree node. For
 /// a mark it returns the inline container without `children`.
-pub type ToTree =
-    Arc<dyn Fn(&Value, &mut dyn Context) -> Result<Value, ProseMirrorError> + Send + Sync>;
+pub type ToTree = Arc<
+    dyn Fn(
+            &PmNode,
+            &mut dyn Context<Input = PmNode, Output = super::ast::Node>,
+        ) -> Result<super::ast::Node, Error>
+        + Send
+        + Sync,
+>;
 /// A `fromTree` callback: the tree node to the ProseMirror node (or mark),
 /// or `None` for a tree node that is not its own.
-pub type FromTree =
-    Arc<dyn Fn(&Value, &mut dyn Context) -> Result<Option<Value>, ProseMirrorError> + Send + Sync>;
+pub type FromTree = Arc<
+    dyn Fn(
+            &super::ast::Node,
+            &mut dyn Context<Input = super::ast::Node, Output = PmNode>,
+        ) -> Result<Option<PmNode>, Error>
+        + Send
+        + Sync,
+>;
 
 /// A host node or mark saved as a `div` or `span` of one class and
 /// key/value pairs.
@@ -185,11 +126,13 @@ pub type FromTree =
 #[non_exhaustive]
 pub struct Declared {
     /// Block (`div`) or inline (`span`). A mark is always inline.
-    pub position: Position,
+    pub position: Placement,
     /// The one class that names the type in Carve.
     pub class: String,
     /// The ProseMirror attributes to keep.
     pub attributes: Vec<String>,
+    /// Editor attributes intentionally left out of the Carve node.
+    pub ignored_attributes: Vec<String>,
     /// Whether the node has content; without it the node is an atom.
     pub content: bool,
     /// Whether the editor's node type has a `carve` attribute.
@@ -199,11 +142,12 @@ pub struct Declared {
 impl Declared {
     /// An atom entry with no kept attributes.
     #[must_use]
-    pub fn new(position: Position, class: impl Into<String>) -> Self {
+    pub fn new(position: Placement, class: impl Into<String>) -> Self {
         Self {
             position,
             class: class.into(),
             attributes: Vec::new(),
+            ignored_attributes: Vec::new(),
             content: false,
             carve: false,
         }
@@ -221,6 +165,8 @@ pub struct Callback {
     pub from_tree: Option<FromTree>,
     /// Whether the editor's node type has a `carve` attribute.
     pub carve: bool,
+    /// Editor attributes intentionally left out of the Carve node.
+    pub ignored_attributes: Vec<String>,
 }
 
 impl Callback {
@@ -231,6 +177,7 @@ impl Callback {
             to_tree: Some(to_tree),
             from_tree: Some(from_tree),
             carve: false,
+            ignored_attributes: Vec::new(),
         }
     }
 }
@@ -241,6 +188,7 @@ impl fmt::Debug for Callback {
             .field("to_tree", &self.to_tree.is_some())
             .field("from_tree", &self.from_tree.is_some())
             .field("carve", &self.carve)
+            .field("ignored_attributes", &self.ignored_attributes)
             .finish()
     }
 }
@@ -294,17 +242,17 @@ impl Mapping {
     ///
     /// # Errors
     ///
-    /// [`ProseMirrorError::Mapping`] for a malformed entry.
-    pub fn from_json(value: &Value) -> Result<Self, ProseMirrorError> {
+    /// [`Error::ProseMirror`] for a malformed entry.
+    pub fn from_json(value: &Value) -> Result<Self, Error> {
         let mut out = Self::default();
         if value.is_null() {
             return Ok(out);
         }
         let Value::Object(root) = value else {
-            return Err(ProseMirrorError::Mapping {
-                pointer: String::new(),
-                reason: "mapping: expected an object with \"nodes\" and \"marks\"".into(),
-            });
+            return Err(Error::prosemirror_mapping(
+                "",
+                "mapping: expected an object with \"nodes\" and \"marks\"",
+            ));
         };
         for kind in ["nodes", "marks"] {
             let entries = match root.get(kind) {
@@ -313,10 +261,10 @@ impl Mapping {
                 Some(Value::Array(a)) if a.is_empty() => continue,
                 Some(Value::Object(m)) => m,
                 Some(_) => {
-                    return Err(ProseMirrorError::Mapping {
-                        pointer: format!("/{kind}"),
-                        reason: format!("mapping: \"{kind}\" must be an object"),
-                    });
+                    return Err(Error::prosemirror_mapping(
+                        format!("/{kind}"),
+                        format!("mapping: \"{kind}\" must be an object"),
+                    ));
                 }
             };
             for (name, entry) in entries {
@@ -335,14 +283,22 @@ impl Mapping {
     ///
     /// # Errors
     ///
-    /// [`ProseMirrorError::Mapping`] for a malformed entry.
-    pub fn check(&self) -> Result<(), ProseMirrorError> {
+    /// [`Error::ProseMirror`] for a malformed entry.
+    pub fn check(&self) -> Result<(), Error> {
         for (kind, entries) in [("nodes", &self.nodes), ("marks", &self.marks)] {
             for (name, entry) in entries {
-                if let MappingEntry::Declared(d) = entry
-                    && ((kind == "marks" && d.position != Position::Inline) || d.class.is_empty())
-                {
-                    return Err(entry_error(kind, name));
+                match entry {
+                    MappingEntry::Declared(d) => {
+                        if (kind == "marks" && d.position != Placement::Inline)
+                            || d.class.is_empty()
+                            || d.attributes
+                                .iter()
+                                .any(|a| d.ignored_attributes.contains(a))
+                        {
+                            return Err(entry_error(kind, name));
+                        }
+                    }
+                    MappingEntry::Callback(_) => {}
                 }
             }
         }
@@ -358,13 +314,13 @@ impl Mapping {
     }
 }
 
-fn entry_error(kind: &str, name: &str) -> ProseMirrorError {
+fn entry_error(kind: &str, name: &str) -> Error {
     let (what, allowed) = if kind == "marks" {
         ("mark", "span")
     } else {
         ("node", "span or div")
     };
-    ProseMirrorError::mapping(
+    mapping_error(
         kind,
         name,
         format!(
@@ -373,14 +329,19 @@ fn entry_error(kind: &str, name: &str) -> ProseMirrorError {
     )
 }
 
-fn declared_entry(kind: &str, name: &str, entry: &Value) -> Result<MappingEntry, ProseMirrorError> {
+fn mapping_error(kind: &str, name: &str, message: impl Into<String>) -> Error {
+    let name = name.replace('~', "~0").replace('/', "~1");
+    Error::prosemirror_mapping(format!("/{kind}/{name}"), message)
+}
+
+fn declared_entry(kind: &str, name: &str, entry: &Value) -> Result<MappingEntry, Error> {
     let empty = Map::new();
     let entry = entry.as_object().unwrap_or(&empty);
     let carve = match entry.get("carve") {
         None | Some(Value::Null) => false,
         Some(Value::Bool(b)) => *b,
         Some(_) => {
-            return Err(ProseMirrorError::mapping(
+            return Err(mapping_error(
                 kind,
                 name,
                 format!("mapping: \"carve\" of \"{name}\" must be a boolean"),
@@ -389,11 +350,19 @@ fn declared_entry(kind: &str, name: &str, entry: &Value) -> Result<MappingEntry,
     };
     let position = entry
         .get("as")
-        .and_then(Value::as_str)
-        .and_then(Position::of_tree_type)
-        .filter(|p| kind == "nodes" || *p == Position::Inline);
+        .and_then(|value| value.as_str())
+        .and_then(Placement::of_tree_type)
+        .filter(|p| kind == "nodes" || *p == Placement::Inline);
     let class = entry.get("class").and_then(Value::as_str);
     let attributes = match entry.get("attributes") {
+        None | Some(Value::Null) => Some(Vec::new()),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|v| v.as_str().map(str::to_string))
+            .collect::<Option<Vec<_>>>(),
+        Some(_) => None,
+    };
+    let ignored_attributes = match entry.get("ignoredAttributes") {
         None | Some(Value::Null) => Some(Vec::new()),
         Some(Value::Array(items)) => items
             .iter()
@@ -406,12 +375,19 @@ fn declared_entry(kind: &str, name: &str, entry: &Value) -> Result<MappingEntry,
         Some(Value::Bool(b)) => Some(*b),
         Some(_) => None,
     };
-    match (position, class, attributes, content) {
-        (Some(position), Some(class), Some(attributes), Some(content)) if !class.is_empty() => {
+    match (position, class, attributes, ignored_attributes, content) {
+        (
+            Some(position),
+            Some(class),
+            Some(attributes),
+            Some(ignored_attributes),
+            Some(content),
+        ) if !class.is_empty() && !attributes.iter().any(|a| ignored_attributes.contains(a)) => {
             Ok(MappingEntry::Declared(Declared {
                 position,
                 class: class.to_string(),
                 attributes,
+                ignored_attributes,
                 content,
                 carve,
             }))
@@ -438,14 +414,14 @@ impl ProseMirrorOptions {
     ///
     /// # Errors
     ///
-    /// [`ProseMirrorError::Carve`] for a refused `urlPolicy` or an unknown
-    /// key; [`ProseMirrorError::Mapping`] for a malformed mapping.
-    pub fn from_json(value: &Value) -> Result<Self, ProseMirrorError> {
+    /// [`Error::Option`] for a refused `urlPolicy` or an unknown
+    /// key; [`Error::ProseMirror`] for a malformed mapping.
+    pub fn from_json(value: &Value) -> Result<Self, Error> {
         let mut out = Self::default();
         let fields = match value {
             Value::Null => return Ok(out),
             Value::Object(fields) => fields,
-            _ => return Err(Error::option("options", "expected an object").into()),
+            _ => return Err(Error::option("options", "expected an object")),
         };
         for (key, field) in fields {
             match key.as_str() {
@@ -458,8 +434,7 @@ impl ProseMirrorOptions {
                     return Err(Error::unknown_option(
                         other,
                         "not an option of the ProseMirror bridge",
-                    )
-                    .into());
+                    ));
                 }
             }
         }
@@ -467,12 +442,12 @@ impl ProseMirrorOptions {
     }
 }
 
-/// A rendered ProseMirror document.
+/// A rendered ProseMirror document with typed editor nodes.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct ProseMirrorDoc {
     /// The ProseMirror `doc` node.
-    pub doc: Value,
+    pub doc: PmNode,
     /// The denied destinations kept out of the editor's link and image
     /// attributes.
     pub blanked: Vec<String>,
@@ -482,7 +457,7 @@ impl ProseMirrorDoc {
     /// The document as JSON, for the editor's `setContent()`.
     #[must_use]
     pub fn json(&self) -> String {
-        self.doc.to_string()
+        serde_json::to_string(&self.doc).unwrap_or_default()
     }
 }
 
@@ -543,6 +518,8 @@ pub enum ProseMirrorInput<'a> {
     Json(&'a str),
     /// A decoded document.
     Value(&'a Value),
+    /// A typed editor document.
+    Node(&'a PmNode),
 }
 
 impl<'a> From<&'a str> for ProseMirrorInput<'a> {
@@ -563,25 +540,30 @@ impl<'a> From<&'a Value> for ProseMirrorInput<'a> {
     }
 }
 
+impl<'a> From<&'a PmNode> for ProseMirrorInput<'a> {
+    fn from(doc: &'a PmNode) -> Self {
+        Self::Node(doc)
+    }
+}
+
 /// The ProseMirror document of a tree, resolved as `render` resolves its
-/// input. `carve` is the host the tree belongs to; the conversion does not
-/// read it yet, so both directions of the bridge share one signature.
+/// input.
 ///
 /// # Errors
 ///
-/// [`ProseMirrorError::Mapping`] for a malformed mapping,
-/// [`ProseMirrorError::Document`] for a callback that refuses, and
-/// [`ProseMirrorError::Carve`] when the tree cannot be resolved.
-pub fn to_prosemirror(
-    carve: &Carve,
-    tree: &Tree,
-    options: &ProseMirrorOptions,
-) -> Result<ProseMirrorDoc, ProseMirrorError> {
-    let _: &Carve = carve;
+/// [`Error::ProseMirror`] for a malformed mapping or a callback refusal,
+/// or the engine error when the tree cannot be resolved.
+pub fn to_prosemirror(tree: &Tree, options: &ProseMirrorOptions) -> Result<ProseMirrorDoc, Error> {
     options.mapping.check()?;
-    let value = render::resolved_value(tree)?;
-    let (doc, blanked) = render::Renderer::new(options).render(&value)?;
-    Ok(ProseMirrorDoc { doc, blanked })
+    (|| {
+        let value = render::resolved_value(tree)?;
+        let (doc, blanked) = render::Renderer::new(options).render(&value)?;
+        Ok(ProseMirrorDoc {
+            doc: node::pm_from_value(doc)?,
+            blanked,
+        })
+    })()
+    .map_err(Error::into_prosemirror_render)
 }
 
 /// The checked tree of a ProseMirror document, with the report: origins,
@@ -591,19 +573,17 @@ pub fn to_prosemirror(
 ///
 /// # Errors
 ///
-/// [`ProseMirrorError::Document`] for JSON that is not a document of the
-/// kit's schema or a node or mark with no Carve node;
-/// [`ProseMirrorError::Mapping`] for a malformed mapping;
-/// [`ProseMirrorError::Carve`] for a tree the reader refuses.
+/// [`Error::ProseMirror`] for an invalid editor document or mapping;
+/// [`Error::Tree`] for a tree the reader refuses.
 pub fn from_prosemirror<'a>(
     carve: &Carve,
     doc: impl Into<ProseMirrorInput<'a>>,
     options: &ProseMirrorOptions,
-) -> Result<ProseMirrorImport, ProseMirrorError> {
+) -> Result<ProseMirrorImport, Error> {
     options.mapping.check()?;
     let mut saved = with_document(doc.into(), |doc| to_tree::Saver::new(options).save(doc))?;
     // A loaded role stays in `carve` after an edit; the content decides it.
-    to_tree::with_roles(&mut saved.tree);
+    to_tree_helpers::with_roles(&mut saved.tree);
     let bytes = json_len(&saved.tree);
     let tree = Tree::read_value_with(saved.tree, bytes, &carve.extensions.declarations())?;
     Ok(ProseMirrorImport {
@@ -614,42 +594,29 @@ pub fn from_prosemirror<'a>(
     })
 }
 
-/// The tree of a ProseMirror document as the kit's `toTree` builds it: a
-/// JSON value, before the role pass and the tree reader of
-/// [`from_prosemirror`].
-///
-/// # Errors
-///
-/// As [`from_prosemirror`], without the reader.
-pub fn from_prosemirror_unchecked<'a>(
-    carve: &Carve,
-    doc: impl Into<ProseMirrorInput<'a>>,
-    options: &ProseMirrorOptions,
-) -> Result<Value, ProseMirrorError> {
-    let _: &Carve = carve;
-    options.mapping.check()?;
-    with_document(doc.into(), |doc| {
-        Ok(to_tree::Saver::new(options).save(doc)?.tree)
-    })
-}
-
 fn with_document<T: Send>(
     doc: ProseMirrorInput<'_>,
-    then: impl FnOnce(&Value) -> Result<T, ProseMirrorError> + Send,
-) -> Result<T, ProseMirrorError> {
+    then: impl FnOnce(&Value) -> Result<T, Error> + Send,
+) -> Result<T, Error> {
     if let ProseMirrorInput::Json(json) = doc {
         depth::check_text(json)?;
     }
     let convert = move || match doc {
         ProseMirrorInput::Json(json) => {
             let decoded = super::deep_json(json)
-                .map_err(|e| ProseMirrorError::document("", format!("ProseMirror JSON: {e}")))?;
+                .map_err(|e| Error::prosemirror_document("", format!("ProseMirror JSON: {e}")))?;
             depth::check_value(&ProseMirrorInput::Value(&decoded))?;
             then(&decoded)
         }
         ProseMirrorInput::Value(value) => {
             depth::check_value(&ProseMirrorInput::Value(value))?;
             then(value)
+        }
+        ProseMirrorInput::Node(node) => {
+            depth::check_node(node)?;
+            let value = node::pm_to_value(node)?;
+            depth::check_value(&ProseMirrorInput::Value(&value))?;
+            then(&value)
         }
     };
     if cfg!(target_family = "wasm") {
@@ -660,9 +627,9 @@ fn with_document<T: Send>(
         std::thread::Builder::new()
             .stack_size(128 * 1024 * 1024)
             .spawn_scoped(scope, convert)
-            .map_err(|e| ProseMirrorError::document("", e.to_string()))?
+            .map_err(|e| Error::prosemirror_document("", e.to_string()))?
             .join()
-            .map_err(|_| ProseMirrorError::document("", "the ProseMirror conversion failed"))?
+            .map_err(|_| Error::prosemirror_document("", "the ProseMirror conversion failed"))?
     })
 }
 

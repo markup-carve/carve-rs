@@ -9,7 +9,7 @@
 // ProseMirror and Tiptap are product names, not code.
 #![allow(clippy::doc_markdown)]
 
-use carve::api::prosemirror::{ProseMirrorOptions, from_prosemirror, from_prosemirror_unchecked};
+use carve::api::prosemirror::{ProseMirrorOptions, from_prosemirror};
 use carve::api::{self, Options, WriteOptions};
 use serde_json::{Value, json};
 
@@ -180,8 +180,9 @@ fn a_delimited_comment_keeps_its_braced_form() {
     let doc = paragraph(
         &json!({"type": "carveCommentInline", "attrs": {"delimited": true, "content": "n"}}),
     );
-    let tree = from_prosemirror_unchecked(&api::Carve::new(), &doc, &ProseMirrorOptions::default())
-        .expect("tree");
+    let saved =
+        from_prosemirror(&api::Carve::new(), &doc, &ProseMirrorOptions::default()).expect("tree");
+    let tree: Value = serde_json::from_str(&api::encode_tree(&saved.tree)).expect("JSON tree");
     let comment = &tree["children"][0]["children"][1];
     assert_eq!(comment["type"], "comment");
     assert_eq!(comment["form"], "braced");

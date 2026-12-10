@@ -173,6 +173,18 @@ codes! {
 }
 
 codes! {
+    /// Why the `ProseMirror` bridge refused an editor document, mapping or render.
+    ProseMirrorErrorReason {
+        /// A document node or mark cannot be converted.
+        InvalidDocument => "invalid-document",
+        /// A mapping entry cannot be used.
+        InvalidMapping => "invalid-mapping",
+        /// A Carve tree could not be rendered as editor nodes.
+        RenderRefused => "render-refused",
+    }
+}
+
+codes! {
     /// Why a JSON Patch was refused (`CarvePatchError`, C2-T-045).
     PatchErrorReason {
         /// An operation that is no operation of RFC 6902, or a malformed pointer.

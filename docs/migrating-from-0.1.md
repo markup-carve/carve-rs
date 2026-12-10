@@ -337,23 +337,23 @@ let (start, end, text) = (region.start, region.end, region.text);
 
 ## ProseMirror bridge in the 0.2 patch series
 
-The `api::prosemirror` calls take the host and the bridge options, and read the document as JSON text or as a `serde_json::Value` (carve-rs#5628):
+The `api::prosemirror` save call takes the host and the bridge options. It reads JSON text, a `serde_json::Value`, or a typed `PmNode` (carve-rs#5628, carve#8042):
 
 | 0.2.0 | 0.2.1 |
 |---|---|
-| `to_prosemirror(&tree)`, `to_prosemirror_with(&tree, &options)` | `to_prosemirror(&carve, &tree, &options)` |
+| `to_prosemirror(&tree)`, `to_prosemirror_with(&tree, &options)` | `to_prosemirror(&tree, &options)` |
 | `from_prosemirror(json)`, `from_prosemirror_with_report(json, &options)`, `from_prosemirror_value(&value, &options)` | `from_prosemirror(&carve, doc, &options)`, which returns the `ProseMirrorImport` report; `.tree` is the tree |
 | `prosemirror_to_carve(json, &write)`, `prosemirror_to_carve_with(json, &options, &write)` | `carve.write(&from_prosemirror(&carve, doc, &options)?.tree, &write)` |
-| `prosemirror_tree_value(&value, &options)` | `from_prosemirror_unchecked(&carve, doc, &options)` |
+| `prosemirror_tree_value(&value, &options)` | `from_prosemirror(&carve, doc, &options)?.tree` returns the checked tree |
 | `ProseMirrorDoc::json` field | `ProseMirrorDoc::json()` |
 | `ProseMirrorImport::origins: Vec<Option<i64>>` | `Vec<Option<usize>>` |
 | `IgnoredAttribute::type_` | `IgnoredAttribute::node_type` |
-| `ProseMirrorError::Invalid(String)` | `Document { pointer, reason }` for the converted document and callback refusals, `Mapping { pointer, reason }` for a malformed mapping; `Display` gives the same reason text |
-| `MappingEntry::Declared { as_, class, attributes, content, carve }` | `MappingEntry::Declared(Declared)`; `Declared::new(Position::Block, class)` for `as: "div"`, `Position::Inline` for `"span"` |
+| `ProseMirrorError::Invalid(String)` | `api::Error::ProseMirror { pointer, reason, message }` for editor document and mapping refusals; engine errors keep their own variants |
+| `MappingEntry::Declared { as_, class, attributes, content, carve }` | `MappingEntry::Declared(Declared)`; `Declared::new(Placement::Block, class)` for `as: "div"`, `Placement::Inline` for `"span"` |
 | `MappingEntry::Callback { to_tree, from_tree, carve }` | `MappingEntry::Callback(Callback)`; `Callback::new(to_tree, from_tree)` |
 | `prosemirror_names() -> Vec<(&str, &str)>` | `prosemirror_names() -> &'static [KitName]`, each with `prosemirror` and `tree_type` |
 
-The `Context` trait a callback receives is sealed: only the bridge implements it.
+The `Context` trait a callback receives is sealed: only the bridge implements it. Its child methods take and return typed editor or AST nodes according to the conversion direction. `ProseMirrorDoc.doc` is a `PmNode`; use `.json()` when calling the editor. Mapping entries declare preserved `attributes` and intentionally dropped `ignored_attributes`. See [UPGRADING.md](../UPGRADING.md) for the 0.2.1 callback signatures.
 
 ```rust
 // Before
@@ -363,7 +363,7 @@ let source = prosemirror_to_carve(&doc.json, &WriteOptions::default())?;
 // After
 let carve = Carve::new();
 let options = ProseMirrorOptions::default();
-let doc = to_prosemirror(&carve, &tree, &options)?;
+let doc = to_prosemirror(&tree, &options)?;
 let saved = from_prosemirror(&carve, &doc.json(), &options)?;
 let source = carve.write(&saved.tree, &WriteOptions::default())?;
 ```

@@ -151,8 +151,8 @@ pub use patch::{
 pub use prepared_lint::{LintArgument, PreparedLint, prepare_lint};
 pub use reason::{
     ErrorCategory, ImportInputReason, ImportLimitOption, LayoutErrorReason, MergeErrorReason,
-    OptionErrorReason, PatchErrorReason, ReversiblePatchReason, SourcePatchErrorReason,
-    TreeErrorReason,
+    OptionErrorReason, PatchErrorReason, ProseMirrorErrorReason, ReversiblePatchReason,
+    SourcePatchErrorReason, TreeErrorReason,
 };
 pub use record::{Assessment, Entry, IncludedBy, SourceRange};
 pub use record::{Confidence, DiagnosticChannel, Fidelity, Severity};
