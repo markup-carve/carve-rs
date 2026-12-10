@@ -61,3 +61,4 @@ mod markdown_panel_hash_7081;
 mod markdown_unicode_space_6438;
 
 mod gfm_definition_collision_5767;
+mod gfm_www_control_5771;

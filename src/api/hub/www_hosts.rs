@@ -43,12 +43,21 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
         else {
             continue;
         };
-        if read.get(start..start + text.len()) != Some(text.as_str()) {
+        let Some(end) = starts
+            .get(pos.end.line.wrapping_sub(1))
+            .and_then(|line| line.checked_add(pos.end.column))
+        else {
+            continue;
+        };
+        let Some(raw) = read.get(start..end) else {
+            continue;
+        };
+        if raw != text && !raw.contains('\\') {
             continue;
         }
-        let spans = spans(read, start, text.len());
+        let spans = spans(read, start, raw.len());
         if !spans.is_empty() {
-            split(arena, node, &text, pos, &spans);
+            split(arena, node, raw, pos, &spans);
         }
     }
 }
