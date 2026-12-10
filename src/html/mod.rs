@@ -184,12 +184,12 @@ pub(crate) fn render_files<'a>(
     doc: &Document<'a>,
     arena: &crate::Arena,
     opts: &Options,
-    src: &str,
+    src: SourceView<'_>,
     files: &crate::resolve::files::Files<'a>,
     details: Option<&mut LossDetails>,
 ) -> (String, Vec<&'static str>) {
     let mut r = Renderer::build(doc, opts, true, Some(files), &crate::STANDARD_SPELLER);
-    r.src = Some(SourceView::direct(src));
+    r.src = Some(src);
     r.arena = Some(arena);
     r.document();
     if let Some(details) = details {
@@ -566,7 +566,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let captioned = self.caption_inner == Some(crate::resolve::order::addr(n));
         let rendered = match hook.render_node(n, &self.origin(), block, depth, captioned) {
             Some(rendered) => rendered?,
-            None => hook.render(&serde_json::to_value(n).ok()?, block, depth, captioned)?,
+            None => hook.render(&serde_json::to_value(n).ok()?, None, block, depth, captioned)?,
         };
         let Ok(hooked) = rendered else {
             return Some(false);

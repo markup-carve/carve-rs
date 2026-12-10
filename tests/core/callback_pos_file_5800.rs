@@ -79,3 +79,41 @@ fn a_code_block_callback_reads_the_included_file() {
         vec![None, Some("part.crv".to_string())]
     );
 }
+
+#[test]
+fn a_code_block_callback_reads_byte_offsets_of_malformed_input() {
+    let mut bytes = b"A ".to_vec();
+    bytes.extend_from_slice(&[0xFF, 0xFE]);
+    bytes.extend_from_slice(b"\n\n```\nx\n```\n");
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&seen);
+    let mut opts = Options::default();
+    opts.code_block_renderer = Some(CodeBlockRenderer::new(move |request| {
+        let pos = request.node.pos.as_ref().map(|pos| pos.start_offset);
+        log.lock().unwrap().push(pos);
+        None
+    }));
+    api::render(bytes.as_slice(), &opts).unwrap();
+    let tree = api::parse(bytes.as_slice(), &Options::default()).unwrap();
+    let parsed = api::encode_tree(&tree);
+    assert_eq!(*seen.lock().unwrap(), vec![Some(6)]);
+    assert!(parsed.contains(r#""startOffset":6"#), "{parsed}");
+}
+
+#[test]
+fn a_captioned_host_renderer_reads_the_file_of_its_node() {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mut host = Carve::new();
+    host.register_extension(
+        Extension::new(ExtensionDeclaration::new("ex.file", "1"))
+            .with_renderer(Channel::Interactive, FileOf(Arc::clone(&seen))),
+    )
+    .unwrap();
+    let json = format!(
+        r#"{{"type":"document","astVersion":"3.0","extensions":[{{"name":"ex.file","version":"1","required":false,"slots":[]}}],"children":[{{"type":"block_extension","name":"ex.file","version":"1",{POS},"children":[],"fallback":[{{"type":"code_block","syntax":"ts","value":"x\n","caption":{{"type":"caption","children":[{{"type":"paragraph","children":[{{"type":"text","value":"cap"}}]}}]}}}}]}}]}}"#
+    );
+    let tree = api::decode_tree(&json, &api::TreeReadOptions::default()).unwrap();
+    let html = host.render_tree(&tree, &Options::default()).unwrap();
+    assert!(html.contains("<figcaption>cap</figcaption>"), "{html}");
+    assert_eq!(*seen.lock().unwrap(), vec![Some("a.crv".to_string())]);
+}

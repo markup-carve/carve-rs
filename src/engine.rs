@@ -1083,11 +1083,27 @@ fn render_parts_once(
     details: &mut RenderDetails,
     paths: snippet::expand::PathMode,
 ) -> Result<(String, Vec<&'static str>), RenderError> {
+    let src = source::Source::new(input);
+    render_parts_source(&src, input.len(), opts, arena, diags, details, paths)
+}
+
+/// [`render_parts_once`] of a read source, whose positions are offsets of
+/// the `input_len` input bytes.
+fn render_parts_source(
+    src: &source::Source<'_>,
+    input_len: usize,
+    opts: &Options,
+    arena: &Arena,
+    diags: &mut Vec<diagnostic::Diagnostic>,
+    details: &mut RenderDetails,
+    paths: snippet::expand::PathMode,
+) -> Result<(String, Vec<&'static str>), RenderError> {
     // C2-H-208: after includes, before the first transform; resolution reads no level.
     let mut found = Vec::new();
     let mut guard = None;
-    let prepared = prepare_expanding(
-        input,
+    let prepared = prepare_expanding_source(
+        src,
+        input_len,
         opts,
         arena,
         diags,
@@ -1123,23 +1139,20 @@ fn render_parts_once(
         if flattened {
             files.flat = include::flatten(&mut doc, arena);
         }
-        let src = source::Source::new(input);
-        let (out, mut losses) =
-            html::render_files(
-                &doc,
-                arena,
-                opts,
-                src.text(),
-                &files,
-                Some(&mut details.losses),
-            );
+        let (out, mut losses) = html::render_files(
+            &doc,
+            arena,
+            opts,
+            src.render_view(),
+            &files,
+            Some(&mut details.losses),
+        );
         details.locate_losses(doc.children, Some(&files));
         details.record_chains(&files);
         losses.extend(extra);
         return Ok((out, losses));
     }
-    let (out, losses) = if opts.profile != options::Profile::Full && input.contains('\0') {
-        let src = source::Source::new(input);
+    let (out, losses) = if src.has_replacements() {
         html::render_mapped_source(
             &doc,
             Some(arena),
@@ -1150,12 +1163,12 @@ fn render_parts_once(
         )
     } else {
         // Key-value attributes come only from attribute blocks of the source.
-        let key_values = input.contains('{');
+        let key_values = src.text().contains('{');
         html::render_source(
             &doc,
             Some(arena),
             opts,
-            input,
+            src.text(),
             ordered,
             Some(&mut details.losses),
             key_values,
@@ -1678,8 +1691,23 @@ pub fn try_render_bytes(input: &[u8], opts: &Options) -> Result<String, RenderEr
     if input.len() > limit {
         return Err(RenderError::TooLong { profile, limit });
     }
-    // The limit applies to the input bytes; the decoded text may be longer.
-    render_text(&String::from_utf8_lossy(input), opts)
+    // Positions stay offsets of the input bytes (C2-B-218).
+    let src = source::Source::from_bytes(input);
+    let arena = Arena::for_input(src.text());
+    let (out, losses) = render_parts_source(
+        &src,
+        input.len(),
+        opts,
+        &arena,
+        &mut Vec::new(),
+        &mut RenderDetails::unread(),
+        snippet::expand::PathMode::Skip,
+    )?;
+    let losses = unallowed(losses, opts);
+    if opts.strict_losses && !losses.is_empty() {
+        return Err(RenderError::Losses(losses));
+    }
+    Ok(out)
 }
 
 #[doc(hidden)]

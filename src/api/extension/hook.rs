@@ -23,6 +23,7 @@ impl crate::html::ExtensionHook for Host<'_> {
     fn render(
         &self,
         node: &Value,
+        typed: Option<&dyn Fn() -> crate::ast::owned::Node>,
         block: bool,
         depth: usize,
         captioned: bool,
@@ -54,11 +55,13 @@ impl crate::html::ExtensionHook for Host<'_> {
                     .map(Hooked::unescaped),
             );
         }
-        // Captioned extensions arrive here as the inner, caption-free JSON
-        // node prepared by the HTML renderer. Convert that view once so host
-        // callbacks still receive the same typed node as ordinary blocks.
+        // Captioned extensions arrive here as the inner, caption-free node
+        // prepared by the HTML renderer.
         let (renderer, trusted_raw) = self.renderer(name, version)?;
-        let owned: crate::ast::owned::Node = crate::ast::owned::from_value(node.clone()).ok()?;
+        let owned = match typed {
+            Some(typed) => typed(),
+            None => crate::ast::owned::from_value(node.clone()).ok()?,
+        };
         let cx = self.context(block, depth, captioned);
         Some(
             self.checked(name, renderer.render_owned(&owned, &cx), trusted_raw)

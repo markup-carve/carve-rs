@@ -1092,9 +1092,12 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 pos.insert("startLine".into(), line.into());
             }
         }
+        let origin = self.origin();
+        let inner_line = self.caption_inner_line(n);
+        let typed = || super::host_node::caption_free(origin.node(n), &kept, inner_line);
         match self
             .hook
-            .and_then(|hook| hook.render(&inner, true, depth, true))
+            .and_then(|hook| hook.render(&inner, Some(&typed), true, depth, true))
         {
             Some(Ok(hooked)) => {
                 let html = self.hooked_html(n, &hooked);

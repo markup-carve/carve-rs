@@ -27,13 +27,15 @@ impl Hooked {
 }
 
 pub(crate) trait ExtensionHook {
-    /// The checked output of the node, given as its JSON value, and whether
+    /// The checked output of the node, given as its JSON value (and as the
+    /// owned node a host renderer receives, when the caller holds it), and whether
     /// its raw nodes are written as text (C2-H-222); `None` when no renderer
     /// of the selected channel takes it, `Some(Err)` when the renderer or the
     /// check failed (C2-X-050, C2-X-084).
     fn render(
         &self,
         node: &serde_json::Value,
+        typed: Option<&dyn Fn() -> crate::ast::owned::Node>,
         block: bool,
         depth: usize,
         captioned: bool,

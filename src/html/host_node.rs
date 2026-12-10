@@ -20,7 +20,7 @@ impl NodeOrigin<'_, '_> {
         if let Some(files) = self.files {
             let mut found = Vec::new();
             included_files(files, node, &mut found);
-            stamp(&mut out, &mut found.into_iter());
+            stamp(&mut out, &mut found.into_iter(), None);
         }
         out
     }
@@ -47,10 +47,43 @@ fn included_files<'a>(files: &Files<'a>, node: &Node<'_>, out: &mut Vec<Option<&
     node.for_each_child(&mut |child| included_files(files, child, out));
 }
 
-fn stamp<'f>(node: &mut owned::Node, found: &mut impl Iterator<Item = Option<&'f str>>) {
+/// Sets the file of each position the arena left empty: the node's own
+/// include file, else the one of the nearest enclosing node, since the files
+/// map indexes only the nodes a render reads (not an unused fallback).
+fn stamp<'f>(
+    node: &mut owned::Node,
+    found: &mut impl Iterator<Item = Option<&'f str>>,
+    enclosing: Option<&owned::Str>,
+) {
     let file = found.next().flatten();
-    if let (Some(file), Some(Some(pos))) = (file, node.pos_slot()) {
-        pos.file.get_or_insert_with(|| file.into());
+    let mut inner = enclosing.cloned();
+    if let Some(Some(pos)) = node.pos_slot() {
+        if pos.file.is_none() {
+            pos.file = file.map(owned::Str::from).or_else(|| enclosing.cloned());
+        }
+        inner.clone_from(&pos.file);
     }
-    node.for_each_child_mut(&mut |child| stamp(child, found));
+    node.for_each_child_mut(&mut |child| stamp(child, found, inner.as_ref()));
+}
+
+/// The caption-free node a captioned extension's renderer receives
+/// (C2-X-082): no `attrs` but the kept extension options, no `lang` or `dir`,
+/// no caption on the fenced block, and the inner block's first line.
+pub(crate) fn caption_free(
+    mut node: owned::Node,
+    kept: &crate::ast::Attrs<'_>,
+    start_line: Option<u32>,
+) -> owned::Node {
+    if let owned::Node::BlockExtension(ext) = &mut node {
+        ext.attrs = (!kept.is_empty()).then(|| Box::new(kept.owned()));
+        ext.lang = None;
+        ext.dir = None;
+        if let Some(owned::Node::CodeBlock(code)) = ext.fallback.first_mut() {
+            code.caption = None;
+        }
+        if let (Some(line), Some(pos)) = (start_line, ext.pos.as_mut()) {
+            pos.start_line = line;
+        }
+    }
+    node
 }
