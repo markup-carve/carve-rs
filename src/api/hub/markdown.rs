@@ -114,11 +114,12 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
             }
         }
     }
-    let noted = if gfm {
-        uncalled_notes(&arena, root, read, &options)
+    let notes = if gfm {
+        note_trees(&arena, root, read, &options)
     } else {
-        None
+        NoteTrees::default()
     };
+    let noted = notes.uncalled;
     if wants_reference_scan(read, gfm) {
         sink.references =
             super::super::gfm::collect(root, noted, read, &shields, gfm, Some(reread.stand_in()));
@@ -129,7 +130,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
         }
     }
     if gfm {
-        sink.assessments = gfm_assessments(noted.unwrap_or(root), read, base, whole, sink);
+        sink.assessments = gfm_assessments(notes.authored.unwrap_or(root), read, base, whole, sink);
     }
     let destinations = Destinations::new(&sink.marker).held(root, read);
     gfm_directives::loosen_spread_lists(root, &options);
@@ -220,16 +221,24 @@ pub(super) fn restore_numeric_evidence(sink: &mut Sink, repair: Option<&numeric_
     }
 }
 
-/// The tree with every note definition in its place, when `root` misses one: comrak
-/// drops a note nobody calls, and with it the blocks that say where it ends.
-pub(super) fn uncalled_notes<'a>(
+/// Trees with every note definition in its place, read only where `root` misses one.
+#[derive(Default)]
+pub(super) struct NoteTrees<'a> {
+    /// Where a note is uncalled: comrak drops it, and with it the blocks that say where it ends.
+    pub(super) uncalled: Option<comrak::nodes::Node<'a>>,
+    /// Where a note definition is uncalled or its label repeats: every definition
+    /// the input wrote is a construct to assess (carve-rs#5747).
+    pub(super) authored: Option<comrak::nodes::Node<'a>>,
+}
+
+pub(super) fn note_trees<'a>(
     arena: &'a comrak::Arena<'a>,
     root: comrak::nodes::Node<'a>,
     read: &str,
     options: &comrak::Options<'_>,
-) -> Option<comrak::nodes::Node<'a>> {
+) -> NoteTrees<'a> {
     if !read.contains("[^") || !read.contains("]:") {
-        return None;
+        return NoteTrees::default();
     }
     let present: std::collections::HashSet<String> = root
         .descendants()
@@ -238,16 +247,23 @@ pub(super) fn uncalled_notes<'a>(
             _ => None,
         })
         .collect();
-    note_definition_labels(read, root)
+    let labels: Vec<String> = note_definition_labels(read, root)
         .into_iter()
-        .any(|(start, end)| !present.contains(&label_fold(&read[start..end])))
-        .then(|| {
-            let mut options = options.clone();
-            options.parse.leave_footnote_definitions = true;
-            let noted = comrak::parse_document(arena, read, &options);
-            title_positions::restore(noted, read);
-            noted
-        })
+        .map(|(start, end)| label_fold(&read[start..end]))
+        .collect();
+    let uncalled = labels.iter().any(|label| !present.contains(label));
+    let mut seen = std::collections::HashSet::new();
+    if !uncalled && labels.iter().all(|label| seen.insert(label)) {
+        return NoteTrees::default();
+    }
+    let mut options = options.clone();
+    options.parse.leave_footnote_definitions = true;
+    let noted = comrak::parse_document(arena, read, &options);
+    title_positions::restore(noted, read);
+    NoteTrees {
+        uncalled: uncalled.then_some(noted),
+        authored: Some(noted),
+    }
 }
 
 pub(super) fn transform_markdown_nodes<'a>(

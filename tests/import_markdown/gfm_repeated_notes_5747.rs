@@ -1,0 +1,92 @@
+//! carve-rs#5747: every footnote definition the input wrote is assessed, and a
+//! repeated label the import drops degrades each of its definitions, as carve-js does.
+
+use carve::api::{Carve, ImportFormat, ImportOptions};
+
+fn assessed(input: &str) -> (String, Vec<(String, usize, String)>) {
+    let imported = Carve::new()
+        .import_document(input, &ImportOptions::new(ImportFormat::Gfm))
+        .expect("import");
+    let found = imported
+        .diagnostics
+        .iter()
+        .filter_map(|e| {
+            let a = e.assessment.as_ref()?;
+            Some((
+                e.code.to_string(),
+                a.source_line,
+                a.fidelity.as_str().to_owned(),
+            ))
+        })
+        .collect();
+    (imported.source, found)
+}
+
+fn rows(expected: &[(&str, usize, &str)]) -> Vec<(String, usize, String)> {
+    expected
+        .iter()
+        .map(|&(code, line, fidelity)| (code.to_owned(), line, fidelity.to_owned()))
+        .collect()
+}
+
+#[test]
+fn a_repeated_definition_is_assessed_and_degraded() {
+    let (source, found) = assessed("[^n]\n\n[^n]: a\n\n[^n]: b\n");
+    assert_eq!(source, "[^n]\n\n[^n]: a\n");
+    assert_eq!(
+        found,
+        rows(&[
+            ("markdown-paragraph", 1, "preserved"),
+            ("markdown-gfm-footnote-call", 1, "preserved"),
+            ("markdown-gfm-footnote-definition", 3, "degraded"),
+            ("markdown-paragraph", 3, "preserved"),
+            ("markdown-gfm-footnote-definition", 5, "degraded"),
+            ("markdown-paragraph", 5, "preserved"),
+        ])
+    );
+}
+
+#[test]
+fn constructs_inside_a_dropped_definition_are_degraded() {
+    let (source, found) = assessed("[^n]\n\n[^N]: a\n\n[^n]: [l](/u)\n\n[^N]: > q\n");
+    assert_eq!(source, "[^N]\n\n[^N]: a\n");
+    assert_eq!(
+        found,
+        rows(&[
+            ("markdown-paragraph", 1, "preserved"),
+            ("markdown-gfm-footnote-call", 1, "preserved"),
+            ("markdown-gfm-footnote-definition", 3, "degraded"),
+            ("markdown-paragraph", 3, "preserved"),
+            ("markdown-gfm-footnote-definition", 5, "degraded"),
+            ("markdown-paragraph", 5, "degraded"),
+            ("markdown-link", 5, "degraded"),
+            ("markdown-gfm-footnote-definition", 7, "degraded"),
+            ("markdown-block-quote", 7, "degraded"),
+            ("markdown-paragraph", 7, "preserved"),
+        ])
+    );
+}
+
+#[test]
+fn a_repeated_definition_in_a_list_item_is_assessed() {
+    let (_, found) =
+        assessed("[^n][^m]\n\n- [^m]: <http://x.y>\n  \n  [^N]: `c`\n  \n  [^N]: [l](/u)\n");
+    assert_eq!(
+        found,
+        rows(&[
+            ("markdown-paragraph", 1, "preserved"),
+            ("markdown-gfm-footnote-call", 1, "preserved"),
+            ("markdown-gfm-footnote-call", 1, "preserved"),
+            ("markdown-list-unordered", 3, "preserved"),
+            ("markdown-gfm-footnote-definition", 3, "degraded"),
+            ("markdown-paragraph", 3, "degraded"),
+            ("markdown-autolink", 3, "degraded"),
+            ("markdown-gfm-footnote-definition", 5, "degraded"),
+            ("markdown-paragraph", 5, "preserved"),
+            ("markdown-code-text", 5, "preserved"),
+            ("markdown-gfm-footnote-definition", 7, "degraded"),
+            ("markdown-paragraph", 7, "degraded"),
+            ("markdown-link", 7, "degraded"),
+        ])
+    );
+}
