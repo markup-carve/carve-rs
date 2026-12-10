@@ -112,3 +112,26 @@ fn shallow_quotes_still_convert() {
         .expect("writes");
     assert!(source.trim_end().ends_with('x'), "{source}");
 }
+
+fn with_attribute(value: &str) -> String {
+    format!(
+        r#"{{"type":"doc","content":[{{"type":"paragraph","attrs":{{"x":{value}}},"content":[{{"type":"text","text":"a"}}]}}]}}"#
+    )
+}
+
+#[test]
+fn objects_in_attributes_do_not_count_as_nodes() {
+    let mut value = "{}".to_string();
+    for _ in 0..700 {
+        value = format!(r#"{{"type":"arbitrary","x":{value}}}"#);
+    }
+    assert!(import_json(&with_attribute(&value)).is_ok());
+}
+
+#[test]
+fn the_caller_stack_does_not_bound_the_accepted_depth() {
+    // The test thread's 2 MB stack: decoding and the bridge run on their own stack.
+    let arrays = format!("{}1{}", "[".repeat(2_400), "]".repeat(2_400));
+    assert!(import_json(&with_attribute(&arrays)).is_ok());
+    assert!(too_deep(&import_json(&quotes(613))));
+}

@@ -27,23 +27,24 @@ pub(super) fn check_text(json: &str) -> Result<(), Error> {
     }
 }
 
-/// Refuses a document whose nodes or JSON nest past the bound.
+/// Refuses a document whose nodes or JSON nest past the bound. Only the
+/// `content` arrays nest nodes; objects in attributes and marks do not.
 pub(super) fn check_value(doc: &Value) -> Result<(), Error> {
     // (value, JSON depth, node depth)
-    let mut pending = vec![(doc, 0usize, 0usize)];
+    let mut pending = vec![(doc, 1usize, 1usize)];
     while let Some((value, json, nodes)) = pending.pop() {
-        let json = json + usize::from(value.is_object() || value.is_array());
         if json > MAX_JSON_DEPTH {
             return Err(too_deep());
         }
         match value {
-            Value::Array(items) => pending.extend(items.iter().map(|v| (v, json, nodes))),
+            Value::Array(items) => pending.extend(items.iter().map(|v| (v, json + 1, nodes))),
             Value::Object(map) => {
-                let nodes = nodes + usize::from(map.contains_key("type"));
                 if nodes > MAX_NODE_DEPTH {
                     return Err(too_deep());
                 }
-                pending.extend(map.values().map(|v| (v, json, nodes)));
+                for (key, v) in map {
+                    pending.push((v, json + 1, nodes + usize::from(key == "content")));
+                }
             }
             _ => {}
         }
