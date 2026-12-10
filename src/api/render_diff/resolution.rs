@@ -1,7 +1,7 @@
 //! The whole-tree resolution each fragment of one side reads (C2-H-219, C2-H-096).
 
 use super::{Carve, Options, Tree};
-use crate::ast::Node;
+use crate::ast::owned::Node;
 use crate::resolve::fragment::Facts;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -9,49 +9,41 @@ use std::rc::Rc;
 /// What a tree holds that reads other blocks: cross-references, numbered
 /// captions or equations, and reference links that can only name a heading (C2-I-084).
 #[derive(Default)]
-struct Reads<'r> {
+struct Reads {
     xrefs: bool,
     numbered: bool,
     headings: bool,
-    link_keys: Vec<&'r str>,
+    link_keys: Vec<String>,
 }
 
-impl<'r> Reads<'r> {
-    fn of(children: &'r [Node<'_>]) -> Self {
+impl Reads {
+    fn of(children: &[Node]) -> Self {
         let mut reads = Self::default();
-        reads.walk(children, 0);
+        for n in children {
+            reads.walk(n, 1);
+        }
         reads
     }
 
-    fn walk(&mut self, nodes: &'r [Node<'_>], depth: usize) {
+    fn walk(&mut self, n: &Node, depth: usize) {
         if depth > crate::resolve::WALK_CAP {
             return;
         }
-        for n in nodes {
-            self.note(n);
-            let columns: &[Node<'_>] = match n {
-                Node::Table(t) => &*t.columns,
-                _ => &[],
-            };
-            for c in crate::resolve::order::slots(n).chain(columns) {
-                self.walk(std::slice::from_ref(c), depth + 1);
-            }
-        }
-    }
-
-    fn note(&mut self, n: &'r Node<'_>) {
         match n {
             Node::Xref(_) => self.xrefs = true,
             Node::Heading(_) => self.headings = true,
             Node::CaptionNumber(_) => self.numbered = true,
             Node::Math(m) if m.number_prefix.is_some() => self.numbered = true,
-            Node::Link(l) => self.link_keys.extend(l.key),
+            Node::Link(l) => self
+                .link_keys
+                .extend(l.key.as_ref().map(ToString::to_string)),
             _ => {}
         }
+        n.for_each_child(&mut |c| self.walk(c, depth + 1));
     }
 
     /// Whether a reference link names no definition, so it may fall back to a heading.
-    fn other(&self, top: &[Node<'_>]) -> bool {
+    fn other(&self, top: &[Node]) -> bool {
         if self.numbered {
             return true;
         }
@@ -61,26 +53,27 @@ impl<'r> Reads<'r> {
         let defined: HashSet<&str> = top
             .iter()
             .filter_map(|n| match n {
-                Node::LinkReferenceDefinition(d) => Some(d.key),
+                Node::LinkReferenceDefinition(d) => Some(d.key.as_str()),
                 _ => None,
             })
             .collect();
-        self.link_keys.iter().any(|key| !defined.contains(key))
+        self.link_keys
+            .iter()
+            .any(|key| !defined.contains(key.as_str()))
     }
 }
 
 impl Carve {
     /// The facts of `tree` when one of its nodes reads them.
     pub(super) fn fragment_facts(&self, tree: &Tree, opts: &Options) -> Option<Rc<Facts>> {
-        let arena = crate::Arena::new();
-        let mut doc = tree.document().in_arena(&arena);
-        let (xrefs, other) = {
-            let reads = Reads::of(doc.children);
-            (reads.xrefs, reads.other(doc.children))
-        };
-        if !xrefs && !other {
+        let top = &tree.document().children;
+        let reads = Reads::of(top);
+        let xrefs = reads.xrefs;
+        if !xrefs && !reads.other(top) {
             return None;
         }
+        let arena = crate::Arena::new();
+        let mut doc = tree.document().in_arena(&arena);
         let facts = Facts::of(&doc, opts, &arena);
         if !xrefs {
             return Some(Rc::new(facts));
