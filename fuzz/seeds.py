@@ -94,11 +94,11 @@ for f in sorted((root / "spec-conformance/import/bbcode").glob("*.json")):
 pm = 0
 kit = json.loads((root / "tests/fixtures/prosemirror/kit-wire.json").read_text(encoding="utf-8"))
 bridge = json.loads((root / "tests/fixtures/prosemirror/carve-php-bridge.json").read_text(encoding="utf-8"))
-for row in kit["loaded"] + kit["edited"] + kit["mapped"] + bridge["rows"]:
-    for key in ("pm", "doc"):
-        if isinstance(row.get(key), dict):
-            put("prosemirror", json.dumps(row[key], ensure_ascii=False, separators=(",", ":")))
-            pm += 1
+# The kit's mapped cases need their mapping, which the target does not load.
+for row in kit["loaded"] + kit["edited"] + bridge["rows"]:
+    if isinstance(row.get("pm"), dict):
+        put("prosemirror", json.dumps(row["pm"], ensure_ascii=False, separators=(",", ":")))
+        pm += 1
 trees = 0
 for f in sorted((root / "spec-trees").glob("*.json")):
     for t in json.loads(f.read_text(encoding="utf-8")).get("trees", []):
