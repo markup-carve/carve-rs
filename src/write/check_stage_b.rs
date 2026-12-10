@@ -159,6 +159,36 @@ impl<'t> Repair<'_, 't> {
         self.last_brace_on_line()
     }
 
+    /// The line each node of the list starts on, counted once per list: counting again for every repair would
+    /// write the nodes before it each time.
+    fn line_starts(&mut self) -> &[usize] {
+        let key = (
+            self.nodes.as_ptr() as usize,
+            self.nodes.len(),
+            self.nodes.first().map_or(0, |n| id(*n)),
+        );
+        if self
+            .check
+            .node_lines
+            .as_ref()
+            .is_none_or(|(k, _)| *k != key)
+        {
+            let flags = self.check.flags;
+            let mut starts = Vec::with_capacity(self.nodes.len() + 1);
+            let mut line = 0;
+            starts.push(line);
+            for &node in self.nodes {
+                line += written_newlines(self.w, flags, node);
+                starts.push(line);
+            }
+            self.check.node_lines = Some((key, starts));
+        }
+        self.check
+            .node_lines
+            .as_ref()
+            .map_or(&[], |(_, starts)| starts.as_slice())
+    }
+
     /// The parse of the lines the node spans: the brace row one looks for stands on its first line, so a construct
     /// on another line of the leaf takes no part. A rescue round keeps the parse of the whole list.
     fn parsed_on_lines(&mut self) -> ParsedInlines {
@@ -169,13 +199,10 @@ impl<'t> Repair<'_, 't> {
         let Some(spans) = self.check.parsed_lines.take() else {
             return whole;
         };
-        let flags = self.check.flags;
-        let before = self.nodes.get(..self.index).unwrap_or_default();
-        let start: usize = before
-            .iter()
-            .map(|n| written_newlines(self.w, flags, *n))
-            .sum();
-        let end = start + written_newlines(self.w, flags, self.node);
+        let index = self.index;
+        let starts = self.line_starts();
+        let start = starts.get(index).copied().unwrap_or(0);
+        let end = starts.get(index + 1).copied().unwrap_or(start);
         let held = i64::try_from(start)
             .ok()
             .zip(i64::try_from(end).ok())

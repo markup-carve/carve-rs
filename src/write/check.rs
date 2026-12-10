@@ -175,6 +175,8 @@ pub struct Check<'t> {
     pub(super) inline_context: InlineContext,
     /// The non-text nodes of the parse under comparison by the lines they span, or None without positions.
     pub(super) parsed_lines: Option<Vec<ParsedSpan>>,
+    /// The line each node of the inline list under repair starts on, by the list's address, length and first node.
+    pub(super) node_lines: Option<((usize, usize, usize), Vec<usize>)>,
     /// C2-W-088: the escapes a line that opened a block asks for, placed after the round's line openers.
     pub(super) opened_lines: Vec<opened_line::OpenedEscape<'t>>,
     pub escapes: Vec<(N<'t>, usize)>,
