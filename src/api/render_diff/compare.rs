@@ -79,16 +79,13 @@ pub(super) fn compatible<T: JsonTree + PartialEq>(a: &T, b: &T) -> bool {
 
 /// The definitions of one side, by type and key.
 fn definitions<T: JsonTree + PartialEq>(base: &T) -> HashMap<(&str, &str), &T> {
-    base.field("children")
-        .and_then(T::items)
-        .unwrap_or(&[])
-        .iter()
-        .map(|node| {
-            let key = node.field("key").and_then(T::string).unwrap_or("");
-            let ty = node.field("type").and_then(T::string).unwrap_or("");
-            ((ty, key), node)
-        })
-        .collect()
+    let mut found = HashMap::new();
+    for node in base.field("children").and_then(T::items).unwrap_or(&[]) {
+        let key = node.field("key").and_then(T::string).unwrap_or("");
+        let ty = node.field("type").and_then(T::string).unwrap_or("");
+        found.entry((ty, key)).or_insert(node);
+    }
+    found
 }
 
 /// The definitions that differ between the two sides, by key; `None` when a definition that
@@ -174,6 +171,9 @@ fn note_numbers<T: JsonTree>(node: &T, numbers: &mut Vec<i64>) {
 /// A fragment numbers its note references from 1; each takes the number it has in the document
 /// of `node` instead.
 pub(super) fn number_notes(node: &Value, html: String) -> String {
+    if !html.contains("role=\"doc-noteref\"") {
+        return html;
+    }
     static NOTE_REF: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(
             r##"<a ([^>]*?)href="#fn(\d+)"([^>]*\brole="doc-noteref"[^>]*)><sup>(\d+)</sup></a>"##,

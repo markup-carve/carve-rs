@@ -615,7 +615,7 @@ impl Diff<'_> {
         if let Some(Value::Array(kept)) = one.get_mut("children") {
             kept.insert(0, node.clone());
         }
-        let tree = Tree::from_value(&one)?;
+        let tree = Tree::trusted_view(one, None)?;
         let mut options = if deleted {
             self.old_options()
         } else {

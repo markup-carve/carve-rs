@@ -141,3 +141,15 @@ fn deleted_captioned_quote_keeps_note_reference_order() {
         "{html}"
     );
 }
+
+#[test]
+fn a_later_duplicate_does_not_hide_the_changed_first_definition() {
+    assert_eq!(
+        diff(
+            "{.c}\n[a]: /url\n[a]: /other\n\nA [text][a] b\n",
+            "[a]: /url\n[a]: /other\n\nA [text][a] b\n",
+            &Options::default(),
+        ),
+        "<p>A <del class=\"carve-diff\"><a href=\"/url\" class=\"c\">text</a></del><ins class=\"carve-diff\"><a href=\"/url\">text</a></ins> b</p>",
+    );
+}
