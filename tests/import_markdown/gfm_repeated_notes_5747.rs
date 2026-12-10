@@ -118,3 +118,19 @@ fn the_note_read_keeps_repaired_constructs() {
         ])
     );
 }
+
+#[test]
+fn the_note_read_flattens_nested_links_as_the_import_does() {
+    for input in [
+        "[^n]\n\n[a [b](/z) [c] d](/l)\n\n[^n]: a\n\n[^n]: b\n",
+        "[a [b](/z) [c] d](/l)\n\n[^q]: a\n",
+    ] {
+        let (_, found) = assessed(input);
+        let links: Vec<_> = found
+            .iter()
+            .filter(|(code, _, _)| code == "markdown-link")
+            .map(|(_, _, fidelity)| fidelity.as_str())
+            .collect();
+        assert_eq!(links, ["preserved"], "{input:?}");
+    }
+}

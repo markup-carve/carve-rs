@@ -95,7 +95,6 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     }
     repair_read(&arena, root, read, &options, gfm);
     let shields = mapped_shields(input, read, &shields);
-    flatten_nested_links(&arena, root, read);
     drop_repeated_notes(root);
     keep_image_notes(&arena, root, read);
     reference_tasks(root, read, gfm);
@@ -231,6 +230,7 @@ fn repair_read<'a>(
     }
     title_positions::restore(root, read);
     caret_images::restore(root, read);
+    flatten_nested_links(arena, root, read);
 }
 
 /// Trees with every note definition in its place, read only where `root` misses one.
