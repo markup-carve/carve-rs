@@ -8,7 +8,7 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / "tools/quality-ratchet.json"
 INITIAL_CEILINGS = {
-    "non_boundary_serde_value_uses": 2943,
+    "non_boundary_serde_value_uses": 3021,
     "expect_calls": 56,
     "whole_tree_clones": 12,
 }
@@ -21,7 +21,7 @@ SERDE_VALUE_BOUNDARY = (
     "src/ast/owned/wire.rs",  # the engine's own tree JSON boundary
 )
 FULL_PATH = re.compile(r"\bserde_json::(?:value::)?Value\b")
-USE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]*);", re.MULTILINE)
+USE = re.compile(r"^[ \t]*(?:pub(?:\([^)]*\))?\s+)?use\s+([^;]*);", re.MULTILINE)
 CFG_TEST_MOD = re.compile(r"^\s*#\[cfg\(test\)\]\s*\n\s*mod\s+\w+\s*\{", re.MULTILINE)
 
 
@@ -41,51 +41,74 @@ def without_comments(source: str) -> str:
     return "\n".join(line.split("//", 1)[0] for line in source.splitlines())
 
 
-def imported_names(use_tree: str, prefix: str) -> list[str]:
-    """Local names a `use` tree binds to `<prefix>::Value` (`Value`, `Value as X`)."""
-    use_tree = re.sub(r"\s+", " ", use_tree)
-    head = re.escape(prefix)
-    names = re.findall(rf"^{head}::(?:value::)?Value(?: as (\w+))?$", use_tree)
-    if names:
-        return [names[0] or "Value"]
-    braced = re.match(rf"^{head}::(?:value::)?\{{(.*)\}}$", use_tree)
-    if not braced:
-        return []
-    return [
-        m.group(1) or "Value"
-        for item in braced.group(1).split(",")
-        if (m := re.fullmatch(r"\s*Value(?: as (\w+))?\s*", item))
-    ]
+def use_items(use_tree: str) -> list[tuple[list[str], str]]:
+    """`(path, local name)` of each `Value` a `use` tree imports (`Value`, `Value as X`)."""
+    use_tree = re.sub(r"\s*(::|,|\{|\})\s*", r"\1", re.sub(r"\s+", " ", use_tree)).strip()
+    if "{" not in use_tree:
+        path, _, alias = use_tree.partition(" as ")
+        *head, last = path.split("::")
+        return [(head, alias or "Value")] if last == "Value" else []
+    prefix, inner = use_tree.split("{", 1)
+    items, depth, part = [], 0, ""
+    for ch in inner[: inner.rindex("}")] + ",":
+        depth += {"{": 1, "}": -1}.get(ch, 0)
+        if ch == "," and depth == 0:
+            items.extend(use_items(prefix + part))
+            part = ""
+        else:
+            part += ch
+    return items
 
 
-def parent_module(rel: str) -> str | None:
-    path = Path(rel)
-    if path.name == "mod.rs":
-        path = path.parent
-    parent = path.parent
-    if parent.as_posix() == "src":
+def module_path(rel: str) -> list[str]:
+    parts = list(Path(rel).with_suffix("").parts[1:])
+    if parts and parts[-1] in ("mod", "lib"):
+        parts.pop()
+    return parts
+
+
+def module_file(path: list[str]) -> str | None:
+    if not path:
         return "src/lib.rs"
-    for candidate in (parent.with_suffix(".rs"), parent / "mod.rs"):
+    for candidate in (f"src/{'/'.join(path)}.rs", f"src/{'/'.join(path)}/mod.rs"):
         if (ROOT / candidate).is_file():
-            return candidate.as_posix()
+            return candidate
     return None
 
 
+def binds_serde_value(path: list[str], rel: str, nested: bool, sources, seen) -> bool:
+    """True when the module at `path`, read from `rel`, binds `Value` to serde's."""
+    if path and path[0] == "serde_json":
+        return path in (["serde_json"], ["serde_json", "value"])
+    target = module_path(rel)
+    if path and path[0] == "crate":
+        target, path = [], path[1:]
+    elif path and path[0] == "self":
+        path = path[1:]
+    elif path and path[0] == "super":
+        # In an inline module the first `super` is the file's own module.
+        if not nested:
+            target = target[:-1]
+        path = path[1:]
+        while path and path[0] == "super":
+            target, path = target[:-1], path[1:]
+    else:
+        return False
+    target_file = module_file(target + path)
+    return target_file is not None and "Value" in serde_value_names(target_file, sources, seen | {rel})
+
+
 def serde_value_names(rel: str, sources: dict[str, str], seen: frozenset = frozenset()) -> set[str]:
-    """Names that stand for `serde_json::Value` in a file, through `use super::`."""
+    """Names that stand for `serde_json::Value` in a file, through `use` paths."""
     source = sources.get(rel)
     if source is None or rel in seen:
         return set()
     names: set[str] = set()
     for m in USE.finditer(source):
-        tree = m.group(1).strip()
-        names.update(imported_names(tree, "serde_json"))
-        super_names = imported_names(tree, "super")
-        if super_names:
-            nested = m.group(0).startswith((" ", "\t"))
-            parent = rel if nested else parent_module(rel)
-            if parent is not None and "Value" in serde_value_names(parent, sources, seen | {rel}):
-                names.update(super_names)
+        nested = m.group(0).startswith((" ", "\t"))
+        for path, name in use_items(m.group(1)):
+            if binds_serde_value(path, rel, nested, sources, seen):
+                names.add(name)
     return names
 
 
