@@ -239,3 +239,20 @@ fn a_tree_without_positions_keeps_its_document_numbers() {
     );
     assert!(html.contains("<a href=\"#e2\">Equation 2</a>"), "{html}");
 }
+
+#[test]
+fn identical_positionless_equations_keep_their_own_numbers() {
+    let before = "P\n";
+    let after = "{#a}\n$$`x`\n^ Equation #: Same\n\n{#b}\n$$`x`\n^ Equation #: Same\n";
+    let html = api::render_diff(
+        &positionless(before),
+        &positionless(after),
+        &Options::default(),
+    )
+    .unwrap();
+    assert!(
+        html.contains("<figcaption>Equation 1: Same</figcaption>")
+            && html.contains("<figcaption>Equation 2: Same</figcaption>"),
+        "{html}"
+    );
+}

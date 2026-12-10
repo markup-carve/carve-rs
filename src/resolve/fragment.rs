@@ -130,11 +130,24 @@ pub(crate) fn current() -> Option<Rc<Facts>> {
 
 /// The caption marks and display equations `caption_numbers` numbers, with their identities.
 fn numbered<'r, 'a>(order: &Order<'r, 'a>, opts: &Options) -> Vec<(&'r Node<'a>, Vec<Identity>)> {
+    // Identical content in a tree without positions still differs by the id of its block.
+    let mut block_id = None;
     order
         .visits
         .iter()
-        .filter_map(|v| numbered_node(v, opts))
-        .map(|(node, content)| {
+        .filter_map(|v| {
+            if matches!(v.node, Node::Paragraph(_) | Node::CodeBlock(_) | Node::Table(_) | Node::Heading(_))
+                || crate::reader::is_block(v.node.type_name())
+            {
+                block_id = v.node.attrs().and_then(|a| a.id);
+            }
+            numbered_node(v, opts).map(|(node, content)| (node, content, block_id))
+        })
+        .map(|(node, mut content, id)| {
+            if let Some(id) = id {
+                content.push('\0');
+                content.push_str(id);
+            }
             let span = node
                 .pos()
                 .map(|pos| Identity::Span(pos.start_offset, pos.end_offset));
