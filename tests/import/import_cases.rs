@@ -1,7 +1,6 @@
 //! The `import` entries of the shared corpus (`spec-conformance/`) through
 //! `carve::api::import_document`, compared as `conformance.rs` compares
-//! trees and records. The `carve` source of an entry is not compared: the
-//! source comes from the `carve` writer, which this engine does not have yet.
+//! trees and records, and the written `carve` source where an entry has one.
 use crate::common;
 use crate::holds;
 
@@ -16,7 +15,7 @@ const HELD: &[(&str, &str)] = &[];
 /// `(entry id, checked field)` of the import examples held.
 const EXAMPLES_HELD: &[(&str, &str)] = &[];
 
-/// The import entries that carry an expected `carve` source (not compared).
+/// The import entries that carry an expected `carve` source.
 const WITH_CARVE_CLAUSE: &[&str] = &[
     "CC-907", "CC-1044", "CC-1260", "CC-1419", "CC-1420", "CC-1421", "CC-1422", "CC-1423",
     "CC-1424", "CC-1425", "CC-1426", "CC-1427", "CC-1428", "CC-1429", "CC-1430", "CC-1431",
@@ -192,6 +191,12 @@ fn check_entry(
             format!("{html}\n--- expected\n{want}\n--- got\n{got}")
         });
     }
+    // The shared oracle of the import writer: the source `import_document` writes.
+    if let Some(want) = expected["carve"].as_str() {
+        run.check_field(id, "carve", imported.source == want, || {
+            format!("{html}\n--- expected\n{want}\n--- got\n{}", imported.source)
+        });
+    }
     for d in expected["diagnostics"].as_array().into_iter().flatten() {
         let code = d.as_str().or_else(|| d["code"].as_str()).unwrap_or("");
         run.check_field(
@@ -239,7 +244,7 @@ fn c2_m_import_clause_cases() {
             &c["expected"],
         );
     }
-    println!("clause cases expecting carve source (not compared): {with_carve:?}");
+    println!("clause cases expecting carve source: {with_carve:?}");
     assert_eq!(with_carve, WITH_CARVE_CLAUSE);
     run.finish();
 }
@@ -267,7 +272,7 @@ fn c2_m_import_examples() {
             &e["expected"],
         );
     }
-    println!("examples expecting carve source (not compared): {with_carve}");
+    println!("examples expecting carve source: {with_carve}");
     run.finish();
 }
 
