@@ -6,6 +6,7 @@
 use super::enclosing::enclosing;
 use comrak::nodes::{AstNode, NodeValue, Sourcepos};
 
+mod cell_labels;
 pub(super) mod isolate;
 pub(super) mod pipes;
 mod quote_cap;
@@ -15,6 +16,8 @@ pub(super) struct Keys {
     email: String,
     /// An escaped `.`, `-` or `_` inside that literal, in this order.
     chars: [String; 3],
+    /// The pipe of a label that a table cell decodes (carve-rs#5346).
+    label: String,
 }
 
 const ESCAPED: [u8; 3] = *b".-_";
@@ -24,7 +27,13 @@ impl Keys {
         Self {
             email: format!("{marker}mail"),
             chars: ["dot", "dash", "low"].map(|name| format!("{marker}{name}")),
+            // Punctuation at both ends flanks emphasis as the pipe does.
+            label: format!("\u{203d}{marker}pipe\u{203d}"),
         }
+    }
+
+    pub(super) fn label(&self) -> &str {
+        &self.label
     }
 
     /// The input to read again, or `None` when the first reading stands.
@@ -33,16 +42,21 @@ impl Keys {
         input: &str,
         root: &'a AstNode<'a>,
         gfm: bool,
+        pipe: Option<char>,
     ) -> Option<String> {
         // CommonMark has no extended email autolink to read the escaped plus into.
         let email = gfm && input.contains("\\+") && input.contains('@');
         // carve-js caps quotes in GFM only; CommonMark refuses the deeper tree.
         let deep = gfm && quote_cap::may_reach(input);
-        if !email && !deep {
+        let pipe = pipe.filter(|_| gfm);
+        if !email && !deep && pipe.is_none() {
             return None;
         }
         let starts = line_starts(input);
         let mut edits = Vec::new();
+        if let Some(pipe) = pipe {
+            cell_labels::edits(input, &starts, root, pipe, &mut edits);
+        }
         if deep {
             quote_cap::edits(input, &starts, root, &mut edits);
         }
@@ -66,6 +80,7 @@ impl Keys {
                 Edit::Email => &self.email,
                 Edit::Char(n) => self.chars.get(n).map_or("", String::as_str),
                 Edit::Drop => "",
+                Edit::Label => &self.label,
                 Edit::Insert(text) => text,
             });
             at = end;
@@ -117,14 +132,23 @@ impl Keys {
 impl Keys {
     /// `text` with every key turned back into its character.
     pub(super) fn read_back(&self, text: &str) -> Option<String> {
-        if !text.contains(self.email.as_str()) && !self.chars.iter().any(|k| text.contains(k)) {
+        let mut keys = [&self.email, &self.label].into_iter().chain(&self.chars);
+        if !keys.any(|k| text.contains(k.as_str())) {
             return None;
         }
-        let mut out = text.replace(&self.email, "+");
+        let mut out = text.replace(&self.email, "+").replace(&self.label, "|");
         for (key, ch) in self.chars.iter().zip(ESCAPED) {
             out = out.replace(key, std::str::from_utf8(&[ch]).unwrap_or_default());
         }
         Some(out)
+    }
+}
+
+impl Keys {
+    /// `text` with each label stand-in spelled as the escaped pipe it took.
+    pub(super) fn escaped_label(&self, text: &str) -> Option<String> {
+        text.contains(&self.label)
+            .then(|| text.replace(&self.label, "\\|"))
     }
 }
 
@@ -162,7 +186,7 @@ fn text_runs<'a>(starts: &[usize], root: &'a AstNode<'a>, input: &str) -> Vec<(u
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Edit {
+pub(super) enum Edit {
     Email,
     /// An escaped character of an email literal, by its index in [`ESCAPED`].
     Char(usize),
@@ -170,9 +194,11 @@ enum Edit {
     Drop,
     /// Text put in front of a quote marker past the container cap (carve#7114).
     Insert(&'static str),
+    /// The pipe of a label a table cell decodes, with the backslash it drops.
+    Label,
 }
 
-fn line_starts(input: &str) -> Vec<usize> {
+pub(super) fn line_starts(input: &str) -> Vec<usize> {
     let mut starts = vec![0];
     starts.extend(
         input
@@ -185,7 +211,7 @@ fn line_starts(input: &str) -> Vec<usize> {
 }
 
 /// The byte range of `pos`, end exclusive.
-fn span(starts: &[usize], pos: Sourcepos, len: usize) -> Option<(usize, usize)> {
+pub(super) fn span(starts: &[usize], pos: Sourcepos, len: usize) -> Option<(usize, usize)> {
     let start = starts.get(pos.start.line.checked_sub(1)?)? + pos.start.column.checked_sub(1)?;
     let end = starts.get(pos.end.line.checked_sub(1)?)? + pos.end.column;
     (start < end).then_some((start, end.min(len)))
