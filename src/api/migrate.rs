@@ -894,9 +894,11 @@ fn read(document: &Value, envelope: Option<&Value>) -> Result<Tree, Error> {
             wire = bare;
         }
     }
-    typed_document.extensions = wire.get("extensions").map(|value| {
-        serde_json::from_value(value.clone()).expect("validated extension declarations")
-    });
+    typed_document.extensions = wire
+        .get("extensions")
+        .map(|value| serde_json::from_value(value.clone()))
+        .transpose()
+        .map_err(|error| refuse(TreeErrorReason::InvalidExtension, error.to_string()))?;
     Ok(Tree {
         document: typed_document.into(),
         json: crate::tree_number::to_string(&wire).into(),

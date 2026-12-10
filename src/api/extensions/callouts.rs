@@ -241,9 +241,10 @@ fn declared(extensions: Option<&Value>) -> Option<Value> {
 fn declared_owned(
     extensions: Option<&[crate::api::ExtensionDeclaration]>,
 ) -> Option<Vec<crate::api::ExtensionDeclaration>> {
-    let wire = extensions.map(|items| serde_json::to_value(items).expect("declarations serialize"));
-    declared(wire.as_ref())
-        .map(|value| serde_json::from_value(value).expect("declarations follow the schema"))
+    let code = crate::api::ExtensionDeclaration::new(CODE, "1");
+    let mut list = crate::api::ExtensionDeclaration::new(LIST, "1");
+    list.slots.push("lines".into());
+    super::declarations::merge(&[code, list], extensions)
 }
 
 /// The binding of the transform on a tree in an arena: a node it rewrites

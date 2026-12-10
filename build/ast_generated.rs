@@ -249,9 +249,7 @@ fn typed_to_arena_expr(name: &str, reference: &str, receiver: &str) -> String {
         "Stages" => format!(
             "a.strs(&{receiver}.iter().map(|stage| stage.as_str().to_owned()).collect::<Vec<_>>())"
         ),
-        _ => format!(
-            "a.json(serde_json::to_value({reference}).expect(\"typed AST field serializes\"))"
-        ),
+        _ => format!("crate::ast::owned::typed_to_arena_json(a, {reference})"),
     }
 }
 

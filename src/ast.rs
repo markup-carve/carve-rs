@@ -220,7 +220,7 @@ pub mod owned {
         Placement, Resource, Stage,
     };
 
-    pub(crate) use fields::{typed_from, with_typed_json_mut};
+    pub(crate) use fields::{typed_from, typed_to_arena_json, with_typed_json_mut};
 
     pub use crate::owned_str::Str;
 

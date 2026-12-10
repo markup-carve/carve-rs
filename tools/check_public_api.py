@@ -47,7 +47,7 @@ def open_declarations(path):
             continue
         attrs = []
         previous = number - 1
-        while previous >= 0 and lines[previous].lstrip().startswith('#['):
+        while previous >= 0 and lines[previous].lstrip().startswith(('#[', '///')):
             attrs.append(lines[previous])
             previous -= 1
         yield number + 1, match.group(1), any('non_exhaustive' in a for a in attrs)

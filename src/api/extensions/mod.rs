@@ -20,6 +20,7 @@ mod citations;
 mod claim;
 mod code_group;
 mod color_swatch;
+mod declarations;
 mod details;
 mod fenced;
 mod glossary;
@@ -301,13 +302,8 @@ impl Matchers {
             owned_walk(node, &mut pass, 0)?;
         }
         let (used, entries) = (pass.used, pass.entries);
-        let current = doc
-            .extensions
-            .as_ref()
-            .map(|items| serde_json::to_value(items).expect("declarations serialize"));
-        if let Some(extensions) = declare_used(&used, current.as_ref()) {
-            doc.extensions =
-                Some(serde_json::from_value(extensions).expect("declarations follow the schema"));
+        if let Some(extensions) = declarations::merge(&used, doc.extensions.as_deref()) {
+            doc.extensions = Some(extensions);
         }
         Ok(entries)
     }
