@@ -78,7 +78,9 @@ impl PointerOrigins {
             if let Some((clean, raw, used)) = self.returned.iter_mut().find(|(clean, _, used)| {
                 !*used
                     && clean.get("type").and_then(|value| value.as_str()) == name
-                    && name.is_some_and(|kind| remaining.get(kind) == candidates.get(kind))
+                    && name.is_some_and(|kind| {
+                        remaining.get(kind) == Some(&1) && candidates.get(kind) == Some(&1)
+                    })
             }) {
                 *used = true;
                 overlay(node, clean, raw);
@@ -212,7 +214,9 @@ fn pair_changed(children: &Items, clean: &Items, used: &mut [bool], pairs: &mut 
                     .and_then(|node| node.get("type"))
                     .and_then(|value| value.as_str())
                     == name
-                && name.is_some_and(|kind| originals.get(kind) == candidates.get(kind))
+                && name.is_some_and(|kind| {
+                    originals.get(kind) == Some(&1) && candidates.get(kind) == Some(&1)
+                })
         }) && let Some(flag) = used.get_mut(index)
         {
             *flag = true;

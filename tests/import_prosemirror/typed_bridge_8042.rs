@@ -294,3 +294,39 @@ fn callback_reordered_descendants_keep_editor_pointers() {
         Some("/content/0/content/0/content/0")
     );
 }
+
+#[test]
+fn ambiguous_edited_siblings_keep_only_the_parent_pointer() {
+    let to_tree: carve::api::prosemirror::ToTree = Arc::new(|node, ctx| {
+        let mut children = ctx.blocks(node.content.as_deref().unwrap_or(&[]))?;
+        children.reverse();
+        for child in &mut children {
+            if let ast::Node::Paragraph(paragraph) = child
+                && let Some(ast::Node::Text(text)) = paragraph.children.first_mut()
+            {
+                text.value = "edited".into();
+            }
+        }
+        let mut div = ast::Div::default();
+        div.children = children.into();
+        Ok(ast::Node::Div(Box::new(div)))
+    });
+    let from_tree: carve::api::prosemirror::FromTree = Arc::new(|_, _| Ok(None));
+    let mut mapping = Mapping::default();
+    mapping
+        .nodes
+        .push(("ambiguous".into(), Callback::new(to_tree, from_tree).into()));
+    let mut options = ProseMirrorOptions::default();
+    options.mapping = mapping;
+    let doc = json!({"type":"doc","content":[{"type":"ambiguous","content":[
+        {"type":"paragraph","content":[{"type":"text","text":"first"}]},
+        {"type":"paragraph","content":[{"type":"text","text":"second"}]}
+    ]}]});
+    let report = from_prosemirror(&Carve::new(), &doc, &options).expect("ambiguous children");
+    assert!(!report.pointers.contains_key("/children/0/children/0"));
+    assert!(!report.pointers.contains_key("/children/0/children/1"));
+    assert_eq!(
+        report.pointer_for("/children/0/children/0"),
+        Some("/content/0")
+    );
+}
