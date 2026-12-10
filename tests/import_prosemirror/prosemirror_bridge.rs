@@ -5,12 +5,9 @@
 // ProseMirror and Tiptap are product names, not code.
 #![allow(clippy::doc_markdown)]
 
-use std::sync::Arc;
-
-use carve::api::ast;
 use carve::api::prosemirror::{
-    Callback, Mapping, Placement, PmNode, ProseMirrorDoc, ProseMirrorImport, ProseMirrorInput,
-    ProseMirrorOptions, carve_type_for, from_prosemirror, prosemirror_names, to_prosemirror,
+    Mapping, PmNode, ProseMirrorDoc, ProseMirrorImport, ProseMirrorInput, ProseMirrorOptions,
+    carve_type_for, from_prosemirror, prosemirror_names, to_prosemirror,
 };
 use carve::api::{self, EncodeOptions, Error, Options, UrlPolicy, WriteOptions};
 use serde_json::{Value, json};
@@ -129,7 +126,7 @@ fn save_source<'a>(
 ) -> Result<String, Error> {
     let carve = api::Carve::new();
     let saved = from_prosemirror(&carve, doc, options)?;
-    Ok(carve.write(&saved.tree, &WriteOptions::default())?)
+    carve.write(&saved.tree, &WriteOptions::default())
 }
 
 fn convert(doc: &Value) -> String {
@@ -462,80 +459,6 @@ fn a_malformed_mapping_entry_is_refused() {
     ] {
         assert!(Mapping::from_json(&mapping).is_err(), "{mapping}");
     }
-}
-
-#[test]
-fn callback_entries_convert_both_ways() {
-    let to_tree: carve::api::prosemirror::ToTree = Arc::new(|node, ctx| {
-        assert_eq!(ctx.position(), Placement::Block);
-        let children = ctx.blocks(node.content.as_deref().unwrap_or(&[]))?;
-        let mut attrs = ast::Attrs::default();
-        attrs.classes = vec!["poll".into()];
-        let mut div = ast::Div::default();
-        div.attrs = Some(Box::new(attrs));
-        div.children = children.into();
-        Ok(ast::Node::Div(Box::new(div)))
-    });
-    let from_tree: carve::api::prosemirror::FromTree = Arc::new(|node, ctx| {
-        let ast::Node::Div(div) = node else {
-            return Ok(None);
-        };
-        if !div
-            .attrs
-            .as_ref()
-            .is_some_and(|attrs| attrs.classes.iter().any(|c| c.as_str() == "poll"))
-        {
-            return Ok(None);
-        }
-        let content = ctx.blocks(div.children.as_ref())?;
-        let mut pm = PmNode::new("poll");
-        pm.content = Some(content);
-        Ok(Some(pm))
-    });
-    let options = {
-        let mut value = ProseMirrorOptions::default();
-        value.mapping = {
-            let mut value = Mapping::default();
-            value.nodes = vec![("poll".into(), Callback::new(to_tree, from_tree).into())];
-            value.marks = Vec::new();
-            value
-        };
-        value
-    };
-    let doc = json!({"type": "doc", "content": [{"type": "poll", "content": [
-        {"type": "paragraph", "content": [{"type": "text", "text": "Lunch?"}]}]}]});
-    let source = save_source(&doc, &options).expect("convert");
-    assert_eq!(source, "::: poll\nLunch?\n:::\n");
-    let report = save_report(&doc, &options).expect("report");
-    assert_eq!(
-        report.pointer_for("/children/0/children/0"),
-        Some("/content/0/content/0")
-    );
-    let repeated = json!({"type":"doc","content":[{"type":"poll","content":[
-        {"type":"paragraph","content":[{"type":"text","text":"same"}]},
-        {"type":"paragraph","content":[{"type":"text","text":"same"}]}
-    ]}]});
-    let report = save_report(&repeated, &options).expect("repeated siblings");
-    assert_eq!(
-        report.pointer_for("/children/0/children/0"),
-        Some("/content/0/content/0")
-    );
-    assert_eq!(
-        report.pointer_for("/children/0/children/1"),
-        Some("/content/0/content/1")
-    );
-    let malformed = json!({"type":"doc","content":[{"type":"poll","attrs":"bad"}]});
-    assert!(
-        matches!(save_report(&malformed, &options), Err(Error::ProseMirror {
-        pointer, ..
-    }) if pointer == "/content/0")
-    );
-    let loaded = render_with(&parse(&source), &options).expect("render");
-    assert_eq!(pm_value(&loaded.doc)["content"][0]["type"], "poll");
-    assert_eq!(
-        pm_value(&loaded.doc)["content"][0]["content"][0]["content"][0]["text"],
-        "Lunch?"
-    );
 }
 
 fn cell(ty: &str, text: &str, attrs: &Value) -> Value {

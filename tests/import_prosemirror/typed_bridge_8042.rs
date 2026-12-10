@@ -1,10 +1,15 @@
-//! The 0.2.1 typed ProseMirror boundary and standard mark handling.
+//! The 0.2.1 typed `ProseMirror` boundary and standard mark handling.
 
+use std::sync::Arc;
+
+use carve::api::ast;
 use carve::api::prosemirror::{
-    Declared, Mapping, Placement, PmNode, ProseMirrorOptions, from_prosemirror, to_prosemirror,
+    Callback, Declared, Mapping, Placement, PmNode, ProseMirrorOptions, from_prosemirror,
+    to_prosemirror,
 };
 use carve::api::{
-    Carve, Error, Options, ProseMirrorErrorReason, TreeErrorReason, TreeReadOptions, decode_tree,
+    Carve, Error, Options, ProseMirrorErrorReason, TreeErrorReason, TreeReadOptions, WriteOptions,
+    decode_tree,
 };
 use serde_json::json;
 
@@ -87,7 +92,7 @@ fn standard_tiptap_strike_and_link_marks_are_kept_once() {
     let saved =
         from_prosemirror(&Carve::new(), &doc.doc, &ProseMirrorOptions::default()).expect("save");
     let source = Carve::new()
-        .write(&saved.tree, &Default::default())
+        .write(&saved.tree, &WriteOptions::default())
         .expect("write");
     let parsed = Carve::new()
         .parse(&source, &Options::default())
@@ -146,8 +151,111 @@ fn one_thousand_mark_and_container_variants_keep_unique_marks() {
         assert_unique_marks(&doc.doc);
         let saved = from_prosemirror(&carve, &doc.doc, &options).expect("save");
         let source = carve
-            .write(&saved.tree, &Default::default())
+            .write(&saved.tree, &WriteOptions::default())
             .expect("write");
         assert!(source.contains(&format!("x{seed}")), "seed {seed}");
     }
+}
+
+fn poll_options() -> ProseMirrorOptions {
+    let to_tree: carve::api::prosemirror::ToTree = Arc::new(|node, ctx| {
+        assert_eq!(ctx.position(), Placement::Block);
+        let mut children = ctx.blocks(node.content.as_deref().unwrap_or(&[]))?;
+        if let Some(ast::Node::Paragraph(paragraph)) = children.first_mut()
+            && let Some(ast::Node::Text(text)) = paragraph.children.first_mut()
+            && text.value.as_str() == "edit me"
+        {
+            text.value = "edited".into();
+        }
+        let mut attrs = ast::Attrs::default();
+        attrs.classes = vec!["poll".into()];
+        let mut div = ast::Div::default();
+        div.attrs = Some(Box::new(attrs));
+        div.children = children.into();
+        Ok(ast::Node::Div(Box::new(div)))
+    });
+    let from_tree: carve::api::prosemirror::FromTree = Arc::new(|node, ctx| {
+        let ast::Node::Div(div) = node else {
+            return Ok(None);
+        };
+        if !div
+            .attrs
+            .as_ref()
+            .is_some_and(|attrs| attrs.classes.iter().any(|c| c.as_str() == "poll"))
+        {
+            return Ok(None);
+        }
+        let content = ctx.blocks(div.children.as_ref())?;
+        let mut pm = PmNode::new("poll");
+        pm.content = Some(content);
+        Ok(Some(pm))
+    });
+    let mut options = ProseMirrorOptions::default();
+    let mut mapping = Mapping::default();
+    mapping.nodes = vec![("poll".into(), Callback::new(to_tree, from_tree).into())];
+    mapping.marks = Vec::new();
+    options.mapping = mapping;
+    options
+}
+
+#[test]
+fn callback_entries_convert_both_ways() {
+    let options = poll_options();
+    let doc = json!({"type": "doc", "content": [{"type": "poll", "content": [
+        {"type": "paragraph", "content": [{"type": "text", "text": "Lunch?"}]}]}]});
+    let carve = Carve::new();
+    let saved = from_prosemirror(&carve, &doc, &options).expect("convert");
+    let source = carve
+        .write(&saved.tree, &WriteOptions::default())
+        .expect("write");
+    assert_eq!(source, "::: poll\nLunch?\n:::\n");
+    let report = from_prosemirror(&carve, &doc, &options).expect("report");
+    assert_eq!(
+        report.pointer_for("/children/0/children/0"),
+        Some("/content/0/content/0")
+    );
+    let tree = carve.parse(&source, &Options::default()).expect("parse");
+    let loaded = to_prosemirror(&tree, &options).expect("render");
+    assert_eq!(
+        serde_json::to_value(&loaded.doc).expect("editor node")["content"][0]["type"],
+        "poll"
+    );
+    assert_eq!(
+        serde_json::to_value(&loaded.doc).expect("editor node")["content"][0]["content"][0]["content"]
+            [0]["text"],
+        "Lunch?"
+    );
+}
+
+#[test]
+fn callback_children_keep_editor_pointers() {
+    let options = poll_options();
+    let carve = Carve::new();
+    let repeated = json!({"type":"doc","content":[{"type":"poll","content":[
+        {"type":"paragraph","content":[{"type":"text","text":"same"}]},
+        {"type":"paragraph","content":[{"type":"text","text":"same"}]}
+    ]}]});
+    let report = from_prosemirror(&carve, &repeated, &options).expect("repeated siblings");
+    assert_eq!(
+        report.pointer_for("/children/0/children/0"),
+        Some("/content/0/content/0")
+    );
+    assert_eq!(
+        report.pointer_for("/children/0/children/1"),
+        Some("/content/0/content/1")
+    );
+    let edited = json!({"type":"doc","content":[{"type":"poll","content":[
+        {"type":"paragraph","content":[{"type":"text","text":"edit me"}]}
+    ]}]});
+    let report = from_prosemirror(&carve, &edited, &options).expect("edited child");
+    assert_eq!(
+        report.pointer_for("/children/0/children/0"),
+        Some("/content/0/content/0")
+    );
+    let malformed = json!({"type":"doc","content":[{"type":"poll","attrs":"bad"}]});
+    assert!(
+        matches!(from_prosemirror(&carve, &malformed, &options), Err(Error::ProseMirror {
+        pointer, ..
+    }) if pointer == "/content/0")
+    );
 }
