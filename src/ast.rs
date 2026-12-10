@@ -742,7 +742,8 @@ pub enum SlotMut<'s, 'a> {
 }
 
 // Generated from the schema field by field; `ast.md` documents each node.
-#[allow(missing_docs, clippy::wildcard_imports)]
+// The accessors and conversions are emitted for every node type, so some have no caller.
+#[allow(missing_docs, dead_code, clippy::wildcard_imports)]
 pub(crate) mod generated {
     use super::*;
 

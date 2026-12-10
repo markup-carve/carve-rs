@@ -9,12 +9,8 @@ use serde_json::json;
 struct Wrap;
 
 impl Renderer for Wrap {
-    fn render(
-        &self,
-        node: &api::ast::ArenaNode<'_>,
-        cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
-        let api::ast::ArenaNode::BlockExtension(ext) = node else {
+    fn render(&self, node: &api::ast::Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let api::ast::Node::BlockExtension(ext) = node else {
             return Err(Error::option("wrap", "not a block extension"));
         };
         Ok(Element::new("div")
@@ -117,11 +113,7 @@ fn an_authored_attribute_inside_content_reports_as_in_the_core() {
 fn a_text_attribute_of_the_output_is_not_tested() {
     struct Label;
     impl Renderer for Label {
-        fn render(
-            &self,
-            _: &api::ast::ArenaNode<'_>,
-            _: &RenderContext<'_>,
-        ) -> Result<Output, Error> {
+        fn render(&self, _: &api::ast::Node, _: &RenderContext<'_>) -> Result<Output, Error> {
             Ok(Element::new("span")
                 .with_attribute("aria-label", "javascript: a tutorial")
                 .into())
@@ -165,11 +157,7 @@ fn repeated_classes_are_written_once() {
 fn content_indented_past_the_output_bound_fails_the_check() {
     struct Deep(Output);
     impl Renderer for Deep {
-        fn render(
-            &self,
-            _: &api::ast::ArenaNode<'_>,
-            _: &RenderContext<'_>,
-        ) -> Result<Output, Error> {
+        fn render(&self, _: &api::ast::Node, _: &RenderContext<'_>) -> Result<Output, Error> {
             Ok(self.0.clone())
         }
     }

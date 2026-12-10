@@ -65,14 +65,6 @@ pub(crate) fn slot<'r, 'a>(slots: &'r [ExtensionSlot<'a>], name: &str) -> Option
 
 macro_rules! slot_accessors {
     ($($ty:ident),*) => {$(
-        impl<'a> super::$ty<'a> {
-            /// The nodes of slot `name`.
-            #[must_use]
-            pub fn slot(&self, name: &str) -> Option<&[Node<'a>]> {
-                slot(self.slots.as_deref()?, name)
-            }
-        }
-
         impl super::owned::$ty {
             /// The nodes of slot `name`.
             #[must_use]

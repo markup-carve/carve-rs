@@ -1,8 +1,8 @@
 //! `colorSwatch` (carve-js#5070): `:color[value]` with a swatch renderer.
 
 use super::{Bundle, Claim, Engine, Form, Matcher, classes, declaration, key_values, with_attrs};
-use crate::api::extension::JsonRenderer;
-use crate::api::{Channel, Error, Extension, RenderContext, Renderer};
+use crate::api::extension::{ArenaRenderer, JsonRenderer};
+use crate::api::{Channel, Error, Extension, RenderContext};
 use serde_json::{Value, json};
 
 /// Where the chip stands beside the value.
@@ -478,7 +478,7 @@ impl JsonRenderer for Swatch {
 /// is not a hex color, a color function or a named color writes the fallback.
 #[must_use]
 pub fn color_swatch(options: ColorSwatchOptions) -> Bundle {
-    let swatch = move || Box::new(Swatch(options.clone())) as Box<dyn Renderer>;
+    let swatch = move || Box::new(Swatch(options.clone())) as Box<dyn ArenaRenderer>;
     Bundle {
         extensions: vec![Extension {
             trusted_raw: true,

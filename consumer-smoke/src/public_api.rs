@@ -65,6 +65,7 @@ pub fn check() {
         request
             .node
             .syntax
+            .as_ref()
             .map(|_| request.default_html.to_string())
     }));
     let mut lint = api::LintOptions::default();

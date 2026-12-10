@@ -77,8 +77,8 @@ The owned node types (`api::ast`) have no serde impls: `api::decode_tree` and
 passes the reader checks (C2-A-188) and every tree it writes is the canonical
 JSON (C2-A-217). A position is `api::ast::Pos`; its `file` names the included
 file a node came from and is `None` for the top-level source (C2-A-142,
-C2-N-019). The borrowed nodes an extension renderer receives use
-`api::ast::arena::Pos`, which has the same range fields and no `file`.
+C2-N-019). Extension renderers and code-block callbacks receive these
+owned nodes too.
 
 ## Editor sessions
 
@@ -228,7 +228,7 @@ assert!(ansi.output.contains("\x1b[1mthis\x1b[0m"));
 
 `ExportOptions` holds `smart_typography` (default true), `strict_losses` (refuses with `Error::Export`, which carries the losses), `url_policy` (a denied destination is written empty and reported), `profile` (default `full`; other profiles degrade constructs before export), and `max_losses` (default 100: the record keeps the first losses, the output does not change). `export::export_to(Target, ...)` and the three shorthands return `Exported { output, diagnostics, suppressed_diagnostics }` with the count of the losses past the cap; under `strict_losses` the error is `Error::Export`, which keeps the same first losses and in `suppressed_diagnostics` the count of the others. The registry writers keep every loss. The losses are entries of the `render-loss` channel with the pointer of their node. `Carve::write_to("markdown" | "plain" | "ansi", &tree, &export_options)` accepts the same typed `ExportOptions`. The target-only fields are `Option`, `None` meaning not given, and any `Some` on another target is `Error::Option`: `heading_shift`, `social` and `roundtrip` (Markdown), `use_colors` (ANSI). `use_colors: Some(false)` keeps terminal layout without SGR sequences. `EXPORT_TARGETS` and `EXPORT_LOSS_CODES` are slices. On the command line, `carve render --to markdown|plain|ansi FILE` writes the other formats; `render --to ansi --no-color` turns styling off. `ExportOptions::roundtrip` (Markdown only, flag `render --to markdown --roundtrip`) writes the opener and closer of each flattened colon-fence container in `<!-- carve: ... -->` comments, so GFM import restores an admonition; the plain-text and ANSI exports refuse it, and `Carve::write_to` drops it for those targets.
 
-The `codeBlockRenderer` render option is `Options::code_block_renderer`: a `CodeBlockRenderer` wrapping a host function from a `CodeBlockRequest` (the typed `ast::CodeBlock` as `node` and the block's default HTML as `default_html`) to the HTML written in its place, or `None` for the default (C2-H-206, C2-H-207). It runs for every ordinary code block, in containers and expanded includes too, but not for a raw block, a code span or a block outside the profile.
+The `codeBlockRenderer` render option is `Options::code_block_renderer`: a `CodeBlockRenderer` wrapping a host function from a `CodeBlockRequest` (the owned `api::ast::CodeBlock` as `node` and the block's default HTML as `default_html`) to the HTML written in its place, or `None` for the default (C2-H-206, C2-H-207). It runs for every ordinary code block, in containers and expanded includes too, but not for a raw block, a code span or a block outside the profile.
 
 ## ProseMirror / Tiptap bridge
 
@@ -275,8 +275,8 @@ use carve::api::{self, Carve, Channel, Element, Error, Extension, ExtensionDecla
 struct Note;
 
 impl Renderer for Note {
-    fn render(&self, node: &api::ast::ArenaNode<'_>, cx: &RenderContext<'_>) -> Result<Output, Error> {
-        let api::ast::ArenaNode::BlockExtension(note) = node else {
+    fn render(&self, node: &api::ast::Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let api::ast::Node::BlockExtension(note) = node else {
             return Err(Error::option("note", "not a block extension"));
         };
         Ok(Element::new("aside")

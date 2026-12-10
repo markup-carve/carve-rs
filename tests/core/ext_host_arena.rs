@@ -74,10 +74,10 @@ fn a_host_claimer_reads_resolved_nodes_in_a_render() {
     impl carve::api::Renderer for Summary {
         fn render(
             &self,
-            node: &carve::api::ast::ArenaNode<'_>,
+            node: &carve::api::ast::Node,
             cx: &carve::api::RenderContext<'_>,
         ) -> Result<carve::api::Output, carve::api::Error> {
-            let carve::api::ast::ArenaNode::BlockExtension(ext) = node else {
+            let carve::api::ast::Node::BlockExtension(ext) = node else {
                 return Err(carve::api::Error::option(
                     "summary",
                     "the test renderer refuses it",

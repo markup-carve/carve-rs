@@ -22,7 +22,7 @@ pub(crate) fn has_fixed_output(case: &Value) -> bool {
 struct Fixed(Value);
 
 impl Renderer for Fixed {
-    fn render(&self, _: &api::ast::ArenaNode<'_>, _: &RenderContext<'_>) -> Result<Output, Error> {
+    fn render(&self, _: &api::ast::Node, _: &RenderContext<'_>) -> Result<Output, Error> {
         Output::from_value(&self.0)
     }
 }

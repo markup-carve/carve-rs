@@ -2,8 +2,8 @@
 //! with a link renderer.
 
 use super::{Bundle, Claim, Engine, Form, Matcher, classes, declaration, key_values, with_attrs};
-use crate::api::extension::JsonRenderer;
-use crate::api::{Channel, Error, Extension, RenderContext, Renderer};
+use crate::api::extension::{ArenaRenderer, JsonRenderer};
+use crate::api::{Channel, Error, Extension, RenderContext};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -229,7 +229,7 @@ pub fn wikilinks(options: WikilinksOptions) -> Bundle {
             generate: generate.clone(),
             classes: classes.clone(),
             new_window: options.new_window,
-        }) as Box<dyn Renderer>
+        }) as Box<dyn ArenaRenderer>
     };
     Bundle {
         extensions: vec![Extension {

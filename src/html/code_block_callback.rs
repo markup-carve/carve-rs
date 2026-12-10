@@ -11,7 +11,7 @@ pub(super) fn render(
     default_html: &str,
 ) -> Option<String> {
     if !captioned {
-        return host.call(node, default_html);
+        return host.call(&node.owned(), default_html);
     }
     // C2-H-206: the callback sees the code block inside the figure. Its
     // caption and figure attributes stay outside the callback's node.
@@ -20,6 +20,5 @@ pub(super) fn render(
     inner.attrs = kept.map(|attrs| Box::new(attrs.owned()));
     inner.lang = None;
     inner.dir = None;
-    let arena = crate::Arena::new();
-    host.call(&inner.in_arena(&arena), default_html)
+    host.call(&inner, default_html)
 }
