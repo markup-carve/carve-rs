@@ -168,10 +168,10 @@ pub fn render_tree(tree: &ast::owned::Document, opts: &Options) -> Result<String
     let mut doc = tree.in_arena(&arena);
     heading_shift::apply(doc.children, opts.heading_shift);
     let _snippets = expand_tree(&mut doc, opts, &arena, &mut Vec::new());
-    resolve::clear_results(&mut doc);
-    resolve::resolve(&mut doc, opts, &arena);
-    let (html, losses) = html::render_with_losses(&doc, opts);
-    let losses = unallowed(losses, opts);
+    let files = resolve_tree(&mut doc, opts, &arena);
+    let parts = html::render_tree_parts(&doc, opts, files.as_ref(), None, None, None);
+    let html = parts.html;
+    let losses = unallowed(parts.losses, opts);
     if opts.strict_losses && !losses.is_empty() {
         return Err(RenderError::Losses(losses));
     }

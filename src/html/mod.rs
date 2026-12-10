@@ -42,12 +42,14 @@ pub fn render(doc: &Document<'_>, opts: &Options) -> String {
 }
 
 /// Renders and returns the render losses beside the HTML (C2-H-132).
+#[cfg(any(test, carve_internal))]
 #[must_use]
 pub fn render_with_losses(doc: &Document<'_>, opts: &Options) -> (String, Vec<&'static str>) {
     let (html, losses, _) = render_with_details(doc, opts);
     (html, losses)
 }
 
+#[cfg(any(test, carve_internal))]
 pub(crate) fn render_with_details(
     doc: &Document<'_>,
     opts: &Options,
