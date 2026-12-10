@@ -123,6 +123,15 @@ impl Facts {
     }
 }
 
+/// Runs a host callback outside the facts in scope, so a render it starts resolves its own tree.
+pub(crate) fn suspended<T>(f: impl FnOnce() -> T) -> T {
+    if FACTS.with(|cell| cell.borrow().is_none()) {
+        return f();
+    }
+    let _restore = crate::scoped::replace(&FACTS, None);
+    f()
+}
+
 /// The facts in scope.
 pub(crate) fn current() -> Option<Rc<Facts>> {
     FACTS.with(|cell| cell.borrow().clone())

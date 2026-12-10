@@ -256,3 +256,49 @@ fn identical_positionless_equations_keep_their_own_numbers() {
         "{html}"
     );
 }
+
+struct PrependHeading;
+
+impl api::DocumentTransform for PrependHeading {
+    fn transform(&self, view: api::Tree) -> Result<api::Tree, api::Error> {
+        let mut value: Value = serde_json::from_str(&api::encode_tree(&view)).unwrap();
+        let added: Value = serde_json::from_str(&api::encode_tree(
+            &api::parse("{#t}\n# Added\n", &Options::default()).unwrap(),
+        ))
+        .unwrap();
+        let heading = added["children"][0].clone();
+        value["children"].as_array_mut().unwrap().insert(0, heading);
+        api::decode_tree(&value.to_string(), &api::TreeReadOptions::default())
+    }
+}
+
+#[test]
+fn a_target_a_transform_adds_still_resolves() {
+    let mut declaration = api::ExtensionDeclaration::new("", "");
+    declaration.name = "test.prepend".into();
+    declaration.version = "1".into();
+    declaration.required = false;
+    declaration.slots = Vec::new();
+    let mut host = api::Carve::new();
+    host.register_extension(api::Extension::new(declaration).with_transform(PrependHeading))
+        .unwrap();
+    let opts = Options::default();
+    let old = api::parse("P\n", &opts).unwrap();
+    let next = api::parse("See </#t>.\n", &opts).unwrap();
+    let html = host.render_diff(&old, &next, &opts).unwrap();
+    assert!(html.contains("<a href=\"#t\">"), "{html}");
+}
+
+#[test]
+fn a_render_inside_a_callback_resolves_its_own_tree() {
+    let mut opts = Options::default();
+    opts.code_block_renderer = Some(carve::options::CodeBlockRenderer::new(|_| {
+        let inner = api::parse("{#in}\n# Inner\n\nSee </#in>.\n", &Options::default()).unwrap();
+        Some(api::render_tree(&inner, &Options::default()).unwrap())
+    }));
+    let before = "P\n";
+    let after = "{#e1}\n$$`x`\n^ Equation #: A\n\nSee </#e1>.\n\n``` text\ncode\n```\n";
+    let html = diff(before, after, &opts);
+    assert!(html.contains("<a href=\"#in\">Inner</a>"), "{html}");
+    assert!(html.contains("<a href=\"#e1\">Equation 1</a>"), "{html}");
+}

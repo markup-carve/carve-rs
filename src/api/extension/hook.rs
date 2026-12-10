@@ -63,8 +63,9 @@ impl crate::html::ExtensionHook for Host<'_> {
             None => crate::ast::owned::from_value(node.clone()).ok()?,
         };
         let cx = self.context(block, depth, captioned);
+        let output = crate::resolve::fragment::suspended(|| renderer.render_owned(&owned, &cx));
         Some(
-            self.checked(name, renderer.render_owned(&owned, &cx), trusted_raw)
+            self.checked(name, output, trusted_raw)
                 .map(|output| self.hooked(output)),
         )
     }
@@ -91,8 +92,10 @@ impl crate::html::ExtensionHook for Host<'_> {
             return Some(None);
         };
         let cx = self.context(block, depth, captioned);
+        let output =
+            crate::resolve::fragment::suspended(|| renderer.render_arena(node, origin, &cx));
         Some(Some(
-            self.checked(name, renderer.render_arena(node, origin, &cx), trusted_raw)
+            self.checked(name, output, trusted_raw)
                 .map(|output| self.hooked(output)),
         ))
     }

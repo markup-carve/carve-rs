@@ -621,10 +621,9 @@ impl<'a> Index<'a, '_> {
                 _ => {}
             }
         }
-        // C2-H-219: a diff fragment looks its targets up in the facts of its whole tree.
+        // C2-H-219: a diff fragment looks its targets up in the facts of its whole tree first.
         let facts = fragment::current();
-        let own = if facts.is_some() { Needs::default() } else { needs };
-        let (heading_ids, heading_by_text, targets) = lookups(order, ids, owners, own);
+        let (heading_ids, heading_by_text, targets) = lookups(order, ids, owners, needs);
         Index {
             files: None,
             links,
@@ -657,10 +656,12 @@ impl<'a> Index<'a, '_> {
             }
             Node::Xref(x) => {
                 let key = nfc(x.key);
-                let id = match &self.facts {
-                    Some(facts) => facts.target(&key),
-                    None => self.targets.get(&key).copied(),
-                };
+                // A target a transform added to the fragment is not in the facts.
+                let id = self
+                    .facts
+                    .as_ref()
+                    .and_then(|facts| facts.target(&key))
+                    .or_else(|| self.targets.get(&key).copied());
                 if let Some(id) = id {
                     res.insert(a, Res::Href(arena.str(&format!("#{id}"))));
                 }
@@ -690,7 +691,7 @@ impl<'a> Index<'a, '_> {
 
     fn heading_target(&self, key: &str, arena: &'a Arena) -> Option<&'a str> {
         // The key is parsed as inline content only to look it up, so without a heading nothing is read.
-        let any = self.facts.as_ref().map_or(!self.heading_by_text.is_empty(), |f| f.has_headings());
+        let any = !self.heading_by_text.is_empty() || self.facts.as_ref().is_some_and(|f| f.has_headings());
         if !any {
             return None;
         }
@@ -702,8 +703,8 @@ impl<'a> Index<'a, '_> {
         if plain_key.is_empty() {
             return None;
         }
-        if let Some(facts) = &self.facts {
-            return facts.heading(plain_key.as_ref()).map(|id| arena.str(id));
+        if let Some(id) = self.facts.as_ref().and_then(|f| f.heading(plain_key.as_ref())) {
+            return Some(arena.str(id));
         }
         self.heading_by_text
             .get(plain_key.as_ref())

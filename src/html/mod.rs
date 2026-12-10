@@ -744,9 +744,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
         {
             return;
         }
+        // Facts first; a fragment's own targets fill what they lack (a transform-added target).
         if let Some(facts) = crate::resolve::fragment::current() {
             self.fragment_targets(&facts);
-            return;
         }
         let quotes = self
             .opts
