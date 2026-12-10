@@ -1,8 +1,9 @@
 //! Diffed blocks, tables, and captions in render layout.
 
 use super::{
-    Diff, Error, Kind, Source, Step, Value, align, block_marker, children, compare, compatible,
-    inert, kind, replace_text_element, results_differ, with_inside,
+    Diff, Error, Kind, Source, Step, Value, align, block_marker, captioned_quote, children,
+    compare, compatible, inert, kind, mark_cell, mark_row, quote_body, replace_text_element,
+    results_differ, with_inside,
 };
 use serde_json::json;
 
