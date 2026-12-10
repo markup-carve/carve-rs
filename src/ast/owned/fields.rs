@@ -17,10 +17,17 @@ where
 fn strip_transient_origins(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::Object(fields) => {
-            if fields.contains_key("type") {
+            if fields
+                .get("type")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|name| super::Node::tag_index(name).is_some())
+            {
                 fields.remove("origin");
             }
-            for child in fields.values_mut() {
+            for (key, child) in fields {
+                if matches!(key.as_str(), "data" | "props" | "payload" | "source" | "attrs") {
+                    continue;
+                }
                 strip_transient_origins(child);
             }
         }
@@ -46,6 +53,7 @@ where
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Dir {
     Ltr,
     Rtl,
@@ -64,6 +72,7 @@ impl Dir {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[non_exhaustive]
 pub struct Metadata {
     #[serde(default, skip_serializing_if = "Option::is_none", with = "super::wire")]
     pub title: Option<Children>,
@@ -89,6 +98,7 @@ pub struct Metadata {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[non_exhaustive]
 pub struct BibliographyMetadata {
     #[serde(default, skip_serializing_if = "Option::is_none", with = "super::wire")]
     pub title: Option<Children>,
@@ -106,6 +116,7 @@ pub struct BibliographyMetadata {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum MetadataValue {
     String(String),
     Boolean(bool),
@@ -133,6 +144,7 @@ impl<'de> Deserialize<'de> for NestedNodes {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Placement {
     Default,
     First,
@@ -141,14 +153,23 @@ pub enum Placement {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct HeaderFooter {
     pub placement: Placement,
     #[serde(with = "super::wire")]
     pub children: Children,
 }
 
+impl HeaderFooter {
+    #[must_use]
+    pub fn new(placement: Placement, children: Children) -> Self {
+        Self { placement, children }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct CitationLocator {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
@@ -156,8 +177,19 @@ pub struct CitationLocator {
     pub children: Children,
 }
 
+impl CitationLocator {
+    #[must_use]
+    pub fn new(children: Children) -> Self {
+        Self {
+            label: None,
+            children,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct IncludeOptions {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lines: Option<String>,
@@ -175,6 +207,7 @@ pub struct IncludeOptions {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
+#[non_exhaustive]
 pub enum IncludeColumns {
     Range(String),
     Names(Vec<String>),
@@ -182,12 +215,14 @@ pub enum IncludeColumns {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
+#[non_exhaustive]
 pub enum IncludeShift {
     Level(i64),
     Auto(IncludeAuto),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum IncludeAuto {
     #[serde(rename = "auto")]
     Auto,
@@ -195,6 +230,7 @@ pub enum IncludeAuto {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
+#[non_exhaustive]
 pub enum IncludeCode {
     Syntax(String),
     Enabled(bool),
@@ -202,6 +238,7 @@ pub enum IncludeCode {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[non_exhaustive]
 pub enum Stage {
     IncludeExpansion,
     ReferenceResolution,
@@ -220,6 +257,7 @@ impl Stage {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[non_exhaustive]
 pub struct Resource {
     pub id: String,
     pub media_type: String,
@@ -228,4 +266,21 @@ pub struct Resource {
     pub href: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<u64>,
+}
+
+impl Resource {
+    #[must_use]
+    pub fn new(
+        id: impl Into<String>,
+        media_type: impl Into<String>,
+        digest: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            media_type: media_type.into(),
+            digest: digest.into(),
+            href: None,
+            size: None,
+        }
+    }
 }

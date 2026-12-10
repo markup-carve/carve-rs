@@ -27,11 +27,13 @@ COMPLETE = {
     'src/options.rs:SocialResolver': 'one callback wrapper',
     'src/ast.rs:Children': 'private inline child storage',
     'src/ast.rs:ChildrenIntoIter': 'private iterator state',
+    'src/ast/owned/fields.rs:NestedNodes': 'one child-list wrapper',
     'src/reader.rs:ReadTree': 'private validated-tree state',
     'src/owned_str.rs:Str': 'private shared-string representation',
 }
 FILES = [*Path('src/api').rglob('*.rs'), *Path('src/export').rglob('*.rs'),
          Path('src/options.rs'), Path('src/lint.rs'), Path('src/ast.rs'),
+         Path('src/ast/owned/fields.rs'),
          Path('src/diagnostic.rs'), Path('src/reader.rs'), Path('src/owned_str.rs'),
          Path('src/lib.rs'),
          *Path('src/include').rglob('*.rs')]
@@ -62,7 +64,7 @@ def main():
                 errors.append(f'{path}:{number}: {name} needs #[non_exhaustive] or a documented complete-type exception')
     for key in COMPLETE.keys() - seen:
         errors.append(f'stale complete-type exception: {key}')
-    generator = Path('build.rs').read_text()
+    generator = Path('build/ast_fields.rs').read_text() + Path('build/ast_generated.rs').read_text()
     for emitted in ('#[non_exhaustive]\\npub enum {name}',
                     '#[non_exhaustive]\\npub struct {ty}',
                     '#[non_exhaustive]\\npub enum {node}'):

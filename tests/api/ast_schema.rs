@@ -81,7 +81,8 @@ fn typed_nested_fields_keep_the_ast_wire_form() {
              "options": {"cols": ["name", "value"], "shift": "auto", "code": true}}
         ],
         "metadata": {
-            "title": [{"type": "text", "value": "Title"}],
+            "title": [{"type": "text", "value": "Title",
+                       "data": {"example.item": {"type": "text", "origin": "source"}}}],
             "bibliography": {"containerTitle": [{"type": "text", "value": "Journal"}]},
             "headers": [{"placement": "first", "children": [
                 {"type": "paragraph", "children": [{"type": "text", "value": "Header"}]}
@@ -157,8 +158,13 @@ fn typed_nested_fields_keep_the_ast_wire_form() {
         input
     );
     let arena = carve::Arena::new();
+    let arena_node = node.in_arena(&arena);
     assert_eq!(
-        serde_json::to_value(node.in_arena(&arena)).expect("typed field is present"),
+        serde_json::to_value(&arena_node).expect("typed field is present"),
+        input
+    );
+    assert_eq!(
+        carve::ast::owned::wire::to_value(&arena_node.owned()).expect("typed field is present"),
         input
     );
 }
