@@ -340,11 +340,18 @@ fn resolve_reference_keys(evidence: &mut Evidence) {
             .or_insert(definition);
     }
     for entry in &mut evidence.media {
-        if let Some(key) = entry.key.as_mut()
+        if let Some(key) = entry.key.as_ref()
             && let Some(&definition) = keys.get(&label_key(&unescape(key)))
         {
+            // The authored GFM label may select a different definition whose
+            // decoded key collides with this Carve key. Keep that link inline.
+            if entry.href != definition.href {
+                entry.key = None;
+                entry.form = None;
+                continue;
+            }
             entry.plain_key = Some(unescape(&definition.key));
-            definition.key.clone_into(key);
+            entry.key = Some(definition.key.clone());
             if misread_escapes(&definition.source) {
                 let title = definition.tooltip.clone().unwrap_or_default();
                 entry.authored = Some((definition.href.clone(), title));
