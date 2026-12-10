@@ -12,7 +12,7 @@ pub(crate) mod ext_output;
 pub(crate) use ext_output::{ExtensionHook, Hooked};
 mod inline;
 mod notes;
-mod profile;
+pub(crate) mod profile;
 mod table;
 mod task;
 pub(crate) use table::percent;

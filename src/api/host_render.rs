@@ -130,7 +130,7 @@ impl Carve {
             return render_with_diagnostics(input, opts);
         }
         crate::resolve::view::with_renderers(
-            self.extensions.rendered_in(opts.mode, self.standard),
+            self.extensions.rendered_in(opts, self.standard),
             || {
                 crate::resolve::plain::with_text_typography(
                     opts.smart_typography,
@@ -391,7 +391,7 @@ impl Carve {
     ) -> Result<Rendered, Error> {
         options::validate_render_options(opts)?;
         crate::resolve::view::with_renderers(
-            self.extensions.rendered_in(opts.mode, self.standard),
+            self.extensions.rendered_in(opts, self.standard),
             || {
                 crate::resolve::plain::with_text_typography(
                     opts.smart_typography,

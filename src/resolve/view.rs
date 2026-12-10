@@ -9,15 +9,24 @@ use crate::hash::AddrSet;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// The `(name, version)` pairs with a renderer in the channel of a render.
+/// The `(name, version)` pairs with a renderer in the channel of a render,
+/// and whether its profile admits block and inline extension nodes.
 #[derive(Debug, Default)]
-pub(crate) struct Renderers(pub(crate) Vec<(String, String)>);
+pub(crate) struct Renderers {
+    pub(crate) names: Vec<(String, String)>,
+    pub(crate) block: bool,
+    pub(crate) inline: bool,
+}
 
 impl Renderers {
     fn takes(&self, name: &str, version: Option<&str>) -> bool {
-        self.0
+        self.names
             .iter()
             .any(|(n, v)| n == name && version.is_none_or(|version| version == v))
+    }
+
+    const fn admits(&self, block: bool) -> bool {
+        if block { self.block } else { self.inline }
     }
 }
 
@@ -37,7 +46,7 @@ thread_local! {
 
 /// Runs `f` with `renderers` as the renderers of the render.
 pub(crate) fn with_renderers<T>(renderers: Renderers, f: impl FnOnce() -> T) -> T {
-    let renderers = (!renderers.0.is_empty()).then(|| Rc::new(renderers));
+    let renderers = (!renderers.names.is_empty()).then(|| Rc::new(renderers));
     let _restore = crate::scoped::replace(&RENDERERS, renderers);
     f()
 }
@@ -55,25 +64,28 @@ pub(crate) fn scope() -> crate::scoped::Restore<Option<Rc<Scope>>> {
     crate::scoped::replace(&SCOPE, scope)
 }
 
-/// A qualified extension node that is not a captioned fence, whose children
-/// are its core code block.
+/// A qualified extension node. A captioned fence keeps its core code block
+/// as its children in either view ([`super::order::slot_lists`]).
 struct Parts<'r, 'a> {
     name: &'a str,
     version: Option<&'a str>,
+    block: bool,
     slots: &'r [ExtensionSlot<'a>],
 }
 
 impl<'r, 'a> Parts<'r, 'a> {
     fn of(n: &'r Node<'a>) -> Option<Self> {
         match n {
-            Node::BlockExtension(x) if super::order::captioned_fence(n).is_none() => Some(Self {
+            Node::BlockExtension(x) => Some(Self {
                 name: x.name,
                 version: Some(x.version),
+                block: true,
                 slots: x.slots.as_deref().unwrap_or_default(),
             }),
             Node::InlineExtension(x) if x.name.contains('.') => Some(Self {
                 name: x.name,
                 version: x.version,
+                block: false,
                 slots: x.slots.as_deref().unwrap_or_default(),
             }),
             _ => None,
@@ -88,8 +100,9 @@ pub(crate) fn rendered(n: &Node<'_>) -> bool {
     };
     SCOPE.with(|scope| {
         scope.borrow().as_ref().is_some_and(|scope| {
-            scope.renderers.takes(parts.name, parts.version)
-                || scope.held.borrow().contains(&super::order::addr(n))
+            scope.renderers.admits(parts.block)
+                && (scope.renderers.takes(parts.name, parts.version)
+                    || scope.held.borrow().contains(&super::order::addr(n)))
         })
     })
 }
@@ -129,5 +142,51 @@ pub(crate) fn for_each_slot_node_mut<'a>(n: &mut Node<'a>, f: &mut dyn FnMut(&mu
         for c in slot.nodes.iter_mut() {
             f(c);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Renderers, rendered, rendered_slots, scope, with_renderers};
+    use serde_json::json;
+
+    fn renderers(block: bool) -> Renderers {
+        Renderers {
+            names: vec![("carve.tabs".into(), "1".into())],
+            block,
+            inline: true,
+        }
+    }
+
+    #[test]
+    fn c2_x_032_the_view_follows_renderer_profile_and_slot() -> Result<(), Box<dyn std::error::Error>> {
+        let tab = json!({"type": "block_extension", "name": "carve.tab", "version": "1",
+            "children": [], "slots": {"body": []}, "fallback": []});
+        let tabs = json!({"type": "block_extension", "name": "carve.tabs", "version": "1",
+            "children": [tab.clone()], "slots": {"tabs": [tab]}, "fallback": []});
+        let owned: crate::ast::owned::Node = crate::ast::owned::from_value(tabs)?;
+        let arena = crate::Arena::new();
+        let node = owned.in_arena(&arena);
+        let crate::ast::Node::BlockExtension(ext) = &node else {
+            return Err("not a block extension".into());
+        };
+        let slots = ext.slots.as_deref().unwrap_or_default();
+        let (Some(child), Some(member)) = (ext.children.first(), slots.first().and_then(|s| s.nodes.first())) else {
+            return Err("the tree lost its tab".into());
+        };
+        assert!(!rendered(&node), "no render scope");
+        with_renderers(renderers(true), || {
+            let _scope = scope();
+            assert!(rendered(&node));
+            assert!(!rendered(member), "held only once its holder's slots are walked");
+            assert_eq!(rendered_slots(&node).len(), 1);
+            assert!(rendered(member));
+            assert!(!rendered(child), "children do not inherit the view");
+        });
+        with_renderers(renderers(false), || {
+            let _scope = scope();
+            assert!(!rendered(&node), "the profile admits no block extension");
+        });
+        Ok(())
     }
 }
