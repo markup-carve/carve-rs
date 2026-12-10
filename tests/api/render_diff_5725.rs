@@ -302,3 +302,31 @@ fn a_render_inside_a_callback_resolves_its_own_tree() {
     assert!(html.contains("<a href=\"#in\">Inner</a>"), "{html}");
     assert!(html.contains("<a href=\"#e1\">Equation 1</a>"), "{html}");
 }
+
+struct RenameHeading;
+
+impl api::DocumentTransform for RenameHeading {
+    fn transform(&self, view: api::Tree) -> Result<api::Tree, api::Error> {
+        let text = api::encode_tree(&view).replace("\"Original \"", "\"Changed \"");
+        api::decode_tree(&text, &api::TreeReadOptions::default())
+    }
+}
+
+#[test]
+fn a_target_a_transform_changes_reads_its_changed_text() {
+    let mut declaration = api::ExtensionDeclaration::new("", "");
+    declaration.name = "test.rename".into();
+    declaration.version = "1".into();
+    declaration.required = false;
+    declaration.slots = Vec::new();
+    let mut host = api::Carve::new();
+    host.register_extension(api::Extension::new(declaration).with_transform(RenameHeading))
+        .unwrap();
+    let opts = Options::default();
+    let old = api::parse("P\n", &opts).unwrap();
+    let next = api::parse("{#t}\n# Original </#t>\n", &opts).unwrap();
+    let html = host.render_diff(&old, &next, &opts).unwrap();
+    let whole = host.render_tree(&next, &opts).unwrap();
+    assert!(whole.contains(">Changed </a>"), "{whole}");
+    assert!(html.contains(">Changed </a>"), "{html}");
+}

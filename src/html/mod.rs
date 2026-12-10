@@ -744,10 +744,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
         {
             return;
         }
-        // Facts first; a fragment's own targets fill what they lack (a transform-added target).
-        if let Some(facts) = crate::resolve::fragment::current() {
-            self.fragment_targets(&facts);
-        }
         let quotes = self
             .opts
             .smart_typography
@@ -757,6 +753,10 @@ impl<'r, 'a> Renderer<'r, 'a> {
             target_texts(&self.order, self.opts, quotes, self.opts.smart_typography)
         {
             self.add_target(id, &text, title);
+        }
+        // A diff fragment's own targets come first, as a transform may have changed them.
+        if let Some(facts) = crate::resolve::fragment::current() {
+            self.fragment_targets(&facts);
         }
     }
 
