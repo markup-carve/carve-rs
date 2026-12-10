@@ -390,7 +390,10 @@ impl<'a> Parser<'a> {
         let mut walk = self.line_walk(cur, false);
         if walk.cur.is_blank() {
             self.prev_blank = true;
-            let walk = self.line_walk(cur, true);
+            // Only indented containers read a blank line differently; without one the walk stands.
+            if self.stack.iter().any(|c| c.kind.indent_cols().is_some()) {
+                walk = self.line_walk(cur, true);
+            }
             self.blank_line(&walk, s, e);
             return;
         }
@@ -400,12 +403,7 @@ impl<'a> Parser<'a> {
         if walk.matched > self.stack.len() {
             walk = self.line_walk(cur, false);
         }
-        // G-011: a quote owns each non-blank line its mark stands on, up to the line end.
-        for c in self.stack.iter_mut().take(walk.matched) {
-            if matches!(c.kind, Kind::Quote) {
-                c.end = c.end.max(e);
-            }
-        }
+        self.quotes_own_line(walk.matched, e);
         let had_opaque = matches!(
             self.leaf.as_ref().map(|l| &l.leaf),
             Some(Leaf::Code { .. } | Leaf::CommentBlock { .. } | Leaf::LineBlock { .. })
@@ -442,6 +440,15 @@ impl<'a> Parser<'a> {
             return;
         }
         self.blank_run_reset_after(&walk, e);
+    }
+
+    /// G-011: a quote owns each non-blank line its mark stands on, up to the line end.
+    fn quotes_own_line(&mut self, matched: usize, e: usize) {
+        for c in self.stack.iter_mut().take(matched) {
+            if matches!(c.kind, Kind::Quote) {
+                c.end = c.end.max(e);
+            }
+        }
     }
 
     /// Frontmatter lines and a plus line that takes effect skip the ordinary pipeline.
@@ -723,7 +730,9 @@ impl<'a> Parser<'a> {
             qbase: 0,
             missing_quote: None,
         };
-        self.walk_from(&mut w, 1, blank);
+        if self.stack.len() > 1 {
+            self.walk_from(&mut w, 1, blank);
+        }
         w
     }
 
