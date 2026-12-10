@@ -19,6 +19,8 @@ type MediaQueues = HashMap<(String, String, String), VecDeque<usize>>;
 pub(super) struct Evidence {
     media: Vec<Media>,
     definitions: Vec<Definition>,
+    colliding_keys: HashSet<String>,
+    colliding_definitions: HashMap<String, Definition>,
     /// The labels of the note definitions in source order.
     pub(super) notes: Vec<String>,
     /// The top-level blocks that hold a note definition, each once.
@@ -34,6 +36,7 @@ struct Media {
     href: String,
     label: String,
     key: Option<String>,
+    authored_key: Option<String>,
     /// Definition key before escapes needed to spell brackets in Carve.
     plain_key: Option<String>,
     form: Option<&'static str>,
@@ -49,12 +52,20 @@ struct Media {
 
 struct Definition {
     key: String,
+    authored_key: String,
     href: String,
     tooltip: Option<String>,
     /// The definition without its container prefixes, for the unused-note pass.
     source: String,
     /// Carve cannot spell this definition, so references to it are inline.
     inline: bool,
+}
+
+struct DefinitionScan {
+    definitions: Vec<Definition>,
+    assessed: Vec<(usize, usize, String)>,
+    colliding_keys: HashSet<String>,
+    colliding_definitions: HashMap<String, Definition>,
 }
 
 impl Evidence {
@@ -87,6 +98,9 @@ impl Evidence {
         };
         for media in &mut self.media {
             apply(&mut media.label);
+            if let Some(key) = media.authored_key.as_mut() {
+                apply(key);
+            }
             if let Some(key) = media.key.as_mut() {
                 apply(key);
             }
@@ -96,11 +110,22 @@ impl Evidence {
         }
         for definition in &mut self.definitions {
             apply(&mut definition.key);
+            apply(&mut definition.authored_key);
             apply(&mut definition.href);
             apply(&mut definition.source);
             if let Some(tooltip) = definition.tooltip.as_mut() {
                 apply(tooltip);
             }
+        }
+        let colliding = std::mem::take(&mut self.colliding_definitions);
+        for (_, mut definition) in colliding {
+            apply(&mut definition.key);
+            apply(&mut definition.authored_key);
+            apply(&mut definition.href);
+            apply(&mut definition.source);
+            self.colliding_definitions
+                .entry(definition.authored_key.clone())
+                .or_insert(definition);
         }
         for text in self.notes.iter_mut().chain(&mut self.note_blocks) {
             apply(text);
@@ -127,6 +152,11 @@ impl Evidence {
                 if let Some(value) = back(title) {
                     *title = value;
                 }
+            }
+        }
+        for definition in self.colliding_definitions.values_mut() {
+            if let Some(value) = back(&definition.href) {
+                definition.href = value;
             }
         }
     }
@@ -158,9 +188,11 @@ pub(super) fn collect<'a>(
     if gfm {
         evidence.notes = note_labels(noted.unwrap_or(root), &lines);
     }
-    let (definitions, assessed) = sets.scan(&lines, gfm);
-    evidence.definitions = definitions;
-    evidence.assessed = assessed;
+    let scan = sets.scan(&lines, gfm);
+    evidence.definitions = scan.definitions;
+    evidence.assessed = scan.assessed;
+    evidence.colliding_keys = scan.colliding_keys;
+    evidence.colliding_definitions = scan.colliding_definitions;
     if let Some(noted) = noted {
         evidence.note_blocks = note_blocks(noted, &lines);
     }
@@ -285,6 +317,8 @@ fn media_entry(
             shields,
         )
     };
+    let authored_key =
+        authored_reference(&unquoted(outer.quotes, raw)).map(|(key, _)| label_key(key));
     // A shortcut before `(` would read as an inline link in Carve.
     let form = form.map(|form| {
         let next = node_end(starts, data.sourcepos).and_then(|end| source.as_bytes().get(end));
@@ -302,6 +336,7 @@ fn media_entry(
         href: href.to_owned(),
         label,
         key,
+        authored_key,
         plain_key: None,
         form,
         autolink,
@@ -336,15 +371,36 @@ fn unquoted(depth: usize, raw: &str) -> Cow<'_, str> {
 fn resolve_reference_keys(evidence: &mut Evidence) {
     let mut keys = HashMap::new();
     for definition in &evidence.definitions {
-        keys.entry(label_key(&unescape(&definition.key)))
-            .or_insert(definition);
+        let key = label_key(&unescape(&definition.key));
+        keys.entry(key).or_insert(definition);
     }
     for entry in &mut evidence.media {
-        if let Some(key) = entry.key.as_mut()
-            && let Some(&definition) = keys.get(&label_key(&unescape(key)))
+        if let Some(key) = entry.key.as_ref()
+            && let decoded = label_key(&unescape(key))
+            && let Some(&definition) = keys.get(&decoded)
         {
+            // Authored GFM labels can select distinct definitions even when
+            // they decode to the same Carve key.
+            if evidence.colliding_keys.contains(&decoded)
+                && entry.authored_key.as_ref() != Some(&definition.authored_key)
+            {
+                if let Some(target) = entry
+                    .authored_key
+                    .as_ref()
+                    .and_then(|key| evidence.colliding_definitions.get(key))
+                {
+                    entry.authored = Some((
+                        target.href.clone(),
+                        target.tooltip.clone().unwrap_or_default(),
+                    ));
+                    entry.empty_title = target.tooltip.as_deref() == Some("");
+                }
+                entry.key = None;
+                entry.form = None;
+                continue;
+            }
             entry.plain_key = Some(unescape(&definition.key));
-            definition.key.clone_into(key);
+            entry.key = Some(definition.key.clone());
             if misread_escapes(&definition.source) {
                 let title = definition.tooltip.clone().unwrap_or_default();
                 entry.authored = Some((definition.href.clone(), title));
@@ -363,10 +419,12 @@ fn scan_definitions(
     text_lines: &HashSet<usize>,
     literal_lines: &HashSet<usize>,
     gfm: bool,
-) -> (Vec<Definition>, Vec<(usize, usize, String)>) {
+) -> DefinitionScan {
     let mut definitions = Vec::new();
     let mut assessed = Vec::new();
     let mut seen = HashSet::new();
+    let mut colliding_keys = HashSet::new();
+    let mut colliding_definitions = HashMap::new();
     let mut open = false;
     let mut at = 0;
     while let Some(&raw) = lines.get(at) {
@@ -401,11 +459,22 @@ fn scan_definitions(
             definition.href.clone(),
         ));
         at += definition.source.lines().count().saturating_sub(1);
-        if seen.insert(case_fold(&definition.key)) {
+        let folded = case_fold(&definition.key);
+        if seen.insert(folded.clone()) {
             definitions.push(definition);
+        } else {
+            colliding_keys.insert(label_key(&unescape(&definition.key)));
+            colliding_definitions
+                .entry(definition.authored_key.clone())
+                .or_insert(definition);
         }
     }
-    (definitions, assessed)
+    DefinitionScan {
+        definitions,
+        assessed,
+        colliding_keys,
+        colliding_definitions,
+    }
 }
 
 /// `text` after the quote, list and note markers that open it. `CommonMark` reads
@@ -966,6 +1035,7 @@ fn definition_at(
     if !link_label(key) {
         return None;
     }
+    let authored_key = label_key(key);
     let key = spellable_key(&crate::chars::fold_label(&decoded(key)));
     let (rest, value_at) = if rest.is_empty() {
         let next = definition_source_line(lines, end + 1, literal_lines).unwrap_or("");
@@ -978,7 +1048,7 @@ fn definition_at(
         (rest, end)
     };
     let following = title_lines(lines, value_at + 1, literal_lines);
-    let (mut definition, title_lines) = definition_value(key, rest, &following)?;
+    let (mut definition, title_lines) = definition_value(key, authored_key, rest, &following)?;
     let last = value_at + title_lines;
     definition.source = std::iter::once(text)
         .chain(
@@ -1045,7 +1115,12 @@ fn definition_source_line<'a>(
 }
 
 /// The definition and how many lines below the destination line its title takes.
-fn definition_value(key: String, rest: &str, following: &[&str]) -> Option<(Definition, usize)> {
+fn definition_value(
+    key: String,
+    authored_key: String,
+    rest: &str,
+    following: &[&str],
+) -> Option<(Definition, usize)> {
     if rest.is_empty() {
         return None;
     }
@@ -1076,6 +1151,7 @@ fn definition_value(key: String, rest: &str, following: &[&str]) -> Option<(Defi
     Some((
         Definition {
             key,
+            authored_key,
             href: super::hub::authored_destination(&decoded(href), false),
             tooltip,
             source: String::new(),

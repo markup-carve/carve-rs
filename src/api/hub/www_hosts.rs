@@ -43,12 +43,28 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
         else {
             continue;
         };
-        if read.get(start..start + text.len()) != Some(text.as_str()) {
+        let Some(end) = starts
+            .get(pos.end.line.wrapping_sub(1))
+            .and_then(|line| line.checked_add(pos.end.column))
+        else {
+            continue;
+        };
+        let Some(raw) = read.get(start..end) else {
+            continue;
+        };
+        if raw != text && !raw.contains('\\') {
             continue;
         }
-        let spans = spans(read, start, text.len());
+        let spans = spans(read, start, raw.len());
         if !spans.is_empty() {
-            split(arena, node, &text, pos, &spans);
+            let escaped_prefix = read[..start]
+                .bytes()
+                .rev()
+                .take_while(|&b| b == b'\\')
+                .count()
+                % 2
+                == 1;
+            split(arena, node, raw, pos, &spans, escaped_prefix);
         }
     }
 }
@@ -143,14 +159,22 @@ fn split<'a>(
     text: &str,
     pos: Sourcepos,
     spans: &[(usize, usize)],
+    escaped_prefix: bool,
 ) {
     let line = pos.start.line;
     let column = |offset: usize| pos.start.column + offset;
     let at = |from: usize, to: usize| Sourcepos::from((line, column(from), line, column(to) - 1));
-    let text_node = |from: usize, to: usize| {
+    let text_node = |from: usize, to: usize, preserve_escapes| {
         arena.alloc(
             comrak::nodes::Ast::new_with_sourcepos(
-                NodeValue::Text(text[from..to].to_owned().into()),
+                NodeValue::Text(
+                    decode_source(
+                        &text[from..to],
+                        preserve_escapes,
+                        escaped_before(text, from, escaped_prefix),
+                    )
+                    .into(),
+                ),
                 at(from, to),
             )
             .into(),
@@ -159,9 +183,13 @@ fn split<'a>(
     let mut done = 0;
     for &(from, to) in spans {
         if done < from {
-            node.insert_before(text_node(done, from));
+            node.insert_before(text_node(done, from, false));
         }
-        let span = &text[from..to];
+        let span = decode_source(
+            &text[from..to],
+            true,
+            escaped_before(text, from, escaped_prefix),
+        );
         let link = arena.alloc(
             comrak::nodes::Ast::new_with_sourcepos(
                 NodeValue::Link(Box::new(NodeLink::new(
@@ -172,12 +200,53 @@ fn split<'a>(
             )
             .into(),
         );
-        link.append(text_node(from, to));
+        link.append(text_node(from, to, true));
         node.insert_before(link);
         done = to;
     }
     if done < text.len() {
-        node.insert_before(text_node(done, text.len()));
+        node.insert_before(text_node(done, text.len(), false));
     }
     node.detach();
+}
+
+fn escaped_before(raw: &str, at: usize, escaped_prefix: bool) -> bool {
+    let run = raw
+        .as_bytes()
+        .get(..at)
+        .unwrap_or_default()
+        .iter()
+        .rev()
+        .take_while(|&&b| b == b'\\')
+        .count();
+    (run == at && escaped_prefix) ^ (run % 2 == 1)
+}
+
+/// Comrak's text value decodes entities and punctuation escapes. A recovered
+/// link keeps authored backslashes so the writer can spell its label and URL.
+fn decode_source(raw: &str, preserve_escapes: bool, escaped_prefix: bool) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut at = 0;
+    while let Some(ch) = raw.get(at..).and_then(|rest| rest.chars().next()) {
+        if ch == '\\'
+            && let Some(next) = raw.as_bytes().get(at + 1)
+            && next.is_ascii_punctuation()
+        {
+            if preserve_escapes {
+                out.push('\\');
+            }
+            out.push(char::from(*next));
+            at += 2;
+        } else if ch == '&'
+            && !(at == 0 && escaped_prefix)
+            && let Some((decoded, end)) = super::character_reference(raw, at)
+        {
+            out.push_str(&decoded);
+            at = end;
+        } else {
+            out.push(ch);
+            at += ch.len_utf8();
+        }
+    }
+    out
 }
