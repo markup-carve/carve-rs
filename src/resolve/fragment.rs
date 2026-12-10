@@ -172,9 +172,16 @@ fn numbered_node<'r, 'a>(v: &Visit<'r, 'a>, opts: &Options) -> Option<(&'r Node<
 pub(super) fn renumber<'a>(order: &Order<'_, 'a>, opts: &Options, res: &mut AddrMap<usize, Res<'a>>) {
     let Some(facts) = current() else { return };
     for (node, identities) in numbered(order, opts) {
-        // A node with a span reads only its span: its content may repeat elsewhere.
-        if let Some(Some(n)) = identities.first().and_then(|identity| facts.numbers.get(identity)) {
-            res.insert(addr(node), Res::Number(*n));
+        // The span decides; its content only where no span names one number (included files share offsets).
+        let number = identities
+            .iter()
+            .map(|identity| facts.numbers.get(identity))
+            .find(|number| !matches!(number, Some(None)))
+            .flatten()
+            .copied()
+            .flatten();
+        if let Some(n) = number {
+            res.insert(addr(node), Res::Number(n));
         }
     }
 }
