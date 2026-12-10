@@ -60,6 +60,30 @@ fn mapping_callback_failure_keeps_the_mapping_root_pointer() {
 }
 
 #[test]
+fn render_callback_failure_uses_render_reason_and_category() {
+    let to_tree: carve::api::prosemirror::ToTree =
+        Arc::new(|_, _| Ok(ast::Node::Div(Box::default())));
+    let from_tree: carve::api::prosemirror::FromTree =
+        Arc::new(|_, _| Err(Error::prosemirror_document("", "render refused")));
+    let mut mapping = Mapping::default();
+    mapping.nodes = vec![("refusal".into(), Callback::new(to_tree, from_tree).into())];
+    let mut options = ProseMirrorOptions::default();
+    options.mapping = mapping;
+    let tree = Carve::new()
+        .parse("hello\n", &Options::default())
+        .expect("parse");
+    let error = to_prosemirror(&tree, &options).expect_err("render refusal");
+    assert_eq!(error.category(), ErrorCategory::RenderLoss);
+    assert!(matches!(
+        error,
+        Error::ProseMirror {
+            reason: ProseMirrorErrorReason::RenderRefused,
+            ..
+        }
+    ));
+}
+
+#[test]
 fn typed_editor_nodes_are_depth_checked_before_encoding() {
     let mut node = PmNode::new("text");
     node.text = Some("x".into());

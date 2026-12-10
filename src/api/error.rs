@@ -190,6 +190,21 @@ impl Error {
             other => other,
         }
     }
+
+    pub(crate) fn as_prosemirror_render(self) -> Self {
+        match self {
+            Self::ProseMirror {
+                pointer,
+                reason: ProseMirrorErrorReason::InvalidDocument,
+                message,
+            } => Self::ProseMirror {
+                pointer,
+                reason: ProseMirrorErrorReason::RenderRefused,
+                message,
+            },
+            other => other,
+        }
+    }
     /// A `CarveOptionError` with `invalid-value`, for a value a host
     /// callback (a renderer, a resolver) refuses.
     #[must_use]
@@ -343,9 +358,13 @@ impl Error {
                 ..
             } => ErrorCategory::Usage,
             Self::Input { .. } => ErrorCategory::InputInvalid,
-            Self::Render { .. } | Self::Export { .. } | Self::Preservation { .. } => {
-                ErrorCategory::RenderLoss
-            }
+            Self::Render { .. }
+            | Self::Export { .. }
+            | Self::Preservation { .. }
+            | Self::ProseMirror {
+                reason: ProseMirrorErrorReason::RenderRefused,
+                ..
+            } => ErrorCategory::RenderLoss,
             Self::Tree(_)
             | Self::Layout { .. }
             | Self::Patch { .. }

@@ -173,12 +173,14 @@ codes! {
 }
 
 codes! {
-    /// Why the `ProseMirror` bridge refused an editor document or mapping.
+    /// Why the `ProseMirror` bridge refused an editor document, mapping or render.
     ProseMirrorErrorReason {
         /// A document node or mark cannot be converted.
         InvalidDocument => "invalid-document",
         /// A mapping entry cannot be used.
         InvalidMapping => "invalid-mapping",
+        /// A Carve tree could not be rendered as editor nodes.
+        RenderRefused => "render-refused",
     }
 }
 

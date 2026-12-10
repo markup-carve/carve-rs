@@ -555,12 +555,15 @@ impl<'a> From<&'a PmNode> for ProseMirrorInput<'a> {
 /// or the engine error when the tree cannot be resolved.
 pub fn to_prosemirror(tree: &Tree, options: &ProseMirrorOptions) -> Result<ProseMirrorDoc, Error> {
     options.mapping.check()?;
-    let value = render::resolved_value(tree)?;
-    let (doc, blanked) = render::Renderer::new(options).render(&value)?;
-    Ok(ProseMirrorDoc {
-        doc: node::pm_from_value(doc)?,
-        blanked,
-    })
+    (|| {
+        let value = render::resolved_value(tree)?;
+        let (doc, blanked) = render::Renderer::new(options).render(&value)?;
+        Ok(ProseMirrorDoc {
+            doc: node::pm_from_value(doc)?,
+            blanked,
+        })
+    })()
+    .map_err(Error::as_prosemirror_render)
 }
 
 /// The checked tree of a ProseMirror document, with the report: origins,
