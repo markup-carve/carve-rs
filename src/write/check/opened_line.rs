@@ -1,0 +1,156 @@
+//! C2-W-088, C2-W-125: the repairs of a tree line that opened a block in the bare parse join the bulk candidate.
+//! "No placement waits for a later round": the line is written with its proposed line escape and parsed alone.
+
+use super::super::inline::write_inlines;
+use super::super::node::{N, children, id, is_break};
+use super::super::state::Writer;
+use super::probe_chain::{add_probe_escape, isolated_probe_writer};
+use super::{
+    Check, Chunk, RepairProcedure, RoundKind, compare::is_leaf_block, compare_inlines, escape_at,
+    escape_line_start, pos_field,
+};
+use crate::ast::NodeKind;
+use crate::view::V;
+use crate::write::node::kind;
+
+/// The escape a line that opened a block asks for, and whether it reports its kind.
+#[derive(Clone, Copy)]
+pub(in crate::write) struct OpenedEscape<'t> {
+    node: N<'t>,
+    at: usize,
+    construct: bool,
+}
+
+/// The line at the start of `nodes`, a line of paragraph `owner`, opened the block `opened` in the bare parse, so
+/// the comparison does not read its content. The repair rows apply to its nodes as they read behind the line escapes
+/// of `proposed` (the line escapes `c` placed where None): the line is written with them and parsed alone. Its
+/// constructs are reported only where `opened` holds the line as inline content, as a heading does.
+pub(super) fn repair_opened_line<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    nodes: &[N<'t>],
+    owner: N<'t>,
+    opened: Option<V<'_>>,
+    proposed: Option<&Check<'t>>,
+) {
+    if c.procedure != RepairProcedure::StageB
+        || c.round == RoundKind::KindRescue
+        || kind(owner) != NodeKind::Paragraph
+    {
+        return;
+    }
+    let line = nodes
+        .get(
+            ..nodes
+                .iter()
+                .position(|n| is_break(Some(*n)))
+                .unwrap_or(nodes.len()),
+        )
+        .unwrap_or_default();
+    let leaf = opened.and_then(line_leaf);
+    // Plain text on both sides: the leaf already read the line's content as the tree holds it.
+    if let Some(leaf) = leaf {
+        let text = |n: &V<'_>| kind(*n) == NodeKind::Text;
+        let held = children(leaf);
+        let end = held
+            .iter()
+            .position(|n| is_break(Some(n)))
+            .unwrap_or(held.len());
+        if line.iter().all(text) && held.iter().take(end).all(|n| text(&n)) {
+            return;
+        }
+    }
+    let line_escapes = &proposed.unwrap_or(c).line_escapes;
+    let mut sp = w.sp.clone();
+    let mut escaped = false;
+    for &node in line.iter().filter(|n| kind(**n) == NodeKind::Text) {
+        for &(_, at) in line_escapes.iter().filter(|(n, _)| *n == id(node)) {
+            add_probe_escape(&mut sp, node, at);
+            escaped = true;
+        }
+    }
+    if !escaped {
+        return;
+    }
+    let mut probe_writer = isolated_probe_writer(w, &sp);
+    let chunk = Chunk::new(format!(
+        "{}\n",
+        write_inlines(&mut probe_writer, line, c.flags)
+    ));
+    let parsed = chunk.parse(w);
+    let Some(block) = children(parsed)
+        .single()
+        .filter(|b| kind(*b) == NodeKind::Paragraph)
+    else {
+        return;
+    };
+    let mut probe = Check {
+        procedure: RepairProcedure::StageB,
+        flags: c.flags,
+        source: Some(chunk.text().to_string()),
+        identity_v1: c.identity_v1,
+        ..Check::default()
+    };
+    compare_inlines(w, &mut probe, line, children(block), owner);
+    let report = proposed.is_none() && leaf.is_some();
+    for &(node, at) in &probe.escapes {
+        let construct = report
+            && probe
+                .constructs
+                .iter()
+                .any(|&(n, a)| a == at && id(n) == id(node));
+        c.opened_lines.push(OpenedEscape {
+            node,
+            at,
+            construct,
+        });
+    }
+}
+
+/// The line at `nodes[from]` starts the content of a leaf that opened on an attribute line above it. Its opener is
+/// no reported construct; its repairs are read behind the escape a bulk kind or a verify parse would give it.
+pub(super) fn repair_content_line<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    nodes: &[N<'t>],
+    from: usize,
+    owner: N<'t>,
+) {
+    let line = nodes.get(from..).unwrap_or_default();
+    let mut proposed = Check {
+        procedure: RepairProcedure::StageB,
+        ..Check::default()
+    };
+    // The line alone: its own opener takes the escape, not the attribute lines above it.
+    escape_line_start(w, &mut proposed, line, 0, owner);
+    repair_opened_line(w, c, line, owner, None, Some(&proposed));
+}
+
+/// Places the escapes `repair_opened_line` found. They wait for the line openers of the round (`escape_openers`),
+/// which a repair placed on the same text first would keep from the line.
+pub fn place_opened_line_escapes<'t>(w: &Writer<'t>, c: &mut Check<'t>) {
+    for OpenedEscape {
+        node,
+        at,
+        construct,
+    } in std::mem::take(&mut c.opened_lines)
+    {
+        if escape_at(w, c, node, at) && construct {
+            c.constructs.push((node, at));
+        }
+    }
+}
+
+/// The leaf of `opened` that holds the inlines of its first line, as a heading does.
+fn line_leaf(opened: V<'_>) -> Option<V<'_>> {
+    let line = pos_field(opened, "startLine");
+    let mut node = Some(opened);
+    while let Some(n) = node.filter(|n| pos_field(*n, "startLine") == line) {
+        if is_leaf_block(n) {
+            let first = children(n).first().and_then(|f| pos_field(f, "startLine"));
+            return (first.is_some() && first == line).then_some(n);
+        }
+        node = children(n).first();
+    }
+    None
+}

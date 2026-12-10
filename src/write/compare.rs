@@ -231,6 +231,7 @@ pub(super) fn compare_group<'t>(
         }
     }
     escape_openers(w, &mut c, parsed, if first { 1 } else { 2 });
+    check::place_opened_line_escapes(w, &mut c);
     c
 }
 

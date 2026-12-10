@@ -3,9 +3,10 @@
 
 use super::super::node::{N, children, is_break, pos_field};
 use super::super::state::Writer;
+use super::opened_line::{repair_content_line, repair_opened_line};
 use super::{
-    Check, RepairProcedure, compare::is_leaf_block, compare_inlines, escape_line_start, is_escaped,
-    refs, written_newlines,
+    Check, RepairProcedure, compare::attribute_line, compare::is_leaf_block, compare_inlines,
+    escape_line_start, is_escaped, refs, written_newlines,
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -62,7 +63,8 @@ fn resume_lines<'t>(
     if c.procedure != RepairProcedure::StageB || kind(e) != NodeKind::Paragraph {
         return;
     }
-    let mut lines = LineStarts::new(roots);
+    let source = c.source.take().unwrap_or_default();
+    let mut lines = LineStarts::new(roots, &source);
     let nodes = refs(children(e));
     let flags = c.flags;
     let mut line = base;
@@ -71,14 +73,21 @@ fn resume_lines<'t>(
         if !is_break(Some(node)) || line < min || k + 1 == nodes.len() {
             continue;
         }
+        let rest = nodes.get(k + 1..).unwrap_or_default();
         match lines.at(line) {
-            Line::Opener => escape_opened_line(w, c, &nodes, k + 1, e),
+            Line::Opener => {
+                escape_opened_line(w, c, &nodes, k + 1, e);
+                repair_opened_line(w, c, rest, e, lines.opened, None);
+            }
+            Line::Content => repair_content_line(w, c, &nodes, k + 1, e),
             Line::Inlines(found) => {
-                return compare_inlines(w, c, nodes.get(k + 1..).unwrap_or_default(), found, e);
+                compare_inlines(w, c, rest, found, e);
+                break;
             }
             Line::Other => {}
         }
     }
+    c.source = Some(source);
 }
 
 /// The line at `nodes[from]` opened a block in the parse; its opener takes the escape unless it holds one.
@@ -103,19 +112,27 @@ enum Line<'a> {
     Inlines(Arr<'a>),
     /// Another block starts on the line.
     Opener,
+    /// A block has its own opener on the line, below attribute lines.
+    Content,
     Other,
 }
 
 /// What the parsed blocks hold at the start of each line, asked for in growing line order with one forward pass.
-struct LineStarts<'a> {
+struct LineStarts<'a, 's> {
     /// The blocks still to visit, in reverse document order; leaf blocks are not entered.
     pending: Vec<V<'a>>,
     block: Option<V<'a>>,
     child: usize,
+    /// The block that opened at the line last asked for.
+    opened: Option<V<'a>>,
+    /// The line below its attribute lines where the block that last opened has its own opener, or 0.
+    opener_below: i64,
+    /// The written source the blocks were parsed from.
+    source: &'s str,
 }
 
-impl<'a> LineStarts<'a> {
-    fn new(roots: Arr<'a>) -> Self {
+impl<'a, 's> LineStarts<'a, 's> {
+    fn new(roots: Arr<'a>, source: &'s str) -> Self {
         let mut pending: Vec<V<'a>> = roots.iter().collect();
         pending.reverse();
         let block = pending.pop();
@@ -123,12 +140,18 @@ impl<'a> LineStarts<'a> {
             pending,
             block,
             child: 0,
+            opened: None,
+            opener_below: 0,
+            source,
         };
         lines.enter();
         lines
     }
 
     fn at(&mut self, line: i64) -> Line<'a> {
+        if line == self.opener_below {
+            return Line::Content;
+        }
         let mut block = self.block;
         while let Some(b) = block {
             let (Some(start), end) = (pos_field(b, "startLine"), pos_field(b, "endLine")) else {
@@ -142,6 +165,10 @@ impl<'a> LineStarts<'a> {
             }
             if kind(b) == NodeKind::Paragraph && end.is_some_and(|end| end >= line) {
                 return self.continuing(children(b), line);
+            }
+            if self.opener_line(b) == line {
+                self.next();
+                return Line::Content;
             }
             block = self.next();
         }
@@ -165,8 +192,45 @@ impl<'a> LineStarts<'a> {
         if kind(block) == NodeKind::Paragraph {
             return Line::Inlines(children(block));
         }
+        self.opener_below = self.opener_line(block);
+        self.opened = Some(block);
         self.next();
         Line::Opener
+    }
+
+    /// The line below attribute lines where `block` has its own opener, or 0: the first of its lines in the source
+    /// that is no attribute line. A container whose first child starts on that line leaves it to the walk into it.
+    fn opener_line(&self, block: V<'_>) -> i64 {
+        let (Some(start), Some(end)) = (pos_field(block, "startLine"), pos_field(block, "endLine"))
+        else {
+            return 0;
+        };
+        if kind(block) == NodeKind::Paragraph {
+            return 0;
+        }
+        let column = pos_field(block, "startColumn")
+            .and_then(|c| usize::try_from(c - 1).ok())
+            .unwrap_or(0);
+        let mut lines = self
+            .source
+            .lines()
+            .skip(usize::try_from(start - 1).unwrap_or(0));
+        let mut line = start;
+        while line < end {
+            let text = lines.next().and_then(|l| l.get(column..)).unwrap_or("");
+            if !attribute_line(text.trim_end_matches([' ', '\t'])) {
+                break;
+            }
+            line += 1;
+        }
+        let first_child = children(block)
+            .first()
+            .and_then(|n| pos_field(n, "startLine"));
+        if line == start || (!is_leaf_block(block) && first_child == Some(line)) {
+            0
+        } else {
+            line
+        }
     }
 
     /// The inlines of a paragraph that continues on `line`, from its start on.

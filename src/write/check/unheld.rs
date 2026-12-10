@@ -2,6 +2,7 @@
 
 use super::super::node::{N, caption, children, has, id, is_break, is_inline_parent, span, text};
 use super::super::state::{PLACE_COLUMNS, Writer};
+use super::opened_line::repair_opened_line;
 use super::opener_shape::{has_opener_shape, is_pending, nested_opener};
 use super::resume::{resume_ended_leaf, resume_leaf_line};
 use super::{
@@ -771,6 +772,9 @@ pub fn compare_blocks<'t>(
     let before = c.changes();
     for (at, (e, a)) in es.iter().zip(as_).enumerate() {
         if !compare_block(w, c, e, a) {
+            if kind(a) != NodeKind::Paragraph {
+                repair_opened_line(w, c, &refs(children(e)), e, Some(a), None);
+            }
             return resume_leaf_line(w, c, e, as_, at);
         }
         resume_ended_leaf(w, c, e, as_, at);

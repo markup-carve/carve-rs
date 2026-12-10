@@ -45,3 +45,28 @@ fn row_one_looks_at_the_lines_of_the_node() {
         ),
     ]);
 }
+
+/// carve#7975: the repairs of a line that opened a block join the bulk candidate (C2-W-088).
+#[test]
+fn an_opened_line_repairs_in_the_bulk_candidate() {
+    let same = [
+        "\\# h #b\\-c\nx \\{#a} z\n\\# h #b\\-c\n",
+        "\\# #b\\-c\nx \\{#a} z\n\\# h #b\\-c\n",
+        "\\## h @a\\-b\nx \\{#a} z\n\\# h #b\\-c\n",
+        "- \\# h #b\\-c\n  x \\{#a} z\n  \\# h #b\\-c\n",
+        "> \\# h #b\\-c\n> x \\{#a} z\n> \\# h #b\\-c\n",
+        "\\# h \\[^a]\nx \\{#a} z\n\\# h #b\\-c\n",
+        "\\::: h #b\\-c\n\\: d\n",
+        "\\::: h #b\\-c\nx \\{#a} z\n\\: d\n",
+        "\\# h\n\\{#a}\n\\# h #b\\-c\n",
+        "\\{#a}\n\\# h #b\\-c\n\\# h #b\\-c\n",
+        "\\{.c}\n\\## h #b\\-c\n\\# h #b\\-c\n",
+        "\\{#a}\n\\::: h #b\\-c\nx \\{#a} z\n\\: d\n",
+        "\\{#a}\n\\::: x \\{#a} z\n\\{#a}\n",
+        "\\::: h\n\\{#a}\n# h #b\\-c\n",
+        // CC-2627: a construct only the line escape exposes keeps its single escape.
+        "\\{{ src/server.js@region:start \\@code:js }}\n",
+    ];
+    let cases: Vec<_> = same.iter().map(|s| (*s, *s)).collect();
+    assert_formats(&cases);
+}

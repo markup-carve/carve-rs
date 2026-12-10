@@ -22,6 +22,7 @@ mod compare;
 mod escape;
 mod match_chars;
 mod match_nodes;
+mod opened_line;
 mod opener_shape;
 mod probe;
 mod probe_chain;
@@ -56,6 +57,7 @@ use match_chars::{
     match_characters, parse_ends_in_text, reads_into_closer, repairs_inside,
 };
 use match_nodes::{holds_spelling, match_node, match_text, reads_on, step_over};
+pub use opened_line::place_opened_line_escapes;
 use opener_shape::has_opener_shape;
 use probe::{Site, Takes, probe_escapes};
 pub use probe_chain::count_open_above;
@@ -173,6 +175,8 @@ pub struct Check<'t> {
     pub(super) inline_context: InlineContext,
     /// The non-text nodes of the parse under comparison by the lines they span, or None without positions.
     pub(super) parsed_lines: Option<Vec<ParsedSpan>>,
+    /// C2-W-088: the escapes a line that opened a block asks for, placed after the round's line openers.
+    pub(super) opened_lines: Vec<opened_line::OpenedEscape<'t>>,
     pub escapes: Vec<(N<'t>, usize)>,
     /// The entries of `escapes` by node, kept with it by `add_escape` and `drop_escape`.
     pub(super) escaped: AddrMap<usize, usize>,
