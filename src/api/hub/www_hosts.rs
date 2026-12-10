@@ -211,7 +211,10 @@ fn split<'a>(
 }
 
 fn escaped_before(raw: &str, at: usize, escaped_prefix: bool) -> bool {
-    let run = raw.as_bytes()[..at]
+    let run = raw
+        .as_bytes()
+        .get(..at)
+        .unwrap_or_default()
         .iter()
         .rev()
         .take_while(|&&b| b == b'\\')
