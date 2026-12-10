@@ -35,6 +35,7 @@ mod gfm_private_use_5162;
 mod gfm_reference_key_case_5123;
 mod gfm_reference_spelling_7445;
 mod gfm_references_7070;
+mod gfm_repeated_notes_5747;
 mod gfm_table_ends_delimiters;
 mod gfm_table_labels_7386;
 mod gfm_uncalled_notes_5347;
