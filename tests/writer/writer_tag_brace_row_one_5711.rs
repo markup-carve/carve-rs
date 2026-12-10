@@ -101,3 +101,19 @@ fn row_one_wins_over_the_closer_below_a_line_break() {
         ),
     ]);
 }
+
+#[test]
+fn spaced_tag_brace_on_a_later_paragraph_line_keeps_row_one_escape() {
+    assert_formats(&[
+        ("x\n\\{ #id}\n", "x\n\\{ #id}\n"),
+        ("x\n\\{  #id}\n", "x\n\\{  #id}\n"),
+        ("\\{ #id}\n", "\\{ #id}\n"),
+        ("x \\{ #id}\n", "x \\{ #id}\n"),
+        ("x\n\\{#id}\n", "x\n\\{#id}\n"),
+        ("x\n\\{ #id }\n", "x\n\\{ #id }\n"),
+        ("x\n\\{ #id}\n- v\n", "x\n\\{ #id}\n- v\n"),
+        ("x\n\\{ #id}\n# h\n", "x\n\\{ #id}\n# h\n"),
+        ("> x\n> \\{ #id}\n", "> x\n> \\{ #id}\n"),
+        ("- x\n  \\{ #id}\n", "- x\n  \\{ #id}\n"),
+    ]);
+}
