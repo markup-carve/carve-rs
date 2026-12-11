@@ -51,9 +51,9 @@ The `unstable-incremental` feature has no stable API promise. Its removed `Incre
 
 ## Typed sidecars and patch operations
 
-`TreeReadOptions::annotations` takes `Option<&AnnotationRanges>` instead of `Option<&serde_json::Value>`. Construct `AnnotationRanges`, `AnnotationRange`, and `AnnotationEndpoint` directly, or use `AnnotationRanges::from_value` at a JSON boundary. The reader still checks C2-A-203 bindings and offsets.
+`TreeReadOptions::annotations` takes `Option<&AnnotationRanges>` instead of `Option<&serde_json::Value>`. Build records with `AnnotationRanges::new`, `AnnotationRange::new`, and `AnnotationEndpoint::new`, or use `AnnotationRanges::from_value` at a JSON boundary. The reader still checks C2-A-203 bindings and offsets.
 
-`JsonPatch::operations()` returns `&[PatchOperation]`, and `JsonPatch::from` takes `Vec<PatchOperation>` instead of `Vec<serde_json::Value>`. The six RFC 6902 operations are enum variants; their arbitrary `value` fields use `JsonPayload`. Use `JsonPatch::from_value` or `from_json` for a wire patch. Its serialized JSON form is unchanged.
+`JsonPatch::operations()` returns `&[PatchOperation]`, and `JsonPatch::from` takes `Vec<PatchOperation>` instead of `Vec<serde_json::Value>`. The six RFC 6902 operations are enum variants; their arbitrary `value` fields use `JsonPayload`. Add a wildcard arm when matching the non-exhaustive enum. Use `JsonPatch::from_value` or `from_json` for a wire patch. Its serialized JSON form is unchanged.
 
 ## Parse and render options, result names
 

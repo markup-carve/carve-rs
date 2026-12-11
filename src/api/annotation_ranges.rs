@@ -2,6 +2,7 @@
 
 use super::{Error, JsonPayload, TreeErrorReason};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 /// A point in a node's annotation text, measured in UTF-8 bytes.
@@ -78,13 +79,15 @@ impl AnnotationRanges {
     /// [`Error::Tree`] if the sidecar does not have the C2-A-203 shape.
     pub fn from_value(value: serde_json::Value) -> Result<Self, Error> {
         crate::reader::validate_annotation_shape(&value)?;
-        serde_json::from_value(value).map_err(|error| {
-            crate::reader::TreeError::new(
-                "",
-                TreeErrorReason::InvalidAnnotations,
-                error.to_string(),
-            )
-            .into()
+        let mut object = object(value)?;
+        let Value::Array(ranges) = field(&mut object, "ranges")? else {
+            return Err(invalid_shape());
+        };
+        Ok(Self {
+            ranges: ranges
+                .into_iter()
+                .map(parse_range)
+                .collect::<Result<_, _>>()?,
         })
     }
 
@@ -100,14 +103,78 @@ impl AnnotationRanges {
                 "start": endpoint(&range.start),
                 "end": endpoint(&range.end)
             });
-                if let Some(data) = &range.data
-                    && let Some(fields) = item.as_object_mut() {
-                    fields.insert("data".into(), serde_json::Value::Object(data.iter().map(|(key, value)| {
-                        (key.clone(), value.as_value().clone())
-                    }).collect()));
+            if let Some(data) = &range.data
+                && let Some(fields) = item.as_object_mut()
+            {
+                fields.insert("data".into(), serde_json::Value::Object(data.iter().map(|(key, value)| {
+                    (key.clone(), super::json_payload::clone_value_iteratively(value.as_value()))
+                }).collect()));
             }
             item
         }).collect::<Vec<_>>();
-        serde_json::json!({"ranges": ranges})
+        let mut wire = Map::new();
+        wire.insert("ranges".into(), Value::Array(ranges));
+        Value::Object(wire)
     }
+}
+
+fn invalid_shape() -> Error {
+    crate::reader::TreeError::new(
+        "",
+        TreeErrorReason::InvalidAnnotations,
+        "invalid sidecar shape",
+    )
+    .into()
+}
+
+fn object(value: Value) -> Result<Map<String, Value>, Error> {
+    match value {
+        Value::Object(map) => Ok(map),
+        _ => Err(invalid_shape()),
+    }
+}
+
+fn field(map: &mut Map<String, Value>, name: &str) -> Result<Value, Error> {
+    map.remove(name).ok_or_else(invalid_shape)
+}
+
+fn parse_endpoint(value: Value) -> Result<AnnotationEndpoint, Error> {
+    let mut map = object(value)?;
+    let Value::String(path) = field(&mut map, "path")? else {
+        return Err(invalid_shape());
+    };
+    let Value::Number(offset) = field(&mut map, "offset")? else {
+        return Err(invalid_shape());
+    };
+    Ok(AnnotationEndpoint::new(
+        path,
+        offset.as_u64().ok_or_else(invalid_shape)?,
+    ))
+}
+
+fn parse_range(value: Value) -> Result<AnnotationRange, Error> {
+    let mut map = object(value)?;
+    let Value::String(id) = field(&mut map, "id")? else {
+        return Err(invalid_shape());
+    };
+    let start = parse_endpoint(field(&mut map, "start")?)?;
+    let end = parse_endpoint(field(&mut map, "end")?)?;
+    let data = map
+        .remove("data")
+        .map(|value| {
+            let Value::Object(data) = value else {
+                return Err(invalid_shape());
+            };
+            Ok(data
+                .into_iter()
+                .map(|(key, value)| (key, JsonPayload::from_value(value)))
+                .collect())
+        })
+        .transpose()?;
+    Ok(AnnotationRange {
+        id,
+        start,
+        end,
+        data,
+    })
 }

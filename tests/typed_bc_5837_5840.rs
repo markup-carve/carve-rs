@@ -92,3 +92,40 @@ fn reversible_patch_keeps_its_error_for_a_non_list() {
     assert_eq!(response["error"]["path"], "/forward");
     assert_eq!(response["error"]["reason"], "invalid-patch");
 }
+
+#[test]
+fn opaque_payloads_keep_deep_values_without_recursive_clone_or_drop() {
+    let mut nested = json!(0);
+    for _ in 0..8_000 {
+        nested = serde_json::Value::Array(vec![nested]);
+    }
+    let mut patch_operation = serde_json::Map::new();
+    patch_operation.insert("op".into(), json!("add"));
+    patch_operation.insert("path".into(), json!("/data"));
+    patch_operation.insert("value".into(), nested);
+    let patch = JsonPatch::from_value(serde_json::Value::Array(vec![serde_json::Value::Object(
+        patch_operation,
+    )]))
+    .unwrap();
+    assert_eq!(patch.clone().operations().len(), 1);
+
+    let mut nested = json!(0);
+    for _ in 0..8_000 {
+        nested = serde_json::Value::Array(vec![nested]);
+    }
+    let mut data = serde_json::Map::new();
+    data.insert("x.note".into(), nested);
+    let mut range = serde_json::Map::new();
+    range.insert("id".into(), json!("note"));
+    range.insert("start".into(), json!({"path":"/children/0","offset":0}));
+    range.insert("end".into(), json!({"path":"/children/0","offset":1}));
+    range.insert("data".into(), serde_json::Value::Object(data));
+    let mut sidecar_value = serde_json::Map::new();
+    sidecar_value.insert(
+        "ranges".into(),
+        serde_json::Value::Array(vec![serde_json::Value::Object(range)]),
+    );
+    let sidecar = AnnotationRanges::from_value(serde_json::Value::Object(sidecar_value)).unwrap();
+    let wire = sidecar.clone().to_value();
+    std::mem::forget(wire);
+}

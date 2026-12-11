@@ -7,6 +7,9 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 
+mod typed;
+use typed::{check_operation_shape, operation_value, parse_operation};
+
 /// The fingerprint of a source: `sha256:` and the hex SHA-256 of its UTF-8
 /// bytes, so the text and the bytes of one source agree.
 #[must_use]
@@ -69,7 +72,7 @@ pub enum PatchOperation {
 }
 
 /// A JSON Patch (RFC 6902) over the encoded tree (C2-T-043).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct JsonPatch {
     operations: Vec<PatchOperation>,
     wire: Value,
@@ -82,25 +85,28 @@ impl JsonPatch {
     ///
     /// [`Error::Patch`] at the root when `value` is not a list.
     pub fn from_value(value: Value) -> Result<Self, Error> {
-        let list = value.as_array().ok_or_else(not_a_list)?;
+        let Some(list) = value.as_array() else {
+            super::json_payload::drop_value_iteratively(value);
+            return Err(not_a_list());
+        };
         let operations = list
             .iter()
             .enumerate()
             .map(|(index, operation)| {
                 check_operation_shape(operation, index)?;
-                serde_json::from_value(operation.clone()).map_err(|error| {
-                    refuse(
-                        &format!("/{index}/op"),
-                        Why::InvalidOperation,
-                        error.to_string(),
-                    )
-                })
+                parse_operation(operation, index)
             })
-            .collect::<Result<_, _>>()?;
-        Ok(Self {
-            operations,
-            wire: value,
-        })
+            .collect::<Result<_, _>>();
+        match operations {
+            Ok(operations) => Ok(Self {
+                operations,
+                wire: value,
+            }),
+            Err(error) => {
+                super::json_payload::drop_value_iteratively(value);
+                Err(error)
+            }
+        }
     }
 
     /// Reads a patch from its JSON text.
@@ -138,8 +144,8 @@ impl JsonPatch {
 
     /// The patch as an owned JSON value, a list.
     #[must_use]
-    pub fn into_value(self) -> Value {
-        self.wire
+    pub fn into_value(mut self) -> Value {
+        std::mem::take(&mut self.wire)
     }
 
     /// The patch as JSON text.
@@ -149,33 +155,18 @@ impl JsonPatch {
     }
 }
 
-fn check_operation_shape(operation: &Value, index: usize) -> Result<(), Error> {
-    let at = format!("/{index}");
-    let Some(entry) = operation.as_object() else {
-        return Err(refuse(&at, Why::InvalidOperation, "not an operation"));
-    };
-    pointer(entry.get("path"), &format!("{at}/path"))?;
-    match entry.get("op").and_then(Value::as_str) {
-        Some("add" | "replace" | "test") if !entry.contains_key("value") => Err(refuse(
-            &format!("{at}/value"),
-            Why::InvalidOperation,
-            "missing",
-        )),
-        Some("move" | "copy") => {
-            pointer(entry.get("from"), &format!("{at}/from"))?;
-            Ok(())
+impl Clone for JsonPatch {
+    fn clone(&self) -> Self {
+        Self {
+            operations: self.operations.clone(),
+            wire: super::json_payload::clone_value_iteratively(&self.wire),
         }
-        Some("add" | "remove" | "replace" | "test") => Ok(()),
-        _ => Err(refuse(
-            &format!("{at}/op"),
-            Why::InvalidOperation,
-            format!(
-                "unknown operation {}",
-                entry
-                    .get("op")
-                    .map_or_else(|| "undefined".into(), Value::to_string)
-            ),
-        )),
+    }
+}
+
+impl Drop for JsonPatch {
+    fn drop(&mut self) {
+        super::json_payload::drop_value_iteratively(std::mem::take(&mut self.wire));
     }
 }
 
@@ -191,19 +182,6 @@ impl From<Vec<PatchOperation>> for JsonPatch {
     fn from(operations: Vec<PatchOperation>) -> Self {
         let wire = Value::Array(operations.iter().map(operation_value).collect());
         Self { operations, wire }
-    }
-}
-
-fn operation_value(operation: &PatchOperation) -> Value {
-    match operation {
-        PatchOperation::Add { path, value } => json!({"op":"add","path":path,"value":value}),
-        PatchOperation::Remove { path } => json!({"op":"remove","path":path}),
-        PatchOperation::Replace { path, value } => {
-            json!({"op":"replace","path":path,"value":value})
-        }
-        PatchOperation::Move { from, path } => json!({"op":"move","from":from,"path":path}),
-        PatchOperation::Copy { from, path } => json!({"op":"copy","from":from,"path":path}),
-        PatchOperation::Test { path, value } => json!({"op":"test","path":path,"value":value}),
     }
 }
 
