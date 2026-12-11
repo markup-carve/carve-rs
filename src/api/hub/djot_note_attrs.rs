@@ -112,15 +112,18 @@ pub(super) fn capture(input: &str, events: &[Event<'_>]) -> Option<NoteAttrs> {
     if calls.entries.iter().all(|call| call.authored.is_empty()) {
         return None;
     }
-    let mut notes = NoteAttrs::default();
-    notes.bodies = calls
+    let bodies: Vec<String> = calls
         .bodies
         .iter()
         .enumerate()
         .filter(|(index, label)| calls.kept.get(label.as_str()) == Some(index))
         .map(|(_, label)| label.clone())
         .collect();
-    notes.body_labels.extend(notes.bodies.iter().cloned());
+    let mut notes = NoteAttrs {
+        body_labels: bodies.iter().cloned().collect(),
+        bodies,
+        ..NoteAttrs::default()
+    };
     let kept: Vec<bool> = calls
         .entries
         .iter()
