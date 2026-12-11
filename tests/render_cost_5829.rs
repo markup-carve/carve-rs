@@ -1,4 +1,4 @@
-use carve::Options;
+use carve::RenderOptions;
 
 #[test]
 fn long_source_render_matches_the_html_entry() {
@@ -11,7 +11,7 @@ fn long_source_render_matches_the_html_entry() {
         "x $ y\n".to_string(),
         "{$v}: *word*\n\nx {{ $v }}\n".to_string(),
     ];
-    let options = Options::default();
+    let options = RenderOptions::default();
     for source in sources {
         let with_diagnostics = carve::render_with_diagnostics(&source, &options);
         assert_eq!(with_diagnostics.html, carve::render(&source, &options));
