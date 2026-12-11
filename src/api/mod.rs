@@ -139,9 +139,13 @@ pub use extension::{
 use host_parse::early_slots_resolved;
 use host_render::{claim_opener, re_resolve_claimed};
 pub use hub::ImportFormat;
+#[cfg(carve_internal)]
+pub use import::ImportOptions;
+#[cfg(not(carve_internal))]
+pub(crate) use import::ImportOptions;
 pub use import::{
     Abbreviations, BbcodeImportOptions, CommonImportOptions, DjotImportOptions, GfmImportOptions,
-    HtmlImportOptions, ImportAdapter, ImportOptions, Imported, MarkdownDialect,
+    HtmlImportOptions, ImportAdapter, ImportTargetOptions, Imported, MarkdownDialect,
     MarkdownImportOptions, import_document,
 };
 // The directory migration of the command line; the engine's tests reach it.

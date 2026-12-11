@@ -36,6 +36,19 @@ impl Default for CommonExportOptions {
     }
 }
 
+impl From<&ExportOptions> for CommonExportOptions {
+    fn from(options: &ExportOptions) -> Self {
+        Self {
+            smart_typography: options.smart_typography,
+            quote_glyphs: options.quote_glyphs.clone(),
+            strict_losses: options.strict_losses,
+            url_policy: options.url_policy.clone(),
+            profile: options.profile,
+            max_losses: options.max_losses,
+        }
+    }
+}
+
 impl CommonExportOptions {
     fn into_flat(self) -> ExportOptions {
         ExportOptions {
@@ -66,6 +79,18 @@ pub struct MarkdownExportOptions {
     pub roundtrip: Option<bool>,
 }
 
+impl From<&MarkdownExportOptions> for MarkdownExportOptions {
+    fn from(options: &MarkdownExportOptions) -> Self {
+        options.clone()
+    }
+}
+#[cfg(carve_internal)]
+impl From<&ExportOptions> for MarkdownExportOptions {
+    fn from(options: &ExportOptions) -> Self {
+        Self::from_flat(options)
+    }
+}
+
 impl From<&MarkdownExportOptions> for ExportOptions {
     fn from(options: &MarkdownExportOptions) -> Self {
         let mut flat = options.common.clone().into_flat();
@@ -77,6 +102,18 @@ impl From<&MarkdownExportOptions> for ExportOptions {
     }
 }
 
+impl MarkdownExportOptions {
+    pub(crate) fn from_flat(options: &ExportOptions) -> Self {
+        Self {
+            common: CommonExportOptions::from(options),
+            heading_shift: options.heading_shift,
+            social: options.social.clone(),
+            social_resolvers: options.social_resolvers.clone(),
+            roundtrip: options.roundtrip,
+        }
+    }
+}
+
 /// Options read by the plain-text exporter.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
@@ -85,9 +122,29 @@ pub struct PlainTextExportOptions {
     pub common: CommonExportOptions,
 }
 
+impl From<&PlainTextExportOptions> for PlainTextExportOptions {
+    fn from(options: &PlainTextExportOptions) -> Self {
+        options.clone()
+    }
+}
+#[cfg(carve_internal)]
+impl From<&ExportOptions> for PlainTextExportOptions {
+    fn from(options: &ExportOptions) -> Self {
+        Self::from_flat(options)
+    }
+}
+
 impl From<&PlainTextExportOptions> for ExportOptions {
     fn from(options: &PlainTextExportOptions) -> Self {
         options.common.clone().into_flat()
+    }
+}
+
+impl PlainTextExportOptions {
+    pub(crate) fn from_flat(options: &ExportOptions) -> Self {
+        Self {
+            common: CommonExportOptions::from(options),
+        }
     }
 }
 
@@ -101,10 +158,31 @@ pub struct AnsiExportOptions {
     pub use_colors: Option<bool>,
 }
 
+impl From<&AnsiExportOptions> for AnsiExportOptions {
+    fn from(options: &AnsiExportOptions) -> Self {
+        options.clone()
+    }
+}
+#[cfg(carve_internal)]
+impl From<&ExportOptions> for AnsiExportOptions {
+    fn from(options: &ExportOptions) -> Self {
+        Self::from_flat(options)
+    }
+}
+
 impl From<&AnsiExportOptions> for ExportOptions {
     fn from(options: &AnsiExportOptions) -> Self {
         let mut flat = options.common.clone().into_flat();
         flat.use_colors = options.use_colors;
         flat
+    }
+}
+
+impl AnsiExportOptions {
+    pub(crate) fn from_flat(options: &ExportOptions) -> Self {
+        Self {
+            common: CommonExportOptions::from(options),
+            use_colors: options.use_colors,
+        }
     }
 }

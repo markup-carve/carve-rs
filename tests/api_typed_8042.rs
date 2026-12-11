@@ -143,8 +143,8 @@ fn include_resolver_receives_decoded_options() {
 
 #[test]
 fn target_options_select_the_target_and_preserve_shared_settings() {
-    use carve::api::{GfmImportOptions, HtmlImportOptions, ImportFormat, ImportOptions};
-    use carve::export::{self, AnsiExportOptions, ExportOptions, MarkdownExportOptions};
+    use carve::api::{GfmImportOptions, HtmlImportOptions};
+    use carve::export::{self, AnsiExportOptions, MarkdownExportOptions};
 
     fn default_options<T: Default>() -> T {
         T::default()
@@ -153,52 +153,47 @@ fn target_options_select_the_target_and_preserve_shared_settings() {
     let html = "<h1>Title</h1>";
     let typed =
         api::import_document(html, HtmlImportOptions::default()).expect("valid typed API result");
-    let flat =
-        api::import_document(html, &ImportOptions::default()).expect("valid typed API result");
-    assert_eq!(api::encode_tree(&typed.tree), api::encode_tree(&flat.tree));
+    let borrowed_options = HtmlImportOptions::default();
+    let borrowed = api::import_document(html, &borrowed_options).expect("borrowed typed options");
+    assert_eq!(
+        api::encode_tree(&typed.tree),
+        api::encode_tree(&borrowed.tree)
+    );
     let gfm = api::import_document("# Title\n", GfmImportOptions::default())
         .expect("valid typed API result");
-    let gfm_flat = api::import_document("# Title\n", &ImportOptions::new(ImportFormat::Gfm))
-        .expect("valid typed API result");
+    let gfm_flat = api::import_document("# Title\n", GfmImportOptions::default())
+        .expect("borrowed GFM options");
     assert_eq!(
         api::encode_tree(&gfm.tree),
         api::encode_tree(&gfm_flat.tree)
     );
-    let inferred =
-        api::import_document(html, &default_options()).expect("flat default remains inferred");
+    let inferred = api::import_document(html, default_options::<HtmlImportOptions>())
+        .expect("typed default inferred");
     assert_eq!(
         api::encode_tree(&inferred.tree),
-        api::encode_tree(&flat.tree)
-    );
-    let mut borrowed = ImportOptions::default();
-    let mutable =
-        api::import_document(html, &mut borrowed).expect("mutable flat borrow remains accepted");
-    assert_eq!(
-        api::encode_tree(&mutable.tree),
-        api::encode_tree(&flat.tree)
+        api::encode_tree(&typed.tree)
     );
 
     let mut markdown = MarkdownExportOptions::default();
     markdown.heading_shift = Some(1);
-    let mut old = ExportOptions::default();
-    old.heading_shift = Some(1);
+    let writer = api::Carve::new();
     assert_eq!(
-        export::to_markdown_with_options(&typed.tree, &markdown)
+        export::to_markdown(&typed.tree, &markdown)
             .expect("valid typed API result")
             .output,
-        export::to_markdown(&typed.tree, &old)
+        writer
+            .write_to("markdown", &typed.tree, &markdown)
             .expect("valid typed API result")
             .output,
     );
     let mut ansi = AnsiExportOptions::default();
     ansi.use_colors = Some(false);
-    old.heading_shift = None;
-    old.use_colors = Some(false);
     assert_eq!(
-        export::to_ansi_with_options(&typed.tree, &ansi)
+        export::to_ansi(&typed.tree, &ansi)
             .expect("valid typed API result")
             .output,
-        export::to_ansi(&typed.tree, &old)
+        writer
+            .write_to("ansi", &typed.tree, &ansi)
             .expect("valid typed API result")
             .output,
     );

@@ -87,16 +87,16 @@ let tree = api::parse("Hello", &options)?;
 assert!(!api::encode_tree(&tree).contains("\"pos\""));
 ```
 
-Import losses and budgets now live in one `ImportOptions` value. The `import_document_with`, `import_document_with_node_budget` and `import_document_with_budget` methods are removed.
+Import losses and budgets live in `HtmlImportOptions.common` and the HTML budget fields. Other formats have their own option structs; see [UPGRADING.md](../UPGRADING.md#import-and-export-target-options). The `import_document_with`, `import_document_with_node_budget` and `import_document_with_budget` methods are removed.
 
 ```rust
 // Before
 let imported = host.import_document_with_budget(html, &options, &losses, budget)?;
 
 // After
-let mut options = ImportOptions::default();
-options.allow_losses = vec![DiagnosticCode::ImportElementDropped];
-options.max_losses = 10;
+let mut options = HtmlImportOptions::default();
+options.common.allow_losses = vec![DiagnosticCode::ImportElementDropped];
+options.common.max_losses = 10;
 options.max_nodes = Some(1_000);
 options.max_depth = Some(32);
 let imported = host.import_document(html, &options)?;
@@ -306,13 +306,13 @@ Ok(cx.blocks(ext.slot("body").unwrap_or_default()))
 | `DEFAULT_MAX_RESOLVER_CALLS`, `DEFAULT_MAX_WARNINGS` | gone: 0.2 has no resolver-call or warning budget |
 | `LintWarning`, `accessibility`, `AccessibilityDiagnostic`, `AccessibilitySeverity` | `api::lint` returns `api::Entry` rows; the accessibility checks are catalog rules |
 | `Options::lint_caption_looking_paragraph` | the catalog rule `caption-looking-paragraph`. It is on by default, where the 0.1 option was off; turn it off with `LintOptions::rules` (`"caption-looking-paragraph"` to `"off"`) |
-| `html_import`, `html_to_carve`, `HtmlImportOptions`, `HtmlImportMode`, `HtmlImportResult`, `HtmlImportReport`, `HtmlImportError`, `HtmlImportDiagnostic`, `HtmlImportDiagnosticCode`, `HtmlImportSeverity`, `MAX_HTML_IMPORT_DEPTH` | `api::import_document` with `ImportOptions::default()` (HTML) or set `ImportOptions::from` to another `ImportFormat` (`raw_html`, `strict_losses`, `adapter`, `list_table`, `labels`). It returns `Imported { tree, source, diagnostics, suppressed_diagnostics }`. For the old node budget, set `ImportOptions::max_nodes`; the JSON option is `maxNodes`. Overflow of either is `Error::ImportLimit`, whose `option` names `MaxNodes` or `MaxDepth` (see [Typed errors](#typed-errors-in-0-2-1)). The old `max_depth` is `ImportOptions::max_depth` (JSON `maxDepth`) |
+| `html_import`, `html_to_carve`, `HtmlImportOptions`, `HtmlImportMode`, `HtmlImportResult`, `HtmlImportReport`, `HtmlImportError`, `HtmlImportDiagnostic`, `HtmlImportDiagnosticCode`, `HtmlImportSeverity`, `MAX_HTML_IMPORT_DEPTH` | `api::import_document` with `HtmlImportOptions::default()` (HTML) or the corresponding `MarkdownImportOptions`, `GfmImportOptions`, `DjotImportOptions` or `BbcodeImportOptions` (`raw_html`, `strict_losses`, `adapter`, `list_table`, `labels`). It returns `Imported { tree, source, diagnostics, suppressed_diagnostics }`. For the old node budget, set `HtmlImportOptions::max_nodes`; the JSON option is `maxNodes`. Overflow of either is `Error::ImportLimit`, whose `option` names `MaxNodes` or `MaxDepth` (see [Typed errors](#typed-errors-in-0-2-1)). The old `max_depth` is `HtmlImportOptions::max_depth` (JSON `maxDepth`) |
 | `HtmlImportAdapter` | `api::ImportAdapter` |
-| `markdown_import`, `markdown_to_ast`, `markdown_to_carve`, `try_markdown_to_carve`, `migrate_markdown`, `djot_migrate`, `SourceFormat` | `api::import_document` with `ImportOptions::new(ImportFormat::Markdown)`, `Gfm` or `Djot` |
+| `markdown_import`, `markdown_to_ast`, `markdown_to_carve`, `try_markdown_to_carve`, `migrate_markdown`, `djot_migrate`, `SourceFormat` | `api::import_document` with `MarkdownImportOptions::default()`, `GfmImportOptions::default()` or `DjotImportOptions::default()` |
 | `migrate_case_only_references` | gone from this crate, which has no 0.1 engine to read 0.1 source. Run `carve upgrade --migrate` of the JavaScript engine (`npm install -g @markup-carve/carve`) on each stored 0.1 file: it respells a cross-reference or reference label that misses its only target by case, record `case-reference` (U-429 of [`spec/0.2/UPGRADING.md`](https://github.com/markup-carve/carve/blob/main/spec/0.2/UPGRADING.md)). On 0.2 source, `api::lint` reports such references |
 | `migration_raw_heading_ids`, `fragment_fixup_diagnostic` | gone: the import decides these itself and reports them in `Imported::diagnostics` |
 | `MigrationReport`, `MigrationDiagnostic`, `MigrationConfidence`, `MigrationFidelity`, `ImportConfidence`, `ImportFidelity`, `conversion_diagnostics`, `ConversionDiagnostic`, `ConversionDiagnosticCode`, `ConversionDiagnostics`, `ConversionPos`, `to_conversion_diagnostics_json`, `DEFAULT_MAX_CONVERSION_DIAGNOSTICS` | `Imported::diagnostics` and `suppressed_diagnostics`; the directory run writes `migration-report.json` |
-| `bbcode_migrate`, `BbcodeImportError`, `BBCODE_MAX_INPUT_LENGTH` | `api::import_document` with `ImportOptions::from = ImportFormat::Bbcode` returns a typed 2.0 tree, canonical source and a loss record. `carve import --from bbcode` uses the same path. The 262,144-byte input limit remains. There is no separate source-only converter. |
+| `bbcode_migrate`, `BbcodeImportError`, `BBCODE_MAX_INPUT_LENGTH` | `api::import_document` with `BbcodeImportOptions::default()` returns a typed 2.0 tree, canonical source and a loss record. `carve import --from bbcode` uses the same path. The 262,144-byte input limit remains. There is no separate source-only converter. |
 | `CarveExtension`, `BeforeRenderContext`, `BlockMatch`, `InlineMatch`, `MatcherContext`, `StaticRenderers` | `api::Extension`, `ExtensionDeclaration`, `Renderer`, `RenderContext` and `DocumentTransform`, registered with `Carve::register_extension` |
 | `Autolink`, `Citations`, `CodeCallouts`, `CodeGroup`, `ColorSwatch`, `ExternalLinks`, `FencedRender`, `Glossary`, `HeadingNumbers`, `HeadingPermalinks`, `HeadingReference`, `Index`, `ListTable`, `MathBlock`, `SmartQuotes`, `Spoiler`, `TableOfContents`, `TocPlacement`, `TabNormalize`, `Wikilinks` | the factories of `api::extensions`: `autolink`, `citations`, `code_callouts`, `code_group`, `color_swatch`, `external_links`, `fenced_render`, `glossary`, `heading_numbers`, `heading_permalinks`, `heading_reference`, `index`, `list_table`, `math_block`, `smart_quotes`, `spoiler`, `table_of_contents`, `toc_placement`, `tab_normalize`, `wikilinks` |
 | `Tabs`, `TabsMode`, `TabsOptions`, `ImgFence` | the standard extensions `carve.tabs` and `carve.imgFence.img`, enabled with `Carve::enable_standard`; `StandardOptions::with_tabs_mode` takes the tabs mode |
@@ -372,16 +372,16 @@ let source = carve.write(&saved.tree, &WriteOptions::default())?;
 
 ## Import entry point in the 0.2 patch series
 
-`api::import_document(input, &ImportOptions)` (or `Carve::import_document`) is the one import call, as carve-js `importDocument(input, options)` (carve-rs#5629). `ImportOptions::from` names the format, and the options value holds the loss and HTML budgets:
+`api::import_document(input, &options)` (or `Carve::import_document`) is the one import call, as carve-js `importDocument(input, options)` (carve-rs#5629). The option struct selects the format. Shared loss settings live in `common`; HTML budgets are fields of `HtmlImportOptions`:
 
 | 0.2.0 | Now |
 |---|---|
-| `Carve::import_from(input, format, &opts, &limits)` | `Carve::import_document(input, &opts)` with `opts.from = format` (or `ImportOptions::new(format)`), `limits` moved to `opts.allow_losses` and `opts.max_losses` |
-| `Carve::import_from_with_heading_ids(input, format, &opts, &limits, &ids)` | `import_document` with `opts.preserve_heading_ids = Some(ids)`; Markdown and GFM only, as before |
-| `LossOptions`, `ImportBudget` | the `ImportOptions` fields `allow_losses`, `max_losses`, `max_nodes`, `max_depth` |
+| `Carve::import_from(input, format, &opts, &limits)` | `Carve::import_document(input, &opts)` with the matching target option struct; `limits` moved to `opts.common.allow_losses` and `opts.common.max_losses` |
+| `Carve::import_from_with_heading_ids(input, format, &opts, &limits, &ids)` | `import_document` with `MarkdownImportOptions.preserve_heading_ids = Some(ids)` or `GfmImportOptions.markdown.preserve_heading_ids = Some(ids)`; Markdown and GFM only, as before |
+| `LossOptions`, `ImportBudget` | `HtmlImportOptions.common` loss fields and its `max_nodes`, `max_depth` fields |
 | `MarkdownDialect::abbreviations: Option<bool>` | `api::Abbreviations`: `None` is `Auto`, `Some(true)` is `On`, `Some(false)` is `Off` |
 | `ImportOptions::from_json`, `MarkdownDialect::set`, `MarkdownDialect::NAMES`, `ImportAdapter::runs_note_pass` | gone from the public API; JSON options go through `api::json::call` |
-| `try_migrate_markdown_for_directory`, `try_migrate_markdown_for_directory_with_destinations` | gone from the public API: use `carve import --from gfm --directory`, or `import_document` with `ImportOptions::new(ImportFormat::Gfm)` for one document |
+| `try_migrate_markdown_for_directory`, `try_migrate_markdown_for_directory_with_destinations` | gone from the public API: use `carve import --from gfm --directory`, or `import_document` with `GfmImportOptions::default()` for one document |
 
 `import_document` now refuses an option the format does not read for HTML input too (`math` and the dialect switches with `Error::Option`), as the JSON boundary and carve-js do.
 
@@ -390,7 +390,7 @@ let source = carve.write(&saved.tree, &WriteOptions::default())?;
 let imported = Carve::new().import_from(input, ImportFormat::Gfm, &ImportOptions::default(), &LossOptions::default())?;
 
 // After
-let imported = Carve::new().import_document(input, &ImportOptions::new(ImportFormat::Gfm))?;
+let imported = Carve::new().import_document(input, &GfmImportOptions::default())?;
 ```
 
 ## Tree calls in the 0.2 patch series
@@ -463,8 +463,8 @@ The flags below were in the 0.1 `carve` command and have no row in [`spec/0.2/UP
 | 0.1 flag | 0.2 |
 |---|---|
 | `--html`, `--markdown`, `--md`, `--plain`, `--plain-text`, `--ansi` | `render --to html\|markdown\|plain\|ansi` |
-| Profile-aware plain and ANSI export | Set `ExportOptions::profile`; `render --to plain\|ansi --profile minimal` preserves degraded text such as `[img: a]` |
-| ANSI renderer without colors | Set `ExportOptions::use_colors` to `false`, or use `render --to ansi --no-color` |
+| Profile-aware plain and ANSI export | Set `PlainTextExportOptions.common.profile` or `AnsiExportOptions.common.profile`; `render --to plain\|ansi --profile minimal` preserves degraded text such as `[img: a]` |
+| ANSI renderer without colors | Set `AnsiExportOptions.use_colors` to `Some(false)`, or use `render --to ansi --no-color` |
 | `--carve`, `--to carve` | `carve fmt` writes Carve source; `carve flatten` writes it with includes expanded |
 | `--interactive` | `render --mode interactive` (the default); `--mode static` replaces `--static` |
 | `--max-depth`, `--max-bytes` (render, fmt, flatten, lint) | gone: the command uses the include limits of `data/limits.json`, 16 levels and 8 MiB. A library host lowers them with `Includes::depth` and `Includes::bytes` |
@@ -588,8 +588,8 @@ let source = host.format(input, &format)?;
 let mut render = carve::api::Options::default();
 render.profile = carve::api::Profile::Minimal;
 let html = host.write_to("html", &tree, &render)?;
-let mut export = carve::export::ExportOptions::default();
-export.profile = carve::api::Profile::Minimal;
+let mut export = carve::export::PlainTextExportOptions::default();
+export.common.profile = carve::api::Profile::Minimal;
 let plain = host.write_to("plain", &tree, &export)?;
 ```
 
@@ -639,23 +639,21 @@ The claim side of a host matcher is typed as well. `Claim::node` is the claimed 
 
 0.2.1 settles the export calls and the writer registry so they can grow without another break:
 
-- `export::export_to`, `to_markdown`, `to_plain_text` and `to_ansi` return `Exported`, which adds `suppressed_diagnostics` to the output and the record. `export::export_with_report` is gone; call `export_to`.
-- The target-only fields of `ExportOptions` are `Option`, and `None` means "not given": `heading_shift: Option<u8>` and `social` (Markdown), `roundtrip: Option<bool>` (Markdown), `use_colors: Option<bool>` (ANSI). Any `Some` on another target is `Error::Option` (`Carve::write_to` still drops `roundtrip` for `plain` and `ansi`, as in 0.2.0), so one `ExportOptions::default()` serves every target. `ExportOptions::from_render` is no longer public; set the fields on `ExportOptions::default()`.
-- `EXPORT_TARGETS` is `&[Target]` and `EXPORT_LOSS_CODES` is `&[&str]`; iterate with `.iter()`.
+- `export::to_markdown`, `to_plain_text` and `to_ansi` return `Exported`, which includes `suppressed_diagnostics`. The flat `ExportOptions`, `export_to`, and `_with_options` twins are removed from the public API.
+- `MarkdownExportOptions`, `PlainTextExportOptions`, and `AnsiExportOptions` each have `common: CommonExportOptions` for shared settings. Markdown owns `heading_shift`, `social` and `roundtrip`; ANSI owns `use_colors`. Use `::default()` to construct these `#[non_exhaustive]` structs.
+- `EXPORT_TARGETS` is `&[Target]` and `EXPORT_LOSS_CODES` is `&[DiagnosticCode]`; iterate with `.iter()`.
 - `HtmlWriter` and `CarveWriter` are `#[non_exhaustive]`: construct them with `::default()`. `ExportWriter` has a private target: `ExportWriter::new(Target::Plain)`, read it back with `export_target()`.
-- `Writer` has a provided method `write_with(&Tree, WriteTargetOptions)`. `Carve::write_to` always calls the registered writer through it, after it adds the host's quote glyphs and standard extensions. A host writer that only reads `WriteOptions` needs no change.
+- `Writer` has a provided method `write_with(&Tree, WriteTargetOptions)`. `Carve::write_to` accepts the options of the selected target, adding the host's quote glyphs and standard extensions. A host writer that only reads `WriteOptions` needs no change.
 
 ```rust
-// Before
-let mut options = ExportOptions::from_render(&render);
-options.use_colors = false;
-let written: Written = export::export_to(Target::Ansi, &tree, &options)?;
-let report = export::export_with_report(Target::Markdown, &tree, &options)?;
-let writer = ExportWriter(Target::Plain);
-// After
+// 0.2.0
 let mut options = ExportOptions::default();
 options.use_colors = Some(false);
-let exported: Exported = export::export_to(Target::Ansi, &tree, &options)?;
+let exported = export::export_to(Target::Ansi, &tree, &options)?;
+// 0.2.1
+let mut options = AnsiExportOptions::default();
+options.use_colors = Some(false);
+let exported = export::to_ansi(&tree, &options)?;
 let suppressed = exported.suppressed_diagnostics;
 let writer = ExportWriter::new(Target::Plain);
 ```
@@ -749,7 +747,7 @@ let text = carve.format_with_diagnostics(source, &options)?.source;
 | `default_attributes(vec![("table".into(), vec![("class".into(), "t".into())])])` | `default_attributes(DefaultAttributesOptions::default().with_attribute("table", "class", "t"))` |
 | `DefaultAttributes` type alias | `DefaultAttributesOptions` |
 | `HostFields::quotes: Option<[String; 4]>` and `HostFields::apostrophe` | `HostFields::quotes: Option<QuoteGlyphs>` |
-| `ExportOptions::quote_glyphs: Option<[String; 4]>` and `ExportOptions::apostrophe` | `ExportOptions::quote_glyphs: Option<QuoteGlyphs>`: `QuoteGlyphs::new(od, cd, os, cs).with_apostrophe(a)` |
+| `ExportOptions::quote_glyphs: Option<[String; 4]>` and `ExportOptions::apostrophe` | `CommonExportOptions::quote_glyphs: Option<QuoteGlyphs>`: `QuoteGlyphs::new(od, cd, os, cs).with_apostrophe(a)` |
 | `QuoteCharacters`, `SMART_QUOTE_LOCALES` | `QuoteGlyphs::for_locale`, `smart_quote_locales`, `is_smart_quote_locale_supported` |
 | `Highlighter = Arc<dyn Fn(&str, Option<&str>) -> String>` | `Highlighter::new(\|r: &HighlightRequest\| -> Option<String>)`; `None` keeps the core code block |
 | `DiagramBuilder = Arc<dyn Fn(&str) -> String>` | `DiagramBuilder::new(\|r: &DiagramRequest\| -> Result<String, Error>)`; an error writes the fallback with `extension-renderer-failed` |
@@ -760,7 +758,7 @@ let text = carve.format_with_diagnostics(source, &options)?.source;
 | `CitationsOptions::bibliography: Option<Vec<Value>>` | `Option<Vec<CslItem>>`; `CslItem::new(value)` or `value.into()` |
 | `fenced_render_name` | gone from the public API; the name is `carve.fencedRender.<word>` |
 
-When `ExportOptions::quote_glyphs` is set, its apostrophe is used; the host's `carve.smartQuotes` apostrophe no longer fills in a missing one, because `QuoteGlyphs` always carries one.
+When `CommonExportOptions::quote_glyphs` is set, its apostrophe is used; the host's `carve.smartQuotes` apostrophe no longer fills in a missing one, because `QuoteGlyphs` always carries one.
 
 ## Results that change in the 0.2 patch series
 

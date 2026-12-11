@@ -19,10 +19,8 @@
 //! let out = carve::api::json::call(r#"{"call":"render","source":"Hi *there*"}"#);
 //! assert_eq!(out, r#"{"ok":{"html":"<p>Hi <strong>there</strong></p>"}}"#);
 //! ```
-
 use super::{Carve, EncodeOptions, Entry, Error, Includes, Input, Tree, options::CallOptions};
 use serde_json::{Map, Value, json};
-
 mod depth;
 mod error_reply;
 mod merge_source;
@@ -189,7 +187,6 @@ fn dispatch(host: &Carve, req: &Value, includes: Option<Includes>) -> Result<Rep
     }
     .map(Reply::Value)
 }
-
 fn table_preservation_call(
     host: &Carve,
     name: &str,
@@ -203,12 +200,22 @@ fn table_preservation_call(
         .includes
         .clone_from(&opts.options.includes);
     let export = crate::export::ExportOptions::from_render(&configured.options);
+    let markdown = crate::export::MarkdownExportOptions::from_flat(&export);
+    let plain = crate::export::PlainTextExportOptions::from_flat(&export);
+    let ansi = crate::export::AnsiExportOptions::from_flat(&export);
     let parse = configured.options.parse_options();
     options.parse = Some(&parse);
-    if target == super::PreservationTarget::Html {
-        options.html = Some(&configured.options);
-    } else {
-        options.export = Some(&export);
+    match target {
+        super::PreservationTarget::Html => options.html = Some(&configured.options),
+        super::PreservationTarget::Markdown => {
+            options.export = Some(super::WriteTargetOptions::Markdown(&markdown));
+        }
+        super::PreservationTarget::Plain => {
+            options.export = Some(super::WriteTargetOptions::Plain(&plain));
+        }
+        super::PreservationTarget::Ansi => {
+            options.export = Some(super::WriteTargetOptions::Ansi(&ansi));
+        }
     }
     if name == "assessTablePreservation" {
         let tree = tree(req)?;
@@ -224,7 +231,6 @@ fn table_preservation_call(
         json!({"output": result.output, "diagnostics": entries(&result.diagnostics), "preservation": result.preservation}),
     )
 }
-
 fn table_preservation_options<'a>(
     req: &Value,
 ) -> Result<
@@ -264,7 +270,6 @@ fn table_preservation_options<'a>(
     }
     Ok((target, options))
 }
-
 fn table_target_options(
     target: super::PreservationTarget,
     req: &Value,
@@ -550,7 +555,7 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
         dialect: opts.dialect,
         preserve_heading_ids: opts.preserve_heading_ids.clone(),
     };
-    let imported = host.import_document(input, &settings)?;
+    let imported = host.import_document_flat(input, &settings)?;
     Ok(json!({
         "tree": tree_value(&imported.tree),
         "source": imported.source,
@@ -558,7 +563,6 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
         "suppressedDiagnostics": imported.suppressed_diagnostics,
     }))
 }
-
 fn write_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
     let tree = tree(req)?;
     let written: super::WriteResult = match req.get("target").and_then(Value::as_str) {
@@ -567,7 +571,8 @@ fn write_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, Er
             .into_write_result(),
         Some(target) if target.parse::<crate::export::Target>().ok().is_some() => {
             let export = crate::export::ExportOptions::from_render(&opts.options);
-            host.write_to(target, &tree, &export)?.into_write_result()
+            host.write_export_flat(target, &tree, &export)?
+                .into_write_result()
         }
         Some(target) => host
             .write_to(target, &tree, &opts.write)?

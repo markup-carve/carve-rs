@@ -91,14 +91,22 @@ impl FormatOptions {
 }
 
 /// Stage-specific settings for a named writer target.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub enum WriteTargetOptions<'a> {
     /// Settings for the Carve tree writer and host-registered writers.
     Tree(&'a WriteOptions),
     /// Settings for HTML rendering.
     Html(&'a RenderOptions),
-    /// Settings for Markdown, plain-text or ANSI export.
+    /// Settings for Markdown export.
+    Markdown(&'a crate::export::MarkdownExportOptions),
+    /// Settings for plain-text export.
+    Plain(&'a crate::export::PlainTextExportOptions),
+    /// Settings for ANSI export.
+    Ansi(&'a crate::export::AnsiExportOptions),
+    /// Internal test compatibility for 0.2.0 option assertions.
+    #[cfg(carve_internal)]
+    #[doc(hidden)]
     Export(&'a crate::export::ExportOptions),
 }
 
@@ -114,6 +122,22 @@ impl<'a> From<&'a RenderOptions> for WriteTargetOptions<'a> {
     }
 }
 
+impl<'a> From<&'a crate::export::MarkdownExportOptions> for WriteTargetOptions<'a> {
+    fn from(options: &'a crate::export::MarkdownExportOptions) -> Self {
+        Self::Markdown(options)
+    }
+}
+impl<'a> From<&'a crate::export::PlainTextExportOptions> for WriteTargetOptions<'a> {
+    fn from(options: &'a crate::export::PlainTextExportOptions) -> Self {
+        Self::Plain(options)
+    }
+}
+impl<'a> From<&'a crate::export::AnsiExportOptions> for WriteTargetOptions<'a> {
+    fn from(options: &'a crate::export::AnsiExportOptions) -> Self {
+        Self::Ansi(options)
+    }
+}
+#[cfg(carve_internal)]
 impl<'a> From<&'a crate::export::ExportOptions> for WriteTargetOptions<'a> {
     fn from(options: &'a crate::export::ExportOptions) -> Self {
         Self::Export(options)
@@ -212,6 +236,15 @@ impl Writer for HtmlWriter {
                     "HTML does not read tree writer settings",
                 ));
             }
+            WriteTargetOptions::Markdown(_)
+            | WriteTargetOptions::Plain(_)
+            | WriteTargetOptions::Ansi(_) => {
+                return Err(Error::option(
+                    "options",
+                    "export options do not apply to HTML",
+                ));
+            }
+            #[cfg(carve_internal)]
             WriteTargetOptions::Export(_) => {
                 return Err(Error::option(
                     "options",

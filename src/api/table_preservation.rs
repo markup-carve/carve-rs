@@ -200,7 +200,7 @@ pub struct TablePreservationOptions<'a> {
     /// HTML renderer options for the combined call.
     pub html: Option<&'a RenderOptions>,
     /// Export renderer options for the combined call.
-    pub export: Option<&'a crate::export::ExportOptions>,
+    pub export: Option<super::WriteTargetOptions<'a>>,
     /// Parser options when the combined call receives source text.
     pub parse: Option<&'a ParseOptions>,
 }
@@ -343,11 +343,11 @@ impl super::Carve {
             )?;
             (rendered.html, rendered.diagnostics)
         } else {
-            let written = self.write_to(
-                target.name(),
-                &tree,
-                options.export.unwrap_or(&default_export),
-            )?;
+            let written = if let Some(export) = options.export {
+                self.write_to(target.name(), &tree, export)?
+            } else {
+                self.write_export_flat(target.name(), &tree, &default_export)?
+            };
             (written.output, written.diagnostics)
         };
         parse_diagnostics.append(&mut diagnostics);
