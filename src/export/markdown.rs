@@ -14,7 +14,7 @@ use super::list_table::{list_table_as_table, list_table_div_as_table};
 use super::markdown_autolinks::{Escapes, autolink_escapes};
 use super::markdown_carriers::{Markers, markers};
 use crate::api::Error;
-use crate::chars::{is_word, js_space};
+use crate::chars::is_word;
 use regex::Regex;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -820,18 +820,24 @@ fn inline_at(m: &mut State<'_, '_>, list: &[&Value], at: usize) -> R {
 }
 
 fn separated_by_text(before: &str, after: &str, first: &str, last: &str) -> bool {
-    before
-        .trim_end_matches(js_space)
-        .chars()
-        .last()
-        .is_some_and(is_word)
-        && after
-            .trim_start_matches(js_space)
-            .chars()
-            .next()
-            .is_some_and(is_word)
-        && !first.chars().next().is_some_and(js_space)
-        && !last.chars().last().is_some_and(js_space)
+    let (before, after, first, last) = (clean(before), clean(after), clean(first), clean(last));
+    if [
+        before.as_str(),
+        after.as_str(),
+        first.as_str(),
+        last.as_str(),
+    ]
+    .contains(&"")
+    {
+        return false;
+    }
+    let first_char = first.chars().next();
+    let last_char = last.chars().last();
+    if first_char.is_some_and(is_word) && last_char.is_some_and(is_word) {
+        return true;
+    }
+    flanks(before.chars().last(), first_char, true)
+        && flanks(last_char, after.chars().next(), false)
 }
 
 fn writes_nothing(node: &Value) -> bool {

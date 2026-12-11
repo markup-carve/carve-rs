@@ -1,0 +1,62 @@
+[
+  {
+    "name": "strong before comma",
+    "source": "/a *b*, c/",
+    "gfm": "*a **b**, c*",
+    "markdown": "*a **b**, c*\n"
+  },
+  {
+    "name": "strong in parentheses",
+    "source": "/a (*b*) c/",
+    "gfm": "*a (**b**) c*",
+    "markdown": "*a (**b**) c*\n"
+  },
+  {
+    "name": "strong before period",
+    "source": "/a *b*. c/",
+    "gfm": "*a **b**. c*",
+    "markdown": "*a **b**. c*\n"
+  },
+  {
+    "name": "emphasis before comma",
+    "source": "*a /b/, c*",
+    "gfm": "**a *b*, c**",
+    "markdown": "**a *b*, c**\n"
+  },
+  {
+    "name": "emphasis in parentheses",
+    "source": "*a (/b/) c*",
+    "gfm": "**a (*b*) c**",
+    "markdown": "**a (*b*) c**\n"
+  },
+  {
+    "name": "strong after comma",
+    "source": "/a, *b* c/",
+    "gfm": "*a, **b** c*",
+    "markdown": "*a, **b** c*\n"
+  },
+  {
+    "name": "strong in quotation marks",
+    "source": "/a \\\"*b*\\\" c/",
+    "gfm": "*a \"**b**\" c*",
+    "markdown": "*a \"**b**\" c*\n"
+  },
+  {
+    "name": "strong before colon",
+    "source": "/a *b*: c/",
+    "gfm": "*a **b**: c*",
+    "markdown": "*a **b**: c*\n"
+  },
+  {
+    "name": "host paragraph with Unicode text",
+    "source": "/Superseded ist eine *Kettentatsache*, kein Status:/",
+    "gfm": "*Superseded ist eine **Kettentatsache**, kein Status:*",
+    "markdown": "*Superseded ist eine **Kettentatsache**, kein Status:*\n"
+  },
+  {
+    "name": "host table cell with Unicode text",
+    "source": "|= Status |\n| /Superseded ist eine *Kettentatsache*, kein Status:/ |",
+    "gfm": "| Status |\n| --- |\n| *Superseded ist eine **Kettentatsache**, kein Status:* |",
+    "markdown": "| Status |\n| --- |\n| *Superseded ist eine **Kettentatsache**, kein Status:* |\n"
+  }
+]
