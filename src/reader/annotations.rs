@@ -25,6 +25,13 @@ fn sidecar_schema() -> Result<&'static Value, TreeError> {
         .map_err(|reason| TreeError::new("", TreeErrorReason::InvalidAnnotations, reason))
 }
 
+pub(crate) fn validate_annotation_shape(value: &Value) -> Result<(), TreeError> {
+    schema::validate(value, sidecar_schema()?).map_err(|mut error| {
+        error.reason = TreeErrorReason::InvalidAnnotations;
+        error
+    })
+}
+
 fn range_value_schema() -> Result<&'static Value, TreeError> {
     static SCHEMA: OnceLock<Result<Value, String>> = OnceLock::new();
     let parsed = SCHEMA.get_or_init(|| {
@@ -151,10 +158,7 @@ fn checked_ranges<'a>(
     annotations: &'a Value,
     extensions: &[crate::api::extension::ExtensionDeclaration],
 ) -> Result<HashMap<&'a str, &'a Value>, TreeError> {
-    schema::validate(annotations, sidecar_schema()?).map_err(|mut e| {
-        e.reason = TreeErrorReason::InvalidAnnotations;
-        e
-    })?;
+    validate_annotation_shape(annotations)?;
     let declarations = extension_names_with(root, extensions)?;
     let mut ranges = HashMap::new();
     for (index, range) in annotations["ranges"]

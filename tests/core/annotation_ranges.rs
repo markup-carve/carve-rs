@@ -9,6 +9,7 @@ fn public_tree_calls_check_optional_annotation_ranges() {
             "data":{"carve.annotation":{"ids":["note"]}}}]});
     let ranges = json!({"ranges":[{"id":"note","start":{"path":"/children/0","offset":0},
         "end":{"path":"/children/0","offset":1}}]});
+    let ranges = api::AnnotationRanges::from_value(ranges.clone()).unwrap();
     let text = tree.to_string();
     let decoded = api::decode_tree(&text, &{
         let mut value = TreeReadOptions::default();
@@ -25,7 +26,10 @@ fn public_tree_calls_check_optional_annotation_ranges() {
     api::decode_tree(&text, &api::TreeReadOptions::default()).unwrap();
     api::validate_tree(&decoded, &api::TreeReadOptions::default()).unwrap();
 
-    let duplicate = json!({"ranges":[ranges["ranges"][0], ranges["ranges"][0]]});
+    let duplicate = api::AnnotationRanges::from_value(json!({"ranges":[
+        ranges.to_value()["ranges"][0], ranges.to_value()["ranges"][0]
+    ]}))
+    .unwrap();
     let err = api::decode_tree(&text, &{
         let mut value = TreeReadOptions::default();
         value.annotations = Some(&duplicate);
@@ -50,7 +54,7 @@ fn sidecar_preserves_deep_tree_reader_depth() {
     }
     let tree = json!({"type":"document","astVersion":"3.0","children":[child]});
     let text = tree.to_string();
-    let empty = json!({"ranges":[]});
+    let empty = api::AnnotationRanges::default();
     api::decode_tree(&text, &api::TreeReadOptions::default()).unwrap();
     let decoded = api::decode_tree(&text, &{
         let mut value = TreeReadOptions::default();

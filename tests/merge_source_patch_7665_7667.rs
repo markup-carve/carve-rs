@@ -154,9 +154,10 @@ fn with_second_paragraph_id(tree: &api::Tree) -> api::Tree {
 fn with_paragraph_id(tree: &api::Tree, index: usize, id: &str) -> api::Tree {
     api::apply_patch(
         tree,
-        &api::JsonPatch::from(vec![
+        &api::JsonPatch::from_value(serde_json::Value::Array(vec![
             serde_json::json!({"op":"add","path":format!("/children/{index}/id"),"value":id}),
-        ]),
+        ]))
+        .unwrap(),
         &api::PatchOptions::default(),
     )
     .unwrap()
@@ -291,17 +292,19 @@ fn merge_conflicting_optional_field_additions_are_both_changed() {
     let base = tree("a\n");
     let ours = api::apply_patch(
         &base,
-        &api::JsonPatch::from(vec![
+        &api::JsonPatch::from_value(serde_json::Value::Array(vec![
             serde_json::json!({"op":"add","path":"/children/0/attrs","value":{"id":"ours"}}),
-        ]),
+        ]))
+        .unwrap(),
         &api::PatchOptions::default(),
     )
     .unwrap();
     let theirs = api::apply_patch(
         &base,
-        &api::JsonPatch::from(vec![
+        &api::JsonPatch::from_value(serde_json::Value::Array(vec![
             serde_json::json!({"op":"add","path":"/children/0/attrs","value":{"id":"theirs"}}),
-        ]),
+        ]))
+        .unwrap(),
         &api::PatchOptions::default(),
     )
     .unwrap();
@@ -569,10 +572,11 @@ fn source_patch_escapes_literal_openers_or_refuses_unspellable_fields() {
     let plain = api::parse(source, &options).unwrap();
     let literal = api::apply_patch(
         &plain,
-        &api::JsonPatch::from(vec![
+        &api::JsonPatch::from_value(serde_json::Value::Array(vec![
             serde_json::json!({"op":"replace", "path":"/children/0/children/0/value",
             "value":"*literal*"}),
-        ]),
+        ]))
+        .unwrap(),
         &api::PatchOptions::default(),
     )
     .unwrap();
@@ -586,9 +590,10 @@ fn source_patch_escapes_literal_openers_or_refuses_unspellable_fields() {
 
     let unspellable = api::apply_patch(
         &plain,
-        &api::JsonPatch::from(vec![
+        &api::JsonPatch::from_value(serde_json::Value::Array(vec![
             serde_json::json!({"op":"add", "path":"/children/0/children/0/lang", "value":"de"}),
-        ]),
+        ]))
+        .unwrap(),
         &api::PatchOptions::default(),
     )
     .unwrap();

@@ -24,9 +24,7 @@ pub(crate) fn read_reversible_patch(value: &Value) -> Result<ReversibleTreePatch
     };
     let operations = |key: &str| {
         map.get(key)
-            .and_then(Value::as_array)
             .cloned()
-            .map(super::JsonPatch::from)
             .ok_or_else(|| {
                 refusal(
                     &format!("/{key}"),
@@ -34,6 +32,7 @@ pub(crate) fn read_reversible_patch(value: &Value) -> Result<ReversibleTreePatch
                     "no list of operations",
                 )
             })
+            .and_then(super::JsonPatch::from_value)
     };
     Ok(ReversibleTreePatch {
         version,

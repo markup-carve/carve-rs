@@ -19,6 +19,7 @@ mod identity;
 mod registered;
 mod schema;
 pub(crate) use annotations::check_annotations;
+pub(crate) use annotations::validate_annotation_shape;
 use declarations::extension_names_with;
 
 

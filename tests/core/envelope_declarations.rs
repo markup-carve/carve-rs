@@ -29,7 +29,7 @@ fn decoded_tree_validates() {
 
 #[test]
 fn decoded_tree_validates_with_range_data() {
-    let ranges = sidecar();
+    let ranges = api::AnnotationRanges::from_value(sidecar()).unwrap();
     api::validate_tree(&decoded(), &{
         let mut value = TreeReadOptions::default();
         value.annotations = Some(&ranges);
@@ -47,9 +47,10 @@ fn encoded_envelope_decodes_again() {
 
 #[test]
 fn patch_on_decoded_tree_applies() {
-    let patch = api::JsonPatch::from(vec![
+    let patch = api::JsonPatch::from_value(serde_json::Value::Array(vec![
         json!({"op":"test","path":"/astVersion","value":"3.0"}),
-    ]);
+    ]))
+    .unwrap();
     api::apply_patch(&decoded(), &patch, &api::PatchOptions::default())
         .expect("a test operation changes nothing");
 }
