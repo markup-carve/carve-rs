@@ -75,3 +75,15 @@ fn shared_call_labels_do_not_identify_definition_bodies() {
         "x[^1]\n\n[^3]: [^m]{role=one}\n\n[^1]: [^m]{role=two}\n\n[^m]: note\n"
     );
 }
+
+#[test]
+fn indented_definition_with_shared_call_keeps_source_roles() {
+    let input = "[^a]: [^m]{role=one}\n\n  [^a %% b]: [^m]{role=two}\n\n[^m]: note\n";
+    let imported = Carve::new()
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
+        .expect("Djot import succeeds");
+    assert_eq!(
+        imported.source,
+        "[^1]: [^m]{role=one}\n\n[^a]: [^m]{role=two}\n\n[^m]: note\n"
+    );
+}

@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 /// The keys the generated note markup owns; the importer drops them from the HTML.
 const GENERATED_KEYS: [&str; 3] = ["role", "href", "data-footnote-ref"];
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Authored {
     id: Option<String>,
     pairs: Vec<(String, String)>,
@@ -19,6 +19,8 @@ struct Authored {
 #[derive(Default)]
 pub(crate) struct NoteAttrs {
     by_label: HashMap<(String, Option<String>), Vec<Authored>>,
+    /// Definition-only calls to one label can be restored in authored order.
+    global: HashMap<String, Vec<Authored>>,
     /// Each label once, in the order of its first call.
     labels: Vec<String>,
     labels_seen: HashSet<String>,
@@ -100,6 +102,25 @@ impl Calls {
                 .is_some_and(|label| self.kept.get(label) == Some(&body))
         })
     }
+
+    fn definition_only(&self, kept: &[bool]) -> HashSet<String> {
+        let mut bodies: HashMap<&str, HashSet<usize>> = HashMap::new();
+        let mut in_flow = HashSet::new();
+        for (call, keep) in self.entries.iter().zip(kept) {
+            if *keep {
+                if let Some(body) = call.body {
+                    bodies.entry(&call.label).or_default().insert(body);
+                } else {
+                    in_flow.insert(call.label.as_str());
+                }
+            }
+        }
+        bodies
+            .into_iter()
+            .filter(|(label, scopes)| scopes.len() > 1 && !in_flow.contains(label))
+            .map(|(label, _)| label.to_owned())
+            .collect()
+    }
 }
 
 /// The authored attributes of each note call outside image descriptions, whose
@@ -119,18 +140,26 @@ pub(super) fn capture(input: &str, events: &[Event<'_>]) -> Option<NoteAttrs> {
         .filter(|(index, label)| calls.kept.get(label.as_str()) == Some(index))
         .map(|(_, label)| label.clone())
         .collect();
-    let mut notes = NoteAttrs {
-        body_labels: bodies.iter().cloned().collect(),
-        bodies,
-        ..NoteAttrs::default()
-    };
     let kept: Vec<bool> = calls
         .entries
         .iter()
         .map(|call| calls.is_kept(call))
         .collect();
+    let definition_only = calls.definition_only(&kept);
+    let mut notes = NoteAttrs {
+        body_labels: bodies.iter().cloned().collect(),
+        bodies,
+        ..NoteAttrs::default()
+    };
     for (call, kept) in calls.entries.into_iter().zip(kept) {
         if kept {
+            if definition_only.contains(&call.label) {
+                notes
+                    .global
+                    .entry(call.label.clone())
+                    .or_default()
+                    .push(call.authored.clone());
+            }
             if notes.labels_seen.insert(call.label.clone()) {
                 notes.labels.push(call.label.clone());
             }
@@ -164,6 +193,7 @@ impl NoteAttrs {
             assignments,
             next_body: 0,
             used: HashMap::new(),
+            global_used: HashMap::new(),
         }
         .visit(tree, None);
     }
@@ -320,6 +350,7 @@ struct Restore<'n> {
     assignments: Vec<Option<String>>,
     next_body: usize,
     used: HashMap<(String, Option<String>), usize>,
+    global_used: HashMap<String, usize>,
 }
 
 impl Restore<'_> {
@@ -351,6 +382,12 @@ impl Restore<'_> {
         } else {
             self.respelled.get(key)?.clone()
         };
+        if let Some(calls) = self.notes.global.get(&label) {
+            let used = self.global_used.entry(label).or_default();
+            let authored = calls.get(*used)?;
+            *used += 1;
+            return Some(authored);
+        }
         let scope = (label, body.map(str::to_owned));
         let calls = self.notes.by_label.get(&scope)?;
         let used = self.used.entry(scope).or_default();
