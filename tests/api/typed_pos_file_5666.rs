@@ -92,7 +92,7 @@ fn a_claimed_include_keeps_its_files_through_the_render_view() {
     options.includes = Some(includes);
     let mut host = Carve::new();
     host.enable_standard(
-        "carve.tabs",
+        "carve.tabs".parse().expect("standard extension name"),
         carve::api::StandardOptions::new().with_renderer(true),
     )
     .expect("tabs");

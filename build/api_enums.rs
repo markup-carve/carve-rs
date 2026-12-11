@@ -78,7 +78,7 @@ pub(super) fn gen_standard_extensions(catalog: &Value) -> String {
     names.sort_by(|left, right| left.1.cmp(&right.1));
     names.dedup_by(|left, right| left.1 == right.1);
     let mut code = String::from(
-        "// Generated from extensions.json.\n/// A standard extension of the pinned catalog.\n#[derive(Debug, Clone, PartialEq, Eq, Hash)]\n#[non_exhaustive]\npub enum StandardExtension {\n",
+        "// Generated from extensions.json.\n/// A standard extension of the pinned catalog.\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]\n#[non_exhaustive]\npub enum StandardExtension {\n",
     );
     for (variant, name) in &names {
         let _ = writeln!(code, "    /// The `{name}` extension.\n    {variant},");

@@ -200,13 +200,17 @@ fn both_select_by_name_on_a_host() {
     let mut carve = Carve::new();
     carve
         .enable_standard(
-            "carve.semanticSpan",
+            "carve.semanticSpan"
+                .parse()
+                .expect("standard extension name"),
             carve::api::StandardOptions::new().with_renderer(true),
         )
         .unwrap();
     carve
         .enable_standard(
-            "carve.smartQuotes",
+            "carve.smartQuotes"
+                .parse()
+                .expect("standard extension name"),
             carve::api::StandardOptions::new().with_renderer(true),
         )
         .unwrap();

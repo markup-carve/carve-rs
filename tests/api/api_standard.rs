@@ -373,8 +373,11 @@ fn format_parses_with_the_enabled_tabs_matcher() {
         &plain.format_with_diagnostics(TABS, &with_option).unwrap(),
     );
     let mut host = api::Carve::new();
-    host.enable_standard("carve.tabs", carve::api::StandardOptions::new())
-        .unwrap();
+    host.enable_standard(
+        "carve.tabs".parse().expect("standard extension name"),
+        carve::api::StandardOptions::new(),
+    )
+    .unwrap();
     assert_clean(
         "enable_standard",
         &host
@@ -399,7 +402,7 @@ fn tabs_renderer_host_mode() {
     let source = ":::: tabs\n::: tab \"A\"\na\n:::\n::::\n";
     let mut host = api::Carve::new();
     host.enable_standard(
-        "carve.tabs",
+        "carve.tabs".parse().expect("standard extension name"),
         api::StandardOptions::new()
             .with_renderer(true)
             .with_tabs_mode(api::extensions::TabsMode::Aria),

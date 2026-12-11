@@ -165,8 +165,10 @@ impl Carve {
         writer::check_extensions(&opts.extensions)?;
         let mut host = self.clone();
         for name in &opts.extensions {
-            if !format_has_extension(&host, name.as_str()) {
-                host.enable_standard(name.as_str(), super::StandardOptions::new())?;
+            if !format_has_extension(&host, name.as_str())
+                && let super::WriterExtension::Standard(standard) = name
+            {
+                host.enable_standard(*standard, super::StandardOptions::new())?;
             }
         }
         if self.standard.tabs

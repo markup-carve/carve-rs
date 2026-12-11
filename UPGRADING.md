@@ -16,6 +16,8 @@ An include resolver now receives `Request::options` as `api::ast::IncludeOptions
 
 `Carve::enable_standard` accepts `StandardExtension` variants such as `StandardExtension::Tabs`. The enum is generated from the pinned extension catalog. `LintOptions` exposes `with_standard_extensions` and `standard_extensions` for those variants. Its `extensions` field now holds `Vec<LintExtension>`: use `LintExtension::Standard` for catalog members and `LintExtension::Registered` for host extensions that contribute lint facts. `WriteOptions` and `FormatOptions` use `with_writer_extensions` and `writer_extensions`; `WriterExtension` also represents child names such as `carve.tab` that the writer and formatter accept but the host cannot enable alone. Their `extensions` fields now hold `Vec<WriterExtension>` instead of `Vec<String>`. Use `StandardExtension::Tabs.into()` for a standard bundle or `"carve.tabs".parse::<WriterExtension>()?` when migrating a stored qualified name. An invalid writer name returns `Error::Option` at conversion, before the call. Previously callers could assign bare strings to these fields.
 
+`Carve::enable_standard` now requires `StandardExtension`, so a misspelled catalog name cannot reach the host. Previously `host.enable_standard("carve.tabs", options)?` accepted a string. Use `host.enable_standard(StandardExtension::Tabs, options)?`; for a stored qualified name, parse it with `name.parse::<StandardExtension>()?` first. The parse returns the same option error for an unknown name.
+
 ```rust
 // 0.2.0: options.extensions = vec!["carve.tabs".into()];
 // 0.2.1:

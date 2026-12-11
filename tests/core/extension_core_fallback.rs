@@ -10,7 +10,7 @@ fn host(names: &[&str], renderer: bool) -> Carve {
     for name in names {
         carve
             .enable_standard(
-                name,
+                name.parse().expect("standard extension name"),
                 carve::api::StandardOptions::new().with_renderer(renderer),
             )
             .unwrap();

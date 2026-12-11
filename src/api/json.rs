@@ -387,7 +387,7 @@ fn with_extensions(host: &Carve, opts: &CallOptions) -> Result<Carve, Error> {
             if opts.tabs_aria {
                 standard = standard.with_tabs_mode(super::extensions::TabsMode::Aria);
             }
-            enabled.enable_standard(ext, standard)?;
+            enabled.enable_standard(ext.parse()?, standard)?;
         }
     }
     Ok(enabled)
