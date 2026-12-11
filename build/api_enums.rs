@@ -66,6 +66,7 @@ pub(super) fn gen_standard_extensions(catalog: &Value) -> String {
         .as_array()
         .into_iter()
         .flatten()
+        .filter(|row| row.get("parent").is_none())
         .filter_map(|row| row["name"].as_str())
         .chain([
             "carve.inlineFootnotesToParentheses",

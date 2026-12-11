@@ -27,6 +27,7 @@ fn closed_names_and_migrated_envelope_are_typed() {
     let tabs: StandardExtension = "carve.tabs".parse().expect("valid typed API result");
     assert_eq!(tabs, StandardExtension::Tabs);
     assert!("carve.typo".parse::<StandardExtension>().is_err());
+    assert!("carve.tab".parse::<StandardExtension>().is_err());
     let writing = api::WriteOptions::default().with_standard_extensions([StandardExtension::Tabs]);
     assert_eq!(
         writing
@@ -50,6 +51,28 @@ fn closed_names_and_migrated_envelope_are_typed() {
     assert_eq!(envelope.ast_version(), "3.0");
     assert_eq!(envelope.document(), migrated.tree.document());
     assert_eq!(envelope.extensions(), None);
+}
+
+#[test]
+fn migrated_envelope_document_keeps_its_own_declarations() {
+    let input = json!({
+        "astVersion": "3.0",
+        "extensions": [{"name": "ex.box", "version": "1", "required": false, "slots": []}],
+        "document": {"type": "document", "astVersion": "3.0", "children": []}
+    });
+    let migrated = api::migrate_tree(&input.to_string(), &MigrateOptions::default())
+        .expect("valid envelope migration");
+    let envelope = migrated.envelope.expect("envelope input");
+    let wire: serde_json::Value = serde_json::from_str(envelope.json()).expect("envelope JSON");
+    let typed = carve::ast::owned::wire::to_value(envelope.document()).expect("typed document");
+    let mut expected = wire["document"].clone();
+    expected
+        .as_object_mut()
+        .expect("document object")
+        .remove("type");
+    assert_eq!(typed, expected);
+    assert!(typed.get("extensions").is_none());
+    assert!(envelope.extensions().is_some());
 }
 
 #[test]

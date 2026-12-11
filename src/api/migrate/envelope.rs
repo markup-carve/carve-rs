@@ -12,7 +12,24 @@ pub struct TreeEnvelope {
 }
 
 impl TreeEnvelope {
-    pub(super) fn new(value: &serde_json::Value, document: crate::api::Document) -> Self {
+    pub(super) fn new(value: &serde_json::Value) -> Result<Self, crate::api::Error> {
+        let document = value
+            .get("document")
+            .ok_or_else(|| {
+                super::refuse(
+                    crate::api::TreeErrorReason::InvalidValue,
+                    "missing envelope document",
+                )
+            })
+            .and_then(|member| {
+                let mut bare = member.clone();
+                if let Some(fields) = bare.as_object_mut() {
+                    fields.remove("type");
+                }
+                crate::ast::owned::wire::from_value(bare).map_err(|error| {
+                    super::refuse(crate::api::TreeErrorReason::InvalidValue, error.to_string())
+                })
+            })?;
         let ast_version = value
             .get("astVersion")
             .and_then(|member| member.as_str())
@@ -22,12 +39,12 @@ impl TreeEnvelope {
             .get("extensions")
             .and_then(|list| serde_json::from_value(list.clone()).ok());
         let json = value.to_string();
-        Self {
+        Ok(Self {
             json,
             ast_version,
             document,
             extensions,
-        }
+        })
     }
 
     /// The envelope contract version.
