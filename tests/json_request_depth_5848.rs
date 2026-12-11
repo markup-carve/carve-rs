@@ -59,6 +59,16 @@ fn the_reproduction_returns_an_error_envelope() {
 }
 
 #[test]
+fn every_depth_within_the_bound_reads() {
+    let shallow = reply(&call(&annotated(1)));
+    for n in [
+        120, 123, 124, 125, 200, 1_000, 2_000, 2_100, 4_000, 7_000, 16_000, 24_000, 32_000,
+    ] {
+        assert_eq!(reply(&call(&annotated(n))), shallow, "{n}");
+    }
+}
+
+#[test]
 fn the_limit_is_the_reader_bound_plus_the_envelope() {
     for n in [REQUEST_DEPTH - 6, REQUEST_DEPTH - 5] {
         let out = call(&annotated(n));

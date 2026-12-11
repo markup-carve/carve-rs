@@ -51,6 +51,9 @@ const SHALLOW_DEPTH: usize = 128;
 /// tree: `snapshot` then `tree` in `createSourcePatch`.
 const REQUEST_DEPTH: usize = crate::reader::JSON_DEPTH + 3;
 
+const STACK_PER_LEVEL: usize = 4 * 1024;
+const MIN_STACK: usize = 8 * 1024 * 1024;
+
 fn call_in(request: &str, includes: Option<Includes>) -> String {
     let depth = json_depth(request.as_bytes(), REQUEST_DEPTH);
     if depth > REQUEST_DEPTH {
@@ -61,9 +64,12 @@ fn call_in(request: &str, includes: Option<Includes>) -> String {
     if depth <= SHALLOW_DEPTH || cfg!(target_family = "wasm") {
         return call_read(request, includes);
     }
+    // About 4 KiB of stack per level, so a modestly deep request reserves
+    // little; the bound itself takes the 128 MiB of the tree readers.
+    let stack = (depth * STACK_PER_LEVEL).max(MIN_STACK);
     std::thread::scope(|scope| {
         std::thread::Builder::new()
-            .stack_size(128 * 1024 * 1024)
+            .stack_size(stack)
             .spawn_scoped(scope, || call_read(request, includes))
             .ok()
             .and_then(|t| t.join().ok())
