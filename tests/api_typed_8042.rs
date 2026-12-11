@@ -94,7 +94,7 @@ fn target_options_select_the_target_and_preserve_shared_settings() {
     let mut old = ExportOptions::default();
     old.heading_shift = Some(1);
     assert_eq!(
-        export::to_markdown(&typed.tree, &markdown)
+        export::to_markdown_with_options(&typed.tree, &markdown)
             .expect("valid typed API result")
             .output,
         export::to_markdown(&typed.tree, &old)
@@ -106,7 +106,7 @@ fn target_options_select_the_target_and_preserve_shared_settings() {
     old.heading_shift = None;
     old.use_colors = Some(false);
     assert_eq!(
-        export::to_ansi(&typed.tree, &ansi)
+        export::to_ansi_with_options(&typed.tree, &ansi)
             .expect("valid typed API result")
             .output,
         export::to_ansi(&typed.tree, &old)

@@ -3,13 +3,6 @@
 use super::ExportOptions;
 use crate::api::extensions::QuoteGlyphs;
 use crate::options::{Profile, Social, SocialResolvers, UrlPolicy};
-use std::borrow::Cow;
-
-impl<'a> From<&'a ExportOptions> for Cow<'a, ExportOptions> {
-    fn from(options: &'a ExportOptions) -> Self {
-        Self::Borrowed(options)
-    }
-}
 
 /// Settings shared by every export target.
 #[derive(Debug, Clone)]
@@ -84,12 +77,6 @@ impl From<&MarkdownExportOptions> for ExportOptions {
     }
 }
 
-impl<'a> From<&'a MarkdownExportOptions> for Cow<'a, ExportOptions> {
-    fn from(options: &'a MarkdownExportOptions) -> Self {
-        Self::Owned(ExportOptions::from(options))
-    }
-}
-
 /// Options read by the plain-text exporter.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
@@ -101,12 +88,6 @@ pub struct PlainTextExportOptions {
 impl From<&PlainTextExportOptions> for ExportOptions {
     fn from(options: &PlainTextExportOptions) -> Self {
         options.common.clone().into_flat()
-    }
-}
-
-impl<'a> From<&'a PlainTextExportOptions> for Cow<'a, ExportOptions> {
-    fn from(options: &'a PlainTextExportOptions) -> Self {
-        Self::Owned(ExportOptions::from(options))
     }
 }
 
@@ -125,11 +106,5 @@ impl From<&AnsiExportOptions> for ExportOptions {
         let mut flat = options.common.clone().into_flat();
         flat.use_colors = options.use_colors;
         flat
-    }
-}
-
-impl<'a> From<&'a AnsiExportOptions> for Cow<'a, ExportOptions> {
-    fn from(options: &'a AnsiExportOptions) -> Self {
-        Self::Owned(ExportOptions::from(options))
     }
 }

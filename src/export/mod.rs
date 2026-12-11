@@ -174,11 +174,20 @@ pub const EXPORT_LOSS_CODES: &[crate::api::DiagnosticCode] = &[
 /// # Errors
 ///
 /// As [`export_to`].
-pub fn to_markdown<'a>(
+pub fn to_markdown(tree: &Tree, options: &ExportOptions) -> Result<Exported, Error> {
+    export_to(Target::Markdown, tree, options)
+}
+
+/// Markdown export with target-specific options.
+///
+/// # Errors
+///
+/// As [`to_markdown`].
+pub fn to_markdown_with_options(
     tree: &Tree,
-    options: impl Into<std::borrow::Cow<'a, ExportOptions>>,
+    options: &MarkdownExportOptions,
 ) -> Result<Exported, Error> {
-    export_to(Target::Markdown, tree, &options.into())
+    to_markdown(tree, &ExportOptions::from(options))
 }
 
 /// The plain text of a tree.
@@ -186,11 +195,20 @@ pub fn to_markdown<'a>(
 /// # Errors
 ///
 /// As [`export_to`].
-pub fn to_plain_text<'a>(
+pub fn to_plain_text(tree: &Tree, options: &ExportOptions) -> Result<Exported, Error> {
+    export_to(Target::Plain, tree, options)
+}
+
+/// Plain-text export with target-specific options.
+///
+/// # Errors
+///
+/// As [`to_plain_text`].
+pub fn to_plain_text_with_options(
     tree: &Tree,
-    options: impl Into<std::borrow::Cow<'a, ExportOptions>>,
+    options: &PlainTextExportOptions,
 ) -> Result<Exported, Error> {
-    export_to(Target::Plain, tree, &options.into())
+    to_plain_text(tree, &ExportOptions::from(options))
 }
 
 /// The text of a tree styled with ANSI escape sequences for a terminal.
@@ -198,11 +216,17 @@ pub fn to_plain_text<'a>(
 /// # Errors
 ///
 /// As [`export_to`].
-pub fn to_ansi<'a>(
-    tree: &Tree,
-    options: impl Into<std::borrow::Cow<'a, ExportOptions>>,
-) -> Result<Exported, Error> {
-    export_to(Target::Ansi, tree, &options.into())
+pub fn to_ansi(tree: &Tree, options: &ExportOptions) -> Result<Exported, Error> {
+    export_to(Target::Ansi, tree, options)
+}
+
+/// ANSI export with target-specific options.
+///
+/// # Errors
+///
+/// As [`to_ansi`].
+pub fn to_ansi_with_options(tree: &Tree, options: &AnsiExportOptions) -> Result<Exported, Error> {
+    to_ansi(tree, &ExportOptions::from(options))
 }
 
 /// Refuses an option the target does not read, or a value out of range.
