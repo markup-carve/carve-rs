@@ -18,7 +18,7 @@ struct Authored {
 
 #[derive(Default)]
 pub(crate) struct NoteAttrs {
-    by_label: HashMap<String, Vec<Authored>>,
+    by_label: HashMap<(String, Option<String>), Vec<Authored>>,
     /// Each label once, in the order of its first call.
     labels: Vec<String>,
 }
@@ -116,12 +116,13 @@ pub(super) fn capture(input: &str, events: &[Event<'_>]) -> Option<NoteAttrs> {
         .collect();
     for (call, kept) in calls.entries.into_iter().zip(kept) {
         if kept {
-            if !notes.by_label.contains_key(&call.label) {
+            if !notes.labels.contains(&call.label) {
                 notes.labels.push(call.label.clone());
             }
+            let body = call.body.and_then(|index| calls.bodies.get(index).cloned());
             notes
                 .by_label
-                .entry(call.label)
+                .entry((call.label, body))
                 .or_default()
                 .push(call.authored);
         }
@@ -141,7 +142,7 @@ impl NoteAttrs {
             respelled: self.respelled(&keys),
             used: HashMap::new(),
         }
-        .visit(tree);
+        .visit(tree, None);
     }
 
     /// A key no label spells is a respelled label: the unmatched keys and labels pair
@@ -149,7 +150,7 @@ impl NoteAttrs {
     fn respelled(&self, keys: &[String]) -> HashMap<String, String> {
         let mut seen = std::collections::HashSet::new();
         let unmatched_keys = keys.iter().filter(|key| {
-            seen.insert(key.as_str()) && !self.by_label.contains_key(&crate::chars::fold_label(key))
+            seen.insert(key.as_str()) && !self.labels.contains(&crate::chars::fold_label(key))
         });
         let spelled: std::collections::HashSet<String> = keys
             .iter()
@@ -182,42 +183,47 @@ fn note_keys(value: &Value, keys: &mut Vec<String>) {
 struct Restore<'n> {
     notes: &'n NoteAttrs,
     respelled: HashMap<String, String>,
-    used: HashMap<String, usize>,
+    used: HashMap<(String, Option<String>), usize>,
 }
 
 impl Restore<'_> {
-    fn visit(&mut self, value: &mut Value) {
+    fn visit(&mut self, value: &mut Value, body: Option<&str>) {
         match value {
-            Value::Array(items) => items.iter_mut().for_each(|item| self.visit(item)),
+            Value::Array(items) => items.iter_mut().for_each(|item| self.visit(item, body)),
             Value::Object(node) => {
                 if node.get("type").and_then(Value::as_str) == Some("footnote_ref") {
-                    self.restore_note(node);
+                    self.restore_note(node, body);
                 }
-                node.values_mut().for_each(|child| self.visit(child));
+                let own = (node.get("type").and_then(Value::as_str) == Some("footnote"))
+                    .then(|| node.get("key").and_then(Value::as_str).map(str::to_owned))
+                    .flatten();
+                let scope = own.as_deref().or(body);
+                node.values_mut().for_each(|child| self.visit(child, scope));
             }
             _ => {}
         }
     }
 
-    fn next_authored(&mut self, key: &str) -> Option<&Authored> {
+    fn next_authored(&mut self, key: &str, body: Option<&str>) -> Option<&Authored> {
         let folded = crate::chars::fold_label(key);
-        let label = if self.notes.by_label.contains_key(&folded) {
-            &folded
+        let label = if self.notes.labels.contains(&folded) {
+            folded
         } else {
-            self.respelled.get(key)?
+            self.respelled.get(key)?.clone()
         };
-        let calls = self.notes.by_label.get(label)?;
-        let used = self.used.entry(label.to_owned()).or_default();
+        let scope = (label, body.map(str::to_owned));
+        let calls = self.notes.by_label.get(&scope)?;
+        let used = self.used.entry(scope).or_default();
         let authored = calls.get(*used)?;
         *used += 1;
         Some(authored)
     }
 
-    fn restore_note(&mut self, node: &mut Map) {
+    fn restore_note(&mut self, node: &mut Map, body: Option<&str>) {
         let Some(key) = node.get("key").and_then(Value::as_str).map(str::to_owned) else {
             return;
         };
-        let Some(authored) = self.next_authored(&key) else {
+        let Some(authored) = self.next_authored(&key, body) else {
             return;
         };
         let attrs = node.get("attrs").and_then(Value::as_object);
