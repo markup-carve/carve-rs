@@ -296,3 +296,64 @@ impl<'de> Visitor<'de> for SlotsVisitor {
         Ok(slots.into_iter().map(|s| (s.name, s.nodes)).collect())
     }
 }
+
+// Arena values have passed the reader or were built by the parser. The render
+// view's transient origin is removed before decoding its owned AST copy.
+pub(crate) fn typed_from<T, S>(value: &S) -> T
+where
+    T: serde::de::DeserializeOwned + Default,
+    S: serde::Serialize + ?Sized,
+{
+    let mut json = serde_json::to_value(value).unwrap_or_default();
+    strip_transient_origins(&mut json);
+    serde_json::from_value(json).unwrap_or_default()
+}
+
+fn strip_transient_origins(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            if fields
+                .get("type")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|name| super::Node::tag_index(name).is_some())
+            {
+                fields.remove("origin");
+            }
+            for (key, child) in fields {
+                if matches!(key.as_str(), "data" | "props" | "payload" | "source" | "attrs") {
+                    continue;
+                }
+                strip_transient_origins(child);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for child in items {
+                strip_transient_origins(child);
+            }
+        }
+        _ => {}
+    }
+}
+
+// Tree walkers keep this internal JSON round trip within validated AST fields.
+pub(crate) fn with_typed_json_mut<T, F>(value: &mut T, f: F)
+where
+    T: serde::Serialize + serde::de::DeserializeOwned,
+    F: FnOnce(&mut serde_json::Value),
+{
+    let Ok(mut json) = serde_json::to_value(&*value) else {
+        return;
+    };
+    f(&mut json);
+    if let Ok(updated) = serde_json::from_value(json) {
+        *value = updated;
+    }
+}
+
+// Every public field type below has a total serializer to the AST wire shape.
+pub(crate) fn typed_to_arena_json<'a, T: Serialize + ?Sized>(
+    arena: &'a crate::Arena,
+    value: &T,
+) -> &'a serde_json::Value {
+    arena.json(serde_json::to_value(value).unwrap_or_default())
+}

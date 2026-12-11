@@ -4,68 +4,7 @@ use super::{Children, Wire, WireSer};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-// Arena values have passed the reader or were built by the parser. The render
-// view's transient origin is removed before decoding its owned AST copy.
-#[allow(clippy::expect_used)]
-pub(crate) fn typed_from<T, S>(value: &S) -> T
-where
-    T: serde::de::DeserializeOwned,
-    S: serde::Serialize + ?Sized,
-{
-    let mut json = serde_json::to_value(value).expect("AST field serializes");
-    strip_transient_origins(&mut json);
-    serde_json::from_value(json).expect("AST field follows the pinned schema")
-}
-
-fn strip_transient_origins(value: &mut serde_json::Value) {
-    match value {
-        serde_json::Value::Object(fields) => {
-            if fields
-                .get("type")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|name| super::Node::tag_index(name).is_some())
-            {
-                fields.remove("origin");
-            }
-            for (key, child) in fields {
-                if matches!(key.as_str(), "data" | "props" | "payload" | "source" | "attrs") {
-                    continue;
-                }
-                strip_transient_origins(child);
-            }
-        }
-        serde_json::Value::Array(items) => {
-            for child in items {
-                strip_transient_origins(child);
-            }
-        }
-        _ => {}
-    }
-}
-
-// Tree walkers keep this internal JSON round trip within validated AST fields.
-#[allow(clippy::expect_used)]
-pub(crate) fn with_typed_json_mut<T, F>(value: &mut T, f: F)
-where
-    T: serde::Serialize + serde::de::DeserializeOwned,
-    F: FnOnce(&mut serde_json::Value),
-{
-    let mut json = serde_json::to_value(&*value).expect("AST field serializes");
-    f(&mut json);
-    *value = serde_json::from_value(json).expect("AST field stays schema-valid");
-}
-
-// Every public field type below has a total serializer to the AST wire shape.
-#[allow(clippy::expect_used)]
-pub(crate) fn typed_to_arena_json<'a, T: Serialize + ?Sized>(
-    arena: &'a crate::Arena,
-    value: &T,
-) -> &'a serde_json::Value {
-    arena.json(serde_json::to_value(value).expect("typed AST field serializes"))
-}
-
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 /// A node's text direction (C2-A-027).
@@ -75,6 +14,7 @@ pub enum Dir {
     /// Right to left.
     Rtl,
     /// Inferred from the text.
+    #[default]
     Auto,
 }
 

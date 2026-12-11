@@ -220,8 +220,6 @@ pub mod owned {
         Placement, Resource, Stage,
     };
 
-    pub(crate) use fields::{typed_from, typed_to_arena_json, with_typed_json_mut};
-
     pub use crate::owned_str::Str;
 
     pub use super::extension::owned::{
@@ -234,7 +232,10 @@ pub mod owned {
     pub mod wire;
     #[cfg(not(carve_internal))]
     pub(crate) mod wire;
-    pub(crate) use wire::{Ser, Wire, WireSer, from_value, to_value};
+    pub(crate) use wire::{
+        Ser, Wire, WireSer, from_value, to_value, typed_from, typed_to_arena_json,
+        with_typed_json_mut,
+    };
 
     /// A source range (C2-A-140) with the file an included node came from
     /// (C2-A-142, C2-N-019).
