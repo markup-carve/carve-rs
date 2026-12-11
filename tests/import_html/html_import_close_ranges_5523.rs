@@ -1,5 +1,5 @@
 //! C2-M-081: an element ends where the HTML parser pops it, at the end of its own end tag or at the start of the
-//! token that closed it (carve-rs#5523). Expected ranges are carve-js output.
+//! token that closed it (carve-rs#5523). An implied clone starts at its triggering token (carve-php#7119).
 use carve::api::{self, ImportOptions};
 
 fn dropped_ranges(html: &str) -> Vec<(usize, usize)> {
@@ -56,7 +56,10 @@ fn siblings_of_the_reproductions() {
             "<table><form onclick=x><tr><td>a</td></tr></table>",
             vec![(7, 7)],
         ),
-        ("<b><em><font onclick=x><h1>a</em>b", vec![(0, 34), (7, 23)]),
+        (
+            "<b><em><font onclick=x><h1>a</em>b",
+            vec![(7, 23), (23, 34)],
+        ),
         ("<b><h1><button onclick=x>x</b>y", vec![(7, 31)]),
         ("<td><a><nobr onclick=x></a></br>z", vec![(7, 23), (7, 33)]),
         ("<p onclick=x>a</span><div>b</div>", vec![(0, 21)]),

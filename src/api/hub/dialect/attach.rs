@@ -58,6 +58,7 @@ fn new_node(dom: &mut Dom, kind: Kind, parent: Id) -> Id {
         parent: Some(parent),
         content: None,
         span: None,
+        close_tag: None,
     })
 }
 
