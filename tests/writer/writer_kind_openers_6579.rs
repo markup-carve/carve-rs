@@ -101,3 +101,23 @@ fn stage_b_takes_no_trial_round() {
         ),
     ]);
 }
+
+// carve-rs#5593: once the bare parse reports a text bracket past the depth cap, its kind applies to
+// every bracket opener in the leaf block (C2-W-088), including those before the cap.
+#[test]
+fn capped_bracket_kind_covers_whole_leaf() {
+    let source = format!("{}[][]`\n `]\\[]\n", "[*".repeat(101));
+    let expected = format!("{}\\[]\\[]`\n`]\\[]\n", "\\[*".repeat(101));
+    assert_fmt(&[(source.as_str(), expected.as_str())]);
+    let neighboring = format!("{}[][]`\n `]\\[]\n", "[*".repeat(102));
+    let neighboring_expected = format!("{}[][]`\n`]\\[]\n", "[*".repeat(102));
+    assert_fmt(&[(neighboring.as_str(), neighboring_expected.as_str())]);
+    let adjacent = format!("{source}a[[\n");
+    let adjacent_expected = format!("{expected}a\\[[\n");
+    assert_fmt(&[(adjacent.as_str(), adjacent_expected.as_str())]);
+    let separate_leaf = format!(
+        "> [hello] {}\n>\n> \\[a](b)\n",
+        "*x* ".repeat(100).trim_end()
+    );
+    assert_fmt(&[(separate_leaf.as_str(), separate_leaf.as_str())]);
+}

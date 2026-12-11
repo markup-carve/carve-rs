@@ -161,6 +161,103 @@ pub(super) fn reaches_cap(group: Arr<'_>) -> bool {
     false
 }
 
+/// A source run can consume the inline cap with alternating text brackets and formed inline
+/// openers. Count both kinds of entries before trying its whole-leaf bracket candidate.
+pub(super) fn reaches_entry_cap(group: Arr<'_>) -> bool {
+    let mut count = 0;
+    let mut formed_marks = false;
+    let mut pending: Vec<_> = group.iter().collect();
+    while let Some(node) = pending.pop() {
+        if kind(node) == NodeKind::Text {
+            count += text(node).bytes().filter(|&byte| byte == b'[').count();
+        } else {
+            if matches!(kind(node), NodeKind::Strong | NodeKind::Emphasis) {
+                count += 2;
+                formed_marks = true;
+            } else if super::super::node::is_inline_parent(node) {
+                count += 1;
+            }
+            super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
+                pending.extend(slot.iter());
+            });
+        }
+    }
+    formed_marks && count >= crate::tables::INLINE_DEPTH
+}
+
+fn is_text_leaf(kind: NodeKind) -> bool {
+    matches!(
+        kind,
+        NodeKind::Paragraph
+            | NodeKind::CellParagraph
+            | NodeKind::Heading
+            | NodeKind::Caption
+            | NodeKind::DefinitionTerm
+            | NodeKind::Line
+            | NodeKind::TableCell
+    )
+}
+
+/// Only a leaf containing a reported bracket may take the capped kind candidate. A group can
+/// contain several paragraphs, and an escape in one does not give a kind to the others.
+pub(super) fn capped_bracket_leaves<'t>(
+    group: Arr<'t>,
+    reported: &[(N<'t>, usize)],
+) -> Vec<Arr<'t>> {
+    let targets: HashSet<_> = reported
+        .iter()
+        .filter(|(node, at)| text(*node).as_bytes().get(*at) == Some(&b'['))
+        .map(|(node, _)| id(*node))
+        .collect();
+    if targets.is_empty() {
+        return Vec::new();
+    }
+    let mut leaves = Vec::new();
+    let mut seen = HashSet::new();
+    let mut pending: Vec<_> = group.iter().map(|node| (node, None)).collect();
+    while let Some((node, parent)) = pending.pop() {
+        let leaf = if is_text_leaf(kind(node)) {
+            Some(node)
+        } else {
+            parent
+        };
+        if kind(node) == NodeKind::Text
+            && targets.contains(&id(node))
+            && let Some(owner) = leaf
+            && seen.insert(id(owner))
+            && reaches_entry_cap(children(owner))
+        {
+            leaves.push(children(owner));
+        }
+        super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
+            pending.extend(slot.iter().map(|child| (child, leaf)));
+        });
+    }
+    leaves
+}
+
+pub(super) fn escape_all_text_brackets<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
+    let mut pending = vec![group];
+    while let Some(slot) = pending.pop() {
+        let mut previous_bracket = false;
+        for node in slot {
+            if kind(node) == NodeKind::Text {
+                for (at, &byte) in text(node).as_bytes().iter().enumerate() {
+                    if byte == b'[' && !previous_bracket {
+                        w.add_escape(node, at);
+                    }
+                    previous_bracket = byte == b'[';
+                }
+            } else {
+                previous_bracket = false;
+                super::super::node::for_each_slot(node, false, &mut |children, _, _| {
+                    pending.push(children);
+                });
+            }
+        }
+    }
+}
+
 pub(super) fn capped(group: Arr<'_>) -> Vec<(N<'_>, usize)> {
     let mut out = Vec::new();
     let mut pending: Vec<_> = group.iter().collect();
