@@ -199,24 +199,16 @@ fn table_preservation_call(
         .options
         .includes
         .clone_from(&opts.options.includes);
-    let export = crate::export::ExportOptions::from_render(&configured.options);
-    let markdown = crate::export::MarkdownExportOptions::from_flat(&export);
-    let plain = crate::export::PlainTextExportOptions::from_flat(&export);
-    let ansi = crate::export::AnsiExportOptions::from_flat(&export);
+    let export = super::table_preservation::checked_export_options(
+        target,
+        &configured.options,
+        name == "assessTablePreservation",
+    )?;
+    let export_target = super::table_preservation::ExportTargetOptions::from_flat(target, &export);
     let parse = configured.options.parse_options();
     options.parse = Some(&parse);
-    match target {
-        super::PreservationTarget::Html => options.html = Some(&configured.options),
-        super::PreservationTarget::Markdown => {
-            options.export = Some(super::WriteTargetOptions::Markdown(&markdown));
-        }
-        super::PreservationTarget::Plain => {
-            options.export = Some(super::WriteTargetOptions::Plain(&plain));
-        }
-        super::PreservationTarget::Ansi => {
-            options.export = Some(super::WriteTargetOptions::Ansi(&ansi));
-        }
-    }
+    options.html = (target == super::PreservationTarget::Html).then_some(&configured.options);
+    options.export = export_target.as_write_options();
     if name == "assessTablePreservation" {
         let tree = tree(req)?;
         return Ok(json!({"report": super::assess_table_preservation(&tree, target, options)?}));

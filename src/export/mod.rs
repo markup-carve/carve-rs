@@ -242,6 +242,17 @@ pub(crate) fn check_options(target: Target, options: &ExportOptions) -> Result<(
     Ok(())
 }
 
+/// Apply the writer registry's roundtrip convention, then check target options.
+pub(crate) fn check_write_options(
+    target: Target,
+    options: &mut ExportOptions,
+) -> Result<(), Error> {
+    if target != Target::Markdown {
+        options.roundtrip = None;
+    }
+    check_options(target, options)
+}
+
 /// C2-H-022, C2-H-131: a resolved tree keeps the heading ids of its parse,
 /// so a reference resolves where its HTML resolves it (carve#7148). Those ids
 /// predate snippet expansion, so a tree with snippet uses regenerates them

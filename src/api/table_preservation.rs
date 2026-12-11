@@ -45,6 +45,54 @@ impl PreservationTarget {
     }
 }
 
+pub(crate) fn checked_export_options(
+    target: PreservationTarget,
+    render: &RenderOptions,
+    assess_only: bool,
+) -> Result<crate::export::ExportOptions, Error> {
+    let mut export = crate::export::ExportOptions::from_render(render);
+    if !assess_only && target != PreservationTarget::Html {
+        crate::export::check_write_options(target.name().parse()?, &mut export)?;
+    }
+    Ok(export)
+}
+
+pub(crate) enum ExportTargetOptions {
+    Html,
+    Markdown(crate::export::MarkdownExportOptions),
+    Plain(crate::export::PlainTextExportOptions),
+    Ansi(crate::export::AnsiExportOptions),
+}
+
+impl ExportTargetOptions {
+    pub(crate) fn from_flat(
+        target: PreservationTarget,
+        options: &crate::export::ExportOptions,
+    ) -> Self {
+        match target {
+            PreservationTarget::Html => Self::Html,
+            PreservationTarget::Markdown => {
+                Self::Markdown(crate::export::MarkdownExportOptions::from_flat(options))
+            }
+            PreservationTarget::Plain => {
+                Self::Plain(crate::export::PlainTextExportOptions::from_flat(options))
+            }
+            PreservationTarget::Ansi => {
+                Self::Ansi(crate::export::AnsiExportOptions::from_flat(options))
+            }
+        }
+    }
+
+    pub(crate) fn as_write_options(&self) -> Option<super::WriteTargetOptions<'_>> {
+        match self {
+            Self::Html => None,
+            Self::Markdown(options) => Some(super::WriteTargetOptions::Markdown(options)),
+            Self::Plain(options) => Some(super::WriteTargetOptions::Plain(options)),
+            Self::Ansi(options) => Some(super::WriteTargetOptions::Ansi(options)),
+        }
+    }
+}
+
 /// One field of the C2-T-074 matrix, in matrix order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]

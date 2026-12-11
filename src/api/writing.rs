@@ -16,11 +16,7 @@ impl Carve {
     ) -> Result<WriterResult, Error> {
         let target_kind = target.parse::<crate::export::Target>()?;
         let mut options = options.clone();
-        if target_kind != crate::export::Target::Markdown {
-            // The registry has always ignored Markdown roundtrip carriers on other targets.
-            options.roundtrip = None;
-        }
-        crate::export::check_options(target_kind, &options)?;
+        crate::export::check_write_options(target_kind, &mut options)?;
         match target {
             "markdown" => self.write_to(
                 target,
