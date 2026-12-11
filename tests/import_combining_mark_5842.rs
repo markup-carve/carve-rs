@@ -1,4 +1,4 @@
-use carve::api::{self, Options, json::call};
+use carve::api::{self, RenderOptions, json::call};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -28,7 +28,7 @@ fn nested_mark_closes_before_combining_text_5842() {
         let output = imported(format, source);
         assert_eq!(output, expected, "{format}");
         assert_eq!(
-            api::render(&output, &Options::default()).unwrap().trim(),
+            api::render(&output, &RenderOptions::default()).unwrap().trim(),
             html
         );
     }

@@ -1,4 +1,4 @@
-use carve::api::{self, Options, json::call};
+use carve::api::{self, ParseOptions, RenderOptions, json::call};
 use carve::export::{self, ExportOptions};
 use regex::Regex;
 use serde::Deserialize;
@@ -23,7 +23,7 @@ struct ImportResponse {
 }
 
 fn md(source: &str) -> String {
-    let tree = api::parse(source, &Options::default()).expect("valid test data");
+    let tree = api::parse(source, &ParseOptions::default()).expect("valid test data");
     export::to_markdown(&tree, &ExportOptions::default())
         .expect("valid test data")
         .output
@@ -40,7 +40,7 @@ fn imported_source(markdown: &str) -> String {
 fn marks(source: &str) -> Vec<String> {
     static MARKS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"</?(?:em|strong)>").expect("fixed mark pattern"));
-    let html = api::render(source, &Options::default()).expect("valid test data");
+    let html = api::render(source, &RenderOptions::default()).expect("valid test data");
     MARKS
         .find_iter(&html)
         .map(|m| m.as_str().to_string())
