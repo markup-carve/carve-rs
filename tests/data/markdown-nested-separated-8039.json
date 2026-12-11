@@ -1,0 +1,11 @@
+[
+  { "name": "host reproduction", "source": "a {*b {/c/} d*} e", "markdown": "a **b *c* d** e\n" },
+  { "name": "emphasis inside strong", "source": "{*a {/b/} c*}", "markdown": "**a *b* c**\n" },
+  { "name": "strong inside emphasis", "source": "{/a {*b*} c/}", "markdown": "*a **b** c*\n" },
+  { "name": "underscore text in emphasis", "source": "{*a {/b_c/} d_e*}", "markdown": "**a *b_c* d_e**\n" },
+  { "name": "underscore text in strong", "source": "{/a {*b_c*} d_e/}", "markdown": "*a **b_c** d_e*\n" },
+  { "name": "GFM underscore emphasis in strong", "source": "*a /b/ c*", "gfm": "__a _b_ c__", "markdown": "**a *b* c**\n" },
+  { "name": "GFM underscore strong in emphasis", "source": "/a *b* c/", "gfm": "_a __b__ c_", "markdown": "*a **b** c*\n" },
+  { "name": "inner edge spaces retain HTML fallback", "source": "{*a {/ b /} c*}", "markdown": "**a <em> b </em> c**\n" },
+  { "name": "touching runs retain HTML fallback", "source": "{*{/{/x/}/}*}", "markdown": "**<em>*x*</em>**\n" }
+]
