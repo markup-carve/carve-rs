@@ -124,3 +124,15 @@ fn authored_attribute_with_marker_name_survives() {
     assert!(imported.source.contains("role=outside"));
     assert!(imported.diagnostics.is_empty());
 }
+
+#[test]
+fn terminal_note_marker_cannot_match_an_authored_value() {
+    let input = "x[^n]{data-carve-note-call=8 role=flow}\n\n[^n]: [^m]{role=inside}\n";
+    let imported = Carve::new()
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
+        .expect("Djot import succeeds");
+    assert_eq!(
+        imported.source,
+        "x[^n]{data-carve-note-call=8 role=flow}\n\n[^n]: [^m]{role=inside}\n\n[^m]: %%\n"
+    );
+}
