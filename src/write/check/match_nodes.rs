@@ -105,7 +105,7 @@ fn report_field_behind_loss<'t>(c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
             && e.get(name).is_some()
             && a.get(name).is_none()
         {
-            c.losses.push((e, Some(String::new())));
+            c.losses.push((e, Some(name.to_string())));
             break;
         }
     }

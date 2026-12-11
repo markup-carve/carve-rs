@@ -44,6 +44,25 @@ fn escaped_text_still_attributes_the_suffix_to_value() {
 }
 
 #[test]
+fn later_surviving_text_names_its_own_lost_field() {
+    let tree = json!({"astVersion":"3.0","type":"document","children":[
+        {"type":"snippet_definition","name":"x","children":[
+            {"type":"text","value":"A","dir":"rtl"},
+            {"type":"strong","children":[{"type":"text","value":"B"}]},
+            {"type":"text","value":"C","dir":"rtl"}]},
+        {"type":"snippet_use","name":"x","mode":"block"}
+    ]});
+    let (_, losses) = write(&tree);
+    assert_eq!(
+        losses,
+        [
+            "field-unspellable /children/0/children/0/dir",
+            "field-unspellable /children/0/children/2/dir",
+        ]
+    );
+}
+
+#[test]
 fn surviving_nested_text_attributes_have_field_paths() {
     for (field, value) in [
         ("lang", json!("de")),
