@@ -22,7 +22,7 @@ fuzz_target!(|data: &[u8]| {
     });
     let carve = &hosts[usize::from(sel & 1)];
     let opts = carve_fuzz::options(sel);
-    if let Ok(tree) = carve.parse(rest, &opts) {
+    if let Ok(tree) = carve.parse(rest, &opts.parse_options()) {
         let _ = carve.render_tree_with_diagnostics(&tree, &opts);
     }
     let _ = carve.render_with_diagnostics(rest, &opts);
