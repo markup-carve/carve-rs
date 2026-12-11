@@ -2,19 +2,21 @@
 
 use super::{Range, Records};
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 impl<'a> Records<'a> {
     /// Bracket pairing also skips parsed attribute values (C2-W-107). This is separate from
     /// `attribute_scan_text`, whose data field masks only destinations and snippet uses.
     pub(super) fn bracket_value_masks(&self) -> Vec<Vec<(usize, usize)>> {
         let mut masks = vec![Vec::new(); self.lines.len()];
-        // Attribute-scoped rules may be disabled while the bracket lint remains active.
-        let fallback = if self.attributes.parts.is_empty() {
-            self.formed_attribute_spans()
-        } else {
-            Vec::new()
-        };
+        // A parsed inline range may have no part even when another node has parts.
+        let covered: HashSet<usize> = self
+            .attributes
+            .owners
+            .iter()
+            .map(|owner| owner.range as usize)
+            .collect();
+        let fallback = self.formed_attribute_spans(&covered);
         let spans = self
             .attributes
             .parts
@@ -40,11 +42,12 @@ impl<'a> Records<'a> {
         masks
     }
 
-    fn formed_attribute_spans(&self) -> Vec<(usize, usize)> {
+    fn formed_attribute_spans(&self, covered: &HashSet<usize>) -> Vec<(usize, usize)> {
         self.ranges
             .iter()
-            .filter(|range| range.has_attrs)
-            .filter_map(|range| {
+            .enumerate()
+            .filter(|(index, range)| range.has_attrs && !covered.contains(index))
+            .filter_map(|(_, range)| {
                 let text = self.source.get(range.start..range.end)?;
                 let mut runs = GluedRuns::new(
                     self.source,

@@ -74,6 +74,7 @@ fn empty_blocks_keep_formed_value_brackets_out_of_pair_scan() {
         "[x]{title=\"[\"}{} ]{#?}\n",
         "[x]{title=\"[\"}{}{} ]{#?}\n",
         ":x[a]{title=\"[\"}{} ]{#?}\n",
+        "[y]{#y}\n\n[x]{title=\"[\"}{} ]{#?}\n",
     ] {
         let actual = lint(source, &LintOptions::default());
         assert!(
