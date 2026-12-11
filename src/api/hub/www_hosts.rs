@@ -67,10 +67,7 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
             }
         }
         let state = context.and_then(|context| brackets.get(&std::ptr::from_ref(context)));
-        let html_before = node
-            .previous_sibling()
-            .is_some_and(|sibling| matches!(sibling.data.borrow().value, NodeValue::HtmlInline(_)));
-        let spans = spans(read, state, start, raw.len(), ends_block(node), html_before);
+        let spans = spans(read, state, start, raw.len(), ends_block(node));
         if !spans.is_empty() {
             let escaped_prefix = read[..start]
                 .bytes()
@@ -188,7 +185,6 @@ fn spans(
     start: usize,
     len: usize,
     last: bool,
-    html_before: bool,
 ) -> Vec<(usize, usize)> {
     let node = Node {
         read,
@@ -196,7 +192,6 @@ fn spans(
         start,
         len,
         last,
-        html_before,
     };
     let mut found = Vec::new();
     let mut from = 0;
@@ -222,7 +217,6 @@ struct Node<'r> {
     start: usize,
     len: usize,
     last: bool,
-    html_before: bool,
 }
 
 impl Node<'_> {
@@ -233,14 +227,13 @@ impl Node<'_> {
             .checked_sub(1)
             .and_then(|b| read.as_bytes().get(b).copied());
         if before.is_some_and(|b| !b.is_ascii_whitespace() && !b"*_~([".contains(&b))
-            && !(i == 0 && self.html_before)
             || self.brackets.is_some_and(|brackets| brackets.open(at))
         {
             return None;
         }
         let host_start = at + 4;
         let (host, second_label) = host(read.get(host_start..)?);
-        let bare = self.bare(host, host_start, before)?;
+        let bare = self.bare(host, host_start)?;
         if second_label || !bare && host.contains('_') {
             return None;
         }
@@ -265,7 +258,7 @@ impl Node<'_> {
     /// Whether a host of `_` alone, which micromark trails off, leaves `www`
     /// as the domain; `None` where micromark links nothing. It refuses an
     /// empty host only where the block ends right after `www.`.
-    fn bare(&self, host: &str, host_start: usize, before: Option<u8>) -> Option<bool> {
+    fn bare(&self, host: &str, host_start: usize) -> Option<bool> {
         if !host.bytes().all(|b| b == b'_') {
             return Some(false);
         }
@@ -273,8 +266,9 @@ impl Node<'_> {
             .chars()
             .next()
             .is_none_or(char::is_whitespace);
-        let ends = self.last && host_start == self.start + self.len && closes;
-        (before != Some(b'[') && !ends).then_some(true)
+        let whitespace_after = matches!(self.read.as_bytes().get(host_start), Some(b' ' | b'\t'));
+        let ends = self.last && host_start == self.start + self.len && closes && !whitespace_after;
+        (!ends).then_some(true)
     }
 }
 

@@ -23,13 +23,20 @@ const CASES: &[(&str, &str)] = &[
     ("`[` www.foo", "`[` [www.foo](http://www.foo)\n"),
     (
         "<span title=\"[\">www.foo",
-        "`<span title=\"[\">`{=html}[www.foo](http://www.foo)\n",
+        "`<span title=\"[\">`{=html}www.foo\n",
+    ),
+    (
+        "<span title=\"[\"> www.foo",
+        "`<span title=\"[\">`{=html} [www.foo](http://www.foo)\n",
     ),
     (
         "[_foo@bar.com._](https://example.com)",
         "[/foo@bar.com./](https://example.com)\n",
     ),
     ("www. x", "[www](http://www). x\n"),
+    ("www. ", "[www](http://www).\n"),
+    ("www.\t", "[www](http://www).\n"),
+    ("\\[www. x", "[[www](http://www). x\n"),
     ("a www.", "a www.\n"),
     ("\\_bar@x.com\n", "[_bar@x.com](mailto:_bar@x.com)\n"),
     ("a\\-b@c.d", "[a-b@c.d](mailto:a-b@c.d)\n"),
