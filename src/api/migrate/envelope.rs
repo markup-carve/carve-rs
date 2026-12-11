@@ -12,8 +12,12 @@ pub struct TreeEnvelope {
 }
 
 impl TreeEnvelope {
-    pub(super) fn new(value: serde_json::Value, document: crate::api::Document) -> Self {
-        let ast_version = value["astVersion"].as_str().unwrap_or("3.0").to_owned();
+    pub(super) fn new(value: &serde_json::Value, document: crate::api::Document) -> Self {
+        let ast_version = value
+            .get("astVersion")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("3.0")
+            .to_owned();
         let extensions = value
             .get("extensions")
             .and_then(|list| serde_json::from_value(list.clone()).ok());

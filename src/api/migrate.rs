@@ -1189,7 +1189,9 @@ fn migrate_v3(
     let document = Value::Object(old.clone());
     let wrapped = envelope.map(|e| Value::Object(e.clone()));
     let tree = read(&document, wrapped.as_ref())?;
-    let typed_envelope = wrapped.map(|json| TreeEnvelope::new(json, tree.document().clone()));
+    let typed_envelope = wrapped
+        .as_ref()
+        .map(|json| TreeEnvelope::new(json, tree.document().clone()));
     Ok(MigrationResult {
         tree,
         envelope: typed_envelope,
@@ -1232,7 +1234,9 @@ fn migrate_v2(
         .and_then(|value| value.get("document"))
         .unwrap_or(&document);
     let tree = read(document_ref, wrapped.as_ref())?;
-    let typed_envelope = wrapped.map(|json| TreeEnvelope::new(json, tree.document().clone()));
+    let typed_envelope = wrapped
+        .as_ref()
+        .map(|json| TreeEnvelope::new(json, tree.document().clone()));
     Ok(MigrationResult {
         tree,
         envelope: typed_envelope,
@@ -1279,7 +1283,9 @@ fn migrate_legacy(
         .and_then(|value| value.get("document"))
         .unwrap_or(&document);
     let tree = read(document_ref, wrapped.as_ref())?;
-    let typed_envelope = wrapped.map(|json| TreeEnvelope::new(json, tree.document().clone()));
+    let typed_envelope = wrapped
+        .as_ref()
+        .map(|json| TreeEnvelope::new(json, tree.document().clone()));
     Ok(MigrationResult {
         tree,
         envelope: typed_envelope,

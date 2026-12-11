@@ -93,10 +93,10 @@ pub struct MarkdownImportOptions {
 }
 
 impl MarkdownImportOptions {
-    fn into_flat(&self, from: ImportFormat) -> ImportOptions {
+    fn flat_for(&self, from: ImportFormat) -> ImportOptions {
         let mut flat = self.common.clone().into_flat(from);
         flat.math = self.math;
-        flat.dialect = self.dialect.clone();
+        flat.dialect = self.dialect;
         flat.preserve_heading_ids
             .clone_from(&self.preserve_heading_ids);
         flat
@@ -105,7 +105,7 @@ impl MarkdownImportOptions {
 
 impl From<&MarkdownImportOptions> for ImportOptions {
     fn from(options: &MarkdownImportOptions) -> Self {
-        options.into_flat(ImportFormat::Markdown)
+        options.flat_for(ImportFormat::Markdown)
     }
 }
 
@@ -119,7 +119,7 @@ pub struct GfmImportOptions {
 
 impl From<&GfmImportOptions> for ImportOptions {
     fn from(options: &GfmImportOptions) -> Self {
-        options.markdown.into_flat(ImportFormat::Gfm)
+        options.markdown.flat_for(ImportFormat::Gfm)
     }
 }
 
@@ -137,7 +137,7 @@ impl From<&DjotImportOptions> for ImportOptions {
     }
 }
 
-/// Options read by the BBCode importer.
+/// Options read by the `BBCode` importer.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct BbcodeImportOptions {
