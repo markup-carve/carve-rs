@@ -358,7 +358,7 @@ fn set(out: &mut CallOptions, name: &str, v: &Value) -> Result<(), Error> {
 fn enumerated(o: &mut RenderOptions, name: &str, v: &Value) -> Result<(), Error> {
     match name {
         "headingIds" => {
-            o.heading_ids = enum_value(name, v, |s: &str| s.parse::<HeadingIds>().ok())?
+            o.heading_ids = enum_value(name, v, |s: &str| s.parse::<HeadingIds>().ok())?;
         }
         "mode" => o.mode = enum_value(name, v, mode)?,
         "profile" => o.profile = enum_value(name, v, |s: &str| s.parse::<Profile>().ok())?,

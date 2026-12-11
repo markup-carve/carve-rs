@@ -20,7 +20,9 @@ pub(crate) use lint_pass::{
 pub use crate::api::{
     try_migrate_markdown_for_directory, try_migrate_markdown_for_directory_with_destinations,
 };
-pub use options::{ParseOptions, RenderOptions};
+pub use options::RenderOptions;
+#[cfg(carve_internal)]
+pub use options::ParseOptions;
 
 #[cfg(carve_internal)]
 pub use crate::api::incremental::{

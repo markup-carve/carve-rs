@@ -13,7 +13,6 @@ use std::sync::Arc;
 fn rule_setting(state: &Value) -> carve::api::RuleSetting {
     (state.as_str().unwrap_or(""))
         .parse::<carve::api::RuleSetting>()
-        .ok()
         .expect("on or off")
 }
 
@@ -35,7 +34,7 @@ fn options(case: &Value) -> LintOptions {
         options.platforms = platforms
             .iter()
             .filter_map(Value::as_str)
-            .map(|name| name.parse::<carve::api::Platform>().ok().expect("platform"))
+            .map(|name| name.parse::<carve::api::Platform>().expect("platform"))
             .collect();
     }
     if let Some(extensions) = case["options"]["extensions"].as_array() {

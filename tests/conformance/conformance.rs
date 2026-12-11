@@ -83,15 +83,19 @@ fn lint_channel() -> BTreeMap<String, String> {
         .collect()
 }
 
+fn set_labels(labels: &mut carve::api::Labels, v: &Value) {
+    for (key, value) in v.as_object().into_iter().flatten() {
+        if let Some(text) = value.as_str() {
+            labels.set(key, text).expect("label key");
+        }
+    }
+}
+
 /// The options of an entry, by the names of `data/options.json`.
 #[must_use]
 pub fn options(v: &Value, files: Option<&Value>) -> RenderOptions {
     let mut o = RenderOptions::default();
-    for (key, value) in v["labels"].as_object().into_iter().flatten() {
-        if let Some(text) = value.as_str() {
-            o.labels.set(key, text).expect("label key");
-        }
-    }
+    set_labels(&mut o.labels, &v["labels"]);
     o.xref_display = v["xrefDisplay"].as_bool().unwrap_or(false);
     if let Some(h) = v["headingIds"]
         .as_str()

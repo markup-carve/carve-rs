@@ -179,10 +179,7 @@ fn options(fixture: &FixtureOptions) -> ImportOptions {
         Some(false) => Abbreviations::Off,
     };
     if let Some(adapter) = &fixture.adapter {
-        options.adapter = adapter
-            .parse::<ImportAdapter>()
-            .ok()
-            .expect("known adapter");
+        options.adapter = adapter.parse::<ImportAdapter>().expect("known adapter");
     }
     options
 }

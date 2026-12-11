@@ -40,13 +40,21 @@ fn main() -> Result<(), Error> {
         carve.write_to("html", &tree, &o)?.output,
         api::render("# T\n\nx", &o)?
     );
-    let layout = api::parse_with_layout("x", &o.parse_options())?.layout.into_value();
+    let layout = api::parse_with_layout("x", &o.parse_options())?
+        .layout
+        .into_value();
     assert_eq!(layout["version"], 2);
     assert_eq!(layout["source"], "x");
     let mut write = api::WriteOptions::default();
     write.layout = Some(api::SourceLayout::from(layout));
-    assert_eq!(carve.write(&api::parse("x", &o.parse_options())?, &write)?, "x\n");
-    let (a, b) = (api::parse("a", &o.parse_options())?, api::parse("b", &o.parse_options())?);
+    assert_eq!(
+        carve.write(&api::parse("x", &o.parse_options())?, &write)?,
+        "x\n"
+    );
+    let (a, b) = (
+        api::parse("a", &o.parse_options())?,
+        api::parse("b", &o.parse_options())?,
+    );
     let patch = api::diff_tree(&a, &b)?;
     let patched = api::apply_patch(&a, &patch, &api::PatchOptions::default())?;
     assert_eq!(api::encode_tree(&patched), api::encode_tree(&b));
