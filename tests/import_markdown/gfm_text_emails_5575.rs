@@ -36,6 +36,9 @@ const CASES: &[(&str, &str)] = &[
     ("www. x", "[www](http://www). x\n"),
     ("www. ", "[www](http://www).\n"),
     ("www.\t", "[www](http://www).\n"),
+    ("# www. ", "= www.\n"),
+    ("# www.\t", "= www.\n"),
+    ("| www. |\n|---|", "|= www. |\n"),
     ("\\[www. x", "[[www](http://www). x\n"),
     ("a www.", "a www.\n"),
     ("\\_bar@x.com\n", "[_bar@x.com](mailto:_bar@x.com)\n"),
@@ -113,4 +116,22 @@ fn text_runs_link_as_cmark_gfm_reads_them() {
     for (source, expected) in CASES {
         assert_eq!(import(source), *expected, "{source:?}");
     }
+}
+
+#[test]
+fn uncalled_note_assesses_the_recovered_email_link() {
+    let response: Value = serde_json::from_str(&call(
+        &json!({"call": "importDocument", "from": "gfm", "source": "[^a]: [x a@b.c\n"}).to_string(),
+    ))
+    .unwrap();
+    assert!(
+        response["ok"]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(
+                |diagnostic| diagnostic["code"] == "markdown-literal-autolink"
+                    && diagnostic["sourceLine"] == 1
+            )
+    );
 }

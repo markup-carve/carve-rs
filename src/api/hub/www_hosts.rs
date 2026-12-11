@@ -67,7 +67,20 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
             }
         }
         let state = context.and_then(|context| brackets.get(&std::ptr::from_ref(context)));
-        let spans = spans(read, state, start, raw.len(), ends_block(node));
+        let trimmed_context = context.is_some_and(|context| {
+            matches!(
+                context.data.borrow().value,
+                NodeValue::Heading(_) | NodeValue::TableCell
+            )
+        });
+        let spans = spans(
+            read,
+            state,
+            start,
+            raw.len(),
+            ends_block(node),
+            trimmed_context,
+        );
         if !spans.is_empty() {
             let escaped_prefix = read[..start]
                 .bytes()
@@ -185,6 +198,7 @@ fn spans(
     start: usize,
     len: usize,
     last: bool,
+    trimmed_context: bool,
 ) -> Vec<(usize, usize)> {
     let node = Node {
         read,
@@ -192,6 +206,7 @@ fn spans(
         start,
         len,
         last,
+        trimmed_context,
     };
     let mut found = Vec::new();
     let mut from = 0;
@@ -217,6 +232,7 @@ struct Node<'r> {
     start: usize,
     len: usize,
     last: bool,
+    trimmed_context: bool,
 }
 
 impl Node<'_> {
@@ -267,7 +283,10 @@ impl Node<'_> {
             .next()
             .is_none_or(char::is_whitespace);
         let whitespace_after = matches!(self.read.as_bytes().get(host_start), Some(b' ' | b'\t'));
-        let ends = self.last && host_start == self.start + self.len && closes && !whitespace_after;
+        let ends = self.last
+            && host_start == self.start + self.len
+            && closes
+            && (self.trimmed_context || !whitespace_after);
         (!ends).then_some(true)
     }
 }

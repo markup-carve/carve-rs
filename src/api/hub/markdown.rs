@@ -94,8 +94,9 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
         ));
     }
     repair_read(&arena, root, read, &options, gfm);
+    let email_keys = reread.email_keys();
     if gfm {
-        text_emails::link(&arena, root, read, &reread.email_keys());
+        text_emails::link(&arena, root, read, &email_keys);
     }
     let shields = mapped_shields(input, read, &shields);
     drop_repeated_notes(root);
@@ -110,7 +111,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
         }
     }
     let noted = if gfm {
-        uncalled_notes(&arena, root, read, &options)
+        uncalled_notes(&arena, root, read, &options, &email_keys)
     } else {
         None
     };
@@ -127,7 +128,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
         let trees = noted.map_or_else(
             || {
                 let mut trees = vec![root];
-                trees.extend(repeated_notes(&arena, root, read, &options));
+                trees.extend(repeated_notes(&arena, root, read, &options, &email_keys));
                 trees
             },
             |noted| vec![noted],
@@ -250,6 +251,7 @@ pub(super) fn uncalled_notes<'a>(
     root: comrak::nodes::Node<'a>,
     read: &str,
     options: &comrak::Options<'_>,
+    email_keys: &[(&str, u8)],
 ) -> Option<comrak::nodes::Node<'a>> {
     if !read.contains("[^") || !read.contains("]:") {
         return None;
@@ -264,7 +266,7 @@ pub(super) fn uncalled_notes<'a>(
     note_definition_labels(read, root)
         .into_iter()
         .any(|(start, end)| !present.contains(&label_fold(&read[start..end])))
-        .then(|| note_read(arena, read, options))
+        .then(|| note_read(arena, read, options, email_keys))
 }
 
 /// A GFM read that leaves every note definition in place, repaired as the import read is.
@@ -272,11 +274,13 @@ fn note_read<'a>(
     arena: &'a comrak::Arena<'a>,
     read: &str,
     options: &comrak::Options<'_>,
+    email_keys: &[(&str, u8)],
 ) -> comrak::nodes::Node<'a> {
     let mut options = options.clone();
     options.parse.leave_footnote_definitions = true;
     let noted = comrak::parse_document(arena, read, &options);
     repair_read(arena, noted, read, &options, true);
+    text_emails::link(arena, noted, read, email_keys);
     reference_tasks(noted, read, true);
     noted
 }
@@ -288,6 +292,7 @@ fn repeated_notes<'a>(
     root: comrak::nodes::Node<'a>,
     read: &str,
     options: &comrak::Options<'_>,
+    email_keys: &[(&str, u8)],
 ) -> Vec<comrak::nodes::Node<'a>> {
     use comrak::nodes::NodeValue;
     if !read.contains("[^") || !read.contains("]:") {
@@ -312,7 +317,7 @@ fn repeated_notes<'a>(
         .filter(|&n| is_note(n))
         .map(start)
         .collect();
-    let noted = note_read(arena, read, options);
+    let noted = note_read(arena, read, options, email_keys);
     // A dropped definition is assessed on its own, without the definitions in it that
     // `root` keeps; one inside a kept definition is a dropped root of its own.
     let dropped: Vec<_> = noted
