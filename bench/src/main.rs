@@ -300,7 +300,8 @@ fn boundary(paths: &[String], rounds: u64, ms: u64) {
         let render = || carve::render(src, &opts).len();
         let parse = || carve::api::parse(src.as_str(), &opts.parse_options()).map_or(0, |_| 1);
         let encode = || {
-            carve::api::parse(src.as_str(), &opts.parse_options()).map_or(0, |t| carve::api::encode_tree(&t).len())
+            carve::api::parse(src.as_str(), &opts.parse_options())
+                .map_or(0, |t| carve::api::encode_tree(&t).len())
         };
         let call = || carve::api::json::call(&request).len();
         println!(
