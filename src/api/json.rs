@@ -82,19 +82,11 @@ fn call_in(request: &str, includes: Option<Includes>) -> String {
 
 /// The deepest nesting of JSON text, counted no further than `cap + 1`.
 fn json_depth(bytes: &[u8], cap: usize) -> usize {
-    let (mut depth, mut max, mut in_string, mut escaped) = (0usize, 0usize, false, false);
-    for &b in bytes {
-        if in_string {
-            match (escaped, b) {
-                (true, _) => escaped = false,
-                (false, b'\\') => escaped = true,
-                (false, b'"') => in_string = false,
-                _ => {}
-            }
-            continue;
-        }
+    let (mut depth, mut max, mut at) = (0usize, 0usize, 0usize);
+    while let Some(&b) = bytes.get(at) {
+        at += 1;
         match b {
-            b'"' => in_string = true,
+            b'"' => at = string_end(bytes, at),
             b'[' | b'{' => {
                 depth += 1;
                 if depth > max {
@@ -109,6 +101,21 @@ fn json_depth(bytes: &[u8], cap: usize) -> usize {
         }
     }
     max
+}
+
+/// The index behind the closing quote of a string whose content starts at `at`.
+fn string_end(bytes: &[u8], mut at: usize) -> usize {
+    while let Some(found) = bytes
+        .get(at..)
+        .and_then(|rest| memchr::memchr2(b'"', b'\\', rest))
+    {
+        at += found;
+        if bytes.get(at) == Some(&b'"') {
+            return at + 1;
+        }
+        at += 2;
+    }
+    bytes.len()
 }
 
 fn call_read(request: &str, includes: Option<Includes>) -> String {

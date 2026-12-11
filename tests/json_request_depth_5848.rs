@@ -141,3 +141,16 @@ fn the_other_json_text_entry_points_refuse_an_excess() {
     assert!(JsonPatch::from_json(&deep).is_err());
     assert!(SourceLayout::from_json(&deep).is_err());
 }
+
+#[test]
+fn brackets_inside_strings_do_not_count() {
+    for source in [
+        "[".repeat(100_000),
+        format!("\"\\{}", "{".repeat(100_000)),
+        format!("\\{}", "[".repeat(100_000)),
+    ] {
+        let request = json!({"call": "parse", "source": source}).to_string();
+        let out = call(&request);
+        assert!(!is_too_deep(&out), "{}", &out[..out.len().min(200)]);
+    }
+}
