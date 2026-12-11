@@ -24,18 +24,8 @@ pub(super) fn restore_djot_notes(children: &mut Vec<Value>, sink: &Sink) -> Vec<
         let Some(&ordinal) = sink.djot_numbers.get(label) else {
             continue;
         };
-        // The HTML renderer may emit a nested, unreferenced definition before
-        // its outer definition. Prefer its authored key over renderer order.
-        let by_key = notes.iter().position(|candidate| {
-            candidate
-                .as_ref()
-                .and_then(|note| note.get("key"))
-                .and_then(Value::as_str)
-                == Some(label.as_str())
-        });
-        if let Some(note) = notes
-            .get_mut(by_key.unwrap_or_else(|| ordinal.saturating_sub(1)))
-            .and_then(Option::take)
+        let note_index = note_index(&notes, label, ordinal, sink);
+        if let Some(note) = notes.get_mut(note_index).and_then(Option::take)
             && let Some(slot) = slots.get_mut(
                 authored
                     .get(index)
@@ -62,6 +52,29 @@ pub(super) fn restore_djot_notes(children: &mut Vec<Value>, sink: &Sink) -> Vec<
     *children = placed.children;
     comment_empty_djot_notes(children);
     placed.scopes
+}
+
+fn note_index(notes: &[Option<Value>], label: &str, ordinal: usize, sink: &Sink) -> usize {
+    // The renderer may emit an unreferenced definition after a synthesized
+    // undefined note. Match its key or the calls in its body before numbering.
+    notes
+        .iter()
+        .position(|candidate| {
+            candidate
+                .as_ref()
+                .and_then(|note| note.get("key"))
+                .and_then(Value::as_str)
+                == Some(label)
+        })
+        .or_else(|| {
+            let attrs = sink.djot_note_attrs.as_ref()?;
+            notes.iter().position(|candidate| {
+                candidate.as_ref().is_some_and(|note| {
+                    attrs.note_contains_body_ref(note, label, &sink.djot_numbers)
+                })
+            })
+        })
+        .unwrap_or_else(|| ordinal.saturating_sub(1))
 }
 
 struct SplitNotes {

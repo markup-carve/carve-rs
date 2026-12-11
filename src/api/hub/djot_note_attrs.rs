@@ -149,6 +149,22 @@ pub(super) fn capture(input: &str, events: &[Event<'_>]) -> Option<NoteAttrs> {
 }
 
 impl NoteAttrs {
+    pub(super) fn body_has_ref(
+        &self,
+        body: &str,
+        key: &str,
+        numbers: &HashMap<String, usize>,
+    ) -> bool {
+        let folded = crate::chars::fold_label(key);
+        self.by_label.keys().any(|(label, scope)| {
+            scope.as_deref() == Some(body)
+                && (label == &folded
+                    || numbers
+                        .get(label)
+                        .is_some_and(|number| key == number.to_string()))
+        })
+    }
+
     pub(super) fn restore(
         &self,
         tree: &mut Value,
@@ -157,19 +173,11 @@ impl NoteAttrs {
     ) {
         let mut keys = Vec::new();
         note_keys(tree, &mut keys);
-        let body_keys: Vec<String> = tree
-            .get("children")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter(|node| node.get("type").and_then(Value::as_str) == Some("footnote"))
-            .filter_map(|node| node.get("key").and_then(Value::as_str))
-            .map(crate::chars::fold_label)
-            .collect();
+        let assignments = self.assign_bodies(tree, scopes, numbers);
         Restore {
             notes: self,
             respelled: self.respelled(&keys),
-            assignments: self.assign_bodies(&body_keys, scopes, numbers),
+            assignments,
             next_body: 0,
             used: HashMap::new(),
         }
@@ -178,10 +186,22 @@ impl NoteAttrs {
 
     fn assign_bodies(
         &self,
-        keys: &[String],
+        tree: &Value,
         scopes: &[Option<String>],
         numbers: &HashMap<String, usize>,
     ) -> Vec<Option<String>> {
+        let nodes: Vec<&Value> = tree
+            .get("children")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|node| node.get("type").and_then(Value::as_str) == Some("footnote"))
+            .collect();
+        let keys: Vec<String> = nodes
+            .iter()
+            .filter_map(|node| node.get("key").and_then(Value::as_str))
+            .map(crate::chars::fold_label)
+            .collect();
         let numbered: HashMap<String, String> = numbers
             .iter()
             .filter(|(label, _)| self.body_labels.contains(*label))
@@ -190,6 +210,20 @@ impl NoteAttrs {
         let mut assigned = scopes.to_vec();
         assigned.resize(keys.len(), None);
         let mut used: HashSet<String> = assigned.iter().flatten().cloned().collect();
+        for (node, slot) in nodes.iter().zip(&mut assigned) {
+            if slot.is_none() {
+                *slot = self
+                    .bodies
+                    .iter()
+                    .find(|body| {
+                        !used.contains(*body) && self.note_contains_body_ref(node, body, numbers)
+                    })
+                    .cloned();
+                if let Some(label) = slot {
+                    used.insert(label.clone());
+                }
+            }
+        }
         for (key, slot) in keys.iter().zip(&mut assigned) {
             if slot.is_none() {
                 *slot = numbered
@@ -208,6 +242,30 @@ impl NoteAttrs {
             }
         }
         assigned
+    }
+
+    pub(super) fn note_contains_body_ref(
+        &self,
+        value: &Value,
+        body: &str,
+        numbers: &HashMap<String, usize>,
+    ) -> bool {
+        match value {
+            Value::Array(children) => children
+                .iter()
+                .any(|child| self.note_contains_body_ref(child, body, numbers)),
+            Value::Object(node) => {
+                (node.get("type").and_then(Value::as_str) == Some("footnote_ref")
+                    && node
+                        .get("key")
+                        .and_then(Value::as_str)
+                        .is_some_and(|key| self.body_has_ref(body, key, numbers)))
+                    || node
+                        .values()
+                        .any(|child| self.note_contains_body_ref(child, body, numbers))
+            }
+            _ => false,
+        }
     }
 
     /// A key no label spells is a respelled label: the unmatched keys and labels pair
