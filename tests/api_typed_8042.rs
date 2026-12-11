@@ -114,3 +114,26 @@ fn target_options_select_the_target_and_preserve_shared_settings() {
             .output,
     );
 }
+
+#[test]
+fn typed_layout_covers_one_thousand_authored_shapes() {
+    for index in 0..1000 {
+        let level = "=".repeat(index % 6 + 1);
+        let source = match index % 4 {
+            0 => format!("{level} Title {index}\n\nBody {index}\n"),
+            1 => format!("{level} Title {index}\n\n* item {index}\n"),
+            2 => format!("> quoted {index}\n\n{level} Title {index}\n"),
+            _ => format!("{level} Title {index}\n\n|= A |= B |\n| {index} | value |\n"),
+        };
+        let parsed = api::parse_with_layout(&source, &ParseOptions::default())
+            .expect("generated authored source parses");
+        let record = parsed.layout.record().expect("layout has typed record");
+        assert_eq!(record.source, source, "case {index}");
+        assert_eq!(record.version, 2, "case {index}");
+        assert_eq!(
+            serde_json::to_value(record).expect("typed record serializes"),
+            *parsed.layout.as_value(),
+            "case {index}"
+        );
+    }
+}

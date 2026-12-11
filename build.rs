@@ -241,7 +241,7 @@ fn gen_standard_extensions(catalog: &Value) -> String {
     for (variant, name) in &names {
         let _ = writeln!(code, "            Self::{variant} => {name:?},");
     }
-    code.push_str("        }\n    }\n}\nimpl std::str::FromStr for StandardExtension {\n    type Err = crate::api::Error;\n    fn from_str(name: &str) -> Result<Self, Self::Err> {\n        match name {\n");
+    code.push_str("        }\n    }\n}\nimpl AsRef<str> for StandardExtension {\n    fn as_ref(&self) -> &str {\n        self.as_str()\n    }\n}\nimpl std::str::FromStr for StandardExtension {\n    type Err = crate::api::Error;\n    fn from_str(name: &str) -> Result<Self, Self::Err> {\n        match name {\n");
     for (variant, name) in &names {
         let _ = writeln!(code, "            {name:?} => Ok(Self::{variant}),");
     }

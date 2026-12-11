@@ -102,18 +102,12 @@ impl Carve {
     /// # Errors
     ///
     /// [`Error::Option`] for a name this engine has no standard extension for.
-    pub fn enable_standard<N>(
+    pub fn enable_standard(
         &mut self,
-        name: N,
+        name: impl AsRef<str>,
         options: impl Into<StandardOptions>,
-    ) -> Result<(), Error>
-    where
-        N: TryInto<super::StandardExtension>,
-        N::Error: std::fmt::Display,
-    {
-        let name = name
-            .try_into()
-            .map_err(|error| Error::option("extensions", error.to_string()))?;
+    ) -> Result<(), Error> {
+        let name: super::StandardExtension = name.as_ref().parse()?;
         let name = name.as_str();
         let StandardOptions {
             renderer,
