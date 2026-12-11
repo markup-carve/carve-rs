@@ -4,11 +4,12 @@
 //! imported note references, per label in source order.
 
 use crate::import::value::{Map, Value};
-use crate::jotdown::{Attributes, Container, Event};
+use crate::jotdown::{AttributeKind, Attributes, Container, Event};
 use std::collections::{HashMap, HashSet};
 
 /// The keys the generated note markup owns; the importer drops them from the HTML.
-const GENERATED_KEYS: [&str; 3] = ["role", "href", "data-footnote-ref"];
+const CALL_MARKER: &str = "data-carve-note-call";
+const GENERATED_KEYS: [&str; 4] = ["role", "href", "data-footnote-ref", CALL_MARKER];
 
 #[derive(Clone, Default)]
 struct Authored {
@@ -19,6 +20,7 @@ struct Authored {
 #[derive(Default)]
 pub(crate) struct NoteAttrs {
     by_label: HashMap<(String, Option<String>), Vec<Authored>>,
+    marked: HashMap<String, Authored>,
     /// Definition-only calls to one label can be restored in authored order.
     global: HashMap<String, Vec<Authored>>,
     /// Each label once, in the order of its first call.
@@ -52,6 +54,7 @@ struct Call {
     label: String,
     authored: Authored,
     body: Option<usize>,
+    event_index: usize,
 }
 
 /// The note calls of the Djot events, in source order.
@@ -69,7 +72,7 @@ impl Calls {
         let mut calls = Self::default();
         let mut image_depth = 0usize;
         let mut open: Vec<usize> = Vec::new();
-        for event in events {
+        for (event_index, event) in events.iter().enumerate() {
             match event {
                 Event::Start(Container::Image(..), _) => image_depth += 1,
                 Event::End(Container::Image(..)) => image_depth = image_depth.saturating_sub(1),
@@ -87,6 +90,7 @@ impl Calls {
                         label: crate::chars::fold_label(label),
                         authored: Authored::read(attrs),
                         body: open.last().copied(),
+                        event_index,
                     });
                 }
                 _ => {}
@@ -103,29 +107,30 @@ impl Calls {
         })
     }
 
-    fn definition_only(&self, kept: &[bool]) -> HashSet<String> {
-        let mut bodies: HashMap<&str, HashSet<usize>> = HashMap::new();
-        let mut in_flow = HashSet::new();
+    fn call_modes(&self, kept: &[bool]) -> (HashSet<String>, HashSet<String>) {
+        let mut scopes: HashMap<&str, HashSet<Option<usize>>> = HashMap::new();
         for (call, keep) in self.entries.iter().zip(kept) {
             if *keep {
-                if let Some(body) = call.body {
-                    bodies.entry(&call.label).or_default().insert(body);
-                } else {
-                    in_flow.insert(call.label.as_str());
+                scopes.entry(&call.label).or_default().insert(call.body);
+            }
+        }
+        let mut multi = HashSet::new();
+        let mut definition_only = HashSet::new();
+        for (label, owners) in scopes {
+            if owners.len() > 1 {
+                multi.insert(label.to_owned());
+                if !owners.contains(&None) {
+                    definition_only.insert(label.to_owned());
                 }
             }
         }
-        bodies
-            .into_iter()
-            .filter(|(label, scopes)| scopes.len() > 1 && !in_flow.contains(label))
-            .map(|(label, _)| label.to_owned())
-            .collect()
+        (multi, definition_only)
     }
 }
 
 /// The authored attributes of each note call outside image descriptions, whose
 /// calls become text, and outside definitions a later one replaced.
-pub(super) fn capture(input: &str, events: &[Event<'_>]) -> Option<NoteAttrs> {
+pub(super) fn capture(input: &str, events: &mut [Event<'_>], marker: &str) -> Option<NoteAttrs> {
     if !input.contains("[^") || !input.contains('{') {
         return None;
     }
@@ -145,7 +150,7 @@ pub(super) fn capture(input: &str, events: &[Event<'_>]) -> Option<NoteAttrs> {
         .iter()
         .map(|call| calls.is_kept(call))
         .collect();
-    let definition_only = calls.definition_only(&kept);
+    let (multi, definition_only) = calls.call_modes(&kept);
     let mut notes = NoteAttrs {
         body_labels: bodies.iter().cloned().collect(),
         bodies,
@@ -153,22 +158,14 @@ pub(super) fn capture(input: &str, events: &[Event<'_>]) -> Option<NoteAttrs> {
     };
     for (call, kept) in calls.entries.into_iter().zip(kept) {
         if kept {
-            if definition_only.contains(&call.label) {
-                notes
-                    .global
-                    .entry(call.label.clone())
-                    .or_default()
-                    .push(call.authored.clone());
-            }
-            if notes.labels_seen.insert(call.label.clone()) {
-                notes.labels.push(call.label.clone());
-            }
-            let body = call.body.and_then(|index| calls.bodies.get(index).cloned());
-            notes
-                .by_label
-                .entry((call.label, body))
-                .or_default()
-                .push(call.authored);
+            notes.capture_call(
+                call,
+                &calls.bodies,
+                events,
+                marker,
+                &multi,
+                &definition_only,
+            );
         }
     }
     if notes.by_label.is_empty() {
@@ -178,6 +175,43 @@ pub(super) fn capture(input: &str, events: &[Event<'_>]) -> Option<NoteAttrs> {
 }
 
 impl NoteAttrs {
+    fn capture_call(
+        &mut self,
+        call: Call,
+        bodies: &[String],
+        events: &mut [Event<'_>],
+        marker: &str,
+        multi: &HashSet<String>,
+        definition_only: &HashSet<String>,
+    ) {
+        if call.body.is_some() || multi.contains(&call.label) {
+            let id = format!("{marker}{}", call.event_index);
+            if let Some(Event::FootnoteReference(_, attrs)) = events.get_mut(call.event_index) {
+                attrs.push((
+                    AttributeKind::Pair {
+                        key: CALL_MARKER.into(),
+                    },
+                    id.clone().into(),
+                ));
+                self.marked.insert(id, call.authored.clone());
+            }
+        }
+        if definition_only.contains(&call.label) {
+            self.global
+                .entry(call.label.clone())
+                .or_default()
+                .push(call.authored.clone());
+        }
+        if self.labels_seen.insert(call.label.clone()) {
+            self.labels.push(call.label.clone());
+        }
+        let body = call.body.and_then(|index| bodies.get(index).cloned());
+        self.by_label
+            .entry((call.label, body))
+            .or_default()
+            .push(call.authored);
+    }
+
     pub(super) fn restore(
         &self,
         tree: &mut Value,
@@ -400,7 +434,13 @@ impl Restore<'_> {
         let Some(key) = node.get("key").and_then(Value::as_str).map(str::to_owned) else {
             return;
         };
-        let Some(authored) = self.next_authored(&key, body) else {
+        let marker = take_marker(node, &self.notes.marked);
+        let authored = if let Some(marker) = marker {
+            self.notes.marked.get(&marker)
+        } else {
+            self.next_authored(&key, body)
+        };
+        let Some(authored) = authored else {
             return;
         };
         let attrs = node.get("attrs").and_then(Value::as_object);
@@ -427,6 +467,22 @@ impl Restore<'_> {
             attrs.insert("keyValues".into(), Value::Array(pairs));
         }
     }
+}
+
+fn take_marker(node: &mut Map, marked: &HashMap<String, Authored>) -> Option<String> {
+    let attrs = node.get_mut("attrs")?.as_object_mut()?;
+    let pairs = attrs.get_mut("keyValues")?.as_array_mut()?;
+    let index = pairs.iter().position(|pair| {
+        matches!(pair.as_array().map(Vec::as_slice),
+            Some([Value::String(key), Value::String(value)])
+                if key == CALL_MARKER && marked.contains_key(value.as_ref()))
+    })?;
+    let marker = pairs.get(index)?.as_array()?.get(1)?.as_str()?.to_owned();
+    pairs.remove(index);
+    if pairs.is_empty() {
+        attrs.remove("keyValues");
+    }
+    Some(marker)
 }
 
 fn existing_pairs(attrs: Option<&Map>) -> Vec<(String, String)> {

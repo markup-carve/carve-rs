@@ -78,12 +78,49 @@ fn shared_call_labels_do_not_identify_definition_bodies() {
 
 #[test]
 fn indented_definition_with_shared_call_keeps_source_roles() {
-    let input = "[^a]: [^m]{role=one}\n\n  [^a %% b]: [^m]{role=two}\n\n[^m]: note\n";
+    let input = "[^a]: A [^m]{role=one}\n\n  [^a %% b]: B [^m]{role=two}\n\n[^m]: note\n";
     let imported = Carve::new()
         .import_document(input, &ImportOptions::new(ImportFormat::Djot))
         .expect("Djot import succeeds");
     assert_eq!(
         imported.source,
-        "[^1]: [^m]{role=one}\n\n[^a]: [^m]{role=two}\n\n[^m]: note\n"
+        "[^1]: B [^m]{role=two}\n\n[^a]: A [^m]{role=one}\n\n[^m]: note\n"
     );
+}
+
+#[test]
+fn flow_and_nested_definitions_keep_each_call_identity() {
+    let input =
+        "F[^m]{role=F}\n\n[^a %% b]: A [^m]{role=A}\n\n  [^b]: B [^m]{role=B}\n\n[^m]: note\n";
+    let imported = Carve::new()
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
+        .expect("Djot import succeeds");
+    assert_eq!(
+        imported.source,
+        "F[^m]{role=F}\n\n[^b]: B [^m]{role=B}\n\n[^3]: A [^m]{role=A}\n\n[^m]: note\n"
+    );
+}
+
+#[test]
+fn different_nested_call_labels_keep_their_attributes() {
+    let input = "[^a %% b]: A [^m]{role=A}\n\n  [^a]: B [^n]{role=B}\n\n[^m]: note\n\n[^n]: note\n";
+    let imported = Carve::new()
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
+        .expect("Djot import succeeds");
+    assert_eq!(
+        imported.source,
+        "[^a]: B [^n]{role=B}\n\n[^3]: A [^m]{role=A}\n\n[^m]: note\n\n[^n]: note\n"
+    );
+}
+
+#[test]
+fn authored_attribute_with_marker_name_survives() {
+    let input = "- [^n]: [^m]{data-carve-note-call=auth role=inside}\n- after[^m]{role=outside}\n\n[^m]: note\n";
+    let imported = Carve::new()
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
+        .expect("Djot import succeeds");
+    assert!(imported.source.contains("data-carve-note-call=auth"));
+    assert!(imported.source.contains("role=inside"));
+    assert!(imported.source.contains("role=outside"));
+    assert!(imported.diagnostics.is_empty());
 }

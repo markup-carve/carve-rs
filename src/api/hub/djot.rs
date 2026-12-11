@@ -347,7 +347,7 @@ fn render_djot_html(
 ) -> String {
     events = mark_trailing_breaks(events, input, sink);
     sink.djot_heading_refs = djot_heading_refs::mark(&mut events, input);
-    sink.djot_note_attrs = djot_note_attrs::capture(input, &events);
+    sink.djot_note_attrs = djot_note_attrs::capture(input, &mut events, &sink.djot_note_marker);
     encode_djot_destinations(&mut events);
     let marker = crate::jotdown::html::nested_link_marker(input);
     let html = render_djot_events(events, sink, has_section_carrier, has_image, &marker);
