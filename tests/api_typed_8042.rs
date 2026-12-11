@@ -56,6 +56,12 @@ fn closed_names_and_migrated_envelope_are_typed() {
         );
         assert!(api::Carve::new().write(&tree, &options).is_ok());
     }
+    let formatting = api::FormatOptions::default().with_writer_extensions([WriterExtension::Tab]);
+    assert_eq!(
+        formatting.writer_extensions().expect("formatter names"),
+        vec![WriterExtension::Tab]
+    );
+    assert!(api::Carve::new().format("= Title\n", &formatting).is_ok());
     let paragraph: NodeType = "paragraph".parse().expect("valid typed API result");
     assert_eq!(paragraph, NodeType::Paragraph);
     assert_eq!(
