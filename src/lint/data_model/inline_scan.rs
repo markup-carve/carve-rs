@@ -2,9 +2,58 @@
 
 use super::{Range, Records};
 use std::borrow::Cow;
-use std::collections::HashMap;
 
 impl<'a> Records<'a> {
+    /// Bracket pairing also skips parsed attribute values (C2-W-107). This is separate from
+    /// `attribute_scan_text`, whose data field masks only destinations and snippet uses.
+    pub(super) fn bracket_value_masks(&self) -> Vec<Vec<(usize, usize)>> {
+        let mut masks = vec![Vec::new(); self.lines.len()];
+        // Attribute-scoped rules may be disabled while the bracket lint remains active.
+        let fallback = if self.attributes.parts.is_empty() {
+            self.formed_attribute_spans()
+        } else {
+            Vec::new()
+        };
+        let spans = self
+            .attributes
+            .parts
+            .iter()
+            .map(|part| (part.start, part.end))
+            .chain(fallback);
+        for (start, end) in spans {
+            let first = self.lines.partition_point(|line| line.end <= start);
+            for (index, line) in self.lines.iter().enumerate().skip(first) {
+                if line.start >= end {
+                    break;
+                }
+                let from = start.max(line.start);
+                let to = end.min(line.end);
+                if from < to {
+                    masks[index].push((from - line.start, to - line.start));
+                }
+            }
+        }
+        for ranges in &mut masks {
+            ranges.sort_unstable();
+        }
+        masks
+    }
+
+    fn formed_attribute_spans(&self) -> Vec<(usize, usize)> {
+        self.ranges
+            .iter()
+            .filter(|range| range.has_attrs)
+            .filter_map(|range| {
+                let text = self.source.get(range.start..range.end)?;
+                text.match_indices('{').find_map(|(at, _)| {
+                    crate::attr::parse_glued(text, at)
+                        .filter(|(_, end)| *end == text.len())
+                        .map(|_| (range.start + at, range.end))
+                })
+            })
+            .collect()
+    }
+
     pub(super) fn attribute_scan_text(&self, index: usize) -> Cow<'a, str> {
         let line = &self.lines[index];
         let masks = &self
@@ -31,11 +80,7 @@ impl<'a> Records<'a> {
                 | "literal_inline" | "math" | "raw_inline" | "snippet_use" | "symbol" => {
                     Some((range.start, range.end))
                 }
-                "link" => self.link_tail(range).map(|from| (from, range.end)),
-                "inline_extension" => self.formed_brace(range).map(|from| (from, range.end)),
-                _ if super::inline_kind(range.kind) && range.kind != "text" => {
-                    self.formed_brace(range).map(|from| (from, range.end))
-                }
+                "link" => self.link_tail(range),
                 _ => None,
             };
             let Some((from, to)) = span.filter(|(from, to)| from < to) else {
@@ -57,89 +102,16 @@ impl<'a> Records<'a> {
         masks
     }
 
-    /// The first `{` of the range whose glued block run (`attr::parse_glued`) ends the range.
-    fn formed_brace(&self, range: &Range<'_>) -> Option<usize> {
-        let text = self.source.get(range.start..range.end)?;
-        let mut runs = GluedRuns::new(self.source, range.end);
-        text.match_indices('{')
-            .map(|(at, _)| range.start + at)
-            .find(|&at| runs.end_from(at) == Some(range.end))
-    }
-
-    fn link_tail(&self, range: &Range<'_>) -> Option<usize> {
+    fn link_tail(&self, range: &Range<'_>) -> Option<(usize, usize)> {
         let text = self.source.get(range.start..range.end)?;
         for (at, _) in text.match_indices("](") {
             let Some(end) = crate::inline::direct_link_tail_end(text, at + 1) else {
                 continue;
             };
-            if end == text.len()
-                || crate::attr::parse_glued(text, end).is_some_and(|(_, last)| last == text.len())
-            {
-                return Some(range.start + at + 2);
+            if end == text.len() || crate::attr::parse_glued(text, end).is_some_and(|(_, last)| last == text.len()) {
+                return Some((range.start + at + 2, range.start + end));
             }
         }
-        self.formed_brace(range)
-    }
-}
-
-/// The ends of glued block runs in one range, each block read once, so a line of glued openers
-/// stays linear (carve#6488): the blocks of `{a=x{a=x…` share one value, read once.
-struct GluedRuns<'s> {
-    source: &'s str,
-    end: usize,
-    /// Where the run of non-empty blocks from a position ends.
-    tails: HashMap<usize, usize>,
-}
-
-impl<'s> GluedRuns<'s> {
-    fn new(source: &'s str, end: usize) -> Self {
-        Self {
-            source,
-            end,
-            tails: HashMap::new(),
-        }
-    }
-
-    /// The end of the run at `at`, as `attr::parse_glued` reads it: an empty first block is the
-    /// whole run, and an empty later block ends it.
-    fn end_from(&mut self, at: usize) -> Option<usize> {
-        match self.block(at)? {
-            (stop, true) => Some(stop),
-            (stop, false) => Some(self.tail(stop)),
-        }
-    }
-
-    fn tail(&mut self, from: usize) -> usize {
-        let mut path = Vec::new();
-        let mut at = from;
-        let stop = loop {
-            if let Some(&known) = self.tails.get(&at) {
-                break known;
-            }
-            match self.block(at) {
-                Some((next, false)) => {
-                    path.push(at);
-                    at = next;
-                }
-                _ => break at,
-            }
-        };
-        for at in path {
-            self.tails.insert(at, stop);
-        }
-        stop
-    }
-
-    /// The end of the block at `at` and whether it is empty.
-    fn block(&self, at: usize) -> Option<(usize, bool)> {
-        let b = self.source.as_bytes();
-        if b.get(at) != Some(&b'{') {
-            return None;
-        }
-        let inner = (at + 1..self.end).find(|&i| b.get(i) != Some(&b' '))?;
-        if b.get(inner) == Some(&b'}') {
-            return Some((inner + 1, true));
-        }
-        crate::lint::data_attrs::block_extent(self.source, at, self.end).map(|stop| (stop, false))
+        None
     }
 }
