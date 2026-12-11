@@ -1,6 +1,7 @@
 //! Bracket scans shared by the Stage B candidate and bounded depth rescue.
 
 use super::super::check::{Check, escape_at};
+use super::super::kinds::KindBlocks;
 use super::super::node::{N, children, id, text};
 use super::super::state::Writer;
 use crate::ast::NodeKind;
@@ -186,11 +187,17 @@ pub(super) fn reaches_entry_cap(group: Arr<'_>) -> bool {
 }
 
 pub(super) fn escape_all_text_brackets<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
+    let blocks = KindBlocks::new(w, group);
+    let mut seen = HashSet::new();
     let mut pending: Vec<_> = group.iter().collect();
     while let Some(node) = pending.pop() {
         if kind(node) == NodeKind::Text {
-            for (at, _) in text(node).match_indices('[') {
-                w.add_escape(node, at);
+            if let Some(block) = blocks.block_of(node)
+                && seen.insert(block)
+            {
+                for (entry, at) in blocks.openers(block, "[") {
+                    w.add_escape(entry, at);
+                }
             }
         } else {
             super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
