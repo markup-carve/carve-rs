@@ -35,3 +35,22 @@ fn numbered_definition_beside_unspellable_one_keeps_each_call() {
     );
     assert!(imported.diagnostics.is_empty());
 }
+
+#[test]
+fn a_terminal_definition_and_an_undefined_note_keep_authored_calls() {
+    for (input, expected) in [
+        (
+            "x[^a]\n\n[^a]: [^a]{role=r}\n",
+            "x[^a]\n\n[^a]: [^a]{role=r}\n",
+        ),
+        (
+            "a[^a]\n\n[^a]: [^b]{role=inside}\n",
+            "a[^a]\n\n[^a]: [^b]{role=inside}\n\n[^b]: %%\n",
+        ),
+    ] {
+        let imported = Carve::new()
+            .import_document(input, &ImportOptions::new(ImportFormat::Djot))
+            .expect("Djot import succeeds");
+        assert_eq!(imported.source, expected);
+    }
+}

@@ -22,6 +22,9 @@ pub(crate) struct NoteAttrs {
     /// Each label once, in the order of its first call.
     labels: Vec<String>,
     labels_seen: HashSet<String>,
+    /// Definition labels kept by the renderer, in authored order.
+    bodies: Vec<String>,
+    body_labels: HashSet<String>,
 }
 
 impl Authored {
@@ -110,6 +113,14 @@ pub(super) fn capture(input: &str, events: &[Event<'_>]) -> Option<NoteAttrs> {
         return None;
     }
     let mut notes = NoteAttrs::default();
+    notes.bodies = calls
+        .bodies
+        .iter()
+        .enumerate()
+        .filter(|(index, label)| calls.kept.get(label.as_str()) == Some(index))
+        .map(|(_, label)| label.clone())
+        .collect();
+    notes.body_labels.extend(notes.bodies.iter().cloned());
     let kept: Vec<bool> = calls
         .entries
         .iter()
@@ -135,23 +146,36 @@ pub(super) fn capture(input: &str, events: &[Event<'_>]) -> Option<NoteAttrs> {
 }
 
 impl NoteAttrs {
-    pub(super) fn restore(&self, tree: &mut Value, positions: &[(String, usize)]) {
+    pub(super) fn restore(&self, tree: &mut Value) {
         let mut keys = Vec::new();
         note_keys(tree, &mut keys);
-        let last: HashMap<_, _> = positions
+        let body_keys = tree
+            .get("children")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|node| node.get("type").and_then(Value::as_str) == Some("footnote"))
+            .filter_map(|node| node.get("key").and_then(Value::as_str));
+        let mut counts = HashMap::<String, usize>::new();
+        for key in body_keys {
+            *counts.entry(crate::chars::fold_label(key)).or_default() += 1;
+        }
+        let stable: HashSet<String> = self
+            .bodies
             .iter()
-            .enumerate()
-            .map(|(index, (label, _))| (label.as_str(), index))
+            .filter(|label| counts.get(*label) == Some(&1))
+            .cloned()
             .collect();
-        let bodies = positions
+        let bodies = self
+            .bodies
             .iter()
-            .enumerate()
-            .filter(|(index, (label, _))| last.get(label.as_str()) == Some(index))
-            .map(|(_, (label, _))| label.clone())
+            .filter(|label| !stable.contains(*label))
+            .cloned()
             .collect();
         Restore {
             notes: self,
             respelled: self.respelled(&keys),
+            stable,
             bodies,
             next_body: 0,
             used: HashMap::new(),
@@ -197,6 +221,7 @@ fn note_keys(value: &Value, keys: &mut Vec<String>) {
 struct Restore<'n> {
     notes: &'n NoteAttrs,
     respelled: HashMap<String, String>,
+    stable: HashSet<String>,
     bodies: Vec<String>,
     next_body: usize,
     used: HashMap<(String, Option<String>), usize>,
@@ -211,9 +236,9 @@ impl Restore<'_> {
                     self.restore_note(node, body);
                 }
                 let own = if node.get("type").and_then(Value::as_str) == Some("footnote") {
-                    let body = self.bodies.get(self.next_body).cloned();
-                    self.next_body += 1;
-                    body
+                    node.get("key")
+                        .and_then(Value::as_str)
+                        .and_then(|key| self.body_for(key))
                 } else {
                     None
                 };
@@ -222,6 +247,23 @@ impl Restore<'_> {
             }
             _ => {}
         }
+    }
+
+    fn body_for(&mut self, key: &str) -> Option<String> {
+        let folded = crate::chars::fold_label(key);
+        if self.stable.contains(&folded) {
+            return Some(folded);
+        }
+        if !key.bytes().all(|byte| byte.is_ascii_digit())
+            && !self.notes.body_labels.contains(&folded)
+        {
+            return None;
+        }
+        let body = self.bodies.get(self.next_body).cloned();
+        if body.is_some() {
+            self.next_body += 1;
+        }
+        body
     }
 
     fn next_authored(&mut self, key: &str, body: Option<&str>) -> Option<&Authored> {
