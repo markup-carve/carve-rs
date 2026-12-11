@@ -285,7 +285,7 @@ pub(crate) fn to_html(input: &str, format: ImportFormat, sink: &mut Sink) -> Res
             if sink.is_djot {
                 sink.djot_note_marker = djot_note_slots::marker(input, &sink.marker);
             }
-            sink.djot_space = djot_space::marker(input);
+            sink.djot_space = djot_space::marker(input, &sink.djot_note_marker);
             let body = if let Some((masked, value)) = djot_frontmatter::extract(input) {
                 sink.frontmatter = Some(("yaml".into(), value));
                 std::borrow::Cow::Owned(masked)

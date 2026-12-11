@@ -136,3 +136,19 @@ fn terminal_note_marker_cannot_match_an_authored_value() {
         "x[^n]{data-carve-note-call=8 role=flow}\n\n[^n]: [^m]{role=inside}\n\n[^m]: %%\n"
     );
 }
+
+#[test]
+fn note_identity_survives_a_space_marker_collision() {
+    let occupied = (0xE000..=0xE0FF)
+        .map(|code| char::from_u32(code).expect("private-use scalar"))
+        .collect::<String>();
+    let input = format!(
+        "{{% QZJX{occupied} %}}\n\n[^a]: A [^m]{{role=one}}\n\n  [^a %% b]: B [^m]{{role=two}}\n\n[^m]: note\n"
+    );
+    let imported = Carve::new()
+        .import_document(&input, &ImportOptions::new(ImportFormat::Djot))
+        .expect("Djot import succeeds");
+    assert!(imported.source.contains("[^m]{role=one}"));
+    assert!(imported.source.contains("[^m]{role=two}"));
+    assert!(!imported.source.contains("data-carve-note-call"));
+}
