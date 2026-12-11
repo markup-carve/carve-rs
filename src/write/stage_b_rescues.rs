@@ -297,7 +297,6 @@ fn kind_rescue<'t>(
     bulk.restore(w, losses, group);
     let mut check = Check::seeded(&seed.kinds);
     escape_kinds(w, &mut check, group);
-    escape_capped_brackets(w, group, seed);
     for (node, at) in check.escapes.iter().chain(&seed.repairs) {
         w.add_escape(*node, *at);
     }
@@ -329,31 +328,6 @@ fn kind_rescue<'t>(
     }
     saved.restore(w, losses, group);
     KindRescue::Failed
-}
-
-/// A capped parse can split the leaf's text between inline nodes. Its reported bracket kind
-/// still reaches every text bracket in that leaf, including those before the cap.
-fn escape_capped_brackets<'t>(w: &mut Writer<'t>, group: Arr<'t>, seed: &RescueSeed<'t>) {
-    if !brackets::reaches_cap(group)
-        || !seed
-            .kinds
-            .iter()
-            .any(|(node, at)| text(*node).as_bytes().get(*at) == Some(&b'['))
-    {
-        return;
-    }
-    let mut pending: Vec<_> = group.iter().collect();
-    while let Some(node) = pending.pop() {
-        if kind(node) == NodeKind::Text {
-            for (at, _) in text(node).match_indices('[') {
-                w.add_escape(node, at);
-            }
-        } else {
-            super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
-                pending.extend(slot.iter());
-            });
-        }
-    }
 }
 
 /// Adds the repairs, forms and kinds a failed rescue parse asks for; false where it asks for nothing the candidate

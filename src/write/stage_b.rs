@@ -158,6 +158,31 @@ impl<'t> StageB<'_, 't, '_> {
         true
     }
 
+    /// A capped parse can split the leaf's bracket text among inline nodes before its reported
+    /// bracket opener. The complete bracket-kind candidate spans those nodes (C2-W-088).
+    fn capped_bracket_candidate(&mut self, bare: &Check<'t>) -> bool {
+        if !brackets::reaches_entry_cap(self.group)
+            || !bare
+                .escapes
+                .iter()
+                .any(|(node, at)| text(*node).as_bytes().get(*at) == Some(&b'['))
+        {
+            return false;
+        }
+        let saved = SavedGroup::new(self.w, self.group);
+        let losses = self.w.sp.losses.len();
+        brackets::escape_all_text_brackets(self.w, self.group);
+        self.write();
+        if self.may_parse() {
+            let _ = self.compare();
+            if self.round.equal {
+                return true;
+            }
+        }
+        saved.restore(self.w, losses, self.group);
+        false
+    }
+
     fn run(&mut self) {
         let start_losses = self.w.sp.losses.len();
         self.write();
@@ -182,6 +207,9 @@ impl<'t> StageB<'_, 't, '_> {
             return;
         };
         if self.round.equal {
+            return;
+        }
+        if self.capped_bracket_candidate(&bare) {
             return;
         }
         if self.first && initial_blank(self.w, self.group, &bare, self.round.last, start_losses) {

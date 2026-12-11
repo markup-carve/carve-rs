@@ -161,6 +161,46 @@ pub(super) fn reaches_cap(group: Arr<'_>) -> bool {
     false
 }
 
+/// A source run can consume the inline cap with alternating text brackets and formed inline
+/// openers. Count both kinds of entries before trying its whole-leaf bracket candidate.
+pub(super) fn reaches_entry_cap(group: Arr<'_>) -> bool {
+    let mut count = 0;
+    let mut pending: Vec<_> = group.iter().collect();
+    while let Some(node) = pending.pop() {
+        if kind(node) == NodeKind::Text {
+            count += text(node).bytes().filter(|&byte| byte == b'[').count();
+        } else {
+            if matches!(kind(node), NodeKind::Strong | NodeKind::Emphasis) {
+                count += 2;
+            } else if super::super::node::is_inline_parent(node) {
+                count += 1;
+            }
+            super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
+                pending.extend(slot.iter());
+            });
+        }
+        if count >= crate::tables::INLINE_DEPTH {
+            return true;
+        }
+    }
+    false
+}
+
+pub(super) fn escape_all_text_brackets<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
+    let mut pending: Vec<_> = group.iter().collect();
+    while let Some(node) = pending.pop() {
+        if kind(node) == NodeKind::Text {
+            for (at, _) in text(node).match_indices('[') {
+                w.add_escape(node, at);
+            }
+        } else {
+            super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
+                pending.extend(slot.iter());
+            });
+        }
+    }
+}
+
 pub(super) fn capped(group: Arr<'_>) -> Vec<(N<'_>, usize)> {
     let mut out = Vec::new();
     let mut pending: Vec<_> = group.iter().collect();
