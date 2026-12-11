@@ -1,4 +1,4 @@
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, ParseOptions, WriteOptions};
 
 fn semantic_tree(tree: &carve::api::Tree) -> serde_json::Value {
     fn strip(value: &mut serde_json::Value) {
@@ -32,7 +32,7 @@ fn nested_link_labels_keep_text_brackets_that_read_back() {
         "[*[[*[x](u)]]](u)\n".to_string(),
         "^*[*[[*^*[*[[*^*[*[[*^*[*x](u)^]]](u)^]]](u)^]]](u)\n".to_string(),
     ] {
-        let tree = carve.parse(&source, &Options::default()).unwrap();
+        let tree = carve.parse(&source, &ParseOptions::default()).unwrap();
         let supplied = carve.write_with_diagnostics(&tree, &opts).unwrap();
         assert_eq!(supplied.source, source);
         assert!(supplied.diagnostics.is_empty());
@@ -45,7 +45,9 @@ fn nested_link_labels_keep_text_brackets_that_read_back() {
             "{source:?}: {:?}",
             written.diagnostics
         );
-        let again = carve.parse(&written.source, &Options::default()).unwrap();
+        let again = carve
+            .parse(&written.source, &ParseOptions::default())
+            .unwrap();
         assert_eq!(
             carve.write(&again, &opts).unwrap(),
             carve.write(&tree, &opts).unwrap()
@@ -72,7 +74,7 @@ fn nested_link_bracket_family_reads_back_without_losses() {
                         body = body.replacen("](u)", "](v)", 1);
                     }
                     let source = format!("{lead}{body}\n");
-                    let original = carve.parse(&source, &Options::default()).unwrap();
+                    let original = carve.parse(&source, &ParseOptions::default()).unwrap();
                     let written = carve
                         .format_with_diagnostics(&source, &carve::api::FormatOptions::default())
                         .unwrap();
@@ -81,7 +83,9 @@ fn nested_link_bracket_family_reads_back_without_losses() {
                         "{source:?}: {:?}",
                         written.diagnostics
                     );
-                    let read_back = carve.parse(&written.source, &Options::default()).unwrap();
+                    let read_back = carve
+                        .parse(&written.source, &ParseOptions::default())
+                        .unwrap();
                     assert_eq!(
                         carve::api::encode_tree(&read_back),
                         carve::api::encode_tree(&original),
@@ -103,7 +107,9 @@ fn a_supplied_nested_link_does_not_claim_an_unread_pair() {
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();
     if written.diagnostics.is_empty() {
-        let parsed = carve.parse(&written.source, &Options::default()).unwrap();
+        let parsed = carve
+            .parse(&written.source, &ParseOptions::default())
+            .unwrap();
         assert_eq!(semantic_tree(&parsed), semantic_tree(&tree));
     }
 }
@@ -112,7 +118,7 @@ fn a_supplied_nested_link_does_not_claim_an_unread_pair() {
 fn unrelated_sibling_repair_does_not_escape_link_brackets() {
     let carve = Carve::new();
     let parsed = carve
-        .parse("[*[[*[x](u)]]](u)\n", &Options::default())
+        .parse("[*[[*[x](u)]]](u)\n", &ParseOptions::default())
         .unwrap();
     let mut value: serde_json::Value =
         serde_json::from_str(&carve::api::encode_tree(&parsed)).unwrap();

@@ -407,8 +407,8 @@ impl Walk<'_> {
         }
         let mut entry = Map::new();
         entry.insert("path".into(), path.into());
-        entry.insert("startByte".into(), byte_start.into());
-        entry.insert("endByte".into(), byte_end.into());
+        entry.insert("startOffset".into(), byte_start.into());
+        entry.insert("endOffset".into(), byte_end.into());
         if required_blanks(ty, frame) {
             entry.insert(
                 "blankLinesBefore".into(),
@@ -763,14 +763,14 @@ impl Walk<'_> {
         }
         let raw = raw_ref_text(self.source, ty, start, end, quotes);
         self.nodes
-            .push(json!({"path":path,"startByte":byte_start,"endByte":byte_end,"rawRef":raw}));
+            .push(json!({"path":path,"startOffset":byte_start,"endOffset":byte_end,"rawRef":raw}));
     }
 
     fn table_rows(&mut self, table: &Value, path: &str, start: usize, end: usize) {
         for entry in table_entries(self.source, &self.tables, V::Json(table), start, end) {
             let row_path = format!("{path}/children/{}/children/{}", entry.group, entry.row);
             let Some(column) = entry.column else {
-                self.nodes.push(json!({"path":row_path,"startByte":entry.start,"endByte":entry.end,"continuationLines":entry.lines}));
+                self.nodes.push(json!({"path":row_path,"startOffset":entry.start,"endOffset":entry.end,"continuationLines":entry.lines}));
                 continue;
             };
             let cell_path = format!("{row_path}/children/{column}");
@@ -789,7 +789,7 @@ impl Walk<'_> {
                 })
                 .collect();
             self.nodes.push(
-                json!({"path":cell_path,"startByte":entry.start,"endByte":entry.end,"wraps":wraps}),
+                json!({"path":cell_path,"startOffset":entry.start,"endOffset":entry.end,"wraps":wraps}),
             );
         }
     }
@@ -1065,7 +1065,7 @@ fn content_facts(
                 .into(),
         );
     } else {
-        entry.insert("continuationStyle".into(), "marker_line".into());
+        entry.insert("continuationStyle".into(), "marker-line".into());
     }
 }
 
@@ -1374,7 +1374,7 @@ fn plus_continuation(
         }
         at = next_line_start(source, at);
     }
-    (!later).then_some("marker_line")
+    (!later).then_some("marker-line")
 }
 
 /// The start of the line after the one holding `at`, past a CRLF or LF.
@@ -1394,7 +1394,7 @@ fn continuation_style(
 ) -> &'static str {
     let first = match source[start..end].find('\n') {
         Some(n) => start + n + 1,
-        None => return "marker_line",
+        None => return "marker-line",
     };
     if has_lazy_paragraph(node, source, first, column, quotes) {
         return "lazy";
@@ -1417,7 +1417,7 @@ fn continuation_style(
             return "indent";
         }
     }
-    if later { "none" } else { "marker_line" }
+    if later { "none" } else { "marker-line" }
 }
 
 fn has_lazy_paragraph(

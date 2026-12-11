@@ -1,6 +1,6 @@
 //! C2-W-138: duplicate IDs identify the authored attribute token.
 
-use carve::Options;
+use carve::RenderOptions;
 use carve::include::{Cause, Includes, Request};
 use std::sync::Arc;
 
@@ -13,7 +13,7 @@ fn duplicate_id_range_skips_equal_text_and_prefixes() {
         ("{id='a b'}\n= A\n\n[x]{id='a b'}\n", 4, 5, 13),
         ("{id=\"a b\"}\n= A\n\n[x]{id=\"a b\"}\n", 4, 5, 13),
     ] {
-        let out = carve::render_with_diagnostics(input, &Options::default());
+        let out = carve::render_with_diagnostics(input, &RenderOptions::default());
         let finding = out
             .diagnostics
             .iter()
@@ -37,14 +37,15 @@ fn duplicate_id_range_skips_equal_text_and_prefixes() {
 fn duplicate_id_in_included_file_uses_its_attribute_range() {
     let source = "{#a}\n= A\n\n[x]{#a}\n";
     let resolver = Arc::new(move |request: &Request<'_>| {
-        if request.path == "a.crv" {
+        (if request.path == "a.crv" {
             Ok((source.as_bytes().to_vec(), "a.crv".to_string()))
         } else {
             Err(Cause::NotFound)
-        }
+        })
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     let options = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.includes = Some(Includes::new(resolver));
         value
     };
@@ -70,7 +71,7 @@ fn duplicate_id_in_included_file_uses_its_attribute_range() {
 #[test]
 fn duplicate_ids_on_a_container_and_its_child_keep_distinct_ranges() {
     let input = "{#a}\n= A\n\n{#a}\n::: note\n[x]{#a}\n:::\n";
-    let out = carve::render_with_diagnostics(input, &Options::default());
+    let out = carve::render_with_diagnostics(input, &RenderOptions::default());
     let found: Vec<_> = out
         .diagnostics
         .iter()
@@ -84,7 +85,7 @@ fn duplicate_ids_on_a_container_and_its_child_keep_distinct_ranges() {
 #[test]
 fn duplicate_footnote_range_skips_escaped_closing_bracket() {
     let input = "[^a\\]:b]: first\n\n[^a\\]:b]: second\n";
-    let out = carve::render_with_diagnostics(input, &Options::default());
+    let out = carve::render_with_diagnostics(input, &RenderOptions::default());
     let finding = out
         .diagnostics
         .iter()

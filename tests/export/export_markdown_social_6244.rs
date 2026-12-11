@@ -1,13 +1,13 @@
 //! carve-php#6244: Markdown export links a mention or a tag that `social` resolves.
 
 use crate::cli_stdin::WriteStdin;
-use carve::api::{self, Error, Options};
+use carve::api::{self, Error, ParseOptions};
 use carve::export::{self, ExportOptions, Target};
 use carve::options::{Profile, Social, SocialResolver, SocialResolvers};
 use std::process::{Command, Stdio};
 
 fn tree(source: &str) -> api::Tree {
-    api::parse(source, &Options::default()).unwrap()
+    api::parse(source, &ParseOptions::default()).unwrap()
 }
 
 fn templates() -> Social {

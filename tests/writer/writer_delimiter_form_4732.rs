@@ -1,7 +1,7 @@
 //! C2-W-069, C2-W-088 (carve-rs#4732): a strong or emphasis whose text starts with its own braced opener keeps the
 //! bare form, as carve-js writes it.
 
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, ParseOptions, WriteOptions};
 
 fn check(source: &str) {
     let carve = Carve::new();
@@ -13,7 +13,7 @@ fn check(source: &str) {
         source,
         "{source:?}"
     );
-    let tree = carve.parse(source, &Options::default()).unwrap();
+    let tree = carve.parse(source, &ParseOptions::default()).unwrap();
     assert_eq!(carve.write(&tree, &options).unwrap(), source, "{source:?}");
 }
 

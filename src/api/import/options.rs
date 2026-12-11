@@ -3,7 +3,7 @@
 use super::super::{Error, ImportFormat};
 #[cfg(carve_internal)]
 use super::Value;
-use std::collections::BTreeMap;
+use crate::option_names::option_names;
 
 /// The editor that wrote the HTML, the option `adapter` (C2-M-102).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -26,6 +26,16 @@ pub enum ImportAdapter {
     GoogleDocs,
 }
 
+option_names!(ImportAdapter, "adapter",
+    Generic => "generic",
+    Tiptap => "tiptap",
+    Prosemirror => "prosemirror",
+    Ckeditor => "ckeditor",
+    Tinymce => "tinymce",
+    Word => "word",
+    GoogleDocs => "google-docs",
+);
+
 impl ImportAdapter {
     /// Every adapter, in the order of `data/import-html.json`'s option row.
     pub const ALL: [Self; 7] = [
@@ -38,26 +48,6 @@ impl ImportAdapter {
         Self::GoogleDocs,
     ];
 
-    /// The option value of the adapter.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Generic => "generic",
-            Self::Tiptap => "tiptap",
-            Self::Prosemirror => "prosemirror",
-            Self::Ckeditor => "ckeditor",
-            Self::Tinymce => "tinymce",
-            Self::Word => "word",
-            Self::GoogleDocs => "google-docs",
-        }
-    }
-
-    /// The adapter an option value names.
-    #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|a| a.name() == name)
-    }
-
     /// C2-M-102: `word` and `google-docs` run the note pass; the others read
     /// the input by the mapping alone.
     pub(crate) const fn runs_note_pass(self) -> bool {
@@ -68,6 +58,7 @@ impl ImportAdapter {
 /// Whether Markdown and GFM import read `*[ABBR]: expansion` as an abbreviation
 /// definition (JSON option `abbreviations`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Abbreviations {
     /// The format's default: on for GFM, off for Markdown (the option left out).
     #[default]
@@ -162,7 +153,7 @@ impl MarkdownDialect {
     }
 }
 
-/// The options of [`import_document`] (C2-M-066, C2-M-082). The input format
+/// The options of [`crate::api::import_document`] (C2-M-066, C2-M-082). The input format
 /// defaults to HTML, and `from` selects Markdown, GFM, or Djot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)] // independent import options
@@ -182,8 +173,8 @@ pub struct ImportOptions {
     pub math: bool,
     /// The `labels` map the HTML was rendered with (C2-M-101): a tabs or
     /// code-group name the render generated from one is not imported as an
-    /// authored name. Keys as for the render option (C2-H-125). HTML only.
-    pub labels: BTreeMap<String, String>,
+    /// authored name; `None` reads the defaults (C2-H-125). HTML only.
+    pub labels: Option<crate::labels::Labels>,
     /// Render-loss codes omitted from the import record (C2-H-204).
     pub allow_losses: Vec<crate::api::DiagnosticCode>,
     /// Maximum loss entries retained in the import record (C2-H-205).
@@ -209,7 +200,7 @@ impl Default for ImportOptions {
             adapter: ImportAdapter::default(),
             list_table: false,
             math: false,
-            labels: BTreeMap::new(),
+            labels: None,
             allow_losses: Vec::new(),
             max_losses: LossOptions::default().max_losses,
             max_nodes: None,
@@ -222,6 +213,7 @@ impl Default for ImportOptions {
 
 impl ImportOptions {
     /// The default options for an input in `from`.
+    #[cfg(carve_internal)]
     #[must_use]
     pub fn new(from: ImportFormat) -> Self {
         Self {
@@ -283,13 +275,13 @@ impl ImportOptions {
                     *self.switch(name) = on;
                 }
             }
-            "labels" => self.labels = labels_from_json(value)?,
+            "labels" => self.labels = Some(labels_from_json(value)?),
             "allowLosses" => self.allow_losses = super::super::options::loss_codes(value)?,
             "maxLosses" | "maxNodes" | "maxDepth" => self.read_count(name, value)?,
             "adapter" => {
                 self.adapter = value
                     .as_str()
-                    .and_then(ImportAdapter::from_name)
+                    .and_then(|s: &str| s.parse::<ImportAdapter>().ok())
                     .ok_or_else(|| Error::option(name, format!("unknown value {value}")))?;
             }
             _ => return Err(Error::unknown_option(name, "unknown option")),
@@ -380,18 +372,19 @@ fn lone_cr_to_lf(input: &str) -> String {
 }
 
 #[cfg(carve_internal)]
-fn labels_from_json(v: &Value) -> Result<BTreeMap<String, String>, Error> {
+fn labels_from_json(v: &Value) -> Result<crate::labels::Labels, Error> {
     let Some(map) = v.as_object() else {
         return Err(Error::option("labels", "not an object"));
     };
-    // C2-M-101: a key the importer does not read is ignored, as in carve-js.
-    map.iter()
-        .map(|(k, text)| {
-            text.as_str()
-                .map(|t| (k.clone(), t.to_owned()))
-                .ok_or_else(|| Error::option("labels", format!("{k} is not a string")))
-        })
-        .collect()
+    let mut labels = crate::labels::Labels::default();
+    for (k, text) in map {
+        let text = text
+            .as_str()
+            .ok_or_else(|| Error::option("labels", format!("{k} is not a string")))?;
+        // C2-H-125: a key that is no core key and no qualified extension name is refused.
+        labels.set(k, text)?;
+    }
+    Ok(labels)
 }
 
 /// `allowLosses` and `maxLosses` as the importer reads them (C2-H-204,
@@ -409,7 +402,7 @@ impl Default for LossOptions {
     fn default() -> Self {
         Self {
             allow_losses: Vec::new(),
-            max_losses: crate::options::Options::default().max_losses,
+            max_losses: crate::options::RenderOptions::default().max_losses,
         }
     }
 }

@@ -273,18 +273,18 @@ fn entry(
     let entry = object(value, path)?;
     let name = pointer(entry.get("path"), &format!("{path}/path"))?;
     let defines = defines(&name);
-    let start = count(entry.get("startByte"), &format!("{path}/startByte"), 0)?;
-    let end = count(entry.get("endByte"), &format!("{path}/endByte"), 0)?;
+    let start = count(entry.get("startOffset"), &format!("{path}/startOffset"), 0)?;
+    let end = count(entry.get("endOffset"), &format!("{path}/endOffset"), 0)?;
     if start > end {
         return Err(refuse(
-            format!("{path}/startByte"),
+            format!("{path}/startOffset"),
             Why::InvalidRange,
-            "is behind endByte",
+            "is behind endOffset",
         ));
     }
     if end > length as u64 {
         return Err(refuse(
-            format!("{path}/endByte"),
+            format!("{path}/endOffset"),
             Why::InvalidRange,
             "is past the end of the source",
         ));
@@ -315,7 +315,7 @@ fn entry(
 
 /// Whether the reader takes `value` as the fact `key` of an entry with an empty span.
 pub(crate) fn accepts_fact(key: &str, value: &Value) -> bool {
-    !matches!(key, "path" | "startByte" | "endByte")
+    !matches!(key, "path" | "startOffset" | "endOffset")
         && validate_fact(key, value, "", Some(0)).is_ok()
 }
 
@@ -348,7 +348,7 @@ fn validate_spelling(value: &Value, path: &str) -> Result<(), Error> {
 
 fn validate_scalar(key: &str, value: &Value, path: &str) -> Result<(), Error> {
     match key {
-        "path" | "startByte" | "endByte" => Ok(()),
+        "path" | "startOffset" | "endOffset" => Ok(()),
         "bare" | "fenced" | "hardBreakOpener" if value.is_boolean() => Ok(()),
         "bare" | "fenced" | "hardBreakOpener" => Err(fail(path, "is not a boolean")),
         "continuationLines" | "headerRows" | "markerColumn" | "contentColumn"
@@ -364,7 +364,7 @@ fn validate_scalar(key: &str, value: &Value, path: &str) -> Result<(), Error> {
         "continuationStyle" => one_of(
             Some(value),
             path,
-            &["lazy", "indent", "marker_line", "none"],
+            &["lazy", "indent", "marker-line", "none"],
         ),
         "attachment" => one_of(Some(value), path, &["preceding", "none"]),
         _ => Err(fail(path, "is not a field of a node entry")),

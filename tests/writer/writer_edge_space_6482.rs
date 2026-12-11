@@ -1,7 +1,7 @@
 //! carve#6482 (ruled A): C2-W-069 holds in every repair round, so the braced form of an emphasis or strong is
 //! decided from its content before the rounds. The expected bytes are carve-php's.
 
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, ParseOptions, WriteOptions};
 
 fn check(source: &str, expected: &str) {
     let carve = Carve::new();
@@ -10,7 +10,7 @@ fn check(source: &str, expected: &str) {
         .format(source, &carve::api::FormatOptions::default())
         .unwrap();
     assert_eq!(written, expected, "{source:?}");
-    let tree = carve.parse(source, &Options::default()).unwrap();
+    let tree = carve.parse(source, &ParseOptions::default()).unwrap();
     assert_eq!(
         carve.write(&tree, &options).unwrap(),
         expected,

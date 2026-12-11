@@ -2,13 +2,13 @@
 //! (C2-I-105, C2-X-075). Ports carve-js `test/apostrophe-kind-7152.test.ts`.
 
 use carve::api::extensions::{self, SmartQuotesOptions};
-use carve::api::{self, Carve, Options};
+use carve::api::{self, Carve, RenderOptions};
 use carve::export::{self, ExportOptions};
 use serde_json::Value;
 
-fn smart() -> Options {
+fn smart() -> RenderOptions {
     {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.smart_typography = true;
         value
     }
@@ -98,7 +98,7 @@ fn the_locale_reaches_heading_ids_plain_text_and_markdown() {
         localized("# It's\n", &locale("de")),
         "<section id=\"It-s\">\n  <h1>It’s</h1>\n</section>"
     );
-    let tree = api::parse("It's 'x'\n", &smart()).unwrap();
+    let tree = api::parse("It's 'x'\n", &(smart()).parse_options()).unwrap();
     let options = {
         let mut value = ExportOptions::default();
         value.quote_glyphs = Some(extensions::QuoteGlyphs::new("„", "“", "‚", "‘"));

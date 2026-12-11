@@ -20,7 +20,7 @@ struct Context<'a> {
     /// Raw findings of an included slice, keyed by file, slice start and length; a file included at many sites is linted once.
     linted: HashMap<(String, usize, usize), Vec<Diagnostic>>,
     places: HashMap<String, HashMap<String, String>>,
-    defaults: crate::Options,
+    defaults: crate::RenderOptions,
 }
 
 impl Context<'_> {
@@ -81,9 +81,9 @@ pub(super) fn scan(source: &str, options: &LintOptions, output: &mut Vec<Diagnos
         return;
     };
     let (config, stored) = recorded(config);
-    let render = crate::Options {
+    let render = crate::RenderOptions {
         includes: Some(config),
-        ..crate::Options::default()
+        ..crate::RenderOptions::default()
     };
     let (scanned, _) = crate::with_expanded_tree(source, &render, |tree| {
         tree.map(|tree| collect(tree, options, &stored, output))
@@ -116,7 +116,7 @@ pub(super) fn collect(
         sources: &sources,
         linted: HashMap::new(),
         places: HashMap::new(),
-        defaults: crate::Options::default(),
+        defaults: crate::RenderOptions::default(),
     };
     let mut seen = HashSet::new();
     let mut pending = vec![(tree, String::new(), file, Vec::new())];
@@ -558,8 +558,8 @@ fn recording(original: Resolver, stored: Sources) -> Resolver {
         let result = original(request)?;
         if let Ok(mut sources) = stored.lock() {
             sources
-                .entry(result.1.clone())
-                .or_insert_with(|| result.0.clone());
+                .entry(result.id.clone())
+                .or_insert_with(|| result.text.clone());
         }
         Ok(result)
     })
@@ -749,7 +749,7 @@ fn finding_key(file: &str, start: u32, end: u32, finding: &Diagnostic) -> Findin
 }
 
 /// The path of every node of the file's own tree, by its place.
-fn file_places(text: &str, defaults: &crate::Options) -> HashMap<String, String> {
+fn file_places(text: &str, defaults: &crate::RenderOptions) -> HashMap<String, String> {
     let mut places = HashMap::new();
     if let Some(tree) = crate::tree_json_value(text, defaults) {
         let mut pending = vec![(&tree, String::new())];

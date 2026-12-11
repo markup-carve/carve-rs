@@ -16,11 +16,13 @@ fn options(fixture: &Value) -> ImportOptions {
     let mut options = ImportOptions::default();
     options.strict_losses = fixture["strictLosses"].as_bool().unwrap_or(false);
     if let Some(labels) = fixture["labels"].as_object() {
+        let mut typed = carve::api::Labels::default();
         for (key, label) in labels {
-            options
-                .labels
-                .insert(key.clone(), label.as_str().expect("label").to_owned());
+            typed
+                .set(key, label.as_str().expect("label"))
+                .expect("known label key");
         }
+        options.labels = Some(typed);
     }
     options
 }

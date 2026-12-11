@@ -1,11 +1,11 @@
 //! C2-W-055, C2-W-056: the label of a definition keeps its key (carve#7496, CC-2872 to CC-2876).
 
-use carve::api::{self, Carve, ImportFormat, ImportOptions, Options, WriteOptions};
+use carve::api::{self, Carve, ImportFormat, ImportOptions, ParseOptions, WriteOptions};
 use serde_json::Value;
 
 fn written(source: &str) -> (Value, String) {
     let carve = Carve::new();
-    let tree = carve.parse(source, &Options::default()).unwrap();
+    let tree = carve.parse(source, &ParseOptions::default()).unwrap();
     let result = carve
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();

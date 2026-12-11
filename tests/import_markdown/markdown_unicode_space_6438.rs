@@ -1,11 +1,11 @@
 //! carve#6438: the Markdown export trims only ASCII spaces, tabs and line feeds at a block's end; a no-break
 //! space or other non-ASCII space is content and is kept (CARVE-P11-055).
 
-use carve::api::{self, Options};
+use carve::api::{self, ParseOptions};
 use carve::export::{self, ExportOptions};
 
 fn md(source: &str) -> String {
-    let tree = api::parse(source, &Options::default()).unwrap();
+    let tree = api::parse(source, &ParseOptions::default()).unwrap();
     export::to_markdown(&tree, &ExportOptions::default())
         .unwrap()
         .output

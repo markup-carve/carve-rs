@@ -162,7 +162,7 @@ pub(crate) fn coalesce(children: Vec<Value>) -> Vec<Value> {
             && ty(prev) == "text"
         {
             if let Some(Value::String(s)) = prev.get_mut("value") {
-                s.push_str(str_of(&child));
+                s.to_mut().push_str(str_of(&child));
             } else {
                 set_str(prev, str_of(&child).to_string());
             }
@@ -483,7 +483,7 @@ impl Cx {
                 && ty(prev) == "text"
             {
                 if let Some(Value::String(s)) = prev.get_mut("value") {
-                    s.push_str(str_of(&child));
+                    s.to_mut().push_str(str_of(&child));
                 } else {
                     set_str(prev, str_of(&child).to_string());
                 }

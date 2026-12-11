@@ -2,34 +2,32 @@
 
 use std::borrow::Cow;
 
-use std::collections::BTreeMap;
-
-use super::{Attribute, Content, Error, Host, Options, Output, Value};
-use crate::api::ast::{ArenaNode, Node};
+use super::{Attribute, Content, Error, Host, Output, RenderOptions, Value};
+use crate::api::ast::Node;
 use crate::options::{Mode, Profile, UrlPolicy};
 
 mod sealed {
     pub trait Sealed {}
 }
 
-/// Typed nodes a [`RenderContext`] helper renders: the borrowed nodes of the
-/// node a renderer receives, or owned nodes such as a decoded slot.
+/// Typed nodes a [`RenderContext`] helper renders: the children of the node
+/// a renderer receives, or nodes such as a decoded slot.
 pub trait RenderNodes: sealed::Sealed {
     #[doc(hidden)]
     fn owned_nodes(&self) -> Cow<'_, [Node]>;
-}
-
-impl sealed::Sealed for [ArenaNode<'_>] {}
-impl RenderNodes for [ArenaNode<'_>] {
-    fn owned_nodes(&self) -> Cow<'_, [Node]> {
-        Cow::Owned(self.iter().map(ArenaNode::owned).collect())
-    }
 }
 
 impl sealed::Sealed for [Node] {}
 impl RenderNodes for [Node] {
     fn owned_nodes(&self) -> Cow<'_, [Node]> {
         Cow::Borrowed(self)
+    }
+}
+
+impl sealed::Sealed for crate::api::ast::Children {}
+impl RenderNodes for crate::api::ast::Children {
+    fn owned_nodes(&self) -> Cow<'_, [Node]> {
+        Cow::Borrowed(self.as_slice())
     }
 }
 
@@ -78,7 +76,7 @@ impl RenderContext<'_> {
     /// order, as pairs to put on an [`Element`](super::Element). The host
     /// filters and maps them when it writes the output (C2-X-085).
     #[must_use]
-    pub fn attributes(&self, node: &ArenaNode<'_>) -> Vec<Attribute> {
+    pub fn attributes(&self, node: &Node) -> Vec<Attribute> {
         let mut pairs: Vec<Attribute> = Vec::new();
         let source_line = (self.block && self.host.opts.source_lines)
             .then(|| node.pos().map(|pos| pos.start_line))
@@ -102,7 +100,7 @@ impl RenderContext<'_> {
 
     /// The `labels` render option (C2-H-125).
     #[must_use]
-    pub fn labels(&self) -> &BTreeMap<String, String> {
+    pub fn labels(&self) -> &crate::labels::Labels {
         &self.host.opts.labels
     }
 
@@ -145,7 +143,7 @@ impl RenderContext<'_> {
     }
 
     /// The render options of the call.
-    pub(crate) fn options(&self) -> &Options {
+    pub(crate) fn options(&self) -> &RenderOptions {
         self.host.opts
     }
 
@@ -155,7 +153,7 @@ impl RenderContext<'_> {
     }
 
     pub(crate) fn label(&self, key: &str) -> Option<&str> {
-        self.host.opts.labels.get(key).map(String::as_str)
+        self.host.opts.labels.get(key)
     }
 
     /// The standard renderers' block HTML of interchange values.
@@ -228,7 +226,6 @@ impl RenderContext<'_> {
         }
         element.style_after = style_after;
         element.write(Filter {
-            roundtrip: self.host.opts.roundtrip,
             policy: Some(&self.host.opts.url_policy),
             id_prefix: &self.host.opts.id_prefix,
         })
@@ -252,10 +249,21 @@ impl RenderContext<'_> {
             element.source_line = pos.map(|p| p.start_line);
         }
         element.write(Filter {
-            roundtrip: self.host.opts.roundtrip,
             policy: Some(&self.host.opts.url_policy),
             id_prefix: &self.host.opts.id_prefix,
         })
+    }
+
+    /// The standard renderers' inline HTML of typed nodes.
+    pub(crate) fn render_inline_nodes(&self, nodes: &[crate::ast::Node<'_>]) -> String {
+        let paragraph = Node::Paragraph(Box::new(crate::ast::owned::Paragraph {
+            children: nodes.iter().map(crate::ast::Node::owned).collect(),
+            ..Default::default()
+        }));
+        let html = self.host.render_nodes(&[paragraph]);
+        html.strip_prefix("<p>")
+            .and_then(|h| h.strip_suffix("</p>"))
+            .map_or_else(|| html.clone(), str::to_string)
     }
 
     /// The standard renderers' inline HTML of interchange values.
@@ -280,13 +288,13 @@ pub(crate) fn escape_attribute(text: &str) -> String {
 }
 
 /// The authored id, classes and keys of an element as core writer pairs.
-fn authored_pairs(attrs: &crate::ast::Attrs<'_>, source_line: bool, pairs: &mut Vec<Attribute>) {
+fn authored_pairs(attrs: &crate::ast::owned::Attrs, source_line: bool, pairs: &mut Vec<Attribute>) {
     use crate::html::{attrs::RESERVED, url};
-    if let Some(id) = attrs.id {
+    if let Some(id) = attrs.id.as_deref() {
         pairs.push(Attribute::new("id", id));
     }
     let mut classes: Vec<&str> = Vec::new();
-    for class in attrs.classes.iter().copied() {
+    for class in attrs.classes.iter().map(String::as_str) {
         if !url::value_fails(class) && !classes.contains(&class) {
             classes.push(class);
         }
@@ -294,7 +302,8 @@ fn authored_pairs(attrs: &crate::ast::Attrs<'_>, source_line: bool, pairs: &mut 
     if !classes.is_empty() {
         pairs.push(Attribute::new("class", classes.join(" ")));
     }
-    for (key, value) in attrs.key_values {
+    for (key, value) in &attrs.key_values {
+        let (key, value) = (key.as_str(), value.as_str());
         let skipped = url::dropped_name(key)
             || RESERVED.iter().any(|r| r.eq_ignore_ascii_case(key))
             || (source_line && key.eq_ignore_ascii_case("data-source-line"))
@@ -309,6 +318,6 @@ fn authored_pairs(attrs: &crate::ast::Attrs<'_>, source_line: bool, pairs: &mut 
         } else {
             url::filter_value(key, value)
         };
-        pairs.push(Attribute::new(*key, value));
+        pairs.push(Attribute::new(key, value));
     }
 }

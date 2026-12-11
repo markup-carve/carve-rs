@@ -7,7 +7,7 @@ use crate::common;
 use crate::holds;
 
 use carve::include::{Cause, Includes, Request};
-use carve::options::{HeadingIds, Options, Profile, SoftBreak, UrlPolicy};
+use carve::options::{HeadingIds, Profile, RenderOptions, SoftBreak, UrlPolicy};
 use common::{parse_json, sorted};
 use holds::Gate;
 use serde_json::Value;
@@ -83,25 +83,36 @@ fn lint_channel() -> BTreeMap<String, String> {
         .collect()
 }
 
+fn set_labels(labels: &mut carve::api::Labels, v: &Value) {
+    for (key, value) in v.as_object().into_iter().flatten() {
+        if let Some(text) = value.as_str() {
+            labels.set(key, text).expect("label key");
+        }
+    }
+}
+
 /// The options of an entry, by the names of `data/options.json`.
 #[must_use]
-pub fn options(v: &Value, files: Option<&Value>) -> Options {
-    let mut o = Options::default();
-    o.labels.extend(
-        v["labels"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter_map(|(key, value)| value.as_str().map(|text| (key.clone(), text.to_string()))),
-    );
+pub fn options(v: &Value, files: Option<&Value>) -> RenderOptions {
+    let mut o = RenderOptions::default();
+    set_labels(&mut o.labels, &v["labels"]);
     o.xref_display = v["xrefDisplay"].as_bool().unwrap_or(false);
-    if let Some(h) = v["headingIds"].as_str().and_then(HeadingIds::from_name) {
+    if let Some(h) = v["headingIds"]
+        .as_str()
+        .and_then(|s: &str| s.parse::<HeadingIds>().ok())
+    {
         o.heading_ids = h;
     }
-    if let Some(p) = v["profile"].as_str().and_then(Profile::from_name) {
+    if let Some(p) = v["profile"]
+        .as_str()
+        .and_then(|s: &str| s.parse::<Profile>().ok())
+    {
         o.profile = p;
     }
-    if let Some(s) = v["softBreak"].as_str().and_then(SoftBreak::from_name) {
+    if let Some(s) = v["softBreak"]
+        .as_str()
+        .and_then(|s: &str| s.parse::<SoftBreak>().ok())
+    {
         o.soft_break = s;
     }
     if let Some(codes) = v["allowLosses"].as_array() {
@@ -174,10 +185,10 @@ pub fn serving(files: &Value) -> carve::include::Resolver {
     let mut map: BTreeMap<String, Result<Vec<u8>, Cause>> = BTreeMap::new();
     for (name, f) in files.as_object().into_iter().flatten() {
         let cause = match f["error"].as_str() {
-            Some("outside_root") => Some(Cause::OutsideRoot),
+            Some("outside-root") => Some(Cause::OutsideRoot),
             Some("unreadable") => Some(Cause::Unreadable),
-            Some("non_text") => Some(Cause::NonText),
-            Some("not_found") => Some(Cause::NotFound),
+            Some("non-text") => Some(Cause::NonText),
+            Some("not-found") => Some(Cause::NotFound),
             _ => None,
         };
         if let Some(cause) = cause {
@@ -195,14 +206,15 @@ pub fn serving(files: &Value) -> carve::include::Resolver {
         map.insert(name.clone(), Ok(bytes));
     }
     Arc::new(move |r: &Request<'_>| {
-        map.get(r.path)
+        (map.get(r.path)
             .map(|b| {
                 b.as_ref()
                     .map(|bytes| (bytes.clone(), r.path.to_string()))
                     .map_err(|e| *e)
             })
             .ok_or(Cause::NotFound)
-            .and_then(std::convert::identity)
+            .and_then(std::convert::identity))
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     })
 }
 
@@ -447,11 +459,15 @@ fn c2_t_005_tree_clause_cases() {
                 .get("json")
                 .and_then(Value::as_str)
                 .map_or_else(|| c["tree"].to_string(), str::to_string);
-            let result = carve::api::decode_tree(&input, &{
-                let mut value = carve::api::TreeReadOptions::default();
-                value.annotations = Some(annotations);
-                value
-            });
+            let result = carve::api::AnnotationRanges::from_value(annotations.clone()).and_then(
+                |annotations| {
+                    carve::api::decode_tree(&input, &{
+                        let mut value = carve::api::TreeReadOptions::default();
+                        value.annotations = Some(&annotations);
+                        value
+                    })
+                },
+            );
             if let Some(want) = c["expected"].get("refusal") {
                 let path = want["path"].as_str();
                 let ok = matches!(&result, Err(carve::api::Error::Tree(
@@ -682,7 +698,7 @@ fn c2_a_tree_gate_fixtures() {
 #[test]
 fn c2_l_023_examples_267_and_268_have_equal_trees() {
     let tree = |s: &str| {
-        let mut v = parse_json(&carve::tree_json(s, &Options::default()));
+        let mut v = parse_json(&carve::tree_json(s, &RenderOptions::default()));
         without_pos(&mut v);
         v.as_object_mut().map(|m| m.remove("srcByteLength"));
         sorted(&v)

@@ -1,7 +1,7 @@
 //! Version 2 byte patches for a parsed Carve source (C2-T-066 to C2-T-069).
 
 use super::{
-    Carve, Error, FormatOptions, Input, LayoutErrorReason, Options, ParsedLayout,
+    Carve, Error, FormatOptions, Input, LayoutErrorReason, LayoutResult, ParseOptions,
     SourcePatchErrorReason as Why, Tree, TreeReadOptions, WriteOptions,
 };
 use serde::{Deserialize, Serialize};
@@ -15,9 +15,9 @@ pub(crate) use wire::read_source_patch;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SourceEdit {
     /// Inclusive start in the original UTF-8 bytes.
-    pub start_byte: usize,
+    pub start_offset: usize,
     /// Exclusive end in the original UTF-8 bytes.
-    pub end_byte: usize,
+    pub end_offset: usize,
     /// UTF-8 replacement text.
     pub replacement: String,
 }
@@ -43,16 +43,16 @@ pub struct SourcePatch {
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct SourcePatchDiagnostic {
-    /// Machine-readable diagnostic code.
-    pub code: String,
+    /// The diagnostic code, typed where the catalogs know it.
+    pub code: super::RecordCode,
     /// Pointer into the requested tree.
     pub path: String,
     /// Optional beginning of a source island.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub start_byte: Option<usize>,
+    pub start_offset: Option<usize>,
     /// Optional end of a source island.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub end_byte: Option<usize>,
+    pub end_offset: Option<usize>,
     /// Human-readable reason.
     pub message: String,
 }
@@ -83,8 +83,8 @@ pub enum SourcePatchResult {
 #[non_exhaustive]
 pub struct SourceSnapshot {
     source: Vec<u8>,
-    parsed: ParsedLayout,
-    options: Options,
+    parsed: LayoutResult,
+    options: ParseOptions,
 }
 
 impl SourceSnapshot {
@@ -93,7 +93,7 @@ impl SourceSnapshot {
     /// # Errors
     ///
     /// Returns a parse error for invalid source.
-    pub fn parse(source: impl AsRef<[u8]>, options: &Options) -> Result<Self, Error> {
+    pub fn parse(source: impl AsRef<[u8]>, options: &ParseOptions) -> Result<Self, Error> {
         let source = source.as_ref().to_vec();
         let mut positional = options.clone();
         positional.positions = true;
@@ -113,8 +113,8 @@ impl SourceSnapshot {
     /// Returns a parse or layout error when the supplied facts disagree.
     pub fn from_parts(
         source: impl AsRef<[u8]>,
-        parsed: ParsedLayout,
-        options: &Options,
+        parsed: LayoutResult,
+        options: &ParseOptions,
     ) -> Result<Self, Error> {
         super::layout::validate(parsed.layout.as_value())?;
         let fresh = Self::parse(source, options)?;
@@ -148,7 +148,7 @@ impl SourceSnapshot {
 
     #[must_use]
     /// The parse with its source layout and diagnostics.
-    pub fn parsed_layout(&self) -> &ParsedLayout {
+    pub fn parsed_layout(&self) -> &LayoutResult {
         &self.parsed
     }
 }
@@ -237,11 +237,11 @@ fn apply_bytes(source: &[u8], patch: &SourcePatch) -> Result<Vec<u8>, Error> {
     let boundaries = byte_boundaries(source);
     for (index, edit) in patch.edits.iter().enumerate() {
         check_edit(edit, index, at, insertion, &boundaries)?;
-        let unchanged = source.get(at..edit.start_byte).unwrap_or_default();
+        let unchanged = source.get(at..edit.start_offset).unwrap_or_default();
         output.extend_from_slice(unchanged);
         output.extend_from_slice(edit.replacement.as_bytes());
-        at = edit.end_byte;
-        insertion = edit.start_byte == edit.end_byte;
+        at = edit.end_offset;
+        insertion = edit.start_offset == edit.end_offset;
     }
     output.extend_from_slice(source.get(at..).unwrap_or_default());
     Ok(output)
@@ -291,34 +291,34 @@ fn check_edit(
     insertion: bool,
     boundaries: &[bool],
 ) -> Result<(), Error> {
-    let start_at = || format!("/edits/{index}/startByte");
-    let end_at = || format!("/edits/{index}/endByte");
-    if edit.end_byte < edit.start_byte || edit.end_byte >= boundaries.len() {
+    let start_at = || format!("/edits/{index}/startOffset");
+    let end_at = || format!("/edits/{index}/endOffset");
+    if edit.end_offset < edit.start_offset || edit.end_offset >= boundaries.len() {
         return Err(patch_error(end_at(), Why::OutOfBounds, "invalid end"));
     }
     let on_boundary = |at: usize| boundaries.get(at).copied().unwrap_or(false);
-    if !on_boundary(edit.start_byte) {
+    if !on_boundary(edit.start_offset) {
         return Err(patch_error(
             start_at(),
             Why::InvalidUtf8Boundary,
             "invalid UTF-8 boundary",
         ));
     }
-    if !on_boundary(edit.end_byte) {
+    if !on_boundary(edit.end_offset) {
         return Err(patch_error(
             end_at(),
             Why::InvalidUtf8Boundary,
             "invalid UTF-8 boundary",
         ));
     }
-    if edit.start_byte < end {
+    if edit.start_offset < end {
         return Err(patch_error(
             start_at(),
             Why::OutOfOrderOrOverlap,
             "edits overlap or are out of order",
         ));
     }
-    if insertion && edit.start_byte == end && edit.start_byte == edit.end_byte {
+    if insertion && edit.start_offset == end && edit.start_offset == edit.end_offset {
         return Err(patch_error(
             start_at(),
             Why::AmbiguousInsertion,
@@ -372,8 +372,8 @@ fn unresolved(code: &str, message: impl Into<String>) -> SourcePatchResult {
         diagnostics: vec![SourcePatchDiagnostic {
             code: code.into(),
             path: String::new(),
-            start_byte: None,
-            end_byte: None,
+            start_offset: None,
+            end_offset: None,
             message: message.into(),
         }],
     }
@@ -383,10 +383,10 @@ fn record_diagnostics(entries: &[super::Entry]) -> Vec<SourcePatchDiagnostic> {
     entries
         .iter()
         .map(|entry| SourcePatchDiagnostic {
-            code: entry.code.to_string(),
+            code: entry.code.clone(),
             path: entry.path.clone().unwrap_or_default(),
-            start_byte: entry.range.as_ref().map(|range| range.start_offset),
-            end_byte: entry.range.as_ref().map(|range| range.end_offset),
+            start_offset: entry.range.as_ref().map(|range| range.start_offset),
+            end_offset: entry.range.as_ref().map(|range| range.end_offset),
             message: entry.message.clone(),
         })
         .collect()
@@ -509,7 +509,7 @@ fn leaf_edits(snapshot: &SourceSnapshot, target: &Tree) -> Option<Vec<SourceEdit
     if edits.windows(2).any(|pair| {
         pair.first()
             .zip(pair.get(1))
-            .is_some_and(|(a, b)| a.end_byte > b.start_byte)
+            .is_some_and(|(a, b)| a.end_offset > b.start_offset)
     }) {
         return None;
     }
@@ -575,8 +575,8 @@ fn text_leaf_edit(
         return false;
     };
     edits.push(SourceEdit {
-        start_byte: pos.start(),
-        end_byte: pos.end(),
+        start_offset: pos.start(),
+        end_offset: pos.end(),
         replacement: after.value.to_string(),
     });
     true
@@ -620,7 +620,7 @@ fn same_node_without_position(a: &crate::ast::owned::Node, b: &crate::ast::owned
 }
 
 fn root_edits(snapshot: &SourceSnapshot, written: &str) -> Result<Option<Vec<SourceEdit>>, Error> {
-    let reparsed = super::parse(Input::Text(written), &Options::default())?;
+    let reparsed = super::parse(Input::Text(written), &ParseOptions::default())?;
     let old = &snapshot.parsed.tree.document().children;
     let new = &reparsed.document().children;
     if old.len() != new.len() {
@@ -657,8 +657,8 @@ fn root_edits(snapshot: &SourceSnapshot, written: &str) -> Result<Option<Vec<Sou
             return Ok(None);
         }
         for mut edit in line_edits(before, after) {
-            edit.start_byte += start;
-            edit.end_byte += start;
+            edit.start_offset += start;
+            edit.end_offset += start;
             edits.push(edit);
         }
     }
@@ -669,7 +669,7 @@ fn replaces_whole_nonempty_source(edits: &[SourceEdit], source_len: usize) -> bo
     source_len > 0
         && edits
             .iter()
-            .any(|edit| edit.start_byte == 0 && edit.end_byte == source_len)
+            .any(|edit| edit.start_offset == 0 && edit.end_offset == source_len)
 }
 
 fn canonical_or_empty_source(source: &[u8], canonical: &[u8]) -> bool {
@@ -763,8 +763,8 @@ fn push_narrowed(
     }
     if a != ae || b != be {
         edits.push(SourceEdit {
-            start_byte: a,
-            end_byte: ae,
+            start_offset: a,
+            end_offset: ae,
             replacement: String::from_utf8_lossy(after.get(b..be).unwrap_or_default()).into_owned(),
         });
     }

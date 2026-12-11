@@ -352,7 +352,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     fn rel(&self, el: &mut El<'_>) {
         let profile: &[&str] = PROFILES
             .iter()
-            .find(|p| p.name == self.opts.profile.name())
+            .find(|p| p.name == self.opts.profile.as_str())
             .map_or(&[], |p| p.link_rel);
         let authored = el
             .attrs
@@ -973,7 +973,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 let el = El::new(e.attrs, e.lang).with_dir(e.dir);
                 let _ = write!(out, "<span{}>", el.write(self.filter()));
             }
-            self.inlines(e.fallback.as_deref().unwrap_or(&[]), out);
+            self.in_fallback_of(n, |r| r.inlines(e.fallback.as_deref().unwrap_or(&[]), out));
             if wrapped {
                 out.push_str("</span>");
             }

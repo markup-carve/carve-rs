@@ -2,7 +2,7 @@
 //! place, its early closer takes the backslash and the link caret stays bare across a space or a line
 //! break; a full or collapsed reference keeps its authored spelling.
 
-use carve::api::{Carve, FormatOptions, Options};
+use carve::api::{Carve, FormatOptions, ParseOptions};
 use serde_json::Value;
 
 fn without_pos(v: &mut Value) {
@@ -28,9 +28,9 @@ fn fmt(src: &str) -> (String, Vec<String>) {
     let written = carve
         .format_with_diagnostics(src, &FormatOptions::default())
         .expect("a format");
-    let original = carve.parse(src, &Options::default()).expect("a parse");
+    let original = carve.parse(src, &ParseOptions::default()).expect("a parse");
     let read_back = carve
-        .parse(&written.source, &Options::default())
+        .parse(&written.source, &ParseOptions::default())
         .expect("a parse");
     assert_eq!(shape(&read_back), shape(&original), "{src:?}");
     let codes = written

@@ -19,6 +19,7 @@ mod identity;
 mod registered;
 mod schema;
 pub(crate) use annotations::check_annotations;
+pub(crate) use annotations::validate_annotation_shape;
 use declarations::extension_names_with;
 
 
@@ -404,8 +405,11 @@ fn read_tree_json_inner(
     read_tree_value_inner(value, Some(input.len()), extensions)
 }
 
+/// The JSON nesting the tree reader accepts.
+pub(crate) const JSON_DEPTH: usize = 32768;
+
 pub(crate) fn check_json_depth(input: &str) -> Result<(), TreeError> {
-    match crate::tree_number::scan(input, 32768, |_| true) {
+    match crate::tree_number::scan(input, JSON_DEPTH, |_| true) {
         crate::tree_number::Scan::Clean => Ok(()),
         crate::tree_number::Scan::Deep => Err(TreeError::new(
             "",
@@ -591,6 +595,7 @@ fn envelope(
 
 /// C2-A-165: writes the accepted wire tree without dropping fields absent from the owned AST.
 #[must_use]
+#[cfg(any(test, carve_internal))]
 pub fn write_tree_json(tree: &ReadTree) -> String {
     crate::tree_number::to_string(&tree.wire)
 }

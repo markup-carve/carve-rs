@@ -1,26 +1,27 @@
 //! Include clauses that neither the corpus nor the reference vectors hold.
 use carve::include::{Cause, Includes, Request};
-use carve::options::{Options, Profile};
+use carve::options::{Profile, RenderOptions};
 use serde_json::Value;
 use std::sync::Arc;
 
-fn with(files: &[(&'static str, &'static str)]) -> Options {
+fn with(files: &[(&'static str, &'static str)]) -> RenderOptions {
     let files: Vec<(&'static str, &'static str)> = files.to_vec();
     let resolver = Arc::new(move |r: &Request<'_>| {
-        files
+        (files
             .iter()
             .find(|(n, _)| *n == r.path)
             .map(|(n, t)| (t.as_bytes().to_vec(), (*n).to_string()))
-            .ok_or(Cause::NotFound)
+            .ok_or(Cause::NotFound))
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.includes = Some(Includes::new(resolver));
         value
     }
 }
 
-fn tree(input: &str, opts: &Options) -> Value {
+fn tree(input: &str, opts: &RenderOptions) -> Value {
     serde_json::from_str(&carve::tree_json(input, opts)).unwrap()
 }
 
@@ -37,7 +38,8 @@ fn c2_n_020_a_line_selection_is_a_document_positioned_in_its_file() {
 
 #[test]
 fn c2_n_003_no_resolver_reports_each_include() {
-    let out = carve::render_with_diagnostics("{{ a.crv }}\n\n- {{ b.crv }}", &Options::default());
+    let out =
+        carve::render_with_diagnostics("{{ a.crv }}\n\n- {{ b.crv }}", &RenderOptions::default());
     let codes = out.codes();
     assert_eq!(
         codes.iter().filter(|c| *c == "include-no-resolver").count(),
@@ -164,6 +166,6 @@ fn c2_n_078_c2_n_079_losses_of_expanded_and_unexpanded_includes() {
 fn c2_n_006_expansion_lists_its_stage() {
     let t = tree("a", &with(&[]));
     assert_eq!(t["stages"][0], "includeExpansion");
-    let t = tree("a", &Options::default());
+    let t = tree("a", &RenderOptions::default());
     assert_eq!(t["stages"][0], "referenceResolution");
 }

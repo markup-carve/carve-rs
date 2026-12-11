@@ -7,7 +7,7 @@ use super::{Cause, Includes, Request, code, section, shift};
 use crate::Arena;
 use crate::ast::{self, Document, Node};
 use crate::diagnostic::{Diagnostic, IncludeSite};
-use crate::options::Options;
+use crate::options::RenderOptions;
 use crate::tables::{INCLUDE_CAUSES, INCLUDE_CONFLICTS, INCLUDE_OPTIONS};
 use crate::tree::Scope;
 use serde_json::Value;
@@ -15,7 +15,7 @@ use std::collections::HashMap;
 
 pub(super) struct Exp<'c, 'a> {
     pub cfg: &'c Includes,
-    pub opts: &'c Options,
+    pub opts: &'c RenderOptions,
     pub arena: &'a Arena,
     /// C2-N-065: the bytes of the texts the cap accepted.
     spent: usize,
@@ -68,7 +68,7 @@ pub(crate) fn expand<'a>(
     doc: &mut Document<'a>,
     scope: &Scope,
     cfg: &Includes,
-    opts: &Options,
+    opts: &RenderOptions,
     arena: &'a Arena,
     diags: &mut Vec<Diagnostic>,
 ) -> HashMap<&'a str, &'a str> {
@@ -175,7 +175,7 @@ fn expand_one<'a>(node: &mut ast::Include<'a>, exp: &mut Exp<'_, 'a>, frame: &Fr
             exp,
             node,
             frame,
-            &Failure::with("size_exceeded", "limit", limit.to_string()),
+            &Failure::with("size-exceeded", "limit", limit.to_string()),
         );
     }
     exp.spent += text.len();
@@ -300,7 +300,7 @@ fn before_resolver(
 ) -> Option<Failure> {
     if let Some(entry) = node.invalid.and_then(|v| v.first()) {
         return Some(Failure {
-            cause: "option_invalid",
+            cause: "option-invalid",
             values: vec![
                 ("option", (*entry).to_string()),
                 ("reason", invalid_reason(node, entry).into()),
@@ -316,7 +316,7 @@ fn before_resolver(
     }
     let bytes = exp.cfg.bytes_limit();
     if exp.spent >= bytes {
-        return Some(Failure::with("size_spent", "limit", bytes.to_string()));
+        return Some(Failure::with("size-spent", "limit", bytes.to_string()));
     }
     None
 }
@@ -327,15 +327,12 @@ fn ask(
     node: &ast::Include<'_>,
     frame: &Frame<'_>,
 ) -> Result<(String, String), Cause> {
-    let empty = Value::Object(serde_json::Map::new());
-    let request = Request {
-        path: node.path,
-        section: node.section,
-        options: node.options.unwrap_or(&empty),
-        from: frame.file,
-    };
-    let (bytes, id) = (exp.cfg.resolver)(&request)?;
-    let text = String::from_utf8(bytes).map_err(|_| Cause::NonText)?;
+    let options = node.options
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+        .unwrap_or_default();
+    let request = Request::with_options(node.path, node.section, options, frame.file);
+    let super::IncludeAnswer { text, id } = (exp.cfg.resolver)(&request)?;
+    let text = String::from_utf8(text).map_err(|_| Cause::NonText)?;
     if text.contains('\0') {
         return Err(Cause::NonText);
     }
@@ -349,7 +346,7 @@ fn selected_lines(
     lines: &FileLines,
 ) -> Result<LineRange, Failure> {
     if let Some(v) = option(node, "lines").and_then(Value::as_str) {
-        return line_range(v, lines.len()).ok_or_else(|| Failure::new("lines_past_end"));
+        return line_range(v, lines.len()).ok_or_else(|| Failure::new("lines-past-end"));
     }
     let Some(name) = option(node, "region").and_then(Value::as_str) else {
         return Ok(LineRange {
@@ -365,7 +362,7 @@ fn selected_lines(
     };
     let skip = |i: usize| quoted.get(i).copied().unwrap_or(false);
     region_range(text, lines, name, code, &skip).map_err(|reason| Failure {
-        cause: "region_invalid",
+        cause: "region-invalid",
         values: vec![("name", name.to_string()), ("reason", reason.to_string())],
     })
 }
@@ -382,7 +379,7 @@ fn select<'a>(
         let (mut doc, inner) =
             parse_file(text, scope, exp.arena, Some((&mut *exp.diags, id)), true);
         let children = section::select(&mut doc, name, exp.opts.heading_ids, exp.arena)
-            .ok_or_else(|| Failure::with("section_missing", "name", name))?;
+            .ok_or_else(|| Failure::with("section-missing", "name", name))?;
         return Ok(Selected {
             children,
             scope: Some(inner),

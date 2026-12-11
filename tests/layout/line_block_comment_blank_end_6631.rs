@@ -1,11 +1,11 @@
 //! carve#6631: an unclosed comment block in an unclosed line block does not take the trailing blank line (C2-B-113, C2-A-151).
 
 use carve::api;
-use carve::options::Options;
+use carve::options::ParseOptions;
 use serde_json::Value;
 
 fn offsets(src: &str, pointer: &str) -> (u64, u64) {
-    let tree = api::parse(src, &Options::default()).unwrap();
+    let tree = api::parse(src, &ParseOptions::default()).unwrap();
     let value: Value = serde_json::from_str(&api::encode_tree(&tree)).unwrap();
     let pos = &value.pointer(pointer).unwrap()["pos"];
     (

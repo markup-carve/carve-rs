@@ -1,11 +1,41 @@
 //! Stage-specific tree writing, source formatting, HTML rendering, and export.
 
 use super::{
-    Arena, Carve, Entry, Error, FormatOptions, Input, Options, Tree, WriteOptions, WriteResult,
-    WriteTargetOptions, Written, check_length, extensions, record, refuse_losses, writer,
+    Arena, Carve, Entry, Error, FormatOptions, Input, RenderOptions, Tree, WriteOptions,
+    WriteResult, WriteTargetOptions, WriterResult, check_length, extensions, record, refuse_losses,
+    writer,
 };
 
 impl Carve {
+    /// Internal JSON and CLI bridge from the wire-format option set.
+    pub(crate) fn write_export_flat(
+        &self,
+        target: &str,
+        tree: &Tree,
+        options: &crate::export::ExportOptions,
+    ) -> Result<WriterResult, Error> {
+        let target_kind = target.parse::<crate::export::Target>()?;
+        let mut options = options.clone();
+        crate::export::check_write_options(target_kind, &mut options)?;
+        match target {
+            "markdown" => self.write_to(
+                target,
+                tree,
+                &crate::export::MarkdownExportOptions::from_flat(&options),
+            ),
+            "plain" => self.write_to(
+                target,
+                tree,
+                &crate::export::PlainTextExportOptions::from_flat(&options),
+            ),
+            "ansi" => self.write_to(
+                target,
+                tree,
+                &crate::export::AnsiExportOptions::from_flat(&options),
+            ),
+            _ => Err(Error::option("target", "unknown export target")),
+        }
+    }
     /// `write`: the Carve source of a tree.
     ///
     /// # Errors
@@ -26,7 +56,8 @@ impl Carve {
         tree: &Tree,
         opts: &WriteOptions,
     ) -> Result<WriteResult, Error> {
-        self.write_to("carve", tree, opts).map(WriteResult::from)
+        self.write_to("carve", tree, opts)
+            .map(WriterResult::into_write_result)
     }
 
     /// Writes a tree with the writer of `target`: `html`, `carve`, the
@@ -42,7 +73,7 @@ impl Carve {
         target: &str,
         tree: &Tree,
         opts: impl Into<WriteTargetOptions<'o>>,
-    ) -> Result<Written, Error> {
+    ) -> Result<WriterResult, Error> {
         let Some(writer) = self.writers.get(target) else {
             return Err(Error::option(
                 "target",
@@ -56,41 +87,46 @@ impl Carve {
             WriteTargetOptions::Tree(options) => {
                 writer.write_with(tree, WriteTargetOptions::Tree(&self.with_standard(options)))
             }
-            WriteTargetOptions::Export(options) => {
-                let mut options = self.with_quotes(options);
-                // As in 0.2.0, the write call drops the Markdown-only round trip for the other exports.
-                if target != "markdown" && options.roundtrip.is_some() {
-                    options.to_mut().roundtrip = None;
-                }
-                writer.write_with(tree, WriteTargetOptions::Export(&options))
+            WriteTargetOptions::Markdown(options) => {
+                let mut options = options.clone();
+                self.with_export_quotes(&mut options.common);
+                writer.write_with(tree, WriteTargetOptions::Markdown(&options))
             }
+            WriteTargetOptions::Plain(options) => {
+                let mut options = options.clone();
+                self.with_export_quotes(&mut options.common);
+                writer.write_with(tree, WriteTargetOptions::Plain(&options))
+            }
+            WriteTargetOptions::Ansi(options) => {
+                let mut options = options.clone();
+                self.with_export_quotes(&mut options.common);
+                writer.write_with(tree, WriteTargetOptions::Ansi(&options))
+            }
+            #[cfg(carve_internal)]
+            WriteTargetOptions::Export(options) => self.write_export_flat(target, tree, options),
             other => writer.write_with(tree, other),
         }
     }
 
     /// `opts` with the quote glyphs of this host's `carve.smartQuotes` where
     /// the caller supplied none (C2-X-075).
-    fn with_quotes<'o>(
-        &self,
-        opts: &'o crate::export::ExportOptions,
-    ) -> std::borrow::Cow<'o, crate::export::ExportOptions> {
-        if opts.quote_glyphs.is_some() || self.host.quotes.is_none() {
-            return std::borrow::Cow::Borrowed(opts);
+    fn with_export_quotes(&self, opts: &mut crate::export::CommonExportOptions) {
+        if opts.quote_glyphs.is_none() {
+            opts.quote_glyphs.clone_from(&self.host.quotes);
         }
-        let mut owned = opts.clone();
-        owned.quote_glyphs.clone_from(&self.host.quotes);
-        std::borrow::Cow::Owned(owned)
     }
 
     /// `opts` with the standard extensions this host enables, so the writer's
     /// readback claims what this host's parse claims (C2-X-005).
     fn with_standard<'o>(&self, opts: &'o WriteOptions) -> std::borrow::Cow<'o, WriteOptions> {
         let tabs = "carve.tabs";
-        if !self.standard.tabs || opts.extensions.iter().any(|e| e == tabs) {
+        if !self.standard.tabs || opts.extensions.iter().any(|e| e.as_str() == tabs) {
             return std::borrow::Cow::Borrowed(opts);
         }
         let mut owned = opts.clone();
-        owned.extensions.push(tabs.into());
+        owned.extensions.push(super::WriterExtension::Standard(
+            super::StandardExtension::Tabs,
+        ));
         std::borrow::Cow::Owned(owned)
     }
 
@@ -125,7 +161,7 @@ impl Carve {
             ));
         }
         let (host, opts) = self.prepare_format(opts.clone())?;
-        let parse_opts = opts.parse_options();
+        let parse_opts = opts.parse_options().render_options();
         let input = input.into();
         let valid = match input {
             Input::Text(_) => true,
@@ -133,7 +169,7 @@ impl Carve {
         };
         let settings = crate::write::Settings {
             align_tables: opts.align_tables,
-            extensions: opts.extensions.clone(),
+            extensions: opts.extensions.iter().map(ToString::to_string).collect(),
             layout: None,
             source: valid.then(|| input.text().to_string()),
             scope: None,
@@ -161,12 +197,21 @@ impl Carve {
         writer::check_extensions(&opts.extensions)?;
         let mut host = self.clone();
         for name in &opts.extensions {
-            if !format_has_extension(&host, name) {
-                host.enable_standard(name, super::StandardOptions::new())?;
+            if !format_has_extension(&host, name.as_str())
+                && let super::WriterExtension::Standard(standard) = name
+            {
+                host.enable_standard(*standard, super::StandardOptions::new())?;
             }
         }
-        if self.standard.tabs && !opts.extensions.iter().any(|name| name == "carve.tabs") {
-            opts.extensions.push("carve.tabs".into());
+        if self.standard.tabs
+            && !opts
+                .extensions
+                .iter()
+                .any(|name| name.as_str() == "carve.tabs")
+        {
+            opts.extensions.push(super::WriterExtension::Standard(
+                super::StandardExtension::Tabs,
+            ));
         }
         Ok((host, opts))
     }
@@ -189,7 +234,7 @@ fn format_arena(
     host: &Carve,
     input: Input<'_>,
     opts: &FormatOptions,
-    parse_opts: &Options,
+    parse_opts: &RenderOptions,
     settings: &crate::write::Settings,
 ) -> Result<Option<WriteResult>, Error> {
     if parse_opts.includes.is_some()

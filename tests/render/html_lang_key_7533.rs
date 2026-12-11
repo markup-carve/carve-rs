@@ -1,6 +1,6 @@
 //! C2-M-052, C2-M-043: a `lang` that is no language tag is a key (carve#7533, CC-2948 to CC-2951).
 
-use carve::api::{Carve, ImportOptions, Options, import_document};
+use carve::api::{Carve, ImportOptions, RenderOptions, import_document};
 
 fn import(html: &str) -> (String, Vec<String>) {
     let got = import_document(html, &ImportOptions::default()).expect("HTML import");
@@ -9,7 +9,9 @@ fn import(html: &str) -> (String, Vec<String>) {
 }
 
 fn render(source: &str) -> String {
-    Carve::new().render(source, &Options::default()).unwrap()
+    Carve::new()
+        .render(source, &RenderOptions::default())
+        .unwrap()
 }
 
 #[test]

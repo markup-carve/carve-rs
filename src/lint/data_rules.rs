@@ -327,9 +327,9 @@ pub(super) fn run<'a, 't: 'a>(
     }
     // The id records read the heading ids of the run's options; the tree here has the default ones.
     let generated = (options.heading_ids != crate::options::HeadingIds::default()).then(|| {
-        let opts = crate::Options {
+        let opts = crate::RenderOptions {
             heading_ids: options.heading_ids,
-            ..crate::Options::default()
+            ..crate::RenderOptions::default()
         };
         let mut ids = HashMap::new();
         crate::with_lint_tree(source, &opts, &opts, true, |tree, _| {
@@ -353,7 +353,7 @@ pub(super) fn run<'a, 't: 'a>(
             generated.as_ref(),
             source.len(),
         ),
-        options.extensions.clone(),
+        options.extensions.iter().map(ToString::to_string).collect(),
     );
     CACHE.with(|cache| {
         // A nested lint (none today) gets buckets of its own instead of the shared ones.

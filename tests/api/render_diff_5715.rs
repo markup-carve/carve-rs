@@ -1,9 +1,9 @@
-use carve::api::{self, Options};
+use carve::api::{self, ParseOptions, RenderOptions};
 use carve::options::Profile;
 
-fn diff(before: &str, after: &str, opts: &Options) -> String {
-    let old = api::parse(before, opts).unwrap();
-    let next = api::parse(after, opts).unwrap();
+fn diff(before: &str, after: &str, opts: &RenderOptions) -> String {
+    let old = api::parse(before, &opts.parse_options()).unwrap();
+    let next = api::parse(after, &opts.parse_options()).unwrap();
     api::render_diff(&old, &next, opts).unwrap()
 }
 
@@ -12,7 +12,7 @@ fn snippet_uses_are_expanded_before_the_trees_are_compared() {
     let html = diff(
         "{$a}: x\n\n{{ $a }}\n",
         "{$a}: y\n\n{{ $a }}\n",
-        &Options::default(),
+        &RenderOptions::default(),
     );
     assert_eq!(
         html,
@@ -22,7 +22,7 @@ fn snippet_uses_are_expanded_before_the_trees_are_compared() {
 
 #[test]
 fn dr_013_degraded_note_references_write_no_endnotes() {
-    let mut opts = Options::default();
+    let mut opts = RenderOptions::default();
     opts.profile = Profile::Comment;
     let html = diff(
         "{$a}: x\n\n{{ $a }}\n",
@@ -40,7 +40,7 @@ fn dr_016_dollar_sign_in_a_changed_cell_is_text() {
     let html = diff(
         "|= Price |\n| $5 |\n",
         "|= Price |\n| $6 and $1 |\n",
-        &Options::default(),
+        &RenderOptions::default(),
     );
     assert_eq!(
         html,
@@ -50,7 +50,7 @@ fn dr_016_dollar_sign_in_a_changed_cell_is_text() {
 
 #[test]
 fn a_table_the_profile_writes_as_a_paragraph_keeps_it() {
-    let mut opts = Options::default();
+    let mut opts = RenderOptions::default();
     opts.profile = Profile::Comment;
     let html = diff("|= H |\n| x |\n", "|= H |\n| y |\n", &opts);
     assert_eq!(
@@ -69,9 +69,9 @@ fn generated_snippet_diff_comparison() {
     let rows: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
     let mut failures = Vec::new();
     for (index, row) in rows.iter().enumerate() {
-        let old = api::parse(row["old"].as_str().unwrap(), &Options::default()).unwrap();
-        let next = api::parse(row["next"].as_str().unwrap(), &Options::default()).unwrap();
-        let mut opts = Options::default();
+        let old = api::parse(row["old"].as_str().unwrap(), &ParseOptions::default()).unwrap();
+        let next = api::parse(row["next"].as_str().unwrap(), &ParseOptions::default()).unwrap();
+        let mut opts = RenderOptions::default();
         opts.profile = match row.pointer("/options/profile").and_then(|v| v.as_str()) {
             Some("comment") => Profile::Comment,
             Some("minimal") => Profile::Minimal,

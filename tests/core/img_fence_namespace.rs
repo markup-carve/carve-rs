@@ -47,3 +47,28 @@ fn c2_x_059_drops_a_namespace_declaration_with_whitespace() {
         );
     }
 }
+
+#[test]
+fn carve_7855_keeps_an_underscore_leading_key_on_the_image() {
+    let request = json!({
+        "call": "renderWithDiagnostics",
+        "source": "{__proto__=x alt=map}\n```img\n<svg/>\n```\n",
+        "options": {
+            "extensions": ["carve.imgFence.img"],
+            "renderers": {"carve.imgFence.img": "standard"},
+        },
+    });
+    let response: Value =
+        serde_json::from_str(&carve::api::json::call(&request.to_string())).unwrap();
+    assert_eq!(
+        response["ok"]["html"].as_str().unwrap(),
+        "<img src=\"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%2F%3E\" alt=\"map\" __proto__=\"x\">"
+    );
+    let codes: Vec<&str> = response["ok"]["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["code"].as_str())
+        .collect();
+    assert!(!codes.contains(&"extension-renderer-failed"), "{codes:?}");
+}

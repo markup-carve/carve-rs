@@ -20,8 +20,8 @@ fn included_sources(
             continue;
         }
         let request = crate::include::Request::new(name, None, &options, None);
-        if let Ok((bytes, _)) = (includes.resolver)(&request) {
-            sources.insert(name.to_string(), bytes);
+        if let Ok(answer) = (includes.resolver)(&request) {
+            sources.insert(name.to_string(), answer.text);
         }
     }
     sources
@@ -337,7 +337,7 @@ fn ast_file(
     path: &str,
     bytes: &[u8],
     host: &Carve,
-    opts: &Options,
+    opts: &RenderOptions,
     include_reports: &mut Vec<Value>,
 ) -> Result<i32, i32> {
     if str_value(args, "view") == Some("render") {
@@ -351,12 +351,12 @@ fn ast_file(
         }
         output(&format!("{view}\n"))?;
         if str_value(args, "report-includes").is_some() {
-            let tree = host.parse(bytes, opts).map_err(api_fail)?;
+            let tree = host.parse(bytes, &opts.parse_options()).map_err(api_fail)?;
             include_reports.push(include_report(path, &tree));
         }
         return Ok(0);
     }
-    let tree = host.parse(bytes, opts).map_err(api_fail)?;
+    let tree = host.parse(bytes, &opts.parse_options()).map_err(api_fail)?;
     let positions = bool_value(args, "positions", true);
     let mut encode_options = api::EncodeOptions::default();
     encode_options.positions = positions;
@@ -401,11 +401,11 @@ fn diagnostics_file(
     path: &str,
     bytes: &[u8],
     host: &Carve,
-    opts: &Options,
+    opts: &RenderOptions,
     include_reports: &mut Vec<Value>,
     diagnostics: &mut Vec<Value>,
 ) -> Result<i32, i32> {
-    let parsed = host.parse_with_diagnostics(bytes, opts).map_err(api_fail)?;
+    let parsed = host.parse_with_diagnostics(bytes, &opts.parse_options()).map_err(api_fail)?;
     if bool_value(args, "json", false) {
         diagnostics.push(loss_report(
             path,
@@ -455,7 +455,7 @@ fn fix_fragment(code: &str, text: &str) -> Option<String> {
         // C2-T-049 permits the edit only if its replacement parses as the
         // construct it promises. Braces inside a pair need this check.
         "djot-superscript-caret" => paired("^", "^", "{^", "^}").filter(|replacement| {
-            let tree = crate::tree_json(replacement, &crate::Options::default());
+            let tree = crate::tree_json(replacement, &crate::RenderOptions::default());
             serde_json::from_str::<Value>(&tree)
                 .ok()
                 .is_some_and(|tree| tree["children"][0]["children"][0]["type"] == "superscript")
@@ -603,9 +603,9 @@ fn flatten_file(
     path: &str,
     bytes: &[u8],
     host: &Carve,
-    opts: &Options,
+    opts: &RenderOptions,
 ) -> Result<i32, i32> {
-    let parsed = host.parse_with_diagnostics(bytes, opts).map_err(api_fail)?;
+    let parsed = host.parse_with_diagnostics(bytes, &opts.parse_options()).map_err(api_fail)?;
     let causes: Vec<_> = parsed
         .diagnostics
         .iter()
@@ -626,10 +626,10 @@ fn flatten_file(
         .write(&flat_tree, &WriteOptions::default())
         .map_err(api_fail)?;
     let expanded_html = host
-        .render_tree(&parsed.tree, &Options::default())
+        .render_tree(&parsed.tree, &RenderOptions::default())
         .map_err(api_fail)?;
     let flat_html = host
-        .render(flattened.as_str(), &Options::default())
+        .render(flattened.as_str(), &RenderOptions::default())
         .map_err(api_fail)?;
     if expanded_html != flat_html {
         eprintln!("carve[flatten-changed]: {path}: flattened HTML differs");
@@ -644,7 +644,7 @@ fn lint_file(
     standard: &StandardExtensions,
     path: &str,
     bytes: &[u8],
-    opts: &Options,
+    opts: &RenderOptions,
     reports: &mut RunReports,
 ) -> Result<i32, i32> {
     let lint_opts = lint_options(args, standard, opts)?;
@@ -692,7 +692,7 @@ fn emit_lint_results(
     source: &[u8],
     entries: &[Entry],
     suppressed: usize,
-    opts: &Options,
+    opts: &RenderOptions,
     reports: &mut RunReports,
 ) -> Result<(), i32> {
     if bool_value(args, "llms", false) {

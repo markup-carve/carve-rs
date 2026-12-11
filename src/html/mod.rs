@@ -6,13 +6,15 @@ pub(crate) use fragments::{IndependentFragments, render_block_fragments};
 pub mod attrs;
 mod block;
 mod code_block_callback;
+mod host_node;
+pub(crate) use host_node::NodeOrigin;
 mod derived;
 pub mod esc;
 pub(crate) mod ext_output;
 pub(crate) use ext_output::{ExtensionHook, Hooked};
 mod inline;
 mod notes;
-mod profile;
+pub(crate) mod profile;
 mod table;
 mod task;
 pub(crate) use table::percent;
@@ -22,7 +24,7 @@ pub(crate) use inline::bare_or_quoted;
 
 use crate::ast::{Document, LinkReferenceDefinition, Node, XrefDisplay};
 use crate::hash::{AddrMap, AddrSet};
-use crate::options::Options;
+use crate::options::RenderOptions;
 use crate::render_service::CanonicalSpeller;
 use crate::resolve::order::{Order, addr, caption_of, is_panel, mark_of};
 use crate::resolve::{label_key, plain, slug};
@@ -34,22 +36,25 @@ use std::collections::{HashMap, HashSet};
 
 /// Renders a resolved tree (C2-H-001).
 #[must_use]
-pub fn render(doc: &Document<'_>, opts: &Options) -> String {
+#[cfg(any(test, carve_internal))]
+pub fn render(doc: &Document<'_>, opts: &RenderOptions) -> String {
     let mut r = Renderer::new(doc, opts, &crate::STANDARD_SPELLER);
     r.document();
     r.out
 }
 
 /// Renders and returns the render losses beside the HTML (C2-H-132).
+#[cfg(any(test, carve_internal))]
 #[must_use]
-pub fn render_with_losses(doc: &Document<'_>, opts: &Options) -> (String, Vec<&'static str>) {
+pub fn render_with_losses(doc: &Document<'_>, opts: &RenderOptions) -> (String, Vec<&'static str>) {
     let (html, losses, _) = render_with_details(doc, opts);
     (html, losses)
 }
 
+#[cfg(any(test, carve_internal))]
 pub(crate) fn render_with_details(
     doc: &Document<'_>,
-    opts: &Options,
+    opts: &RenderOptions,
 ) -> (String, Vec<&'static str>, Option<usize>) {
     let mut r = Renderer::new(doc, opts, &crate::STANDARD_SPELLER);
     r.document();
@@ -74,20 +79,23 @@ pub(crate) struct TreeParts {
 
 pub(crate) fn render_tree_parts<'a>(
     doc: &Document<'a>,
-    opts: &Options,
+    arena: &crate::Arena,
+    opts: &RenderOptions,
     files: Option<&crate::resolve::files::Files<'a>>,
     hook: Option<&dyn ExtensionHook>,
     shift_override: Option<crate::heading_shift::Found>,
     source: Option<&str>,
 ) -> TreeParts {
-    render_body_parts(doc, opts, files, hook, shift_override, None, source)
+    render_body_parts(doc, arena, opts, files, hook, shift_override, None, source)
 }
 
 /// [`render_tree_parts`] of a block body nested at `body_depth`, as the
 /// body of a container renders it (C2-H-042).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_body_parts<'a>(
     doc: &Document<'a>,
-    opts: &Options,
+    arena: &crate::Arena,
+    opts: &RenderOptions,
     files: Option<&crate::resolve::files::Files<'a>>,
     hook: Option<&dyn ExtensionHook>,
     shift_override: Option<crate::heading_shift::Found>,
@@ -97,6 +105,7 @@ pub(crate) fn render_body_parts<'a>(
     let mut r = Renderer::build(doc, opts, true, files, &crate::STANDARD_SPELLER);
     r.src = source.map(SourceView::direct);
     r.hook = hook;
+    r.arena = Some(arena);
     if opts.smart_typography && hook.is_some_and(|h| h.quotes().is_some()) {
         r.xref_text.clear();
         r.targets();
@@ -121,29 +130,31 @@ pub(crate) fn render_body_parts<'a>(
 /// degraded inline nodes. For a tree parsed from bytes, use
 /// [`render_with_losses_source_bytes`] (C2-B-218).
 #[must_use]
+#[cfg(any(test, carve_internal))]
 pub fn render_with_losses_source(
     doc: &Document<'_>,
-    opts: &Options,
+    opts: &RenderOptions,
     src: &str,
 ) -> (String, Vec<&'static str>) {
     if opts.profile != crate::options::Profile::Full && src.contains('\0') {
         let normalized = crate::source::Source::new(src);
-        render_mapped_source(doc, opts, normalized.render_view(), true, None)
+        render_mapped_source(doc, None, opts, normalized.render_view(), true, None)
     } else {
-        render_source(doc, opts, src, true, None, true)
+        render_source(doc, None, opts, src, true, None, true)
     }
 }
 
 /// C2-B-218: renders a tree parsed from the same byte source, retaining its
 /// original byte positions when a profile degrades inline nodes.
 #[must_use]
+#[cfg(any(test, carve_internal))]
 pub fn render_with_losses_source_bytes(
     doc: &Document<'_>,
-    opts: &Options,
+    opts: &RenderOptions,
     src: &[u8],
 ) -> (String, Vec<&'static str>) {
     let normalized = crate::source::Source::from_bytes(src);
-    render_mapped_source(doc, opts, normalized.render_view(), true, None)
+    render_mapped_source(doc, None, opts, normalized.render_view(), true, None)
 }
 
 /// `render_with_losses_source`; `ordered` false when resolve found no note,
@@ -151,7 +162,8 @@ pub fn render_with_losses_source_bytes(
 /// `key_values` false promises that no node of `doc` has key-value attributes.
 pub(crate) fn render_source(
     doc: &Document<'_>,
-    opts: &Options,
+    arena: Option<&crate::Arena>,
+    opts: &RenderOptions,
     src: &str,
     ordered: bool,
     details: Option<&mut LossDetails>,
@@ -159,6 +171,7 @@ pub(crate) fn render_source(
 ) -> (String, Vec<&'static str>) {
     let mut r = Renderer::with_order(doc, opts, ordered, &crate::STANDARD_SPELLER);
     r.src = Some(SourceView::direct(src));
+    r.arena = arena;
     r.document_with(key_values);
     if let Some(details) = details {
         details.extend(&mut r);
@@ -169,13 +182,15 @@ pub(crate) fn render_source(
 /// `render_source` of a tree whose includes were expanded and flattened.
 pub(crate) fn render_files<'a>(
     doc: &Document<'a>,
-    opts: &Options,
-    src: &str,
+    arena: &crate::Arena,
+    opts: &RenderOptions,
+    src: SourceView<'_>,
     files: &crate::resolve::files::Files<'a>,
     details: Option<&mut LossDetails>,
 ) -> (String, Vec<&'static str>) {
     let mut r = Renderer::build(doc, opts, true, Some(files), &crate::STANDARD_SPELLER);
-    r.src = Some(SourceView::direct(src));
+    r.src = Some(src);
+    r.arena = Some(arena);
     r.document();
     if let Some(details) = details {
         details.extend(&mut r);
@@ -185,13 +200,15 @@ pub(crate) fn render_files<'a>(
 
 pub(crate) fn render_mapped_source(
     doc: &Document<'_>,
-    opts: &Options,
+    arena: Option<&crate::Arena>,
+    opts: &RenderOptions,
     src: SourceView<'_>,
     ordered: bool,
     details: Option<&mut LossDetails>,
 ) -> (String, Vec<&'static str>) {
     let mut r = Renderer::with_order(doc, opts, ordered, &crate::STANDARD_SPELLER);
     r.src = Some(src);
+    r.arena = arena;
     r.document();
     if let Some(details) = details {
         details.extend(&mut r);
@@ -292,7 +309,7 @@ fn out_estimate(doc: &Document<'_>) -> usize {
 
 /// The state of one render.
 pub(crate) struct Renderer<'r, 'a> {
-    opts: &'r Options,
+    opts: &'r RenderOptions,
     speller: &'r dyn CanonicalSpeller,
     doc: &'r Document<'a>,
     src: Option<SourceView<'r>>,
@@ -350,6 +367,11 @@ pub(crate) struct Renderer<'r, 'a> {
     /// The row of `opts.profile` in the profile table.
     profile: Option<&'static crate::tables::ProfileRow>,
     hook: Option<&'r dyn ExtensionHook>,
+    /// The arena of `doc`, which names the file of a position for host callbacks.
+    arena: Option<&'r crate::Arena>,
+    /// The include file of the extension whose fallback is being rendered;
+    /// the files map does not index a fallback it expected unused.
+    fallback_file: Option<&'r str>,
     shift_override: Option<crate::heading_shift::Found>,
     /// The block depth of a nested body: no sections, every line at it.
     body_depth: Option<usize>,
@@ -413,13 +435,13 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
     }
 
-    fn new(doc: &'r Document<'a>, opts: &'r Options, speller: &'r dyn CanonicalSpeller) -> Self {
+    fn new(doc: &'r Document<'a>, opts: &'r RenderOptions, speller: &'r dyn CanonicalSpeller) -> Self {
         Self::with_order(doc, opts, true, speller)
     }
 
     fn with_order(
         doc: &'r Document<'a>,
-        opts: &'r Options,
+        opts: &'r RenderOptions,
         ordered: bool,
         speller: &'r dyn CanonicalSpeller,
     ) -> Self {
@@ -428,14 +450,14 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
     fn build(
         doc: &'r Document<'a>,
-        opts: &'r Options,
+        opts: &'r RenderOptions,
         ordered: bool,
         files: Option<&'r crate::resolve::files::Files<'a>>,
         speller: &'r dyn CanonicalSpeller,
     ) -> Self {
         let profile = crate::tables::PROFILES
             .iter()
-            .find(|p| p.name == opts.profile.name());
+            .find(|p| p.name == opts.profile.as_str());
         let hides_headings = profile.is_some_and(|row| {
             row.denied_block.contains(&"heading")
                 || row
@@ -515,6 +537,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
             hidden: AddrSet::default(),
             profile,
             hook: None,
+            arena: None,
+            fallback_file: None,
             shift_override: None,
             body_depth: None,
             node_lists: Vec::new(),
@@ -544,9 +568,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
     ) -> Option<bool> {
         let hook = self.hook?;
         let captioned = self.caption_inner == Some(crate::resolve::order::addr(n));
-        let rendered = match hook.render_node(n, block, depth, captioned) {
+        let rendered = match hook.render_node(n, &self.origin(), block, depth, captioned) {
             Some(rendered) => rendered?,
-            None => hook.render(&serde_json::to_value(n).ok()?, block, depth, captioned)?,
+            None => hook.render(&serde_json::to_value(n).ok()?, None, block, depth, captioned)?,
         };
         let Ok(hooked) = rendered else {
             return Some(false);
@@ -563,6 +587,29 @@ impl<'r, 'a> Renderer<'r, 'a> {
     fn src_of(&self, n: &Node<'_>) -> Option<SourceView<'r>> {
         self.src
             .filter(|_| !self.files.is_some_and(|f| f.included(n)))
+    }
+
+    /// What names the files of the positions host callbacks receive.
+    const fn origin(&self) -> NodeOrigin<'r, 'a> {
+        NodeOrigin {
+            arena: self.arena,
+            files: self.files,
+            enclosing: self.fallback_file,
+        }
+    }
+
+    /// Runs `render` with `n`'s include file as the file of the fallback
+    /// nodes it writes.
+    fn in_fallback_of(&mut self, n: &Node<'_>, render: impl FnOnce(&mut Self)) {
+        let saved = self.fallback_file;
+        if let Some(file) = self
+            .files
+            .and_then(|files| n.pos().and_then(|pos| files.file_of_pos(pos)))
+        {
+            self.fallback_file = Some(file);
+        }
+        render(self);
+        self.fallback_file = saved;
     }
 
     fn file_of(&self, pos: Option<&crate::ast::Pos>) -> Option<String> {
@@ -650,7 +697,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
     fn filter(&self) -> Filter<'r> {
         Filter {
-            roundtrip: self.opts.roundtrip,
             policy: Some(&self.opts.url_policy),
             id_prefix: &self.opts.id_prefix,
         }
@@ -706,24 +752,50 @@ impl<'r, 'a> Renderer<'r, 'a> {
         for (id, text, title) in
             target_texts(&self.order, self.opts, quotes, self.opts.smart_typography)
         {
-            if self.opts.xref_display {
-                if let Entry::Vacant(slot) = self.xref_text.entry(id.clone()) {
-                    if let Some(title) = title {
-                        let full = if title.is_empty() {
-                            text.clone()
-                        } else {
-                            format!("{text}: {title}")
-                        };
-                        self.xref_forms
-                            .insert(id, (esc::text_str(&title), esc::text_str(&full)));
-                    }
-                    slot.insert(esc::text_str(&text));
-                }
-            } else {
-                self.xref_text
-                    .entry(id)
-                    .or_insert_with(|| esc::text_str(&text));
+            self.add_target(id, &text, title);
+        }
+        // A diff fragment's own targets come first, as a transform may have changed them.
+        if let Some(facts) = crate::resolve::fragment::current() {
+            self.fragment_targets(&facts);
+        }
+    }
+
+    /// C2-H-219: a diff fragment reads the targets its cross-references name from its whole tree.
+    fn fragment_targets(&mut self, facts: &crate::resolve::fragment::Facts) {
+        let ids: Vec<String> = self
+            .order
+            .visits
+            .iter()
+            .filter_map(|v| match v.node {
+                Node::Xref(x) => x.href.map(|href| href.strip_prefix('#').unwrap_or(href).to_string()),
+                _ => None,
+            })
+            .collect();
+        for id in ids {
+            if let Some((text, title)) = facts.target_text(&id) {
+                self.add_target(id, text, title.clone());
             }
+        }
+    }
+
+    fn add_target(&mut self, id: String, text: &str, title: Option<String>) {
+        if self.opts.xref_display {
+            if let Entry::Vacant(slot) = self.xref_text.entry(id.clone()) {
+                if let Some(title) = title {
+                    let full = if title.is_empty() {
+                        text.to_string()
+                    } else {
+                        format!("{text}: {title}")
+                    };
+                    self.xref_forms
+                        .insert(id, (esc::text_str(&title), esc::text_str(&full)));
+                }
+                slot.insert(esc::text_str(text));
+            }
+        } else {
+            self.xref_text
+                .entry(id)
+                .or_insert_with(|| esc::text_str(text));
         }
     }
 
@@ -949,7 +1021,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
 /// unescaped (C2-H-095, C2-H-096); the first of an id wins.
 pub(crate) fn xref_targets_with_quotes(
     doc: &Document<'_>,
-    opts: &Options,
+    opts: &RenderOptions,
     quotes: Option<&crate::resolve::plain::QuoteGlyphs>,
     smart: bool,
 ) -> HashMap<String, String> {
@@ -961,10 +1033,19 @@ pub(crate) fn xref_targets_with_quotes(
     texts
 }
 
+/// The targets of a resolved document in order, before the first-wins rule.
+pub(crate) fn document_target_texts(
+    doc: &Document<'_>,
+    opts: &RenderOptions,
+    quotes: Option<&crate::resolve::plain::QuoteGlyphs>,
+) -> Vec<(String, String, Option<String>)> {
+    target_texts(&Order::build(doc), opts, quotes, opts.smart_typography)
+}
+
 /// The targets in document order, before the first-wins rule.
 fn target_texts(
     order: &Order<'_, '_>,
-    opts: &Options,
+    opts: &RenderOptions,
     quotes: Option<&crate::resolve::plain::QuoteGlyphs>,
     smart: bool,
 ) -> Vec<(String, String, Option<String>)> {
@@ -1009,7 +1090,7 @@ fn target_texts(
 
 fn panel_targets(
     group: &crate::ast::FigureGroup<'_>,
-    opts: &Options,
+    opts: &RenderOptions,
     quotes: Option<&plain::QuoteGlyphs>,
     smart: bool,
 ) -> Vec<(String, String, Option<String>)> {

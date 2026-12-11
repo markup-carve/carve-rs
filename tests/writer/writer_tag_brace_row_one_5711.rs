@@ -1,7 +1,7 @@
 //! C2-W-125 row one escapes a brace glued before a tag on a later line, and a line-start brace the bare parse holds
 //! as text reports no line kind (C2-W-088; carve-rs#5711, #5712, #5713, as carve-js#6451).
 
-use carve::api::{Carve, FormatOptions, Options};
+use carve::api::{Carve, FormatOptions, ParseOptions};
 use serde_json::Value;
 
 fn shape(source: &str) -> Value {
@@ -17,7 +17,9 @@ fn shape(source: &str) -> Value {
             _ => {}
         }
     }
-    let tree = Carve::new().parse(source, &Options::default()).unwrap();
+    let tree = Carve::new()
+        .parse(source, &ParseOptions::default())
+        .unwrap();
     let mut value: Value = serde_json::from_str(&carve::api::encode_tree(&tree)).unwrap();
     strip(&mut value);
     value
@@ -77,11 +79,9 @@ fn a_brace_the_parse_holds_as_text_reports_no_line_kind() {
             "- x\n  \\:::\n  \\{#i}\n  {.d}\n",
         ),
         ("x\n\\::: c\n\\{#i}\n\\{.d}\n", "x\n\\::: c\n\\{#i}\n{.d}\n"),
-        // The attribute line claims the paragraph below it, so its brace reports the line kind.
-        (
-            "x\n\\:::\n\\{#i}\n\\{.d} z\n",
-            "x\n\\:::\n\\{#i}\n\\{.d} z\n",
-        ),
+        // The tag line's brace takes the row-one backslash, which gives no kind, so the text brace below stays
+        // bare (C2-W-088, carve-js main).
+        ("x\n\\:::\n\\{#i}\n\\{.d} z\n", "x\n\\:::\n\\{#i}\n{.d} z\n"),
     ]);
 }
 
@@ -101,5 +101,21 @@ fn row_one_wins_over_the_closer_below_a_line_break() {
             ":::: d\n:\n\\{#id}\n\\:::\n::::\n",
             "::: d\n\\:\n\\{#id}\n\\:::\n:::\n",
         ),
+    ]);
+}
+
+#[test]
+fn spaced_tag_brace_on_a_later_paragraph_line_keeps_row_one_escape() {
+    assert_formats(&[
+        ("x\n\\{ #id}\n", "x\n\\{ #id}\n"),
+        ("x\n\\{  #id}\n", "x\n\\{  #id}\n"),
+        ("\\{ #id}\n", "\\{ #id}\n"),
+        ("x \\{ #id}\n", "x \\{ #id}\n"),
+        ("x\n\\{#id}\n", "x\n\\{#id}\n"),
+        ("x\n\\{ #id }\n", "x\n\\{ #id }\n"),
+        ("x\n\\{ #id}\n- v\n", "x\n\\{ #id}\n- v\n"),
+        ("x\n\\{ #id}\n# h\n", "x\n\\{ #id}\n# h\n"),
+        ("> x\n> \\{ #id}\n", "> x\n> \\{ #id}\n"),
+        ("- x\n  \\{ #id}\n", "- x\n  \\{ #id}\n"),
     ]);
 }

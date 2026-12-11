@@ -1,5 +1,5 @@
 //! carve-rs#5118: attributes on a Djot autolink reach its link element.
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 
 #[test]
 fn autolink_class_survives_the_html_bridge() {
@@ -12,7 +12,8 @@ fn autolink_class_survives_the_html_bridge() {
         .unwrap();
     assert_eq!(result.source, "[http://x.y](http://x.y){.c}\n");
     assert_eq!(
-        host.render_tree(&result.tree, &Options::default()).unwrap(),
+        host.render_tree(&result.tree, &RenderOptions::default())
+            .unwrap(),
         "<p><a href=\"http://x.y\" class=\"c\">http://x.y</a></p>"
     );
 }

@@ -1,6 +1,6 @@
 //! carve#6802: past the inline depth cap the rounds write each reference from the tree, take the verbatim texts
 //! after them, and report every construct the parse opens on tree text (C2-W-088, C2-W-075).
-use carve::api::{Carve, FormatOptions, Options};
+use carve::api::{Carve, FormatOptions, ParseOptions};
 
 fn semantic(source: &str) -> serde_json::Value {
     fn strip(value: &mut serde_json::Value) {
@@ -15,7 +15,9 @@ fn semantic(source: &str) -> serde_json::Value {
             _ => {}
         }
     }
-    let tree = Carve::new().parse(source, &Options::default()).unwrap();
+    let tree = Carve::new()
+        .parse(source, &ParseOptions::default())
+        .unwrap();
     let mut value = serde_json::from_str(&carve::api::encode_tree(&tree)).unwrap();
     strip(&mut value);
     value

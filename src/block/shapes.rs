@@ -284,15 +284,6 @@ fn letter_style(word: &str, upper: bool) -> Option<(Style, u64, Option<char>)> {
     ))
 }
 
-/// The value of a single letter read in a list of `style`.
-#[must_use]
-pub fn letter_value(letter: char, style: Style) -> Option<u64> {
-    match style {
-        Style::LowerRoman | Style::UpperRoman => roman_value(&letter.to_string()),
-        _ => Some(u64::from(letter.to_ascii_lowercase() as u8).saturating_sub(u64::from(b'a')) + 1),
-    }
-}
-
 /// C2-B-049: whether a marker continues a list of the given kind.
 #[must_use]
 pub fn marker_matches(list: MarkerKind, m: MarkerKind) -> bool {
@@ -621,16 +612,6 @@ pub(crate) struct TableRowShape {
     /// Separator offsets relative to the start of the cursor's rest, through
     /// the chosen closing pipe. The cell pass reuses these positions.
     pub separators: super::table::Separators,
-}
-
-/// The cell area `(start, end)` in the line, row attributes and a trailing
-/// comment start. The block parser uses [`table_row_shape`] to retain the
-/// separator positions as well.
-#[must_use]
-pub fn table_row(c: &Cursor<'_>) -> Option<(usize, usize, Option<AttrBlock>, Option<usize>)> {
-    let shape = table_row_shape(c)?;
-    let last = *shape.separators.last()?;
-    Some((c.pos + 1, c.pos + last, shape.attrs, shape.comment))
 }
 
 pub(crate) fn table_row_shape(c: &Cursor<'_>) -> Option<TableRowShape> {
@@ -1101,10 +1082,4 @@ pub fn line_comment_value(r: &str) -> String {
     let body = r.strip_prefix("%%").unwrap_or(r);
     let body = body.strip_prefix(' ').unwrap_or(body);
     body.trim_end_matches([' ', '\t']).to_string()
-}
-
-/// A single brace block at `at`, used where only one block may stand.
-#[must_use]
-pub fn one_block(s: &str, at: usize) -> Option<(AttrBlock, usize)> {
-    parse_block(s, at)
 }

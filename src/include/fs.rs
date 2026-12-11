@@ -149,7 +149,7 @@ fn lexical(path: &Path) -> PathBuf {
     out
 }
 
-fn read(root: &Path, r: &Request<'_>, allow_absolute: bool) -> Result<(Vec<u8>, String), Cause> {
+fn read(root: &Path, r: &Request<'_>, allow_absolute: bool) -> Result<super::IncludeAnswer, Cause> {
     if has_scheme(r.path)
         || r.path.is_empty()
         || (!allow_absolute && Path::new(r.path).is_absolute())
@@ -195,7 +195,7 @@ fn read(root: &Path, r: &Request<'_>, allow_absolute: bool) -> Result<(Vec<u8>, 
         .map(|c| c.as_os_str().to_string_lossy())
         .collect::<Vec<_>>()
         .join("/");
-    Ok((bytes, id))
+    Ok(super::IncludeAnswer::new(bytes, id))
 }
 
 #[cfg(unix)]

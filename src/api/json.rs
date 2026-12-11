@@ -19,18 +19,19 @@
 //! let out = carve::api::json::call(r#"{"call":"render","source":"Hi *there*"}"#);
 //! assert_eq!(out, r#"{"ok":{"html":"<p>Hi <strong>there</strong></p>"}}"#);
 //! ```
-
 use super::{Carve, EncodeOptions, Entry, Error, Includes, Input, Tree, options::CallOptions};
 use serde_json::{Map, Value, json};
-
+mod depth;
 mod error_reply;
 mod merge_source;
 mod reversible;
+mod standard_calls;
+use standard_calls::{format_call, lint_call, parse_call, tree_call};
 
 /// Runs one request and returns the response JSON text.
 #[must_use]
 pub fn call(request: &str) -> String {
-    call_in(request, None)
+    depth::call_in(request, None)
 }
 
 /// Runs one request as [`call`] does, with `includes` as the value of the
@@ -38,10 +39,10 @@ pub fn call(request: &str) -> String {
 /// for. A request whose options also name `includes` is refused.
 #[must_use]
 pub fn call_with_includes(request: &str, includes: Includes) -> String {
-    call_in(request, Some(includes))
+    depth::call_in(request, Some(includes))
 }
 
-fn call_in(request: &str, includes: Option<Includes>) -> String {
+fn call_read(request: &str, includes: Option<Includes>) -> String {
     let mut de = serde_json::Deserializer::from_str(request);
     // A tree in a request nests past serde_json's default limit of 128.
     de.disable_recursion_limit();
@@ -186,7 +187,6 @@ fn dispatch(host: &Carve, req: &Value, includes: Option<Includes>) -> Result<Rep
     }
     .map(Reply::Value)
 }
-
 fn table_preservation_call(
     host: &Carve,
     name: &str,
@@ -199,13 +199,16 @@ fn table_preservation_call(
         .options
         .includes
         .clone_from(&opts.options.includes);
-    let export = crate::export::ExportOptions::from_render(&configured.options);
-    options.parse = Some(&configured.options);
-    if target == super::PreservationTarget::Html {
-        options.html = Some(&configured.options);
-    } else {
-        options.export = Some(&export);
-    }
+    let export = super::table_preservation::checked_export_options(
+        target,
+        &configured.options,
+        name == "assessTablePreservation",
+    )?;
+    let export_target = super::table_preservation::ExportTargetOptions::from_flat(target, &export);
+    let parse = configured.options.parse_options();
+    options.parse = Some(&parse);
+    options.html = (target == super::PreservationTarget::Html).then_some(&configured.options);
+    options.export = export_target.as_write_options();
     if name == "assessTablePreservation" {
         let tree = tree(req)?;
         return Ok(json!({"report": super::assess_table_preservation(&tree, target, options)?}));
@@ -220,7 +223,6 @@ fn table_preservation_call(
         json!({"output": result.output, "diagnostics": entries(&result.diagnostics), "preservation": result.preservation}),
     )
 }
-
 fn table_preservation_options<'a>(
     req: &Value,
 ) -> Result<
@@ -260,7 +262,6 @@ fn table_preservation_options<'a>(
     }
     Ok((target, options))
 }
-
 fn table_target_options(
     target: super::PreservationTarget,
     req: &Value,
@@ -274,7 +275,9 @@ fn table_target_options(
     if target == super::PreservationTarget::Html {
         super::options::from_json("render", Some(&filtered))
     } else {
-        let export = crate::export::Target::from_name(target.name())
+        let export = (target.name())
+            .parse::<crate::export::Target>()
+            .ok()
             .ok_or_else(|| Error::option("target", "unsupported export target"))?;
         super::options::export_from_json("write", export, Some(&filtered))
     }
@@ -338,7 +341,7 @@ fn call_options(name: &str, req: &Value) -> Result<CallOptions, Error> {
     let export = req
         .get("target")
         .and_then(Value::as_str)
-        .and_then(crate::export::Target::from_name)
+        .and_then(|s: &str| s.parse::<crate::export::Target>().ok())
         .filter(|_| matches!(name, "write" | "writeWithDiagnostics"));
     if let Some(target) = export {
         super::options::export_from_json(name, target, req.get("options"))
@@ -381,90 +384,10 @@ fn with_extensions(host: &Carve, opts: &CallOptions) -> Result<Carve, Error> {
             if opts.tabs_aria {
                 standard = standard.with_tabs_mode(super::extensions::TabsMode::Aria);
             }
-            enabled.enable_standard(ext, standard)?;
+            enabled.enable_standard(ext.parse()?, standard)?;
         }
     }
     Ok(enabled)
-}
-
-fn lint_call(req: &Value, opts: &CallOptions) -> Result<Value, Error> {
-    let bytes = source(req)?;
-    Ok(json!({ "diagnostics": entries(&super::lint(input(&bytes), &opts.lint)?.diagnostics) }))
-}
-
-fn format_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
-    let bytes = source(req)?;
-    let written = host.format_with_diagnostics(input(&bytes), &opts.format)?;
-    if name == "format" {
-        super::refuse_losses(written.clone())?;
-    }
-    Ok(json!({ "source": written.source, "diagnostics": entries(&written.diagnostics) }))
-}
-
-fn tree_call(name: &str, req: &Value) -> Result<Value, Error> {
-    if name == "decodeTree" {
-        let text = req
-            .get("json")
-            .and_then(Value::as_str)
-            .ok_or_else(|| Error::option("json", "decodeTree takes json text"))?;
-        return Ok(
-            json!({ "tree": tree_value(&super::decode_tree(text, &super::TreeReadOptions {
-            annotations: req.get("annotations"),
-            ..super::TreeReadOptions::default()
-        })?) }),
-        );
-    }
-    let mut tree = tree(req)?;
-    tree.set_file(req.get("file").and_then(Value::as_str).map(str::to_string));
-    Ok(match name {
-        "validateTree" => {
-            super::validate_tree(
-                &tree,
-                &super::TreeReadOptions {
-                    annotations: req.get("annotations"),
-                    ..super::TreeReadOptions::default()
-                },
-            )?;
-            json!({})
-        }
-        "encodeTree" => json!({ "json": super::encode_tree(&tree) }),
-        "encodeEnvelope" => json!({ "json": super::encode_envelope(&tree) }),
-        _ => json!({ "dependencies": dependencies(&tree) }),
-    })
-}
-
-fn parse_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Result<Reply, Error> {
-    let bytes = source(req)?;
-    let positions = req
-        .get("positions")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    if name == "parseWithLayout" {
-        let parsed = super::parse_with_layout_for(host, input(&bytes), &opts.options)?;
-        let mut out = Map::new();
-        out.insert("diagnostics".into(), entries(&parsed.diagnostics));
-        out.insert(
-            "suppressedDiagnostics".into(),
-            parsed.suppressed_diagnostics.into(),
-        );
-        out.insert("layout".into(), parsed.layout.into_value());
-        let encoded = super::encode_tree_with(&parsed.tree, EncodeOptions { positions: true });
-        return Ok(Reply::Tree(out, encoded));
-    }
-    let mut out = Map::new();
-    let tree = if name == "parseWithDiagnostics" {
-        let parsed = host.parse_with_diagnostics(input(&bytes), &opts.options)?;
-        out.insert("diagnostics".into(), entries(&parsed.diagnostics));
-        out.insert(
-            "suppressedDiagnostics".into(),
-            parsed.suppressed_diagnostics.into(),
-        );
-        parsed.tree
-    } else {
-        host.parse(input(&bytes), &opts.options)?
-    };
-    let encoded = super::encode_tree_with(&tree, EncodeOptions { positions });
-    Ok(Reply::Tree(out, encoded))
 }
 
 fn render_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
@@ -616,11 +539,7 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
         adapter: opts.adapter,
         list_table: opts.list_table,
         math: opts.math,
-        labels: if format == super::ImportFormat::Html {
-            opts.options.labels.clone()
-        } else {
-            std::collections::BTreeMap::new()
-        },
+        labels: (format == super::ImportFormat::Html).then(|| opts.options.labels.clone()),
         allow_losses: opts.options.allow_losses.clone(),
         max_losses: opts.options.max_losses,
         max_nodes: opts.max_nodes,
@@ -628,7 +547,7 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
         dialect: opts.dialect,
         preserve_heading_ids: opts.preserve_heading_ids.clone(),
     };
-    let imported = host.import_document(input, &settings)?;
+    let imported = host.import_document_flat(input, &settings)?;
     Ok(json!({
         "tree": tree_value(&imported.tree),
         "source": imported.source,
@@ -636,16 +555,20 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
         "suppressedDiagnostics": imported.suppressed_diagnostics,
     }))
 }
-
 fn write_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
     let tree = tree(req)?;
     let written: super::WriteResult = match req.get("target").and_then(Value::as_str) {
-        Some(target) if target == "html" => host.write_to(target, &tree, &opts.options)?.into(),
-        Some(target) if crate::export::Target::from_name(target).is_some() => {
+        Some(target) if target == "html" => host
+            .write_to(target, &tree, &opts.options)?
+            .into_write_result(),
+        Some(target) if target.parse::<crate::export::Target>().ok().is_some() => {
             let export = crate::export::ExportOptions::from_render(&opts.options);
-            host.write_to(target, &tree, &export)?.into()
+            host.write_export_flat(target, &tree, &export)?
+                .into_write_result()
         }
-        Some(target) => host.write_to(target, &tree, &opts.write)?.into(),
+        Some(target) => host
+            .write_to(target, &tree, &opts.write)?
+            .into_write_result(),
         None => host.write_with_diagnostics(&tree, &opts.write)?,
     };
     if req.get("call").and_then(Value::as_str) == Some("write") {
@@ -654,7 +577,7 @@ fn write_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, Er
     Ok(json!({ "output": written.source, "diagnostics": entries(&written.diagnostics) }))
 }
 
-fn rendered(r: &super::Rendered) -> Value {
+fn rendered(r: &super::RenderResult) -> Value {
     json!({
         "html": r.html,
         "diagnostics": entries(&r.diagnostics),

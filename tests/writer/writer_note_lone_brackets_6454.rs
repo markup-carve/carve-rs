@@ -1,5 +1,5 @@
 //! C2-W-125 case five: a bracket without a partner in the content of a note or span (carve#6454).
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, ParseOptions, WriteOptions};
 
 #[test]
 fn lone_brackets_in_a_note_or_span_take_the_backslash() {
@@ -28,7 +28,7 @@ fn lone_brackets_in_a_note_or_span_take_the_backslash() {
             input,
             "{input:?}"
         );
-        let tree = carve.parse(input, &Options::default()).unwrap();
+        let tree = carve.parse(input, &ParseOptions::default()).unwrap();
         assert_eq!(carve.write(&tree, &options).unwrap(), input, "{input:?}");
     }
 }

@@ -13,7 +13,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SpecVersion {
-    /// The version required by this extension.
+    /// The specification version this engine implements.
     pub version: &'static str,
     /// The pinned specification commit.
     pub commit: &'static str,
@@ -34,6 +34,18 @@ pub struct NodeTypes {
     pub block: &'static [&'static str],
     /// Inline node type names.
     pub inline: &'static [&'static str],
+}
+
+impl NodeTypes {
+    /// Block kinds as schema-generated enum values.
+    pub fn block_kinds(&self) -> impl Iterator<Item = super::NodeType> + '_ {
+        self.block.iter().filter_map(|name| name.parse().ok())
+    }
+
+    /// Inline kinds as schema-generated enum values.
+    pub fn inline_kinds(&self) -> impl Iterator<Item = super::NodeType> + '_ {
+        self.inline.iter().filter_map(|name| name.parse().ok())
+    }
 }
 
 /// The node types of the pinned `data/ast-schema.json`.

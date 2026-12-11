@@ -4,7 +4,7 @@
 #![allow(clippy::format_push_string, clippy::format_collect)]
 
 use carve::include::{Cause, Includes, Request};
-use carve::options::Options;
+use carve::options::RenderOptions;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -16,15 +16,16 @@ const FLOOR: Duration = Duration::from_millis(4);
 /// An entry document and the files it reads.
 type Shape = (String, Vec<(&'static str, String)>);
 
-fn opts(files: Vec<(&'static str, String)>) -> Options {
+fn opts(files: Vec<(&'static str, String)>) -> RenderOptions {
     let map: BTreeMap<&'static str, String> = files.into_iter().collect();
     let resolver = Arc::new(move |r: &Request<'_>| {
-        map.get(r.path)
+        (map.get(r.path)
             .map(|t| (t.as_bytes().to_vec(), r.path.to_string()))
-            .ok_or(Cause::NotFound)
+            .ok_or(Cause::NotFound))
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.includes = Some(Includes::new(resolver));
         value
     }

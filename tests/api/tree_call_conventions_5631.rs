@@ -2,7 +2,7 @@
 //! that can grow, and source patches over text or bytes (carve-rs#5631).
 
 use carve::api::{
-    self, FormatOptions, LintOptions, MigrateOptions, Options, SourcePatchResult, SourceRange,
+    self, ByteRange, FormatOptions, LintOptions, MigrateOptions, ParseOptions, SourcePatchResult,
     SourceSnapshot, TableAssessment, TreeReadOptions, extension::ExtensionDeclaration,
 };
 use carve::api::{Cause, Includes, Request};
@@ -69,7 +69,7 @@ fn create_source_patch_checks_both_trees_with_the_given_declarations() {
     let registered = widget();
     let mut read = TreeReadOptions::default();
     read.extensions = &registered;
-    let snapshot = SourceSnapshot::parse("a\n", &Options::default()).expect("snapshot");
+    let snapshot = SourceSnapshot::parse("a\n", &ParseOptions::default()).expect("snapshot");
     let target = widget_tree("b", &read);
     assert!(matches!(
         api::create_source_patch(&snapshot, &target, &TreeReadOptions::default()),
@@ -81,8 +81,8 @@ fn create_source_patch_checks_both_trees_with_the_given_declarations() {
 #[test]
 fn apply_source_patch_returns_the_medium_it_was_given() {
     let source = "a\n";
-    let target = api::parse("b\n", &Options::default()).expect("target");
-    let snapshot = SourceSnapshot::parse(source, &Options::default()).expect("snapshot");
+    let target = api::parse("b\n", &ParseOptions::default()).expect("target");
+    let snapshot = SourceSnapshot::parse(source, &ParseOptions::default()).expect("snapshot");
     let SourcePatchResult::Ready { patch, .. } =
         api::create_source_patch(&snapshot, &target, &TreeReadOptions::default()).expect("plan")
     else {
@@ -142,7 +142,7 @@ fn migrate_tree_reads_json_text_and_returns_a_typed_envelope() {
 #[test]
 fn source_range_and_table_assessment_keep_their_wire_names() {
     assert_eq!(
-        serde_json::to_value(SourceRange::new(1, 3)).expect("range"),
+        serde_json::to_value(ByteRange::new(1, 3)).expect("range"),
         json!({"startOffset": 1, "endOffset": 3})
     );
     assert_eq!(

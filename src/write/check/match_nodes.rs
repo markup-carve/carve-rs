@@ -1,7 +1,9 @@
 //! Matching read-back text and nodes against the written ones.
 
+use super::super::attrs::{BlockParts, brace_block};
+use super::super::inline::IN_CELL;
 use super::super::inline::{spelled_end, write_inlines};
-use super::super::node::{N, has, id, result_fields, s, same_type, span, text};
+use super::super::node::{N, for_each_slot, has, id, result_fields, s, same_type, span, text};
 use super::super::state::Writer;
 use super::{
     Check, Cursor, SPAN_TYPES, after_text_node, compare_inline, construct_start, differing_field,
@@ -74,22 +76,152 @@ pub(super) fn match_text<'t>(
     if kind(a) != NodeKind::Text {
         return skip_construct(w, c, e, es, a, at, owner);
     }
-    // A prior lost node does not license a later field to disappear silently.
-    if !c.losses.is_empty() {
-        for name in ["lang", "dir", "metadata", "attrs", "data"] {
-            if is_compared(c, e, result_fields(e), name)
-                && e.get(name).is_some()
-                && a.get(name).is_none()
-            {
-                c.losses.push((e, Some(String::new())));
-                break;
-            }
-        }
+    let aligned = at.vi == 0 && at.aj == 0 && at.anchor == Some(at.i);
+    if !c.losses.is_empty() && !can_name_follower_loss(c, e, a, es, as_, owner, aligned) {
+        report_field_behind_loss(c, e, a);
     }
     if !match_characters(w, c, e, a, at, es, owner) {
         return false;
     }
-    at.vi < text(e).len() || after_text_node(w, c, es, as_, at, owner)
+    report_matched_text_field(
+        w,
+        c,
+        MatchedText {
+            e,
+            a,
+            owner,
+            aligned,
+        },
+        es,
+        as_,
+        at,
+    );
+    at.vi < text(e).len() || after_text_node(w, c, es, as_, at, owner, aligned)
+}
+
+fn can_name_follower_loss<'t>(
+    c: &mut Check<'t>,
+    e: N<'t>,
+    a: V<'_>,
+    es: &[N<'t>],
+    read: Arr<'_>,
+    owner: N<'t>,
+    aligned: bool,
+) -> bool {
+    if !aligned {
+        return false;
+    }
+    let suffix = brace_block(
+        e,
+        &BlockParts {
+            pipes: c.flags & IN_CELL != 0,
+            ..BlockParts::default()
+        },
+    );
+    let exact = text(a) == text(e);
+    let absorbed = !suffix.is_empty() && text(a).strip_prefix(text(e)) == Some(suffix.as_str());
+    (exact || absorbed) && intact_inline_structure(c, owner, es, read)
+}
+
+fn report_field_behind_loss<'t>(c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
+    if c.losses.is_empty() {
+        return;
+    }
+    // A prior lost node does not license a later field to disappear silently.
+    for name in ["lang", "dir", "metadata", "attrs", "data"] {
+        if is_compared(c, e, result_fields(e), name)
+            && e.get(name).is_some()
+            && a.get(name).is_none()
+        {
+            c.losses.push((e, Some(String::new())));
+            break;
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct MatchedText<'t, 'a> {
+    e: N<'t>,
+    a: V<'a>,
+    owner: N<'t>,
+    aligned: bool,
+}
+
+fn report_matched_text_field<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    matched: MatchedText<'t, '_>,
+    es: &[N<'t>],
+    read: Arr<'_>,
+    at: &Cursor,
+) {
+    let MatchedText {
+        e,
+        a,
+        owner,
+        aligned,
+    } = matched;
+    let has_fields = ["lang", "dir", "metadata", "attrs", "data", "id"]
+        .iter()
+        .any(|name| e.get(name).is_some());
+    if aligned
+        && has_fields
+        && at.vi == text(e).len()
+        && at.aj == 0
+        && let Some(field) = super::differing_field(w, c, e, a)
+        && intact_inline_structure(c, owner, es, read)
+    {
+        c.losses.push((e, Some(field)));
+    }
+}
+
+/// A field mismatch is local only while the inline nodes keep their slots.
+pub(super) fn intact_inline_structure(
+    c: &mut Check<'_>,
+    owner: N<'_>,
+    expected: &[N<'_>],
+    read: Arr<'_>,
+) -> bool {
+    let key = (
+        id(owner),
+        expected.first().map_or(0, |node| id(*node)),
+        expected.len(),
+        read.get(0).map_or(0, id),
+        read.len(),
+    );
+    *c.inline_structure
+        .entry(key)
+        .or_insert_with(|| same_inline_structure(expected, read))
+}
+
+fn same_inline_structure(expected: &[N<'_>], read: Arr<'_>) -> bool {
+    expected.len() == read.len()
+        && expected
+            .iter()
+            .zip(read)
+            .all(|(&node, other)| same_node_structure(node, other))
+}
+
+fn same_node_structure(expected: N<'_>, read: V<'_>) -> bool {
+    if !same_type(expected, read) {
+        return false;
+    }
+    let mut slots = std::collections::HashMap::new();
+    for_each_slot(read, false, &mut |nodes, path, _| {
+        slots.insert(path.to_string(), nodes);
+    });
+    let mut same = true;
+    for_each_slot(expected, false, &mut |nodes, path, _| {
+        same = same
+            && slots.remove(path).is_some_and(|other| {
+                nodes.len() == other.len()
+                    && nodes
+                        .iter()
+                        .zip(other)
+                        .all(|(node, read)| same_node_structure(node, read))
+            });
+    });
+    same && slots.is_empty()
 }
 
 pub(super) fn step_over<'t>(
@@ -221,6 +353,14 @@ pub(super) fn record_capped<'t>(
     let marked = c.marks.get(&id(e)).and_then(|m| m.get(&at)) == Some(&true);
     if b.get(at) == Some(&b'[') && marked {
         c.capped.push((e, at, end.unwrap_or(b.len())));
+    }
+}
+
+/// C2-I-118: a bracket construct the tree does not hold may open on the last bracket a capped reader pushed and run
+/// past its text, so its opener is recorded with the end of the text (carve-rs#5816).
+pub(super) fn record_unheld_capped<'t>(c: &mut Check<'t>, e: N<'t>, opener: usize) {
+    if text(e).as_bytes().get(opener) == Some(&b'[') {
+        c.capped.push((e, opener, text(e).len()));
     }
 }
 

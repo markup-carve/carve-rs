@@ -23,6 +23,7 @@ impl crate::html::ExtensionHook for Host<'_> {
     fn render(
         &self,
         node: &Value,
+        typed: Option<&dyn Fn() -> crate::ast::owned::Node>,
         block: bool,
         depth: usize,
         captioned: bool,
@@ -54,16 +55,17 @@ impl crate::html::ExtensionHook for Host<'_> {
                     .map(Hooked::unescaped),
             );
         }
-        // Captioned extensions arrive here as the inner, caption-free JSON
-        // node prepared by the HTML renderer. Convert that view once so host
-        // callbacks still receive the same typed node as ordinary blocks.
+        // Captioned extensions arrive here as the inner, caption-free node
+        // prepared by the HTML renderer.
         let (renderer, trusted_raw) = self.renderer(name, version)?;
-        let owned: crate::ast::owned::Node = crate::ast::owned::from_value(node.clone()).ok()?;
-        let arena = crate::Arena::new();
-        let typed = owned.in_arena(&arena);
+        let owned = match typed {
+            Some(typed) => typed(),
+            None => crate::ast::owned::from_value(node.clone()).ok()?,
+        };
         let cx = self.context(block, depth, captioned);
+        let output = crate::resolve::fragment::suspended(|| renderer.render_owned(&owned, &cx));
         Some(
-            self.checked(name, renderer.render(&typed, &cx), trusted_raw)
+            self.checked(name, output, trusted_raw)
                 .map(|output| self.hooked(output)),
         )
     }
@@ -71,6 +73,7 @@ impl crate::html::ExtensionHook for Host<'_> {
     fn render_node(
         &self,
         node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
         block: bool,
         depth: usize,
         captioned: bool,
@@ -89,8 +92,10 @@ impl crate::html::ExtensionHook for Host<'_> {
             return Some(None);
         };
         let cx = self.context(block, depth, captioned);
+        let output =
+            crate::resolve::fragment::suspended(|| renderer.render_arena(node, origin, &cx));
         Some(Some(
-            self.checked(name, renderer.render(node, &cx), trusted_raw)
+            self.checked(name, output, trusted_raw)
                 .map(|output| self.hooked(output)),
         ))
     }

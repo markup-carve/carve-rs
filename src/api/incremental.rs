@@ -9,7 +9,7 @@ use std::ops::Range;
 
 use serde_json::Value;
 
-use super::{Document, Error, Input, Options, Tree, host_identity};
+use super::{Document, Error, Input, ParseOptions, Tree, host_identity};
 use crate::ast::owned::Node;
 use crate::reader::TreeError;
 
@@ -97,7 +97,7 @@ fn tree_json(error: &serde_json::Error) -> Error {
 }
 
 fn full_parse(source: &str) -> Result<(Document, super::SourceLayout), Error> {
-    let parsed = super::parse_with_layout(source, &Options::default())?;
+    let parsed = super::parse_with_layout(source, &ParseOptions::default())?;
     Ok((parsed.tree.into_document(), parsed.layout))
 }
 
@@ -358,7 +358,7 @@ fn paragraph_splice(
         }
         let fragment = edited_fragment(source, start..end, change)?;
         *attempted_bytes = fragment.len();
-        let mut replacement = super::parse(fragment.as_str(), &Options::default())
+        let mut replacement = super::parse(fragment.as_str(), &ParseOptions::default())
             .ok()?
             .into_document();
         if replacement.children.len() != 1 || !reusable_paragraphs(&fragment, &replacement) {

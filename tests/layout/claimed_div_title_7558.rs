@@ -2,7 +2,7 @@
 
 use carve::api::extensions::{Bundle, Claim, Form, Matcher};
 use carve::api::{
-    Carve, Extension, ExtensionDeclaration, Options, WriteOptions, decode_tree, encode_tree,
+    Carve, Extension, ExtensionDeclaration, ParseOptions, WriteOptions, decode_tree, encode_tree,
 };
 use serde_json::{Value, json};
 
@@ -42,8 +42,11 @@ fn host() -> Carve {
         "carve.term",
         "carve.fencedRender.mermaid",
     ] {
-        host.enable_standard(name, carve::api::StandardOptions::new())
-            .unwrap();
+        host.enable_standard(
+            name.parse().expect("standard extension name"),
+            carve::api::StandardOptions::new(),
+        )
+        .unwrap();
     }
     host
 }
@@ -62,7 +65,7 @@ fn forms(title: &str) -> [String; 7] {
 }
 
 fn parse(source: &str) -> Value {
-    let tree = host().parse(source, &Options::default()).unwrap();
+    let tree = host().parse(source, &ParseOptions::default()).unwrap();
     serde_json::from_str(&encode_tree(&tree)).unwrap()
 }
 
@@ -223,10 +226,13 @@ fn c2_x_022_tabs_fallback_keeps_the_core_inline_span_after_a_parent_claim() {
 #[test]
 fn c2_x_022_does_not_make_a_span_for_an_empty_inline_fallback() {
     let mut host = host();
-    host.enable_standard("carve.indexTerm", carve::api::StandardOptions::new())
-        .unwrap();
+    host.enable_standard(
+        "carve.indexTerm".parse().expect("standard extension name"),
+        carve::api::StandardOptions::new(),
+    )
+    .unwrap();
     let source = "::::: details\n:::: tabs\n::: tab \"A\"\n:index[x]\n:::\n::::\n:::::\n";
-    let tree = host.parse(source, &Options::default()).unwrap();
+    let tree = host.parse(source, &ParseOptions::default()).unwrap();
     let tree: Value = serde_json::from_str(&encode_tree(&tree)).unwrap();
     let fallback = &tree["children"][0]["slots"]["body"][0]["fallback"];
     assert!(!fallback.to_string().contains("ext-index"), "{fallback}");
@@ -235,8 +241,11 @@ fn c2_x_022_does_not_make_a_span_for_an_empty_inline_fallback() {
 #[test]
 fn c2_x_005_a_host_matcher_for_tabs_comes_before_the_standard_one() {
     let mut host = Carve::new();
-    host.enable_standard("carve.tabs", carve::api::StandardOptions::new())
-        .unwrap();
+    host.enable_standard(
+        "carve.tabs".parse().expect("standard extension name"),
+        carve::api::StandardOptions::new(),
+    )
+    .unwrap();
     let mut bundle = Bundle::default();
     bundle
         .extensions
@@ -256,7 +265,7 @@ fn c2_x_005_a_host_matcher_for_tabs_comes_before_the_standard_one() {
     ));
     host.register(bundle).unwrap();
     let source = ":::: tabs\n::: tab \"A\"\nx\n:::\n::::\n";
-    let tree = host.parse(source, &Options::default()).unwrap();
+    let tree = host.parse(source, &ParseOptions::default()).unwrap();
     let tree: Value = serde_json::from_str(&encode_tree(&tree)).unwrap();
     assert_eq!(tree["children"][0]["name"], "test.tabs");
 }

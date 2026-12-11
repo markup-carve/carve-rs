@@ -4,8 +4,8 @@ use super::{
     Bundle, Claim, Form, Made, Matcher, Parts, authored, bare_fallback, classes, declaration,
     fence_source, key_values, moved_fallback, payload_text, typed, typed_payload, with_attrs,
 };
-use crate::api::extension::JsonRenderer;
-use crate::api::{Channel, Error, Extension, RenderContext, Renderer};
+use crate::api::extension::{ArenaRenderer, JsonRenderer};
+use crate::api::{Channel, Error, Extension, RenderContext};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -380,7 +380,7 @@ pub fn fenced_render(options: FencedRenderOptions) -> Result<Bundle, Error> {
     let mut bundle = Bundle::default();
     for word in &words {
         let name = fenced_render_name(word);
-        let mut renderers: Vec<(Channel, Box<dyn Renderer>)> =
+        let mut renderers: Vec<(Channel, Box<dyn ArenaRenderer>)> =
             vec![(Channel::Interactive, Box::new(Interactive(look.clone())))];
         if let Some(build) = &options.build {
             renderers.push((

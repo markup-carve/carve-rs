@@ -17,6 +17,8 @@ pub(super) use rescues::{DeferredKindRescue, deferred_kind_rescue};
 
 #[path = "stage_b_brackets.rs"]
 mod brackets;
+#[path = "stage_b_capped.rs"]
+mod capped;
 #[path = "stage_b_forest.rs"]
 mod forest;
 #[path = "stage_b_rescues.rs"]
@@ -195,9 +197,14 @@ impl<'t> StageB<'_, 't, '_> {
         if !self.may_parse() {
             return;
         }
-        let verified = self.compare();
+        let mut verified = self.compare();
         if self.round.equal {
             return;
+        }
+        // A kind found in the complete candidate can repair a dependent closer
+        // that the same comparison also proposed to escape.
+        if !verified.constructs.is_empty() {
+            brackets::drop_behind_except_backticks(&mut verified);
         }
         self.fallback(&bare, &verified, &choices, original, original_losses);
     }

@@ -2,11 +2,11 @@
 //! (C2-L-020, C2-L-048), and the writer puts each fragment back under that column (C2-W-067).
 
 use carve::api::{self, Carve, WriteOptions};
-use carve::options::Options;
+use carve::options::ParseOptions;
 use serde_json::Value;
 
 fn wraps(src: &str) -> Vec<Value> {
-    let parsed = api::parse_with_layout(src, &Options::default()).unwrap();
+    let parsed = api::parse_with_layout(src, &ParseOptions::default()).unwrap();
     parsed.layout.as_value()["nodes"]
         .as_array()
         .unwrap()
@@ -83,7 +83,7 @@ fn writes_from_the_sidecar_as_from_the_source() {
         "| a | < |\n+ | b |\n+ e | |\n",
         "| a | < |\n+ b | c |\n+ d | e |\n",
     ] {
-        let parsed = api::parse_with_layout(src, &Options::default()).unwrap();
+        let parsed = api::parse_with_layout(src, &ParseOptions::default()).unwrap();
         let opts = {
             let mut value = WriteOptions::default();
             value.layout = Some(parsed.layout);
@@ -95,7 +95,8 @@ fn writes_from_the_sidecar_as_from_the_source() {
 
 #[test]
 fn refuses_wraps_of_one_line_not_sorted_by_col() {
-    let parsed = api::parse_with_layout("| a | < |\n+ b | c |\n", &Options::default()).unwrap();
+    let parsed =
+        api::parse_with_layout("| a | < |\n+ b | c |\n", &ParseOptions::default()).unwrap();
     let mut layout = parsed.layout.into_value();
     let node = layout["nodes"]
         .as_array_mut()

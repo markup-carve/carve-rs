@@ -40,14 +40,49 @@ pub(super) fn drop_behind_except_backticks(check: &mut Check<'_>) {
         .constructs
         .iter()
         .any(|(node, at)| text(*node).as_bytes().get(*at) == Some(&b'`'));
-    for (node, at) in check.behind.clone() {
+    let reported_in: HashSet<usize> = check.constructs.iter().map(|(n, _)| id(*n)).collect();
+    let braced_in: HashSet<usize> = check
+        .constructs
+        .iter()
+        .filter(|(node, at)| text(*node).as_bytes().get(*at) == Some(&b'{'))
+        .map(|(node, _)| id(*node))
+        .collect();
+    let marked_in: HashSet<usize> = check
+        .constructs
+        .iter()
+        .filter(|(node, at)| text(*node).as_bytes().get(*at) != Some(&b'{'))
+        .map(|(node, _)| id(*node))
+        .collect();
+    for ((node, at), owner) in check.behind.clone() {
         let backtick = check.escapes.iter().any(|(entry, offset)| {
             id(*entry) == node && *offset == at && text(*entry).as_bytes().get(at) == Some(&b'`')
         });
-        if !tick_construct || !backtick {
+        // A kind reported elsewhere, such as a line kind on another line, leaves the node missing: its case-six
+        // escape stays (carve-js#6456). Only a kind that opens inside the node repairs it in bulk (carve#7701).
+        // A mark opened inside a deletion does not repair the deletion's later closer.
+        // Only a braced opener there can change which `-}` closes that deletion.
+        let fixes_deletion = holds_text(owner, &braced_in) && !holds_text(owner, &marked_in);
+        let fixes_owner = if kind(owner) == NodeKind::Delete {
+            fixes_deletion
+        } else {
+            holds_text(owner, &reported_in)
+        };
+        if (!tick_construct || !backtick) && fixes_owner {
             check.drop_escapes(node, at);
         }
     }
+}
+
+/// Whether `root` is one of the texts `texts` or holds one.
+fn holds_text(root: N<'_>, texts: &HashSet<usize>) -> bool {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if kind(node) == NodeKind::Text && texts.contains(&id(node)) {
+            return true;
+        }
+        pending.extend(children(node).iter());
+    }
+    false
 }
 
 pub(super) fn repaired_below(check: &Check<'_>, root: N<'_>) -> bool {
@@ -104,6 +139,26 @@ pub(super) fn repair_nested_closers<'t>(w: &Writer<'t>, check: &mut Check<'t>, g
             }
         });
     }
+}
+
+/// C2-I-118: whether the texts of the group hold as many `[` as the reader's depth cap, the least a capped
+/// opener needs.
+pub(super) fn reaches_cap(group: Arr<'_>) -> bool {
+    let mut count = 0;
+    let mut pending: Vec<_> = group.iter().collect();
+    while let Some(node) = pending.pop() {
+        if kind(node) == NodeKind::Text {
+            count += text(node).bytes().filter(|&byte| byte == b'[').count();
+            if count >= crate::tables::INLINE_DEPTH {
+                return true;
+            }
+            continue;
+        }
+        super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
+            pending.extend(slot.iter());
+        });
+    }
+    false
 }
 
 pub(super) fn capped(group: Arr<'_>) -> Vec<(N<'_>, usize)> {

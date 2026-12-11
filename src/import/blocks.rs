@@ -2775,7 +2775,7 @@ fn resolve_probe(probe: &Value) -> Option<Value> {
     let arena = crate::Arena::new();
     let mut doc = read.document().in_arena(&arena);
     crate::resolve::clear_results(&mut doc);
-    crate::resolve::resolve(&mut doc, &crate::Options::default(), &arena);
+    crate::resolve::resolve(&mut doc, &crate::RenderOptions::default(), &arena);
     serde_json::from_str::<serde_json::Value>(&crate::to_json(&doc))
         .ok()
         .map(Value::from)
@@ -2818,7 +2818,7 @@ fn leading_spaces(children: &mut Vec<Value>) {
     if let Some(first) = children.first_mut().filter(|c| ty(c) == "text")
         && let Some(Value::String(s)) = first.get_mut("value")
     {
-        leading_verse_spaces(s);
+        leading_verse_spaces(s.to_mut());
     }
     if spaces.is_empty() {
         return;
@@ -2858,7 +2858,7 @@ fn verse_spaces(nodes: &mut [Value]) {
                 if let Some(Value::String(s)) = n.get_mut("value")
                     && s.contains('\u{a0}')
                 {
-                    *s = verse_text(s);
+                    *s = verse_text(s).into();
                 }
             }
             "image" | "inline_footnote" => {}

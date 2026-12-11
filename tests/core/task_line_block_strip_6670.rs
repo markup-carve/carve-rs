@@ -1,9 +1,9 @@
 //! C2-B-027, C2-B-130 (carve#6670): a task box does not move the item's content
 //! column, so a line block behind it keeps the spaces past the task mark.
-use carve::options::Options;
+use carve::options::RenderOptions;
 
 fn html(input: &str) -> String {
-    carve::render(input, &Options::default())
+    carve::render(input, &RenderOptions::default())
 }
 
 #[test]

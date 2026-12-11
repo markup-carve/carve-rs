@@ -1,10 +1,12 @@
 //! carve#6507 follow-up and carve#6514 A: block lines end an abbreviation, a
 //! link tail spans two lines, a comment-only line ends a definition (C2-B-083,
 //! C2-B-084, C2-B-137). carve#6508: captions and terms are labels (C2-B-234).
-use carve::api::{Carve, Options};
+use carve::api::{Carve, RenderOptions};
 
 fn html(input: &str) -> String {
-    Carve::new().render(input, &Options::default()).unwrap()
+    Carve::new()
+        .render(input, &RenderOptions::default())
+        .unwrap()
 }
 
 fn fmt(input: &str) -> String {

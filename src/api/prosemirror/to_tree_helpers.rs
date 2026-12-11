@@ -1,0 +1,601 @@
+//! Mapping, table and mark helpers for saving editor documents.
+
+use super::Error;
+use super::IgnoredAttribute;
+use super::kit::{
+    self, array, attrs_of, carve_of, clean, str_of, tree_fields, type_of, typed, with,
+};
+use super::legacy::{self, Spelled};
+use super::to_tree::Saver;
+use super::to_tree::invalid;
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+
+type Node = Map<String, Value>;
+type Result<T> = std::result::Result<T, Error>;
+
+/// The attributes each node and mark reads; any other attribute with a
+/// value is reported as ignored.
+pub(super) const READ: &[(&str, &[&str])] = &[
+    ("heading", &["level"]),
+    ("codeBlock", &["language"]),
+    ("orderedList", &["start"]),
+    ("taskItem", &["checked"]),
+    ("tableCell", &["colspan", "rowspan"]),
+    ("tableHeader", &["colspan", "rowspan"]),
+    ("image", &["src", "alt", "title"]),
+    ("link", &["href"]),
+    ("carveAdmonition", &["kind"]),
+    ("carveMath", &["value", "display"]),
+    ("carveFootnoteRef", &["key"]),
+    ("mention", &["mentionSuggestionChar"]),
+    ("carveMention", &["mentionSuggestionChar"]),
+    ("carveTag", &["mentionSuggestionChar"]),
+    ("carveLiteral", &["content"]),
+    ("carveCommentInline", &["content", "block", "delimited"]),
+];
+
+/// Values the kit's own extensions give every node or mark of a type, which
+/// carry nothing to lose.
+pub(super) const STOCK: &[(&str, &str, &str)] = &[
+    ("link", "target", "_blank"),
+    ("link", "rel", "noopener noreferrer nofollow"),
+];
+
+pub(super) const POINTER: &str = "$pointer";
+
+pub(super) struct Row {
+    pub(super) carve: Node,
+    pub(super) cells: Vec<Node>,
+    pub(super) pointer: String,
+    pub(super) cell_pointers: Vec<String>,
+    pub(super) section: usize,
+}
+
+pub(super) struct Leaf {
+    pub(super) pm: Node,
+    pub(super) pointer: String,
+    pub(super) marks: Vec<Node>,
+    pub(super) mark_pointers: Vec<String>,
+    pub(super) keys: Vec<String>,
+}
+
+pub(super) struct Fresh {
+    pub(super) order: usize,
+    pub(super) key: String,
+}
+
+/// Marks a paragraph made of the inline nodes a 0.1 cell held directly.
+pub(super) const RUN: &str = "$run";
+
+/// The cell's children by content index. A run of inline nodes kept directly in a cell is one paragraph marked
+/// [`RUN`], at the index of its first node.
+pub(super) fn cell_content(content: Vec<Node>) -> Vec<(usize, Node)> {
+    let mut out = Vec::new();
+    let mut run: Option<(usize, Vec<Value>)> = None;
+    for (at, child) in content.into_iter().enumerate() {
+        if legacy::is_inline_leaf(child.get("type").and_then(Value::as_str).unwrap_or("")) {
+            run.get_or_insert_with(|| (at, Vec::new()))
+                .1
+                .push(Value::Object(child));
+            continue;
+        }
+        if let Some((first, nodes)) = run.take() {
+            out.push((first, run_paragraph(nodes)));
+        }
+        out.push((at, child));
+    }
+    if let Some((first, nodes)) = run {
+        out.push((first, run_paragraph(nodes)));
+    }
+    out
+}
+
+pub(super) fn run_paragraph(nodes: Vec<Value>) -> Node {
+    let mut p = typed("paragraph");
+    p.insert(RUN.into(), Value::Bool(true));
+    p.insert("content".into(), Value::Array(nodes));
+    p
+}
+
+pub(super) fn content(pm: &Node) -> Vec<Node> {
+    kit::nodes(pm.get("content"))
+}
+
+pub(super) fn tag(mut node: Node, pointer: &str) -> Node {
+    kit::or_insert(&mut node, POINTER, Value::String(pointer.into()));
+    node
+}
+
+/// An empty paragraph with nothing carried is editor state (a placeholder, a
+/// fresh line), not content.
+pub(super) fn is_placeholder(pm: &Node) -> bool {
+    if type_of(pm) != "paragraph" || !content(pm).is_empty() {
+        return false;
+    }
+    carve_of(pm).keys().all(|k| k == "$index")
+}
+
+/// Whether `pm` holds anything but placeholders.
+pub(super) fn filled(pm: &Node) -> bool {
+    content(pm).iter().any(|c| !is_placeholder(c))
+}
+
+pub(super) fn text_of(pm: &Node) -> String {
+    content(pm).iter().map(|c| str_of(c.get("text"))).collect()
+}
+
+pub(super) fn code_block(pm: &Node) -> Node {
+    let carve = carve_of(pm);
+    let mut node = with(typed("code_block"), tree_fields(&carve));
+    let text = text_of(pm);
+    let keep = carve.get("$newline") == Some(&Value::Bool(false)) || text.ends_with('\n');
+    let value = if keep { text } else { format!("{text}\n") };
+    node.insert("value".into(), Value::String(value));
+    if let Some(Value::String(language)) = attrs_of(pm).get("language")
+        && !language.is_empty()
+    {
+        node.insert("syntax".into(), Value::String(language.clone()));
+    }
+    node
+}
+
+pub(super) fn task_checked(task: Option<&Value>) -> bool {
+    matches!(
+        task.and_then(|t| t.get("mark")).and_then(Value::as_str),
+        Some("x" | "X")
+    )
+}
+
+pub(super) fn marker(pm: &Node, marker: Option<&Value>) -> Map<String, Value> {
+    let ty = type_of(pm);
+    let wanted = match ty.as_str() {
+        "orderedList" => Some("ordered"),
+        "bulletList" => Some("bullet"),
+        _ => None,
+    };
+    let mut marker = kit::map(marker);
+    if marker.is_empty()
+        || wanted.is_some_and(|w| marker.get("kind").and_then(Value::as_str) != Some(w))
+    {
+        marker = default_marker(&ty);
+    }
+    let start = attrs_of(pm).get("start").cloned();
+    if ty == "orderedList"
+        && let Some(start) = start.filter(|s| s.is_i64() || s.is_u64())
+        && Some(&start)
+            != Some(
+                marker
+                    .get("start")
+                    .filter(|v| !v.is_null())
+                    .unwrap_or(&Value::from(1)),
+            )
+    {
+        marker.insert("start".into(), start);
+    }
+    marker
+}
+
+pub(super) fn default_marker(ty: &str) -> Map<String, Value> {
+    let pairs: &[(&str, &str)] = if ty == "orderedList" {
+        &[("kind", "ordered"), ("style", "1"), ("delimiter", ".")]
+    } else {
+        &[("kind", "bullet"), ("char", "-")]
+    };
+    pairs
+        .iter()
+        .map(|(k, v)| ((*k).to_string(), Value::String((*v).to_string())))
+        .collect()
+}
+
+pub(super) fn section_type(section: &Node) -> Option<&str> {
+    section.get("type").and_then(Value::as_str)
+}
+
+/// The index of the first entry `test` accepts, or -1.
+pub(super) fn find(list: &[Node], test: impl Fn(&Node, i64) -> bool) -> i64 {
+    list.iter()
+        .enumerate()
+        .find(|(i, s)| test(s, i64::try_from(*i).unwrap_or(i64::MAX)))
+        .map_or(-1, |(i, _)| i64::try_from(i).unwrap_or(-1))
+}
+
+pub(super) fn body_after(sections: &[Node], index: i64) -> i64 {
+    find(sections, |s, i| {
+        i > index && section_type(s) == Some("table_body")
+    })
+}
+
+pub(super) fn header_row(cells: &[Node]) -> bool {
+    !cells.is_empty() && cells.iter().all(|c| type_of(c) == "tableHeader")
+}
+
+/// C2-B-178: in a table without a head, the number of leading rows of header
+/// cells, which are the head. A row loaded so from a body stays there.
+pub(super) fn leading_head(sections: &[Node], rows: &[Row]) -> usize {
+    if find(sections, |s, _| section_type(s) == Some("table_head")) >= 0 {
+        return 0;
+    }
+    rows.iter()
+        .take_while(|row| {
+            row.carve.get("$th") != Some(&Value::Bool(true)) && header_row(&row.cells)
+        })
+        .count()
+}
+
+/// The section each row goes to: a loaded row its own, a new row that of
+/// the row before it.
+pub(super) fn place(
+    rows: &mut [Row],
+    sections: &[Node],
+    lead: usize,
+    shift: i64,
+    added: i64,
+    head: i64,
+) {
+    let mut current = find(sections, |s, _| section_type(s) == Some("table_body"));
+    if current < 0 {
+        current = find(sections, |s, _| !s.contains_key("$node"));
+    }
+    let count = i64::try_from(sections.len()).unwrap_or(i64::MAX);
+    for (index, row) in rows.iter_mut().enumerate() {
+        let mut from = row
+            .carve
+            .get("$section")
+            .filter(|v| v.is_i64() || v.is_u64())
+            .and_then(Value::as_i64);
+        if let Some(f) = from.as_mut() {
+            if shift >= 0 && *f >= shift {
+                *f += 1;
+            }
+            if added >= 0 && *f >= added {
+                *f += 1;
+            }
+        }
+        if index < lead {
+            current = head;
+        } else if let Some(f) = from.filter(|f| *f >= 0 && *f < count) {
+            current = f;
+        } else if usize::try_from(current)
+            .ok()
+            .and_then(|c| sections.get(c))
+            .is_some_and(|s| section_type(s) == Some("table_head"))
+            && !header_row(&row.cells)
+        {
+            current = body_after(sections, current);
+        }
+        // A row whose section is -1 has no place; PHP appends it under key -1, which no section reads.
+        row.section = usize::try_from(current).unwrap_or(usize::MAX);
+    }
+}
+
+/// Steps `column` past the columns a row span from above covers, with a `^`
+/// mark cell for each.
+pub(super) fn covered(
+    below: &BTreeMap<usize, i64>,
+    column: &mut usize,
+    cells: &mut Vec<Node>,
+    bare: bool,
+) {
+    while below.get(column).copied().unwrap_or(0) > 0 {
+        if !bare {
+            cells.push(mark_cell("rowspan"));
+        }
+        *column += 1;
+    }
+}
+
+/// Pushes `cell` with its counts and, unless the spans are bare, the `<`
+/// mark cells it covers; returns its columns and the rows it spans.
+pub(super) fn spanned(
+    mut cell: Node,
+    pm_cell: &Node,
+    left: i64,
+    bare: bool,
+    cells: &mut Vec<Node>,
+) -> (usize, i64) {
+    let attrs = attrs_of(pm_cell);
+    let colspan = kit::span_count(attrs.get("colspan"));
+    let mut rowspan = kit::span_count(attrs.get("rowspan")).min(left);
+    if colspan > 1 && rowspan > 1 && !bare {
+        rowspan = 1;
+    }
+    if colspan > 1 {
+        cell.insert("colspan".into(), Value::from(colspan));
+    }
+    if rowspan > 1 {
+        cell.insert("rowspan".into(), Value::from(rowspan));
+    }
+    cells.push(cell);
+    let colspan = usize::try_from(colspan).unwrap_or(1);
+    if !bare {
+        for _ in 1..colspan {
+            cells.push(mark_cell("colspan"));
+        }
+    }
+    (colspan, rowspan)
+}
+
+pub(super) fn mark_cell(span: &str) -> Node {
+    let mut cell = typed("table_cell");
+    cell.insert("header".into(), Value::Bool(false));
+    cell.insert("span".into(), Value::String(span.into()));
+    cell.insert("children".into(), Value::Array(Vec::new()));
+    cell
+}
+
+pub(super) fn table_sections(sections: &[Node], rows_of: Vec<Vec<Node>>) -> Vec<Node> {
+    let mut children = Vec::new();
+    for (section, mut rows) in sections.iter().zip(rows_of) {
+        if let Some(node) = section.get("$node") {
+            children.push(kit::map(Some(node)));
+            continue;
+        }
+        let has_row = rows.iter().any(|r| type_of(r) == "table_row");
+        if !has_row && section.get("$empty") != Some(&Value::Bool(true)) {
+            continue;
+        }
+        rows.extend(kit::nodes(section.get("$after")));
+        let mut node = tree_fields(section);
+        node.insert(
+            "type".into(),
+            section
+                .get("type")
+                .filter(|v| !v.is_null())
+                .cloned()
+                .unwrap_or(Value::String("table_body".into())),
+        );
+        node.insert("children".into(), array(rows));
+        children.push(node);
+    }
+    children
+}
+
+/// A mark's identity: the loaded node it came from, or for a mark the editor
+/// added, its type and attributes.
+pub(super) fn mark_key(mark: &Node) -> String {
+    match carve_of(mark).get("$id") {
+        Some(Value::Null) | None => format!("{}:{}", type_of(mark), Value::Object(attrs_of(mark))),
+        Some(Value::String(s)) => format!("#{s}"),
+        Some(Value::Number(n)) => format!("#{n}"),
+        Some(Value::Bool(b)) => format!("#{}", if *b { "1" } else { "" }),
+        Some(other) => format!("#{{\"id\":{other}}}"),
+    }
+}
+
+/// The marks of `leaf` not open yet, in the order they open: the longest run
+/// first, then the loaded depth.
+pub(super) fn fresh(leaf: &Leaf, opened: &[String], run: &BTreeMap<String, usize>) -> Vec<Fresh> {
+    let mut out: Vec<(Fresh, f64)> = Vec::new();
+    for (order, mark) in leaf.marks.iter().enumerate() {
+        let Some(key) = leaf.keys.get(order) else {
+            continue;
+        };
+        if opened.contains(key) {
+            continue;
+        }
+        let depth = carve_of(mark)
+            .get("$depth")
+            .and_then(Value::as_f64)
+            .unwrap_or(f64::INFINITY);
+        out.push((
+            Fresh {
+                order,
+                key: key.clone(),
+            },
+            depth,
+        ));
+    }
+    out.sort_by(|(a, da), (b, db)| {
+        let ra = run.get(&a.key).copied().unwrap_or(0);
+        let rb = run.get(&b.key).copied().unwrap_or(0);
+        rb.cmp(&ra)
+            .then(da.total_cmp(db))
+            .then(a.order.cmp(&b.order))
+    });
+    out.into_iter().map(|(f, _)| f).collect()
+}
+
+pub(super) fn assemble(
+    nodes: &[Node],
+    kids: &BTreeMap<Option<usize>, Vec<usize>>,
+    parent: Option<usize>,
+) -> Vec<Node> {
+    let mut out = Vec::new();
+    for &id in kids.get(&parent).map_or(&[][..], Vec::as_slice) {
+        let Some(node) = nodes.get(id) else { continue };
+        let mut node = node.clone();
+        if kids.contains_key(&Some(id)) {
+            node.insert("children".into(), array(assemble(nodes, kids, Some(id))));
+        }
+        out.push(node);
+    }
+    out
+}
+
+pub(super) fn leaf_node(pm: &Node, pointer: &str, spelled: &mut Spelled) -> Result<Node> {
+    let carve = carve_of(pm);
+    let attrs = attrs_of(pm);
+    let ty = type_of(pm);
+    Ok(match ty.as_str() {
+        "text" => text(pm),
+        "hardBreak" => with(typed("hard_break"), tree_fields(&carve)),
+        "carveSoftBreak" => with(typed("soft_break"), tree_fields(&carve)),
+        "image" => image(pm),
+        "carveMath" => {
+            let mut node = with(typed("math"), tree_fields(&carve));
+            kit::or_insert(
+                &mut node,
+                "display",
+                Value::Bool(attrs.get("display") == Some(&Value::Bool(true))),
+            );
+            kit::or_insert(
+                &mut node,
+                "value",
+                Value::String(str_of(attrs.get("value"))),
+            );
+            node
+        }
+        "carveFootnoteRef" => {
+            let mut node = with(typed("footnote_ref"), tree_fields(&carve));
+            kit::or_insert(&mut node, "key", Value::String(str_of(attrs.get("key"))));
+            kit::or_insert(&mut node, "namespace", Value::String("footnote".into()));
+            node
+        }
+        "carveInline" => kit::map(Some(&clean(&Value::Object(carve)))),
+        _ => {
+            if let Some(node) = spelled.leaf(pm) {
+                return Ok(node);
+            }
+            return Err(invalid(
+                pointer,
+                format!("ProseMirrorToCarve: no Carve node for the ProseMirror inline \"{ty}\""),
+            ));
+        }
+    })
+}
+
+pub(super) fn text(pm: &Node) -> Node {
+    let value = Value::String(str_of(pm.get("text")));
+    for mark in kit::nodes(pm.get("marks")) {
+        if type_of(&mark) == "code" {
+            let mut node = with(typed("code"), tree_fields(&carve_of(&mark)));
+            kit::or_insert(&mut node, "value", value);
+            return node;
+        }
+    }
+    let mut node = typed("text");
+    node.insert("value".into(), value);
+    node
+}
+
+pub(super) fn image(pm: &Node) -> Node {
+    let attrs = attrs_of(pm);
+    let mut node = with(typed("image"), tree_fields(&carve_of(pm)));
+    for (attr, key) in [("src", "src"), ("alt", "alt"), ("title", "tooltip")] {
+        if let Some(Value::String(s)) = attrs.get(attr) {
+            node.insert(key.into(), Value::String(s.clone()));
+        }
+    }
+    // An editor image with no alt text is what `![](src)` parses to; the tree
+    // schema wants `alt` unless the image is decorative.
+    if !node.contains_key("alt") && node.get("decorative") != Some(&Value::Bool(true)) {
+        node.insert("alt".into(), Value::String(String::new()));
+    }
+    node
+}
+
+/// The Carve attributes of a declared node or mark: its class, and each
+/// declared attribute with a value as a key/value pair.
+pub(super) fn mapped_attrs(class: &str, attributes: &[String], attrs: &Node) -> Map<String, Value> {
+    let mut key_values = Vec::new();
+    for name in attributes {
+        if let Some(value) = attrs.get(name).filter(|v| !v.is_null()) {
+            key_values.push(Value::Array(vec![
+                Value::String(name.clone()),
+                Value::String(kit::attribute_text(value)),
+            ]));
+        }
+    }
+    let mut out = Map::new();
+    out.insert(
+        "classes".into(),
+        Value::Array(vec![Value::String(class.into())]),
+    );
+    if !key_values.is_empty() {
+        out.insert("keyValues".into(), Value::Array(key_values));
+    }
+    out
+}
+
+/// The tree with the role on every paragraph that its content gives on
+/// read-back (C2-B-157, C2-B-158). The saved tree leaves `role` as the kit
+/// does; the source must not lose it.
+pub(super) fn with_roles(node: &mut Value) {
+    match node {
+        Value::Object(map) => {
+            for value in map.values_mut() {
+                with_roles(value);
+            }
+            if map.get("type").and_then(Value::as_str) == Some("paragraph") {
+                with_role(map);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(with_roles),
+        _ => {}
+    }
+}
+
+/// A paragraph that holds one image or one display math, and no other node
+/// but blank text, reads as an image or math paragraph.
+pub(super) fn with_role(node: &mut Node) {
+    node.remove("role");
+    let Some(Value::Array(children)) = node.get_mut("children") else {
+        return;
+    };
+    let blank = |child: &Value| {
+        child.get("type").and_then(Value::as_str) == Some("text")
+            && child
+                .get("value")
+                .and_then(Value::as_str)
+                .is_some_and(|v| v.trim_matches([' ', '\t']).is_empty())
+    };
+    let kept: Vec<&Value> = children.iter().filter(|c| !blank(c)).collect();
+    let role = match kept.as_slice() {
+        [only] => match only.get("type").and_then(Value::as_str) {
+            Some("image") => Some("image"),
+            Some("math") if only.get("display") == Some(&Value::Bool(true)) => Some("math"),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some(role) = role {
+        // The blank text around the one image or math is not part of the
+        // role paragraph's source.
+        children.retain(|c| !blank(c));
+        node.insert("role".into(), Value::String(role.into()));
+    }
+}
+
+impl Saver {
+    pub(super) fn collect_ignored(&mut self, pm: &Node, path: &str) {
+        let ty = type_of(pm);
+        let attrs = attrs_of(pm);
+        let read = self.reads(&ty, &attrs, path);
+        for (attribute, value) in &attrs {
+            if attribute == "carve" || value.is_null() || read.contains(attribute) {
+                continue;
+            }
+            if STOCK
+                .iter()
+                .any(|(t, a, v)| *t == ty && a == attribute && value.as_str() == Some(*v))
+            {
+                continue;
+            }
+            self.ignored.push(IgnoredAttribute {
+                path: path.to_string(),
+                node_type: ty.clone(),
+                attribute: attribute.clone(),
+                value: value.clone(),
+            });
+        }
+        // A `^` below a cell of more than one column joins nothing (C2-B-172), so such a cell keeps only its columns.
+        if (ty == "tableCell" || ty == "tableHeader")
+            && kit::span_count(attrs.get("colspan")) > 1
+            && kit::span_count(attrs.get("rowspan")) > 1
+        {
+            self.ignored.push(IgnoredAttribute {
+                path: path.to_string(),
+                node_type: ty.clone(),
+                attribute: "rowspan".into(),
+                value: attrs.get("rowspan").cloned().unwrap_or(Value::Null),
+            });
+        }
+        for (index, mark) in kit::nodes(pm.get("marks")).iter().enumerate() {
+            self.collect_ignored(mark, &format!("{path}/marks/{index}"));
+        }
+        for (index, child) in content(pm).iter().enumerate() {
+            self.collect_ignored(child, &format!("{path}/content/{index}"));
+        }
+    }
+}

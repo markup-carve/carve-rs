@@ -1,5 +1,5 @@
 //! C2-W-136 (carve#6874): beside a body key kept in `attrs` the writer makes none of the three.
-use carve::api::{self, Carve, Options, WriteOptions};
+use carve::api::{self, Carve, ParseOptions, WriteOptions};
 use serde_json::{Value, json};
 
 fn written(tree: &Value) -> (String, Vec<(String, Option<String>)>) {
@@ -16,7 +16,9 @@ fn written(tree: &Value) -> (String, Vec<(String, Option<String>)>) {
 }
 
 fn parsed(source: &str) -> Value {
-    let tree = Carve::new().parse(source, &Options::default()).unwrap();
+    let tree = Carve::new()
+        .parse(source, &ParseOptions::default())
+        .unwrap();
     let opts = {
         let mut value = api::EncodeOptions::default();
         value.positions = false;

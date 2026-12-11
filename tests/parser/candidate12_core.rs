@@ -1,4 +1,4 @@
-use carve::options::Options;
+use carve::options::RenderOptions;
 use carve::reader::{TreeError, read_tree_value};
 use serde_json::{Value, json};
 
@@ -23,7 +23,7 @@ fn c2_h_152_table_width_keeps_significant_decimal_digits() {
         ("{widths=30.000000000001}\n| a |", "30.000000000001%"),
         ("{widths=0.000000000001}\n| a |", "0.000000000001%"),
     ] {
-        let html = carve::render(input, &Options::default());
+        let html = carve::render(input, &RenderOptions::default());
         assert!(html.contains(width), "{html}");
         assert!(!html.contains("e-"), "{html}");
     }
@@ -31,7 +31,7 @@ fn c2_h_152_table_width_keeps_significant_decimal_digits() {
 
 #[test]
 fn c2_b_166_row_attribute_quoted_pipe_does_not_move_closer() {
-    let html = carve::render("| a | b |{title=\"p|q\" .c}", &Options::default());
+    let html = carve::render("| a | b |{title=\"p|q\" .c}", &RenderOptions::default());
     assert!(html.contains("<tr class=\"c\" title=\"p|q\">"), "{html}");
     assert!(html.contains("<td>a</td><td>b</td>"), "{html}");
 }
@@ -39,17 +39,20 @@ fn c2_b_166_row_attribute_quoted_pipe_does_not_move_closer() {
 #[test]
 fn c2_b_167_empty_block_stops_glued_row_attribute() {
     for source in ["| a |{}{d}", "||{}{d}", "| a | {}{.c}", "| a |{d}{}"] {
-        let html = carve::render(source, &Options::default());
+        let html = carve::render(source, &RenderOptions::default());
         assert_eq!(html, format!("<p>{source}</p>"), "{source}");
     }
     let source = "| a |{.c}{#i}";
-    let html = carve::render(source, &Options::default());
+    let html = carve::render(source, &RenderOptions::default());
     assert!(html.starts_with("<table>"), "{source}: {html}");
 }
 
 #[test]
 fn c2_b_176_continuation_adds_header_cell() {
-    let html = carve::render("|= Name |\n+ | Role |\n| Ada | Lead |", &Options::default());
+    let html = carve::render(
+        "|= Name |\n+ | Role |\n| Ada | Lead |",
+        &RenderOptions::default(),
+    );
     assert!(html.contains("<th scope=\"col\">Role</th>"), "{html}");
 }
 
@@ -57,14 +60,14 @@ fn c2_b_176_continuation_adds_header_cell() {
 fn c2_b_230_body_rows_partition_and_row_head_columns() {
     let tree: Value = serde_json::from_str(&carve::tree_json(
         "{body-rows=1,1 body-header-cols=,1}\n| a | b |\n| c | d |",
-        &Options::default(),
+        &RenderOptions::default(),
     ))
     .unwrap();
     assert_eq!(tree["children"][0]["children"][0]["type"], "table_body");
     assert_eq!(tree["children"][0]["children"][1]["rowHeadColumns"], 1);
     let html = carve::render(
         "{body-rows=1,1 body-header-cols=,1}\n| a | b |\n| c | d |",
-        &Options::default(),
+        &RenderOptions::default(),
     );
     assert!(html.contains("<th scope=\"row\">c</th>"), "{html}");
 }
@@ -73,14 +76,17 @@ fn c2_b_230_body_rows_partition_and_row_head_columns() {
 fn c2_h_096_panel_cross_reference_uses_group_number_and_letter() {
     let html = carve::render(
         "{#g}\n::: figure\n{#a}\n![a](a.png)\n^ A\n\n{#b}\n![b](b.png)\n^ B\n:::\n^ Figure #: Both\n\nSee </#b>.",
-        &Options::default(),
+        &RenderOptions::default(),
     );
     assert!(html.contains("<a href=\"#b\">Figure 1b</a>"), "{html}");
 }
 
 #[test]
 fn c2_h_020_block_image_merges_paragraph_attrs_before_own() {
-    let html = carve::render("{.outer k=one}\n![a](b){.inner k=two}", &Options::default());
+    let html = carve::render(
+        "{.outer k=one}\n![a](b){.inner k=two}",
+        &RenderOptions::default(),
+    );
     assert_eq!(
         html,
         "<img src=\"b\" alt=\"a\" class=\"outer inner\" k=\"two\">"
@@ -96,8 +102,8 @@ fn c2_h_147_ascii_heading_modes_preserve_or_lower_case() {
         ("ascii-strict-lower", "getting-started"),
     ] {
         let opts = {
-            let mut value = Options::default();
-            value.heading_ids = carve::options::HeadingIds::from_name(name).unwrap();
+            let mut value = RenderOptions::default();
+            value.heading_ids = name.parse::<carve::options::HeadingIds>().ok().unwrap();
             value
         };
         let html = carve::render("# Getting Started", &opts);
@@ -107,7 +113,7 @@ fn c2_h_147_ascii_heading_modes_preserve_or_lower_case() {
 
 #[test]
 fn c2_b_182_cell_prefix_reads_both_alignment_marks() {
-    let html = carve::render("|={?v .c #i} A |\n| a |", &Options::default());
+    let html = carve::render("|={?v .c #i} A |\n| a |", &RenderOptions::default());
     assert!(html.contains("id=\"i\""), "{html}");
     assert!(html.contains("vertical-align: bottom"), "{html}");
 }
@@ -116,7 +122,7 @@ fn c2_b_182_cell_prefix_reads_both_alignment_marks() {
 fn c2_b_127_figure_group_demotes_nested_figure_div() {
     let tree: Value = serde_json::from_str(&carve::tree_json(
         "::: figure\n::: figure\n![a](a.png)\n^ (a) First\n:::\n^ Figure #: Both",
-        &Options::default(),
+        &RenderOptions::default(),
     ))
     .unwrap();
     assert_eq!(tree["children"][0]["type"], "figure_group");
@@ -127,7 +133,7 @@ fn c2_b_127_figure_group_demotes_nested_figure_div() {
 fn c2_b_109_comment_closer_outside_item_column_keeps_list() {
     let tree: Value = serde_json::from_str(&carve::tree_json(
         "- a\n  %%%\n  hidden\n%%%\n- b\n\nafter",
-        &Options::default(),
+        &RenderOptions::default(),
     ))
     .unwrap();
     assert_eq!(tree["children"][0]["type"], "list");
@@ -137,28 +143,31 @@ fn c2_b_109_comment_closer_outside_item_column_keeps_list() {
 
 #[test]
 fn c2_b_137_region_marker_ends_leaf_and_blocks_caption() {
-    let html = carve::render("a\n%% #region x\nb", &Options::default());
+    let html = carve::render("a\n%% #region x\nb", &RenderOptions::default());
     assert_eq!(html, "<p>a</p>\n<p>b</p>");
-    let html = carve::render("![a](i.png)\n%% #region x\n^ cap", &Options::default());
+    let html = carve::render(
+        "![a](i.png)\n%% #region x\n^ cap",
+        &RenderOptions::default(),
+    );
     assert!(html.contains("<p>^ cap</p>"), "{html}");
 }
 
 #[test]
 fn c2_h_043_line_block_hard_break_merges_with_line_end() {
-    let html = carve::render("::: |\na\\\nb\n:::", &Options::default());
+    let html = carve::render("::: |\na\\\nb\n:::", &RenderOptions::default());
     assert!(html.contains("<p>a<br>\nb</p>"), "{html}");
     assert!(!html.contains("<br>\n<br>"), "{html}");
 }
 
 #[test]
 fn c2_h_015_line_block_align_writes_style() {
-    let html = carve::render("{align=center}\n::: |\na\n:::", &Options::default());
+    let html = carve::render("{align=center}\n::: |\na\n:::", &RenderOptions::default());
     assert!(html.contains("style=\"text-align: center;\""), "{html}");
 }
 
 #[test]
 fn c2_i_102_backslash_space_at_line_end_is_hard_break() {
-    let html = carve::render("a\\ ", &Options::default());
+    let html = carve::render("a\\ ", &RenderOptions::default());
     assert_eq!(html, "<p>a<br>\n</p>");
 }
 
@@ -166,7 +175,7 @@ fn c2_i_102_backslash_space_at_line_end_is_hard_break() {
 fn c2_i_077_comment_inside_reference_label_takes_closer() {
     let tree: Value = serde_json::from_str(&carve::tree_json(
         "![a][b %% c]\n^ cap",
-        &Options::default(),
+        &RenderOptions::default(),
     ))
     .unwrap();
     assert_eq!(tree["children"][0]["children"][1]["value"], "c]");
@@ -176,7 +185,7 @@ fn c2_i_077_comment_inside_reference_label_takes_closer() {
 fn c2_i_089_nested_note_openers_stay_text_or_form_links() {
     let tree: Value = serde_json::from_str(&carve::tree_json(
         "^[a [^n] ^[b] [^n](/u)]",
-        &Options::default(),
+        &RenderOptions::default(),
     ))
     .unwrap();
     let children = tree["children"][0]["children"][0]["children"]
@@ -189,7 +198,7 @@ fn c2_i_089_nested_note_openers_stay_text_or_form_links() {
 
 #[test]
 fn c2_b_083_link_definition_takes_title_then_one_attribute_block() {
-    let html = carve::render("[x][a]\n\n[a]: /u 'T' {.c} \t", &Options::default());
+    let html = carve::render("[x][a]\n\n[a]: /u 'T' {.c} \t", &RenderOptions::default());
     assert!(
         html.contains("href=\"/u\" title=\"T\" class=\"c\""),
         "{html}"
@@ -199,7 +208,7 @@ fn c2_b_083_link_definition_takes_title_then_one_attribute_block() {
 #[test]
 fn c2_h_163_comment_profile_denied_link_is_plain_text() {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.profile = carve::options::Profile::Comment;
         value
     };
@@ -238,7 +247,7 @@ fn c2_h_075_semantic_keys_match_only_lowercase_and_empty_time_has_no_datetime() 
             "<p><span Time=\"12:00\">x</span> and <kbd Abbr=\"b\">y</kbd></p>",
         ),
     ] {
-        assert_eq!(carve::render(input, &Options::default()), expected);
+        assert_eq!(carve::render(input, &RenderOptions::default()), expected);
     }
 }
 
@@ -344,7 +353,7 @@ fn c2_b_042_ambiguous_first_ordered_marker_uses_next_marker() {
             .unwrap();
         if let Some(expected) = case["expected"]["html"].as_str() {
             assert_eq!(
-                carve::render(case["input"].as_str().unwrap(), &Options::default()),
+                carve::render(case["input"].as_str().unwrap(), &RenderOptions::default()),
                 expected,
                 "{id}"
             );
@@ -354,13 +363,13 @@ fn c2_b_042_ambiguous_first_ordered_marker_uses_next_marker() {
 
 #[test]
 fn c2_b_137_comment_only_line_preserves_ordered_lookahead_blank_count() {
-    let html = carve::render("v. a\n\n\n%% c\n\nvi. b\n", &Options::default());
+    let html = carve::render("v. a\n\n\n%% c\n\nvi. b\n", &RenderOptions::default());
     assert!(html.starts_with("<ol type=\"a\" start=\"22\">"), "{html}");
 }
 
 #[test]
 fn c2_h_013_consumed_attribute_names_ignore_ascii_case() {
-    let opts = Options::default();
+    let opts = RenderOptions::default();
     assert_eq!(
         carve::render("[x](/u){REL=javascript:x}", &opts),
         "<p><a href=\"/u\">x</a></p>"
@@ -371,14 +380,14 @@ fn c2_h_013_consumed_attribute_names_ignore_ascii_case() {
 
 #[test]
 fn c2_h_167_rel_words_split_at_ascii_whitespace() {
-    let html = carve::render("[x](/u){rel=\"\t\"}", &Options::default());
+    let html = carve::render("[x](/u){rel=\"\t\"}", &RenderOptions::default());
     assert_eq!(html, "<p><a href=\"/u\">x</a></p>");
 }
 
 #[test]
 fn c2_h_015_align_is_folded_and_trimmed_before_style() {
     for input in ["{align=\" CENTER \"}\nText", "{align=\"\tRIGHT\t\"}\n= H"] {
-        let html = carve::render(input, &Options::default());
+        let html = carve::render(input, &RenderOptions::default());
         assert!(html.contains("text-align: "), "{html}");
         assert!(!html.contains("align="), "{html}");
     }
@@ -388,7 +397,7 @@ fn c2_h_015_align_is_folded_and_trimmed_before_style() {
 fn c2_h_201_derived_abbreviation_and_xref_text_share_a_bounded_budget() {
     let expansion = "X".repeat(10_000);
     let source = format!("*[HT]: {expansion}\n\n{}", "HT ".repeat(150));
-    let got = carve::render_with_diagnostics(&source, &Options::default());
+    let got = carve::render_with_diagnostics(&source, &RenderOptions::default());
     assert!(got.html.matches("<abbr").count() < 150);
     assert!(got.html.contains("HT HT"));
     assert_eq!(
@@ -401,7 +410,7 @@ fn c2_h_201_derived_abbreviation_and_xref_text_share_a_bounded_budget() {
 
     let heading = "H".repeat(10_000);
     let source = format!("{{#target}}\n= {heading}\n\n{}", "</#target> ".repeat(150));
-    let got = carve::render_with_diagnostics(&source, &Options::default());
+    let got = carve::render_with_diagnostics(&source, &RenderOptions::default());
     assert!(got.html.len() < 1_100_000, "{}", got.html.len());
     assert!(got.html.contains("<a href=\"#target\">target</a>"));
     assert!(got.codes().contains(&"derived-text-budget".to_string()));
@@ -412,12 +421,12 @@ fn c2_h_201_json_tree_source_length_cannot_raise_derived_budget() {
     let heading = "H".repeat(10_000);
     let source = format!("{{#target}}\n= {heading}\n\n{}", "</#target> ".repeat(150));
     let mut tree: Value =
-        serde_json::from_str(&carve::tree_json(&source, &Options::default())).unwrap();
+        serde_json::from_str(&carve::tree_json(&source, &RenderOptions::default())).unwrap();
     tree["srcByteLength"] = serde_json::json!(1_000_000_000);
     let json = tree.to_string();
     let read = carve::reader::read_tree_json(&json).unwrap();
     assert_eq!(carve::reader::write_tree_json(&read), json);
-    let html = carve::render_tree(read.document(), &Options::default()).unwrap();
+    let html = carve::render_tree(read.document(), &RenderOptions::default()).unwrap();
     assert!(html.len() < 1_100_000, "{}", html.len());
 }
 
@@ -455,7 +464,7 @@ fn c2_i_074_image_alt_removes_only_punctuation_escapes() {
         (r"![a\q](/i.png)", "alt=\"a\\q\""),
         (r"![a\ b](/i.png)", "alt=\"a\\ b\""),
     ] {
-        let html = carve::render(input, &Options::default());
+        let html = carve::render(input, &RenderOptions::default());
         assert!(html.contains(alt), "{html}");
     }
 }
@@ -464,7 +473,7 @@ fn c2_i_074_image_alt_removes_only_punctuation_escapes() {
 fn c2_b_197_block_image_uses_inline_comment_closer_rule() {
     // D2 (18 November): `%%` directly after a braced opener is text, so the
     // first `]` closes the bracket and no image forms (C2-I-023).
-    let html = carve::render("![{*%%]*}]()\n", &Options::default());
+    let html = carve::render("![{*%%]*}]()\n", &RenderOptions::default());
     assert_eq!(html, "<p>![<strong>%%]</strong>]()</p>");
 }
 
@@ -476,7 +485,7 @@ fn c2_b_171_header_mark_needs_a_boundary_after_equals() {
         ("|=SUM(A1)|", "<td>=SUM(A1)</td>"),
         ("|= a|", "<th scope=\"col\">a</th>"),
     ] {
-        let html = carve::render(source, &Options::default());
+        let html = carve::render(source, &RenderOptions::default());
         assert!(html.contains(fragment), "{html}");
     }
 }
@@ -485,12 +494,12 @@ fn c2_b_171_header_mark_needs_a_boundary_after_equals() {
 fn c2_b_164_frontmatter_format_is_ascii_alphanumeric_with_case_preserved() {
     for (source, format) in [("---1\nx\n---", "1"), ("--- Yaml\nx\n---", "Yaml")] {
         let tree: Value =
-            serde_json::from_str(&carve::tree_json(source, &Options::default())).unwrap();
+            serde_json::from_str(&carve::tree_json(source, &RenderOptions::default())).unwrap();
         assert_eq!(tree["children"][0]["format"], format);
     }
     let tree: Value = serde_json::from_str(&carve::tree_json(
         "---x-y\na: b\n---\nafter",
-        &Options::default(),
+        &RenderOptions::default(),
     ))
     .unwrap();
     assert_ne!(tree["children"][0]["type"], "frontmatter");
@@ -498,14 +507,14 @@ fn c2_b_164_frontmatter_format_is_ascii_alphanumeric_with_case_preserved() {
 
 #[test]
 fn c2_i_097_cross_reference_ids_match_after_nfc() {
-    let html = carve::render("# Café\n\nSee </#Cafe\u{301}>.", &Options::default());
+    let html = carve::render("# Café\n\nSee </#Cafe\u{301}>.", &RenderOptions::default());
     assert!(html.contains("<a href=\"#Café\">Café</a>"), "{html}");
 }
 
 #[test]
 fn c2_i_084_heading_lookup_uses_nfc_and_skips_empty_key() {
-    let html = carve::render("# Café\n\n[Cafe\u{301}][]", &Options::default());
+    let html = carve::render("# Café\n\n[Cafe\u{301}][]", &RenderOptions::default());
     assert!(html.contains("<a href=\"#Café\">Cafe\u{301}</a>"), "{html}");
-    let html = carve::render("> # :a:\n>\n> # b\n>\n> [:a:][]", &Options::default());
+    let html = carve::render("> # :a:\n>\n> # b\n>\n> [:a:][]", &RenderOptions::default());
     assert!(!html.contains("<a href"), "{html}");
 }

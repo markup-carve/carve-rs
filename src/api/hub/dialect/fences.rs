@@ -178,9 +178,9 @@ impl Fences {
         }
         let mark = format!("{}body", self.marker);
         let colons = ":".repeat(run_length(line));
-        let options = crate::api::Options {
+        let options = crate::api::RenderOptions {
             roundtrip: true,
-            ..crate::api::Options::default()
+            ..crate::api::RenderOptions::default()
         };
         let html = crate::api::render(format!("{line}\n{mark}\n{colons}\n").as_str(), &options)
             .ok()

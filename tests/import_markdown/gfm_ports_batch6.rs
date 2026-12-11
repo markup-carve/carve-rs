@@ -19,7 +19,7 @@ fn gfm(source: &str) -> String {
 }
 
 fn html(source: &str) -> String {
-    carve::render(&gfm(source), &carve::Options::default())
+    carve::render(&gfm(source), &carve::RenderOptions::default())
 }
 
 const BOX: &str = "<input type=\"checkbox\"";

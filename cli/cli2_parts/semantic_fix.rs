@@ -38,8 +38,8 @@ pub(super) fn apply(source: &str, ranges: &[(usize, usize)]) -> Option<(String, 
     let wanted: HashMap<usize, usize> = ranges.iter().copied().collect();
     let (plan, _) = crate::with_lint_tree(
         source,
-        &crate::Options::default(),
-        &crate::Options::default(),
+        &crate::RenderOptions::default(),
+        &crate::RenderOptions::default(),
         true,
         |tree, _| plan(source, tree, &wanted),
     );

@@ -273,10 +273,10 @@ fn node_id(node: &AstNode<'_>) -> usize {
     std::ptr::from_ref(node) as usize
 }
 
-/// The assessments of one comrak tree, in input order. `definitions` holds each
-/// reference definition's line, column and decoded destination.
+/// The assessments of comrak trees read from one input, in input order. `definitions`
+/// holds each reference definition's line, column and decoded destination.
 pub(super) fn collect<'a>(
-    root: &'a AstNode<'a>,
+    trees: &[&'a AstNode<'a>],
     lines: &Lines<'_>,
     definitions: &[(usize, usize, String)],
     frontmatter: Option<&'static str>,
@@ -284,7 +284,8 @@ pub(super) fn collect<'a>(
     let text = lines.text.as_bytes();
     let mut found: Vec<Found> = Vec::new();
     let is_paragraph = |n: &'a AstNode<'a>| matches!(n.data.borrow().value, NodeValue::Paragraph);
-    for (node, paragraph) in enclosing(root, is_paragraph) {
+    let nodes = trees.iter().flat_map(|&tree| enclosing(tree, is_paragraph));
+    for (node, paragraph) in nodes {
         let data = node.data.borrow();
         let pos = data.sourcepos;
         let at = lines.offset(pos.start.line, pos.start.column);

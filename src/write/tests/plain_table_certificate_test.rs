@@ -2,7 +2,8 @@ use super::*;
 
 fn format_typed(src: &str) -> String {
     let arena = crate::Arena::for_input(src);
-    let doc = crate::parse_resolved_in(src, &crate::Options::default(), &arena).unwrap_or_default();
+    let doc =
+        crate::parse_resolved_in(src, &crate::RenderOptions::default(), &arena).unwrap_or_default();
     let pool = Pool::new();
     let (out, losses) = format_view(V::Doc(&doc), &pool, Some(src), &Settings::default());
     assert_eq!(losses.len(), 0);

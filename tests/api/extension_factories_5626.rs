@@ -4,14 +4,14 @@ use carve::api::extensions::{
     self, Bundle, CodeGroupOptions, DefaultAttributesOptions, DiagramBuilder, Highlighter,
     MathBlockOptions, MathBuilder, PresetOptions, QuoteGlyphs, UrlGenerator, WikilinksOptions,
 };
-use carve::api::{Carve, Error, Mode, Options};
+use carve::api::{Carve, Error, Mode, ParseOptions, RenderOptions};
 use carve::export::{self, ExportOptions};
 
 fn rendered(source: &str, bundle: Bundle, mode: Mode) -> (String, Vec<String>) {
     let mut host = Carve::new();
     host.register(bundle).unwrap();
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.mode = mode;
         value
     };
@@ -97,7 +97,7 @@ fn a_later_default_attribute_replaces_the_earlier_one() {
             .with_attribute("heading", "data-a", "2"),
     );
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.sections = false;
         value
     };
@@ -111,7 +111,7 @@ fn a_later_default_attribute_replaces_the_earlier_one() {
 
 #[test]
 fn quote_glyphs_carry_their_apostrophe_into_an_export() {
-    let tree = carve::api::parse("\"It's\"\n", &Options::default()).unwrap();
+    let tree = carve::api::parse("\"It's\"\n", &ParseOptions::default()).unwrap();
     let options = {
         let mut value = ExportOptions::default();
         value.quote_glyphs = Some(QuoteGlyphs::new("«", "»", "‹", "›").with_apostrophe("'"));

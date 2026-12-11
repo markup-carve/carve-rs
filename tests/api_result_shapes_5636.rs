@@ -9,7 +9,7 @@ fn prepared_lint_carries_the_parse_record_and_its_suppressed_count() {
     options.includes = Some(api::Includes::new(Arc::new(|_| Err(api::Cause::NotFound))));
     let source = "{{ m.crv }}\n\n".repeat(300);
     let prepared = api::prepare_lint(source.as_str(), &options).expect("prepare lint");
-    let mut parse = api::Options::default();
+    let mut parse = api::ParseOptions::default();
     parse.includes.clone_from(&options.includes);
     let parsed = api::parse_with_diagnostics(source.as_str(), &parse).expect("parse");
     assert!(parsed.suppressed_diagnostics > 0);
@@ -19,7 +19,7 @@ fn prepared_lint_carries_the_parse_record_and_its_suppressed_count() {
         parsed.suppressed_diagnostics
     );
     assert_eq!(
-        api::lint(&prepared, &options).expect("lint handle"),
+        prepared.lint(),
         api::lint(source.as_str(), &options).expect("lint source")
     );
 }
@@ -38,7 +38,7 @@ fn write_and_format_with_diagnostics_return_the_source() {
         .format_with_diagnostics("*a*\n", &FormatOptions::default())
         .expect("format");
     assert_eq!(formatted.source, "*a*\n");
-    let tree = api::parse("*a*\n", &api::Options::default()).expect("parse");
+    let tree = api::parse("*a*\n", &api::ParseOptions::default()).expect("parse");
     let written = carve
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .expect("write");
@@ -48,8 +48,6 @@ fn write_and_format_with_diagnostics_return_the_source() {
         .write_to("carve", &tree, &WriteOptions::default())
         .expect("write_to");
     assert_eq!(target.output, written.source);
-    let back: api::Written = written.clone().into();
-    assert_eq!(api::WriteResult::from(back), written);
 }
 
 /// `rawHtml` is read by import and render only (`data/options.json`); lint reads the

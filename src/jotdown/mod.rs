@@ -1236,7 +1236,7 @@ pub enum Container<'s> {
     /// assert_eq!(&html::render_to_string(events.into_iter()), html);
     /// ```
     Heading {
-        level: u16,
+        level: u32,
         has_section: bool,
         id: CowStr<'s>,
     },

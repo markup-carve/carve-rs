@@ -1,9 +1,11 @@
 //! C2-B-187, C2-W-136 (carve#6637): an empty `body-rows` ends the head above a
 //! footer of header rows, and the writer and the HTML import spell that table.
-use carve::api::{self, Carve, ImportOptions, LintOptions, Options, WriteOptions};
+use carve::api::{
+    self, Carve, ImportOptions, LintOptions, ParseOptions, RenderOptions, WriteOptions,
+};
 
 fn render(src: &str) -> String {
-    api::render(src, &Options::default()).unwrap()
+    api::render(src, &RenderOptions::default()).unwrap()
 }
 
 #[test]
@@ -56,7 +58,7 @@ fn writes_the_empty_body_rows_and_reads_it_back() {
         "{.t footer-rows=1 body-rows}\n|= A |= B |\n|= F |= G |\n^ Cap\n",
         "{footer-rows=1 body-rows}\n|= A |\n|= ^ |\n|= F |\n",
     ] {
-        let tree = carve.parse(src, &Options::default()).unwrap();
+        let tree = carve.parse(src, &ParseOptions::default()).unwrap();
         let written = carve
             .write_with_diagnostics(&tree, &WriteOptions::default())
             .unwrap();
@@ -71,7 +73,7 @@ fn writes_the_empty_body_rows_and_reads_it_back() {
         "{footer-rows=1}\n|= A |\n| F |\n",
         "{footer-rows=1}\n|= A |\n| b |\n|= F |\n",
     ] {
-        let tree = carve.parse(src, &Options::default()).unwrap();
+        let tree = carve.parse(src, &ParseOptions::default()).unwrap();
         assert_eq!(carve.write(&tree, &WriteOptions::default()).unwrap(), src);
     }
 }

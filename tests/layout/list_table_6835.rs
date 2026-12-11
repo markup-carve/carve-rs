@@ -3,7 +3,7 @@
 //! one list leaves the div a core div.
 
 use carve::api::extensions;
-use carve::api::{Carve, Options};
+use carve::api::{Carve, RenderOptions};
 use std::fmt::Write as _;
 
 fn html(source: &str) -> String {
@@ -13,7 +13,7 @@ fn html(source: &str) -> String {
             extensions::ListTableOptions::default(),
         ))
         .unwrap();
-    carve.render(source, &Options::default()).unwrap()
+    carve.render(source, &RenderOptions::default()).unwrap()
 }
 
 const ROWS: &str = "- - a\n  - b\n- - c\n  - d\n";

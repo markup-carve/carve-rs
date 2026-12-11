@@ -1,7 +1,6 @@
 //! The `import` entries of the shared corpus (`spec-conformance/`) through
 //! `carve::api::import_document`, compared as `conformance.rs` compares
-//! trees and records. The `carve` source of an entry is not compared: the
-//! source comes from the `carve` writer, which this engine does not have yet.
+//! trees and records, and the written `carve` source where an entry has one.
 use crate::common;
 use crate::holds;
 
@@ -16,7 +15,7 @@ const HELD: &[(&str, &str)] = &[];
 /// `(entry id, checked field)` of the import examples held.
 const EXAMPLES_HELD: &[(&str, &str)] = &[];
 
-/// The import entries that carry an expected `carve` source (not compared).
+/// The import entries that carry an expected `carve` source.
 const WITH_CARVE_CLAUSE: &[&str] = &[
     "CC-907", "CC-1044", "CC-1260", "CC-1419", "CC-1420", "CC-1421", "CC-1422", "CC-1423",
     "CC-1424", "CC-1425", "CC-1426", "CC-1427", "CC-1428", "CC-1429", "CC-1430", "CC-1431",
@@ -57,7 +56,8 @@ const WITH_CARVE_CLAUSE: &[&str] = &[
     "CC-2914", "CC-2915", "CC-2916", "CC-2917", "CC-2934", "CC-2935", "CC-2936", "CC-2922",
     "CC-2923", "CC-2924", "CC-2925", "CC-2926", "CC-2927", "CC-2928", "CC-2948", "CC-2949",
     "CC-2950", "CC-2951", "CC-2979", "CC-2980", "CC-2981", "CC-3281", "CC-3282", "CC-3283",
-    "CC-3284", "CC-3285", "CC-3286", "CC-3287",
+    "CC-3284", "CC-3285", "CC-3286", "CC-3287", "CC-3535", "CC-3536", "CC-3539", "CC-3540",
+    "CC-3541", "CC-3570",
 ];
 
 fn load(name: &str) -> Value {
@@ -86,18 +86,18 @@ fn options(v: &Value) -> Result<ImportOptions, Error> {
         value.strict_losses = v["strictLosses"].as_bool().unwrap_or(false);
         value.adapter = v["adapter"]
             .as_str()
-            .and_then(api::ImportAdapter::from_name)
+            .and_then(|s: &str| s.parse::<api::ImportAdapter>().ok())
             .unwrap_or_default();
         value.list_table = v["listTable"].as_bool().unwrap_or(false);
         value.math = v["math"].as_bool().unwrap_or(false);
-        value.labels = v["labels"]
-            .as_object()
-            .map(|map| {
-                map.iter()
-                    .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        value.max_depth = v["maxDepth"].as_u64().and_then(|n| usize::try_from(n).ok());
+        value.labels = v["labels"].as_object().map(|map| {
+            let mut labels = carve::api::Labels::default();
+            for (k, v) in map {
+                let _ = labels.set(k, v.as_str().unwrap_or_default());
+            }
+            labels
+        });
         value
     })
 }
@@ -192,6 +192,12 @@ fn check_entry(
             format!("{html}\n--- expected\n{want}\n--- got\n{got}")
         });
     }
+    // The shared oracle of the import writer: the source `import_document` writes.
+    if let Some(want) = expected["carve"].as_str() {
+        run.check_field(id, "carve", imported.source == want, || {
+            format!("{html}\n--- expected\n{want}\n--- got\n{}", imported.source)
+        });
+    }
     for d in expected["diagnostics"].as_array().into_iter().flatten() {
         let code = d.as_str().or_else(|| d["code"].as_str()).unwrap_or("");
         run.check_field(
@@ -239,7 +245,7 @@ fn c2_m_import_clause_cases() {
             &c["expected"],
         );
     }
-    println!("clause cases expecting carve source (not compared): {with_carve:?}");
+    println!("clause cases expecting carve source: {with_carve:?}");
     assert_eq!(with_carve, WITH_CARVE_CLAUSE);
     run.finish();
 }
@@ -267,7 +273,7 @@ fn c2_m_import_examples() {
             &e["expected"],
         );
     }
-    println!("examples expecting carve source (not compared): {with_carve}");
+    println!("examples expecting carve source: {with_carve}");
     run.finish();
 }
 

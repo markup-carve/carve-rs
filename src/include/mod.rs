@@ -58,13 +58,26 @@ impl std::fmt::Display for RegionError {
 
 impl std::error::Error for RegionError {}
 
+/// How [`include_region`] reads the file text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RegionOptions {
+    /// Read the markers as an `@code` include does: comment-only marker lines.
+    pub code: bool,
+}
+
 /// C2-N-037 to C2-N-043: the region `name` of the file text `text` as an
-/// include directive selects it, `code` as `@code` does.
+/// include directive selects it; `options.code` as `@code` does.
 ///
 /// # Errors
 ///
 /// The reason the directive reports `region_invalid`.
-pub fn include_region(text: &str, name: &str, code: bool) -> Result<Region, RegionError> {
+pub fn include_region(
+    text: &str,
+    name: &str,
+    options: &RegionOptions,
+) -> Result<Region, RegionError> {
+    let code = options.code;
     let source = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     let markers = marker_lines(source, code);
     let range = lines::region_scan(markers.iter().map(|m| (m.index, m.line)), name, code, |_| false)?;
@@ -166,13 +179,13 @@ use std::sync::Arc;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Cause {
-    /// `not_found`.
+    /// `not-found`.
     NotFound,
-    /// `outside_root`.
+    /// `outside-root`.
     OutsideRoot,
     /// `unreadable`.
     Unreadable,
-    /// `non_text`.
+    /// `non-text`.
     NonText,
 }
 
@@ -181,16 +194,16 @@ impl Cause {
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            Self::NotFound => "not_found",
-            Self::OutsideRoot => "outside_root",
+            Self::NotFound => "not-found",
+            Self::OutsideRoot => "outside-root",
             Self::Unreadable => "unreadable",
-            Self::NonText => "non_text",
+            Self::NonText => "non-text",
         }
     }
 }
 
 /// C2-N-007: what a resolver receives for one directive.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct Request<'r> {
     /// The decoded path of the directive (C2-B-202).
@@ -198,7 +211,7 @@ pub struct Request<'r> {
     /// The section name of the directive, if it names one.
     pub section: Option<&'r str>,
     /// The decoded valid options (C2-A-181), an object.
-    pub options: &'r serde_json::Value,
+    pub options: crate::api::ast::IncludeOptions,
     /// The id of the including file; `None` for a top-level document without one.
     pub from: Option<&'r str>,
 }
@@ -206,7 +219,7 @@ pub struct Request<'r> {
 impl<'r> Request<'r> {
     /// One include directive request passed to a resolver.
     #[must_use]
-    pub const fn new(
+    pub fn new(
         path: &'r str,
         section: Option<&'r str>,
         options: &'r serde_json::Value,
@@ -215,14 +228,45 @@ impl<'r> Request<'r> {
         Self {
             path,
             section,
-            options,
+            options: serde_json::from_value(options.clone()).unwrap_or_default(),
             from,
+        }
+    }
+
+    /// Builds a request with decoded include options.
+    #[must_use]
+    pub fn with_options(
+        path: &'r str,
+        section: Option<&'r str>,
+        options: crate::api::ast::IncludeOptions,
+        from: Option<&'r str>,
+    ) -> Self {
+        Self { path, section, options, from }
+    }
+}
+
+/// C2-N-007, C2-N-008: what a resolver answers for one directive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct IncludeAnswer {
+    /// The whole target as bytes.
+    pub text: Vec<u8>,
+    /// The id of the target (C2-N-009).
+    pub id: String,
+}
+
+impl IncludeAnswer {
+    /// The answer of a target's bytes and id.
+    pub fn new(text: impl Into<Vec<u8>>, id: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            id: id.into(),
         }
     }
 }
 
-/// C2-N-007, C2-N-008: the whole target as bytes and its id (C2-N-009), or a cause.
-pub type Resolver = Arc<dyn Fn(&Request<'_>) -> Result<(Vec<u8>, String), Cause> + Send + Sync>;
+/// C2-N-007, C2-N-008: the answer for a directive, or a cause.
+pub type Resolver = Arc<dyn Fn(&Request<'_>) -> Result<IncludeAnswer, Cause> + Send + Sync>;
 
 /// The value of the `includes` option (C2-N-003).
 #[derive(Clone)]

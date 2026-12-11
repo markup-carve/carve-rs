@@ -87,16 +87,16 @@ let tree = api::parse("Hello", &options)?;
 assert!(!api::encode_tree(&tree).contains("\"pos\""));
 ```
 
-Import losses and budgets now live in one `ImportOptions` value. The `import_document_with`, `import_document_with_node_budget` and `import_document_with_budget` methods are removed.
+Import losses and budgets live in `HtmlImportOptions.common` and the HTML budget fields. Other formats have their own option structs; see [UPGRADING.md](../UPGRADING.md#import-and-export-target-options). The `import_document_with`, `import_document_with_node_budget` and `import_document_with_budget` methods are removed.
 
 ```rust
 // Before
 let imported = host.import_document_with_budget(html, &options, &losses, budget)?;
 
 // After
-let mut options = ImportOptions::default();
-options.allow_losses = vec![DiagnosticCode::ImportElementDropped];
-options.max_losses = 10;
+let mut options = HtmlImportOptions::default();
+options.common.allow_losses = vec![DiagnosticCode::ImportElementDropped];
+options.common.max_losses = 10;
 options.max_nodes = Some(1_000);
 options.max_depth = Some(32);
 let imported = host.import_document(html, &options)?;
@@ -108,7 +108,7 @@ The source-layout record and the tree JSON Patch were `serde_json::Value` in the
 
 - `ParsedLayout::layout`, `Migrated::layout` and `WriteOptions::layout` hold a `SourceLayout` (`Option<SourceLayout>` in `WriteOptions`).
 - `IncrementalParse::source_layout_json: String` is now `IncrementalParse::layout: SourceLayout` (behind `unstable-incremental`, see [Incremental parse](#incremental-parse-in-the-02-patch-series)); call `to_json()` for the old text.
-- `api::validate_layout(&Value) -> Result<(), Error>` is now `api::validate_layout(Value) -> Result<SourceLayout, Error>`, as carve-js `validateLayout` returns the record. A record you edit as JSON goes through it again before a writer takes it.
+- `api::validate_layout` was removed. Build `SourceLayout::from(record)` and pass the record to the writer, which checks it against the tree.
 - `api::diff_tree` returns `Result<JsonPatch, Error>`. A tree that could not be encoded used to give an empty patch, which reads as "equal trees"; it is now `Error::Patch`.
 - `api::apply_patch` takes `&JsonPatch`, and `ReversibleTreePatch::forward` and `inverse` are `JsonPatch`. Their JSON form does not change.
 
@@ -122,9 +122,11 @@ let tree = api::apply_patch(&a, &[json!({"op": "remove", "path": "/children/0"})
 
 // After
 let nodes = &parsed.layout.as_value()["nodes"];
-options.layout = Some(api::validate_layout(record)?);
+options.layout = Some(api::SourceLayout::from(record));
 let patch = api::diff_tree(&a, &b)?;
-let ops = api::JsonPatch::from(vec![json!({"op": "remove", "path": "/children/0"})]);
+let ops = api::JsonPatch::from(vec![api::PatchOperation::Remove {
+    path: "/children/0".into(),
+}]);
 let tree = api::apply_patch(&a, &ops, &api::PatchOptions::default())?;
 ```
 
@@ -208,7 +210,7 @@ Four option fields that held a closed set as strings are typed in 0.2.1 (carve-r
 | `LintOptions::platforms: Vec<String>` | `Vec<Platform>`, `Platform::Github` |
 | `Options::allow_losses`, `ImportOptions::allow_losses: Vec<String>` | `Vec<DiagnosticCode>`; a code outside the render-loss channel is still refused |
 | `Options::allows(&str)` | `Options::allows(DiagnosticCode)` |
-| `CodeBlockRenderer::new(\|node, default_html\| ..)` | `CodeBlockRenderer::new(\|request\| ..)` with `request.node` and `request.default_html` |
+| `CodeBlockRenderer::new(\|node, default_html\| ..)` | `CodeBlockRenderer::new(\|request\| ..)` with `request.node`, the owned `&api::ast::CodeBlock`, and `request.default_html` |
 | `CodeBlockRenderer.0`, `SocialResolver.0` | private; build both with `new` |
 
 `RuleSetting`, `Platform` and `DiagnosticCode` have `from_name` or `from_catalog` for a string and `as_str` for the option value. `CodeBlockRequest`, like `SocialRequest`, is `#[non_exhaustive]`, so a later field is no break.
@@ -226,7 +228,7 @@ lint.rules.insert("bare-html-tag".into(), RuleSetting::Off);
 lint.platforms.push(Platform::Github);
 options.allow_losses = vec![DiagnosticCode::DestinationDenied];
 options.code_block_renderer = Some(CodeBlockRenderer::new(|request| {
-    (request.node.syntax == Some("ts")).then(|| format!("<div>{}</div>", request.default_html))
+    (request.node.syntax.as_deref() == Some("ts")).then(|| format!("<div>{}</div>", request.default_html))
 }));
 ```
 
@@ -239,11 +241,10 @@ The owned node types under `api::ast` are a plain Rust model of the tree. Their 
 | `serde_json::to_string(tree.document())`, `serde_json::to_value(&node)` | `api::encode_tree(&tree)` (or `encode_tree_with` to drop positions); the owned nodes, `Children`, `Attrs`, `Marker` and `Task` no longer implement `Serialize` |
 | `serde_json::from_str::<Document>(json)`, `serde_json::from_value::<Node>(v)` | `api::decode_tree(json, &TreeReadOptions::default())?.document()`; the owned types no longer implement `Deserialize`, which skipped the reader checks (C2-A-188) |
 | `api::ast::Pos` (`Copy`, no `file`) | `api::ast::Pos` with `file: Option<Str>`, the included file of the node (C2-A-142); it is `Clone`, not `Copy`, so read it by reference (`node.pos.as_ref()`) or clone it |
-| `Pos` in the borrowed nodes of an extension renderer | `api::ast::arena::Pos`, still `Copy`, without `file` |
 | `api::ast::dedupe_keys`, `dedupe_keys_semantic`, `merge_keys_ordered` | removed from the public API; `Attrs::merge` and `Attrs::get` stay |
 | `in_arena(&Arena)` on owned nodes, `Attrs`, `Marker`, `Task` | removed from the public API; its argument type was never public |
-| `BlockExtension` and `InlineExtension` `slots: Option<serde_json::Value>` | `slots: Option<ExtensionSlots>`: named node lists sorted by name, read with `ext.slot("body")` (`Option<&Children>`), `get`, `iter` and `names`, set with `insert` and `remove`; in a renderer's borrowed node `slots: Option<&mut [arena::ExtensionSlot]>` and `ext.slot("body")` gives `Option<&[ArenaNode]>`, so a slot renders without a decode |
-| `source: Option<serde_json::Value>` on extension nodes | `source: Option<ExtensionSource>` with `form: ExtensionForm`, `name`, `body`, `title`, `group_label`; `extensions::Form` is the same enum and `extensions::ClaimSource` the borrowed `arena::ExtensionSource` |
+| `BlockExtension` and `InlineExtension` `slots: Option<serde_json::Value>` | `slots: Option<ExtensionSlots>`: named node lists sorted by name, read with `ext.slot("body")` (`Option<&Children>`), `get`, `iter` and `names`, set with `insert` and `remove`; a renderer receives the same owned node, so `cx.blocks(body)` renders a slot without a decode |
+| `source: Option<serde_json::Value>` on extension nodes | `source: Option<ExtensionSource>` with `form: ExtensionForm`, `name`, `body`, `title`, `group_label`; `extensions::Form` is the same enum and `extensions::ClaimSource` its borrowed form |
 | `payload: Option<serde_json::Value>` on extension nodes | `payload: Option<Vec<ExtensionPayload>>`, each entry a `format` and its `value` (still JSON: a payload value is free data) |
 | `props: Option<serde_json::Value>` on extension nodes | `props: Option<serde_json::Map<String, Value>>`: the object itself, since prop values are free JSON |
 
@@ -305,13 +306,13 @@ Ok(cx.blocks(ext.slot("body").unwrap_or_default()))
 | `DEFAULT_MAX_RESOLVER_CALLS`, `DEFAULT_MAX_WARNINGS` | gone: 0.2 has no resolver-call or warning budget |
 | `LintWarning`, `accessibility`, `AccessibilityDiagnostic`, `AccessibilitySeverity` | `api::lint` returns `api::Entry` rows; the accessibility checks are catalog rules |
 | `Options::lint_caption_looking_paragraph` | the catalog rule `caption-looking-paragraph`. It is on by default, where the 0.1 option was off; turn it off with `LintOptions::rules` (`"caption-looking-paragraph"` to `"off"`) |
-| `html_import`, `html_to_carve`, `HtmlImportOptions`, `HtmlImportMode`, `HtmlImportResult`, `HtmlImportReport`, `HtmlImportError`, `HtmlImportDiagnostic`, `HtmlImportDiagnosticCode`, `HtmlImportSeverity`, `MAX_HTML_IMPORT_DEPTH` | `api::import_document` with `ImportOptions::default()` (HTML) or set `ImportOptions::from` to another `ImportFormat` (`raw_html`, `strict_losses`, `adapter`, `list_table`, `labels`). It returns `Imported { tree, source, diagnostics, suppressed_diagnostics }`. For the old node budget, set `ImportOptions::max_nodes`; the JSON option is `maxNodes`. Overflow of either is `Error::ImportLimit`, whose `option` names `MaxNodes` or `MaxDepth` (see [Typed errors](#typed-errors-in-0-2-1)). The old `max_depth` is `ImportOptions::max_depth` (JSON `maxDepth`) |
+| `html_import`, `html_to_carve`, `HtmlImportOptions`, `HtmlImportMode`, `HtmlImportResult`, `HtmlImportReport`, `HtmlImportError`, `HtmlImportDiagnostic`, `HtmlImportDiagnosticCode`, `HtmlImportSeverity`, `MAX_HTML_IMPORT_DEPTH` | `api::import_document` with `HtmlImportOptions::default()` (HTML) or the corresponding `MarkdownImportOptions`, `GfmImportOptions`, `DjotImportOptions` or `BbcodeImportOptions` (`raw_html`, `strict_losses`, `adapter`, `list_table`, `labels`). It returns `Imported { tree, source, diagnostics, suppressed_diagnostics }`. For the old node budget, set `HtmlImportOptions::max_nodes`; the JSON option is `maxNodes`. Overflow of either is `Error::ImportLimit`, whose `option` names `MaxNodes` or `MaxDepth` (see [Typed errors](#typed-errors-in-0-2-1)). The old `max_depth` is `HtmlImportOptions::max_depth` (JSON `maxDepth`) |
 | `HtmlImportAdapter` | `api::ImportAdapter` |
-| `markdown_import`, `markdown_to_ast`, `markdown_to_carve`, `try_markdown_to_carve`, `migrate_markdown`, `djot_migrate`, `SourceFormat` | `api::import_document` with `ImportOptions::new(ImportFormat::Markdown)`, `Gfm` or `Djot` |
+| `markdown_import`, `markdown_to_ast`, `markdown_to_carve`, `try_markdown_to_carve`, `migrate_markdown`, `djot_migrate`, `SourceFormat` | `api::import_document` with `MarkdownImportOptions::default()`, `GfmImportOptions::default()` or `DjotImportOptions::default()` |
 | `migrate_case_only_references` | gone from this crate, which has no 0.1 engine to read 0.1 source. Run `carve upgrade --migrate` of the JavaScript engine (`npm install -g @markup-carve/carve`) on each stored 0.1 file: it respells a cross-reference or reference label that misses its only target by case, record `case-reference` (U-429 of [`spec/0.2/UPGRADING.md`](https://github.com/markup-carve/carve/blob/main/spec/0.2/UPGRADING.md)). On 0.2 source, `api::lint` reports such references |
 | `migration_raw_heading_ids`, `fragment_fixup_diagnostic` | gone: the import decides these itself and reports them in `Imported::diagnostics` |
 | `MigrationReport`, `MigrationDiagnostic`, `MigrationConfidence`, `MigrationFidelity`, `ImportConfidence`, `ImportFidelity`, `conversion_diagnostics`, `ConversionDiagnostic`, `ConversionDiagnosticCode`, `ConversionDiagnostics`, `ConversionPos`, `to_conversion_diagnostics_json`, `DEFAULT_MAX_CONVERSION_DIAGNOSTICS` | `Imported::diagnostics` and `suppressed_diagnostics`; the directory run writes `migration-report.json` |
-| `bbcode_migrate`, `BbcodeImportError`, `BBCODE_MAX_INPUT_LENGTH` | `api::import_document` with `ImportOptions::from = ImportFormat::Bbcode` returns a typed 2.0 tree, canonical source and a loss record. `carve import --from bbcode` uses the same path. The 262,144-byte input limit remains. There is no separate source-only converter. |
+| `bbcode_migrate`, `BbcodeImportError`, `BBCODE_MAX_INPUT_LENGTH` | `api::import_document` with `BbcodeImportOptions::default()` returns a typed 2.0 tree, canonical source and a loss record. `carve import --from bbcode` uses the same path. The 262,144-byte input limit remains. There is no separate source-only converter. |
 | `CarveExtension`, `BeforeRenderContext`, `BlockMatch`, `InlineMatch`, `MatcherContext`, `StaticRenderers` | `api::Extension`, `ExtensionDeclaration`, `Renderer`, `RenderContext` and `DocumentTransform`, registered with `Carve::register_extension` |
 | `Autolink`, `Citations`, `CodeCallouts`, `CodeGroup`, `ColorSwatch`, `ExternalLinks`, `FencedRender`, `Glossary`, `HeadingNumbers`, `HeadingPermalinks`, `HeadingReference`, `Index`, `ListTable`, `MathBlock`, `SmartQuotes`, `Spoiler`, `TableOfContents`, `TocPlacement`, `TabNormalize`, `Wikilinks` | the factories of `api::extensions`: `autolink`, `citations`, `code_callouts`, `code_group`, `color_swatch`, `external_links`, `fenced_render`, `glossary`, `heading_numbers`, `heading_permalinks`, `heading_reference`, `index`, `list_table`, `math_block`, `smart_quotes`, `spoiler`, `table_of_contents`, `toc_placement`, `tab_normalize`, `wikilinks` |
 | `Tabs`, `TabsMode`, `TabsOptions`, `ImgFence` | the standard extensions `carve.tabs` and `carve.imgFence.img`, enabled with `Carve::enable_standard`; `StandardOptions::with_tabs_mode` takes the tabs mode |
@@ -325,36 +326,36 @@ The `ReversibleAstPatch` row describes the 0.2.0 release and is retained for the
 
 ## Include regions in the 0.2 patch series
 
-`api::region_lines(source, name, code) -> Result<(usize, usize), &'static str>` is gone. Call `api::include_region(text, name, code) -> Result<Region, RegionError>`, the call carve-js names `includeRegion(text, name, { code })` and carve-php `Carve::includeRegion()` (carve#7844). `Region` carries the selected `text` beside the first and last line (`start`, `end`); a code region's text is its payload, one line feed after each line. `RegionError` is `Malformed` or `Missing`, and `reason()` or `Display` gives the carve-js reason text.
+`api::region_lines(source, name, code) -> Result<(usize, usize), &'static str>` is gone. Call `api::include_region(text, name, &RegionOptions) -> Result<Region, RegionError>`, the call carve-js names `includeRegion(text, name, { code })` and carve-php `Carve::includeRegion()` (carve#7844). `Region` carries the selected `text` beside the first and last line (`start`, `end`); a code region's text is its payload, one line feed after each line. `RegionError` is `Malformed` or `Missing`, and `reason()` or `Display` gives the carve-js reason text.
 
 ```rust
 // Before
 let (start, end) = api::region_lines(source, "r", false)?;
 
 // After
-let region = api::include_region(source, "r", false)?;
+let region = api::include_region(source, "r", &api::RegionOptions::default())?;
 let (start, end, text) = (region.start, region.end, region.text);
 ```
 
 ## ProseMirror bridge in the 0.2 patch series
 
-The `api::prosemirror` calls take the host and the bridge options, and read the document as JSON text or as a `serde_json::Value` (carve-rs#5628):
+The `api::prosemirror` save call takes the host and the bridge options. It reads JSON text, a `serde_json::Value`, or a typed `PmNode` (carve-rs#5628, carve#8042):
 
 | 0.2.0 | 0.2.1 |
 |---|---|
-| `to_prosemirror(&tree)`, `to_prosemirror_with(&tree, &options)` | `to_prosemirror(&carve, &tree, &options)` |
+| `to_prosemirror(&tree)`, `to_prosemirror_with(&tree, &options)` | `to_prosemirror(&tree, &options)` |
 | `from_prosemirror(json)`, `from_prosemirror_with_report(json, &options)`, `from_prosemirror_value(&value, &options)` | `from_prosemirror(&carve, doc, &options)`, which returns the `ProseMirrorImport` report; `.tree` is the tree |
 | `prosemirror_to_carve(json, &write)`, `prosemirror_to_carve_with(json, &options, &write)` | `carve.write(&from_prosemirror(&carve, doc, &options)?.tree, &write)` |
-| `prosemirror_tree_value(&value, &options)` | `from_prosemirror_unchecked(&carve, doc, &options)` |
+| `prosemirror_tree_value(&value, &options)` | `from_prosemirror(&carve, doc, &options)?.tree` returns the checked tree |
 | `ProseMirrorDoc::json` field | `ProseMirrorDoc::json()` |
 | `ProseMirrorImport::origins: Vec<Option<i64>>` | `Vec<Option<usize>>` |
 | `IgnoredAttribute::type_` | `IgnoredAttribute::node_type` |
-| `ProseMirrorError::Invalid(String)` | `Document { pointer, reason }` for the converted document and callback refusals, `Mapping { pointer, reason }` for a malformed mapping; `Display` gives the same reason text |
-| `MappingEntry::Declared { as_, class, attributes, content, carve }` | `MappingEntry::Declared(Declared)`; `Declared::new(Position::Block, class)` for `as: "div"`, `Position::Inline` for `"span"` |
+| `ProseMirrorError::Invalid(String)` | `api::Error::ProseMirror { pointer, reason, message }` for editor document and mapping refusals; engine errors keep their own variants |
+| `MappingEntry::Declared { as_, class, attributes, content, carve }` | `MappingEntry::Declared(Declared)`; `Declared::new(Placement::Block, class)` for `as: "div"`, `Placement::Inline` for `"span"` |
 | `MappingEntry::Callback { to_tree, from_tree, carve }` | `MappingEntry::Callback(Callback)`; `Callback::new(to_tree, from_tree)` |
 | `prosemirror_names() -> Vec<(&str, &str)>` | `prosemirror_names() -> &'static [KitName]`, each with `prosemirror` and `tree_type` |
 
-The `Context` trait a callback receives is sealed: only the bridge implements it.
+The `Context` trait a callback receives is sealed: only the bridge implements it. Its child methods take and return typed editor or AST nodes according to the conversion direction. `ProseMirrorDoc.doc` is a `PmNode`; use `.json()` when calling the editor. Mapping entries declare preserved `attributes` and intentionally dropped `ignored_attributes`. See [UPGRADING.md](../UPGRADING.md) for the 0.2.1 callback signatures.
 
 ```rust
 // Before
@@ -364,23 +365,23 @@ let source = prosemirror_to_carve(&doc.json, &WriteOptions::default())?;
 // After
 let carve = Carve::new();
 let options = ProseMirrorOptions::default();
-let doc = to_prosemirror(&carve, &tree, &options)?;
+let doc = to_prosemirror(&tree, &options)?;
 let saved = from_prosemirror(&carve, &doc.json(), &options)?;
 let source = carve.write(&saved.tree, &WriteOptions::default())?;
 ```
 
 ## Import entry point in the 0.2 patch series
 
-`api::import_document(input, &ImportOptions)` (or `Carve::import_document`) is the one import call, as carve-js `importDocument(input, options)` (carve-rs#5629). `ImportOptions::from` names the format, and the options value holds the loss and HTML budgets:
+`api::import_document(input, &options)` (or `Carve::import_document`) is the one import call, as carve-js `importDocument(input, options)` (carve-rs#5629). The option struct selects the format. Shared loss settings live in `common`; HTML budgets are fields of `HtmlImportOptions`:
 
 | 0.2.0 | Now |
 |---|---|
-| `Carve::import_from(input, format, &opts, &limits)` | `Carve::import_document(input, &opts)` with `opts.from = format` (or `ImportOptions::new(format)`), `limits` moved to `opts.allow_losses` and `opts.max_losses` |
-| `Carve::import_from_with_heading_ids(input, format, &opts, &limits, &ids)` | `import_document` with `opts.preserve_heading_ids = Some(ids)`; Markdown and GFM only, as before |
-| `LossOptions`, `ImportBudget` | the `ImportOptions` fields `allow_losses`, `max_losses`, `max_nodes`, `max_depth` |
+| `Carve::import_from(input, format, &opts, &limits)` | `Carve::import_document(input, &opts)` with the matching target option struct; `limits` moved to `opts.common.allow_losses` and `opts.common.max_losses` |
+| `Carve::import_from_with_heading_ids(input, format, &opts, &limits, &ids)` | `import_document` with `MarkdownImportOptions.preserve_heading_ids = Some(ids)` or `GfmImportOptions.markdown.preserve_heading_ids = Some(ids)`; Markdown and GFM only, as before |
+| `LossOptions`, `ImportBudget` | `HtmlImportOptions.common` loss fields and its `max_nodes`, `max_depth` fields |
 | `MarkdownDialect::abbreviations: Option<bool>` | `api::Abbreviations`: `None` is `Auto`, `Some(true)` is `On`, `Some(false)` is `Off` |
 | `ImportOptions::from_json`, `MarkdownDialect::set`, `MarkdownDialect::NAMES`, `ImportAdapter::runs_note_pass` | gone from the public API; JSON options go through `api::json::call` |
-| `try_migrate_markdown_for_directory`, `try_migrate_markdown_for_directory_with_destinations` | gone from the public API: use `carve import --from gfm --directory`, or `import_document` with `ImportOptions::new(ImportFormat::Gfm)` for one document |
+| `try_migrate_markdown_for_directory`, `try_migrate_markdown_for_directory_with_destinations` | gone from the public API: use `carve import --from gfm --directory`, or `import_document` with `GfmImportOptions::default()` for one document |
 
 `import_document` now refuses an option the format does not read for HTML input too (`math` and the dialect switches with `Error::Option`), as the JSON boundary and carve-js do.
 
@@ -389,7 +390,7 @@ let source = carve.write(&saved.tree, &WriteOptions::default())?;
 let imported = Carve::new().import_from(input, ImportFormat::Gfm, &ImportOptions::default(), &LossOptions::default())?;
 
 // After
-let imported = Carve::new().import_document(input, &ImportOptions::new(ImportFormat::Gfm))?;
+let imported = Carve::new().import_document(input, &GfmImportOptions::default())?;
 ```
 
 ## Tree calls in the 0.2 patch series
@@ -411,7 +412,7 @@ Every tree call takes its reader settings as one trailing options reference, as 
 | `Migrated.envelope: Option<String>` | `Migrated.envelope: Option<TreeEnvelope>`; `TreeEnvelope::json()` gives the text |
 | `lint(..) -> Vec<Entry>`, `lint_with_suppressed(..) -> (Vec<Entry>, usize)` | `lint(..) -> Linted { diagnostics, suppressed_diagnostics }`, the fields of `Parsed` and `Rendered` |
 | `LintArgument::lint_with_suppressed` | `LintArgument::lint` |
-| `api::Range` | `api::SourceRange`; the wire member is still `range` |
+| `api::Range` | `api::ByteRange`; the wire member is still `range` |
 | `TablePreservationReport.assessment: &'static str` | `TableAssessment::TableStructureV2`; `name()` and the wire value are `table-structure-v2` |
 
 Use `TreeReadOptions::default()` where no declarations or annotations apply.
@@ -443,7 +444,7 @@ The 0.2.0 crate root still exported the engine's own modules (`ast`, `attr`, `bl
 | `carve::lint::LintOptions` | `api::LintOptions`; lint runs through `api::lint` |
 | `carve::reader::TreeError` | `api::TreeError` |
 | `carve::ast::owned::*` | `api::ast::*` |
-| arena node structs such as `carve::ast::BlockExtension` (the variants of `ArenaNode`) and `carve::ast::CodeBlock` | `api::ast::arena::*` |
+| arena node structs such as `carve::ast::BlockExtension` and `carve::ast::CodeBlock` | the owned `api::ast::*` types; the arena family is not public (carve-rs#5800) |
 | root `IncrementalParse`, `ParserSnapshot`, `TextChange`, `parse_snapshot`, `parse_snapshot_with_prior_tree`, `reparse` | the same names under `api::incremental`, behind the `unstable-incremental` feature; `IncrementalParseError` is `api::Error` and `parse_snapshot_with_identity` is gone |
 | root `StreamingSession`, `StreamingSnapshot` | the same names under `api` |
 | `StreamOutcome`, `try_render_html_streaming` | gone: 0.2.0 defines no streaming renderer. Use `api::render`; for appended input use `api::StreamingSession` (C2-T-056) |
@@ -462,8 +463,8 @@ The flags below were in the 0.1 `carve` command and have no row in [`spec/0.2/UP
 | 0.1 flag | 0.2 |
 |---|---|
 | `--html`, `--markdown`, `--md`, `--plain`, `--plain-text`, `--ansi` | `render --to html\|markdown\|plain\|ansi` |
-| Profile-aware plain and ANSI export | Set `ExportOptions::profile`; `render --to plain\|ansi --profile minimal` preserves degraded text such as `[img: a]` |
-| ANSI renderer without colors | Set `ExportOptions::use_colors` to `false`, or use `render --to ansi --no-color` |
+| Profile-aware plain and ANSI export | Set `PlainTextExportOptions.common.profile` or `AnsiExportOptions.common.profile`; `render --to plain\|ansi --profile minimal` preserves degraded text such as `[img: a]` |
+| ANSI renderer without colors | Set `AnsiExportOptions.use_colors` to `Some(false)`, or use `render --to ansi --no-color` |
 | `--carve`, `--to carve` | `carve fmt` writes Carve source; `carve flatten` writes it with includes expanded |
 | `--interactive` | `render --mode interactive` (the default); `--mode static` replaces `--static` |
 | `--max-depth`, `--max-bytes` (render, fmt, flatten, lint) | gone: the command uses the include limits of `data/limits.json`, 16 levels and 8 MiB. A library host lowers them with `Includes::depth` and `Includes::bytes` |
@@ -587,20 +588,20 @@ let source = host.format(input, &format)?;
 let mut render = carve::api::Options::default();
 render.profile = carve::api::Profile::Minimal;
 let html = host.write_to("html", &tree, &render)?;
-let mut export = carve::export::ExportOptions::default();
-export.profile = carve::api::Profile::Minimal;
+let mut export = carve::export::PlainTextExportOptions::default();
+export.common.profile = carve::api::Profile::Minimal;
 let plain = host.write_to("plain", &tree, &export)?;
 ```
 
 `Carve::write` takes `WriteOptions` for a supplied tree. `normalize` applies only to `format`; `write` always uses the supplied tree and optional layout sidecar. A named target refuses settings from a different stage.
 
-The same patch gives Rust extension renderers and code-block callbacks typed AST nodes. An extension `Renderer::render` now receives `&api::ast::ArenaNode` instead of `&serde_json::Value`; match `ArenaNode::BlockExtension` or `ArenaNode::InlineExtension` to read core fields. `CodeBlockRenderer::new` now receives a `CodeBlockRequest` whose `node` is a `&ast::CodeBlock`, so use `request.node.syntax` in place of `node["syntax"]`. The JSON boundary keeps its existing callback recipe.
+The same patch gives Rust extension renderers and code-block callbacks typed AST nodes. An extension `Renderer::render` now receives `&api::ast::Node`, the owned node of the public tree, instead of `&serde_json::Value`; match `Node::BlockExtension` or `Node::InlineExtension` to read core fields. `CodeBlockRenderer::new` now receives a `CodeBlockRequest` whose `node` is a `&api::ast::CodeBlock`, so use `request.node.syntax.as_deref()` in place of `node["syntax"]`. The engine's arena nodes are not public (carve-rs#5800). The JSON boundary keeps its existing callback recipe.
 
 ```rust
 // Before: fn render(&self, node: &serde_json::Value, cx: &RenderContext<'_>) -> Result<String, Error>;
-// After:  fn render(&self, node: &api::ast::ArenaNode<'_>, cx: &RenderContext<'_>) -> Result<String, Error>;
+// After:  fn render(&self, node: &api::ast::Node, cx: &RenderContext<'_>) -> Result<Output, Error>;
 // Before: CodeBlockRenderer::new(|node, _| node["syntax"].as_str().map(str::to_string));
-// After:  CodeBlockRenderer::new(|request| request.node.syntax.map(str::to_string));
+// After:  CodeBlockRenderer::new(|request| request.node.syntax.as_deref().map(str::to_string));
 ```
 
 `api::render_view` and `Carve::render_view_tree` now return `api::RenderView`. `view.document()` is an owned typed AST document and `view.origins()` holds typed snippet-copy origins keyed by `RenderNodeIndex`, the schema-declared depth-first node index (document is zero). `view.origin(index)` looks up one origin; `view.into_parts()` takes the document and sidecar. To send the same transient JSON tree over a protocol, use `serde_json::to_value(&view)?`; the JSON `renderView` call is unchanged.
@@ -611,11 +612,12 @@ The same patch gives Rust extension renderers and code-block callbacks typed AST
 //         let protocol_tree = serde_json::to_value(&view)?;
 ```
 
-The `RenderContext` helpers take typed nodes too, so a renderer no longer re-encodes children as JSON. `render_blocks`, `render_inlines` and `plain_text` take `&[api::ast::ArenaNode]` (the node's own children or fallback) or `&[api::ast::Node]` (owned nodes, such as a decoded slot), and return the HTML or text directly instead of a `Result`. `slot(node, name)` decodes a named slot of an extension node into owned nodes. `attributes` takes the `ArenaNode`; the separate `attributes_node` is gone. No render helper takes `serde_json::Value` any more.
+The `RenderContext` helpers take typed nodes too, so a renderer no longer re-encodes children as JSON. `blocks`, `inlines` and `plain_text` take `&[api::ast::Node]` or `&api::ast::Children` (the node's own children, fallback or a slot), and return the output or text directly instead of a `Result`. `attributes` takes the `api::ast::Node`; the separate `attributes_node` is gone. No render helper takes `serde_json::Value` any more.
 
 ```rust
 // Before: let body = cx.render_blocks(&serde_json::to_value(node)?["slots"]["body"])?;
-// After:  let body = cx.slot(node, "body")?.map(|body| cx.render_blocks(body.as_slice())).unwrap_or_default();
+// After:  let Node::BlockExtension(ext) = node else { return Err(..) };
+//         let body = ext.slot("body").map(|body| cx.blocks(body));
 // Before: cx.attributes_node(node)
 // After:  cx.attributes(node)
 ```
@@ -637,23 +639,21 @@ The claim side of a host matcher is typed as well. `Claim::node` is the claimed 
 
 0.2.1 settles the export calls and the writer registry so they can grow without another break:
 
-- `export::export_to`, `to_markdown`, `to_plain_text` and `to_ansi` return `Exported`, which adds `suppressed_diagnostics` to the output and the record. `export::export_with_report` is gone; call `export_to`.
-- The target-only fields of `ExportOptions` are `Option`, and `None` means "not given": `heading_shift: Option<u8>` and `social` (Markdown), `roundtrip: Option<bool>` (Markdown), `use_colors: Option<bool>` (ANSI). Any `Some` on another target is `Error::Option` (`Carve::write_to` still drops `roundtrip` for `plain` and `ansi`, as in 0.2.0), so one `ExportOptions::default()` serves every target. `ExportOptions::from_render` is no longer public; set the fields on `ExportOptions::default()`.
-- `EXPORT_TARGETS` is `&[Target]` and `EXPORT_LOSS_CODES` is `&[&str]`; iterate with `.iter()`.
+- `export::to_markdown`, `to_plain_text` and `to_ansi` return `Exported`, which includes `suppressed_diagnostics`. The flat `ExportOptions`, `export_to`, and `_with_options` twins are removed from the public API.
+- `MarkdownExportOptions`, `PlainTextExportOptions`, and `AnsiExportOptions` each have `common: CommonExportOptions` for shared settings. Markdown owns `heading_shift`, `social` and `roundtrip`; ANSI owns `use_colors`. Use `::default()` to construct these `#[non_exhaustive]` structs.
+- `EXPORT_TARGETS` is `&[Target]` and `EXPORT_LOSS_CODES` is `&[DiagnosticCode]`; iterate with `.iter()`.
 - `HtmlWriter` and `CarveWriter` are `#[non_exhaustive]`: construct them with `::default()`. `ExportWriter` has a private target: `ExportWriter::new(Target::Plain)`, read it back with `export_target()`.
-- `Writer` has a provided method `write_with(&Tree, WriteTargetOptions)`. `Carve::write_to` always calls the registered writer through it, after it adds the host's quote glyphs and standard extensions. A host writer that only reads `WriteOptions` needs no change.
+- `Writer` has a provided method `write_with(&Tree, WriteTargetOptions)`. `Carve::write_to` accepts the options of the selected target, adding the host's quote glyphs and standard extensions. A host writer that only reads `WriteOptions` needs no change.
 
 ```rust
-// Before
-let mut options = ExportOptions::from_render(&render);
-options.use_colors = false;
-let written: Written = export::export_to(Target::Ansi, &tree, &options)?;
-let report = export::export_with_report(Target::Markdown, &tree, &options)?;
-let writer = ExportWriter(Target::Plain);
-// After
+// 0.2.0
 let mut options = ExportOptions::default();
 options.use_colors = Some(false);
-let exported: Exported = export::export_to(Target::Ansi, &tree, &options)?;
+let exported = export::export_to(Target::Ansi, &tree, &options)?;
+// 0.2.1
+let mut options = AnsiExportOptions::default();
+options.use_colors = Some(false);
+let exported = export::to_ansi(&tree, &options)?;
 let suppressed = exported.suppressed_diagnostics;
 let writer = ExportWriter::new(Target::Plain);
 ```
@@ -665,6 +665,7 @@ let writer = ExportWriter::new(Target::Plain);
 | 0.2.0 | 0.2.1 |
 |---|---|
 | `Renderer::render` returns `Result<String, Error>` | returns `Result<Output, Error>`: `Element`, `Output::text`, `Output::fragment`, `Content`, `Output::raw` |
+| `Renderer::render` takes `&serde_json::Value` | takes `&api::ast::Node`, the owned node; `api::ast::ArenaNode` and `api::ast::arena` are not public (carve-rs#5800) |
 | `RenderContext::escape`, `escape_attribute`, `attribute` | gone: the host escapes and maps `idPrefix` |
 | `RenderContext::render_blocks`, `render_inlines` | `blocks`, `blocks_at`, `inlines`, which return `Output::Content` |
 | `RenderContext::attributes` returns ` id="..."` text | returns `Vec<Attribute>` pairs |
@@ -682,11 +683,11 @@ let writer = ExportWriter::new(Target::Plain);
 
 ```rust
 // Before:
-// fn render(&self, node: &ArenaNode<'_>, cx: &RenderContext<'_>) -> Result<String, Error> {
+// fn render(&self, node: &serde_json::Value, cx: &RenderContext<'_>) -> Result<String, Error> {
 //     Ok(format!("<span class=\"badge\"{}>{}</span>", cx.attributes(node), cx.escape("New")))
 // }
 // After:
-// fn render(&self, node: &ArenaNode<'_>, cx: &RenderContext<'_>) -> Result<Output, Error> {
+// fn render(&self, node: &api::ast::Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
 //     Ok(Element::new("span")
 //         .with_attribute("class", "badge")
 //         .with_attributes(cx.attributes(node))
@@ -746,7 +747,7 @@ let text = carve.format_with_diagnostics(source, &options)?.source;
 | `default_attributes(vec![("table".into(), vec![("class".into(), "t".into())])])` | `default_attributes(DefaultAttributesOptions::default().with_attribute("table", "class", "t"))` |
 | `DefaultAttributes` type alias | `DefaultAttributesOptions` |
 | `HostFields::quotes: Option<[String; 4]>` and `HostFields::apostrophe` | `HostFields::quotes: Option<QuoteGlyphs>` |
-| `ExportOptions::quote_glyphs: Option<[String; 4]>` and `ExportOptions::apostrophe` | `ExportOptions::quote_glyphs: Option<QuoteGlyphs>`: `QuoteGlyphs::new(od, cd, os, cs).with_apostrophe(a)` |
+| `ExportOptions::quote_glyphs: Option<[String; 4]>` and `ExportOptions::apostrophe` | `CommonExportOptions::quote_glyphs: Option<QuoteGlyphs>`: `QuoteGlyphs::new(od, cd, os, cs).with_apostrophe(a)` |
 | `QuoteCharacters`, `SMART_QUOTE_LOCALES` | `QuoteGlyphs::for_locale`, `smart_quote_locales`, `is_smart_quote_locale_supported` |
 | `Highlighter = Arc<dyn Fn(&str, Option<&str>) -> String>` | `Highlighter::new(\|r: &HighlightRequest\| -> Option<String>)`; `None` keeps the core code block |
 | `DiagramBuilder = Arc<dyn Fn(&str) -> String>` | `DiagramBuilder::new(\|r: &DiagramRequest\| -> Result<String, Error>)`; an error writes the fallback with `extension-renderer-failed` |
@@ -757,7 +758,7 @@ let text = carve.format_with_diagnostics(source, &options)?.source;
 | `CitationsOptions::bibliography: Option<Vec<Value>>` | `Option<Vec<CslItem>>`; `CslItem::new(value)` or `value.into()` |
 | `fenced_render_name` | gone from the public API; the name is `carve.fencedRender.<word>` |
 
-When `ExportOptions::quote_glyphs` is set, its apostrophe is used; the host's `carve.smartQuotes` apostrophe no longer fills in a missing one, because `QuoteGlyphs` always carries one.
+When `CommonExportOptions::quote_glyphs` is set, its apostrophe is used; the host's `carve.smartQuotes` apostrophe no longer fills in a missing one, because `QuoteGlyphs` always carries one.
 
 ## Results that change in the 0.2 patch series
 
@@ -813,3 +814,31 @@ and reports the `scope` it cannot spell. Two cases still fail the file: any loss
 ### Writer escapes follow the Stage B procedure
 
 `carve fmt`, `Carve::format` and tree writes place escapes by the Stage B procedure of C2-W-088, so some inputs get different escapes than 0.2.0 wrote. The output still parses to the same tree and `fmt` stays idempotent. If CI runs `carve fmt --check`, pin the exact crate version, run `carve fmt --write` once after the upgrade, and commit that rewrite on its own.
+
+### The inline spoiler holds its content in `children` (carve#8009)
+
+The `carve.spoiler` node keeps the bracket content in `children`, which its standard renderer writes, and a copy in its fallback (C2-X-064). In 0.2.0 its `children` were empty and the renderer wrote the fallback.
+
+Before:
+
+```json
+{"type":"inline_extension","name":"carve.spoiler","version":"1","children":[],"fallback":[{"type":"text","value":"secret"}]}
+```
+
+After:
+
+```json
+{"type":"inline_extension","name":"carve.spoiler","version":"1","children":[{"type":"text","value":"secret"}],"fallback":[{"type":"text","value":"secret"}]}
+```
+
+A render with registered renderers now resolves the view each extension node writes (C2-X-032): `children` and slots where a renderer of the mode's channel is registered for the node or for an extension node that holds it, the fallback otherwise. A reference link inside a spoiler, or in the slot of a tab, writes the link from source and from a parsed or decoded tree, even when the tree stores it unresolved. A heading that holds a spoiler takes its generated id from the spoiler text (C2-H-143): `# :spoiler[secret]` gets the id `secret`, where 0.2.0 gave `s`.
+
+A stored 0.2.0 tree with empty `children` still decodes; its spoiler renders empty with the renderer registered. Parse the source again, or copy the fallback into `children`. Code that read the spoiler text from `fallback` keeps working.
+
+### `render_tree` and byte input render like `render`
+
+`api::render_tree` and `Carve::render_tree` now flatten the included files of a parsed tree, as `render_tree_with_diagnostics` and `render` already did (carve-rs#5801). In 0.2.0 they wrote each include directive as paragraph text. `api::render` on bytes that are not valid UTF-8 now decodes them as `render_with_diagnostics` does and runs the whole pipeline, so snippet uses and includes expand (carve-rs#5802). In 0.2.0 that path left snippet uses empty.
+
+### Typed nested AST fields in 0.2.1
+
+The generated owned tree no longer exposes `serde_json::Value` for schema-defined metadata, direction, document extensions and resources, include options, or citation locators. Use `api::ast::Metadata`, `Dir`, `Resource`, `Stage`, `IncludeOptions`, `CitationLocator`, and `api::ExtensionDeclaration` when building or editing a document. Host-owned `data` and extension `props` remain open JSON. See `UPGRADING.md` for the field-by-field changes.

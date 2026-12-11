@@ -1,6 +1,8 @@
 //! Matching the written characters against the read-back text: the cursor and
 //! its character steps.
 
+use super::super::attrs::{BlockParts, brace_block};
+use super::super::inline::IN_CELL;
 use super::super::node::{N, children, id, is_break, text, written_inlines};
 use super::super::state::Writer;
 use super::{
@@ -212,13 +214,12 @@ pub(super) fn match_characters<'t>(
         if !escape_at(w, c, e, at.vi + k) {
             lose_value(c, e, at.vi + k);
         } else if at.vi + k == 0
-            && at
-                .i
-                .checked_sub(1)
-                .and_then(|i| es.get(i))
-                .is_some_and(|prior| closing_mark(kind(*prior)) == value.first().copied())
+            && let Some(&prior) =
+                at.i.checked_sub(1)
+                    .and_then(|i| es.get(i))
+                    .filter(|prior| closing_mark(kind(**prior)) == value.first().copied())
         {
-            c.behind.insert((id(e), 0));
+            c.behind.insert((id(e), 0), prior);
         }
         return false;
     }
@@ -298,18 +299,39 @@ pub(super) fn parse_ends_in_text<'t>(
             return false;
         }
         if starts_with_closer(p, Some(t)) && escape_at(w, c, t, 0) {
-            c.behind.insert((id(t), 0));
+            c.behind.insert((id(t), 0), p);
             return false;
         }
     }
     if at.vi == 0 && at.i > 0 && is_break(prev) {
         escape_line_start(w, c, es, opener_line(es, at.i), owner);
     } else if closing_mark(kind(owner)).is_some() {
-        closed_early(w, c, es, at.i, at.vi, owner);
+        closed_early_in_text(w, c, es, at, owner);
     } else {
         c.losses.push((owner, None));
     }
     false
+}
+
+/// `closed_early`, keeping where the text starts in the parse when its own closer took the backslash (C2-W-088).
+fn closed_early_in_text<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    at: &Cursor,
+    owner: N<'t>,
+) {
+    let placed = c.escapes.len();
+    closed_early(w, c, es, at.i, at.vi, owner);
+    let Some(&(node, offset)) = c.escapes.last().filter(|_| c.escapes.len() > placed) else {
+        return;
+    };
+    if es.get(at.i).is_some_and(|t| id(*t) == id(node))
+        && c.closers.contains(&(id(node), offset))
+        && at.anchor == Some(at.i)
+    {
+        c.text_starts.insert(id(node), (at.anchor_byte, c.flags));
+    }
 }
 
 /// Whether this round escapes in the content of `node`: a bracket of C2-W-125, or the opener of a
@@ -325,6 +347,7 @@ pub(super) fn after_text_node<'t>(
     as_: Arr<'_>,
     at: &mut Cursor,
     owner: N<'t>,
+    aligned: bool,
 ) -> bool {
     at.i += 1;
     at.vi = 0;
@@ -332,12 +355,7 @@ pub(super) fn after_text_node<'t>(
         return true;
     }
     if es.get(at.i).is_none() {
-        if !escape_reading_brace(w, c, owner)
-            && !escape_in_content(w, c, owner)
-            && !escape_end(w, c, last_text(Some(owner)), true)
-        {
-            c.losses.push((owner, None));
-        }
+        read_on_past_text(w, c, es, as_, at, owner, aligned);
     } else if at.j + 1 >= as_.len()
         && matches!(kind(owner), NodeKind::Emphasis | NodeKind::Strong)
         && !joins_next(es, at.i)
@@ -357,6 +375,64 @@ pub(super) fn after_text_node<'t>(
         return c.losses.len() > losses && step_over(w, c, es, as_, at);
     }
     false
+}
+
+fn read_on_past_text<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    read: Arr<'_>,
+    at: &Cursor,
+    owner: N<'t>,
+    aligned: bool,
+) {
+    if absorbed_text_field(c, es, read, at, owner, aligned) {
+        return;
+    }
+    if !escape_reading_brace(w, c, owner)
+        && !escape_in_content(w, c, owner)
+        && !escape_end(w, c, last_text(Some(owner)), true)
+    {
+        c.losses.push((owner, None));
+    }
+}
+
+/// A written attribute suffix absorbed by a surviving text changes its value.
+fn absorbed_text_field<'t>(
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    read: Arr<'_>,
+    at: &Cursor,
+    owner: N<'t>,
+    aligned: bool,
+) -> bool {
+    let Some(&node) = at.i.checked_sub(1).and_then(|i| es.get(i)) else {
+        return false;
+    };
+    let Some(other) = read.get(at.j).filter(|n| kind(*n) == NodeKind::Text) else {
+        return false;
+    };
+    if !aligned {
+        return false;
+    }
+    let suffix = brace_block(
+        node,
+        &BlockParts {
+            pipes: c.flags & IN_CELL != 0,
+            ..BlockParts::default()
+        },
+    );
+    if suffix.is_empty() {
+        return false;
+    }
+    if text(other).get(at.aj..) != Some(suffix.as_str()) {
+        return false;
+    }
+    if !super::match_nodes::intact_inline_structure(c, owner, es, read) {
+        return false;
+    }
+    c.losses.push((node, Some("value".to_string())));
+    true
 }
 
 /// C2-W-125 case one, tried before the closer of case five: the last bare `{` of the content of

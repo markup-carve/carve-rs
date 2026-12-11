@@ -6,7 +6,7 @@
 use carve::api::extensions::{
     self, Bundle, DefaultAttributesOptions, TabNormalizeOptions, UrlGenerator, WikilinksOptions,
 };
-use carve::api::{self, Carve, Mode, Options, WriteOptions};
+use carve::api::{self, Carve, Mode, ParseOptions, RenderOptions, WriteOptions};
 use serde_json::Value;
 
 fn host(bundle: Bundle) -> Carve {
@@ -15,24 +15,24 @@ fn host(bundle: Bundle) -> Carve {
     carve
 }
 
-fn html_with(source: &str, bundle: Bundle, opts: &Options) -> String {
+fn html_with(source: &str, bundle: Bundle, opts: &RenderOptions) -> String {
     host(bundle).render(source, opts).unwrap()
 }
 
 fn html(source: &str, bundle: Bundle) -> String {
-    html_with(source, bundle, &Options::default())
+    html_with(source, bundle, &RenderOptions::default())
 }
 
-fn static_mode() -> Options {
+fn static_mode() -> RenderOptions {
     {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.mode = Mode::Static;
         value
     }
 }
 
 fn core(source: &str) -> String {
-    api::render(source, &Options::default()).unwrap()
+    api::render(source, &RenderOptions::default()).unwrap()
 }
 
 fn code_text(output: &str) -> &str {
@@ -106,7 +106,7 @@ fn details_keeps_code_payload_bytes() {
         "::: details \"Req\"\n```=html\n<div>\n x\n</div>\n```\n:::\n",
         extensions::details(extensions::DetailsOptions::default()),
         &{
-            let mut value = Options::default();
+            let mut value = RenderOptions::default();
             value.raw_html = true;
             value
         },
@@ -116,7 +116,7 @@ fn details_keeps_code_payload_bytes() {
         "::: details \"Req\"\nbefore\n\n```=html\n<div>\n x\n</div>\n```\n\nafter\n:::\n",
         extensions::details(extensions::DetailsOptions::default()),
         &{
-            let mut value = Options::default();
+            let mut value = RenderOptions::default();
             value.raw_html = true;
             value
         },
@@ -133,7 +133,7 @@ fn details_keeps_code_payload_bytes() {
             source,
             extensions::details(extensions::DetailsOptions::default()),
             &{
-                let mut value = Options::default();
+                let mut value = RenderOptions::default();
                 value.raw_html = true;
                 value
             },
@@ -153,7 +153,7 @@ fn details_keeps_code_payload_bytes() {
         "::: details \"Req\"\n```=html\n<textarea>\n x\n</textarea>\n```\n:::\n",
         extensions::details(extensions::DetailsOptions::default()),
         &{
-            let mut value = Options::default();
+            let mut value = RenderOptions::default();
             value.raw_html = true;
             value
         },
@@ -247,7 +247,7 @@ fn details_keeps_one_thousand_raw_variants() {
             &source,
             extensions::details(extensions::DetailsOptions::default()),
             &{
-                let mut value = Options::default();
+                let mut value = RenderOptions::default();
                 value.raw_html = true;
                 value
             },
@@ -414,7 +414,7 @@ fn details_leaves_admonitions_and_other_divs() {
 fn details_claim_writes_back_and_falls_back_without_a_renderer() {
     let src = "::: details \"T\"\nx\n:::\n";
     let carve = host(extensions::details(extensions::DetailsOptions::default()));
-    let tree = carve.parse(src, &Options::default()).unwrap();
+    let tree = carve.parse(src, &ParseOptions::default()).unwrap();
     let doc: Value = serde_json::from_str(&api::encode_tree(&tree)).unwrap();
     assert_eq!(doc["children"][0]["name"], "carve.details");
     assert_eq!(
@@ -424,7 +424,7 @@ fn details_claim_writes_back_and_falls_back_without_a_renderer() {
     assert_eq!(carve.write(&tree, &WriteOptions::default()).unwrap(), src);
     let only = host(extensions::details(extensions::DetailsOptions::default()).without_renderers());
     let r = only
-        .render_with_diagnostics(src, &Options::default())
+        .render_with_diagnostics(src, &RenderOptions::default())
         .unwrap();
     assert_eq!(r.html, "<p><strong>T</strong></p>\n<p>x</p>");
     assert!(
@@ -550,7 +550,7 @@ fn wikilinks_without_a_renderer_is_the_core_text_fallback() {
         r#"<p><span class="ext-wiki">P</span></p>"#
     );
     let tree = host(wiki().without_renderers())
-        .parse(":wiki[P]", &Options::default())
+        .parse(":wiki[P]", &ParseOptions::default())
         .unwrap();
     let doc: Value = serde_json::from_str(&api::encode_tree(&tree)).unwrap();
     assert_eq!(doc["children"][0]["children"][0]["name"], "carve.wiki");
@@ -566,7 +566,7 @@ fn default_attributes_merge_under_the_authored_ones() {
             .with_attribute("code_block", "class", "c"),
     );
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.sections = false;
         value
     };
@@ -614,7 +614,7 @@ fn a_host_renderer_replaces_a_bundled_one() {
     impl api::Renderer for X {
         fn render(
             &self,
-            _: &api::ast::ArenaNode<'_>,
+            _: &api::ast::Node,
             _: &api::RenderContext<'_>,
         ) -> Result<api::Output, api::Error> {
             Ok(api::Element::new("x").into())

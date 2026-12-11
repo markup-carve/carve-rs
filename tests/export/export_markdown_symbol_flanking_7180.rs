@@ -2,11 +2,11 @@
 //! run is a letter there; micromark tests one UTF-16 unit, so an astral symbol is a letter for it.
 //! Port of carve-js `test/export-markdown-symbol-flanking-7180.test.ts`.
 
-use carve::api::{self, Options};
+use carve::api::{self, ParseOptions};
 use carve::export::{self, ExportOptions};
 
 fn md(source: &str) -> String {
-    let tree = api::parse(source, &Options::default()).unwrap();
+    let tree = api::parse(source, &ParseOptions::default()).unwrap();
     export::to_markdown(&tree, &ExportOptions::default())
         .unwrap()
         .output

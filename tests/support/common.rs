@@ -1,7 +1,7 @@
 //! Shared fixtures for the integration tests.
 #![allow(dead_code)]
 
-use carve::options::{HeadingIds, Options, Profile};
+use carve::options::{HeadingIds, Profile, RenderOptions};
 use serde_json::Value;
 
 /// One specification example with its expected tree.
@@ -126,12 +126,18 @@ pub fn strip_results(v: &mut Value) {
 }
 
 /// The engine options an example names (`opts` of examples.json).
-pub fn options_of(opts: &Value) -> Options {
-    let mut o = Options::default();
-    if let Some(h) = opts["headingIds"].as_str().and_then(HeadingIds::from_name) {
+pub fn options_of(opts: &Value) -> RenderOptions {
+    let mut o = RenderOptions::default();
+    if let Some(h) = opts["headingIds"]
+        .as_str()
+        .and_then(|s: &str| s.parse::<HeadingIds>().ok())
+    {
         o.heading_ids = h;
     }
-    if let Some(p) = opts["profile"].as_str().and_then(Profile::from_name) {
+    if let Some(p) = opts["profile"]
+        .as_str()
+        .and_then(|s: &str| s.parse::<Profile>().ok())
+    {
         o.profile = p;
     }
     if let Some(source_lines) = opts["sourceLines"].as_bool() {

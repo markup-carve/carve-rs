@@ -6,7 +6,7 @@
 
 use super::inline::write_inlines;
 use super::node::{
-    Fields, N, children, has, id, is_break, result_fields, s, skipped_in, text, title,
+    Fields, N, children, has, id, is_break, pos_field, result_fields, s, skipped_in, text, title,
 };
 use super::state::Writer;
 use crate::ast::NodeKind;
@@ -14,18 +14,21 @@ use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
 use crate::write::node::kind;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 mod across;
 mod brackets;
+mod closer_chain;
 mod compare;
 mod escape;
 mod match_chars;
 mod match_nodes;
+mod opened_line;
 mod opener_shape;
 mod probe;
 mod probe_chain;
 mod respell;
+mod resume;
 mod resync;
 #[path = "check_stage_b.rs"]
 mod stage_b_table;
@@ -39,6 +42,7 @@ use across::{
 pub use brackets::holds_caret_link;
 use brackets::holds_caret_pair;
 pub use brackets::{drop_dependent_trials, drop_early_trials, extend_chains};
+pub(in crate::write) use closer_chain::later_closers;
 pub use compare::has_no_spelling;
 use compare::{compare_block, compare_inline, compare_written, missing_block, with_lost_content};
 pub use escape::escape_at;
@@ -55,6 +59,7 @@ use match_chars::{
     match_characters, parse_ends_in_text, reads_into_closer, repairs_inside,
 };
 use match_nodes::{holds_spelling, match_node, match_text, reads_on, step_over};
+pub use opened_line::place_opened_line_escapes;
 use opener_shape::has_opener_shape;
 use probe::{Site, Takes, probe_escapes};
 pub use probe_chain::count_open_above;
@@ -67,7 +72,7 @@ use respell::{
 };
 use resync::{
     compare_inlines, repair_comment_closer, resync, resync_next_line, resync_rescue_line,
-    set_anchor, step_over_lost_text,
+    set_anchor, step_over_lost_text, written_newlines,
 };
 pub use unheld::{compare_blocks, escape_openers};
 use unheld::{
@@ -170,12 +175,20 @@ pub struct Check<'t> {
     /// The group comparison uses the ordered Stage B repair procedure.
     pub procedure: RepairProcedure,
     pub(super) inline_context: InlineContext,
+    /// The non-text nodes of the parse under comparison by the lines they span, or None without positions.
+    pub(super) parsed_lines: Option<Vec<ParsedSpan>>,
+    /// The line each node of the inline list under repair starts on, by the list's address, length and first node.
+    pub(super) node_lines: Option<((usize, usize, usize), Vec<usize>)>,
+    /// Structural alignment of an inline run in this readback round, keyed by owner and parsed list.
+    pub(super) inline_structure: HashMap<(usize, usize, usize, usize, usize), bool>,
+    /// C2-W-088: the escapes a line that opened a block asks for, placed after the round's line openers.
+    pub(super) opened_lines: Vec<opened_line::OpenedEscape<'t>>,
     pub escapes: Vec<(N<'t>, usize)>,
     /// The entries of `escapes` by node, kept with it by `add_escape` and `drop_escape`.
     pub(super) escaped: AddrMap<usize, usize>,
     pub retracted: Vec<(N<'t>, usize)>,
     /// Repairs behind a node that its own earlier repair may close in place.
-    pub behind: HashSet<(usize, usize)>,
+    pub behind: HashMap<(usize, usize), N<'t>>,
     /// A trailing text repair before a tree node; a construct in that text can replace it.
     pub before_node: Vec<(N<'t>, usize)>,
     /// C2-W-125: escapes an earlier case placed in the text a brace of case one now repairs; they come
@@ -202,6 +215,9 @@ pub struct Check<'t> {
     /// Escapes of a closer that ended a node early (C2-W-125 case five): a
     /// probe round gives them no kind (C2-W-088, CC-1568).
     pub closers: HashSet<(usize, usize)>,
+    /// C2-W-088: where a text whose closer ended its node early starts in `source`, and the flags it was written
+    /// with, by node.
+    pub text_starts: AddrMap<usize, (usize, u32)>,
     /// An apparent construct that reads on from a tree node's own opener.
     pub read_on: HashSet<(usize, usize)>,
     /// C2-W-088: the escapes of block openers behind the marker of another block on the same line, which give no kind.
@@ -266,6 +282,49 @@ impl ParsedInlines {
 
     pub(super) fn text_or_breaks(self) -> bool {
         self != Self::Other
+    }
+}
+
+/// A non-text node of a parsed inline list: its first and last line, counted from the list's first line.
+#[derive(Clone, Copy)]
+pub(super) struct ParsedSpan {
+    start: i64,
+    end: i64,
+    is_break: bool,
+}
+
+impl ParsedSpan {
+    /// The spans of the non-text nodes of `nodes`, or None where one has no position.
+    pub(super) fn of(nodes: Arr<'_>) -> Option<Vec<Self>> {
+        let base = nodes.get(0).and_then(|n| pos_field(n, "startLine"))?;
+        let mut spans = Vec::new();
+        for n in nodes.iter().filter(|n| kind(*n) != NodeKind::Text) {
+            let start = pos_field(n, "startLine")? - base;
+            let end = pos_field(n, "endLine")? - base;
+            spans.push(Self {
+                start,
+                end,
+                is_break: is_break(Some(n)),
+            });
+        }
+        Some(spans)
+    }
+
+    /// What the parse holds on the lines `start..=end`.
+    pub(super) fn on_lines(spans: &[Self], start: i64, end: i64) -> ParsedInlines {
+        let held = spans.iter().filter(|s| s.start <= end && s.end >= start);
+        let mut breaks = false;
+        for span in held {
+            if !span.is_break {
+                return ParsedInlines::Other;
+            }
+            breaks = true;
+        }
+        if breaks {
+            ParsedInlines::TextAndBreaks
+        } else {
+            ParsedInlines::TextOnly
+        }
     }
 }
 

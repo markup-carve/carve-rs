@@ -41,12 +41,13 @@ fn patch_reads_its_result_with_the_same_registry() {
         &api::TreeReadOptions::default(),
     )
     .expect("empty document");
-    let patch = api::JsonPatch::from(vec![json!({
+    let patch = api::JsonPatch::from_value(serde_json::Value::Array(vec![json!({
         "op": "add", "path": "/extensions", "value": [{
             "name": "example.widget", "version": "1", "required": true,
             "slots": ["body"]
         }]
-    })]);
+    })]))
+    .unwrap();
     assert!(api::apply_patch(&initial, &patch, &api::PatchOptions::default()).is_err());
     let registered = declarations();
     let mut options = PatchOptions::default();
@@ -60,7 +61,7 @@ fn patch_reads_its_result_with_the_same_registry() {
 
 #[test]
 fn registry_cases_cover_names_versions_and_slot_orders() {
-    let initial = api::parse("", &api::Options::default()).expect("empty document");
+    let initial = api::parse("", &api::ParseOptions::default()).expect("empty document");
     for index in 0..1_000 {
         let name = format!("example.widget{index}");
         let version = (index % 10 + 1).to_string();
@@ -89,9 +90,10 @@ fn registry_cases_cover_names_versions_and_slot_orders() {
             "case {index}"
         );
         api::decode_tree(&tree.to_string(), &read).expect("registered declaration");
-        let patch = api::JsonPatch::from(vec![
+        let patch = api::JsonPatch::from_value(serde_json::Value::Array(vec![
             json!({"op":"add", "path":"/extensions", "value": [value]}),
-        ]);
+        ]))
+        .unwrap();
         let mut options = PatchOptions::default();
         options.read = read;
         api::apply_patch(&initial, &patch, &options).expect("registered patch");
@@ -101,7 +103,7 @@ fn registry_cases_cover_names_versions_and_slot_orders() {
 #[test]
 fn registered_declarations_also_cover_annotation_sidecars() {
     let registered = declarations();
-    let annotations = json!({"ranges": []});
+    let annotations = api::AnnotationRanges::default();
     let source = json!({
         "type": "document", "astVersion": "3.0", "children": [],
         "extensions": [{
@@ -115,10 +117,11 @@ fn registered_declarations_also_cover_annotation_sidecars() {
     let tree = api::decode_tree(&source.to_string(), &read).expect("registered tree with sidecar");
     api::validate_tree(&tree, &read).expect("registered tree and sidecar validate");
 
-    let initial = api::parse("", &api::Options::default()).expect("empty document");
-    let patch = api::JsonPatch::from(vec![
+    let initial = api::parse("", &api::ParseOptions::default()).expect("empty document");
+    let patch = api::JsonPatch::from_value(serde_json::Value::Array(vec![
         json!({"op":"add", "path":"/extensions", "value":source["extensions"]}),
-    ]);
+    ]))
+    .unwrap();
     let mut options = PatchOptions::default();
     options.read = read;
     api::apply_patch(&initial, &patch, &options).expect("registered patched sidecar");

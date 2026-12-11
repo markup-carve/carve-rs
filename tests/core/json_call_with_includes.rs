@@ -5,8 +5,14 @@ use std::sync::Arc;
 
 fn parts() -> Includes {
     Includes::new(Arc::new(|request: &Request<'_>| match request.path {
-        "part.crv" => Ok((b"Included *text*.".to_vec(), "part.crv".to_string())),
-        "loop.crv" => Ok((b"{{ loop.crv }}".to_vec(), "loop.crv".to_string())),
+        "part.crv" => Ok(carve::api::IncludeAnswer::new(
+            b"Included *text*.".to_vec(),
+            "part.crv".to_string(),
+        )),
+        "loop.crv" => Ok(carve::api::IncludeAnswer::new(
+            b"{{ loop.crv }}".to_vec(),
+            "loop.crv".to_string(),
+        )),
         _ => Err(Cause::NotFound),
     }))
 }

@@ -1,7 +1,7 @@
 //! C2-H-174: a task with no direct text reads descendant slots before the fallback.
 
 use carve::api;
-use carve::options::Options;
+use carve::options::RenderOptions;
 use serde_json::json;
 
 #[test]
@@ -11,7 +11,7 @@ fn code_titles_and_direct_paragraph_captions_name_the_task() {
         ("- [ ] ![](img.png)\n  ^ A caption", "A caption"),
         ("- [ ] ::: note \"Titled\"\n  :::", "Titled"),
     ] {
-        let html = api::render(source, &Options::default()).expect("render");
+        let html = api::render(source, &RenderOptions::default()).expect("render");
         assert!(
             html.contains(&format!("aria-label=\"{label}\"")),
             "{source}: {html}"
@@ -41,14 +41,14 @@ fn declared_extension_body_names_a_textless_task() {
     let tree =
         api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).expect("valid tree");
     let arena = carve::Arena::new();
-    let html = carve::html::render(&tree.document().in_arena(&arena), &Options::default());
+    let html = carve::html::render(&tree.document().in_arena(&arena), &RenderOptions::default());
     assert!(html.contains("aria-label=\"In slot\""), "{html}");
 }
 
 #[test]
 fn an_empty_localized_fallback_still_names_the_task() {
-    let mut options = Options::default();
-    options.labels.insert("task".into(), String::new());
+    let mut options = RenderOptions::default();
+    options.labels.task = String::new();
     let html = api::render("- [x] %% hidden", &options).expect("render");
     assert!(html.contains("aria-label=\"Task\""), "{html}");
 }

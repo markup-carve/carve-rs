@@ -93,7 +93,7 @@ pub(super) fn restore(nodes: &mut Vec<Value>, marker: &str, parent_is_block: boo
 
 fn strip(node: &mut Value, marker: &str) {
     match node {
-        Value::String(text) if text.contains(marker) => *text = text.replace(marker, ""),
+        Value::String(text) if text.contains(marker) => *text = text.replace(marker, "").into(),
         Value::Array(items) => {
             for item in items {
                 strip(item, marker);

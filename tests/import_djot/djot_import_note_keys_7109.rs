@@ -2,7 +2,7 @@
 //! `a_djot_table_caption_and_an_empty_note_body_survive_import.rs::a_non_empty_footnote_body_is_untouched`
 //! for markup-carve/carve#7109.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 
 fn imported(input: &str) -> (String, String) {
     let carve = Carve::new();
@@ -10,7 +10,7 @@ fn imported(input: &str) -> (String, String) {
         .import_document(input, &ImportOptions::new(ImportFormat::Djot))
         .expect("Djot import succeeds");
     let html = carve
-        .render_tree(&result.tree, &Options::default())
+        .render_tree(&result.tree, &RenderOptions::default())
         .expect("imported tree renders");
     (result.source, html)
 }

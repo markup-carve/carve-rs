@@ -95,18 +95,19 @@ impl Carve {
     }
 
     /// Enables a standard extension of `data/extensions.json` by its
-    /// qualified name: its matcher claims in [`Carve::parse`] and the render
+    /// catalog variant: its matcher claims in [`Carve::parse`] and the render
     /// calls, and with [`StandardOptions::with_renderer`] (or `true`) its standard
     /// renderers render it in both channels (C2-X-043, C2-X-052).
     ///
     /// # Errors
     ///
-    /// [`Error::Option`] for a name this engine has no standard extension for.
+    /// [`Error::Option`] if a catalog entry has no matching engine bundle.
     pub fn enable_standard(
         &mut self,
-        name: &str,
+        name: super::StandardExtension,
         options: impl Into<StandardOptions>,
     ) -> Result<(), Error> {
+        let name = name.as_str();
         let StandardOptions {
             renderer,
             tabs_mode,

@@ -6,7 +6,7 @@ use carve::api::{self, ImportAdapter, ImportOptions};
 fn word(html: &str) -> api::Imported {
     let options = {
         let mut value = ImportOptions::default();
-        value.adapter = ImportAdapter::from_name("word").unwrap();
+        value.adapter = ("word").parse::<ImportAdapter>().ok().unwrap();
         value
     };
     api::import_document(html, &options).unwrap()

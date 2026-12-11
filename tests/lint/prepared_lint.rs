@@ -12,13 +12,11 @@ fn prepared_lint_retains_document_parse_record_and_findings() {
         let direct = api::lint(source, &options)
             .expect("lint source")
             .diagnostics;
-        let retained = api::lint(&prepared, &options)
-            .expect("lint handle")
-            .diagnostics;
+        let retained = prepared.lint().diagnostics;
         assert_eq!(retained, direct, "{source:?}");
         assert_eq!(
             api::encode_tree(prepared.document()),
-            api::encode_tree(&api::parse(source, &api::Options::default()).expect("parse"))
+            api::encode_tree(&api::parse(source, &api::ParseOptions::default()).expect("parse"))
         );
         if source.starts_with("```") {
             assert!(
@@ -42,12 +40,7 @@ fn prepared_lint_uses_captured_options() {
         .expect("lint source")
         .diagnostics;
     assert!(!direct.is_empty());
-    assert_eq!(
-        api::lint(&prepared, &LintOptions::default())
-            .expect("lint handle")
-            .diagnostics,
-        direct
-    );
+    assert_eq!(prepared.lint().diagnostics, direct);
 }
 
 #[test]
@@ -75,7 +68,10 @@ fn prepared_lint_reuses_a_volatile_include_resolution() {
         } else {
             "plain\n"
         };
-        Ok((content.as_bytes().to_vec(), "a.crv".into()))
+        Ok(carve::api::IncludeAnswer::new(
+            content.as_bytes().to_vec(),
+            "a.crv",
+        ))
     });
     let mut options = LintOptions::default();
     options.includes = Some(api::Includes::new(resolver));
@@ -83,16 +79,16 @@ fn prepared_lint_reuses_a_volatile_include_resolution() {
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert!(api::encode_tree(prepared.document()).contains("bold"));
     assert!(
-        api::lint(&prepared, &options)
-            .expect("lint handle")
+        prepared
+            .lint()
             .diagnostics
             .iter()
             .any(|entry| entry.code == "markdown-strong-double-star")
     );
 }
 
-fn parse_options(options: &LintOptions) -> api::Options {
-    let mut parse = api::Options::default();
+fn parse_options(options: &LintOptions) -> api::RenderOptions {
+    let mut parse = api::RenderOptions::default();
     parse.heading_ids = options.heading_ids;
     parse.includes.clone_from(&options.includes);
     parse
@@ -103,7 +99,10 @@ fn parse_options(options: &LintOptions) -> api::Options {
 #[test]
 fn prepared_lint_keeps_the_parse_of_every_lint_pass() {
     let resolver: api::Resolver = Arc::new(|request| match request.path {
-        "a.crv" => Ok((b"# Inner\n\n**bold** [x](#nope)\n".to_vec(), "a.crv".into())),
+        "a.crv" => Ok(carve::api::IncludeAnswer::new(
+            b"# Inner\n\n**bold** [x](#nope)\n".to_vec(),
+            "a.crv",
+        )),
         _ => Err(api::Cause::NotFound),
     });
     let sources = [
@@ -125,7 +124,8 @@ fn prepared_lint_keeps_the_parse_of_every_lint_pass() {
                 let label = format!("{source:?} includes={includes} {heading_ids:?}");
                 let prepared = api::prepare_lint(source, &options).expect("prepare lint");
                 let parsed =
-                    api::parse_with_diagnostics(source, &parse_options(&options)).expect("parse");
+                    api::parse_with_diagnostics(source, &(parse_options(&options)).parse_options())
+                        .expect("parse");
                 assert_eq!(
                     api::encode_tree(prepared.document()),
                     api::encode_tree(&parsed.tree),
@@ -133,9 +133,7 @@ fn prepared_lint_keeps_the_parse_of_every_lint_pass() {
                 );
                 assert_eq!(prepared.diagnostics(), parsed.diagnostics, "{label}");
                 assert_eq!(
-                    api::lint(&prepared, &options)
-                        .expect("lint handle")
-                        .diagnostics,
+                    prepared.lint().diagnostics,
                     api::lint(source, &options)
                         .expect("lint source")
                         .diagnostics,
@@ -151,16 +149,15 @@ fn prepared_lint_of_undecodable_bytes_matches_its_parse() {
     let options = LintOptions::default();
     let source: &[u8] = b"# Head\xff\n\n[broken][]\n";
     let prepared = api::prepare_lint(source, &options).expect("prepare lint");
-    let parsed = api::parse_with_diagnostics(source, &parse_options(&options)).expect("parse");
+    let parsed = api::parse_with_diagnostics(source, &(parse_options(&options)).parse_options())
+        .expect("parse");
     assert_eq!(
         api::encode_tree(prepared.document()),
         api::encode_tree(&parsed.tree)
     );
     assert_eq!(prepared.diagnostics(), parsed.diagnostics);
     assert_eq!(
-        api::lint(&prepared, &options)
-            .expect("lint handle")
-            .diagnostics,
+        prepared.lint().diagnostics,
         api::lint(source, &options)
             .expect("lint source")
             .diagnostics

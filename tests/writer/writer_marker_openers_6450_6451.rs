@@ -3,7 +3,7 @@
 //! back (C2-W-124), so the group takes the reported-openers form of C2-W-088. The expected bytes are carve-php's
 //! (carve-php#5699) and carve-js's (carve-js#5442).
 
-use carve::api::{self, Carve, Options, WriteOptions};
+use carve::api::{self, Carve, ParseOptions, WriteOptions};
 use serde_json::{Value, json};
 
 fn text(v: &str) -> Value {
@@ -51,7 +51,9 @@ fn write(tree: &Value) -> (String, Vec<String>) {
 
 fn reads_back(tree: &Value, source: &str) -> bool {
     let carve = Carve::new();
-    let parsed = carve.parse(source, &Options::default()).expect("a parse");
+    let parsed = carve
+        .parse(source, &ParseOptions::default())
+        .expect("a parse");
     let expected = api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default())
         .expect("a valid tree");
     let plain = {

@@ -1,7 +1,7 @@
 //! A private, resolved export view for the render profiles. The caller's tree
 //! and the resolved original stay untouched.
 
-use crate::api::{Entry, SourceRange};
+use crate::api::{ByteRange, Entry};
 use crate::options::{Profile, UrlPolicy};
 use crate::tables::{PROFILES, ProfileRow};
 use serde_json::{Value, json};
@@ -94,7 +94,7 @@ pub fn apply(
     if profile == Profile::Full {
         return none();
     }
-    let Some(row) = PROFILES.iter().find(|row| row.name == profile.name()) else {
+    let Some(row) = PROFILES.iter().find(|row| row.name == profile.as_str()) else {
         return none();
     };
     let mut filter = Filter {
@@ -125,7 +125,7 @@ pub fn apply(
 pub fn admits_inline(profile: Profile, kind: &str) -> bool {
     PROFILES
         .iter()
-        .find(|row| row.name == profile.name())
+        .find(|row| row.name == profile.as_str())
         .is_none_or(|row| {
             !row.denied_inline.contains(&kind)
                 && row.allowed_inline.is_none_or(|names| names.contains(&kind))
@@ -361,7 +361,7 @@ impl Filter<'_> {
             )
         };
         let range = node.get("pos").and_then(|pos| {
-            Some(SourceRange {
+            Some(ByteRange {
                 start_offset: usize::try_from(pos.get("startOffset")?.as_u64()?).ok()?,
                 end_offset: usize::try_from(pos.get("endOffset")?.as_u64()?).ok()?,
             })
@@ -738,7 +738,7 @@ fn is_unwritten(kind: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{Text, apply};
-    use crate::api::SourceRange;
+    use crate::api::ByteRange;
     use crate::options::Profile;
     use serde_json::json;
     use std::collections::HashMap;
@@ -785,7 +785,7 @@ mod tests {
                 .first()
                 .and_then(|entry| entry.included_by.first())
                 .map(|site| site.range),
-            Some(SourceRange {
+            Some(ByteRange {
                 start_offset: 0,
                 end_offset: 17
             })

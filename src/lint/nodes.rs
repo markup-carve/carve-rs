@@ -118,9 +118,9 @@ pub(super) fn scan(
         scan_tree(source, options, base_items, references, output);
         return;
     }
-    let opts = crate::Options {
+    let opts = crate::RenderOptions {
         heading_ids: options.heading_ids,
-        ..crate::Options::default()
+        ..crate::RenderOptions::default()
     };
     let (scanned, _) = crate::with_lint_tree(source, &opts, &opts, true, |alternate, arena| {
         alternate

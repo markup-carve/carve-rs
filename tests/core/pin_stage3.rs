@@ -1,6 +1,6 @@
 //! Cases of the carve-rs pin move to carve next2 268e883b (carve#6385, carve#6388, carve#6392, carve#6394).
 use carve::api::json::call;
-use carve::api::{Carve, Options, extensions};
+use carve::api::{Carve, RenderOptions, extensions};
 use serde_json::{Value, json};
 
 /// carve#6385, C2-X-035: a node a registered definition inserted, with no renderer in the selected channel,
@@ -14,7 +14,7 @@ fn c2_x_035_registered_node_without_renderer_reports_fallback() {
     )
     .unwrap();
     let out = host
-        .render_with_diagnostics("= A\n\n== B\n", &Options::default())
+        .render_with_diagnostics("= A\n\n== B\n", &RenderOptions::default())
         .unwrap();
     let found: Vec<_> = out
         .diagnostics

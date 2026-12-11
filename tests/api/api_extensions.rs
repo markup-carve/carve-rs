@@ -2,7 +2,7 @@
 
 use carve::api::{
     self, Carve, Channel, DocumentTransform, Element, Error, Extension, ExtensionDeclaration, Mode,
-    Options, Output, RenderContext, Renderer, Tree,
+    Output, ParseOptions, RenderContext, RenderOptions, Renderer, Tree,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -15,10 +15,11 @@ fn included_div_claims_use_the_included_file_opener() {
             "nested.crv" => "{{ frag.crv }}\n",
             _ => return Err(carve::include::Cause::NotFound),
         };
-        Ok((text.as_bytes().to_vec(), request.path.to_string()))
+        (Ok((text.as_bytes().to_vec(), request.path.to_string())))
+            .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.includes = Some(carve::include::Includes::new(resolver));
         value
     };
@@ -48,10 +49,11 @@ fn included_div_claims_survive_one_thousand_source_offsets() {
             .ok_or(carve::include::Cause::NotFound)?;
         let prelude = "Before.\n\n".repeat(number % 20);
         let text = format!("{prelude}::: details\nBody\n:::\n");
-        Ok((text.into_bytes(), request.path.to_string()))
+        (Ok((text.into_bytes(), request.path.to_string())))
+            .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.includes = Some(carve::include::Includes::new(resolver));
         value
     };
@@ -90,20 +92,23 @@ fn included_div_claims_survive_one_thousand_source_offsets() {
 fn standard_tabs_claim_inside_an_include() {
     let resolver = Arc::new(|request: &carve::include::Request<'_>| {
         let text = ":::: tabs\n::: tab \"One\"\nContent.\n:::\n::::\n";
-        Ok((text.as_bytes().to_vec(), request.path.to_string()))
+        (Ok((text.as_bytes().to_vec(), request.path.to_string())))
+            .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.includes = Some(carve::include::Includes::new(resolver));
         value
     };
     let mut host = Carve::new();
     host.enable_standard(
-        "carve.tabs",
+        "carve.tabs".parse().expect("standard extension name"),
         carve::api::StandardOptions::new().with_renderer(true),
     )
     .unwrap();
-    let tree = host.parse("{{ tabs.crv }}\n", &opts).unwrap();
+    let tree = host
+        .parse("{{ tabs.crv }}\n", &opts.parse_options())
+        .unwrap();
     let json = api::encode_tree(&tree);
     assert!(json.contains("\"name\":\"carve.tabs\""), "{json}");
 }
@@ -172,7 +177,7 @@ fn insert(name: &str, after: &str, node: Value) -> Extension {
     })
 }
 
-fn codes(r: &api::Rendered) -> Vec<&str> {
+fn codes(r: &api::RenderResult) -> Vec<&str> {
     r.diagnostics.iter().map(|e| e.code.as_str()).collect()
 }
 
@@ -187,10 +192,10 @@ fn c2_x_053_a_transform_inserts_a_declared_node() {
             block("sample.insert", "B"),
         ))
         .unwrap();
-    let html = carve.render_tree(&tree, &Options::default()).unwrap();
+    let html = carve.render_tree(&tree, &RenderOptions::default()).unwrap();
     assert_eq!(html, "<p>A</p>\n<p>B</p>");
     assert_eq!(
-        api::render_tree(&tree, &Options::default()).unwrap(),
+        api::render_tree(&tree, &RenderOptions::default()).unwrap(),
         "<p>A</p>"
     );
 }
@@ -213,7 +218,7 @@ fn c2_x_053_a_later_transform_sees_the_earlier_result() {
             block("sample.second", "C"),
         ))
         .unwrap();
-    let html = carve.render_tree(&tree, &Options::default()).unwrap();
+    let html = carve.render_tree(&tree, &RenderOptions::default()).unwrap();
     assert_eq!(html, "<p>A</p>\n<p>B</p>\n<p>C</p>");
 }
 
@@ -229,7 +234,7 @@ fn c2_x_055_a_duplicate_authored_id_fails_the_transform() {
         .register_extension(insert("sample.first", "/children/0", node))
         .unwrap();
     let r = carve
-        .render_tree_with_diagnostics(&tree, &Options::default())
+        .render_tree_with_diagnostics(&tree, &RenderOptions::default())
         .unwrap();
     assert_eq!(r.html, "<p id=\"a\">A</p>");
     assert_eq!(codes(&r), ["extension-transform-failed"]);
@@ -251,7 +256,7 @@ fn c2_x_050_a_failing_transform_keeps_its_input() {
         .register_extension(Extension::new(declaration("ex.fail")).with_transform(Failing))
         .unwrap();
     let r = carve
-        .render_with_diagnostics("x", &Options::default())
+        .render_with_diagnostics("x", &RenderOptions::default())
         .unwrap();
     assert_eq!(r.html, "<p>x</p>");
     assert_eq!(codes(&r), ["extension-transform-failed"]);
@@ -260,15 +265,13 @@ fn c2_x_050_a_failing_transform_keeps_its_input() {
 struct Boxed;
 
 impl Renderer for Boxed {
-    fn render(
-        &self,
-        node: &api::ast::ArenaNode<'_>,
-        cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
-        let api::ast::ArenaNode::BlockExtension(extension) = node else {
+    fn render(&self, node: &api::ast::Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let api::ast::Node::BlockExtension(extension) = node else {
             return Err(Error::option("boxed", "the test renderer refuses it"));
         };
-        let body = extension.slot("body").unwrap_or_default();
+        let body = extension
+            .slot("body")
+            .map_or(&[][..], |body| body.as_slice());
         let tag = if cx.mode() == Mode::Static {
             "aside"
         } else {
@@ -284,11 +287,7 @@ impl Renderer for Boxed {
 struct Broken;
 
 impl Renderer for Broken {
-    fn render(
-        &self,
-        _node: &api::ast::ArenaNode<'_>,
-        _cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
+    fn render(&self, _node: &api::ast::Node, _cx: &RenderContext<'_>) -> Result<Output, Error> {
         Err(Error::option("test", "the test renderer refuses it"))
     }
 }
@@ -317,12 +316,12 @@ fn c2_x_052_the_mode_selects_the_channel() {
     let tree = boxed_tree();
     let interactive = with_renderer(Channel::Interactive, Boxed);
     let r = interactive
-        .render_tree_with_diagnostics(&tree, &Options::default())
+        .render_tree_with_diagnostics(&tree, &RenderOptions::default())
         .unwrap();
     assert_eq!(r.html, "<div class=\"b&amp;x\"><p>*inside*</p></div>");
     assert_eq!(r.diagnostics, []);
     let stat = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.mode = Mode::Static;
         value
     };
@@ -340,12 +339,12 @@ fn c2_x_052_the_mode_selects_the_channel() {
 fn c2_x_050_a_failing_renderer_writes_the_fallback() {
     let carve = with_renderer(Channel::Interactive, Broken);
     let r = carve
-        .render_tree_with_diagnostics(&boxed_tree(), &Options::default())
+        .render_tree_with_diagnostics(&boxed_tree(), &RenderOptions::default())
         .unwrap();
     assert_eq!(r.html, "<p>fallback</p>");
     assert_eq!(codes(&r), ["extension-renderer-failed"]);
     let strict = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.strict_losses = true;
         value
     };
@@ -379,7 +378,7 @@ fn two_renderers_for_one_channel_are_refused() {
 fn without_extensions_the_host_renders_as_the_free_calls() {
     let carve = Carve::new();
     for src in ["# T\n\nA [^n]\n\n[^n]: note", "x {{ y }}", ""] {
-        let o = Options::default();
+        let o = RenderOptions::default();
         assert_eq!(
             carve.render(src, &o).unwrap(),
             api::render(src, &o).unwrap()
@@ -439,7 +438,7 @@ fn c2_x_053_a_transform_receives_the_resolved_view() {
             Extension::new(declaration("ex.look")).with_transform(Shared(seen.clone()))
         })
         .unwrap();
-    let tree = api::parse("# Title", &Options::default()).unwrap();
+    let tree = api::parse("# Title", &ParseOptions::default()).unwrap();
     let bare: Value = serde_json::from_str(&api::encode_tree(&tree)).unwrap();
     let mut stripped = bare.clone();
     stripped["children"][0]
@@ -448,7 +447,9 @@ fn c2_x_053_a_transform_receives_the_resolved_view() {
         .remove("generatedId");
     let supplied =
         api::decode_tree(&stripped.to_string(), &api::TreeReadOptions::default()).unwrap();
-    carve.render_tree(&supplied, &Options::default()).unwrap();
+    carve
+        .render_tree(&supplied, &RenderOptions::default())
+        .unwrap();
     let view = seen.0.lock().unwrap().clone().unwrap();
     assert!(view.contains("\"generatedId\":\"Title\""), "{view}");
 }

@@ -1,18 +1,18 @@
 //! Port of carve-js f3e3a890 and d1b8358c (carve#7287): the leaf extension
 //! line `::name[label]{attrs}` (C2-B-238, C2-B-239).
 
-use carve::api::{self, Carve, Options, WriteOptions, json::call};
+use carve::api::{self, Carve, ParseOptions, WriteOptions, json::call};
 use carve::export::{self, ExportOptions};
 use serde_json::{Value, json};
 
 fn render(source: &str) -> String {
-    carve::render(source, &carve::options::Options::default())
+    carve::render(source, &carve::options::RenderOptions::default())
 }
 
 fn children(source: &str) -> Value {
     let tree: Value = serde_json::from_str(&carve::tree_json(
         source,
-        &carve::options::Options::default(),
+        &carve::options::RenderOptions::default(),
     ))
     .unwrap();
     tree["children"].clone()
@@ -193,7 +193,7 @@ fn c2_b_238_a_leaf_source_form_writes_back_its_line() {
 
 #[test]
 fn c2_a_222_exports_the_label_as_a_paragraph() {
-    let tree = api::parse("::a[x *y*]\n\n::b[]\n", &Options::default()).unwrap();
+    let tree = api::parse("::a[x *y*]\n\n::b[]\n", &ParseOptions::default()).unwrap();
     let options = ExportOptions::default();
     assert_eq!(
         export::to_markdown(&tree, &options).unwrap().output,
@@ -223,7 +223,7 @@ fn lint_walks_the_label_inlines() {
 #[test]
 fn a_label_nested_to_the_inline_cap_reads_back() {
     let source = format!("::a[{}x{}]\n", "{*".repeat(200), "*}".repeat(200));
-    let tree = carve::tree_json(&source, &carve::options::Options::default());
+    let tree = carve::tree_json(&source, &carve::options::RenderOptions::default());
     assert!(carve::reader::read_tree_json(&tree).is_ok());
 }
 
@@ -289,7 +289,7 @@ fn c2_b_238_a_leaf_matcher_claims_and_keeps_the_source_form() {
         ("::a[# hi]\n", "# hi"),
         ("::a[- item]\n", "- item"),
     ] {
-        let tree = host.parse(source, &Options::default()).unwrap();
+        let tree = host.parse(source, &ParseOptions::default()).unwrap();
         let node: Value = carve::ast::owned::wire::to_value(&tree.document().children[0]).unwrap();
         assert_eq!(node["type"], "block_extension");
         assert_eq!(

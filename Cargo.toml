@@ -15,7 +15,7 @@ keywords = ["carve", "markup", "parser", "html", "markdown"]
 categories = ["parser-implementations", "text-processing"]
 # build.rs generates the tables from spec-data/; the tests and their fixtures
 # stay out of the package.
-include = ["/src/**/*", "/cli/**/*", "/build.rs", "/build/lint_codegen.rs", "/build/slot_codegen.rs", "/build/lint-model-engine.json", "/spec-data/**/*", "/spec-conformance/writer-escape-tables.json", "/Cargo.toml", "/README.md", "/docs/rust-engine-reference.md", "/LICENSE", "/CHANGELOG.md"]
+include = ["/src/**/*", "/cli/**/*", "/build.rs", "/build/ast_fields.rs", "/build/ast_generated.rs", "/build/ast_slots.rs", "/build/names.rs", "/build/api_enums.rs", "/build/lint_codegen.rs", "/build/slot_codegen.rs", "/build/lint-model-engine.json", "/spec-data/**/*", "/spec-conformance/writer-escape-tables.json", "/Cargo.toml", "/README.md", "/UPGRADING.md", "/docs/rust-engine-reference.md", "/LICENSE", "/CHANGELOG.md"]
 
 [features]
 # The filesystem resolver, ON by default. Off, the library carries no code that
@@ -35,12 +35,13 @@ bumpalo = "3.20.4"
 caseless = "0.2.2"
 # Markdown and GFM (cmark-gfm port) for the import hub (carve-js#5074); Djot is the
 # vendored jotdown in src/jotdown.
-comrak = { version = "=1.2.0", default-features = false }
+comrak = { version = "=1.3.0", default-features = false }
 entities = "1"
 finl_unicode = { version = "1.5", features = ["categories"] }
 # The two move together: markup5ever_rcdom is cut against this exact html5ever.
 html5ever = "0.40"
 markup5ever_rcdom = "0.40"
+memchr = "2"
 serde = { version = "1", features = ["derive"] }
 smallvec = { version = "1", features = ["serde"] }
 # Already in the tree through serde_json; the shortest closest digits RFC 8785 writes (C2-A-219).

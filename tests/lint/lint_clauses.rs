@@ -11,14 +11,16 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 fn rule_setting(state: &Value) -> carve::api::RuleSetting {
-    carve::api::RuleSetting::from_name(state.as_str().unwrap_or("")).expect("on or off")
+    (state.as_str().unwrap_or(""))
+        .parse::<carve::api::RuleSetting>()
+        .expect("on or off")
 }
 
 fn options(case: &Value) -> LintOptions {
     let mut options = LintOptions::default();
     if let Some(heading_ids) = case["options"]["headingIds"]
         .as_str()
-        .and_then(HeadingIds::from_name)
+        .and_then(|s: &str| s.parse::<HeadingIds>().ok())
     {
         options.heading_ids = heading_ids;
     }
@@ -32,14 +34,14 @@ fn options(case: &Value) -> LintOptions {
         options.platforms = platforms
             .iter()
             .filter_map(Value::as_str)
-            .map(|name| carve::api::Platform::from_name(name).expect("platform"))
+            .map(|name| name.parse::<carve::api::Platform>().expect("platform"))
             .collect();
     }
     if let Some(extensions) = case["options"]["extensions"].as_array() {
         options.extensions = extensions
             .iter()
             .filter_map(Value::as_str)
-            .map(str::to_string)
+            .map(|name| name.parse().expect("catalog extension"))
             .collect();
     }
     if let Some(files) = case.get("files") {
@@ -54,11 +56,12 @@ fn options(case: &Value) -> LintOptions {
             })
             .collect();
         let resolver = Arc::new(move |request: &Request<'_>| {
-            sources
+            (sources
                 .get(request.path)
                 .cloned()
                 .map(|bytes| (bytes, request.path.to_string()))
-                .ok_or(Cause::NotFound)
+                .ok_or(Cause::NotFound))
+            .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
         });
         options.includes = Some(Includes::new(resolver));
     }

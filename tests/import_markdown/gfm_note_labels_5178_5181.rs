@@ -2,7 +2,7 @@
 //! (carve-rs#5178), and an escaped pipe in a table cell keeps the reference
 //! text unless a definition has the label (carve-rs#5181, carve#7386).
 
-use carve::api::{self, Options, json::call};
+use carve::api::{self, RenderOptions, json::call};
 use serde_json::{Value, json};
 
 fn import(source: &str) -> String {
@@ -18,7 +18,7 @@ fn character_reference_keeps_note_labels_apart() {
     let source = "X[^a&#49;] Y[^a1]\n\n[^a&#49;]: One.\n\n[^a1]: Two.\n";
     let carve = import(source);
     assert_eq!(carve, source);
-    let html = api::render(&carve, &Options::default()).unwrap();
+    let html = api::render(&carve, &RenderOptions::default()).unwrap();
     assert_eq!(
         html,
         concat!(

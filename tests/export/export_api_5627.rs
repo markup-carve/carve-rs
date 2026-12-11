@@ -1,10 +1,10 @@
 //! carve-rs#5627: the export and writer API settled for 0.2.1.
 
-use carve::api::{self, Carve, Error, Options, WriteTargetOptions, Writer};
+use carve::api::{self, Carve, Error, ParseOptions, RenderOptions, WriteTargetOptions, Writer};
 use carve::export::{self, ExportOptions, ExportWriter, Target};
 
 fn tree(source: &str) -> api::Tree {
-    api::parse(source, &Options::default()).unwrap()
+    api::parse(source, &ParseOptions::default()).unwrap()
 }
 
 #[test]
@@ -94,7 +94,7 @@ fn the_export_writer_keeps_its_target_and_writes_through_write_with() {
     assert_eq!(written.output, "b\n");
     assert!(
         writer
-            .write_with(&t, WriteTargetOptions::Html(&Options::default()))
+            .write_with(&t, WriteTargetOptions::Html(&RenderOptions::default()))
             .is_err()
     );
 }
@@ -104,17 +104,21 @@ fn write_to_dispatches_html_through_the_registered_writer() {
     let t = tree("= H\n");
     let host = Carve::new();
     let direct = api::HtmlWriter::default()
-        .write_with(&t, WriteTargetOptions::Html(&Options::default()))
+        .write_with(&t, WriteTargetOptions::Html(&RenderOptions::default()))
         .unwrap();
-    let via = host.write_to("html", &t, &Options::default()).unwrap();
+    let via = host
+        .write_to("html", &t, &RenderOptions::default())
+        .unwrap();
     assert_eq!(via, direct);
 }
 
 #[test]
 fn the_slices_list_every_target_and_loss_code() {
-    let names: Vec<&str> = export::EXPORT_TARGETS.iter().map(|t| t.name()).collect();
+    let names: Vec<&str> = export::EXPORT_TARGETS.iter().map(|t| t.as_str()).collect();
     assert_eq!(names, ["markdown", "plain", "ansi"]);
-    assert!(export::EXPORT_LOSS_CODES.contains(&"markdown-container-flattened"));
+    assert!(
+        export::EXPORT_LOSS_CODES.contains(&carve::api::DiagnosticCode::MarkdownContainerFlattened)
+    );
 }
 
 #[test]

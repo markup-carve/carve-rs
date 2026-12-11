@@ -1,7 +1,7 @@
-use carve::api::{self, MergeConflictReason, MergeResult, Options, SourcePatchResult};
+use carve::api::{self, MergeConflictReason, MergeResult, ParseOptions, SourcePatchResult};
 
 fn tree(source: &str) -> api::Tree {
-    api::parse(source, &Options::default()).expect("valid source")
+    api::parse(source, &ParseOptions::default()).expect("valid source")
 }
 
 fn merged_source(base: &str, ours: &str, theirs: &str) -> String {
@@ -53,7 +53,7 @@ fn merge_independent_nodes_and_conflicting_text() {
 #[test]
 fn source_patch_is_bound_to_source_and_keeps_other_lines() {
     let source = b"a\n\nb\n";
-    let snapshot = api::SourceSnapshot::parse(source, &Options::default()).unwrap();
+    let snapshot = api::SourceSnapshot::parse(source, &ParseOptions::default()).unwrap();
     let result = api::create_source_patch(
         &snapshot,
         &tree("A\n\nB\n"),
@@ -104,23 +104,24 @@ fn source_patch_refuses_bad_version_and_utf8_split() {
     );
     patch.target_tree_fingerprint = api::tree_fingerprint(&tree("b\n"));
     patch.edits.push(api::SourceEdit {
-        start_byte: 1,
-        end_byte: 2,
+        start_offset: 1,
+        end_offset: 2,
         replacement: "a".into(),
     });
     assert_eq!(
         api::apply_source_patch(source, &patch).unwrap_err().path(),
-        Some("/edits/0/startByte")
+        Some("/edits/0/startOffset")
     );
 }
 
 #[test]
 fn source_snapshot_checks_layout_and_readback_ignores_host_identity() {
     let source = b"a\n\nb\n";
-    let mut parsed = api::parse_with_layout(source.as_slice(), &Options::default()).unwrap();
+    let mut parsed = api::parse_with_layout(source.as_slice(), &ParseOptions::default()).unwrap();
     parsed.tree = with_second_paragraph_id(&parsed.tree);
-    let snapshot = api::SourceSnapshot::from_parts(source, parsed, &Options::default()).unwrap();
-    let mut no_positions = Options::default();
+    let snapshot =
+        api::SourceSnapshot::from_parts(source, parsed, &ParseOptions::default()).unwrap();
+    let mut no_positions = ParseOptions::default();
     no_positions.positions = false;
     let target = with_second_paragraph_id(&api::parse("A\n\nb\n", &no_positions).unwrap());
     let expected_fingerprint = api::tree_fingerprint(&target);
@@ -135,7 +136,7 @@ fn source_snapshot_checks_layout_and_readback_ignores_host_identity() {
         b"A\n\nb\n"
     );
 
-    let wrong = api::parse_with_layout(b"a\n\nb\n".as_slice(), &Options::default()).unwrap();
+    let wrong = api::parse_with_layout(b"a\n\nb\n".as_slice(), &ParseOptions::default()).unwrap();
     let mut record = wrong.layout.into_value();
     record["sourceFingerprint"] = serde_json::json!("bad");
     let mut opts = api::WriteOptions::default();
@@ -153,9 +154,10 @@ fn with_second_paragraph_id(tree: &api::Tree) -> api::Tree {
 fn with_paragraph_id(tree: &api::Tree, index: usize, id: &str) -> api::Tree {
     api::apply_patch(
         tree,
-        &api::JsonPatch::from(vec![
+        &api::JsonPatch::from_value(serde_json::Value::Array(vec![
             serde_json::json!({"op":"add","path":format!("/children/{index}/id"),"value":id}),
-        ]),
+        ]))
+        .unwrap(),
         &api::PatchOptions::default(),
     )
     .unwrap()
@@ -290,17 +292,19 @@ fn merge_conflicting_optional_field_additions_are_both_changed() {
     let base = tree("a\n");
     let ours = api::apply_patch(
         &base,
-        &api::JsonPatch::from(vec![
+        &api::JsonPatch::from_value(serde_json::Value::Array(vec![
             serde_json::json!({"op":"add","path":"/children/0/attrs","value":{"id":"ours"}}),
-        ]),
+        ]))
+        .unwrap(),
         &api::PatchOptions::default(),
     )
     .unwrap();
     let theirs = api::apply_patch(
         &base,
-        &api::JsonPatch::from(vec![
+        &api::JsonPatch::from_value(serde_json::Value::Array(vec![
             serde_json::json!({"op":"add","path":"/children/0/attrs","value":{"id":"theirs"}}),
-        ]),
+        ]))
+        .unwrap(),
         &api::PatchOptions::default(),
     )
     .unwrap();
@@ -434,8 +438,8 @@ fn source_patch_preserves_unedited_crlf_and_bom() {
             b"\xef\xbb\xbfa\n\nB\n".as_slice(),
         ),
     ] {
-        let snapshot = api::SourceSnapshot::parse(source, &Options::default()).unwrap();
-        let target_tree = api::parse(target, &Options::default()).unwrap();
+        let snapshot = api::SourceSnapshot::parse(source, &ParseOptions::default()).unwrap();
+        let target_tree = api::parse(target, &ParseOptions::default()).unwrap();
         let result =
             api::create_source_patch(&snapshot, &target_tree, &api::TreeReadOptions::default())
                 .unwrap();
@@ -447,7 +451,7 @@ fn source_patch_preserves_unedited_crlf_and_bom() {
             patch
                 .edits
                 .iter()
-                .all(|edit| edit.start_byte >= source.len() / 2)
+                .all(|edit| edit.start_offset >= source.len() / 2)
         );
     }
 }
@@ -462,8 +466,9 @@ fn source_patch_preserves_unedited_blocks_and_table_rows() {
         ),
     ];
     for (source, target) in pairs {
-        let snapshot = api::SourceSnapshot::parse(source.as_bytes(), &Options::default()).unwrap();
-        let target_tree = api::parse(target, &Options::default()).unwrap();
+        let snapshot =
+            api::SourceSnapshot::parse(source.as_bytes(), &ParseOptions::default()).unwrap();
+        let target_tree = api::parse(target, &ParseOptions::default()).unwrap();
         let result =
             api::create_source_patch(&snapshot, &target_tree, &api::TreeReadOptions::default())
                 .unwrap();
@@ -478,23 +483,30 @@ fn source_patch_preserves_unedited_blocks_and_table_rows() {
 fn format_source_patch_fingerprints_the_enabled_extension_tree() {
     let source = ":::: tabs\n::: tab \"A\"\nx\n:::\n::::\n";
     let mut options = api::FormatOptions::default();
-    options.extensions.push("carve.tabs".into());
+    options
+        .extensions
+        .push("carve.tabs".parse().expect("catalog extension"));
     let result = api::format_source_patch(source.as_bytes(), &options).unwrap();
     let SourcePatchResult::Ready { patch, .. } = result else {
         panic!("tabs formatter patch: {result:?}")
     };
     let formatted = api::apply_source_patch(source, &patch).unwrap();
     let mut host = api::Carve::default();
-    host.enable_standard("carve.tabs", carve::api::StandardOptions::new())
+    host.enable_standard(
+        "carve.tabs".parse().expect("standard extension name"),
+        carve::api::StandardOptions::new(),
+    )
+    .unwrap();
+    let tree = host
+        .parse(formatted.as_str(), &ParseOptions::default())
         .unwrap();
-    let tree = host.parse(formatted.as_str(), &Options::default()).unwrap();
     assert_eq!(patch.target_tree_fingerprint, api::tree_fingerprint(&tree));
 }
 
 #[test]
 fn source_patch_inserts_into_an_empty_document() {
-    let snapshot = api::SourceSnapshot::parse(b"", &Options::default()).unwrap();
-    let target = api::parse("a\n", &Options::default()).unwrap();
+    let snapshot = api::SourceSnapshot::parse(b"", &ParseOptions::default()).unwrap();
+    let target = api::parse("a\n", &ParseOptions::default()).unwrap();
     let result =
         api::create_source_patch(&snapshot, &target, &api::TreeReadOptions::default()).unwrap();
     let SourcePatchResult::Ready { patch, .. } = result else {
@@ -507,7 +519,7 @@ fn source_patch_inserts_into_an_empty_document() {
 fn source_patch_inserts_a_root_block_without_rewriting_its_neighbor() {
     let source = "a\n";
     let target = tree("a\n\nb\n");
-    let snapshot = api::SourceSnapshot::parse(source.as_bytes(), &Options::default()).unwrap();
+    let snapshot = api::SourceSnapshot::parse(source.as_bytes(), &ParseOptions::default()).unwrap();
     let result =
         api::create_source_patch(&snapshot, &target, &api::TreeReadOptions::default()).unwrap();
     let SourcePatchResult::Ready { patch, .. } = result else {
@@ -515,15 +527,15 @@ fn source_patch_inserts_a_root_block_without_rewriting_its_neighbor() {
     };
     assert_eq!(api::apply_source_patch(source, &patch).unwrap(), "a\n\nb\n");
     assert_eq!(patch.edits.len(), 1);
-    assert_eq!(patch.edits[0].start_byte, source.len());
+    assert_eq!(patch.edits[0].start_offset, source.len());
 }
 
 #[test]
 fn source_patch_keeps_authored_marker_inside_changed_container() {
     let source = "* old\n";
     let target = "* new\n";
-    let snapshot = api::SourceSnapshot::parse(source.as_bytes(), &Options::default()).unwrap();
-    let target_tree = api::parse(target, &Options::default()).unwrap();
+    let snapshot = api::SourceSnapshot::parse(source.as_bytes(), &ParseOptions::default()).unwrap();
+    let target_tree = api::parse(target, &ParseOptions::default()).unwrap();
     let result =
         api::create_source_patch(&snapshot, &target_tree, &api::TreeReadOptions::default())
             .unwrap();
@@ -531,7 +543,7 @@ fn source_patch_keeps_authored_marker_inside_changed_container() {
         panic!("{result:?}")
     };
     assert_eq!(api::apply_source_patch(source, &patch).unwrap(), target);
-    assert!(patch.edits.iter().all(|edit| edit.start_byte > 0));
+    assert!(patch.edits.iter().all(|edit| edit.start_offset > 0));
 }
 
 #[test]
@@ -543,8 +555,9 @@ fn source_patch_verifies_references_and_container_context() {
         ),
         ("- parent\n  - child\n", "- parent\n  - changed\n"),
     ] {
-        let snapshot = api::SourceSnapshot::parse(source.as_bytes(), &Options::default()).unwrap();
-        let target_tree = api::parse(target, &Options::default()).unwrap();
+        let snapshot =
+            api::SourceSnapshot::parse(source.as_bytes(), &ParseOptions::default()).unwrap();
+        let target_tree = api::parse(target, &ParseOptions::default()).unwrap();
         let result =
             api::create_source_patch(&snapshot, &target_tree, &api::TreeReadOptions::default())
                 .unwrap();
@@ -558,16 +571,17 @@ fn source_patch_verifies_references_and_container_context() {
 #[test]
 fn source_patch_escapes_literal_openers_or_refuses_unspellable_fields() {
     let source = "plain\n";
-    let snapshot = api::SourceSnapshot::parse(source.as_bytes(), &Options::default()).unwrap();
-    let mut options = Options::default();
+    let snapshot = api::SourceSnapshot::parse(source.as_bytes(), &ParseOptions::default()).unwrap();
+    let mut options = ParseOptions::default();
     options.positions = false;
     let plain = api::parse(source, &options).unwrap();
     let literal = api::apply_patch(
         &plain,
-        &api::JsonPatch::from(vec![
+        &api::JsonPatch::from_value(serde_json::Value::Array(vec![
             serde_json::json!({"op":"replace", "path":"/children/0/children/0/value",
             "value":"*literal*"}),
-        ]),
+        ]))
+        .unwrap(),
         &api::PatchOptions::default(),
     )
     .unwrap();
@@ -581,9 +595,10 @@ fn source_patch_escapes_literal_openers_or_refuses_unspellable_fields() {
 
     let unspellable = api::apply_patch(
         &plain,
-        &api::JsonPatch::from(vec![
+        &api::JsonPatch::from_value(serde_json::Value::Array(vec![
             serde_json::json!({"op":"add", "path":"/children/0/children/0/lang", "value":"de"}),
-        ]),
+        ]))
+        .unwrap(),
         &api::PatchOptions::default(),
     )
     .unwrap();
@@ -616,8 +631,8 @@ fn json_boundary_exposes_typed_merge_and_source_patches() {
         source_bytes: source.len(),
         target_tree_fingerprint: api::tree_fingerprint(&tree("b\n")),
         edits: vec![api::SourceEdit {
-            start_byte: 0,
-            end_byte: 1,
+            start_offset: 0,
+            end_offset: 1,
             replacement: "b".into(),
         }],
     };
@@ -634,7 +649,7 @@ fn json_boundary_exposes_typed_merge_and_source_patches() {
     );
     assert!(result.contains("\"status\":\"ready\""), "{result}");
 
-    let parsed = api::parse_with_layout("a\n", &Options::default()).unwrap();
+    let parsed = api::parse_with_layout("a\n", &ParseOptions::default()).unwrap();
     let request = format!(
         "{{\"call\":\"createSourcePatch\",\"snapshot\":{{\"source\":{},\"tree\":{},\"layout\":{}}},\"targetTree\":{}}}",
         serde_json::to_string("a\n").unwrap(),

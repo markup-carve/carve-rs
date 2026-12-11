@@ -4,7 +4,7 @@
 
 use crate::holds;
 
-use carve::api::{self, HeadingIds, Options, json::call};
+use carve::api::{self, HeadingIds, ParseOptions, RenderOptions, json::call};
 use holds::{Gate, Holds};
 use serde_json::{Value, json};
 
@@ -107,7 +107,7 @@ fn fingerprints() {
         api::source_fingerprint(b"abc"),
         "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
-    let tree = api::parse("a b", &Options::default()).unwrap();
+    let tree = api::parse("a b", &ParseOptions::default()).unwrap();
     let encoded = api::encode_tree(&tree);
     assert_eq!(
         api::tree_fingerprint(&tree),
@@ -155,8 +155,8 @@ fn diff_then_apply_gives_the_second_tree() {
     for x in sources {
         for y in sources {
             let (a, b) = (
-                api::parse(x, &Options::default()).unwrap(),
-                api::parse(y, &Options::default()).unwrap(),
+                api::parse(x, &ParseOptions::default()).unwrap(),
+                api::parse(y, &ParseOptions::default()).unwrap(),
             );
             let patch = api::diff_tree(&a, &b).unwrap();
             let fingerprint = api::tree_fingerprint(&a);
@@ -233,7 +233,7 @@ fn heading_id() {
     );
     assert_eq!(id["ok"]["id"], "hello-world");
     let html = api::render("# Héllo Wörld", &{
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.heading_ids = HeadingIds::AsciiLower;
         value
     })

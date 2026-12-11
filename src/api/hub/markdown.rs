@@ -93,17 +93,11 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
             "Foreign input exceeds the nesting limit of 200 levels",
         ));
     }
-    list_cap::graft(&arena, root, read, &options);
-    control_url::drop_control_autolinks(&arena, root, read);
-    control_url::recover_gfm(&arena, root, read, gfm);
+    repair_read(&arena, root, read, &options, gfm);
     if gfm {
-        www_hosts::link(&arena, root, read);
         text_emails::link(&arena, root, read, &reread.email_keys());
     }
     let shields = mapped_shields(input, read, &shields);
-    title_positions::restore(root, read);
-    caret_images::restore(root, read);
-    flatten_nested_links(&arena, root, read);
     drop_repeated_notes(root);
     keep_image_notes(&arena, root, read);
     reference_tasks(root, read, gfm);
@@ -130,7 +124,15 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
         }
     }
     if gfm {
-        sink.assessments = gfm_assessments(noted.unwrap_or(root), read, base, whole, sink);
+        let trees = noted.map_or_else(
+            || {
+                let mut trees = vec![root];
+                trees.extend(repeated_notes(&arena, root, read, &options));
+                trees
+            },
+            |noted| vec![noted],
+        );
+        sink.assessments = gfm_assessments(&trees, read, base, whole, sink);
     }
     let destinations = Destinations::new(&sink.marker).held(root, read);
     gfm_directives::loosen_spread_lists(root, &options);
@@ -158,7 +160,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
 
 /// The assessments of a GFM read; `base` is the count of frontmatter lines before `read`.
 fn gfm_assessments(
-    root: comrak::nodes::Node<'_>,
+    trees: &[comrak::nodes::Node<'_>],
     read: &str,
     base: usize,
     whole: &str,
@@ -185,7 +187,7 @@ fn gfm_assessments(
             "yaml"
         }
     });
-    assess::collect(root, &lines, &sink.references.assessed, frontmatter)
+    assess::collect(trees, &lines, &sink.references.assessed, frontmatter)
 }
 
 /// The text comrak reads and the escapes in it that shield an angle destination.
@@ -221,6 +223,26 @@ pub(super) fn restore_numeric_evidence(sink: &mut Sink, repair: Option<&numeric_
     }
 }
 
+/// The constructs comrak reads apart from micromark and cmark-gfm, restored in a
+/// fresh read of `read`; every tree the import reads or assesses needs them.
+fn repair_read<'a>(
+    arena: &'a comrak::Arena<'a>,
+    root: comrak::nodes::Node<'a>,
+    read: &str,
+    options: &comrak::Options<'_>,
+    gfm: bool,
+) {
+    list_cap::graft(arena, root, read, options);
+    control_url::drop_control_autolinks(arena, root, read);
+    control_url::recover_gfm(arena, root, read, gfm);
+    if gfm {
+        www_hosts::link(arena, root, read);
+    }
+    title_positions::restore(root, read);
+    caret_images::restore(root, read);
+    flatten_nested_links(arena, root, read);
+}
+
 /// The tree with every note definition in its place, when `root` misses one: comrak
 /// drops a note nobody calls, and with it the blocks that say where it ends.
 pub(super) fn uncalled_notes<'a>(
@@ -242,13 +264,76 @@ pub(super) fn uncalled_notes<'a>(
     note_definition_labels(read, root)
         .into_iter()
         .any(|(start, end)| !present.contains(&label_fold(&read[start..end])))
-        .then(|| {
-            let mut options = options.clone();
-            options.parse.leave_footnote_definitions = true;
-            let noted = comrak::parse_document(arena, read, &options);
-            title_positions::restore(noted, read);
-            noted
+        .then(|| note_read(arena, read, options))
+}
+
+/// A GFM read that leaves every note definition in place, repaired as the import read is.
+fn note_read<'a>(
+    arena: &'a comrak::Arena<'a>,
+    read: &str,
+    options: &comrak::Options<'_>,
+) -> comrak::nodes::Node<'a> {
+    let mut options = options.clone();
+    options.parse.leave_footnote_definitions = true;
+    let noted = comrak::parse_document(arena, read, &options);
+    repair_read(arena, noted, read, &options, true);
+    reference_tasks(noted, read, true);
+    noted
+}
+
+/// The note definitions comrak dropped because their label repeats, read again in
+/// place: each one the input wrote is a construct to assess (carve-rs#5747).
+fn repeated_notes<'a>(
+    arena: &'a comrak::Arena<'a>,
+    root: comrak::nodes::Node<'a>,
+    read: &str,
+    options: &comrak::Options<'_>,
+) -> Vec<comrak::nodes::Node<'a>> {
+    use comrak::nodes::NodeValue;
+    if !read.contains("[^") || !read.contains("]:") {
+        return Vec::new();
+    }
+    let mut seen = std::collections::HashSet::new();
+    let repeats = note_definition_labels(read, root)
+        .into_iter()
+        .any(|(start, end)| !seen.insert(label_fold(&read[start..end])));
+    if !repeats {
+        return Vec::new();
+    }
+    let start = |node: comrak::nodes::Node<'_>| {
+        let pos = node.data.borrow().sourcepos.start;
+        (pos.line, pos.column)
+    };
+    let is_note = |node: comrak::nodes::Node<'_>| {
+        matches!(node.data.borrow().value, NodeValue::FootnoteDefinition(_))
+    };
+    let kept: std::collections::HashSet<_> = root
+        .descendants()
+        .filter(|&n| is_note(n))
+        .map(start)
+        .collect();
+    let noted = note_read(arena, read, options);
+    // A dropped definition is assessed on its own, without the definitions in it that
+    // `root` keeps; one inside a kept definition is a dropped root of its own.
+    let dropped: Vec<_> = noted
+        .descendants()
+        .filter(|&n| is_note(n) && !kept.contains(&start(n)))
+        .filter(|n| {
+            n.ancestors()
+                .skip(1)
+                .find(|&a| is_note(a))
+                .is_none_or(|a| kept.contains(&start(a)))
         })
+        .collect();
+    let retained: Vec<_> = dropped
+        .iter()
+        .flat_map(|d| d.descendants().skip(1))
+        .filter(|&n| is_note(n) && kept.contains(&start(n)))
+        .collect();
+    for node in retained {
+        node.detach();
+    }
+    dropped
 }
 
 pub(super) fn transform_markdown_nodes<'a>(

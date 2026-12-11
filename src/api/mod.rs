@@ -3,12 +3,12 @@
 //! the other modules of the crate are engine internals.
 //!
 //! ```
-//! use carve::api::{self, Options};
+//! use carve::api::{self, ParseOptions, RenderOptions};
 //!
-//! let html = api::render("Hello *world*", &Options::default())?;
+//! let html = api::render("Hello *world*", &RenderOptions::default())?;
 //! assert_eq!(html, "<p>Hello <strong>world</strong></p>");
 //!
-//! let tree = api::parse("Hello", &Options::default())?;
+//! let tree = api::parse("Hello", &ParseOptions::default())?;
 //! let encoded = api::encode_tree(&tree);
 //! let value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
 //! assert_eq!(encoded, value.to_string()); // C2-A-217: canonical sorted members.
@@ -41,6 +41,7 @@
 //! | `positionOf` | [`position_of`] (C2-T-041) |
 //! | `VERSION`, `SPEC_VERSION`, `NODE_TYPES` | [`VERSION`], [`SPEC_VERSION`], [`NODE_TYPES`] |
 
+mod annotation_ranges;
 mod error;
 pub mod extension;
 pub mod extensions;
@@ -54,9 +55,11 @@ mod import;
 pub mod incremental;
 mod info;
 pub mod json;
+mod json_payload;
 pub(crate) mod layout;
 mod merge;
 mod migrate;
+mod node_type;
 mod options;
 mod patch;
 mod prepared_lint;
@@ -70,6 +73,7 @@ pub(crate) mod render_view;
 mod reversible_patch;
 mod source_layout;
 mod source_patch;
+mod standard_extension;
 mod table_marks;
 mod table_preservation;
 pub use render_diff::render_diff;
@@ -82,12 +86,12 @@ pub mod writer;
 mod writing;
 
 pub use crate::ast::owned::Document;
+pub use annotation_ranges::{AnnotationEndpoint, AnnotationRange, AnnotationRanges};
+pub use json_payload::JsonPayload;
 
 /// The node types of the owned 2.0 tree (`ast.md`), generated from
 /// `data/ast-schema.json`.
 pub mod ast {
-    /// A borrowed arena node supplied to a typed extension renderer.
-    pub use crate::ast::Node as ArenaNode;
     pub use crate::ast::owned::*;
     pub use crate::ast::{
         AdmonitionKind, CitationMode, CommentForm, DirectiveKind, DirectiveTocTarget,
@@ -96,17 +100,6 @@ pub mod ast {
         TableCellSpan, TableCellValign, TableColumnAlign, TableColumnResolvedAlign,
         TableColumnResolvedValign, TableColumnValign, XrefDisplay, XrefNamespace,
     };
-
-    /// The borrowed node types of [`ArenaNode`], which a typed extension
-    /// renderer and a code-block renderer receive. Their strings and child
-    /// slices borrow the arena of the render call.
-    pub mod arena {
-        pub use crate::ast::generated::*;
-        pub use crate::ast::{
-            Attrs, ExtensionPayload, ExtensionSlot, ExtensionSource, FileRef, Marker, Pos, SlotMut,
-            Task,
-        };
-    }
 }
 mod calls;
 mod host;
@@ -117,12 +110,15 @@ mod tree;
 #[cfg(feature = "fs")]
 pub use crate::include::fs;
 pub use crate::include::{
-    Cause, Dependency, Includes, Region, RegionError, Request, Resolver, include_region,
+    Cause, Dependency, IncludeAnswer, Includes, Region, RegionError, RegionOptions, Request,
+    Resolver, include_region,
 };
+pub use crate::labels::Labels;
 pub use crate::lint::{LintOptions, Platform, RuleSetting};
 pub use crate::options::{
-    CodeBlockFn, CodeBlockRenderer, CodeBlockRequest, HeadingIds, Mode, Options, Profile, Social,
-    SocialFn, SocialKind, SocialRequest, SocialResolver, SocialResolvers, SoftBreak, UrlPolicy,
+    CodeBlockFn, CodeBlockRenderer, CodeBlockRequest, HeadingIds, Mode, ParseOptions, Profile,
+    RenderOptions, Social, SocialFn, SocialKind, SocialRequest, SocialResolver, SocialResolvers,
+    SoftBreak, UrlPolicy,
 };
 pub use crate::reader::TreeError;
 pub(crate) use calls::deep_json;
@@ -143,8 +139,14 @@ pub use extension::{
 use host_parse::early_slots_resolved;
 use host_render::{claim_opener, re_resolve_claimed};
 pub use hub::ImportFormat;
+#[cfg(carve_internal)]
+pub use import::ImportOptions;
+#[cfg(not(carve_internal))]
+pub(crate) use import::ImportOptions;
 pub use import::{
-    Abbreviations, ImportAdapter, ImportOptions, Imported, MarkdownDialect, import_document,
+    Abbreviations, BbcodeImportOptions, CommonImportOptions, DjotImportOptions, GfmImportOptions,
+    HtmlImportOptions, ImportAdapter, ImportTargetOptions, Imported, MarkdownDialect,
+    MarkdownImportOptions, import_document,
 };
 // The directory migration of the command line; the engine's tests reach it.
 #[cfg(all(not(carve_internal), feature = "fs"))]
@@ -156,18 +158,22 @@ pub use import::{
 pub use info::{
     NODE_TYPES, NodeTypes, Position, SPEC_VERSION, SpecVersion, VERSION, heading_id, position_of,
 };
+mod lint_extension;
+pub use lint_extension::LintExtension;
 pub use merge::{MergeConflict, MergeConflictReason, MergeResult, merge_tree};
-pub use migrate::{MigrateOptions, Migrated, TreeEnvelope, migrate_tree};
+pub use migrate::{MigrateOptions, MigrationResult, TreeEnvelope, migrate_tree};
+pub use node_type::NodeType;
 pub use patch::{
-    JsonPatch, PatchOptions, apply_patch, diff_tree, source_fingerprint, tree_fingerprint,
+    JsonPatch, PatchOperation, PatchOptions, apply_patch, diff_tree, source_fingerprint,
+    tree_fingerprint,
 };
-pub use prepared_lint::{LintArgument, PreparedLint, prepare_lint};
+pub use prepared_lint::{PreparedLint, prepare_lint};
 pub use reason::{
     ErrorCategory, ImportInputReason, ImportLimitOption, LayoutErrorReason, MergeErrorReason,
-    OptionErrorReason, PatchErrorReason, ReversiblePatchReason, SourcePatchErrorReason,
-    TreeErrorReason,
+    OptionErrorReason, PatchErrorReason, ProseMirrorErrorReason, ReversiblePatchReason,
+    SourcePatchErrorReason, TreeErrorReason,
 };
-pub use record::{Assessment, Entry, IncludedBy, SourceRange};
+pub use record::{Assessment, ByteRange, Entry, IncludedBy};
 pub use record::{Confidence, DiagnosticChannel, Fidelity, Severity};
 pub use record_code::RecordCode;
 pub use record_codes::DiagnosticCode;
@@ -176,13 +182,18 @@ pub use reversible_patch::{
     PatchDirection, ReversibleTreePatch, TreeChange, TreeChangeKind, apply_reversible_tree_patch,
     create_reversible_tree_patch, summarize_tree_changes,
 };
-pub use source_layout::SourceLayout;
+pub use source_layout::{
+    ContinuationStyle, LayoutAttachment, LayoutEncoding, LayoutRecord, LayoutWrap, LineEndings,
+    NodeLayout, SourceLayout, TableSourceFormat,
+};
 pub(crate) use source_patch::read_source_patch;
 pub use source_patch::{
     SourceEdit, SourceMedium, SourcePatch, SourcePatchDiagnostic, SourcePatchResult,
     SourceSnapshot, apply_source_patch, create_source_patch, format_source_patch,
 };
-pub use streaming::{StreamingSession, StreamingSnapshot};
+pub use standard_extension::StandardExtension;
+mod writer_extension;
+pub use streaming::{StreamingOptions, StreamingSession, StreamingSnapshot};
 pub use table_preservation::{
     PreservationTarget, TableAssessment, TableDiagnosticCode, TableFeature,
     TablePreservationDiagnostic, TablePreservationOptions, TablePreservationReport,
@@ -194,8 +205,9 @@ pub use tree_read::{TreeReadOptions, decode_tree, validate_tree};
 pub use tree_typography::{TreeTypographyOptions, smart_typography_tree};
 pub use writer::{
     CarveWriter, FormatOptions, HtmlWriter, WriteOptions, WriteResult, WriteTargetOptions, Writer,
-    Writers, Written,
+    WriterResult, Writers,
 };
+pub use writer_extension::WriterExtension;
 
 use crate::Arena;
 use serde_json::Value;
@@ -212,9 +224,11 @@ pub enum Input<'a> {
     Bytes(&'a [u8]),
 }
 
-/// Source facts available to a render from text, absent for a supplied tree.
+/// The arena of the rendered tree, and source facts available to a render
+/// from text, absent for a supplied tree.
 #[derive(Clone, Copy)]
 struct RenderInput<'a> {
+    arena: &'a crate::Arena,
     shift_override: Option<&'a crate::heading_shift::Found>,
     source: Option<&'a str>,
 }
@@ -319,7 +333,7 @@ impl Default for EncodeOptions {
 /// The record of a lint run (C2-W-103, C2-T-031).
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
-pub struct Linted {
+pub struct LintResult {
     /// The parse entries and lint findings.
     pub diagnostics: Vec<Entry>,
     /// The number of include failures held back by the cap (C2-T-024).
@@ -329,7 +343,7 @@ pub struct Linted {
 /// A tree with the record of its parse (C2-A-172, C2-T-024).
 #[derive(Debug, Clone)]
 #[non_exhaustive]
-pub struct Parsed {
+pub struct ParseResult {
     /// The resulting typed document tree.
     pub tree: Tree,
     /// Diagnostics emitted by this operation.
@@ -341,7 +355,7 @@ pub struct Parsed {
 /// A parsed tree and its version-2 source-layout sidecar (C2-A-003).
 #[derive(Debug, Clone)]
 #[non_exhaustive]
-pub struct ParsedLayout {
+pub struct LayoutResult {
     /// The resulting typed document tree.
     pub tree: Tree,
     /// Diagnostics emitted by this operation.
@@ -355,7 +369,7 @@ pub struct ParsedLayout {
 /// HTML with the record of its parse and render (C2-A-172, C2-H-130).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct Rendered {
+pub struct RenderResult {
     /// The rendered HTML.
     pub html: String,
     /// Diagnostics emitted by this operation.

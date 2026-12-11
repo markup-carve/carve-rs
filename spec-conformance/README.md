@@ -15,7 +15,7 @@ The shared import fixture contract is in [`import/`](import/README.md). Its HTML
 
 `writer-escape-sample.json` pins 41 format cases covering the C2-W-088 and C2-W-125 repair families for carve#6579, plus the still divergent carve#6574 reproduction. `node scripts/next2-readiness.mjs --writer-escape-sample --skip-upgrade` runs this fixed sample against the three engines. The clause cases are referenced by ID, so their expected bytes are not copied. In the generated writer table, `when_glued_target_is_tree_node` gives the alternate C2-W-090 placement before a sigil when its following bracket or backtick opens a node of the tree.
 
-`diff-render.json` holds the staged `renderDiff` cases (DR-001 to DR-012). Each case gives `before` and `after` as Carve source to parse with positions off, the render `options`, and exact `expected.html`. Its `status` is `staged`: the readiness runner does not load it, so an engine without this new library call does not fail existing conformance. When an engine implements the call, it runs this file directly; the shared readiness gate can adopt it after all three ports land.
+`diff-render.json` holds the staged `renderDiff` cases (DR-001 to DR-041). Each case gives `before` and `after` as Carve source to parse with positions off, the render `options`, and exact `expected.html`. Its `status` is `staged`: the readiness runner does not load it, so an engine without this new library call does not fail existing conformance. When an engine implements the call, it runs this file directly; the shared readiness gate can adopt it after all three ports land.
 
 `merge-source-patch.json` holds 74 staged clause cases (CC-3124 to CC-3194 and CC-3315 to CC-3317) for the four new library calls and `carve merge`: 18 tree merge, 13 command, 16 source-patch creation, 15 application and 12 formatter-patch scenarios. Each case names its deciding C2-T clause, input scenario and expected outcome. The cases are staged because their exact tree and byte-edit fixtures can be materialized only as the engine ports add these calls. The readiness runner does not load them yet; a port must check every case for its surface before activating it in the shared gate.
 
@@ -91,7 +91,7 @@ Two branches that both append cases usually claim the same next ids. When a reba
 | `source-patch` | `input`, and `sourcePatch`, the version 2 source patch as JSON | `applySourcePatch` (C2-T-068) | `refusal` |
 | `reversible-patch` | `input`, parsed with positions off, `reversiblePatch`, the patch as JSON, and `direction` | `applyReversibleTreePatch` (C2-T-071) | `refusal` |
 
-`inputBytes` is the input as bytes in hex, for a source that is not well-formed UTF-8 (C2-B-218). `files` holds the files a resolver serves, as for an include example; a case with `files` is parsed with that resolver and one without `files` with none (see "Options"). A file entry with `{"error":"outside_root"}` or `{"error":"unreadable"}` makes the resolver return that cause for the path, so include failure cases do not depend on filesystem permissions or the runner's directory.
+`inputBytes` is the input as bytes in hex, for a source that is not well-formed UTF-8 (C2-B-218). `files` holds the files a resolver serves, as for an include example; a case with `files` is parsed with that resolver and one without `files` with none (see "Options"). A file entry with `{"error":"outside-root"}` or `{"error":"unreadable"}` makes the resolver return that cause for the path, so include failure cases do not depend on filesystem permissions or the runner's directory.
 
 `expected.children` and `expected.tree` are compared field by field, unlike the tree equality of C2-A-162: the resolution fields of `data/ast-results.json` count too, so a case pins a field such as `abbreviation.expansion` by stating it and pins its absence by leaving it out. Only `pos` and `segments` are skipped where the expected value holds no `pos`, `srcByteLength` where it states none, and the `children` and `file` of an `include`.
 
@@ -129,7 +129,7 @@ A `layout` case compares the sidecar that `parseWithLayout` returns with `expect
   "input": "> a\n",
   "options": {},
   "expected": {
-    "layout": { "lineEndings": "lf", "nodes": [{ "path": "/children/0", "startByte": 0, "endByte": 3, "fenced": false }] },
+    "layout": { "lineEndings": "lf", "nodes": [{ "path": "/children/0", "startOffset": 0, "endOffset": 3, "fenced": false }] },
     "layoutAbsent": { "/children/0": ["openerRaw"] }
   }
 }
@@ -139,7 +139,7 @@ A `layout` case compares the sidecar that `parseWithLayout` returns with `expect
 {
   "kind": "write",
   "tree": { "type": "document", "astVersion": "3.0", "children": [{ "type": "block_quote", "children": [{ "type": "paragraph", "children": [{ "type": "text", "value": "a" }] }] }] },
-  "layout": { "version": 2, "encoding": "utf-8", "source": "::: >\na\n:::\n", "lineEndings": "lf", "bom": false, "nodes": [{ "path": "/children/0", "startByte": 0, "endByte": 11, "fenced": true }] },
+  "layout": { "version": 2, "encoding": "utf-8", "source": "::: >\na\n:::\n", "lineEndings": "lf", "bom": false, "nodes": [{ "path": "/children/0", "startOffset": 0, "endOffset": 11, "fenced": true }] },
   "options": {},
   "expected": { "carve": "::: >\na\n:::\n" }
 }

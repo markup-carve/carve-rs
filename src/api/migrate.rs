@@ -25,7 +25,7 @@ pub struct MigrateOptions {
 /// The migrated tree, the envelope when the input was one, and the losses.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
-pub struct Migrated {
+pub struct MigrationResult {
     /// The resulting typed document tree.
     pub tree: Tree,
     /// The 3.0 envelope, for an input envelope.
@@ -498,8 +498,8 @@ fn strip_layout(node: &mut Value, path: &str, entries: &mut Vec<Value>) {
     if let Some(Value::Object(facts)) = map.remove("__layout") {
         let mut entry = Map::new();
         entry.insert("path".into(), path.into());
-        entry.insert("startByte".into(), 0.into());
-        entry.insert("endByte".into(), 0.into());
+        entry.insert("startOffset".into(), 0.into());
+        entry.insert("endOffset".into(), 0.into());
         // A legacy fact the record reader refuses is not carried (carve-rs#5624).
         for (key, value) in facts {
             if super::layout::accepts_fact(&key, &value) {
@@ -894,7 +894,11 @@ fn read(document: &Value, envelope: Option<&Value>) -> Result<Tree, Error> {
             wire = bare;
         }
     }
-    typed_document.extensions = wire.get("extensions").cloned();
+    typed_document.extensions = wire
+        .get("extensions")
+        .map(|value| serde_json::from_value(value.clone()))
+        .transpose()
+        .map_err(|error| refuse(TreeErrorReason::InvalidExtension, error.to_string()))?;
     Ok(Tree {
         document: typed_document.into(),
         json: crate::tree_number::to_string(&wire).into(),
@@ -1020,7 +1024,7 @@ fn migrate_document(
 ///
 /// [`Error::Tree`] for text that is no JSON document, an unknown AST version,
 /// or a result the reader refuses.
-pub fn migrate_tree(json: &str, opts: &MigrateOptions) -> Result<Migrated, Error> {
+pub fn migrate_tree(json: &str, opts: &MigrateOptions) -> Result<MigrationResult, Error> {
     // Reading JSON text up to the reader bound of 32768 levels recurses past the default stack.
     if cfg!(target_family = "wasm") {
         return migrate_tree_inner(json, opts);
@@ -1181,13 +1185,13 @@ fn migrate_v3(
     old: &Fields,
     envelope: Option<&Fields>,
     opts: &MigrateOptions,
-) -> Result<Migrated, Error> {
+) -> Result<MigrationResult, Error> {
     let document = Value::Object(old.clone());
     let wrapped = envelope.map(|e| Value::Object(e.clone()));
     let tree = read(&document, wrapped.as_ref())?;
-    Ok(Migrated {
+    Ok(MigrationResult {
         tree,
-        envelope: wrapped.map(|json| TreeEnvelope::new(json.to_string())),
+        envelope: wrapped.as_ref().map(TreeEnvelope::new).transpose()?,
         diagnostics: Vec::new(),
         layout: migration_layout(opts.source.as_deref(), Vec::new())?,
     })
@@ -1197,7 +1201,7 @@ fn migrate_v2(
     old: &Fields,
     envelope: Option<&Fields>,
     opts: &MigrateOptions,
-) -> Result<Migrated, Error> {
+) -> Result<MigrationResult, Error> {
     let mut document = Value::Object(old.clone());
     let mut state = State {
         source: opts.source.as_deref(),
@@ -1227,9 +1231,9 @@ fn migrate_v2(
         .and_then(|value| value.get("document"))
         .unwrap_or(&document);
     let tree = read(document_ref, wrapped.as_ref())?;
-    Ok(Migrated {
+    Ok(MigrationResult {
         tree,
-        envelope: wrapped.map(|json| TreeEnvelope::new(json.to_string())),
+        envelope: wrapped.as_ref().map(TreeEnvelope::new).transpose()?,
         diagnostics: state.diagnostics,
         layout: migration_layout(opts.source.as_deref(), Vec::new())?,
     })
@@ -1239,7 +1243,7 @@ fn migrate_legacy(
     old: &Fields,
     envelope: Option<&Fields>,
     opts: &MigrateOptions,
-) -> Result<Migrated, Error> {
+) -> Result<MigrationResult, Error> {
     let tag = string(old.get("astVersion"));
     let mut state = State {
         source: opts.source.as_deref(),
@@ -1273,15 +1277,15 @@ fn migrate_legacy(
         .and_then(|value| value.get("document"))
         .unwrap_or(&document);
     let tree = read(document_ref, wrapped.as_ref())?;
-    Ok(Migrated {
+    Ok(MigrationResult {
         tree,
-        envelope: wrapped.map(|json| TreeEnvelope::new(json.to_string())),
+        envelope: wrapped.as_ref().map(TreeEnvelope::new).transpose()?,
         diagnostics: state.diagnostics,
         layout: migration_layout(opts.source.as_deref(), entries)?,
     })
 }
 
-fn migrate_tree_inner(json: &str, opts: &MigrateOptions) -> Result<Migrated, Error> {
+fn migrate_tree_inner(json: &str, opts: &MigrateOptions) -> Result<MigrationResult, Error> {
     let input = input_value(json)?;
     let input = &input;
     let envelope = input.as_object().filter(|m| !m.contains_key("type"));
@@ -1325,7 +1329,7 @@ fn migration_layout(
     mut entries: Vec<Value>,
 ) -> Result<super::SourceLayout, Error> {
     if let Some(source) = source {
-        return super::parse_with_layout(source, &crate::Options::default())
+        return super::parse_with_layout(source, &crate::options::ParseOptions::default())
             .map(|parsed| parsed.layout);
     }
     // The walk visits slots in schema order; the record lists entries in document order (C2-L-011).

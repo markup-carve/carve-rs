@@ -3,7 +3,7 @@
 
 use crate::{
     ast, attr, block, canonical_json, diagnostic, export, fast_plain, heading_shift, html,
-    include, options, owned_str, resolve, snippet, source, tables, tree, tree_number,
+    include, options, resolve, snippet, source, tables, tree, tree_number,
 };
 
 pub use crate::arena::Arena;
@@ -20,7 +20,9 @@ pub(crate) use lint_pass::{
 pub use crate::api::{
     try_migrate_markdown_for_directory, try_migrate_markdown_for_directory_with_destinations,
 };
-pub use options::Options;
+pub use options::RenderOptions;
+#[cfg(carve_internal)]
+pub use options::ParseOptions;
 
 #[cfg(carve_internal)]
 pub use crate::api::incremental::{
@@ -52,7 +54,7 @@ pub fn parse_in<'a>(input: &'a str, arena: &'a Arena) -> Result<ast::Document<'a
 /// [`RenderError::TooLong`] when positions cannot fit in `u32`.
 pub fn parse_resolved_in<'a>(
     input: &'a str,
-    opts: &Options,
+    opts: &RenderOptions,
     arena: &'a Arena,
 ) -> Result<ast::Document<'a>, RenderError> {
     let mut doc = parse_in(input, arena)?;
@@ -78,7 +80,7 @@ fn check_source_length(len: usize) -> Result<(), RenderError> {
 /// [`RenderError::TooLong`] when positions cannot fit in `u32`.
 pub fn try_parse_resolved_bytes_in<'a>(
     input: &'a [u8],
-    opts: &Options,
+    opts: &RenderOptions,
     arena: &'a Arena,
 ) -> Result<ast::Document<'a>, RenderError> {
     check_source_length(input.len())?;
@@ -96,10 +98,11 @@ pub fn try_parse_resolved_bytes_in<'a>(
 /// # Errors
 ///
 /// [`RenderError::TooLong`] when positions cannot fit in `u32`.
+#[cfg(any(test, carve_internal))]
 pub fn parse(input: &str) -> Result<ast::owned::Document, RenderError> {
     check_source_length(input.len())?;
     let arena = Arena::for_input(input);
-    Ok(parse_in(input, &arena)?.owned_with(&owned_str::Texts::of(input)))
+    Ok(parse_in(input, &arena)?.owned_with(&crate::owned_str::Texts::of(input)))
 }
 
 #[doc(hidden)]
@@ -108,17 +111,18 @@ pub fn parse(input: &str) -> Result<ast::owned::Document, RenderError> {
 /// # Errors
 ///
 /// [`RenderError::TooLong`] when positions cannot fit in `u32`.
-pub fn parse_resolved(input: &str, opts: &Options) -> Result<ast::owned::Document, RenderError> {
+#[cfg(any(test, carve_internal))]
+pub fn parse_resolved(input: &str, opts: &RenderOptions) -> Result<ast::owned::Document, RenderError> {
     check_source_length(input.len())?;
     let arena = Arena::for_input(input);
-    Ok(parse_resolved_in(input, opts, &arena)?.owned_with(&owned_str::Texts::of(input)))
+    Ok(parse_resolved_in(input, opts, &arena)?.owned_with(&crate::owned_str::Texts::of(input)))
 }
 
 /// C2-N-091: expands the snippet uses of a supplied tree in its render arena;
 /// each finding names the path of the text that stands in place of its use.
 pub(crate) fn expand_tree<'a>(
     doc: &mut ast::Document<'a>,
-    opts: &Options,
+    opts: &RenderOptions,
     arena: &'a Arena,
     diags: &mut Vec<diagnostic::Diagnostic>,
 ) -> Option<snippet::expand::Guard> {
@@ -161,15 +165,15 @@ pub(crate) fn snippet_diagnostics(
 /// # Errors
 ///
 /// [`RenderError::Losses`] under `strictLosses`.
-pub fn render_tree(tree: &ast::owned::Document, opts: &Options) -> Result<String, RenderError> {
+pub fn render_tree(tree: &ast::owned::Document, opts: &RenderOptions) -> Result<String, RenderError> {
     let arena = Arena::new();
     let mut doc = tree.in_arena(&arena);
     heading_shift::apply(doc.children, opts.heading_shift);
     let _snippets = expand_tree(&mut doc, opts, &arena, &mut Vec::new());
-    resolve::clear_results(&mut doc);
-    resolve::resolve(&mut doc, opts, &arena);
-    let (html, losses) = html::render_with_losses(&doc, opts);
-    let losses = unallowed(losses, opts);
+    let files = resolve_tree(&mut doc, opts, &arena);
+    let parts = html::render_tree_parts(&doc, &arena, opts, files.as_ref(), None, None, None);
+    let html = parts.html;
+    let losses = unallowed(parts.losses, opts);
     if opts.strict_losses && !losses.is_empty() {
         return Err(RenderError::Losses(losses));
     }
@@ -181,7 +185,7 @@ pub fn render_tree(tree: &ast::owned::Document, opts: &Options) -> Result<String
 #[allow(clippy::unnecessary_wraps)] // the signature the engine's tests call
 pub fn render_tree_with_diagnostics(
     tree: &ast::owned::Document,
-    opts: &Options,
+    opts: &RenderOptions,
 ) -> Result<Rendered, RenderError> {
     let arena = Arena::new();
     let mut doc = tree.in_arena(&arena);
@@ -189,7 +193,7 @@ pub fn render_tree_with_diagnostics(
     let mut expanded = Vec::new();
     let _snippets = expand_tree(&mut doc, opts, &arena, &mut expanded);
     let files = resolve_tree(&mut doc, opts, &arena);
-    let mut parts = html::render_tree_parts(&doc, opts, files.as_ref(), None, None, None);
+    let mut parts = html::render_tree_parts(&doc, &arena, opts, files.as_ref(), None, None, None);
     let losses = unallowed(std::mem::take(&mut parts.losses), opts);
     let lost = !losses.is_empty();
     let mut diagnostics = expanded;
@@ -221,7 +225,7 @@ pub fn render_tree_with_diagnostics(
 
 /// A supplied tree with its snippet uses expanded (C2-N-091): the view a
 /// two-tree comparison reads, as a render would show it (C2-H-219).
-pub(crate) fn expanded_owned(tree: &ast::owned::Document, opts: &Options) -> ast::owned::Document {
+pub(crate) fn expanded_owned(tree: &ast::owned::Document, opts: &RenderOptions) -> ast::owned::Document {
     let arena = Arena::new();
     let mut doc = tree.in_arena(&arena);
     let _snippets = expand_tree(&mut doc, opts, &arena, &mut Vec::new());
@@ -233,7 +237,7 @@ pub(crate) fn expanded_owned(tree: &ast::owned::Document, opts: &Options) -> ast
 /// the positions of its definitions.
 pub(crate) fn resolved_owned_expanded(
     tree: &ast::owned::Document,
-    opts: &Options,
+    opts: &RenderOptions,
     diags: &mut Vec<diagnostic::Diagnostic>,
 ) -> (
     ast::owned::Document,
@@ -258,7 +262,7 @@ pub(crate) fn resolved_owned_expanded(
 /// from source, and render in its place (C2-N-075).
 pub(crate) fn resolve_tree<'a>(
     doc: &mut ast::Document<'a>,
-    opts: &Options,
+    opts: &RenderOptions,
     arena: &'a Arena,
 ) -> Option<resolve::files::Files<'a>> {
     resolve::clear_results(doc);
@@ -269,7 +273,7 @@ pub(crate) fn resolve_tree<'a>(
 /// content of an extension slot, taken from the resolved view (C2-X-053).
 pub(crate) fn resolve_kept<'a>(
     doc: &mut ast::Document<'a>,
-    opts: &Options,
+    opts: &RenderOptions,
     arena: &'a Arena,
 ) -> Option<resolve::files::Files<'a>> {
     // C2-H-024: the ids were made unique across the whole document, not this part of it.
@@ -289,7 +293,7 @@ pub(crate) fn resolve_kept<'a>(
 /// [`resolve_tree`] with the include nodes left in place.
 pub(crate) fn resolve_tree_unflattened<'a>(
     doc: &mut ast::Document<'a>,
-    opts: &Options,
+    opts: &RenderOptions,
     arena: &'a Arena,
 ) -> Option<resolve::files::Files<'a>> {
     resolve::clear_results(doc);
@@ -298,7 +302,7 @@ pub(crate) fn resolve_tree_unflattened<'a>(
 
 fn resolve_unflattened_kept<'a>(
     doc: &mut ast::Document<'a>,
-    opts: &Options,
+    opts: &RenderOptions,
     arena: &'a Arena,
 ) -> Option<resolve::files::Files<'a>> {
     if !include::has_expanded(doc.children) {
@@ -315,7 +319,8 @@ fn resolve_unflattened_kept<'a>(
 /// are not refused here; the caller applies `strictLosses`.
 pub(crate) fn render_arena_hooked<'a>(
     doc: &ast::Document<'a>,
-    opts: &Options,
+    arena: &Arena,
+    opts: &RenderOptions,
     files: Option<&resolve::files::Files<'a>>,
     hook: &dyn html::ExtensionHook,
     shift_override: Option<&heading_shift::Found>,
@@ -323,6 +328,7 @@ pub(crate) fn render_arena_hooked<'a>(
 ) -> Rendered {
     let mut parts = html::render_tree_parts(
         doc,
+        arena,
         opts,
         files,
         Some(hook),
@@ -347,7 +353,7 @@ pub(crate) fn render_arena_hooked<'a>(
 }
 
 /// C2-H-204: the losses whose code the host has not allowed.
-fn unallowed(mut losses: Vec<&'static str>, opts: &Options) -> Vec<&'static str> {
+fn unallowed(mut losses: Vec<&'static str>, opts: &RenderOptions) -> Vec<&'static str> {
     if !opts.allow_losses.is_empty() {
         losses.retain(|code| !opts.allows_code(code));
     }
@@ -356,7 +362,7 @@ fn unallowed(mut losses: Vec<&'static str>, opts: &Options) -> Vec<&'static str>
 
 /// C2-H-205: keeps the first `max_losses` render-loss entries and returns
 /// the codes of the others.
-fn cap_losses(diags: &mut Vec<diagnostic::Diagnostic>, opts: &Options) -> Vec<&'static str> {
+fn cap_losses(diags: &mut Vec<diagnostic::Diagnostic>, opts: &RenderOptions) -> Vec<&'static str> {
     let mut kept = 0usize;
     let mut dropped = Vec::new();
     diags.retain(|d| {
@@ -378,7 +384,7 @@ fn tree_loss_diagnostics(
     losses: Vec<&'static str>,
     records: &html::TreeParts,
     files: Option<&resolve::files::Files<'_>>,
-    opts: &Options,
+    opts: &RenderOptions,
     shift_override: Option<&heading_shift::Found>,
 ) -> Vec<diagnostic::Diagnostic> {
     let derived = records.derived;
@@ -403,7 +409,7 @@ fn tree_loss_diagnostics(
     let mut profiles = records.profiles.iter();
     let mut raws = records.raws.iter();
     let mut carriers = records.carriers.iter();
-    let profile_name = opts.profile.name();
+    let profile_name = opts.profile.as_str();
     losses
         .into_iter()
         .map(|code| {
@@ -477,7 +483,8 @@ fn tree_loss_diagnostics(
 /// Parses, resolves and renders HTML. A refused render (`try_render`)
 /// gives no output, the empty string.
 #[must_use]
-pub fn render(input: &str, opts: &Options) -> String {
+#[cfg(any(test, carve_internal))]
+pub fn render(input: &str, opts: &RenderOptions) -> String {
     try_render(input, opts).unwrap_or_default()
 }
 
@@ -515,8 +522,8 @@ impl std::error::Error for RenderError {}
 /// # Errors
 ///
 /// [`RenderError::TooLong`] and [`RenderError::Losses`].
-pub fn try_render(input: &str, opts: &Options) -> Result<String, RenderError> {
-    let profile = opts.profile.name();
+pub fn try_render(input: &str, opts: &RenderOptions) -> Result<String, RenderError> {
+    let profile = opts.profile.as_str();
     let limit = tables::PROFILES
         .iter()
         .find(|p| p.name == profile)
@@ -525,6 +532,11 @@ pub fn try_render(input: &str, opts: &Options) -> Result<String, RenderError> {
     if input.len() > limit {
         return Err(RenderError::TooLong { profile, limit });
     }
+    render_text(input, opts)
+}
+
+/// [`try_render`] after the length check.
+fn render_text(input: &str, opts: &RenderOptions) -> Result<String, RenderError> {
     if let Some(html) = fast_plain::render(input, opts) {
         #[cfg(debug_assertions)]
         {
@@ -566,7 +578,7 @@ pub fn try_render(input: &str, opts: &Options) -> Result<String, RenderError> {
 /// the resolution order is needed, in the third when an include was expanded.
 pub(crate) fn prepare<'a>(
     input: &'a str,
-    opts: &Options,
+    opts: &RenderOptions,
     arena: &'a Arena,
     diags: &mut Vec<diagnostic::Diagnostic>,
 ) -> Result<(ast::Document<'a>, bool, Option<resolve::files::Files<'a>>), RenderError> {
@@ -582,7 +594,7 @@ thread_local! {
 /// resolved, so a host's claims share the one resolution (carve-rs#4366).
 pub(crate) fn prepare_with<'a>(
     input: &'a str,
-    opts: &Options,
+    opts: &RenderOptions,
     arena: &'a Arena,
     diags: &mut Vec<diagnostic::Diagnostic>,
     before_resolve: &mut dyn FnMut(&mut ast::Document<'a>),
@@ -601,7 +613,7 @@ pub(crate) type SnippetRun<'r> = (
 /// [`prepare_with`] that expands the snippet uses after the includes, when `snippets` is given.
 pub(crate) fn prepare_expanding<'a>(
     input: &'a str,
-    opts: &Options,
+    opts: &RenderOptions,
     arena: &'a Arena,
     diags: &mut Vec<diagnostic::Diagnostic>,
     before_resolve: &mut dyn FnMut(&mut ast::Document<'a>),
@@ -622,7 +634,7 @@ pub(crate) fn prepare_expanding<'a>(
 fn prepare_expanding_source<'a>(
     src: &source::Source<'a>,
     input_len: usize,
-    opts: &Options,
+    opts: &RenderOptions,
     arena: &'a Arena,
     diags: &mut Vec<diagnostic::Diagnostic>,
     before_resolve: &mut dyn FnMut(&mut ast::Document<'a>),
@@ -699,7 +711,7 @@ fn prepare_expanding_source<'a>(
     Ok((doc, ordered, files))
 }
 
-pub(crate) fn parse_diagnostics(input: &str, opts: &Options) -> Vec<diagnostic::Diagnostic> {
+pub(crate) fn parse_diagnostics(input: &str, opts: &RenderOptions) -> Vec<diagnostic::Diagnostic> {
     let arena = Arena::for_input(input);
     let mut diagnostics = Vec::new();
     let _ = prepare(input, opts, &arena, &mut diagnostics);
@@ -719,12 +731,12 @@ pub(crate) fn tree_value_in_context(
     let src = source::Source::new(input);
     let out = block::scan(&src);
     let (mut doc, _) = tree::build_layered(&src, &arena, out.events, Some(keys), terms);
-    resolve::resolve_files(&mut doc, &Options::default(), &arena, None, &mut Vec::new());
+    resolve::resolve_files(&mut doc, &RenderOptions::default(), &arena, None, &mut Vec::new());
     Some(tree_value(&doc))
 }
 
 /// The value of [`tree_json`], without the text round trip.
-pub(crate) fn tree_json_value(input: &str, opts: &Options) -> Option<serde_json::Value> {
+pub(crate) fn tree_json_value(input: &str, opts: &RenderOptions) -> Option<serde_json::Value> {
     tree_value_and_diagnostics(input, opts, opts, true).0
 }
 
@@ -732,8 +744,8 @@ pub(crate) fn tree_json_value(input: &str, opts: &Options) -> Option<serde_json:
 /// under `opts`, from one parse when `same` says both parse alike.
 pub(crate) fn tree_value_and_diagnostics(
     input: &str,
-    tree_opts: &Options,
-    opts: &Options,
+    tree_opts: &RenderOptions,
+    opts: &RenderOptions,
     same: bool,
 ) -> (Option<serde_json::Value>, Vec<diagnostic::Diagnostic>) {
     let arena = Arena::for_input(input);
@@ -1017,12 +1029,13 @@ impl RenderDetails {
 
 pub(crate) fn render_parts(
     input: &str,
-    opts: &Options,
+    opts: &RenderOptions,
     arena: &Arena,
     diags: &mut Vec<diagnostic::Diagnostic>,
     details: &mut RenderDetails,
 ) -> Result<(String, Vec<&'static str>), RenderError> {
-    let (possible_snippet, possible_include) = possible_brace_uses(input);
+    let (possible_snippet, possible_include) =
+        possible_brace_uses(input, opts.includes.is_some());
     if !(opts.includes.is_some() && possible_include)
         && opts.code_block_renderer.is_none()
         && opts.social_resolvers.is_none()
@@ -1051,15 +1064,33 @@ pub(crate) fn render_parts(
 }
 
 /// A brace opener can name a snippet use or ask the host to resolve a file.
-fn possible_brace_uses(input: &str) -> (bool, bool) {
+fn possible_brace_uses(input: &str, include_enabled: bool) -> (bool, bool) {
+    let bytes = input.as_bytes();
+    let Some(first_brace) = memchr::memchr(b'{', bytes) else {
+        return (false, false);
+    };
+    let has_dollar = memchr::memchr(b'$', bytes).is_some();
+    if !has_dollar && !include_enabled {
+        return (false, false);
+    }
     let mut snippet = false;
     let mut include = false;
-    for (index, _) in input.match_indices("{{") {
-        let tail = input[index + 2..].trim_start_matches([' ', '\t']);
-        if tail.starts_with('$') {
+    let mut at = first_brace;
+    while let Some(found) = bytes.get(at..).and_then(|rest| memchr::memchr(b'{', rest)) {
+        let index = at + found;
+        at = index + 1;
+        if bytes.get(at) != Some(&b'{') {
+            continue;
+        }
+        at += 1;
+        let tail = input[at..].trim_start_matches([' ', '\t']);
+        if has_dollar && tail.starts_with('$') {
             snippet = true;
         } else {
             include = true;
+        }
+        if (snippet || !has_dollar) && (include || !include_enabled) {
+            break;
         }
     }
     (snippet, include)
@@ -1067,7 +1098,22 @@ fn possible_brace_uses(input: &str) -> (bool, bool) {
 
 fn render_parts_once(
     input: &str,
-    opts: &Options,
+    opts: &RenderOptions,
+    arena: &Arena,
+    diags: &mut Vec<diagnostic::Diagnostic>,
+    details: &mut RenderDetails,
+    paths: snippet::expand::PathMode,
+) -> Result<(String, Vec<&'static str>), RenderError> {
+    let src = source::Source::new(input);
+    render_parts_source(&src, input.len(), opts, arena, diags, details, paths)
+}
+
+/// [`render_parts_once`] of a read source, whose positions are offsets of
+/// the `input_len` input bytes.
+fn render_parts_source(
+    src: &source::Source<'_>,
+    input_len: usize,
+    opts: &RenderOptions,
     arena: &Arena,
     diags: &mut Vec<diagnostic::Diagnostic>,
     details: &mut RenderDetails,
@@ -1076,8 +1122,9 @@ fn render_parts_once(
     // C2-H-208: after includes, before the first transform; resolution reads no level.
     let mut found = Vec::new();
     let mut guard = None;
-    let prepared = prepare_expanding(
-        input,
+    let prepared = prepare_expanding_source(
+        src,
+        input_len,
         opts,
         arena,
         diags,
@@ -1113,18 +1160,23 @@ fn render_parts_once(
         if flattened {
             files.flat = include::flatten(&mut doc, arena);
         }
-        let src = source::Source::new(input);
-        let (out, mut losses) =
-            html::render_files(&doc, opts, src.text(), &files, Some(&mut details.losses));
+        let (out, mut losses) = html::render_files(
+            &doc,
+            arena,
+            opts,
+            src.render_view(),
+            &files,
+            Some(&mut details.losses),
+        );
         details.locate_losses(doc.children, Some(&files));
         details.record_chains(&files);
         losses.extend(extra);
         return Ok((out, losses));
     }
-    let (out, losses) = if opts.profile != options::Profile::Full && input.contains('\0') {
-        let src = source::Source::new(input);
+    let (out, losses) = if src.has_replacements() {
         html::render_mapped_source(
             &doc,
+            Some(arena),
             opts,
             src.render_view(),
             ordered,
@@ -1132,11 +1184,12 @@ fn render_parts_once(
         )
     } else {
         // Key-value attributes come only from attribute blocks of the source.
-        let key_values = input.contains('{');
+        let key_values = src.text().contains('{');
         html::render_source(
             &doc,
+            Some(arena),
             opts,
-            input,
+            src.text(),
             ordered,
             Some(&mut details.losses),
             key_values,
@@ -1160,6 +1213,7 @@ pub struct Rendered {
 impl Rendered {
     /// The codes of the findings, in order.
     #[must_use]
+    #[cfg(any(test, carve_internal))]
     pub fn codes(&self) -> Vec<String> {
         self.diagnostics
             .iter()
@@ -1172,7 +1226,7 @@ impl Rendered {
 /// Renders as [`render`] does and returns the findings of the parse
 /// channel (C2-N-061) and the render losses (C2-H-130) beside the HTML.
 #[must_use]
-pub fn render_with_diagnostics(input: &str, opts: &Options) -> Rendered {
+pub fn render_with_diagnostics(input: &str, opts: &RenderOptions) -> Rendered {
     let arena = Arena::for_input(input);
     let mut diags = Vec::new();
     let mut details = RenderDetails::default();
@@ -1197,7 +1251,7 @@ pub fn render_with_diagnostics(input: &str, opts: &Options) -> Rendered {
 
 fn loss_diagnostics(
     input: &str,
-    opts: &Options,
+    opts: &RenderOptions,
     parse_diags: &[diagnostic::Diagnostic],
     details: &RenderDetails,
     losses: &[&'static str],
@@ -1303,7 +1357,7 @@ fn loss_diagnostics(
 /// The message and severity the options give a loss, and whether it is reported at all.
 fn finish_loss(
     mut diagnostic: diagnostic::Diagnostic,
-    opts: &Options,
+    opts: &RenderOptions,
 ) -> Option<diagnostic::Diagnostic> {
     if diagnostic.code == heading_shift::ABOVE_6 {
         diagnostic.message = heading_shift::message(opts.heading_shift);
@@ -1342,7 +1396,7 @@ fn render_loss_position(
     code: &str,
     source: &source::Source<'_>,
     loss_source: &source::Source<'_>,
-    opts: &Options,
+    opts: &RenderOptions,
     parse_diags: &[diagnostic::Diagnostic],
     record: &LossPosition<'_>,
     carrier_cursors: &mut std::collections::HashMap<CursorKey, usize>,
@@ -1432,7 +1486,7 @@ fn loss_message(
     destination: Option<&html::DestinationLoss>,
     carrier: Option<&html::CarrierLoss>,
     profile: Option<&html::ProfileLoss>,
-    opts: &Options,
+    opts: &RenderOptions,
     include_path: Option<String>,
 ) -> (usize, Vec<(&'static str, String)>) {
     match code {
@@ -1441,7 +1495,7 @@ fn loss_message(
         "profile-construct-degraded" => (
             usize::from(profile.is_some_and(|p| p.nesting)),
             vec![
-                ("profile", opts.profile.name().to_string()),
+                ("profile", opts.profile.as_str().to_string()),
                 ("construct", profile.map_or("", |p| p.construct).to_string()),
             ],
         ),
@@ -1468,7 +1522,7 @@ fn loss_message(
 fn loss_position(
     code: &str,
     source: &source::Source<'_>,
-    opts: &Options,
+    opts: &RenderOptions,
     parse_diags: &[diagnostic::Diagnostic],
 ) -> Option<ast::Pos> {
     let text = source.text();
@@ -1517,7 +1571,7 @@ fn raw_loss_position(
     Some(source.pos(start, start + 1))
 }
 
-fn derived_overflow_pos(input: &str, opts: &Options) -> Option<ast::Pos> {
+fn derived_overflow_pos(input: &str, opts: &RenderOptions) -> Option<ast::Pos> {
     let arena = Arena::for_input(input);
     let doc = parse_resolved_in(input, opts, &arena).ok()?;
     let order = resolve::order::Order::build(&doc);
@@ -1547,7 +1601,8 @@ fn derived_overflow_pos(input: &str, opts: &Options) -> Option<ast::Pos> {
 /// order, each with its path as written, its including file and, when the
 /// file was read, its id. With no resolver every directive is unread.
 #[must_use]
-pub fn dependencies(input: &str, opts: &Options) -> Vec<include::Dependency> {
+#[cfg(any(test, carve_internal))]
+pub fn dependencies(input: &str, opts: &RenderOptions) -> Vec<include::Dependency> {
     let arena = Arena::for_input(input);
     let mut out = Vec::new();
     if let Ok((doc, _, _)) = prepare(input, opts, &arena, &mut Vec::new()) {
@@ -1561,7 +1616,7 @@ pub fn dependencies(input: &str, opts: &Options) -> Vec<include::Dependency> {
 /// The JSON of the expanded and resolved tree (C2-A-165), every position of
 /// an included node naming its file (C2-N-019).
 #[must_use]
-pub fn tree_json(input: &str, opts: &Options) -> String {
+pub fn tree_json(input: &str, opts: &RenderOptions) -> String {
     let arena = Arena::for_input(input);
     let Ok((doc, _, files)) = prepare(input, opts, &arena, &mut Vec::new()) else {
         return String::new();
@@ -1572,16 +1627,6 @@ pub fn tree_json(input: &str, opts: &Options) -> String {
     tree_number::to_string(&stamped_value(&doc))
 }
 
-#[doc(hidden)]
-/// [`tree_json`] together with the owned tree of the same parse, for a
-/// caller that needs both without reading its own output back through the
-/// tree reader. `None` where [`tree_json`] gives no tree.
-#[must_use]
-pub fn tree_parts(input: &str, opts: &Options) -> Option<(String, ast::owned::Document)> {
-    let (json, doc, _) = tree_parts_with_sources(input, opts, &mut Vec::new())?;
-    Some((json.unwrap_or_else(|| owned_json(&doc)), doc))
-}
-
 /// The parsed tree and the source of each expanded include, keyed by file id.
 /// The JSON is only built where it differs from the owned tree's own
 /// encoding ([`owned_json`]): with includes, whose file stamps the owned tree
@@ -1589,7 +1634,7 @@ pub fn tree_parts(input: &str, opts: &Options) -> Option<(String, ast::owned::Do
 #[must_use]
 pub(crate) fn tree_parts_with_sources(
     input: &str,
-    opts: &Options,
+    opts: &RenderOptions,
     diags: &mut Vec<diagnostic::Diagnostic>,
 ) -> Option<(
     Option<String>,
@@ -1606,7 +1651,7 @@ pub(crate) fn tree_parts_with_sources(
 /// malformed UTF-8. Source keeps positions in the original byte stream.
 pub(crate) fn tree_parts_with_sources_bytes(
     input: &[u8],
-    opts: &Options,
+    opts: &RenderOptions,
     diags: &mut Vec<diagnostic::Diagnostic>,
 ) -> Option<(
     Option<String>,
@@ -1652,12 +1697,12 @@ pub(crate) fn stamped_value(doc: &ast::Document<'_>) -> serde_json::Value {
 /// # Errors
 ///
 /// [`RenderError::TooLong`] and [`RenderError::Losses`].
-pub fn try_render_bytes(input: &[u8], opts: &Options) -> Result<String, RenderError> {
+pub fn try_render_bytes(input: &[u8], opts: &RenderOptions) -> Result<String, RenderError> {
     check_source_length(input.len())?;
     if let Ok(valid) = std::str::from_utf8(input) {
         return try_render(valid, opts);
     }
-    let profile = opts.profile.name();
+    let profile = opts.profile.as_str();
     let limit = tables::PROFILES
         .iter()
         .find(|p| p.name == profile)
@@ -1667,13 +1712,18 @@ pub fn try_render_bytes(input: &[u8], opts: &Options) -> Result<String, RenderEr
     if input.len() > limit {
         return Err(RenderError::TooLong { profile, limit });
     }
+    // Positions stay offsets of the input bytes (C2-B-218).
     let src = source::Source::from_bytes(input);
     let arena = Arena::for_input(src.text());
-    let out = block::scan(&src);
-    let mut doc = tree::build(&src, &arena, out.events, &out.own_starts);
-    heading_shift::apply(doc.children, opts.heading_shift);
-    let ordered = resolve::resolve_ordered(&mut doc, opts, &arena);
-    let (out, losses) = html::render_mapped_source(&doc, opts, src.render_view(), ordered, None);
+    let (out, losses) = render_parts_source(
+        &src,
+        input.len(),
+        opts,
+        &arena,
+        &mut Vec::new(),
+        &mut RenderDetails::unread(),
+        snippet::expand::PathMode::Skip,
+    )?;
     let losses = unallowed(losses, opts);
     if opts.strict_losses && !losses.is_empty() {
         return Err(RenderError::Losses(losses));

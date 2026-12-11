@@ -3,20 +3,21 @@
 //! (C2-A-188, carve-rs#5632).
 
 use carve::api::ast::Node;
-use carve::api::{self, Options};
+use carve::api::{self, RenderOptions};
 use carve::include::{Cause, Includes, Request};
 use std::sync::Arc;
 
 fn included(source: &'static str, file: &'static str, text: &'static str) -> api::Tree {
     let mut includes = Includes::new(Arc::new(move |request: &Request<'_>| {
-        (request.path == file)
+        ((request.path == file)
             .then(|| (text.as_bytes().to_vec(), request.path.to_string()))
-            .ok_or(Cause::NotFound)
+            .ok_or(Cause::NotFound))
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     }));
     includes.file = None;
-    let mut options = Options::default();
+    let mut options = RenderOptions::default();
     options.includes = Some(includes);
-    api::parse(source, &options).expect("parse")
+    api::parse(source, &options.parse_options()).expect("parse")
 }
 
 fn files(nodes: &[Node], out: &mut Vec<(String, Option<String>)>) {
@@ -56,7 +57,7 @@ fn an_included_node_carries_its_file_in_the_typed_tree() {
 fn an_arena_round_trip_keeps_the_included_file() {
     let tree = included("Top.\n\n{{ b.crv }}\n", "b.crv", "Inner *x*.\n");
     let view = api::Carve::new()
-        .render_view_tree(&tree, &Options::default())
+        .render_view_tree(&tree, &RenderOptions::default())
         .expect("view");
     let mut got = Vec::new();
     files(&view.document().children, &mut got);

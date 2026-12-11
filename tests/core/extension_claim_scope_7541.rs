@@ -2,7 +2,9 @@
 
 use carve::api::ast::{BlockExtension, LeafExtension, Node};
 use carve::api::extensions::{Bundle, Claim, Claimed, Form, Matcher};
-use carve::api::{Carve, Extension, ExtensionDeclaration, Options, WriteOptions};
+use carve::api::{
+    Carve, Extension, ExtensionDeclaration, ParseOptions, RenderOptions, WriteOptions,
+};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -32,13 +34,16 @@ fn host(render: bool) -> Carve {
         "carve.fencedRender.mermaid",
     ] {
         host.enable_standard(
-            name,
+            name.parse().expect("standard extension name"),
             carve::api::StandardOptions::new().with_renderer(render),
         )
         .unwrap();
     }
-    host.enable_standard("carve.cite", carve::api::StandardOptions::new())
-        .unwrap();
+    host.enable_standard(
+        "carve.cite".parse().expect("standard extension name"),
+        carve::api::StandardOptions::new(),
+    )
+    .unwrap();
     host.register({
         let mut value = Bundle::default();
         value.extensions = vec![{
@@ -67,7 +72,7 @@ fn format(source: &str) -> String {
 /// The source a writer without the extensions gives back, and the codes of both passes.
 fn round_trip(host: &Carve, source: &str) -> (String, Vec<String>) {
     let parsed = host
-        .parse_with_diagnostics(source, &Options::default())
+        .parse_with_diagnostics(source, &ParseOptions::default())
         .unwrap();
     let written = Carve::new()
         .write_with_diagnostics(&parsed.tree, &WriteOptions::default())
@@ -80,7 +85,7 @@ fn round_trip(host: &Carve, source: &str) -> (String, Vec<String>) {
 fn c2_x_051_links_a_glossary_term_that_is_also_an_abbreviation() {
     let source = "*[API]: exp\n\nSee :term[API].\n\n::: glossary\n:: API\n: An interface.\n:::\n";
     let rendered = host(true)
-        .render_with_diagnostics(source, &Options::default())
+        .render_with_diagnostics(source, &RenderOptions::default())
         .unwrap();
     assert!(
         rendered.diagnostics.is_empty(),
@@ -154,10 +159,11 @@ fn c2_n_023_c2_n_054_claims_an_included_node_in_the_scope_of_its_files() {
                 "*[API]: other\n\n*[Own]: own\n\n[q]: /q\n\nSee :term[API Own] and :wiki[Own [q]].\n\n:::: tabs\n::: tab \"Own\"\nOwn [q]\n:::\n::::\n"
             }
         };
-        Ok((text.as_bytes().to_vec(), request.path.to_string()))
+        (Ok((text.as_bytes().to_vec(), request.path.to_string())))
+            .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.includes = Some(carve::include::Includes::new(resolver));
         value
     };

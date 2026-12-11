@@ -35,6 +35,7 @@ mod gfm_private_use_5162;
 mod gfm_reference_key_case_5123;
 mod gfm_reference_spelling_7445;
 mod gfm_references_7070;
+mod gfm_repeated_notes_5747;
 mod gfm_table_ends_delimiters;
 mod gfm_table_labels_7386;
 mod gfm_text_emails_5575;
@@ -59,3 +60,6 @@ mod markdown_mark_runs_and_cells_7048;
 mod markdown_note_keys_depth_7491;
 mod markdown_panel_hash_7081;
 mod markdown_unicode_space_6438;
+
+mod gfm_definition_collision_5767;
+mod gfm_www_control_5771;

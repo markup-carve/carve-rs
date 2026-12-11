@@ -11,7 +11,10 @@ fn codes(source: &str, child: Option<&str>) -> Vec<(&'static str, Option<String>
                 let text = text.to_string();
                 move |request: &Request<'_>| {
                     if request.path == "child.crv" {
-                        Ok((text.as_bytes().to_vec(), "child.crv".into()))
+                        Ok(carve::api::IncludeAnswer::new(
+                            text.as_bytes().to_vec(),
+                            "child.crv",
+                        ))
                     } else {
                         Err(Cause::NotFound)
                     }
@@ -148,7 +151,10 @@ fn lint_reuses_the_include_content_that_produced_its_findings() {
             } else {
                 "Different content."
             };
-            Ok((text.as_bytes().to_vec(), "child.crv".into()))
+            Ok(carve::api::IncludeAnswer::new(
+                text.as_bytes().to_vec(),
+                "child.crv",
+            ))
         })));
         value
     };
@@ -164,7 +170,10 @@ fn nondefault_heading_ids_keep_copied_note_uses() {
         value.heading_ids = carve::options::HeadingIds::Off;
         value.includes = Some(Includes::new(Arc::new(|request: &Request<'_>| {
             if request.path == "child.crv" {
-                Ok((b"{$s}: [^n]\n\n{{ $s }}".to_vec(), "child.crv".into()))
+                Ok(carve::api::IncludeAnswer::new(
+                    b"{$s}: [^n]\n\n{{ $s }}".to_vec(),
+                    "child.crv",
+                ))
             } else {
                 Err(Cause::NotFound)
             }

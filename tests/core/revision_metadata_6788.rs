@@ -10,7 +10,7 @@ fn import(html: &str) -> (String, Vec<String>) {
 }
 
 fn html(src: &str) -> String {
-    carve::render(src, &carve::Options::default())
+    carve::render(src, &carve::RenderOptions::default())
 }
 
 #[test]

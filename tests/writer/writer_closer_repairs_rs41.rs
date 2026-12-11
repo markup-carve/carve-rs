@@ -2,7 +2,7 @@
 //! content that ended early), carve#6461 (a closer repair gives no kind), carve#6462 (a strong that reads on
 //! takes its braced form) and carve-rs#4646 (the probe across a link's closer). The expected bytes are carve-js's.
 
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, ParseOptions, WriteOptions};
 
 fn check(source: &str, expected: &str) {
     check_paths(source, expected, expected);
@@ -16,7 +16,7 @@ fn check_paths(source: &str, expected: &str, plain: &str) {
         .format(source, &carve::api::FormatOptions::default())
         .unwrap();
     assert_eq!(written, expected, "{source:?}");
-    let tree = carve.parse(source, &Options::default()).unwrap();
+    let tree = carve.parse(source, &ParseOptions::default()).unwrap();
     assert_eq!(carve.write(&tree, &options).unwrap(), plain, "{source:?}");
     assert_eq!(
         carve
@@ -33,7 +33,7 @@ fn check_lossless(source: &str, plain: &str) {
         .format(source, &carve::api::FormatOptions::default())
         .unwrap();
     assert_eq!(written, source);
-    let tree = carve.parse(source, &Options::default()).unwrap();
+    let tree = carve.parse(source, &ParseOptions::default()).unwrap();
     let w = carve
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();
@@ -46,7 +46,7 @@ fn check_lossless(source: &str, plain: &str) {
             serde_json::from_str(&carve::api::encode_tree_with(tree, options)).unwrap();
         value["children"].clone()
     };
-    let read_back = carve.parse(plain, &Options::default()).unwrap();
+    let read_back = carve.parse(plain, &ParseOptions::default()).unwrap();
     assert_eq!(encode(&read_back), encode(&tree), "{plain:?} reads back");
 }
 

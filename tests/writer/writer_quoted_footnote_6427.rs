@@ -1,4 +1,4 @@
-use carve::api::{Carve, FormatOptions, Options, WriteOptions};
+use carve::api::{Carve, FormatOptions, ParseOptions, WriteOptions};
 
 #[test]
 fn quoted_footnote_items_count_columns_after_the_quote() {
@@ -22,7 +22,7 @@ fn quoted_footnote_items_count_columns_after_the_quote() {
                 value
             };
             assert_eq!(carve.format(input, &options).unwrap(), input);
-            let tree = carve.parse(input, &Options::default()).unwrap();
+            let tree = carve.parse(input, &ParseOptions::default()).unwrap();
             assert_eq!(carve.write(&tree, &WriteOptions::default()).unwrap(), input);
         }
     }

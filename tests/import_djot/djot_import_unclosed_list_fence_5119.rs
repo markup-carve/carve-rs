@@ -1,5 +1,5 @@
 //! carve-rs#5119: an unclosed code fence ends when its list item ends.
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 
 #[test]
 fn code_fence_does_not_absorb_the_next_paragraph() {
@@ -15,7 +15,7 @@ fn code_fence_does_not_absorb_the_next_paragraph() {
         "- ```\n  code\n  ```\n\nafter\n\n::: a\nx ` q`\n:::\n\n` z `\n"
     );
     assert!(
-        host.render_tree(&result.tree, &Options::default())
+        host.render_tree(&result.tree, &RenderOptions::default())
             .unwrap()
             .contains("</ul>\n<p>after</p>")
     );

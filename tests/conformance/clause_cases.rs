@@ -1,12 +1,12 @@
 use carve::api::{Carve, FormatOptions};
-use carve::options::{Options, Profile};
+use carve::options::{Profile, RenderOptions};
 use serde_json::{Value, json};
 
 #[test]
 fn c2_b_105_glued_div_attribute_is_not_applied() {
     let input = "::: word{k=v}\ntext\n:::";
     assert_eq!(
-        carve::render(input, &Options::default()),
+        carve::render(input, &RenderOptions::default()),
         "<div class=\"word\">\n  <p>text</p>\n</div>"
     );
 }
@@ -14,7 +14,7 @@ fn c2_b_105_glued_div_attribute_is_not_applied() {
 #[test]
 fn c2_i_118_open_bracket_and_delimiter_counts() {
     let input = format!("{}*:n[a]", "> ".repeat(199));
-    let html = carve::render(&input, &Options::default());
+    let html = carve::render(&input, &RenderOptions::default());
     assert!(
         html.contains("<p>*<span class=\"ext-n\">a</span></p>"),
         "{html}"
@@ -24,7 +24,7 @@ fn c2_i_118_open_bracket_and_delimiter_counts() {
 #[test]
 fn c2_h_165_degraded_block_uses_plain_text() {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.profile = Profile::Minimal;
         value
     };
@@ -35,7 +35,7 @@ fn c2_h_165_degraded_block_uses_plain_text() {
 #[test]
 fn c2_h_166_keeps_paragraph_in_list_at_bound() {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.profile = Profile::Minimal;
         value
     };
@@ -48,7 +48,7 @@ fn c2_h_166_keeps_paragraph_in_list_at_bound() {
 #[test]
 fn c2_h_051_raw_html_passes_without_carrier() {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.roundtrip = true;
         value.raw_html = true;
         value
@@ -59,7 +59,7 @@ fn c2_h_051_raw_html_passes_without_carrier() {
 #[test]
 fn c2_b_010_crlf_dropped_and_lone_cr_kept_in_degraded_text() {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.profile = Profile::Minimal;
         value
     };
@@ -70,7 +70,7 @@ fn c2_b_010_crlf_dropped_and_lone_cr_kept_in_degraded_text() {
 #[test]
 fn c2_h_165_degraded_link_child_uses_plain_raw_text() {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.profile = Profile::Minimal;
         value
     };
@@ -81,7 +81,7 @@ fn c2_h_165_degraded_link_child_uses_plain_raw_text() {
 #[test]
 fn c2_h_016_r11_kept_nested_item_has_source_line() {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.profile = Profile::Minimal;
         value.source_lines = true;
         value
@@ -96,7 +96,7 @@ fn c2_h_016_r11_kept_nested_item_has_source_line() {
 #[test]
 fn c2_h_165_childless_raw_uses_plain_value() {
     let article = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.profile = Profile::Article;
         value
     };
@@ -107,7 +107,7 @@ fn c2_h_165_childless_raw_uses_plain_value() {
 fn c2_b_119_tab_after_space_opens_anonymous_div() {
     let input = ":::: \tx\nz\n::::";
     assert_eq!(
-        carve::render(input, &Options::default()),
+        carve::render(input, &RenderOptions::default()),
         "<div>\n  <p>z</p>\n</div>"
     );
 }
@@ -116,7 +116,7 @@ fn c2_b_119_tab_after_space_opens_anonymous_div() {
 fn c2_b_119_glued_name_opens_div_without_lint_warning() {
     let input = ":::note\nx\n:::\n";
     assert_eq!(
-        carve::render(input, &Options::default()),
+        carve::render(input, &RenderOptions::default()),
         "<aside class=\"admonition note\" aria-label=\"Note\">\n  <p>x</p>\n</aside>"
     );
     assert!(
@@ -162,13 +162,13 @@ fn c2_b_119_c2_i_094_c2_i_129_writer_spelling() {
 #[test]
 fn c2_i_023_line_comment_after_tab_accepts_combining_mark() {
     let input = "a\t%%́x";
-    assert_eq!(carve::render(input, &Options::default()), "<p>a</p>");
+    assert_eq!(carve::render(input, &RenderOptions::default()), "<p>a</p>");
 }
 
 #[test]
 fn c2_h_181_supplied_abbreviation_line_break_is_spelled_as_space() {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.roundtrip = true;
         value
     };
@@ -194,7 +194,7 @@ fn c2_h_181_supplied_abbreviation_line_break_is_spelled_as_space() {
 #[test]
 fn c2_h_166_inline_code_adds_no_profile_level() {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.profile = Profile::Comment;
         value
     };
@@ -207,7 +207,7 @@ fn c2_h_166_inline_code_adds_no_profile_level() {
 #[test]
 fn c2_w_117_supplied_abbreviation_trailing_space_reports_loss() {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.roundtrip = true;
         value
     };
@@ -226,7 +226,7 @@ fn c2_w_117_supplied_abbreviation_trailing_space_reports_loss() {
 #[test]
 fn c2_h_165_degraded_block_image_uses_fallback_spelling() {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.profile = Profile::Minimal;
         value
     };
@@ -239,8 +239,12 @@ fn c2_h_165_degraded_block_image_uses_fallback_spelling() {
 #[test]
 fn c2_a_092_joined_span_mark_discards_its_prefix() {
     let arena = carve::Arena::new();
-    let doc =
-        carve::parse_resolved_in("|= H |\n|={.x} ^ |\n| a |", &Options::default(), &arena).unwrap();
+    let doc = carve::parse_resolved_in(
+        "|= H |\n|={.x} ^ |\n| a |",
+        &RenderOptions::default(),
+        &arena,
+    )
+    .unwrap();
     let tree: serde_json::Value = serde_json::from_str(&carve::to_json(&doc)).unwrap();
     let mark = &tree["children"][0]["children"][0]["children"][1]["children"][0];
     assert_eq!(mark["header"], false);
@@ -257,19 +261,20 @@ fn c2_a_092_joined_span_mark_discards_its_prefix() {
 fn c2_a_082_code_caption_skips_sibling_comment() {
     let input = "```js\nx\n```\n%% c\n^ Listing #: L";
     let arena = carve::Arena::new();
-    let doc = carve::parse_resolved_in(input, &Options::default(), &arena).unwrap();
+    let doc = carve::parse_resolved_in(input, &RenderOptions::default(), &arena).unwrap();
     let tree: serde_json::Value = serde_json::from_str(&carve::to_json(&doc)).unwrap();
     assert_eq!(tree["children"][0]["type"], "code_block");
     assert_eq!(tree["children"][0]["caption"]["type"], "caption");
     assert_eq!(tree["children"][1]["type"], "comment");
     assert!(
-        carve::render(input, &Options::default()).contains("<figcaption>Listing 1: L</figcaption>")
+        carve::render(input, &RenderOptions::default())
+            .contains("<figcaption>Listing 1: L</figcaption>")
     );
 }
 
 #[test]
 fn c2_h_062_captioned_image_in_single_description_keeps_figure() {
-    let html = carve::render(":: t\n: ![a](x.png)\n  ^ cap", &Options::default());
+    let html = carve::render(":: t\n: ![a](x.png)\n  ^ cap", &RenderOptions::default());
     assert!(html.contains("<dd>\n    <figure>"), "{html}");
     assert!(html.contains("<figcaption>cap</figcaption>"), "{html}");
 }
@@ -277,7 +282,7 @@ fn c2_h_062_captioned_image_in_single_description_keeps_figure() {
 #[test]
 fn c2_h_165_nested_degradation_keeps_captions() {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.profile = Profile::Minimal;
         value
     };
@@ -292,7 +297,7 @@ fn c2_h_165_nested_degradation_keeps_captions() {
 fn c2_b_174_head_test_ignores_unmarked_joining_caret() {
     let input = "|= H |= A |\n|= B | ^ |\n| 1 | 2 |";
     let arena = carve::Arena::new();
-    let doc = carve::parse_resolved_in(input, &Options::default(), &arena).unwrap();
+    let doc = carve::parse_resolved_in(input, &RenderOptions::default(), &arena).unwrap();
     let tree: serde_json::Value = serde_json::from_str(&carve::to_json(&doc)).unwrap();
     let head = &tree["children"][0]["children"][0];
     assert_eq!(head["type"], "table_head");
@@ -303,7 +308,7 @@ fn c2_b_174_head_test_ignores_unmarked_joining_caret() {
 #[test]
 fn c2_b_174_head_test_counts_blocked_less_than_mark() {
     let input = "|= a |= b |\n|= ^ | < |\n| 1 | 2 |";
-    let html = carve::render(input, &Options::default());
+    let html = carve::render(input, &RenderOptions::default());
     assert!(html.contains("<tbody>"), "{html}");
     assert!(
         html.contains("<th colspan=\"2\" scope=\"row\">^</th>"),
@@ -314,7 +319,7 @@ fn c2_b_174_head_test_counts_blocked_less_than_mark() {
 #[test]
 fn c2_h_016_inner_captioned_quote_uses_its_own_source_line() {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.source_lines = true;
         value
     };
@@ -333,23 +338,25 @@ fn c2_h_016_inner_captioned_quote_uses_its_own_source_line() {
 fn c2_b_137_comment_only_line_does_not_separate_image_caption() {
     let input = "![a](x.png)\n%% c\n^ cap";
     let arena = carve::Arena::new();
-    let doc = carve::parse_resolved_in(input, &Options::default(), &arena).unwrap();
+    let doc = carve::parse_resolved_in(input, &RenderOptions::default(), &arena).unwrap();
     let tree: serde_json::Value = serde_json::from_str(&carve::to_json(&doc)).unwrap();
     assert_eq!(tree["children"][0]["caption"]["type"], "caption");
-    assert!(carve::render(input, &Options::default()).contains("<figcaption>cap</figcaption>"));
+    assert!(
+        carve::render(input, &RenderOptions::default()).contains("<figcaption>cap</figcaption>")
+    );
 }
 
 #[test]
 fn c2_i_006_unformed_bracket_does_not_bound_delimiter_pairing() {
     let input = format!("{}[.*.]", "*a ".repeat(199));
-    let html = carve::render(&input, &Options::default());
+    let html = carve::render(&input, &RenderOptions::default());
     assert!(html.ends_with("<strong>a [.</strong>.]</p>"), "{html}");
 }
 
 #[test]
 fn c2_i_006_unclosed_bracket_does_not_bound_delimiter_pairing() {
     let input = "*a ".repeat(197) + "/}*{/[{_^}b{/*}";
-    let html = carve::render(&input, &Options::default());
+    let html = carve::render(&input, &RenderOptions::default());
     assert!(
         html.ends_with("<strong>a <strong>a /}</strong>{/[{_^}b{/</strong>}</p>"),
         "{html}"
@@ -359,7 +366,7 @@ fn c2_i_006_unclosed_bracket_does_not_bound_delimiter_pairing() {
 #[test]
 fn c2_h_006_captioned_child_keeps_multiline_quote_when_caption_has_no_text() {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.profile = Profile::Comment;
         value
     };
@@ -372,14 +379,14 @@ fn c2_h_006_captioned_child_keeps_multiline_quote_when_caption_has_no_text() {
 #[test]
 fn c2_i_118_enclosing_link_counts_when_inner_link_forms() {
     let input = format!("{}- *[x](u)", "> ".repeat(197));
-    let html = carve::render(&input, &Options::default());
+    let html = carve::render(&input, &RenderOptions::default());
     assert!(html.contains("<li>*<a href=\"u\">x</a></li>"), "{html}");
 }
 
 #[test]
 fn c2_h_165_comment_only_paragraph_writes_nothing() {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.profile = Profile::Minimal;
         value
     };
@@ -408,7 +415,7 @@ fn c2_h_165_comment_only_paragraph_writes_nothing() {
 #[test]
 fn c2_h_166_list_at_bound_keeps_empty_item() {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.profile = Profile::Minimal;
         value
     };
@@ -421,7 +428,7 @@ fn c2_h_166_list_at_bound_keeps_empty_item() {
 #[test]
 fn c2_h_062_captioned_math_at_end_of_footnote_keeps_figure() {
     let input = "x[^a]\n\n[^a]: n\n\n  $$`x`\n  ^ Eq";
-    let html = carve::render(input, &Options::default());
+    let html = carve::render(input, &RenderOptions::default());
     assert!(html.contains("<figure>"), "{html}");
     assert!(html.contains("<figcaption>Eq</figcaption>"), "{html}");
 }
@@ -430,10 +437,10 @@ fn c2_h_062_captioned_math_at_end_of_footnote_keeps_figure() {
 fn c2_b_147_raw_block_is_not_a_caption_target() {
     let input = "```=html\n<b>\n```\n^ cap";
     let arena = carve::Arena::new();
-    let doc = carve::parse_resolved_in(input, &Options::default(), &arena).unwrap();
+    let doc = carve::parse_resolved_in(input, &RenderOptions::default(), &arena).unwrap();
     let tree: serde_json::Value = serde_json::from_str(&carve::to_json(&doc)).unwrap();
     assert_eq!(tree["children"][0]["type"], "raw_block");
-    let html = carve::render(input, &Options::default());
+    let html = carve::render(input, &RenderOptions::default());
     assert!(html.contains("<p>^ cap</p>"), "{html}");
     assert!(!html.contains("<figcaption>"), "{html}");
 }
@@ -442,7 +449,7 @@ fn c2_b_147_raw_block_is_not_a_caption_target() {
 fn c2_a_082_comment_after_closed_figure_group_stays_inside_it() {
     let input = "::: figure\n![a](b)\n:::\n%% c\n^ cap";
     let arena = carve::Arena::new();
-    let doc = carve::parse_resolved_in(input, &Options::default(), &arena).unwrap();
+    let doc = carve::parse_resolved_in(input, &RenderOptions::default(), &arena).unwrap();
     let tree: serde_json::Value = serde_json::from_str(&carve::to_json(&doc)).unwrap();
     let group = &tree["children"][0];
     assert_eq!(group["type"], "figure_group");
@@ -457,7 +464,7 @@ fn c2_a_082_comment_after_closed_figure_group_stays_inside_it() {
 fn c2_a_082_comment_after_closed_quote_fence_stays_inside_it() {
     let input = "::: >\nq\n:::\n%% c\n^ cap";
     let arena = carve::Arena::new();
-    let doc = carve::parse_resolved_in(input, &Options::default(), &arena).unwrap();
+    let doc = carve::parse_resolved_in(input, &RenderOptions::default(), &arena).unwrap();
     let tree: serde_json::Value = serde_json::from_str(&carve::to_json(&doc)).unwrap();
     let quote = &tree["children"][0];
     assert_eq!(quote["type"], "block_quote");
@@ -471,28 +478,28 @@ fn c2_a_082_comment_after_closed_quote_fence_stays_inside_it() {
 #[test]
 fn c2_b_184_continuation_below_blocked_less_than_stays_in_its_cell() {
     let input = "| a | b |\n| ^ | < |\n+ x | y |";
-    let html = carve::render(input, &Options::default());
+    let html = carve::render(input, &RenderOptions::default());
     assert!(html.contains("<td>&lt; y</td>"), "{html}");
     assert!(!html.contains("a x y"), "{html}");
 }
 
 #[test]
 fn c2_b_184_continuation_below_joining_less_than_moves_to_origin() {
-    let html = carve::render("| a | < |\n+ x | y |", &Options::default());
+    let html = carve::render("| a | < |\n+ x | y |", &RenderOptions::default());
     assert!(html.contains("<td colspan=\"2\">a x y</td>"), "{html}");
 }
 
 #[test]
 fn c2_i_026_comment_transparency_does_not_spend_depth_on_a_failed_opener() {
     let input = format!("{}*{{%c%}} *x*", "*a ".repeat(199));
-    let html = carve::render(&input, &Options::default());
+    let html = carve::render(&input, &RenderOptions::default());
     assert!(html.contains("<strong>x</strong>"), "{html}");
 }
 
 #[test]
 fn c2_b_010_lone_cr_in_abbreviation_expansion_is_content() {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.roundtrip = true;
         value
     };

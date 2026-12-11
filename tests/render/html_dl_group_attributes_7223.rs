@@ -1,6 +1,6 @@
 //! carve#7223: report the attributes lost when a description-list group is flattened.
 
-use carve::api::{self, ImportOptions, Options};
+use carve::api::{self, ImportOptions, RenderOptions};
 
 #[test]
 fn reports_the_group_class_without_changing_content() {
@@ -8,7 +8,7 @@ fn reports_the_group_class_without_changing_content() {
     let got = api::import_document(input, &ImportOptions::default()).unwrap();
     assert_eq!(got.source, ":: Term\n: Definition\n");
     assert_eq!(
-        api::render(&got.source, &Options::default()).unwrap(),
+        api::render(&got.source, &RenderOptions::default()).unwrap(),
         "<dl>\n  <dt>Term</dt>\n  <dd>Definition</dd>\n</dl>"
     );
     assert_eq!(got.diagnostics.len(), 1);

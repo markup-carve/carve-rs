@@ -48,8 +48,6 @@ pub struct Source<'a> {
     line_starts: Vec<usize>,
     /// Decoded end and cumulative extra bytes after each replacement.
     replacements: Vec<(usize, usize)>,
-    /// Length of the byte-order mark at the start, 0 or 3.
-    bom: usize,
     /// For each block of `MARK` bytes, its first character boundary and the
     /// column there, so a column costs at most one block of counting.
     marks: Vec<(usize, usize)>,
@@ -143,9 +141,8 @@ impl<'a> Source<'a> {
     }
 
     fn from_parts(text: Cow<'a, str>, replacements: Vec<(usize, usize)>) -> Self {
-        let bom = if text.starts_with('\u{FEFF}') { 3 } else { 0 };
         let mut line_starts = Vec::with_capacity(text.len() / 32 + 1);
-        line_starts.push(bom);
+        line_starts.push(if text.starts_with('\u{FEFF}') { 3 } else { 0 });
         line_starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
         let marks = if text.is_ascii() {
             Vec::new()
@@ -156,7 +153,6 @@ impl<'a> Source<'a> {
             text,
             line_starts,
             replacements,
-            bom,
             marks,
             line_hint: AtomicUsize::new(0),
         }
@@ -166,6 +162,11 @@ impl<'a> Source<'a> {
     #[must_use]
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// Whether reading replaced a character, so offsets differ from the text.
+    pub(crate) fn has_replacements(&self) -> bool {
+        !self.replacements.is_empty()
     }
 
     pub(crate) fn render_view(&self) -> SourceView<'_> {
@@ -193,12 +194,6 @@ impl<'a> Source<'a> {
         };
         let at = s.as_ptr().addr().checked_sub(t.as_ptr().addr())?;
         (at + s.len() <= t.len()).then_some(at)
-    }
-
-    /// Length of a leading byte-order mark (C2-B-165).
-    #[must_use]
-    pub const fn bom_len(&self) -> usize {
-        self.bom
     }
 
     /// Number of lines; a source that ends with LF has an empty last line.

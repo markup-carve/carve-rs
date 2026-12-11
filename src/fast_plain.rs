@@ -7,7 +7,7 @@
 //! option leaves the input to the regular parser and renderer.
 
 use crate::inline::{Seg, line_segments};
-use crate::options::{HeadingIds, Options, Profile};
+use crate::options::{HeadingIds, Profile, RenderOptions};
 use crate::resolve::slug;
 use crate::tables::TASK_STATES;
 
@@ -385,7 +385,7 @@ fn list(
     Some(end)
 }
 
-fn streamable(opts: &Options) -> bool {
+fn streamable(opts: &RenderOptions) -> bool {
     opts.id_prefix.is_empty()
         && opts.sections
         && opts.heading_ids == HeadingIds::KeepCase
@@ -398,7 +398,7 @@ fn streamable(opts: &Options) -> bool {
 }
 
 /// The HTML of a plain source when every block can be streamed safely.
-pub(super) fn render(input: &str, opts: &Options) -> Option<String> {
+pub(super) fn render(input: &str, opts: &RenderOptions) -> Option<String> {
     if !streamable(opts) {
         return None;
     }
@@ -431,7 +431,7 @@ mod tests {
     use super::*;
     use std::fmt::Write as _;
 
-    fn generic(input: &str, opts: &Options) -> String {
+    fn generic(input: &str, opts: &RenderOptions) -> String {
         let arena = crate::Arena::for_input(input);
         super::super::render_parts(
             input,
@@ -451,14 +451,14 @@ mod tests {
             "## List\n\n- one\n- two\n\n## Task\n\n- [ ] todo\n- [x] done\n- [/] progress\n",
             "- [ ] todo\n- [x] done\n\n- plain\n",
         ] {
-            let opts = Options::default();
+            let opts = RenderOptions::default();
             assert_eq!(render(input, &opts), Some(generic(input, &opts)));
         }
     }
 
     #[test]
     fn syntax_and_options_outside_the_subset_fall_back() {
-        let opts = Options::default();
+        let opts = RenderOptions::default();
         for input in [
             "A /word/.",
             "One... two.",
@@ -472,16 +472,16 @@ mod tests {
         ] {
             assert!(render(input, &opts).is_none(), "{input:?}");
         }
-        let opts = Options {
+        let opts = RenderOptions {
             roundtrip: true,
-            ..Options::default()
+            ..RenderOptions::default()
         };
         assert!(render("Plain text", &opts).is_none());
     }
 
     #[test]
     fn nested_lists_and_simple_inline_match_the_generic_path() {
-        let opts = Options::default();
+        let opts = RenderOptions::default();
         for input in [
             "- item 0 alpha *em* `c0`\n  - nested alpha\n  - nested two\n- item 1 `c1`\n",
             "- a\n  - b\n    - c\n  - d\n- e\n",
@@ -498,7 +498,7 @@ mod tests {
 
     #[test]
     fn a_long_nested_list_streams() {
-        let opts = Options::default();
+        let opts = RenderOptions::default();
         let mut input = String::new();
         for i in 0..200 {
             let _ = write!(
@@ -518,7 +518,7 @@ mod tests {
         const PREFIX: [&str; 9] = [
             "- ", "  - ", "    - ", "   - ", "- [ ] ", "  - [x] ", "", "# ", "  ",
         ];
-        let opts = Options::default();
+        let opts = RenderOptions::default();
         let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
         let mut next = || {
             seed ^= seed << 13;
@@ -557,7 +557,7 @@ mod tests {
 
     #[test]
     fn nested_shapes_outside_the_subset_fall_back() {
-        let opts = Options::default();
+        let opts = RenderOptions::default();
         for input in [
             "- a\n\n  - b\n",
             "- a\n  - b\n\n- c\n",

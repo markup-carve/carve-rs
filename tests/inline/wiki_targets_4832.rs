@@ -1,12 +1,12 @@
 //! The `:wiki` target shapes of carve-rs#4832 (C2-X-057, C2-H-161).
 
 use carve::api::extensions::{self, Bundle, WikilinksOptions};
-use carve::api::{Carve, Options};
+use carve::api::{Carve, RenderOptions};
 
 fn html(source: &str, bundle: Bundle) -> String {
     let mut carve = Carve::new();
     carve.register(bundle).unwrap();
-    carve.render(source, &Options::default()).unwrap()
+    carve.render(source, &RenderOptions::default()).unwrap()
 }
 
 #[test]

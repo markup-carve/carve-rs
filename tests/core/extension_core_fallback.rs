@@ -2,7 +2,7 @@
 //! holds an inline extension is claimed, and its fallback holds core content
 //! only (C2-X-022).
 
-use carve::api::{self, Carve, Options};
+use carve::api::{self, Carve, ParseOptions, RenderOptions};
 use serde_json::{Value, json};
 
 fn host(names: &[&str], renderer: bool) -> Carve {
@@ -10,7 +10,7 @@ fn host(names: &[&str], renderer: bool) -> Carve {
     for name in names {
         carve
             .enable_standard(
-                name,
+                name.parse().expect("standard extension name"),
                 carve::api::StandardOptions::new().with_renderer(renderer),
             )
             .unwrap();
@@ -31,7 +31,7 @@ fn without_positions(value: &mut Value) {
 
 fn first_block(carve: &Carve, source: &str) -> Value {
     let parsed = carve
-        .parse_with_diagnostics(source, &Options::default())
+        .parse_with_diagnostics(source, &ParseOptions::default())
         .unwrap();
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
     api::validate_tree(&parsed.tree, &api::TreeReadOptions::default()).unwrap();
@@ -70,7 +70,7 @@ fn a_block_whose_body_holds_an_inline_extension_is_claimed() {
     for (names, source, html) in SHAPES {
         let carve = host(names, true);
         let rendered = carve
-            .render_with_diagnostics(*source, &Options::default())
+            .render_with_diagnostics(*source, &RenderOptions::default())
             .unwrap();
         assert!(
             rendered.diagnostics.is_empty(),
@@ -146,6 +146,9 @@ fn details_around_tabs_keeps_a_core_fallback_with_and_without_renderers() {
         assert_eq!(block["name"], "carve.details");
         assert_eq!(block["slots"]["body"][0]["name"], "carve.tabs");
         assert_eq!(block["fallback"], fallback, "renderer: {renderer}");
-        assert_eq!(carve.render(source, &Options::default()).unwrap(), html);
+        assert_eq!(
+            carve.render(source, &RenderOptions::default()).unwrap(),
+            html
+        );
     }
 }

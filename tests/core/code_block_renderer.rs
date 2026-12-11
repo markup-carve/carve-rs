@@ -3,24 +3,24 @@
 
 use carve::api;
 use carve::include::{Cause, Includes, Request};
-use carve::options::{CodeBlockRenderer, Options};
+use carve::options::{CodeBlockRenderer, ParseOptions, RenderOptions};
 use serde_json::Value;
 use std::sync::Arc;
 
 fn highlight() -> CodeBlockRenderer {
     CodeBlockRenderer::new(|request| {
-        (request.node.syntax == Some("ts"))
+        (request.node.syntax.as_deref() == Some("ts"))
             .then(|| format!("<div class=\"hl\">{}</div>", request.default_html))
     })
 }
 
-fn render(source: &str, opts: &Options) -> String {
+fn render(source: &str, opts: &RenderOptions) -> String {
     api::render(source, opts).unwrap()
 }
 
-fn with_renderer() -> Options {
+fn with_renderer() -> RenderOptions {
     {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.code_block_renderer = Some(highlight());
         value
     }
@@ -45,9 +45,10 @@ fn a_block_in_a_div_is_replaced() {
 #[test]
 fn a_block_of_an_expanded_include_is_replaced() {
     let resolver = Arc::new(|r: &Request<'_>| {
-        (r.path == "a.crv")
+        ((r.path == "a.crv")
             .then(|| (b"```ts\nx\n```\n".to_vec(), "a.crv".to_string()))
-            .ok_or(Cause::NotFound)
+            .ok_or(Cause::NotFound))
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     let mut includes = Includes::new(resolver);
     includes.file = Some("main.crv".into());
@@ -64,7 +65,7 @@ fn a_block_of_an_expanded_include_is_replaced() {
 
 #[test]
 fn no_result_keeps_the_default_html() {
-    let default = render("```py\nx\n```\n", &Options::default());
+    let default = render("```py\nx\n```\n", &RenderOptions::default());
     assert_eq!(render("```py\nx\n```\n", &with_renderer()), default);
     assert_eq!(default, "<pre><code class=\"language-py\">x\n</code></pre>");
 }
@@ -74,19 +75,22 @@ fn the_function_receives_the_node_and_runs_on_a_supplied_tree() {
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let log = Arc::clone(&seen);
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.code_block_renderer = Some(CodeBlockRenderer::new(move |request| {
             let node = request.node;
             log.lock().unwrap().push((
-                node.syntax.map(str::to_string),
+                node.syntax.as_deref().map(str::to_string),
                 node.value.to_string(),
-                node.attrs.and_then(|attrs| attrs.id).map(str::to_string),
+                node.attrs
+                    .as_ref()
+                    .and_then(|attrs| attrs.id.as_deref())
+                    .map(str::to_string),
             ));
             None
         }));
         value
     };
-    let tree = api::parse("{#c}\n```ts \"T\"\nlet a\n```\n", &Options::default()).unwrap();
+    let tree = api::parse("{#c}\n```ts \"T\"\nlet a\n```\n", &ParseOptions::default()).unwrap();
     api::render_tree(&tree, &opts).unwrap();
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 1);
@@ -99,15 +103,18 @@ fn the_function_receives_the_node_and_runs_on_a_supplied_tree() {
 fn a_captioned_callback_receives_the_inner_typed_block() {
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let log = Arc::clone(&seen);
-    let mut options = Options::default();
+    let mut options = RenderOptions::default();
     options.code_block_renderer = Some(CodeBlockRenderer::new(move |request| {
         let node = request.node;
         log.lock().unwrap().push((
             node.caption.is_none(),
-            node.attrs.and_then(|attrs| attrs.id).map(str::to_string),
-            node.lang.map(str::to_string),
-            node.dir.map(str::to_string),
-            node.syntax.map(str::to_string),
+            node.attrs
+                .as_ref()
+                .and_then(|attrs| attrs.id.as_deref())
+                .map(str::to_string),
+            node.lang.as_deref().map(str::to_string),
+            node.dir.as_deref().map(ToString::to_string),
+            node.syntax.as_deref().map(str::to_string),
         ));
         None
     }));

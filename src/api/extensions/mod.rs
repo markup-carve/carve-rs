@@ -5,11 +5,11 @@
 //! default options, which is also how the JSON boundary selects them.
 //!
 //! ```
-//! use carve::api::{Carve, Options, extensions};
+//! use carve::api::{Carve, RenderOptions, extensions};
 //!
 //! let mut carve = Carve::new();
 //! carve.register(extensions::mermaid(extensions::PresetOptions::default()))?;
-//! let html = carve.render("```mermaid\ngraph TD; A-->B\n```", &Options::default())?;
+//! let html = carve.render("```mermaid\ngraph TD; A-->B\n```", &RenderOptions::default())?;
 //! assert_eq!(html, r#"<pre class="mermaid" role="img" aria-label="mermaid">graph TD; A-->B</pre>"#);
 //! # Ok::<(), carve::api::Error>(())
 //! ```
@@ -20,6 +20,7 @@ mod citations;
 mod claim;
 mod code_group;
 mod color_swatch;
+mod declarations;
 mod details;
 mod fenced;
 mod glossary;
@@ -301,7 +302,7 @@ impl Matchers {
             owned_walk(node, &mut pass, 0)?;
         }
         let (used, entries) = (pass.used, pass.entries);
-        if let Some(extensions) = declare_used(&used, doc.extensions.as_ref()) {
+        if let Some(extensions) = declarations::merge(&used, doc.extensions.as_deref()) {
             doc.extensions = Some(extensions);
         }
         Ok(entries)

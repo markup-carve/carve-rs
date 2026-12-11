@@ -1,5 +1,6 @@
 //! Source lint under C2-W-103 to C2-W-109.
 
+use crate::option_names::option_names;
 use crate::diagnostic::Diagnostic;
 use crate::source::Source;
 use std::cell::OnceCell;
@@ -11,8 +12,9 @@ mod controls;
 mod copied_notes;
 mod data_attrs;
 mod data_model;
+#[cfg(any(test, carve_internal, feature = "fs"))]
 mod fix_heading_ids;
-#[cfg(any(carve_internal, feature = "fs"))]
+#[cfg(any(test, carve_internal, feature = "fs"))]
 #[doc(hidden)]
 pub use fix_heading_ids::apply as fix_heading_ids;
 mod data_rules;
@@ -24,8 +26,9 @@ mod nodes;
 mod pairs;
 mod plus;
 mod semantic_names;
+mod typed_extensions;
 // The command line (fs feature) and the conformance tests call it.
-#[cfg_attr(not(feature = "fs"), allow(unused_imports))]
+#[cfg(any(test, carve_internal, feature = "fs"))]
 #[doc(hidden)]
 pub use plus::fixes as plus_fixes;
 mod snippets;
@@ -45,7 +48,7 @@ pub struct LintOptions {
     /// Turns on the migration notices, the rules whose default is `upgrade` (C2-W-156).
     pub upgrade: bool,
     /// Registered extensions that may contribute generated IDs.
-    pub extensions: Vec<String>,
+    pub extensions: Vec<crate::api::LintExtension>,
     /// Include expansion for lint of an entry document (C2-N-085).
     pub includes: Option<crate::include::Includes>,
 }
@@ -60,26 +63,7 @@ pub enum RuleSetting {
     Off,
 }
 
-impl RuleSetting {
-    /// The option value, `on` or `off`.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::On => "on",
-            Self::Off => "off",
-        }
-    }
-
-    /// The setting of an option value; `None` for anything else.
-    #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "on" => Some(Self::On),
-            "off" => Some(Self::Off),
-            _ => None,
-        }
-    }
-}
+option_names!(RuleSetting, "rules", On => "on", Off => "off");
 
 /// A platform of [`LintOptions::platforms`], a value of `platforms` in
 /// `data/options.json` (C2-W-109).
@@ -90,24 +74,8 @@ pub enum Platform {
     Github,
 }
 
-impl Platform {
-    /// The option value.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Github => "github",
-        }
-    }
+option_names!(Platform, "platforms", Github => "github");
 
-    /// The platform of an option value; `None` for an unknown name.
-    #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "github" => Some(Self::Github),
-            _ => None,
-        }
-    }
-}
 
 mod catalog {
     include!(concat!(env!("OUT_DIR"), "/lint_catalog_gen.rs"));
@@ -211,6 +179,7 @@ fn declares_below_0_2(tree: V<'_>) -> bool {
 
 /// Runs enabled lint rules and returns catalog diagnostics in source order.
 #[must_use]
+#[cfg(any(test, carve_internal))]
 pub fn lint(source: &str, opts: &LintOptions) -> Vec<Diagnostic> {
     lint_keeping(source, opts, None)
 }
@@ -224,10 +193,10 @@ pub(crate) fn lint_keeping(
     kept: Option<&mut Option<crate::Kept>>,
 ) -> Vec<Diagnostic> {
     let includes = opts.includes.is_some() && source.contains("{{");
-    let parse = crate::Options {
+    let parse = crate::RenderOptions {
         includes: opts.includes.clone().filter(|_| includes),
         heading_ids: opts.heading_ids,
-        ..crate::Options::default()
+        ..crate::RenderOptions::default()
     };
     // The include walk reads the tree of the expansion that reports the parse findings, when
     // that is the tree a default render expands.
@@ -238,7 +207,7 @@ pub(crate) fn lint_keeping(
     let expanded = opts.includes.is_some() && !includes;
     let (mut out, diagnostics) = crate::with_lint_tree_keeping(
         source,
-        &crate::Options::default(),
+        &crate::RenderOptions::default(),
         &parse,
         same || walk,
         if walk { None } else { crate::Keep::of_slot(&mut kept, expanded) },
@@ -267,7 +236,7 @@ pub(crate) fn lint_keeping(
     let diagnostics = match parse.includes.as_ref().filter(|_| walk) {
         Some(config) => {
             let (config, stored) = includes::recorded(config);
-            let expand = crate::Options {
+            let expand = crate::RenderOptions {
                 includes: Some(config),
                 ..parse.clone()
             };
@@ -948,9 +917,9 @@ mod tests {
     fn a_file_included_at_many_sites_is_expanded_once_and_linted_once() {
         let options = LintOptions {
             includes: Some(Includes::new(Arc::new(|request| {
-                (request.path == "p.crv")
+                ((request.path == "p.crv")
                     .then(|| (b"Leaf [x](#nope).\n".to_vec(), "p.crv".to_string()))
-                    .ok_or(Cause::NotFound)
+                    .ok_or(Cause::NotFound)).map(|(text, id)| crate::include::IncludeAnswer::new(text, id))
             }))),
             ..LintOptions::default()
         };
@@ -980,7 +949,7 @@ mod tests {
     fn data_walk_does_not_prepare_hand_records_for_clean_tables_at_scale() {
         for rows in [32, 512] {
             let source = format!("|= A |= B |\n{}", "| a | b |\n".repeat(rows));
-            let opts = crate::Options::default();
+            let opts = crate::RenderOptions::default();
             crate::with_lint_tree(&source, &opts, &opts, true, |tree, arena| {
                 let checked = tree.map(|tree| {
                     let walk = walk::Walk::new(tree, arena, &source);

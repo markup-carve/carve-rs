@@ -1,12 +1,12 @@
 use carve::api::{
-    self, Error, Options, PatchDirection, TreeChangeKind, TreeReadOptions,
+    self, Error, ParseOptions, PatchDirection, RenderOptions, TreeChangeKind, TreeReadOptions,
     apply_reversible_tree_patch, create_reversible_tree_patch, summarize_tree_changes,
 };
 
 #[test]
 fn reversible_patch_roundtrip_and_summary() {
-    let before = api::parse("a\n", &Options::default()).unwrap();
-    let after = api::parse("b\n", &Options::default()).unwrap();
+    let before = api::parse("a\n", &ParseOptions::default()).unwrap();
+    let after = api::parse("b\n", &ParseOptions::default()).unwrap();
     let patch = create_reversible_tree_patch(&before, &after, &TreeReadOptions::default()).unwrap();
     let serialized = serde_json::to_string(&patch).unwrap();
     let restored: api::ReversibleTreePatch = serde_json::from_str(&serialized).unwrap();
@@ -45,9 +45,9 @@ fn reversible_patch_roundtrip_and_summary() {
 
 #[test]
 fn stale_and_corrupt_result_are_atomic_refusals() {
-    let before = api::parse("a\n", &Options::default()).unwrap();
-    let after = api::parse("b\n", &Options::default()).unwrap();
-    let other = api::parse("c\n", &Options::default()).unwrap();
+    let before = api::parse("a\n", &ParseOptions::default()).unwrap();
+    let after = api::parse("b\n", &ParseOptions::default()).unwrap();
+    let other = api::parse("c\n", &ParseOptions::default()).unwrap();
     let mut patch =
         create_reversible_tree_patch(&before, &after, &TreeReadOptions::default()).unwrap();
     let untouched = api::encode_tree(&other);
@@ -65,8 +65,8 @@ fn stale_and_corrupt_result_are_atomic_refusals() {
 
 #[test]
 fn json_boundary_exposes_offline_patch() {
-    let before = api::parse("a\n", &Options::default()).unwrap();
-    let after = api::parse("b\n", &Options::default()).unwrap();
+    let before = api::parse("a\n", &ParseOptions::default()).unwrap();
+    let after = api::parse("b\n", &ParseOptions::default()).unwrap();
     let request = serde_json::json!({"call":"createReversibleTreePatch", "a": serde_json::from_str::<serde_json::Value>(&api::encode_tree(&before)).unwrap(), "b": serde_json::from_str::<serde_json::Value>(&api::encode_tree(&after)).unwrap()});
     let response: serde_json::Value =
         serde_json::from_str(&api::json::call(&request.to_string())).unwrap();
@@ -105,8 +105,8 @@ fn one_thousand_endpoint_variants_replay_exactly() {
                 format!("> item {}\n", index + 1),
             ),
         };
-        let before = api::parse(&before_source, &Options::default()).unwrap();
-        let after = api::parse(&after_source, &Options::default()).unwrap();
+        let before = api::parse(&before_source, &ParseOptions::default()).unwrap();
+        let after = api::parse(&after_source, &ParseOptions::default()).unwrap();
         let patch =
             create_reversible_tree_patch(&before, &after, &TreeReadOptions::default()).unwrap();
         let forward = apply_reversible_tree_patch(
@@ -130,9 +130,9 @@ fn one_thousand_endpoint_variants_replay_exactly() {
 
 #[test]
 fn inserted_sibling_keeps_survivors_and_deep_tree_is_readable() {
-    let opts = Options::default();
-    let before = api::parse("a\n\nb\n", &opts).unwrap();
-    let after = api::parse("x\n\na\n\nb\n", &opts).unwrap();
+    let opts = RenderOptions::default();
+    let before = api::parse("a\n\nb\n", &opts.parse_options()).unwrap();
+    let after = api::parse("x\n\na\n\nb\n", &opts.parse_options()).unwrap();
     let changes =
         summarize_tree_changes(&before, &after, &carve::api::TreeReadOptions::default()).unwrap();
     assert_eq!(changes.len(), 1, "{changes:?}");
@@ -238,11 +238,14 @@ fn identified_swap_with_addition_and_changed_id() {
 
 #[test]
 fn invalid_replayed_tree_reports_result_path() {
-    let before = api::parse("a\n", &Options::default()).unwrap();
-    let after = api::parse("b\n", &Options::default()).unwrap();
+    let before = api::parse("a\n", &ParseOptions::default()).unwrap();
+    let after = api::parse("b\n", &ParseOptions::default()).unwrap();
     let mut patch =
         create_reversible_tree_patch(&before, &after, &TreeReadOptions::default()).unwrap();
-    patch.forward = vec![serde_json::json!({"op":"remove","path":"/astVersion"})].into();
+    patch.forward = api::JsonPatch::from_value(serde_json::json!([
+        {"op":"remove","path":"/astVersion"}
+    ]))
+    .unwrap();
     let error = apply_reversible_tree_patch(
         &before,
         &patch,
@@ -257,7 +260,7 @@ fn invalid_replayed_tree_reports_result_path() {
 
 #[test]
 fn source_segments_are_ignored_but_extension_data_is_not() {
-    let source = api::parse("a\n", &Options::default()).unwrap();
+    let source = api::parse("a\n", &ParseOptions::default()).unwrap();
     let mut value: serde_json::Value = serde_json::from_str(&api::encode_tree(&source)).unwrap();
     value["children"][0]["segments"] = serde_json::json!([{
         "startLine":1,"endLine":1,"startColumn":1,"endColumn":2,
@@ -318,8 +321,8 @@ fn identified_node_crosses_unidentified_sibling() {
 
 #[test]
 fn replacement_shift_preserves_survivor_and_data_array_is_field_change() {
-    let before = api::parse("a\n\nb\n", &Options::default()).unwrap();
-    let after = api::parse("b\n\nc\n", &Options::default()).unwrap();
+    let before = api::parse("a\n\nb\n", &ParseOptions::default()).unwrap();
+    let after = api::parse("b\n\nc\n", &ParseOptions::default()).unwrap();
     let changes =
         summarize_tree_changes(&before, &after, &carve::api::TreeReadOptions::default()).unwrap();
     assert!(
@@ -348,8 +351,8 @@ fn replacement_shift_preserves_survivor_and_data_array_is_field_change() {
 
 #[test]
 fn reorder_with_insertion_reports_surviving_siblings() {
-    let before = api::parse("a\n\nb\n", &Options::default()).unwrap();
-    let after = api::parse("b\n\na\n\nc\n", &Options::default()).unwrap();
+    let before = api::parse("a\n\nb\n", &ParseOptions::default()).unwrap();
+    let after = api::parse("b\n\na\n\nc\n", &ParseOptions::default()).unwrap();
     let changes = serde_json::to_value(
         summarize_tree_changes(&before, &after, &carve::api::TreeReadOptions::default()).unwrap(),
     )
@@ -397,8 +400,8 @@ fn cross_parent_move_is_reported_when_parents_swap_places() {
 
 #[test]
 fn moved_paragraph_between_unidentified_lists_keeps_paths_per_tree() {
-    let before = api::parse("> a\n>\n> b\n\n> c\n", &Options::default()).unwrap();
-    let after = api::parse("> b\n\n> c\n>\n> a\n", &Options::default()).unwrap();
+    let before = api::parse("> a\n>\n> b\n\n> c\n", &ParseOptions::default()).unwrap();
+    let after = api::parse("> b\n\n> c\n>\n> a\n", &ParseOptions::default()).unwrap();
     let changes =
         summarize_tree_changes(&before, &after, &carve::api::TreeReadOptions::default()).unwrap();
     let removed: Vec<_> = changes

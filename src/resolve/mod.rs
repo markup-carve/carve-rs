@@ -6,16 +6,18 @@
 //! then written in one mutable pass.
 
 pub mod files;
+pub(crate) mod fragment;
 pub mod order;
 pub mod plain;
 pub mod slug;
 pub mod table;
+pub(crate) mod view;
 
 use crate::Arena;
 use crate::ast::{Document, Node, TableColumnResolvedAlign};
 use crate::chars::fold_label;
 use crate::hash::{AddrMap, AddrSet};
-use crate::options::{HeadingIds, Options};
+use crate::options::{HeadingIds, RenderOptions};
 
 use order::{Order, Visit, addr, caption_of, mark_of};
 use plain::Symbols;
@@ -58,12 +60,13 @@ enum Res<'a> {
 }
 
 /// Fills every result field of the tree and the root `stages` (C2-A-135).
-pub fn resolve<'a>(doc: &mut Document<'a>, opts: &Options, arena: &'a Arena) {
+pub fn resolve<'a>(doc: &mut Document<'a>, opts: &RenderOptions, arena: &'a Arena) {
     resolve_ordered(doc, opts, arena);
 }
 
 /// C2-A-135: a supplied tree's resolution results are never render inputs.
 pub fn clear_results(doc: &mut Document<'_>) {
+    let _view = view::scope();
     doc.stages = None;
     for node in doc.children.iter_mut() {
         clear_node(node, 1);
@@ -112,6 +115,9 @@ fn clear_node(node: &mut Node<'_>, depth: usize) {
     clear_inline_result(node);
     clear_block_result(node);
     node.for_each_child_mut(&mut |child| clear_node(child, depth + 1));
+    if matches!(node, Node::BlockExtension(_) | Node::InlineExtension(_)) {
+        view::for_each_slot_node_mut(node, &mut |child| clear_node(child, depth + 1));
+    }
 }
 
 fn clear_inline_result(node: &mut Node<'_>) {
@@ -157,7 +163,7 @@ fn clear_block_result(node: &mut Node<'_>) {
 /// titled block, the parts of the order the HTML renderer reads.
 pub(crate) fn resolve_ordered<'a>(
     doc: &mut Document<'a>,
-    opts: &Options,
+    opts: &RenderOptions,
     arena: &'a Arena,
 ) -> bool {
     resolve_files(doc, opts, arena, None, &mut Vec::new())
@@ -166,11 +172,12 @@ pub(crate) fn resolve_ordered<'a>(
 /// `resolve_ordered` over a tree whose includes were expanded (C2-N-053).
 pub(crate) fn resolve_files<'a>(
     doc: &mut Document<'a>,
-    opts: &Options,
+    opts: &RenderOptions,
     arena: &'a Arena,
     files: Option<&files::Files<'a>>,
     dups: &mut Vec<Duplicate>,
 ) -> bool {
+    let _view = view::scope();
     let (results, ordered) = compute(doc, opts, arena, files, dups);
     // C2-I-098: resolution may refill a copy the inline pass omitted. Keep
     // the resolved tree within one parse-wide budget in document order.
@@ -188,7 +195,7 @@ pub(crate) fn resolve_files<'a>(
 
 fn compute<'a>(
     doc: &Document<'a>,
-    opts: &Options,
+    opts: &RenderOptions,
     arena: &'a Arena,
     files: Option<&files::Files<'a>>,
     dups: &mut Vec<Duplicate>,
@@ -215,6 +222,7 @@ fn compute<'a>(
     });
     let (ids, needs) = heading_ids(&all, &order, opts.heading_ids, &mut res, arena, dups);
     let captions = caption_numbers(&order, opts, &mut res);
+    fragment::renumber(&order, opts, &mut res);
     let mut index = Index::new(doc, &order, &ids, &captions, needs);
     index.files = files;
     for n in all {
@@ -298,6 +306,11 @@ pub(crate) fn every_node<'r, 'a>(nodes: &'r [Node<'a>], out: &mut Vec<&'r Node<'
         for c in order::slots(n).chain(columns) {
             every_node(std::slice::from_ref(c), out, depth + 1);
         }
+        if matches!(n, Node::BlockExtension(_) | Node::InlineExtension(_)) {
+            for slot in view::rendered_slots(n) {
+                every_node(slot.nodes, out, depth + 1);
+            }
+        }
     }
 }
 
@@ -344,7 +357,7 @@ pub(crate) fn resolve_published_ids<'a>(
     arena: &'a Arena,
 ) {
     let _restore = crate::scoped::replace(&PUBLISHED_IDS, Some(published));
-    resolve(doc, &Options::default(), arena);
+    resolve(doc, &RenderOptions::default(), arena);
 }
 
 /// C2-H-022 to C2-H-025: authored ids are reserved first, in document order;
@@ -436,7 +449,7 @@ pub(crate) fn heading_ids_alone<'a>(
 /// resolution order, a node before the nodes inside it.
 fn caption_numbers(
     order: &Order<'_, '_>,
-    opts: &Options,
+    opts: &RenderOptions,
     res: &mut AddrMap<usize, Res<'_>>,
 ) -> AddrSet<usize> {
     let mut counts: HashMap<String, i64> = HashMap::new();
@@ -462,7 +475,7 @@ fn next(counts: &mut HashMap<String, i64>, key: &str) -> i64 {
 }
 
 /// The mark of a numbered caption and its sequence key (C2-B-208).
-fn caption_mark<'r, 'a>(v: &Visit<'r, 'a>, opts: &Options) -> Option<(&'r Node<'a>, String)> {
+fn caption_mark<'r, 'a>(v: &Visit<'r, 'a>, opts: &RenderOptions) -> Option<(&'r Node<'a>, String)> {
     if v.panel {
         return None;
     }
@@ -583,6 +596,8 @@ struct Index<'a, 'f> {
     heading_ids: Vec<&'a str>,
     heading_by_text: HashMap<String, usize>,
     targets: HashMap<String, &'a str>,
+    /// The facts of the whole tree of a diff fragment, read in place of the tables above.
+    facts: Option<std::rc::Rc<fragment::Facts>>,
 }
 
 impl<'a> Index<'a, '_> {
@@ -606,6 +621,8 @@ impl<'a> Index<'a, '_> {
                 _ => {}
             }
         }
+        // C2-H-219: a diff fragment looks its targets up in the facts of its whole tree first.
+        let facts = fragment::current();
         let (heading_ids, heading_by_text, targets) = lookups(order, ids, owners, needs);
         Index {
             files: None,
@@ -614,6 +631,7 @@ impl<'a> Index<'a, '_> {
             heading_ids,
             heading_by_text,
             targets,
+            facts,
         }
     }
 
@@ -637,7 +655,14 @@ impl<'a> Index<'a, '_> {
                 }
             }
             Node::Xref(x) => {
-                if let Some(id) = self.targets.get(&nfc(x.key)) {
+                let key = nfc(x.key);
+                // A target a transform added to the fragment is not in the facts.
+                let id = self
+                    .facts
+                    .as_ref()
+                    .and_then(|facts| facts.target(&key))
+                    .or_else(|| self.targets.get(&key).copied());
+                if let Some(id) = id {
                     res.insert(a, Res::Href(arena.str(&format!("#{id}"))));
                 }
             }
@@ -664,9 +689,10 @@ impl<'a> Index<'a, '_> {
         }
     }
 
-    fn heading_target(&self, key: &str, arena: &Arena) -> Option<&'a str> {
+    fn heading_target(&self, key: &str, arena: &'a Arena) -> Option<&'a str> {
         // The key is parsed as inline content only to look it up, so without a heading nothing is read.
-        if self.heading_by_text.is_empty() {
+        let any = !self.heading_by_text.is_empty() || self.facts.as_ref().is_some_and(|f| f.has_headings());
+        if !any {
             return None;
         }
         let plain_key = if key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b' ') {
@@ -676,6 +702,9 @@ impl<'a> Index<'a, '_> {
         };
         if plain_key.is_empty() {
             return None;
+        }
+        if let Some(id) = self.facts.as_ref().and_then(|f| f.heading(plain_key.as_ref())) {
+            return Some(arena.str(id));
         }
         self.heading_by_text
             .get(plain_key.as_ref())
@@ -738,6 +767,9 @@ fn apply<'a>(n: &mut Node<'a>, res: &AddrMap<usize, Res<'a>>, remaining: &mut us
         }
     }
     n.for_each_child_mut(&mut |c| apply(c, res, remaining, depth + 1));
+    if matches!(n, Node::BlockExtension(_) | Node::InlineExtension(_)) {
+        view::for_each_slot_node_mut(n, &mut |c| apply(c, res, remaining, depth + 1));
+    }
 }
 
 /// The node types `set` writes.

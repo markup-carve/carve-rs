@@ -1,4 +1,4 @@
-use carve::api::{Carve, FormatOptions, Options, WriteOptions};
+use carve::api::{Carve, FormatOptions, ParseOptions, WriteOptions};
 
 #[test]
 fn quoted_footnote_fences_keep_their_container_prefix() {
@@ -21,7 +21,7 @@ fn quoted_footnote_fences_keep_their_container_prefix() {
                 value
             };
             assert_eq!(carve.format(input, &options).unwrap(), input);
-            let tree = carve.parse(input, &Options::default()).unwrap();
+            let tree = carve.parse(input, &ParseOptions::default()).unwrap();
             assert_eq!(carve.write(&tree, &WriteOptions::default()).unwrap(), input);
         }
     }

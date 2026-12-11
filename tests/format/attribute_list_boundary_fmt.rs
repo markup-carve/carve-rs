@@ -2,11 +2,11 @@
 //! keeps one blank line above it where the list before ends in an open paragraph
 //! (C2-W-005, C2-B-024). CC-1480 to CC-1484 run in `writer_cases.rs`.
 
-use carve::api::{self, Carve, EncodeOptions, FormatOptions, Options};
+use carve::api::{self, Carve, EncodeOptions, FormatOptions, ParseOptions};
 use serde_json::Value;
 
 fn bare_tree(src: &str) -> Value {
-    let tree = api::parse(src, &Options::default()).unwrap_or_else(|e| panic!("{src:?}: {e}"));
+    let tree = api::parse(src, &ParseOptions::default()).unwrap_or_else(|e| panic!("{src:?}: {e}"));
     let mut v: Value = serde_json::from_str(&api::encode_tree_with(&tree, {
         let mut value = EncodeOptions::default();
         value.positions = false;

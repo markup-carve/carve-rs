@@ -23,8 +23,6 @@ pub struct Visit<'r, 'a> {
     pub panel: bool,
     /// Inside a `figure` or `figure_group` whose caption has a mark (C2-H-151).
     pub in_marked_figure: bool,
-    /// Inside the body of note N, 0 for the document body.
-    pub note: usize,
 }
 
 /// A note of the footnote sequence: a `footnote` definition or an
@@ -179,6 +177,18 @@ impl<'r, 'a> Order<'r, 'a> {
         o
     }
 
+    /// Walks the nodes of one slot; `ctx.panel` says whether the holder is a
+    /// figure group, whose panel children take the panel flag.
+    fn walk_list(&mut self, part: &'r [Node<'a>], defs: &Defs<'r, 'a, '_>, ctx: Ctx, depth: usize) {
+        for c in part {
+            let ctx = Ctx {
+                panel: ctx.panel && is_panel(c),
+                ..ctx
+            };
+            self.walk(c, defs, ctx, depth);
+        }
+    }
+
     fn walk(&mut self, n: &'r Node<'a>, defs: &Defs<'r, 'a, '_>, ctx: Ctx, depth: usize) {
         if depth > crate::resolve::WALK_CAP {
             return;
@@ -199,7 +209,6 @@ impl<'r, 'a> Order<'r, 'a> {
             node: n,
             panel: ctx.panel,
             in_marked_figure: ctx.in_marked_figure,
-            note: ctx.note,
         });
         if self.in_snippet_definition(n, defs, ctx, depth) {
             return;
@@ -235,19 +244,17 @@ impl<'r, 'a> Order<'r, 'a> {
                     | Node::BlockExtension(_)
                     | Node::FigureGroup(_)
             ) && caption_marked(n));
+        let inner = Ctx {
+            panel: group,
+            in_marked_figure: marked,
+            note: ctx.note,
+        };
         for part in slot_lists(n) {
-            for c in part {
-                let panel = group && is_panel(c);
-                self.walk(
-                    c,
-                    defs,
-                    Ctx {
-                        panel,
-                        in_marked_figure: marked,
-                        note: ctx.note,
-                    },
-                    depth + 1,
-                );
+            self.walk_list(part, defs, inner, depth + 1);
+        }
+        if matches!(n, Node::BlockExtension(_) | Node::InlineExtension(_)) {
+            for slot in super::view::rendered_slots(n) {
+                self.walk_list(slot.nodes, defs, inner, depth + 1);
             }
         }
         self.gather_columns(n, depth, ctx.note);
@@ -406,7 +413,8 @@ pub fn mark_of<'r, 'a>(caption: &'r Node<'a>) -> Option<(&'r Node<'a>, &'r [Node
 }
 
 /// The child slots of a node in resolution order: title, children, caption,
-/// then the slots that only some types have.
+/// then the slots that only some types have. Resolution walks the named
+/// slots of a rendered extension node after these (`resolve::view`).
 pub fn slots<'r, 'a>(n: &'r Node<'a>) -> impl Iterator<Item = &'r Node<'a>> {
     let [title, main, caption, a, b] = slot_lists(n);
     title.iter().chain(main).chain(caption).chain(a).chain(b)
@@ -423,14 +431,7 @@ pub fn slot_lists<'r, 'a>(n: &'r Node<'a>) -> [&'r [Node<'a>]; 5] {
         _ => None,
     }
     .unwrap_or_default();
-    let main: &[Node<'a>] = match n {
-        Node::BlockExtension(x) if captioned_fence(n).is_some() => &*x.children,
-        Node::BlockExtension(x) => &*x.fallback,
-        Node::InlineExtension(x) if x.name.contains('.') => {
-            x.fallback.as_deref().unwrap_or_default()
-        }
-        _ => n.children().unwrap_or_default(),
-    };
+    let main = main_list(n);
     let (a, b): (&[Node<'a>], &[Node<'a>]) = match n {
         Node::Image(x) => (x.long_description.as_deref().unwrap_or_default(), &[]),
         Node::Ruby(x) => (&*x.pairs, &[]),
@@ -439,6 +440,21 @@ pub fn slot_lists<'r, 'a>(n: &'r Node<'a>) -> [&'r [Node<'a>]; 5] {
     };
     let caption = caption_of(n).map_or(&[][..], std::slice::from_ref);
     [title, main, caption, a, b]
+}
+
+/// The children of a node, or the view of an extension node that resolution
+/// visits (C2-X-032).
+fn main_list<'r, 'a>(n: &'r Node<'a>) -> &'r [Node<'a>] {
+    match n {
+        Node::BlockExtension(x) if captioned_fence(n).is_some() => &*x.children,
+        Node::BlockExtension(x) if super::view::rendered(n) => &*x.children,
+        Node::BlockExtension(x) => &*x.fallback,
+        Node::InlineExtension(x) if super::view::rendered(n) => &*x.children,
+        Node::InlineExtension(x) if x.name.contains('.') => {
+            x.fallback.as_deref().unwrap_or_default()
+        }
+        _ => n.children().unwrap_or_default(),
+    }
 }
 
 #[cfg(test)]

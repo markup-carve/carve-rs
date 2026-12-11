@@ -1,7 +1,7 @@
 //! Narrow, typed table-structure assessment (C2-T-074 and C2-T-075).
 
 use super::table_marks::TableMarks;
-use super::{Entry, Error, Options, Tree, TreeReadOptions};
+use super::{Entry, Error, ParseOptions, RenderOptions, Tree, TreeReadOptions};
 use crate::ast::owned::{Attrs, Node, Table, TableCell, TableColumn, TableRow};
 use crate::ast::{TableCellAlign, TableColumnResolvedAlign};
 use serde::Serialize;
@@ -41,6 +41,54 @@ impl PreservationTarget {
             "plain" => Some(Self::Plain),
             "ansi" => Some(Self::Ansi),
             _ => None,
+        }
+    }
+}
+
+pub(crate) fn checked_export_options(
+    target: PreservationTarget,
+    render: &RenderOptions,
+    assess_only: bool,
+) -> Result<crate::export::ExportOptions, Error> {
+    let mut export = crate::export::ExportOptions::from_render(render);
+    if !assess_only && target != PreservationTarget::Html {
+        crate::export::check_write_options(target.name().parse()?, &mut export)?;
+    }
+    Ok(export)
+}
+
+pub(crate) enum ExportTargetOptions {
+    Html,
+    Markdown(crate::export::MarkdownExportOptions),
+    Plain(crate::export::PlainTextExportOptions),
+    Ansi(crate::export::AnsiExportOptions),
+}
+
+impl ExportTargetOptions {
+    pub(crate) fn from_flat(
+        target: PreservationTarget,
+        options: &crate::export::ExportOptions,
+    ) -> Self {
+        match target {
+            PreservationTarget::Html => Self::Html,
+            PreservationTarget::Markdown => {
+                Self::Markdown(crate::export::MarkdownExportOptions::from_flat(options))
+            }
+            PreservationTarget::Plain => {
+                Self::Plain(crate::export::PlainTextExportOptions::from_flat(options))
+            }
+            PreservationTarget::Ansi => {
+                Self::Ansi(crate::export::AnsiExportOptions::from_flat(options))
+            }
+        }
+    }
+
+    pub(crate) fn as_write_options(&self) -> Option<super::WriteTargetOptions<'_>> {
+        match self {
+            Self::Html => None,
+            Self::Markdown(options) => Some(super::WriteTargetOptions::Markdown(options)),
+            Self::Plain(options) => Some(super::WriteTargetOptions::Plain(options)),
+            Self::Ansi(options) => Some(super::WriteTargetOptions::Ansi(options)),
         }
     }
 }
@@ -198,11 +246,11 @@ pub struct TablePreservationOptions<'a> {
     /// Declarations for host extension nodes.
     pub read: TreeReadOptions<'a>,
     /// HTML renderer options for the combined call.
-    pub html: Option<&'a Options>,
+    pub html: Option<&'a RenderOptions>,
     /// Export renderer options for the combined call.
-    pub export: Option<&'a crate::export::ExportOptions>,
+    pub export: Option<super::WriteTargetOptions<'a>>,
     /// Parser options when the combined call receives source text.
-    pub parse: Option<&'a Options>,
+    pub parse: Option<&'a ParseOptions>,
 }
 
 impl Default for TablePreservationOptions<'_> {
@@ -272,7 +320,7 @@ pub fn assess_table_preservation(
     let html_flattens_table = target == PreservationTarget::Html
         && options.html.is_some_and(|html| {
             crate::tables::PROFILES.iter().any(|row| {
-                row.name == html.profile.name()
+                row.name == html.profile.as_str()
                     && (row.denied_block.contains(&"table")
                         || row
                             .allowed_block
@@ -315,7 +363,7 @@ impl super::Carve {
         target: PreservationTarget,
         options: TablePreservationOptions<'a>,
     ) -> Result<TablePreservedOutput, Error> {
-        let default_parse = Options::default();
+        let default_parse = ParseOptions::default();
         let mut parse_diagnostics = Vec::new();
         let mut source_text = None;
         let tree = match source.into() {
@@ -332,7 +380,7 @@ impl super::Carve {
             TableSource::Tree(tree) => std::borrow::Cow::Borrowed(tree),
         };
         let preservation = assess_table_preservation(&tree, target, options)?;
-        let default_html = Options::default();
+        let default_html = RenderOptions::default();
         let default_export = crate::export::ExportOptions::default();
         let (output, mut diagnostics) = if target == PreservationTarget::Html {
             let rendered = self.render_pipeline(
@@ -343,11 +391,11 @@ impl super::Carve {
             )?;
             (rendered.html, rendered.diagnostics)
         } else {
-            let written = self.write_to(
-                target.name(),
-                &tree,
-                options.export.unwrap_or(&default_export),
-            )?;
+            let written = if let Some(export) = options.export {
+                self.write_to(target.name(), &tree, export)?
+            } else {
+                self.write_export_flat(target.name(), &tree, &default_export)?
+            };
             (written.output, written.diagnostics)
         };
         parse_diagnostics.append(&mut diagnostics);

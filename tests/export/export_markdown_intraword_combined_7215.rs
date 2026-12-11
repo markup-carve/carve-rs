@@ -1,11 +1,11 @@
 //! Port of carve-js#6012: combined marks use a three-star run when GFM reads the same tree.
 
-use carve::api::{self, Options, json::call};
+use carve::api::{self, ParseOptions, json::call};
 use carve::export::{self, ExportOptions};
 use serde_json::{Value, json};
 
 fn md(source: &str) -> String {
-    let tree = api::parse(source, &Options::default()).unwrap();
+    let tree = api::parse(source, &ParseOptions::default()).unwrap();
     export::to_markdown(&tree, &ExportOptions::default())
         .unwrap()
         .output
@@ -29,7 +29,7 @@ fn marks(source: &str) -> Vec<String> {
         }
     }
 
-    let tree = api::parse(source, &Options::default()).unwrap();
+    let tree = api::parse(source, &ParseOptions::default()).unwrap();
     let tree: Value = serde_json::from_str(&api::encode_tree(&tree)).unwrap();
     let mut out = Vec::new();
     walk(&tree, &mut out);

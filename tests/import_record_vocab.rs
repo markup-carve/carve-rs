@@ -1,5 +1,5 @@
 use carve::api::{
-    self, Carve, DiagnosticChannel, DiagnosticCode, ImportFormat, ImportOptions, Options,
+    self, Carve, DiagnosticChannel, DiagnosticCode, ImportFormat, ImportOptions, ParseOptions,
     RecordCode, Severity,
 };
 use carve::export::{self, EXPORT_LOSS_CODES, ExportOptions};
@@ -41,9 +41,13 @@ fn gfm_assessments_and_export_losses_are_known_codes() -> Result<(), Box<dyn std
     );
 
     for code in EXPORT_LOSS_CODES {
-        assert!(DiagnosticCode::from_catalog(code).is_some(), "{code}");
+        assert!(
+            DiagnosticCode::from_catalog(code.as_str()).is_some(),
+            "{}",
+            code.as_str()
+        );
     }
-    let tree = api::parse("::: wrapper\nx\n:::\n", &Options::default())?;
+    let tree = api::parse("::: wrapper\nx\n:::\n", &ParseOptions::default())?;
     let mut options = ExportOptions::default();
     options.roundtrip = Some(true);
     let exported = export::to_markdown(&tree, &options)?;

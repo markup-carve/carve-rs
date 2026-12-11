@@ -83,7 +83,7 @@ fn a_reference_whose_written_text_has_an_escape_is_written_in_full() {
         for tail in ["", "[]"] {
             let source = gfm(&format!("See [{text}]{tail}.\n\n[{text}]: /u\n"));
             assert!(source.contains(&format!("][{text}]")), "{source}");
-            let html = carve::render(&source, &carve::Options::default());
+            let html = carve::render(&source, &carve::RenderOptions::default());
             assert!(html.contains("<a href=\"/u\">"), "{html}");
         }
     }

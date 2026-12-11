@@ -1,0 +1,295 @@
+//! C2-I-118 in the kind rescue of C2-W-088: rounds that walk a bracket run past the depth cap, taken several at once.
+//!
+//! Past the cap the reader pushes no more openers, so a construct opens on the last bracket it pushed. Each round
+//! escapes that opener and the next round reads the same construct one bracket later, a full parse per bracket
+//! (carve-rs#5816). `Skip` places the escapes of many such rounds at once and keeps a jump only where the parse
+//! behind it asks for what the skipped rounds would have asked next, so the escapes are the ones the rounds place.
+
+use super::super::check::Check;
+use super::super::node::{N, id, text};
+use super::super::state::Writer;
+use super::super::{Round, SavedGroup, blocks, compare_group, reset_lines};
+use super::may_parse;
+use super::rescues::add_requested;
+use crate::view::Arr;
+
+/// The bare `[` of each capped run, the opener the round asked for first.
+struct Runs<'t> {
+    runs: Vec<(N<'t>, Vec<usize>)>,
+}
+
+impl<'t> Runs<'t> {
+    /// The runs behind the escapes `failed` asks for, where all it asks is the escape of capped openers.
+    fn of(w: &Writer<'t>, failed: &Check<'t>) -> Option<Self> {
+        let capped = |node: N<'t>, at: usize| {
+            failed
+                .capped
+                .iter()
+                .any(|(e, opener, _)| id(*e) == id(node) && *opener == at)
+        };
+        if failed.escapes.is_empty()
+            || !failed.forms.is_empty()
+            || !failed.retracted.is_empty()
+            || !failed.escapes.iter().all(|(node, at)| capped(*node, *at))
+        {
+            return None;
+        }
+        let runs = failed
+            .escapes
+            .iter()
+            .map(|&(node, opener)| {
+                let recorded = failed
+                    .capped
+                    .iter()
+                    .find(|(e, at, _)| id(*e) == id(node) && *at == opener)
+                    .map_or(0, |(_, _, stop)| *stop);
+                // A run ends at the next opener the round asks for in its text, so no two runs share an escape.
+                let stop = failed
+                    .escapes
+                    .iter()
+                    .filter(|(e, at)| id(*e) == id(node) && *at > opener)
+                    .map(|(_, at)| *at)
+                    .fold(recorded, usize::min);
+                let value = text(node).as_bytes();
+                let held = w.escapes_of(node);
+                let behind = (opener + 1..stop.min(value.len()))
+                    .filter(|&at| value.get(at) == Some(&b'[') && held.binary_search(&at).is_err());
+                (node, std::iter::once(opener).chain(behind).collect())
+            })
+            .collect();
+        Some(Self { runs })
+    }
+
+    fn longest(&self) -> usize {
+        self.runs
+            .iter()
+            .map(|(_, run)| run.len())
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The escapes round `k` asks for: the `k`th bracket of each run that has one.
+    fn round(&self, k: usize) -> impl Iterator<Item = (N<'t>, usize)> + '_ {
+        self.runs
+            .iter()
+            .filter_map(move |(node, run)| run.get(k).map(|&at| (*node, at)))
+    }
+
+    /// Moves the placed escapes from those of rounds `..from` to those of rounds `..to`.
+    fn place(&self, w: &mut Writer<'t>, from: usize, to: usize) {
+        for k in to.min(from)..to.max(from) {
+            for (node, at) in self.round(k) {
+                if to > from {
+                    w.add_escape(node, at);
+                } else if let Some(offsets) = w.sp.escapes.get_mut(&id(node))
+                    && let Ok(place) = offsets.binary_search(&at)
+                {
+                    offsets.remove(place);
+                }
+            }
+        }
+    }
+
+    /// Whether the parse `failed` asks for exactly the escapes of round `k`, and adding what it asks adds nothing else.
+    fn asks_round(
+        &self,
+        w: &mut Writer<'t>,
+        group: Arr<'t>,
+        failed: &Check<'t>,
+        round: &Round<'_>,
+        k: usize,
+    ) -> bool {
+        let wanted: Vec<_> = self.round(k).map(|(node, at)| (id(node), at)).collect();
+        let asked: Vec<_> = failed
+            .escapes
+            .iter()
+            .map(|(node, at)| (id(*node), *at))
+            .collect();
+        if wanted.is_empty()
+            || asked.len() != wanted.len()
+            || !asked.iter().all(|e| wanted.contains(e))
+            || !failed.forms.is_empty()
+            || !failed.retracted.is_empty()
+        {
+            return false;
+        }
+        let saved = SavedGroup::new(w, group);
+        let before = placed_escapes(w, group);
+        let _ = add_requested(w, group, failed, round.last);
+        let exact = placed_escapes(w, group) == before + wanted.len();
+        saved.restore(w, w.sp.losses.len(), group);
+        exact
+    }
+}
+
+fn placed_escapes(w: &Writer<'_>, group: Arr<'_>) -> usize {
+    let mut ids = Vec::new();
+    for node in group {
+        super::super::repair::node_ids(node, &mut ids);
+    }
+    ids.iter()
+        .filter_map(|n| w.sp.escapes.get(n))
+        .map(Vec::len)
+        .sum()
+}
+
+pub(super) enum Ahead {
+    /// The group reads back with the escapes the rounds stop at.
+    Kept,
+    /// The escapes of the rounds up to a verified one and that round's own are placed; the rounds go on from there.
+    Moved,
+    /// Nothing changed; the round adds what it asks as usual.
+    Stayed,
+    /// A trial ran out of the repair budget, which refused the group.
+    Refused,
+}
+
+/// The jump state of one kind rescue. After a jump that did not hold, the next attempts wait twice as many rounds,
+/// so a run the rounds do not walk costs a bounded share of extra parses.
+pub(super) struct Skip {
+    on: bool,
+    wait: usize,
+    backoff: usize,
+}
+
+impl Skip {
+    /// `on` where the group holds enough `[` for the reader to reach its depth cap.
+    pub(super) fn new(on: bool) -> Self {
+        Self {
+            on,
+            wait: 0,
+            backoff: 1,
+        }
+    }
+
+    /// Takes the rounds of a capped run several at once, where the round `failed` asks only for capped openers.
+    pub(super) fn ahead<'t>(
+        &mut self,
+        w: &mut Writer<'t>,
+        (doc, group, first): (N<'t>, Arr<'t>, bool),
+        round: &mut Round<'_>,
+        failed: &Check<'t>,
+    ) -> Ahead {
+        if !self.on {
+            return Ahead::Stayed;
+        }
+        if self.wait > 0 {
+            self.wait -= 1;
+            return Ahead::Stayed;
+        }
+        let Some(runs) = Runs::of(w, failed) else {
+            return Ahead::Stayed;
+        };
+        let (last, source) = (round.last, round.source);
+        let at = (doc, group, first);
+        // Rounds `..good` are placed and the parse with them asks for round `good`, as the rounds would.
+        let mut good = 0;
+        let mut step = 2;
+        let longest = runs.longest();
+        loop {
+            let to = (good + step).min(longest);
+            if to < good + 2 {
+                break;
+            }
+            runs.place(w, good, to);
+            let Some(parsed) = trial(w, at, round) else {
+                return Ahead::Refused;
+            };
+            if round.equal {
+                match settle(w, at, round, &runs, good, to) {
+                    Ahead::Stayed => break,
+                    settled => return settled,
+                }
+            }
+            if runs.asks_round(w, group, &parsed, round, to) {
+                good = to;
+                step *= 2;
+                continue;
+            }
+            runs.place(w, to, good);
+            step = (to - good) / 2;
+        }
+        if good == 0 {
+            (round.last, round.source) = (last, source);
+            self.wait = self.backoff;
+            self.backoff *= 2;
+            return Ahead::Stayed;
+        }
+        // The parse with rounds `..good` asks for round `good` and nothing else.
+        runs.place(w, good, good + 1);
+        self.backoff = 1;
+        Ahead::Moved
+    }
+}
+
+/// Keeps the first round count in `good + 1..=to` that reads back, where `to` does, once a trial with it has read
+/// back. Where none does after all, the escapes go back to rounds `..good`.
+fn settle<'t>(
+    w: &mut Writer<'t>,
+    at: (N<'t>, Arr<'t>, bool),
+    round: &mut Round<'_>,
+    runs: &Runs<'t>,
+    good: usize,
+    to: usize,
+) -> Ahead {
+    let Some(keep) = first_read_back(w, at, round, runs, good, to) else {
+        return Ahead::Refused;
+    };
+    for count in [keep, to] {
+        runs.place(w, to, count);
+        if trial(w, at, round).is_none() {
+            return Ahead::Refused;
+        }
+        if round.equal {
+            return Ahead::Kept;
+        }
+        runs.place(w, count, to);
+    }
+    runs.place(w, to, good);
+    Ahead::Stayed
+}
+
+/// Writes the group with the placed escapes and compares its parse; `None` where it may not be parsed. Whether it
+/// reads back is `round.equal`.
+fn trial<'t>(
+    w: &mut Writer<'t>,
+    (doc, group, first): (N<'t>, Arr<'t>, bool),
+    round: &mut Round<'_>,
+) -> Option<Check<'t>> {
+    reset_lines(w);
+    blocks::write_blocks(w, group, "", 0, false);
+    if !may_parse(w, group, first) {
+        round.equal = false;
+        return None;
+    }
+    round.rescue = true;
+    let parsed = compare_group(w, doc, group, first, round);
+    round.rescue = false;
+    Some(parsed)
+}
+
+/// The first round count in `good + 1..=to` with which the group reads back, where `to` does and `good` does not;
+/// the escapes of rounds `..to` are placed on entry and on return. `None` where a trial ran out of the budget.
+fn first_read_back<'t>(
+    w: &mut Writer<'t>,
+    at: (N<'t>, Arr<'t>, bool),
+    round: &mut Round<'_>,
+    runs: &Runs<'t>,
+    good: usize,
+    to: usize,
+) -> Option<usize> {
+    let (mut low, mut high, mut placed) = (good + 1, to, to);
+    while low < high {
+        let middle = low + (high - low) / 2;
+        runs.place(w, placed, middle);
+        placed = middle;
+        trial(w, at, round)?;
+        if round.equal {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    runs.place(w, placed, to);
+    Some(high)
+}

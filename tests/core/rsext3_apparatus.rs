@@ -1,10 +1,10 @@
-use carve::api::{Carve, Options, extensions};
+use carve::api::{Carve, RenderOptions, extensions};
 
 fn html(input: &str, bundle: extensions::Bundle) -> String {
     let mut host = Carve::new();
     host.register(bundle).unwrap();
     let result = host
-        .render_with_diagnostics(input, &Options::default())
+        .render_with_diagnostics(input, &RenderOptions::default())
         .unwrap();
     assert!(
         result
@@ -94,19 +94,25 @@ fn standard_cite_and_references_share_the_registered_claim() {
     for cite_first in [true, false] {
         let mut host = Carve::new();
         if cite_first {
-            host.enable_standard("carve.cite", carve::api::StandardOptions::new())
-                .unwrap();
+            host.enable_standard(
+                "carve.cite".parse().expect("standard extension name"),
+                carve::api::StandardOptions::new(),
+            )
+            .unwrap();
         }
         host.register(extensions::citations(
             extensions::CitationsOptions::default(),
         ))
         .unwrap();
         if !cite_first {
-            host.enable_standard("carve.cite", carve::api::StandardOptions::new())
-                .unwrap();
+            host.enable_standard(
+                "carve.cite".parse().expect("standard extension name"),
+                carve::api::StandardOptions::new(),
+            )
+            .unwrap();
         }
         let result = host
-            .render_with_diagnostics(source, &Options::default())
+            .render_with_diagnostics(source, &RenderOptions::default())
             .unwrap();
         assert!(
             result
@@ -145,7 +151,7 @@ fn all_three_bundles_share_a_document() {
         extensions::CitationsOptions::default(),
     ))
     .unwrap();
-    let out = host.render(source, &Options::default()).unwrap();
+    let out = host.render(source, &RenderOptions::default()).unwrap();
     assert!(
         out.contains("[<a href=\"#ref-doe\" data-cite-key=\"doe\">1</a>, p. 4]"),
         "{out}"
@@ -215,15 +221,18 @@ const DOE: &str = "See :cite[doe].\n\n::: bibliography\n:: [doe]{author=\"Doe\" 
 fn standard_cite_renderer_takes_the_host_mode() {
     let render = |mode: &str| {
         let mut host = Carve::new();
-        let mode = carve::api::extensions::CitationMode::from_name(mode).unwrap();
+        let mode = mode
+            .parse::<carve::api::extensions::CitationMode>()
+            .ok()
+            .unwrap();
         host.enable_standard(
-            "carve.cite",
+            "carve.cite".parse().expect("standard extension name"),
             carve::api::StandardOptions::new()
                 .with_renderer(true)
                 .with_citation_mode(mode),
         )
         .unwrap();
-        host.render(DOE, &Options::default()).unwrap()
+        host.render(DOE, &RenderOptions::default()).unwrap()
     };
     let numbered = [
         "<p>See [<a href=\"#ref-doe\" data-cite-key=\"doe\">1</a>].</p>",
@@ -237,12 +246,14 @@ fn standard_cite_renderer_takes_the_host_mode() {
     assert_eq!(render("numbered").trim_end(), numbered);
     let mut host = Carve::new();
     host.enable_standard(
-        "carve.cite",
+        "carve.cite".parse().expect("standard extension name"),
         carve::api::StandardOptions::new().with_renderer(true),
     )
     .unwrap();
     assert_eq!(
-        host.render(DOE, &Options::default()).unwrap().trim_end(),
+        host.render(DOE, &RenderOptions::default())
+            .unwrap()
+            .trim_end(),
         numbered
     );
     assert_eq!(
@@ -258,7 +269,9 @@ fn standard_cite_renderer_takes_the_host_mode() {
         .join("\n")
     );
     assert_eq!(
-        carve::api::extensions::CitationMode::from_name("other"),
+        ("other")
+            .parse::<carve::api::extensions::CitationMode>()
+            .ok(),
         None
     );
 }
@@ -313,10 +326,13 @@ fn bundle_member_beside_its_bundle_registers_once() {
         for order in [names, [names[1], names[0]]] {
             let mut host = Carve::new();
             for name in order {
-                host.enable_standard(name, carve::api::StandardOptions::new().with_renderer(true))
-                    .unwrap();
+                host.enable_standard(
+                    name.parse().expect("standard extension name"),
+                    carve::api::StandardOptions::new().with_renderer(true),
+                )
+                .unwrap();
             }
-            let out = host.render(source, &Options::default()).unwrap();
+            let out = host.render(source, &RenderOptions::default()).unwrap();
             assert!(out.contains(piece), "{order:?}: {out}");
         }
     }
@@ -326,15 +342,18 @@ fn bundle_member_beside_its_bundle_registers_once() {
 fn a_member_keeps_the_renderer_its_own_name_asks_for() {
     let source = "See :term[API].\n\n::: glossary\n:: API\n: An interface.\n:::\n";
     let mut host = Carve::new();
-    host.enable_standard("carve.glossary", carve::api::StandardOptions::new())
-        .unwrap();
-    let plain = host.render(source, &Options::default()).unwrap();
     host.enable_standard(
-        "carve.term",
+        "carve.glossary".parse().expect("standard extension name"),
+        carve::api::StandardOptions::new(),
+    )
+    .unwrap();
+    let plain = host.render(source, &RenderOptions::default()).unwrap();
+    host.enable_standard(
+        "carve.term".parse().expect("standard extension name"),
         carve::api::StandardOptions::new().with_renderer(true),
     )
     .unwrap();
-    let out = host.render(source, &Options::default()).unwrap();
+    let out = host.render(source, &RenderOptions::default()).unwrap();
     assert_ne!(plain, out);
     assert!(
         out.contains("<a href=\"#gloss-API\" class=\"term\">API</a>"),
@@ -347,14 +366,14 @@ fn only_a_member_another_standard_name_brought_is_shared() {
     let mut twice = Carve::new();
     twice
         .enable_standard(
-            "carve.term",
+            "carve.term".parse().expect("standard extension name"),
             carve::api::StandardOptions::new().with_renderer(true),
         )
         .unwrap();
     assert!(
         twice
             .enable_standard(
-                "carve.term",
+                "carve.term".parse().expect("standard extension name"),
                 carve::api::StandardOptions::new().with_renderer(true)
             )
             .is_err()
@@ -366,20 +385,20 @@ fn only_a_member_another_standard_name_brought_is_shared() {
         let mut shared = Carve::new();
         shared
             .enable_standard(
-                bundle,
+                bundle.parse().expect("standard extension name"),
                 carve::api::StandardOptions::new().with_renderer(true),
             )
             .unwrap();
         shared
             .enable_standard(
-                member,
+                member.parse().expect("standard extension name"),
                 carve::api::StandardOptions::new().with_renderer(true),
             )
             .unwrap();
         assert!(
             shared
                 .enable_standard(
-                    member,
+                    member.parse().expect("standard extension name"),
                     carve::api::StandardOptions::new().with_renderer(true)
                 )
                 .is_err(),
@@ -393,7 +412,7 @@ fn only_a_member_another_standard_name_brought_is_shared() {
     assert!(
         custom
             .enable_standard(
-                "carve.term",
+                "carve.term".parse().expect("standard extension name"),
                 carve::api::StandardOptions::new().with_renderer(true)
             )
             .is_err()

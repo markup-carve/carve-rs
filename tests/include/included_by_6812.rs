@@ -14,11 +14,12 @@ fn includes(files: &[(&str, &str)], top: Option<&str>) -> Includes {
         .map(|(name, text)| ((*name).to_string(), text.as_bytes().to_vec()))
         .collect();
     let mut includes = Includes::new(Arc::new(move |request: &Request<'_>| {
-        sources
+        (sources
             .get(request.path)
             .cloned()
             .map(|bytes| (bytes, request.path.to_string()))
-            .ok_or(Cause::NotFound)
+            .ok_or(Cause::NotFound))
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     }));
     includes.file = top.map(str::to_string);
     includes
@@ -182,7 +183,7 @@ fn a_heading_clamp_carries_the_include_that_shifted_it() {
 #[test]
 fn an_export_loss_in_an_included_file_carries_the_chain() {
     let options = {
-        let mut value = api::Options::default();
+        let mut value = api::RenderOptions::default();
         value.includes = Some(includes(
             &[
                 ("n.crv", "{{ m.crv }}\n"),
@@ -192,7 +193,7 @@ fn an_export_loss_in_an_included_file_carries_the_chain() {
         ));
         value
     };
-    let tree = api::parse("top\n\n{{ n.crv }}\n", &options).unwrap();
+    let tree = api::parse("top\n\n{{ n.crv }}\n", &options.parse_options()).unwrap();
     let written =
         carve::export::to_markdown(&tree, &carve::export::ExportOptions::default()).unwrap();
     let entry = written

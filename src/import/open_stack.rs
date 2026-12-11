@@ -168,6 +168,20 @@ impl OpenStack {
         self.items.extend_from_slice(added);
     }
 
+    /// The open element on top, read without dropping closed entries.
+    pub(crate) fn peek(&self) -> Option<Id> {
+        self.items
+            .iter()
+            .rev()
+            .copied()
+            .find(|&id| self.contains(id))
+    }
+
+    /// Whether nothing was popped since the last [`Self::take_popped`].
+    pub(crate) fn none_popped(&self) -> bool {
+        self.popped.is_empty()
+    }
+
     pub(crate) fn bottom(&self) -> Option<Id> {
         self.items.iter().copied().find(|&id| self.contains(id))
     }
@@ -190,6 +204,13 @@ impl OpenStack {
 
     pub(crate) fn take_popped(&mut self) -> Vec<Id> {
         std::mem::take(&mut self.popped)
+    }
+
+    /// Returns the emptied buffer [`Self::take_popped`] handed out, so the next token reuses it.
+    pub(crate) fn give_back(&mut self, emptied: Vec<Id>) {
+        if self.popped.is_empty() && self.popped.capacity() < emptied.capacity() {
+            self.popped = emptied;
+        }
     }
 }
 

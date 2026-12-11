@@ -234,7 +234,7 @@ impl Summary {
         self.changes.push(TreeChange {
             kind,
             path,
-            node_type: Self::node_type(value, true).map(str::to_owned),
+            node_type: Self::node_type(value, true).and_then(|name| name.parse().ok()),
             before_path: None,
             after_path: None,
             field: None,
@@ -247,7 +247,7 @@ impl Summary {
             path: to.clone(),
             node_type: node_type
                 .or_else(|| Self::node_type(value, true))
-                .map(str::to_owned),
+                .and_then(|name| name.parse().ok()),
             before_path: Some(from),
             after_path: Some(to),
             field: None,
@@ -434,7 +434,7 @@ impl Summary {
         self.changes.push(TreeChange {
             kind: TreeChangeKind::Changed,
             path: path.to_owned(),
-            node_type: node_type.map(str::to_owned),
+            node_type: node_type.and_then(|name| name.parse().ok()),
             before_path: None,
             after_path: None,
             field: Some(key.to_owned()),

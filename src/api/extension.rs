@@ -2,7 +2,7 @@
 //! registers an [`Extension`]: its declaration, a renderer per render channel
 //! (C2-X-052) and an optional document transform (C2-X-053).
 
-use super::{Entry, Error, Options, Tree};
+use super::{Entry, Error, RenderOptions, Tree};
 use crate::html::Hooked;
 use crate::options::Mode;
 use serde_json::Value;
@@ -11,7 +11,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 /// An extension declaration (C2-A-017).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct ExtensionDeclaration {
     /// The qualified name (C2-A-123).
@@ -76,11 +77,52 @@ pub trait Renderer: Send + Sync {
     /// Any error; the engine writes the fallback and reports
     /// `extension-renderer-failed` (C2-X-050), as it does for output that
     /// fails the check.
-    fn render(
+    fn render(&self, node: &super::ast::Node, cx: &RenderContext<'_>) -> Result<Output, Error>;
+}
+
+/// The renderer a registration holds: host code, which receives the owned
+/// node, or a standard renderer, which reads the arena node in place.
+pub(crate) trait ArenaRenderer: Send + Sync {
+    fn render_arena(
         &self,
-        node: &super::ast::ArenaNode<'_>,
+        node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
         cx: &RenderContext<'_>,
     ) -> Result<Output, Error>;
+
+    fn render_owned(
+        &self,
+        node: &crate::ast::owned::Node,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        let arena = crate::Arena::new();
+        let origin = crate::html::NodeOrigin {
+            arena: Some(&arena),
+            ..Default::default()
+        };
+        self.render_arena(&node.in_arena(&arena), &origin, cx)
+    }
+}
+
+struct HostRenderer(Box<dyn Renderer>);
+
+impl ArenaRenderer for HostRenderer {
+    fn render_arena(
+        &self,
+        node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        self.0.render(&origin.node(node), cx)
+    }
+
+    fn render_owned(
+        &self,
+        node: &crate::ast::owned::Node,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        self.0.render(node, cx)
+    }
 }
 
 /// The standard renderers, engine code that writes its HTML through the
@@ -90,17 +132,18 @@ pub(crate) trait JsonRenderer: Send + Sync {
 
     fn render_typed(
         &self,
-        _node: &super::ast::ArenaNode<'_>,
+        _node: &crate::ast::Node<'_>,
         _cx: &RenderContext<'_>,
     ) -> Option<Result<String, Error>> {
         None
     }
 }
 
-impl<T: JsonRenderer> Renderer for T {
-    fn render(
+impl<T: JsonRenderer> ArenaRenderer for T {
+    fn render_arena(
         &self,
-        node: &super::ast::ArenaNode<'_>,
+        node: &crate::ast::Node<'_>,
+        _origin: &crate::html::NodeOrigin<'_, '_>,
         cx: &RenderContext<'_>,
     ) -> Result<Output, Error> {
         if let Some(result) = JsonRenderer::render_typed(self, node, cx) {
@@ -164,7 +207,7 @@ pub(crate) enum TransformSlot {
 impl TransformSlot {
     fn transform(&self, view: Tree) -> Result<Tree, Error> {
         match self {
-            Self::Host(t) => t.transform(view),
+            Self::Host(t) => crate::resolve::fragment::suspended(|| t.transform(view)),
             Self::Engine(t) => t.transform(view),
         }
     }
@@ -182,7 +225,7 @@ impl TransformSlot {
 #[non_exhaustive]
 pub struct Extension {
     pub(crate) declaration: ExtensionDeclaration,
-    pub(crate) renderers: Vec<(Channel, Box<dyn Renderer>)>,
+    pub(crate) renderers: Vec<(Channel, Box<dyn ArenaRenderer>)>,
     pub(crate) transform: Option<TransformSlot>,
     pub(crate) trusted_raw: bool,
 }
@@ -203,7 +246,8 @@ impl Extension {
     /// fails at registration.
     #[must_use]
     pub fn with_renderer(mut self, channel: Channel, renderer: impl Renderer + 'static) -> Self {
-        self.renderers.push((channel, Box::new(renderer)));
+        self.renderers
+            .push((channel, Box::new(HostRenderer(Box::new(renderer)))));
         self
     }
 
@@ -279,6 +323,41 @@ impl Registry {
             .iter()
             .find(|e| e.declaration.name == name)
             .map(|e| e.declaration.clone())
+    }
+
+    /// The extensions with a renderer in the channel of `opts.mode`, the
+    /// standard renderers of `standard` among them, and the extension axes
+    /// the profile admits (C2-X-032, C2-H-163).
+    pub(crate) fn rendered_in(
+        &self,
+        opts: &RenderOptions,
+        standard: super::standard::Standard,
+    ) -> crate::resolve::view::Renderers {
+        let channel = Channel::of(opts.mode);
+        let mut names: Vec<(String, String)> = self
+            .list
+            .iter()
+            .filter(|e| e.renderers.iter().any(|(c, _)| *c == channel))
+            .map(|e| (e.declaration.name.clone(), e.declaration.version.clone()))
+            .collect();
+        let standard_names = [
+            ("carve.tabs", standard.tabs_renderer),
+            ("carve.imgFence.img", standard.renders("carve.imgFence.img")),
+            (
+                "carve.imgFence.image",
+                standard.renders("carve.imgFence.image"),
+            ),
+        ];
+        for (name, on) in standard_names {
+            if on {
+                names.push((name.to_string(), "1".to_string()));
+            }
+        }
+        crate::resolve::view::Renderers {
+            names,
+            block: crate::html::profile::admits(opts.profile, "block_extension", true),
+            inline: crate::html::profile::admits(opts.profile, "inline_extension", false),
+        }
     }
 
     /// Whether the extension of this name and version has a renderer.
@@ -509,7 +588,7 @@ pub(crate) struct Host<'a> {
     standard: super::standard::Standard,
     fields: &'a super::extensions::HostFields,
     quotes: Option<crate::resolve::plain::QuoteGlyphs>,
-    opts: &'a Options,
+    opts: &'a RenderOptions,
     failed: RefCell<Vec<String>>,
     /// Read from the resolved view on the first control id the render takes.
     ids: RefCell<Option<super::standard::UsedIds>>,
@@ -524,7 +603,7 @@ impl<'a> Host<'a> {
         registry: &'a Registry,
         standard: super::standard::Standard,
         fields: &'a super::extensions::HostFields,
-        opts: &'a Options,
+        opts: &'a RenderOptions,
         used_ids: &'a dyn Fn() -> super::standard::UsedIds,
         declared: Option<&'a Value>,
         escape_opaque: bool,
@@ -605,6 +684,7 @@ impl<'a> Host<'a> {
         let files = crate::resolve_kept(&mut doc, self.opts, &arena);
         crate::html::render_body_parts(
             &doc,
+            &arena,
             self.opts,
             files.as_ref(),
             Some(self),
@@ -618,7 +698,7 @@ impl<'a> Host<'a> {
 impl Host<'_> {
     /// The renderer of the selected channel for an extension node, with its
     /// registration's `trusted_raw`.
-    fn renderer(&self, name: &str, version: Option<&str>) -> Option<(&dyn Renderer, bool)> {
+    fn renderer(&self, name: &str, version: Option<&str>) -> Option<(&dyn ArenaRenderer, bool)> {
         let channel = Channel::of(self.opts.mode);
         self.registry
             .list

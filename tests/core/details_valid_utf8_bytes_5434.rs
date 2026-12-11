@@ -1,4 +1,4 @@
-use carve::api::{Carve, Options, extensions};
+use carve::api::{Carve, RenderOptions, extensions};
 
 #[test]
 fn valid_utf8_bytes_keep_details_output_in_render_and_format() {
@@ -12,8 +12,9 @@ fn valid_utf8_bytes_keep_details_output_in_render_and_format() {
     ];
     for input in inputs {
         assert_eq!(
-            host.render(input.as_bytes(), &Options::default()).unwrap(),
-            host.render(input, &Options::default()).unwrap(),
+            host.render(input.as_bytes(), &RenderOptions::default())
+                .unwrap(),
+            host.render(input, &RenderOptions::default()).unwrap(),
             "{input}"
         );
         assert_eq!(
@@ -33,7 +34,8 @@ fn byte_render_resolves_references_before_claiming_details() {
         .unwrap();
     let source = b"[x]: /link\n\n::: details \"[ref][x]\"\nBody\n:::\n";
     assert_eq!(
-        host.render(source.as_slice(), &Options::default()).unwrap(),
+        host.render(source.as_slice(), &RenderOptions::default())
+            .unwrap(),
         "<details>\n  <summary><a href=\"/link\">ref</a></summary>\n  <p>Body</p>\n</details>"
     );
 }
@@ -46,7 +48,7 @@ fn includes_enabled_text_resolves_references_before_claiming_details() {
     let resolver =
         std::sync::Arc::new(|_: &carve::include::Request<'_>| Err(carve::include::Cause::NotFound));
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.includes = Some(carve::include::Includes::new(resolver));
         value
     };

@@ -1,6 +1,6 @@
 //! Public tree reader calls with host extension declarations.
 
-use super::{Error, Tree, Value, deep_json, extension};
+use super::{AnnotationRanges, Error, Tree, Value, deep_json, extension};
 
 /// The reader settings every tree call takes (C2-T-005, C2-A-203):
 /// declarations of host extensions and an optional annotation sidecar.
@@ -8,9 +8,33 @@ use super::{Error, Tree, Value, deep_json, extension};
 #[non_exhaustive]
 pub struct TreeReadOptions<'a> {
     /// Annotation ranges to check against this tree.
-    pub annotations: Option<&'a Value>,
+    pub annotations: Option<&'a AnnotationRanges>,
     /// Host extension declarations accepted by this reader.
     pub extensions: &'a [extension::ExtensionDeclaration],
+}
+
+impl Tree {
+    /// A tree from an owned AST a host built or edited, through the same
+    /// reader checks as [`decode_tree`] (C2-A-188).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Tree`] for a tree, declaration or sidecar the reader refuses.
+    pub fn try_from_document(
+        document: &crate::ast::owned::Document,
+        options: &TreeReadOptions<'_>,
+    ) -> Result<Tree, Error> {
+        let mut value = crate::ast::owned::to_value(document)
+            .map_err(|e| crate::reader::TreeError::json(e.to_string()))?;
+        if let Some(map) = value.as_object_mut() {
+            map.insert("type".into(), "document".into());
+        }
+        let mut read =
+            decode_tree(&crate::tree_number::to_string(&value), options)?.into_document();
+        // The reader caps `srcByteLength` at the JSON length; the document keeps its own.
+        read.src_byte_length = document.src_byte_length;
+        Tree::from_owned(read, None)
+    }
 }
 
 /// `decodeTree`: reads the JSON text of a tree or envelope (C2-A-188) and
@@ -24,7 +48,7 @@ pub fn decode_tree(json: &str, options: &TreeReadOptions<'_>) -> Result<Tree, Er
     if let Some(annotations) = options.annotations {
         let root: Value = deep_json(tree.json())
             .map_err(|e: serde_json::Error| crate::reader::TreeError::json(e.to_string()))?;
-        crate::reader::check_annotations(&root, annotations, options.extensions)?;
+        check_typed_annotations(&root, annotations, options.extensions)?;
     }
     Ok(tree)
 }
@@ -40,7 +64,18 @@ pub fn validate_tree(tree: &Tree, options: &TreeReadOptions<'_>) -> Result<(), E
     if let Some(annotations) = options.annotations {
         let root: Value = deep_json(tree.json())
             .map_err(|e: serde_json::Error| crate::reader::TreeError::json(e.to_string()))?;
-        crate::reader::check_annotations(&root, annotations, options.extensions)?;
+        check_typed_annotations(&root, annotations, options.extensions)?;
     }
     Ok(())
+}
+
+fn check_typed_annotations(
+    root: &Value,
+    annotations: &AnnotationRanges,
+    extensions: &[extension::ExtensionDeclaration],
+) -> Result<(), Error> {
+    let wire = annotations.to_value();
+    let result = crate::reader::check_annotations(root, &wire, extensions);
+    super::json_payload::drop_value_iteratively(wire);
+    result.map_err(Into::into)
 }

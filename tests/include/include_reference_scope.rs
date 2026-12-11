@@ -1,16 +1,17 @@
 //! Lint resolves references of an included file against the including files (C2-N-054, C2-N-055).
 use carve::include::{Cause, Includes, Request};
 use carve::lint::{LintOptions, lint};
-use carve::options::Options;
+use carve::options::RenderOptions;
 use std::sync::Arc;
 
 fn options(files: &'static [(&'static str, &'static str)]) -> LintOptions {
     let resolver = Arc::new(move |request: &Request<'_>| {
-        files
+        (files
             .iter()
             .find(|(name, _)| *name == request.path)
             .map(|(name, text)| (text.as_bytes().to_vec(), (*name).into()))
-            .ok_or(Cause::NotFound)
+            .ok_or(Cause::NotFound))
+        .map(|(text, id): (Vec<u8>, String)| carve::api::IncludeAnswer::new(text, id))
     });
     {
         let mut value = LintOptions::default();
@@ -101,7 +102,7 @@ fn html_uses_each_references_file_definition() {
         "Child [c][k] and ![alt][k].\n\n[k]: /child \"Child title\" {.child}\n",
     )];
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.includes = options(files).includes;
         value
     };

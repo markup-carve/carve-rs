@@ -1,7 +1,7 @@
 //! C2-W-144: the formatter keeps a next-line control comment directly above
 //! the line it suppresses (C2-B-216).
 
-use carve::api::{self, Carve, EncodeOptions, LintOptions, Options, WriteOptions};
+use carve::api::{self, Carve, EncodeOptions, LintOptions, ParseOptions, WriteOptions};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -16,7 +16,7 @@ fn format(src: &str) -> String {
 
 /// The tree of `src` without positions, as C2-A-161 compares it.
 fn bare_tree(src: &str) -> Value {
-    let tree = api::parse(src, &Options::default()).unwrap_or_else(|e| panic!("{src:?}: {e}"));
+    let tree = api::parse(src, &ParseOptions::default()).unwrap_or_else(|e| panic!("{src:?}: {e}"));
     let mut v: Value = serde_json::from_str(&api::encode_tree_with(&tree, {
         let mut value = EncodeOptions::default();
         value.positions = false;
@@ -108,7 +108,7 @@ fn a_supplied_tree_has_the_comment_directly_above_the_next_block() {
     let c = CONTROL;
     let tree = api::parse(
         format!("x\n\n{c}\n\n## See [a]()\n").as_str(),
-        &Options::default(),
+        &ParseOptions::default(),
     )
     .unwrap();
     let written = Carve::new().write(&tree, &WriteOptions::default()).unwrap();
@@ -200,7 +200,7 @@ fn a_comment_that_only_holds_the_keyword_later_is_no_control() {
 #[test]
 fn a_base64_layout_counts_as_no_source() {
     let bytes: &[u8] = b"x\n\n%% carve-lint-disable-next-line\n## H \xff\n";
-    let parsed = api::parse_with_layout(bytes, &Options::default()).unwrap();
+    let parsed = api::parse_with_layout(bytes, &ParseOptions::default()).unwrap();
     assert_eq!(parsed.layout.as_value()["encoding"], "base64");
     let opts = {
         let mut value = WriteOptions::default();

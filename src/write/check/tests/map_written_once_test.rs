@@ -6,8 +6,8 @@ use super::*;
 fn map_writes(depth: usize) -> usize {
     let src = format!("{}a{}\n", "{^".repeat(depth), "^}".repeat(depth));
     let arena = crate::Arena::for_input(&src);
-    let doc =
-        crate::parse_resolved_in(&src, &crate::Options::default(), &arena).unwrap_or_default();
+    let doc = crate::parse_resolved_in(&src, &crate::RenderOptions::default(), &arena)
+        .unwrap_or_default();
     let pool = Pool::new();
     let mut w = Writer::new(&pool, false);
     let para = children(V::Doc(&doc)).iter().next().unwrap_or(V::Doc(&doc));

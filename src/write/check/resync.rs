@@ -5,7 +5,8 @@ use super::super::node::{
 };
 use super::super::state::Writer;
 use super::{
-    Check, Cursor, ParsedInlines, compare_written, escape_at, has_no_spelling, with_lost_content,
+    Check, Cursor, ParsedInlines, ParsedSpan, compare_written, escape_at, has_no_spelling,
+    with_lost_content,
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -279,7 +280,7 @@ pub(super) fn resync_next_line<'t>(
 
 /// The line endings the writer spells for the tree node `n`, as the parse of the written text counts them with
 /// `source_newlines`: also those of fields such as a verbatim reference key or an image alt (C2-W-075).
-fn written_newlines<'t>(w: &mut Writer<'t>, flags: u32, n: N<'t>) -> usize {
+pub(super) fn written_newlines<'t>(w: &mut Writer<'t>, flags: u32, n: N<'t>) -> usize {
     if kind(n) == NodeKind::Text || is_break(Some(n)) {
         return newlines(n);
     }
@@ -344,6 +345,7 @@ pub(super) fn compare_inlines<'t>(
 ) {
     let outer_parsed = c.inline_context.parsed;
     let outer_text_note_in_list = c.inline_context.text_note_in_list;
+    let outer_lines = std::mem::replace(&mut c.parsed_lines, ParsedSpan::of(as_));
     c.inline_context.parsed = ParsedInlines::of(as_);
     c.inline_context.text_note_in_list = written.iter().any(|node| {
         (kind(*node) == NodeKind::Text && text(*node).contains("^["))
@@ -356,6 +358,7 @@ pub(super) fn compare_inlines<'t>(
         compare_written(w, c, written, as_, owner);
         c.inline_context.parsed = outer_parsed;
         c.inline_context.text_note_in_list = outer_text_note_in_list;
+        c.parsed_lines = outer_lines;
         return;
     }
     let es = with_lost_content(w, written);
@@ -375,4 +378,5 @@ pub(super) fn compare_inlines<'t>(
     }
     c.inline_context.parsed = outer_parsed;
     c.inline_context.text_note_in_list = outer_text_note_in_list;
+    c.parsed_lines = outer_lines;
 }

@@ -15,6 +15,8 @@ fn import(source: &str) -> String {
 
 const CASES: &[(&str, &str)] = &[
     ("www.@", "[www.@](http://www.@)\n"),
+    ("_foo@bar.com._", "[_foo@bar.com](mailto:_foo@bar.com)._\n"),
+    ("_foo@bar.com_", "/[foo@bar.com](mailto:foo@bar.com)/\n"),
     ("www. x", "[www](http://www). x\n"),
     ("a www.", "a www.\n"),
     ("\\_bar@x.com\n", "[_bar@x.com](mailto:_bar@x.com)\n"),

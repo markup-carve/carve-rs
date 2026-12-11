@@ -1,4 +1,4 @@
-use super::{Carve, Options, parse};
+use super::{Carve, ParseOptions, parse};
 use serde_json::Value;
 
 fn inputs() -> Vec<String> {
@@ -30,32 +30,34 @@ fn inputs() -> Vec<String> {
 }
 
 fn hosts() -> Vec<Carve> {
+    use crate::api::StandardExtension;
     let all = [
-        "carve.cite",
-        "carve.codeGroup",
-        "carve.details",
-        "carve.fencedRender.mermaid",
-        "carve.imgFence.image",
-        "carve.imgFence.img",
-        "carve.mathBlock",
-        "carve.spoiler",
-        "carve.spoilerBlock",
-        "carve.tabs",
-        "carve.wiki",
+        StandardExtension::Cite,
+        StandardExtension::CodeGroup,
+        StandardExtension::Details,
+        StandardExtension::FencedRenderMermaid,
+        StandardExtension::ImgFenceImage,
+        StandardExtension::ImgFenceImg,
+        StandardExtension::MathBlock,
+        StandardExtension::Spoiler,
+        StandardExtension::SpoilerBlock,
+        StandardExtension::Tabs,
+        StandardExtension::Wiki,
     ];
     let mut hosts = vec![Carve::new()];
     let mut every = Carve::new();
-    for name in all {
+    for standard in &all {
+        let name = standard.as_str();
         let _ = every.enable_standard(
-            name,
+            *standard,
             crate::api::StandardOptions::new().with_renderer(name != "carve.cite"),
         );
     }
     hosts.push(every);
-    for name in all {
+    for standard in &all {
         let mut one = Carve::new();
         if one
-            .enable_standard(name, crate::api::StandardOptions::new())
+            .enable_standard(*standard, crate::api::StandardOptions::new())
             .is_ok()
         {
             hosts.push(one);
@@ -69,7 +71,7 @@ fn the_tree_walk_agrees_with_the_wire_form_scan() {
     let hosts = hosts();
     let mut checked = 0;
     for input in inputs() {
-        let Ok(tree) = parse(input.as_str(), &Options::default()) else {
+        let Ok(tree) = parse(input.as_str(), &ParseOptions::default()) else {
             continue;
         };
         for host in &hosts {

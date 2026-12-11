@@ -1,20 +1,16 @@
 //! Render losses of structured renderer output (C2-X-085): authored
 //! attributes and content nodes report as they do in the core.
 use carve::api::{
-    self, Carve, Channel, Element, Error, Extension, ExtensionDeclaration, Options, Output,
-    RenderContext, Renderer,
+    self, Carve, Channel, Element, Error, Extension, ExtensionDeclaration, Output, RenderContext,
+    RenderOptions, Renderer,
 };
 use serde_json::json;
 
 struct Wrap;
 
 impl Renderer for Wrap {
-    fn render(
-        &self,
-        node: &api::ast::ArenaNode<'_>,
-        cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
-        let api::ast::ArenaNode::BlockExtension(ext) = node else {
+    fn render(&self, node: &api::ast::Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let api::ast::Node::BlockExtension(ext) = node else {
             return Err(Error::option("wrap", "not a block extension"));
         };
         Ok(Element::new("div")
@@ -24,7 +20,7 @@ impl Renderer for Wrap {
     }
 }
 
-fn rendered(node: &serde_json::Value) -> api::Rendered {
+fn rendered(node: &serde_json::Value) -> api::RenderResult {
     let mut host = Carve::new();
     host.register_extension(
         Extension::new(ExtensionDeclaration::new("ex.wrap", "1"))
@@ -39,11 +35,11 @@ fn rendered(node: &serde_json::Value) -> api::Rendered {
         &api::TreeReadOptions::default(),
     )
     .unwrap();
-    host.render_tree_with_diagnostics(&tree, &Options::default())
+    host.render_tree_with_diagnostics(&tree, &RenderOptions::default())
         .unwrap()
 }
 
-fn denied(r: &api::Rendered) -> usize {
+fn denied(r: &api::RenderResult) -> usize {
     r.diagnostics
         .iter()
         .filter(|d| d.code == "destination-denied")
@@ -78,7 +74,7 @@ fn an_authored_attribute_inside_content_reports_as_in_the_core() {
     let para = json!({"type": "paragraph", "children": [{"type": "span",
         "attrs": {"keyValues": [["cite", "https://x.org"]]},
         "children": [{"type": "text", "value": "s"}]}]});
-    let mut opts = Options::default();
+    let mut opts = RenderOptions::default();
     opts.url_policy = carve::options::UrlPolicy::Allow(vec!["mailto".into()]);
     let core = api::decode_tree(
         &json!({"type": "document", "astVersion": "3.0", "children": [para.clone()]}).to_string(),
@@ -117,11 +113,7 @@ fn an_authored_attribute_inside_content_reports_as_in_the_core() {
 fn a_text_attribute_of_the_output_is_not_tested() {
     struct Label;
     impl Renderer for Label {
-        fn render(
-            &self,
-            _: &api::ast::ArenaNode<'_>,
-            _: &RenderContext<'_>,
-        ) -> Result<Output, Error> {
+        fn render(&self, _: &api::ast::Node, _: &RenderContext<'_>) -> Result<Output, Error> {
             Ok(Element::new("span")
                 .with_attribute("aria-label", "javascript: a tutorial")
                 .into())
@@ -143,7 +135,7 @@ fn a_text_attribute_of_the_output_is_not_tested() {
     )
     .unwrap();
     let r = host
-        .render_tree_with_diagnostics(&tree, &Options::default())
+        .render_tree_with_diagnostics(&tree, &RenderOptions::default())
         .unwrap();
     assert_eq!(
         r.html,
@@ -165,11 +157,7 @@ fn repeated_classes_are_written_once() {
 fn content_indented_past_the_output_bound_fails_the_check() {
     struct Deep(Output);
     impl Renderer for Deep {
-        fn render(
-            &self,
-            _: &api::ast::ArenaNode<'_>,
-            _: &RenderContext<'_>,
-        ) -> Result<Output, Error> {
+        fn render(&self, _: &api::ast::Node, _: &RenderContext<'_>) -> Result<Output, Error> {
             Ok(self.0.clone())
         }
     }
@@ -195,7 +183,7 @@ fn content_indented_past_the_output_bound_fails_the_check() {
     )
     .unwrap();
     let r = host
-        .render_tree_with_diagnostics(&tree, &Options::default())
+        .render_tree_with_diagnostics(&tree, &RenderOptions::default())
         .unwrap();
     assert_eq!(r.html, "<p>f</p>");
     assert!(

@@ -1,9 +1,9 @@
 //! carve#7892, C2-I-118: a mark read at the depth cap that can close but closes
 //! nothing inside its bracket stays a closer only; it never opens.
-use carve::Options;
+use carve::RenderOptions;
 
 fn count(source: &str, tag: &str) -> usize {
-    carve::try_render(source, &Options::default())
+    carve::try_render(source, &RenderOptions::default())
         .unwrap()
         .matches(tag)
         .count()
@@ -28,7 +28,7 @@ fn fuzz_openers_only_input() {
 #[test]
 fn capped_braced_closer_pairs_across_unclosed_brackets() {
     let source = format!("{}*}}x", "{*[".repeat(100));
-    let html = carve::try_render(&source, &Options::default()).unwrap();
+    let html = carve::try_render(&source, &RenderOptions::default()).unwrap();
     assert!(html.ends_with("<strong>[</strong>x</p>"), "{html}");
 }
 
@@ -36,6 +36,6 @@ fn capped_braced_closer_pairs_across_unclosed_brackets() {
 fn capped_closer_pairs_behind_a_brace_in_a_later_bracket() {
     // The bracket `[{]` forms nothing, so the capped star closes the strong across it.
     let source = format!("*x{}*[{{]", "[".repeat(199));
-    let html = carve::try_render(&source, &Options::default()).unwrap();
+    let html = carve::try_render(&source, &RenderOptions::default()).unwrap();
     assert!(html.starts_with("<p><strong>x"), "{html}");
 }

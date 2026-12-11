@@ -3,13 +3,14 @@
 
 use carve::api::{
     self, Error, ErrorCategory, ImportFormat, ImportLimitOption, ImportOptions, LayoutErrorReason,
-    Options, PatchErrorReason, Profile, SourcePatchErrorReason, TreeErrorReason,
+    ParseOptions, PatchErrorReason, Profile, RenderOptions, SourcePatchErrorReason,
+    TreeErrorReason,
 };
 use serde_json::json;
 
 #[test]
 fn input_error_names_its_profile_and_limit() {
-    let mut options = Options::default();
+    let mut options = RenderOptions::default();
     options.profile = Profile::Minimal;
     let err = api::render(&"a".repeat(10_001), &options).unwrap_err();
     assert!(matches!(
@@ -26,7 +27,7 @@ fn input_error_names_its_profile_and_limit() {
 
 #[test]
 fn render_error_carries_the_loss_entries() {
-    let mut options = Options::default();
+    let mut options = RenderOptions::default();
     options.strict_losses = true;
     options.profile = Profile::Minimal;
     let err = api::render("# Heading", &options).unwrap_err();
@@ -88,14 +89,11 @@ fn tree_errors_carry_a_code_beside_their_path() {
 
 #[test]
 fn patch_reasons_are_the_codes_of_c2_t_045() {
-    let tree = api::parse("a\n", &Options::default()).unwrap();
+    let tree = api::parse("a\n", &ParseOptions::default()).unwrap();
     let refused = |patch: serde_json::Value| {
-        api::apply_patch(
-            &tree,
-            &api::JsonPatch::from(patch.as_array().unwrap().clone()),
-            &api::PatchOptions::default(),
-        )
-        .unwrap_err()
+        api::JsonPatch::from_value(patch)
+            .and_then(|patch| api::apply_patch(&tree, &patch, &api::PatchOptions::default()))
+            .unwrap_err()
     };
     let err = refused(json!([{"op": "jump", "path": "/children"}]));
     assert!(matches!(
@@ -147,17 +145,17 @@ fn source_patch_reasons_follow_c2_t_068() {
         other => panic!("{other:?}"),
     };
     let two_inserts = patch(json!([
-        {"startByte": 1, "endByte": 1, "replacement": "x"},
-        {"startByte": 1, "endByte": 1, "replacement": "y"}
+        {"startOffset": 1, "endOffset": 1, "replacement": "x"},
+        {"startOffset": 1, "endOffset": 1, "replacement": "y"}
     ]));
     assert_eq!(
         reason(&two_inserts),
         (
             SourcePatchErrorReason::AmbiguousInsertion,
-            "/edits/1/startByte".to_string()
+            "/edits/1/startOffset".to_string()
         )
     );
-    let past = patch(json!([{"startByte": 0, "endByte": 9, "replacement": ""}]));
+    let past = patch(json!([{"startOffset": 0, "endOffset": 9, "replacement": ""}]));
     assert_eq!(reason(&past).0, SourcePatchErrorReason::OutOfBounds);
     let mut stale = patch(json!([]));
     stale.source_bytes = 2;
@@ -172,7 +170,7 @@ fn layout_reasons_are_the_codes_of_c2_l_058() {
     // C2-W-001: the writer reads a supplied record.
     let mut opts = api::WriteOptions::default();
     opts.layout = Some(api::SourceLayout::from(json!({"version": 99})));
-    let tree = api::parse("a\n", &carve::Options::default()).unwrap();
+    let tree = api::parse("a\n", &carve::ParseOptions::default()).unwrap();
     let err = api::Carve::new().write(&tree, &opts).unwrap_err();
     assert!(matches!(err, Error::Layout { .. }), "{err:?}");
     assert!(err.reason().is_some());

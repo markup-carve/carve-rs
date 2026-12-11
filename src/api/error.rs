@@ -3,7 +3,8 @@
 
 use super::reason::{
     ErrorCategory, ImportInputReason, ImportLimitOption, LayoutErrorReason, MergeErrorReason,
-    OptionErrorReason, PatchErrorReason, ReversiblePatchReason, SourcePatchErrorReason,
+    OptionErrorReason, PatchErrorReason, ProseMirrorErrorReason, ReversiblePatchReason,
+    SourcePatchErrorReason,
 };
 use super::{Entry, ImportFormat, TablePreservationReport};
 use crate::options::Profile;
@@ -138,6 +139,16 @@ pub enum Error {
         /// The number of further losses the cap left out.
         suppressed_diagnostics: usize,
     },
+    /// An editor document or mapping that the `ProseMirror` bridge refuses.
+    #[non_exhaustive]
+    ProseMirror {
+        /// JSON pointer into the document or mapping.
+        pointer: String,
+        /// Stable reason code.
+        reason: ProseMirrorErrorReason,
+        /// Explanation of the refusal.
+        message: String,
+    },
 }
 
 fn pointer_to(name: &str) -> String {
@@ -145,6 +156,55 @@ fn pointer_to(name: &str) -> String {
 }
 
 impl Error {
+    /// A refusal of a `ProseMirror` document node or mark.
+    #[must_use]
+    pub fn prosemirror_document(pointer: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::ProseMirror {
+            pointer: pointer.into(),
+            reason: ProseMirrorErrorReason::InvalidDocument,
+            message: message.into(),
+        }
+    }
+
+    /// A refusal of a `ProseMirror` mapping entry.
+    #[must_use]
+    pub fn prosemirror_mapping(pointer: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::ProseMirror {
+            pointer: pointer.into(),
+            reason: ProseMirrorErrorReason::InvalidMapping,
+            message: message.into(),
+        }
+    }
+
+    pub(crate) fn at_prosemirror_pointer(self, at: &str) -> Self {
+        match self {
+            Self::ProseMirror {
+                pointer,
+                reason: ProseMirrorErrorReason::InvalidDocument,
+                message,
+            } if pointer.is_empty() => Self::ProseMirror {
+                pointer: at.into(),
+                reason: ProseMirrorErrorReason::InvalidDocument,
+                message,
+            },
+            other => other,
+        }
+    }
+
+    pub(crate) fn into_prosemirror_render(self) -> Self {
+        match self {
+            Self::ProseMirror {
+                pointer,
+                reason: ProseMirrorErrorReason::InvalidDocument,
+                message,
+            } => Self::ProseMirror {
+                pointer,
+                reason: ProseMirrorErrorReason::RenderRefused,
+                message,
+            },
+            other => other,
+        }
+    }
     /// A `CarveOptionError` with `invalid-value`, for a value a host
     /// callback (a renderer, a resolver) refuses.
     #[must_use]
@@ -283,6 +343,7 @@ impl Error {
             Self::Preservation { .. } => "CarvePreservationError",
             Self::Merge { .. } => "CarveMergeError",
             Self::Export { .. } => "CarveExportError",
+            Self::ProseMirror { .. } => "CarveProseMirrorError",
         }
     }
 
@@ -291,11 +352,19 @@ impl Error {
     #[must_use]
     pub const fn category(&self) -> ErrorCategory {
         match self {
-            Self::Option { .. } => ErrorCategory::Usage,
+            Self::Option { .. }
+            | Self::ProseMirror {
+                reason: ProseMirrorErrorReason::InvalidMapping,
+                ..
+            } => ErrorCategory::Usage,
             Self::Input { .. } => ErrorCategory::InputInvalid,
-            Self::Render { .. } | Self::Export { .. } | Self::Preservation { .. } => {
-                ErrorCategory::RenderLoss
-            }
+            Self::Render { .. }
+            | Self::Export { .. }
+            | Self::Preservation { .. }
+            | Self::ProseMirror {
+                reason: ProseMirrorErrorReason::RenderRefused,
+                ..
+            } => ErrorCategory::RenderLoss,
             Self::Tree(_)
             | Self::Layout { .. }
             | Self::Patch { .. }
@@ -306,6 +375,7 @@ impl Error {
             Self::ImportInput { .. } | Self::ImportLimit { .. } => {
                 ErrorCategory::ImportInputInvalid
             }
+            Self::ProseMirror { .. } => ErrorCategory::ImportInputInvalid,
         }
     }
 
@@ -319,6 +389,7 @@ impl Error {
             | Self::ReversiblePatch { path, .. }
             | Self::SourcePatch { path, .. }
             | Self::Layout { path, .. } => Some(path),
+            Self::ProseMirror { pointer, .. } => Some(pointer),
             Self::Tree(e) => Some(&e.path),
             _ => None,
         }
@@ -336,6 +407,7 @@ impl Error {
             Self::ReversiblePatch { reason, .. } => reason.as_str(),
             Self::SourcePatch { reason, .. } => reason.as_str(),
             Self::Merge { reason, .. } => reason.as_str(),
+            Self::ProseMirror { reason, .. } => reason.as_str(),
             _ => return None,
         })
     }
@@ -350,7 +422,7 @@ impl std::fmt::Display for Error {
             Self::Input { profile, limit } => write!(
                 f,
                 "the input is longer than the {limit} bytes the profile {} accepts",
-                profile.name()
+                profile.as_str()
             ),
             Self::Render { diagnostics } => {
                 let codes: Vec<&str> = diagnostics.iter().map(|e| e.code.as_str()).collect();
@@ -378,6 +450,7 @@ impl std::fmt::Display for Error {
                 diagnostics,
                 suppressed_diagnostics,
             } => export_lost(f, diagnostics, *suppressed_diagnostics),
+            Self::ProseMirror { message, .. } => f.write_str(message),
         }
     }
 }
@@ -401,7 +474,7 @@ impl From<crate::RenderError> for Error {
     fn from(e: crate::RenderError) -> Self {
         match e {
             crate::RenderError::TooLong { profile, limit } => Self::Input {
-                profile: Profile::from_name(profile).unwrap_or_default(),
+                profile: profile.parse::<Profile>().ok().unwrap_or_default(),
                 limit,
             },
             crate::RenderError::Losses(codes) => Self::Render {

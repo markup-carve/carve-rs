@@ -2,7 +2,7 @@
 //! brackets and label included; a resolved one writes its content only.
 
 fn html(src: &str) -> String {
-    carve::render(src, &carve::Options::default())
+    carve::render(src, &carve::RenderOptions::default())
 }
 
 #[test]

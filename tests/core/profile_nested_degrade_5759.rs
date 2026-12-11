@@ -1,10 +1,10 @@
 //! carve-rs#5759: a block degraded inside a degraded block joins its text by
 //! single spaces, a table row break included, and escapes it once (C2-H-165).
 
-use carve::api::{self, Options, Profile};
+use carve::api::{self, Profile, RenderOptions};
 
 fn html(input: &str, profile: Profile) -> String {
-    let mut o = Options::default();
+    let mut o = RenderOptions::default();
     o.profile = profile;
     api::render_with_diagnostics(input, &o).unwrap().html
 }

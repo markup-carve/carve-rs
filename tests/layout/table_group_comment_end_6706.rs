@@ -1,11 +1,11 @@
 //! carve#6706: a table group whose last child is a comment ends behind that comment (C2-A-144).
 
 use carve::api;
-use carve::options::Options;
+use carve::options::ParseOptions;
 use serde_json::Value;
 
 fn offsets(src: &str, pointer: &str) -> (u64, u64) {
-    let tree = api::parse(src, &Options::default()).unwrap();
+    let tree = api::parse(src, &ParseOptions::default()).unwrap();
     let value: Value = serde_json::from_str(&api::encode_tree(&tree)).unwrap();
     let pos = &value.pointer(pointer).unwrap()["pos"];
     (

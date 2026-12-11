@@ -243,7 +243,7 @@ fn select_records<'a>(
     let rows = option(node, "rows").and_then(Value::as_str);
     let chosen: Box<dyn Fn(usize) -> bool> = if let Some((first, last)) = rows.and_then(bounds) {
         if first > n {
-            return Err(Failure::new("rows_past_end"));
+            return Err(Failure::new("rows-past-end"));
         }
         Box::new(move |i| i + 1 >= first && i < last)
     } else {
@@ -303,7 +303,7 @@ fn cell_name(cell: &Node<'_>) -> String {
 }
 
 fn cols_invalid(reason: String) -> Failure {
-    Failure::with("cols_invalid", "reason", reason)
+    Failure::with("cols-invalid", "reason", reason)
 }
 
 /// C2-N-047: the column of each name in the first head record.
@@ -343,7 +343,7 @@ fn named(t: &ast::Table<'_>, names: &[Value]) -> Result<Vec<usize>, Failure> {
         .enumerate()
         .find(|(i, n)| names.iter().position(|m| m == *n) != Some(*i))
     {
-        return Err(Failure::with("cols_duplicate", "name", *twice.1));
+        return Err(Failure::with("cols-duplicate", "name", *twice.1));
     }
     Ok(out)
 }

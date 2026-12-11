@@ -1,4 +1,4 @@
-use carve::api::{Carve, Options, extensions};
+use carve::api::{Carve, RenderOptions, extensions};
 use std::fmt::Write as _;
 
 fn host() -> Carve {
@@ -16,7 +16,7 @@ fn host() -> Carve {
 #[test]
 fn fast_render_matches_the_public_tree_path_for_1024_claimed_variants() {
     let host = host();
-    let opts = Options::default();
+    let opts = RenderOptions::default();
     let siblings = ["", "\nAfter.", "\n- an item", "\n## Next"];
     for number in 1..=4 {
         for container in 0..4 {
@@ -41,7 +41,7 @@ fn fast_render_matches_the_public_tree_path_for_1024_claimed_variants() {
                                 out
                             })
                         };
-                        let parsed = host.parse(source.as_str(), &opts).unwrap();
+                        let parsed = host.parse(source.as_str(), &opts.parse_options()).unwrap();
                         let public = host.render_tree(&parsed, &opts).unwrap();
                         let fast = host.render(source.as_str(), &opts).unwrap();
                         assert_eq!(

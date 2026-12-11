@@ -3,14 +3,21 @@
 // expectations are for fixed regexes and Step variants constructed here.
 #![allow(clippy::indexing_slicing, clippy::expect_used)]
 
+mod blocks;
+mod compare;
+mod fragment_context;
 mod items;
 mod layout;
 mod lcs;
 mod profile;
+mod resolution;
 
+use compare::Authored;
+use compare::{Source, compatible, equal, results_differ};
+use fragment_context::FragmentContext;
 use layout::indent_html;
 
-use super::{Carve, Error, Options, Tree};
+use super::{Carve, Error, RenderOptions, Tree};
 use finl_unicode::categories::{CharacterCategories, MajorCategory};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -38,13 +45,18 @@ struct Diff<'a> {
     host: &'a Carve,
     old: &'a Value,
     next: &'a Value,
-    /// Each side without its blocks but with its definitions, which every fragment renders with.
-    old_base: Value,
-    next_base: Value,
-    opts: &'a Options,
+    /// Definitions each fragment may read, with notes selected by its references.
+    old_base: FragmentContext,
+    next_base: FragmentContext,
+    opts: &'a RenderOptions,
     old_tasks: profile::OldTasks,
+    /// The whole-tree resolution the fragments of each side read.
+    old_facts: Option<std::rc::Rc<crate::resolve::fragment::Facts>>,
+    next_facts: Option<std::rc::Rc<crate::resolve::fragment::Facts>>,
     /// Blocks inside a container: headings there render without a section wrapper.
     nested: std::cell::Cell<usize>,
+    /// The definitions that differ, whose anchored uses may render differently.
+    changed: compare::ChangedDefinitions,
 }
 
 /// Renders the change from `before` to `after` as a safe HTML fragment.
@@ -53,7 +65,7 @@ struct Diff<'a> {
 /// # Errors
 ///
 /// Returns the same render or tree errors as [`super::render_tree`].
-pub fn render_diff(before: &Tree, after: &Tree, opts: &Options) -> Result<String, Error> {
+pub fn render_diff(before: &Tree, after: &Tree, opts: &RenderOptions) -> Result<String, Error> {
     Carve::new().render_diff(before, after, opts)
 }
 
@@ -67,11 +79,13 @@ impl Carve {
         &self,
         before: &Tree,
         after: &Tree,
-        opts: &Options,
+        opts: &RenderOptions,
     ) -> Result<String, Error> {
-        let mut old = super::deep_json(&super::encode_tree(&expanded(before, opts)?))
+        let before_tree = expanded(before, opts)?;
+        let after_tree = expanded(after, opts)?;
+        let mut old = super::deep_json(&super::encode_tree(&before_tree))
             .map_err(|e| Error::option("before", e.to_string()))?;
-        let mut next = super::deep_json(&super::encode_tree(&expanded(after, opts)?))
+        let mut next = super::deep_json(&super::encode_tree(&after_tree))
             .map_err(|e| Error::option("after", e.to_string()))?;
         if equal(&old, &next) {
             return self.render_tree(after, opts);
@@ -80,6 +94,12 @@ impl Carve {
             .iter()
             .chain(children(&next))
             .any(|n| kind(n) == "footnote");
+        // C2-H-096: fragments resolve against the authored trees, as the profile degrades after resolution.
+        let old_facts = self.fragment_facts(&before_tree, opts);
+        let next_facts = self.fragment_facts(&after_tree, opts);
+        // The degraded blocks still resolve against the authored definitions, which the profile drops.
+        let old_base = fragment_base(&old);
+        let next_base = fragment_base(&next);
         // C2-H-219: the blocks are compared in the form the profile writes them (C2-H-165).
         let labels = self.degrade_profile_blocks(&mut next, after, opts)?;
         let old_labels = self.degrade_profile_blocks(&mut old, before, opts)?;
@@ -87,10 +107,13 @@ impl Carve {
             host: self,
             old: &old,
             next: &next,
-            old_base: fragment_base(&old),
-            next_base: fragment_base(&next),
+            changed: compare::ChangedDefinitions::between(&old_base, &next_base),
+            old_base: FragmentContext::new(old_base),
+            next_base: FragmentContext::new(next_base),
             opts,
             old_tasks: profile::OldTasks::new(old_labels, &old),
+            old_facts,
+            next_facts,
             nested: std::cell::Cell::new(0),
         };
         let a = children(&old);
@@ -112,7 +135,7 @@ impl Carve {
 }
 
 /// The tree a render shows: its snippet uses expanded, as in carve-js `resolveDiffView`.
-fn expanded(tree: &Tree, opts: &Options) -> Result<Tree, Error> {
+fn expanded(tree: &Tree, opts: &RenderOptions) -> Result<Tree, Error> {
     Tree::from_owned(
         crate::expanded_owned(tree.document(), opts),
         tree.top.clone(),
@@ -129,7 +152,7 @@ fn fragment_base(doc: &Value) -> Value {
             }
         }
     }
-    let definitions = children(doc)
+    let definitions: Vec<_> = children(doc)
         .iter()
         .filter(|n| {
             matches!(
@@ -137,63 +160,25 @@ fn fragment_base(doc: &Value) -> Value {
                 "link_reference_definition"
                     | "footnote"
                     | "citation_definition"
-                    | "abbreviation_definition"
+                    | "abbreviation_def"
             )
         })
         .cloned()
         .collect();
-    base.insert("children".into(), Value::Array(definitions));
-    Value::Object(base)
+    base.insert("children".into(), definitions.into());
+    base.into()
 }
 
 fn children(node: &Value) -> &[Value] {
     node.get("children")
-        .and_then(Value::as_array)
+        .and_then(|value| value.as_array())
         .map_or(&[], Vec::as_slice)
 }
 
 fn kind(node: &Value) -> &str {
-    node.get("type").and_then(Value::as_str).unwrap_or("")
-}
-
-fn normalized(value: &Value, compatible: bool) -> Value {
-    match value {
-        Value::Array(items) => {
-            Value::Array(items.iter().map(|x| normalized(x, compatible)).collect())
-        }
-        Value::Object(map) => {
-            let mut out = serde_json::Map::new();
-            for (key, part) in map {
-                if matches!(
-                    key.as_str(),
-                    "pos" | "segments" | "srcByteLength" | "generatedId"
-                ) {
-                    continue;
-                }
-                if compatible
-                    && matches!(
-                        key.as_str(),
-                        "children" | "fallback" | "title" | "short" | "prefix" | "suffix"
-                    )
-                {
-                    continue;
-                }
-                if compatible && key == "value" && kind(value) == "text" {
-                    continue;
-                }
-                out.insert(key.clone(), normalized(part, compatible));
-            }
-            Value::Object(out)
-        }
-        _ => value.clone(),
-    }
-}
-
-fn equal(a: &Value, b: &Value) -> bool {
-    normalized(a, false) == normalized(b, false)
-}
-fn compatible(a: &Value, b: &Value) -> bool {
-    kind(a) == kind(b) && normalized(a, true) == normalized(b, true)
+    node.get("type")
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
 }
 
 /// Pairs within one gap; `None` pairs nothing, so all deletions come before all insertions.
@@ -238,12 +223,24 @@ fn gap<'a>(old: &'a [Value], next: &'a [Value], can_pair: CanPair) -> Vec<Step<'
 }
 
 fn align<'a>(old: &'a [Value], next: &'a [Value], can_pair: CanPair) -> Vec<Step<'a>> {
-    let keys = |list: &[Value]| {
-        list.iter()
-            .map(|n| normalized(n, false))
-            .collect::<Vec<_>>()
+    let old_keys = old.iter().map(Authored).collect::<Vec<_>>();
+    let next_keys = next.iter().map(Authored).collect::<Vec<_>>();
+    let found = if old.len().saturating_mul(next.len()) <= 4_096
+        || lcs::middle_pairs(&old_keys, &next_keys) <= 4_096
+    {
+        lcs::align(&old_keys, &next_keys)
+    } else {
+        let old_hashes = old
+            .iter()
+            .map(compare::authored_fingerprint)
+            .collect::<Vec<_>>();
+        let next_hashes = next
+            .iter()
+            .map(compare::authored_fingerprint)
+            .collect::<Vec<_>>();
+        lcs::align_unique(&old_keys, &next_keys, &old_hashes, &next_hashes)
+            .unwrap_or_else(|| lcs::align(&old_keys, &next_keys))
     };
-    let found = lcs::align(&keys(old), &keys(next));
     let can_pair = can_pair.filter(|_| found.aligned);
     let mut out = Vec::new();
     let (mut oi, mut ni) = (0, 0);
@@ -544,7 +541,7 @@ fn inert(html: &str) -> String {
 }
 
 impl Diff<'_> {
-    fn old_options(&self) -> Options {
+    fn old_options(&self) -> RenderOptions {
         let mut options = self.opts.clone();
         options.raw_html = false;
         options.roundtrip = false;
@@ -626,18 +623,13 @@ impl Diff<'_> {
         Ok(out.join("\n"))
     }
     fn fragment(&self, doc: &Value, node: &Value, deleted: bool) -> Result<String, Error> {
-        let base = if std::ptr::eq(doc, self.old) {
-            &self.old_base
-        } else if std::ptr::eq(doc, self.next) {
-            &self.next_base
+        debug_assert!(std::ptr::eq(doc, self.old) || std::ptr::eq(doc, self.next));
+        let (base, facts) = if std::ptr::eq(doc, self.old) {
+            (&self.old_base, self.old_facts.as_ref())
         } else {
-            &fragment_base(doc)
+            (&self.next_base, self.next_facts.as_ref())
         };
-        let mut one = base.clone();
-        if let Some(Value::Array(kept)) = one.get_mut("children") {
-            kept.insert(0, node.clone());
-        }
-        let tree = Tree::from_value(&one)?;
+        let tree = Tree::trusted_view(base.for_node(node), None)?;
         let mut options = if deleted {
             self.old_options()
         } else {
@@ -648,12 +640,13 @@ impl Diff<'_> {
         }
         let inert_host = deleted.then(|| self.old_host());
         let host = inert_host.as_ref().unwrap_or(self.host);
-        let mut html = host.render_tree(&tree, &options)?;
+        let mut html =
+            crate::resolve::fragment::Facts::scope(facts, || host.render_tree(&tree, &options))?;
         if let Some(at) = html.find("\n<section role=\"doc-endnotes\"") {
             html.truncate(at);
         }
         Ok(if deleted {
-            self.old_tasks.restore(node, inert(&html))
+            compare::number_notes(node, self.old_tasks.restore(node, inert(&html)))
         } else {
             html
         })
@@ -718,7 +711,7 @@ impl Diff<'_> {
                     Kind::New,
                     &self.inline_fragment(self.next, step.next.expect("new"), false)?,
                 ),
-                Kind::Same => self.inline_fragment(self.next, step.next.expect("same"), false)?,
+                Kind::Same => self.same_inline(step)?,
                 Kind::Pair => {
                     self.paired_inline(step.old.expect("pair"), step.next.expect("pair"))?
                 }
@@ -746,308 +739,6 @@ impl Diff<'_> {
             "{}{}",
             marker(Kind::Old, &self.inline_fragment(self.old, a, true)?),
             marker(Kind::New, &self.inline_fragment(self.next, b, false)?)
-        ))
-    }
-
-    /// The blocks of a container, aligned and written without section wrappers.
-    fn nested_blocks_html(&self, old: &[Value], next: &[Value]) -> Result<String, Error> {
-        self.nested.set(self.nested.get() + 1);
-        let html = self.blocks(old, next);
-        self.nested.set(self.nested.get() - 1);
-        html
-    }
-
-    fn blocks(&self, old: &[Value], next: &[Value]) -> Result<String, Error> {
-        let mut out = Vec::new();
-        for step in align(old, next, Some(compatible)) {
-            let html = self.block(step)?;
-            if !html.is_empty() {
-                out.push(html);
-            }
-        }
-        Ok(out.join("\n"))
-    }
-
-    fn block(&self, step: Step<'_>) -> Result<String, Error> {
-        match step.kind {
-            Kind::Old => Ok(block_marker(
-                Kind::Old,
-                &self.fragment(self.old, step.old.expect("old"), true)?,
-            )),
-            Kind::New => Ok(block_marker(
-                Kind::New,
-                &self.fragment(self.next, step.next.expect("new"), false)?,
-            )),
-            Kind::Same => self.fragment(self.next, step.next.expect("same"), false),
-            Kind::Pair => self.paired_block(step.old.expect("pair"), step.next.expect("pair")),
-        }
-    }
-
-    fn paired_block(&self, a: &Value, b: &Value) -> Result<String, Error> {
-        let after = self.fragment(self.next, b, false)?;
-        if matches!(kind(b), "paragraph" | "heading" | "cell_paragraph") {
-            return self.paired_text_block(a, b, &after);
-        }
-        if kind(b) == "table" {
-            return self.table(a, b);
-        }
-        if kind(b) == "block_quote" {
-            return self.paired_quote(a, b, &after);
-        }
-        if kind(b) == "list" {
-            return self.list(a, b);
-        }
-        if kind(b) == "definition_list" {
-            return self.definition_list(a, b);
-        }
-        // A definition renders nothing in place, so its change writes nothing.
-        Ok([
-            block_marker(Kind::Old, &self.fragment(self.old, a, true)?),
-            block_marker(Kind::New, &after),
-        ]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n"))
-    }
-
-    fn paired_text_block(&self, a: &Value, b: &Value, after: &str) -> Result<String, Error> {
-        if after.starts_with("<figure") || after.starts_with("<img") {
-            if !equal(&a["children"], &b["children"]) {
-                return Ok(format!(
-                    "{}\n{}",
-                    block_marker(Kind::Old, &self.fragment(self.old, a, true)?),
-                    block_marker(Kind::New, after)
-                ));
-            }
-            return self.caption_diff(after, a, b);
-        }
-        Ok(replace_text_element(
-            after,
-            &self.inlines(children(a), children(b))?,
-        ))
-    }
-
-    fn paired_quote(&self, a: &Value, b: &Value, after: &str) -> Result<String, Error> {
-        let old_children = children(a);
-        let next_children = children(b);
-        if old_children.len() == 1
-            && next_children.len() == 1
-            && kind(&old_children[0]) == "paragraph"
-            && kind(&next_children[0]) == "paragraph"
-        {
-            let mut html = replace_text_element(
-                after,
-                &self.inlines(children(&old_children[0]), children(&next_children[0]))?,
-            );
-            if after.starts_with("<figure") {
-                html = captioned_quote(&html);
-            }
-            return self.caption_diff(&html, a, b);
-        }
-        let html = quote_body(
-            after,
-            &self.nested_blocks_html(old_children, next_children)?,
-        );
-        self.caption_diff(&html, a, b)
-    }
-
-    fn table(&self, a: &Value, b: &Value) -> Result<String, Error> {
-        let mut html = self.fragment(self.next, b, false)?;
-        // A profile that writes no table leaves no row slots to mark.
-        if !html.contains("<table") {
-            return self.caption_diff(&html, a, b);
-        }
-        for (name, tag) in [
-            ("table_head", "thead"),
-            ("table_body", "tbody"),
-            ("table_foot", "tfoot"),
-        ] {
-            let old_group = children(a).iter().find(|n| kind(n) == name);
-            let next_group = children(b).iter().find(|n| kind(n) == name);
-            if old_group.is_none() && next_group.is_none() {
-                continue;
-            }
-            let empty = json!({"type": name, "children": []});
-            let old_group = old_group.unwrap_or(&empty);
-            let next_group = next_group.unwrap_or(&empty);
-            let rows = self.group_rows(a, b, old_group, next_group)?;
-            let body = rows
-                .iter()
-                .map(|row| format!("    {}", row.replace('\n', "\n    ")))
-                .collect::<Vec<_>>()
-                .join("\n");
-            let group = format!("  <{tag}>\n{body}\n  </{tag}>");
-            let re = regex::Regex::new(&format!(r"(?s)  <{tag}[^>]*>.*?  </{tag}>"))
-                .expect("fixed group regex");
-            if re.is_match(&html) {
-                html = re.replace(&html, regex::NoExpand(&group)).into_owned();
-            } else {
-                let anchor = if tag == "thead" {
-                    ["  <tbody", "  <tfoot"]
-                        .into_iter()
-                        .find_map(|s| html.find(s))
-                } else if tag == "tbody" {
-                    html.find("  <tfoot")
-                } else {
-                    None
-                };
-                let at = anchor.unwrap_or_else(|| html.rfind("</table>").unwrap_or(html.len()));
-                html.insert_str(at, &format!("{group}\n"));
-            }
-        }
-        self.caption_diff(&html, a, b)
-    }
-
-    fn row_html(
-        &self,
-        table: &Value,
-        group: &Value,
-        row: &Value,
-        deleted: bool,
-    ) -> Result<String, Error> {
-        let mut one_table = table.clone();
-        let mut one_group = group.clone();
-        one_group["children"] = json!([row]);
-        if let Some(parts) = one_table.get_mut("children").and_then(Value::as_array_mut) {
-            if let Some(part) = parts.iter_mut().find(|n| kind(n) == kind(group)) {
-                *part = one_group;
-            } else {
-                parts.push(one_group);
-            }
-        }
-        let html = self.fragment(
-            if deleted { self.old } else { self.next },
-            &one_table,
-            deleted,
-        )?;
-        let tag = match kind(group) {
-            "table_head" => "thead",
-            "table_body" => "tbody",
-            _ => "tfoot",
-        };
-        let section = html
-            .find(&format!("<{tag}"))
-            .map_or(html.as_str(), |at| &html[at..]);
-        let re = regex::Regex::new(r"(?s)<tr[^>]*>.*?</tr>").expect("fixed row regex");
-        Ok(re
-            .find(section)
-            .map_or(String::new(), |m| m.as_str().to_string()))
-    }
-
-    fn group_rows(
-        &self,
-        old_table: &Value,
-        next_table: &Value,
-        old_group: &Value,
-        next_group: &Value,
-    ) -> Result<Vec<String>, Error> {
-        let mut rows = Vec::new();
-        for step in align(children(old_group), children(next_group), Some(compatible)) {
-            let rendered = match step.kind {
-                Kind::Old => mark_row(
-                    &self.row_html(old_table, old_group, step.old.expect("old"), true)?,
-                    Kind::Old,
-                ),
-                Kind::New => mark_row(
-                    &self.row_html(next_table, next_group, step.next.expect("new"), false)?,
-                    Kind::New,
-                ),
-                Kind::Same => {
-                    self.row_html(next_table, next_group, step.next.expect("same"), false)?
-                }
-                Kind::Pair => {
-                    let old = step.old.expect("pair");
-                    let next = step.next.expect("pair");
-                    let before = self.row_html(old_table, old_group, old, true)?;
-                    let after = self.row_html(next_table, next_group, next, false)?;
-                    if children(old).len() == children(next).len() {
-                        self.row(old, next, &before, &after)?
-                    } else {
-                        format!(
-                            "{}\n{}",
-                            mark_row(&before, Kind::Old),
-                            mark_row(&after, Kind::New)
-                        )
-                    }
-                }
-            };
-            rows.push(rendered);
-        }
-        Ok(rows)
-    }
-
-    fn row(&self, a: &Value, b: &Value, old_html: &str, html: &str) -> Result<String, Error> {
-        let old_cells = children(a);
-        let next_cells = children(b);
-        let re = regex::Regex::new(r"(?s)<t[dh][^>]*>.*?</t[dh]>").expect("fixed regex");
-        let old_parts = re
-            .find_iter(old_html)
-            .map(|m| m.as_str())
-            .collect::<Vec<_>>();
-        let next_parts = re.find_iter(html).map(|m| m.as_str()).collect::<Vec<_>>();
-        if old_cells.len() != old_parts.len() || next_cells.len() != next_parts.len() {
-            return Ok(html.to_string());
-        }
-        let mut cells = Vec::new();
-        let (mut oi, mut ni) = (0, 0);
-        for step in align(old_cells, next_cells, Some(compatible)) {
-            let before = step.old.map_or("", |_| old_parts[oi]);
-            let after = step.next.map_or("", |_| next_parts[ni]);
-            oi += usize::from(step.old.is_some());
-            ni += usize::from(step.next.is_some());
-            match step.kind {
-                Kind::Old => cells.push(mark_cell(before, Kind::Old)),
-                Kind::New => cells.push(mark_cell(after, Kind::New)),
-                Kind::Same => cells.push(after.to_string()),
-                Kind::Pair => {
-                    let left = children(step.old.expect("pair"))
-                        .first()
-                        .map_or(&[] as &[Value], children);
-                    let right = children(step.next.expect("pair"))
-                        .first()
-                        .map_or(&[] as &[Value], children);
-                    cells.push(with_inside(after, &self.inlines(left, right)?));
-                }
-            }
-        }
-        let (Some(first), Some(last)) = (re.find(html), re.find_iter(html).last()) else {
-            return Ok(html.to_string());
-        };
-        Ok(format!(
-            "{}{}{}",
-            &html[..first.start()],
-            cells.join("").as_str(),
-            &html[last.end()..]
-        ))
-    }
-
-    fn caption_diff(&self, html: &str, a: &Value, b: &Value) -> Result<String, Error> {
-        let (Some(old), Some(next)) = (a.get("caption"), b.get("caption")) else {
-            return Ok(html.to_string());
-        };
-        if equal(old, next) {
-            return Ok(html.to_string());
-        }
-        let (Some(old_para), Some(next_para)) = (children(old).first(), children(next).first())
-        else {
-            return Ok(html.to_string());
-        };
-        let re =
-            regex::Regex::new(r"(?s)<(?:caption|figcaption)[^>]*>.*?</(?:caption|figcaption)>")
-                .expect("fixed caption regex");
-        let Some(found) = re.find(html) else {
-            return Ok(html.to_string());
-        };
-        let marked = with_inside(
-            found.as_str(),
-            &self.inlines(children(old_para), children(next_para))?,
-        );
-        Ok(format!(
-            "{}{}{}",
-            &html[..found.start()],
-            marked,
-            &html[found.end()..]
         ))
     }
 }

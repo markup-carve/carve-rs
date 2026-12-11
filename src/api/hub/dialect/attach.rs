@@ -231,7 +231,7 @@ fn restore_id(node: &mut Value) {
     };
     if let Some(attrs) = node.get_mut("attrs").and_then(Value::as_object_mut) {
         let mut ordered = Map::with_capacity(attrs.len() + 1);
-        ordered.insert(Key::from("id"), Value::String(id));
+        ordered.insert(Key::from("id"), Value::String(id.into()));
         for (key, value) in std::mem::replace(attrs, Map::with_capacity(0)) {
             ordered.insert(key, value);
         }

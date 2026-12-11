@@ -1,6 +1,6 @@
 //! C2-H-201: the `derived-text-budget` loss names the budget and the first node that did not fit.
 
-use carve::api::{self, Options, TreeReadOptions};
+use carve::api::{self, RenderOptions, TreeReadOptions};
 
 const MESSAGE: &str = "Wrote an abbreviation or a cross-reference in its plain form: \
                        the derived text of this render reached its budget of 1000000 bytes";
@@ -24,7 +24,7 @@ fn xref_source() -> String {
 
 #[test]
 fn a_cross_reference_past_the_budget_is_named_with_the_budget() {
-    let rendered = carve::render_with_diagnostics(&xref_source(), &Options::default());
+    let rendered = carve::render_with_diagnostics(&xref_source(), &RenderOptions::default());
     let loss = budget_loss(&rendered);
     assert_eq!(loss.message, MESSAGE);
     let pos = loss.pos.expect("position");
@@ -38,7 +38,7 @@ fn an_abbreviation_past_the_budget_is_named_with_the_budget() {
         "X".repeat(10_000),
         "HT ".repeat(150).trim_end()
     );
-    let rendered = carve::render_with_diagnostics(&source, &Options::default());
+    let rendered = carve::render_with_diagnostics(&source, &RenderOptions::default());
     let loss = budget_loss(&rendered);
     assert_eq!(loss.message, MESSAGE);
     let pos = loss.pos.expect("position");
@@ -47,7 +47,7 @@ fn an_abbreviation_past_the_budget_is_named_with_the_budget() {
 
 #[test]
 fn a_supplied_tree_names_the_budget() {
-    let opts = Options::default();
+    let opts = RenderOptions::default();
     let tree = api::decode_tree(
         &carve::tree_json(&xref_source(), &opts),
         &TreeReadOptions::default(),
@@ -70,12 +70,13 @@ fn a_loss_in_an_included_file_names_the_file_and_its_include_chain() {
         "X".repeat(10_000),
         "HT ".repeat(150).trim_end()
     );
-    let mut opts = Options::default();
+    let mut opts = RenderOptions::default();
     opts.includes = Some(Includes::new(std::sync::Arc::new(
         move |request: &Request<'_>| {
-            (request.path == "b.crv")
+            ((request.path == "b.crv")
                 .then(|| (body.as_bytes().to_vec(), "b.crv".to_string()))
-                .ok_or(Cause::NotFound)
+                .ok_or(Cause::NotFound))
+            .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
         },
     )));
     let rendered = api::render_with_diagnostics("{{ b.crv }}\n", &opts).expect("renders");

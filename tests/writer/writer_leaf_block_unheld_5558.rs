@@ -1,4 +1,4 @@
-use carve::api::{Carve, FormatOptions, Options, WriteOptions};
+use carve::api::{Carve, FormatOptions, ParseOptions, WriteOptions};
 
 // carve-rs#5558: C2-W-088 reports an unheld construct in every leaf block, so a heading, term or cell escapes only
 // the reported backtick kind, as a paragraph does, and keeps `_` and `*` bare.
@@ -32,7 +32,7 @@ fn leaf_blocks_escape_only_the_reported_kind() {
                 expected,
                 "stable {expected:?}"
             );
-            let tree = carve.parse(&source, &Options::default()).unwrap();
+            let tree = carve.parse(&source, &ParseOptions::default()).unwrap();
             assert_eq!(
                 carve.write(&tree, &WriteOptions::default()).unwrap(),
                 expected,

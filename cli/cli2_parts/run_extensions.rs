@@ -69,7 +69,11 @@ pub fn region_command(args: &[String]) -> i32 {
         Err(code) => return code,
     };
     let source = String::from_utf8_lossy(&bytes);
-    match crate::include::include_region(&source, name, code) {
+    match crate::include::include_region(&source, name, &{
+        let mut options = crate::include::RegionOptions::default();
+        options.code = code;
+        options
+    }) {
         Ok(region) => output(&format!("{}\n", json!({"start":region.start,"end":region.end})))
             .map_or_else(|code| code, |()| 0),
         Err(reason) => fail("include-unresolved", format!("{file}: region {name} {reason}")),
@@ -149,6 +153,7 @@ fn register_standard_extensions(
         if skip_standard_extension(rows, name) {
             continue;
         }
+        let standard: api::StandardExtension = name.parse().map_err(api_fail)?;
         let setting = |key: &str| {
             options
                 .get(name)
@@ -168,7 +173,7 @@ fn register_standard_extensions(
                 })
             }
             ("carve.tabs" | "carve.cite", Some(mode)) if render => {
-                host.enable_standard(name, standard_mode(name, mode)?)
+                host.enable_standard(standard, standard_mode(name, mode)?)
             }
             ("carve.smartQuotes", _) => {
                 let mut quote_options = api::extensions::SmartQuotesOptions::default();
@@ -179,9 +184,9 @@ fn register_standard_extensions(
             }
             // An extension with no standard renderer (C2-X-058) keeps its fallback.
             _ if render => host
-                .enable_standard(name, api::StandardOptions::new().with_renderer(true))
-                .or_else(|_| host.enable_standard(name, api::StandardOptions::new())),
-            _ => host.enable_standard(name, api::StandardOptions::new()),
+                .enable_standard(standard, api::StandardOptions::new().with_renderer(true))
+                .or_else(|_| host.enable_standard(standard, api::StandardOptions::new())),
+            _ => host.enable_standard(standard, api::StandardOptions::new()),
         };
         enabled.map_err(|e| usage(format!("{name}: {e}")))?;
     }
@@ -192,13 +197,13 @@ fn register_standard_extensions(
 fn standard_mode(name: &str, mode: &str) -> Result<api::StandardOptions, i32> {
     let options = api::StandardOptions::new().with_renderer(true);
     if name == "carve.tabs" {
-        return api::extensions::TabsMode::from_name(mode)
+        return mode.parse::<api::extensions::TabsMode>().ok()
             .map(|mode| options.with_tabs_mode(mode))
             .ok_or_else(|| {
                 usage(format!("{name}: option mode: tabs renderer mode must be css or aria"))
             });
     }
-    api::extensions::CitationMode::from_name(mode)
+    mode.parse::<api::extensions::CitationMode>().ok()
         .map(|mode| options.with_citation_mode(mode))
         .ok_or_else(|| {
             usage(format!(
@@ -295,12 +300,16 @@ fn plus_candidate(
 fn lint_options(
     args: &Args,
     standard: &StandardExtensions,
-    opts: &Options,
+    opts: &RenderOptions,
 ) -> Result<LintOptions, i32> {
     let mut lint_opts = LintOptions::default();
     lint_opts.includes.clone_from(&opts.includes);
     lint_opts.heading_ids = opts.heading_ids;
-    lint_opts.extensions.clone_from(&standard.names);
+    lint_opts.extensions = standard
+        .names
+        .iter()
+        .map(|name| name.parse().map_err(api_fail))
+        .collect::<Result<_, _>>()?;
     if let Some(rules) = value(args, "rules") {
         lint_opts.rules = rule_states(rules)?;
     }
@@ -326,7 +335,7 @@ fn rule_states(v: &Value) -> Result<std::collections::HashMap<String, api::RuleS
     states
         .into_iter()
         .map(|(id, state)| {
-            api::RuleSetting::from_name(state)
+            state.parse::<api::RuleSetting>().ok()
                 .map(|state| (id.clone(), state))
                 .ok_or_else(|| usage(format!("option rules: {id} is neither on nor off")))
         })
@@ -341,7 +350,7 @@ fn platform_names(v: &Value) -> Result<Vec<api::Platform>, i32> {
     names
         .into_iter()
         .map(|name| {
-            api::Platform::from_name(name)
+            name.parse::<api::Platform>().ok()
                 .ok_or_else(|| usage(format!("option platforms: unknown platform {name}")))
         })
         .collect()
@@ -351,7 +360,7 @@ fn stage_output(args: &Args) -> Result<Vec<Option<Vec<u8>>>, i32> {
     let mut staged = vec![None; args.files.len()];
     if let Some(path) = str_value(args, "output") {
         for (index, input) in args.files.iter().enumerate() {
-            if input != "-" && absolute(input) == absolute(path) {
+            if input != "-" && same_output_file(input, path) {
                 staged[index] = Some(read(input)?);
             }
         }
@@ -360,6 +369,28 @@ fn stage_output(args: &Args) -> Result<Vec<Option<Vec<u8>>>, i32> {
         }
     }
     Ok(staged)
+}
+
+fn same_output_file(input: &str, output: &str) -> bool {
+    if absolute(input) == absolute(output) {
+        return true;
+    }
+    let (Ok(input_meta), Ok(output_meta)) = (std::fs::metadata(input), std::fs::metadata(output)) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        input_meta.dev() == output_meta.dev() && input_meta.ino() == output_meta.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (input_meta, output_meta);
+        std::fs::canonicalize(input)
+            .ok()
+            .zip(std::fs::canonicalize(output).ok())
+            .is_some_and(|(a, b)| a == b)
+    }
 }
 
 #[cfg(test)]

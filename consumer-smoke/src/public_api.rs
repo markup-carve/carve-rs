@@ -8,15 +8,23 @@ pub fn check() {
         ($($ty:path),+ $(,)?) => { $(let _ = <$ty>::default();)+ };
     }
     options!(
-        api::Options,
+        api::RenderOptions,
         api::WriteOptions,
-        api::ImportOptions,
+        api::CommonImportOptions,
+        api::HtmlImportOptions,
+        api::MarkdownImportOptions,
+        api::GfmImportOptions,
+        api::DjotImportOptions,
+        api::BbcodeImportOptions,
         api::LintOptions,
         api::EncodeOptions,
         api::TreeReadOptions,
         api::MigrateOptions,
         api::prosemirror::ProseMirrorOptions,
-        export::ExportOptions,
+        export::CommonExportOptions,
+        export::MarkdownExportOptions,
+        export::PlainTextExportOptions,
+        export::AnsiExportOptions,
         extensions::CitationsOptions,
         extensions::CodeGroupOptions,
         extensions::ColorSwatchOptions,
@@ -56,7 +64,7 @@ pub fn check() {
     let _ = extensions::MathBuilder::new(|r| Ok(r.tex.to_string()));
     let _ = extensions::UrlGenerator::new(|r| Some(r.page.to_string()));
     let _ = extensions::CslItem::new(serde_json::json!({"id": "x"}));
-    let mut render = api::Options::default();
+    let mut render = api::RenderOptions::default();
     render.heading_shift = 1;
     let write = api::WriteOptions::default();
     let format = api::FormatOptions::default();
@@ -65,6 +73,7 @@ pub fn check() {
         request
             .node
             .syntax
+            .as_ref()
             .map(|_| request.default_html.to_string())
     }));
     let mut lint = api::LintOptions::default();
@@ -72,7 +81,7 @@ pub fn check() {
         .insert("bare-html-tag".into(), api::RuleSetting::Off);
     lint.platforms.push(api::Platform::Github);
     assert_eq!(
-        api::RuleSetting::from_name("on"),
+        ("on").parse::<api::RuleSetting>().ok(),
         Some(api::RuleSetting::On)
     );
     assert_eq!(api::Platform::Github.as_str(), "github");
@@ -92,15 +101,15 @@ pub fn check() {
     let _: Option<&ast::Str> = pos.file.as_ref();
     let _: (usize, usize) = (pos.start(), pos.end());
     let _ = api::Entry::new("example", "info", "lint", "message");
-    let _ = api::SourceRange::new(0, 1);
-    let _ = api::Written::default();
+    let _ = api::ByteRange::new(0, 1);
+    let _ = api::WriterResult::default();
     let _ = api::ExtensionDeclaration::new("x.example", "1");
     let _ = export::Target::Markdown;
     let _ = api::ImportFormat::Html;
     let _ = api::extension::Channel::Interactive;
     let _ = extensions::Form::Fence;
-    let mut declared = api::prosemirror::Declared::new(api::prosemirror::Position::Block, "x");
+    let mut declared = api::prosemirror::Declared::new(api::prosemirror::Placement::Block, "x");
     declared.content = true;
     let _ = api::prosemirror::MappingEntry::from(declared);
-    let _ = api::prosemirror::ProseMirrorError::document("/content/0", "refused");
+    let _ = api::Error::prosemirror_document("/content/0", "refused");
 }

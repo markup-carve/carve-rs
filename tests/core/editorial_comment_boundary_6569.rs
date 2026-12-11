@@ -1,9 +1,9 @@
-use carve::api::{self, Carve, EncodeOptions, Options};
+use carve::api::{self, Carve, EncodeOptions, ParseOptions};
 use serde_json::Value;
 
 fn tree(source: &str) -> Value {
     let carve = Carve::new();
-    let parsed = carve.parse(source, &Options::default()).unwrap();
+    let parsed = carve.parse(source, &ParseOptions::default()).unwrap();
     serde_json::from_str(&api::encode_tree_with(&parsed, {
         let mut value = EncodeOptions::default();
         value.positions = false;

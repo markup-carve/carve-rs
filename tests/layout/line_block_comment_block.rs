@@ -1,12 +1,12 @@
 //! A comment block inside a line block: the lazy comment below it (carve#6464) and
 //! the strip of its lines by the opener's indent (carve#6465, re-ruled).
 
-use carve::api::{self, Carve, EncodeOptions, Options};
+use carve::api::{self, Carve, EncodeOptions, ParseOptions};
 use serde_json::{Value, json};
 
 fn tree(source: &str) -> Value {
     let carve = Carve::new();
-    let encoded = api::encode_tree_with(&carve.parse(source, &Options::default()).unwrap(), {
+    let encoded = api::encode_tree_with(&carve.parse(source, &ParseOptions::default()).unwrap(), {
         let mut value = EncodeOptions::default();
         value.positions = false;
         value

@@ -1,7 +1,7 @@
 // carve#6440: a fence opened behind a task box, a footnote label or glued attributes strips up to its opener's indent
 // from each line (C2-B-029), so a value line that starts with whitespace is written at the opener's column, and the
 // closer with it (C2-W-033).
-use carve::api::{Carve, FormatOptions, Options, WriteOptions};
+use carve::api::{Carve, FormatOptions, ParseOptions, WriteOptions};
 
 #[test]
 fn fences_behind_a_lead_keep_their_indent() {
@@ -34,7 +34,7 @@ fn fences_behind_a_lead_keep_their_indent() {
                 value
             };
             assert_eq!(carve.format(input, &options).unwrap(), input, "{input:?}");
-            let tree = carve.parse(input, &Options::default()).unwrap();
+            let tree = carve.parse(input, &ParseOptions::default()).unwrap();
             assert_eq!(
                 carve.write(&tree, &WriteOptions::default()).unwrap(),
                 input,

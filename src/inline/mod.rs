@@ -562,7 +562,7 @@ mod tests {
     fn a_tree_starts_with_the_buffers_of_the_last_tree() {
         let src = "{^a {^b {^c {^d {^e {^f^}^}^}^}^}^} and more text\n";
         let arena = crate::Arena::new();
-        let _ = crate::parse_resolved_in(src, &crate::Options::default(), &arena);
+        let _ = crate::parse_resolved_in(src, &crate::RenderOptions::default(), &arena);
         let mut next = Scratch::default();
         next.borrow_spare();
         assert!(next.toks.capacity() > 0);

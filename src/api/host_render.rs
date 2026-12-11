@@ -5,14 +5,14 @@ use super::Value;
 use super::error::Error;
 use super::record::Entry;
 use super::{
-    Carve, Input, RenderInput, Rendered, Tree, check_length, early_slots_resolved, extension,
+    Carve, Input, RenderInput, RenderResult, Tree, check_length, early_slots_resolved, extension,
     finish_render, limit, options, record, render, render_tree_with_diagnostics,
     render_with_diagnostics, standard,
 };
-use crate::options::Options;
+use crate::options::RenderOptions;
 
 /// Claims change heading plain text and can invalidate resolved references.
-pub(super) fn re_resolve_claimed(tree: &mut Tree, opts: &Options) -> Result<(), Error> {
+pub(super) fn re_resolve_claimed(tree: &mut Tree, opts: &RenderOptions) -> Result<(), Error> {
     let arena = crate::Arena::new();
     let mut doc = tree.document.take().in_arena(&arena);
     let _ = crate::resolve_tree_unflattened(&mut doc, opts, &arena);
@@ -98,7 +98,11 @@ impl Carve {
     /// # Errors
     ///
     /// As [`render`].
-    pub fn render<'a>(&self, input: impl Into<Input<'a>>, opts: &Options) -> Result<String, Error> {
+    pub fn render<'a>(
+        &self,
+        input: impl Into<Input<'a>>,
+        opts: &RenderOptions,
+    ) -> Result<String, Error> {
         if self.plain() {
             return render(input, opts);
         }
@@ -115,31 +119,36 @@ impl Carve {
     pub fn render_with_diagnostics<'a>(
         &self,
         input: impl Into<Input<'a>>,
-        opts: &Options,
-    ) -> Result<Rendered, Error> {
+        opts: &RenderOptions,
+    ) -> Result<RenderResult, Error> {
         self.render_with_diagnostics_for(input.into(), opts, false)
     }
 
     fn render_with_diagnostics_for(
         &self,
         input: Input<'_>,
-        opts: &Options,
+        opts: &RenderOptions,
         refuse_loss: bool,
-    ) -> Result<Rendered, Error> {
+    ) -> Result<RenderResult, Error> {
         if self.plain() {
             return render_with_diagnostics(input, opts);
         }
-        crate::resolve::plain::with_text_typography(
-            opts.smart_typography,
-            self.text_quotes(opts),
-            || self.render_extended(input, opts, refuse_loss),
+        crate::resolve::view::with_renderers(
+            self.extensions.rendered_in(opts, self.standard),
+            || {
+                crate::resolve::plain::with_text_typography(
+                    opts.smart_typography,
+                    self.text_quotes(opts),
+                    || self.render_extended(input, opts, refuse_loss),
+                )
+            },
         )
     }
 
     /// C2-X-075: the quote glyphs the plain text of a render writes, only while smart typography is on.
     pub(super) fn text_quotes(
         &self,
-        opts: &Options,
+        opts: &RenderOptions,
     ) -> Option<&crate::resolve::plain::QuoteGlyphs> {
         opts.smart_typography
             .then_some(self.quote_glyphs.as_ref())
@@ -149,9 +158,9 @@ impl Carve {
     fn render_extended(
         &self,
         input: Input<'_>,
-        opts: &Options,
+        opts: &RenderOptions,
         refuse_loss: bool,
-    ) -> Result<Rendered, Error> {
+    ) -> Result<RenderResult, Error> {
         options::validate_render_options(opts)?;
         check_length(input.len(), opts)?;
         if let Some(text) = self.arena_render_text(input, opts)
@@ -178,7 +187,7 @@ impl Carve {
     }
 
     /// Valid source that can render without materializing the owned tree.
-    fn arena_render_text<'a>(&self, input: Input<'a>, opts: &Options) -> Option<&'a str> {
+    fn arena_render_text<'a>(&self, input: Input<'a>, opts: &RenderOptions) -> Option<&'a str> {
         let text = match input {
             Input::Text(text) => Some(text),
             Input::Bytes(bytes) => std::str::from_utf8(bytes).ok(),
@@ -221,10 +230,10 @@ impl Carve {
     fn render_text(
         &self,
         text: &str,
-        opts: &Options,
+        opts: &RenderOptions,
         refuse_loss: bool,
         claim_before_resolve: bool,
-    ) -> Option<Result<Rendered, Error>> {
+    ) -> Option<Result<RenderResult, Error>> {
         // C2-N-091: snippet uses meet document transforms on the general path, which keeps their carriers.
         if self.extensions.has_transforms() && text.contains("{{") {
             return None;
@@ -301,6 +310,7 @@ impl Carve {
                 Vec::new(),
                 refuse_loss,
                 RenderInput {
+                    arena: &arena,
                     shift_override: shift_override.as_ref(),
                     source: Some(text),
                 },
@@ -320,7 +330,7 @@ impl Carve {
         &self,
         mut doc: crate::ast::Document<'a>,
         arena: &'a crate::Arena,
-        opts: &Options,
+        opts: &RenderOptions,
         early: bool,
         changed: bool,
     ) -> (
@@ -352,7 +362,7 @@ impl Carve {
     /// # Errors
     ///
     /// As [`render_tree`](super::render_tree).
-    pub fn render_tree(&self, tree: &Tree, opts: &Options) -> Result<String, Error> {
+    pub fn render_tree(&self, tree: &Tree, opts: &RenderOptions) -> Result<String, Error> {
         options::validate_render_options(opts)?;
         if self.plain() {
             let rendered = crate::render_tree_with_diagnostics(tree.document(), opts)?;
@@ -369,8 +379,8 @@ impl Carve {
     pub fn render_tree_with_diagnostics(
         &self,
         tree: &Tree,
-        opts: &Options,
-    ) -> Result<Rendered, Error> {
+        opts: &RenderOptions,
+    ) -> Result<RenderResult, Error> {
         if self.plain() {
             return render_tree_with_diagnostics(tree, opts);
         }
@@ -380,25 +390,59 @@ impl Carve {
     pub(crate) fn render_pipeline(
         &self,
         tree: Tree,
-        opts: &Options,
+        opts: &RenderOptions,
         refuse_loss: bool,
         source: Option<&str>,
-    ) -> Result<Rendered, Error> {
+    ) -> Result<RenderResult, Error> {
         options::validate_render_options(opts)?;
-        crate::resolve::plain::with_text_typography(
-            opts.smart_typography,
-            self.text_quotes(opts),
-            || self.render_view_quoted(tree, opts, refuse_loss, source),
+        crate::resolve::view::with_renderers(
+            self.extensions.rendered_in(opts, self.standard),
+            || {
+                crate::resolve::plain::with_text_typography(
+                    opts.smart_typography,
+                    self.text_quotes(opts),
+                    || self.render_view_quoted(tree, opts, refuse_loss, source),
+                )
+            },
         )
+    }
+
+    /// The resolved view the registered transforms return for `tree`, `None` without a transform.
+    pub(super) fn transformed_view(&self, tree: &Tree, opts: &RenderOptions) -> Option<Tree> {
+        if !self.extensions.has_transforms() {
+            return None;
+        }
+        let run = || {
+            let (mut resolved, _, mut kept) =
+                crate::resolved_owned_expanded(tree.document(), opts, &mut Vec::new());
+            if self.extensions.owned_transforms_only() {
+                crate::snippet::expand::transforming(&mut kept, || {
+                    self.extensions.transform_owned(&mut resolved);
+                });
+                return Tree::render_view(resolved, tree.top.clone());
+            }
+            let view = Tree::lazy_view(resolved, tree.top.clone());
+            crate::snippet::expand::transforming(&mut kept, || self.extensions.transform(view)).0
+        };
+        Some(crate::resolve::view::with_renderers(
+            self.extensions.rendered_in(opts, self.standard),
+            || {
+                crate::resolve::plain::with_text_typography(
+                    opts.smart_typography,
+                    self.text_quotes(opts),
+                    run,
+                )
+            },
+        ))
     }
 
     fn render_view_quoted(
         &self,
         tree: Tree,
-        opts: &Options,
+        opts: &RenderOptions,
         refuse_loss: bool,
         source: Option<&str>,
-    ) -> Result<Rendered, Error> {
+    ) -> Result<RenderResult, Error> {
         let mut tree = tree;
         let mut shifted = None;
         if opts.heading_shift != 0 {
@@ -469,6 +513,7 @@ impl Carve {
             transform_entries,
             refuse_loss,
             RenderInput {
+                arena: &arena,
                 shift_override: shift_override.as_ref(),
                 source,
             },
@@ -481,11 +526,11 @@ impl Carve {
         &self,
         doc: &crate::ast::Document<'a>,
         files: Option<&crate::resolve::files::Files<'a>>,
-        opts: &Options,
+        opts: &RenderOptions,
         transform_entries: Vec<Entry>,
         refuse_loss: bool,
         input: RenderInput<'_>,
-    ) -> Result<Rendered, Error> {
+    ) -> Result<RenderResult, Error> {
         let used_ids = || standard::UsedIds::of_arena(doc);
         let host = extension::Host::new(
             &self.extensions,
@@ -496,8 +541,15 @@ impl Carve {
             doc.extensions,
             self.diff_inert_renderer,
         );
-        let rendered =
-            crate::render_arena_hooked(doc, opts, files, &host, input.shift_override, input.source);
+        let rendered = crate::render_arena_hooked(
+            doc,
+            input.arena,
+            opts,
+            files,
+            &host,
+            input.shift_override,
+            input.source,
+        );
         let (entries, suppressed) = record::cap_includes(&rendered.diagnostics);
         let mut diagnostics = transform_entries;
         diagnostics.extend(entries);
@@ -508,7 +560,7 @@ impl Carve {
             &rendered.dropped_losses,
             refuse_loss,
         )?;
-        Ok(Rendered {
+        Ok(RenderResult {
             html: if opts.strict_losses && lost {
                 String::new()
             } else {

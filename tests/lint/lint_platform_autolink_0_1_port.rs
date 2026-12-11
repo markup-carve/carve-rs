@@ -18,7 +18,7 @@ fn summarize(source: &str, rules: &[(&str, &str)]) -> Vec<Found> {
     for (rule, level) in rules {
         options.rules.insert(
             (*rule).into(),
-            carve::api::RuleSetting::from_name(level).unwrap(),
+            level.parse::<carve::api::RuleSetting>().ok().unwrap(),
         );
     }
     let starts: Vec<usize> = std::iter::once(0)

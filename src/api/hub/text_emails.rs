@@ -229,6 +229,7 @@ pub(super) fn link<'a>(
             .chain(read.match_indices('\n').map(|(at, _)| at + 1))
             .collect(),
     };
+    unwrap_address_openers(arena, root, &source);
     let is_media = |n: Node<'a>| {
         matches!(
             n.data.borrow().value,
@@ -247,6 +248,46 @@ pub(super) fn link<'a>(
                 rebuild(arena, &run, &parts, &source);
             }
         }
+    }
+}
+
+/// comrak can read a leading `_` as emphasis before the email scan. micromark
+/// takes it into the address when punctuation separates the address from the
+/// closing `_`; expose the whole source run to the email pass in that case.
+fn unwrap_address_openers<'a>(arena: &'a comrak::Arena<'a>, root: Node<'a>, source: &Source<'_>) {
+    let emphases: Vec<_> = root
+        .descendants()
+        .filter(|node| matches!(node.data.borrow().value, NodeValue::Emph(_)))
+        .collect();
+    for node in emphases {
+        let pos = node.data.borrow().sourcepos;
+        let Some((start, end)) = source.range(pos) else {
+            continue;
+        };
+        let Some(raw) = source.read.get(start..end) else {
+            continue;
+        };
+        if !raw.starts_with('_') || !raw.ends_with('_') || raw.len() < 4 {
+            continue;
+        }
+        let Some((from, to)) = raw.find('@').and_then(|at| address_at(raw.as_bytes(), at)) else {
+            continue;
+        };
+        if from != 0 || to >= raw.len() - 1 {
+            continue;
+        }
+        let open = NodeValue::Text("_".into());
+        let close = NodeValue::Text("_".into());
+        node.insert_before(arena.alloc(
+            Ast::new_with_sourcepos(open, source.pos(pos.start.line, start, start + 1)).into(),
+        ));
+        while let Some(child) = node.first_child() {
+            node.insert_before(child);
+        }
+        node.insert_before(arena.alloc(
+            Ast::new_with_sourcepos(close, source.pos(pos.start.line, end - 1, end)).into(),
+        ));
+        node.detach();
     }
 }
 

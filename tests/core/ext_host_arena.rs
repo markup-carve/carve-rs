@@ -1,6 +1,6 @@
 //! carve-rs#4366: the hosted render of a source runs in one arena. It must
 //! give the HTML and the record of the public parse and tree render.
-use carve::api::{Carve, Options, extensions};
+use carve::api::{Carve, RenderOptions, extensions};
 
 fn hosts() -> Vec<Carve> {
     [
@@ -12,8 +12,11 @@ fn hosts() -> Vec<Carve> {
     .into_iter()
     .map(|name| {
         let mut host = Carve::new();
-        host.enable_standard(name, carve::api::StandardOptions::new().with_renderer(true))
-            .unwrap();
+        host.enable_standard(
+            name.parse().expect("standard extension name"),
+            carve::api::StandardOptions::new().with_renderer(true),
+        )
+        .unwrap();
         host
     })
     .chain(std::iter::once({
@@ -31,7 +34,7 @@ fn hosts() -> Vec<Carve> {
 
 #[test]
 fn arena_render_matches_the_tree_path() {
-    let opts = Options::default();
+    let opts = RenderOptions::default();
     let bodies = [
         "::: details \"More\"\nHidden [^n].\n:::\n\n[^n]: note\n",
         "::: code-group\n```js [NPM]\nnpm i\n```\n\n```sh\nyarn add\n```\n:::\n",
@@ -50,7 +53,9 @@ fn arena_render_matches_the_tree_path() {
                 let direct = host
                     .render_with_diagnostics(source.as_str(), &opts)
                     .unwrap();
-                let parsed = host.parse_with_diagnostics(source.as_str(), &opts).unwrap();
+                let parsed = host
+                    .parse_with_diagnostics(source.as_str(), &opts.parse_options())
+                    .unwrap();
                 let tree = host
                     .render_tree_with_diagnostics(&parsed.tree, &opts)
                     .unwrap();
@@ -74,10 +79,10 @@ fn a_host_claimer_reads_resolved_nodes_in_a_render() {
     impl carve::api::Renderer for Summary {
         fn render(
             &self,
-            node: &carve::api::ast::ArenaNode<'_>,
+            node: &carve::api::ast::Node,
             cx: &carve::api::RenderContext<'_>,
         ) -> Result<carve::api::Output, carve::api::Error> {
-            let carve::api::ast::ArenaNode::BlockExtension(ext) = node else {
+            let carve::api::ast::Node::BlockExtension(ext) = node else {
                 return Err(carve::api::Error::option(
                     "summary",
                     "the test renderer refuses it",
@@ -127,11 +132,11 @@ fn a_host_claimer_reads_resolved_nodes_in_a_render() {
     ));
     let mut host = Carve::new();
     host.register(bundle).unwrap();
-    let opts = Options::default();
+    let opts = RenderOptions::default();
     let source = "::: details\n## Hello\n:::\n";
     let direct = host.render(source, &opts).unwrap();
     let tree = host
-        .render_tree(&host.parse(source, &opts).unwrap(), &opts)
+        .render_tree(&host.parse(source, &opts.parse_options()).unwrap(), &opts)
         .unwrap();
     assert_eq!(direct, tree);
     assert!(direct.contains("id Hello"), "{direct}");
@@ -206,14 +211,14 @@ fn typed_claims_match_the_tree_path() {
     ];
     let mut seen = std::collections::BTreeSet::new();
     for opts in [
-        Options::default(),
+        RenderOptions::default(),
         {
-            let mut value = Options::default();
+            let mut value = RenderOptions::default();
             value.source_lines = true;
             value
         },
         {
-            let mut value = Options::default();
+            let mut value = RenderOptions::default();
             value.mode = carve::api::Mode::Static;
             value
         },
@@ -229,7 +234,9 @@ fn typed_claims_match_the_tree_path() {
                     let direct = host
                         .render_with_diagnostics(source.as_str(), &opts)
                         .unwrap();
-                    let parsed = host.parse_with_diagnostics(source.as_str(), &opts).unwrap();
+                    let parsed = host
+                        .parse_with_diagnostics(source.as_str(), &opts.parse_options())
+                        .unwrap();
                     let tree = host
                         .render_tree_with_diagnostics(&parsed.tree, &opts)
                         .unwrap();

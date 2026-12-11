@@ -1,0 +1,209 @@
+//! The whole-document facts a `render_diff` fragment resolves against
+//! (C2-H-219): a fragment holds one block of its tree, but its references,
+//! cross-references and numbers read the tree it came from, as a render does.
+
+use super::order::{Order, Visit, addr, caption_of};
+use super::{Needs, Res, caption_mark, caption_numbers, every_node, heading_ids, lookups, plain};
+use crate::Arena;
+use crate::ast::{Document, Node};
+use crate::hash::AddrMap;
+use crate::options::RenderOptions;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::rc::Rc;
+
+/// A cross-reference target: its id, its text and, under `xrefDisplay`, its caption title.
+pub(crate) type TargetText = (String, String, Option<String>);
+
+/// Where a numbered node stands: its source span, or its content in a tree without positions.
+#[derive(PartialEq, Eq, Hash)]
+enum Identity {
+    Span(u32, u32),
+    Content(String),
+}
+
+/// The resolution facts of one whole tree.
+#[derive(Default)]
+pub(crate) struct Facts {
+    targets: HashMap<String, String>,
+    heading_ids: Vec<String>,
+    heading_by_text: HashMap<String, usize>,
+    /// Caption and equation numbers; `None` where one identity holds two numbers.
+    numbers: HashMap<Identity, Option<i64>>,
+    /// The text and caption title of each target id, the first of an id winning.
+    texts: HashMap<String, (String, Option<String>)>,
+}
+
+thread_local! {
+    static FACTS: RefCell<Option<Rc<Facts>>> = const { RefCell::new(None) };
+}
+
+impl Facts {
+    /// The facts of `doc`, an unresolved tree.
+    pub(crate) fn of<'a>(doc: &Document<'a>, opts: &RenderOptions, arena: &'a Arena) -> Self {
+        let mut order = Order::build_collecting(doc, None);
+        let all = order.take_found().unwrap_or_else(|| {
+            let mut all = Vec::new();
+            every_node(&*doc.children, &mut all, 1);
+            all
+        });
+        let mut res = AddrMap::default();
+        let (ids, _) = heading_ids(&all, &order, opts.heading_ids, &mut res, arena, &mut Vec::new());
+        let owners = caption_numbers(&order, opts, &mut res);
+        let needs = Needs {
+            headings: true,
+            targets: true,
+        };
+        let (heading_ids, heading_by_text, targets) = lookups(&order, &ids, &owners, needs);
+        let mut numbers = HashMap::new();
+        for (node, identities) in numbered(&order, opts) {
+            let Some(Res::Number(n)) = res.get(&addr(node)) else {
+                continue;
+            };
+            for identity in identities {
+                numbers
+                    .entry(identity)
+                    .and_modify(|seen: &mut Option<i64>| {
+                        if *seen != Some(*n) {
+                            *seen = None;
+                        }
+                    })
+                    .or_insert(Some(*n));
+            }
+        }
+        Self {
+            targets: targets.into_iter().map(|(k, v)| (k, v.to_string())).collect(),
+            heading_ids: heading_ids.into_iter().map(str::to_string).collect(),
+            heading_by_text,
+            numbers,
+            texts: HashMap::new(),
+        }
+    }
+
+    /// Adds the target texts of the resolved tree, in document order.
+    pub(crate) fn with_texts(mut self, texts: Vec<TargetText>) -> Self {
+        for (id, text, title) in texts {
+            if let Entry::Vacant(slot) = self.texts.entry(id) {
+                slot.insert((text, title));
+            }
+        }
+        self
+    }
+
+    /// Runs `f` with `facts` standing for the resolution of every tree it resolves.
+    pub(crate) fn scope<T>(facts: Option<&Rc<Self>>, f: impl FnOnce() -> T) -> T {
+        let Some(facts) = facts else {
+            return f();
+        };
+        let _restore = crate::scoped::replace(&FACTS, Some(Rc::clone(facts)));
+        f()
+    }
+
+    /// The id a cross-reference key names, the key NFC-folded.
+    pub(super) fn target(&self, key: &str) -> Option<&str> {
+        self.targets.get(key).map(String::as_str)
+    }
+
+    /// The id of the first heading with the folded plain text `text`.
+    pub(super) fn heading(&self, text: &str) -> Option<&str> {
+        self.heading_by_text
+            .get(text)
+            .and_then(|i| self.heading_ids.get(*i))
+            .map(String::as_str)
+    }
+
+    pub(super) fn has_headings(&self) -> bool {
+        !self.heading_by_text.is_empty()
+    }
+
+    /// The text and caption title of the target `id`.
+    pub(crate) fn target_text(&self, id: &str) -> Option<&(String, Option<String>)> {
+        self.texts.get(id)
+    }
+}
+
+/// Runs a host callback outside the facts in scope, so a render it starts resolves its own tree.
+pub(crate) fn suspended<T>(f: impl FnOnce() -> T) -> T {
+    if FACTS.with(|cell| cell.borrow().is_none()) {
+        return f();
+    }
+    let _restore = crate::scoped::replace(&FACTS, None);
+    f()
+}
+
+/// The facts in scope.
+pub(crate) fn current() -> Option<Rc<Facts>> {
+    FACTS.with(|cell| cell.borrow().clone())
+}
+
+/// The caption marks and display equations `caption_numbers` numbers, with their identities.
+fn numbered<'r, 'a>(order: &Order<'r, 'a>, opts: &RenderOptions) -> Vec<(&'r Node<'a>, Vec<Identity>)> {
+    // Identical content in a tree without positions still differs by the id of its block.
+    let mut block_id = None;
+    order
+        .visits
+        .iter()
+        .filter_map(|v| {
+            if matches!(v.node, Node::Paragraph(_) | Node::CodeBlock(_) | Node::Table(_) | Node::Heading(_))
+                || crate::reader::is_block(v.node.type_name())
+            {
+                block_id = v.node.attrs().and_then(|a| a.id);
+            }
+            numbered_node(v, opts).map(|(node, content)| (node, content, block_id))
+        })
+        .map(|(node, mut content, id)| {
+            if let Some(id) = id {
+                content.push('\0');
+                content.push_str(id);
+            }
+            let span = node
+                .pos()
+                .map(|pos| Identity::Span(pos.start_offset, pos.end_offset));
+            let identities = span.into_iter().chain([Identity::Content(content)]).collect();
+            (node, identities)
+        })
+        .collect()
+}
+
+fn numbered_node<'r, 'a>(v: &Visit<'r, 'a>, opts: &RenderOptions) -> Option<(&'r Node<'a>, String)> {
+    if let Some((mark, label)) = caption_mark(v, opts) {
+        let mut content = format!("caption\0{label}");
+        if let Some(Node::Caption(caption)) = caption_of(v.node) {
+            for block in caption.children.iter() {
+                if let Node::Paragraph(p) = block {
+                    content.push('\0');
+                    // The mark is left out: a supplied tree may carry its earlier number.
+                    for inline in p.children.iter().filter(|n| !matches!(n, Node::CaptionNumber(_))) {
+                        content.push_str(&plain::text_of(std::slice::from_ref(inline)));
+                    }
+                }
+            }
+        }
+        return Some((mark, content));
+    }
+    match v.node {
+        Node::Math(m) if m.display && !v.in_marked_figure => m
+            .number_prefix
+            .map(|prefix| (v.node, format!("math\0{prefix}\0{}", m.value))),
+        _ => None,
+    }
+}
+
+/// The numbers of the scoped whole tree replace the fragment's own.
+pub(super) fn renumber<'a>(order: &Order<'_, 'a>, opts: &RenderOptions, res: &mut AddrMap<usize, Res<'a>>) {
+    let Some(facts) = current() else { return };
+    for (node, identities) in numbered(order, opts) {
+        // The span decides; its content only where no span names one number (included files share offsets).
+        let number = identities
+            .iter()
+            .map(|identity| facts.numbers.get(identity))
+            .find(|number| !matches!(number, Some(None)))
+            .flatten()
+            .copied()
+            .flatten();
+        if let Some(n) = number {
+            res.insert(addr(node), Res::Number(n));
+        }
+    }
+}

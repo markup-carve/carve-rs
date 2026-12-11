@@ -50,6 +50,7 @@ pub(super) fn scan(parsed: &Source<'_>, opts: &super::LintOptions, out: &mut Vec
 /// `plus-attach` finding, and the plus-free text that replaces it (C2-W-162),
 /// in offsets of `source`. A range that holds a NUL gets no fix: its text was
 /// read as U+FFFD.
+#[cfg(any(test, carve_internal, feature = "fs"))]
 #[must_use]
 pub fn fixes(source: &str) -> Vec<(usize, usize, String)> {
     let parsed = Source::new(source);

@@ -1,7 +1,7 @@
 //! Renderer clauses proved on small inputs.
 
 fn html(src: &str) -> String {
-    carve::render(src, &carve::Options::default())
+    carve::render(src, &carve::RenderOptions::default())
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn c2_h_168_static_math_keeps_the_core_span_in_every_host() {
         ),
     ];
     let opts = {
-        let mut value = carve::Options::default();
+        let mut value = carve::RenderOptions::default();
         value.mode = carve::options::Mode::Static;
         value
     };
@@ -158,7 +158,7 @@ fn c2_b_010_c2_i_079_a_lone_cr_is_label_text() {
 
 fn under(profile: carve::options::Profile, src: &str) -> String {
     let opts = {
-        let mut value = carve::Options::default();
+        let mut value = carve::RenderOptions::default();
         value.profile = profile;
         value
     };
@@ -184,7 +184,7 @@ fn c2_h_165_a_degraded_block_that_leaves_no_text_is_dropped() {
 #[test]
 fn c2_h_165_unclosed_math_degrades_to_writer_spelling() {
     let o = {
-        let mut value = carve::Options::default();
+        let mut value = carve::RenderOptions::default();
         value.profile = carve::options::Profile::Minimal;
         value
     };
@@ -194,7 +194,7 @@ fn c2_h_165_unclosed_math_degrades_to_writer_spelling() {
 #[test]
 fn c2_h_165_code_in_a_degraded_cell_uses_its_value() {
     let o = {
-        let mut value = carve::Options::default();
+        let mut value = carve::RenderOptions::default();
         value.profile = carve::options::Profile::Comment;
         value
     };
@@ -256,7 +256,7 @@ fn c2_a_035_a_later_key_takes_the_first_place_in_a_long_block() {
 fn c2_h_163_an_input_over_max_length_is_refused() {
     use carve::options::Profile;
     let opts = {
-        let mut value = carve::Options::default();
+        let mut value = carve::RenderOptions::default();
         value.profile = Profile::Minimal;
         value
     };
@@ -275,7 +275,7 @@ fn c2_h_163_an_input_over_max_length_is_refused() {
 fn c2_h_130_strict_losses_turns_each_loss_into_an_error() {
     use carve::options::Profile;
     let opts = {
-        let mut value = carve::Options::default();
+        let mut value = carve::RenderOptions::default();
         value.profile = Profile::Comment;
         value.strict_losses = true;
         value
@@ -307,9 +307,9 @@ fn c2_i_102_c2_h_019_a_paragraph_of_one_hard_break_is_written() {
     assert_eq!(html("\\"), "<p><br>\n</p>");
 }
 
-fn social() -> carve::Options {
+fn social() -> carve::RenderOptions {
     {
-        let mut value = carve::Options::default();
+        let mut value = carve::RenderOptions::default();
         value.social = Some({
             let mut value = carve::options::Social::default();
             value.mention_url = Some("https://m/{name}?x={name}".into());

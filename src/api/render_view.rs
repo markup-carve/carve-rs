@@ -1,6 +1,6 @@
 //! C2-T-054: the transient resolved view before document transforms and HTML.
 
-use super::{Carve, Error, Input, Options, Tree};
+use super::{Carve, Error, Input, RenderOptions, Tree};
 use crate::ast::{self, Node};
 use crate::hash::AddrMap;
 use crate::view::V;
@@ -120,7 +120,10 @@ impl Serialize for RenderView {
 /// # Errors
 ///
 /// The same input and option errors as [`super::parse`].
-pub fn render_view<'a>(input: impl Into<Input<'a>>, opts: &Options) -> Result<RenderView, Error> {
+pub fn render_view<'a>(
+    input: impl Into<Input<'a>>,
+    opts: &RenderOptions,
+) -> Result<RenderView, Error> {
     Carve::new().render_view(input, opts)
 }
 
@@ -136,7 +139,7 @@ impl Carve {
     pub fn render_view<'a>(
         &self,
         input: impl Into<Input<'a>>,
-        opts: &Options,
+        opts: &RenderOptions,
     ) -> Result<RenderView, Error> {
         super::options::validate_render_options(opts)?;
         let input = input.into();
@@ -151,7 +154,7 @@ impl Carve {
     /// # Errors
     ///
     /// The same option errors as [`Self::render_tree`].
-    pub fn render_view_tree(&self, tree: &Tree, opts: &Options) -> Result<RenderView, Error> {
+    pub fn render_view_tree(&self, tree: &Tree, opts: &RenderOptions) -> Result<RenderView, Error> {
         super::options::validate_render_options(opts)?;
         let source_len = usize::try_from(tree.document().src_byte_length.unwrap_or(0)).unwrap_or(0);
         self.render_view_tree_inner(tree, opts, source_len)
@@ -160,7 +163,7 @@ impl Carve {
     fn render_view_tree_inner(
         &self,
         tree: &Tree,
-        opts: &Options,
+        opts: &RenderOptions,
         source_len: usize,
     ) -> Result<RenderView, Error> {
         crate::resolve::plain::with_text_typography(

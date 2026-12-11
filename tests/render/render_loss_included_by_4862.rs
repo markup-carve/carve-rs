@@ -1,7 +1,7 @@
 //! C2-T-020, C2-N-087: a render loss in an included file carries
 //! `includedBy`, the chain of its first reach (carve-rs#4862).
 
-use carve::api::{self, Cause, Includes, Options, Request};
+use carve::api::{self, Cause, Includes, RenderOptions, Request};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -12,15 +12,16 @@ fn includes(files: &[(&str, &str)]) -> Includes {
         .map(|(name, text)| ((*name).to_string(), text.as_bytes().to_vec()))
         .collect();
     Includes::new(Arc::new(move |request: &Request<'_>| {
-        sources
+        (sources
             .get(request.path)
             .cloned()
             .map(|bytes| (bytes, request.path.to_string()))
-            .ok_or(Cause::NotFound)
+            .ok_or(Cause::NotFound))
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     }))
 }
 
-fn losses(source: &str, files: &[(&str, &str)], options: Options) -> Vec<(String, Value)> {
+fn losses(source: &str, files: &[(&str, &str)], options: RenderOptions) -> Vec<(String, Value)> {
     let options = {
         let mut value = options;
         value.includes = Some(includes(files));
@@ -45,7 +46,7 @@ fn a_raw_loss_two_levels_down_carries_both_sites() {
     let got = losses(
         "top\n\n{{ n.crv }}\n",
         &[("n.crv", "{{ m.crv }}\n"), ("m.crv", LATEX)],
-        Options::default(),
+        RenderOptions::default(),
     );
     assert_eq!(
         got,
@@ -64,7 +65,7 @@ fn a_position_reached_twice_carries_the_chain_of_the_first_reach() {
     let got = losses(
         "{{ m.crv }}\n\n{{ n.crv }}\n",
         &[("n.crv", "{{ m.crv }}\n"), ("m.crv", LATEX)],
-        Options::default(),
+        RenderOptions::default(),
     );
     let first = json!([{"range": {"startOffset": 0, "endOffset": 11}}]);
     assert_eq!(
@@ -84,7 +85,7 @@ fn a_carrier_loss_in_an_included_file_carries_the_chain() {
             ("n.crv", "x\n\n{{ m.crv }}\n"),
             ("m.crv", "{data-marker=1}\npara\n"),
         ],
-        Options::default(),
+        RenderOptions::default(),
     );
     assert_eq!(
         got,
@@ -101,7 +102,7 @@ fn a_carrier_loss_in_an_included_file_carries_the_chain() {
 #[test]
 fn a_heading_shift_loss_in_an_included_file_carries_the_chain() {
     let got = losses("x\n\n{{ m.crv }}\n", &[("m.crv", "###### H\n")], {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.heading_shift = 1;
         value
     });
@@ -119,7 +120,7 @@ fn a_loss_in_the_top_level_document_has_no_chain() {
     let got = losses(
         "{{ n.crv }}\n\n``` =latex\n\\x\n```\n",
         &[("n.crv", "x\n")],
-        Options::default(),
+        RenderOptions::default(),
     );
     assert_eq!(got, vec![("raw-format-dropped null".into(), Value::Null)]);
 }

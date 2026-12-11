@@ -1,6 +1,6 @@
 //! The lines of a GFM source that a link definition can stand on.
 
-use super::{Definition, closing_bracket, mark_literal_lines, scan_definitions};
+use super::{DefinitionScan, closing_bracket, mark_literal_lines, scan_definitions};
 use comrak::nodes::{Node, NodeValue};
 use std::collections::HashSet;
 
@@ -42,11 +42,7 @@ impl LineSets {
         }
     }
 
-    pub(super) fn scan(
-        &self,
-        lines: &[&str],
-        gfm: bool,
-    ) -> (Vec<Definition>, Vec<(usize, usize, String)>) {
+    pub(super) fn scan(&self, lines: &[&str], gfm: bool) -> DefinitionScan {
         scan_definitions(lines, &self.code, &self.text, &self.literal, gfm)
     }
 }
@@ -58,8 +54,9 @@ pub(in crate::api) fn definition_labels(root: Node<'_>, source: &str) -> Vec<(us
     let starts: Vec<usize> = std::iter::once(0)
         .chain(source.match_indices('\n').map(|(at, _)| at + 1))
         .collect();
-    let (_, assessed) = LineSets::of(root, &lines).scan(&lines, true);
-    assessed
+    LineSets::of(root, &lines)
+        .scan(&lines, true)
+        .assessed
         .into_iter()
         .filter_map(|(line, column, _)| {
             let open = starts.get(line.checked_sub(1)?)? + column.checked_sub(1)?;

@@ -213,6 +213,13 @@ pub(crate) fn owned_nodes(nodes: &[Node<'_>], t: &crate::owned_str::Texts<'_>) -
 pub mod owned {
     use std::ops::{Deref, DerefMut, RangeBounds};
 
+    mod fields;
+    pub use fields::{
+        BibliographyMetadata, CitationLocator, Dir, HeaderFooter, IncludeCode, IncludeColumns,
+        IncludeAuto, IncludeOptions, IncludeShift, Metadata, MetadataValue, NestedNodes,
+        Placement, Resource, Stage,
+    };
+
     pub use crate::owned_str::Str;
 
     pub use super::extension::owned::{
@@ -225,7 +232,10 @@ pub mod owned {
     pub mod wire;
     #[cfg(not(carve_internal))]
     pub(crate) mod wire;
-    pub(crate) use wire::{Ser, Wire, WireSer, from_value, to_value};
+    pub(crate) use wire::{
+        Ser, Wire, WireSer, from_value, to_value, typed_from, typed_to_arena_json,
+        with_typed_json_mut,
+    };
 
     /// A source range (C2-A-140) with the file an included node came from
     /// (C2-A-142, C2-N-019).
@@ -718,6 +728,10 @@ pub mod owned {
         One(&'s mut Node),
         /// A free JSON field, named by its key, whose declared subpaths hold nodes.
         Json(&'s mut serde_json::Value, &'static str),
+        /// Typed node metadata, whose nested values may contain nodes.
+        Metadata(&'s mut Metadata),
+        /// Typed citation locator with inline children.
+        Locator(&'s mut CitationLocator),
     }
 
     // Generated from the schema field by field; `ast.md` documents each node.
@@ -742,7 +756,8 @@ pub enum SlotMut<'s, 'a> {
 }
 
 // Generated from the schema field by field; `ast.md` documents each node.
-#[allow(missing_docs, clippy::wildcard_imports)]
+// The accessors and conversions are emitted for every node type, so some have no caller.
+#[allow(missing_docs, dead_code, clippy::wildcard_imports)]
 pub(crate) mod generated {
     use super::*;
 

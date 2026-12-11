@@ -1,6 +1,6 @@
 //! carve#7127, as carve#7402 rules it: an attribute before a Djot fence closer stays in
 //! the closed container and is dropped with an `import-attribute-dropped` loss.
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 
 fn imported(input: &str) -> (String, String, usize) {
     let host = Carve::new();
@@ -21,7 +21,9 @@ fn imported(input: &str) -> (String, String, usize) {
         "{:?}",
         result.diagnostics
     );
-    let html = host.render_tree(&result.tree, &Options::default()).unwrap();
+    let html = host
+        .render_tree(&result.tree, &RenderOptions::default())
+        .unwrap();
     (result.source, html, dropped)
 }
 

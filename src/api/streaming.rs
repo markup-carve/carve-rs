@@ -1,6 +1,6 @@
 //! Append-only parse sessions (C2-T-056 through C2-T-060).
 
-use super::{Error, Options, Tree};
+use super::{Error, RenderOptions, Tree};
 use crate::ast::owned::{Children, Document, Node};
 use crate::{Arena, block, source::Source, tree};
 
@@ -16,10 +16,40 @@ pub struct StreamingSnapshot {
     pub changed: Vec<usize>,
 }
 
+/// The options of a [`StreamingSession`]: the render options and whether
+/// each snapshot tree keeps positions (C2-T-056).
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct StreamingOptions {
+    /// The render options; their parse settings parse every append.
+    pub render: RenderOptions,
+    /// Keep source positions in the snapshot trees.
+    pub positions: bool,
+}
+
+impl Default for StreamingOptions {
+    fn default() -> Self {
+        Self {
+            render: RenderOptions::default(),
+            positions: true,
+        }
+    }
+}
+
+impl From<RenderOptions> for StreamingOptions {
+    /// These render options, with positions kept.
+    fn from(render: RenderOptions) -> Self {
+        Self {
+            render,
+            positions: true,
+        }
+    }
+}
+
 /// An append-only parsing session. Each returned snapshot owns its contents.
 #[non_exhaustive]
 pub struct StreamingSession {
-    options: Options,
+    options: RenderOptions,
     source: Vec<u8>,
     tail: Vec<u8>,
     retained: Children,
@@ -50,8 +80,13 @@ impl StreamingSession {
     /// # Errors
     ///
     /// The same options as [`super::parse`] and [`super::render`].
-    pub fn new(options: Options) -> Result<Self, Error> {
-        let tree = super::parse("", &options)?;
+    pub fn new(options: StreamingOptions) -> Result<Self, Error> {
+        let StreamingOptions {
+            render: mut options,
+            positions,
+        } = options;
+        options.positions = positions;
+        let tree = super::parse("", &options.parse_options())?;
         let html = super::render("", &options)?;
         Ok(Self {
             options,
@@ -349,7 +384,7 @@ fn independent_inline(node: &Node, depth: usize) -> bool {
     independent
 }
 
-fn block_values(tree: &Tree, options: &Options) -> Vec<(Node, String)> {
+fn block_values(tree: &Tree, options: &RenderOptions) -> Vec<(Node, String)> {
     let arena = Arena::new();
     let mut doc = tree.document().in_arena(&arena);
     crate::heading_shift::apply(doc.children, options.heading_shift);
@@ -373,7 +408,7 @@ fn changed_indexes(before: &[(Node, String)], after: &[(Node, String)]) -> Vec<u
 
 #[cfg(test)]
 mod bench {
-    use super::{Options, StreamingSession, parse_raw};
+    use super::{StreamingSession, parse_raw};
     use std::hint::black_box;
 
     /// Parse-phase only: the conformance target excludes resolution and HTML.
@@ -395,7 +430,8 @@ mod bench {
         let began = std::time::Instant::now();
         for _ in 0..repeats {
             if mode == "stream" {
-                let Ok(mut session) = StreamingSession::new(Options::default()) else {
+                let Ok(mut session) = StreamingSession::new(super::StreamingOptions::default())
+                else {
                     return;
                 };
                 for chunk in bytes.chunks(64) {
@@ -419,7 +455,7 @@ mod bench {
 
 #[cfg(test)]
 mod reuse_tests {
-    use super::{Options, StreamingSession, block_values, changed_indexes};
+    use super::{RenderOptions, StreamingSession, block_values, changed_indexes};
     use crate::api;
 
     #[test]
@@ -478,19 +514,22 @@ mod reuse_tests {
     }
 
     fn check_sequence(case: usize, chunks: [String; 3]) -> Result<(), api::Error> {
-        let options = Options {
+        let options = RenderOptions {
             positions: case % 2 == 0,
             source_lines: case % 5 == 0,
             roundtrip: case % 7 == 0,
-            ..Options::default()
+            ..RenderOptions::default()
         };
-        let mut session = StreamingSession::new(options.clone())?;
+        let mut session = StreamingSession::new(super::StreamingOptions {
+            render: options.clone(),
+            positions: options.positions,
+        })?;
         let mut source = String::new();
-        let mut before = block_values(&api::parse("", &options)?, &options);
+        let mut before = block_values(&api::parse("", &options.parse_options())?, &options);
         for chunk in chunks {
             source.push_str(&chunk);
             let snapshot = session.append(chunk)?;
-            let fresh = api::parse(&source, &options)?;
+            let fresh = api::parse(&source, &options.parse_options())?;
             let expected = block_values(&fresh, &options);
             assert_eq!(api::encode_tree(&snapshot.tree), api::encode_tree(&fresh));
             assert_eq!(snapshot.html, api::render(&source, &options)?);

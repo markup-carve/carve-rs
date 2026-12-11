@@ -3,7 +3,6 @@
 use super::{Entry, Error, ImportInputReason, ImportLimitOption, Tree};
 #[cfg(carve_internal)]
 use serde_json::Value;
-use std::collections::BTreeMap;
 
 mod bbcode;
 #[cfg(any(carve_internal, feature = "fs"))]
@@ -12,13 +11,22 @@ mod djot_keys;
 mod fragments;
 pub(super) mod heading_ids;
 mod options;
+mod target_options;
 #[cfg(any(carve_internal, feature = "fs"))]
 pub use directory::try_migrate_markdown_for_directory;
 #[cfg(carve_internal)]
 pub use directory::try_migrate_markdown_for_directory_with_destinations;
+#[cfg(carve_internal)]
+pub use options::ImportOptions;
+#[cfg(not(carve_internal))]
+pub(crate) use options::ImportOptions;
 use options::djot_line_ends;
-pub use options::{Abbreviations, ImportAdapter, ImportOptions, MarkdownDialect};
+pub use options::{Abbreviations, ImportAdapter, MarkdownDialect};
 pub(crate) use options::{ImportBudget, LossOptions};
+pub use target_options::{
+    BbcodeImportOptions, CommonImportOptions, DjotImportOptions, GfmImportOptions,
+    HtmlImportOptions, ImportTargetOptions, MarkdownImportOptions,
+};
 
 /// The imported tree, its canonical Carve source, and the record of the
 /// importer followed by that of the writer (C2-M-001, C2-T-005).
@@ -44,7 +52,7 @@ struct RunExtras<'a> {
     from: super::ImportFormat,
     /// The text the caller imports.
     source: &'a str,
-    labels: Option<&'a BTreeMap<String, String>>,
+    labels: Option<&'a crate::labels::Labels>,
     carrier: Option<(&'a str, &'a mut super::hub::Sink)>,
 }
 
@@ -147,13 +155,16 @@ fn run(
     })
 }
 
-/// C2-H-204, C2-M-114: the loss codes and the HTML budgets an import call refuses.
+/// C2-H-204, C2-H-125, C2-M-114: the loss codes, label keys and HTML budgets an import call refuses.
 fn check_call(
     opts: &ImportOptions,
     limits: &LossOptions,
     format: super::ImportFormat,
 ) -> Result<(), Error> {
     super::options::check_loss_codes(&limits.allow_losses)?;
+    if let Some(labels) = &opts.labels {
+        labels.check()?;
+    }
     opts.check_budget_format(format)
 }
 
@@ -162,8 +173,8 @@ fn check_call(
 /// # Errors
 ///
 /// As [`super::Carve::import_document`].
-pub fn import_document(input: &str, opts: &ImportOptions) -> Result<Imported, Error> {
-    super::Carve::default().import_document(input, opts)
+pub fn import_document(input: &str, opts: impl ImportTargetOptions) -> Result<Imported, Error> {
+    opts.import_with(&super::Carve::default(), input)
 }
 
 impl super::Carve {
@@ -175,11 +186,23 @@ impl super::Carve {
     /// [`Error::Option`] for an option the format does not read, or an empty
     /// heading id or one with whitespace; [`Error::ImportInput`] for an input
     /// the importer refuses (C2-M-006) or `preserve_heading_ids` without one id
-    /// per heading; [`Error::ImportLimit`] or [`Error::ImportDepthLimit`] past
-    /// `max_nodes` or `max_depth`; [`Error::Render`] for an importer or writer
+    /// per heading; [`Error::ImportLimit`] past `max_nodes`
+    /// or `max_depth`; [`Error::Render`] for an importer or writer
     /// loss under `strict_losses` (C2-M-082, C2-T-034); [`Error::Write`] for a
     /// writer loss without it.
-    pub fn import_document(&self, input: &str, opts: &ImportOptions) -> Result<Imported, Error> {
+    pub fn import_document(
+        &self,
+        input: &str,
+        opts: impl ImportTargetOptions,
+    ) -> Result<Imported, Error> {
+        opts.import_with(self, input)
+    }
+
+    pub(crate) fn import_document_flat(
+        &self,
+        input: &str,
+        opts: &ImportOptions,
+    ) -> Result<Imported, Error> {
         let limits = opts.limits();
         if opts.preserve_heading_ids.is_some()
             && !matches!(
@@ -217,7 +240,7 @@ impl super::Carve {
             RunExtras {
                 from: super::ImportFormat::Html,
                 source: html,
-                labels: Some(&opts.labels),
+                labels: opts.labels.as_ref(),
                 carrier: None,
             },
         )?;
@@ -308,7 +331,7 @@ impl super::Carve {
 
     fn finish_import(
         &self,
-        imported: Built,
+        mut imported: Built,
         opts: &ImportOptions,
         limits: &LossOptions,
         assessed: Vec<super::hub::assess::Assessed>,
@@ -325,6 +348,7 @@ impl super::Carve {
                 .collect(),
             ..crate::write::Settings::default()
         };
+        imported.tree.prepare_projection();
         let facts = imported
             .facts
             .unwrap_or_else(|| crate::write::JsonFacts::of_imported(&imported.tree));
@@ -464,7 +488,7 @@ fn trimmed_raw_spans(input: &str, lines: &[usize]) -> Vec<Entry> {
                           the whitespace did not reach the converted source"
                     .into(),
                 path: None,
-                range: Some(super::record::SourceRange {
+                range: Some(super::record::ByteRange {
                     start_offset: start,
                     end_offset: end.max(start),
                 }),
@@ -525,9 +549,9 @@ mod imported_wire_test {
             import_document(html, &ImportOptions::default()).map_err(|error| error.to_string())?;
         assert!(imported.tree.document.document.get().is_none());
         assert_eq!(imported.tree.document(), eager.document());
-        let opts = crate::api::Options {
+        let opts = crate::api::RenderOptions {
             heading_shift: 1,
-            ..crate::api::Options::default()
+            ..crate::api::RenderOptions::default()
         };
         assert_eq!(
             crate::api::render_tree(&imported.tree, &opts).map_err(|error| error.to_string())?,

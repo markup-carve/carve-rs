@@ -1,4 +1,4 @@
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 
 #[test]
 fn nested_and_sibling_span_forests_keep_their_brackets() {
@@ -20,10 +20,10 @@ fn nested_and_sibling_span_forests_keep_their_brackets() {
         assert!(imported.diagnostics.is_empty());
         let host = Carve::new();
         let original = host
-            .render_tree(&imported.tree, &Options::default())
+            .render_tree(&imported.tree, &RenderOptions::default())
             .expect("imported tree renders");
         let read_back = host
-            .render(imported.source.as_str(), &Options::default())
+            .render(imported.source.as_str(), &RenderOptions::default())
             .expect("written source renders");
         assert_eq!(read_back, original);
     }

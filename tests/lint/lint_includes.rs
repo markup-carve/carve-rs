@@ -4,11 +4,12 @@ use std::sync::Arc;
 
 fn options(text: &'static str) -> LintOptions {
     let resolver = Arc::new(move |request: &Request<'_>| {
-        if request.path == "a.crv" {
+        (if request.path == "a.crv" {
             Ok((text.as_bytes().to_vec(), "a.crv".into()))
         } else {
             Err(Cause::NotFound)
-        }
+        })
+        .map(|(text, id): (Vec<u8>, String)| carve::api::IncludeAnswer::new(text, id))
     });
     {
         let mut value = LintOptions::default();
@@ -93,13 +94,16 @@ fn c2_w_156_each_source_reads_its_own_declaration() {
 
 #[test]
 fn c2_w_156_nested_includes_read_their_own_declarations() {
-    let resolver = Arc::new(|request: &Request<'_>| match request.path {
-        "a.crv" => Ok((
-            b"---\ncarve: 0.1\n---\n{{ b.crv }}\n# a\n b\n".to_vec(),
-            "a.crv".into(),
-        )),
-        "b.crv" => Ok((b"# b\n c\n".to_vec(), "b.crv".into())),
-        _ => Err(Cause::NotFound),
+    let resolver = Arc::new(|request: &Request<'_>| {
+        (match request.path {
+            "a.crv" => Ok((
+                b"---\ncarve: 0.1\n---\n{{ b.crv }}\n# a\n b\n".to_vec(),
+                "a.crv".into(),
+            )),
+            "b.crv" => Ok((b"# b\n c\n".to_vec(), "b.crv".into())),
+            _ => Err(Cause::NotFound),
+        })
+        .map(|(text, id): (Vec<u8>, String)| carve::api::IncludeAnswer::new(text, id))
     });
     let opts = {
         let mut value = LintOptions::default();
@@ -213,7 +217,7 @@ fn c2_n_087_per_column_findings_with_one_range_are_all_kept() {
 #[test]
 fn c2_n_086_a_code_payload_finding_names_the_payload() {
     let resolver = Arc::new(move |request: &Request<'_>| {
-        if request.path == "a.js" {
+        (if request.path == "a.js" {
             Ok((
                 "let \u{202E}a = 1\nlet \u{202E}b = 2\nlet c = 3\n"
                     .as_bytes()
@@ -222,7 +226,8 @@ fn c2_n_086_a_code_payload_finding_names_the_payload() {
             ))
         } else {
             Err(Cause::NotFound)
-        }
+        })
+        .map(|(text, id): (Vec<u8>, String)| carve::api::IncludeAnswer::new(text, id))
     });
     let opts = {
         let mut value = LintOptions::default();

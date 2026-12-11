@@ -16,7 +16,7 @@ fn trees() -> Vec<Value> {
                 {"type": "text", "value": "b"}]}),
         json!({"type": "table_cell", "rowspan": "3", "data": {"type": "text", "value": "\t"}}),
     ];
-    let opts = crate::api::Options::default();
+    let opts = crate::api::ParseOptions::default();
     for case in cases
         .get("cases")
         .and_then(Value::as_array)

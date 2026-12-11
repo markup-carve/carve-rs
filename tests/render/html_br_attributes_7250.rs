@@ -252,7 +252,7 @@ fn no_host_atoms_leave_their_attributes_out() {
         ("a `<b>`{=html} b", "a `<b>`{=html} b\n"),
     ] {
         for (field, value) in &fields {
-            let tree = api::parse(source, &api::Options::default()).unwrap();
+            let tree = api::parse(source, &api::ParseOptions::default()).unwrap();
             let mut doc = strip(serde_json::from_str(&api::encode_tree(&tree)).unwrap());
             let inlines = doc["children"][0]["children"].as_array_mut().unwrap();
             let at = inlines.iter().position(|c| c["type"] != "text").unwrap();

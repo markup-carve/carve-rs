@@ -1,8 +1,10 @@
 //! C2-I-023, C2-I-024: a line comment inside an image opener that never forms is a comment (carve#6442).
-use carve::api::{Carve, Options};
+use carve::api::{Carve, RenderOptions};
 
 fn html(source: &str) -> String {
-    Carve::new().render(source, &Options::default()).unwrap()
+    Carve::new()
+        .render(source, &RenderOptions::default())
+        .unwrap()
 }
 
 #[test]

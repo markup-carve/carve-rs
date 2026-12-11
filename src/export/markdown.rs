@@ -14,6 +14,7 @@ use super::list_table::{list_table_as_table, list_table_div_as_table};
 use super::markdown_autolinks::{Escapes, autolink_escapes};
 use super::markdown_carriers::{Markers, markers};
 use crate::api::Error;
+use crate::chars::{is_joining, is_word};
 use regex::Regex;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -782,10 +783,81 @@ fn inline_at(m: &mut State<'_, '_>, list: &[&Value], at: usize) -> R {
     let Some(&node) = list.get(at) else {
         return Ok(String::new());
     };
-    if ty(node) == "delete" && adjacent_deletion(list, at) {
+    let kind = ty(node);
+    if kind == "delete" && adjacent_deletion(list, at) {
         return element(m, "del", node, &["critic-delete"]);
     }
-    inline(m, node)
+    if !matches!(kind, "emphasis" | "strong") || m.open.is_empty() {
+        return inline(m, node);
+    }
+    let content = children(node);
+    let separated = match (
+        at.checked_sub(1).and_then(|i| list.get(i)),
+        list.get(at + 1),
+        content.first(),
+        content.last(),
+    ) {
+        (Some(before), Some(after), Some(first), Some(last))
+            if ty(before) == "text"
+                && ty(after) == "text"
+                && ty(first) == "text"
+                && ty(last) == "text" =>
+        {
+            separated_by_text(
+                sv(before, "value").unwrap_or(""),
+                sv(after, "value").unwrap_or(""),
+                sv(first, "value").unwrap_or(""),
+                sv(last, "value").unwrap_or(""),
+            )
+        }
+        _ => false,
+    };
+    if kind == "emphasis" {
+        delimited_node(m, node, "*", "em", separated)
+    } else {
+        delimited_node(m, node, "**", "strong", separated)
+    }
+}
+
+fn separated_by_text(before_text: &str, after_text: &str, first: &str, last: &str) -> bool {
+    if before_text
+        .chars()
+        .filter(|&c| exported_char(c))
+        .all(char::is_whitespace)
+        || after_text
+            .chars()
+            .filter(|&c| exported_char(c))
+            .all(char::is_whitespace)
+    {
+        return false;
+    }
+    let before = last_exported(before_text);
+    let after = first_exported(after_text);
+    let first = first_exported(first);
+    let last = last_exported(last);
+    if before.is_none() || after.is_none() || first.is_none() || last.is_none() {
+        return false;
+    }
+    // Rust's GFM importer cannot close a run immediately before a combining mark.
+    if after.is_some_and(is_joining) {
+        return false;
+    }
+    if first.is_some_and(is_word) && last.is_some_and(is_word) {
+        return true;
+    }
+    flanks(before, first, true) && flanks(last, after, false)
+}
+
+fn exported_char(c: char) -> bool {
+    c != '\r' && !('\u{7f}'..='\u{9f}').contains(&c)
+}
+
+fn first_exported(text: &str) -> Option<char> {
+    text.chars().find(|&c| exported_char(c))
+}
+
+fn last_exported(text: &str) -> Option<char> {
+    text.chars().rev().find(|&c| exported_char(c))
 }
 
 fn writes_nothing(node: &Value) -> bool {
@@ -932,11 +1004,18 @@ fn html_mark(m: &mut State<'_, '_>, tag: &str, node: &Value) -> R {
 
 /// A delimiter run inside a run of the same delimiter would close the outer
 /// one, so it takes the HTML element.
-fn delimited_node(m: &mut State<'_, '_>, node: &Value, delimiter: &'static str, tag: &str) -> R {
+fn delimited_node(
+    m: &mut State<'_, '_>,
+    node: &Value,
+    delimiter: &'static str,
+    tag: &str,
+    star_separated: bool,
+) -> R {
     // Adjacent star runs can pair in a different order from the source marks (carve#7048).
     let clashes = if matches!(delimiter, "*" | "**") {
-        (m.open.contains(&"*") && !(delimiter == "**" && m.combined_strong))
-            || (m.open.contains(&"**") && !(delimiter == "*" && m.html_boundary))
+        (m.open.contains(&"*") && !(delimiter == "**" && (m.combined_strong || star_separated)))
+            || (m.open.contains(&"**")
+                && !(delimiter == "*" && (m.html_boundary || star_separated)))
     } else {
         m.open.contains(&delimiter)
     };
@@ -1325,15 +1404,15 @@ fn inline_text(m: &mut State<'_, '_>, node: &Value) -> R {
 }
 
 fn inline_emphasis(m: &mut State<'_, '_>, node: &Value) -> R {
-    delimited_node(m, node, "*", "em")
+    delimited_node(m, node, "*", "em", false)
 }
 
 fn inline_strong(m: &mut State<'_, '_>, node: &Value) -> R {
-    delimited_node(m, node, "**", "strong")
+    delimited_node(m, node, "**", "strong", false)
 }
 
 fn inline_strike(m: &mut State<'_, '_>, node: &Value) -> R {
-    delimited_node(m, node, "~~", "del")
+    delimited_node(m, node, "~~", "del", false)
 }
 
 fn inline_underline(m: &mut State<'_, '_>, node: &Value) -> R {

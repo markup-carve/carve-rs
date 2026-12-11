@@ -1,7 +1,7 @@
 //! C2-B-253: each pair of `equivalent.json` reads as the same tree once
 //! `pos`, `segments` and `srcByteLength` are removed.
 
-use carve::options::Options;
+use carve::options::RenderOptions;
 use serde_json::Value;
 
 fn without_source_positions(v: &mut Value) {
@@ -18,8 +18,8 @@ fn without_source_positions(v: &mut Value) {
 }
 
 fn tree(input: &str) -> Value {
-    let mut v: Value =
-        serde_json::from_str(&carve::tree_json(input, &Options::default())).unwrap_or(Value::Null);
+    let mut v: Value = serde_json::from_str(&carve::tree_json(input, &RenderOptions::default()))
+        .unwrap_or(Value::Null);
     without_source_positions(&mut v);
     v
 }

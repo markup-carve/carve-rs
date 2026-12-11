@@ -1,8 +1,8 @@
 //! `colorSwatch` (carve-js#5070): `:color[value]` with a swatch renderer.
 
 use super::{Bundle, Claim, Engine, Form, Matcher, classes, declaration, key_values, with_attrs};
-use crate::api::extension::JsonRenderer;
-use crate::api::{Channel, Error, Extension, RenderContext, Renderer};
+use crate::api::extension::{ArenaRenderer, JsonRenderer};
+use crate::api::{Channel, Error, Extension, RenderContext};
 use serde_json::{Value, json};
 
 /// Where the chip stands beside the value.
@@ -443,7 +443,12 @@ impl JsonRenderer for Swatch {
             .unwrap_or("");
         if safe_color(value).is_none() {
             // C2-X-035: the fallback of a node with attributes stands in a span that carries them.
-            let fallback = cx.render_inlines_json(node.get("fallback").unwrap_or(&Value::Null))?;
+            // The value slot holds the same content and is the view resolution visits (C2-X-032).
+            let content = node
+                .pointer("/slots/value")
+                .or_else(|| node.get("fallback"))
+                .unwrap_or(&Value::Null);
+            let fallback = cx.render_inlines_json(content)?;
             return Ok(match node.get("attrs") {
                 None | Some(Value::Null) => fallback,
                 Some(_) => format!("<span{}>{fallback}</span>", cx.attributes_json(node)),
@@ -473,7 +478,7 @@ impl JsonRenderer for Swatch {
 /// is not a hex color, a color function or a named color writes the fallback.
 #[must_use]
 pub fn color_swatch(options: ColorSwatchOptions) -> Bundle {
-    let swatch = move || Box::new(Swatch(options.clone())) as Box<dyn Renderer>;
+    let swatch = move || Box::new(Swatch(options.clone())) as Box<dyn ArenaRenderer>;
     Bundle {
         extensions: vec![Extension {
             trusted_raw: true,

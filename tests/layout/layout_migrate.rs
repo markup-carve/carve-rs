@@ -15,7 +15,7 @@ fn migrated_spelling_is_beside_the_tree() {
         migrated.layout.as_value(),
         &json!({
             "version":2,"encoding":"utf-8","source":"","lineEndings":"none","bom":false,
-            "nodes":[{"path":"/children/0","startByte":0,"endByte":0,"bare":true}]
+            "nodes":[{"path":"/children/0","startOffset":0,"endOffset":0,"bare":true}]
         })
     );
     assert!(!api::encode_tree(&migrated.tree).contains("__layout"));
@@ -36,6 +36,6 @@ fn source_supplies_measured_layout_for_migration() {
         value
     })
     .unwrap();
-    let parsed = api::parse_with_layout(source.as_str(), &carve::Options::default()).unwrap();
+    let parsed = api::parse_with_layout(source.as_str(), &carve::ParseOptions::default()).unwrap();
     assert_eq!(migrated.layout, parsed.layout);
 }

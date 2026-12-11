@@ -4,8 +4,8 @@ use super::{
     Bundle, Claim, Form, Made, Matcher, Parts, bare_fallback, classes, declaration, fence_source,
     key_values, moved_fallback, payload_text, typed, typed_payload, with_attrs,
 };
-use crate::api::extension::JsonRenderer;
-use crate::api::{Channel, Error, Extension, RenderContext, Renderer};
+use crate::api::extension::{ArenaRenderer, JsonRenderer};
+use crate::api::{Channel, Error, Extension, RenderContext};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -176,7 +176,7 @@ fn claim_typed<'a>(
 /// delimiters `KaTeX` and `MathJax` read for display math.
 #[must_use]
 pub fn math_block(options: MathBlockOptions) -> Bundle {
-    let mut renderers: Vec<(Channel, Box<dyn Renderer>)> =
+    let mut renderers: Vec<(Channel, Box<dyn ArenaRenderer>)> =
         vec![(Channel::Interactive, Box::new(Interactive))];
     if let Some(build) = options.build {
         renderers.push((Channel::BuildTime, Box::new(BuildTime(build))));

@@ -1,6 +1,6 @@
 //! The single-file GFM heading fragment fixup of carve#3323 and carve#7024.
 
-use crate::api::{Carve, Entry, Options, Tree};
+use crate::api::{Carve, Entry, RenderOptions, Tree};
 use crate::import::value::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -48,7 +48,7 @@ pub(super) fn rewrite(host: &Carve, value: &mut Value) -> Vec<Entry> {
     };
     let arena = crate::Arena::new();
     let mut resolved = tree.document().in_arena(&arena);
-    crate::resolve::resolve(&mut resolved, &Options::default(), &arena);
+    crate::resolve::resolve(&mut resolved, &RenderOptions::default(), &arena);
     let mut aliases = HashMap::new();
     for node in &*resolved.children {
         collect_headings(node, &mut aliases, 0);
@@ -69,7 +69,7 @@ fn stamp_generated_ids(value: &mut Value, generated: Vec<String>) {
     let mut generated = generated.into_iter();
     super::heading_ids::visit_mut(value, &mut |heading| {
         if let Some(id) = generated.next() {
-            heading.insert("generatedId".into(), Value::String(id));
+            heading.insert("generatedId".into(), Value::String(id.into()));
         }
     });
 }
@@ -131,7 +131,7 @@ fn rewrite_resolved(
     if aliases.is_empty() {
         return Vec::new();
     }
-    let Ok(html) = host.render_tree(tree, &Options::default()) else {
+    let Ok(html) = host.render_tree(tree, &RenderOptions::default()) else {
         return Vec::new();
     };
     let mut ids = rendered_ids(&html);
@@ -299,7 +299,7 @@ fn simple_targets(headings: &[String]) -> SimpleTargets {
     let mut ids = HashSet::new();
     let mut generated = Vec::with_capacity(headings.len());
     for heading in headings {
-        let slug = crate::resolve::slug::slug(heading, Options::default().heading_ids);
+        let slug = crate::resolve::slug::slug(heading, RenderOptions::default().heading_ids);
         let id = taken.unique(&slug);
         ids.insert(id.clone());
         generated.push(id.clone());
@@ -356,7 +356,7 @@ fn collect_headings(
             && id
                 != crate::resolve::slug::slug(
                     &crate::resolve::plain::text_of(heading.children),
-                    Options::default().heading_ids,
+                    RenderOptions::default().heading_ids,
                 )
         {
             return;
@@ -434,7 +434,7 @@ fn rewrite_link(
     }
     let encoded = encode_fragment(target);
     let node = value.pointer_mut(&link.path)?.as_object_mut()?;
-    node.insert("href".into(), Value::String(format!("#{encoded}")));
+    node.insert("href".into(), Value::String(format!("#{encoded}").into()));
     Some(Entry {
         code: "link-fragment-case-rewritten".into(),
         severity: "hint".into(),

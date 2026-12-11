@@ -1,6 +1,6 @@
 //! C2-B-146 and C2-W-117: an empty caption has no Carve spelling.
 
-use carve::api::{self, Carve, EncodeOptions, ImportOptions, Options, WriteOptions};
+use carve::api::{self, Carve, EncodeOptions, ImportOptions, ParseOptions, WriteOptions};
 use serde_json::{Value, json};
 
 fn written(tree: &Value) -> (String, Vec<String>) {
@@ -34,7 +34,7 @@ fn host_at(value: &mut Value, kind: &str, path: &str) -> Option<String> {
 }
 
 fn with_empty_caption(source: &str, kind: &str) -> (String, Vec<String>, String, String) {
-    let tree = api::parse(source, &Options::default()).unwrap();
+    let tree = api::parse(source, &ParseOptions::default()).unwrap();
     let mut value: Value = serde_json::from_str(&api::encode_tree_with(&tree, {
         let mut value = EncodeOptions::default();
         value.positions = false;

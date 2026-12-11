@@ -1,5 +1,5 @@
 //! carve-rs#5207: a `]` inside a link destination ends the link text again before `(`, `[` or `{`.
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, ParseOptions, RenderOptions};
 
 fn source(input: &str) -> String {
     Carve::new()
@@ -13,9 +13,9 @@ fn canceled_destination_is_text() {
     let carve = Carve::new();
     let imported = source("[a](b]{not valid})\n");
     assert_eq!(imported, "[a](b]{not valid})\n");
-    let tree = carve.parse(&imported, &Options::default()).unwrap();
+    let tree = carve.parse(&imported, &ParseOptions::default()).unwrap();
     assert_eq!(
-        carve.render_tree(&tree, &Options::default()).unwrap(),
+        carve.render_tree(&tree, &RenderOptions::default()).unwrap(),
         "<p>[a](b]{not valid})</p>"
     );
 }

@@ -67,7 +67,7 @@ fn an_angle_autolink_carve_cannot_spell_is_a_link() {
                 .source;
             let escaped = href.replace('"', "&quot;");
             assert_eq!(
-                carve::api::render(source.as_str(), &carve::api::Options::default())
+                carve::api::render(source.as_str(), &carve::api::RenderOptions::default())
                     .unwrap()
                     .trim_end(),
                 format!("<p><a href=\"{escaped}\">{href}</a></p>"),

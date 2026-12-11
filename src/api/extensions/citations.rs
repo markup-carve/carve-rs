@@ -4,6 +4,7 @@
 use crate::api::extension::EngineTransform;
 use crate::api::extension::JsonRenderer;
 use crate::api::extension::engine_transform;
+use crate::option_names::option_names;
 
 use super::apparatus::{self as app, Body};
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
@@ -26,17 +27,7 @@ pub enum CitationMode {
     AuthorDate,
 }
 
-impl CitationMode {
-    /// The mode of its option spelling, `numbered` or `author-date`.
-    #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "numbered" => Some(Self::Numbered),
-            "author-date" => Some(Self::AuthorDate),
-            _ => None,
-        }
-    }
-}
+option_names!(CitationMode, "mode", Numbered => "numbered", AuthorDate => "author-date");
 
 /// Optional CSL-JSON entries and the citation label style.
 #[derive(Debug, Clone, Default)]

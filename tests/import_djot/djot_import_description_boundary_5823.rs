@@ -2,7 +2,7 @@
 //! The blank before a later description paragraph survives import even when a tight list wraps
 //! the definition (carve-js#5823).
 
-use carve::api::{Carve, ImportFormat, ImportOptions, Options, WriteOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions, WriteOptions};
 
 fn import(source: &str) -> (String, String) {
     let carve = Carve::new();
@@ -14,7 +14,7 @@ fn import(source: &str) -> (String, String) {
         .expect("the imported tree writes")
         .source;
     let html = carve
-        .render_tree(&imported.tree, &Options::default())
+        .render_tree(&imported.tree, &RenderOptions::default())
         .expect("the imported tree renders");
     (written, html)
 }
@@ -48,7 +48,7 @@ fn five_hosted_definitions_from_the_0_1_assertion_keep_the_boundary() {
         assert!(html.matches("<p>").count() >= 2, "{input:?}: {html}");
         assert_eq!(
             Carve::new()
-                .render(&source, &Options::default())
+                .render(&source, &RenderOptions::default())
                 .expect("the written source renders"),
             html,
             "{input:?}: {source}"
@@ -90,7 +90,7 @@ fn generated_hosted_descriptions_keep_their_paragraphs() {
             );
             let (written, html) = import(&source);
             let reread = Carve::new()
-                .render(&written, &Options::default())
+                .render(&written, &RenderOptions::default())
                 .expect("the written source renders");
             assert_eq!(reread, html, "{source:?}: {written}");
             assert!(

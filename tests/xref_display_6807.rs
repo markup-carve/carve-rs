@@ -1,6 +1,6 @@
 //! C2-H-096: the opt-in cross-reference display readiness cases from carve#6807.
 
-use carve::api::{self, Options, decode_tree, render_tree};
+use carve::api::{self, RenderOptions, decode_tree, render_tree};
 use serde_json::Value;
 
 #[test]
@@ -14,7 +14,7 @@ fn xref_display_readiness_cases() {
             &carve::api::TreeReadOptions::default(),
         )
         .expect(id);
-        let mut opts = Options::default();
+        let mut opts = RenderOptions::default();
         opts.xref_display = true;
         if case["options"]["sections"] == false {
             opts.sections = false;
@@ -88,7 +88,7 @@ fn a_later_heading_mark_selects_the_number_and_title() {
     ]});
     let tree =
         decode_tree(&tree.to_string(), &carve::api::TreeReadOptions::default()).expect("tree");
-    let mut opts = Options::default();
+    let mut opts = RenderOptions::default();
     opts.xref_display = true;
     let html = render_tree(&tree, &opts).expect("HTML");
     assert!(
@@ -115,7 +115,7 @@ fn a_heading_first_mark_selects_number_and_title() {
     ]});
     let tree =
         decode_tree(&tree.to_string(), &carve::api::TreeReadOptions::default()).expect("tree");
-    let mut opts = Options::default();
+    let mut opts = RenderOptions::default();
     opts.xref_display = true;
     let html = render_tree(&tree, &opts).expect("HTML");
     assert!(

@@ -187,7 +187,10 @@ fn div_bounds_list_interruption_below_description() {
             vec![(len - 4, len - 1)]
         );
     }
-    let html = carve::render("- ::::\n  :: t\n  : x\n - y\n", &carve::Options::default());
+    let html = carve::render(
+        "- ::::\n  :: t\n  : x\n - y\n",
+        &carve::RenderOptions::default(),
+    );
     assert!(html.contains("<dd>x\n- y</dd>"), "{html}");
 }
 

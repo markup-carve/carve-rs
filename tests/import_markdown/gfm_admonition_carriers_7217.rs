@@ -13,7 +13,7 @@ fn reconstructs_reported_list_item() {
     let source = "- Item.\n\n  ::: note\n  Body.\n  :::\n";
     assert_eq!(gfm(input), source);
     assert_eq!(
-        carve::render(source, &carve::Options::default()),
+        carve::render(source, &carve::RenderOptions::default()),
         "<ul>\n  <li>Item.\n    <aside class=\"admonition note\" aria-label=\"Note\">\n      <p>Body.</p>\n    </aside>\n  </li>\n</ul>"
     );
 }

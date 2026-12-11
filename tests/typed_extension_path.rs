@@ -1,17 +1,13 @@
 use carve::api::{
-    self, Carve, Channel, Element, Error, Extension, ExtensionDeclaration, Options, Output,
-    RenderContext, Renderer,
+    self, Carve, Channel, Element, Error, Extension, ExtensionDeclaration, Output, RenderContext,
+    RenderOptions, Renderer,
 };
 use serde_json::json;
 
 struct TypedRenderer;
 
 impl Renderer for TypedRenderer {
-    fn render(
-        &self,
-        node: &api::ast::ArenaNode<'_>,
-        cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
+    fn render(&self, node: &api::ast::Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
         Ok(Element::new("em")
             .with_attributes(cx.attributes(node))
             .with_child(Output::text("typed"))
@@ -40,7 +36,7 @@ fn host_uses_typed_renderer_for_block_and_inline_nodes() -> Result<(), Box<dyn s
         ]
     });
     let tree = api::decode_tree(&value.to_string(), &api::TreeReadOptions::default())?;
-    let rendered = host.render_tree_with_diagnostics(&tree, &Options::default())?;
+    let rendered = host.render_tree_with_diagnostics(&tree, &RenderOptions::default())?;
     assert_eq!(
         rendered.html,
         "<p><em id=\"inline\">typed</em></p>\n<em id=\"block\">typed</em>"
@@ -69,7 +65,7 @@ fn captioned_extension_keeps_the_figure_with_a_typed_callback()
         }]
     });
     let tree = api::decode_tree(&value.to_string(), &api::TreeReadOptions::default())?;
-    let html = host.render_tree(&tree, &Options::default())?;
+    let html = host.render_tree(&tree, &RenderOptions::default())?;
     assert!(html.contains("<em>typed</em>"), "{html}");
     assert!(html.contains("<figcaption>cap</figcaption>"), "{html}");
     Ok(())
@@ -79,15 +75,13 @@ fn captioned_extension_keeps_the_figure_with_a_typed_callback()
 struct Helpers;
 
 impl Renderer for Helpers {
-    fn render(
-        &self,
-        node: &api::ast::ArenaNode<'_>,
-        cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
-        let api::ast::ArenaNode::BlockExtension(extension) = node else {
+    fn render(&self, node: &api::ast::Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let api::ast::Node::BlockExtension(extension) = node else {
             return Err(Error::option("helpers", "not a block extension"));
         };
-        let title = extension.slot("title").unwrap_or_default();
+        let title = extension
+            .slot("title")
+            .map_or(&[][..], |title| title.as_slice());
         Ok(Element::new("section")
             .with_attributes(cx.attributes(node))
             .with_attribute("aria-label", cx.plain_text(title))
@@ -120,7 +114,7 @@ fn context_helpers_take_typed_children_and_slots() -> Result<(), Box<dyn std::er
     });
     let tree = api::decode_tree(&value.to_string(), &api::TreeReadOptions::default())?;
     assert_eq!(
-        host.render_tree(&tree, &Options::default())?,
+        host.render_tree(&tree, &RenderOptions::default())?,
         "<section id=\"h\" aria-label=\"A b &amp; c\"><h2>A <strong>b &amp; c</strong></h2><p>Body</p></section>"
     );
     Ok(())
