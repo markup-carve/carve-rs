@@ -187,12 +187,15 @@ impl NoteAttrs {
         if call.body.is_some() || multi.contains(&call.label) {
             let id = format!("{marker}{}", call.event_index);
             if let Some(Event::FootnoteReference(_, attrs)) = events.get_mut(call.event_index) {
-                attrs.push((
-                    AttributeKind::Pair {
-                        key: CALL_MARKER.into(),
-                    },
-                    id.clone().into(),
-                ));
+                attrs.insert(
+                    0,
+                    (
+                        AttributeKind::Pair {
+                            key: CALL_MARKER.into(),
+                        },
+                        id.clone().into(),
+                    ),
+                );
                 self.marked.insert(id, call.authored.clone());
             }
         }
@@ -504,12 +507,20 @@ fn existing_pairs(attrs: Option<&Map>) -> Vec<(String, String)> {
 /// keys keep the imported value, and imported keys the call did not author follow.
 fn ordered_pairs(authored: &Authored, existing: Vec<(String, String)>) -> Vec<(String, String)> {
     let mut pairs = Vec::new();
+    let mut folded_marker = None;
     for (key, value) in &authored.pairs {
-        if GENERATED_KEYS.contains(&key.as_str()) {
+        if key != CALL_MARKER && key.eq_ignore_ascii_case(CALL_MARKER) {
+            folded_marker = Some(value.clone());
+        } else if key == CALL_MARKER {
+            pairs.push((CALL_MARKER.to_owned(), value.clone()));
+        } else if GENERATED_KEYS.contains(&key.as_str()) {
             pairs.push((key.clone(), value.clone()));
         } else if let Some((_, kept)) = existing.iter().find(|(name, _)| name == key) {
             pairs.push((key.clone(), kept.clone()));
         }
+    }
+    if let Some(value) = folded_marker {
+        pairs.push((CALL_MARKER.to_owned(), value));
     }
     for (key, value) in existing {
         if !authored.pairs.iter().any(|(name, _)| *name == key) {
