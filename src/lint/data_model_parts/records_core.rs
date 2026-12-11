@@ -356,15 +356,16 @@ impl<'a> Records<'a> {
                 "paragraph" | "caption" | "definition_term" | "heading" | "line" | "table_cell"
             ) {
                 let scan_text = self.attribute_scan_text(index);
-                let mut masked = std::borrow::Cow::Borrowed(scan_text.as_bytes());
-                if let Some(ranges) = value_masks.get(index) {
-                    for &(from, to) in ranges {
-                        masked.to_mut()[from..to].fill(0);
-                    }
-                }
-                let bytes = masked.as_ref();
+                let bytes = scan_text.as_bytes();
+                let ranges = &value_masks[index];
                 let mut at = 0;
                 while at < bytes.len() {
+                    if matches!(bytes[at], b'\\' | b'[' | b']')
+                        && ranges.iter().any(|&(from, to)| from <= at && at < to)
+                    {
+                        at += 1;
+                        continue;
+                    }
                     match bytes[at] {
                         b'\\' => at += 1,
                         b'[' => opens += 1,
