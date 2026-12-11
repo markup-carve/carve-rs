@@ -412,13 +412,15 @@ fn dump(dir: &std::path::Path) {
         .iter()
         .map(|name| {
             let mut c = Carve::new();
-            let _ = c.enable_standard(name, carve::api::StandardOptions::new().with_renderer(true));
+            let kind = name.parse().expect("standard extension catalog name");
+            let _ = c.enable_standard(kind, carve::api::StandardOptions::new().with_renderer(true));
             ((*name).to_string(), c)
         })
         .collect();
     let mut all = Carve::new();
     for name in STANDARD {
-        let _ = all.enable_standard(name, carve::api::StandardOptions::new().with_renderer(true));
+        let kind = name.parse().expect("standard extension catalog name");
+        let _ = all.enable_standard(kind, carve::api::StandardOptions::new().with_renderer(true));
     }
     configs.push(("all".into(), all));
     configs.push(("fenced4".into(), host("fenced4")));

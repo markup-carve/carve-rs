@@ -93,7 +93,7 @@ fn main() -> Result<(), Error> {
     }
     let mut tabs = Carve::new();
     tabs.enable_standard(
-        "carve.tabs",
+        api::StandardExtension::Tabs,
         api::StandardOptions::new().with_renderer(true),
     )?;
     assert!(
