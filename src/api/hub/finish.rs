@@ -100,7 +100,7 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink, losses: &mut Vec<super::super
 
 fn finish_note_keys(tree: &mut Value, sink: &Sink) {
     if let Some(notes) = &sink.djot_note_attrs {
-        notes.restore(tree);
+        notes.restore(tree, &sink.djot_numbers);
     }
     if let Some(children) = tree.get_mut("children").and_then(Value::as_array_mut) {
         note_keys::respell(children);

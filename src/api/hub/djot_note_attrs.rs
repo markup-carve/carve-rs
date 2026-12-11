@@ -149,41 +149,58 @@ pub(super) fn capture(input: &str, events: &[Event<'_>]) -> Option<NoteAttrs> {
 }
 
 impl NoteAttrs {
-    pub(super) fn restore(&self, tree: &mut Value) {
+    pub(super) fn restore(&self, tree: &mut Value, numbers: &HashMap<String, usize>) {
         let mut keys = Vec::new();
         note_keys(tree, &mut keys);
-        let body_keys = tree
+        let body_keys: Vec<String> = tree
             .get("children")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter(|node| node.get("type").and_then(Value::as_str) == Some("footnote"))
-            .filter_map(|node| node.get("key").and_then(Value::as_str));
-        let mut counts = HashMap::<String, usize>::new();
-        for key in body_keys {
-            *counts.entry(crate::chars::fold_label(key)).or_default() += 1;
-        }
-        let stable: HashSet<String> = self
-            .bodies
-            .iter()
-            .filter(|label| counts.get(*label) == Some(&1))
-            .cloned()
-            .collect();
-        let bodies = self
-            .bodies
-            .iter()
-            .filter(|label| !stable.contains(*label))
-            .cloned()
+            .filter_map(|node| node.get("key").and_then(Value::as_str))
+            .map(crate::chars::fold_label)
             .collect();
         Restore {
             notes: self,
             respelled: self.respelled(&keys),
-            stable,
-            bodies,
+            assignments: self.assign_bodies(&body_keys, numbers),
             next_body: 0,
             used: HashMap::new(),
         }
         .visit(tree, None);
+    }
+
+    fn assign_bodies(
+        &self,
+        keys: &[String],
+        numbers: &HashMap<String, usize>,
+    ) -> Vec<Option<String>> {
+        let numbered: HashMap<String, String> = numbers
+            .iter()
+            .filter(|(label, _)| self.body_labels.contains(*label))
+            .map(|(label, number)| (number.to_string(), label.clone()))
+            .collect();
+        let mut used = HashSet::new();
+        let mut assigned: Vec<Option<String>> = keys
+            .iter()
+            .map(|key| {
+                numbered
+                    .get(key)
+                    .or_else(|| self.body_labels.get(key))
+                    .filter(|label| used.insert((*label).clone()))
+                    .cloned()
+            })
+            .collect();
+        let mut remaining = self.bodies.iter().filter(|label| !used.contains(*label));
+        for (key, slot) in keys.iter().zip(&mut assigned) {
+            if slot.is_none()
+                && (key.bytes().all(|byte| byte.is_ascii_digit()) || self.body_labels.contains(key))
+            {
+                *slot = remaining.next().cloned();
+            }
+        }
+        assigned
     }
 
     /// A key no label spells is a respelled label: the unmatched keys and labels pair
@@ -224,8 +241,7 @@ fn note_keys(value: &Value, keys: &mut Vec<String>) {
 struct Restore<'n> {
     notes: &'n NoteAttrs,
     respelled: HashMap<String, String>,
-    stable: HashSet<String>,
-    bodies: Vec<String>,
+    assignments: Vec<Option<String>>,
     next_body: usize,
     used: HashMap<(String, Option<String>), usize>,
 }
@@ -239,9 +255,9 @@ impl Restore<'_> {
                     self.restore_note(node, body);
                 }
                 let own = if node.get("type").and_then(Value::as_str) == Some("footnote") {
-                    node.get("key")
-                        .and_then(Value::as_str)
-                        .and_then(|key| self.body_for(key))
+                    let body = self.assignments.get(self.next_body).cloned().flatten();
+                    self.next_body += 1;
+                    body
                 } else {
                     None
                 };
@@ -250,23 +266,6 @@ impl Restore<'_> {
             }
             _ => {}
         }
-    }
-
-    fn body_for(&mut self, key: &str) -> Option<String> {
-        let folded = crate::chars::fold_label(key);
-        if self.stable.contains(&folded) {
-            return Some(folded);
-        }
-        if !key.bytes().all(|byte| byte.is_ascii_digit())
-            && !self.notes.body_labels.contains(&folded)
-        {
-            return None;
-        }
-        let body = self.bodies.get(self.next_body).cloned();
-        if body.is_some() {
-            self.next_body += 1;
-        }
-        body
     }
 
     fn next_authored(&mut self, key: &str, body: Option<&str>) -> Option<&Authored> {

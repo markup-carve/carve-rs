@@ -47,6 +47,10 @@ fn a_terminal_definition_and_an_undefined_note_keep_authored_calls() {
             "a[^a]\n\n[^a]: [^b]{role=inside}\n",
             "a[^a]\n\n[^a]: [^b]{role=inside}\n\n[^b]: %%\n",
         ),
+        (
+            "x[^1]\n\n[^a %% b]: [^m]{role=inside}\n\n[^m]: note\n",
+            "x[^1]\n\n[^1]: %%\n\n[^2]: [^m]{role=inside}\n\n[^m]: note\n",
+        ),
     ] {
         let imported = Carve::new()
             .import_document(input, &ImportOptions::new(ImportFormat::Djot))
