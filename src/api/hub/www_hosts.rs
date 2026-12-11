@@ -39,16 +39,7 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
         if pos.start.line != pos.end.line {
             continue;
         }
-        let Some(start) = starts
-            .get(pos.start.line.wrapping_sub(1))
-            .map(|line| line + pos.start.column - 1)
-        else {
-            continue;
-        };
-        let Some(end) = starts
-            .get(pos.end.line.wrapping_sub(1))
-            .and_then(|line| line.checked_add(pos.end.column))
-        else {
+        let Some((start, end)) = offsets(pos, &starts) else {
             continue;
         };
         let Some(raw) = read.get(start..end) else {
@@ -94,6 +85,16 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
     }
 }
 
+fn offsets(pos: Sourcepos, starts: &[usize]) -> Option<(usize, usize)> {
+    let start = starts
+        .get(pos.start.line.checked_sub(1)?)?
+        .checked_add(pos.start.column.checked_sub(1)?)?;
+    let end = starts
+        .get(pos.end.line.checked_sub(1)?)?
+        .checked_add(pos.end.column)?;
+    Some((start, end))
+}
+
 /// The inline container whose bracket state precedes this text node.
 fn inline_context<'a>(node: &'a AstNode<'a>) -> Option<&'a AstNode<'a>> {
     let mut at = node.parent();
@@ -133,16 +134,7 @@ impl Brackets {
                 continue;
             }
             let pos = node.data.borrow().sourcepos;
-            let Some(from) = starts
-                .get(pos.start.line.wrapping_sub(1))
-                .and_then(|base| base.checked_add(pos.start.column - 1))
-            else {
-                continue;
-            };
-            let Some(to) = starts
-                .get(pos.end.line.wrapping_sub(1))
-                .and_then(|base| base.checked_add(pos.end.column))
-            else {
+            let Some((from, to)) = offsets(pos, starts) else {
                 continue;
             };
             if let Some(slice) =

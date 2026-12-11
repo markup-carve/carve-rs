@@ -526,19 +526,7 @@ fn parts(run: &Run<'_>, source: &Source<'_>) -> Vec<Part> {
         let mut scanned = source.scanned(byte, range);
         // micromark ends a complete email literal before the next escape.
         // Escapes within an unfinished address still join it.
-        if run.escape_boundary
-            && source.byte(range.0) == Some(b'\\')
-            && last_at.is_some_and(|at| {
-                address_at(&scan, at).is_some_and(|(start, end)| {
-                    end == scan.len()
-                        && run.bytes.get(start..end).is_some_and(|bytes| {
-                            bytes
-                                .iter()
-                                .all(|&(from, _)| source.byte(from) != Some(b'\\'))
-                        })
-                })
-            })
-        {
+        if escape_ends_address(run, source, range, last_at, &scan) {
             scanned = REFERENCE;
         }
         scan.push(scanned);
@@ -553,12 +541,7 @@ fn parts(run: &Run<'_>, source: &Source<'_>) -> Vec<Part> {
         let Some((mut start, end)) = address_at(&scan, at) else {
             continue;
         };
-        if start < from
-            || start.checked_sub(1).and_then(|b| scan.get(b)) == Some(&PLUS)
-            || start == 0 && !run.open_before
-            || end == scan.len() && !run.open_after
-            || www_owns(run, source, start)
-        {
+        if skips_address(run, source, &scan, from, start, end) {
             continue;
         }
         if let Some(scheme) = start
@@ -577,6 +560,42 @@ fn parts(run: &Run<'_>, source: &Source<'_>) -> Vec<Part> {
         parts.push(Part::Text(from, scan.len()));
     }
     parts
+}
+
+fn escape_ends_address(
+    run: &Run<'_>,
+    source: &Source<'_>,
+    range: (usize, usize),
+    last_at: Option<usize>,
+    scan: &[u8],
+) -> bool {
+    run.escape_boundary
+        && source.byte(range.0) == Some(b'\\')
+        && last_at.is_some_and(|at| {
+            address_at(scan, at).is_some_and(|(start, end)| {
+                end == scan.len()
+                    && run.bytes.get(start..end).is_some_and(|bytes| {
+                        bytes
+                            .iter()
+                            .all(|&(from, _)| source.byte(from) != Some(b'\\'))
+                    })
+            })
+        })
+}
+
+fn skips_address(
+    run: &Run<'_>,
+    source: &Source<'_>,
+    scan: &[u8],
+    from: usize,
+    start: usize,
+    end: usize,
+) -> bool {
+    start < from
+        || start.checked_sub(1).and_then(|b| scan.get(b)) == Some(&PLUS)
+        || start == 0 && !run.open_before
+        || end == scan.len() && !run.open_after
+        || www_owns(run, source, start)
 }
 
 /// Whether an authored `mailto:` at `s`, which no address character opens,
