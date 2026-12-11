@@ -115,4 +115,9 @@ fn capped_bracket_kind_covers_whole_leaf() {
     let adjacent = format!("{source}a[[\n");
     let adjacent_expected = format!("{expected}a\\[[\n");
     assert_fmt(&[(adjacent.as_str(), adjacent_expected.as_str())]);
+    let separate_leaf = format!(
+        "> [hello] {}\n>\n> \\[a](b)\n",
+        "*x* ".repeat(100).trim_end()
+    );
+    assert_fmt(&[(separate_leaf.as_str(), separate_leaf.as_str())]);
 }

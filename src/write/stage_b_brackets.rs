@@ -185,6 +185,57 @@ pub(super) fn reaches_entry_cap(group: Arr<'_>) -> bool {
     formed_marks && count >= crate::tables::INLINE_DEPTH
 }
 
+fn is_text_leaf(kind: NodeKind) -> bool {
+    matches!(
+        kind,
+        NodeKind::Paragraph
+            | NodeKind::CellParagraph
+            | NodeKind::Heading
+            | NodeKind::Caption
+            | NodeKind::DefinitionTerm
+            | NodeKind::Line
+            | NodeKind::TableCell
+    )
+}
+
+/// Only a leaf containing a reported bracket may take the capped kind candidate. A group can
+/// contain several paragraphs, and an escape in one does not give a kind to the others.
+pub(super) fn capped_bracket_leaves<'t>(
+    group: Arr<'t>,
+    reported: &[(N<'t>, usize)],
+) -> Vec<Arr<'t>> {
+    let targets: HashSet<_> = reported
+        .iter()
+        .filter(|(node, at)| text(*node).as_bytes().get(*at) == Some(&b'['))
+        .map(|(node, _)| id(*node))
+        .collect();
+    if targets.is_empty() {
+        return Vec::new();
+    }
+    let mut leaves = Vec::new();
+    let mut seen = HashSet::new();
+    let mut pending: Vec<_> = group.iter().map(|node| (node, None)).collect();
+    while let Some((node, parent)) = pending.pop() {
+        let leaf = if is_text_leaf(kind(node)) {
+            Some(node)
+        } else {
+            parent
+        };
+        if kind(node) == NodeKind::Text
+            && targets.contains(&id(node))
+            && let Some(owner) = leaf
+            && seen.insert(id(owner))
+            && reaches_entry_cap(children(owner))
+        {
+            leaves.push(children(owner));
+        }
+        super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
+            pending.extend(slot.iter().map(|child| (child, leaf)));
+        });
+    }
+    leaves
+}
+
 pub(super) fn escape_all_text_brackets<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
     let mut pending = vec![group];
     while let Some(slot) = pending.pop() {
