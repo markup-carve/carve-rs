@@ -142,3 +142,86 @@ fn snippet_text_field_family_keeps_field_level_losses() {
     }
     assert_eq!(checked, 1_200);
 }
+
+#[test]
+fn changed_or_empty_text_does_not_claim_a_surviving_field() {
+    let partial = json!({"astVersion":"3.0","type":"document","children":[
+        {"type":"snippet_definition","name":"x","children":[
+            {"type":"emphasis","children":[{"type":"text","value":"/{/[","dir":"rtl"}]}]},
+        {"type":"snippet_use","name":"x","mode":"block"}
+    ]});
+    let (_, losses) = write(&partial);
+    assert_eq!(
+        losses,
+        ["structure-unspellable /children/0/children/0/children/0"]
+    );
+
+    let empty = json!({"astVersion":"3.0","type":"document","children":[
+        {"type":"snippet_definition","name":"x","children":[
+            {"type":"text","value":"","dir":"rtl"},
+            {"type":"text","value":"z"}]},
+        {"type":"snippet_use","name":"x","mode":"block"}
+    ]});
+    let (source, losses) = write(&empty);
+    assert_eq!(source, "{$x}: z\n\n{{ $x }}\n");
+    assert_eq!(losses, ["structure-unspellable /children/0"]);
+}
+
+#[test]
+fn sibling_diagnostics_follow_the_repaired_rust_source() {
+    // Rust escapes the first sibling so its strong node survives; the second
+    // spelling loses the strong node. Attribute loss follows each readback.
+    let inputs = [
+        (
+            "/*/",
+            "/",
+            vec!["field-unspellable /children/0/children/1/children/0/value"],
+        ),
+        (
+            "/a|*:/",
+            "/_/ :a",
+            vec!["structure-unspellable /children/0/children/1"],
+        ),
+    ];
+    for (before, value, expected) in inputs {
+        let tree = json!({"astVersion":"3.0","type":"document","children":[
+            {"type":"snippet_definition","name":"x","children":[
+                {"type":"text","value":before},
+                {"type":"strong","children":[{"type":"text","value":value,"lang":"de"}]}]},
+            {"type":"snippet_use","name":"x","mode":"block"}
+        ]});
+        let (_, losses) = write(&tree);
+        assert_eq!(losses, expected, "{before}");
+    }
+}
+
+#[test]
+fn changed_sibling_beside_direction_keeps_both_diagnostics() {
+    let tree = json!({"astVersion":"3.0","type":"document","children":[
+        {"type":"snippet_definition","name":"x","children":[
+            {"type":"text","value":"/*/"},
+            {"type":"emphasis","children":[{"type":"text","value":"a/]]","dir":"rtl"}]}]},
+        {"type":"snippet_use","name":"x","mode":"block"}
+    ]});
+    let (_, losses) = write(&tree);
+    assert_eq!(
+        losses,
+        ["field-unspellable /children/0/children/1/children/0/dir"]
+    );
+}
+
+#[test]
+fn later_changed_sibling_follows_earlier_field_loss() {
+    let tree = json!({"astVersion":"3.0","type":"document","children":[
+        {"type":"snippet_definition","name":"x","children":[
+            {"type":"emphasis","children":[{"type":"text","value":"Hello","dir":"rtl"}]},
+            {"type":"text","value":"/*/"},
+            {"type":"strong","children":[{"type":"text","value":"/","lang":"de"}]}]},
+        {"type":"snippet_use","name":"x","mode":"block"}
+    ]});
+    let (_, losses) = write(&tree);
+    assert_eq!(
+        losses,
+        ["field-unspellable /children/0/children/0/children/0/dir"]
+    );
+}
