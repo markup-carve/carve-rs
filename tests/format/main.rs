@@ -1,5 +1,6 @@
 // Integration tests grouped by area to share one Cargo test executable.
 mod attribute_list_boundary_fmt;
+mod multiline_comment_repair_8059;
 mod plus_open_fence_7873;
 mod row_continuation_fmt;
 mod writer_brace_5765;
