@@ -16,9 +16,9 @@ which the published crate does not carry.
 - `IncrementalParse` exposes its parsed tree as `.tree` instead of `.document`, matching the other public parse and import results (markup-carve/carve#7801).
 - The diagnostic record fields `Entry::code`, `Entry::severity`, `Entry::channel`, `Assessment::fidelity` and `Assessment::confidence` are enums; read them with `.as_str()` or match the enum. JSON output is unchanged (#5472, #5476, #5481).
 - The engine modules behind `carve::api` are private; import from `carve::api` and `carve::api::ast` instead of the crate root (#5505).
-- Each stage takes its own options: `FormatOptions` for `format`, `WriteOptions` for supplied trees, `RenderOptions` for HTML and `ExportOptions` for export targets. A value from the wrong stage returns `Error::Option` (#5485).
+- Each stage takes its own options: `FormatOptions` for `format`, `WriteOptions` for supplied trees, `RenderOptions` for HTML and a per-target export options struct for each export target. A value from the wrong stage returns `Error::Option` (#5485).
 - Extension renderers, code-block callbacks and the `RenderContext` helpers take typed AST nodes instead of `serde_json::Value`, and `api::render_view` returns `api::RenderView` (#5474, #5486, #5499).
-- `migrate_tree` takes `MigrateOptions` and returns `Migrated`, the `import_document_with*` variants fold into `ImportOptions`, and `IncrementalParseError` is an enum (#5480, #5492).
+- `migrate_tree` takes `MigrateOptions` and returns `MigrationResult`, the `import_document_with*` variants fold into the per-format import options, and `IncrementalParseError` is an enum (#5480, #5492).
 - A lone `+` at column 0 under a list item or quote, or `- +`, now attaches the next block; write `\+` for a literal plus. `carve lint` reports `plus-attach` and `carve fix` writes the plus-free form (#5498).
 - `carve fmt` and tree writes follow the Stage B escape procedure, so escape placement changes for some inputs. Pin the exact version where CI runs `fmt --check` (#5488, #5519, #5530).
 - Extension claimers receive the claimed node typed (`api::ast::Node`) with the file it came from, a typed `ClaimSource`, and `Claim::source_name` over typed nodes; they return `Claimed` instead of `serde_json::Value` (#5500).
@@ -29,12 +29,18 @@ which the published crate does not carry.
 - Source positions are `api::ByteRange` (`start_offset`, `end_offset`), replacing `api::Range` and `api::ast::Pos`, and diagnostic codes are kebab-case (markup-carve/carve#8042, #5828).
 - Include resolvers return `IncludeAnswer`, `include_region` takes `RegionOptions`, `SourcePatchDiagnostic::code` is a `RecordCode`, and `export::EXPORT_LOSS_CODES` lists `DiagnosticCode` values (#5831).
 - `TreeReadOptions::annotations` takes typed `AnnotationRanges`, and `JsonPatch` exposes typed patch operations instead of `serde_json::Value` (#5837, #5840).
+- The flat `api::ImportOptions` and `export::ExportOptions` are removed. Each import format and export target has its own `#[non_exhaustive]` options struct (`HtmlImportOptions`, `MarkdownImportOptions`, `GfmImportOptions`, `DjotImportOptions`, `BbcodeImportOptions`, `MarkdownExportOptions`, `PlainTextExportOptions`, `AnsiExportOptions`) with shared settings under `common` (markup-carve/carve#8042, #5849, #5854).
+- `Carve::enable_standard` and the lint extension lists take `StandardExtension` variants instead of name strings, include resolvers receive `Request::options` as typed `IncludeOptions`, `TreeChange::node_type` is `Option<NodeType>`, and `SourceLayout` and `MigrationResult` expose typed records (markup-carve/carve#8042, #5849, #5852).
+- ProseMirror callbacks and results use typed editor nodes (`PmNode`) and Carve nodes, and refusals are `api::Error::ProseMirror` instead of `ProseMirrorError` with JSON values (markup-carve/carve#8042, #5821).
+- `JsonPatch::from_value`, `from_json`, `TryFrom<Value>` and `Deserialize` reject a malformed operation when the patch is built; 0.2.0 left that to `apply_patch` (#5847).
+- HTML import refuses an unknown `labels` key with `Error::Option`, category `usage`, instead of ignoring it (markup-carve/carve#8058, #5851).
 - Removed 0.2.0 names without an alias, among them `api::validate_layout`, `api::try_render_html_streaming` and `StreamOutcome`, the `*_with` tree calls, `api::lint_with_suppressed`, `api::ImportBudget` and `api::LossOptions`, and `Error::ExportCapped`, `Error::ImportDepthLimit` and `Error::status()`. `UPGRADING.md` lists every removed name with its replacement (#5838).
 
 `UPGRADING.md` has the before and after code for the 0.2.1 changes; `docs/migrating-from-0.1.md` covers the move from 0.1.
 
 ### Fixes
 
+- `api::json::call` and `carve call` return a usage error instead of aborting the process on a request nested past the reader bound (#5848).
 - `carve fmt --output` no longer empties the source when the output path is a symlink or hard link to it (#5839).
 - Lint warns when a snippet use contributes to a generated heading id; `carve fix` pins a safe id and updates its references (#5452).
 - Keep the core inline span in a tabs fallback inside a claimed div (#5422).
