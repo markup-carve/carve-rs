@@ -1972,7 +1972,7 @@ fn mark_form(
         || (touches_closer
             && next_text
                 .and_then(|t| t.chars().next())
-                .is_some_and(crate::chars::is_word)))
+                .is_some_and(|ch| crate::chars::is_word(ch) || crate::chars::is_joining(ch))))
         && w.form(node) == 0
     {
         w.glued.insert(id(node));
