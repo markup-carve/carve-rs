@@ -517,6 +517,9 @@ fn take_marker(
     if pairs.is_empty() {
         attrs.remove("keyValues");
     }
+    if attrs.len() == 0 {
+        node.remove("attrs");
+    }
     Some(marker)
 }
 

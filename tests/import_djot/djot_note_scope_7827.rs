@@ -176,3 +176,16 @@ fn lowercase_authored_marker_name_does_not_displace_call_identity() {
         "[^a]: [^m]{role=one} [^m]{data-carve-note-call=auth role=two}\n\n[^m]: note\n"
     );
 }
+
+#[test]
+fn marker_only_call_does_not_report_an_empty_attributes_loss() {
+    let input = "[^b]: A [^a] B [^b]{role=B}\n";
+    let imported = Carve::new()
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
+        .expect("Djot import succeeds");
+    assert!(
+        imported.diagnostics.is_empty(),
+        "{:?}",
+        imported.diagnostics
+    );
+}
