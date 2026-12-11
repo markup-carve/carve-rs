@@ -1,7 +1,7 @@
 //! Matching read-back text and nodes against the written ones.
 
 use super::super::inline::{spelled_end, write_inlines};
-use super::super::node::{N, has, id, result_fields, s, same_type, span, text};
+use super::super::node::{N, children, has, id, result_fields, s, same_type, span, text};
 use super::super::state::Writer;
 use super::{
     Check, Cursor, SPAN_TYPES, after_text_node, compare_inline, construct_start, differing_field,
@@ -74,22 +74,70 @@ pub(super) fn match_text<'t>(
     if kind(a) != NodeKind::Text {
         return skip_construct(w, c, e, es, a, at, owner);
     }
-    // A prior lost node does not license a later field to disappear silently.
-    if !c.losses.is_empty() {
-        for name in ["lang", "dir", "metadata", "attrs", "data"] {
-            if is_compared(c, e, result_fields(e), name)
-                && e.get(name).is_some()
-                && a.get(name).is_none()
-            {
-                c.losses.push((e, Some(String::new())));
-                break;
-            }
-        }
-    }
+    report_field_behind_loss(c, e, a);
+    let aligned = at.vi == 0 && at.aj == 0 && at.anchor == Some(at.i);
     if !match_characters(w, c, e, a, at, es, owner) {
         return false;
     }
-    at.vi < text(e).len() || after_text_node(w, c, es, as_, at, owner)
+    report_matched_text_field(w, c, e, a, es, as_, at, aligned);
+    at.vi < text(e).len() || after_text_node(w, c, es, as_, at, owner, aligned)
+}
+
+fn report_field_behind_loss<'t>(c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
+    if c.losses.is_empty() {
+        return;
+    }
+    // A prior lost node does not license a later field to disappear silently.
+    for name in ["lang", "dir", "metadata", "attrs", "data"] {
+        if is_compared(c, e, result_fields(e), name)
+            && e.get(name).is_some()
+            && a.get(name).is_none()
+        {
+            c.losses.push((e, Some(String::new())));
+            break;
+        }
+    }
+}
+
+fn report_matched_text_field<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    e: N<'t>,
+    a: V<'_>,
+    es: &[N<'t>],
+    read: Arr<'_>,
+    at: &Cursor,
+    aligned: bool,
+) {
+    let has_fields = ["lang", "dir", "metadata", "attrs", "data", "id"]
+        .iter()
+        .any(|name| e.get(name).is_some());
+    if aligned && has_fields && at.vi == text(e).len() && at.aj == 0 {
+        if let Some(field) = super::differing_field(w, c, e, a)
+            && same_inline_structure(es, read)
+        {
+            c.losses.push((e, Some(field)));
+        }
+    }
+}
+
+/// A field mismatch is local only while the inline nodes keep their slots.
+pub(super) fn same_inline_structure(expected: &[N<'_>], read: Arr<'_>) -> bool {
+    expected.len() == read.len()
+        && expected
+            .iter()
+            .zip(read)
+            .all(|(&node, other)| same_node_structure(node, other))
+}
+
+fn same_node_structure(expected: N<'_>, read: V<'_>) -> bool {
+    let (left, right) = (children(expected), children(read));
+    same_type(expected, read)
+        && left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|(node, other)| same_node_structure(node, other))
 }
 
 pub(super) fn step_over<'t>(

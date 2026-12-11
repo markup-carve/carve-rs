@@ -1,6 +1,7 @@
 //! Matching the written characters against the read-back text: the cursor and
 //! its character steps.
 
+use super::super::inline::write_inlines;
 use super::super::node::{N, children, id, is_break, text, written_inlines};
 use super::super::state::Writer;
 use super::{
@@ -345,6 +346,7 @@ pub(super) fn after_text_node<'t>(
     as_: Arr<'_>,
     at: &mut Cursor,
     owner: N<'t>,
+    aligned: bool,
 ) -> bool {
     at.i += 1;
     at.vi = 0;
@@ -352,12 +354,7 @@ pub(super) fn after_text_node<'t>(
         return true;
     }
     if es.get(at.i).is_none() {
-        if !escape_reading_brace(w, c, owner)
-            && !escape_in_content(w, c, owner)
-            && !escape_end(w, c, last_text(Some(owner)), true)
-        {
-            c.losses.push((owner, None));
-        }
+        read_on_past_text(w, c, es, as_, at, owner, aligned);
     } else if at.j + 1 >= as_.len()
         && matches!(kind(owner), NodeKind::Emphasis | NodeKind::Strong)
         && !joins_next(es, at.i)
@@ -377,6 +374,58 @@ pub(super) fn after_text_node<'t>(
         return c.losses.len() > losses && step_over(w, c, es, as_, at);
     }
     false
+}
+
+fn read_on_past_text<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    read: Arr<'_>,
+    at: &Cursor,
+    owner: N<'t>,
+    aligned: bool,
+) {
+    if absorbed_text_field(w, c, es, read, at, aligned) {
+        return;
+    }
+    if !escape_reading_brace(w, c, owner)
+        && !escape_in_content(w, c, owner)
+        && !escape_end(w, c, last_text(Some(owner)), true)
+    {
+        c.losses.push((owner, None));
+    }
+}
+
+/// A written attribute suffix absorbed by a surviving text changes its value.
+fn absorbed_text_field<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    read: Arr<'_>,
+    at: &Cursor,
+    aligned: bool,
+) -> bool {
+    let Some(&node) = at.i.checked_sub(1).and_then(|i| es.get(i)) else {
+        return false;
+    };
+    let Some(other) = read.get(at.j).filter(|n| kind(*n) == NodeKind::Text) else {
+        return false;
+    };
+    if !aligned {
+        return false;
+    }
+    let spelled = write_inlines(w, &[node], c.flags);
+    let Some(suffix) = spelled.strip_prefix(text(node)).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    if text(other).get(at.aj..) != Some(suffix) {
+        return false;
+    }
+    if !super::match_nodes::same_inline_structure(es, read) {
+        return false;
+    }
+    c.losses.push((node, Some("value".to_string())));
+    true
 }
 
 /// C2-W-125 case one, tried before the closer of case five: the last bare `{` of the content of

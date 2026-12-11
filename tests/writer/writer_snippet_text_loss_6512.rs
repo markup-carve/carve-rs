@@ -1,0 +1,108 @@
+use carve::api::{Carve, TreeReadOptions, WriteOptions, decode_tree};
+use serde_json::{Value, json};
+
+fn write(tree: &Value) -> (String, Vec<String>) {
+    let tree = decode_tree(&tree.to_string(), &TreeReadOptions::default()).unwrap();
+    let written = Carve::new()
+        .write_with_diagnostics(&tree, &WriteOptions::default())
+        .unwrap();
+    let losses = written
+        .diagnostics
+        .iter()
+        .map(|entry| format!("{} {}", entry.code, entry.path.as_deref().unwrap_or("")))
+        .collect();
+    (written.source, losses)
+}
+
+#[test]
+fn absorbed_language_suffix_is_a_text_value_loss() {
+    let tree = json!({"astVersion":"3.0","type":"document","children":[
+        {"type":"snippet_definition","name":"x","children":[
+            {"type":"text","value":"Hello","lang":"de"}]},
+        {"type":"snippet_use","name":"x","mode":"block"}
+    ]});
+    let (source, losses) = write(&tree);
+    assert_eq!(source, "{$x}: Hello{:de}\n\n{{ $x }}\n");
+    assert_eq!(losses, ["field-unspellable /children/0/children/0/value"]);
+}
+
+#[test]
+fn surviving_nested_text_attributes_have_field_paths() {
+    for (field, value) in [
+        ("lang", json!("de")),
+        ("dir", json!("rtl")),
+        ("attrs", json!({"classes":["cue"]})),
+    ] {
+        let mut text = json!({"type":"text","value":"Hello"});
+        text[field] = value;
+        for nested in [false, true] {
+            let inline = if nested {
+                json!({"type":"strong","children":[text.clone()]})
+            } else {
+                text.clone()
+            };
+            let tree = json!({"astVersion":"3.0","type":"document","children":[
+                {"type":"snippet_definition","name":"x","children":[inline]},
+                {"type":"snippet_use","name":"x","mode":"block"}
+            ]});
+            let (_, losses) = write(&tree);
+            assert!(
+                losses
+                    .iter()
+                    .all(|loss| loss.starts_with("field-unspellable ")),
+                "{field} {nested}: {losses:?}"
+            );
+            assert!(!losses.is_empty(), "{field} {nested}");
+        }
+    }
+}
+
+#[test]
+fn snippet_text_field_family_keeps_field_level_losses() {
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+    let values = [
+        "A", "Bee", "Cat", "Dog", "Elm", "Fox", "Go", "Hat", "Ink", "Jam",
+    ];
+    let mut checked = 0;
+    for name in names {
+        for value in values {
+            for (field, field_value) in [
+                ("lang", json!("de")),
+                ("dir", json!("rtl")),
+                ("attrs", json!({"classes":["cue"]})),
+            ] {
+                for nested in [false, true] {
+                    for leading in [false, true] {
+                        let mut text = json!({"type":"text","value":value});
+                        text[field] = field_value.clone();
+                        let inline = if nested {
+                            json!({"type":"strong","children":[text]})
+                        } else {
+                            text
+                        };
+                        let mut children = Vec::new();
+                        if leading {
+                            children.push(json!({"type":"paragraph","children":[{"type":"text","value":"Before"}]}));
+                        }
+                        children.push(
+                            json!({"type":"snippet_definition","name":name,"children":[inline]}),
+                        );
+                        children.push(json!({"type":"snippet_use","name":name,"mode":"block"}));
+                        let tree =
+                            json!({"astVersion":"3.0","type":"document","children":children});
+                        let (_, losses) = write(&tree);
+                        assert!(!losses.is_empty(), "{field} {nested} {leading}: {tree}");
+                        assert!(
+                            losses
+                                .iter()
+                                .all(|loss| loss.starts_with("field-unspellable ")),
+                            "{field} {nested} {leading}: {losses:?}"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(checked, 1_200);
+}

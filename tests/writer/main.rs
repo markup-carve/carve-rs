@@ -110,6 +110,7 @@ mod writer_smart_dash_4601;
 mod writer_smart_loss_4597;
 mod writer_snippet_definition_escape_7847;
 mod writer_snippet_hard_break_5325;
+mod writer_snippet_text_loss_6512;
 mod writer_span_closer_4741;
 mod writer_span_marks;
 mod writer_stage_b_forest;
