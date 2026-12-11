@@ -1,5 +1,6 @@
 use carve::api::{
     self, LayoutEncoding, LineEndings, MigrateOptions, NodeType, ParseOptions, StandardExtension,
+    WriterExtension,
 };
 use serde_json::json;
 
@@ -31,13 +32,26 @@ fn closed_names_and_migrated_envelope_are_typed() {
     assert_eq!(tabs, StandardExtension::Tabs);
     assert!("carve.typo".parse::<StandardExtension>().is_err());
     assert!("carve.tab".parse::<StandardExtension>().is_err());
-    let writing = api::WriteOptions::default().with_standard_extensions([StandardExtension::Tabs]);
+    let writing = api::WriteOptions::default().with_writer_extensions([
+        WriterExtension::Standard(StandardExtension::Tabs),
+        WriterExtension::Tab,
+    ]);
     assert_eq!(
-        writing
-            .standard_extensions()
-            .expect("valid typed API result"),
-        vec![StandardExtension::Tabs]
+        writing.writer_extensions().expect("valid typed API result"),
+        vec![
+            WriterExtension::Standard(StandardExtension::Tabs),
+            WriterExtension::Tab
+        ]
     );
+    let tree = api::parse("= Title\n", &ParseOptions::default()).expect("valid source");
+    for name in [
+        WriterExtension::Tab,
+        WriterExtension::ImageFenceImg,
+        WriterExtension::ImageFenceImage,
+    ] {
+        let options = api::WriteOptions::default().with_writer_extensions([name]);
+        assert!(api::Carve::new().write(&tree, &options).is_ok());
+    }
     let paragraph: NodeType = "paragraph".parse().expect("valid typed API result");
     assert_eq!(paragraph, NodeType::Paragraph);
     assert_eq!(

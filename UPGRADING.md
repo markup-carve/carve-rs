@@ -14,7 +14,7 @@ An include resolver now receives `Request::options` as `api::ast::IncludeOptions
 
 ## Standard extension names
 
-`Carve::enable_standard` accepts `StandardExtension` variants such as `StandardExtension::Tabs`. The enum is generated from the pinned extension catalog. `WriteOptions`, `FormatOptions`, and `LintOptions` expose `with_standard_extensions` and `standard_extensions` for the same variants; their string fields remain for existing callers. A string caller returns `Error::Option` for an unrecognized name; `"carve.tabs".parse::<StandardExtension>()` checks a name before it reaches the host. Previously every caller passed a bare qualified string.
+`Carve::enable_standard` accepts `StandardExtension` variants such as `StandardExtension::Tabs`. The enum is generated from the pinned extension catalog. `FormatOptions` and `LintOptions` expose `with_standard_extensions` and `standard_extensions` for those variants. `WriteOptions` uses `with_writer_extensions` and `writer_extensions`; `WriterExtension` also represents child names such as `carve.tab` that the writer accepts but the host cannot enable alone. Their string fields remain for existing callers. A string caller returns `Error::Option` for an unrecognized name; `"carve.tabs".parse::<StandardExtension>()` checks a host name before it reaches the host. Previously every caller passed a bare qualified string.
 
 ## Import and export target options
 

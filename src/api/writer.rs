@@ -22,22 +22,22 @@ pub struct WriteOptions {
 }
 
 impl WriteOptions {
-    /// Sets the standard extensions by their catalog variants.
+    /// Sets standard bundles and writer child extensions by their variants.
     #[must_use]
-    pub fn with_standard_extensions(
+    pub fn with_writer_extensions(
         mut self,
-        names: impl IntoIterator<Item = super::StandardExtension>,
+        names: impl IntoIterator<Item = super::WriterExtension>,
     ) -> Self {
         self.extensions = names.into_iter().map(|name| name.to_string()).collect();
         self
     }
 
-    /// The catalog variants of the configured standard extensions.
+    /// The variants of the configured writer extensions.
     ///
     /// # Errors
     ///
     /// [`Error::Option`] for an unrecognized name supplied through the string field.
-    pub fn standard_extensions(&self) -> Result<Vec<super::StandardExtension>, Error> {
+    pub fn writer_extensions(&self) -> Result<Vec<super::WriterExtension>, Error> {
         self.extensions.iter().map(|name| name.parse()).collect()
     }
 

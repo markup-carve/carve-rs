@@ -186,6 +186,7 @@ pub use source_patch::{
     SourceSnapshot, apply_source_patch, create_source_patch, format_source_patch,
 };
 pub use standard_extension::StandardExtension;
+mod writer_extension;
 pub use streaming::{StreamingOptions, StreamingSession, StreamingSnapshot};
 pub use table_preservation::{
     PreservationTarget, TableAssessment, TableDiagnosticCode, TableFeature,
@@ -200,6 +201,7 @@ pub use writer::{
     CarveWriter, FormatOptions, HtmlWriter, WriteOptions, WriteResult, WriteTargetOptions, Writer,
     WriterResult, Writers,
 };
+pub use writer_extension::WriterExtension;
 
 use crate::Arena;
 use serde_json::Value;
