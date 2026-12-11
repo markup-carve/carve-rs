@@ -29,6 +29,7 @@ mod holds;
 mod id_prefix_7301;
 mod include_root_7871;
 mod lint_included_from_7929;
+mod output_alias_5839;
 mod render_view_7414;
 mod semantic_name_fixes_7781;
 mod semantic_name_includes_7781;
