@@ -35,6 +35,12 @@ impl Runs {
     }
 }
 
+/// The comparison work left after identical leading and trailing items are removed.
+pub(super) fn middle_pairs<T: PartialEq>(old: &[T], next: &[T]) -> usize {
+    let runs = Runs::of(old, next);
+    (old.len() - runs.head - runs.tail).saturating_mul(next.len() - runs.head - runs.tail)
+}
+
 pub(super) fn align<T: PartialEq>(old: &[T], next: &[T]) -> Alignment {
     let runs = Runs::of(old, next);
     let old_end = old.len() - runs.tail;

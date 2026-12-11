@@ -225,7 +225,9 @@ fn gap<'a>(old: &'a [Value], next: &'a [Value], can_pair: CanPair) -> Vec<Step<'
 fn align<'a>(old: &'a [Value], next: &'a [Value], can_pair: CanPair) -> Vec<Step<'a>> {
     let old_keys = old.iter().map(Authored).collect::<Vec<_>>();
     let next_keys = next.iter().map(Authored).collect::<Vec<_>>();
-    let found = if old.len().saturating_mul(next.len()) <= 4_096 {
+    let found = if old.len().saturating_mul(next.len()) <= 4_096
+        || lcs::middle_pairs(&old_keys, &next_keys) <= 4_096
+    {
         lcs::align(&old_keys, &next_keys)
     } else {
         let old_hashes = old
