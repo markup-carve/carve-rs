@@ -1235,7 +1235,11 @@ const OPEN_CONTAINERS: &[NodeKind] = &[
 /// Whether a comment-only line directly below `node` would be read into it.
 fn takes_line_below(w: &Writer<'_>, node: V<'_>) -> bool {
     let t = kind(node);
-    if matches!(t, NodeKind::Paragraph | NodeKind::Heading | NodeKind::Table) || has_caption(node) {
+    if matches!(
+        t,
+        NodeKind::Paragraph | NodeKind::Heading | NodeKind::DefinitionTerm | NodeKind::Table
+    ) || has_caption(node)
+    {
         return true;
     }
     if !LAZY_CONTAINERS.contains(&t) || is_fenced(w, node) {

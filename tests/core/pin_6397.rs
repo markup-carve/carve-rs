@@ -28,6 +28,23 @@ fn typed_opener_paragraph_below_a_term_only_description_is_direct() {
     assert_eq!(r["ok"]["source"].as_str(), Some(source), "{r}");
 }
 
+/// A comment following a term still needs a separating blank line (C2-W-123).
+#[test]
+fn standalone_comments_after_terms_keep_their_blank_lines() {
+    let comment = json!({"type": "comment", "form": "line", "value": "c"});
+    let tree = json!({"type": "document", "astVersion": "3.0", "children": [
+        {"type": "definition_list", "children": [
+            {"type": "definition_term", "children": [text("t0")]},
+            comment,
+            {"type": "definition_term", "children": [text("t1")]},
+            comment,
+        ]},
+    ]});
+    let r = reply(&json!({"call": "writeWithDiagnostics", "tree": tree}));
+    assert_eq!(r["ok"]["output"], ":: t0\n\n%% c\n:: t1\n\n%% c\n", "{r}");
+    assert_eq!(r["ok"]["diagnostics"], json!([]), "{r}");
+}
+
 /// carve#6397, C2-W-154: a footnote or description list that ends in a closed block takes the paragraph on the
 /// line directly below it, as a list does.
 #[test]
