@@ -69,7 +69,11 @@ pub fn region_command(args: &[String]) -> i32 {
         Err(code) => return code,
     };
     let source = String::from_utf8_lossy(&bytes);
-    match crate::include::include_region(&source, name, code) {
+    match crate::include::include_region(&source, name, &{
+        let mut options = crate::include::RegionOptions::default();
+        options.code = code;
+        options
+    }) {
         Ok(region) => output(&format!("{}\n", json!({"start":region.start,"end":region.end})))
             .map_or_else(|code| code, |()| 0),
         Err(reason) => fail("include-unresolved", format!("{file}: region {name} {reason}")),

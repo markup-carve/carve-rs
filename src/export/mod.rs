@@ -150,18 +150,18 @@ pub const EXPORT_TARGETS: &[Target] = &[Target::Markdown, Target::Plain, Target:
 
 /// The loss codes only the exports report, beside the render-loss codes of
 /// the catalog they share with HTML.
-pub const EXPORT_LOSS_CODES: &[&str] = &[
-    "markdown-container-flattened",
-    "markdown-caption-flattened",
-    "markdown-attributes-dropped",
-    "fence-title-dropped",
-    "raw-html-escaped",
-    "table-header-row-demoted",
-    "table-header-cell-demoted",
-    "list-style-dropped",
-    "table-span-flattened",
-    "ruby-flattened",
-    "editorial-comment-flattened",
+pub const EXPORT_LOSS_CODES: &[crate::api::DiagnosticCode] = &[
+    crate::api::DiagnosticCode::MarkdownContainerFlattened,
+    crate::api::DiagnosticCode::MarkdownCaptionFlattened,
+    crate::api::DiagnosticCode::MarkdownAttributesDropped,
+    crate::api::DiagnosticCode::FenceTitleDropped,
+    crate::api::DiagnosticCode::RawHtmlEscaped,
+    crate::api::DiagnosticCode::TableHeaderRowDemoted,
+    crate::api::DiagnosticCode::TableHeaderCellDemoted,
+    crate::api::DiagnosticCode::ListStyleDropped,
+    crate::api::DiagnosticCode::TableSpanFlattened,
+    crate::api::DiagnosticCode::RubyFlattened,
+    crate::api::DiagnosticCode::EditorialCommentFlattened,
 ];
 
 /// The Markdown (`CommonMark` with GFM tables, task lists, strikethrough and footnotes) of a tree.

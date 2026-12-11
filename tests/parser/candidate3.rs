@@ -109,8 +109,10 @@ fn c2_i_021_raw_name_begins_with_ascii_letter() {
 
 #[test]
 fn c2_n_074_c2_a_025_copied_include_caption_note_is_numbered() {
-    let resolver =
-        Arc::new(|_: &carve::include::Request<'_>| Ok((b"code\n".to_vec(), "a.txt".into())));
+    let resolver = Arc::new(|_: &carve::include::Request<'_>| {
+        (Ok((b"code\n".to_vec(), "a.txt".into())))
+            .map(|(text, id): (Vec<u8>, String)| carve::api::IncludeAnswer::new(text, id))
+    });
     let options = {
         let mut value = RenderOptions::default();
         value.includes = Some(carve::include::Includes::new(resolver));

@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 fn options(files: &'static [(&'static str, &'static str)]) -> LintOptions {
     let resolver = Arc::new(move |request: &Request<'_>| {
-        files
+        (files
             .iter()
             .find(|(name, _)| *name == request.path)
             .map(|(name, text)| (text.as_bytes().to_vec(), (*name).into()))
-            .ok_or(Cause::NotFound)
+            .ok_or(Cause::NotFound))
+        .map(|(text, id): (Vec<u8>, String)| carve::api::IncludeAnswer::new(text, id))
     });
     {
         let mut value = LintOptions::default();

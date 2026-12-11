@@ -62,6 +62,12 @@ impl Serialize for RecordCode {
     }
 }
 
+impl<'de> serde::Deserialize<'de> for RecordCode {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(Self::from)
+    }
+}
+
 impl PartialEq<&str> for RecordCode {
     fn eq(&self, other: &&str) -> bool {
         self.as_str() == *other

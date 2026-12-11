@@ -206,14 +206,15 @@ pub fn serving(files: &Value) -> carve::include::Resolver {
         map.insert(name.clone(), Ok(bytes));
     }
     Arc::new(move |r: &Request<'_>| {
-        map.get(r.path)
+        (map.get(r.path)
             .map(|b| {
                 b.as_ref()
                     .map(|bytes| (bytes.clone(), r.path.to_string()))
                     .map_err(|e| *e)
             })
             .ok_or(Cause::NotFound)
-            .and_then(std::convert::identity)
+            .and_then(std::convert::identity))
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     })
 }
 

@@ -13,6 +13,30 @@ pub struct TreeReadOptions<'a> {
     pub extensions: &'a [extension::ExtensionDeclaration],
 }
 
+impl Tree {
+    /// A tree from an owned AST a host built or edited, through the same
+    /// reader checks as [`decode_tree`] (C2-A-188).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Tree`] for a tree, declaration or sidecar the reader refuses.
+    pub fn try_from_document(
+        document: &crate::ast::owned::Document,
+        options: &TreeReadOptions<'_>,
+    ) -> Result<Tree, Error> {
+        let mut value = crate::ast::owned::to_value(document)
+            .map_err(|e| crate::reader::TreeError::json(e.to_string()))?;
+        if let Some(map) = value.as_object_mut() {
+            map.insert("type".into(), "document".into());
+        }
+        let mut read =
+            decode_tree(&crate::tree_number::to_string(&value), options)?.into_document();
+        // The reader caps `srcByteLength` at the JSON length; the document keeps its own.
+        read.src_byte_length = document.src_byte_length;
+        Tree::from_owned(read, None)
+    }
+}
+
 /// `decodeTree`: reads the JSON text of a tree or envelope (C2-A-188) and
 /// checks the annotation ranges of `options`.
 ///

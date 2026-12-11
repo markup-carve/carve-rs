@@ -58,7 +58,7 @@ impl PreparedLint {
 }
 
 type IncludeKey = (String, Option<String>, String, Option<String>);
-type IncludeResult = Result<(Vec<u8>, String), Cause>;
+type IncludeResult = Result<crate::include::IncludeAnswer, Cause>;
 
 struct StableResolver {
     resolver: Resolver,
@@ -191,9 +191,10 @@ mod tests {
     #[test]
     fn prepared_lint_costs_no_parse_beyond_its_lint() {
         let includes = Includes::new(Arc::new(|request| {
-            (request.path == "a.crv")
+            ((request.path == "a.crv")
                 .then(|| (b"# Inner\n".to_vec(), "a.crv".to_string()))
-                .ok_or(Cause::NotFound)
+                .ok_or(Cause::NotFound))
+            .map(|(text, id)| crate::include::IncludeAnswer::new(text, id))
         }));
         for (resolver, heading_ids) in [
             (false, HeadingIds::KeepCase),

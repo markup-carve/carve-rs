@@ -65,14 +65,15 @@ fn unused_footnote_heading_does_not_shift_slug_7110() {
 #[test]
 fn unused_included_footnote_does_not_reach_other_definitions_7110() {
     let resolver = Arc::new(|request: &Request<'_>| {
-        (request.path == "notes.crv")
+        ((request.path == "notes.crv")
             .then(|| {
                 (
                     b"[^unused]: [^ghost]\n\n[^ghost]: # H\n".to_vec(),
                     "notes.crv".to_string(),
                 )
             })
-            .ok_or(Cause::NotFound)
+            .ok_or(Cause::NotFound))
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     let opts = {
         let mut value = RenderOptions::default();
@@ -449,9 +450,10 @@ fn link_definition_language_reaches_the_link_7036() {
 fn expanded_include_caption_is_written_once_7069() {
     // Port of carve-php 0.1.18 tests/TestCase/Transform/TableIncludeSelectionTest.php.
     let resolver = Arc::new(|request: &Request<'_>| {
-        (request.path == "data.csv")
+        ((request.path == "data.csv")
             .then(|| (b"Name,Price\nA,1\n".to_vec(), "data.csv".to_string()))
-            .ok_or(Cause::NotFound)
+            .ok_or(Cause::NotFound))
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     let opts = {
         let mut value = RenderOptions::default();
@@ -477,9 +479,10 @@ fn expanded_include_caption_is_written_once_7069() {
 fn generated_variants_of_changed_export_families() {
     // One thousand deterministic changes of content, blank depth, indentation, and labels.
     let resolver = Arc::new(|request: &Request<'_>| {
-        (request.path == "data.csv")
+        ((request.path == "data.csv")
             .then(|| (b"Name,Price\nA,1\n".to_vec(), "data.csv".to_string()))
-            .ok_or(Cause::NotFound)
+            .ok_or(Cause::NotFound))
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     let include_opts = {
         let mut value = RenderOptions::default();

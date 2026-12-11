@@ -16,7 +16,10 @@ fn absolute_include_paths_respect_the_resolver_switch() {
     std::fs::write(&file, "inside").unwrap();
     let path = file.to_str().unwrap();
     let request = Request::new(path, None, &Value::Null, None);
-    assert_eq!(fs::resolver(&root).unwrap()(&request).unwrap().0, b"inside");
+    assert_eq!(
+        fs::resolver(&root).unwrap()(&request).unwrap().text,
+        b"inside"
+    );
     assert!(matches!(
         fs::resolver_with(&root, false).unwrap()(&request),
         Err(Cause::OutsideRoot)

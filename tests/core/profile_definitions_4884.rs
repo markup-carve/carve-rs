@@ -95,14 +95,15 @@ fn tree_render_keeps_the_nesting_message_and_the_range() {
 #[test]
 fn tree_render_names_the_included_file_of_a_profile_loss() {
     let resolver = std::sync::Arc::new(|r: &api::Request<'_>| {
-        (r.path == "a.crv")
+        ((r.path == "a.crv")
             .then(|| {
                 (
                     b"x\n\n```=html\n<b>x</b>\n```\n".to_vec(),
                     "a.crv".to_string(),
                 )
             })
-            .ok_or(api::Cause::NotFound)
+            .ok_or(api::Cause::NotFound))
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     let with_includes = {
         let mut value = RenderOptions::default();

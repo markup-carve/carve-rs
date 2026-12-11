@@ -37,11 +37,12 @@ fn duplicate_id_range_skips_equal_text_and_prefixes() {
 fn duplicate_id_in_included_file_uses_its_attribute_range() {
     let source = "{#a}\n= A\n\n[x]{#a}\n";
     let resolver = Arc::new(move |request: &Request<'_>| {
-        if request.path == "a.crv" {
+        (if request.path == "a.crv" {
             Ok((source.as_bytes().to_vec(), "a.crv".to_string()))
         } else {
             Err(Cause::NotFound)
-        }
+        })
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     let options = {
         let mut value = RenderOptions::default();

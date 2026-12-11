@@ -174,7 +174,7 @@ assert_eq!(api::render_tree(&tree, &opts)?, "<p>Welcome to Carve.</p>\n");
 # Ok::<(), carve::api::Error>(())
 ```
 
-A host with its own storage passes any `Resolver`, a function from an `api::Request` to the file's bytes and id, or an `api::Cause`.
+A host with its own storage passes any `Resolver`, a function from an `api::Request` to an `api::IncludeAnswer` (the file's bytes and id) or an `api::Cause`.
 
 ## Errors
 
@@ -503,7 +503,7 @@ The 0.1 engine is gone from this crate; the 0.2 `carve` command replaces the 0.1
 | `to_json`, `try_to_json_with_options` | `api::parse` then `api::encode_tree` |
 | `from_json` | `api::decode_tree` (2.0 trees only) |
 | `expand_includes` | `ParseOptions::includes` on `api::parse`, `RenderOptions::includes` on `api::render` |
-| `select_include_region` | `api::include_region(text, name, code)` returns an `api::Region` (`text`, `start`, `end`) or an `api::RegionError`; `carve region [--code] NAME [file]` prints the lines as JSON |
+| `select_include_region` | `api::include_region(text, name, &RegionOptions)` (field `code` for `@code` markers) returns an `api::Region` (`text`, `start`, `end`) or an `api::RegionError`; `carve region [--code] NAME [file]` prints the lines as JSON |
 | `lint_carve`, `lint_carve_with_options` | `api::lint` |
 | `lint_accessibility` | `api::lint`: `a11y/image-alt` and `heading-level-skip` are catalog rules |
 | `extensions::registry::by_key`, `extensions::registry::keys` | `Carve::register_extension` (provisional) |

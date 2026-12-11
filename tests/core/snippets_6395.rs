@@ -14,9 +14,10 @@ fn render(source: &str, files: &[(&str, &str)], roundtrip: bool) -> Value {
         .map(|(name, text)| ((*name).to_string(), text.as_bytes().to_vec()))
         .collect();
     let resolver: carve::include::Resolver = Arc::new(move |r: &carve::include::Request<'_>| {
-        map.get(r.path)
+        (map.get(r.path)
             .map(|bytes| (bytes.clone(), r.path.to_string()))
-            .ok_or(carve::include::Cause::NotFound)
+            .ok_or(carve::include::Cause::NotFound))
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     let request = json!({
         "call": "renderWithDiagnostics",

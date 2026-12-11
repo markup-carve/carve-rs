@@ -283,11 +283,12 @@ fn c2_h_054_multiple_raw_losses_keep_each_kind_and_format() {
 #[test]
 fn c2_h_054_raw_loss_in_expanded_include_keeps_its_format() {
     let resolver = Arc::new(|request: &Request<'_>| {
-        if request.path == "raw.crv" {
+        (if request.path == "raw.crv" {
             Ok((b"```=tex\nx\n```\n".to_vec(), "raw.crv".to_string()))
         } else {
             Err(Cause::NotFound)
-        }
+        })
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     let opts = {
         let mut value = RenderOptions::default();
@@ -312,11 +313,12 @@ fn c2_h_054_raw_loss_in_expanded_include_keeps_its_format() {
 fn c2_n_063_render_losses_use_the_expanded_files_positions() {
     let included = "[x](javascript:) [y]{data-carve-ref}";
     let resolver = Arc::new(move |request: &Request<'_>| {
-        if request.path == "child.crv" {
+        (if request.path == "child.crv" {
             Ok((included.as_bytes().to_vec(), "child.crv".to_string()))
         } else {
             Err(Cause::NotFound)
-        }
+        })
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     let opts = {
         let mut value = RenderOptions::default();
@@ -346,11 +348,12 @@ fn c2_n_063_render_losses_use_the_expanded_files_positions() {
 fn c2_n_063_carrier_ranges_do_not_collide_across_included_files() {
     let included = "[x]{data-carve-ref}";
     let resolver = Arc::new(move |request: &Request<'_>| {
-        if matches!(request.path, "one.crv" | "two.crv") {
+        (if matches!(request.path, "one.crv" | "two.crv") {
             Ok((included.as_bytes().to_vec(), request.path.to_string()))
         } else {
             Err(Cause::NotFound)
-        }
+        })
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     let opts = {
         let mut value = RenderOptions::default();

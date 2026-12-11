@@ -69,7 +69,8 @@ fn options() -> RenderOptions {
             "box.crv" => "Before.\n\n::: box\n::: kept\nK.\n:::\n:::\n",
             _ => return Err(carve::include::Cause::NotFound),
         };
-        Ok((text.as_bytes().to_vec(), request.path.to_string()))
+        (Ok((text.as_bytes().to_vec(), request.path.to_string())))
+            .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     let mut value = RenderOptions::default();
     value.includes = Some(carve::include::Includes::new(resolver));

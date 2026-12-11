@@ -156,7 +156,8 @@ fn c2_n_023_c2_n_054_claims_an_included_node_in_the_scope_of_its_files() {
                 "*[API]: other\n\n*[Own]: own\n\n[q]: /q\n\nSee :term[API Own] and :wiki[Own [q]].\n\n:::: tabs\n::: tab \"Own\"\nOwn [q]\n:::\n::::\n"
             }
         };
-        Ok((text.as_bytes().to_vec(), request.path.to_string()))
+        (Ok((text.as_bytes().to_vec(), request.path.to_string())))
+            .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     let opts = {
         let mut value = RenderOptions::default();

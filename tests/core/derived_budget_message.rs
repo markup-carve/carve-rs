@@ -73,9 +73,10 @@ fn a_loss_in_an_included_file_names_the_file_and_its_include_chain() {
     let mut opts = RenderOptions::default();
     opts.includes = Some(Includes::new(std::sync::Arc::new(
         move |request: &Request<'_>| {
-            (request.path == "b.crv")
+            ((request.path == "b.crv")
                 .then(|| (body.as_bytes().to_vec(), "b.crv".to_string()))
-                .ok_or(Cause::NotFound)
+                .ok_or(Cause::NotFound))
+            .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
         },
     )));
     let rendered = api::render_with_diagnostics("{{ b.crv }}\n", &opts).expect("renders");

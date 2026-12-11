@@ -10,12 +10,15 @@ fn canonical(text: &str) -> String {
 }
 
 fn with_includes() -> RenderOptions {
-    let resolver = Arc::new(|request: &carve::include::Request<'_>| match request.path {
-        "b.crv" => Ok((
-            b"---\ntitle: B\n---\n\nin *b* [x](u)\n".to_vec(),
-            "b.crv".to_string(),
-        )),
-        _ => Err(carve::include::Cause::NotFound),
+    let resolver = Arc::new(|request: &carve::include::Request<'_>| {
+        (match request.path {
+            "b.crv" => Ok((
+                b"---\ntitle: B\n---\n\nin *b* [x](u)\n".to_vec(),
+                "b.crv".to_string(),
+            )),
+            _ => Err(carve::include::Cause::NotFound),
+        })
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     {
         let mut value = RenderOptions::default();

@@ -42,11 +42,12 @@ fn check(id: &str, data: &str) {
             })
             .collect();
         let resolver = Arc::new(move |request: &carve::include::Request<'_>| {
-            files
+            (files
                 .get(request.path)
                 .cloned()
                 .map(|bytes| (bytes, request.path.to_string()))
-                .ok_or(Cause::NotFound)
+                .ok_or(Cause::NotFound))
+            .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
         });
         options.includes = Some(Includes::new(resolver));
     }

@@ -20,8 +20,8 @@ fn included_sources(
             continue;
         }
         let request = crate::include::Request::new(name, None, &options, None);
-        if let Ok((bytes, _)) = (includes.resolver)(&request) {
-            sources.insert(name.to_string(), bytes);
+        if let Ok(answer) = (includes.resolver)(&request) {
+            sources.insert(name.to_string(), answer.text);
         }
     }
     sources

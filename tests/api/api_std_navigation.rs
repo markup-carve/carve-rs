@@ -575,11 +575,12 @@ fn permalinks_keep_heading_references() {
 /// The heading extensions on `source`, whose includes read `files`: numbers, permalinks and references.
 fn with_files(source: &str, files: &'static [(&'static str, &'static str)]) -> [String; 3] {
     let resolver = move |request: &carve::include::Request<'_>| {
-        files
+        (files
             .iter()
             .find(|(name, _)| *name == request.path)
             .map(|(name, text)| (text.as_bytes().to_vec(), (*name).to_string()))
-            .ok_or(carve::include::Cause::NotFound)
+            .ok_or(carve::include::Cause::NotFound))
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     };
     let options = {
         let mut value = RenderOptions::default();

@@ -58,13 +58,26 @@ impl std::fmt::Display for RegionError {
 
 impl std::error::Error for RegionError {}
 
+/// How [`include_region`] reads the file text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RegionOptions {
+    /// Read the markers as an `@code` include does: comment-only marker lines.
+    pub code: bool,
+}
+
 /// C2-N-037 to C2-N-043: the region `name` of the file text `text` as an
-/// include directive selects it, `code` as `@code` does.
+/// include directive selects it; `options.code` as `@code` does.
 ///
 /// # Errors
 ///
 /// The reason the directive reports `region_invalid`.
-pub fn include_region(text: &str, name: &str, code: bool) -> Result<Region, RegionError> {
+pub fn include_region(
+    text: &str,
+    name: &str,
+    options: &RegionOptions,
+) -> Result<Region, RegionError> {
+    let code = options.code;
     let source = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     let markers = marker_lines(source, code);
     let range = lines::region_scan(markers.iter().map(|m| (m.index, m.line)), name, code, |_| false)?;
@@ -221,8 +234,28 @@ impl<'r> Request<'r> {
     }
 }
 
-/// C2-N-007, C2-N-008: the whole target as bytes and its id (C2-N-009), or a cause.
-pub type Resolver = Arc<dyn Fn(&Request<'_>) -> Result<(Vec<u8>, String), Cause> + Send + Sync>;
+/// C2-N-007, C2-N-008: what a resolver answers for one directive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct IncludeAnswer {
+    /// The whole target as bytes.
+    pub text: Vec<u8>,
+    /// The id of the target (C2-N-009).
+    pub id: String,
+}
+
+impl IncludeAnswer {
+    /// The answer of a target's bytes and id.
+    pub fn new(text: impl Into<Vec<u8>>, id: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            id: id.into(),
+        }
+    }
+}
+
+/// C2-N-007, C2-N-008: the answer for a directive, or a cause.
+pub type Resolver = Arc<dyn Fn(&Request<'_>) -> Result<IncludeAnswer, Cause> + Send + Sync>;
 
 /// The value of the `includes` option (C2-N-003).
 #[derive(Clone)]
