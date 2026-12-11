@@ -67,3 +67,21 @@ fn bracket_value_masks_work_without_attribute_scoped_rules() {
         "{found:?}"
     );
 }
+
+#[test]
+fn empty_blocks_keep_formed_value_brackets_out_of_pair_scan() {
+    for source in [
+        "[x]{title=\"[\"}{} ]{#?}\n",
+        "[x]{title=\"[\"}{}{} ]{#?}\n",
+        ":x[a]{title=\"[\"}{} ]{#?}\n",
+        "[y]{#y}\n\n[x]{title=\"[\"}{} ]{#?}\n",
+    ] {
+        let actual = lint(source, &LintOptions::default());
+        assert!(
+            actual
+                .iter()
+                .all(|entry| entry.code != "inline-attribute-as-text"),
+            "{source:?}: {actual:?}"
+        );
+    }
+}
