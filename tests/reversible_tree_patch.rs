@@ -242,7 +242,10 @@ fn invalid_replayed_tree_reports_result_path() {
     let after = api::parse("b\n", &ParseOptions::default()).unwrap();
     let mut patch =
         create_reversible_tree_patch(&before, &after, &TreeReadOptions::default()).unwrap();
-    patch.forward = vec![serde_json::json!({"op":"remove","path":"/astVersion"})].into();
+    patch.forward = api::JsonPatch::from_value(serde_json::json!([
+        {"op":"remove","path":"/astVersion"}
+    ]))
+    .unwrap();
     let error = apply_reversible_tree_patch(
         &before,
         &patch,

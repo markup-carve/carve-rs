@@ -41,6 +41,7 @@
 //! | `positionOf` | [`position_of`] (C2-T-041) |
 //! | `VERSION`, `SPEC_VERSION`, `NODE_TYPES` | [`VERSION`], [`SPEC_VERSION`], [`NODE_TYPES`] |
 
+mod annotation_ranges;
 mod error;
 pub mod extension;
 pub mod extensions;
@@ -54,6 +55,7 @@ mod import;
 pub mod incremental;
 mod info;
 pub mod json;
+mod json_payload;
 pub(crate) mod layout;
 mod merge;
 mod migrate;
@@ -82,6 +84,8 @@ pub mod writer;
 mod writing;
 
 pub use crate::ast::owned::Document;
+pub use annotation_ranges::{AnnotationEndpoint, AnnotationRange, AnnotationRanges};
+pub use json_payload::JsonPayload;
 
 /// The node types of the owned 2.0 tree (`ast.md`), generated from
 /// `data/ast-schema.json`.
@@ -149,7 +153,8 @@ pub use info::{
 pub use merge::{MergeConflict, MergeConflictReason, MergeResult, merge_tree};
 pub use migrate::{MigrateOptions, MigrationResult, TreeEnvelope, migrate_tree};
 pub use patch::{
-    JsonPatch, PatchOptions, apply_patch, diff_tree, source_fingerprint, tree_fingerprint,
+    JsonPatch, PatchOperation, PatchOptions, apply_patch, diff_tree, source_fingerprint,
+    tree_fingerprint,
 };
 pub use prepared_lint::{PreparedLint, prepare_lint};
 pub use reason::{

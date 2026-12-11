@@ -121,9 +121,10 @@ fn patch_keeps_moved_ids_and_refuses_copied_ids() {
     .unwrap();
     let moved = api::apply_patch(
         &tree,
-        &api::JsonPatch::from(vec![
+        &api::JsonPatch::from_value(serde_json::Value::Array(vec![
             json!({"op":"move","from":"/children/1","path":"/children/0"}),
-        ]),
+        ]))
+        .unwrap(),
         &api::PatchOptions::default(),
     )
     .unwrap();
@@ -132,9 +133,10 @@ fn patch_keeps_moved_ids_and_refuses_copied_ids() {
     assert!(
         api::apply_patch(
             &tree,
-            &api::JsonPatch::from(vec![
+            &api::JsonPatch::from_value(serde_json::Value::Array(vec![
                 json!({"op":"copy","from":"/children/0","path":"/children/2"})
-            ]),
+            ]))
+            .unwrap(),
             &api::PatchOptions::default()
         )
         .is_err()

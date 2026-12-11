@@ -459,11 +459,15 @@ fn c2_t_005_tree_clause_cases() {
                 .get("json")
                 .and_then(Value::as_str)
                 .map_or_else(|| c["tree"].to_string(), str::to_string);
-            let result = carve::api::decode_tree(&input, &{
-                let mut value = carve::api::TreeReadOptions::default();
-                value.annotations = Some(annotations);
-                value
-            });
+            let result = carve::api::AnnotationRanges::from_value(annotations.clone()).and_then(
+                |annotations| {
+                    carve::api::decode_tree(&input, &{
+                        let mut value = carve::api::TreeReadOptions::default();
+                        value.annotations = Some(&annotations);
+                        value
+                    })
+                },
+            );
             if let Some(want) = c["expected"].get("refusal") {
                 let path = want["path"].as_str();
                 let ok = matches!(&result, Err(carve::api::Error::Tree(

@@ -355,7 +355,7 @@ fn stage_output(args: &Args) -> Result<Vec<Option<Vec<u8>>>, i32> {
     let mut staged = vec![None; args.files.len()];
     if let Some(path) = str_value(args, "output") {
         for (index, input) in args.files.iter().enumerate() {
-            if input != "-" && absolute(input) == absolute(path) {
+            if input != "-" && same_output_file(input, path) {
                 staged[index] = Some(read(input)?);
             }
         }
@@ -364,6 +364,28 @@ fn stage_output(args: &Args) -> Result<Vec<Option<Vec<u8>>>, i32> {
         }
     }
     Ok(staged)
+}
+
+fn same_output_file(input: &str, output: &str) -> bool {
+    if absolute(input) == absolute(output) {
+        return true;
+    }
+    let (Ok(input_meta), Ok(output_meta)) = (std::fs::metadata(input), std::fs::metadata(output)) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        input_meta.dev() == output_meta.dev() && input_meta.ino() == output_meta.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (input_meta, output_meta);
+        std::fs::canonicalize(input)
+            .ok()
+            .zip(std::fs::canonicalize(output).ok())
+            .is_some_and(|(a, b)| a == b)
+    }
 }
 
 #[cfg(test)]

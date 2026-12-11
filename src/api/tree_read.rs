@@ -1,6 +1,6 @@
 //! Public tree reader calls with host extension declarations.
 
-use super::{Error, Tree, Value, deep_json, extension};
+use super::{AnnotationRanges, Error, Tree, Value, deep_json, extension};
 
 /// The reader settings every tree call takes (C2-T-005, C2-A-203):
 /// declarations of host extensions and an optional annotation sidecar.
@@ -8,7 +8,7 @@ use super::{Error, Tree, Value, deep_json, extension};
 #[non_exhaustive]
 pub struct TreeReadOptions<'a> {
     /// Annotation ranges to check against this tree.
-    pub annotations: Option<&'a Value>,
+    pub annotations: Option<&'a AnnotationRanges>,
     /// Host extension declarations accepted by this reader.
     pub extensions: &'a [extension::ExtensionDeclaration],
 }
@@ -48,7 +48,7 @@ pub fn decode_tree(json: &str, options: &TreeReadOptions<'_>) -> Result<Tree, Er
     if let Some(annotations) = options.annotations {
         let root: Value = deep_json(tree.json())
             .map_err(|e: serde_json::Error| crate::reader::TreeError::json(e.to_string()))?;
-        crate::reader::check_annotations(&root, annotations, options.extensions)?;
+        check_typed_annotations(&root, annotations, options.extensions)?;
     }
     Ok(tree)
 }
@@ -64,7 +64,18 @@ pub fn validate_tree(tree: &Tree, options: &TreeReadOptions<'_>) -> Result<(), E
     if let Some(annotations) = options.annotations {
         let root: Value = deep_json(tree.json())
             .map_err(|e: serde_json::Error| crate::reader::TreeError::json(e.to_string()))?;
-        crate::reader::check_annotations(&root, annotations, options.extensions)?;
+        check_typed_annotations(&root, annotations, options.extensions)?;
     }
     Ok(())
+}
+
+fn check_typed_annotations(
+    root: &Value,
+    annotations: &AnnotationRanges,
+    extensions: &[extension::ExtensionDeclaration],
+) -> Result<(), Error> {
+    let wire = annotations.to_value();
+    let result = crate::reader::check_annotations(root, &wire, extensions);
+    super::json_payload::drop_value_iteratively(wire);
+    result.map_err(Into::into)
 }

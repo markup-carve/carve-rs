@@ -26,6 +26,8 @@ use serde_json::{Map, Value, json};
 mod error_reply;
 mod merge_source;
 mod reversible;
+mod standard_calls;
+use standard_calls::{format_call, lint_call, parse_call, tree_call};
 
 /// Runs one request and returns the response JSON text.
 #[must_use]
@@ -388,86 +390,6 @@ fn with_extensions(host: &Carve, opts: &CallOptions) -> Result<Carve, Error> {
         }
     }
     Ok(enabled)
-}
-
-fn lint_call(req: &Value, opts: &CallOptions) -> Result<Value, Error> {
-    let bytes = source(req)?;
-    Ok(json!({ "diagnostics": entries(&super::lint(input(&bytes), &opts.lint)?.diagnostics) }))
-}
-
-fn format_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
-    let bytes = source(req)?;
-    let written = host.format_with_diagnostics(input(&bytes), &opts.format)?;
-    if name == "format" {
-        super::refuse_losses(written.clone())?;
-    }
-    Ok(json!({ "source": written.source, "diagnostics": entries(&written.diagnostics) }))
-}
-
-fn tree_call(name: &str, req: &Value) -> Result<Value, Error> {
-    if name == "decodeTree" {
-        let text = req
-            .get("json")
-            .and_then(Value::as_str)
-            .ok_or_else(|| Error::option("json", "decodeTree takes json text"))?;
-        return Ok(
-            json!({ "tree": tree_value(&super::decode_tree(text, &super::TreeReadOptions {
-            annotations: req.get("annotations"),
-            ..super::TreeReadOptions::default()
-        })?) }),
-        );
-    }
-    let mut tree = tree(req)?;
-    tree.set_file(req.get("file").and_then(Value::as_str).map(str::to_string));
-    Ok(match name {
-        "validateTree" => {
-            super::validate_tree(
-                &tree,
-                &super::TreeReadOptions {
-                    annotations: req.get("annotations"),
-                    ..super::TreeReadOptions::default()
-                },
-            )?;
-            json!({})
-        }
-        "encodeTree" => json!({ "json": super::encode_tree(&tree) }),
-        "encodeEnvelope" => json!({ "json": super::encode_envelope(&tree) }),
-        _ => json!({ "dependencies": dependencies(&tree) }),
-    })
-}
-
-fn parse_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Result<Reply, Error> {
-    let bytes = source(req)?;
-    let positions = req
-        .get("positions")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    if name == "parseWithLayout" {
-        let parsed = super::parse_with_layout_for(host, input(&bytes), &opts.options)?;
-        let mut out = Map::new();
-        out.insert("diagnostics".into(), entries(&parsed.diagnostics));
-        out.insert(
-            "suppressedDiagnostics".into(),
-            parsed.suppressed_diagnostics.into(),
-        );
-        out.insert("layout".into(), parsed.layout.into_value());
-        let encoded = super::encode_tree_with(&parsed.tree, EncodeOptions { positions: true });
-        return Ok(Reply::Tree(out, encoded));
-    }
-    let mut out = Map::new();
-    let tree = if name == "parseWithDiagnostics" {
-        let parsed = host.parse_with_diagnostics(input(&bytes), &opts.options.parse_options())?;
-        out.insert("diagnostics".into(), entries(&parsed.diagnostics));
-        out.insert(
-            "suppressedDiagnostics".into(),
-            parsed.suppressed_diagnostics.into(),
-        );
-        parsed.tree
-    } else {
-        host.parse(input(&bytes), &opts.options.parse_options())?
-    };
-    let encoded = super::encode_tree_with(&tree, EncodeOptions { positions });
-    Ok(Reply::Tree(out, encoded))
 }
 
 fn render_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Result<Value, Error> {

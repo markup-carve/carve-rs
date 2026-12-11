@@ -108,7 +108,7 @@ The source-layout record and the tree JSON Patch were `serde_json::Value` in the
 
 - `ParsedLayout::layout`, `Migrated::layout` and `WriteOptions::layout` hold a `SourceLayout` (`Option<SourceLayout>` in `WriteOptions`).
 - `IncrementalParse::source_layout_json: String` is now `IncrementalParse::layout: SourceLayout` (behind `unstable-incremental`, see [Incremental parse](#incremental-parse-in-the-02-patch-series)); call `to_json()` for the old text.
-- `api::validate_layout(&Value) -> Result<(), Error>` is now `api::validate_layout(Value) -> Result<SourceLayout, Error>`, as carve-js `validateLayout` returns the record. A record you edit as JSON goes through it again before a writer takes it.
+- `api::validate_layout` was removed. Build `SourceLayout::from(record)` and pass the record to the writer, which checks it against the tree.
 - `api::diff_tree` returns `Result<JsonPatch, Error>`. A tree that could not be encoded used to give an empty patch, which reads as "equal trees"; it is now `Error::Patch`.
 - `api::apply_patch` takes `&JsonPatch`, and `ReversibleTreePatch::forward` and `inverse` are `JsonPatch`. Their JSON form does not change.
 
@@ -122,9 +122,11 @@ let tree = api::apply_patch(&a, &[json!({"op": "remove", "path": "/children/0"})
 
 // After
 let nodes = &parsed.layout.as_value()["nodes"];
-options.layout = Some(api::validate_layout(record)?);
+options.layout = Some(api::SourceLayout::from(record));
 let patch = api::diff_tree(&a, &b)?;
-let ops = api::JsonPatch::from(vec![json!({"op": "remove", "path": "/children/0"})]);
+let ops = api::JsonPatch::from(vec![api::PatchOperation::Remove {
+    path: "/children/0".into(),
+}]);
 let tree = api::apply_patch(&a, &ops, &api::PatchOptions::default())?;
 ```
 

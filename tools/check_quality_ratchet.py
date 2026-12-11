@@ -18,6 +18,10 @@ PATTERNS = {
 }
 SERDE_VALUE_BOUNDARY = (
     "src/api/json.rs",  # binding boundary
+    "src/api/json/standard_calls.rs",  # extracted binding calls
+    "src/api/json_payload.rs",  # opaque JSON payload boundary
+    "src/api/annotation_ranges.rs",  # annotation sidecar wire boundary
+    "src/api/patch/typed.rs",  # RFC 6902 wire boundary
     "src/ast/owned/wire.rs",  # the engine's own tree JSON boundary
 )
 FULL_PATH = re.compile(r"\bserde_json::(?:value::)?Value\b")

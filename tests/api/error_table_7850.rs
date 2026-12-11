@@ -91,12 +91,9 @@ fn tree_errors_carry_a_code_beside_their_path() {
 fn patch_reasons_are_the_codes_of_c2_t_045() {
     let tree = api::parse("a\n", &ParseOptions::default()).unwrap();
     let refused = |patch: serde_json::Value| {
-        api::apply_patch(
-            &tree,
-            &api::JsonPatch::from(patch.as_array().unwrap().clone()),
-            &api::PatchOptions::default(),
-        )
-        .unwrap_err()
+        api::JsonPatch::from_value(patch)
+            .and_then(|patch| api::apply_patch(&tree, &patch, &api::PatchOptions::default()))
+            .unwrap_err()
     };
     let err = refused(json!([{"op": "jump", "path": "/children"}]));
     assert!(matches!(

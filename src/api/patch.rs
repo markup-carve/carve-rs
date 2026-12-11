@@ -2,10 +2,13 @@
 //! addressed with RFC 6901 pointers as diagnostics are, and the fingerprints
 //! that bind a patch to the tree it was made against (carve-js#5075).
 
-use super::{Error, PatchErrorReason as Why, Tree, TreeReadOptions};
+use super::{Error, JsonPayload, PatchErrorReason as Why, Tree, TreeReadOptions};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
+
+mod typed;
+use typed::{check_operation_shape, operation_value, parse_operation};
 
 /// The fingerprint of a source: `sha256:` and the hex SHA-256 of its UTF-8
 /// bytes, so the text and the bytes of one source agree.
@@ -21,13 +24,59 @@ pub fn tree_fingerprint(tree: &Tree) -> String {
     source_fingerprint(super::encode_tree(tree).as_bytes())
 }
 
-/// A JSON Patch (RFC 6902) over the encoded tree: a list of operations
-/// (C2-T-043). carve-js types its items as `PatchOperation`.
-///
-/// The list is checked on entry; each operation is checked when
-/// [`apply_patch`] runs it, and a refusal points at it (`/0/op`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct JsonPatch(Value);
+/// A typed RFC 6902 operation. Paths are checked against the tree when applied.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum PatchOperation {
+    /// Insert a value at a path.
+    Add {
+        /// Target JSON pointer.
+        path: String,
+        /// Value to insert.
+        value: JsonPayload,
+    },
+    /// Remove the value at a path.
+    Remove {
+        /// Target JSON pointer.
+        path: String,
+    },
+    /// Replace the value at a path.
+    Replace {
+        /// Target JSON pointer.
+        path: String,
+        /// New value.
+        value: JsonPayload,
+    },
+    /// Move a value from one path to another.
+    Move {
+        /// Source JSON pointer.
+        from: String,
+        /// Target JSON pointer.
+        path: String,
+    },
+    /// Copy a value from one path to another.
+    Copy {
+        /// Source JSON pointer.
+        from: String,
+        /// Target JSON pointer.
+        path: String,
+    },
+    /// Assert the value at a path.
+    Test {
+        /// Target JSON pointer.
+        path: String,
+        /// Expected value.
+        value: JsonPayload,
+    },
+}
+
+/// A JSON Patch (RFC 6902) over the encoded tree (C2-T-043).
+#[derive(Debug, PartialEq)]
+pub struct JsonPatch {
+    operations: Vec<PatchOperation>,
+    wire: Value,
+}
 
 impl JsonPatch {
     /// Reads a patch from its JSON value.
@@ -36,10 +85,27 @@ impl JsonPatch {
     ///
     /// [`Error::Patch`] at the root when `value` is not a list.
     pub fn from_value(value: Value) -> Result<Self, Error> {
-        if value.is_array() {
-            Ok(Self(value))
-        } else {
-            Err(not_a_list())
+        let Some(list) = value.as_array() else {
+            super::json_payload::drop_value_iteratively(value);
+            return Err(not_a_list());
+        };
+        let operations = list
+            .iter()
+            .enumerate()
+            .map(|(index, operation)| {
+                check_operation_shape(operation, index)?;
+                parse_operation(operation, index)
+            })
+            .collect::<Result<_, _>>();
+        match operations {
+            Ok(operations) => Ok(Self {
+                operations,
+                wire: value,
+            }),
+            Err(error) => {
+                super::json_payload::drop_value_iteratively(value);
+                Err(error)
+            }
         }
     }
 
@@ -54,8 +120,8 @@ impl JsonPatch {
 
     /// The operations in order.
     #[must_use]
-    pub fn operations(&self) -> &[Value] {
-        self.0.as_array().map_or(&[], Vec::as_slice)
+    pub fn operations(&self) -> &[PatchOperation] {
+        &self.operations
     }
 
     /// The number of operations.
@@ -73,19 +139,34 @@ impl JsonPatch {
     /// The patch as a JSON value, a list.
     #[must_use]
     pub fn as_value(&self) -> &Value {
-        &self.0
+        &self.wire
     }
 
     /// The patch as an owned JSON value, a list.
     #[must_use]
-    pub fn into_value(self) -> Value {
-        self.0
+    pub fn into_value(mut self) -> Value {
+        std::mem::take(&mut self.wire)
     }
 
     /// The patch as JSON text.
     #[must_use]
     pub fn to_json(&self) -> String {
-        self.0.to_string()
+        self.wire.to_string()
+    }
+}
+
+impl Clone for JsonPatch {
+    fn clone(&self) -> Self {
+        Self {
+            operations: self.operations.clone(),
+            wire: super::json_payload::clone_value_iteratively(&self.wire),
+        }
+    }
+}
+
+impl Drop for JsonPatch {
+    fn drop(&mut self) {
+        super::json_payload::drop_value_iteratively(std::mem::take(&mut self.wire));
     }
 }
 
@@ -97,21 +178,23 @@ impl TryFrom<Value> for JsonPatch {
     }
 }
 
-impl From<Vec<Value>> for JsonPatch {
-    fn from(operations: Vec<Value>) -> Self {
-        Self(Value::Array(operations))
+impl From<Vec<PatchOperation>> for JsonPatch {
+    fn from(operations: Vec<PatchOperation>) -> Self {
+        let wire = Value::Array(operations.iter().map(operation_value).collect());
+        Self { operations, wire }
     }
 }
 
 impl Serialize for JsonPatch {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0.serialize(serializer)
+        self.wire.serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for JsonPatch {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(Self::from(Vec::<Value>::deserialize(deserializer)?))
+        let value = Value::deserialize(deserializer)?;
+        Self::from_value(value).map_err(serde::de::Error::custom)
     }
 }
 
@@ -142,7 +225,7 @@ pub fn diff_tree(a: &Tree, b: &Tree) -> Result<JsonPatch, Error> {
     };
     let mut out = Vec::new();
     diff_value(&encoded(a)?, &encoded(b)?, "", &mut out);
-    Ok(JsonPatch::from(out))
+    JsonPatch::from_value(Value::Array(out))
 }
 
 /// `applyPatch`: applies a JSON Patch to the encoded tree and decodes the
@@ -157,7 +240,11 @@ pub fn apply_patch(
     patch: &JsonPatch,
     options: &PatchOptions<'_>,
 ) -> Result<Tree, Error> {
-    apply_operations(tree, patch.operations(), options)
+    apply_operations(
+        tree,
+        patch.as_value().as_array().map_or(&[], Vec::as_slice),
+        options,
+    )
 }
 
 /// [`apply_patch`] over borrowed operations, so the JSON boundary does not copy its patch.
