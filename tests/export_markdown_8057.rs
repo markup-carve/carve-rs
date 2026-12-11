@@ -65,6 +65,19 @@ fn erased_control_characters_keep_html_boundary_8057() {
 }
 
 #[test]
+fn whitespace_only_neighbors_keep_html_boundary_8057() {
+    assert_eq!(md("{* {/b/} *}"), "**<em>b</em>**\n");
+    assert_eq!(md("{*\u{a0}{/b/}\u{a0}*}"), "\u{a0}**<em>b</em>**\u{a0}\n");
+}
+
+#[test]
+fn combining_mark_after_run_keeps_html_boundary_8057() {
+    let source = "{*a {/b/}\u{345} c*}";
+    let markdown = md(source);
+    assert_eq!(markdown, "**a <em>b</em>\u{345} c**\n");
+}
+
+#[test]
 fn punctuation_variants_read_back_8057() {
     let lefts = [" ", " (", ", ", " \"", ": "];
     let rights = [", ", ") ", ". ", ": ", "\" "];

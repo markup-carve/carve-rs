@@ -14,7 +14,7 @@ use super::list_table::{list_table_as_table, list_table_div_as_table};
 use super::markdown_autolinks::{Escapes, autolink_escapes};
 use super::markdown_carriers::{Markers, markers};
 use crate::api::Error;
-use crate::chars::is_word;
+use crate::chars::{is_joining, is_word};
 use regex::Regex;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -819,25 +819,45 @@ fn inline_at(m: &mut State<'_, '_>, list: &[&Value], at: usize) -> R {
     }
 }
 
-fn separated_by_text(before: &str, after: &str, first: &str, last: &str) -> bool {
-    let (before, after, first, last) = (clean(before), clean(after), clean(first), clean(last));
-    if [
-        before.as_str(),
-        after.as_str(),
-        first.as_str(),
-        last.as_str(),
-    ]
-    .contains(&"")
+fn separated_by_text(before_text: &str, after_text: &str, first: &str, last: &str) -> bool {
+    if before_text
+        .chars()
+        .filter(|&c| exported_char(c))
+        .all(char::is_whitespace)
+        || after_text
+            .chars()
+            .filter(|&c| exported_char(c))
+            .all(char::is_whitespace)
     {
         return false;
     }
-    let first_char = first.chars().next();
-    let last_char = last.chars().last();
-    if first_char.is_some_and(is_word) && last_char.is_some_and(is_word) {
+    let before = last_exported(before_text);
+    let after = first_exported(after_text);
+    let first = first_exported(first);
+    let last = last_exported(last);
+    if before.is_none() || after.is_none() || first.is_none() || last.is_none() {
+        return false;
+    }
+    // Rust's GFM importer cannot close a run immediately before a combining mark.
+    if after.is_some_and(is_joining) {
+        return false;
+    }
+    if first.is_some_and(is_word) && last.is_some_and(is_word) {
         return true;
     }
-    flanks(before.chars().last(), first_char, true)
-        && flanks(last_char, after.chars().next(), false)
+    flanks(before, first, true) && flanks(last, after, false)
+}
+
+fn exported_char(c: char) -> bool {
+    c != '\r' && !('\u{7f}'..='\u{9f}').contains(&c)
+}
+
+fn first_exported(text: &str) -> Option<char> {
+    text.chars().find(|&c| exported_char(c))
+}
+
+fn last_exported(text: &str) -> Option<char> {
+    text.chars().rev().find(|&c| exported_char(c))
 }
 
 fn writes_nothing(node: &Value) -> bool {

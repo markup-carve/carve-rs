@@ -64,7 +64,7 @@ fn shared_markdown_rows_8039() {
 
 #[test]
 fn unicode_word_boundary_matches_javascript_8039() {
-    assert_eq!(md("{*aͅ {/b/} c*}"), "**aͅ <em>b</em> c**\n");
+    assert_eq!(md("{*aͅ {/b/} c*}"), "**aͅ *b* c**\n");
 }
 
 #[test]
