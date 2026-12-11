@@ -517,12 +517,31 @@ fn address_at(text: &[u8], at: usize) -> Option<(usize, usize)> {
 /// before it that no address character opens. A character reference or an
 /// escaped `+` ends an address, as carve-js reads them apart from the run.
 fn parts(run: &Run<'_>, source: &Source<'_>) -> Vec<Part> {
-    let scan: Vec<u8> = run
-        .text
-        .bytes()
-        .zip(&run.bytes)
-        .map(|(b, &range)| source.scanned(b, range))
-        .collect();
+    let mut scan = Vec::with_capacity(run.text.len());
+    let mut last_at = None;
+    for (byte, &range) in run.text.bytes().zip(&run.bytes) {
+        let mut scanned = source.scanned(byte, range);
+        // micromark ends a complete email literal before the next escape.
+        // Escapes within an unfinished address still join it.
+        if source.byte(range.0) == Some(b'\\')
+            && last_at.is_some_and(|at| {
+                address_at(&scan, at).is_some_and(|(start, end)| {
+                    end == scan.len()
+                        && run.bytes.get(start..end).is_some_and(|bytes| {
+                            bytes
+                                .iter()
+                                .all(|&(from, _)| source.byte(from) != Some(b'\\'))
+                        })
+                })
+            })
+        {
+            scanned = REFERENCE;
+        }
+        scan.push(scanned);
+        if scanned == b'@' {
+            last_at = Some(scan.len() - 1);
+        }
+    }
     let mut parts = Vec::new();
     let mut from = 0;
     let ats = scan.iter().enumerate().filter(|&(_, &b)| b == b'@');
@@ -534,7 +553,7 @@ fn parts(run: &Run<'_>, source: &Source<'_>) -> Vec<Part> {
             || start.checked_sub(1).and_then(|b| scan.get(b)) == Some(&PLUS)
             || start == 0 && !run.open_before
             || end == scan.len() && !run.open_after
-            || www_owns(run, source, start, end)
+            || www_owns(run, source, start)
         {
             continue;
         }
@@ -570,10 +589,10 @@ fn scheme_opens(run: &Run<'_>, source: &Source<'_>, s: usize) -> bool {
             .is_none_or(|c| !local(c))
 }
 
-/// micromark reads an escape after a literal `www.` into a www literal,
-/// which goes before an email.
-fn www_owns(run: &Run<'_>, source: &Source<'_>, start: usize, end: usize) -> bool {
-    let (Some(&(from, _)), Some(&(_, to))) = (run.bytes.get(start), run.bytes.get(end - 1)) else {
+/// A `www.` literal with an immediate escape belongs to the www reader,
+/// which takes precedence over an email beginning at the same byte.
+fn www_owns(run: &Run<'_>, source: &Source<'_>, start: usize) -> bool {
+    let Some(&(from, _)) = run.bytes.get(start) else {
         return false;
     };
     let opens = source
@@ -584,7 +603,7 @@ fn www_owns(run: &Run<'_>, source: &Source<'_>, start: usize, end: usize) -> boo
         .checked_sub(1)
         .and_then(|b| source.byte(b))
         .is_none_or(|c| c.is_ascii_whitespace() || b"(*_[]~".contains(&c));
-    opens && boundary && source.read[from..to].contains('\\')
+    opens && boundary && source.byte(from + 4) == Some(b'\\')
 }
 
 /// The parts the run holds now, its adjacent text atoms as one.

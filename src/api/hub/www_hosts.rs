@@ -278,6 +278,9 @@ impl Node<'_> {
         if !host.bytes().all(|b| b == b'_') {
             return Some(false);
         }
+        if self.read.as_bytes().get(host_start + host.len()) == Some(&b'\\') {
+            return None;
+        }
         let closes = self.read[host_start..]
             .chars()
             .next()
