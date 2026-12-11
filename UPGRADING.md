@@ -22,6 +22,39 @@ let resolver: Resolver =
 let edited = Tree::try_from_document(&document, &TreeReadOptions::default())?;
 ```
 
+## Removed 0.2.0 API names
+
+The 0.2.0 public API and the current API were compared with rustdoc JSON and `cargo public-api diff`. The table covers removed stable names not listed in the sections below. The 0.1 migration guide describes an earlier boundary and does not replace these steps.
+
+| 0.2.0 | 0.2.1 |
+| --- | --- |
+| `api::Range` | `api::ByteRange` |
+| `api::validate_layout` | Put `SourceLayout::from(value)` in `WriteOptions.layout`; the writer checks the record against the tree. |
+| `api::try_render_html_streaming`, `api::stream::try_render_html_streaming`, `api::StreamOutcome`, `api::stream::StreamOutcome` | `api::render` for a complete input, or `api::StreamingSession` for appended input. |
+| `api::decode_tree_with`, `api::validate_tree_with`, `api::migrate_tree_with` | `api::decode_tree(json, &read)`, `api::validate_tree(tree, &read)`, `api::migrate_tree(json, &options)`. |
+| `api::lint_with_suppressed` | `api::lint(input, &options)?.suppressed_diagnostics`. |
+| `api::ImportBudget`, `api::LossOptions` | Set `ImportOptions.max_nodes`, `max_depth`, `allow_losses`, and `max_losses` directly. |
+| `export::export_with_report` | `export::export_to`, which returns `Exported`. |
+| `ImportOptions::from_json` | Build `ImportOptions` with `Default` and assign its typed fields. |
+| `ExportOptions::from_render` | Build `ExportOptions` with `Default` and assign its fields. |
+| `Carve::import_document_with`, `import_document_with_budget`, `import_document_with_node_budget`, `import_from`, `import_from_with_heading_ids` | `api::import_document(input, &options)` or `Carve::import_document(input, &options)`; set `from`, budgets, and `preserve_heading_ids` on `ImportOptions`. |
+| `Carve::enable_standard_cite_renderer`, `Carve::enable_standard_tabs_renderer` | `Carve::enable_standard` with `StandardOptions`, or register the `citations()` bundle for citations. |
+| `api::extension::InsertTransform`, `SetLevelTransform`, `SetValueTransform` | Implement `DocumentTransform` over a typed tree and pass it to `Extension::with_transform`. |
+| `api::extensions::fenced_render_name` | Use `Claim::name()` in a typed extension matcher; the rendered name is now engine-owned. |
+| `api::prosemirror::from_prosemirror_value`, `from_prosemirror_with_report`, `prosemirror_to_carve`, `prosemirror_to_carve_with`, `prosemirror_tree_value`, `to_prosemirror_with` | `from_prosemirror` or `to_prosemirror` with typed editor nodes and `ProseMirrorOptions`. |
+
+The former `api::ast::Pos` is now `api::ByteRange` for source spans. The old `api::extensions` helper aliases `DefaultAttributes`, `QuoteCharacters`, `DiagramBuilder`, `Highlighter`, `MathBuilder`, `SemanticKeys`, and `UrlGenerator` were removed; use concrete closure types and `api::extension::Attribute` or the typed bundle options at each registration call. The old root `carve::snippet` helpers are engine internals; use the public parse and render calls.
+
+Extension render callbacks now receive typed nodes and return `Output`. Replace `RenderContext::render_blocks` and `render_inlines` with `blocks` and `inlines`, `label` with `labels`, and the old string escaping helpers with typed `Element` and `Attribute` values. `RenderContext::block_depth` and `options` have no direct accessor; use `blocks_at` for container depth and the focused `mode`, `profile`, `url_policy`, and `source_lines` accessors for render settings.
+
+The `unstable-incremental` feature has no stable API promise. Its removed `IncrementalParseError`, `ParserSnapshot`, and `NodeIdentity` names are replaced by `api::incremental::IncrementalParse`, `ParserSnapshot` and `NodeIdentity` in that feature's current API.
+
+## Typed sidecars and patch operations
+
+`TreeReadOptions::annotations` takes `Option<&AnnotationRanges>` instead of `Option<&serde_json::Value>`. Construct `AnnotationRanges`, `AnnotationRange`, and `AnnotationEndpoint` directly, or use `AnnotationRanges::from_value` at a JSON boundary. The reader still checks C2-A-203 bindings and offsets.
+
+`JsonPatch::operations()` returns `&[PatchOperation]`, and `JsonPatch::from` takes `Vec<PatchOperation>` instead of `Vec<serde_json::Value>`. The six RFC 6902 operations are enum variants; their arbitrary `value` fields use `JsonPayload`. Use `JsonPatch::from_value` or `from_json` for a wire patch. Its serialized JSON form is unchanged.
+
 ## Parse and render options, result names
 
 `parse` takes its own options, and the option and result types carry the carve-js names (carve#8042). There are no aliases for the old names.
@@ -64,7 +97,7 @@ Every range of the source is a byte range with `startOffset` and `endOffset`, as
 
 | Before | After |
 |---|---|
-| `api::SourceRange` | `api::ByteRange` |
+| `api::Range` | `api::ByteRange` |
 | `SourceEdit { start_byte, end_byte, .. }` | `SourceEdit { start_offset, end_offset, .. }` |
 | `SourcePatchDiagnostic { start_byte, end_byte, .. }` | `SourcePatchDiagnostic { start_offset, end_offset, .. }` |
 | Source patch JSON `"startByte"`, `"endByte"` | `"startOffset"`, `"endOffset"` |
