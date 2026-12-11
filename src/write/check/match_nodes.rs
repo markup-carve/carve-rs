@@ -1,5 +1,7 @@
 //! Matching read-back text and nodes against the written ones.
 
+use super::super::attrs::{BlockParts, brace_block};
+use super::super::inline::IN_CELL;
 use super::super::inline::{spelled_end, write_inlines};
 use super::super::node::{N, for_each_slot, has, id, result_fields, s, same_type, span, text};
 use super::super::state::Writer;
@@ -75,11 +77,12 @@ pub(super) fn match_text<'t>(
         return skip_construct(w, c, e, es, a, at, owner);
     }
     let aligned = at.vi == 0 && at.aj == 0 && at.anchor == Some(at.i);
-    if !match_characters(w, c, e, a, at, es, owner) {
+    if !c.losses.is_empty() && !can_name_follower_loss(c, e, a, es, as_, owner, aligned) {
         report_field_behind_loss(c, e, a);
+    }
+    if !match_characters(w, c, e, a, at, es, owner) {
         return false;
     }
-    let before = c.losses.len();
     report_matched_text_field(
         w,
         c,
@@ -93,10 +96,31 @@ pub(super) fn match_text<'t>(
         as_,
         at,
     );
-    if c.losses.len() == before {
-        report_field_behind_loss(c, e, a);
-    }
     at.vi < text(e).len() || after_text_node(w, c, es, as_, at, owner, aligned)
+}
+
+fn can_name_follower_loss<'t>(
+    c: &mut Check<'t>,
+    e: N<'t>,
+    a: V<'_>,
+    es: &[N<'t>],
+    read: Arr<'_>,
+    owner: N<'t>,
+    aligned: bool,
+) -> bool {
+    if !aligned {
+        return false;
+    }
+    let suffix = brace_block(
+        e,
+        &BlockParts {
+            pipes: c.flags & IN_CELL != 0,
+            ..BlockParts::default()
+        },
+    );
+    let exact = text(a) == text(e);
+    let absorbed = !suffix.is_empty() && text(a).strip_prefix(text(e)) == Some(suffix.as_str());
+    (exact || absorbed) && intact_inline_structure(c, owner, es, read)
 }
 
 fn report_field_behind_loss<'t>(c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
