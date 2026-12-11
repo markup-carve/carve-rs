@@ -142,7 +142,7 @@ impl ParseOptions {
             heading_ids: self.heading_ids,
             includes: self.includes.clone(),
             profile: self.profile,
-            ..RenderOptions::default()
+            ..RenderOptions::parse_defaults()
         }
     }
 }
@@ -363,12 +363,22 @@ impl std::fmt::Debug for SocialResolver {
 
 impl Default for RenderOptions {
     fn default() -> Self {
+        let mut opts = Self::parse_defaults();
+        opts.labels = crate::labels::Labels::default();
+        opts.url_policy = UrlPolicy::default();
+        opts
+    }
+}
+
+impl RenderOptions {
+    /// Render settings unused by parsing stay empty until rendering is requested.
+    fn parse_defaults() -> Self {
         Self {
             positions: true,
             heading_ids: HeadingIds::default(),
             mode: Mode::default(),
             symbols: BTreeMap::new(),
-            labels: crate::labels::Labels::default(),
+            labels: crate::labels::Labels::empty(),
             source_lines: tables::DEFAULT_SOURCE_LINES,
             sections: tables::DEFAULT_SECTIONS,
             smart_typography: tables::DEFAULT_SMART_TYPOGRAPHY,
@@ -376,7 +386,7 @@ impl Default for RenderOptions {
             xref_display: false,
             id_prefix: String::new(),
             raw_html: tables::DEFAULT_RAW_HTML,
-            url_policy: UrlPolicy::default(),
+            url_policy: UrlPolicy::Deny(Vec::new()),
             profile: Profile::default(),
             strict_losses: tables::DEFAULT_STRICT_LOSSES,
             soft_break: SoftBreak::default(),
@@ -421,5 +431,22 @@ impl RenderOptions {
     #[must_use]
     pub fn label(&self, key: &str) -> &str {
         self.labels.get(key).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod parse_label_tests {
+    use super::{ParseOptions, RenderOptions, UrlPolicy, tables};
+
+    #[test]
+    fn parse_keeps_render_labels_empty_and_render_keeps_defaults() {
+        let parse = ParseOptions::default().render_options();
+        let render = RenderOptions::default();
+        for &(key, default) in tables::DEFAULT_LABELS {
+            assert_eq!(parse.labels.get(key), Some(""), "{key}");
+            assert_eq!(render.labels.get(key), Some(default), "{key}");
+        }
+        assert_eq!(parse.url_policy, UrlPolicy::Deny(Vec::new()));
+        assert_eq!(render.url_policy, UrlPolicy::default());
     }
 }

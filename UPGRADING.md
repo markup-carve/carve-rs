@@ -97,6 +97,8 @@ let found = prepared.lint();
 
 A misspelled core label is an option error: `labels.set("endnote", "Notes")` and the JSON option `{"labels": {"endnote": "Notes"}}` are refused, while `labels.set("carve.spoilerBlock", "Hidden")` is accepted.
 
+Before, the parse path built render defaults while converting `ParseOptions`, including 15 owned label strings and the URL deny list. These could allocate when the compiler could not eliminate them. After, parse uses empty internal labels and URL policy. `RenderOptions::default()` still supplies both defaults when rendering. Callers need no code change.
+
 ## Byte ranges and kebab-case codes
 
 Every range of the source is a byte range with `startOffset` and `endOffset`, as positions and diagnostic ranges already were (carve#8042). Resolver causes and the layout `continuationStyle` value are kebab-case.
