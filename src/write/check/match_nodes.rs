@@ -74,11 +74,12 @@ pub(super) fn match_text<'t>(
     if kind(a) != NodeKind::Text {
         return skip_construct(w, c, e, es, a, at, owner);
     }
-    report_field_behind_loss(c, e, a);
     let aligned = at.vi == 0 && at.aj == 0 && at.anchor == Some(at.i);
     if !match_characters(w, c, e, a, at, es, owner) {
+        report_field_behind_loss(c, e, a);
         return false;
     }
+    let before = c.losses.len();
     report_matched_text_field(
         w,
         c,
@@ -92,6 +93,9 @@ pub(super) fn match_text<'t>(
         as_,
         at,
     );
+    if c.losses.len() == before {
+        report_field_behind_loss(c, e, a);
+    }
     at.vi < text(e).len() || after_text_node(w, c, es, as_, at, owner, aligned)
 }
 
@@ -105,7 +109,7 @@ fn report_field_behind_loss<'t>(c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
             && e.get(name).is_some()
             && a.get(name).is_none()
         {
-            c.losses.push((e, Some(name.to_string())));
+            c.losses.push((e, Some(String::new())));
             break;
         }
     }
