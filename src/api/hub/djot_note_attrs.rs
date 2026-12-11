@@ -5,7 +5,7 @@
 
 use crate::import::value::{Map, Value};
 use crate::jotdown::{Attributes, Container, Event};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The keys the generated note markup owns; the importer drops them from the HTML.
 const GENERATED_KEYS: [&str; 3] = ["role", "href", "data-footnote-ref"];
@@ -21,6 +21,8 @@ pub(crate) struct NoteAttrs {
     by_label: HashMap<(String, Option<String>), Vec<Authored>>,
     /// Each label once, in the order of its first call.
     labels: Vec<String>,
+    labels_seen: HashSet<String>,
+    bodies_seen: HashSet<String>,
 }
 
 impl Authored {
@@ -109,6 +111,7 @@ pub(super) fn capture(input: &str, events: &[Event<'_>]) -> Option<NoteAttrs> {
         return None;
     }
     let mut notes = NoteAttrs::default();
+    notes.bodies_seen.extend(calls.bodies.iter().cloned());
     let kept: Vec<bool> = calls
         .entries
         .iter()
@@ -116,7 +119,7 @@ pub(super) fn capture(input: &str, events: &[Event<'_>]) -> Option<NoteAttrs> {
         .collect();
     for (call, kept) in calls.entries.into_iter().zip(kept) {
         if kept {
-            if !notes.labels.contains(&call.label) {
+            if notes.labels_seen.insert(call.label.clone()) {
                 notes.labels.push(call.label.clone());
             }
             let body = call.body.and_then(|index| calls.bodies.get(index).cloned());
@@ -134,12 +137,17 @@ pub(super) fn capture(input: &str, events: &[Event<'_>]) -> Option<NoteAttrs> {
 }
 
 impl NoteAttrs {
-    pub(super) fn restore(&self, tree: &mut Value) {
+    pub(super) fn restore(&self, tree: &mut Value, numbers: &HashMap<String, usize>) {
         let mut keys = Vec::new();
         note_keys(tree, &mut keys);
+        let numbered_bodies = numbers
+            .iter()
+            .map(|(label, number)| (number.to_string(), label.clone()))
+            .collect();
         Restore {
             notes: self,
             respelled: self.respelled(&keys),
+            numbered_bodies,
             used: HashMap::new(),
         }
         .visit(tree, None);
@@ -150,7 +158,7 @@ impl NoteAttrs {
     fn respelled(&self, keys: &[String]) -> HashMap<String, String> {
         let mut seen = std::collections::HashSet::new();
         let unmatched_keys = keys.iter().filter(|key| {
-            seen.insert(key.as_str()) && !self.labels.contains(&crate::chars::fold_label(key))
+            seen.insert(key.as_str()) && !self.labels_seen.contains(&crate::chars::fold_label(key))
         });
         let spelled: std::collections::HashSet<String> = keys
             .iter()
@@ -183,6 +191,7 @@ fn note_keys(value: &Value, keys: &mut Vec<String>) {
 struct Restore<'n> {
     notes: &'n NoteAttrs,
     respelled: HashMap<String, String>,
+    numbered_bodies: HashMap<String, String>,
     used: HashMap<(String, Option<String>), usize>,
 }
 
@@ -194,9 +203,23 @@ impl Restore<'_> {
                 if node.get("type").and_then(Value::as_str) == Some("footnote_ref") {
                     self.restore_note(node, body);
                 }
-                let own = (node.get("type").and_then(Value::as_str) == Some("footnote"))
-                    .then(|| node.get("key").and_then(Value::as_str).map(str::to_owned))
-                    .flatten();
+                let own = if node.get("type").and_then(Value::as_str) == Some("footnote") {
+                    node.get("key").and_then(Value::as_str)
+                } else {
+                    None
+                }
+                .map(|key| {
+                    let folded = crate::chars::fold_label(key);
+                    if self.notes.bodies_seen.contains(&folded) {
+                        folded
+                    } else {
+                        self.respelled
+                            .get(key)
+                            .or_else(|| self.numbered_bodies.get(key))
+                            .cloned()
+                            .unwrap_or(folded)
+                    }
+                });
                 let scope = own.as_deref().or(body);
                 node.values_mut().for_each(|child| self.visit(child, scope));
             }
@@ -206,7 +229,7 @@ impl Restore<'_> {
 
     fn next_authored(&mut self, key: &str, body: Option<&str>) -> Option<&Authored> {
         let folded = crate::chars::fold_label(key);
-        let label = if self.notes.labels.contains(&folded) {
+        let label = if self.notes.labels_seen.contains(&folded) {
             folded
         } else {
             self.respelled.get(key)?.clone()

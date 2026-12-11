@@ -84,7 +84,6 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink, losses: &mut Vec<super::super
         if let Some(marker) = &sink.djot_space {
             djot_space::restore(children, marker, true);
         }
-        note_keys::respell(children);
         if let Some((format, value)) = &sink.frontmatter {
             children.insert(
                 0,
@@ -93,7 +92,10 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink, losses: &mut Vec<super::super
         }
     }
     if let Some(notes) = &sink.djot_note_attrs {
-        notes.restore(&mut tree);
+        notes.restore(&mut tree, &sink.djot_numbers);
+    }
+    if let Some(children) = tree.get_mut("children").and_then(Value::as_array_mut) {
+        note_keys::respell(children);
     }
     if let Some(refs) = &sink.djot_heading_refs {
         djot_heading_refs::restore(&mut tree, refs);
