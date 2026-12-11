@@ -61,6 +61,14 @@ The `unstable-incremental` feature has no stable API promise. Its removed `Incre
 
 `JsonPatch::operations()` returns `&[PatchOperation]`, and `JsonPatch::from` takes `Vec<PatchOperation>` instead of `Vec<serde_json::Value>`. The six RFC 6902 operations are enum variants; their arbitrary `value` fields use `JsonPayload`. Add a wildcard arm when matching the non-exhaustive enum. Use `JsonPatch::from_value` or `from_json` for a wire patch. Its serialized JSON form is unchanged.
 
+`JsonPatch::from_value`, `JsonPatch::from_json`, `TryFrom<Value>` and `Deserialize` now reject a malformed operation while they build the patch, with `Error::Patch` at the operation's path. In 0.2.0 they accepted any JSON list, and `apply_patch` rejected the operation later.
+
+```rust
+let patch = JsonPatch::from_value(json!([{"op": "bogus", "path": ""}]));
+// 0.2.0: Ok(..); apply_patch then failed on the operation.
+// 0.2.1: Err(Error::Patch { .. }) with path "/0/op".
+```
+
 ## Parse and render options, result names
 
 `parse` takes its own options, and the option and result types carry the carve-js names (carve#8042). There are no aliases for the old names.
