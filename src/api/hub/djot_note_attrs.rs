@@ -149,7 +149,12 @@ pub(super) fn capture(input: &str, events: &[Event<'_>]) -> Option<NoteAttrs> {
 }
 
 impl NoteAttrs {
-    pub(super) fn restore(&self, tree: &mut Value, numbers: &HashMap<String, usize>) {
+    pub(super) fn restore(
+        &self,
+        tree: &mut Value,
+        scopes: &[Option<String>],
+        numbers: &HashMap<String, usize>,
+    ) {
         let mut keys = Vec::new();
         note_keys(tree, &mut keys);
         let body_keys: Vec<String> = tree
@@ -164,7 +169,7 @@ impl NoteAttrs {
         Restore {
             notes: self,
             respelled: self.respelled(&keys),
-            assignments: self.assign_bodies(&body_keys, numbers),
+            assignments: self.assign_bodies(&body_keys, scopes, numbers),
             next_body: 0,
             used: HashMap::new(),
         }
@@ -174,6 +179,7 @@ impl NoteAttrs {
     fn assign_bodies(
         &self,
         keys: &[String],
+        scopes: &[Option<String>],
         numbers: &HashMap<String, usize>,
     ) -> Vec<Option<String>> {
         let numbered: HashMap<String, String> = numbers
@@ -181,17 +187,18 @@ impl NoteAttrs {
             .filter(|(label, _)| self.body_labels.contains(*label))
             .map(|(label, number)| (number.to_string(), label.clone()))
             .collect();
-        let mut used = HashSet::new();
-        let mut assigned: Vec<Option<String>> = keys
-            .iter()
-            .map(|key| {
-                numbered
+        let mut assigned = scopes.to_vec();
+        assigned.resize(keys.len(), None);
+        let mut used: HashSet<String> = assigned.iter().flatten().cloned().collect();
+        for (key, slot) in keys.iter().zip(&mut assigned) {
+            if slot.is_none() {
+                *slot = numbered
                     .get(key)
                     .or_else(|| self.body_labels.get(key))
                     .filter(|label| used.insert((*label).clone()))
-                    .cloned()
-            })
-            .collect();
+                    .cloned();
+            }
+        }
         let mut remaining = self.bodies.iter().filter(|label| !used.contains(*label));
         for (key, slot) in keys.iter().zip(&mut assigned) {
             if slot.is_none()

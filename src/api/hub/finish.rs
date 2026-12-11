@@ -50,6 +50,7 @@ pub(in crate::api) fn import_notes(
 /// placeholder swapped back for the block it stands for. The losses in the notes it
 /// restores go to `losses`.
 pub(crate) fn finish(mut tree: Value, sink: &Sink, losses: &mut Vec<super::super::Entry>) -> Value {
+    let mut note_scopes = Vec::new();
     if let Some(children) = tree.get_mut("children").and_then(Value::as_array_mut) {
         if !sink.raw.is_empty() {
             restore(children, sink);
@@ -76,7 +77,7 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink, losses: &mut Vec<super::super
             drop_break_marks(children, mark);
         }
         if sink.is_djot {
-            restore_djot_notes(children, sink);
+            note_scopes = restore_djot_notes(children, sink);
         } else if sink.gfm {
             // The evidence restores a note after the HTML import filled the empty ones (carve-rs#5341).
             crate::import::fill_empty_notes(children);
@@ -91,16 +92,16 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink, losses: &mut Vec<super::super
             );
         }
     }
-    finish_note_keys(&mut tree, sink);
+    finish_note_keys(&mut tree, sink, &note_scopes);
     if let Some(refs) = &sink.djot_heading_refs {
         djot_heading_refs::restore(&mut tree, refs);
     }
     tree
 }
 
-fn finish_note_keys(tree: &mut Value, sink: &Sink) {
+fn finish_note_keys(tree: &mut Value, sink: &Sink, note_scopes: &[Option<String>]) {
     if let Some(notes) = &sink.djot_note_attrs {
-        notes.restore(tree, &sink.djot_numbers);
+        notes.restore(tree, note_scopes, &sink.djot_numbers);
     }
     if let Some(children) = tree.get_mut("children").and_then(Value::as_array_mut) {
         note_keys::respell(children);
