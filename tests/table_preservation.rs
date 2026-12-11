@@ -305,6 +305,34 @@ fn restrictive_html_profile_reports_flattened_table() {
 }
 
 #[test]
+fn json_table_render_refuses_unread_export_options() {
+    #[derive(serde::Deserialize)]
+    struct ErrorDetail {
+        name: String,
+        option: String,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct ErrorReply {
+        error: ErrorDetail,
+    }
+
+    let tree = serde_json::json!({"type":"document","astVersion":"3.0","children":[]});
+    for target in ["plain", "ansi"] {
+        let request = serde_json::json!({
+            "call": "renderWithTablePreservation",
+            "target": target,
+            "tree": tree,
+            "options": {"social": {"mentionUrl": "https://example.com/{name}"}}
+        });
+        let reply: ErrorReply =
+            serde_json::from_str(&api::json::call(&request.to_string())).unwrap();
+        assert_eq!(reply.error.name, "CarveOptionError", "{target}");
+        assert_eq!(reply.error.option, "social", "{target}");
+    }
+}
+
+#[test]
 fn markdown_keeps_first_body_cell_alignment() {
     let parsed = api::parse("|= x |\n| y |\n", &ParseOptions::default()).unwrap();
     let mut value: serde_json::Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();

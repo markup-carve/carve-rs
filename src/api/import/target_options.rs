@@ -1,19 +1,38 @@
 //! Input-format-specific options at the public import boundary.
 
-use super::{ImportAdapter, ImportOptions, MarkdownDialect};
+use super::{ImportAdapter, ImportOptions, Imported, MarkdownDialect};
 use crate::api::{DiagnosticCode, ImportFormat};
 use crate::labels::Labels;
-use std::borrow::Cow;
 
-impl<'a> From<&'a ImportOptions> for Cow<'a, ImportOptions> {
-    fn from(options: &'a ImportOptions) -> Self {
-        Self::Borrowed(options)
-    }
+mod sealed {
+    pub trait Sealed {}
 }
 
-impl<'a> From<&'a mut ImportOptions> for Cow<'a, ImportOptions> {
-    fn from(options: &'a mut ImportOptions) -> Self {
-        Self::Borrowed(options)
+#[cfg(carve_internal)]
+impl sealed::Sealed for &ImportOptions {}
+
+/// A format-specific import option set accepted by `import_document`.
+pub trait ImportTargetOptions: sealed::Sealed {
+    /// Runs the selected importer on a host.
+    ///
+    /// # Errors
+    /// Returns the import or option error from the selected importer.
+    #[doc(hidden)]
+    fn import_with(
+        self,
+        host: &crate::api::Carve,
+        input: &str,
+    ) -> Result<Imported, crate::api::Error>;
+}
+
+#[cfg(carve_internal)]
+impl ImportTargetOptions for &ImportOptions {
+    fn import_with(
+        self,
+        host: &crate::api::Carve,
+        input: &str,
+    ) -> Result<Imported, crate::api::Error> {
+        host.import_document_flat(input, self)
     }
 }
 
@@ -157,17 +176,24 @@ impl From<&BbcodeImportOptions> for ImportOptions {
     }
 }
 
-macro_rules! import_option_cow {
+macro_rules! import_target_options {
     ($($kind:ty),+ $(,)?) => {
-        $(impl<'a> From<$kind> for Cow<'a, ImportOptions> {
-            fn from(options: $kind) -> Self {
-                Self::Owned(ImportOptions::from(&options))
+        $(impl sealed::Sealed for $kind {}
+        impl sealed::Sealed for &$kind {}
+        impl ImportTargetOptions for $kind {
+            fn import_with(self, host: &crate::api::Carve, input: &str) -> Result<Imported, crate::api::Error> {
+                host.import_document_flat(input, &ImportOptions::from(&self))
+            }
+        }
+        impl ImportTargetOptions for &$kind {
+            fn import_with(self, host: &crate::api::Carve, input: &str) -> Result<Imported, crate::api::Error> {
+                host.import_document_flat(input, &ImportOptions::from(self))
             }
         })+
     };
 }
 
-import_option_cow!(
+import_target_options!(
     HtmlImportOptions,
     MarkdownImportOptions,
     GfmImportOptions,

@@ -34,13 +34,16 @@ fn host(render: bool) -> Carve {
         "carve.fencedRender.mermaid",
     ] {
         host.enable_standard(
-            name,
+            name.parse().expect("standard extension name"),
             carve::api::StandardOptions::new().with_renderer(render),
         )
         .unwrap();
     }
-    host.enable_standard("carve.cite", carve::api::StandardOptions::new())
-        .unwrap();
+    host.enable_standard(
+        "carve.cite".parse().expect("standard extension name"),
+        carve::api::StandardOptions::new(),
+    )
+    .unwrap();
     host.register({
         let mut value = Bundle::default();
         value.extensions = vec![{

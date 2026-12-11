@@ -16,12 +16,16 @@ mod target_options;
 pub use directory::try_migrate_markdown_for_directory;
 #[cfg(carve_internal)]
 pub use directory::try_migrate_markdown_for_directory_with_destinations;
+#[cfg(carve_internal)]
+pub use options::ImportOptions;
+#[cfg(not(carve_internal))]
+pub(crate) use options::ImportOptions;
 use options::djot_line_ends;
-pub use options::{Abbreviations, ImportAdapter, ImportOptions, MarkdownDialect};
+pub use options::{Abbreviations, ImportAdapter, MarkdownDialect};
 pub(crate) use options::{ImportBudget, LossOptions};
 pub use target_options::{
     BbcodeImportOptions, CommonImportOptions, DjotImportOptions, GfmImportOptions,
-    HtmlImportOptions, MarkdownImportOptions,
+    HtmlImportOptions, ImportTargetOptions, MarkdownImportOptions,
 };
 
 /// The imported tree, its canonical Carve source, and the record of the
@@ -169,12 +173,8 @@ fn check_call(
 /// # Errors
 ///
 /// As [`super::Carve::import_document`].
-pub fn import_document<'a>(
-    input: &str,
-    opts: impl Into<std::borrow::Cow<'a, ImportOptions>>,
-) -> Result<Imported, Error> {
-    let owned = opts.into();
-    super::Carve::default().import_document(input, owned.as_ref())
+pub fn import_document(input: &str, opts: impl ImportTargetOptions) -> Result<Imported, Error> {
+    opts.import_with(&super::Carve::default(), input)
 }
 
 impl super::Carve {
@@ -190,13 +190,19 @@ impl super::Carve {
     /// or `max_depth`; [`Error::Render`] for an importer or writer
     /// loss under `strict_losses` (C2-M-082, C2-T-034); [`Error::Write`] for a
     /// writer loss without it.
-    pub fn import_document<'a>(
+    pub fn import_document(
         &self,
         input: &str,
-        opts: impl Into<std::borrow::Cow<'a, ImportOptions>>,
+        opts: impl ImportTargetOptions,
     ) -> Result<Imported, Error> {
-        let owned = opts.into();
-        let opts = owned.as_ref();
+        opts.import_with(self, input)
+    }
+
+    pub(crate) fn import_document_flat(
+        &self,
+        input: &str,
+        opts: &ImportOptions,
+    ) -> Result<Imported, Error> {
         let limits = opts.limits();
         if opts.preserve_heading_ids.is_some()
             && !matches!(

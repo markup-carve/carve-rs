@@ -16,6 +16,8 @@ An include resolver now receives `Request::options` as `api::ast::IncludeOptions
 
 `Carve::enable_standard` accepts `StandardExtension` variants such as `StandardExtension::Tabs`. The enum is generated from the pinned extension catalog. `LintOptions` exposes `with_standard_extensions` and `standard_extensions` for those variants. Its `extensions` field now holds `Vec<LintExtension>`: use `LintExtension::Standard` for catalog members and `LintExtension::Registered` for host extensions that contribute lint facts. `WriteOptions` and `FormatOptions` use `with_writer_extensions` and `writer_extensions`; `WriterExtension` also represents child names such as `carve.tab` that the writer and formatter accept but the host cannot enable alone. Their `extensions` fields now hold `Vec<WriterExtension>` instead of `Vec<String>`. Use `StandardExtension::Tabs.into()` for a standard bundle or `"carve.tabs".parse::<WriterExtension>()?` when migrating a stored qualified name. An invalid writer name returns `Error::Option` at conversion, before the call. Previously callers could assign bare strings to these fields.
 
+`Carve::enable_standard` now requires `StandardExtension`, so a misspelled catalog name cannot reach the host. Previously `host.enable_standard("carve.tabs", options)?` accepted a string. Use `host.enable_standard(StandardExtension::Tabs, options)?`; for a stored qualified name, parse it with `name.parse::<StandardExtension>()?` first. The parse returns the same option error for an unknown name.
+
 ```rust
 // 0.2.0: options.extensions = vec!["carve.tabs".into()];
 // 0.2.1:
@@ -24,9 +26,20 @@ options.extensions = vec![carve::api::StandardExtension::Tabs.into()];
 
 ## Import and export target options
 
-The import call now accepts owned `HtmlImportOptions`, `MarkdownImportOptions`, `GfmImportOptions`, `DjotImportOptions`, or `BbcodeImportOptions`. Put shared loss settings in each type's `common` field. The `from` format is selected by the type, and fields for another format cannot be supplied. The older flat `ImportOptions` remains accepted by reference for callers migrating one target at a time.
+The flat public `api::ImportOptions` and `export::ExportOptions` are removed. Each import format and export target has one option struct. Shared fields live in `common`. The per-target structs remain `#[non_exhaustive]`; create them with `Default` and set fields. The JSON and CLI boundaries still decode their wire options internally.
 
-`export::to_markdown_with_options`, `to_plain_text_with_options`, and `to_ansi_with_options` accept `MarkdownExportOptions`, `PlainTextExportOptions`, and `AnsiExportOptions`, respectively. Put shared settings in `common`; Markdown has heading and social settings, and ANSI has `use_colors`. The older flat `ExportOptions` remains accepted by the existing calls while callers migrate.
+| Target | 0.2.0 | 0.2.1 |
+| --- | --- | --- |
+| HTML import | `ImportOptions::new(ImportFormat::Html)` | `HtmlImportOptions::default()`; HTML budgets, labels and adapter are direct fields |
+| Markdown import | `ImportOptions::new(ImportFormat::Markdown)` | `MarkdownImportOptions::default()`; math, dialect and heading IDs are direct fields |
+| GFM import | `ImportOptions::new(ImportFormat::Gfm)` | `GfmImportOptions::default()`; Markdown fields are under `markdown` |
+| Djot import | `ImportOptions::new(ImportFormat::Djot)` | `DjotImportOptions::default()` |
+| BBCode import | `ImportOptions::new(ImportFormat::Bbcode)` | `BbcodeImportOptions::default()` |
+| Markdown export | `to_markdown(&tree, &ExportOptions::default())` | `to_markdown(&tree, &MarkdownExportOptions::default())` |
+| Plain-text export | `to_plain_text(&tree, &ExportOptions::default())` | `to_plain_text(&tree, &PlainTextExportOptions::default())` |
+| ANSI export | `to_ansi(&tree, &ExportOptions::default())` | `to_ansi(&tree, &AnsiExportOptions::default())` |
+
+For shared import loss settings, use `options.common.strict_losses`, `allow_losses`, and `max_losses`. For export, use `options.common.smart_typography`, `quote_glyphs`, `strict_losses`, `url_policy`, `profile`, and `max_losses`. `Carve::write_to` takes the same target-specific export options as the direct export functions. `export::export_to` and the `_with_options` aliases are removed; call the target's direct function.
 
 ```rust
 let html = "<p>Hello</p>";
@@ -34,15 +47,14 @@ let html = "<p>Hello</p>";
 let mut options = carve::api::ImportOptions::new(carve::api::ImportFormat::Html);
 options.list_table = true;
 let imported = carve::api::import_document(html, &options)?;
-
 // 0.2.1
 let mut options = carve::api::HtmlImportOptions::default();
 options.list_table = true;
-let imported = carve::api::import_document(html, options)?;
+let imported = carve::api::import_document(html, &options)?;
 
 let mut markdown = carve::export::MarkdownExportOptions::default();
 markdown.heading_shift = Some(1);
-let exported = carve::export::to_markdown_with_options(&imported.tree, &markdown)?;
+let exported = carve::export::to_markdown(&imported.tree, &markdown)?;
 # Ok::<(), carve::api::Error>(())
 ```
 
@@ -94,11 +106,11 @@ The 0.2.0 public API and the current API were compared with rustdoc JSON and `ca
 | `api::try_render_html_streaming`, `api::stream::try_render_html_streaming`, `api::StreamOutcome`, `api::stream::StreamOutcome` | `api::render` for a complete input, or `api::StreamingSession` for appended input. |
 | `api::decode_tree_with`, `api::validate_tree_with`, `api::migrate_tree_with` | `api::decode_tree(json, &read)`, `api::validate_tree(tree, &read)`, `api::migrate_tree(json, &options)`. |
 | `api::lint_with_suppressed` | `api::lint(input, &options)?.suppressed_diagnostics`. |
-| `api::ImportBudget`, `api::LossOptions` | Set `ImportOptions.max_nodes`, `max_depth`, `allow_losses`, and `max_losses` directly. |
+| `api::ImportBudget`, `api::LossOptions` | Set `HtmlImportOptions.max_nodes` and `max_depth`, and the loss fields in `common`. |
 | `export::export_with_report` | `export::export_to`, which returns `Exported`. |
-| `ImportOptions::from_json` | Build `ImportOptions` with `Default` and assign its typed fields. |
-| `ExportOptions::from_render` | Build `ExportOptions` with `Default` and assign its fields. |
-| `Carve::import_document_with`, `import_document_with_budget`, `import_document_with_node_budget`, `import_from`, `import_from_with_heading_ids` | `api::import_document(input, &options)` or `Carve::import_document(input, &options)`; set `from`, budgets, and `preserve_heading_ids` on `ImportOptions`. |
+| `ImportOptions::from_json` | Build the target-specific import options with `Default`; JSON options remain at `api::json::call`. |
+| `ExportOptions::from_render` | Build the target-specific export options with `Default`. |
+| `Carve::import_document_with`, `import_document_with_budget`, `import_document_with_node_budget`, `import_from`, `import_from_with_heading_ids` | `api::import_document(input, &options)` or `Carve::import_document(input, &options)`; the option type selects the format. Set HTML budgets on `HtmlImportOptions`, or heading IDs on `MarkdownImportOptions` / `GfmImportOptions.markdown`. |
 | `Carve::enable_standard_cite_renderer`, `Carve::enable_standard_tabs_renderer` | `Carve::enable_standard` with `StandardOptions`, or register the `citations()` bundle for citations. |
 | `api::extension::InsertTransform`, `SetLevelTransform`, `SetValueTransform` | Implement `DocumentTransform` over a typed tree and pass it to `Extension::with_transform`. |
 | `api::extensions::fenced_render_name` | Use `Claim::name()` in a typed extension matcher; the rendered name is now engine-owned. |
@@ -106,7 +118,7 @@ The 0.2.0 public API and the current API were compared with rustdoc JSON and `ca
 
 The former `api::ast::Pos` is now `api::ByteRange` for source spans. The old `api::extensions` helper aliases `DefaultAttributes`, `QuoteCharacters`, `DiagramBuilder`, `Highlighter`, `MathBuilder`, `SemanticKeys`, and `UrlGenerator` were removed; use concrete closure types and `api::extension::Attribute` or the typed bundle options at each registration call. The old root `carve::snippet::is_name` helper is an engine internal with no standalone public replacement; use `api::parse` to read source instead.
 
-`api::extensions::SMART_QUOTE_LOCALES` is now `smart_quote_locales()` for locale names and `is_smart_quote_locale_supported()` for membership. `HostFields::apostrophe` is part of `HostFields::quotes: Option<QuoteGlyphs>`; `ExportOptions::apostrophe` is replaced by `ExportOptions::quote_glyphs`. The removed root `parse_snapshot`, `parse_snapshot_with_identity`, `reparse`, `TextChange`, `ParserSnapshot`, and `IncrementalParse` names live under `api::incremental` with the `unstable-incremental` feature. Use `parse_snapshot_with_prior_tree` for prior node identity. The removed root `try_migrate_markdown_for_directory` helpers are replaced by `carve import --from gfm --directory` for directory migration.
+`api::extensions::SMART_QUOTE_LOCALES` is now `smart_quote_locales()` for locale names and `is_smart_quote_locale_supported()` for membership. `HostFields::apostrophe` is part of `HostFields::quotes: Option<QuoteGlyphs>`; `ExportOptions::apostrophe` is replaced by `CommonExportOptions::quote_glyphs`. The removed root `parse_snapshot`, `parse_snapshot_with_identity`, `reparse`, `TextChange`, `ParserSnapshot`, and `IncrementalParse` names live under `api::incremental` with the `unstable-incremental` feature. Use `parse_snapshot_with_prior_tree` for prior node identity. The removed root `try_migrate_markdown_for_directory` helpers are replaced by `carve import --from gfm --directory` for directory migration.
 
 Match `Error::Export` instead of `Error::ExportCapped`, and `Error::ImportLimit { option: ImportLimitOption::MaxDepth, .. }` instead of `Error::ImportDepthLimit`. Use `error.category().status()` instead of `Error::status()`. `Error::path()` now borrows its result as `Option<&str>`; call `map(str::to_owned)` if the caller needs an owned string.
 
@@ -145,7 +157,7 @@ let patch = JsonPatch::from_value(json!([{"op": "bogus", "path": ""}]));
 | `Written { output, diagnostics }` and its `From` conversions to and from `WriteResult` | `WriterResult { output, diagnostics }`; `WriteResult { source, diagnostics }` stays the result of `write_with_diagnostics` and `format_with_diagnostics` |
 | `api::lint(&prepared, &options)` (the options were ignored), `LintArgument` | `prepared.lint()`; `api::lint` takes a source only |
 | `Options::labels: BTreeMap<String, String>` | `RenderOptions::labels: Labels`, one field per core key (`labels.endnotes`), qualified extension keys in `labels.extensions`; `Labels::get` and `Labels::set` take the option spelling |
-| `ImportOptions::labels: BTreeMap<String, String>` | `Option<Labels>` |
+| `ImportOptions::labels: BTreeMap<String, String>` | `HtmlImportOptions::labels: Option<Labels>` |
 | `RenderContext::labels() -> &BTreeMap<String, String>` | `-> &Labels` |
 | `HeadingIds::from_name`, `Profile::from_name`, `SoftBreak::from_name`, `Target::from_name`, `ImportAdapter::from_name`, `TabsMode::from_name`, `CitationMode::from_name`, `RuleSetting::from_name`, `Platform::from_name` | `"ascii".parse::<HeadingIds>()` (`FromStr`, error `Error::Option`) |
 | `Profile::name()`, `Target::name()`, `ImportAdapter::name()` | `as_str()`; every one of these enums, and `Mode`, also has `Display` |

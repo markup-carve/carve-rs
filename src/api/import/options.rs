@@ -213,6 +213,7 @@ impl Default for ImportOptions {
 
 impl ImportOptions {
     /// The default options for an input in `from`.
+    #[cfg(carve_internal)]
     #[must_use]
     pub fn new(from: ImportFormat) -> Self {
         Self {

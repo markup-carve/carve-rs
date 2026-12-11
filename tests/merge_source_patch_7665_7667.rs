@@ -492,8 +492,11 @@ fn format_source_patch_fingerprints_the_enabled_extension_tree() {
     };
     let formatted = api::apply_source_patch(source, &patch).unwrap();
     let mut host = api::Carve::default();
-    host.enable_standard("carve.tabs", carve::api::StandardOptions::new())
-        .unwrap();
+    host.enable_standard(
+        "carve.tabs".parse().expect("standard extension name"),
+        carve::api::StandardOptions::new(),
+    )
+    .unwrap();
     let tree = host
         .parse(formatted.as_str(), &ParseOptions::default())
         .unwrap();

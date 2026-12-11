@@ -143,8 +143,8 @@ fn include_resolver_receives_decoded_options() {
 
 #[test]
 fn target_options_select_the_target_and_preserve_shared_settings() {
-    use carve::api::{GfmImportOptions, HtmlImportOptions, ImportFormat, ImportOptions};
-    use carve::export::{self, AnsiExportOptions, ExportOptions, MarkdownExportOptions};
+    use carve::api::{GfmImportOptions, HtmlImportOptions};
+    use carve::export::{self, AnsiExportOptions, MarkdownExportOptions};
 
     fn default_options<T: Default>() -> T {
         T::default()
@@ -153,55 +153,138 @@ fn target_options_select_the_target_and_preserve_shared_settings() {
     let html = "<h1>Title</h1>";
     let typed =
         api::import_document(html, HtmlImportOptions::default()).expect("valid typed API result");
-    let flat =
-        api::import_document(html, &ImportOptions::default()).expect("valid typed API result");
-    assert_eq!(api::encode_tree(&typed.tree), api::encode_tree(&flat.tree));
+    let borrowed_options = HtmlImportOptions::default();
+    let borrowed = api::import_document(html, &borrowed_options).expect("borrowed typed options");
+    assert_eq!(
+        api::encode_tree(&typed.tree),
+        api::encode_tree(&borrowed.tree)
+    );
     let gfm = api::import_document("# Title\n", GfmImportOptions::default())
         .expect("valid typed API result");
-    let gfm_flat = api::import_document("# Title\n", &ImportOptions::new(ImportFormat::Gfm))
-        .expect("valid typed API result");
+    let gfm_flat = api::import_document("# Title\n", GfmImportOptions::default())
+        .expect("borrowed GFM options");
     assert_eq!(
         api::encode_tree(&gfm.tree),
         api::encode_tree(&gfm_flat.tree)
     );
-    let inferred =
-        api::import_document(html, &default_options()).expect("flat default remains inferred");
+    let inferred = api::import_document(html, default_options::<HtmlImportOptions>())
+        .expect("typed default inferred");
     assert_eq!(
         api::encode_tree(&inferred.tree),
-        api::encode_tree(&flat.tree)
-    );
-    let mut borrowed = ImportOptions::default();
-    let mutable =
-        api::import_document(html, &mut borrowed).expect("mutable flat borrow remains accepted");
-    assert_eq!(
-        api::encode_tree(&mutable.tree),
-        api::encode_tree(&flat.tree)
+        api::encode_tree(&typed.tree)
     );
 
     let mut markdown = MarkdownExportOptions::default();
     markdown.heading_shift = Some(1);
-    let mut old = ExportOptions::default();
-    old.heading_shift = Some(1);
+    let writer = api::Carve::new();
     assert_eq!(
-        export::to_markdown_with_options(&typed.tree, &markdown)
+        export::to_markdown(&typed.tree, &markdown)
             .expect("valid typed API result")
             .output,
-        export::to_markdown(&typed.tree, &old)
+        writer
+            .write_to("markdown", &typed.tree, &markdown)
             .expect("valid typed API result")
             .output,
     );
     let mut ansi = AnsiExportOptions::default();
     ansi.use_colors = Some(false);
-    old.heading_shift = None;
-    old.use_colors = Some(false);
     assert_eq!(
-        export::to_ansi_with_options(&typed.tree, &ansi)
+        export::to_ansi(&typed.tree, &ansi)
             .expect("valid typed API result")
             .output,
-        export::to_ansi(&typed.tree, &old)
+        writer
+            .write_to("ansi", &typed.tree, &ansi)
             .expect("valid typed API result")
             .output,
     );
+}
+
+fn same_import<O: api::ImportTargetOptions>(input: &str, typed: O, flat: &api::ImportOptions) {
+    let typed = api::import_document(input, typed).expect("typed import");
+    let flat = api::import_document(input, flat).expect("flat test baseline");
+    assert_eq!(typed.source, flat.source);
+    assert_eq!(api::encode_tree(&typed.tree), api::encode_tree(&flat.tree));
+    assert_eq!(typed.diagnostics, flat.diagnostics);
+    assert_eq!(typed.suppressed_diagnostics, flat.suppressed_diagnostics);
+}
+
+fn same_exports(n: usize, word: &str) {
+    use carve::export::{
+        self, AnsiExportOptions, ExportOptions, MarkdownExportOptions, PlainTextExportOptions,
+    };
+    let tree = api::parse(
+        &format!("= Title {n}\n\n{word}\n"),
+        &ParseOptions::default(),
+    )
+    .expect("Carve source");
+    let mut md = MarkdownExportOptions::default();
+    md.heading_shift = Some([0_u8, 1, 2][n % 3]);
+    let mut old = ExportOptions::default();
+    old.heading_shift = md.heading_shift;
+    assert_eq!(
+        export::to_markdown(&tree, &md).expect("typed Markdown"),
+        export::to_markdown(&tree, &old).expect("flat Markdown")
+    );
+    assert_eq!(
+        export::to_plain_text(&tree, &PlainTextExportOptions::default()).expect("typed plain"),
+        export::to_plain_text(&tree, &ExportOptions::default()).expect("flat plain")
+    );
+    let mut ansi = AnsiExportOptions::default();
+    ansi.use_colors = Some(n % 2 == 0);
+    old.heading_shift = None;
+    old.use_colors = ansi.use_colors;
+    assert_eq!(
+        export::to_ansi(&tree, &ansi).expect("typed ANSI"),
+        export::to_ansi(&tree, &old).expect("flat ANSI")
+    );
+}
+
+#[test]
+fn target_options_preserve_1000_document_variants() {
+    use carve::api::{
+        BbcodeImportOptions, DjotImportOptions, GfmImportOptions, HtmlImportOptions, ImportFormat,
+        ImportOptions, MarkdownImportOptions,
+    };
+
+    for n in 0..125 {
+        let word = format!("item{n}");
+        let html = match n % 5 {
+            0 => format!("<p>{word}</p>"),
+            1 => format!("<blockquote><p>{word}</p></blockquote>"),
+            2 => format!("<ul><li>{word}</li></ul>"),
+            3 => format!("<table><tr><td>{word}</td></tr></table>"),
+            _ => format!("<p><em>{word}</em></p>"),
+        };
+        let mut html_options = HtmlImportOptions::default();
+        html_options.raw_html = n % 2 == 0;
+        let mut flat = ImportOptions::new(ImportFormat::Html);
+        flat.raw_html = html_options.raw_html;
+        same_import(&html, html_options, &flat);
+        let markdown = format!("# Title {n}\n\n- {word}\n");
+        same_import(
+            &markdown,
+            MarkdownImportOptions::default(),
+            &ImportOptions::new(ImportFormat::Markdown),
+        );
+        same_import(
+            &markdown,
+            GfmImportOptions::default(),
+            &ImportOptions::new(ImportFormat::Gfm),
+        );
+        same_import(
+            &markdown,
+            DjotImportOptions::default(),
+            &ImportOptions::new(ImportFormat::Djot),
+        );
+        let bbcode = format!("[b]{word}[/b]");
+        same_import(
+            &bbcode,
+            BbcodeImportOptions::default(),
+            &ImportOptions::new(ImportFormat::Bbcode),
+        );
+
+        same_exports(n, &word);
+    }
 }
 
 #[test]

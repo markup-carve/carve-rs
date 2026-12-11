@@ -196,12 +196,18 @@ fn terminal_hard_break_inside_strong_7050() {
 fn unresolved_footnote_keeps_visible_attributes_7037() {
     // Port of carve-js 0.1.17 test/unresolved-footnote-keeps-attribute-run.test.ts.
     let tree = api::parse("x[^n]{.c}\n", &ParseOptions::default()).unwrap();
-    for write in [export::to_plain_text, export::to_ansi] {
-        assert_eq!(
-            write(&tree, &ExportOptions::default()).unwrap().output,
-            "x[^n]{.c}\n"
-        );
-    }
+    assert_eq!(
+        export::to_plain_text(&tree, &export::PlainTextExportOptions::default())
+            .unwrap()
+            .output,
+        "x[^n]{.c}\n"
+    );
+    assert_eq!(
+        export::to_ansi(&tree, &export::AnsiExportOptions::default())
+            .unwrap()
+            .output,
+        "x[^n]{.c}\n"
+    );
 }
 
 #[test]

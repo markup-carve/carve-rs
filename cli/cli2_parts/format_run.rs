@@ -146,7 +146,7 @@ fn import_file(
     settings.math = bool_value(args, "math", false);
     settings.max_losses = usize::MAX;
     let imported = host
-        .import_document(input.as_ref(), &settings)
+        .import_document_flat(input.as_ref(), &settings)
         .map_err(api_fail)?;
     let (mut shown, losses): (Vec<Entry>, Vec<Entry>) = imported
         .diagnostics
@@ -279,7 +279,7 @@ fn write_export_target(
     if value(args, "color").and_then(Value::as_bool) == Some(false) {
         export.use_colors = Some(false);
     }
-    host.write_to(target, tree.ok_or(2)?, &export)
+    host.write_export_flat(target, tree.ok_or(2)?, &export)
         .map_err(api_fail)
 }
 

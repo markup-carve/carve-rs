@@ -102,7 +102,7 @@ fn standard_tabs_claim_inside_an_include() {
     };
     let mut host = Carve::new();
     host.enable_standard(
-        "carve.tabs",
+        "carve.tabs".parse().expect("standard extension name"),
         carve::api::StandardOptions::new().with_renderer(true),
     )
     .unwrap();
