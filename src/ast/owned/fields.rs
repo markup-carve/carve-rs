@@ -90,6 +90,12 @@ impl Dir {
     }
 }
 
+impl std::fmt::Display for Dir {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[non_exhaustive]
@@ -334,6 +340,19 @@ impl Stage {
             Self::IncludeExpansion => "includeExpansion",
             Self::ReferenceResolution => "referenceResolution",
             Self::TableAlignment => "tableAlignment",
+        }
+    }
+}
+
+// Only the schema's three stage names are accepted by this constructor.
+#[allow(clippy::panic)]
+impl From<&str> for Stage {
+    fn from(value: &str) -> Self {
+        match value {
+            "includeExpansion" => Self::IncludeExpansion,
+            "referenceResolution" => Self::ReferenceResolution,
+            "tableAlignment" => Self::TableAlignment,
+            _ => panic!("unknown document stage: {value}"),
         }
     }
 }
