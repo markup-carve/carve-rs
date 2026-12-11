@@ -137,6 +137,10 @@ fn spelling(
     if rest.first() == Some(&b'\\') && rest.get(1) == Some(&b) && b.is_ascii_punctuation() {
         return Some((2, 1));
     }
+    // Continuation bytes have no `str` boundary, but still spell the text.
+    if b >= 0x80 {
+        return (rest.first() == Some(&b)).then_some((1, 1));
+    }
     let tail = text.get(t..)?;
     match reference(rest).filter(|&(w, _)| {
         rest.get(..w)

@@ -55,7 +55,8 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
         if raw != text && !raw.contains('\\') {
             continue;
         }
-        let spans = spans(read, start, raw.len(), ends_block(node));
+        let context = inline_start(node, &starts).unwrap_or(start);
+        let spans = spans(read, context, start, raw.len(), ends_block(node));
         if !spans.is_empty() {
             let escaped_prefix = read[..start]
                 .bytes()
@@ -67,6 +68,24 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
             split(arena, node, raw, pos, &spans, escaped_prefix);
         }
     }
+}
+
+/// Start of the inline container; an unclosed label may precede this text node.
+fn inline_start(node: &AstNode<'_>, starts: &[usize]) -> Option<usize> {
+    let mut at = node.parent();
+    while let Some(parent) = at {
+        if matches!(
+            parent.data.borrow().value,
+            NodeValue::Paragraph | NodeValue::Heading(_) | NodeValue::TableCell
+        ) {
+            let pos = parent.data.borrow().sourcepos.start;
+            return starts
+                .get(pos.line.checked_sub(1)?)
+                .map(|base| base + pos.column - 1);
+        }
+        at = parent.parent();
+    }
+    None
 }
 
 /// Whether no inline follows `node` in its block.
@@ -86,9 +105,10 @@ fn ends_block(node: &AstNode<'_>) -> bool {
 /// The `(from, to)` text offsets of each one-label `www.` link in the node
 /// whose source is `read[start..start + len]`. micromark also takes `www`
 /// alone as the domain where no label follows, short of the block's end.
-fn spans(read: &str, start: usize, len: usize, last: bool) -> Vec<(usize, usize)> {
+fn spans(read: &str, context: usize, start: usize, len: usize, last: bool) -> Vec<(usize, usize)> {
     let node = Node {
         read,
+        context,
         start,
         len,
         last,
@@ -113,6 +133,7 @@ fn spans(read: &str, start: usize, len: usize, last: bool) -> Vec<(usize, usize)
 /// inline follows it in its block.
 struct Node<'r> {
     read: &'r str,
+    context: usize,
     start: usize,
     len: usize,
     last: bool,
@@ -126,7 +147,7 @@ impl Node<'_> {
             .checked_sub(1)
             .and_then(|b| read.as_bytes().get(b).copied());
         if before.is_some_and(|b| !b.is_ascii_whitespace() && !b"*_~([".contains(&b))
-            || unclosed_bracket(read.as_bytes().get(self.start..at)?)
+            || unclosed_bracket(read.as_bytes().get(self.context..at)?)
         {
             return None;
         }
@@ -189,13 +210,28 @@ fn host(rest: &str) -> (&str, bool) {
 fn unclosed_bracket(text: &[u8]) -> bool {
     let mut depth = 0usize;
     let mut escaped = false;
-    for &b in text {
+    let mut at = 0;
+    while let Some(&b) = text.get(at) {
+        if b == b'`' && !escaped {
+            let width = text[at..].iter().take_while(|&&c| c == b'`').count();
+            let close = (at + width..text.len()).find(|&i| {
+                text[i..].starts_with(&text[at..at + width])
+                    && text.get(i + width) != Some(&b'`')
+                    && text.get(i.wrapping_sub(1)) != Some(&b'`')
+            });
+            if let Some(close) = close {
+                at = close + width;
+                escaped = false;
+                continue;
+            }
+        }
         match b {
             b'[' if !escaped => depth += 1,
             b']' if !escaped => depth = depth.saturating_sub(1),
             _ => {}
         }
         escaped = b == b'\\' && !escaped;
+        at += 1;
     }
     depth > 0
 }
