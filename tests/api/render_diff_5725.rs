@@ -223,6 +223,24 @@ fn positionless(src: &str) -> api::Tree {
     api::decode_tree(&value.to_string(), &api::TreeReadOptions::default()).unwrap()
 }
 
+fn descendants_without_positions(src: &str) -> api::Tree {
+    let mut value: Value = serde_json::from_str(&api::encode_tree(
+        &api::parse(src, &ParseOptions::default()).expect("source parses"),
+    ))
+    .expect("tree encodes");
+    for block in value["children"].as_array_mut().expect("document children") {
+        if let Some(fields) = block.as_object_mut() {
+            for (key, child) in fields {
+                if key != "pos" {
+                    without_positions(child);
+                }
+            }
+        }
+    }
+    api::decode_tree(&value.to_string(), &api::TreeReadOptions::default())
+        .expect("mixed-position tree decodes")
+}
+
 #[test]
 fn a_tree_without_positions_keeps_its_document_numbers() {
     let before = "{#e1}\n$$`x`\n^ Equation #: A\n\nP\n";
@@ -255,6 +273,96 @@ fn identical_positionless_equations_keep_their_own_numbers() {
             && html.contains("<figcaption>Equation 2: Same</figcaption>"),
         "{html}"
     );
+}
+
+#[test]
+fn identical_idless_positionless_equations_keep_their_own_numbers() {
+    let before = "P\n";
+    let after = "$$`x`\n^ Equation #: Same\n\n$$`x`\n^ Equation #: Same\n";
+    let html = api::render_diff(
+        &positionless(before),
+        &positionless(after),
+        &RenderOptions::default(),
+    )
+    .expect("diff renders");
+    assert_eq!(
+        html.matches("<figcaption>Equation 1: Same</figcaption>")
+            .count(),
+        1,
+        "{html}"
+    );
+    assert_eq!(
+        html.matches("<figcaption>Equation 2: Same</figcaption>")
+            .count(),
+        1,
+        "{html}"
+    );
+}
+
+#[test]
+fn identical_idless_positionless_figures_keep_their_own_numbers() {
+    let after = "![alt](image.png)\n^ Figure #: Same\n\n![alt](image.png)\n^ Figure #: Same\n";
+    let html = api::render_diff(
+        &positionless("P\n"),
+        &positionless(after),
+        &RenderOptions::default(),
+    )
+    .expect("diff renders");
+    assert_eq!(
+        html.matches("<figcaption>Figure 1: Same</figcaption>")
+            .count(),
+        1,
+        "{html}"
+    );
+    assert_eq!(
+        html.matches("<figcaption>Figure 2: Same</figcaption>")
+            .count(),
+        1,
+        "{html}"
+    );
+}
+
+#[test]
+fn identical_equations_with_positionless_descendants_keep_their_numbers() {
+    let after = "$$`x`\n^ Equation #: Same\n\n$$`x`\n^ Equation #: Same\n";
+    let html = api::render_diff(
+        &descendants_without_positions("P\n"),
+        &descendants_without_positions(after),
+        &RenderOptions::default(),
+    )
+    .expect("diff renders");
+    assert!(
+        html.contains("<figcaption>Equation 1: Same</figcaption>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<figcaption>Equation 2: Same</figcaption>"),
+        "{html}"
+    );
+}
+
+#[test]
+fn synthetic_positions_do_not_write_source_lines() {
+    let before = positionless("P\n");
+    let after = positionless("$$`x`\n^ Equation #: Same\n\n$$`x`\n^ Equation #: Same\n");
+    let mut opts = RenderOptions::default();
+    opts.source_lines = true;
+    let html = api::render_diff(&before, &after, &opts).expect("diff renders");
+    assert!(!html.contains("data-source-line"), "{html}");
+    assert!(
+        html.contains("<figcaption>Equation 2: Same</figcaption>"),
+        "{html}"
+    );
+}
+
+#[test]
+fn positionless_task_list_degrades_without_rechecking_internal_positions() {
+    let before = positionless("P\n");
+    let after = positionless("- [ ] Task\n");
+    let mut opts = RenderOptions::default();
+    opts.profile = Profile::Article;
+    let html = api::render_diff(&before, &after, &opts).expect("article diff renders");
+    assert!(html.contains("Task"), "{html}");
 }
 
 struct PrependHeading;

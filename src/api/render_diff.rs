@@ -6,6 +6,7 @@
 mod blocks;
 mod compare;
 mod fragment_context;
+mod identity;
 mod items;
 mod layout;
 mod lcs;
@@ -15,6 +16,7 @@ mod resolution;
 use compare::Authored;
 use compare::{Source, compatible, equal, results_differ};
 use fragment_context::FragmentContext;
+use identity::stable_fragment_positions;
 use layout::indent_html;
 
 use super::{Carve, Error, RenderOptions, Tree};
@@ -53,6 +55,8 @@ struct Diff<'a> {
     /// The whole-tree resolution the fragments of each side read.
     old_facts: Option<std::rc::Rc<crate::resolve::fragment::Facts>>,
     next_facts: Option<std::rc::Rc<crate::resolve::fragment::Facts>>,
+    old_internal_positions: bool,
+    next_internal_positions: bool,
     /// Blocks inside a container: headings there render without a section wrapper.
     nested: std::cell::Cell<usize>,
     /// The definitions that differ, whose anchored uses may render differently.
@@ -81,8 +85,10 @@ impl Carve {
         after: &Tree,
         opts: &RenderOptions,
     ) -> Result<String, Error> {
-        let before_tree = expanded(before, opts)?;
-        let after_tree = expanded(after, opts)?;
+        let (before_tree, old_internal_positions) =
+            stable_fragment_positions(expanded(before, opts)?)?;
+        let (after_tree, next_internal_positions) =
+            stable_fragment_positions(expanded(after, opts)?)?;
         let mut old = super::deep_json(&super::encode_tree(&before_tree))
             .map_err(|e| Error::option("before", e.to_string()))?;
         let mut next = super::deep_json(&super::encode_tree(&after_tree))
@@ -101,8 +107,10 @@ impl Carve {
         let old_base = fragment_base(&old);
         let next_base = fragment_base(&next);
         // C2-H-219: the blocks are compared in the form the profile writes them (C2-H-165).
-        let labels = self.degrade_profile_blocks(&mut next, after, opts)?;
-        let old_labels = self.degrade_profile_blocks(&mut old, before, opts)?;
+        let labels =
+            self.degrade_profile_blocks(&mut next, after, opts, next_internal_positions)?;
+        let old_labels =
+            self.degrade_profile_blocks(&mut old, before, opts, old_internal_positions)?;
         let diff = Diff {
             host: self,
             old: &old,
@@ -114,6 +122,8 @@ impl Carve {
             old_tasks: profile::OldTasks::new(old_labels, &old),
             old_facts,
             next_facts,
+            old_internal_positions,
+            next_internal_positions,
             nested: std::cell::Cell::new(0),
         };
         let a = children(&old);
@@ -624,10 +634,18 @@ impl Diff<'_> {
     }
     fn fragment(&self, doc: &Value, node: &Value, deleted: bool) -> Result<String, Error> {
         debug_assert!(std::ptr::eq(doc, self.old) || std::ptr::eq(doc, self.next));
-        let (base, facts) = if std::ptr::eq(doc, self.old) {
-            (&self.old_base, self.old_facts.as_ref())
+        let (base, facts, internal_positions) = if std::ptr::eq(doc, self.old) {
+            (
+                &self.old_base,
+                self.old_facts.as_ref(),
+                self.old_internal_positions,
+            )
         } else {
-            (&self.next_base, self.next_facts.as_ref())
+            (
+                &self.next_base,
+                self.next_facts.as_ref(),
+                self.next_internal_positions,
+            )
         };
         let tree = Tree::trusted_view(base.for_node(node), None)?;
         let mut options = if deleted {
@@ -640,8 +658,9 @@ impl Diff<'_> {
         }
         let inert_host = deleted.then(|| self.old_host());
         let host = inert_host.as_ref().unwrap_or(self.host);
-        let mut html =
-            crate::resolve::fragment::Facts::scope(facts, || host.render_tree(&tree, &options))?;
+        let mut html = crate::resolve::fragment::Facts::scope(facts, internal_positions, || {
+            host.render_tree(&tree, &options)
+        })?;
         if let Some(at) = html.find("\n<section role=\"doc-endnotes\"") {
             html.truncate(at);
         }

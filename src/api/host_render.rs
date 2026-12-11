@@ -505,7 +505,7 @@ impl Carve {
             entries.append(&mut transform_entries);
             transform_entries = entries;
         }
-        let files = crate::resolve_tree(&mut doc, opts, &arena);
+        let files = crate::resolve::fragment::resolve_for_render(&mut doc, opts, &arena);
         self.render_arena(
             &doc,
             files.as_ref(),

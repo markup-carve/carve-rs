@@ -16,6 +16,7 @@ impl Carve {
         tree: &mut Value,
         source: &Tree,
         opts: &RenderOptions,
+        internal_positions: bool,
     ) -> Result<TaskLabels, Error> {
         if opts.profile == crate::options::Profile::Full {
             return Ok(TaskLabels::default());
@@ -45,7 +46,12 @@ impl Carve {
             return Ok(TaskLabels::default());
         }
         let authored = task_labels(&self.render_tree(source, opts)?);
-        let degraded = task_labels(&self.render_tree(&Tree::from_value(tree)?, opts)?);
+        let view = Tree::trusted_view(tree.clone(), None)?;
+        let degraded = task_labels(&crate::resolve::fragment::Facts::scope(
+            None,
+            internal_positions,
+            || self.render_tree(&view, opts),
+        )?);
         if authored.len() != degraded.len() || authored == degraded {
             return Ok(TaskLabels::default());
         }

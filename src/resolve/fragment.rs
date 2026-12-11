@@ -8,13 +8,16 @@ use crate::Arena;
 use crate::ast::{Document, Node};
 use crate::hash::AddrMap;
 use crate::options::RenderOptions;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
 /// A cross-reference target: its id, its text and, under `xrefDisplay`, its caption title.
 pub(crate) type TargetText = (String, String, Option<String>);
+
+/// A line value the checked tree reader refuses, reserved for diff-only spans.
+pub(crate) const INTERNAL_LINE: u32 = 0;
 
 /// Where a numbered node stands: its source span, or its content in a tree without positions.
 #[derive(PartialEq, Eq, Hash)]
@@ -37,6 +40,7 @@ pub(crate) struct Facts {
 
 thread_local! {
     static FACTS: RefCell<Option<Rc<Facts>>> = const { RefCell::new(None) };
+    static INTERNAL_POSITIONS: Cell<bool> = const { Cell::new(false) };
 }
 
 impl Facts {
@@ -92,11 +96,9 @@ impl Facts {
     }
 
     /// Runs `f` with `facts` standing for the resolution of every tree it resolves.
-    pub(crate) fn scope<T>(facts: Option<&Rc<Self>>, f: impl FnOnce() -> T) -> T {
-        let Some(facts) = facts else {
-            return f();
-        };
-        let _restore = crate::scoped::replace(&FACTS, Some(Rc::clone(facts)));
+    pub(crate) fn scope<T>(facts: Option<&Rc<Self>>, internal: bool, f: impl FnOnce() -> T) -> T {
+        let _restore = crate::scoped::replace(&FACTS, facts.cloned());
+        let _internal = crate::scoped::set(&INTERNAL_POSITIONS, internal);
         f()
     }
 
@@ -125,11 +127,55 @@ impl Facts {
 
 /// Runs a host callback outside the facts in scope, so a render it starts resolves its own tree.
 pub(crate) fn suspended<T>(f: impl FnOnce() -> T) -> T {
-    if FACTS.with(|cell| cell.borrow().is_none()) {
+    if FACTS.with(|cell| cell.borrow().is_none()) && !INTERNAL_POSITIONS.with(Cell::get) {
         return f();
     }
     let _restore = crate::scoped::replace(&FACTS, None);
+    let _internal = crate::scoped::set(&INTERNAL_POSITIONS, false);
     f()
+}
+
+/// Internal spans identify numbered fragments during resolution, then leave the render view.
+pub(crate) fn clear_internal_positions(doc: &mut crate::ast::Document<'_>) {
+    if !INTERNAL_POSITIONS.with(Cell::get) {
+        return;
+    }
+    for node in doc.children.iter_mut() {
+        clear_node_position(node, 1);
+    }
+}
+
+/// Resolves a render view, then removes copied positions before HTML and host callbacks.
+pub(crate) fn resolve_for_render<'a>(
+    doc: &mut Document<'a>,
+    opts: &RenderOptions,
+    arena: &'a Arena,
+) -> Option<super::files::Files<'a>> {
+    let files = crate::resolve_tree(doc, opts, arena);
+    clear_internal_positions(doc);
+    files
+}
+
+fn clear_node_position(node: &mut Node<'_>, depth: usize) {
+    if depth > super::WALK_CAP {
+        return;
+    }
+    if let Some(slot) = node.pos_slot()
+        && slot.as_ref().is_some_and(|pos| pos.start_line == INTERNAL_LINE)
+    {
+        *slot = None;
+    }
+    node.for_each_child_mut(&mut |child| clear_node_position(child, depth + 1));
+    let slots = match node {
+        Node::BlockExtension(ext) => ext.slots.as_deref_mut(),
+        Node::InlineExtension(ext) => ext.slots.as_deref_mut(),
+        _ => None,
+    };
+    for slot in slots.into_iter().flatten() {
+        for child in slot.nodes.iter_mut() {
+            clear_node_position(child, depth + 1);
+        }
+    }
 }
 
 /// The facts in scope.
