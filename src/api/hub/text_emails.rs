@@ -209,6 +209,7 @@ struct Run<'a> {
     /// An address may start at the run's start, or end at its end.
     open_before: bool,
     open_after: bool,
+    escape_boundary: bool,
 }
 
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -467,12 +468,14 @@ fn run<'a>(
     let after = source.byte(last.end());
     let open_before = !before.is_some_and(local) || marker(first.node.previous_sibling());
     let open_after = !after.is_some_and(domain) || marker(next);
+    let escape_boundary = emphasis(parent) || text.starts_with('_');
     Some(Run {
         atoms,
         text,
         bytes,
         open_before,
         open_after,
+        escape_boundary,
     })
 }
 
@@ -523,7 +526,8 @@ fn parts(run: &Run<'_>, source: &Source<'_>) -> Vec<Part> {
         let mut scanned = source.scanned(byte, range);
         // micromark ends a complete email literal before the next escape.
         // Escapes within an unfinished address still join it.
-        if source.byte(range.0) == Some(b'\\')
+        if run.escape_boundary
+            && source.byte(range.0) == Some(b'\\')
             && last_at.is_some_and(|at| {
                 address_at(&scan, at).is_some_and(|(start, end)| {
                     end == scan.len()

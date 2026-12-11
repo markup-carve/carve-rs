@@ -19,6 +19,8 @@ const CASES: &[(&str, &str)] = &[
     ("_foo@bar.com_", "/[foo@bar.com](mailto:foo@bar.com)/\n"),
     ("_a@b.com\\-z_", "[_a@b.com](mailto:_a@b.com)-z_\n"),
     ("_a@b.com\\__", "[_a@b.com](mailto:_a@b.com)__\n"),
+    ("[a@b.c\\-", "[a@b.c-\n"),
+    ("[a@b.com\\_", "[a@b.com_\n"),
     (
         "_mailto:a@b.com\\__",
         "/mailto:[a@b.com](mailto:a@b.com)_/\n",
