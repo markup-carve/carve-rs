@@ -45,7 +45,13 @@ The 0.2.0 public API and the current API were compared with rustdoc JSON and `ca
 
 The former `api::ast::Pos` is now `api::ByteRange` for source spans. The old `api::extensions` helper aliases `DefaultAttributes`, `QuoteCharacters`, `DiagramBuilder`, `Highlighter`, `MathBuilder`, `SemanticKeys`, and `UrlGenerator` were removed; use concrete closure types and `api::extension::Attribute` or the typed bundle options at each registration call. The old root `carve::snippet` helpers are engine internals; use the public parse and render calls.
 
+`api::extensions::SMART_QUOTE_LOCALES` is now `smart_quote_locales()` for locale names and `is_smart_quote_locale_supported()` for membership. `HostFields::apostrophe` is part of `HostFields::quotes: Option<QuoteGlyphs>`; `ExportOptions::apostrophe` is replaced by `ExportOptions::quote_glyphs`. The removed root `parse_snapshot`, `parse_snapshot_with_identity`, `reparse`, `TextChange`, `ParserSnapshot`, and `IncrementalParse` names live under `api::incremental` with the `unstable-incremental` feature. Use `parse_snapshot_with_prior_tree` for prior node identity. The removed root `try_migrate_markdown_for_directory` helpers are replaced by `carve import --from gfm --directory` for directory migration.
+
+Match `Error::Export` instead of `Error::ExportCapped`, and `Error::ImportLimit { option: ImportLimitOption::MaxDepth, .. }` instead of `Error::ImportDepthLimit`. Use `error.category().status()` instead of `Error::status()`. `Error::path()` now borrows its result as `Option<&str>`; call `map(str::to_owned)` if the caller needs an owned string.
+
 Extension render callbacks now receive typed nodes and return `Output`. Replace `RenderContext::render_blocks` and `render_inlines` with `blocks` and `inlines`, `label` with `labels`, and the old string escaping helpers with typed `Element` and `Attribute` values. `RenderContext::block_depth` and `options` have no direct accessor; use `blocks_at` for container depth and the focused `mode`, `profile`, `url_policy`, and `source_lines` accessors for render settings.
+
+`RenderContext::block` and `captioned` are no longer public flags; select the block or inline registration channel and inspect the typed node the callback receives. `Matcher` fields `extension`, `form`, and `name` have same-named accessors; create a matcher with `Matcher::new` instead of setting its `claimer` field. A claim callback returns `Claimed` rather than raw JSON.
 
 The `unstable-incremental` feature has no stable API promise. Its removed `IncrementalParseError`, `ParserSnapshot`, and `NodeIdentity` names are replaced by `api::incremental::IncrementalParse`, `ParserSnapshot` and `NodeIdentity` in that feature's current API.
 
@@ -125,6 +131,8 @@ The bridge now uses typed editor nodes and owned Carve AST nodes in mapping call
 | `from_prosemirror_unchecked(&carve, doc, &options)` | `from_prosemirror(&carve, doc, &options)?.tree` returns the checked tree |
 
 Mapping entries now have `ignored_attributes`. Set it to the names of editor attributes your mapping leaves out. The import report lists these attributes in `ignored`. Declared entries still use `attributes` for values they preserve. A name cannot appear in both lists.
+
+The fields formerly written directly in `MappingEntry::Declared { ... }` and `MappingEntry::Callback { ... }` now belong to the typed `Declared` and `Callback` records: construct `MappingEntry::Declared(Declared { ... })` or `MappingEntry::Callback(Callback { ... })`.
 
 Bridge refusals carry a reason and category: invalid editor input uses `invalid-document` and `import-input-invalid`; invalid mappings use `invalid-mapping` and `usage`; refusals while rendering a Carve tree use `render-refused` and `render-loss`.
 
