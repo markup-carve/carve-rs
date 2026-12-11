@@ -45,9 +45,10 @@ fn a_block_in_a_div_is_replaced() {
 #[test]
 fn a_block_of_an_expanded_include_is_replaced() {
     let resolver = Arc::new(|r: &Request<'_>| {
-        (r.path == "a.crv")
+        ((r.path == "a.crv")
             .then(|| (b"```ts\nx\n```\n".to_vec(), "a.crv".to_string()))
-            .ok_or(Cause::NotFound)
+            .ok_or(Cause::NotFound))
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     let mut includes = Includes::new(resolver);
     includes.file = Some("main.crv".into());

@@ -213,7 +213,7 @@ fn render_file(
     // Export-only codes (C2-T-027) are no render option; the export reads them from `opts`.
     full_losses
         .allow_losses
-        .retain(|code| !crate::export::EXPORT_LOSS_CODES.contains(&code.as_str()));
+        .retain(|code| !crate::export::EXPORT_LOSS_CODES.contains(code));
     let (rendered, tree) = render_input(args, path, bytes, standard, &full_losses)?;
     let parsed_tree = tree_if_needed(args, bytes, host, opts, tree.as_ref())?;
     let resolved_tree = tree.as_ref().or(parsed_tree.as_ref().map(|p| &p.tree));

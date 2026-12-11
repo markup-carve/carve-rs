@@ -174,7 +174,7 @@ assert_eq!(api::render_tree(&tree, &opts)?, "<p>Welcome to Carve.</p>\n");
 # Ok::<(), carve::api::Error>(())
 ```
 
-A host with its own storage passes any `Resolver`, a function from an `api::Request` to the file's bytes and id, or an `api::Cause`.
+A host with its own storage passes any `Resolver`, a function from an `api::Request` to an `api::IncludeAnswer` (the file's bytes and id) or an `api::Cause`.
 
 ## Errors
 

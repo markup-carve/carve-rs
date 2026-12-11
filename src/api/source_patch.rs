@@ -43,8 +43,8 @@ pub struct SourcePatch {
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct SourcePatchDiagnostic {
-    /// Machine-readable diagnostic code.
-    pub code: String,
+    /// The diagnostic code, typed where the catalogs know it.
+    pub code: super::RecordCode,
     /// Pointer into the requested tree.
     pub path: String,
     /// Optional beginning of a source island.
@@ -383,7 +383,7 @@ fn record_diagnostics(entries: &[super::Entry]) -> Vec<SourcePatchDiagnostic> {
     entries
         .iter()
         .map(|entry| SourcePatchDiagnostic {
-            code: entry.code.to_string(),
+            code: entry.code.clone(),
             path: entry.path.clone().unwrap_or_default(),
             start_offset: entry.range.as_ref().map(|range| range.start_offset),
             end_offset: entry.range.as_ref().map(|range| range.end_offset),

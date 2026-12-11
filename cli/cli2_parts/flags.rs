@@ -605,7 +605,7 @@ fn set_loss_options(args: &Args, options: &mut RenderOptions) -> Result<(), i32>
                 .unwrap()
                 .iter()
                 .any(|rule| rule["id"] == code && rule["channel"] == "render-loss");
-            let export_loss = exporting && crate::export::EXPORT_LOSS_CODES.contains(&code);
+            let export_loss = exporting && crate::export::EXPORT_LOSS_CODES.iter().any(|loss| loss.as_str() == code);
             let known = api::DiagnosticCode::from_catalog(code);
             let Some(known) = known.filter(|_| render_loss || export_loss) else {
                 return Err(usage(format!(

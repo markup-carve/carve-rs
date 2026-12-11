@@ -68,7 +68,10 @@ fn prepared_lint_reuses_a_volatile_include_resolution() {
         } else {
             "plain\n"
         };
-        Ok((content.as_bytes().to_vec(), "a.crv".into()))
+        Ok(carve::api::IncludeAnswer::new(
+            content.as_bytes().to_vec(),
+            "a.crv",
+        ))
     });
     let mut options = LintOptions::default();
     options.includes = Some(api::Includes::new(resolver));
@@ -96,7 +99,10 @@ fn parse_options(options: &LintOptions) -> api::RenderOptions {
 #[test]
 fn prepared_lint_keeps_the_parse_of_every_lint_pass() {
     let resolver: api::Resolver = Arc::new(|request| match request.path {
-        "a.crv" => Ok((b"# Inner\n\n**bold** [x](#nope)\n".to_vec(), "a.crv".into())),
+        "a.crv" => Ok(carve::api::IncludeAnswer::new(
+            b"# Inner\n\n**bold** [x](#nope)\n".to_vec(),
+            "a.crv",
+        )),
         _ => Err(api::Cause::NotFound),
     });
     let sources = [

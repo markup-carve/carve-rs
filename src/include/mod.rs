@@ -221,8 +221,28 @@ impl<'r> Request<'r> {
     }
 }
 
-/// C2-N-007, C2-N-008: the whole target as bytes and its id (C2-N-009), or a cause.
-pub type Resolver = Arc<dyn Fn(&Request<'_>) -> Result<(Vec<u8>, String), Cause> + Send + Sync>;
+/// C2-N-007, C2-N-008: what a resolver answers for one directive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct IncludeAnswer {
+    /// The whole target as bytes.
+    pub text: Vec<u8>,
+    /// The id of the target (C2-N-009).
+    pub id: String,
+}
+
+impl IncludeAnswer {
+    /// The answer of a target's bytes and id.
+    pub fn new(text: impl Into<Vec<u8>>, id: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            id: id.into(),
+        }
+    }
+}
+
+/// C2-N-007, C2-N-008: the answer for a directive, or a cause.
+pub type Resolver = Arc<dyn Fn(&Request<'_>) -> Result<IncludeAnswer, Cause> + Send + Sync>;
 
 /// The value of the `includes` option (C2-N-003).
 #[derive(Clone)]

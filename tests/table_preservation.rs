@@ -233,7 +233,10 @@ fn json_combined_call_keeps_registered_extensions() {
 fn json_combined_call_keeps_host_include_resolver() {
     let resolver: carve::include::Resolver =
         std::sync::Arc::new(|request: &carve::include::Request<'_>| {
-            Ok((b"included text\n".to_vec(), request.path.to_string()))
+            Ok(carve::api::IncludeAnswer::new(
+                b"included text\n".to_vec(),
+                request.path.to_string(),
+            ))
         });
     let request = serde_json::json!({"call":"renderWithTablePreservation",
         "target":"html", "source":"{{ part.crv }}\n"});

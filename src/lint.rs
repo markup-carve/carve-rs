@@ -917,9 +917,9 @@ mod tests {
     fn a_file_included_at_many_sites_is_expanded_once_and_linted_once() {
         let options = LintOptions {
             includes: Some(Includes::new(Arc::new(|request| {
-                (request.path == "p.crv")
+                ((request.path == "p.crv")
                     .then(|| (b"Leaf [x](#nope).\n".to_vec(), "p.crv".to_string()))
-                    .ok_or(Cause::NotFound)
+                    .ok_or(Cause::NotFound)).map(|(text, id)| crate::include::IncludeAnswer::new(text, id))
             }))),
             ..LintOptions::default()
         };

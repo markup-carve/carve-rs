@@ -56,11 +56,12 @@ fn options(case: &Value) -> LintOptions {
             })
             .collect();
         let resolver = Arc::new(move |request: &Request<'_>| {
-            sources
+            (sources
                 .get(request.path)
                 .cloned()
                 .map(|bytes| (bytes, request.path.to_string()))
-                .ok_or(Cause::NotFound)
+                .ok_or(Cause::NotFound))
+            .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
         });
         options.includes = Some(Includes::new(resolver));
     }

@@ -9,9 +9,10 @@ use std::sync::Arc;
 
 fn included(source: &'static str, file: &'static str, text: &'static str) -> api::Tree {
     let mut includes = Includes::new(Arc::new(move |request: &Request<'_>| {
-        (request.path == file)
+        ((request.path == file)
             .then(|| (text.as_bytes().to_vec(), request.path.to_string()))
-            .ok_or(Cause::NotFound)
+            .ok_or(Cause::NotFound))
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     }));
     includes.file = None;
     let mut options = RenderOptions::default();

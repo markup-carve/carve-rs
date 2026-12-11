@@ -79,12 +79,13 @@ fn every_node_keeps_its_own_file_through_the_render_view() {
 #[test]
 fn a_claimed_include_keeps_its_files_through_the_render_view() {
     let mut includes = Includes::new(Arc::new(|request: &Request<'_>| {
-        (request.path == "tabs.crv")
+        ((request.path == "tabs.crv")
             .then(|| {
                 let text = ":::: tabs\n::: tab \"One\"\nContent.\n:::\n::::\n";
                 (text.as_bytes().to_vec(), request.path.to_string())
             })
-            .ok_or(Cause::NotFound)
+            .ok_or(Cause::NotFound))
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     }));
     includes.file = None;
     let mut options = RenderOptions::default();

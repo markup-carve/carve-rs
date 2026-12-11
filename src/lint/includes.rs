@@ -558,8 +558,8 @@ fn recording(original: Resolver, stored: Sources) -> Resolver {
         let result = original(request)?;
         if let Ok(mut sources) = stored.lock() {
             sources
-                .entry(result.1.clone())
-                .or_insert_with(|| result.0.clone());
+                .entry(result.id.clone())
+                .or_insert_with(|| result.text.clone());
         }
         Ok(result)
     })

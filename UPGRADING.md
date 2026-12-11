@@ -1,5 +1,26 @@
 # Upgrading to 0.2.1
 
+## Include answers and typed codes
+
+The include resolver answers with a named struct, and two code lists use `DiagnosticCode` (carve#8042). There are no aliases for the old shapes.
+
+| Before | After |
+|---|---|
+| `Resolver` returns `Ok((text, id))` | returns `Ok(IncludeAnswer::new(text, id))`; read `answer.text` and `answer.id` |
+| `SourcePatchDiagnostic::code: String` | `RecordCode`; compare with `RecordCode::Known(DiagnosticCode::...)` or `code.as_str()` |
+| `export::EXPORT_LOSS_CODES: &[&str]` | `&[DiagnosticCode]` |
+| no typed way from an edited `api::ast::Document` back to a `Tree` | `Tree::try_from_document(&document, &TreeReadOptions)` runs the reader checks of `decode_tree` |
+
+```rust
+// 0.2.0
+let resolver: Resolver = Arc::new(|request| Ok((read(request.path)?, request.path.to_owned())));
+
+// 0.2.1
+let resolver: Resolver =
+    Arc::new(|request| Ok(IncludeAnswer::new(read(request.path)?, request.path.to_owned())));
+let edited = Tree::try_from_document(&document, &TreeReadOptions::default())?;
+```
+
 ## Parse and render options, result names
 
 `parse` takes its own options, and the option and result types carry the carve-js names (carve#8042). There are no aliases for the old names.

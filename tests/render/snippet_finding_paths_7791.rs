@@ -173,11 +173,12 @@ fn with_include() -> RenderOptions {
     let mut options = RenderOptions::default();
     options.includes = Some(carve::api::Includes::new(std::sync::Arc::new(
         move |request: &carve::api::Request<'_>| {
-            sources
+            (sources
                 .get(request.path)
                 .cloned()
                 .map(|bytes| (bytes, request.path.to_string()))
-                .ok_or(carve::api::Cause::NotFound)
+                .ok_or(carve::api::Cause::NotFound))
+            .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
         },
     )));
     options

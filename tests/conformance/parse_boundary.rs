@@ -69,9 +69,10 @@ fn nul_bom_and_comment_only_sources_give_the_reader_tree() {
 #[test]
 fn an_expanded_include_gives_the_reader_tree() {
     let resolver = Arc::new(|r: &Request<'_>| {
-        (r.path == "a.crv")
+        ((r.path == "a.crv")
             .then(|| (b"Text *a*.\n\n- item\n".to_vec(), "a.crv".to_string()))
-            .ok_or(Cause::NotFound)
+            .ok_or(Cause::NotFound))
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     let opts = {
         let mut value = RenderOptions::default();

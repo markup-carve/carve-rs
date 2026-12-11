@@ -44,9 +44,10 @@ fn virtual_resolver(files: &Value, strip_dot: bool) -> Resolver {
         } else {
             r.path
         };
-        map.get(path)
+        (map.get(path)
             .map(|t| (t.as_bytes().to_vec(), path.to_string()))
-            .ok_or(Cause::NotFound)
+            .ok_or(Cause::NotFound))
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     })
 }
 

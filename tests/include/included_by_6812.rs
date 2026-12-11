@@ -14,11 +14,12 @@ fn includes(files: &[(&str, &str)], top: Option<&str>) -> Includes {
         .map(|(name, text)| ((*name).to_string(), text.as_bytes().to_vec()))
         .collect();
     let mut includes = Includes::new(Arc::new(move |request: &Request<'_>| {
-        sources
+        (sources
             .get(request.path)
             .cloned()
             .map(|bytes| (bytes, request.path.to_string()))
-            .ok_or(Cause::NotFound)
+            .ok_or(Cause::NotFound))
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     }));
     includes.file = top.map(str::to_string);
     includes

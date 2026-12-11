@@ -6,7 +6,7 @@ fn with_part() -> RenderOptions {
     let mut opts = RenderOptions::default();
     opts.includes = Some(Includes::new(Arc::new(
         |request: &Request<'_>| match request.path {
-            "part.crv" => Ok((
+            "part.crv" => Ok(carve::api::IncludeAnswer::new(
                 b"= Inner\n\nIncluded text.\n".to_vec(),
                 "part.crv".to_string(),
             )),

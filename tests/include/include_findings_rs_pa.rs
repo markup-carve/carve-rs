@@ -9,11 +9,12 @@ const PART: &str = "a[^n]\n\n[^n]: x\n\n[^n]: y\n\n[l]: /a\n[l]: /b\n";
 
 fn options() -> LintOptions {
     let resolver = Arc::new(|request: &Request<'_>| {
-        if request.path == "b.crv" {
+        (if request.path == "b.crv" {
             Ok((PART.as_bytes().to_vec(), "b.crv".into()))
         } else {
             Err(Cause::NotFound)
-        }
+        })
+        .map(|(text, id): (Vec<u8>, String)| carve::api::IncludeAnswer::new(text, id))
     });
     {
         let mut value = LintOptions::default();

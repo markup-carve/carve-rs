@@ -20,11 +20,12 @@ fn codes(source: &str, opts: &LintOptions) -> Vec<(String, Option<String>, u32)>
 
 fn with_files(files: &'static [(&'static str, &'static str)]) -> LintOptions {
     let resolver = Arc::new(move |request: &Request<'_>| {
-        files
+        (files
             .iter()
             .find(|(name, _)| *name == request.path)
             .map(|(name, text)| (text.as_bytes().to_vec(), (*name).to_string()))
-            .ok_or(Cause::NotFound)
+            .ok_or(Cause::NotFound))
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     {
         let mut value = LintOptions::default();

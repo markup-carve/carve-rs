@@ -15,7 +15,8 @@ fn included_div_claims_use_the_included_file_opener() {
             "nested.crv" => "{{ frag.crv }}\n",
             _ => return Err(carve::include::Cause::NotFound),
         };
-        Ok((text.as_bytes().to_vec(), request.path.to_string()))
+        (Ok((text.as_bytes().to_vec(), request.path.to_string())))
+            .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     let opts = {
         let mut value = RenderOptions::default();
@@ -48,7 +49,8 @@ fn included_div_claims_survive_one_thousand_source_offsets() {
             .ok_or(carve::include::Cause::NotFound)?;
         let prelude = "Before.\n\n".repeat(number % 20);
         let text = format!("{prelude}::: details\nBody\n:::\n");
-        Ok((text.into_bytes(), request.path.to_string()))
+        (Ok((text.into_bytes(), request.path.to_string())))
+            .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     let opts = {
         let mut value = RenderOptions::default();
@@ -90,7 +92,8 @@ fn included_div_claims_survive_one_thousand_source_offsets() {
 fn standard_tabs_claim_inside_an_include() {
     let resolver = Arc::new(|request: &carve::include::Request<'_>| {
         let text = ":::: tabs\n::: tab \"One\"\nContent.\n:::\n::::\n";
-        Ok((text.as_bytes().to_vec(), request.path.to_string()))
+        (Ok((text.as_bytes().to_vec(), request.path.to_string())))
+            .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     let opts = {
         let mut value = RenderOptions::default();

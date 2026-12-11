@@ -121,7 +121,10 @@ fn explicit_non_html_import_refuses_html_only_budgets() {
 fn internal_formatting_keeps_positions_when_parse_returns_omit_them() {
     let mut options = carve::api::FormatOptions::default();
     options.includes = Some(Includes::new(Arc::new(|_| {
-        Ok((b"included\n".to_vec(), "x".to_string()))
+        Ok(carve::api::IncludeAnswer::new(
+            b"included\n".to_vec(),
+            "x".to_string(),
+        ))
     })));
     let input = "# Header\n\n{{include x}}\n\n1. item\n";
     let expected = Carve::default()

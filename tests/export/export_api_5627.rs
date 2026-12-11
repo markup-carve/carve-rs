@@ -116,7 +116,9 @@ fn write_to_dispatches_html_through_the_registered_writer() {
 fn the_slices_list_every_target_and_loss_code() {
     let names: Vec<&str> = export::EXPORT_TARGETS.iter().map(|t| t.as_str()).collect();
     assert_eq!(names, ["markdown", "plain", "ansi"]);
-    assert!(export::EXPORT_LOSS_CODES.contains(&"markdown-container-flattened"));
+    assert!(
+        export::EXPORT_LOSS_CODES.contains(&carve::api::DiagnosticCode::MarkdownContainerFlattened)
+    );
 }
 
 #[test]

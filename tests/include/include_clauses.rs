@@ -7,11 +7,12 @@ use std::sync::Arc;
 fn with(files: &[(&'static str, &'static str)]) -> RenderOptions {
     let files: Vec<(&'static str, &'static str)> = files.to_vec();
     let resolver = Arc::new(move |r: &Request<'_>| {
-        files
+        (files
             .iter()
             .find(|(n, _)| *n == r.path)
             .map(|(n, t)| (t.as_bytes().to_vec(), (*n).to_string()))
-            .ok_or(Cause::NotFound)
+            .ok_or(Cause::NotFound))
+        .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
     });
     {
         let mut value = RenderOptions::default();

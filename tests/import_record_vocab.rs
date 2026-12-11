@@ -41,7 +41,11 @@ fn gfm_assessments_and_export_losses_are_known_codes() -> Result<(), Box<dyn std
     );
 
     for code in EXPORT_LOSS_CODES {
-        assert!(DiagnosticCode::from_catalog(code).is_some(), "{code}");
+        assert!(
+            DiagnosticCode::from_catalog(code.as_str()).is_some(),
+            "{}",
+            code.as_str()
+        );
     }
     let tree = api::parse("::: wrapper\nx\n:::\n", &ParseOptions::default())?;
     let mut options = ExportOptions::default();

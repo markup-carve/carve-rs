@@ -334,8 +334,8 @@ fn ask(
         options: node.options.unwrap_or(&empty),
         from: frame.file,
     };
-    let (bytes, id) = (exp.cfg.resolver)(&request)?;
-    let text = String::from_utf8(bytes).map_err(|_| Cause::NonText)?;
+    let super::IncludeAnswer { text, id } = (exp.cfg.resolver)(&request)?;
+    let text = String::from_utf8(text).map_err(|_| Cause::NonText)?;
     if text.contains('\0') {
         return Err(Cause::NonText);
     }

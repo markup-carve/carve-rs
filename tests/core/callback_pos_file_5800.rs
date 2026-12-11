@@ -69,7 +69,10 @@ fn a_code_block_callback_reads_the_included_file() {
     let mut opts = recording(&seen);
     opts.includes = Some(Includes::new(Arc::new(
         |request: &Request<'_>| match request.path {
-            "part.crv" => Ok((b"```\nx\n```\n".to_vec(), "part.crv".to_string())),
+            "part.crv" => Ok(carve::api::IncludeAnswer::new(
+                b"```\nx\n```\n".to_vec(),
+                "part.crv".to_string(),
+            )),
             _ => Err(Cause::NotFound),
         },
     )));

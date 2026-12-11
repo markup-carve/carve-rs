@@ -27,9 +27,10 @@ fn call_serving(request: &Value, files: &Value) -> Value {
         .collect();
     let resolver: carve::include::Resolver =
         std::sync::Arc::new(move |r: &carve::include::Request<'_>| {
-            map.get(r.path)
+            (map.get(r.path)
                 .map(|bytes| (bytes.clone(), r.path.to_string()))
-                .ok_or(carve::include::Cause::NotFound)
+                .ok_or(carve::include::Cause::NotFound))
+            .map(|(text, id)| carve::api::IncludeAnswer::new(text, id))
         });
     let includes = carve::include::Includes::new(resolver);
     parse_json(&api::json::call_with_includes(
