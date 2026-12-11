@@ -165,6 +165,7 @@ pub(super) fn reaches_cap(group: Arr<'_>) -> bool {
 /// openers. Count both kinds of entries before trying its whole-leaf bracket candidate.
 pub(super) fn reaches_entry_cap(group: Arr<'_>) -> bool {
     let mut count = 0;
+    let mut formed_marks = false;
     let mut pending: Vec<_> = group.iter().collect();
     while let Some(node) = pending.pop() {
         if kind(node) == NodeKind::Text {
@@ -172,6 +173,7 @@ pub(super) fn reaches_entry_cap(group: Arr<'_>) -> bool {
         } else {
             if matches!(kind(node), NodeKind::Strong | NodeKind::Emphasis) {
                 count += 2;
+                formed_marks = true;
             } else if super::super::node::is_inline_parent(node) {
                 count += 1;
             }
@@ -179,11 +181,8 @@ pub(super) fn reaches_entry_cap(group: Arr<'_>) -> bool {
                 pending.extend(slot.iter());
             });
         }
-        if count >= crate::tables::INLINE_DEPTH {
-            return true;
-        }
     }
-    false
+    formed_marks && count >= crate::tables::INLINE_DEPTH
 }
 
 pub(super) fn escape_all_text_brackets<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
