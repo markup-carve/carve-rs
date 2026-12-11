@@ -231,12 +231,12 @@ fn visit_opaque_fields<V: Visit + ?Sized>(node: &mut Node, path: &str, visitor: 
         Node::Document(n) => {
             if let Some(value) = n.extensions.as_mut() {
                 crate::ast::owned::with_typed_json_mut(value, |json| {
-                    visit("extensions", Some(json))
+                    visit("extensions", Some(json));
                 });
             }
             if let Some(value) = n.resources.as_mut() {
                 crate::ast::owned::with_typed_json_mut(value, |json| {
-                    visit("resources", Some(json))
+                    visit("resources", Some(json));
                 });
             }
         }

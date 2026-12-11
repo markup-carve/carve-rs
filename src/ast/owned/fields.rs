@@ -80,6 +80,7 @@ pub enum Dir {
 
 impl Dir {
     /// The AST JSON spelling.
+    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Ltr => "ltr",
@@ -327,6 +328,7 @@ pub enum Stage {
 
 impl Stage {
     /// The AST JSON spelling.
+    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::IncludeExpansion => "includeExpansion",
