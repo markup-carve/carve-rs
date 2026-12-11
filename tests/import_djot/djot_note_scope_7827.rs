@@ -62,3 +62,16 @@ fn a_terminal_definition_and_an_undefined_note_keep_authored_calls() {
         assert_eq!(imported.source, expected);
     }
 }
+
+#[test]
+fn shared_call_labels_do_not_identify_definition_bodies() {
+    let input =
+        "x[^c %% d]\n\n[^a %% b]: [^m]{role=one}\n\n[^c %% d]: [^m]{role=two}\n\n[^m]: note\n";
+    let imported = Carve::new()
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
+        .expect("Djot import succeeds");
+    assert_eq!(
+        imported.source,
+        "x[^1]\n\n[^3]: [^m]{role=one}\n\n[^1]: [^m]{role=two}\n\n[^m]: note\n"
+    );
+}

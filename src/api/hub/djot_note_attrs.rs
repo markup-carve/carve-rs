@@ -149,22 +149,6 @@ pub(super) fn capture(input: &str, events: &[Event<'_>]) -> Option<NoteAttrs> {
 }
 
 impl NoteAttrs {
-    pub(super) fn body_has_ref(
-        &self,
-        body: &str,
-        key: &str,
-        numbers: &HashMap<String, usize>,
-    ) -> bool {
-        let folded = crate::chars::fold_label(key);
-        self.by_label.keys().any(|(label, scope)| {
-            scope.as_deref() == Some(body)
-                && (label == &folded
-                    || numbers
-                        .get(label)
-                        .is_some_and(|number| key == number.to_string()))
-        })
-    }
-
     pub(super) fn restore(
         &self,
         tree: &mut Value,
@@ -210,20 +194,6 @@ impl NoteAttrs {
         let mut assigned = scopes.to_vec();
         assigned.resize(keys.len(), None);
         let mut used: HashSet<String> = assigned.iter().flatten().cloned().collect();
-        for (node, slot) in nodes.iter().zip(&mut assigned) {
-            if slot.is_none() {
-                *slot = self
-                    .bodies
-                    .iter()
-                    .find(|body| {
-                        !used.contains(*body) && self.note_contains_body_ref(node, body, numbers)
-                    })
-                    .cloned();
-                if let Some(label) = slot {
-                    used.insert(label.clone());
-                }
-            }
-        }
         for (key, slot) in keys.iter().zip(&mut assigned) {
             if slot.is_none() {
                 *slot = numbered
@@ -231,6 +201,14 @@ impl NoteAttrs {
                     .or_else(|| self.body_labels.get(key))
                     .filter(|label| used.insert((*label).clone()))
                     .cloned();
+            }
+        }
+        let refs = RefOwners::new(self, numbers);
+        for (node, slot) in nodes.iter().zip(&mut assigned) {
+            if slot.is_none() {
+                *slot = refs
+                    .unique_body(node)
+                    .filter(|body| used.insert(body.clone()));
             }
         }
         let mut remaining = self.bodies.iter().filter(|label| !used.contains(*label));
@@ -242,30 +220,6 @@ impl NoteAttrs {
             }
         }
         assigned
-    }
-
-    pub(super) fn note_contains_body_ref(
-        &self,
-        value: &Value,
-        body: &str,
-        numbers: &HashMap<String, usize>,
-    ) -> bool {
-        match value {
-            Value::Array(children) => children
-                .iter()
-                .any(|child| self.note_contains_body_ref(child, body, numbers)),
-            Value::Object(node) => {
-                (node.get("type").and_then(Value::as_str) == Some("footnote_ref")
-                    && node
-                        .get("key")
-                        .and_then(Value::as_str)
-                        .is_some_and(|key| self.body_has_ref(body, key, numbers)))
-                    || node
-                        .values()
-                        .any(|child| self.note_contains_body_ref(child, body, numbers))
-            }
-            _ => false,
-        }
     }
 
     /// A key no label spells is a respelled label: the unmatched keys and labels pair
@@ -299,6 +253,63 @@ fn note_keys(value: &Value, keys: &mut Vec<String>) {
             node.values().for_each(|child| note_keys(child, keys));
         }
         _ => {}
+    }
+}
+
+/// A call label identifies a definition only when one retained definition owns it.
+struct RefOwners {
+    by_key: HashMap<String, Option<String>>,
+}
+
+impl RefOwners {
+    fn new(notes: &NoteAttrs, numbers: &HashMap<String, usize>) -> Self {
+        let mut refs = Self {
+            by_key: HashMap::new(),
+        };
+        for (label, body) in notes.by_label.keys() {
+            if let Some(body) = body {
+                refs.record(label, body);
+                if let Some(number) = numbers.get(label) {
+                    refs.record(&number.to_string(), body);
+                }
+            }
+        }
+        refs
+    }
+
+    fn record(&mut self, key: &str, body: &str) {
+        self.by_key
+            .entry(key.to_owned())
+            .and_modify(|owner| {
+                if owner.as_deref() != Some(body) {
+                    *owner = None;
+                }
+            })
+            .or_insert_with(|| Some(body.to_owned()));
+    }
+
+    fn unique_body(&self, node: &Value) -> Option<String> {
+        let mut found = HashSet::new();
+        self.collect(node, &mut found);
+        (found.len() == 1)
+            .then(|| found.into_iter().next())
+            .flatten()
+    }
+
+    fn collect(&self, value: &Value, found: &mut HashSet<String>) {
+        match value {
+            Value::Array(children) => children.iter().for_each(|child| self.collect(child, found)),
+            Value::Object(node) => {
+                if node.get("type").and_then(Value::as_str) == Some("footnote_ref")
+                    && let Some(key) = node.get("key").and_then(Value::as_str)
+                    && let Some(Some(body)) = self.by_key.get(&crate::chars::fold_label(key))
+                {
+                    found.insert(body.clone());
+                }
+                node.values().for_each(|child| self.collect(child, found));
+            }
+            _ => {}
+        }
     }
 }
 

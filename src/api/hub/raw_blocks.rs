@@ -24,7 +24,7 @@ pub(super) fn restore_djot_notes(children: &mut Vec<Value>, sink: &Sink) -> Vec<
         let Some(&ordinal) = sink.djot_numbers.get(label) else {
             continue;
         };
-        let note_index = note_index(&notes, label, ordinal, sink);
+        let note_index = note_index(&notes, label, ordinal);
         if let Some(note) = notes.get_mut(note_index).and_then(Option::take)
             && let Some(slot) = slots.get_mut(
                 authored
@@ -54,9 +54,9 @@ pub(super) fn restore_djot_notes(children: &mut Vec<Value>, sink: &Sink) -> Vec<
     placed.scopes
 }
 
-fn note_index(notes: &[Option<Value>], label: &str, ordinal: usize, sink: &Sink) -> usize {
-    // The renderer may emit an unreferenced definition after a synthesized
-    // undefined note. Match its key or the calls in its body before numbering.
+fn note_index(notes: &[Option<Value>], label: &str, ordinal: usize) -> usize {
+    // The renderer may emit a nested, unreferenced definition before its
+    // outer definition. Prefer its authored key over renderer order.
     notes
         .iter()
         .position(|candidate| {
@@ -65,14 +65,6 @@ fn note_index(notes: &[Option<Value>], label: &str, ordinal: usize, sink: &Sink)
                 .and_then(|note| note.get("key"))
                 .and_then(Value::as_str)
                 == Some(label)
-        })
-        .or_else(|| {
-            let attrs = sink.djot_note_attrs.as_ref()?;
-            notes.iter().position(|candidate| {
-                candidate.as_ref().is_some_and(|note| {
-                    attrs.note_contains_body_ref(note, label, &sink.djot_numbers)
-                })
-            })
         })
         .unwrap_or_else(|| ordinal.saturating_sub(1))
 }
