@@ -17,7 +17,7 @@ impl LintOptions {
     /// Returns the configured standard extension variants.
     ///
     /// # Errors
-    /// A writer-only extension cannot be represented as a standard bundle.
+    /// A host-registered extension has no standard catalog variant.
     pub fn standard_extensions(&self) -> Result<Vec<StandardExtension>, Error> {
         self.extensions
             .iter()
