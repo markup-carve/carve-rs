@@ -107,7 +107,7 @@ The 0.2.0 public API and the current API were compared with rustdoc JSON and `ca
 | `api::decode_tree_with`, `api::validate_tree_with`, `api::migrate_tree_with` | `api::decode_tree(json, &read)`, `api::validate_tree(tree, &read)`, `api::migrate_tree(json, &options)`. |
 | `api::lint_with_suppressed` | `api::lint(input, &options)?.suppressed_diagnostics`. |
 | `api::ImportBudget`, `api::LossOptions` | Set `HtmlImportOptions.max_nodes` and `max_depth`, and the loss fields in `common`. |
-| `export::export_with_report` | `export::export_to`, which returns `Exported`. |
+| `export::export_with_report` | `export::to_markdown`, `export::to_plain_text` or `export::to_ansi` with the matching target-specific options; each returns `Exported`. |
 | `ImportOptions::from_json` | Build the target-specific import options with `Default`; JSON options remain at `api::json::call`. |
 | `ExportOptions::from_render` | Build the target-specific export options with `Default`. |
 | `Carve::import_document_with`, `import_document_with_budget`, `import_document_with_node_budget`, `import_from`, `import_from_with_heading_ids` | `api::import_document(input, &options)` or `Carve::import_document(input, &options)`; the option type selects the format. Set HTML budgets on `HtmlImportOptions`, or heading IDs on `MarkdownImportOptions` / `GfmImportOptions.markdown`. |
