@@ -101,3 +101,12 @@ fn stage_b_takes_no_trial_round() {
         ),
     ]);
 }
+
+// carve-rs#5593: once the bare parse reports a text bracket past the depth cap, its kind applies to
+// every bracket opener in the leaf block (C2-W-088), including those before the cap.
+#[test]
+fn capped_bracket_kind_covers_whole_leaf() {
+    let source = format!("{}[][]`\n `]\\[]\n", "[*".repeat(101));
+    let expected = format!("{}\\[]\\[]`\n`]\\[]\n", "\\[*".repeat(101));
+    assert_fmt(&[(source.as_str(), expected.as_str())]);
+}
