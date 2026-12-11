@@ -164,3 +164,15 @@ fn uppercase_authored_marker_name_does_not_displace_call_identity() {
         "[^a]: [^m]{role=one} [^m]{role=two data-carve-note-call=auth}\n\n[^m]: note\n"
     );
 }
+
+#[test]
+fn lowercase_authored_marker_name_does_not_displace_call_identity() {
+    let input = "[^a]: [^m]{role=one} [^m]{data-carve-note-call=auth role=two}\n\n[^m]: note\n";
+    let imported = Carve::new()
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
+        .expect("Djot import succeeds");
+    assert_eq!(
+        imported.source,
+        "[^a]: [^m]{role=one} [^m]{data-carve-note-call=auth role=two}\n\n[^m]: note\n"
+    );
+}

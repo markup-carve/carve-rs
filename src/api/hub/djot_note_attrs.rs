@@ -21,6 +21,7 @@ struct Authored {
 pub(crate) struct NoteAttrs {
     by_label: HashMap<(String, Option<String>), Vec<Authored>>,
     marked: HashMap<String, Authored>,
+    marker_key: String,
     /// Definition-only calls to one label can be restored in authored order.
     global: HashMap<String, Vec<Authored>>,
     /// Each label once, in the order of its first call.
@@ -128,6 +129,32 @@ impl Calls {
     }
 }
 
+/// Choose an HTML attribute key no authored note call uses, ignoring HTML's case folding.
+fn marker_key(calls: &[Call]) -> String {
+    let collides = calls.iter().any(|call| {
+        call.authored
+            .pairs
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case(CALL_MARKER))
+    });
+    if !collides {
+        return CALL_MARKER.to_owned();
+    }
+    let used: HashSet<String> = calls
+        .iter()
+        .flat_map(|call| {
+            call.authored
+                .pairs
+                .iter()
+                .map(|(key, _)| key.to_ascii_lowercase())
+        })
+        .collect();
+    (1..=used.len() + 1)
+        .map(|index| format!("{CALL_MARKER}-{index}"))
+        .find(|key| !used.contains(key))
+        .unwrap_or_else(|| format!("{CALL_MARKER}-{}", used.len() + 2))
+}
+
 /// The authored attributes of each note call outside image descriptions, whose
 /// calls become text, and outside definitions a later one replaced.
 pub(super) fn capture(input: &str, events: &mut [Event<'_>], marker: &str) -> Option<NoteAttrs> {
@@ -152,6 +179,7 @@ pub(super) fn capture(input: &str, events: &mut [Event<'_>], marker: &str) -> Op
         .collect();
     let (multi, definition_only) = calls.call_modes(&kept);
     let mut notes = NoteAttrs {
+        marker_key: marker_key(&calls.entries),
         body_labels: bodies.iter().cloned().collect(),
         bodies,
         ..NoteAttrs::default()
@@ -191,7 +219,7 @@ impl NoteAttrs {
                     0,
                     (
                         AttributeKind::Pair {
-                            key: CALL_MARKER.into(),
+                            key: self.marker_key.clone().into(),
                         },
                         id.clone().into(),
                     ),
@@ -437,7 +465,7 @@ impl Restore<'_> {
         let Some(key) = node.get("key").and_then(Value::as_str).map(str::to_owned) else {
             return;
         };
-        let marker = take_marker(node, &self.notes.marked);
+        let marker = take_marker(node, &self.notes.marked, &self.notes.marker_key);
         let authored = if let Some(marker) = marker {
             self.notes.marked.get(&marker)
         } else {
@@ -472,13 +500,17 @@ impl Restore<'_> {
     }
 }
 
-fn take_marker(node: &mut Map, marked: &HashMap<String, Authored>) -> Option<String> {
+fn take_marker(
+    node: &mut Map,
+    marked: &HashMap<String, Authored>,
+    marker_key: &str,
+) -> Option<String> {
     let attrs = node.get_mut("attrs")?.as_object_mut()?;
     let pairs = attrs.get_mut("keyValues")?.as_array_mut()?;
     let index = pairs.iter().position(|pair| {
         matches!(pair.as_array().map(Vec::as_slice),
             Some([Value::String(key), Value::String(value)])
-                if key == CALL_MARKER && marked.contains_key(value.as_ref()))
+                if key == marker_key && marked.contains_key(value.as_ref()))
     })?;
     let marker = pairs.get(index)?.as_array()?.get(1)?.as_str()?.to_owned();
     pairs.remove(index);
@@ -523,7 +555,9 @@ fn ordered_pairs(authored: &Authored, existing: Vec<(String, String)>) -> Vec<(S
         pairs.push((CALL_MARKER.to_owned(), value));
     }
     for (key, value) in existing {
-        if !authored.pairs.iter().any(|(name, _)| *name == key) {
+        if !authored.pairs.iter().any(|(name, _)| {
+            *name == key || (key == CALL_MARKER && name.eq_ignore_ascii_case(CALL_MARKER))
+        }) {
             pairs.push((key, value));
         }
     }
