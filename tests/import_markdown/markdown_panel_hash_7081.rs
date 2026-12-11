@@ -2,12 +2,12 @@
 //! would open an ATX heading (CARVE-P11-025, carve#7081).
 //! Port of carve-rs 0.1.14 `tests/a_panel_caption_number_stays_literal.rs::the_non_html_targets_agree`.
 
-use carve::api::{self, Options, json::call};
+use carve::api::{self, ParseOptions, json::call};
 use carve::export::{self, ExportOptions};
 use serde_json::{Value, json};
 
 fn markdown(source: &str) -> String {
-    let tree = api::parse(source, &Options::default()).unwrap();
+    let tree = api::parse(source, &ParseOptions::default()).unwrap();
     export::to_markdown(&tree, &ExportOptions::default())
         .unwrap()
         .output
@@ -19,7 +19,7 @@ fn read_back_types(markdown: &str) -> Vec<String> {
     ))
     .unwrap();
     let source = result["ok"]["source"].as_str().unwrap_or("");
-    let tree = api::parse(source, &Options::default()).unwrap();
+    let tree = api::parse(source, &ParseOptions::default()).unwrap();
     let tree: Value = serde_json::from_str(&api::encode_tree(&tree)).unwrap();
     tree["children"]
         .as_array()

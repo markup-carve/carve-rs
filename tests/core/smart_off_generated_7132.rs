@@ -1,6 +1,6 @@
 //! carve#7132: generated labels use the source spelling while smart typography is off.
 use carve::api::extensions::{self, IndexOptions};
-use carve::api::{self, Carve, Options};
+use carve::api::{self, Carve, ParseOptions, RenderOptions};
 use carve::export::{self, ExportOptions, Target};
 
 const SOURCE: &str = "# \"Q\" it's\n\n</#Q-it-s>\n\n- [ ] \"q\"\n";
@@ -8,7 +8,7 @@ const SOURCE: &str = "# \"Q\" it's\n\n</#Q-it-s>\n\n- [ ] \"q\"\n";
 #[test]
 fn generated_cross_reference_and_task_name_use_source_spelling() {
     let html = api::render(SOURCE, &{
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.smart_typography = false;
         value
     })
@@ -23,7 +23,7 @@ fn generated_cross_reference_and_task_name_use_source_spelling() {
 
 #[test]
 fn exports_use_source_spelling_for_the_generated_reference() {
-    let tree = api::parse(SOURCE, &Options::default()).unwrap();
+    let tree = api::parse(SOURCE, &ParseOptions::default()).unwrap();
     let opts = {
         let mut value = ExportOptions::default();
         value.smart_typography = false;
@@ -46,7 +46,7 @@ fn index_back_reference_name_uses_source_spelling() {
         .unwrap();
     let html = host
         .render(":index[\"quoted\" term]\n\n::: index\n:::\n", &{
-            let mut value = Options::default();
+            let mut value = RenderOptions::default();
             value.smart_typography = false;
             value
         })

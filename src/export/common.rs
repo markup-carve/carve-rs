@@ -356,7 +356,7 @@ impl<'v> Exporter<'v> {
             "Dropped {} raw format \"{}\" while rendering {}",
             if block { "block" } else { "inline" },
             sv(node, "format").unwrap_or(""),
-            self.target.name()
+            self.target.as_str()
         );
         self.loss(node, "raw-format-dropped", message);
     }

@@ -3,13 +3,13 @@
 //! exports cap their retained losses with `maxLosses` (carve-js#5834,
 //! tracked in carve#7165).
 
-use carve::api::{self, Error, Options};
+use carve::api::{self, Error, ParseOptions};
 use carve::export::{self, ExportOptions, Target};
 
 const INPUT: &str = "a ![**alt** _x_](u) `one`{=latex} and `two`{=typst}\n";
 
 fn tree() -> api::Tree {
-    api::parse(INPUT, &Options::default()).unwrap()
+    api::parse(INPUT, &ParseOptions::default()).unwrap()
 }
 
 #[test]
@@ -79,7 +79,7 @@ fn the_writer_keeps_every_loss() {
     let host = api::Carve::default();
     let written = host
         .writers()
-        .get(Target::Markdown.name())
+        .get(Target::Markdown.as_str())
         .unwrap()
         .write(&tree(), &api::WriteOptions::default())
         .unwrap();

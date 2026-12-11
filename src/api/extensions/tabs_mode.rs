@@ -1,5 +1,7 @@
 //! The host mode of the standard `carve.tabs` renderer.
 
+use crate::option_names::option_names;
+
 /// The host mode of the standard tabs renderer (C2-X-043, C2-X-048, C2-X-056).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -11,14 +13,4 @@ pub enum TabsMode {
     Aria,
 }
 
-impl TabsMode {
-    /// The mode of its option spelling, `css` or `aria`.
-    #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "css" => Some(Self::Css),
-            "aria" => Some(Self::Aria),
-            _ => None,
-        }
-    }
-}
+option_names!(TabsMode, "mode", Css => "css", Aria => "aria");

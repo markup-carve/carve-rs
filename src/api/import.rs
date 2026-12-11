@@ -3,7 +3,6 @@
 use super::{Entry, Error, ImportInputReason, ImportLimitOption, Tree};
 #[cfg(carve_internal)]
 use serde_json::Value;
-use std::collections::BTreeMap;
 
 mod bbcode;
 #[cfg(any(carve_internal, feature = "fs"))]
@@ -44,7 +43,7 @@ struct RunExtras<'a> {
     from: super::ImportFormat,
     /// The text the caller imports.
     source: &'a str,
-    labels: Option<&'a BTreeMap<String, String>>,
+    labels: Option<&'a crate::labels::Labels>,
     carrier: Option<(&'a str, &'a mut super::hub::Sink)>,
 }
 
@@ -175,8 +174,8 @@ impl super::Carve {
     /// [`Error::Option`] for an option the format does not read, or an empty
     /// heading id or one with whitespace; [`Error::ImportInput`] for an input
     /// the importer refuses (C2-M-006) or `preserve_heading_ids` without one id
-    /// per heading; [`Error::ImportLimit`] or [`Error::ImportDepthLimit`] past
-    /// `max_nodes` or `max_depth`; [`Error::Render`] for an importer or writer
+    /// per heading; [`Error::ImportLimit`] past `max_nodes`
+    /// or `max_depth`; [`Error::Render`] for an importer or writer
     /// loss under `strict_losses` (C2-M-082, C2-T-034); [`Error::Write`] for a
     /// writer loss without it.
     pub fn import_document(&self, input: &str, opts: &ImportOptions) -> Result<Imported, Error> {
@@ -217,7 +216,7 @@ impl super::Carve {
             RunExtras {
                 from: super::ImportFormat::Html,
                 source: html,
-                labels: Some(&opts.labels),
+                labels: opts.labels.as_ref(),
                 carrier: None,
             },
         )?;
@@ -526,9 +525,9 @@ mod imported_wire_test {
             import_document(html, &ImportOptions::default()).map_err(|error| error.to_string())?;
         assert!(imported.tree.document.document.get().is_none());
         assert_eq!(imported.tree.document(), eager.document());
-        let opts = crate::api::Options {
+        let opts = crate::api::RenderOptions {
             heading_shift: 1,
-            ..crate::api::Options::default()
+            ..crate::api::RenderOptions::default()
         };
         assert_eq!(
             crate::api::render_tree(&imported.tree, &opts).map_err(|error| error.to_string())?,

@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 fn html(src: &str) -> String {
-    carve::render(src, &carve::Options::default())
+    carve::render(src, &carve::RenderOptions::default())
 }
 
 #[test]
@@ -58,7 +58,8 @@ fn block_image_role_matches_the_inline_parse() {
     for line in lines {
         let src = format!("{line}\n\n[k]: /u\n\n[^n]: x\n");
         let tree: Value =
-            serde_json::from_str(&carve::tree_json(&src, &carve::Options::default())).unwrap();
+            serde_json::from_str(&carve::tree_json(&src, &carve::RenderOptions::default()))
+                .unwrap();
         let para = &tree["children"][0];
         assert_eq!(para["type"], "paragraph", "{line:?}");
         let kids = para["children"].as_array().unwrap();
@@ -73,7 +74,7 @@ fn block_image_role_matches_the_inline_parse() {
 fn empty_attribute_block_takes_the_role_away() {
     for src in ["![a](u){}\n", "$$`x`{}\n"] {
         let tree: Value =
-            serde_json::from_str(&carve::tree_json(src, &carve::Options::default())).unwrap();
+            serde_json::from_str(&carve::tree_json(src, &carve::RenderOptions::default())).unwrap();
         assert!(tree["children"][0].get("role").is_none(), "{src:?}");
     }
 }

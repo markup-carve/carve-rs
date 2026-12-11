@@ -1,5 +1,5 @@
 //! carve-rs#5120: rejected Djot attributes retain inner literal braces.
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 
 #[test]
 fn rejected_attribute_run_keeps_its_inner_brace() {
@@ -9,7 +9,8 @@ fn rejected_attribute_run_keeps_its_inner_brace() {
         .unwrap();
     assert_eq!(result.source, "[t]{k=“{””\n");
     assert_eq!(
-        host.render_tree(&result.tree, &Options::default()).unwrap(),
+        host.render_tree(&result.tree, &RenderOptions::default())
+            .unwrap(),
         "<p>[t]{k=“{””</p>"
     );
 }

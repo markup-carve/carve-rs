@@ -3,17 +3,16 @@
 
 use super::Value;
 use super::error::Error;
-use super::prepared_lint::LintArgument;
 use super::record::Entry;
 use super::writer::WriteResult;
 use super::{
-    Carve, EncodeOptions, Input, Linted, Parsed, ParsedLayout, Rendered, SourceLayout, Tree,
-    layout, options, record,
+    Carve, EncodeOptions, Input, LayoutResult, LintResult, ParseResult, RenderResult, SourceLayout,
+    Tree, layout, options, record,
 };
 use crate::Arena;
 use crate::include::Dependency;
 use crate::lint::LintOptions;
-use crate::options::Options;
+use crate::options::{ParseOptions, RenderOptions};
 
 /// C2-W-134: a call that returns only source refuses a result with a writer loss.
 pub(super) fn refuse_losses(written: WriteResult) -> Result<String, Error> {
@@ -38,8 +37,8 @@ pub(super) fn refuse_losses(written: WriteResult) -> Result<String, Error> {
 
 /// C2-H-163: a source longer than the `max_length` of its profile is
 /// refused before it is parsed; any source past `u32::MAX` bytes too.
-pub(super) fn check_length(len: usize, opts: &Options) -> Result<(), Error> {
-    let profile = opts.profile.name();
+pub(super) fn check_length(len: usize, opts: &RenderOptions) -> Result<(), Error> {
+    let profile = opts.profile.as_str();
     let limit = crate::tables::PROFILES
         .iter()
         .find(|p| p.name == profile)
@@ -71,7 +70,8 @@ pub(crate) fn deep_json(text: &str) -> serde_json::Result<Value> {
 /// # Errors
 ///
 /// [`Error::Input`] for a source longer than its profile accepts.
-pub fn parse<'a>(input: impl Into<Input<'a>>, opts: &Options) -> Result<Tree, Error> {
+pub fn parse<'a>(input: impl Into<Input<'a>>, opts: &ParseOptions) -> Result<Tree, Error> {
+    let opts = &opts.render_options();
     Ok(parse_collecting(input.into(), opts, &mut Vec::new())?
         .0
         .with_positions(opts.positions))
@@ -81,7 +81,7 @@ pub fn parse<'a>(input: impl Into<Input<'a>>, opts: &Options) -> Result<Tree, Er
 /// from the same pass; the flag says whether it did.
 pub(super) fn parse_collecting(
     input: Input<'_>,
-    opts: &Options,
+    opts: &RenderOptions,
     diags: &mut Vec<crate::diagnostic::Diagnostic>,
 ) -> Result<(Tree, bool), Error> {
     check_length(input.len(), opts)?;
@@ -130,8 +130,9 @@ pub(super) fn parse_collecting(
 /// As [`parse`].
 pub fn parse_with_diagnostics<'a>(
     input: impl Into<Input<'a>>,
-    opts: &Options,
-) -> Result<Parsed, Error> {
+    opts: &ParseOptions,
+) -> Result<ParseResult, Error> {
+    let opts = &opts.render_options();
     let mut parsed = parse_with_diagnostics_full(input, opts)?;
     parsed.tree = parsed.tree.with_positions(opts.positions);
     Ok(parsed)
@@ -139,8 +140,8 @@ pub fn parse_with_diagnostics<'a>(
 
 pub(super) fn parse_with_diagnostics_full<'a>(
     input: impl Into<Input<'a>>,
-    opts: &Options,
-) -> Result<Parsed, Error> {
+    opts: &RenderOptions,
+) -> Result<ParseResult, Error> {
     let input = input.into();
     let mut found = Vec::new();
     let (tree, collected) = parse_collecting(input, opts, &mut found)?;
@@ -153,7 +154,7 @@ pub(super) fn parse_with_diagnostics_full<'a>(
     {
         input.remap(&mut diagnostics);
     }
-    Ok(Parsed {
+    Ok(ParseResult {
         tree,
         diagnostics,
         suppressed_diagnostics,
@@ -167,22 +168,22 @@ pub(super) fn parse_with_diagnostics_full<'a>(
 /// As [`parse_with_diagnostics`].
 pub fn parse_with_layout<'a>(
     input: impl Into<Input<'a>>,
-    opts: &Options,
-) -> Result<ParsedLayout, Error> {
-    parse_with_layout_for(&Carve::default(), input, opts)
+    opts: &ParseOptions,
+) -> Result<LayoutResult, Error> {
+    parse_with_layout_for(&Carve::default(), input, &opts.render_options())
 }
 
 pub(super) fn parse_with_layout_for<'a>(
     host: &Carve,
     input: impl Into<Input<'a>>,
-    opts: &Options,
-) -> Result<ParsedLayout, Error> {
+    opts: &RenderOptions,
+) -> Result<LayoutResult, Error> {
     let input = input.into();
     let text = input.text();
     let source = text.as_ref();
     let parsed = host.parse_claiming(input, opts)?;
     let layout = SourceLayout::built(layout::build(source, &parsed.tree, input)?);
-    Ok(ParsedLayout {
+    Ok(LayoutResult {
         tree: parsed.tree.with_positions(opts.positions),
         diagnostics: parsed.diagnostics,
         suppressed_diagnostics: parsed.suppressed_diagnostics,
@@ -196,7 +197,7 @@ pub(super) fn parse_with_layout_for<'a>(
 ///
 /// [`Error::Input`] for a source longer than its profile accepts;
 /// [`Error::Render`] for a loss under `strictLosses`.
-pub fn render<'a>(input: impl Into<Input<'a>>, opts: &Options) -> Result<String, Error> {
+pub fn render<'a>(input: impl Into<Input<'a>>, opts: &RenderOptions) -> Result<String, Error> {
     let input = input.into();
     options::validate_render_options(opts)?;
     check_length(input.len(), opts)?;
@@ -211,7 +212,7 @@ pub fn render<'a>(input: impl Into<Input<'a>>, opts: &Options) -> Result<String,
 /// # Errors
 ///
 /// [`Error::Render`] for a loss under `strictLosses`.
-pub fn render_tree(tree: &Tree, opts: &Options) -> Result<String, Error> {
+pub fn render_tree(tree: &Tree, opts: &RenderOptions) -> Result<String, Error> {
     options::validate_render_options(opts)?;
     Ok(crate::render_tree(tree.document(), opts)?)
 }
@@ -225,8 +226,8 @@ pub fn render_tree(tree: &Tree, opts: &Options) -> Result<String, Error> {
 /// HTML string and the error entries of the record.
 pub fn render_with_diagnostics<'a>(
     input: impl Into<Input<'a>>,
-    opts: &Options,
-) -> Result<Rendered, Error> {
+    opts: &RenderOptions,
+) -> Result<RenderResult, Error> {
     let input = input.into();
     options::validate_render_options(opts)?;
     check_length(input.len(), opts)?;
@@ -241,7 +242,10 @@ pub fn render_with_diagnostics<'a>(
 /// # Errors
 ///
 /// As [`render_tree`].
-pub fn render_tree_with_diagnostics(tree: &Tree, opts: &Options) -> Result<Rendered, Error> {
+pub fn render_tree_with_diagnostics(
+    tree: &Tree,
+    opts: &RenderOptions,
+) -> Result<RenderResult, Error> {
     options::validate_render_options(opts)?;
     let rendered = crate::render_tree_with_diagnostics(tree.document(), opts)?;
     finish_render(rendered, opts, false)
@@ -249,9 +253,9 @@ pub fn render_tree_with_diagnostics(tree: &Tree, opts: &Options) -> Result<Rende
 
 pub(super) fn finish_render(
     rendered: crate::Rendered,
-    opts: &Options,
+    opts: &RenderOptions,
     refuse_loss: bool,
-) -> Result<Rendered, Error> {
+) -> Result<RenderResult, Error> {
     let (mut diagnostics, suppressed) = record::cap_includes(&rendered.diagnostics);
     let (dropped, lost) = limit(
         opts,
@@ -259,7 +263,7 @@ pub(super) fn finish_render(
         &rendered.dropped_losses,
         refuse_loss,
     )?;
-    Ok(Rendered {
+    Ok(RenderResult {
         html: if opts.strict_losses && lost {
             String::new()
         } else {
@@ -274,7 +278,7 @@ pub(super) fn finish_render(
 /// `max_losses` of the others. Returns the number not kept and whether any
 /// unallowed loss occurred. A source-only render may request the typed refusal.
 pub(super) fn limit(
-    opts: &Options,
+    opts: &RenderOptions,
     diagnostics: &mut Vec<Entry>,
     dropped: &[&str],
     refuse_loss: bool,
@@ -312,10 +316,15 @@ pub(super) fn limit(
 ///
 /// # Errors
 ///
-/// [`Error::Option`] for an unknown rule id, a setting other than `on` or
-/// `off`, or an unknown platform (C2-W-109).
-pub fn lint<'a>(input: impl LintArgument<'a>, opts: &LintOptions) -> Result<Linted, Error> {
-    input.lint(opts)
+/// [`Error::Option`] for an unknown rule id (C2-W-109).
+pub fn lint<'a>(input: impl Into<Input<'a>>, opts: &LintOptions) -> Result<LintResult, Error> {
+    super::options::check_lint(opts)?;
+    let (diagnostics, suppressed_diagnostics) =
+        super::prepared_lint::lint_source_keeping(input.into(), opts, None);
+    Ok(LintResult {
+        diagnostics,
+        suppressed_diagnostics,
+    })
 }
 
 /// `includeDependencies`: the include nodes of an expanded tree in tree

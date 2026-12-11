@@ -1,4 +1,4 @@
-use carve::api::{Carve, FormatOptions, Options, WriteOptions};
+use carve::api::{Carve, FormatOptions, ParseOptions, WriteOptions};
 
 // carve#7752 ruling: the bare heading reports a code span, so both backtick runs take the kind escape (C2-W-088)
 // and the verified candidate keeps them (C2-W-091), as in a paragraph.
@@ -23,7 +23,7 @@ fn heading_link_tick_keeps_both_kind_escapes() {
             expected,
             "stable {expected:?}"
         );
-        let tree = carve.parse(source, &Options::default()).unwrap();
+        let tree = carve.parse(source, &ParseOptions::default()).unwrap();
         assert_eq!(
             carve.write(&tree, &WriteOptions::default()).unwrap(),
             expected,

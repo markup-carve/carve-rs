@@ -9,8 +9,8 @@ use carve::api::prosemirror::{
     to_prosemirror,
 };
 use carve::api::{
-    Carve, Error, ErrorCategory, Options, ProseMirrorErrorReason, TreeErrorReason, TreeReadOptions,
-    WriteOptions, decode_tree,
+    Carve, Error, ErrorCategory, ParseOptions, ProseMirrorErrorReason, TreeErrorReason,
+    TreeReadOptions, WriteOptions, decode_tree,
 };
 use serde_json::json;
 
@@ -71,7 +71,7 @@ fn render_callback_failure_uses_render_reason_and_category() {
     let mut options = ProseMirrorOptions::default();
     options.mapping = mapping;
     let tree = Carve::new()
-        .parse("hello\n", &Options::default())
+        .parse("hello\n", &ParseOptions::default())
         .expect("parse");
     let error = to_prosemirror(&tree, &options).expect_err("render refusal");
     assert_eq!(error.category(), ErrorCategory::RenderLoss);
@@ -117,7 +117,7 @@ fn standard_tiptap_strike_and_link_marks_are_kept_once() {
         .expect("text marks");
     assert_eq!(marks.iter().filter(|mark| mark.name == "strike").count(), 1);
     let linked = Carve::new()
-        .parse("[x](https://example.com)\n", &Options::default())
+        .parse("[x](https://example.com)\n", &ParseOptions::default())
         .expect("link");
     let linked_doc = to_prosemirror(&linked, &ProseMirrorOptions::default()).expect("render link");
     let link_marks = linked_doc
@@ -139,7 +139,7 @@ fn standard_tiptap_strike_and_link_marks_are_kept_once() {
         .write(&saved.tree, &WriteOptions::default())
         .expect("write");
     let parsed = Carve::new()
-        .parse(&source, &Options::default())
+        .parse(&source, &ParseOptions::default())
         .expect("parse");
     assert!(to_prosemirror(&parsed, &ProseMirrorOptions::default()).is_ok());
 }
@@ -274,7 +274,9 @@ fn callback_entries_convert_both_ways() {
         report.pointer_for("/children/0/children/0"),
         Some("/content/0/content/0")
     );
-    let tree = carve.parse(&source, &Options::default()).expect("parse");
+    let tree = carve
+        .parse(&source, &ParseOptions::default())
+        .expect("parse");
     let loaded = to_prosemirror(&tree, &options).expect("render");
     assert_eq!(
         serde_json::to_value(&loaded.doc).expect("editor node")["content"][0]["type"],

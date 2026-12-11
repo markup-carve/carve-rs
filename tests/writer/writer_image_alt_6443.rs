@@ -1,5 +1,5 @@
 //! C2-W-089, C2-W-097: an image alt whose clause spelling does not read back takes a form that does (carve#6443).
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, ParseOptions, RenderOptions, WriteOptions};
 
 #[test]
 fn a_block_image_alt_beside_atoms_is_written_back_unchanged() {
@@ -19,7 +19,7 @@ fn a_block_image_alt_beside_atoms_is_written_back_unchanged() {
             input,
             "{input:?}"
         );
-        let tree = carve.parse(input, &Options::default()).unwrap();
+        let tree = carve.parse(input, &ParseOptions::default()).unwrap();
         assert_eq!(carve.write(&tree, &options).unwrap(), input, "{input:?}");
     }
 }
@@ -37,8 +37,8 @@ fn an_alt_whose_clause_spelling_misreads_takes_a_later_form() {
             .format(input, &carve::api::FormatOptions::default())
             .unwrap();
         assert_eq!(
-            carve.render(&written, &Options::default()).unwrap(),
-            carve.render(input, &Options::default()).unwrap(),
+            carve.render(&written, &RenderOptions::default()).unwrap(),
+            carve.render(input, &RenderOptions::default()).unwrap(),
             "{input:?}"
         );
     }

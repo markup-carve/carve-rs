@@ -2,9 +2,7 @@
 
 use std::borrow::Cow;
 
-use std::collections::BTreeMap;
-
-use super::{Attribute, Content, Error, Host, Options, Output, Value};
+use super::{Attribute, Content, Error, Host, Output, RenderOptions, Value};
 use crate::api::ast::Node;
 use crate::options::{Mode, Profile, UrlPolicy};
 
@@ -102,7 +100,7 @@ impl RenderContext<'_> {
 
     /// The `labels` render option (C2-H-125).
     #[must_use]
-    pub fn labels(&self) -> &BTreeMap<String, String> {
+    pub fn labels(&self) -> &crate::labels::Labels {
         &self.host.opts.labels
     }
 
@@ -145,7 +143,7 @@ impl RenderContext<'_> {
     }
 
     /// The render options of the call.
-    pub(crate) fn options(&self) -> &Options {
+    pub(crate) fn options(&self) -> &RenderOptions {
         self.host.opts
     }
 
@@ -155,7 +153,7 @@ impl RenderContext<'_> {
     }
 
     pub(crate) fn label(&self, key: &str) -> Option<&str> {
-        self.host.opts.labels.get(key).map(String::as_str)
+        self.host.opts.labels.get(key)
     }
 
     /// The standard renderers' block HTML of interchange values.

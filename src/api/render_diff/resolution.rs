@@ -1,6 +1,6 @@
 //! The whole-tree resolution each fragment of one side reads (C2-H-219, C2-H-096).
 
-use super::{Carve, Options, Tree};
+use super::{Carve, RenderOptions, Tree};
 use crate::ast::owned::Node;
 use crate::resolve::fragment::Facts;
 use std::collections::HashSet;
@@ -65,7 +65,7 @@ impl Reads {
 
 impl Carve {
     /// The facts of `tree` when one of its nodes reads them.
-    pub(super) fn fragment_facts(&self, tree: &Tree, opts: &Options) -> Option<Rc<Facts>> {
+    pub(super) fn fragment_facts(&self, tree: &Tree, opts: &RenderOptions) -> Option<Rc<Facts>> {
         let top = &tree.document().children;
         let reads = Reads::of(top);
         let xrefs = reads.xrefs;

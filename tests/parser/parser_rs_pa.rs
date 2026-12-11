@@ -3,13 +3,13 @@
 //! (carve-rs#4612) and an image in a container title (carve-rs#4605).
 
 use carve::lint::{LintOptions, lint};
-use carve::{Options, render};
+use carve::{RenderOptions, render};
 
 const STANZA_END: &str = "<ul>\n  <li>\n    <div class=\"line-block\">\n      <p>a</p>\n    </div>\n  </li>\n</ul>\n<p>y</p>";
 
 #[test]
 fn c2_b_024_a_region_marker_line_ends_a_lazy_stanza() {
-    let opts = Options::default();
+    let opts = RenderOptions::default();
     assert_eq!(render("- ::: |\n  a\n%% #region a\ny\n", &opts), STANZA_END);
     assert_eq!(
         render("- ::: |\n  a\n  %%%\n%% #region a\ny\n", &opts),
@@ -60,7 +60,7 @@ fn c2_b_122_the_corrected_opener_leaves_the_list_marker_out() {
 
 #[test]
 fn c2_b_137_a_comment_line_above_a_typed_opener_keeps_the_blank_line() {
-    let opts = Options::default();
+    let opts = RenderOptions::default();
     assert_eq!(render("a\n\n%% c\n---yaml\nk: v\n---\n", &opts), "<p>a</p>");
     assert_eq!(
         render("---yaml\na: 1\n---\n\n%% c\n---yaml\nk: v\n---\n", &opts),

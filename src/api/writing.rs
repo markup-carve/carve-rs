@@ -1,8 +1,9 @@
 //! Stage-specific tree writing, source formatting, HTML rendering, and export.
 
 use super::{
-    Arena, Carve, Entry, Error, FormatOptions, Input, Options, Tree, WriteOptions, WriteResult,
-    WriteTargetOptions, Written, check_length, extensions, record, refuse_losses, writer,
+    Arena, Carve, Entry, Error, FormatOptions, Input, RenderOptions, Tree, WriteOptions,
+    WriteResult, WriteTargetOptions, WriterResult, check_length, extensions, record, refuse_losses,
+    writer,
 };
 
 impl Carve {
@@ -26,7 +27,8 @@ impl Carve {
         tree: &Tree,
         opts: &WriteOptions,
     ) -> Result<WriteResult, Error> {
-        self.write_to("carve", tree, opts).map(WriteResult::from)
+        self.write_to("carve", tree, opts)
+            .map(WriterResult::into_write_result)
     }
 
     /// Writes a tree with the writer of `target`: `html`, `carve`, the
@@ -42,7 +44,7 @@ impl Carve {
         target: &str,
         tree: &Tree,
         opts: impl Into<WriteTargetOptions<'o>>,
-    ) -> Result<Written, Error> {
+    ) -> Result<WriterResult, Error> {
         let Some(writer) = self.writers.get(target) else {
             return Err(Error::option(
                 "target",
@@ -125,7 +127,7 @@ impl Carve {
             ));
         }
         let (host, opts) = self.prepare_format(opts.clone())?;
-        let parse_opts = opts.parse_options();
+        let parse_opts = opts.parse_options().render_options();
         let input = input.into();
         let valid = match input {
             Input::Text(_) => true,
@@ -189,7 +191,7 @@ fn format_arena(
     host: &Carve,
     input: Input<'_>,
     opts: &FormatOptions,
-    parse_opts: &Options,
+    parse_opts: &RenderOptions,
     settings: &crate::write::Settings,
 ) -> Result<Option<WriteResult>, Error> {
     if parse_opts.includes.is_some()

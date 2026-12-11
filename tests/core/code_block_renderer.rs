@@ -3,7 +3,7 @@
 
 use carve::api;
 use carve::include::{Cause, Includes, Request};
-use carve::options::{CodeBlockRenderer, Options};
+use carve::options::{CodeBlockRenderer, ParseOptions, RenderOptions};
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -14,13 +14,13 @@ fn highlight() -> CodeBlockRenderer {
     })
 }
 
-fn render(source: &str, opts: &Options) -> String {
+fn render(source: &str, opts: &RenderOptions) -> String {
     api::render(source, opts).unwrap()
 }
 
-fn with_renderer() -> Options {
+fn with_renderer() -> RenderOptions {
     {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.code_block_renderer = Some(highlight());
         value
     }
@@ -64,7 +64,7 @@ fn a_block_of_an_expanded_include_is_replaced() {
 
 #[test]
 fn no_result_keeps_the_default_html() {
-    let default = render("```py\nx\n```\n", &Options::default());
+    let default = render("```py\nx\n```\n", &RenderOptions::default());
     assert_eq!(render("```py\nx\n```\n", &with_renderer()), default);
     assert_eq!(default, "<pre><code class=\"language-py\">x\n</code></pre>");
 }
@@ -74,7 +74,7 @@ fn the_function_receives_the_node_and_runs_on_a_supplied_tree() {
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let log = Arc::clone(&seen);
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.code_block_renderer = Some(CodeBlockRenderer::new(move |request| {
             let node = request.node;
             log.lock().unwrap().push((
@@ -89,7 +89,7 @@ fn the_function_receives_the_node_and_runs_on_a_supplied_tree() {
         }));
         value
     };
-    let tree = api::parse("{#c}\n```ts \"T\"\nlet a\n```\n", &Options::default()).unwrap();
+    let tree = api::parse("{#c}\n```ts \"T\"\nlet a\n```\n", &ParseOptions::default()).unwrap();
     api::render_tree(&tree, &opts).unwrap();
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 1);
@@ -102,7 +102,7 @@ fn the_function_receives_the_node_and_runs_on_a_supplied_tree() {
 fn a_captioned_callback_receives_the_inner_typed_block() {
     let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
     let log = Arc::clone(&seen);
-    let mut options = Options::default();
+    let mut options = RenderOptions::default();
     options.code_block_renderer = Some(CodeBlockRenderer::new(move |request| {
         let node = request.node;
         log.lock().unwrap().push((

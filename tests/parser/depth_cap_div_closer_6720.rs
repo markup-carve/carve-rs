@@ -1,10 +1,10 @@
 //! carve#6720: at the block depth cap a bare `:::` line still closes an outer div; only openers are capped (C2-B-190).
 
-use carve::api::{Carve, Options};
+use carve::api::{Carve, RenderOptions};
 
 fn html(source: &str) -> String {
     Carve::new()
-        .render(source, &Options::default())
+        .render(source, &RenderOptions::default())
         .unwrap()
         .trim_end()
         .to_owned()

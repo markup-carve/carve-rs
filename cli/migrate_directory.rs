@@ -385,7 +385,7 @@ fn collect_html_ids(
     for file in files {
         let output = file["output"].as_str().ok_or("invalid output name")?;
         let tree = trees.get(output).ok_or("missing imported tree")?;
-        let html = crate::api::render_tree(tree, &crate::api::Options::default())
+        let html = crate::api::render_tree(tree, &crate::api::RenderOptions::default())
             .map_err(|e| e.to_string())?;
         let file_ids = html_ids(html);
         let mut file_aliases = HashMap::new();

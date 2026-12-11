@@ -1,6 +1,6 @@
 //! Deterministic sibling and byte-island variants of #7665 and #7667.
 
-use carve::api::{self, MergeResult, Options, SourcePatchResult};
+use carve::api::{self, MergeResult, ParseOptions, SourcePatchResult};
 
 fn document(blocks: &[String], ending: &str) -> String {
     let separator = format!("{ending}{ending}");
@@ -19,9 +19,9 @@ fn independent_tree_edits_and_insertion_gaps_624_variants() {
         ours[0].push('x');
         let mut theirs = base.clone();
         theirs[count - 1].push('y');
-        let b = api::parse(&document(&base, "\n"), &Options::default()).unwrap();
-        let o = api::parse(&document(&ours, "\n"), &Options::default()).unwrap();
-        let t = api::parse(&document(&theirs, "\n"), &Options::default()).unwrap();
+        let b = api::parse(&document(&base, "\n"), &ParseOptions::default()).unwrap();
+        let o = api::parse(&document(&ours, "\n"), &ParseOptions::default()).unwrap();
+        let t = api::parse(&document(&theirs, "\n"), &ParseOptions::default()).unwrap();
         let MergeResult::Merged(tree) =
             api::merge_tree(&b, &o, &t, &api::TreeReadOptions::default()).unwrap()
         else {
@@ -41,8 +41,8 @@ fn independent_tree_edits_and_insertion_gaps_624_variants() {
         ours.insert(gap, format!("ours{seed}"));
         let mut theirs = base.clone();
         theirs.insert(gap, format!("theirs{seed}"));
-        let o = api::parse(&document(&ours, "\n"), &Options::default()).unwrap();
-        let t = api::parse(&document(&theirs, "\n"), &Options::default()).unwrap();
+        let o = api::parse(&document(&ours, "\n"), &ParseOptions::default()).unwrap();
+        let t = api::parse(&document(&theirs, "\n"), &ParseOptions::default()).unwrap();
         let MergeResult::Merged(tree) =
             api::merge_tree(&b, &o, &t, &api::TreeReadOptions::default()).unwrap()
         else {
@@ -70,8 +70,9 @@ fn source_islands_400_variants() {
         let changed = seed % count;
         blocks[changed].push('X');
         let target = format!("{bom}{}", document(&blocks, ending));
-        let snapshot = api::SourceSnapshot::parse(source.as_bytes(), &Options::default()).unwrap();
-        let tree = api::parse(target.as_str(), &Options::default()).unwrap();
+        let snapshot =
+            api::SourceSnapshot::parse(source.as_bytes(), &ParseOptions::default()).unwrap();
+        let tree = api::parse(target.as_str(), &ParseOptions::default()).unwrap();
         let result =
             api::create_source_patch(&snapshot, &tree, &api::TreeReadOptions::default()).unwrap();
         let SourcePatchResult::Ready { patch, .. } = result else {
@@ -101,9 +102,9 @@ fn independent_nested_and_container_edits_400_variants() {
             let ours = base.replacen(&a, &format!("{a}X"), 1);
             let theirs = base.replacen(&b, &format!("{b}Y"), 1);
             let expected = ours.replacen(&b, &format!("{b}Y"), 1);
-            let base_tree = api::parse(base.as_str(), &Options::default()).unwrap();
-            let ours_tree = api::parse(ours.as_str(), &Options::default()).unwrap();
-            let theirs_tree = api::parse(theirs.as_str(), &Options::default()).unwrap();
+            let base_tree = api::parse(base.as_str(), &ParseOptions::default()).unwrap();
+            let ours_tree = api::parse(ours.as_str(), &ParseOptions::default()).unwrap();
+            let theirs_tree = api::parse(theirs.as_str(), &ParseOptions::default()).unwrap();
             let MergeResult::Merged(merged_tree) = api::merge_tree(
                 &base_tree,
                 &ours_tree,
@@ -115,7 +116,7 @@ fn independent_nested_and_container_edits_400_variants() {
             };
             let canonical = writer
                 .write(
-                    &api::parse(expected.as_str(), &Options::default()).unwrap(),
+                    &api::parse(expected.as_str(), &ParseOptions::default()).unwrap(),
                     &api::WriteOptions::default(),
                 )
                 .unwrap();
@@ -148,9 +149,9 @@ fn reviewed_sequence_families_600_variants() {
 
 fn merge_sources(base: &str, ours: &str, theirs: &str) -> MergeResult {
     api::merge_tree(
-        &api::parse(base, &Options::default()).unwrap(),
-        &api::parse(ours, &Options::default()).unwrap(),
-        &api::parse(theirs, &Options::default()).unwrap(),
+        &api::parse(base, &ParseOptions::default()).unwrap(),
+        &api::parse(ours, &ParseOptions::default()).unwrap(),
+        &api::parse(theirs, &ParseOptions::default()).unwrap(),
         &api::TreeReadOptions::default(),
     )
     .unwrap()

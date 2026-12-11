@@ -3,13 +3,13 @@
 
 use carve::api::{
     self, Carve, Channel, EncodeOptions, Error, Extension, ExtensionDeclaration, Input,
-    LintOptions, Options, Profile, Tree, WriteOptions, Writer, Written,
+    LintOptions, Profile, RenderOptions, Tree, WriteOptions, Writer, WriterResult,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-fn opts() -> Options {
-    Options::default()
+fn opts() -> RenderOptions {
+    RenderOptions::default()
 }
 
 #[test]
@@ -34,7 +34,7 @@ fn render_refuses_an_input_over_the_profile_length() {
     assert_eq!(err.spec_name(), "CarveInputError");
     assert_eq!(err.category(), "input-invalid");
     assert_eq!(err.category().status(), 2);
-    assert!(api::parse(long.as_str(), &o).is_err());
+    assert!(api::parse(long.as_str(), &o.parse_options()).is_err());
     assert!(api::render_with_diagnostics(long.as_str(), &o).is_err());
 }
 
@@ -112,7 +112,7 @@ fn strict_diagnostic_render_keeps_unallowed_losses_and_counts_capped_losses() {
 
 #[test]
 fn parse_encode_decode_round_trip() {
-    let tree = api::parse("# Title\n\nText", &opts()).unwrap();
+    let tree = api::parse("# Title\n\nText", &(opts()).parse_options()).unwrap();
     let json = api::encode_tree(&tree);
     assert_eq!(
         json,
@@ -134,7 +134,7 @@ fn parse_encode_decode_round_trip() {
 #[test]
 fn parse_bytes_keeps_input_offsets() {
     let bytes: &[u8] = b"a\xff *b*";
-    let tree = api::parse(Input::Bytes(bytes), &opts()).unwrap();
+    let tree = api::parse(Input::Bytes(bytes), &(opts()).parse_options()).unwrap();
     let arena = carve::Arena::new();
     let engine = carve::try_parse_resolved_bytes_in(bytes, &opts(), &arena).unwrap();
     assert_eq!(
@@ -146,7 +146,7 @@ fn parse_bytes_keeps_input_offsets() {
 
 #[test]
 fn positions_off_drops_pos() {
-    let tree = api::parse("*a*", &opts()).unwrap();
+    let tree = api::parse("*a*", &(opts()).parse_options()).unwrap();
     let with = api::encode_tree_with(&tree, EncodeOptions::default());
     let without = api::encode_tree_with(&tree, {
         let mut value = EncodeOptions::default();
@@ -160,7 +160,7 @@ fn positions_off_drops_pos() {
 
 #[test]
 fn envelope_round_trip() {
-    let tree = api::parse("Text", &opts()).unwrap();
+    let tree = api::parse("Text", &(opts()).parse_options()).unwrap();
     let envelope = api::encode_envelope(&tree);
     let v: Value = serde_json::from_str(&envelope).unwrap();
     assert_eq!(v["astVersion"], "3.0");
@@ -193,7 +193,7 @@ fn decode_refuses_a_bad_tree() {
 
 #[test]
 fn parse_with_diagnostics_gives_the_record() {
-    let p = api::parse_with_diagnostics("{{ a.crv }}\n", &opts()).unwrap();
+    let p = api::parse_with_diagnostics("{{ a.crv }}\n", &(opts()).parse_options()).unwrap();
     assert!(
         p.diagnostics
             .iter()
@@ -205,7 +205,7 @@ fn parse_with_diagnostics_gives_the_record() {
 #[test]
 fn include_cause_entries_are_capped_at_one_hundred() {
     let source = "{{ a.crv }}\n\n".repeat(105);
-    let p = api::parse_with_diagnostics(source.as_str(), &opts()).unwrap();
+    let p = api::parse_with_diagnostics(source.as_str(), &(opts()).parse_options()).unwrap();
     let kept = p
         .diagnostics
         .iter()
@@ -215,7 +215,7 @@ fn include_cause_entries_are_capped_at_one_hundred() {
     assert_eq!(p.suppressed_diagnostics, 5);
 }
 
-fn include_options(dir: &std::path::Path) -> Options {
+fn include_options(dir: &std::path::Path) -> RenderOptions {
     let resolver = carve::include::fs::resolver(dir).unwrap();
     {
         let mut value = opts();
@@ -235,7 +235,7 @@ fn include_dependencies_of_an_expanded_tree() {
     let dir = scratch_dir("deps");
     std::fs::write(dir.join("part.crv"), "Included.\n").unwrap();
     let o = include_options(&dir);
-    let tree = api::parse("{{ part.crv }}\n\n{{ gone.crv }}\n", &o).unwrap();
+    let tree = api::parse("{{ part.crv }}\n\n{{ gone.crv }}\n", &o.parse_options()).unwrap();
     let deps = api::include_dependencies(&tree);
     assert_eq!(deps.len(), 2);
     assert_eq!(deps[0].path, "part.crv");
@@ -279,7 +279,7 @@ fn lint_returns_the_record_and_validates_options() {
 
 #[test]
 fn calls_this_engine_lacks_are_unsupported() {
-    let parsed = api::parse_with_layout("x", &opts()).unwrap();
+    let parsed = api::parse_with_layout("x", &(opts()).parse_options()).unwrap();
     assert_eq!(parsed.layout.as_value()["version"], 2);
     assert_eq!(parsed.layout.as_value()["source"], "x");
     assert!(api::import_document("<p>x</p>", &api::ImportOptions::default()).is_ok());
@@ -293,9 +293,9 @@ impl Writer for Upper {
         "stub"
     }
 
-    fn write(&self, tree: &Tree, _opts: &WriteOptions) -> Result<Written, Error> {
+    fn write(&self, tree: &Tree, _opts: &WriteOptions) -> Result<WriterResult, Error> {
         Ok({
-            let mut value = Written::default();
+            let mut value = WriterResult::default();
             value.output = format!("{} nodes", tree.document().children.len());
             value.diagnostics = Vec::new();
             value
@@ -313,7 +313,7 @@ fn a_registered_writer_serves_write_and_format() {
         carve.writers().targets(),
         vec!["ansi", "carve", "html", "markdown", "plain", "stub"]
     );
-    let tree = api::parse("a\n\nb", &opts()).unwrap();
+    let tree = api::parse("a\n\nb", &(opts()).parse_options()).unwrap();
     let w = WriteOptions::default();
     assert_eq!(carve.write_to("stub", &tree, &w).unwrap().output, "2 nodes");
     assert_eq!(carve.write(&tree, &w).unwrap(), "a\n\nb\n");
@@ -329,9 +329,9 @@ fn a_registered_writer_serves_write_and_format() {
 
 #[test]
 fn the_html_writer_renders_the_tree() {
-    let tree = api::parse("*a*", &opts()).unwrap();
+    let tree = api::parse("*a*", &(opts()).parse_options()).unwrap();
     let written = Carve::new()
-        .write_to("html", &tree, &Options::default())
+        .write_to("html", &tree, &RenderOptions::default())
         .unwrap();
     assert_eq!(written.output, api::render("*a*", &opts()).unwrap());
     let markdown =
@@ -351,7 +351,7 @@ fn the_html_writer_renders_the_tree() {
 
 #[test]
 fn the_html_writer_reports_strict_render_losses_as_errors() {
-    let tree = api::parse("[a](javascript:x)", &opts()).unwrap();
+    let tree = api::parse("[a](javascript:x)", &(opts()).parse_options()).unwrap();
     let options = {
         let mut value = opts();
         value.strict_losses = true;
@@ -489,9 +489,9 @@ fn json_boundary_typed_failures() {
 fn diagnostics_of_malformed_bytes_count_input_offsets() {
     let text = "\u{FFFD}\u{FFFD}\n\n{{ a.crv }}\n";
     let bytes: &[u8] = b"\xff\xfe\n\n{{ a.crv }}\n";
-    let from_text = api::parse_with_diagnostics(text, &opts()).unwrap();
-    let from_bytes = api::parse_with_diagnostics(bytes, &opts()).unwrap();
-    let start = |p: &api::Parsed| p.diagnostics[0].range.unwrap().start_offset;
+    let from_text = api::parse_with_diagnostics(text, &(opts()).parse_options()).unwrap();
+    let from_bytes = api::parse_with_diagnostics(bytes, &(opts()).parse_options()).unwrap();
+    let start = |p: &api::ParseResult| p.diagnostics[0].range.unwrap().start_offset;
     assert_eq!(start(&from_text), 8);
     assert_eq!(start(&from_bytes), 4);
     let rendered = api::render_with_diagnostics(bytes, &opts()).unwrap();

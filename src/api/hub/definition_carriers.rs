@@ -2,7 +2,7 @@
 
 use super::Sink;
 use super::admonition_carriers::{attribute_carrier, payload, prelude_gap, raw_source};
-use crate::import::Parsed;
+use crate::import::ParseResult;
 use crate::import::dom::{Dom, Id, Kind, NodeData};
 use crate::import::value::Value;
 
@@ -180,7 +180,7 @@ fn strip_positions(value: &mut Value) {
 
 fn prelude_attrs(preludes: &[String]) -> Option<Value> {
     let source = format!("{}\n:: t\n: d\n", preludes.join("\n"));
-    let tree = crate::api::parse(source.as_str(), &crate::Options::default()).ok()?;
+    let tree = crate::api::parse(source.as_str(), &crate::options::ParseOptions::default()).ok()?;
     let mut value = Value::from(tree.value().ok()?);
     let first = value.get_mut("children")?.as_array_mut()?.first_mut()?;
     if first.get("type")?.as_str()? != "definition_list" {
@@ -304,7 +304,7 @@ fn pair_siblings(dom: &mut Dom, parent: Id, sink: &mut Sink) {
     dom.set_children(parent, result);
 }
 
-pub(super) fn prepare(parsed: &mut Parsed, input: &str, sink: &mut Sink) {
+pub(super) fn prepare(parsed: &mut ParseResult, input: &str, sink: &mut Sink) {
     sink.carrier_list_token = "CARVELIST".into();
     while input.contains(&sink.carrier_list_token) {
         sink.carrier_list_token.push('X');

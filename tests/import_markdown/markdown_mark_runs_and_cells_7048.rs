@@ -5,13 +5,13 @@
 //! and carve-js 0.1.17 `test/adjacent-markdown-runs-merge.test.ts` and
 //! `test/a-block-cell-contributes-content-not-spelling.test.ts`.
 
-use carve::api::{self, Options, json::call};
+use carve::api::{self, ParseOptions, json::call};
 use carve::export::{self, ExportOptions};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 
 fn md(source: &str) -> String {
-    let tree = api::parse(source, &Options::default()).unwrap();
+    let tree = api::parse(source, &ParseOptions::default()).unwrap();
     export::to_markdown(&tree, &ExportOptions::default())
         .unwrap()
         .output
@@ -44,7 +44,7 @@ fn marks(node: &Value, out: &mut Vec<String>) {
 }
 
 fn mark_tree(source: &str) -> Vec<String> {
-    let tree = api::parse(source, &Options::default()).unwrap();
+    let tree = api::parse(source, &ParseOptions::default()).unwrap();
     let tree: Value = serde_json::from_str(&api::encode_tree(&tree)).unwrap();
     let mut out = Vec::new();
     marks(&tree, &mut out);
@@ -108,7 +108,7 @@ fn the_right_of_two_touching_runs_takes_its_element_5822() {
 }
 
 fn cell_tree(blocks: &Value) -> api::Tree {
-    let tree = api::parse("|= H |\n| x |", &Options::default()).unwrap();
+    let tree = api::parse("|= H |\n| x |", &ParseOptions::default()).unwrap();
     let mut tree: Value = serde_json::from_str(&api::encode_tree(&tree)).unwrap();
     let body = tree["children"][0]["children"]
         .as_array_mut()

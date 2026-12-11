@@ -6,7 +6,8 @@
 use crate::holds;
 
 use carve::api::{
-    self, Carve, EncodeOptions, Entry, Error, FormatOptions, Options, WriteOptions, WriteResult,
+    self, Carve, EncodeOptions, Entry, Error, FormatOptions, ParseOptions, WriteOptions,
+    WriteResult,
 };
 use holds::{Gate, Holds};
 use serde_json::Value;
@@ -161,7 +162,7 @@ fn written(expected: &Value, result: &Result<WriteResult, Error>, out: &mut Vec<
 
 /// The tree of `src` as compared by C2-A-161: no positions, no source length.
 fn bare_tree(src: &str) -> Value {
-    let tree = api::parse(src, &Options::default()).unwrap_or_else(|e| panic!("{src:?}: {e}"));
+    let tree = api::parse(src, &ParseOptions::default()).unwrap_or_else(|e| panic!("{src:?}: {e}"));
     let mut v: Value = serde_json::from_str(&api::encode_tree_with(&tree, {
         let mut value = EncodeOptions::default();
         value.positions = false;
@@ -229,7 +230,7 @@ fn include_code_mode_writes_before_selection_and_transform_options() {
                 .unwrap(),
             expected
         );
-        let tree = api::parse(input, &Options::default()).unwrap();
+        let tree = api::parse(input, &ParseOptions::default()).unwrap();
         assert_eq!(carve.write(&tree, &opts).unwrap(), expected);
     }
 }

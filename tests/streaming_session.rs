@@ -1,9 +1,9 @@
-use carve::api::{self, Error, Options, StreamingSession};
+use carve::api::{self, Error, ParseOptions, RenderOptions, StreamingSession};
 
 fn assert_full(session: &StreamingSession, source: &[u8]) {
-    let options = Options::default();
+    let options = RenderOptions::default();
     let snapshot = session.snapshot();
-    let expected_tree = api::parse(source, &options).unwrap();
+    let expected_tree = api::parse(source, &options.parse_options()).unwrap();
     let expected_html = api::render(source, &options).unwrap();
     assert_eq!(
         api::encode_tree(&snapshot.tree),
@@ -27,7 +27,8 @@ fn every_byte_split_of_shared_streaming_cases_matches_a_full_parse() {
     for case in cases {
         let bytes = case.as_bytes();
         for split in 0..=bytes.len() {
-            let mut session = StreamingSession::new(Options::default()).unwrap();
+            let mut session =
+                StreamingSession::new(carve::api::StreamingOptions::default()).unwrap();
             let first = session.append(&bytes[..split]).unwrap();
             assert_full(&session, &bytes[..split]);
             let _second = session.append(&bytes[split..]).unwrap();
@@ -39,7 +40,7 @@ fn every_byte_split_of_shared_streaming_cases_matches_a_full_parse() {
             );
             assert_eq!(
                 api::encode_tree(&first.tree),
-                api::encode_tree(&api::parse(&bytes[..split], &Options::default()).unwrap())
+                api::encode_tree(&api::parse(&bytes[..split], &ParseOptions::default()).unwrap())
             );
         }
     }
@@ -47,7 +48,7 @@ fn every_byte_split_of_shared_streaming_cases_matches_a_full_parse() {
 
 #[test]
 fn a_later_definition_marks_the_old_block_as_changed() {
-    let mut session = StreamingSession::new(Options::default()).unwrap();
+    let mut session = StreamingSession::new(carve::api::StreamingOptions::default()).unwrap();
     let first = session.append("See [target][].\n\n").unwrap();
     assert_eq!(first.html, "<p>See [target][].</p>");
     assert_eq!(first.changed, vec![0]);
@@ -59,7 +60,7 @@ fn a_later_definition_marks_the_old_block_as_changed() {
 
 #[test]
 fn a_later_heading_edit_marks_an_earlier_cross_reference() {
-    let mut session = StreamingSession::new(Options::default()).unwrap();
+    let mut session = StreamingSession::new(carve::api::StreamingOptions::default()).unwrap();
     let first = session.append("See </#t>.\n\n{#t}\n= Foo").unwrap();
     assert!(first.html.contains("href=\"#t\">Foo</a>"));
     let second = session.append("bar").unwrap();
@@ -67,13 +68,13 @@ fn a_later_heading_edit_marks_an_earlier_cross_reference() {
     assert_eq!(second.changed, vec![0, 1]);
     assert_eq!(
         second.html,
-        api::render("See </#t>.\n\n{#t}\n= Foobar", &Options::default()).unwrap()
+        api::render("See </#t>.\n\n{#t}\n= Foobar", &RenderOptions::default()).unwrap()
     );
 }
 
 #[test]
 fn a_later_snippet_definition_marks_an_earlier_use() {
-    let mut session = StreamingSession::new(Options::default()).unwrap();
+    let mut session = StreamingSession::new(carve::api::StreamingOptions::default()).unwrap();
     let first = session.append("See {{ $v }}.\n\n").unwrap();
     assert_eq!(first.html, "<p>See {{ $v }}.</p>");
     let second = session.append("{$v}: X").unwrap();
@@ -83,13 +84,14 @@ fn a_later_snippet_definition_marks_an_earlier_use() {
 
 #[test]
 fn adjacent_roundtrip_definitions_change_the_first_rendered_run() {
-    let mut options = Options::default();
+    let mut options = RenderOptions::default();
     options.roundtrip = true;
     for (first, second) in [
         ("*[A]: One\n", "*[B]: Two\n"),
         ("{$a}: One\n", "{$b}: Two\n"),
     ] {
-        let mut session = StreamingSession::new(options.clone()).unwrap();
+        let mut session =
+            StreamingSession::new(carve::api::StreamingOptions::from(options.clone())).unwrap();
         let before = session.append(first).unwrap();
         let after = session.append(second).unwrap();
         assert_ne!(before.html, after.html);
@@ -128,7 +130,8 @@ fn generated_siblings_and_containers_match_full_parse() {
                     let bytes = source.as_bytes();
                     let first = bytes.len() / 3;
                     let second = bytes.len() * 2 / 3;
-                    let mut session = StreamingSession::new(Options::default()).unwrap();
+                    let mut session =
+                        StreamingSession::new(carve::api::StreamingOptions::default()).unwrap();
                     session.append(&bytes[..first]).unwrap();
                     assert_full(&session, &bytes[..first]);
                     session.append(&bytes[first..second]).unwrap();
@@ -169,10 +172,10 @@ fn pinned_clause_sources_with_default_options_match_selected_byte_splits() {
         } else {
             continue;
         };
-        let Ok(full_tree) = api::parse(bytes.as_slice(), &Options::default()) else {
+        let Ok(full_tree) = api::parse(bytes.as_slice(), &ParseOptions::default()) else {
             continue;
         };
-        let Ok(full_html) = api::render(bytes.as_slice(), &Options::default()) else {
+        let Ok(full_html) = api::render(bytes.as_slice(), &RenderOptions::default()) else {
             continue;
         };
         let full_json = api::encode_tree(&full_tree);
@@ -194,9 +197,10 @@ fn pinned_clause_sources_with_default_options_match_selected_byte_splits() {
         offsets.sort_unstable();
         offsets.dedup();
         for split in offsets {
-            let mut session = StreamingSession::new(Options::default()).unwrap();
+            let mut session =
+                StreamingSession::new(carve::api::StreamingOptions::default()).unwrap();
             session.append(&bytes[..split]).unwrap();
-            let expected = api::parse(&bytes[..split], &Options::default()).unwrap();
+            let expected = api::parse(&bytes[..split], &ParseOptions::default()).unwrap();
             assert_eq!(
                 api::encode_tree(&session.snapshot().tree),
                 api::encode_tree(&expected),
@@ -217,7 +221,7 @@ fn pinned_clause_sources_with_default_options_match_selected_byte_splits() {
 
 #[test]
 fn session_debug_output_stays_bounded() {
-    let mut session = StreamingSession::new(Options::default()).unwrap();
+    let mut session = StreamingSession::new(carve::api::StreamingOptions::default()).unwrap();
     let long = "word ".repeat(10_000);
     session.append(long.as_bytes()).unwrap();
     let debug = format!("{session:?}");

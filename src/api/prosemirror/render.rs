@@ -25,7 +25,7 @@ type Result<T> = std::result::Result<T, Error>;
 pub(super) fn resolved_value(tree: &Tree) -> Result<Value> {
     let arena = crate::Arena::new();
     let mut doc = tree.document().in_arena(&arena);
-    crate::resolve_tree(&mut doc, &crate::Options::default(), &arena);
+    crate::resolve_tree(&mut doc, &crate::RenderOptions::default(), &arena);
     let json = crate::owned_json(&doc.owned());
     crate::api::deep_json(&json)
         .map_err(|e| Error::prosemirror_document("", format!("tree JSON: {e}")))

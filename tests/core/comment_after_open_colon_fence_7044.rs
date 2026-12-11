@@ -3,17 +3,21 @@
 //! Port of carve-php 0.1.18
 //! `tests/TestCase/Parser/BelowColumnCommentInChildContainerTest.php::testBelowColumnCommentLineDoesNotCloseItsItem`.
 
-use carve::api::{self, Carve, EncodeOptions, Options};
+use carve::api::{self, Carve, EncodeOptions, ParseOptions};
 use serde_json::Value;
 use std::fmt::Write as _;
 
 fn tree(source: &str) -> Value {
-    let encoded =
-        api::encode_tree_with(&Carve::new().parse(source, &Options::default()).unwrap(), {
+    let encoded = api::encode_tree_with(
+        &Carve::new()
+            .parse(source, &ParseOptions::default())
+            .unwrap(),
+        {
             let mut value = EncodeOptions::default();
             value.positions = false;
             value
-        });
+        },
+    );
     let mut tree: Value = serde_json::from_str(&encoded).unwrap();
     tree.as_object_mut().unwrap().remove("srcByteLength");
     tree

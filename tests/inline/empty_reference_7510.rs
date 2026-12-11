@@ -1,6 +1,6 @@
 //! C2-H-185: a `data-carve-ref` that would define its key with an empty destination is ignored (carve#7510).
 
-use carve::api::{self, Carve, ImportOptions, Options};
+use carve::api::{self, Carve, ImportOptions, RenderOptions};
 
 const IGNORED: &str = "import-carrier-ignored";
 
@@ -41,7 +41,7 @@ fn an_element_that_defines_nothing_is_inline() {
 fn a_reference_with_a_denied_destination_reads_back() {
     let html = Carve::new()
         .render("[t][k] ![i][k] [k][]\n\n[k]: javascript:a\n", &{
-            let mut value = Options::default();
+            let mut value = RenderOptions::default();
             value.roundtrip = true;
             value
         })

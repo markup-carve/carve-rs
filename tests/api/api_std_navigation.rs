@@ -1,10 +1,10 @@
-use carve::api::{self, Carve, Options, extensions};
+use carve::api::{self, Carve, RenderOptions, extensions};
 use std::fmt::Write as _;
 
 fn html(source: &str, bundle: extensions::Bundle) -> String {
     let mut host = Carve::new();
     host.register(bundle).unwrap();
-    host.render(source, &Options::default()).unwrap()
+    host.render(source, &RenderOptions::default()).unwrap()
 }
 
 #[test]
@@ -16,7 +16,7 @@ fn hidden_heading_uses_keep_their_source_spelling_after_navigation_transforms() 
     ] {
         let mut host = Carve::new();
         host.register(extension).unwrap();
-        let mut options = Options::default();
+        let mut options = RenderOptions::default();
         options.profile = carve::options::Profile::Comment;
         let out = host.render(source, &options).unwrap();
         assert!(
@@ -42,7 +42,7 @@ fn external_links_cover_links_and_autolinks() {
 fn navigation_factories_preserve_heading_and_link_behavior() {
     // C2-H-208: the shift is the core option `headingShift`, not an extension.
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.heading_shift = 1;
         value
     };
@@ -149,7 +149,7 @@ fn table_of_contents_renders_and_falls_back() {
             .without_renderers(),
     )
     .unwrap();
-    let fallback = host.render(source, &Options::default()).unwrap();
+    let fallback = host.render(source, &RenderOptions::default()).unwrap();
     assert!(fallback.starts_with("<div class=\"toc\">"), "{fallback}");
     let mut host = Carve::new();
     host.register(extensions::heading_numbers(
@@ -160,7 +160,7 @@ fn table_of_contents_renders_and_falls_back() {
         extensions::TableOfContentsOptions::default(),
     ))
     .unwrap();
-    let with_numbers = host.render("= A\n", &Options::default()).unwrap();
+    let with_numbers = host.render("= A\n", &RenderOptions::default()).unwrap();
     assert!(
         with_numbers.contains("<li><a href=\"#A\">A</a></li>"),
         "{with_numbers}"
@@ -210,7 +210,7 @@ fn autolink_matches_urls_and_email_without_nested_links() {
             source,
             extensions::autolink(extensions::AutolinkOptions::default())
         ),
-        api::render(source, &Options::default()).unwrap()
+        api::render(source, &RenderOptions::default()).unwrap()
     );
 }
 
@@ -235,7 +235,7 @@ fn heading_reference_respects_definitions() {
     ))
     .unwrap();
     let out = host
-        .render("= Setup\n\n[Setup][]\n", &Options::default())
+        .render("= Setup\n\n[Setup][]\n", &RenderOptions::default())
         .unwrap();
     assert!(
         out.contains("<a href=\"#Setup\" class=\"heading-ref\">Setup</a>"),
@@ -432,7 +432,7 @@ fn toc_placement_with_heading_numbers_places_a_toc_in_a_toc_body() {
     let out = host
         .render(
             "{depth=1}\n::: toc \"Contents\"\n::: toc\n:::\n:::\n\n= A\n\n== B\n",
-            &Options::default(),
+            &RenderOptions::default(),
         )
         .unwrap();
     assert_eq!(out.matches("<nav").count(), 2, "{out}");
@@ -582,7 +582,7 @@ fn with_files(source: &str, files: &'static [(&'static str, &'static str)]) -> [
             .ok_or(carve::include::Cause::NotFound)
     };
     let options = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.includes = Some(carve::include::Includes::new(std::sync::Arc::new(resolver)));
         value
     };

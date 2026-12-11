@@ -414,7 +414,7 @@ pub fn mark_of<'r, 'a>(caption: &'r Node<'a>) -> Option<(&'r Node<'a>, &'r [Node
 
 /// The child slots of a node in resolution order: title, children, caption,
 /// then the slots that only some types have. Resolution walks the named
-/// slots of a rendered extension node after these ([`super::view`]).
+/// slots of a rendered extension node after these (`resolve::view`).
 pub fn slots<'r, 'a>(n: &'r Node<'a>) -> impl Iterator<Item = &'r Node<'a>> {
     let [title, main, caption, a, b] = slot_lists(n);
     title.iter().chain(main).chain(caption).chain(a).chain(b)

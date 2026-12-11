@@ -193,7 +193,7 @@ pub(crate) fn parse_in_scope(body: &str, scope: &SourceScope) -> Option<Value> {
 }
 
 pub(crate) fn parse_plain(body: &str) -> Option<Value> {
-    crate::api::writer::tree_value(&crate::tree_json(body, &crate::Options::default())).ok()
+    crate::api::writer::tree_value(&crate::tree_json(body, &crate::RenderOptions::default())).ok()
 }
 
 #[cfg(test)]

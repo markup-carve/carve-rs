@@ -1,6 +1,6 @@
 //! carve#7337: an unresolved empty-label Djot link in a heading keeps its literal text.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 
 fn imported(input: &str) -> (String, Vec<String>) {
     let result = Carve::new()
@@ -38,7 +38,7 @@ fn heading_with_empty_text_unresolved_reference_keeps_its_text() {
 fn heading_text_renders_literally() {
     let (source, _) = imported("# [][x]");
     let html = Carve::new()
-        .render(source.as_str(), &Options::default())
+        .render(source.as_str(), &RenderOptions::default())
         .expect("renders");
     assert!(html.contains("<h1"), "{html}");
     assert!(html.contains(">[][x]</h1>"), "{html}");

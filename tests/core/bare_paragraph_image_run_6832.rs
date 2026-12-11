@@ -2,12 +2,12 @@
 //! the bare HTML would import as other blocks (C2-H-018, C2-M-012, C2-M-013),
 //! and `data-carve-tight` stands over such a `<p>` (C2-H-186).
 
-use carve::Options;
+use carve::RenderOptions;
 use carve::api::{self, Carve, ImportFormat, ImportOptions};
 
 fn render(source: &str, roundtrip: bool) -> String {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.roundtrip = roundtrip;
         value
     };

@@ -1,5 +1,5 @@
 //! carve-rs#5194: a cross-reference to a duplicate authored id names the first numbered heading (C2-H-024).
-use carve::api::{Carve, Options, extensions};
+use carve::api::{Carve, RenderOptions, extensions};
 
 fn html(source: &str) -> String {
     let mut host = Carve::new();
@@ -7,7 +7,7 @@ fn html(source: &str) -> String {
         extensions::HeadingNumbersOptions::default(),
     ))
     .unwrap();
-    host.render(source, &Options::default()).unwrap()
+    host.render(source, &RenderOptions::default()).unwrap()
 }
 
 #[test]

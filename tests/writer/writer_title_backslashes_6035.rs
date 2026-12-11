@@ -1,7 +1,7 @@
 //! C2-W-040: a container title is written from the inline writer's output,
 //! and only a bare double quote takes one more backslash (carve-js#6035).
 
-use carve::api::{self, FormatOptions, Options};
+use carve::api::{self, FormatOptions, RenderOptions};
 
 fn fmt(source: &str) -> String {
     api::Carve::default()
@@ -27,7 +27,11 @@ fn titles_with_backslashes_are_fixed_points() {
 
 #[test]
 fn a_title_ending_in_a_backslash_keeps_one_backslash() {
-    let html = api::render(&fmt("::: note \"a\\\\\"\nb\n:::\n"), &Options::default()).unwrap();
+    let html = api::render(
+        &fmt("::: note \"a\\\\\"\nb\n:::\n"),
+        &RenderOptions::default(),
+    )
+    .unwrap();
     assert!(html.contains("a\\"), "{html}");
     assert!(!html.contains("a\\\\"), "{html}");
 }

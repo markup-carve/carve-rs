@@ -1,4 +1,4 @@
-use carve::Options;
+use carve::ParseOptions;
 use carve::api::{self, Carve, WriteOptions, json::call};
 use serde_json::{Value, json};
 
@@ -57,7 +57,7 @@ fn loss_paths_follow_the_supplied_tree_after_a_text_run() {
 #[test]
 fn wrap_offset_moves_with_the_second_text_fragment() {
     let source = "| a |\n+ b |\n";
-    let parsed = api::parse_with_layout(source, &Options::default()).unwrap();
+    let parsed = api::parse_with_layout(source, &ParseOptions::default()).unwrap();
     let mut tree: Value = serde_json::from_str(&api::encode_tree(&parsed.tree)).unwrap();
     let mut layout = parsed.layout.into_value();
     let wrap = layout["nodes"]

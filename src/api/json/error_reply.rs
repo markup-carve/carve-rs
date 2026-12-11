@@ -21,7 +21,7 @@ pub(super) fn encode(e: &Error) -> Value {
             m.insert("option".into(), option.as_str().into());
         }
         Error::Input { profile, limit } => {
-            m.insert("profile".into(), profile.name().into());
+            m.insert("profile".into(), profile.as_str().into());
             m.insert("limit".into(), (*limit).into());
         }
         Error::ImportInput { from, .. } => {

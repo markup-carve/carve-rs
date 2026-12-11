@@ -16,7 +16,7 @@ fn next_byte(state: &mut u64) -> u8 {
 }
 
 fn exercise(bytes: &[u8]) {
-    let opts = carve::Options::default();
+    let opts = carve::RenderOptions::default();
     let _ = carve::try_render_bytes(bytes, &opts).unwrap();
     let arena = carve::Arena::new();
     let tree = carve::try_parse_resolved_bytes_in(bytes, &opts, &arena).unwrap();
@@ -62,7 +62,7 @@ fn mutated_bytes_and_deep_generated_shapes_do_not_panic() {
 #[test]
 fn c2_b_218_degraded_inline_uses_decoded_source_ranges() {
     let opts = {
-        let mut value = carve::Options::default();
+        let mut value = carve::RenderOptions::default();
         value.profile = carve::options::Profile::Comment;
         value
     };
@@ -73,7 +73,7 @@ fn c2_b_218_degraded_inline_uses_decoded_source_ranges() {
         carve::try_render(decoded, &opts).unwrap()
     );
     let minimal = {
-        let mut value = carve::Options::default();
+        let mut value = carve::RenderOptions::default();
         value.profile = carve::options::Profile::Minimal;
         value
     };
@@ -105,7 +105,7 @@ fn c2_b_218_degraded_inline_uses_decoded_source_ranges() {
 #[test]
 fn c2_h_163_byte_source_limit_counts_input_bytes() {
     let opts = {
-        let mut value = carve::Options::default();
+        let mut value = carve::RenderOptions::default();
         value.profile = carve::options::Profile::Minimal;
         value
     };

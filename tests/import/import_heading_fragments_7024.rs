@@ -27,7 +27,7 @@ fn unique_heading_fragment_is_rewritten_with_a_fixup() {
         "path": "/children/1/children/0",
         "message": "Rewrote link fragment #install-steps to #Install-Steps, the one heading id it matches without regard to case."
     })));
-    let html = carve::api::render(&source, &carve::api::Options::default()).unwrap();
+    let html = carve::api::render(&source, &carve::api::RenderOptions::default()).unwrap();
     assert_eq!(
         html,
         "<section id=\"Install-Steps\">\n  <h1>Install Steps</h1>\n  <p><a href=\"#Install-Steps\">steps</a></p>\n</section>"

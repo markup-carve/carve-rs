@@ -3,7 +3,7 @@
 //! the 0.1 recovery of an unmatched `(` before a title: `[a](/x( "t")` links
 //! to `/x(` with title `t`.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 use html5ever::tendril::TendrilSink;
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
 use serde_json::{Value, json};
@@ -112,7 +112,7 @@ fn native_markdown_destinations_match_shared_controls() {
     let carve = Carve::new();
     // Row 61 compares the authored span as raw HTML, as the 0.1 renderer wrote it.
     let options = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.raw_html = true;
         value
     };
@@ -156,7 +156,7 @@ fn imported(source: &str) -> String {
 
 fn html(source: &str) -> String {
     Carve::new()
-        .render_tree(&import(source).tree, &Options::default())
+        .render_tree(&import(source).tree, &RenderOptions::default())
         .unwrap()
 }
 

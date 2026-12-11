@@ -21,7 +21,7 @@ fn compares_each_published_id_with_the_ids_applied_so_far() {
     let out = gfm("# A\n\n# A\n", &["custom", "A-2"]);
     assert_eq!(out, "{#custom}\n= A\n\n{#A-2}\n= A\n");
     assert_eq!(
-        api::render(out.as_str(), &api::Options::default()).unwrap(),
+        api::render(out.as_str(), &api::RenderOptions::default()).unwrap(),
         "<section id=\"custom\">\n  <h1>A</h1>\n</section>\n<section id=\"A-2\">\n  <h1>A</h1>\n</section>"
     );
     assert_eq!(

@@ -1,4 +1,4 @@
-use carve::api::{self, Carve, EncodeOptions, Options, WriteOptions};
+use carve::api::{self, Carve, EncodeOptions, ParseOptions, WriteOptions};
 use serde_json::json;
 
 #[test]
@@ -19,11 +19,12 @@ fn superscript_with_escaped_carets_and_braces_round_trips() {
         .unwrap();
     assert!(written.diagnostics.is_empty(), "{:?}", written.diagnostics);
     let tree = |source: &str| {
-        let encoded = api::encode_tree_with(&carve.parse(source, &Options::default()).unwrap(), {
-            let mut value = EncodeOptions::default();
-            value.positions = false;
-            value
-        });
+        let encoded =
+            api::encode_tree_with(&carve.parse(source, &ParseOptions::default()).unwrap(), {
+                let mut value = EncodeOptions::default();
+                value.positions = false;
+                value
+            });
         let mut value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
         value.as_object_mut().unwrap().remove("srcByteLength");
         value

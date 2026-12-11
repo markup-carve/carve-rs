@@ -1,6 +1,6 @@
 //! carve-rs#4366: the hosted render of a source runs in one arena. It must
 //! give the HTML and the record of the public parse and tree render.
-use carve::api::{Carve, Options, extensions};
+use carve::api::{Carve, RenderOptions, extensions};
 
 fn hosts() -> Vec<Carve> {
     [
@@ -31,7 +31,7 @@ fn hosts() -> Vec<Carve> {
 
 #[test]
 fn arena_render_matches_the_tree_path() {
-    let opts = Options::default();
+    let opts = RenderOptions::default();
     let bodies = [
         "::: details \"More\"\nHidden [^n].\n:::\n\n[^n]: note\n",
         "::: code-group\n```js [NPM]\nnpm i\n```\n\n```sh\nyarn add\n```\n:::\n",
@@ -50,7 +50,9 @@ fn arena_render_matches_the_tree_path() {
                 let direct = host
                     .render_with_diagnostics(source.as_str(), &opts)
                     .unwrap();
-                let parsed = host.parse_with_diagnostics(source.as_str(), &opts).unwrap();
+                let parsed = host
+                    .parse_with_diagnostics(source.as_str(), &opts.parse_options())
+                    .unwrap();
                 let tree = host
                     .render_tree_with_diagnostics(&parsed.tree, &opts)
                     .unwrap();
@@ -127,11 +129,11 @@ fn a_host_claimer_reads_resolved_nodes_in_a_render() {
     ));
     let mut host = Carve::new();
     host.register(bundle).unwrap();
-    let opts = Options::default();
+    let opts = RenderOptions::default();
     let source = "::: details\n## Hello\n:::\n";
     let direct = host.render(source, &opts).unwrap();
     let tree = host
-        .render_tree(&host.parse(source, &opts).unwrap(), &opts)
+        .render_tree(&host.parse(source, &opts.parse_options()).unwrap(), &opts)
         .unwrap();
     assert_eq!(direct, tree);
     assert!(direct.contains("id Hello"), "{direct}");
@@ -206,14 +208,14 @@ fn typed_claims_match_the_tree_path() {
     ];
     let mut seen = std::collections::BTreeSet::new();
     for opts in [
-        Options::default(),
+        RenderOptions::default(),
         {
-            let mut value = Options::default();
+            let mut value = RenderOptions::default();
             value.source_lines = true;
             value
         },
         {
-            let mut value = Options::default();
+            let mut value = RenderOptions::default();
             value.mode = carve::api::Mode::Static;
             value
         },
@@ -229,7 +231,9 @@ fn typed_claims_match_the_tree_path() {
                     let direct = host
                         .render_with_diagnostics(source.as_str(), &opts)
                         .unwrap();
-                    let parsed = host.parse_with_diagnostics(source.as_str(), &opts).unwrap();
+                    let parsed = host
+                        .parse_with_diagnostics(source.as_str(), &opts.parse_options())
+                        .unwrap();
                     let tree = host
                         .render_tree_with_diagnostics(&parsed.tree, &opts)
                         .unwrap();

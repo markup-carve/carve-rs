@@ -1,7 +1,7 @@
 //! carve#6466: a row-shaped paragraph line has the line kind `|` (C2-W-088), so only the pipe at the start of
 //! the line takes a backslash. The expected bytes are carve-php's.
 
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, ParseOptions, WriteOptions};
 
 fn check(source: &str, expected: &str) {
     check_paths(source, expected, expected);
@@ -15,7 +15,7 @@ fn check_paths(source: &str, expected: &str, plain: &str) {
         .format(source, &carve::api::FormatOptions::default())
         .unwrap();
     assert_eq!(written, expected, "{source:?}");
-    let tree = carve.parse(source, &Options::default()).unwrap();
+    let tree = carve.parse(source, &ParseOptions::default()).unwrap();
     assert_eq!(carve.write(&tree, &options).unwrap(), plain, "{source:?}");
     assert_eq!(
         carve

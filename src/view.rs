@@ -776,13 +776,13 @@ mod tests {
         for input in &inputs {
             let (checked, _) = crate::with_lint_tree(
                 input,
-                &crate::Options::default(),
-                &crate::Options::default(),
+                &crate::RenderOptions::default(),
+                &crate::RenderOptions::default(),
                 true,
                 |tree, _| {
                     assert_eq!(
                         tree.map(to_json),
-                        crate::tree_json_value(input, &crate::Options::default()),
+                        crate::tree_json_value(input, &crate::RenderOptions::default()),
                         "{input}"
                     );
                     tree.is_some()

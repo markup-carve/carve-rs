@@ -1,13 +1,13 @@
 //! C2-W-002: text behind a shortcut reference keeps its backslash (carve#7534, CC-2943 to CC-2947).
 
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, ParseOptions, RenderOptions, WriteOptions};
 
 const DEFINITION: &str = "\n\n[guide]: /guide\n";
 
 /// The canonical source of `source`, written from its tree.
 fn written(source: &str) -> String {
     let carve = Carve::new();
-    let tree = carve.parse(source, &Options::default()).unwrap();
+    let tree = carve.parse(source, &ParseOptions::default()).unwrap();
     let result = carve
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();
@@ -16,7 +16,9 @@ fn written(source: &str) -> String {
 }
 
 fn html(source: &str) -> String {
-    Carve::new().render(source, &Options::default()).unwrap()
+    Carve::new()
+        .render(source, &RenderOptions::default())
+        .unwrap()
 }
 
 #[test]

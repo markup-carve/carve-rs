@@ -12,7 +12,7 @@ use carve::api::prosemirror::{
     Callback, Declared, FromTree, Mapping, MappingEntry, Placement, ProseMirrorOptions, ToTree,
     carve_type_for, from_prosemirror, prosemirror_names, to_prosemirror,
 };
-use carve::api::{Carve, Error, Options, WriteOptions};
+use carve::api::{Carve, Error, ParseOptions, WriteOptions};
 use serde_json::json;
 
 fn options_with(mapping: Mapping) -> ProseMirrorOptions {
@@ -54,7 +54,7 @@ fn text_and_value_input_save_the_same_tree() {
     let carve = Carve::new();
     let options = ProseMirrorOptions::default();
     let tree = carve
-        .parse("# a\n\n- b *c*\n", &Options::default())
+        .parse("# a\n\n- b *c*\n", &ParseOptions::default())
         .expect("parse");
     let doc = to_prosemirror(&tree, &options).expect("render");
     let from_text = from_prosemirror(&carve, &doc.json(), &options).expect("text");

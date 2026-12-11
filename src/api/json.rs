@@ -200,7 +200,8 @@ fn table_preservation_call(
         .includes
         .clone_from(&opts.options.includes);
     let export = crate::export::ExportOptions::from_render(&configured.options);
-    options.parse = Some(&configured.options);
+    let parse = configured.options.parse_options();
+    options.parse = Some(&parse);
     if target == super::PreservationTarget::Html {
         options.html = Some(&configured.options);
     } else {
@@ -274,7 +275,9 @@ fn table_target_options(
     if target == super::PreservationTarget::Html {
         super::options::from_json("render", Some(&filtered))
     } else {
-        let export = crate::export::Target::from_name(target.name())
+        let export = (target.name())
+            .parse::<crate::export::Target>()
+            .ok()
             .ok_or_else(|| Error::option("target", "unsupported export target"))?;
         super::options::export_from_json("write", export, Some(&filtered))
     }
@@ -338,7 +341,7 @@ fn call_options(name: &str, req: &Value) -> Result<CallOptions, Error> {
     let export = req
         .get("target")
         .and_then(Value::as_str)
-        .and_then(crate::export::Target::from_name)
+        .and_then(|s: &str| s.parse::<crate::export::Target>().ok())
         .filter(|_| matches!(name, "write" | "writeWithDiagnostics"));
     if let Some(target) = export {
         super::options::export_from_json(name, target, req.get("options"))
@@ -453,7 +456,7 @@ fn parse_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Resu
     }
     let mut out = Map::new();
     let tree = if name == "parseWithDiagnostics" {
-        let parsed = host.parse_with_diagnostics(input(&bytes), &opts.options)?;
+        let parsed = host.parse_with_diagnostics(input(&bytes), &opts.options.parse_options())?;
         out.insert("diagnostics".into(), entries(&parsed.diagnostics));
         out.insert(
             "suppressedDiagnostics".into(),
@@ -461,7 +464,7 @@ fn parse_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Resu
         );
         parsed.tree
     } else {
-        host.parse(input(&bytes), &opts.options)?
+        host.parse(input(&bytes), &opts.options.parse_options())?
     };
     let encoded = super::encode_tree_with(&tree, EncodeOptions { positions });
     Ok(Reply::Tree(out, encoded))
@@ -616,11 +619,7 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
         adapter: opts.adapter,
         list_table: opts.list_table,
         math: opts.math,
-        labels: if format == super::ImportFormat::Html {
-            opts.options.labels.clone()
-        } else {
-            std::collections::BTreeMap::new()
-        },
+        labels: (format == super::ImportFormat::Html).then(|| opts.options.labels.clone()),
         allow_losses: opts.options.allow_losses.clone(),
         max_losses: opts.options.max_losses,
         max_nodes: opts.max_nodes,
@@ -640,12 +639,16 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
 fn write_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
     let tree = tree(req)?;
     let written: super::WriteResult = match req.get("target").and_then(Value::as_str) {
-        Some(target) if target == "html" => host.write_to(target, &tree, &opts.options)?.into(),
-        Some(target) if crate::export::Target::from_name(target).is_some() => {
+        Some(target) if target == "html" => host
+            .write_to(target, &tree, &opts.options)?
+            .into_write_result(),
+        Some(target) if target.parse::<crate::export::Target>().ok().is_some() => {
             let export = crate::export::ExportOptions::from_render(&opts.options);
-            host.write_to(target, &tree, &export)?.into()
+            host.write_to(target, &tree, &export)?.into_write_result()
         }
-        Some(target) => host.write_to(target, &tree, &opts.write)?.into(),
+        Some(target) => host
+            .write_to(target, &tree, &opts.write)?
+            .into_write_result(),
         None => host.write_with_diagnostics(&tree, &opts.write)?,
     };
     if req.get("call").and_then(Value::as_str) == Some("write") {
@@ -654,7 +657,7 @@ fn write_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, Er
     Ok(json!({ "output": written.source, "diagnostics": entries(&written.diagnostics) }))
 }
 
-fn rendered(r: &super::Rendered) -> Value {
+fn rendered(r: &super::RenderResult) -> Value {
     json!({
         "html": r.html,
         "diagnostics": entries(&r.diagnostics),

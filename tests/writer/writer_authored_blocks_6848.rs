@@ -2,14 +2,14 @@
 //! with the write-stage sidecar (C2-W-083).
 
 use carve::api::{self, Carve, WriteOptions};
-use carve::options::Options;
+use carve::options::ParseOptions;
 
 fn refused_paragraph() -> String {
     "[a *[a][]*[x]: /u\n".repeat(122)
 }
 
 fn write(src: &str) -> String {
-    let parsed = api::parse_with_layout(src, &Options::default()).unwrap();
+    let parsed = api::parse_with_layout(src, &ParseOptions::default()).unwrap();
     let opts = {
         let mut value = WriteOptions::default();
         value.layout = Some(parsed.layout);
@@ -38,7 +38,7 @@ fn a_heading_that_reads_back_stays_canonical() {
 
 #[test]
 fn a_tree_without_a_sidecar_keeps_the_loss() {
-    let parsed = api::parse_with_layout(&refused_paragraph(), &Options::default()).unwrap();
+    let parsed = api::parse_with_layout(&refused_paragraph(), &ParseOptions::default()).unwrap();
     assert!(
         Carve::new()
             .write(&parsed.tree, &WriteOptions::default())

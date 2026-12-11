@@ -1,13 +1,13 @@
 //! C2-H-219: a changed item or description keeps the code it holds and the render layout (carve#7954).
-use carve::api::{self, Options};
+use carve::api::{self, RenderOptions};
 use serde_json::Value;
 
 const CASES: &str = include_str!("../fixtures/render_diff/diff-render-7954.json");
 
 fn diff(before: &str, after: &str) -> String {
-    let opts = Options::default();
-    let old = api::parse(before, &opts).unwrap();
-    let next = api::parse(after, &opts).unwrap();
+    let opts = RenderOptions::default();
+    let old = api::parse(before, &opts.parse_options()).unwrap();
+    let next = api::parse(after, &opts.parse_options()).unwrap();
     api::render_diff(&old, &next, &opts).unwrap()
 }
 

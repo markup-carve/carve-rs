@@ -1,6 +1,6 @@
 //! carve#7156: through the hub an empty Djot term keeps an empty line comment,
 //! so it is written `:: %%`; HTML input keeps C2-M-069.
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 
 fn import(input: &str, from: ImportFormat) -> carve::api::Imported {
     Carve::new()
@@ -14,7 +14,7 @@ fn an_empty_djot_term_is_an_empty_line_comment() {
     assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
     assert_eq!(result.source, ":: %%\n: ```\n  ok\n  ```\n");
     let html = Carve::new()
-        .render_tree(&result.tree, &Options::default())
+        .render_tree(&result.tree, &RenderOptions::default())
         .unwrap();
     assert_eq!(
         html,

@@ -1,10 +1,10 @@
 //! carve-rs#4918: the unclosed `[` of text before a span fills the reader's stack too, so past the C2-I-118 cap
 //! the `[` in the span's content is text and takes no backslash (C2-W-088).
 use carve::api::{self, Carve, FormatOptions, WriteOptions};
-use carve::options::Options;
+use carve::options::ParseOptions;
 
 fn write(src: &str) -> String {
-    let parsed = api::parse_with_layout(src, &Options::default()).unwrap();
+    let parsed = api::parse_with_layout(src, &ParseOptions::default()).unwrap();
     let opts = {
         let mut value = WriteOptions::default();
         value.layout = Some(parsed.layout);

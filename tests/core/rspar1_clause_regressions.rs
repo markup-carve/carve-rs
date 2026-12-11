@@ -1,4 +1,4 @@
-use carve::Options;
+use carve::RenderOptions;
 use carve::include::{Cause, Includes, Request};
 use carve::lint::{LintOptions, lint};
 use std::sync::Arc;
@@ -14,17 +14,20 @@ fn findings(source: &str, code: &str) -> Vec<carve::diagnostic::Diagnostic> {
 fn c2_b_234_list_marker_past_term_mark_ends_term() {
     // carve#6758: inside an item a term ends where a heading ends.
     let nested = "<ul>\n  <li>\n    <dl>\n      <dt>a</dt>\n    </dl>\n    <ul>\n      <li>b</li>\n    </ul>\n  </li>\n</ul>";
-    assert_eq!(carve::render("- :: a\n   - b", &Options::default()), nested);
     assert_eq!(
-        carve::render("- :: a\n     - b", &Options::default()),
+        carve::render("- :: a\n   - b", &RenderOptions::default()),
         nested
     );
     assert_eq!(
-        carve::render("> - :: a\n>      * b", &Options::default()),
+        carve::render("- :: a\n     - b", &RenderOptions::default()),
+        nested
+    );
+    assert_eq!(
+        carve::render("> - :: a\n>      * b", &RenderOptions::default()),
         "<blockquote>\n  <ul>\n    <li>\n      <dl>\n        <dt>a</dt>\n      </dl>\n      <ul>\n        <li>b</li>\n      </ul>\n    </li>\n  </ul>\n</blockquote>"
     );
     assert_eq!(
-        carve::render("1. :: a\n       1. b", &Options::default()),
+        carve::render("1. :: a\n       1. b", &RenderOptions::default()),
         "<ol>\n  <li>\n    <dl>\n      <dt>a</dt>\n    </dl>\n    <ol>\n      <li>b</li>\n    </ol>\n  </li>\n</ol>"
     );
     assert!(findings("- :: a\n     - b", "list-marker-without-blank-line").is_empty());
@@ -33,11 +36,11 @@ fn c2_b_234_list_marker_past_term_mark_ends_term() {
 #[test]
 fn c2_b_234_term_keeps_markers_no_heading_takes() {
     assert_eq!(
-        carve::render("- :: a\n     2. b", &Options::default()),
+        carve::render("- :: a\n     2. b", &RenderOptions::default()),
         "<ul>\n  <li>\n    <dl>\n      <dt>a\n2. b</dt>\n    </dl>\n  </li>\n</ul>"
     );
     assert_eq!(
-        carve::render(":: a\n   - b", &Options::default()),
+        carve::render(":: a\n   - b", &RenderOptions::default()),
         "<dl>\n  <dt>a\n- b</dt>\n</dl>"
     );
     let escaped = "- :: a\n     \\- b\n";
@@ -46,7 +49,7 @@ fn c2_b_234_term_keeps_markers_no_heading_takes() {
         .unwrap();
     assert_eq!(written, escaped);
     assert_eq!(
-        carve::render(escaped, &Options::default()),
+        carve::render(escaped, &RenderOptions::default()),
         "<ul>\n  <li>\n    <dl>\n      <dt>a\n- b</dt>\n    </dl>\n  </li>\n</ul>"
     );
 }
@@ -54,7 +57,7 @@ fn c2_b_234_term_keeps_markers_no_heading_takes() {
 #[test]
 fn c2_b_119_space_then_tab_opens_anonymous_div() {
     assert_eq!(
-        carve::render("::: \tnote\nx\n:::", &Options::default()),
+        carve::render("::: \tnote\nx\n:::", &RenderOptions::default()),
         "<div>\n  <p>x</p>\n</div>"
     );
 }
@@ -146,7 +149,8 @@ fn c2_w_138_closing_marker_before_attributes_uses_span_variant() {
 
 #[test]
 fn c2_h_116_reserved_carrier_names_appear_in_loss_messages() {
-    let rendered = carve::render_with_diagnostics("[t]{data-carve-raw=html}", &Options::default());
+    let rendered =
+        carve::render_with_diagnostics("[t]{data-carve-raw=html}", &RenderOptions::default());
     let loss = rendered
         .diagnostics
         .iter()
@@ -163,7 +167,7 @@ fn c2_h_116_reserved_carrier_names_appear_in_loss_messages() {
 #[test]
 fn c2_h_116_multiple_carrier_losses_keep_their_own_keys() {
     let source = "[a]{data-carve-raw=html} [b]{data-carve-ref=x}";
-    let rendered = carve::render_with_diagnostics(source, &Options::default());
+    let rendered = carve::render_with_diagnostics(source, &RenderOptions::default());
     let losses: Vec<_> = rendered
         .diagnostics
         .iter()
@@ -189,7 +193,7 @@ fn c2_h_116_multiple_carrier_losses_keep_their_own_keys() {
 #[test]
 fn c2_h_116_nested_carrier_losses_use_each_nodes_attribute_range() {
     let source = "[outer [inner]{data-carve-ref=x}]{data-carve-raw=html}";
-    let rendered = carve::render_with_diagnostics(source, &Options::default());
+    let rendered = carve::render_with_diagnostics(source, &RenderOptions::default());
     let losses: Vec<_> = rendered
         .diagnostics
         .iter()
@@ -211,7 +215,7 @@ fn c2_h_116_nested_carrier_losses_use_each_nodes_attribute_range() {
 #[test]
 fn c2_h_116_valueless_carrier_loss_uses_the_authored_key_range() {
     let source = "[x]{data-carve-ref}";
-    let rendered = carve::render_with_diagnostics(source, &Options::default());
+    let rendered = carve::render_with_diagnostics(source, &RenderOptions::default());
     let loss = rendered
         .diagnostics
         .iter()
@@ -227,7 +231,7 @@ fn c2_h_116_valueless_carrier_loss_uses_the_authored_key_range() {
 #[test]
 fn c2_h_116_leading_block_carrier_loss_uses_its_own_line() {
     let source = "{data-carve-ref}\n# H\n";
-    let rendered = carve::render_with_diagnostics(source, &Options::default());
+    let rendered = carve::render_with_diagnostics(source, &RenderOptions::default());
     let loss = rendered
         .diagnostics
         .iter()
@@ -243,7 +247,8 @@ fn c2_h_116_leading_block_carrier_loss_uses_its_own_line() {
 
 #[test]
 fn c2_h_054_raw_format_loss_uses_catalog_message() {
-    let rendered = carve::render_with_diagnostics("before\n\n```=latex\nx\n", &Options::default());
+    let rendered =
+        carve::render_with_diagnostics("before\n\n```=latex\nx\n", &RenderOptions::default());
     let loss = rendered
         .diagnostics
         .iter()
@@ -258,7 +263,7 @@ fn c2_h_054_raw_format_loss_uses_catalog_message() {
 #[test]
 fn c2_h_054_multiple_raw_losses_keep_each_kind_and_format() {
     let source = "`one`{=tex} and `two`{=latex}\n\n```=svg\nimage\n```\n";
-    let rendered = carve::render_with_diagnostics(source, &Options::default());
+    let rendered = carve::render_with_diagnostics(source, &RenderOptions::default());
     let messages: Vec<_> = rendered
         .diagnostics
         .iter()
@@ -285,7 +290,7 @@ fn c2_h_054_raw_loss_in_expanded_include_keeps_its_format() {
         }
     });
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.includes = Some(Includes::new(resolver));
         value
     };
@@ -314,7 +319,7 @@ fn c2_n_063_render_losses_use_the_expanded_files_positions() {
         }
     });
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.includes = Some(Includes::new(resolver));
         value
     };
@@ -348,7 +353,7 @@ fn c2_n_063_carrier_ranges_do_not_collide_across_included_files() {
         }
     });
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.includes = Some(Includes::new(resolver));
         value
     };
@@ -435,7 +440,8 @@ fn c2_h_075_semantic_key_ignores_quoted_value_text() {
 
 #[test]
 fn c2_h_082_nested_image_alt_keeps_image_loss_variant() {
-    let rendered = carve::render_with_diagnostics("![a [b]](javascript:)", &Options::default());
+    let rendered =
+        carve::render_with_diagnostics("![a [b]](javascript:)", &RenderOptions::default());
     let loss = rendered
         .diagnostics
         .iter()
@@ -447,7 +453,7 @@ fn c2_h_082_nested_image_alt_keeps_image_loss_variant() {
 #[test]
 fn c2_h_082_multiple_destinations_keep_their_ranges_and_variants() {
     let source = "[link](javascript:) ![a [b]](javascript:)";
-    let rendered = carve::render_with_diagnostics(source, &Options::default());
+    let rendered = carve::render_with_diagnostics(source, &RenderOptions::default());
     let losses: Vec<_> = rendered
         .diagnostics
         .iter()
@@ -463,7 +469,7 @@ fn c2_h_082_multiple_destinations_keep_their_ranges_and_variants() {
 #[test]
 fn c2_h_082_suppressed_nested_link_does_not_shift_a_later_image_loss() {
     let source = "[outer [inner](javascript:)](/safe) ![image](javascript:)";
-    let rendered = carve::render_with_diagnostics(source, &Options::default());
+    let rendered = carve::render_with_diagnostics(source, &RenderOptions::default());
     let losses: Vec<_> = rendered
         .diagnostics
         .iter()
@@ -481,7 +487,7 @@ fn c2_h_082_suppressed_nested_link_does_not_shift_a_later_image_loss() {
 #[test]
 fn c2_h_082_denied_destination_range_stays_before_trailing_attributes() {
     let source = "[x](javascript:){note=javascript:}";
-    let rendered = carve::render_with_diagnostics(source, &Options::default());
+    let rendered = carve::render_with_diagnostics(source, &RenderOptions::default());
     let loss = rendered
         .diagnostics
         .iter()
@@ -569,7 +575,8 @@ fn c2_w_138_semantic_value_finding_covers_only_the_key_and_value() {
 
 #[test]
 fn c2_h_082_denied_destination_uses_catalog_range_and_message() {
-    let rendered = carve::render_with_diagnostics("[](\u{202e}javascript:)", &Options::default());
+    let rendered =
+        carve::render_with_diagnostics("[](\u{202e}javascript:)", &RenderOptions::default());
     let loss = rendered
         .diagnostics
         .iter()
@@ -586,7 +593,7 @@ fn c2_h_082_denied_destination_uses_catalog_range_and_message() {
 #[test]
 fn c2_a_039_duplicate_id_reports_the_second_authored_id() {
     let source = "{#dup}\n# A\n\n{#dup}\n# B";
-    let rendered = carve::render_with_diagnostics(source, &Options::default());
+    let rendered = carve::render_with_diagnostics(source, &RenderOptions::default());
     let duplicate = rendered
         .diagnostics
         .iter()

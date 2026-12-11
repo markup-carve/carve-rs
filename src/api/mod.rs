@@ -3,12 +3,12 @@
 //! the other modules of the crate are engine internals.
 //!
 //! ```
-//! use carve::api::{self, Options};
+//! use carve::api::{self, ParseOptions, RenderOptions};
 //!
-//! let html = api::render("Hello *world*", &Options::default())?;
+//! let html = api::render("Hello *world*", &RenderOptions::default())?;
 //! assert_eq!(html, "<p>Hello <strong>world</strong></p>");
 //!
-//! let tree = api::parse("Hello", &Options::default())?;
+//! let tree = api::parse("Hello", &ParseOptions::default())?;
 //! let encoded = api::encode_tree(&tree);
 //! let value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
 //! assert_eq!(encoded, value.to_string()); // C2-A-217: canonical sorted members.
@@ -106,10 +106,12 @@ pub use crate::include::fs;
 pub use crate::include::{
     Cause, Dependency, Includes, Region, RegionError, Request, Resolver, include_region,
 };
+pub use crate::labels::Labels;
 pub use crate::lint::{LintOptions, Platform, RuleSetting};
 pub use crate::options::{
-    CodeBlockFn, CodeBlockRenderer, CodeBlockRequest, HeadingIds, Mode, Options, Profile, Social,
-    SocialFn, SocialKind, SocialRequest, SocialResolver, SocialResolvers, SoftBreak, UrlPolicy,
+    CodeBlockFn, CodeBlockRenderer, CodeBlockRequest, HeadingIds, Mode, ParseOptions, Profile,
+    RenderOptions, Social, SocialFn, SocialKind, SocialRequest, SocialResolver, SocialResolvers,
+    SoftBreak, UrlPolicy,
 };
 pub use crate::reader::TreeError;
 pub(crate) use calls::deep_json;
@@ -144,11 +146,11 @@ pub use info::{
     NODE_TYPES, NodeTypes, Position, SPEC_VERSION, SpecVersion, VERSION, heading_id, position_of,
 };
 pub use merge::{MergeConflict, MergeConflictReason, MergeResult, merge_tree};
-pub use migrate::{MigrateOptions, Migrated, TreeEnvelope, migrate_tree};
+pub use migrate::{MigrateOptions, MigrationResult, TreeEnvelope, migrate_tree};
 pub use patch::{
     JsonPatch, PatchOptions, apply_patch, diff_tree, source_fingerprint, tree_fingerprint,
 };
-pub use prepared_lint::{LintArgument, PreparedLint, prepare_lint};
+pub use prepared_lint::{PreparedLint, prepare_lint};
 pub use reason::{
     ErrorCategory, ImportInputReason, ImportLimitOption, LayoutErrorReason, MergeErrorReason,
     OptionErrorReason, PatchErrorReason, ProseMirrorErrorReason, ReversiblePatchReason,
@@ -169,7 +171,7 @@ pub use source_patch::{
     SourceEdit, SourceMedium, SourcePatch, SourcePatchDiagnostic, SourcePatchResult,
     SourceSnapshot, apply_source_patch, create_source_patch, format_source_patch,
 };
-pub use streaming::{StreamingSession, StreamingSnapshot};
+pub use streaming::{StreamingOptions, StreamingSession, StreamingSnapshot};
 pub use table_preservation::{
     PreservationTarget, TableAssessment, TableDiagnosticCode, TableFeature,
     TablePreservationDiagnostic, TablePreservationOptions, TablePreservationReport,
@@ -181,7 +183,7 @@ pub use tree_read::{TreeReadOptions, decode_tree, validate_tree};
 pub use tree_typography::{TreeTypographyOptions, smart_typography_tree};
 pub use writer::{
     CarveWriter, FormatOptions, HtmlWriter, WriteOptions, WriteResult, WriteTargetOptions, Writer,
-    Writers, Written,
+    WriterResult, Writers,
 };
 
 use crate::Arena;
@@ -308,7 +310,7 @@ impl Default for EncodeOptions {
 /// The record of a lint run (C2-W-103, C2-T-031).
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
-pub struct Linted {
+pub struct LintResult {
     /// The parse entries and lint findings.
     pub diagnostics: Vec<Entry>,
     /// The number of include failures held back by the cap (C2-T-024).
@@ -318,7 +320,7 @@ pub struct Linted {
 /// A tree with the record of its parse (C2-A-172, C2-T-024).
 #[derive(Debug, Clone)]
 #[non_exhaustive]
-pub struct Parsed {
+pub struct ParseResult {
     /// The resulting typed document tree.
     pub tree: Tree,
     /// Diagnostics emitted by this operation.
@@ -330,7 +332,7 @@ pub struct Parsed {
 /// A parsed tree and its version-2 source-layout sidecar (C2-A-003).
 #[derive(Debug, Clone)]
 #[non_exhaustive]
-pub struct ParsedLayout {
+pub struct LayoutResult {
     /// The resulting typed document tree.
     pub tree: Tree,
     /// Diagnostics emitted by this operation.
@@ -344,7 +346,7 @@ pub struct ParsedLayout {
 /// HTML with the record of its parse and render (C2-A-172, C2-H-130).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct Rendered {
+pub struct RenderResult {
     /// The rendered HTML.
     pub html: String,
     /// Diagnostics emitted by this operation.

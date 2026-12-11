@@ -1,11 +1,11 @@
 //! carve#6852: a reference key is read as inline content only to look up a heading (C2-I-084), so a document
 //! without headings reads no key and one with headings still resolves them.
 
-use carve::Options;
+use carve::RenderOptions;
 use carve::api;
 
 fn render(source: &str) -> String {
-    api::render(source, &Options::default()).expect("the source renders")
+    api::render(source, &RenderOptions::default()).expect("the source renders")
 }
 
 #[test]

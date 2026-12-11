@@ -1,9 +1,9 @@
 use carve::options::Profile;
-use carve::{Options, RenderError};
+use carve::{RenderError, RenderOptions};
 
-fn opts(profile: Profile) -> Options {
+fn opts(profile: Profile) -> RenderOptions {
     {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.profile = profile;
         value
     }

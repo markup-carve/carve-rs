@@ -3,7 +3,7 @@
 //! carry a caption; only panels are cross-reference targets and take letters.
 
 fn see(src: &str) -> String {
-    let out = carve::render(src, &carve::Options::default());
+    let out = carve::render(src, &carve::RenderOptions::default());
     out.lines()
         .find(|l| l.starts_with("<p>See "))
         .unwrap_or_else(|| panic!("no reference line in {out}"))

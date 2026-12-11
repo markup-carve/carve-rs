@@ -1,17 +1,17 @@
 //! Export ports of carve-js 9cb0a71d, 3331734c, 2ae949c7 and e9dcd0bc
 //! (carve#7143, #7144, #7146, #7147, #7068, #7145, #7148, #7175).
 
-use carve::api::{self, Options};
+use carve::api::{self, RenderOptions};
 use carve::export::{self, ExportOptions};
 use carve::options::HeadingIds;
 
 fn tree(source: &str, heading_ids: HeadingIds) -> api::Tree {
     let options = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.heading_ids = heading_ids;
         value
     };
-    api::parse(source, &options).unwrap()
+    api::parse(source, &options.parse_options()).unwrap()
 }
 
 fn md(source: &str) -> String {

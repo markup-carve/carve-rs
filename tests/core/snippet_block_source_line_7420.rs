@@ -1,10 +1,10 @@
 //! carve#7420: the `<p>` of a block snippet use carries the line the use
 //! starts on, expanded or not; its copy carries none (C2-H-016, C2-H-214).
-use carve::options::Options;
+use carve::options::RenderOptions;
 
 fn render(source: &str, roundtrip: bool) -> String {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.source_lines = true;
         value.roundtrip = roundtrip;
         value

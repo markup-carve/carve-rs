@@ -1,12 +1,12 @@
 //! The released 0.1 assertion in `tests/a_headings_trailing_hash_run_is_escaped.rs`
 //! preserves a tab before the escaped closing hash run (CARVE-P11-044).
 
-use carve::api::{self, Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{self, Carve, ImportFormat, ImportOptions, ParseOptions, RenderOptions};
 use carve::export::{self, ExportOptions};
 
 fn md(source: &str) -> String {
     export::to_markdown(
-        &api::parse(source, &Options::default()).unwrap(),
+        &api::parse(source, &ParseOptions::default()).unwrap(),
         &ExportOptions::default(),
     )
     .unwrap()
@@ -44,9 +44,9 @@ fn escaped_hashes_round_trip_through_gfm_import() {
         let imported = host
             .import_document(&markdown, &ImportOptions::new(ImportFormat::Gfm))
             .unwrap();
-        let original_html = api::render(&source, &Options::default()).unwrap();
+        let original_html = api::render(&source, &RenderOptions::default()).unwrap();
         let imported_html = host
-            .render_tree(&imported.tree, &Options::default())
+            .render_tree(&imported.tree, &RenderOptions::default())
             .unwrap();
         assert_eq!(imported_html, original_html, "{source:?}");
     }

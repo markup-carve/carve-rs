@@ -1,7 +1,7 @@
 //! carve#6467 and carve#6468: the C2-W-125 repairs of nested braced marks place only the backslash the
 //! procedure of C2-W-088 places. The expected bytes are those of the carve-js writer-gate reference.
 
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, ParseOptions, WriteOptions};
 
 fn check(source: &str, expected: &str) {
     let carve = Carve::new();
@@ -10,7 +10,7 @@ fn check(source: &str, expected: &str) {
         .format(source, &carve::api::FormatOptions::default())
         .unwrap();
     assert_eq!(written, expected, "{source:?}");
-    let tree = carve.parse(source, &Options::default()).unwrap();
+    let tree = carve.parse(source, &ParseOptions::default()).unwrap();
     assert_eq!(
         carve.write(&tree, &options).unwrap(),
         expected,

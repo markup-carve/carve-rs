@@ -1,10 +1,10 @@
 //! The C2-H-043 line-block spacing in Markdown export, ported from carve-js.
 
-use carve::api::{self, Options};
+use carve::api::{self, ParseOptions, RenderOptions};
 use carve::export::{self, ExportOptions};
 
 fn markdown(source: &str) -> String {
-    let tree = api::parse(source, &Options::default()).unwrap();
+    let tree = api::parse(source, &ParseOptions::default()).unwrap();
     export::to_markdown(&tree, &ExportOptions::default())
         .unwrap()
         .output
@@ -46,7 +46,7 @@ fn text_node_columns_match_carve_js_across_inline_boundaries() {
 fn invisible_inline_before_text_does_not_consume_line_lead() {
     assert_eq!(markdown("::: |\n{%x%} y\n:::\n"), "\u{a0}y\n");
     assert_eq!(
-        api::render("::: |\n{%x%} y\n:::\n", &Options::default()).unwrap(),
+        api::render("::: |\n{%x%} y\n:::\n", &RenderOptions::default()).unwrap(),
         "<div class=\"line-block\">\n  <p>&nbsp;y</p>\n</div>"
     );
     assert_eq!(
@@ -100,7 +100,7 @@ fn empty_text_before_the_first_visible_text_keeps_its_lead() {
         "\u{a0}x\n"
     );
     assert_eq!(
-        api::render_tree(&tree, &Options::default()).unwrap(),
+        api::render_tree(&tree, &RenderOptions::default()).unwrap(),
         "<div class=\"line-block\">\n  <p>&nbsp;x</p>\n</div>"
     );
 }

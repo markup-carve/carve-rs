@@ -1,7 +1,7 @@
 //! The blocks a render profile degrades, compared in the form it writes them
 //! (C2-H-219, C2-H-165).
 
-use super::{Carve, Error, HashMap, Options, Tree, Value};
+use super::{Carve, Error, HashMap, RenderOptions, Tree, Value};
 use std::sync::LazyLock;
 
 /// The accessible name of each task box of one tree, as the degraded tree
@@ -15,7 +15,7 @@ impl Carve {
         &self,
         tree: &mut Value,
         source: &Tree,
-        opts: &Options,
+        opts: &RenderOptions,
     ) -> Result<TaskLabels, Error> {
         if opts.profile == crate::options::Profile::Full {
             return Ok(TaskLabels::default());

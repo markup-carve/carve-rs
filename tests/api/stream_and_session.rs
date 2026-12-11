@@ -2,7 +2,7 @@
 
 use crate::common;
 
-use carve::api::{self, Options};
+use carve::api::{self, ParseOptions};
 use carve::{TextChange, parse_snapshot, reparse};
 use common::parse_json;
 use serde_json::Value;
@@ -20,7 +20,7 @@ fn clause_cases() -> Vec<Value> {
 }
 
 fn fresh(source: &str) -> (api::Document, String) {
-    let parsed = api::parse_with_layout(source, &Options::default()).unwrap();
+    let parsed = api::parse_with_layout(source, &ParseOptions::default()).unwrap();
     (parsed.tree.into_document(), parsed.layout.to_json())
 }
 
@@ -31,7 +31,7 @@ fn edit(range: std::ops::Range<usize>, replacement: &str) -> TextChange {
 /// The step's tree equals a fresh parse; its layout is built by the same
 /// call from an equal tree, which [`assert_fresh`] checks on the reuse path.
 fn assert_fresh_tree(state: &carve::IncrementalParse, label: &str) {
-    let document = api::parse(state.snapshot.source(), &Options::default())
+    let document = api::parse(state.snapshot.source(), &ParseOptions::default())
         .unwrap()
         .into_document();
     assert_eq!(state.tree(), &document, "{label}: tree differs");

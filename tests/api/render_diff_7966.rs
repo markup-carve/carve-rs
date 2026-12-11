@@ -1,11 +1,11 @@
 //! renderDiff cases for list items and descriptions holding blocks (carve#7966, #7954, #7965).
 
-use carve::api::{self, Options};
+use carve::api::{self, RenderOptions};
 
 fn diff(before: &str, after: &str) -> String {
-    let opts = Options::default();
-    let old = api::parse(before, &opts).unwrap();
-    let next = api::parse(after, &opts).unwrap();
+    let opts = RenderOptions::default();
+    let old = api::parse(before, &opts.parse_options()).unwrap();
+    let next = api::parse(after, &opts.parse_options()).unwrap();
     api::render_diff(&old, &next, &opts).unwrap()
 }
 

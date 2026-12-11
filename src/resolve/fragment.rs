@@ -7,7 +7,7 @@ use super::{Needs, Res, caption_mark, caption_numbers, every_node, heading_ids, 
 use crate::Arena;
 use crate::ast::{Document, Node};
 use crate::hash::AddrMap;
-use crate::options::Options;
+use crate::options::RenderOptions;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
@@ -41,7 +41,7 @@ thread_local! {
 
 impl Facts {
     /// The facts of `doc`, an unresolved tree.
-    pub(crate) fn of<'a>(doc: &Document<'a>, opts: &Options, arena: &'a Arena) -> Self {
+    pub(crate) fn of<'a>(doc: &Document<'a>, opts: &RenderOptions, arena: &'a Arena) -> Self {
         let mut order = Order::build_collecting(doc, None);
         let all = order.take_found().unwrap_or_else(|| {
             let mut all = Vec::new();
@@ -138,7 +138,7 @@ pub(crate) fn current() -> Option<Rc<Facts>> {
 }
 
 /// The caption marks and display equations `caption_numbers` numbers, with their identities.
-fn numbered<'r, 'a>(order: &Order<'r, 'a>, opts: &Options) -> Vec<(&'r Node<'a>, Vec<Identity>)> {
+fn numbered<'r, 'a>(order: &Order<'r, 'a>, opts: &RenderOptions) -> Vec<(&'r Node<'a>, Vec<Identity>)> {
     // Identical content in a tree without positions still differs by the id of its block.
     let mut block_id = None;
     order
@@ -166,7 +166,7 @@ fn numbered<'r, 'a>(order: &Order<'r, 'a>, opts: &Options) -> Vec<(&'r Node<'a>,
         .collect()
 }
 
-fn numbered_node<'r, 'a>(v: &Visit<'r, 'a>, opts: &Options) -> Option<(&'r Node<'a>, String)> {
+fn numbered_node<'r, 'a>(v: &Visit<'r, 'a>, opts: &RenderOptions) -> Option<(&'r Node<'a>, String)> {
     if let Some((mark, label)) = caption_mark(v, opts) {
         let mut content = format!("caption\0{label}");
         if let Some(Node::Caption(caption)) = caption_of(v.node) {
@@ -191,7 +191,7 @@ fn numbered_node<'r, 'a>(v: &Visit<'r, 'a>, opts: &Options) -> Option<(&'r Node<
 }
 
 /// The numbers of the scoped whole tree replace the fragment's own.
-pub(super) fn renumber<'a>(order: &Order<'_, 'a>, opts: &Options, res: &mut AddrMap<usize, Res<'a>>) {
+pub(super) fn renumber<'a>(order: &Order<'_, 'a>, opts: &RenderOptions, res: &mut AddrMap<usize, Res<'a>>) {
     let Some(facts) = current() else { return };
     for (node, identities) in numbered(order, opts) {
         // The span decides; its content only where no span names one number (included files share offsets).

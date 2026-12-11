@@ -1,10 +1,10 @@
 //! carve#7404: Markdown and ANSI export keep the task box of an ordered list item, as for a bullet item.
 
-use carve::api::{self, Options};
+use carve::api::{self, ParseOptions};
 use carve::export::{self, ExportOptions};
 
 fn tree(source: &str) -> api::Tree {
-    api::parse(source, &Options::default()).unwrap()
+    api::parse(source, &ParseOptions::default()).unwrap()
 }
 
 fn md(source: &str) -> String {

@@ -1,6 +1,6 @@
 //! C2-W-088: a later closer repair does not cancel a bracket kind reported by the bare round.
 
-use carve::api::{Carve, Options, Tree, WriteOptions, encode_tree};
+use carve::api::{Carve, RenderOptions, Tree, WriteOptions, encode_tree};
 
 fn semantic_tree(tree: &Tree) -> serde_json::Value {
     fn strip(value: &mut serde_json::Value) {
@@ -24,9 +24,9 @@ fn semantic_tree(tree: &Tree) -> serde_json::Value {
 
 fn check(source: &str, expected: &str) {
     let carve = Carve::new();
-    let parse_options = Options::default();
+    let parse_options = RenderOptions::default();
     let write_options = WriteOptions::default();
-    let tree = carve.parse(source, &parse_options).unwrap();
+    let tree = carve.parse(source, &parse_options.parse_options()).unwrap();
     let written = carve.write_with_diagnostics(&tree, &write_options).unwrap();
     assert!(
         written.diagnostics.is_empty(),
@@ -34,7 +34,9 @@ fn check(source: &str, expected: &str) {
         written.diagnostics
     );
     assert_eq!(written.source, expected, "{source:?}");
-    let back = carve.parse(expected, &parse_options).unwrap();
+    let back = carve
+        .parse(expected, &parse_options.parse_options())
+        .unwrap();
     assert_eq!(semantic_tree(&tree), semantic_tree(&back), "{source:?}");
     assert_eq!(
         carve

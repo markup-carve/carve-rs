@@ -1,7 +1,7 @@
 //! 0.1 GFM import behavior carried into the 0.2 hub (carve#7056, carve#7043,
 //! carve#7101, carve#7113, carve#7114, carve#7052, carve#7039).
 
-use carve::api::{self, Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{self, Carve, ImportFormat, ImportOptions, RenderOptions};
 
 fn gfm(source: &str) -> String {
     Carve::new()
@@ -11,7 +11,7 @@ fn gfm(source: &str) -> String {
 }
 
 fn html(carve: &str) -> String {
-    api::render(carve, &Options::default()).unwrap()
+    api::render(carve, &RenderOptions::default()).unwrap()
 }
 
 /// 0.1 `src/markdown_import/tests.rs::a_typed_opener_is_frontmatter_whatever_its_content`.

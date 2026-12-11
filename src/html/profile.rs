@@ -252,7 +252,7 @@ pub(super) fn profile_container(n: &Node) -> bool {
 pub(crate) fn admits(profile: crate::options::Profile, ty: &str, block: bool) -> bool {
     crate::tables::PROFILES
         .iter()
-        .find(|row| row.name == profile.name())
+        .find(|row| row.name == profile.as_str())
         .is_none_or(|row| allows(row, ty, block))
 }
 

@@ -6,7 +6,7 @@
 use crate::common;
 
 use carve::include::{Cause, Includes, Request, Resolver, fs};
-use carve::options::Options;
+use carve::options::RenderOptions;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -88,7 +88,7 @@ fn absolute(text: &str, base: &Path) -> String {
 
 struct Setup {
     entry: String,
-    opts: Options,
+    opts: RenderOptions,
     tmp: Option<PathBuf>,
     root: Option<PathBuf>,
 }
@@ -117,7 +117,7 @@ fn setup(v: &Value) -> Setup {
             Some(virtual_resolver(&v["files"], kind == "virtual-ids")),
         ),
     };
-    let mut opts = Options::default();
+    let mut opts = RenderOptions::default();
     if let Some(resolver) = resolver {
         let mut inc = Includes::new(resolver);
         let o = &v["options"];

@@ -86,19 +86,18 @@ fn options(v: &Value) -> Result<ImportOptions, Error> {
         value.strict_losses = v["strictLosses"].as_bool().unwrap_or(false);
         value.adapter = v["adapter"]
             .as_str()
-            .and_then(api::ImportAdapter::from_name)
+            .and_then(|s: &str| s.parse::<api::ImportAdapter>().ok())
             .unwrap_or_default();
         value.list_table = v["listTable"].as_bool().unwrap_or(false);
         value.math = v["math"].as_bool().unwrap_or(false);
         value.max_depth = v["maxDepth"].as_u64().and_then(|n| usize::try_from(n).ok());
-        value.labels = v["labels"]
-            .as_object()
-            .map(|map| {
-                map.iter()
-                    .map(|(k, v)| (k.clone(), v.as_str().unwrap_or_default().to_string()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        value.labels = v["labels"].as_object().map(|map| {
+            let mut labels = carve::api::Labels::default();
+            for (k, v) in map {
+                let _ = labels.set(k, v.as_str().unwrap_or_default());
+            }
+            labels
+        });
         value
     })
 }

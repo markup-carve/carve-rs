@@ -380,7 +380,7 @@ fn format_parses_with_the_enabled_tabs_matcher() {
             .format_with_diagnostics(TABS, &api::FormatOptions::default())
             .unwrap(),
     );
-    let tree = host.parse(TABS, &api::Options::default()).unwrap();
+    let tree = host.parse(TABS, &api::ParseOptions::default()).unwrap();
     assert_clean(
         "write of a claimed tree",
         &host
@@ -404,8 +404,8 @@ fn tabs_renderer_host_mode() {
             .with_tabs_mode(api::extensions::TabsMode::Aria),
     )
     .unwrap();
-    let html = host.render(source, &api::Options::default()).unwrap();
+    let html = host.render(source, &api::RenderOptions::default()).unwrap();
     assert!(html.contains("role=\"tablist\""), "{html}");
     assert!(html.contains("role=\"tabpanel\""), "{html}");
-    assert_eq!(api::extensions::TabsMode::from_name("other"), None);
+    assert_eq!(("other").parse::<api::extensions::TabsMode>().ok(), None);
 }

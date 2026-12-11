@@ -1,6 +1,6 @@
 //! C2-H-223 staged IP cases: identifier mapping at the HTML emission boundary.
 
-use carve::api::{Options, json as api_json};
+use carve::api::{ParseOptions, RenderOptions, json as api_json};
 use serde_json::{Value, json};
 
 #[test]
@@ -47,25 +47,25 @@ fn invalid_prefix_is_refused_by_json_boundary() {
 
 #[test]
 fn invalid_prefix_is_refused_by_typed_api() {
-    let mut options = Options::default();
+    let mut options = RenderOptions::default();
     options.id_prefix = "bad%".into();
     let error = carve::api::render("= H\n", &options).unwrap_err();
     assert!(error.to_string().contains("idPrefix"), "{error}");
-    let tree = carve::api::parse("= H\n", &Options::default()).unwrap();
+    let tree = carve::api::parse("= H\n", &ParseOptions::default()).unwrap();
     let error = carve::api::render_tree(&tree, &options).unwrap_err();
     assert!(error.to_string().contains("idPrefix"), "{error}");
 }
 
 #[test]
 fn simple_heading_uses_prefix_outside_fast_path() {
-    let mut options = Options::default();
+    let mut options = RenderOptions::default();
     options.id_prefix = "u-".into();
     assert_eq!(
         carve::api::render("# H\n", &options).unwrap(),
         "<section id=\"u-H\">\n  <h1>H</h1>\n</section>"
     );
     assert_eq!(
-        carve::api::render("# H\n", &Options::default()).unwrap(),
+        carve::api::render("# H\n", &RenderOptions::default()).unwrap(),
         "<section id=\"H\">\n  <h1>H</h1>\n</section>"
     );
 }
@@ -87,8 +87,8 @@ fn non_html_json_exports_refuse_the_option() {
 fn typed_non_html_writers_refuse_the_option() {
     use carve::api::Carve;
     let host = Carve::new();
-    let tree = carve::api::parse("# H\n", &Options::default()).unwrap();
-    let mut options = Options::default();
+    let tree = carve::api::parse("# H\n", &ParseOptions::default()).unwrap();
+    let mut options = RenderOptions::default();
     options.id_prefix = "u-".into();
     for target in ["carve", "markdown", "plain", "ansi"] {
         let error = host.write_to(target, &tree, &options).unwrap_err();
@@ -100,7 +100,7 @@ fn typed_non_html_writers_refuse_the_option() {
 
 #[test]
 fn raw_html_keeps_its_literal_identifiers() {
-    let mut options = Options::default();
+    let mut options = RenderOptions::default();
     options.id_prefix = "u-".into();
     options.raw_html = true;
     let got = carve::api::render("`<a id=\"raw\" href=\"#raw\">x</a>`{=html}\n", &options).unwrap();
@@ -156,7 +156,7 @@ fn standard_wikilink_uses_the_same_mapping() {
         extensions::WikilinksOptions::default(),
     ))
     .unwrap();
-    let mut options = Options::default();
+    let mut options = RenderOptions::default();
     options.id_prefix = "u-".into();
     let got = host
         .render(":wiki[#config]{name=cookie}\n", &options)

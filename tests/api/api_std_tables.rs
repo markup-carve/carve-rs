@@ -2,16 +2,16 @@
 //! ported from carve-js (carve-js#5070, test/extension-migration/).
 
 use carve::api::extensions::{self, Bundle, ColorSwatchOptions, SwatchPosition, SwatchShape};
-use carve::api::{self, Carve, Mode, Options};
+use carve::api::{self, Carve, Mode, RenderOptions};
 
-fn html_with(source: &str, bundle: Bundle, opts: &Options) -> String {
+fn html_with(source: &str, bundle: Bundle, opts: &RenderOptions) -> String {
     let mut carve = Carve::new();
     carve.register(bundle).unwrap();
     carve.render(source, opts).unwrap()
 }
 
 fn html(source: &str, bundle: Bundle) -> String {
-    html_with(source, bundle, &Options::default())
+    html_with(source, bundle, &RenderOptions::default())
 }
 
 fn swatch(source: &str, options: ColorSwatchOptions) -> String {
@@ -29,7 +29,7 @@ fn list_table_head_caption_and_body() {
         "<table>\n  <caption>Quarterly results</caption>\n  <thead>\n    <tr><th scope=\"col\">Region</th><th scope=\"col\">Notes</th></tr>\n  </thead>\n  <tbody>\n    <tr><td>EMEA</td><td>Strong quarter.</td></tr>\n  </tbody>\n</table>"
     );
     let static_mode = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.mode = Mode::Static;
         value
     };
@@ -84,7 +84,7 @@ fn list_table_that_is_not_a_table_stays_core() {
             src,
             extensions::list_table(extensions::ListTableOptions::default())
         ),
-        api::render(src, &Options::default()).unwrap()
+        api::render(src, &RenderOptions::default()).unwrap()
     );
 }
 

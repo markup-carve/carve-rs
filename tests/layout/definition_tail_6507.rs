@@ -1,8 +1,10 @@
 //! C2-B-083, C2-B-084: link and abbreviation definitions continue on indented lines (carve#6507).
-use carve::api::{Carve, Options};
+use carve::api::{Carve, RenderOptions};
 
 fn html(input: &str) -> String {
-    Carve::new().render(input, &Options::default()).unwrap()
+    Carve::new()
+        .render(input, &RenderOptions::default())
+        .unwrap()
 }
 
 #[test]

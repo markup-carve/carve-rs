@@ -1,4 +1,4 @@
-use carve::Options;
+use carve::RenderOptions;
 use carve::lint::{LintOptions, lint};
 
 fn ranges(source: &str, code: &str) -> Vec<(u32, u32)> {
@@ -72,7 +72,7 @@ fn unclosed_container_range_covers_its_block() {
 fn render_losses_keep_each_construct_and_its_position() {
     let source = "a\n\n{{ m.crv }}\n\nb\n\n> q\n";
     let rendered = carve::render_with_diagnostics(source, &{
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.profile = carve::options::Profile::Minimal;
         value
     });
@@ -97,7 +97,7 @@ fn render_losses_keep_each_construct_and_its_position() {
 
     let includes = carve::render_with_diagnostics(
         "a\n\n{{ m.crv }}\n\nb\n\n{{ n.crv }}\n",
-        &Options::default(),
+        &RenderOptions::default(),
     );
     let positions: Vec<_> = includes
         .diagnostics
@@ -111,7 +111,7 @@ fn render_losses_keep_each_construct_and_its_position() {
 #[test]
 fn generated_variants_keep_the_correct_owner_and_span() {
     let minimal = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.profile = carve::options::Profile::Minimal;
         value
     };

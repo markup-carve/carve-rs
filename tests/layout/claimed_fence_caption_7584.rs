@@ -1,7 +1,7 @@
 //! C2-X-082: a claimed fence retains the core figure and its caption.
 
 use carve::api::extensions::{self, FencedRenderOptions, PresetOptions};
-use carve::api::{self, Carve, Options, WriteOptions};
+use carve::api::{self, Carve, ParseOptions, RenderOptions, WriteOptions};
 use carve::options::Profile;
 use serde_json::{Value, json};
 
@@ -83,11 +83,11 @@ fn wrap_in_figure_does_not_add_a_second_figure() {
             .unwrap(),
         )
         .unwrap();
-    let output = carve.render(MERMAID, &Options::default()).unwrap();
+    let output = carve.render(MERMAID, &RenderOptions::default()).unwrap();
     assert_eq!(output.matches("<figure").count(), 1, "{output}");
     assert!(output.contains("<figure id=\"f\" class=\"w\">"), "{output}");
     let bare = carve
-        .render("```mermaid\nx\n```", &Options::default())
+        .render("```mermaid\nx\n```", &RenderOptions::default())
         .unwrap();
     assert!(bare.contains("<figure class=\"diagram-shell\">"), "{bare}");
 }
@@ -98,7 +98,7 @@ fn the_writer_preserves_the_claimed_fence_and_caption() {
     carve
         .register(extensions::mermaid(PresetOptions::default()))
         .unwrap();
-    let tree = carve.parse(MERMAID, &Options::default()).unwrap();
+    let tree = carve.parse(MERMAID, &ParseOptions::default()).unwrap();
     assert_eq!(
         carve.write(&tree, &WriteOptions::default()).unwrap(),
         MERMAID
@@ -187,7 +187,7 @@ fn profile_degrades_other_extensions_from_their_children() {
     )
     .unwrap();
     let options = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.profile = Profile::Comment;
         value
     };

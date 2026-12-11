@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 fn html(src: &str) -> String {
-    carve::render(src, &carve::Options::default())
+    carve::render(src, &carve::RenderOptions::default())
 }
 
 fn first_leaf(tree: &Value) -> &Value {
@@ -35,7 +35,8 @@ fn block_image_role_matches_the_inline_parse_around_a_nested_image() {
     for line in lines {
         let src = format!("{line}\n\n[k]: /u\n\n[^x]: x\n");
         let tree: Value =
-            serde_json::from_str(&carve::tree_json(&src, &carve::Options::default())).unwrap();
+            serde_json::from_str(&carve::tree_json(&src, &carve::RenderOptions::default()))
+                .unwrap();
         let para = first_leaf(&tree);
         let kids = para["children"].as_array().unwrap();
         let only = kids.len() == 1 && kids[0]["type"] == "image";

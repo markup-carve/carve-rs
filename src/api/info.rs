@@ -13,7 +13,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SpecVersion {
-    /// The version required by this extension.
+    /// The specification version this engine implements.
     pub version: &'static str,
     /// The pinned specification commit.
     pub commit: &'static str,

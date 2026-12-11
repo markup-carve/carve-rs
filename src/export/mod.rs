@@ -5,10 +5,10 @@
 //! registry (`carve render --to markdown|plain|ansi`).
 //!
 //! ```
-//! use carve::api::{self, Options};
+//! use carve::api::{self, ParseOptions};
 //! use carve::export::{self, ExportOptions};
 //!
-//! let tree = api::parse("= Notes\n\nSee *this* and </#Notes>.\n", &Options::default())?;
+//! let tree = api::parse("= Notes\n\nSee *this* and </#Notes>.\n", &ParseOptions::default())?;
 //! let md = export::to_markdown(&tree, &ExportOptions::default())?;
 //! assert_eq!(md.output, "# Notes\n\nSee **this** and [Notes](#notes).\n");
 //! let plain = export::to_plain_text(&tree, &ExportOptions::default())?;
@@ -27,7 +27,8 @@ mod terminal;
 mod text;
 pub(crate) mod value;
 
-use crate::api::{Error, Tree, WriteOptions, WriteTargetOptions, Writer, Written};
+use crate::api::{Error, Tree, WriteOptions, WriteTargetOptions, Writer, WriterResult};
+use crate::option_names::option_names;
 use crate::options::{HeadingIds, Profile, Social, SocialResolvers, UrlPolicy};
 use std::collections::HashMap;
 
@@ -57,7 +58,7 @@ pub struct ExportOptions {
     /// Markdown only (C2-H-126): a mention or a tag `social` gives a URL for
     /// is written as a link; plain text and ANSI refuse it.
     pub social: Option<Social>,
-    /// Markdown only: the resolvers of `social`, as in [`crate::options::Options`].
+    /// Markdown only: the resolvers of `social`, as in [`crate::options::RenderOptions`].
     pub social_resolvers: Option<SocialResolvers>,
     /// The losses the record keeps, 100 by default; the rest are only
     /// counted (C2-H-205, carve-js#5834). The output does not change.
@@ -79,7 +80,7 @@ impl Default for ExportOptions {
             use_colors: None,
             social: None,
             social_resolvers: None,
-            max_losses: crate::options::Options::default().max_losses,
+            max_losses: crate::options::RenderOptions::default().max_losses,
             roundtrip: None,
         }
     }
@@ -97,7 +98,7 @@ impl ExportOptions {
     /// JSON calls receive. A target-only setting stays given, so a target
     /// that does not read it refuses it. They keep every loss: the command
     /// line caps them after its allow list.
-    pub(crate) fn from_render(opts: &crate::options::Options) -> Self {
+    pub(crate) fn from_render(opts: &crate::options::RenderOptions) -> Self {
         Self {
             smart_typography: opts.smart_typography,
             quote_glyphs: None,
@@ -139,23 +140,7 @@ pub enum Target {
     Ansi,
 }
 
-impl Target {
-    /// The target name on the writer registry.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Markdown => "markdown",
-            Self::Plain => "plain",
-            Self::Ansi => "ansi",
-        }
-    }
-
-    /// The target of a name.
-    #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        EXPORT_TARGETS.iter().copied().find(|t| t.name() == name)
-    }
-}
+option_names!(Target, "target", Markdown => "markdown", Plain => "plain", Ansi => "ansi");
 
 /// C2-H-208: the largest `headingShift`.
 const MAX_HEADING_SHIFT: u64 = 5;
@@ -217,7 +202,7 @@ fn check_options(target: Target, options: &ExportOptions) -> Result<(), Error> {
     if target != Target::Markdown && options.heading_shift.is_some() {
         return Err(Error::unread_option(
             "headingShift",
-            format!("the {} export does not read it", target.name()),
+            format!("the {} export does not read it", target.as_str()),
         ));
     }
     if target != Target::Markdown
@@ -225,13 +210,13 @@ fn check_options(target: Target, options: &ExportOptions) -> Result<(), Error> {
     {
         return Err(Error::unread_option(
             "social",
-            format!("the {} export does not read it", target.name()),
+            format!("the {} export does not read it", target.as_str()),
         ));
     }
     if target != Target::Markdown && options.roundtrip.is_some() {
         return Err(Error::unread_option(
             "roundtrip",
-            format!("the {} export does not read it", target.name()),
+            format!("the {} export does not read it", target.as_str()),
         ));
     }
     if options
@@ -370,10 +355,10 @@ pub fn export_to(target: Target, tree: &Tree, options: &ExportOptions) -> Result
         &arena,
         options,
         glyphs.as_ref(),
-        crate::options::Options::default(),
+        crate::options::RenderOptions::default(),
     );
     let mut value = crate::export_tree_value(&doc).map_err(|e| Error::Write {
-        target: target.name().into(),
+        target: target.as_str().into(),
         message: e.to_string(),
         diagnostics: Vec::new(),
     })?;
@@ -443,14 +428,14 @@ fn resolved<'a>(
     arena: &'a crate::Arena,
     options: &ExportOptions,
     glyphs: Option<&crate::resolve::plain::QuoteGlyphs>,
-    base: crate::options::Options,
+    base: crate::options::RenderOptions,
 ) -> Resolved<'a> {
     // The tree is resolved again on a copy, as a render does: a supplied tree's results are no input.
     let mut doc = tree.document().in_arena(arena);
     let shift = options.heading_shift.unwrap_or(0);
     crate::heading_shift::apply(doc.children, shift);
     let (heading_ids, parse_ids) = export_heading_ids(&doc, tree.resolved_heading_ids());
-    let resolve_opts = crate::options::Options {
+    let resolve_opts = crate::options::RenderOptions {
         heading_ids,
         ..base
     };
@@ -482,7 +467,7 @@ fn resolved<'a>(
 /// The text of each cross-reference target of `tree` under render options.
 pub(crate) fn xref_texts(
     tree: &Tree,
-    opts: &crate::options::Options,
+    opts: &crate::options::RenderOptions,
     quotes: Option<&crate::resolve::plain::QuoteGlyphs>,
 ) -> HashMap<String, String> {
     let arena = crate::Arena::new();
@@ -537,10 +522,10 @@ impl ExportWriter {
 
 impl Writer for ExportWriter {
     fn target(&self) -> &str {
-        self.target.name()
+        self.target.as_str()
     }
 
-    fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<Written, Error> {
+    fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error> {
         if !opts.is_default() {
             return Err(Error::unread_option(
                 "options",
@@ -548,11 +533,11 @@ impl Writer for ExportWriter {
             ));
         }
         // The registry writers keep every loss, as the command line does.
-        let options = ExportOptions::from_render(&crate::options::Options::default());
+        let options = ExportOptions::from_render(&crate::options::RenderOptions::default());
         self.write_with(tree, WriteTargetOptions::Export(&options))
     }
 
-    fn write_with(&self, tree: &Tree, opts: WriteTargetOptions<'_>) -> Result<Written, Error> {
+    fn write_with(&self, tree: &Tree, opts: WriteTargetOptions<'_>) -> Result<WriterResult, Error> {
         let exported = match opts {
             WriteTargetOptions::Export(options) => export_to(self.target, tree, options)?,
             WriteTargetOptions::Tree(_) => {
@@ -568,7 +553,7 @@ impl Writer for ExportWriter {
                 ));
             }
         };
-        Ok(Written {
+        Ok(WriterResult {
             output: exported.output,
             diagnostics: exported.diagnostics,
         })
@@ -581,7 +566,7 @@ mod tests {
     use crate::snippet::expand::{Limits, with_limits};
 
     fn tree(source: &str) -> Result<Tree, Error> {
-        crate::api::parse(source, &crate::api::Options::default())
+        crate::api::parse(source, &crate::api::ParseOptions::default())
     }
 
     #[test]

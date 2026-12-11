@@ -7,7 +7,7 @@ use super::{Cause, Includes, Request, code, section, shift};
 use crate::Arena;
 use crate::ast::{self, Document, Node};
 use crate::diagnostic::{Diagnostic, IncludeSite};
-use crate::options::Options;
+use crate::options::RenderOptions;
 use crate::tables::{INCLUDE_CAUSES, INCLUDE_CONFLICTS, INCLUDE_OPTIONS};
 use crate::tree::Scope;
 use serde_json::Value;
@@ -15,7 +15,7 @@ use std::collections::HashMap;
 
 pub(super) struct Exp<'c, 'a> {
     pub cfg: &'c Includes,
-    pub opts: &'c Options,
+    pub opts: &'c RenderOptions,
     pub arena: &'a Arena,
     /// C2-N-065: the bytes of the texts the cap accepted.
     spent: usize,
@@ -68,7 +68,7 @@ pub(crate) fn expand<'a>(
     doc: &mut Document<'a>,
     scope: &Scope,
     cfg: &Includes,
-    opts: &Options,
+    opts: &RenderOptions,
     arena: &'a Arena,
     diags: &mut Vec<Diagnostic>,
 ) -> HashMap<&'a str, &'a str> {

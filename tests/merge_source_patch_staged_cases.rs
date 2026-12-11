@@ -1,6 +1,6 @@
 //! Executable portions of the staged C2-T-063 to C2-T-069 corpus.
 
-use carve::api::{self, MergeResult, Options, SourcePatchResult};
+use carve::api::{self, MergeResult, ParseOptions, SourcePatchResult};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::process::Command;
@@ -71,9 +71,9 @@ fn staged_merge_cases_with_inputs() {
             continue;
         } // The staged input omits the host ids.
         let Some(input) = &case.input else { continue };
-        let base = api::parse(input.base.as_str(), &Options::default()).unwrap();
-        let ours = api::parse(input.ours.as_str(), &Options::default()).unwrap();
-        let theirs = api::parse(input.theirs.as_str(), &Options::default()).unwrap();
+        let base = api::parse(input.base.as_str(), &ParseOptions::default()).unwrap();
+        let ours = api::parse(input.ours.as_str(), &ParseOptions::default()).unwrap();
+        let theirs = api::parse(input.theirs.as_str(), &ParseOptions::default()).unwrap();
         let result =
             api::merge_tree(&base, &ours, &theirs, &api::TreeReadOptions::default()).unwrap();
         if let Some(expected) = &case.expected_conflict {
@@ -96,7 +96,7 @@ fn staged_merge_cases_with_inputs() {
             let source = host.write(&tree, &api::WriteOptions::default()).unwrap();
             let canonical = host
                 .write(
-                    &api::parse(expected.as_str(), &Options::default()).unwrap(),
+                    &api::parse(expected.as_str(), &ParseOptions::default()).unwrap(),
                     &api::WriteOptions::default(),
                 )
                 .unwrap();
@@ -115,8 +115,9 @@ fn staged_source_creation_cases_with_inputs() {
         let (Some(source), Some(target_source)) = (&case.source, &case.target_source) else {
             continue;
         };
-        let snapshot = api::SourceSnapshot::parse(source.as_bytes(), &Options::default()).unwrap();
-        let target = api::parse(target_source.as_str(), &Options::default()).unwrap();
+        let snapshot =
+            api::SourceSnapshot::parse(source.as_bytes(), &ParseOptions::default()).unwrap();
+        let target = api::parse(target_source.as_str(), &ParseOptions::default()).unwrap();
         let result =
             api::create_source_patch(&snapshot, &target, &api::TreeReadOptions::default()).unwrap();
         let SourcePatchResult::Ready { patch, .. } = result else {

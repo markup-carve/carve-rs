@@ -192,13 +192,13 @@ fn register_standard_extensions(
 fn standard_mode(name: &str, mode: &str) -> Result<api::StandardOptions, i32> {
     let options = api::StandardOptions::new().with_renderer(true);
     if name == "carve.tabs" {
-        return api::extensions::TabsMode::from_name(mode)
+        return mode.parse::<api::extensions::TabsMode>().ok()
             .map(|mode| options.with_tabs_mode(mode))
             .ok_or_else(|| {
                 usage(format!("{name}: option mode: tabs renderer mode must be css or aria"))
             });
     }
-    api::extensions::CitationMode::from_name(mode)
+    mode.parse::<api::extensions::CitationMode>().ok()
         .map(|mode| options.with_citation_mode(mode))
         .ok_or_else(|| {
             usage(format!(
@@ -295,7 +295,7 @@ fn plus_candidate(
 fn lint_options(
     args: &Args,
     standard: &StandardExtensions,
-    opts: &Options,
+    opts: &RenderOptions,
 ) -> Result<LintOptions, i32> {
     let mut lint_opts = LintOptions::default();
     lint_opts.includes.clone_from(&opts.includes);
@@ -326,7 +326,7 @@ fn rule_states(v: &Value) -> Result<std::collections::HashMap<String, api::RuleS
     states
         .into_iter()
         .map(|(id, state)| {
-            api::RuleSetting::from_name(state)
+            state.parse::<api::RuleSetting>().ok()
                 .map(|state| (id.clone(), state))
                 .ok_or_else(|| usage(format!("option rules: {id} is neither on nor off")))
         })
@@ -341,7 +341,7 @@ fn platform_names(v: &Value) -> Result<Vec<api::Platform>, i32> {
     names
         .into_iter()
         .map(|name| {
-            api::Platform::from_name(name)
+            name.parse::<api::Platform>().ok()
                 .ok_or_else(|| usage(format!("option platforms: unknown platform {name}")))
         })
         .collect()

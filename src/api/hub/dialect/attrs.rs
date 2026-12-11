@@ -37,7 +37,7 @@ impl AttributeCache {
 fn rendered_span_attributes(payload: &str) -> Option<Vec<(String, String)>> {
     let html = crate::api::render(
         format!("[x]{payload}").as_str(),
-        &crate::api::Options::default(),
+        &crate::api::RenderOptions::default(),
     )
     .ok()?;
     let tag = html

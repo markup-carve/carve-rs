@@ -1,6 +1,6 @@
 //! C2-M-050: whitespace in an HTML destination or link title is spelled, not refused (carve#7509).
 
-use carve::api::{self, ImportOptions, Options};
+use carve::api::{self, ImportOptions, RenderOptions};
 
 const HINT: &str = "import-whitespace-normalized";
 const IGNORED: &str = "import-carrier-ignored";
@@ -66,7 +66,7 @@ fn an_autolink_carrier_with_whitespace_in_its_destination_is_ignored() {
 fn a_reference_to_a_heading_whose_id_holds_a_space_needs_no_definition() {
     let source = "{id=\"a b\"}\n= Kay\n\n[t][Kay] [Kay][]\n";
     let options = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.roundtrip = true;
         value
     };
@@ -140,7 +140,7 @@ fn each_destination_and_title_reads_back_as_the_imported_tree() {
     let parts = [
         "a", " ", "\t", "\n", "&#13;", "\u{a0}", "(", "#", "%20", "&quot;",
     ];
-    let options = Options::default();
+    let options = RenderOptions::default();
     for first in parts {
         for second in parts {
             for third in parts {

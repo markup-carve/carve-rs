@@ -1,6 +1,6 @@
 use carve::api::{
-    self, Carve, Channel, Element, Error, Extension, ExtensionDeclaration, Options, Output,
-    RenderContext, Renderer,
+    self, Carve, Channel, Element, Error, Extension, ExtensionDeclaration, Output, RenderContext,
+    RenderOptions, Renderer,
 };
 use serde_json::json;
 
@@ -36,7 +36,7 @@ fn host_uses_typed_renderer_for_block_and_inline_nodes() -> Result<(), Box<dyn s
         ]
     });
     let tree = api::decode_tree(&value.to_string(), &api::TreeReadOptions::default())?;
-    let rendered = host.render_tree_with_diagnostics(&tree, &Options::default())?;
+    let rendered = host.render_tree_with_diagnostics(&tree, &RenderOptions::default())?;
     assert_eq!(
         rendered.html,
         "<p><em id=\"inline\">typed</em></p>\n<em id=\"block\">typed</em>"
@@ -65,7 +65,7 @@ fn captioned_extension_keeps_the_figure_with_a_typed_callback()
         }]
     });
     let tree = api::decode_tree(&value.to_string(), &api::TreeReadOptions::default())?;
-    let html = host.render_tree(&tree, &Options::default())?;
+    let html = host.render_tree(&tree, &RenderOptions::default())?;
     assert!(html.contains("<em>typed</em>"), "{html}");
     assert!(html.contains("<figcaption>cap</figcaption>"), "{html}");
     Ok(())
@@ -114,7 +114,7 @@ fn context_helpers_take_typed_children_and_slots() -> Result<(), Box<dyn std::er
     });
     let tree = api::decode_tree(&value.to_string(), &api::TreeReadOptions::default())?;
     assert_eq!(
-        host.render_tree(&tree, &Options::default())?,
+        host.render_tree(&tree, &RenderOptions::default())?,
         "<section id=\"h\" aria-label=\"A b &amp; c\"><h2>A <strong>b &amp; c</strong></h2><p>Body</p></section>"
     );
     Ok(())

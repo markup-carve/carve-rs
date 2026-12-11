@@ -2,14 +2,14 @@
 //! counts bytes of that child's value (C2-L-020, C2-L-021).
 
 use carve::api;
-use carve::options::Options;
+use carve::options::ParseOptions;
 use serde_json::{Value, json};
 
 const CELL: &str = "/children/0/children/0/children/0/children/0";
 const KIDS: &str = "/children/0/children/0/children/0/children/0/children/0/children";
 
 fn cell_entry(src: &str) -> Value {
-    let parsed = api::parse_with_layout(src, &Options::default()).unwrap();
+    let parsed = api::parse_with_layout(src, &ParseOptions::default()).unwrap();
     parsed.layout.as_value()["nodes"]
         .as_array()
         .unwrap()

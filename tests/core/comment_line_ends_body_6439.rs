@@ -1,12 +1,12 @@
 //! carve#6439 row D, Reading 1. C2-B-137: a comment-only line that ends an
 //! opaque body closes only the container of that body.
 
-use carve::api::{self, Carve, EncodeOptions, Options};
+use carve::api::{self, Carve, EncodeOptions, ParseOptions, RenderOptions};
 use serde_json::Value;
 
 fn tree(source: &str) -> Value {
     let carve = Carve::new();
-    let encoded = api::encode_tree_with(&carve.parse(source, &Options::default()).unwrap(), {
+    let encoded = api::encode_tree_with(&carve.parse(source, &ParseOptions::default()).unwrap(), {
         let mut value = EncodeOptions::default();
         value.positions = false;
         value
@@ -24,7 +24,9 @@ fn types(nodes: &Value) -> Vec<String> {
 }
 
 fn render(source: &str) -> String {
-    Carve::new().render(source, &Options::default()).unwrap()
+    Carve::new()
+        .render(source, &RenderOptions::default())
+        .unwrap()
 }
 
 fn fmt(source: &str) -> String {

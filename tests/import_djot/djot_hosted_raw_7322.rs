@@ -1,5 +1,5 @@
 //! The Djot hosted-description boundary is already preserved on Rust main.
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 
 #[test]
 fn raw_block_then_paragraph_in_a_hosted_description() {
@@ -14,9 +14,11 @@ fn raw_block_then_paragraph_in_a_hosted_description() {
     );
     assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
     assert_eq!(
-        carve.render(&result.source, &Options::default()).unwrap(),
         carve
-            .render_tree(&result.tree, &Options::default())
+            .render(&result.source, &RenderOptions::default())
+            .unwrap(),
+        carve
+            .render_tree(&result.tree, &RenderOptions::default())
             .unwrap()
     );
 }

@@ -1,7 +1,7 @@
 //! carve#6896: a block snippet use takes no attribute line (C2-B-096). The line
 //! above it is a paragraph of its own (C2-B-092) in every container.
 use carve::api::json::call;
-use carve::options::Options;
+use carve::options::RenderOptions;
 use serde_json::{Value, json};
 
 fn formatted(source: &str) -> String {
@@ -13,13 +13,14 @@ fn formatted(source: &str) -> String {
 }
 
 fn children(source: &str) -> Value {
-    let tree: Value = serde_json::from_str(&carve::tree_json(source, &Options::default())).unwrap();
+    let tree: Value =
+        serde_json::from_str(&carve::tree_json(source, &RenderOptions::default())).unwrap();
     tree["children"].clone()
 }
 
 #[test]
 fn the_line_above_a_block_use_is_a_paragraph() {
-    let opts = Options::default();
+    let opts = RenderOptions::default();
     let cases = [
         (
             "{$v}: X\n\n{.k :en}\n{{ $v }}\n",
@@ -65,7 +66,7 @@ fn the_use_carries_no_attrs_and_the_writer_keeps_the_line() {
 
 #[test]
 fn other_blocks_on_the_line_still_take_it() {
-    let opts = Options::default();
+    let opts = RenderOptions::default();
     // C2-B-091: the list and the paragraph take the line; a definition does too (carve#6865).
     assert_eq!(
         carve::render("{$v}: X\n\n{.k}\n- {{ $v }}\n", &opts),

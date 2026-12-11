@@ -1,5 +1,6 @@
 //! Source lint under C2-W-103 to C2-W-109.
 
+use crate::option_names::option_names;
 use crate::diagnostic::Diagnostic;
 use crate::source::Source;
 use std::cell::OnceCell;
@@ -61,26 +62,8 @@ pub enum RuleSetting {
     Off,
 }
 
-impl RuleSetting {
-    /// The option value, `on` or `off`.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::On => "on",
-            Self::Off => "off",
-        }
-    }
+option_names!(RuleSetting, "rules", On => "on", Off => "off");
 
-    /// The setting of an option value; `None` for anything else.
-    #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "on" => Some(Self::On),
-            "off" => Some(Self::Off),
-            _ => None,
-        }
-    }
-}
 
 /// A platform of [`LintOptions::platforms`], a value of `platforms` in
 /// `data/options.json` (C2-W-109).
@@ -91,24 +74,8 @@ pub enum Platform {
     Github,
 }
 
-impl Platform {
-    /// The option value.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Github => "github",
-        }
-    }
+option_names!(Platform, "platforms", Github => "github");
 
-    /// The platform of an option value; `None` for an unknown name.
-    #[must_use]
-    pub fn from_name(name: &str) -> Option<Self> {
-        match name {
-            "github" => Some(Self::Github),
-            _ => None,
-        }
-    }
-}
 
 mod catalog {
     include!(concat!(env!("OUT_DIR"), "/lint_catalog_gen.rs"));
@@ -226,10 +193,10 @@ pub(crate) fn lint_keeping(
     kept: Option<&mut Option<crate::Kept>>,
 ) -> Vec<Diagnostic> {
     let includes = opts.includes.is_some() && source.contains("{{");
-    let parse = crate::Options {
+    let parse = crate::RenderOptions {
         includes: opts.includes.clone().filter(|_| includes),
         heading_ids: opts.heading_ids,
-        ..crate::Options::default()
+        ..crate::RenderOptions::default()
     };
     // The include walk reads the tree of the expansion that reports the parse findings, when
     // that is the tree a default render expands.
@@ -240,7 +207,7 @@ pub(crate) fn lint_keeping(
     let expanded = opts.includes.is_some() && !includes;
     let (mut out, diagnostics) = crate::with_lint_tree_keeping(
         source,
-        &crate::Options::default(),
+        &crate::RenderOptions::default(),
         &parse,
         same || walk,
         if walk { None } else { crate::Keep::of_slot(&mut kept, expanded) },
@@ -269,7 +236,7 @@ pub(crate) fn lint_keeping(
     let diagnostics = match parse.includes.as_ref().filter(|_| walk) {
         Some(config) => {
             let (config, stored) = includes::recorded(config);
-            let expand = crate::Options {
+            let expand = crate::RenderOptions {
                 includes: Some(config),
                 ..parse.clone()
             };
@@ -982,7 +949,7 @@ mod tests {
     fn data_walk_does_not_prepare_hand_records_for_clean_tables_at_scale() {
         for rows in [32, 512] {
             let source = format!("|= A |= B |\n{}", "| a | b |\n".repeat(rows));
-            let opts = crate::Options::default();
+            let opts = crate::RenderOptions::default();
             crate::with_lint_tree(&source, &opts, &opts, true, |tree, arena| {
                 let checked = tree.map(|tree| {
                     let walk = walk::Walk::new(tree, arena, &source);

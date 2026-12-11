@@ -1,10 +1,10 @@
-use carve::api::{self, Carve, Options, WriteOptions};
+use carve::api::{self, Carve, ParseOptions, WriteOptions};
 use serde::Deserialize as _;
 use serde_json::Value;
 use std::fmt::Write as _;
 
 fn same_write(input: &str) {
-    let tree = api::parse(input, &Options::default()).unwrap();
+    let tree = api::parse(input, &ParseOptions::default()).unwrap();
     let copied =
         api::decode_tree(&api::encode_tree(&tree), &api::TreeReadOptions::default()).unwrap();
     let host = Carve::new();
@@ -18,7 +18,7 @@ fn same_write(input: &str) {
 fn parsed_tree_and_wire_tree_write_identically() {
     let host = Carve::new();
     for source in ["- one\n  - two\n", "|= A |= B |\n| x | y |\n"] {
-        let tree = api::parse(source, &Options::default()).unwrap();
+        let tree = api::parse(source, &ParseOptions::default()).unwrap();
         assert_eq!(host.write(&tree, &WriteOptions::default()).unwrap(), source);
     }
     for input in [

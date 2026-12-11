@@ -2,7 +2,7 @@
 //! tabs at a line edge of a math value and reports it as a hint.
 use crate::common;
 
-use carve::Options;
+use carve::ParseOptions;
 use carve::api::{self, Carve, ImportFormat, ImportOptions};
 use common::parse_json;
 use serde_json::Value;
@@ -28,7 +28,7 @@ fn children(tree: &api::Tree) -> Value {
 }
 
 fn reads_back(got: &api::Imported) {
-    let back = api::parse(got.source.as_str(), &Options::default()).expect("parse");
+    let back = api::parse(got.source.as_str(), &ParseOptions::default()).expect("parse");
     assert_eq!(children(&back), children(&got.tree), "{:?}", got.source);
 }
 

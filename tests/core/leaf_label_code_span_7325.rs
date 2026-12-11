@@ -4,8 +4,8 @@
 use carve::api::json::call;
 use serde_json::{Value, json};
 
-fn opts() -> carve::options::Options {
-    carve::options::Options::default()
+fn opts() -> carve::options::RenderOptions {
+    carve::options::RenderOptions::default()
 }
 
 fn tree(source: &str) -> Value {

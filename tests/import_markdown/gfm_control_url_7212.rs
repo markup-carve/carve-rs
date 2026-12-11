@@ -1,4 +1,4 @@
-use carve::api::{Carve, ImportFormat, ImportOptions, Options, render};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions, render};
 
 fn gfm(input: &str) -> String {
     Carve::new()
@@ -12,7 +12,7 @@ fn pointy_control_url_imports_as_a_bare_link() {
     let output = gfm("<http://\u{7}>");
     assert_eq!(output, "<[http://\u{7}>](http://%07>)\n");
     assert!(
-        render(&output, &Options::default())
+        render(&output, &RenderOptions::default())
             .unwrap()
             .contains("href=\"http://%07&gt;\"")
     );

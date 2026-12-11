@@ -1,11 +1,11 @@
 //! carve#7182: a mark whose edge spaces move outside its run is still checked for flanking.
 //! Port of carve-js `test/export-markdown-edge-space-flanking-7182.test.ts`.
 
-use carve::api::{self, Options};
+use carve::api::{self, ParseOptions};
 use carve::export::{self, ExportOptions};
 
 fn md(source: &str) -> String {
-    let tree = api::parse(source, &Options::default()).unwrap();
+    let tree = api::parse(source, &ParseOptions::default()).unwrap();
     export::to_markdown(&tree, &ExportOptions::default())
         .unwrap()
         .output

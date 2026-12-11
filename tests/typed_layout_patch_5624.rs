@@ -1,12 +1,12 @@
 //! The layout record and the tree patch are typed values (carve-rs#5624).
 
-use carve::Options;
+use carve::ParseOptions;
 use carve::api::{self, JsonPatch, SourceLayout};
 use serde_json::json;
 
 #[test]
 fn a_layout_round_trips_through_json_and_serde() {
-    let parsed = api::parse_with_layout("# T\n\nx\n", &Options::default()).unwrap();
+    let parsed = api::parse_with_layout("# T\n\nx\n", &ParseOptions::default()).unwrap();
     let text = parsed.layout.to_json();
     assert_eq!(SourceLayout::from_json(&text).unwrap(), parsed.layout);
     let read: SourceLayout = serde_json::from_str(&text).unwrap();
@@ -29,7 +29,7 @@ fn a_malformed_layout_is_refused_by_the_writer() {
     assert!(SourceLayout::from_json("{").is_err());
     let read: SourceLayout = serde_json::from_value(bad.clone()).unwrap();
     assert_eq!(read, SourceLayout::from(bad));
-    let tree = api::parse("a\n", &Options::default()).unwrap();
+    let tree = api::parse("a\n", &ParseOptions::default()).unwrap();
     assert!(matches!(
         writes_with(&tree, read),
         Err(api::Error::Layout { .. })
@@ -41,8 +41,8 @@ fn a_patch_is_a_list_and_its_wire_form_is_unchanged() {
     let refused = JsonPatch::from_value(json!({"op": "remove"})).unwrap_err();
     assert!(matches!(&refused, api::Error::Patch { path, .. } if path.is_empty()));
     assert!(JsonPatch::from_json("1").is_err());
-    let a = api::parse("a\n", &Options::default()).unwrap();
-    let b = api::parse("b\n", &Options::default()).unwrap();
+    let a = api::parse("a\n", &ParseOptions::default()).unwrap();
+    let b = api::parse("b\n", &ParseOptions::default()).unwrap();
     let patch = api::diff_tree(&a, &b).unwrap();
     assert!(!patch.is_empty());
     assert!(api::diff_tree(&a, &a).unwrap().is_empty());

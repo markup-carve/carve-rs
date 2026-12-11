@@ -1,9 +1,9 @@
 //! carve-rs#5196: a cell a continuation row forms is a header only when the rest of its row is,
 //! read after span resolution (C2-B-173, C2-B-176, C2-B-184).
-use carve::api::{self, Options};
+use carve::api::{self, RenderOptions};
 
 fn html(source: &str) -> String {
-    api::render(source, &Options::default()).unwrap()
+    api::render(source, &RenderOptions::default()).unwrap()
 }
 
 #[test]

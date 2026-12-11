@@ -2,12 +2,12 @@
 //! budget where its text is written, and past the budget writes its key. CC-3524 is copied until the spec pin
 //! reaches it.
 
-use carve::api::{self, Options, Profile};
+use carve::api::{self, Profile, RenderOptions};
 use carve::snippet::{Limits, with_limits};
 
 fn render(body: &str, profile: Profile, limit: usize) -> (String, usize) {
     let src = format!("{{#h}}\n= ABC\n\n{body}\n");
-    let mut opts = Options::default();
+    let mut opts = RenderOptions::default();
     opts.profile = profile;
     let lowered = Limits {
         derived: Some(limit),

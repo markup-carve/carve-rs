@@ -1,7 +1,7 @@
 //! carve-rs#4651: a braced form a repair round gave a pair while an earlier pair read on over it is taken out
 //! once that earlier pair takes its own braced form (C2-W-069, C2-W-125). The expected bytes are carve-js's.
 
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, ParseOptions, WriteOptions};
 
 fn check(source: &str, expected: &str) {
     let carve = Carve::new();
@@ -10,7 +10,7 @@ fn check(source: &str, expected: &str) {
         .format(source, &carve::api::FormatOptions::default())
         .unwrap();
     assert_eq!(written, expected, "{source:?}");
-    let tree = carve.parse(source, &Options::default()).unwrap();
+    let tree = carve.parse(source, &ParseOptions::default()).unwrap();
     assert_eq!(
         carve.write(&tree, &options).unwrap(),
         expected,

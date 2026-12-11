@@ -1,5 +1,5 @@
 use carve::api::incremental::{TextChange, parse_snapshot_with_prior_tree, reparse};
-use carve::api::{self, Carve, Options, WriteOptions};
+use carve::api::{self, Carve, ParseOptions, RenderOptions, WriteOptions};
 use serde_json::{Value, json};
 
 fn declared(children: &Value) -> Value {
@@ -93,7 +93,7 @@ fn retired_identity_declaration_is_refused_at_any_version() {
 #[test]
 fn edited_text_does_not_keep_its_host_id() {
     let source = "First.";
-    let parsed = api::parse(source, &Options::default()).unwrap();
+    let parsed = api::parse(source, &ParseOptions::default()).unwrap();
     let mut prior: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
     prior["children"][0]["children"][0]["id"] = json!("text");
     let prior = api::decode_tree(&prior.to_string(), &api::TreeReadOptions::default()).unwrap();
@@ -148,7 +148,7 @@ fn host_id_has_no_html_or_writer_output_or_loss() {
         &api::TreeReadOptions::default(),
     )
     .unwrap();
-    let plain = api::parse("First.", &Options::default()).unwrap();
+    let plain = api::parse("First.", &ParseOptions::default()).unwrap();
     let carve = Carve::new();
     let tagged = carve
         .write_with_diagnostics(&tree, &WriteOptions::default())
@@ -159,15 +159,15 @@ fn host_id_has_no_html_or_writer_output_or_loss() {
     assert_eq!(tagged.source, ordinary.source);
     assert!(tagged.diagnostics.is_empty(), "{:?}", tagged.diagnostics);
     assert_eq!(
-        api::render_tree(&tree, &Options::default()).unwrap(),
-        api::render_tree(&plain, &Options::default()).unwrap()
+        api::render_tree(&tree, &RenderOptions::default()).unwrap(),
+        api::render_tree(&plain, &RenderOptions::default()).unwrap()
     );
 }
 
 #[test]
 fn editor_carries_host_id_past_sibling_insertion() {
     let source = "First.\n\nSecond.";
-    let parsed = api::parse(source, &Options::default()).unwrap();
+    let parsed = api::parse(source, &ParseOptions::default()).unwrap();
     let mut prior: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
     prior["children"][1]["id"] = json!("second");
     let prior = api::decode_tree(&prior.to_string(), &api::TreeReadOptions::default()).unwrap();
@@ -181,7 +181,7 @@ fn editor_carries_host_id_past_sibling_insertion() {
 #[test]
 fn deleting_a_paragraph_keeps_the_survivors_host_id() {
     let source = "First.\n\nSecond.";
-    let parsed = api::parse(source, &Options::default()).unwrap();
+    let parsed = api::parse(source, &ParseOptions::default()).unwrap();
     let mut prior: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
     prior["children"][0]["id"] = json!("first");
     prior["children"][1]["id"] = json!("second");
@@ -201,7 +201,7 @@ fn edited_identity(
     insert: &str,
     new_path: &str,
 ) -> Value {
-    let parsed = api::parse(source, &Options::default()).unwrap();
+    let parsed = api::parse(source, &ParseOptions::default()).unwrap();
     let mut prior: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
     prior.pointer_mut(path).unwrap()["id"] = json!(id);
     let prior = api::decode_tree(&prior.to_string(), &api::TreeReadOptions::default()).unwrap();

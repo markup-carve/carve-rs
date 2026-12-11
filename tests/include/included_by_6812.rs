@@ -182,7 +182,7 @@ fn a_heading_clamp_carries_the_include_that_shifted_it() {
 #[test]
 fn an_export_loss_in_an_included_file_carries_the_chain() {
     let options = {
-        let mut value = api::Options::default();
+        let mut value = api::RenderOptions::default();
         value.includes = Some(includes(
             &[
                 ("n.crv", "{{ m.crv }}\n"),
@@ -192,7 +192,7 @@ fn an_export_loss_in_an_included_file_carries_the_chain() {
         ));
         value
     };
-    let tree = api::parse("top\n\n{{ n.crv }}\n", &options).unwrap();
+    let tree = api::parse("top\n\n{{ n.crv }}\n", &options.parse_options()).unwrap();
     let written =
         carve::export::to_markdown(&tree, &carve::export::ExportOptions::default()).unwrap();
     let entry = written

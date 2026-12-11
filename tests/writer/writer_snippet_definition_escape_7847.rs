@@ -58,7 +58,7 @@ fn definition_text_takes_the_paragraph_escape() {
 #[test]
 fn definition_value_keeps_its_leading_blanks() {
     let read = Carve::new()
-        .parse("{$v}:   a\n", &carve::api::Options::default())
+        .parse("{$v}:   a\n", &carve::api::ParseOptions::default())
         .unwrap();
     let json = carve::api::encode_tree(&read);
     assert!(json.contains(r#""value":"  a""#), "{json}");

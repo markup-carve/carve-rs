@@ -30,11 +30,11 @@ pub(super) fn uses<'a>(doc: &'a crate::ast::Document<'a>) -> HashSet<(Option<Str
     let mut diagnostics = Vec::new();
     let _guard = crate::expand_tree(
         &mut copy,
-        &crate::Options::default(),
+        &crate::RenderOptions::default(),
         &arena,
         &mut diagnostics,
     );
-    let files = crate::resolve_tree_unflattened(&mut copy, &crate::Options::default(), &arena);
+    let files = crate::resolve_tree_unflattened(&mut copy, &crate::RenderOptions::default(), &arena);
     let order = crate::resolve::order::Order::build_with(&copy, files.as_ref());
     order
         .notes

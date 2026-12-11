@@ -1,9 +1,9 @@
-use carve::api::{self, Options, json::call};
+use carve::api::{self, ParseOptions, RenderOptions, json::call};
 use carve::export::{self, ExportOptions};
 use serde_json::{Value, json};
 
 fn markdown(source: &str) -> String {
-    let tree = api::parse(source, &Options::default()).unwrap();
+    let tree = api::parse(source, &ParseOptions::default()).unwrap();
     export::to_markdown(&tree, &ExportOptions::default())
         .unwrap()
         .output
@@ -32,8 +32,8 @@ fn table_shaped_paragraph_text_stays_a_paragraph() {
         .unwrap();
         let imported = response["ok"]["source"].as_str().unwrap();
         assert_eq!(
-            api::render(imported, &Options::default()).unwrap(),
-            api::render(source, &Options::default()).unwrap(),
+            api::render(imported, &RenderOptions::default()).unwrap(),
+            api::render(source, &RenderOptions::default()).unwrap(),
             "{source:?}"
         );
     }

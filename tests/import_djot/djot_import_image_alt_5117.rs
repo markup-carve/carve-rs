@@ -1,5 +1,5 @@
 //! carve-rs#5117: the image alt keeps authored punctuation.
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 
 #[test]
 fn image_alt_keeps_dashes_and_ellipsis() {
@@ -12,7 +12,8 @@ fn image_alt_keeps_dashes_and_ellipsis() {
         .unwrap();
     assert_eq!(result.source, "![a -- b...](x.png)\n");
     assert_eq!(
-        host.render_tree(&result.tree, &Options::default()).unwrap(),
+        host.render_tree(&result.tree, &RenderOptions::default())
+            .unwrap(),
         "<img src=\"x.png\" alt=\"a -- b...\">"
     );
 }

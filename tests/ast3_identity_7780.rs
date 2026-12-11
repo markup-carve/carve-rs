@@ -1,4 +1,4 @@
-use carve::api::{self, MigrateOptions, Options, WriteOptions};
+use carve::api::{self, MigrateOptions, ParseOptions, WriteOptions};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -34,7 +34,7 @@ fn migrates_identity_to_core_id_and_is_idempotent() {
 #[test]
 fn strict_reader_and_distinct_authored_id() {
     assert!(api::decode_tree(&original().to_string(), &api::TreeReadOptions::default()).is_err());
-    let parsed = api::parse("First.\n", &Options::default()).expect("AST 3 case");
+    let parsed = api::parse("First.\n", &ParseOptions::default()).expect("AST 3 case");
     let value: Value = serde_json::from_str(&api::encode_tree(&parsed)).expect("AST 3 case");
     assert_eq!(value["astVersion"], "3.0");
     assert!(value["children"][0].get("id").is_none());

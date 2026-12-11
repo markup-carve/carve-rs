@@ -1,4 +1,4 @@
-use super::{Carve, Options, parse};
+use super::{Carve, ParseOptions, parse};
 use serde_json::Value;
 
 fn inputs() -> Vec<String> {
@@ -69,7 +69,7 @@ fn the_tree_walk_agrees_with_the_wire_form_scan() {
     let hosts = hosts();
     let mut checked = 0;
     for input in inputs() {
-        let Ok(tree) = parse(input.as_str(), &Options::default()) else {
+        let Ok(tree) = parse(input.as_str(), &ParseOptions::default()) else {
             continue;
         };
         for host in &hosts {

@@ -32,7 +32,7 @@ fn writes_a_divergent_id_above_the_heading_and_renders_it_as_the_anchor() {
     let out = gfm("# Hello World\n", &["legacy-hello"]);
     assert_eq!(out, "{#legacy-hello}\n= Hello World\n");
     assert_eq!(
-        api::render(out.as_str(), &api::Options::default()).unwrap(),
+        api::render(out.as_str(), &api::RenderOptions::default()).unwrap(),
         "<section id=\"legacy-hello\">\n  <h1>Hello World</h1>\n</section>"
     );
 }

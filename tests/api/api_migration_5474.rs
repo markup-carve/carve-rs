@@ -1,5 +1,6 @@
 use carve::api::{
-    self, Carve, ImportFormat, ImportLimitOption, ImportOptions, Includes, MigrateOptions, Options,
+    self, Carve, ImportFormat, ImportLimitOption, ImportOptions, Includes, MigrateOptions,
+    ParseOptions, RenderOptions,
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -20,7 +21,7 @@ fn migration_returns_the_full_result_through_its_only_name() {
 
 #[test]
 fn parse_can_return_a_tree_without_positions() {
-    let mut options = Options::default();
+    let mut options = ParseOptions::default();
     let input = "= Title\n\n- first\n- second\n";
     let original = api::parse(input, &options).expect("valid API result");
     assert!(api::encode_tree(&original).contains("\"pos\""));
@@ -32,8 +33,8 @@ fn parse_can_return_a_tree_without_positions() {
         let tree = parsed.expect("valid API result");
         assert!(!api::encode_tree(&tree).contains("\"pos\""));
         assert_eq!(
-            api::render_tree(&tree, &Options::default()).expect("valid API result"),
-            api::render_tree(&original, &Options::default()).expect("valid API result")
+            api::render_tree(&tree, &RenderOptions::default()).expect("valid API result"),
+            api::render_tree(&original, &RenderOptions::default()).expect("valid API result")
         );
     }
     let diagnosed = api::parse_with_diagnostics(input, &options).expect("valid API result");
@@ -126,7 +127,7 @@ fn internal_formatting_keeps_positions_when_parse_returns_omit_them() {
     let expected = Carve::default()
         .format(input, &options)
         .expect("valid format");
-    let mut parse_options = Options::default();
+    let mut parse_options = ParseOptions::default();
     parse_options.positions = false;
     let parsed = Carve::default()
         .parse(input, &parse_options)
@@ -141,10 +142,8 @@ fn internal_formatting_keeps_positions_when_parse_returns_omit_them() {
 
 #[test]
 fn render_view_keeps_source_origins_when_parse_positions_are_off() {
-    let mut options = Options::default();
-    options.positions = false;
     let view = Carve::default()
-        .render_view("{$v}: X\n\n{{ $v }}\n", &options)
+        .render_view("{$v}: X\n\n{{ $v }}\n", &RenderOptions::default())
         .expect("valid render view");
     let view = serde_json::to_value(view).expect("serializable render view");
     assert_eq!(view["children"][1]["origin"]["use"]["startLine"], 3);
@@ -152,7 +151,7 @@ fn render_view_keeps_source_origins_when_parse_positions_are_off() {
 
 #[test]
 fn streaming_snapshots_omit_positions_on_both_parse_paths() {
-    let mut options = Options::default();
+    let mut options = api::StreamingOptions::default();
     options.positions = false;
     let mut session = api::StreamingSession::new(options.clone()).expect("valid session");
     let retained = session.append("abc\n\n").expect("valid append");
@@ -161,6 +160,8 @@ fn streaming_snapshots_omit_positions_on_both_parse_paths() {
         .append("{$v}: X\n\n{{ $v }}\n")
         .expect("valid append");
     assert!(!api::encode_tree(&full.tree).contains("\"pos\""));
-    let fresh = api::parse("abc\n\n{$v}: X\n\n{{ $v }}\n", &options).expect("valid parse");
+    let mut parse = ParseOptions::default();
+    parse.positions = false;
+    let fresh = api::parse("abc\n\n{$v}: X\n\n{{ $v }}\n", &parse).expect("valid parse");
     assert_eq!(api::encode_tree(&full.tree), api::encode_tree(&fresh));
 }

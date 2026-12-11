@@ -2,7 +2,7 @@
 //! display math line (C2-B-198), so only a single-line formula gets the role.
 use crate::common;
 
-use carve::Options;
+use carve::ParseOptions;
 use carve::api::{self, Carve, ImportFormat, ImportOptions};
 use common::parse_json;
 use serde_json::{Value, json};
@@ -50,9 +50,9 @@ fn display_math_with_a_line_break_stays_an_ordinary_paragraph() {
         let paragraph = &tree_json(&got.tree)["children"][0];
         assert_eq!(paragraph["type"], "paragraph", "{format:?} {input:?}");
         assert!(paragraph.get("role").is_none(), "{format:?} {input:?}");
-        let back = &tree_json(
-            &api::parse(got.source.as_str(), &Options::default()).expect("parse"),
-        )["children"][0];
+        let back =
+            &tree_json(&api::parse(got.source.as_str(), &ParseOptions::default()).expect("parse"))
+                ["children"][0];
         assert_eq!(
             back,
             &json!({

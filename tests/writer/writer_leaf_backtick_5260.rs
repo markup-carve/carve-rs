@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 fn tree(source: &str) -> Value {
     let mut tree: Value = serde_json::from_str(&carve::tree_json(
         source,
-        &carve::options::Options::default(),
+        &carve::options::RenderOptions::default(),
     ))
     .unwrap();
     strip_positions(&mut tree);

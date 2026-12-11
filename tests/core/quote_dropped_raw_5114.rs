@@ -1,14 +1,14 @@
 //! carve-rs#5114: a raw block of another format writes nothing (C2-H-054), so
 //! it does not push a quote's one paragraph out of the one-line form (C2-H-006).
 
-use carve::Options;
+use carve::RenderOptions;
 
 fn html(src: &str) -> String {
-    carve::render(src, &Options::default())
+    carve::render(src, &RenderOptions::default())
 }
 
 fn raw_losses(src: &str) -> Vec<String> {
-    carve::render_with_diagnostics(src, &Options::default())
+    carve::render_with_diagnostics(src, &RenderOptions::default())
         .diagnostics
         .iter()
         .filter(|d| d.code.starts_with("raw-format"))

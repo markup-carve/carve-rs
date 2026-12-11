@@ -1,10 +1,10 @@
 //! C2-H-165, C2-H-078, C2-H-143: degraded smart punctuation is its source with smart typography off (carve#7177).
 
-use carve::api::{self, Options, Profile};
+use carve::api::{self, Profile, RenderOptions};
 
 fn render(smart_typography: bool) -> (String, usize) {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.profile = Profile::Comment;
         value.smart_typography = smart_typography;
         value

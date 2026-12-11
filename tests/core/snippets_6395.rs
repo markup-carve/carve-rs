@@ -218,7 +218,7 @@ fn a_host_with_an_extension_expands_uses() {
         })
     })
     .expect("registered");
-    let opts = carve::options::Options::default();
+    let opts = carve::options::RenderOptions::default();
     let out = host
         .render_with_diagnostics("{$v}: X\n\nA {{ $v }} {{ $w }}\n", &opts)
         .expect("rendered");

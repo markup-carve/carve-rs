@@ -8,7 +8,7 @@ use carve::api::extensions::{
     self, Bundle, CodeGroupMode, CodeGroupOptions, DiagramBuilder, FencedRenderOptions,
     Highlighter, MathBlockOptions, MathBuilder, PresetBuilders, PresetOptions, Tag,
 };
-use carve::api::{self, Carve, Mode, Options, WriteOptions};
+use carve::api::{self, Carve, Mode, ParseOptions, RenderOptions, WriteOptions};
 use serde_json::Value;
 
 fn host(bundle: Bundle) -> Carve {
@@ -19,7 +19,7 @@ fn host(bundle: Bundle) -> Carve {
 
 fn html_in(source: &str, bundle: Bundle, mode: Mode) -> String {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.mode = mode;
         value
     };
@@ -32,7 +32,7 @@ fn html(source: &str, bundle: Bundle) -> String {
 
 fn codes(source: &str, bundle: Bundle, mode: Mode) -> Vec<String> {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.mode = mode;
         value
     };
@@ -46,7 +46,7 @@ fn codes(source: &str, bundle: Bundle, mode: Mode) -> Vec<String> {
 }
 
 fn core(source: &str) -> String {
-    api::render(source, &Options::default()).unwrap()
+    api::render(source, &RenderOptions::default()).unwrap()
 }
 
 fn fenced(language: &[&str]) -> FencedRenderOptions {
@@ -270,7 +270,7 @@ fn c2_x_014_a_second_claim_of_one_word_fails_at_registration() {
 fn c2_x_022_c2_x_024_the_claim_carries_fallback_and_source() {
     let carve = host(extensions::d2(preset()));
     let tree = carve
-        .parse("{#c1}\n```d2\na\n```", &Options::default())
+        .parse("{#c1}\n```d2\na\n```", &ParseOptions::default())
         .unwrap();
     let doc: Value = serde_json::from_str(&api::encode_tree(&tree)).unwrap();
     let node = &doc["children"][0];
@@ -300,7 +300,7 @@ fn c2_x_022_c2_x_024_the_claim_carries_fallback_and_source() {
 fn c2_x_027_the_fence_is_written_back() {
     let src = "{#c1 .x}\n```mermaid\ngraph TD; A-->B\n```\n";
     let carve = host(extensions::mermaid(preset()));
-    let tree = carve.parse(src, &Options::default()).unwrap();
+    let tree = carve.parse(src, &ParseOptions::default()).unwrap();
     assert_eq!(carve.write(&tree, &WriteOptions::default()).unwrap(), src);
 }
 
@@ -539,8 +539,8 @@ fn code_group_keeps_author_attributes_and_an_authored_name() {
 
 #[test]
 fn code_group_name_from_labels_or_options() {
-    let mut opts = Options::default();
-    opts.labels.insert("codeGroup".into(), "Beispiele".into());
+    let mut opts = RenderOptions::default();
+    opts.labels.code_group = "Beispiele".into();
     let out = host(group(CodeGroupOptions::default()))
         .render(GROUP, &opts)
         .unwrap();
@@ -613,7 +613,7 @@ fn code_group_fallback_and_write_back() {
         format!("{}\n{}", pre("js", "npm i"), pre("sh", "yarn add"))
     );
     let carve = host(only());
-    let tree = carve.parse(GROUP, &Options::default()).unwrap();
+    let tree = carve.parse(GROUP, &ParseOptions::default()).unwrap();
     assert_eq!(carve.write(&tree, &WriteOptions::default()).unwrap(), GROUP);
 }
 
@@ -850,13 +850,15 @@ fn static_fallback_and_build_output_keep_the_quoted_title() {
 fn quoted_fence_title_survives_the_tree_render_path() {
     // carve#7230
     let host = host(extensions::mermaid(preset()));
-    let opts = Options::default();
+    let opts = RenderOptions::default();
     for source in [
         "```mermaid \"Arch\"\ngraph TD; A-->B\n```",
         "{data-n=1 TITLE=\"Mine & yours\"}\n```mermaid \"Arch\"\na\n```",
         "```mermaid \"A & B\"\na\n```",
     ] {
-        let parsed = host.parse_with_diagnostics(source, &opts).unwrap();
+        let parsed = host
+            .parse_with_diagnostics(source, &opts.parse_options())
+            .unwrap();
         let tree = host
             .render_tree_with_diagnostics(&parsed.tree, &opts)
             .unwrap();

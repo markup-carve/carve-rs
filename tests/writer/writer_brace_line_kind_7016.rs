@@ -1,6 +1,6 @@
 //! C2-W-088: a consumed attribute line reports the brace line kind for its whole paragraph.
 
-use carve::api::{Carve, FormatOptions, Options};
+use carve::api::{Carve, FormatOptions, ParseOptions};
 use serde_json::Value;
 
 fn shape(source: &str) -> Value {
@@ -16,7 +16,9 @@ fn shape(source: &str) -> Value {
             _ => {}
         }
     }
-    let tree = Carve::new().parse(source, &Options::default()).unwrap();
+    let tree = Carve::new()
+        .parse(source, &ParseOptions::default())
+        .unwrap();
     let mut value: Value = serde_json::from_str(&carve::api::encode_tree(&tree)).unwrap();
     strip(&mut value);
     value

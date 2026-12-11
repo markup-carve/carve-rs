@@ -1,11 +1,11 @@
 //! Port of carve-js#6032 (carve#7244): opt-in Markdown container carriers.
 
-use carve::api::{self, Options, json::call};
+use carve::api::{self, ParseOptions, RenderOptions, json::call};
 use carve::export::{self, ExportOptions};
 use serde_json::{Value, json};
 
 fn export(source: &str, roundtrip: bool) -> (String, Vec<String>) {
-    let tree = api::parse(source, &Options::default()).unwrap();
+    let tree = api::parse(source, &ParseOptions::default()).unwrap();
     let options = {
         let mut value = ExportOptions::default();
         value.roundtrip = Some(roundtrip);
@@ -37,7 +37,7 @@ fn reimport(source: &str) -> String {
 }
 
 fn render(source: &str) -> String {
-    api::render(source, &Options::default()).unwrap()
+    api::render(source, &RenderOptions::default()).unwrap()
 }
 
 #[test]
@@ -165,7 +165,7 @@ fn carries_1000_varied_admonitions_through_gfm_import() {
 
 #[test]
 fn only_the_markdown_export_reads_roundtrip() {
-    let tree = api::parse("::: note\nBody.\n:::\n", &Options::default()).unwrap();
+    let tree = api::parse("::: note\nBody.\n:::\n", &ParseOptions::default()).unwrap();
     let options = {
         let mut value = ExportOptions::default();
         value.roundtrip = Some(true);

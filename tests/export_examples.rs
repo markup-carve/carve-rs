@@ -4,7 +4,7 @@
 #[path = "support/holds.rs"]
 mod holds;
 
-use carve::api::{self, Carve, Error, Options, UrlPolicy, WriteOptions, Writer, Written};
+use carve::api::{self, Carve, Error, ParseOptions, UrlPolicy, WriteOptions, Writer, WriterResult};
 use carve::export::{self, ExportOptions, ExportWriter, Target};
 use holds::{Gate, Holds};
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use std::sync::Arc;
 const ESC: &str = "\x1b";
 
 fn tree(source: &str) -> api::Tree {
-    api::parse(source, &Options::default()).unwrap()
+    api::parse(source, &ParseOptions::default()).unwrap()
 }
 
 fn md(source: &str) -> String {
@@ -56,7 +56,7 @@ fn codes(written: &export::Exported) -> Vec<&str> {
         .collect()
 }
 
-fn same(written: &Written, exported: &export::Exported) {
+fn same(written: &WriterResult, exported: &export::Exported) {
     assert_eq!(written.output, exported.output);
     assert_eq!(written.diagnostics, exported.diagnostics);
 }
@@ -156,7 +156,7 @@ fn the_registry_holds_the_exports_under_their_reserved_targets() {
         &host.write_to("ansi", &t, &opts).unwrap(),
         &export::to_ansi(&t, &opts).unwrap(),
     );
-    let names: Vec<&str> = export::EXPORT_TARGETS.iter().map(|t| t.name()).collect();
+    let names: Vec<&str> = export::EXPORT_TARGETS.iter().map(|t| t.as_str()).collect();
     assert_eq!(names, ["markdown", "plain", "ansi"]);
     let mut other = Carve::new();
     let taken = other

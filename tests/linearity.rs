@@ -13,7 +13,7 @@ static SERIAL: Mutex<()> = Mutex::new(());
 const FLOOR: Duration = Duration::from_millis(4);
 
 fn time_of(src: &str) -> Duration {
-    let opts = carve::Options::default();
+    let opts = carve::RenderOptions::default();
     (0..7)
         .map(|_| {
             let t = Instant::now();

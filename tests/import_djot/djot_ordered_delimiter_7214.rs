@@ -1,11 +1,13 @@
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 
 fn imported(input: &str) -> (String, String) {
     let host = Carve::new();
     let result = host
         .import_document(input, &ImportOptions::new(ImportFormat::Djot))
         .unwrap();
-    let html = host.render_tree(&result.tree, &Options::default()).unwrap();
+    let html = host
+        .render_tree(&result.tree, &RenderOptions::default())
+        .unwrap();
     (result.source, html)
 }
 

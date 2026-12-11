@@ -1,14 +1,14 @@
 //! The first opt-in source-layout slice for plain one-line ATX headings.
 
 use carve::api;
-use carve::options::Options;
+use carve::options::RenderOptions;
 use serde_json::{Value, json};
 
 #[test]
 fn a_heading_returns_the_same_tree_and_a_version_two_sidecar() {
-    let opts = Options::default();
-    let parsed = api::parse_with_layout("# Title", &opts).unwrap();
-    let ordinary = api::parse("# Title", &opts).unwrap();
+    let opts = RenderOptions::default();
+    let parsed = api::parse_with_layout("# Title", &opts.parse_options()).unwrap();
+    let ordinary = api::parse("# Title", &opts.parse_options()).unwrap();
     assert_eq!(api::encode_tree(&parsed.tree), api::encode_tree(&ordinary));
     assert_eq!(parsed.diagnostics, Vec::<api::Entry>::new());
     assert_eq!(parsed.suppressed_diagnostics, 0);

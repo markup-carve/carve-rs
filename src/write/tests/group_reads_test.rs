@@ -8,8 +8,8 @@ fn read_chars(shape: &str, n: usize) -> (usize, usize) {
         let _ = write!(src, "{shape} w{i}\n\n");
     }
     let arena = crate::Arena::for_input(&src);
-    let doc =
-        crate::parse_resolved_in(&src, &crate::Options::default(), &arena).unwrap_or_default();
+    let doc = crate::parse_resolved_in(&src, &crate::RenderOptions::default(), &arena)
+        .unwrap_or_default();
     let pool = Pool::new();
     let before = READ_CHARS.with(std::cell::Cell::get);
     let (out, losses) = format_view(V::Doc(&doc), &pool, Some(&src), &Settings::default());

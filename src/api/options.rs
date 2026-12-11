@@ -1,7 +1,7 @@
 //! Option validation (C2-H-137): option values from JSON, as the JSON
 //! boundary and the bindings pass them, and the lint options (C2-W-109).
 
-use super::{DiagnosticCode, Error, FormatOptions, LintOptions, Options, WriteOptions};
+use super::{DiagnosticCode, Error, FormatOptions, LintOptions, RenderOptions, WriteOptions};
 use crate::options::{HeadingIds, Mode, Profile, Social, SoftBreak, UrlPolicy};
 use serde_json::{Map, Value};
 use std::sync::OnceLock;
@@ -107,7 +107,7 @@ pub(crate) fn check_loss_codes(codes: &[DiagnosticCode]) -> Result<(), Error> {
 #[derive(Debug, Clone, Default)]
 #[allow(clippy::struct_excessive_bools)] // independent call options
 pub(crate) struct CallOptions {
-    pub options: Options,
+    pub options: RenderOptions,
     pub lint: LintOptions,
     pub write: WriteOptions,
     pub format: FormatOptions,
@@ -155,7 +155,7 @@ pub(crate) fn export_from_json(
     if value.and_then(|v| v.get("idPrefix")).is_some() {
         return Err(Error::unread_option(
             "idPrefix",
-            format!("the {} export does not read it", target.name()),
+            format!("the {} export does not read it", target.as_str()),
         ));
     }
     if target != crate::export::Target::Markdown
@@ -163,7 +163,7 @@ pub(crate) fn export_from_json(
     {
         return Err(Error::unread_option(
             "headingShift",
-            format!("the {} export does not read it", target.name()),
+            format!("the {} export does not read it", target.as_str()),
         ));
     }
     from_json_in(call, &["export-markdown", "format", "render"], value)
@@ -272,8 +272,9 @@ fn valid_id_prefix(value: &str) -> Result<(), Error> {
     }
 }
 
-pub(crate) fn validate_render_options(opts: &Options) -> Result<(), Error> {
+pub(crate) fn validate_render_options(opts: &RenderOptions) -> Result<(), Error> {
     valid_id_prefix(&opts.id_prefix)?;
+    opts.labels.check()?;
     check_loss_codes(&opts.allow_losses)
 }
 
@@ -343,7 +344,7 @@ fn set(out: &mut CallOptions, name: &str, v: &Value) -> Result<(), Error> {
             structure(&mut out.options, name, v)
         }
         "adapter" => {
-            out.adapter = enum_value(name, v, super::ImportAdapter::from_name)?;
+            out.adapter = enum_value(name, v, |s: &str| s.parse::<super::ImportAdapter>().ok())?;
             Ok(())
         }
         "headingShift" => {
@@ -354,12 +355,14 @@ fn set(out: &mut CallOptions, name: &str, v: &Value) -> Result<(), Error> {
     }
 }
 
-fn enumerated(o: &mut Options, name: &str, v: &Value) -> Result<(), Error> {
+fn enumerated(o: &mut RenderOptions, name: &str, v: &Value) -> Result<(), Error> {
     match name {
-        "headingIds" => o.heading_ids = enum_value(name, v, HeadingIds::from_name)?,
+        "headingIds" => {
+            o.heading_ids = enum_value(name, v, |s: &str| s.parse::<HeadingIds>().ok())?;
+        }
         "mode" => o.mode = enum_value(name, v, mode)?,
-        "profile" => o.profile = enum_value(name, v, Profile::from_name)?,
-        "softBreak" => o.soft_break = enum_value(name, v, SoftBreak::from_name)?,
+        "profile" => o.profile = enum_value(name, v, |s: &str| s.parse::<Profile>().ok())?,
+        "softBreak" => o.soft_break = enum_value(name, v, |s: &str| s.parse::<SoftBreak>().ok())?,
         "allowLosses" => o.allow_losses = loss_codes(v)?,
         "maxLosses" => {
             o.max_losses = v
@@ -390,7 +393,7 @@ fn count_up_to(name: &str, v: &Value) -> Result<u8, Error> {
         .ok_or_else(|| Error::option(name, format!("the value is not a count from 0 to {max}")))
 }
 
-fn structure(o: &mut Options, name: &str, v: &Value) -> Result<(), Error> {
+fn structure(o: &mut RenderOptions, name: &str, v: &Value) -> Result<(), Error> {
     match name {
         "labels" => labels(o, v)?,
         "symbols" => o.symbols = string_map(name, v)?.into_iter().collect(),
@@ -489,7 +492,7 @@ fn lint_option(lint: &mut LintOptions, name: &str, v: &Value) -> Result<(), Erro
             .into_iter()
             .map(|(id, setting)| {
                 check_rule_id(&id)?;
-                match crate::lint::RuleSetting::from_name(&setting) {
+                match setting.parse::<crate::lint::RuleSetting>().ok() {
                     Some(setting) => Ok((id, setting)),
                     None => Err(Error::option(
                         "rules",
@@ -502,7 +505,8 @@ fn lint_option(lint: &mut LintOptions, name: &str, v: &Value) -> Result<(), Erro
         lint.platforms = string_list(name, v)?
             .into_iter()
             .map(|p| {
-                crate::lint::Platform::from_name(&p)
+                p.parse::<crate::lint::Platform>()
+                    .ok()
                     .ok_or_else(|| Error::option("platforms", format!("unknown platform {p}")))
             })
             .collect::<Result<_, Error>>()?;
@@ -561,16 +565,9 @@ fn string_list(name: &str, v: &Value) -> Result<Vec<String>, Error> {
 
 /// C2-H-125: a key left out keeps its English default; an unknown core key is
 /// refused. A qualified key (`carve.spoilerBlock`) belongs to its extension.
-fn labels(o: &mut Options, v: &Value) -> Result<(), Error> {
+fn labels(o: &mut RenderOptions, v: &Value) -> Result<(), Error> {
     for (k, text) in string_map("labels", v)? {
-        if !k.contains('.')
-            && !crate::tables::DEFAULT_LABELS
-                .iter()
-                .any(|(key, _)| *key == k)
-        {
-            return Err(Error::option("labels", format!("unknown label key {k}")));
-        }
-        o.labels.insert(k, text);
+        o.labels.set(&k, text)?;
     }
     Ok(())
 }

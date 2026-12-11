@@ -1,6 +1,6 @@
 //! A consumed glued attribute line reports one brace line kind for its paragraph.
 
-use carve::api::{Carve, FormatOptions, Options};
+use carve::api::{Carve, FormatOptions, ParseOptions};
 use serde_json::Value;
 use std::fmt::Write as _;
 
@@ -17,7 +17,9 @@ fn shape(source: &str) -> Value {
             _ => {}
         }
     }
-    let tree = Carve::new().parse(source, &Options::default()).unwrap();
+    let tree = Carve::new()
+        .parse(source, &ParseOptions::default())
+        .unwrap();
     let mut value: Value = serde_json::from_str(&carve::api::encode_tree(&tree)).unwrap();
     strip(&mut value);
     value

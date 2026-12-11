@@ -7,7 +7,7 @@ use crate::common;
 use crate::holds;
 
 use carve::include::{Cause, Includes, Request};
-use carve::options::{HeadingIds, Options, Profile, SoftBreak, UrlPolicy};
+use carve::options::{HeadingIds, Profile, RenderOptions, SoftBreak, UrlPolicy};
 use common::{parse_json, sorted};
 use holds::Gate;
 use serde_json::Value;
@@ -83,25 +83,36 @@ fn lint_channel() -> BTreeMap<String, String> {
         .collect()
 }
 
+fn set_labels(labels: &mut carve::api::Labels, v: &Value) {
+    for (key, value) in v.as_object().into_iter().flatten() {
+        if let Some(text) = value.as_str() {
+            labels.set(key, text).expect("label key");
+        }
+    }
+}
+
 /// The options of an entry, by the names of `data/options.json`.
 #[must_use]
-pub fn options(v: &Value, files: Option<&Value>) -> Options {
-    let mut o = Options::default();
-    o.labels.extend(
-        v["labels"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter_map(|(key, value)| value.as_str().map(|text| (key.clone(), text.to_string()))),
-    );
+pub fn options(v: &Value, files: Option<&Value>) -> RenderOptions {
+    let mut o = RenderOptions::default();
+    set_labels(&mut o.labels, &v["labels"]);
     o.xref_display = v["xrefDisplay"].as_bool().unwrap_or(false);
-    if let Some(h) = v["headingIds"].as_str().and_then(HeadingIds::from_name) {
+    if let Some(h) = v["headingIds"]
+        .as_str()
+        .and_then(|s: &str| s.parse::<HeadingIds>().ok())
+    {
         o.heading_ids = h;
     }
-    if let Some(p) = v["profile"].as_str().and_then(Profile::from_name) {
+    if let Some(p) = v["profile"]
+        .as_str()
+        .and_then(|s: &str| s.parse::<Profile>().ok())
+    {
         o.profile = p;
     }
-    if let Some(s) = v["softBreak"].as_str().and_then(SoftBreak::from_name) {
+    if let Some(s) = v["softBreak"]
+        .as_str()
+        .and_then(|s: &str| s.parse::<SoftBreak>().ok())
+    {
         o.soft_break = s;
     }
     if let Some(codes) = v["allowLosses"].as_array() {
@@ -682,7 +693,7 @@ fn c2_a_tree_gate_fixtures() {
 #[test]
 fn c2_l_023_examples_267_and_268_have_equal_trees() {
     let tree = |s: &str| {
-        let mut v = parse_json(&carve::tree_json(s, &Options::default()));
+        let mut v = parse_json(&carve::tree_json(s, &RenderOptions::default()));
         without_pos(&mut v);
         v.as_object_mut().map(|m| m.remove("srcByteLength"));
         sorted(&v)

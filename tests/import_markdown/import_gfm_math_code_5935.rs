@@ -2,7 +2,7 @@
 //! braced comment between them. Expected values are carve-js 9e3dce9e
 //! (`gfm-math-code-5935.test.ts`).
 
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 
 fn import(input: &str, format: ImportFormat) -> carve::api::Imported {
     Carve::new()
@@ -20,7 +20,7 @@ fn math_glued_to_a_code_span_keeps_both_nodes() {
         let result = import("$x$`c`\n", format);
         assert_eq!(result.source, "$`x`{%%}`c`\n");
         let html = Carve::new()
-            .render(&result.source, &Options::default())
+            .render(&result.source, &RenderOptions::default())
             .unwrap();
         assert_eq!(
             html,

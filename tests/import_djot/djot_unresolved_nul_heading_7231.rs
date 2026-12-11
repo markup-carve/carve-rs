@@ -1,7 +1,7 @@
 //! carve#7231: a Djot reference djot.js leaves unresolved stays literal when
 //! NUL replacement (C2-B-218) makes its key name a heading (C2-I-084).
 
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 
 fn import(source: &str) -> String {
     Carve::new()
@@ -15,7 +15,9 @@ fn a_shadowed_collapsed_reference_stays_text() {
     let source = import("# a\0\n\n[a\u{FFFD}][]");
     assert_eq!(source, "= a\u{FFFD}\n\n\\[a\u{FFFD}]\\[]\n");
     assert_eq!(
-        Carve::new().render(&source, &Options::default()).unwrap(),
+        Carve::new()
+            .render(&source, &RenderOptions::default())
+            .unwrap(),
         "<section id=\"a\u{FFFD}\">\n  <h1>a\u{FFFD}</h1>\n  <p>[a\u{FFFD}][]</p>\n</section>"
     );
 }

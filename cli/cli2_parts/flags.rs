@@ -452,7 +452,7 @@ fn report(path: &str, entries: &[Value]) -> Result<(), i32> {
         std::fs::write(path, content).map_err(|e| fail("output-unwritable", format!("{path}: {e}")))
     }
 }
-fn includes(path: &str, args: &Args, options: &mut Options) -> Result<(), i32> {
+fn includes(path: &str, args: &Args, options: &mut RenderOptions) -> Result<(), i32> {
     if !bool_value(args, "includes", true) {
         return Ok(());
     }
@@ -490,8 +490,8 @@ fn includes(path: &str, args: &Args, options: &mut Options) -> Result<(), i32> {
     options.includes = Some(inc);
     Ok(())
 }
-fn options(args: &Args, path: &str) -> Result<Options, i32> {
-    let mut result = Options::default();
+fn options(args: &Args, path: &str) -> Result<RenderOptions, i32> {
+    let mut result = RenderOptions::default();
     set_simple_options(args, &mut result)?;
     set_structure_options(args, &mut result)?;
     set_loss_options(args, &mut result)?;
@@ -504,7 +504,7 @@ fn options(args: &Args, path: &str) -> Result<Options, i32> {
     }
     Ok(result)
 }
-fn set_simple_options(args: &Args, options: &mut Options) -> Result<(), i32> {
+fn set_simple_options(args: &Args, options: &mut RenderOptions) -> Result<(), i32> {
     if let Some(prefix) = str_value(args, "id-prefix") {
         if !prefix
             .bytes()
@@ -525,14 +525,14 @@ fn set_simple_options(args: &Args, options: &mut Options) -> Result<(), i32> {
     options.strict_losses = false;
     if let Some(name) = str_value(args, "heading-ids") {
         options.heading_ids =
-            api::HeadingIds::from_name(name).ok_or_else(|| usage("bad heading ids"))?;
+            name.parse::<api::HeadingIds>().ok().ok_or_else(|| usage("bad heading ids"))?;
     }
     if let Some(name) = str_value(args, "profile") {
-        options.profile = api::Profile::from_name(name).ok_or_else(|| usage("bad profile"))?;
+        options.profile = name.parse::<api::Profile>().ok().ok_or_else(|| usage("bad profile"))?;
     }
     if let Some(name) = str_value(args, "soft-break") {
         options.soft_break =
-            api::SoftBreak::from_name(name).ok_or_else(|| usage("bad soft break"))?;
+            name.parse::<api::SoftBreak>().ok().ok_or_else(|| usage("bad soft break"))?;
     }
     if let Some(name) = str_value(args, "mode") {
         options.mode = if name == "static" {
@@ -543,9 +543,11 @@ fn set_simple_options(args: &Args, options: &mut Options) -> Result<(), i32> {
     }
     Ok(())
 }
-fn set_structure_options(args: &Args, options: &mut Options) -> Result<(), i32> {
+fn set_structure_options(args: &Args, options: &mut RenderOptions) -> Result<(), i32> {
     if let Some(value) = value(args, "labels") {
-        options.labels.extend(string_map(value)?);
+        for (key, text) in string_map(value)? {
+            options.labels.set(&key, text).map_err(usage)?;
+        }
     }
     if let Some(value) = value(args, "symbols") {
         options.symbols = string_map(value)?;
@@ -591,7 +593,7 @@ fn url_policy(value: &Value) -> Result<api::UrlPolicy, i32> {
     }
     Err(usage("bad url policy"))
 }
-fn set_loss_options(args: &Args, options: &mut Options) -> Result<(), i32> {
+fn set_loss_options(args: &Args, options: &mut RenderOptions) -> Result<(), i32> {
     if let Some(codes) = value(args, "allow-loss").and_then(Value::as_array) {
         let rules: Value =
             serde_json::from_str(include_str!("../../spec-data/lint-rules.json")).unwrap();
@@ -621,7 +623,7 @@ fn set_loss_options(args: &Args, options: &mut Options) -> Result<(), i32> {
 }
 /// C2-H-208, C2-H-209: `--heading-shift` up to the maximum of its option
 /// row, refused for the plain-text and ANSI exports.
-fn set_heading_shift(args: &Args, options: &mut Options) -> Result<(), i32> {
+fn set_heading_shift(args: &Args, options: &mut RenderOptions) -> Result<(), i32> {
     let Some(shift) = value(args, "heading-shift").and_then(Value::as_u64) else {
         return Ok(());
     };

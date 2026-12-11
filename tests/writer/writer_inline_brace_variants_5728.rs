@@ -2,7 +2,7 @@
 //! line takes its whole authored source (C2-W-088), a comparison does not realign across a line feed whose
 //! container prefix stands between the offsets, and a repair behind a reported opener stays in the bulk candidate.
 
-use carve::api::{Carve, FormatOptions, Options};
+use carve::api::{Carve, FormatOptions, ParseOptions};
 use serde_json::Value;
 
 fn shape(source: &str) -> Value {
@@ -18,7 +18,9 @@ fn shape(source: &str) -> Value {
             _ => {}
         }
     }
-    let tree = Carve::new().parse(source, &Options::default()).unwrap();
+    let tree = Carve::new()
+        .parse(source, &ParseOptions::default())
+        .unwrap();
     let mut value: Value = serde_json::from_str(&carve::api::encode_tree(&tree)).unwrap();
     strip(&mut value);
     value

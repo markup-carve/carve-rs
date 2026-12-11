@@ -1,7 +1,7 @@
 //! The lint's parse passes, and the parse product a prepared lint keeps from
 //! the one that gave the lint's parse record (carve-rs#5497).
 
-use super::{Arena, Options, parse_diagnostics, prepare, stamped_value};
+use super::{Arena, RenderOptions, parse_diagnostics, prepare, stamped_value};
 use crate::{ast, diagnostic, owned_str, resolve, tree_number, view};
 
 /// The parse product of one pass, kept beyond its arena: the owned tree, the
@@ -88,8 +88,8 @@ impl<'k> Keep<'k> {
 /// the parsed document instead of a `serde_json::Value` copy.
 pub(crate) fn with_lint_tree<R>(
     input: &str,
-    tree_opts: &Options,
-    opts: &Options,
+    tree_opts: &RenderOptions,
+    opts: &RenderOptions,
     same: bool,
     f: impl for<'t> FnOnce(Option<view::V<'t>>, &'t Arena) -> R,
 ) -> (R, Vec<diagnostic::Diagnostic>) {
@@ -99,8 +99,8 @@ pub(crate) fn with_lint_tree<R>(
 /// [`with_lint_tree`] that leaves the pass of the returned diagnostics in `keep`.
 pub(crate) fn with_lint_tree_keeping<R>(
     input: &str,
-    tree_opts: &Options,
-    opts: &Options,
+    tree_opts: &RenderOptions,
+    opts: &RenderOptions,
     same: bool,
     mut keep: Option<Keep<'_>>,
     f: impl for<'t> FnOnce(Option<view::V<'t>>, &'t Arena) -> R,
@@ -129,7 +129,7 @@ pub(crate) fn with_lint_tree_keeping<R>(
 /// [`parse_diagnostics`] that leaves its pass in `keep`.
 fn parse_diagnostics_keeping(
     input: &str,
-    opts: &Options,
+    opts: &RenderOptions,
     keep: Option<Keep<'_>>,
 ) -> Vec<diagnostic::Diagnostic> {
     let Some(mut keep) = keep else {
@@ -146,7 +146,7 @@ fn parse_diagnostics_keeping(
 /// [`parse_diagnostics`] under `opts`, with the expanded document handed to `f` as a view.
 pub(crate) fn with_expanded_tree<R>(
     input: &str,
-    opts: &Options,
+    opts: &RenderOptions,
     f: impl for<'t> FnOnce(Option<view::V<'t>>) -> R,
 ) -> (R, Vec<diagnostic::Diagnostic>) {
     with_expanded_tree_keeping(input, opts, None, f)
@@ -155,7 +155,7 @@ pub(crate) fn with_expanded_tree<R>(
 /// [`with_expanded_tree`] that leaves its pass in `keep`.
 pub(crate) fn with_expanded_tree_keeping<R>(
     input: &str,
-    opts: &Options,
+    opts: &RenderOptions,
     keep: Option<Keep<'_>>,
     f: impl for<'t> FnOnce(Option<view::V<'t>>) -> R,
 ) -> (R, Vec<diagnostic::Diagnostic>) {

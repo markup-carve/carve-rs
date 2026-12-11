@@ -15,7 +15,7 @@ use compare::Authored;
 use compare::{Source, compatible, equal, results_differ};
 use layout::indent_html;
 
-use super::{Carve, Error, Options, Tree};
+use super::{Carve, Error, RenderOptions, Tree};
 use finl_unicode::categories::{CharacterCategories, MajorCategory};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -46,7 +46,7 @@ struct Diff<'a> {
     /// Each side without its blocks but with its definitions, which every fragment renders with.
     old_base: Value,
     next_base: Value,
-    opts: &'a Options,
+    opts: &'a RenderOptions,
     old_tasks: profile::OldTasks,
     /// The whole-tree resolution the fragments of each side read.
     old_facts: Option<std::rc::Rc<crate::resolve::fragment::Facts>>,
@@ -63,7 +63,7 @@ struct Diff<'a> {
 /// # Errors
 ///
 /// Returns the same render or tree errors as [`super::render_tree`].
-pub fn render_diff(before: &Tree, after: &Tree, opts: &Options) -> Result<String, Error> {
+pub fn render_diff(before: &Tree, after: &Tree, opts: &RenderOptions) -> Result<String, Error> {
     Carve::new().render_diff(before, after, opts)
 }
 
@@ -77,7 +77,7 @@ impl Carve {
         &self,
         before: &Tree,
         after: &Tree,
-        opts: &Options,
+        opts: &RenderOptions,
     ) -> Result<String, Error> {
         let before_tree = expanded(before, opts)?;
         let after_tree = expanded(after, opts)?;
@@ -133,7 +133,7 @@ impl Carve {
 }
 
 /// The tree a render shows: its snippet uses expanded, as in carve-js `resolveDiffView`.
-fn expanded(tree: &Tree, opts: &Options) -> Result<Tree, Error> {
+fn expanded(tree: &Tree, opts: &RenderOptions) -> Result<Tree, Error> {
     Tree::from_owned(
         crate::expanded_owned(tree.document(), opts),
         tree.top.clone(),
@@ -522,7 +522,7 @@ fn inert(html: &str) -> String {
 }
 
 impl Diff<'_> {
-    fn old_options(&self) -> Options {
+    fn old_options(&self) -> RenderOptions {
         let mut options = self.opts.clone();
         options.raw_html = false;
         options.roundtrip = false;

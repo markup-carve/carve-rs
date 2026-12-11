@@ -1,4 +1,4 @@
-use carve::api::{Carve, FormatOptions, Options};
+use carve::api::{Carve, FormatOptions, ParseOptions};
 use serde_json::Value;
 
 // C2-W-088, C2-I-047: the backslash of a hard break lets the delimiter before it open, so it takes its kind's escape.
@@ -36,7 +36,7 @@ fn strip(v: &mut Value) {
 }
 
 fn write(carve: &Carve, input: &str) -> (String, Value) {
-    let tree = carve.parse(input, &Options::default()).unwrap();
+    let tree = carve.parse(input, &ParseOptions::default()).unwrap();
     let written = carve
         .format_with_diagnostics(input, &FormatOptions::default())
         .unwrap();

@@ -2,12 +2,12 @@
 //! its own position (C2-H-163, C2-H-165, C2-A-151); an `abbreviation_def` never
 //! is (C2-H-178).
 
-use carve::api::{self, Options, Profile};
+use carve::api::{self, Profile, RenderOptions};
 
 /// `(start offset, construct)` of each profile report.
 fn reports(input: &str, profile: Profile) -> Vec<(usize, String)> {
     let o = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.profile = profile;
         value
     };

@@ -1,10 +1,11 @@
 use carve::api::{
-    self, Error, Options, PreservationTarget, TableFeature, TablePreservationOptions,
+    self, Error, ParseOptions, PreservationTarget, RenderOptions, TableFeature,
+    TablePreservationOptions,
 };
 
 #[test]
 fn empty_document_is_incomplete_for_all_targets() {
-    let tree = api::parse("", &Options::default()).unwrap();
+    let tree = api::parse("", &ParseOptions::default()).unwrap();
     for target in [
         PreservationTarget::Html,
         PreservationTarget::Markdown,
@@ -23,7 +24,11 @@ fn empty_document_is_incomplete_for_all_targets() {
 
 #[test]
 fn basic_header_table_survives_html() {
-    let tree = api::parse("|= Name |= Qty |\n| Apples | 3 |\n", &Options::default()).unwrap();
+    let tree = api::parse(
+        "|= Name |= Qty |\n| Apples | 3 |\n",
+        &ParseOptions::default(),
+    )
+    .unwrap();
     let report = api::assess_table_preservation(
         &tree,
         PreservationTarget::Html,
@@ -37,7 +42,7 @@ fn basic_header_table_survives_html() {
         TablePreservationOptions::default(),
     )
     .unwrap();
-    let rendered = api::render_tree_with_diagnostics(&tree, &Options::default()).unwrap();
+    let rendered = api::render_tree_with_diagnostics(&tree, &RenderOptions::default()).unwrap();
     assert_eq!(combined.output, rendered.html);
     assert_eq!(combined.diagnostics, rendered.diagnostics);
     let from_source = api::render_with_table_preservation(
@@ -51,7 +56,11 @@ fn basic_header_table_survives_html() {
 
 #[test]
 fn strict_loss_refuses_even_with_zero_detail_cap() {
-    let tree = api::parse("|= Name |= Qty |\n| Apples | 3 |\n", &Options::default()).unwrap();
+    let tree = api::parse(
+        "|= Name |= Qty |\n| Apples | 3 |\n",
+        &ParseOptions::default(),
+    )
+    .unwrap();
     let mut options = TablePreservationOptions::default();
     options.max_diagnostics = 0;
     options.strict_preservation = true;
@@ -68,7 +77,11 @@ fn strict_loss_refuses_even_with_zero_detail_cap() {
 
 #[test]
 fn column_width_and_short_caption_follow_target_matrix() {
-    let parsed = api::parse("|= Name |= Qty |\n| Apples | 3 |\n", &Options::default()).unwrap();
+    let parsed = api::parse(
+        "|= Name |= Qty |\n| Apples | 3 |\n",
+        &ParseOptions::default(),
+    )
+    .unwrap();
     let mut value: serde_json::Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
     value["children"][0]["columns"][0]["width"] = serde_json::json!(0.25);
     value["children"][0]["caption"] = serde_json::json!({"type":"caption",
@@ -176,7 +189,7 @@ fn json_call_keeps_render_options_and_strict_report() {
 
 #[test]
 fn tables_inside_extension_slots_are_assessed() {
-    let parsed = api::parse("|= H |\n| x |\n", &Options::default()).unwrap();
+    let parsed = api::parse("|= H |\n| x |\n", &ParseOptions::default()).unwrap();
     let value: serde_json::Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
     let tree = serde_json::json!({
         "type": "document", "astVersion": "3.0",
@@ -242,7 +255,7 @@ fn json_combined_call_keeps_host_include_resolver() {
 #[test]
 fn combined_call_keeps_source_parse_diagnostics() {
     let source = "{broken\n";
-    let rendered = api::render_with_diagnostics(source, &Options::default()).unwrap();
+    let rendered = api::render_with_diagnostics(source, &RenderOptions::default()).unwrap();
     let combined = api::render_with_table_preservation(
         source,
         PreservationTarget::Html,
@@ -255,7 +268,7 @@ fn combined_call_keeps_source_parse_diagnostics() {
 
 #[test]
 fn plain_and_ansi_report_inherited_alignment() {
-    let parsed = api::parse("|= H |\n| x |\n", &Options::default()).unwrap();
+    let parsed = api::parse("|= H |\n| x |\n", &ParseOptions::default()).unwrap();
     let mut value: serde_json::Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
     value["children"][0]["columns"][0]["resolvedAlign"] = serde_json::json!("right");
     let tree = api::decode_tree(&value.to_string(), &api::TreeReadOptions::default()).unwrap();
@@ -274,8 +287,8 @@ fn plain_and_ansi_report_inherited_alignment() {
 
 #[test]
 fn restrictive_html_profile_reports_flattened_table() {
-    let tree = api::parse("|= H |\n| x |\n", &Options::default()).unwrap();
-    let mut html = Options::default();
+    let tree = api::parse("|= H |\n| x |\n", &ParseOptions::default()).unwrap();
+    let mut html = RenderOptions::default();
     html.profile = carve::options::Profile::Minimal;
     let mut options = TablePreservationOptions::default();
     options.html = Some(&html);
@@ -290,7 +303,7 @@ fn restrictive_html_profile_reports_flattened_table() {
 
 #[test]
 fn markdown_keeps_first_body_cell_alignment() {
-    let parsed = api::parse("|= x |\n| y |\n", &Options::default()).unwrap();
+    let parsed = api::parse("|= x |\n| y |\n", &ParseOptions::default()).unwrap();
     let mut value: serde_json::Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
     value["children"][0]["columns"][0]
         .as_object_mut()

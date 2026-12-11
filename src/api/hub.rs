@@ -201,7 +201,11 @@ impl Sink {
     }
 }
 
-pub(crate) fn prepare_carriers(parsed: &mut crate::import::Parsed, input: &str, sink: &mut Sink) {
+pub(crate) fn prepare_carriers(
+    parsed: &mut crate::import::ParseResult,
+    input: &str,
+    sink: &mut Sink,
+) {
     if sink.dialect.attributes {
         dialect::attach::attach(parsed.dom_mut(), &mut sink.attribute_cache);
     }
@@ -219,7 +223,7 @@ pub(crate) fn prepare_carriers(parsed: &mut crate::import::Parsed, input: &str, 
 }
 
 /// carve#7237: each span the Djot HTML wrote for a nested link is a link again.
-fn restore_nested_links(parsed: &mut crate::import::Parsed, marker: &str) {
+fn restore_nested_links(parsed: &mut crate::import::ParseResult, marker: &str) {
     use crate::import::dom::Kind;
     for node in &mut parsed.dom_mut().nodes {
         if let Kind::Element { name, attrs, .. } = &mut node.kind

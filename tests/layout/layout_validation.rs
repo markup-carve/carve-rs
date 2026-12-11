@@ -1,11 +1,11 @@
 //! A writer refuses a malformed sidecar before it writes (C2-W-001, C2-L-058).
 
-use carve::Options;
+use carve::ParseOptions;
 use carve::api::{self, Carve, SourceLayout, WriteOptions};
 use serde_json::{Value, json};
 
 fn write(source: &str, layout: Value) -> Result<String, api::Error> {
-    let tree = api::parse(source, &Options::default()).unwrap();
+    let tree = api::parse(source, &ParseOptions::default()).unwrap();
     let mut opts = WriteOptions::default();
     opts.layout = Some(SourceLayout::from(layout));
     Carve::new().write(&tree, &opts)

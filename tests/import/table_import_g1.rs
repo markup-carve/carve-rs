@@ -35,7 +35,7 @@ fn g1_table_render_cases() {
         let want = want.strip_suffix('\n').unwrap_or(want);
         let out = carve::render_with_diagnostics(
             c["input"].as_str().unwrap_or(""),
-            &carve::options::Options::default(),
+            &carve::options::RenderOptions::default(),
         );
         gate.check(id, out.html == want, || {
             format!("--- expected\n{want}\n--- got\n{}", out.html)

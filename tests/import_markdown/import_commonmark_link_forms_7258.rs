@@ -60,7 +60,7 @@ fn reads_labels_as_commonmark() {
     let source = markdown("[~~a~~][k]\n\n[k]: /u\n");
     assert_eq!(source, "[\\~\\~a~~][k]\n\n[k]: /u\n");
     assert_eq!(
-        carve::api::render(source.as_str(), &carve::api::Options::default()).unwrap(),
+        carve::api::render(source.as_str(), &carve::api::RenderOptions::default()).unwrap(),
         "<p><a href=\"/u\">~~a~~</a></p>"
     );
 }

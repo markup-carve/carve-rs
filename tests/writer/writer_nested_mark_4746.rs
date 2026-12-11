@@ -1,4 +1,4 @@
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, ParseOptions, WriteOptions};
 
 #[test]
 fn nested_pair_marks_follow_pairing_positions() {
@@ -9,7 +9,7 @@ fn nested_pair_marks_follow_pairing_positions() {
         ("*/*a/*\n", "{*/*a/*}\n"),
         ("*{/{-*a/}*\n", "*/{-*a/*\n"),
     ] {
-        let tree = carve.parse(source, &Options::default()).unwrap();
+        let tree = carve.parse(source, &ParseOptions::default()).unwrap();
         assert_eq!(carve.write(&tree, &options).unwrap(), expected);
         assert_eq!(
             carve

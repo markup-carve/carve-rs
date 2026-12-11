@@ -14,8 +14,8 @@ fn the_typed_walk_finds_the_caret_links_the_slot_walk_finds() {
         ),
     ] {
         let arena = crate::Arena::for_input(src);
-        let doc =
-            crate::parse_resolved_in(src, &crate::Options::default(), &arena).unwrap_or_default();
+        let doc = crate::parse_resolved_in(src, &crate::RenderOptions::default(), &arena)
+            .unwrap_or_default();
         let typed = holds_caret_link(V::Doc(&doc));
         let json = super::super::parse_plain(src).unwrap_or_default();
         assert_eq!(typed, holds_caret_link(V::Json(&json)), "{src:?}");

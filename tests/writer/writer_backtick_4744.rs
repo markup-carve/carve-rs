@@ -1,4 +1,4 @@
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, ParseOptions, WriteOptions};
 
 #[test]
 fn code_openers_repaired_by_kind_include_the_span_text() {
@@ -9,7 +9,7 @@ fn code_openers_repaired_by_kind_include_the_span_text() {
         ("[\\`]{}`\n", "[\\`]{}\\`\n"),
         ("[\\` ]{.c}`\n", "[\\` ]{.c}\\`\n"),
     ] {
-        let tree = carve.parse(source, &Options::default()).unwrap();
+        let tree = carve.parse(source, &ParseOptions::default()).unwrap();
         assert_eq!(carve.write(&tree, &options).unwrap(), expected);
         assert_eq!(
             carve

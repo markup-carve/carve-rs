@@ -37,7 +37,7 @@ fn nested_sections(levels: usize) -> String {
     format!(r#"{{"type":"document","children":[{tree}]}}"#)
 }
 
-fn migrate(text: &str) -> Result<api::Migrated, api::Error> {
+fn migrate(text: &str) -> Result<api::MigrationResult, api::Error> {
     api::migrate_tree(text, &MigrateOptions::default())
 }
 
