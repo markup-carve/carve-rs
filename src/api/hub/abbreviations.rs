@@ -635,9 +635,8 @@ fn formatted_expansion(value: &str, definitions: &Definitions) -> Option<String>
                 crate::api::gfm::restore_expansion_references(children, source);
             }
         }),
-        None => {
-            super::super::import::import_document(&html, &super::super::ImportOptions::default())
-        }
+        None => super::super::Carve::default()
+            .import_document_flat(&html, &super::super::ImportOptions::default()),
     }
     .ok()?;
     let source = contextual_source(&imported)?;

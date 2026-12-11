@@ -1,8 +1,8 @@
 //! Calls every public function of `carve::api` once, from outside the crate.
 
 use carve::api::{
-    self, Carve, EncodeOptions, Error, FormatOptions, ImportOptions, LintOptions, RenderOptions,
-    WriteOptions,
+    self, Carve, EncodeOptions, Error, FormatOptions, HtmlImportOptions, LintOptions,
+    RenderOptions, WriteOptions,
 };
 
 mod public_api;
@@ -67,30 +67,18 @@ fn main() -> Result<(), Error> {
         "= T\n\nx\n"
     );
     assert_eq!(carve.write(&tree, &w)?, "= T\n\nx\n");
-    let imported = api::import_document("<p>Hi <strong>x</strong></p>", &ImportOptions::default())?;
+    let imported =
+        api::import_document("<p>Hi <strong>x</strong></p>", HtmlImportOptions::default())?;
     assert_eq!(imported.source, "Hi *x*\n");
     assert_eq!(
         carve
-            .import_document("<p>x</p>", &ImportOptions::default())?
+            .import_document("<p>x</p>", HtmlImportOptions::default())?
             .source,
         "x\n"
     );
-    for format in [
-        api::ImportFormat::Markdown,
-        api::ImportFormat::Gfm,
-        api::ImportFormat::Djot,
-    ] {
-        let mut import = ImportOptions::default();
-        import.from = format;
-        assert_eq!(
-            api::import_document("# Heading", &import)?.source,
-            "= Heading\n"
-        );
-        assert_eq!(
-            carve.import_document("# Heading", &import)?.source,
-            "= Heading\n"
-        );
-    }
+    check_import(&carve, api::MarkdownImportOptions::default())?;
+    check_import(&carve, api::GfmImportOptions::default())?;
+    check_import(&carve, api::DjotImportOptions::default())?;
     let mut tabs = Carve::new();
     tabs.enable_standard(
         api::StandardExtension::Tabs,
@@ -104,5 +92,20 @@ fn main() -> Result<(), Error> {
     assert_eq!(response, r#"{"ok":{"html":"<p>x</p>"}}"#);
     assert_eq!(api::json::status(&response), 0);
     println!("consumer smoke: ok");
+    Ok(())
+}
+
+fn check_import<O: api::ImportTargetOptions + Clone>(
+    carve: &Carve,
+    options: O,
+) -> Result<(), Error> {
+    assert_eq!(
+        api::import_document("# Heading", options.clone())?.source,
+        "= Heading\n"
+    );
+    assert_eq!(
+        carve.import_document("# Heading", options)?.source,
+        "= Heading\n"
+    );
     Ok(())
 }

@@ -519,8 +519,8 @@ fn cap_losses(diagnostics: &mut Vec<crate::api::Entry>, max: usize) -> usize {
 }
 
 /// The writer of one export target, registered on [`crate::api::Writers`]
-/// by default. [`crate::api::Carve::write_to`] hands it the caller's
-/// [`ExportOptions`]; [`Writer::write`] with default tree options keeps every loss.
+/// by default. [`crate::api::Carve::write_to`] hands it target-specific
+/// options; [`Writer::write`] with default tree options keeps every loss.
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct ExportWriter {

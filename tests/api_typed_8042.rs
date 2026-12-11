@@ -199,6 +199,94 @@ fn target_options_select_the_target_and_preserve_shared_settings() {
     );
 }
 
+fn same_import<O: api::ImportTargetOptions>(input: &str, typed: O, flat: &api::ImportOptions) {
+    let typed = api::import_document(input, typed).expect("typed import");
+    let flat = api::import_document(input, flat).expect("flat test baseline");
+    assert_eq!(typed.source, flat.source);
+    assert_eq!(api::encode_tree(&typed.tree), api::encode_tree(&flat.tree));
+    assert_eq!(typed.diagnostics, flat.diagnostics);
+    assert_eq!(typed.suppressed_diagnostics, flat.suppressed_diagnostics);
+}
+
+fn same_exports(n: usize, word: &str) {
+    use carve::export::{
+        self, AnsiExportOptions, ExportOptions, MarkdownExportOptions, PlainTextExportOptions,
+    };
+    let tree = api::parse(
+        &format!("= Title {n}\n\n{word}\n"),
+        &ParseOptions::default(),
+    )
+    .expect("Carve source");
+    let mut md = MarkdownExportOptions::default();
+    md.heading_shift = Some((n % 3) as u8);
+    let mut old = ExportOptions::default();
+    old.heading_shift = md.heading_shift;
+    assert_eq!(
+        export::to_markdown(&tree, &md).expect("typed Markdown"),
+        export::to_markdown(&tree, &old).expect("flat Markdown")
+    );
+    assert_eq!(
+        export::to_plain_text(&tree, &PlainTextExportOptions::default()).expect("typed plain"),
+        export::to_plain_text(&tree, &ExportOptions::default()).expect("flat plain")
+    );
+    let mut ansi = AnsiExportOptions::default();
+    ansi.use_colors = Some(n % 2 == 0);
+    old.heading_shift = None;
+    old.use_colors = ansi.use_colors;
+    assert_eq!(
+        export::to_ansi(&tree, &ansi).expect("typed ANSI"),
+        export::to_ansi(&tree, &old).expect("flat ANSI")
+    );
+}
+
+#[test]
+fn target_options_preserve_1000_document_variants() {
+    use carve::api::{
+        BbcodeImportOptions, DjotImportOptions, GfmImportOptions, HtmlImportOptions, ImportFormat,
+        ImportOptions, MarkdownImportOptions,
+    };
+
+    for n in 0..125 {
+        let word = format!("item{n}");
+        let html = match n % 5 {
+            0 => format!("<p>{word}</p>"),
+            1 => format!("<blockquote><p>{word}</p></blockquote>"),
+            2 => format!("<ul><li>{word}</li></ul>"),
+            3 => format!("<table><tr><td>{word}</td></tr></table>"),
+            _ => format!("<p><em>{word}</em></p>"),
+        };
+        let mut html_options = HtmlImportOptions::default();
+        html_options.raw_html = n % 2 == 0;
+        let mut flat = ImportOptions::new(ImportFormat::Html);
+        flat.raw_html = html_options.raw_html;
+        same_import(&html, html_options, &flat);
+        let markdown = format!("# Title {n}\n\n- {word}\n");
+        same_import(
+            &markdown,
+            MarkdownImportOptions::default(),
+            &ImportOptions::new(ImportFormat::Markdown),
+        );
+        same_import(
+            &markdown,
+            GfmImportOptions::default(),
+            &ImportOptions::new(ImportFormat::Gfm),
+        );
+        same_import(
+            &markdown,
+            DjotImportOptions::default(),
+            &ImportOptions::new(ImportFormat::Djot),
+        );
+        let bbcode = format!("[b]{word}[/b]");
+        same_import(
+            &bbcode,
+            BbcodeImportOptions::default(),
+            &ImportOptions::new(ImportFormat::Bbcode),
+        );
+
+        same_exports(n, &word);
+    }
+}
+
 #[test]
 fn typed_layout_covers_one_thousand_authored_shapes() {
     for index in 0..1000 {
