@@ -5,7 +5,7 @@ use carve::api::{Carve, FormatOptions};
 fn format_tabs(src: &str) -> (String, Vec<String>) {
     let opts = {
         let mut value = FormatOptions::default();
-        value.extensions = vec!["carve.tabs".into()];
+        value.extensions = vec!["carve.tabs".parse().expect("catalog extension")];
         value
     };
     let written = Carve::new().format_with_diagnostics(src, &opts).unwrap();

@@ -31,6 +31,12 @@ impl From<StandardExtension> for WriterExtension {
     }
 }
 
+impl AsRef<str> for WriterExtension {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
 impl FromStr for WriterExtension {
     type Err = Error;
 

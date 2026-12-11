@@ -353,7 +353,7 @@ pub(super) fn run<'a, 't: 'a>(
             generated.as_ref(),
             source.len(),
         ),
-        options.extensions.clone(),
+        options.extensions.iter().map(ToString::to_string).collect(),
     );
     CACHE.with(|cache| {
         // A nested lint (none today) gets buckets of its own instead of the shared ones.

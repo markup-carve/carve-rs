@@ -48,7 +48,7 @@ pub struct LintOptions {
     /// Turns on the migration notices, the rules whose default is `upgrade` (C2-W-156).
     pub upgrade: bool,
     /// Registered extensions that may contribute generated IDs.
-    pub extensions: Vec<String>,
+    pub extensions: Vec<crate::api::LintExtension>,
     /// Include expansion for lint of an entry document (C2-N-085).
     pub includes: Option<crate::include::Includes>,
 }

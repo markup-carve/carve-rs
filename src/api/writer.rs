@@ -14,8 +14,8 @@ use std::sync::Arc;
 pub struct WriteOptions {
     /// Align table columns in the written source.
     pub align_tables: bool,
-    /// The standard extensions the Carve writer enables, by name (`carve.tabs`).
-    pub extensions: Vec<String>,
+    /// The standard and child extensions the Carve writer enables.
+    pub extensions: Vec<super::WriterExtension>,
     /// The sidecar returned with the tree (C2-L-004). The Carve writer reads
     /// its spellings (C2-W-083).
     pub layout: Option<super::SourceLayout>,
@@ -28,17 +28,16 @@ impl WriteOptions {
         mut self,
         names: impl IntoIterator<Item = super::WriterExtension>,
     ) -> Self {
-        self.extensions = names.into_iter().map(|name| name.to_string()).collect();
+        self.extensions = names.into_iter().collect();
         self
     }
 
-    /// The variants of the configured writer extensions.
+    /// Returns the configured writer extension variants.
     ///
     /// # Errors
-    ///
-    /// [`Error::Option`] for an unrecognized name supplied through the string field.
+    /// This typed collection cannot contain an invalid extension name.
     pub fn writer_extensions(&self) -> Result<Vec<super::WriterExtension>, Error> {
-        self.extensions.iter().map(|name| name.parse()).collect()
+        Ok(self.extensions.clone())
     }
 
     pub(crate) fn is_default(&self) -> bool {
@@ -55,8 +54,8 @@ pub struct FormatOptions {
     pub align_tables: bool,
     /// Ignore authored layout while formatting.
     pub normalize: bool,
-    /// Standard extensions enabled while parsing and formatting.
-    pub extensions: Vec<String>,
+    /// Standard and child extensions enabled while parsing and formatting.
+    pub extensions: Vec<super::WriterExtension>,
     /// Heading identifier policy used during resolution.
     pub heading_ids: HeadingIds,
     /// Include resolver used while parsing the source.
@@ -70,17 +69,16 @@ impl FormatOptions {
         mut self,
         names: impl IntoIterator<Item = super::WriterExtension>,
     ) -> Self {
-        self.extensions = names.into_iter().map(|name| name.to_string()).collect();
+        self.extensions = names.into_iter().collect();
         self
     }
 
-    /// The variants of the configured formatter extensions.
+    /// Returns the configured formatter extension variants.
     ///
     /// # Errors
-    ///
-    /// [`Error::Option`] for an unrecognized name supplied through the string field.
+    /// This typed collection cannot contain an invalid extension name.
     pub fn writer_extensions(&self) -> Result<Vec<super::WriterExtension>, Error> {
-        self.extensions.iter().map(|name| name.parse()).collect()
+        Ok(self.extensions.clone())
     }
 
     pub(crate) fn parse_options(&self) -> crate::options::ParseOptions {
@@ -246,7 +244,7 @@ impl Writer for CarveWriter {
         check_extensions(&opts.extensions)?;
         let settings = crate::write::Settings {
             align_tables: opts.align_tables,
-            extensions: opts.extensions.clone(),
+            extensions: opts.extensions.iter().map(ToString::to_string).collect(),
             layout: None,
             source: None,
             scope: None,
@@ -318,7 +316,7 @@ pub(crate) fn tree_value(json: &str) -> Result<serde_json::Value, Error> {
 }
 
 /// The standard extensions this engine knows (`data/extensions.json`).
-pub(crate) fn check_extensions(names: &[String]) -> Result<(), Error> {
+pub(crate) fn check_extensions(names: &[super::WriterExtension]) -> Result<(), Error> {
     match names.iter().find(|n| {
         !matches!(
             n.as_str(),
@@ -328,7 +326,7 @@ pub(crate) fn check_extensions(names: &[String]) -> Result<(), Error> {
                 | "carve.cite"
                 | "carve.imgFence.img"
                 | "carve.imgFence.image"
-        ) && super::extensions::standard(n).is_none()
+        ) && super::extensions::standard(n.as_str()).is_none()
     }) {
         Some(n) => Err(Error::option(
             "extensions",

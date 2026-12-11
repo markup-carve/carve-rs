@@ -1,7 +1,7 @@
 //! Typed standard extension names for lint options.
 
 use super::LintOptions;
-use crate::api::{Error, StandardExtension};
+use crate::api::{Error, LintExtension, StandardExtension};
 
 impl LintOptions {
     /// Sets the standard extensions by their catalog variants.
@@ -10,16 +10,18 @@ impl LintOptions {
         mut self,
         names: impl IntoIterator<Item = StandardExtension>,
     ) -> Self {
-        self.extensions = names.into_iter().map(|name| name.to_string()).collect();
+        self.extensions = names.into_iter().map(LintExtension::from).collect();
         self
     }
 
-    /// The catalog variants of the configured standard extensions.
+    /// Returns the configured standard extension variants.
     ///
     /// # Errors
-    ///
-    /// [`Error::Option`] for an unrecognized name supplied through the string field.
+    /// A host-registered extension has no standard catalog variant.
     pub fn standard_extensions(&self) -> Result<Vec<StandardExtension>, Error> {
-        self.extensions.iter().map(|name| name.parse()).collect()
+        self.extensions
+            .iter()
+            .map(|name| name.as_str().parse())
+            .collect()
     }
 }

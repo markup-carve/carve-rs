@@ -14,7 +14,13 @@ An include resolver now receives `Request::options` as `api::ast::IncludeOptions
 
 ## Standard extension names
 
-`Carve::enable_standard` accepts `StandardExtension` variants such as `StandardExtension::Tabs`. The enum is generated from the pinned extension catalog. `LintOptions` exposes `with_standard_extensions` and `standard_extensions` for those variants. `WriteOptions` and `FormatOptions` use `with_writer_extensions` and `writer_extensions`; `WriterExtension` also represents child names such as `carve.tab` that the writer and formatter accept but the host cannot enable alone. Their string fields remain for existing callers. A string caller returns `Error::Option` for an unrecognized name; `"carve.tabs".parse::<StandardExtension>()` checks a host name before it reaches the host. Previously every caller passed a bare qualified string.
+`Carve::enable_standard` accepts `StandardExtension` variants such as `StandardExtension::Tabs`. The enum is generated from the pinned extension catalog. `LintOptions` exposes `with_standard_extensions` and `standard_extensions` for those variants. Its `extensions` field now holds `Vec<LintExtension>`: use `LintExtension::Standard` for catalog members and `LintExtension::Registered` for host extensions that contribute lint facts. `WriteOptions` and `FormatOptions` use `with_writer_extensions` and `writer_extensions`; `WriterExtension` also represents child names such as `carve.tab` that the writer and formatter accept but the host cannot enable alone. Their `extensions` fields now hold `Vec<WriterExtension>` instead of `Vec<String>`. Use `StandardExtension::Tabs.into()` for a standard bundle or `"carve.tabs".parse::<WriterExtension>()?` when migrating a stored qualified name. An invalid writer name returns `Error::Option` at conversion, before the call. Previously callers could assign bare strings to these fields.
+
+```rust
+// 0.2.0: options.extensions = vec!["carve.tabs".into()];
+// 0.2.1:
+options.extensions = vec![carve::api::StandardExtension::Tabs.into()];
+```
 
 ## Import and export target options
 

@@ -364,7 +364,7 @@ fn assert_clean(how: &str, written: &api::WriteResult) {
 fn format_parses_with_the_enabled_tabs_matcher() {
     let with_option = {
         let mut value = api::FormatOptions::default();
-        value.extensions = vec!["carve.tabs".into()];
+        value.extensions = vec!["carve.tabs".parse().expect("catalog extension")];
         value
     };
     let plain = api::Carve::new();

@@ -41,7 +41,7 @@ fn options(case: &Value) -> LintOptions {
         options.extensions = extensions
             .iter()
             .filter_map(Value::as_str)
-            .map(str::to_string)
+            .map(|name| name.parse().expect("catalog extension"))
             .collect();
     }
     if let Some(files) = case.get("files") {

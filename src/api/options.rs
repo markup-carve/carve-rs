@@ -202,12 +202,21 @@ fn from_json_in(
     }
     out.lint.includes.clone_from(&out.options.includes);
     out.lint.heading_ids = out.options.heading_ids;
-    out.lint.extensions.clone_from(&out.extensions);
+    let selected = out
+        .extensions
+        .iter()
+        .map(|name| name.parse::<super::WriterExtension>())
+        .collect::<Result<Vec<_>, _>>()?;
+    out.lint.extensions = out
+        .extensions
+        .iter()
+        .map(|name| name.parse::<super::LintExtension>())
+        .collect::<Result<_, _>>()?;
     // The host of the call claims every enabled extension; the writer reads back tabs alone.
-    let tabs = |name: &&String| matches!(name.as_str(), "carve.tabs" | "carve.tab");
-    out.write.extensions = out.extensions.iter().filter(tabs).cloned().collect();
+    let tabs = |name: &&super::WriterExtension| matches!(name.as_str(), "carve.tabs" | "carve.tab");
+    out.write.extensions = selected.iter().filter(tabs).cloned().collect();
     out.format.align_tables = out.write.align_tables;
-    out.format.extensions.clone_from(&out.extensions);
+    out.format.extensions = selected;
     out.format.heading_ids = out.options.heading_ids;
     out.format.includes.clone_from(&out.options.includes);
     Ok(out)

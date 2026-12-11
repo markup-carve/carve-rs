@@ -10,7 +10,9 @@ fn blocks_written(groups: usize) -> usize {
     };
     let src: String = (0..groups).map(unit).collect::<Vec<_>>().join("\n");
     let opts = crate::api::FormatOptions {
-        extensions: vec!["carve.tabs".into()],
+        extensions: vec![crate::api::WriterExtension::Standard(
+            crate::api::StandardExtension::Tabs,
+        )],
         ..crate::api::FormatOptions::default()
     };
     let before = WRITTEN_BLOCKS.with(std::cell::Cell::get);
