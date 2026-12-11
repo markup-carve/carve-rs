@@ -25,9 +25,9 @@ fn blank_before_empty_last_item_makes_each_list_loose() {
 }
 
 #[test]
-fn nested_list_item_blank_loosens_outer_list_only_with_a_later_sibling() {
+fn blank_before_item_opened_by_nested_list_keeps_outer_list_tight() {
     for (input, expected) in [
-        ("- a\n\n- - s\n- b\n", "- a\n\n- - s\n\n- b\n"),
+        ("- a\n\n- - s\n- b\n", "- a\n- - s\n- b\n"),
         ("- a\n\n- - s\n", "- a\n- - s\n"),
     ] {
         assert_eq!(imported(input), expected, "{input:?}");
