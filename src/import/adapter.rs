@@ -223,6 +223,7 @@ fn element(dom: &mut Dom, name: &str, attrs: Vec<(String, String)>, children: Ve
         parent: None,
         content: None,
         span: None,
+        close_tag: None,
     });
     for child in children {
         dom.set_parent(child, Some(id));
@@ -523,6 +524,7 @@ fn rewrite(dom: &mut Dom, walk: &Walk, notes: &[Note]) {
                 parent: None,
                 content: None,
                 span: None,
+                close_tag: None,
             });
             let attrs = vec![
                 ("role".to_string(), "doc-noteref".to_string()),

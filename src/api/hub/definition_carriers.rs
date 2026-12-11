@@ -148,6 +148,7 @@ fn create(dom: &mut Dom, name: &str) -> Id {
         parent: None,
         content: None,
         span: None,
+        close_tag: None,
     })
 }
 

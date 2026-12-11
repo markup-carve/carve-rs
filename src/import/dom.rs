@@ -28,6 +28,8 @@ pub(crate) struct NodeData {
     /// The content fragment of a `<template>`.
     pub content: Option<Id>,
     pub span: Option<(usize, usize)>,
+    /// The authored closing tag, when the parser matched one to this element.
+    pub close_tag: Option<(usize, usize)>,
 }
 
 static EMPTY: NodeData = NodeData {
@@ -36,6 +38,7 @@ static EMPTY: NodeData = NodeData {
     parent: None,
     content: None,
     span: None,
+    close_tag: None,
 };
 
 #[derive(Debug, Default, Clone)]
@@ -213,11 +216,93 @@ impl Dom {
         deepest
     }
 
-    /// C2-M-081: the span of `id`, or of the nearest element above it the
-    /// parser located.
+    fn first_source_start(&self, id: Id) -> Option<usize> {
+        if let Some((start, _)) = self.node(id).span {
+            return Some(start);
+        }
+        self.children(id)
+            .iter()
+            .find_map(|&child| self.first_source_start(child))
+            .or_else(|| {
+                self.node(id)
+                    .content
+                    .and_then(|content| self.first_source_start(content))
+            })
+    }
+
+    fn next_source_start(&self, id: Id, after: usize) -> Option<usize> {
+        if let Some((start, _)) = self.node(id).span
+            && start >= after
+        {
+            return Some(start);
+        }
+        self.children(id)
+            .iter()
+            .filter_map(|&child| self.next_source_start(child, after))
+            .chain(
+                self.node(id)
+                    .content
+                    .and_then(|content| self.next_source_start(content, after)),
+            )
+            .min()
+    }
+
+    fn last_source_end(&self, id: Id) -> Option<usize> {
+        let own = self.node(id).span.map(|(_, end)| end);
+        let children = self
+            .children(id)
+            .iter()
+            .filter_map(|&child| self.last_source_end(child))
+            .max();
+        let content = self
+            .node(id)
+            .content
+            .and_then(|content| self.last_source_end(content));
+        own.into_iter().chain(children).chain(content).max()
+    }
+
+    fn implied_end(&self, id: Id, start: usize) -> Option<usize> {
+        let mut current = id;
+        let mut end = self.node(id).close_tag.map(|(_, end)| end);
+        while let Some(parent) = self.parent(current) {
+            if let Some(at) = self
+                .children(parent)
+                .iter()
+                .position(|&child| child == current)
+            {
+                for &sibling in self.children(parent).iter().skip(at + 1) {
+                    if let Some(next) = self.next_source_start(sibling, start) {
+                        end = Some(end.map_or(next, |old| old.min(next)));
+                    }
+                }
+            }
+            let source = self.node(parent);
+            let boundary = source
+                .close_tag
+                .map(|(at, _)| at)
+                .or(source.span.map(|(_, at)| at));
+            if let Some(boundary) = boundary
+                && boundary >= start
+            {
+                end = Some(end.map_or(boundary, |old| old.min(boundary)));
+            }
+            current = parent;
+        }
+        let content_end = self.last_source_end(id);
+        end.into_iter().chain(content_end).max()
+    }
+
+    /// C2-M-081: an inserted element begins at its triggering token and ends
+    /// where its content or following source token places the close.
     pub fn located(&self, id: Id) -> Option<(usize, usize)> {
         if let Some(span) = self.node(id).span {
             return Some(span);
+        }
+        if self.is_element(id)
+            && let Some(start) = self.first_source_start(id)
+            && let Some(end) = self.implied_end(id, start)
+        {
+            return Some((start, end));
         }
         let mut at = self.parent(id);
         while let Some(p) = at {
