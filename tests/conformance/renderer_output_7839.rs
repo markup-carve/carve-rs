@@ -10,7 +10,10 @@ use serde::Deserialize as _;
 use serde_json::Value;
 
 /// `(case id, cause)`.
-const HELD: Holds = &[];
+const HELD: Holds = &[(
+    "CC-3571",
+    "carve#7855 ruling: an output attribute name may start with `_` (C2-X-084); carve-rs line, after carve-js",
+)];
 
 /// Whether a case gives a renderer as fixed output.
 pub(crate) fn has_fixed_output(case: &Value) -> bool {

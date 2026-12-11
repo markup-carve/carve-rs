@@ -13,7 +13,7 @@ fn options(labels: &[(&str, &str)]) -> ImportOptions {
         let mut value = ImportOptions::default();
         let mut typed = carve::api::Labels::default();
         for (k, v) in labels {
-            let _ = typed.set(k, *v);
+            typed.set(k, *v).unwrap();
         }
         value.labels = Some(typed);
         value
@@ -70,9 +70,26 @@ fn a_key_left_out_keeps_its_english_default() {
 }
 
 #[test]
-fn an_unknown_key_is_ignored() {
-    // Shared fixture test-html-c0df670900 (C2-M-101): the importer reads no other key.
-    let opts = options(&[("tabGroup", "Registerkarten")]);
+fn an_unknown_key_is_an_option_error() {
+    // Shared fixture test-html-c0df670900 (C2-H-125, carve#8076): refusal category `usage`.
+    let mut labels = carve::api::Labels::default();
+    assert_eq!(
+        labels.set("tabGroup", "Registerkarten"),
+        Err(refusal("unknown label key tabGroup"))
+    );
+    labels
+        .extensions
+        .insert("tabGroup".to_string(), "Registerkarten".to_string());
+    let mut opts = ImportOptions::default();
+    opts.labels = Some(labels);
+    let refused = api::import_document("<p>x</p>", &opts).unwrap_err();
+    assert_eq!(refused, refusal("unknown label key tabGroup"));
+    assert_eq!(refused.category().as_str(), "usage");
+}
+
+#[test]
+fn a_qualified_extension_key_is_accepted() {
+    let opts = options(&[("carve.spoilerBlock", "Verborgen")]);
     let imported = api::import_document("<p>x</p>", &opts).unwrap();
     assert_eq!(imported.source, "x\n");
 }
@@ -87,6 +104,18 @@ fn import_from_html_reads_the_map() {
         )
         .unwrap();
     assert_eq!(imported.source, "::: tabs\nx\n:::\n");
+}
+
+#[test]
+fn the_json_boundary_refuses_an_unknown_key() {
+    let request = json!({
+        "call": "importDocument", "from": "html", "source": "<p>x</p>",
+        "options": { "labels": { "tabGroup": "Registerkarten" } },
+    });
+    let answer: serde_json::Value =
+        serde_json::from_str(&api::json::call(&request.to_string())).unwrap();
+    assert!(answer.get("ok").is_none(), "{answer}");
+    assert_eq!(answer["error"]["category"], json!("usage"), "{answer}");
 }
 
 #[test]
@@ -109,8 +138,9 @@ fn from_json_reads_labels() {
     })))
     .unwrap();
     assert_eq!(read, options(&[("tabsGroup", "Registerkarten")]));
-    assert!(
-        ImportOptions::from_json(Some(&json!({"from": "html", "labels": {"nope": "x"}}))).is_ok()
+    assert_eq!(
+        ImportOptions::from_json(Some(&json!({"from": "html", "labels": {"nope": "x"}}))),
+        Err(refusal("unknown label key nope"))
     );
     assert_eq!(
         ImportOptions::from_json(Some(&json!({"from": "html", "labels": {"tabsGroup": 1}}))),
