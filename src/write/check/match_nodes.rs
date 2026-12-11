@@ -1,7 +1,7 @@
 //! Matching read-back text and nodes against the written ones.
 
 use super::super::inline::{spelled_end, write_inlines};
-use super::super::node::{N, children, has, id, result_fields, s, same_type, span, text};
+use super::super::node::{N, for_each_slot, has, id, result_fields, s, same_type, span, text};
 use super::super::state::Writer;
 use super::{
     Check, Cursor, SPAN_TYPES, after_text_node, compare_inline, construct_start, differing_field,
@@ -79,7 +79,19 @@ pub(super) fn match_text<'t>(
     if !match_characters(w, c, e, a, at, es, owner) {
         return false;
     }
-    report_matched_text_field(w, c, e, a, es, as_, at, aligned);
+    report_matched_text_field(
+        w,
+        c,
+        MatchedText {
+            e,
+            a,
+            owner,
+            aligned,
+        },
+        es,
+        as_,
+        at,
+    );
     at.vi < text(e).len() || after_text_node(w, c, es, as_, at, owner, aligned)
 }
 
@@ -99,30 +111,61 @@ fn report_field_behind_loss<'t>(c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
     }
 }
 
+struct MatchedText<'t, 'a> {
+    e: N<'t>,
+    a: V<'a>,
+    owner: N<'t>,
+    aligned: bool,
+}
+
 fn report_matched_text_field<'t>(
     w: &Writer<'t>,
     c: &mut Check<'t>,
-    e: N<'t>,
-    a: V<'_>,
+    matched: MatchedText<'t, '_>,
     es: &[N<'t>],
     read: Arr<'_>,
     at: &Cursor,
-    aligned: bool,
 ) {
+    let MatchedText {
+        e,
+        a,
+        owner,
+        aligned,
+    } = matched;
     let has_fields = ["lang", "dir", "metadata", "attrs", "data", "id"]
         .iter()
         .any(|name| e.get(name).is_some());
-    if aligned && has_fields && at.vi == text(e).len() && at.aj == 0 {
-        if let Some(field) = super::differing_field(w, c, e, a)
-            && same_inline_structure(es, read)
-        {
-            c.losses.push((e, Some(field)));
-        }
+    if aligned
+        && has_fields
+        && at.vi == text(e).len()
+        && at.aj == 0
+        && let Some(field) = super::differing_field(w, c, e, a)
+        && intact_inline_structure(c, owner, es, read)
+    {
+        c.losses.push((e, Some(field)));
     }
 }
 
 /// A field mismatch is local only while the inline nodes keep their slots.
-pub(super) fn same_inline_structure(expected: &[N<'_>], read: Arr<'_>) -> bool {
+pub(super) fn intact_inline_structure(
+    c: &mut Check<'_>,
+    owner: N<'_>,
+    expected: &[N<'_>],
+    read: Arr<'_>,
+) -> bool {
+    let key = (
+        id(owner),
+        expected.first().map_or(0, |node| id(*node)),
+        expected.len(),
+        read.get(0).map_or(0, id),
+        read.len(),
+    );
+    *c.inline_structure
+        .entry(key)
+        .or_insert_with(|| same_inline_structure(expected, read))
+}
+
+fn same_inline_structure(expected: &[N<'_>], read: Arr<'_>) -> bool {
     expected.len() == read.len()
         && expected
             .iter()
@@ -131,13 +174,25 @@ pub(super) fn same_inline_structure(expected: &[N<'_>], read: Arr<'_>) -> bool {
 }
 
 fn same_node_structure(expected: N<'_>, read: V<'_>) -> bool {
-    let (left, right) = (children(expected), children(read));
-    same_type(expected, read)
-        && left.len() == right.len()
-        && left
-            .iter()
-            .zip(right)
-            .all(|(node, other)| same_node_structure(node, other))
+    if !same_type(expected, read) {
+        return false;
+    }
+    let mut slots = std::collections::HashMap::new();
+    for_each_slot(read, false, &mut |nodes, path, _| {
+        slots.insert(path.to_string(), nodes);
+    });
+    let mut same = true;
+    for_each_slot(expected, false, &mut |nodes, path, _| {
+        same = same
+            && slots.remove(path).is_some_and(|other| {
+                nodes.len() == other.len()
+                    && nodes
+                        .iter()
+                        .zip(other)
+                        .all(|(node, read)| same_node_structure(node, read))
+            });
+    });
+    same && slots.is_empty()
 }
 
 pub(super) fn step_over<'t>(

@@ -179,6 +179,8 @@ pub struct Check<'t> {
     pub(super) parsed_lines: Option<Vec<ParsedSpan>>,
     /// The line each node of the inline list under repair starts on, by the list's address, length and first node.
     pub(super) node_lines: Option<((usize, usize, usize), Vec<usize>)>,
+    /// Structural alignment of an inline run in this readback round, keyed by owner and parsed list.
+    pub(super) inline_structure: HashMap<(usize, usize, usize, usize, usize), bool>,
     /// C2-W-088: the escapes a line that opened a block asks for, placed after the round's line openers.
     pub(super) opened_lines: Vec<opened_line::OpenedEscape<'t>>,
     pub escapes: Vec<(N<'t>, usize)>,

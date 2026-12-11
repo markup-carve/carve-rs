@@ -385,7 +385,7 @@ fn read_on_past_text<'t>(
     owner: N<'t>,
     aligned: bool,
 ) {
-    if absorbed_text_field(w, c, es, read, at, aligned) {
+    if absorbed_text_field(w, c, es, read, at, owner, aligned) {
         return;
     }
     if !escape_reading_brace(w, c, owner)
@@ -403,6 +403,7 @@ fn absorbed_text_field<'t>(
     es: &[N<'t>],
     read: Arr<'_>,
     at: &Cursor,
+    owner: N<'t>,
     aligned: bool,
 ) -> bool {
     let Some(&node) = at.i.checked_sub(1).and_then(|i| es.get(i)) else {
@@ -421,7 +422,7 @@ fn absorbed_text_field<'t>(
     if text(other).get(at.aj..) != Some(suffix) {
         return false;
     }
-    if !super::match_nodes::same_inline_structure(es, read) {
+    if !super::match_nodes::intact_inline_structure(c, owner, es, read) {
         return false;
     }
     c.losses.push((node, Some("value".to_string())));
