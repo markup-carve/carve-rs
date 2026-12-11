@@ -17,3 +17,11 @@ fn an_edited_document_reads_back_with_the_edit() {
     let edited = Tree::try_from_document(&document, &TreeReadOptions::default()).unwrap();
     assert_eq!(edited.document().children.len(), 1);
 }
+
+#[test]
+fn the_source_length_survives_a_source_longer_than_its_tree() {
+    let tree = api::parse(&" ".repeat(100_000), &ParseOptions::default()).unwrap();
+    let again = Tree::try_from_document(tree.document(), &TreeReadOptions::default()).unwrap();
+    assert_eq!(again.document().src_byte_length, tree.document().src_byte_length);
+    assert_eq!(api::encode_tree(&again), api::encode_tree(&tree));
+}
