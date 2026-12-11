@@ -92,8 +92,8 @@ fn invalid_utf8_keeps_original_bytes_and_byte_ranges() {
     let result = api::parse_with_layout(&[0x61, 0xff, 0x62][..], &Options::default()).unwrap();
     assert_eq!(result.layout.as_value()["encoding"], "base64");
     assert_eq!(result.layout.as_value()["source"], "Yf9i");
-    assert_eq!(result.layout.as_value()["nodes"][0]["startByte"], 0);
-    assert_eq!(result.layout.as_value()["nodes"][0]["endByte"], 3);
+    assert_eq!(result.layout.as_value()["nodes"][0]["startOffset"], 0);
+    assert_eq!(result.layout.as_value()["nodes"][0]["endOffset"], 3);
 }
 
 #[test]

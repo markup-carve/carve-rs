@@ -15,7 +15,7 @@ fn migrated_spelling_is_beside_the_tree() {
         migrated.layout.as_value(),
         &json!({
             "version":2,"encoding":"utf-8","source":"","lineEndings":"none","bom":false,
-            "nodes":[{"path":"/children/0","startByte":0,"endByte":0,"bare":true}]
+            "nodes":[{"path":"/children/0","startOffset":0,"endOffset":0,"bare":true}]
         })
     );
     assert!(!api::encode_tree(&migrated.tree).contains("__layout"));

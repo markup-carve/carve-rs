@@ -147,17 +147,17 @@ fn source_patch_reasons_follow_c2_t_068() {
         other => panic!("{other:?}"),
     };
     let two_inserts = patch(json!([
-        {"startByte": 1, "endByte": 1, "replacement": "x"},
-        {"startByte": 1, "endByte": 1, "replacement": "y"}
+        {"startOffset": 1, "endOffset": 1, "replacement": "x"},
+        {"startOffset": 1, "endOffset": 1, "replacement": "y"}
     ]));
     assert_eq!(
         reason(&two_inserts),
         (
             SourcePatchErrorReason::AmbiguousInsertion,
-            "/edits/1/startByte".to_string()
+            "/edits/1/startOffset".to_string()
         )
     );
-    let past = patch(json!([{"startByte": 0, "endByte": 9, "replacement": ""}]));
+    let past = patch(json!([{"startOffset": 0, "endOffset": 9, "replacement": ""}]));
     assert_eq!(reason(&past).0, SourcePatchErrorReason::OutOfBounds);
     let mut stale = patch(json!([]));
     stale.source_bytes = 2;

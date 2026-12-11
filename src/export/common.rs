@@ -3,7 +3,7 @@
 //! not depend on the target.
 
 use super::{ExportOptions, Target};
-use crate::api::{Entry, Error, IncludedBy, SourceRange};
+use crate::api::{ByteRange, Entry, Error, IncludedBy};
 use crate::options::UrlPolicy;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -47,7 +47,7 @@ struct Loss {
     severity: &'static str,
     message: String,
     node: *const Value,
-    range: Option<SourceRange>,
+    range: Option<ByteRange>,
 }
 
 /// The state of one export run.
@@ -262,7 +262,7 @@ impl<'v> Exporter<'v> {
             message,
             node: std::ptr::from_ref(node),
             range: node.get("pos").and_then(|pos| {
-                Some(SourceRange {
+                Some(ByteRange {
                     start_offset: usize::try_from(pos.get("startOffset")?.as_u64()?).ok()?,
                     end_offset: usize::try_from(pos.get("endOffset")?.as_u64()?).ok()?,
                 })
@@ -468,13 +468,13 @@ pub(super) struct Around {
 
 impl Around {
     /// The range and file of an expanded include, whose children another file gives.
-    pub fn include_site(include: &Value) -> Option<(Option<SourceRange>, String)> {
+    pub fn include_site(include: &Value) -> Option<(Option<ByteRange>, String)> {
         if ty(include) != "include" || include.get("children").is_none() {
             return None;
         }
         let file = sv(include, "file")?.to_string();
         let range = include.get("pos").and_then(|pos| {
-            Some(SourceRange {
+            Some(ByteRange {
                 start_offset: usize::try_from(pos.get("startOffset")?.as_u64()?).ok()?,
                 end_offset: usize::try_from(pos.get("endOffset")?.as_u64()?).ok()?,
             })
@@ -488,7 +488,7 @@ impl Around {
         self.enter_site(range, file)
     }
 
-    pub fn enter_site(&mut self, range: Option<SourceRange>, file: &str) -> bool {
+    pub fn enter_site(&mut self, range: Option<ByteRange>, file: &str) -> bool {
         let site = range.map(|range| IncludedBy {
             file: self.files.last().cloned(),
             range,

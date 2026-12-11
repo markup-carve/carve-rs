@@ -4,7 +4,7 @@
 //! `djot-footnote-definition-attributes-dropped`. Ported from carve-js
 //! `import/src/djot-note-attributes.ts`.
 
-use crate::api::{Assessment, Entry, SourceRange};
+use crate::api::{Assessment, ByteRange, Entry};
 use regex::Regex;
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -357,7 +357,7 @@ fn block_entry(offset: usize, end: usize, source_line: usize) -> Entry {
         channel: "render-loss".into(),
         message: BLOCK_MESSAGE.into(),
         path: None,
-        range: Some(SourceRange {
+        range: Some(ByteRange {
             start_offset: offset,
             end_offset: end,
         }),
@@ -386,7 +386,7 @@ fn entry(
         channel: "render-loss".into(),
         message: MESSAGE.into(),
         path: None,
-        range: Some(SourceRange {
+        range: Some(ByteRange {
             start_offset: offset,
             end_offset: start + text.len(),
         }),

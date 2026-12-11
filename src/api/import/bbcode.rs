@@ -123,7 +123,7 @@ impl Reader {
                 &tag.name,
                 "BBCode styling is not represented",
             );
-            entry.range = Some(crate::api::SourceRange::new(
+            entry.range = Some(crate::api::ByteRange::new(
                 tag.start,
                 tag.start + tag.open_len,
             ));
@@ -138,7 +138,7 @@ impl Reader {
                     "quote",
                     &format!("Dropped unsupported quote field {field}"),
                 );
-                entry.range = Some(crate::api::SourceRange::new(
+                entry.range = Some(crate::api::ByteRange::new(
                     tag.start,
                     tag.start + tag.open_len,
                 ));
@@ -167,7 +167,7 @@ impl Reader {
 
     fn report_tag_loss(&mut self, tag: &Tag, code: &str, message: &str) {
         let mut entry = loss(code, &tag.name, message);
-        entry.range = Some(crate::api::SourceRange::new(
+        entry.range = Some(crate::api::ByteRange::new(
             tag.start,
             tag.start + tag.open_len,
         ));
@@ -217,7 +217,7 @@ impl Reader {
                 &marker.name,
                 "Unknown BBCode tag; visible content is kept",
             );
-            entry.range = Some(crate::api::SourceRange::new(
+            entry.range = Some(crate::api::ByteRange::new(
                 start,
                 start + marker.spelling.len(),
             ));

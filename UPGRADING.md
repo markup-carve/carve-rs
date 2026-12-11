@@ -1,5 +1,23 @@
 # Upgrading to 0.2.1
 
+## Byte ranges and kebab-case codes
+
+Every range of the source is a byte range with `startOffset` and `endOffset`, as positions and diagnostic ranges already were (carve#8042). Resolver causes and the layout `continuationStyle` value are kebab-case.
+
+| Before | After |
+|---|---|
+| `api::SourceRange` | `api::ByteRange` |
+| `SourceEdit { start_byte, end_byte, .. }` | `SourceEdit { start_offset, end_offset, .. }` |
+| `SourcePatchDiagnostic { start_byte, end_byte, .. }` | `SourcePatchDiagnostic { start_offset, end_offset, .. }` |
+| Source patch JSON `"startByte"`, `"endByte"` | `"startOffset"`, `"endOffset"` |
+| Layout entry JSON `"startByte"`, `"endByte"` | `"startOffset"`, `"endOffset"` |
+| `continuationStyle: "marker_line"` | `"marker-line"` |
+| `Cause::name()`: `not_found`, `outside_root`, `non_text` | `not-found`, `outside-root`, `non-text` |
+
+A version 2 patch or layout written with the old field names is refused by the readers; regenerate it.
+
+Labels: a qualified extension key such as `carve.spoilerBlock` is accepted in `labels`. The block spoiler reads `carve.spoilerBlock` and the details block `carve.details`, as in carve-js; the unqualified `spoiler` and `details` keys are no longer read.
+
 ## ProseMirror bridge
 
 The bridge now uses typed editor nodes and owned Carve AST nodes in mapping callbacks. Existing mapping entries remain `Declared` or `Callback`; update the callback parameters and return types.

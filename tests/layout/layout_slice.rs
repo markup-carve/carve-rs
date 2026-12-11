@@ -21,7 +21,7 @@ fn a_heading_returns_the_same_tree_and_a_version_two_sidecar() {
             "lineEndings": "none",
             "bom": false,
             "nodes": [{
-                "path": "/children/0", "startByte": 0, "endByte": 7,
+                "path": "/children/0", "startOffset": 0, "endOffset": 7,
                 "blankLinesBefore": 0, "blankLinesAfter": 0,
                 "markerRaw": "#", "markerColumn": 0
             }]
@@ -42,7 +42,7 @@ fn the_json_call_returns_the_layout_beside_the_tree() {
     assert_eq!(
         response["ok"]["layout"]["nodes"][0],
         json!({
-            "path": "/children/0", "startByte": 0, "endByte": 4,
+            "path": "/children/0", "startOffset": 0, "endOffset": 4,
             "blankLinesBefore": 0, "blankLinesAfter": 0,
             "markerRaw": "##", "markerColumn": 0
         })

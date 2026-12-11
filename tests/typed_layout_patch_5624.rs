@@ -68,8 +68,8 @@ fn a_migrated_layout_passes_the_reader_without_refused_legacy_facts() {
     assert_eq!(
         migrated.layout.as_value()["nodes"],
         json!([
-            {"path":"/children/0","startByte":0,"endByte":0},
-            {"path":"/children/1","startByte":0,"endByte":0,"bare":true}
+            {"path":"/children/0","startOffset":0,"endOffset":0},
+            {"path":"/children/1","startOffset":0,"endOffset":0,"bare":true}
         ])
     );
 }

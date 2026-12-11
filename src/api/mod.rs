@@ -154,7 +154,7 @@ pub use reason::{
     OptionErrorReason, PatchErrorReason, ProseMirrorErrorReason, ReversiblePatchReason,
     SourcePatchErrorReason, TreeErrorReason,
 };
-pub use record::{Assessment, Entry, IncludedBy, SourceRange};
+pub use record::{Assessment, ByteRange, Entry, IncludedBy};
 pub use record::{Confidence, DiagnosticChannel, Fidelity, Severity};
 pub use record_code::RecordCode;
 pub use record_codes::DiagnosticCode;

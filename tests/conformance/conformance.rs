@@ -174,10 +174,10 @@ pub fn serving(files: &Value) -> carve::include::Resolver {
     let mut map: BTreeMap<String, Result<Vec<u8>, Cause>> = BTreeMap::new();
     for (name, f) in files.as_object().into_iter().flatten() {
         let cause = match f["error"].as_str() {
-            Some("outside_root") => Some(Cause::OutsideRoot),
+            Some("outside-root") => Some(Cause::OutsideRoot),
             Some("unreadable") => Some(Cause::Unreadable),
-            Some("non_text") => Some(Cause::NonText),
-            Some("not_found") => Some(Cause::NotFound),
+            Some("non-text") => Some(Cause::NonText),
+            Some("not-found") => Some(Cause::NotFound),
             _ => None,
         };
         if let Some(cause) = cause {

@@ -410,7 +410,7 @@ Every tree call takes its reader settings as one trailing options reference, as 
 | `Migrated.envelope: Option<String>` | `Migrated.envelope: Option<TreeEnvelope>`; `TreeEnvelope::json()` gives the text |
 | `lint(..) -> Vec<Entry>`, `lint_with_suppressed(..) -> (Vec<Entry>, usize)` | `lint(..) -> Linted { diagnostics, suppressed_diagnostics }`, the fields of `Parsed` and `Rendered` |
 | `LintArgument::lint_with_suppressed` | `LintArgument::lint` |
-| `api::Range` | `api::SourceRange`; the wire member is still `range` |
+| `api::Range` | `api::ByteRange`; the wire member is still `range` |
 | `TablePreservationReport.assessment: &'static str` | `TableAssessment::TableStructureV2`; `name()` and the wire value are `table-structure-v2` |
 
 Use `TreeReadOptions::default()` where no declarations or annotations apply.
