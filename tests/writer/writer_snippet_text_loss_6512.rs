@@ -27,6 +27,23 @@ fn absorbed_language_suffix_is_a_text_value_loss() {
 }
 
 #[test]
+fn escaped_text_still_attributes_the_suffix_to_value() {
+    for value in [r"Hello\!", r"Hello\ ", r"Hello\`"] {
+        let tree = json!({"astVersion":"3.0","type":"document","children":[
+            {"type":"snippet_definition","name":"x","children":[
+                {"type":"text","value":value,"lang":"de"}]},
+            {"type":"snippet_use","name":"x","mode":"block"}
+        ]});
+        let (_, losses) = write(&tree);
+        assert_eq!(
+            losses,
+            ["field-unspellable /children/0/children/0/value"],
+            "{value}"
+        );
+    }
+}
+
+#[test]
 fn surviving_nested_text_attributes_have_field_paths() {
     for (field, value) in [
         ("lang", json!("de")),

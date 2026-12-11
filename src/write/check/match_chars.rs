@@ -1,7 +1,8 @@
 //! Matching the written characters against the read-back text: the cursor and
 //! its character steps.
 
-use super::super::inline::write_inlines;
+use super::super::attrs::{BlockParts, brace_block};
+use super::super::inline::IN_CELL;
 use super::super::node::{N, children, id, is_break, text, written_inlines};
 use super::super::state::Writer;
 use super::{
@@ -385,7 +386,7 @@ fn read_on_past_text<'t>(
     owner: N<'t>,
     aligned: bool,
 ) {
-    if absorbed_text_field(w, c, es, read, at, owner, aligned) {
+    if absorbed_text_field(c, es, read, at, owner, aligned) {
         return;
     }
     if !escape_reading_brace(w, c, owner)
@@ -398,7 +399,6 @@ fn read_on_past_text<'t>(
 
 /// A written attribute suffix absorbed by a surviving text changes its value.
 fn absorbed_text_field<'t>(
-    w: &mut Writer<'t>,
     c: &mut Check<'t>,
     es: &[N<'t>],
     read: Arr<'_>,
@@ -415,11 +415,17 @@ fn absorbed_text_field<'t>(
     if !aligned {
         return false;
     }
-    let spelled = write_inlines(w, &[node], c.flags);
-    let Some(suffix) = spelled.strip_prefix(text(node)).filter(|s| !s.is_empty()) else {
+    let suffix = brace_block(
+        node,
+        &BlockParts {
+            pipes: c.flags & IN_CELL != 0,
+            ..BlockParts::default()
+        },
+    );
+    if suffix.is_empty() {
         return false;
-    };
-    if text(other).get(at.aj..) != Some(suffix) {
+    }
+    if text(other).get(at.aj..) != Some(suffix.as_str()) {
         return false;
     }
     if !super::match_nodes::intact_inline_structure(c, owner, es, read) {

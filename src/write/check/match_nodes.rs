@@ -111,6 +111,7 @@ fn report_field_behind_loss<'t>(c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
     }
 }
 
+#[derive(Clone, Copy)]
 struct MatchedText<'t, 'a> {
     e: N<'t>,
     a: V<'a>,
