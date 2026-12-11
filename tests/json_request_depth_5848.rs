@@ -24,9 +24,7 @@ fn annotated(n: usize) -> String {
             "end": {"path": "/children/0", "offset": 0},
             "data": {"x.foo": "PLACEHOLDER"}}]},
     });
-    request
-        .to_string()
-        .replace("\"PLACEHOLDER\"", &nested(n))
+    request.to_string().replace("\"PLACEHOLDER\"", &nested(n))
 }
 
 fn reply(response: &str) -> Value {
@@ -74,9 +72,22 @@ fn the_limit_is_the_reader_bound_plus_the_envelope() {
 fn every_call_refuses_an_excess_before_dispatch() {
     let deep = nested(100_000);
     for name in [
-        "render", "parse", "format", "lint", "write", "decodeTree", "validateTree",
-        "applyPatch", "diffTree", "mergeTree", "createSourcePatch", "migrateTree",
-        "encodeTree", "renderView", "importProseMirror", "unknownCall",
+        "render",
+        "parse",
+        "format",
+        "lint",
+        "write",
+        "decodeTree",
+        "validateTree",
+        "applyPatch",
+        "diffTree",
+        "mergeTree",
+        "createSourcePatch",
+        "migrateTree",
+        "encodeTree",
+        "renderView",
+        "importProseMirror",
+        "unknownCall",
     ] {
         for member in ["tree", "a", "patch", "options", "host", "snapshot"] {
             let request = format!(r#"{{"call":"{name}","{member}":{deep}}}"#);
@@ -89,17 +100,25 @@ fn every_call_refuses_an_excess_before_dispatch() {
 
 #[test]
 fn a_host_resolver_call_refuses_an_excess() {
-    let includes = Includes::new(Arc::new(|_: &carve::include::Request<'_>| Err(Cause::NotFound)));
-    assert!(is_too_deep(&call_with_includes(&annotated(100_000), includes)));
+    let includes = Includes::new(Arc::new(|_: &carve::include::Request<'_>| {
+        Err(Cause::NotFound)
+    }));
+    assert!(is_too_deep(&call_with_includes(
+        &annotated(100_000),
+        includes
+    )));
 }
 
 #[test]
 fn a_deep_valid_tree_still_renders_through_a_call() {
     let source = format!("{}a\n", "> ".repeat(199));
-    let tree = api::encode_tree(&api::parse(source.as_str(), &api::ParseOptions::default()).unwrap());
+    let tree =
+        api::encode_tree(&api::parse(source.as_str(), &api::ParseOptions::default()).unwrap());
     let request = format!(r#"{{"call":"render","tree":{tree}}}"#);
     let out = reply(&call(&request));
-    let direct = reply(&call(&json!({"call": "render", "source": source}).to_string()));
+    let direct = reply(&call(
+        &json!({"call": "render", "source": source}).to_string(),
+    ));
     assert!(out.get("ok").is_some(), "{out}");
     assert_eq!(out, direct);
 }
