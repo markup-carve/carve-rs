@@ -166,13 +166,13 @@ use std::sync::Arc;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Cause {
-    /// `not_found`.
+    /// `not-found`.
     NotFound,
-    /// `outside_root`.
+    /// `outside-root`.
     OutsideRoot,
     /// `unreadable`.
     Unreadable,
-    /// `non_text`.
+    /// `non-text`.
     NonText,
 }
 
@@ -181,10 +181,10 @@ impl Cause {
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            Self::NotFound => "not_found",
-            Self::OutsideRoot => "outside_root",
+            Self::NotFound => "not-found",
+            Self::OutsideRoot => "outside-root",
             Self::Unreadable => "unreadable",
-            Self::NonText => "non_text",
+            Self::NonText => "non-text",
         }
     }
 }

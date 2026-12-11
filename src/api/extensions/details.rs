@@ -141,7 +141,7 @@ struct Details;
 
 impl JsonRenderer for Details {
     fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let label = cx.label("details").unwrap_or("Details").to_string();
+        let label = cx.label("carve.details").unwrap_or("Details").to_string();
         render_disclosure(node, cx, &label, &[])
     }
 }
@@ -219,7 +219,10 @@ struct SpoilerBlock(bool);
 
 impl JsonRenderer for SpoilerBlock {
     fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let label = cx.label("spoiler").unwrap_or("Spoiler").to_string();
+        let label = cx
+            .label("carve.spoilerBlock")
+            .unwrap_or("Spoiler")
+            .to_string();
         if !self.0 {
             return render_disclosure(node, cx, &label, &["spoiler"]);
         }

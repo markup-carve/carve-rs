@@ -12,7 +12,7 @@ const FIELDS: [&str; 5] = [
     "targetTreeFingerprint",
     "edits",
 ];
-const EDIT_FIELDS: [&str; 3] = ["startByte", "endByte", "replacement"];
+const EDIT_FIELDS: [&str; 3] = ["startOffset", "endOffset", "replacement"];
 
 fn escape(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
@@ -95,15 +95,15 @@ pub(crate) fn read_source_patch(value: &Value) -> Result<SourcePatch, Error> {
 fn read_edit(value: &Value, path: &str) -> Result<SourceEdit, Error> {
     let map = object(value, path, "edit must be an object")?;
     known_fields(map, path, &EDIT_FIELDS)?;
-    let start_byte = count(map, "startByte").ok_or_else(|| {
+    let start_offset = count(map, "startOffset").ok_or_else(|| {
         patch_error(
-            format!("{path}/startByte"),
+            format!("{path}/startOffset"),
             Why::OutOfBounds,
             "invalid start",
         )
     })?;
-    let end_byte = count(map, "endByte")
-        .ok_or_else(|| patch_error(format!("{path}/endByte"), Why::OutOfBounds, "invalid end"))?;
+    let end_offset = count(map, "endOffset")
+        .ok_or_else(|| patch_error(format!("{path}/endOffset"), Why::OutOfBounds, "invalid end"))?;
     let replacement = map
         .get("replacement")
         .and_then(Value::as_str)
@@ -116,8 +116,8 @@ fn read_edit(value: &Value, path: &str) -> Result<SourceEdit, Error> {
             )
         })?;
     Ok(SourceEdit {
-        start_byte,
-        end_byte,
+        start_offset,
+        end_offset,
         replacement,
     })
 }

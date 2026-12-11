@@ -18,7 +18,7 @@ fn item_style(source: &str) -> String {
 #[test]
 fn c2_l_025_plus_regions_keep_their_style_under_crlf() {
     for (lf, style) in [
-        ("- +\ntext\n", "marker_line"),
+        ("- +\ntext\n", "marker-line"),
         ("- a\n+\nText\n", "indent"),
         ("- +\n```\nx\n```\n", "indent"),
     ] {

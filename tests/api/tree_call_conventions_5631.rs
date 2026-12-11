@@ -2,7 +2,7 @@
 //! that can grow, and source patches over text or bytes (carve-rs#5631).
 
 use carve::api::{
-    self, FormatOptions, LintOptions, MigrateOptions, Options, SourcePatchResult, SourceRange,
+    self, ByteRange, FormatOptions, LintOptions, MigrateOptions, Options, SourcePatchResult,
     SourceSnapshot, TableAssessment, TreeReadOptions, extension::ExtensionDeclaration,
 };
 use carve::api::{Cause, Includes, Request};
@@ -142,7 +142,7 @@ fn migrate_tree_reads_json_text_and_returns_a_typed_envelope() {
 #[test]
 fn source_range_and_table_assessment_keep_their_wire_names() {
     assert_eq!(
-        serde_json::to_value(SourceRange::new(1, 3)).expect("range"),
+        serde_json::to_value(ByteRange::new(1, 3)).expect("range"),
         json!({"startOffset": 1, "endOffset": 3})
     );
     assert_eq!(

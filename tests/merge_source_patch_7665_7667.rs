@@ -104,13 +104,13 @@ fn source_patch_refuses_bad_version_and_utf8_split() {
     );
     patch.target_tree_fingerprint = api::tree_fingerprint(&tree("b\n"));
     patch.edits.push(api::SourceEdit {
-        start_byte: 1,
-        end_byte: 2,
+        start_offset: 1,
+        end_offset: 2,
         replacement: "a".into(),
     });
     assert_eq!(
         api::apply_source_patch(source, &patch).unwrap_err().path(),
-        Some("/edits/0/startByte")
+        Some("/edits/0/startOffset")
     );
 }
 
@@ -447,7 +447,7 @@ fn source_patch_preserves_unedited_crlf_and_bom() {
             patch
                 .edits
                 .iter()
-                .all(|edit| edit.start_byte >= source.len() / 2)
+                .all(|edit| edit.start_offset >= source.len() / 2)
         );
     }
 }
@@ -515,7 +515,7 @@ fn source_patch_inserts_a_root_block_without_rewriting_its_neighbor() {
     };
     assert_eq!(api::apply_source_patch(source, &patch).unwrap(), "a\n\nb\n");
     assert_eq!(patch.edits.len(), 1);
-    assert_eq!(patch.edits[0].start_byte, source.len());
+    assert_eq!(patch.edits[0].start_offset, source.len());
 }
 
 #[test]
@@ -531,7 +531,7 @@ fn source_patch_keeps_authored_marker_inside_changed_container() {
         panic!("{result:?}")
     };
     assert_eq!(api::apply_source_patch(source, &patch).unwrap(), target);
-    assert!(patch.edits.iter().all(|edit| edit.start_byte > 0));
+    assert!(patch.edits.iter().all(|edit| edit.start_offset > 0));
 }
 
 #[test]
@@ -616,8 +616,8 @@ fn json_boundary_exposes_typed_merge_and_source_patches() {
         source_bytes: source.len(),
         target_tree_fingerprint: api::tree_fingerprint(&tree("b\n")),
         edits: vec![api::SourceEdit {
-            start_byte: 0,
-            end_byte: 1,
+            start_offset: 0,
+            end_offset: 1,
             replacement: "b".into(),
         }],
     };

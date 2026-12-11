@@ -559,12 +559,14 @@ fn string_list(name: &str, v: &Value) -> Result<Vec<String>, Error> {
         .collect()
 }
 
-/// C2-H-125: a key left out keeps its English default; an unknown key is refused.
+/// C2-H-125: a key left out keeps its English default; an unknown core key is
+/// refused. A qualified key (`carve.spoilerBlock`) belongs to its extension.
 fn labels(o: &mut Options, v: &Value) -> Result<(), Error> {
     for (k, text) in string_map("labels", v)? {
-        if !crate::tables::DEFAULT_LABELS
-            .iter()
-            .any(|(key, _)| *key == k)
+        if !k.contains('.')
+            && !crate::tables::DEFAULT_LABELS
+                .iter()
+                .any(|(key, _)| *key == k)
         {
             return Err(Error::option("labels", format!("unknown label key {k}")));
         }

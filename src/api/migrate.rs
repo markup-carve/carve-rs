@@ -498,8 +498,8 @@ fn strip_layout(node: &mut Value, path: &str, entries: &mut Vec<Value>) {
     if let Some(Value::Object(facts)) = map.remove("__layout") {
         let mut entry = Map::new();
         entry.insert("path".into(), path.into());
-        entry.insert("startByte".into(), 0.into());
-        entry.insert("endByte".into(), 0.into());
+        entry.insert("startOffset".into(), 0.into());
+        entry.insert("endOffset".into(), 0.into());
         // A legacy fact the record reader refuses is not carried (carve-rs#5624).
         for (key, value) in facts {
             if super::layout::accepts_fact(&key, &value) {

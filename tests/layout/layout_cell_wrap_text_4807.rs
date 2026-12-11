@@ -23,7 +23,7 @@ fn cell_entry(src: &str) -> Value {
 fn a_wrap_behind_inline_markup_names_its_text_child() {
     assert_eq!(
         cell_entry("| *s* x |\n+ b `k` c |\n+ d |\n"),
-        json!({"path":CELL,"startByte":1,"endByte":26,"wraps":[
+        json!({"path":CELL,"startOffset":1,"endOffset":26,"wraps":[
             {"line":1,"path":format!("{KIDS}/1"),"offset":3},
             {"line":2,"path":format!("{KIDS}/3"),"offset":3},
         ]})
