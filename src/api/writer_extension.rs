@@ -12,10 +12,6 @@ pub enum WriterExtension {
     Standard(StandardExtension),
     /// The `carve.tab` child of `carve.tabs`.
     Tab,
-    /// The `carve.imgFence.img` child.
-    ImageFenceImg,
-    /// The `carve.imgFence.image` child.
-    ImageFenceImage,
 }
 
 impl WriterExtension {
@@ -25,8 +21,6 @@ impl WriterExtension {
         match self {
             Self::Standard(name) => name.as_str(),
             Self::Tab => "carve.tab",
-            Self::ImageFenceImg => "carve.imgFence.img",
-            Self::ImageFenceImage => "carve.imgFence.image",
         }
     }
 }
@@ -43,8 +37,6 @@ impl FromStr for WriterExtension {
     fn from_str(name: &str) -> Result<Self, Self::Err> {
         match name {
             "carve.tab" => Ok(Self::Tab),
-            "carve.imgFence.img" => Ok(Self::ImageFenceImg),
-            "carve.imgFence.image" => Ok(Self::ImageFenceImage),
             _ => name.parse::<StandardExtension>().map(Self::Standard),
         }
     }

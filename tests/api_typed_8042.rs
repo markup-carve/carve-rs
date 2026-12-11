@@ -46,10 +46,14 @@ fn closed_names_and_migrated_envelope_are_typed() {
     let tree = api::parse("= Title\n", &ParseOptions::default()).expect("valid source");
     for name in [
         WriterExtension::Tab,
-        WriterExtension::ImageFenceImg,
-        WriterExtension::ImageFenceImage,
+        WriterExtension::Standard(StandardExtension::ImgFenceImg),
+        WriterExtension::Standard(StandardExtension::ImgFenceImage),
     ] {
-        let options = api::WriteOptions::default().with_writer_extensions([name]);
+        let options = api::WriteOptions::default().with_writer_extensions([name.clone()]);
+        assert_eq!(
+            options.writer_extensions().expect("writer extension names"),
+            vec![name]
+        );
         assert!(api::Carve::new().write(&tree, &options).is_ok());
     }
     let paragraph: NodeType = "paragraph".parse().expect("valid typed API result");
@@ -68,6 +72,28 @@ fn closed_names_and_migrated_envelope_are_typed() {
     assert_eq!(envelope.ast_version(), "3.0");
     assert_eq!(envelope.document(), migrated.tree.document());
     assert_eq!(envelope.extensions(), None);
+}
+
+#[test]
+fn writer_names_round_trip_the_catalog_and_their_writer() {
+    let catalog: serde_json::Value =
+        serde_json::from_str(include_str!("../spec-data/extensions.json")).expect("catalog JSON");
+    let tree = api::parse("= Title\n", &ParseOptions::default()).expect("valid source");
+    for row in catalog["extensions"].as_array().expect("catalog rows") {
+        if row.get("parent").is_some() {
+            continue;
+        }
+        let name = row["name"].as_str().expect("catalog name");
+        let standard: StandardExtension = name.parse().expect("standard name");
+        let writer: WriterExtension = name.parse().expect("writer name");
+        assert_eq!(writer, WriterExtension::Standard(standard), "{name}");
+        let options = api::WriteOptions::default().with_writer_extensions([writer.clone()]);
+        assert_eq!(
+            options.writer_extensions().expect("writer extension names"),
+            vec![writer]
+        );
+        assert!(api::Carve::new().write(&tree, &options).is_ok(), "{name}");
+    }
 }
 
 #[test]
