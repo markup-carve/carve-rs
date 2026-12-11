@@ -16,7 +16,10 @@ use serde_json::Value;
 const HELD: Holds = &[];
 
 /// `(example id, reason)` of the `write` examples.
-const EXAMPLES_HELD: Holds = &[];
+const EXAMPLES_HELD: Holds = &[(
+    "writer-51",
+    "carve#8068: second format pass of a multiline braced comment in a list quote; carve-rs line",
+)];
 
 /// `(tree id, reason)` of the writer trees.
 const TREES_HELD: Holds = &[];
