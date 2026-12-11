@@ -23,6 +23,7 @@
 use super::{Carve, EncodeOptions, Entry, Error, Includes, Input, Tree, options::CallOptions};
 use serde_json::{Map, Value, json};
 
+mod depth;
 mod error_reply;
 mod merge_source;
 mod reversible;
@@ -32,7 +33,7 @@ use standard_calls::{format_call, lint_call, parse_call, tree_call};
 /// Runs one request and returns the response JSON text.
 #[must_use]
 pub fn call(request: &str) -> String {
-    call_in(request, None)
+    depth::call_in(request, None)
 }
 
 /// Runs one request as [`call`] does, with `includes` as the value of the
@@ -40,10 +41,10 @@ pub fn call(request: &str) -> String {
 /// for. A request whose options also name `includes` is refused.
 #[must_use]
 pub fn call_with_includes(request: &str, includes: Includes) -> String {
-    call_in(request, Some(includes))
+    depth::call_in(request, Some(includes))
 }
 
-fn call_in(request: &str, includes: Option<Includes>) -> String {
+fn call_read(request: &str, includes: Option<Includes>) -> String {
     let mut de = serde_json::Deserializer::from_str(request);
     // A tree in a request nests past serde_json's default limit of 128.
     de.disable_recursion_limit();

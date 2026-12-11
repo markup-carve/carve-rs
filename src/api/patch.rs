@@ -83,7 +83,8 @@ impl JsonPatch {
     ///
     /// # Errors
     ///
-    /// [`Error::Patch`] at the root when `value` is not a list.
+    /// [`Error::Patch`] at the root when `value` is not a list, and at the
+    /// operation's path for a malformed operation.
     pub fn from_value(value: Value) -> Result<Self, Error> {
         let Some(list) = value.as_array() else {
             super::json_payload::drop_value_iteratively(value);
@@ -113,7 +114,8 @@ impl JsonPatch {
     ///
     /// # Errors
     ///
-    /// [`Error::Patch`] at the root for text that is no JSON list.
+    /// [`Error::Patch`] at the root for text that is no JSON list, and at the
+    /// operation's path for a malformed operation.
     pub fn from_json(json: &str) -> Result<Self, Error> {
         Self::from_value(serde_json::from_str(json).map_err(|_| not_a_list())?)
     }
