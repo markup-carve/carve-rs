@@ -112,7 +112,7 @@ fn capped_bracket_kind_covers_whole_leaf() {
     let neighboring = format!("{}[][]`\n `]\\[]\n", "[*".repeat(102));
     let neighboring_expected = format!("{}[][]`\n`]\\[]\n", "[*".repeat(102));
     assert_fmt(&[(neighboring.as_str(), neighboring_expected.as_str())]);
-    let adjacent = format!("{}a[[\n", source);
-    let adjacent_expected = format!("{}a\\[[\n", expected);
+    let adjacent = format!("{source}a[[\n");
+    let adjacent_expected = format!("{expected}a\\[[\n");
     assert_fmt(&[(adjacent.as_str(), adjacent_expected.as_str())]);
 }
