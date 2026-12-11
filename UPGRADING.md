@@ -2,13 +2,14 @@
 
 ## Include answers and typed codes
 
-The include resolver answers with a named struct, and two code lists use `DiagnosticCode` (carve#8042). There are no aliases for the old shapes.
+The include resolver answers with a named struct, `include_region` takes options, and two code lists use `DiagnosticCode` (carve#8042). There are no aliases for the old shapes.
 
 | Before | After |
 |---|---|
 | `Resolver` returns `Ok((text, id))` | returns `Ok(IncludeAnswer::new(text, id))`; read `answer.text` and `answer.id` |
 | `SourcePatchDiagnostic::code: String` | `RecordCode`; compare with `RecordCode::Known(DiagnosticCode::...)` or `code.as_str()` |
 | `export::EXPORT_LOSS_CODES: &[&str]` | `&[DiagnosticCode]` |
+| `include_region(text, name, code: bool)` | `include_region(text, name, &RegionOptions)`; set `options.code` for `@code` markers, as carve-js `includeRegion(text, name, { code })` |
 | no typed way from an edited `api::ast::Document` back to a `Tree` | `Tree::try_from_document(&document, &TreeReadOptions)` runs the reader checks of `decode_tree` |
 
 ```rust

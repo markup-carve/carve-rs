@@ -10,7 +10,12 @@ fn ok(text: &str, start: usize, end: usize) -> (String, usize, usize) {
 }
 
 fn region(text: &str, name: &str, code: bool) -> Selected {
-    api::include_region(text, name, code).map(|r| (r.text, r.start, r.end))
+    api::include_region(text, name, &{
+        let mut options = api::RegionOptions::default();
+        options.code = code;
+        options
+    })
+    .map(|r| (r.text, r.start, r.end))
 }
 
 #[test]

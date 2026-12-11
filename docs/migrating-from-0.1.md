@@ -324,14 +324,14 @@ The `ReversibleAstPatch` row describes the 0.2.0 release and is retained for the
 
 ## Include regions in the 0.2 patch series
 
-`api::region_lines(source, name, code) -> Result<(usize, usize), &'static str>` is gone. Call `api::include_region(text, name, code) -> Result<Region, RegionError>`, the call carve-js names `includeRegion(text, name, { code })` and carve-php `Carve::includeRegion()` (carve#7844). `Region` carries the selected `text` beside the first and last line (`start`, `end`); a code region's text is its payload, one line feed after each line. `RegionError` is `Malformed` or `Missing`, and `reason()` or `Display` gives the carve-js reason text.
+`api::region_lines(source, name, code) -> Result<(usize, usize), &'static str>` is gone. Call `api::include_region(text, name, &RegionOptions) -> Result<Region, RegionError>`, the call carve-js names `includeRegion(text, name, { code })` and carve-php `Carve::includeRegion()` (carve#7844). `Region` carries the selected `text` beside the first and last line (`start`, `end`); a code region's text is its payload, one line feed after each line. `RegionError` is `Malformed` or `Missing`, and `reason()` or `Display` gives the carve-js reason text.
 
 ```rust
 // Before
 let (start, end) = api::region_lines(source, "r", false)?;
 
 // After
-let region = api::include_region(source, "r", false)?;
+let region = api::include_region(source, "r", &api::RegionOptions::default())?;
 let (start, end, text) = (region.start, region.end, region.text);
 ```
 

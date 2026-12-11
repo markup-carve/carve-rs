@@ -58,13 +58,26 @@ impl std::fmt::Display for RegionError {
 
 impl std::error::Error for RegionError {}
 
+/// How [`include_region`] reads the file text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RegionOptions {
+    /// Read the markers as an `@code` include does: comment-only marker lines.
+    pub code: bool,
+}
+
 /// C2-N-037 to C2-N-043: the region `name` of the file text `text` as an
-/// include directive selects it, `code` as `@code` does.
+/// include directive selects it; `options.code` as `@code` does.
 ///
 /// # Errors
 ///
 /// The reason the directive reports `region_invalid`.
-pub fn include_region(text: &str, name: &str, code: bool) -> Result<Region, RegionError> {
+pub fn include_region(
+    text: &str,
+    name: &str,
+    options: &RegionOptions,
+) -> Result<Region, RegionError> {
+    let code = options.code;
     let source = text.strip_prefix('\u{FEFF}').unwrap_or(text);
     let markers = marker_lines(source, code);
     let range = lines::region_scan(markers.iter().map(|m| (m.index, m.line)), name, code, |_| false)?;

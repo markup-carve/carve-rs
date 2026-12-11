@@ -104,8 +104,8 @@ mod tree;
 #[cfg(feature = "fs")]
 pub use crate::include::fs;
 pub use crate::include::{
-    Cause, Dependency, IncludeAnswer, Includes, Region, RegionError, Request, Resolver,
-    include_region,
+    Cause, Dependency, IncludeAnswer, Includes, Region, RegionError, RegionOptions, Request,
+    Resolver, include_region,
 };
 pub use crate::labels::Labels;
 pub use crate::lint::{LintOptions, Platform, RuleSetting};
