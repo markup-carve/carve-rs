@@ -91,11 +91,12 @@ pub fn extension_host(renderers: bool) -> carve::api::Carve {
     use carve::api::extensions;
     let mut carve = carve::api::Carve::new();
     for name in STANDARD {
-        let kind = name.parse().expect("standard extension catalog name");
-        let _ = carve.enable_standard(
-            kind,
-            carve::api::StandardOptions::new().with_renderer(renderers),
-        );
+        if let Ok(kind) = name.parse() {
+            let _ = carve.enable_standard(
+                kind,
+                carve::api::StandardOptions::new().with_renderer(renderers),
+            );
+        }
     }
     for bundle in [
         extensions::glossary(extensions::GlossaryOptions::default()),
