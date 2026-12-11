@@ -413,7 +413,8 @@ fn dump(dir: &std::path::Path) {
         .map(|name| {
             let mut c = Carve::new();
             if let Ok(kind) = name.parse() {
-                let _ = c.enable_standard(kind, carve::api::StandardOptions::new().with_renderer(true));
+                let _ =
+                    c.enable_standard(kind, carve::api::StandardOptions::new().with_renderer(true));
             }
             ((*name).to_string(), c)
         })
@@ -421,7 +422,8 @@ fn dump(dir: &std::path::Path) {
     let mut all = Carve::new();
     for name in STANDARD {
         if let Ok(kind) = name.parse() {
-            let _ = all.enable_standard(kind, carve::api::StandardOptions::new().with_renderer(true));
+            let _ =
+                all.enable_standard(kind, carve::api::StandardOptions::new().with_renderer(true));
         }
     }
     configs.push(("all".into(), all));
