@@ -5,6 +5,7 @@
 use super::enclosing::enclosing;
 use comrak::nodes::{AstNode, NodeLink, NodeValue, Sourcepos};
 use finl_unicode::categories::CharacterCategories;
+use std::collections::HashMap;
 
 pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read: &str) {
     if !read.contains("www.") {
@@ -26,6 +27,7 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
         })
         .map(|(node, _)| node)
         .collect();
+    let mut brackets: HashMap<*const AstNode<'a>, Brackets> = HashMap::new();
     for node in nodes {
         let (text, pos) = {
             let data = node.data.borrow();
@@ -55,8 +57,20 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
         if raw != text && !raw.contains('\\') {
             continue;
         }
-        let context = inline_start(node, &starts).unwrap_or(start);
-        let spans = spans(read, context, start, raw.len(), ends_block(node));
+        let context = inline_context(node);
+        if let Some(context) = context {
+            let key = std::ptr::from_ref(context);
+            if let std::collections::hash_map::Entry::Vacant(entry) = brackets.entry(key)
+                && let Some(state) = Brackets::new(context, read, &starts)
+            {
+                entry.insert(state);
+            }
+        }
+        let state = context.and_then(|context| brackets.get(&std::ptr::from_ref(context)));
+        let html_before = node
+            .previous_sibling()
+            .is_some_and(|sibling| matches!(sibling.data.borrow().value, NodeValue::HtmlInline(_)));
+        let spans = spans(read, state, start, raw.len(), ends_block(node), html_before);
         if !spans.is_empty() {
             let escaped_prefix = read[..start]
                 .bytes()
@@ -70,22 +84,85 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
     }
 }
 
-/// Start of the inline container; an unclosed label may precede this text node.
-fn inline_start(node: &AstNode<'_>, starts: &[usize]) -> Option<usize> {
+/// The inline container whose bracket state precedes this text node.
+fn inline_context<'a>(node: &'a AstNode<'a>) -> Option<&'a AstNode<'a>> {
     let mut at = node.parent();
     while let Some(parent) = at {
         if matches!(
             parent.data.borrow().value,
             NodeValue::Paragraph | NodeValue::Heading(_) | NodeValue::TableCell
         ) {
-            let pos = parent.data.borrow().sourcepos.start;
-            return starts
-                .get(pos.line.checked_sub(1)?)
-                .map(|base| base + pos.column - 1);
+            return Some(parent);
         }
         at = parent.parent();
     }
     None
+}
+
+/// Bracket depth before each byte of a paragraph, heading or table cell.
+struct Brackets {
+    start: usize,
+    open: Vec<bool>,
+}
+
+impl Brackets {
+    fn new<'a>(container: &'a AstNode<'a>, read: &str, starts: &[usize]) -> Option<Self> {
+        let pos = container.data.borrow().sourcepos;
+        let start = starts.get(pos.start.line.checked_sub(1)?)? + pos.start.column - 1;
+        let end = starts.get(pos.end.line.checked_sub(1)?)? + pos.end.column;
+        let raw = read.get(start..end)?;
+        let mut masked = vec![false; raw.len()];
+        for node in container.descendants().skip(1) {
+            if !matches!(
+                node.data.borrow().value,
+                NodeValue::Code(_)
+                    | NodeValue::HtmlInline(_)
+                    | NodeValue::Link(_)
+                    | NodeValue::Image(_)
+            ) {
+                continue;
+            }
+            let pos = node.data.borrow().sourcepos;
+            let Some(from) = starts
+                .get(pos.start.line.wrapping_sub(1))
+                .and_then(|base| base.checked_add(pos.start.column - 1))
+            else {
+                continue;
+            };
+            let Some(to) = starts
+                .get(pos.end.line.wrapping_sub(1))
+                .and_then(|base| base.checked_add(pos.end.column))
+            else {
+                continue;
+            };
+            if let Some(slice) =
+                masked.get_mut(from.saturating_sub(start)..to.saturating_sub(start))
+            {
+                slice.fill(true);
+            }
+        }
+        let mut open = Vec::with_capacity(raw.len() + 1);
+        open.push(false);
+        let mut depth = 0usize;
+        let mut escaped = false;
+        for (&byte, &skip) in raw.as_bytes().iter().zip(&masked) {
+            depth = match (byte, skip, escaped) {
+                (b'[', false, false) => depth + 1,
+                (b']', false, false) => depth.saturating_sub(1),
+                _ => depth,
+            };
+            open.push(depth > 0);
+            escaped = !skip && byte == b'\\' && !escaped;
+        }
+        Some(Self { start, open })
+    }
+
+    fn open(&self, at: usize) -> bool {
+        at.checked_sub(self.start)
+            .and_then(|offset| self.open.get(offset))
+            .copied()
+            .unwrap_or(false)
+    }
 }
 
 /// Whether no inline follows `node` in its block.
@@ -105,13 +182,21 @@ fn ends_block(node: &AstNode<'_>) -> bool {
 /// The `(from, to)` text offsets of each one-label `www.` link in the node
 /// whose source is `read[start..start + len]`. micromark also takes `www`
 /// alone as the domain where no label follows, short of the block's end.
-fn spans(read: &str, context: usize, start: usize, len: usize, last: bool) -> Vec<(usize, usize)> {
+fn spans(
+    read: &str,
+    brackets: Option<&Brackets>,
+    start: usize,
+    len: usize,
+    last: bool,
+    html_before: bool,
+) -> Vec<(usize, usize)> {
     let node = Node {
         read,
-        context,
+        brackets,
         start,
         len,
         last,
+        html_before,
     };
     let mut found = Vec::new();
     let mut from = 0;
@@ -133,10 +218,11 @@ fn spans(read: &str, context: usize, start: usize, len: usize, last: bool) -> Ve
 /// inline follows it in its block.
 struct Node<'r> {
     read: &'r str,
-    context: usize,
+    brackets: Option<&'r Brackets>,
     start: usize,
     len: usize,
     last: bool,
+    html_before: bool,
 }
 
 impl Node<'_> {
@@ -147,7 +233,8 @@ impl Node<'_> {
             .checked_sub(1)
             .and_then(|b| read.as_bytes().get(b).copied());
         if before.is_some_and(|b| !b.is_ascii_whitespace() && !b"*_~([".contains(&b))
-            || unclosed_bracket(read.as_bytes().get(self.context..at)?)
+            && !(i == 0 && self.html_before)
+            || self.brackets.is_some_and(|brackets| brackets.open(at))
         {
             return None;
         }
@@ -203,37 +290,6 @@ fn host(rest: &str) -> (&str, bool) {
         .and_then(|r| r.chars().next())
         .is_some_and(|c| c == '_' || !host_boundary(c));
     (&rest[..len], second)
-}
-
-/// Whether `text` leaves a `[` open: comrak and micromark link no `www.`
-/// after it.
-fn unclosed_bracket(text: &[u8]) -> bool {
-    let mut depth = 0usize;
-    let mut escaped = false;
-    let mut at = 0;
-    while let Some(&b) = text.get(at) {
-        if b == b'`' && !escaped {
-            let width = text[at..].iter().take_while(|&&c| c == b'`').count();
-            let close = (at + width..text.len()).find(|&i| {
-                text[i..].starts_with(&text[at..at + width])
-                    && text.get(i + width) != Some(&b'`')
-                    && text.get(i.wrapping_sub(1)) != Some(&b'`')
-            });
-            if let Some(close) = close {
-                at = close + width;
-                escaped = false;
-                continue;
-            }
-        }
-        match b {
-            b'[' if !escaped => depth += 1,
-            b']' if !escaped => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-        escaped = b == b'\\' && !escaped;
-        at += 1;
-    }
-    depth > 0
 }
 
 fn host_boundary(ch: char) -> bool {

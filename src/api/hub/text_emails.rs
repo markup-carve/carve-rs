@@ -264,6 +264,14 @@ fn unwrap_address_openers<'a>(arena: &'a comrak::Arena<'a>, root: Node<'a>, sour
         .filter(|node| matches!(node.data.borrow().value, NodeValue::Emph(_)))
         .collect();
     for node in emphases {
+        if node.ancestors().any(|parent| {
+            matches!(
+                parent.data.borrow().value,
+                NodeValue::Link(_) | NodeValue::Image(_)
+            )
+        }) {
+            continue;
+        }
         let pos = node.data.borrow().sourcepos;
         let Some((start, end)) = source.range(pos) else {
             continue;
