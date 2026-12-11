@@ -15,7 +15,7 @@ impl TreeEnvelope {
     pub(super) fn new(value: &serde_json::Value, document: crate::api::Document) -> Self {
         let ast_version = value
             .get("astVersion")
-            .and_then(serde_json::Value::as_str)
+            .and_then(|member| member.as_str())
             .unwrap_or("3.0")
             .to_owned();
         let extensions = value

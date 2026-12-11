@@ -18,7 +18,7 @@ An include resolver now receives `Request::options` as `api::ast::IncludeOptions
 
 ## Import and export target options
 
-The import call now accepts `HtmlImportOptions`, `MarkdownImportOptions`, `GfmImportOptions`, `DjotImportOptions`, or `BbcodeImportOptions`. Put shared loss settings in each type's `common` field. The `from` format is selected by the type, and fields for another format cannot be supplied. The older flat `ImportOptions` remains accepted for callers migrating one target at a time.
+The import call now accepts owned `HtmlImportOptions`, `MarkdownImportOptions`, `GfmImportOptions`, `DjotImportOptions`, or `BbcodeImportOptions`. Put shared loss settings in each type's `common` field. The `from` format is selected by the type, and fields for another format cannot be supplied. The older flat `ImportOptions` remains accepted by reference for callers migrating one target at a time.
 
 `export::to_markdown_with_options`, `to_plain_text_with_options`, and `to_ansi_with_options` accept `MarkdownExportOptions`, `PlainTextExportOptions`, and `AnsiExportOptions`, respectively. Put shared settings in `common`; Markdown has heading and social settings, and ANSI has `use_colors`. The older flat `ExportOptions` remains accepted by the existing calls while callers migrate.
 
@@ -32,7 +32,7 @@ let imported = carve::api::import_document(html, &options)?;
 // 0.2.1
 let mut options = carve::api::HtmlImportOptions::default();
 options.list_table = true;
-let imported = carve::api::import_document(html, &options)?;
+let imported = carve::api::import_document(html, options)?;
 
 let mut markdown = carve::export::MarkdownExportOptions::default();
 markdown.heading_shift = Some(1);

@@ -122,7 +122,7 @@ assert_eq!(first.html, "<p>See [target][].</p>");
 
 ## Options
 
-For new import calls, use `HtmlImportOptions`, `MarkdownImportOptions`, `GfmImportOptions`, `DjotImportOptions`, or `BbcodeImportOptions`. Each has `common: CommonImportOptions` for loss settings, and the type selects the format. `api::import_document` and `Carve::import_document` still accept the flat `ImportOptions` during migration. For export, `export::to_markdown_with_options`, `to_plain_text_with_options`, and `to_ansi_with_options` accept `MarkdownExportOptions`, `PlainTextExportOptions`, and `AnsiExportOptions`; their `common: CommonExportOptions` holds shared settings.
+For new import calls, pass an owned `HtmlImportOptions`, `MarkdownImportOptions`, `GfmImportOptions`, `DjotImportOptions`, or `BbcodeImportOptions`. Each has `common: CommonImportOptions` for loss settings, and the type selects the format. `api::import_document` and `Carve::import_document` still accept a borrowed flat `ImportOptions` during migration. For export, `export::to_markdown_with_options`, `to_plain_text_with_options`, and `to_ansi_with_options` accept `MarkdownExportOptions`, `PlainTextExportOptions`, and `AnsiExportOptions`; their `common: CommonExportOptions` holds shared settings.
 
 `Carve::enable_standard` accepts a `StandardExtension` enum value, generated from the pinned extension catalog. `SourceLayout::record()` exposes a typed `LayoutRecord` with node facts; `TreeEnvelope::document()` and `extensions()` expose a migration result without decoding its JSON. `TreeChange::node_type` is a schema-generated `NodeType`. Resolver `Request::options` is an `api::ast::IncludeOptions` value with typed members. The new option structs and enums are `#[non_exhaustive]`.
 

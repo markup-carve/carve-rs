@@ -76,17 +76,30 @@ fn target_options_select_the_target_and_preserve_shared_settings() {
 
     let html = "<h1>Title</h1>";
     let typed =
-        api::import_document(html, &HtmlImportOptions::default()).expect("valid typed API result");
+        api::import_document(html, HtmlImportOptions::default()).expect("valid typed API result");
     let flat =
         api::import_document(html, &ImportOptions::default()).expect("valid typed API result");
     assert_eq!(api::encode_tree(&typed.tree), api::encode_tree(&flat.tree));
-    let gfm = api::import_document("# Title\n", &GfmImportOptions::default())
+    let gfm = api::import_document("# Title\n", GfmImportOptions::default())
         .expect("valid typed API result");
     let gfm_flat = api::import_document("# Title\n", &ImportOptions::new(ImportFormat::Gfm))
         .expect("valid typed API result");
     assert_eq!(
         api::encode_tree(&gfm.tree),
         api::encode_tree(&gfm_flat.tree)
+    );
+    let inferred =
+        api::import_document(html, &Default::default()).expect("flat default remains inferred");
+    assert_eq!(
+        api::encode_tree(&inferred.tree),
+        api::encode_tree(&flat.tree)
+    );
+    let mut borrowed = ImportOptions::default();
+    let mutable =
+        api::import_document(html, &mut borrowed).expect("mutable flat borrow remains accepted");
+    assert_eq!(
+        api::encode_tree(&mutable.tree),
+        api::encode_tree(&flat.tree)
     );
 
     let mut markdown = MarkdownExportOptions::default();

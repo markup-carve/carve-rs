@@ -11,6 +11,12 @@ impl<'a> From<&'a ImportOptions> for Cow<'a, ImportOptions> {
     }
 }
 
+impl<'a> From<&'a mut ImportOptions> for Cow<'a, ImportOptions> {
+    fn from(options: &'a mut ImportOptions) -> Self {
+        Self::Borrowed(options)
+    }
+}
+
 /// Settings every importer reads.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -153,9 +159,9 @@ impl From<&BbcodeImportOptions> for ImportOptions {
 
 macro_rules! import_option_cow {
     ($($kind:ty),+ $(,)?) => {
-        $(impl<'a> From<&'a $kind> for Cow<'a, ImportOptions> {
-            fn from(options: &'a $kind) -> Self {
-                Self::Owned(ImportOptions::from(options))
+        $(impl<'a> From<$kind> for Cow<'a, ImportOptions> {
+            fn from(options: $kind) -> Self {
+                Self::Owned(ImportOptions::from(&options))
             }
         })+
     };
