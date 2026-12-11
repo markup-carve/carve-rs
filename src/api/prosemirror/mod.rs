@@ -4,7 +4,7 @@
 //! other saved. The README section "ProseMirror / Tiptap bridge" has the calls.
 //!
 //! ```
-//! use carve::api::{Carve, RenderOptions, WriteOptions};
+//! use carve::api::{Carve, ParseOptions, WriteOptions};
 //! use carve::api::prosemirror::{from_prosemirror, to_prosemirror, ProseMirrorOptions};
 //!
 //! let carve = Carve::new();

@@ -34,7 +34,7 @@ carve = { package = "carve-lang", version = "0.2", default-features = false }
 | `format`, `formatWithDiagnostics` | `Carve::format`, `Carve::format_with_diagnostics` (returns `WriteResult { source, diagnostics }`) | available |
 | `write`, `writeWithDiagnostics` | `Carve::write`, `Carve::write_with_diagnostics` (returns `WriteResult`), `Carve::write_to(target, ...)` (returns `WriterResult { output, diagnostics }`) | `html`, `carve`, `markdown`, `plain` and `ansi` built in |
 | `lint` | `api::lint(input, &LintOptions) -> Result<LintResult, Error>`; `LintResult` carries `diagnostics` and `suppressed_diagnostics` (C2-T-024) | available |
-| `prepareLint` | `api::prepare_lint(input, &LintOptions) -> Result<PreparedLint, Error>`; pass `&PreparedLint` to `api::lint` | available |
+| `prepareLint` | `api::prepare_lint(input, &LintOptions) -> Result<PreparedLint, Error>`; `PreparedLint::lint()` lints it with the captured options | available |
 | `importDocument` | `api::import_document(input, &ImportOptions)`, `Carve::import_document` (format from `ImportOptions::from`, HTML by default) return `Imported { tree, source, diagnostics, suppressed_diagnostics }`; `ImportOptions::new(ImportFormat)` selects `Html`, `Markdown` (CommonMark), `Gfm`, `Djot` or `Bbcode`; `ImportOptions` carries `allow_losses`, `max_losses`, `max_nodes` and `max_depth`; `ImportOptions::preserve_heading_ids` (JSON `preserveHeadingIds`, Markdown and GFM only) keeps the anchors of a published page: one id per heading in document order, and each id the renderer would not generate becomes the heading's authored id (`{#legacy-hello}` above `= Hello World`). Another count is `Error::ImportInput` | available |
 | `includeDependencies` | `api::include_dependencies(&Tree)` | available |
 | `encodeTree`, `encodeEnvelope` | `api::encode_tree`, `api::encode_tree_with(&Tree, EncodeOptions)`, `api::encode_envelope` | available |
@@ -136,7 +136,7 @@ use carve::api::{self, LintOptions};
 let options = LintOptions::default();
 let prepared = api::prepare_lint("Hello\n", &options)?;
 assert!(!api::encode_tree(prepared.document()).is_empty());
-assert_eq!(api::lint(&prepared, &options)?, api::lint("Hello\n", &options)?);
+assert_eq!(prepared.lint(), api::lint("Hello\n", &options)?);
 # Ok::<(), api::Error>(())
 ```
 
@@ -165,7 +165,7 @@ std::fs::create_dir_all(&root).expect("create include root");
 std::fs::write(root.join("intro.crv"), "Welcome to Carve.\n").expect("write include");
 let mut opts = RenderOptions::default();
 opts.includes = Some(Includes::new(resolver(&root).expect("readable root")));
-let tree = api::parse("{{ intro.crv }}", &opts)?;
+let tree = api::parse("{{ intro.crv }}", &opts.parse_options())?;
 for dependency in api::include_dependencies(&tree) {
     println!("{} read={}", dependency.path, dependency.file.is_some());
     assert!(dependency.file.is_some());

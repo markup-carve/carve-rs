@@ -3,7 +3,7 @@
 //! the other modules of the crate are engine internals.
 //!
 //! ```
-//! use carve::api::{self, RenderOptions};
+//! use carve::api::{self, ParseOptions, RenderOptions};
 //!
 //! let html = api::render("Hello *world*", &RenderOptions::default())?;
 //! assert_eq!(html, "<p>Hello <strong>world</strong></p>");

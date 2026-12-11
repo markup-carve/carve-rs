@@ -5,7 +5,7 @@
 //! registry (`carve render --to markdown|plain|ansi`).
 //!
 //! ```
-//! use carve::api::{self, RenderOptions};
+//! use carve::api::{self, ParseOptions};
 //! use carve::export::{self, ExportOptions};
 //!
 //! let tree = api::parse("= Notes\n\nSee *this* and </#Notes>.\n", &ParseOptions::default())?;
