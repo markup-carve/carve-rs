@@ -55,7 +55,20 @@ pub struct Labels {
 
 impl Default for Labels {
     fn default() -> Self {
-        let mut labels = Self {
+        let mut labels = Self::empty();
+        for (key, text) in tables::DEFAULT_LABELS {
+            if let Some(slot) = labels.core_mut(key) {
+                *slot = (*text).to_string();
+            }
+        }
+        labels
+    }
+}
+
+impl Labels {
+    /// Empty labels for parse-only options, which never render a tree.
+    pub(crate) fn empty() -> Self {
+        Self {
             footnote_backlink: String::new(),
             index_backref: String::new(),
             tabs_group: String::new(),
@@ -72,17 +85,8 @@ impl Default for Labels {
             admonition_example: String::new(),
             admonition_quote: String::new(),
             extensions: BTreeMap::new(),
-        };
-        for (key, text) in tables::DEFAULT_LABELS {
-            if let Some(slot) = labels.core_mut(key) {
-                *slot = (*text).to_string();
-            }
         }
-        labels
     }
-}
-
-impl Labels {
     /// The string of a core key (`endnotes`) or a qualified extension key
     /// (`carve.spoilerBlock`); `None` for an extension key not given.
     #[must_use]
