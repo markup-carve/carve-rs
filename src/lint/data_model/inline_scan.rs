@@ -8,14 +8,26 @@ impl<'a> Records<'a> {
     /// `attribute_scan_text`, whose data field masks only destinations and snippet uses.
     pub(super) fn bracket_value_masks(&self) -> Vec<Vec<(usize, usize)>> {
         let mut masks = vec![Vec::new(); self.lines.len()];
-        for part in &self.attributes.parts {
-            let first = self.lines.partition_point(|line| line.end <= part.start);
+        // Attribute-scoped rules may be disabled while the bracket lint remains active.
+        let fallback = if self.attributes.parts.is_empty() {
+            self.formed_attribute_spans()
+        } else {
+            Vec::new()
+        };
+        let spans = self
+            .attributes
+            .parts
+            .iter()
+            .map(|part| (part.start, part.end))
+            .chain(fallback);
+        for (start, end) in spans {
+            let first = self.lines.partition_point(|line| line.end <= start);
             for (index, line) in self.lines.iter().enumerate().skip(first) {
-                if line.start >= part.end {
+                if line.start >= end {
                     break;
                 }
-                let from = part.start.max(line.start);
-                let to = part.end.min(line.end);
+                let from = start.max(line.start);
+                let to = end.min(line.end);
                 if from < to {
                     masks[index].push((from - line.start, to - line.start));
                 }
@@ -25,6 +37,21 @@ impl<'a> Records<'a> {
             ranges.sort_unstable();
         }
         masks
+    }
+
+    fn formed_attribute_spans(&self) -> Vec<(usize, usize)> {
+        self.ranges
+            .iter()
+            .filter(|range| range.has_attrs)
+            .filter_map(|range| {
+                let text = self.source.get(range.start..range.end)?;
+                text.match_indices('{').find_map(|(at, _)| {
+                    crate::attr::parse_glued(text, at)
+                        .filter(|(_, end)| *end == text.len())
+                        .map(|_| (range.start + at, range.end))
+                })
+            })
+            .collect()
     }
 
     pub(super) fn attribute_scan_text(&self, index: usize) -> Cow<'a, str> {

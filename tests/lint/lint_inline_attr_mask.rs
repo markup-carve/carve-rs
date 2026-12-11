@@ -40,3 +40,30 @@ fn attribute_mask_ends_at_link_destination_and_excludes_span_attributes() {
         assert_eq!(ranges, vec![expected], "{source:?}");
     }
 }
+
+#[test]
+fn bracket_value_masks_work_without_attribute_scoped_rules() {
+    let mut options = LintOptions::default();
+    for rule in [
+        "consumed-key-near-miss",
+        "deprecated-table-attribute",
+        "semantic-attribute-outside-span",
+        "semantic-attribute-value-ignored",
+        "table-attribute-invalid",
+        "table-column-arity",
+        "table-column-overlap",
+        "table-row-count-clamped",
+        "table-width-total",
+    ] {
+        options
+            .rules
+            .insert(rule.into(), carve::api::RuleSetting::Off);
+    }
+    let found = lint("*x*{title=\"[\"} ]{#?}\n", &options);
+    assert!(
+        found
+            .iter()
+            .all(|entry| entry.code != "inline-attribute-as-text"),
+        "{found:?}"
+    );
+}
