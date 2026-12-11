@@ -74,6 +74,10 @@ fn target_options_select_the_target_and_preserve_shared_settings() {
     use carve::api::{GfmImportOptions, HtmlImportOptions, ImportFormat, ImportOptions};
     use carve::export::{self, AnsiExportOptions, ExportOptions, MarkdownExportOptions};
 
+    fn default_options<T: Default>() -> T {
+        T::default()
+    }
+
     let html = "<h1>Title</h1>";
     let typed =
         api::import_document(html, HtmlImportOptions::default()).expect("valid typed API result");
@@ -89,7 +93,7 @@ fn target_options_select_the_target_and_preserve_shared_settings() {
         api::encode_tree(&gfm_flat.tree)
     );
     let inferred =
-        api::import_document(html, &Default::default()).expect("flat default remains inferred");
+        api::import_document(html, &default_options()).expect("flat default remains inferred");
     assert_eq!(
         api::encode_tree(&inferred.tree),
         api::encode_tree(&flat.tree)
