@@ -13,28 +13,42 @@ which the published crate does not carry.
 
 ### Breaking
 
-- `IncrementalParse` exposes its parsed tree as `.tree` instead of `.document`, matching the other public parse and import results (markup-carve/carve#7801).
+- `IncrementalParse` exposes its parsed tree as `.tree` instead of `.document`, matching the other public parse and import results (markup-carve/carve#7801, #5609).
 - The diagnostic record fields `Entry::code`, `Entry::severity`, `Entry::channel`, `Assessment::fidelity` and `Assessment::confidence` are enums; read them with `.as_str()` or match the enum. JSON output is unchanged (#5472, #5476, #5481).
 - The engine modules behind `carve::api` are private; import from `carve::api` and `carve::api::ast` instead of the crate root (#5505).
 - Each stage takes its own options: `FormatOptions` for `format`, `WriteOptions` for supplied trees, `RenderOptions` for HTML and a per-target export options struct for each export target. A value from the wrong stage returns `Error::Option` (#5485).
 - Extension renderers, code-block callbacks and the `RenderContext` helpers take typed AST nodes instead of `serde_json::Value`, and `api::render_view` returns `api::RenderView` (#5474, #5486, #5499).
-- `migrate_tree` takes `MigrateOptions` and returns `MigrationResult`, the `import_document_with*` variants fold into the per-format import options, and `IncrementalParseError` is an enum (#5480, #5492).
+- `migrate_tree` takes `MigrateOptions` and returns `MigrationResult`, and the `import_document_with*` variants fold into the per-format import options (#5480, #5492).
 - A lone `+` at column 0 under a list item or quote, or `- +`, now attaches the next block; write `\+` for a literal plus. `carve lint` reports `plus-attach` and `carve fix` writes the plus-free form (#5498).
 - `carve fmt` and tree writes follow the Stage B escape procedure, so escape placement changes for some inputs. Pin the exact version where CI runs `fmt --check` (#5488, #5519, #5530).
 - Extension claimers receive the claimed node typed (`api::ast::Node`) with the file it came from, a typed `ClaimSource`, and `Claim::source_name` over typed nodes; they return `Claimed` instead of `serde_json::Value` (#5500).
 - AST trees and envelopes use version 3.0, with host identity in each node's core `id` field; AST 2.x and retired identity declarations are refused (#5606).
-- `carve import` writes the nearest source and exits 0 when source cannot spell a field or node, reporting each loss; pass `--strict-losses` to keep failing the file (markup-carve/carve#7524).
+- `carve import` writes the nearest source and exits 0 when source cannot spell a field or node, reporting each loss; pass `--strict-losses` to keep failing the file (markup-carve/carve#7524, #5645).
 
 - `parse` takes `ParseOptions` and rendering takes `RenderOptions` instead of one shared `Options`; render labels are a typed `Labels` record, and the result types carry the carve-js names (`ParseResult`, `RenderResult`, `LintResult`, `MigrationResult`, `WriterResult`). `api::lint` takes a source only; lint a prepared document with `prepared.lint()` (markup-carve/carve#8042, #5830).
 - Source positions are `api::ByteRange` (`start_offset`, `end_offset`), replacing `api::Range` and `api::ast::Pos`, and diagnostic codes are kebab-case (markup-carve/carve#8042, #5828).
-- Include resolvers return `IncludeAnswer`, `include_region` takes `RegionOptions`, `SourcePatchDiagnostic::code` is a `RecordCode`, and `export::EXPORT_LOSS_CODES` lists `DiagnosticCode` values (#5831).
+- Include resolvers return `IncludeAnswer`, `api::region_lines` is renamed `include_region` and takes `RegionOptions`, `SourcePatchDiagnostic::code` is a `RecordCode`, and `export::EXPORT_LOSS_CODES` lists `DiagnosticCode` values (#5644, #5831).
 - `TreeReadOptions::annotations` takes typed `AnnotationRanges`, and `JsonPatch` exposes typed patch operations instead of `serde_json::Value` (#5837, #5840).
 - The flat `api::ImportOptions` and `export::ExportOptions` are removed. Each import format and export target has its own `#[non_exhaustive]` options struct (`HtmlImportOptions`, `MarkdownImportOptions`, `GfmImportOptions`, `DjotImportOptions`, `BbcodeImportOptions`, `MarkdownExportOptions`, `PlainTextExportOptions`, `AnsiExportOptions`) with shared settings under `common` (markup-carve/carve#8042, #5849, #5854).
 - `Carve::enable_standard` and the lint extension lists take `StandardExtension` variants instead of name strings, include resolvers receive `Request::options` as typed `IncludeOptions`, `TreeChange::node_type` is `Option<NodeType>`, and `SourceLayout` and `MigrationResult` expose typed records (markup-carve/carve#8042, #5849, #5852).
-- ProseMirror callbacks and results use typed editor nodes (`PmNode`) and Carve nodes, and refusals are `api::Error::ProseMirror` instead of `ProseMirrorError` with JSON values (markup-carve/carve#8042, #5821).
+- The ProseMirror bridge has one call per direction that takes the host (`to_prosemirror`, `from_prosemirror`), callbacks and results use typed editor nodes (`PmNode`) and Carve nodes, and refusals are `api::Error::ProseMirror` instead of `ProseMirrorError` with JSON values (markup-carve/carve#8042, #5651, #5821).
 - `JsonPatch::from_value`, `from_json`, `TryFrom<Value>` and `Deserialize` reject a malformed operation when the patch is built; 0.2.0 left that to `apply_patch` (#5847).
 - HTML import refuses an unknown `labels` key with `Error::Option`, category `usage`, instead of ignoring it (markup-carve/carve#8058, #5851).
-- Removed 0.2.0 names without an alias, among them `api::validate_layout`, `api::try_render_html_streaming` and `StreamOutcome`, the `*_with` tree calls, `api::lint_with_suppressed`, `api::ImportBudget` and `api::LossOptions`, and `Error::ExportCapped`, `Error::ImportDepthLimit` and `Error::status()`. `UPGRADING.md` lists every removed name with its replacement (#5838).
+- Removed 0.2.0 names without an alias, among them `api::validate_layout`, `api::try_render_html_streaming` and `StreamOutcome`, the `*_with` tree calls, `api::lint_with_suppressed`, `api::ImportBudget` and `api::LossOptions`, and `Error::ExportCapped`, `Error::ImportDepthLimit` and `Error::status()`. `UPGRADING.md` lists every removed name with its replacement (#5643, #5648, #5653, #5654, #5656, #5838).
+
+- `api::Error` follows the spec error table: each variant carries that error's fields and a typed reason code (`Error::reason()`), struct variants are `#[non_exhaustive]`, `Error` no longer derives `Eq`, and `carve call` error JSON gains `reason` (#5648).
+- `import_document(input, &options)` is the one import call: `Carve::import_from` and `import_from_with_heading_ids` are gone, and Markdown abbreviations take `api::Abbreviations` instead of `Option<bool>` (#5653).
+- Export calls return `Exported` and `export::export_with_report` is removed; `HtmlWriter` and `CarveWriter` are `#[non_exhaustive]`, and `Carve::write_to` always goes through the registered writer (#5649).
+- Layout records and tree patches are typed: `diff_tree` returns `Result<JsonPatch, Error>`, `apply_patch` takes `&JsonPatch`, `WriteOptions::layout` is a `SourceLayout`, and `write` checks the layout sidecar against its tree and refuses a malformed one with `Error::Layout` (#5650, #5656).
+- Tree calls take one trailing options reference (`decode_tree`, `validate_tree`, `merge_tree`, `apply_patch`, `summarize_tree_changes`, `create_source_patch`), `migrate_tree` reads JSON text, `apply_source_patch` replaces `apply_source_patch_text`, and `lint` returns `Linted` instead of a list (#5654).
+- `api::incremental` needs the `unstable-incremental` Cargo feature and is outside semver. Its node identity sidecar is removed in favor of the core `id`, its errors are `api::Error`, and `reparse` borrows the snapshot (#5652).
+- `PreparedLint::parse_record()` is `diagnostics()`, `write_with_diagnostics` and `format_with_diagnostics` return `WriteResult { source, diagnostics }`, and `LintOptions::raw_html` is removed (#5664).
+- Closed option sets are typed: `LintOptions::rules` takes `RuleSetting`, `LintOptions::platforms` takes `Platform`, `allow_losses` takes `DiagnosticCode` values, and `CodeBlockRenderer` takes one `CodeBlockRequest` (#5667).
+- Extension renderers receive the owned public node and return structured `Output` instead of an HTML string. Raw HTML output needs `Extension::with_trusted_raw(true)`, `Extension` and `Matcher` are built through constructors, and `api::ast::arena` is no longer public (#5657, #5804).
+- Standard extension factories take one `#[non_exhaustive]` options struct by value, and the highlighter, diagram, math and URL callbacks take request structs (#5669).
+- Owned AST: `Pos` carries the included `file` and is `Clone` instead of `Copy`, owned nodes no longer implement serde (use `decode_tree` and `encode_tree`), extension `slots`, `source` and `payload` are typed, and the generated metadata, declaration, resource, include and citation fields are typed (#5661, #5677, #5826).
+- Command line: `--version` prints `carve-rs VERSION`, `carve fix` refuses `--fix` and `--no-fix`, `--batch` is removed, and `carve region` errors use the category format. `carve::run_command_line` takes the arguments and returns an `ExitCode`, and the `profile` Cargo feature is renamed `unstable-profile` (#5655, #5665).
+- Lint entries come in source position order; entries from included files are no longer appended at the end (#5682).
 
 `UPGRADING.md` has the before and after code for the 0.2.1 changes; `docs/migrating-from-0.1.md` covers the move from 0.1.
 
@@ -65,6 +79,19 @@ which the published crate does not carry.
 - `merge_tree` reports a concurrent sequence edit when a move separates the anchors of an insertion gap (#5603).
 - Upgrade lint and fix handle former semantic inline names (#5604).
 
+- Djot import follows djot.js in more places: list ends and item columns, whitespace-only lines in containers, fence lines inside item paragraphs, code columns under list items and tasks, attributes on note calls, unresolved references with nested destinations, list tightness after a nested start, and the shared import fixtures. A heading with 65,536 or more `#` no longer panics (#5600, #5620, #5675, #5676, #5686, #5694, #5697, #5741, #5777, #5819, #5853).
+- BBCode import follows carve-js: alignment tags, unclosed structure and list starts, unknown tags that never open, tables with no cell, the document's source provenance, and a block tag flattened inside an inline tag reported as `import-element-mapped` (#5611, #5620, #5621, #5665, #5698, #5726, #5757).
+- Markdown and GFM import follow micromark where comrak reads differently: named directives, display math indentation, TOML frontmatter, escaped email and `www` links, items after a lazy line, U+007F and ftp URLs, cell reference labels, decoded-key destinations, and repeated footnote definitions. Input nested past the limit is refused, and unspellable note keys are respelled (#5612, #5621, #5731, #5748, #5766, #5772, #5790, #5817).
+- HTML import ends an element where the HTML parser pops it, places implied elements at the source token that caused them, and names the text node in whitespace diagnostics (#5742, #5762, #5864).
+- `from_prosemirror` refuses nesting past the import depth limit instead of overflowing the stack (#5783).
+- `carve fmt` and tree writes produce the carve-js escape bytes in many more shapes: braces before tags and mentions, backtick runs, bracket runs past the inline depth cap, line blocks, snippet definition text and chains of closing marks. Losses are reported at the surviving text field (#5635, #5668, #5671, #5672, #5678, #5679, #5690, #5703, #5705, #5710, #5714, #5719, #5729, #5768, #5789, #5792, #5805, #5812, #5815, #5820, #5827, #5859, #5866).
+- `carve fmt` output is stable for a braced comment followed by a line break, multiline comment padding, quoted lines inside a node, continuation rows that end in a hard break, and lines after a failed read-back check (#5683, #5684, #5688, #5746, #5835).
+- Parser: a column-0 plus after an open fence or comment body, a mark at the depth cap, and inline notes around an unclosed `^[` or an unmatched `]` read as in carve-js (#5692, #5696, #5706, #5722, #5736, #5744, #5749).
+- HTML rendering: an include's authored id no longer reserves note or admonition ids; text a profile degrades writes cross-reference targets and counts toward the derived-text budget, whose loss names the budget; refused captioned blocks are reported as figures; findings on snippet copies point at the definition; `pos.file` survives every render path; output attribute names may start with `_`; and spoiler content lives in `children`, with references resolved in rendered slots (#5607, #5670, #5693, #5745, #5750, #5760, #5763, #5803, #5858).
+- `render_diff` compares snippet-expanded trees, profile-degraded blocks and items holding blocks as `render` writes them, resolves each fragment against its whole tree, bounds its alignment work, and stays linear on footnote documents (#5717, #5724, #5751, #5756, #5758, #5764, #5813, #5823).
+- Lint reads the inline content of snippet definitions and masks attribute and bracket values only where the parse formed them; `carve lint` ends a finding from an included file with its include sites (#5685, #5702, #5861, #5863).
+- Markdown export keeps nested emphasis and strong as star runs when text or punctuation separates them (#5825, #5836).
+- `carve` checks `--include-root` before it reads any document (#5662).
 ### Improvements
 
 - `api::parse` no longer builds render label and URL policy defaults it does not use (#5843).
@@ -80,6 +107,8 @@ which the published crate does not carry.
 - Unreleased notes include the merges from the previous changelog pass (#5554).
 - Writer dispatch uses typed node kinds in place of type-name strings (#5601).
 - `api::smart_typography_tree` applies locale-aware typography to prose text, and inline attribute lint reports one warning per unmatched candidate with linear scanning (#5594).
+- Rendering, lint, import and formatting cost no more instructions than 0.2.0, and `api::prepare_lint` parses the source once (#5646, #5723, #5739, #5784, #5806, #5818, #5832).
+- Dependencies: comrak 1.3.0 and serde_json 1.0.157 (#5808, #5809).
 
 ## [0.2.0] - 2026-12-04
 

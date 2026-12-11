@@ -105,3 +105,12 @@
 5538: spec pin move to the 0.2.x freeze candidate and the matching spec-conformance copies; no behavior change.
 5543: spec pin move to carve a4252324 and the matching spec-conformance copies and test hold; no behavior change.
 5545: README badges only.
+5608: changelog bookkeeping only; adds Unreleased lines for earlier merges.
+5637: the writer root module split by pipeline stage. No behavior moved.
+5639: the writer's escaping check split by repair stage. No behavior moved.
+5640: the import hub module split by format and stage. No behavior moved.
+5641: the public api module split by call family. No public item or behavior moved.
+5642: long functions split after the crate-wide too_many_lines allowance was dropped. No behavior moved.
+5781: CI gates for dead engine code, import Carve sources and serde_json::Value counts; the dead code they found was removed. No behavior moved.
+5846: changelog bookkeeping only; Unreleased lines for the 0.2.1 API breaks.
+5855: changelog and UPGRADING.md bookkeeping only; Unreleased lines for the typed API and option structs.
