@@ -141,7 +141,11 @@ impl Located {
             if let Some(node) = id.and_then(|id| nodes.get_mut(id))
                 && (node.open || !only_open)
             {
-                node.end_at(at);
+                if at == end {
+                    node.close_at(start, end);
+                } else {
+                    node.end_at(at);
+                }
             }
         }
     }
@@ -202,7 +206,16 @@ impl Located {
         };
         let located = node.open;
         match end {
-            Some(end) => node.end_at(end),
+            Some(end) => {
+                if let Current::End(start, token_end) = self.t.current.get()
+                    && by_name
+                    && end == token_end
+                {
+                    node.close_at(start, end);
+                } else {
+                    node.end_at(end);
+                }
+            }
             None => node.open = false,
         }
         drop(nodes);
