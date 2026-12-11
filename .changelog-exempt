@@ -114,3 +114,4 @@
 5781: CI gates for dead engine code, import Carve sources and serde_json::Value counts; the dead code they found was removed. No behavior moved.
 5846: changelog bookkeeping only; Unreleased lines for the 0.2.1 API breaks.
 5855: changelog and UPGRADING.md bookkeeping only; Unreleased lines for the typed API and option structs.
+5791: fuzz targets and seeds only; nothing in the published crate moved.
