@@ -380,8 +380,8 @@ fn labels_from_json(v: &Value) -> Result<crate::labels::Labels, Error> {
         let text = text
             .as_str()
             .ok_or_else(|| Error::option("labels", format!("{k} is not a string")))?;
-        // C2-M-101: a key the importer does not read is ignored, as in carve-js.
-        let _ = labels.set(k, text);
+        // C2-H-125: a key that is no core key and no qualified extension name is refused.
+        labels.set(k, text)?;
     }
     Ok(labels)
 }

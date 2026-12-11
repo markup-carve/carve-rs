@@ -145,17 +145,17 @@ fn fixture<T: for<'de> Deserialize<'de>>(name: &str) -> T {
     serde_json::from_slice(&std::fs::read(path).expect("fixture file")).expect("fixture JSON")
 }
 
-fn options(fixture: &FixtureOptions) -> ImportOptions {
+fn options(fixture: &FixtureOptions) -> Result<ImportOptions, api::Error> {
     let mut options = ImportOptions::default();
     options.raw_html = fixture.raw_html;
     options.list_table = fixture.list_table;
-    options.labels = (!fixture.labels.is_empty()).then(|| {
+    if !fixture.labels.is_empty() {
         let mut labels = carve::api::Labels::default();
         for (key, text) in &fixture.labels {
-            let _ = labels.set(key, text.as_str());
+            labels.set(key, text.as_str())?;
         }
-        labels
-    });
+        options.labels = Some(labels);
+    }
     options.allow_losses = fixture
         .allow_losses
         .iter()
@@ -181,7 +181,7 @@ fn options(fixture: &FixtureOptions) -> ImportOptions {
     if let Some(adapter) = &fixture.adapter {
         options.adapter = adapter.parse::<ImportAdapter>().expect("known adapter");
     }
-    options
+    Ok(options)
 }
 
 fn loss_matches(want: &Loss, got: &api::Entry) -> bool {
@@ -271,12 +271,13 @@ fn check_case(case: &Case, format: ImportFormat) -> Vec<String> {
 }
 
 fn check_expected(case: &Case, expected: &Expected, format: ImportFormat) -> Vec<String> {
-    let mut opts = options(&case.options);
-    opts.from = format;
     let source = case.source();
-    opts.preserve_heading_ids
-        .clone_from(&case.options.preserve_heading_ids);
-    let result = api::import_document(&source, &opts);
+    let result = options(&case.options).and_then(|mut opts| {
+        opts.from = format;
+        opts.preserve_heading_ids
+            .clone_from(&case.options.preserve_heading_ids);
+        api::import_document(&source, &opts)
+    });
     if let Some(refusal) = &expected.refusal {
         return if result.as_ref().err().map(|e| e.category().as_str()) == Some(refusal.as_str()) {
             Vec::new()
@@ -335,6 +336,7 @@ const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
     ("ticket-carve-rs-5346", "carve-rs#5346 hold retirement"),
     ("ticket-carve-rs-5348", "carve-rs#5348 hold retirement"),
     ("ticket-carve-7872", "carve#7872 rs expected-fail entry"),
+    ("test-html-c0df670900", "carve#8058 rs expected-fail entry"),
     (
         "ticket-carve-7872-words",
         "carve#7872 rs expected-fail entry",

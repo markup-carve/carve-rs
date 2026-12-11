@@ -62,6 +62,21 @@ let resolver: Resolver =
 let edited = Tree::try_from_document(&document, &TreeReadOptions::default())?;
 ```
 
+## Unknown HTML import label keys are refused
+
+HTML import refuses a `labels` key that is neither a core key of `labels` nor a qualified extension name such as `carve.spoilerBlock` (C2-H-125, carve#8076), as carve-js and carve-php do. 0.2.0 ignored it. The error is `Error::Option` naming `labels`, refusal category `usage`; the JSON boundary answers with the same error.
+
+```rust
+// 0.2.0: ImportOptions::labels was a map; the misspelled key was ignored and "<p>x</p>" imported as "x\n"
+options.labels.insert("tabGroup".into(), "Registerkarten".into());
+
+// 0.2.1: Labels::set refuses the key, and an unqualified key put into `labels.extensions`
+// makes import_document return Err(Error::Option { option: "labels", .. }), category "usage"
+let mut labels = Labels::default();
+labels.set("tabsGroup", "Registerkarten")?; // the core key, spelled as in data/options.json
+options.labels = Some(labels);
+```
+
 ## Removed 0.2.0 API names
 
 The 0.2.0 public API and the current API were compared with rustdoc JSON and `cargo public-api diff`. The table covers removed stable names not listed in the sections below. The 0.1 migration guide describes an earlier boundary and does not replace these steps.

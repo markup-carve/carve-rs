@@ -151,13 +151,16 @@ fn run(
     })
 }
 
-/// C2-H-204, C2-M-114: the loss codes and the HTML budgets an import call refuses.
+/// C2-H-204, C2-H-125, C2-M-114: the loss codes, label keys and HTML budgets an import call refuses.
 fn check_call(
     opts: &ImportOptions,
     limits: &LossOptions,
     format: super::ImportFormat,
 ) -> Result<(), Error> {
     super::options::check_loss_codes(&limits.allow_losses)?;
+    if let Some(labels) = &opts.labels {
+        labels.check()?;
+    }
     opts.check_budget_format(format)
 }
 

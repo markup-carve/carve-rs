@@ -18,7 +18,9 @@ fn options(fixture: &Value) -> ImportOptions {
     if let Some(labels) = fixture["labels"].as_object() {
         let mut typed = carve::api::Labels::default();
         for (key, label) in labels {
-            let _ = typed.set(key, label.as_str().expect("label"));
+            typed
+                .set(key, label.as_str().expect("label"))
+                .expect("known label key");
         }
         options.labels = Some(typed);
     }
