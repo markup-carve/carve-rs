@@ -4,6 +4,26 @@ use super::{Range, Records};
 use std::borrow::Cow;
 
 impl<'a> Records<'a> {
+    /// Bracket pairing also skips parsed attribute values (C2-W-107). This is separate from
+    /// `attribute_scan_text`, whose data field masks only destinations and snippet uses.
+    pub(super) fn bracket_value_masks(&self) -> Vec<Vec<(usize, usize)>> {
+        let mut masks = vec![Vec::new(); self.lines.len()];
+        for part in &self.attributes.parts {
+            let first = self.lines.partition_point(|line| line.end <= part.start);
+            for (index, line) in self.lines.iter().enumerate().skip(first) {
+                if line.start >= part.end {
+                    break;
+                }
+                let from = part.start.max(line.start);
+                let to = part.end.min(line.end);
+                if from < to {
+                    masks[index].push((from - line.start, to - line.start));
+                }
+            }
+        }
+        masks
+    }
+
     pub(super) fn attribute_scan_text(&self, index: usize) -> Cow<'a, str> {
         let line = &self.lines[index];
         let masks = &self

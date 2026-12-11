@@ -342,6 +342,7 @@ impl<'a> Records<'a> {
     /// Bracket pairs are carried across soft lines of one text leaf.
     fn scan_bracket_ends(&self) -> Vec<Vec<usize>> {
         let mut result = Vec::with_capacity(self.lines.len());
+        let value_masks = self.bracket_value_masks();
         let mut opens = 0usize;
         let mut previous_leaf = None;
         for (index, line) in self.lines.iter().enumerate() {
@@ -355,7 +356,13 @@ impl<'a> Records<'a> {
                 "paragraph" | "caption" | "definition_term" | "heading" | "line" | "table_cell"
             ) {
                 let scan_text = self.attribute_scan_text(index);
-                let bytes = scan_text.as_bytes();
+                let mut masked = std::borrow::Cow::Borrowed(scan_text.as_bytes());
+                if let Some(ranges) = value_masks.get(index) {
+                    for &(from, to) in ranges {
+                        masked.to_mut()[from..to].fill(0);
+                    }
+                }
+                let bytes = masked.as_ref();
                 let mut at = 0;
                 while at < bytes.len() {
                     match bytes[at] {
