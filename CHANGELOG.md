@@ -11,6 +11,8 @@ which the published crate does not carry.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-12
+
 ### Breaking
 
 - `IncrementalParse` exposes its parsed tree as `.tree` instead of `.document`, matching the other public parse and import results (markup-carve/carve#7801, #5609).
