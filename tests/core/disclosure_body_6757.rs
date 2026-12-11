@@ -2,21 +2,21 @@
 //! carve-rs#4843).
 
 use carve::api::extensions::{self, Bundle};
-use carve::api::{Carve, Mode, Options};
+use carve::api::{Carve, Mode, RenderOptions};
 
-fn html_with(source: &str, bundle: Bundle, opts: &Options) -> String {
+fn html_with(source: &str, bundle: Bundle, opts: &RenderOptions) -> String {
     let mut carve = Carve::new();
     carve.register(bundle).unwrap();
     carve.render(source, opts).unwrap()
 }
 
 fn html(source: &str, bundle: Bundle) -> String {
-    html_with(source, bundle, &Options::default())
+    html_with(source, bundle, &RenderOptions::default())
 }
 
-fn static_mode() -> Options {
+fn static_mode() -> RenderOptions {
     {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.mode = Mode::Static;
         value
     }

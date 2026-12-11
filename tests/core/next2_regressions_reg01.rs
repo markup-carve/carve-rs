@@ -1,9 +1,11 @@
 //! 0.1 output lost on next2, found by the 0.2.0 regression sweep.
 
-use carve::api::{Carve, Options};
+use carve::api::{Carve, RenderOptions};
 
 fn html(source: &str) -> String {
-    Carve::new().render(source, &Options::default()).unwrap()
+    Carve::new()
+        .render(source, &RenderOptions::default())
+        .unwrap()
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, ParseOptions, WriteOptions};
 
 #[test]
 fn container_span_closer_leaves_harmless_following_text_bare() {
@@ -7,7 +7,7 @@ fn container_span_closer_leaves_harmless_following_text_bare() {
         "> a \\%%{,a\n> ,}`\n",
         "- a \\%%{^a\n  ^}*\n",
     ] {
-        let tree = Carve::new().parse(input, &Options::default()).unwrap();
+        let tree = Carve::new().parse(input, &ParseOptions::default()).unwrap();
         let written = Carve::new()
             .write_with_diagnostics(&tree, &WriteOptions::default())
             .unwrap();
@@ -27,7 +27,7 @@ fn container_span_closer_variants() {
                     let after = if extra % 2 == 0 { '`' } else { '*' };
                     let input =
                         format!("{head} {lead} \\%%{{,{inside}\n{continuation},}}{after}\n");
-                    let tree = carve.parse(&input, &Options::default()).unwrap();
+                    let tree = carve.parse(&input, &ParseOptions::default()).unwrap();
                     let written = carve
                         .write_with_diagnostics(&tree, &WriteOptions::default())
                         .unwrap();

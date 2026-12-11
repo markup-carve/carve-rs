@@ -8,7 +8,7 @@ pub fn check() {
         ($($ty:path),+ $(,)?) => { $(let _ = <$ty>::default();)+ };
     }
     options!(
-        api::Options,
+        api::RenderOptions,
         api::WriteOptions,
         api::ImportOptions,
         api::LintOptions,
@@ -56,7 +56,7 @@ pub fn check() {
     let _ = extensions::MathBuilder::new(|r| Ok(r.tex.to_string()));
     let _ = extensions::UrlGenerator::new(|r| Some(r.page.to_string()));
     let _ = extensions::CslItem::new(serde_json::json!({"id": "x"}));
-    let mut render = api::Options::default();
+    let mut render = api::RenderOptions::default();
     render.heading_shift = 1;
     let write = api::WriteOptions::default();
     let format = api::FormatOptions::default();
@@ -73,7 +73,7 @@ pub fn check() {
         .insert("bare-html-tag".into(), api::RuleSetting::Off);
     lint.platforms.push(api::Platform::Github);
     assert_eq!(
-        api::RuleSetting::from_name("on"),
+        ("on").parse::<api::RuleSetting>().ok(),
         Some(api::RuleSetting::On)
     );
     assert_eq!(api::Platform::Github.as_str(), "github");
@@ -94,7 +94,7 @@ pub fn check() {
     let _: (usize, usize) = (pos.start(), pos.end());
     let _ = api::Entry::new("example", "info", "lint", "message");
     let _ = api::ByteRange::new(0, 1);
-    let _ = api::Written::default();
+    let _ = api::WriterResult::default();
     let _ = api::ExtensionDeclaration::new("x.example", "1");
     let _ = export::Target::Markdown;
     let _ = api::ImportFormat::Html;

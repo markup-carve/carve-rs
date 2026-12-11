@@ -1,5 +1,5 @@
 //! carve-rs#5121: leading Djot YAML stays metadata through the HTML bridge.
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 
 #[test]
 fn leading_yaml_survives_import() {
@@ -28,7 +28,8 @@ fn leading_yaml_survives_import() {
             .unwrap();
         assert_eq!(result.source, expected, "{input:?}");
         assert_eq!(
-            host.render_tree(&result.tree, &Options::default()).unwrap(),
+            host.render_tree(&result.tree, &RenderOptions::default())
+                .unwrap(),
             "<p>Text</p>"
         );
     }

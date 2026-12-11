@@ -2,7 +2,7 @@
 //! follow the pipe-table rules (C2-B-211, C2-B-212, C2-H-152).
 
 use carve::api::extensions;
-use carve::api::{Carve, Options};
+use carve::api::{Carve, RenderOptions};
 
 fn html(source: &str) -> String {
     let mut carve = Carve::new();
@@ -11,7 +11,7 @@ fn html(source: &str) -> String {
             extensions::ListTableOptions::default(),
         ))
         .unwrap();
-    carve.render(source, &Options::default()).unwrap()
+    carve.render(source, &RenderOptions::default()).unwrap()
 }
 
 #[test]

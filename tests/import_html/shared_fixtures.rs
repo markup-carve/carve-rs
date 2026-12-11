@@ -149,7 +149,13 @@ fn options(fixture: &FixtureOptions) -> ImportOptions {
     let mut options = ImportOptions::default();
     options.raw_html = fixture.raw_html;
     options.list_table = fixture.list_table;
-    options.labels = fixture.labels.clone();
+    options.labels = (!fixture.labels.is_empty()).then(|| {
+        let mut labels = carve::api::Labels::default();
+        for (key, text) in &fixture.labels {
+            let _ = labels.set(key, text.as_str());
+        }
+        labels
+    });
     options.allow_losses = fixture
         .allow_losses
         .iter()
@@ -173,7 +179,10 @@ fn options(fixture: &FixtureOptions) -> ImportOptions {
         Some(false) => Abbreviations::Off,
     };
     if let Some(adapter) = &fixture.adapter {
-        options.adapter = ImportAdapter::from_name(adapter).expect("known adapter");
+        options.adapter = adapter
+            .parse::<ImportAdapter>()
+            .ok()
+            .expect("known adapter");
     }
     options
 }

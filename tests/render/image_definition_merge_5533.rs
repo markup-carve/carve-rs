@@ -1,10 +1,10 @@
 //! carve-rs#5533: C2-H-141 merges the definition's `lang` into an image, and an
 //! overridden key follows the definition's other keys, as for a link.
 
-use carve::options::Options;
+use carve::options::RenderOptions;
 
 fn html(src: &str) -> String {
-    carve::render(src, &Options::default())
+    carve::render(src, &RenderOptions::default())
 }
 
 #[test]

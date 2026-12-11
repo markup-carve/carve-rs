@@ -1,7 +1,7 @@
 //! Version 2 byte patches for a parsed Carve source (C2-T-066 to C2-T-069).
 
 use super::{
-    Carve, Error, FormatOptions, Input, LayoutErrorReason, Options, ParsedLayout,
+    Carve, Error, FormatOptions, Input, LayoutErrorReason, LayoutResult, ParseOptions,
     SourcePatchErrorReason as Why, Tree, TreeReadOptions, WriteOptions,
 };
 use serde::{Deserialize, Serialize};
@@ -83,8 +83,8 @@ pub enum SourcePatchResult {
 #[non_exhaustive]
 pub struct SourceSnapshot {
     source: Vec<u8>,
-    parsed: ParsedLayout,
-    options: Options,
+    parsed: LayoutResult,
+    options: ParseOptions,
 }
 
 impl SourceSnapshot {
@@ -93,7 +93,7 @@ impl SourceSnapshot {
     /// # Errors
     ///
     /// Returns a parse error for invalid source.
-    pub fn parse(source: impl AsRef<[u8]>, options: &Options) -> Result<Self, Error> {
+    pub fn parse(source: impl AsRef<[u8]>, options: &ParseOptions) -> Result<Self, Error> {
         let source = source.as_ref().to_vec();
         let mut positional = options.clone();
         positional.positions = true;
@@ -113,8 +113,8 @@ impl SourceSnapshot {
     /// Returns a parse or layout error when the supplied facts disagree.
     pub fn from_parts(
         source: impl AsRef<[u8]>,
-        parsed: ParsedLayout,
-        options: &Options,
+        parsed: LayoutResult,
+        options: &ParseOptions,
     ) -> Result<Self, Error> {
         super::layout::validate(parsed.layout.as_value())?;
         let fresh = Self::parse(source, options)?;
@@ -148,7 +148,7 @@ impl SourceSnapshot {
 
     #[must_use]
     /// The parse with its source layout and diagnostics.
-    pub fn parsed_layout(&self) -> &ParsedLayout {
+    pub fn parsed_layout(&self) -> &LayoutResult {
         &self.parsed
     }
 }
@@ -620,7 +620,7 @@ fn same_node_without_position(a: &crate::ast::owned::Node, b: &crate::ast::owned
 }
 
 fn root_edits(snapshot: &SourceSnapshot, written: &str) -> Result<Option<Vec<SourceEdit>>, Error> {
-    let reparsed = super::parse(Input::Text(written), &Options::default())?;
+    let reparsed = super::parse(Input::Text(written), &ParseOptions::default())?;
     let old = &snapshot.parsed.tree.document().children;
     let new = &reparsed.document().children;
     if old.len() != new.len() {

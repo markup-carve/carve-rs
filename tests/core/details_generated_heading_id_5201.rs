@@ -1,11 +1,11 @@
 //! carve-rs#5201: a heading inside a disclosure keeps the document-wide generated id (C2-H-024, C2-A-134).
-use carve::api::{Carve, Options, extensions};
+use carve::api::{Carve, RenderOptions, extensions};
 
 fn html(source: &str) -> String {
     let mut host = Carve::new();
     host.register(extensions::details(extensions::DetailsOptions::default()))
         .unwrap();
-    host.render(source, &Options::default()).unwrap()
+    host.render(source, &RenderOptions::default()).unwrap()
 }
 
 #[test]

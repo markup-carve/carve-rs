@@ -1,6 +1,6 @@
 //! Writer readback for spans of closing brackets and deep unclosed brackets (#4598, #4599), delimited
 //! tables with a foot or body header rows (carve#6423), and lint of code fence titles (#4604).
-use carve::api::{Carve, FormatOptions, Options};
+use carve::api::{Carve, FormatOptions, ParseOptions, RenderOptions};
 use carve::lint::{LintOptions, lint};
 
 fn assert_unchanged(input: &str) {
@@ -28,7 +28,7 @@ fn unclosed_brackets(n: usize) -> String {
 fn unclosed_brackets_past_the_depth_cap_read_back() {
     assert_unchanged(&unclosed_brackets(6));
     let carve = Carve::new();
-    let (write, read) = (FormatOptions::default(), Options::default());
+    let (write, read) = (FormatOptions::default(), RenderOptions::default());
     for n in [711, 900, 2_000, 3_008] {
         let input = unclosed_brackets(n);
         let out = carve.format(&input, &write).unwrap();
@@ -73,10 +73,10 @@ fn quoted_title_behind_a_second_space_is_further_words() {
         [("fence-title-syntax", 6, 15)]
     );
     let tree = Carve::new()
-        .parse("```  \"t\" [l]\nx\n```\n", &Options::default())
+        .parse("```  \"t\" [l]\nx\n```\n", &ParseOptions::default())
         .unwrap();
     let html = Carve::new()
-        .render_tree(&tree, &Options::default())
+        .render_tree(&tree, &RenderOptions::default())
         .unwrap();
     assert!(!html.contains("title="), "{html}");
 }

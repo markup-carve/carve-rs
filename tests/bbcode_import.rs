@@ -225,7 +225,7 @@ fn one_thousand_loss_free_tag_variants_read_back() {
                         .all(|entry| entry.channel.as_str() != "render-loss"),
                     "{input}"
                 );
-                let readback = api::parse(&imported.source, &api::Options::default()).unwrap();
+                let readback = api::parse(&imported.source, &api::ParseOptions::default()).unwrap();
                 // The import's provenance (carve-rs#5708) is document data the writer does not carry.
                 let mut tree = semantic_tree(&imported.tree);
                 let document = tree.as_object_mut().unwrap();

@@ -1,7 +1,7 @@
 //! carve#7237: Djot import keeps an outer link around a nested one
 //! (C2-I-071, C2-A-111; carve-js#6043).
 
-use carve::api::{self, Options, json::call};
+use carve::api::{self, RenderOptions, json::call};
 use serde_json::{Value, json};
 
 fn djot(source: &str) -> Value {
@@ -17,7 +17,7 @@ fn source(input: &str) -> String {
 }
 
 fn render(source: &str) -> String {
-    api::render(source, &Options::default()).unwrap()
+    api::render(source, &RenderOptions::default()).unwrap()
 }
 
 #[test]

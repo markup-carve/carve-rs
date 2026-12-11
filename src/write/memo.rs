@@ -408,8 +408,8 @@ mod tests {
     /// The output of `fmt` on `src` and the groups that ran their own rounds.
     fn format(src: &str) -> (String, usize) {
         let arena = crate::Arena::for_input(src);
-        let doc =
-            crate::parse_resolved_in(src, &crate::Options::default(), &arena).unwrap_or_default();
+        let doc = crate::parse_resolved_in(src, &crate::RenderOptions::default(), &arena)
+            .unwrap_or_default();
         let pool = Pool::new();
         let before = PAIR_SCANS.with(std::cell::Cell::get);
         let (out, _) = format_view(V::Doc(&doc), &pool, Some(src), &Settings::default());

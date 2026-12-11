@@ -4,7 +4,7 @@
 use carve::lint::{LintOptions, lint};
 
 fn html(src: &str) -> String {
-    carve::render(src, &carve::Options::default())
+    carve::render(src, &carve::RenderOptions::default())
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! Ports the quote-source expectations of 0.1.14 `tests/quotes_only_typography.rs`.
 
 use carve::api::extensions::{self, IndexOptions, SmartQuotesOptions};
-use carve::api::{self, Carve, Options};
+use carve::api::{self, Carve, RenderOptions};
 use carve::export::{self, ExportOptions};
 
 fn straight_quotes() -> SmartQuotesOptions {
@@ -22,9 +22,9 @@ fn host() -> Carve {
     host
 }
 
-fn smart() -> Options {
+fn smart() -> RenderOptions {
     {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.smart_typography = true;
         value
     }
@@ -41,7 +41,7 @@ fn custom_quote_glyph_reaches_apostrophes() {
 #[test]
 fn custom_quote_glyph_reaches_each_text_export() {
     let source = "He said \"hi\"... a--b\n";
-    let tree = api::parse(source, &smart()).unwrap();
+    let tree = api::parse(source, &(smart()).parse_options()).unwrap();
     let expected = "He said \"hi\"… a–b\n";
     let options = {
         let mut value = ExportOptions::default();
@@ -59,14 +59,14 @@ fn custom_quote_glyph_reaches_each_text_export() {
         );
         assert_eq!(
             Carve::new()
-                .write_to(target.name(), &tree, &options)
+                .write_to(target.as_str(), &tree, &options)
                 .unwrap()
                 .output,
             expected
         );
         assert_eq!(
             host()
-                .write_to(target.name(), &tree, &ExportOptions::default())
+                .write_to(target.as_str(), &tree, &ExportOptions::default())
                 .unwrap()
                 .output,
             expected
@@ -77,7 +77,7 @@ fn custom_quote_glyph_reaches_each_text_export() {
 #[test]
 fn turning_smart_typography_off_keeps_cross_references_with_their_headings() {
     let source = "# \"Q\"\n\n</#Q>\n";
-    let tree = api::parse(source, &smart()).unwrap();
+    let tree = api::parse(source, &(smart()).parse_options()).unwrap();
     let options = {
         let mut value = ExportOptions::default();
         value.smart_typography = false;
@@ -86,7 +86,7 @@ fn turning_smart_typography_off_keeps_cross_references_with_their_headings() {
     };
     let html = host()
         .render_tree(&tree, &{
-            let mut value = Options::default();
+            let mut value = RenderOptions::default();
             value.smart_typography = false;
             value
         })
@@ -123,7 +123,7 @@ fn custom_quotes_precede_owned_heading_transforms_on_both_render_paths() {
         .unwrap();
     let source = "{#a}\n= \"A\"\n\n{#s}\n= </#a>\n";
     let from_source = renderer.render(source, &smart()).unwrap();
-    let tree = api::parse(source, &smart()).unwrap();
+    let tree = api::parse(source, &(smart()).parse_options()).unwrap();
     let from_tree = renderer.render_tree(&tree, &smart()).unwrap();
     assert_eq!(from_source, from_tree);
     assert!(!from_source.contains("“A”"), "{from_source}");
@@ -175,7 +175,7 @@ fn five_hundred_export_variants_keep_other_smart_punctuation() {
     let options = ExportOptions::default();
     for n in 0..500 {
         let source = format!("He said \"q{n}\"... a--b\n");
-        let tree = api::parse(&source, &smart()).unwrap();
+        let tree = api::parse(&source, &(smart()).parse_options()).unwrap();
         let expected = format!("He said \"q{n}\"… a–b\n");
         for target in ["markdown", "plain", "ansi"] {
             let output = renderer.write_to(target, &tree, &options).unwrap().output;

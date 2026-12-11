@@ -422,7 +422,7 @@ impl std::fmt::Display for Error {
             Self::Input { profile, limit } => write!(
                 f,
                 "the input is longer than the {limit} bytes the profile {} accepts",
-                profile.name()
+                profile.as_str()
             ),
             Self::Render { diagnostics } => {
                 let codes: Vec<&str> = diagnostics.iter().map(|e| e.code.as_str()).collect();
@@ -474,7 +474,7 @@ impl From<crate::RenderError> for Error {
     fn from(e: crate::RenderError) -> Self {
         match e {
             crate::RenderError::TooLong { profile, limit } => Self::Input {
-                profile: Profile::from_name(profile).unwrap_or_default(),
+                profile: profile.parse::<Profile>().ok().unwrap_or_default(),
                 limit,
             },
             crate::RenderError::Losses(codes) => Self::Render {

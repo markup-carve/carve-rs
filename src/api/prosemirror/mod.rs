@@ -4,12 +4,12 @@
 //! other saved. The README section "ProseMirror / Tiptap bridge" has the calls.
 //!
 //! ```
-//! use carve::api::{Carve, Options, WriteOptions};
+//! use carve::api::{Carve, RenderOptions, WriteOptions};
 //! use carve::api::prosemirror::{from_prosemirror, to_prosemirror, ProseMirrorOptions};
 //!
 //! let carve = Carve::new();
 //! let options = ProseMirrorOptions::default();
-//! let tree = carve.parse("Some *bold* text.\n", &Options::default())?;
+//! let tree = carve.parse("Some *bold* text.\n", &ParseOptions::default())?;
 //! let doc = to_prosemirror(&tree, &options)?;
 //! let saved = from_prosemirror(&carve, &doc.json(), &options)?;
 //! let back = carve.write(&saved.tree, &WriteOptions::default())?;

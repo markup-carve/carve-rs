@@ -1,7 +1,7 @@
 //! C2-W-069 (carve#6420): a same-kind emphasis or strong after a braced sibling is written bare
 //! where the bare form pairs there, and still braced where its bare mark glues to the one before.
 
-use carve::api::{self, Carve, Options, WriteOptions};
+use carve::api::{self, Carve, ParseOptions, WriteOptions};
 use serde_json::{Value, json};
 
 fn write(children: &[Value]) -> String {
@@ -13,7 +13,7 @@ fn write(children: &[Value]) -> String {
         .write(&tree, &WriteOptions::default())
         .expect("a write");
     let back = Carve::new()
-        .parse(out.as_str(), &Options::default())
+        .parse(out.as_str(), &ParseOptions::default())
         .expect("a parse");
     let mut got: Value = serde_json::from_str(&api::encode_tree(&back)).expect("json");
     strip(&mut got);

@@ -1,7 +1,7 @@
 //! Port of carve-js 0.1.17 `test/a-table-whose-cells-hold-blocks-imports-as-a-list-table.test.ts`
 //! (carve-js#5829): Markdown export writes a list table as a pipe table.
 
-use carve::api::{Carve, Options, extensions};
+use carve::api::{Carve, ParseOptions, extensions};
 use carve::export::{self, ExportOptions};
 
 fn markdown(source: &str) -> String {
@@ -11,7 +11,7 @@ fn markdown(source: &str) -> String {
             extensions::ListTableOptions::default(),
         ))
         .unwrap();
-    let tree = carve.parse(source, &Options::default()).unwrap();
+    let tree = carve.parse(source, &ParseOptions::default()).unwrap();
     export::to_markdown(&tree, &ExportOptions::default())
         .unwrap()
         .output

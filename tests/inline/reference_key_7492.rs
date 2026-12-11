@@ -1,6 +1,6 @@
 //! C2-H-185: a `data-carve-ref` whose key no label can hold is ignored (carve#7492).
 
-use carve::api::{self, Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{self, Carve, ImportFormat, ImportOptions, RenderOptions};
 
 const IGNORED: &str = "import-carrier-ignored";
 
@@ -184,7 +184,9 @@ fn every_key_keeps_its_link() {
         ] {
             let (source, codes) = import(&html);
             assert!(codes.iter().all(|code| code == IGNORED), "{html} {codes:?}");
-            let rendered = carve.render(&source, &Options::default()).expect("render");
+            let rendered = carve
+                .render(&source, &RenderOptions::default())
+                .expect("render");
             assert_eq!(
                 rendered.matches("<a href=\"/o\">t</a>").count(),
                 1,

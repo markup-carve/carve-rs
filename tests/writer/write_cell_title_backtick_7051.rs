@@ -3,7 +3,7 @@
 //! `tests/fixtures/markdown-native-destinations.json` and carve-js
 //! `test/write-cell-title-backtick-7051.test.ts`.
 
-use carve::api::{Carve, FormatOptions, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, FormatOptions, ImportFormat, ImportOptions, RenderOptions};
 
 fn fmt(input: &str) -> String {
     Carve::new()
@@ -12,7 +12,9 @@ fn fmt(input: &str) -> String {
 }
 
 fn cells(source: &str) -> usize {
-    let html = Carve::new().render(source, &Options::default()).unwrap();
+    let html = Carve::new()
+        .render(source, &RenderOptions::default())
+        .unwrap();
     html.matches("<th ").count()
         + html.matches("<th>").count()
         + html.matches("<td ").count()

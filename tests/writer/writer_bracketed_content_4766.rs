@@ -1,10 +1,10 @@
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, ParseOptions, WriteOptions};
 
 fn assert_writes(cases: &[(&str, &str)]) {
     let carve = Carve::new();
     let options = WriteOptions::default();
     for &(source, expected) in cases {
-        let tree = carve.parse(source, &Options::default()).unwrap();
+        let tree = carve.parse(source, &ParseOptions::default()).unwrap();
         assert_eq!(
             carve.write(&tree, &options).unwrap(),
             expected,
@@ -58,7 +58,7 @@ fn backtick_in_link_text_keeps_the_authored_source() {
         .format(source, &carve::api::FormatOptions::default())
         .unwrap();
     assert_eq!(formatted, source);
-    let tree = carve.parse(source, &Options::default()).unwrap();
+    let tree = carve.parse(source, &ParseOptions::default()).unwrap();
     let written = carve
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .unwrap();

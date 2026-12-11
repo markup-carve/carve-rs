@@ -1,6 +1,6 @@
 //! C2-W-088, C2-W-125: a line-start brace below an escaped fence keeps its escape where the bare parse claims the line.
 
-use carve::api::{Carve, FormatOptions, Options};
+use carve::api::{Carve, FormatOptions, ParseOptions};
 use serde_json::Value;
 
 fn shape(source: &str) -> Value {
@@ -16,7 +16,9 @@ fn shape(source: &str) -> Value {
             _ => {}
         }
     }
-    let tree = Carve::new().parse(source, &Options::default()).unwrap();
+    let tree = Carve::new()
+        .parse(source, &ParseOptions::default())
+        .unwrap();
     let mut value: Value = serde_json::from_str(&carve::api::encode_tree(&tree)).unwrap();
     strip(&mut value);
     value

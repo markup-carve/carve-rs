@@ -2,14 +2,14 @@
 
 use super::{ExtensionHook, Renderer};
 use crate::ast::{Document, Node};
-use crate::options::Options;
+use crate::options::RenderOptions;
 
 /// Each root block's HTML with the complete document's references, notes and
 /// cross-reference targets available. The fragments are for change detection;
 /// the ordinary renderer still writes the complete document HTML.
 pub(crate) fn render_block_fragments<'r>(
     doc: &'r Document<'_>,
-    opts: &'r Options,
+    opts: &'r RenderOptions,
     hook: Option<&'r dyn ExtensionHook>,
 ) -> Vec<String> {
     let mut r = Renderer::new(doc, opts, &crate::STANDARD_SPELLER);
@@ -42,7 +42,7 @@ pub(crate) struct IndependentFragments<'a> {
 
 impl IndependentFragments<'_> {
     /// Render changed blocks in the full context and reuse the others.
-    pub(crate) fn render(&self, doc: &Document<'_>, opts: &Options) -> Vec<String> {
+    pub(crate) fn render(&self, doc: &Document<'_>, opts: &RenderOptions) -> Vec<String> {
         let mut renderer = Renderer::new(doc, opts, &crate::STANDARD_SPELLER);
         doc.children
             .iter()

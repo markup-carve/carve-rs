@@ -1,13 +1,13 @@
 //! C2-H-219, C2-H-096: a diff fragment resolves against its whole tree (carve-rs#5725).
-use carve::api::{self, Options};
+use carve::api::{self, ParseOptions, RenderOptions};
 use carve::options::Profile;
 use serde_json::Value;
 
 const CASES: &str = include_str!("../fixtures/render_diff/diff-render-5725.json");
 
-fn diff(before: &str, after: &str, opts: &Options) -> String {
-    let old = api::parse(before, opts).unwrap();
-    let next = api::parse(after, opts).unwrap();
+fn diff(before: &str, after: &str, opts: &RenderOptions) -> String {
+    let old = api::parse(before, &opts.parse_options()).unwrap();
+    let next = api::parse(after, &opts.parse_options()).unwrap();
     api::render_diff(&old, &next, opts).unwrap()
 }
 
@@ -18,7 +18,7 @@ fn dr_014_matches_the_spec_case() {
         let html = diff(
             case["before"].as_str().unwrap(),
             case["after"].as_str().unwrap(),
-            &Options::default(),
+            &RenderOptions::default(),
         );
         assert_eq!(
             html,
@@ -163,7 +163,7 @@ $$`x`
 fn sibling_shapes_match_carve_js() {
     for (name, before, after, expected) in SIBLINGS {
         assert_eq!(
-            diff(before, after, &Options::default()),
+            diff(before, after, &RenderOptions::default()),
             *expected,
             "{name}"
         );
@@ -172,7 +172,7 @@ fn sibling_shapes_match_carve_js() {
 
 #[test]
 fn a_degraded_profile_reads_the_authored_targets() {
-    let mut opts = Options::default();
+    let mut opts = RenderOptions::default();
     opts.profile = Profile::Comment;
     assert_eq!(
         diff(
@@ -216,7 +216,7 @@ fn without_positions(value: &mut Value) {
 
 fn positionless(src: &str) -> api::Tree {
     let mut value: Value = serde_json::from_str(&api::encode_tree(
-        &api::parse(src, &Options::default()).unwrap(),
+        &api::parse(src, &ParseOptions::default()).unwrap(),
     ))
     .unwrap();
     without_positions(&mut value);
@@ -230,7 +230,7 @@ fn a_tree_without_positions_keeps_its_document_numbers() {
     let html = api::render_diff(
         &positionless(before),
         &positionless(after),
-        &Options::default(),
+        &RenderOptions::default(),
     )
     .unwrap();
     assert!(
@@ -247,7 +247,7 @@ fn identical_positionless_equations_keep_their_own_numbers() {
     let html = api::render_diff(
         &positionless(before),
         &positionless(after),
-        &Options::default(),
+        &RenderOptions::default(),
     )
     .unwrap();
     assert!(
@@ -263,7 +263,7 @@ impl api::DocumentTransform for PrependHeading {
     fn transform(&self, view: api::Tree) -> Result<api::Tree, api::Error> {
         let mut value: Value = serde_json::from_str(&api::encode_tree(&view)).unwrap();
         let added: Value = serde_json::from_str(&api::encode_tree(
-            &api::parse("{#t}\n# Added\n", &Options::default()).unwrap(),
+            &api::parse("{#t}\n# Added\n", &ParseOptions::default()).unwrap(),
         ))
         .unwrap();
         let heading = added["children"][0].clone();
@@ -282,19 +282,20 @@ fn a_target_a_transform_adds_still_resolves() {
     let mut host = api::Carve::new();
     host.register_extension(api::Extension::new(declaration).with_transform(PrependHeading))
         .unwrap();
-    let opts = Options::default();
-    let old = api::parse("P\n", &opts).unwrap();
-    let next = api::parse("See </#t>.\n", &opts).unwrap();
+    let opts = RenderOptions::default();
+    let old = api::parse("P\n", &opts.parse_options()).unwrap();
+    let next = api::parse("See </#t>.\n", &opts.parse_options()).unwrap();
     let html = host.render_diff(&old, &next, &opts).unwrap();
     assert!(html.contains("<a href=\"#t\">"), "{html}");
 }
 
 #[test]
 fn a_render_inside_a_callback_resolves_its_own_tree() {
-    let mut opts = Options::default();
+    let mut opts = RenderOptions::default();
     opts.code_block_renderer = Some(carve::options::CodeBlockRenderer::new(|_| {
-        let inner = api::parse("{#in}\n# Inner\n\nSee </#in>.\n", &Options::default()).unwrap();
-        Some(api::render_tree(&inner, &Options::default()).unwrap())
+        let inner =
+            api::parse("{#in}\n# Inner\n\nSee </#in>.\n", &ParseOptions::default()).unwrap();
+        Some(api::render_tree(&inner, &RenderOptions::default()).unwrap())
     }));
     let before = "P\n";
     let after = "{#e1}\n$$`x`\n^ Equation #: A\n\nSee </#e1>.\n\n``` text\ncode\n```\n";
@@ -322,9 +323,9 @@ fn a_target_a_transform_changes_reads_its_changed_text() {
     let mut host = api::Carve::new();
     host.register_extension(api::Extension::new(declaration).with_transform(RenameHeading))
         .unwrap();
-    let opts = Options::default();
-    let old = api::parse("P\n", &opts).unwrap();
-    let next = api::parse("{#t}\n# Original </#t>\n", &opts).unwrap();
+    let opts = RenderOptions::default();
+    let old = api::parse("P\n", &opts.parse_options()).unwrap();
+    let next = api::parse("{#t}\n# Original </#t>\n", &opts.parse_options()).unwrap();
     let html = host.render_diff(&old, &next, &opts).unwrap();
     let whole = host.render_tree(&next, &opts).unwrap();
     assert!(whole.contains(">Changed </a>"), "{whole}");
@@ -341,9 +342,13 @@ fn a_reference_reads_a_target_a_transform_changes_in_another_block() {
     let mut host = api::Carve::new();
     host.register_extension(api::Extension::new(declaration).with_transform(RenameHeading))
         .unwrap();
-    let opts = Options::default();
-    let old = api::parse("{#t}\n# Original *x*\n\nP\n", &opts).unwrap();
-    let next = api::parse("{#t}\n# Original *x*\n\nSee </#t>.\n", &opts).unwrap();
+    let opts = RenderOptions::default();
+    let old = api::parse("{#t}\n# Original *x*\n\nP\n", &opts.parse_options()).unwrap();
+    let next = api::parse(
+        "{#t}\n# Original *x*\n\nSee </#t>.\n",
+        &opts.parse_options(),
+    )
+    .unwrap();
     let html = host.render_diff(&old, &next, &opts).unwrap();
     let whole = host.render_tree(&next, &opts).unwrap();
     assert!(whole.contains("<a href=\"#t\">Changed x</a>"), "{whole}");

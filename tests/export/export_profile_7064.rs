@@ -1,14 +1,14 @@
 //! Ports carve-rs 0.1.14 `tests/profiles.rs::applies_to_non_html_renderers_too`.
 
 use crate::cli_stdin::WriteStdin;
-use carve::api::{self, Options};
+use carve::api::{self, ParseOptions};
 use carve::export::{self, ExportOptions};
 use carve::options::Profile;
 use std::process::{Command, Stdio};
 
 #[test]
 fn profile_degrades_the_resolved_export_view() {
-    let tree = api::parse("![a](x.png)\n", &Options::default()).unwrap();
+    let tree = api::parse("![a](x.png)\n", &ParseOptions::default()).unwrap();
     let minimal = {
         let mut value = ExportOptions::default();
         value.profile = Profile::Minimal;
@@ -40,7 +40,7 @@ fn profile_degrades_the_resolved_export_view() {
         "[img: a]\n"
     );
     // The same 0.1 assertion also pins a degraded heading in Markdown.
-    let heading = api::parse("= Title\n", &Options::default()).unwrap();
+    let heading = api::parse("= Title\n", &ParseOptions::default()).unwrap();
     assert!(
         export::to_markdown(&heading, &{
             let mut value = ExportOptions::default();
@@ -60,12 +60,12 @@ fn degraded_leaf_text_and_caption_remain_visible() {
         value.profile = Profile::Minimal;
         value
     };
-    let autolink = api::parse("<https://example.com>\n", &Options::default()).unwrap();
+    let autolink = api::parse("<https://example.com>\n", &ParseOptions::default()).unwrap();
     assert_eq!(
         export::to_plain_text(&autolink, &minimal).unwrap().output,
         "https://example.com\n"
     );
-    let captioned = api::parse("![p](p.png)\n^ Figure #: q\n", &Options::default()).unwrap();
+    let captioned = api::parse("![p](p.png)\n^ Figure #: q\n", &ParseOptions::default()).unwrap();
     let text = export::to_plain_text(&captioned, &minimal).unwrap().output;
     assert!(text.contains("[img: p]"), "{text}");
     assert!(text.contains("Figure 1: q"), "{text}");
@@ -81,7 +81,7 @@ fn degraded_leaf_text_and_caption_remain_visible() {
 
 #[test]
 fn degraded_smart_punctuation_uses_source_when_requested() {
-    let tree = api::parse("a --- b\n", &Options::default()).unwrap();
+    let tree = api::parse("a --- b\n", &ParseOptions::default()).unwrap();
     let options = {
         let mut value = ExportOptions::default();
         value.profile = Profile::Minimal;
@@ -96,7 +96,7 @@ fn degraded_smart_punctuation_uses_source_when_requested() {
 
 #[test]
 fn a_degraded_footnote_reference_does_not_export_its_definition() {
-    let tree = api::parse("x[^n]\n\n[^n]: ![a](x.png)\n", &Options::default()).unwrap();
+    let tree = api::parse("x[^n]\n\n[^n]: ![a](x.png)\n", &ParseOptions::default()).unwrap();
     let minimal = {
         let mut value = ExportOptions::default();
         value.profile = Profile::Minimal;
@@ -108,7 +108,7 @@ fn a_degraded_footnote_reference_does_not_export_its_definition() {
 
 #[test]
 fn disallowed_reference_definitions_do_not_export() {
-    let tree = api::parse("[a]: https://example.com\n", &Options::default()).unwrap();
+    let tree = api::parse("[a]: https://example.com\n", &ParseOptions::default()).unwrap();
     let minimal = {
         let mut value = ExportOptions::default();
         value.profile = Profile::Minimal;
@@ -171,7 +171,7 @@ fn five_hundred_image_contexts_degrade_in_each_text_export() {
                     3 => format!("::: note\n{content}\n:::\n"),
                     _ => format!("- parent\n  - {content}\n"),
                 };
-                let tree = api::parse(&source, &Options::default()).unwrap();
+                let tree = api::parse(&source, &ParseOptions::default()).unwrap();
                 let options = {
                     let mut value = ExportOptions::default();
                     value.profile = Profile::Minimal;
@@ -208,7 +208,7 @@ fn five_hundred_image_contexts_degrade_in_each_text_export() {
 
 #[test]
 fn colorless_ansi_preserves_terminal_layout() {
-    let tree = api::parse("= Title\n\nSee </#Title>.\n", &Options::default()).unwrap();
+    let tree = api::parse("= Title\n\nSee </#Title>.\n", &ParseOptions::default()).unwrap();
     let colored = export::to_ansi(&tree, &ExportOptions::default())
         .unwrap()
         .output;
@@ -266,7 +266,7 @@ fn cli_passes_profile_and_color_options() {
 }
 
 fn exported(source: &str, profile: Profile) -> [String; 3] {
-    let tree = api::parse(source, &Options::default()).unwrap();
+    let tree = api::parse(source, &ParseOptions::default()).unwrap();
     let options = {
         let mut value = ExportOptions::default();
         value.profile = profile;
@@ -310,7 +310,7 @@ fn comment_profile_writes_a_denied_link_as_its_text() {
     assert_eq!(markdown, "a --- b\n");
     assert_eq!(plain, "a --- b\n");
     assert_eq!(ansi, "a --- b\n");
-    let tree = api::parse(source, &Options::default()).unwrap();
+    let tree = api::parse(source, &ParseOptions::default()).unwrap();
     let options = {
         let mut value = ExportOptions::default();
         value.profile = Profile::Comment;
@@ -346,7 +346,7 @@ fn extension_declarations_are_not_filtered_as_nodes() {
 fn degraded_paths_carry_multi_digit_indexes() {
     let mut source = "p\n\n".repeat(120);
     source.push_str("x ![a](x.png)\n");
-    let tree = api::parse(&source, &Options::default()).unwrap();
+    let tree = api::parse(&source, &ParseOptions::default()).unwrap();
     let comment = {
         let mut value = ExportOptions::default();
         value.profile = Profile::Comment;
@@ -369,7 +369,7 @@ fn breaks_in_degraded_inline_text_are_spaces() {
         value
     };
     for source in ["[a\nb](https://x.org) c\n", "x [a\\\nb](https://x.org) c\n"] {
-        let tree = api::parse(source, &Options::default()).unwrap();
+        let tree = api::parse(source, &ParseOptions::default()).unwrap();
         let plain = export::to_plain_text(&tree, &minimal).unwrap();
         assert!(
             plain.output.ends_with("a b c\n"),
@@ -383,7 +383,7 @@ fn breaks_in_degraded_inline_text_are_spaces() {
 fn exporter_diagnostics_keep_source_paths_after_a_dropped_sibling() {
     let tree = api::parse(
         "[r]: https://a.org\n\n[x](javascript:foo)\n",
-        &Options::default(),
+        &ParseOptions::default(),
     )
     .unwrap();
     let comment = {
@@ -412,7 +412,7 @@ fn exporter_diagnostics_keep_source_paths_after_a_dropped_sibling() {
 
 #[test]
 fn degraded_line_block_is_one_paragraph() {
-    let tree = api::parse("::: |\na\nb\n:::\n", &Options::default()).unwrap();
+    let tree = api::parse("::: |\na\nb\n:::\n", &ParseOptions::default()).unwrap();
     let minimal = {
         let mut value = ExportOptions::default();
         value.profile = Profile::Minimal;
@@ -440,7 +440,7 @@ fn degraded_quote_and_list_item_without_text_leave_nothing() {
         ("x\n\n> [^n]\n\n[^n]: note\n", "x\n"),
         ("> - a\n> - [^n]\n", "> - a\n"),
     ] {
-        let tree = api::parse(source, &Options::default()).unwrap();
+        let tree = api::parse(source, &ParseOptions::default()).unwrap();
         assert_eq!(
             export::to_plain_text(&tree, &minimal).unwrap().output,
             plain,
@@ -451,7 +451,7 @@ fn degraded_quote_and_list_item_without_text_leave_nothing() {
 
 #[test]
 fn degraded_text_uses_the_custom_quote_glyphs() {
-    let tree = api::parse("= \"a\"\n", &Options::default()).unwrap();
+    let tree = api::parse("= \"a\"\n", &ParseOptions::default()).unwrap();
     let options = {
         let mut value = ExportOptions::default();
         value.profile = Profile::Minimal;

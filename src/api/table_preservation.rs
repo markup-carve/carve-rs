@@ -1,7 +1,7 @@
 //! Narrow, typed table-structure assessment (C2-T-074 and C2-T-075).
 
 use super::table_marks::TableMarks;
-use super::{Entry, Error, Options, Tree, TreeReadOptions};
+use super::{Entry, Error, ParseOptions, RenderOptions, Tree, TreeReadOptions};
 use crate::ast::owned::{Attrs, Node, Table, TableCell, TableColumn, TableRow};
 use crate::ast::{TableCellAlign, TableColumnResolvedAlign};
 use serde::Serialize;
@@ -198,11 +198,11 @@ pub struct TablePreservationOptions<'a> {
     /// Declarations for host extension nodes.
     pub read: TreeReadOptions<'a>,
     /// HTML renderer options for the combined call.
-    pub html: Option<&'a Options>,
+    pub html: Option<&'a RenderOptions>,
     /// Export renderer options for the combined call.
     pub export: Option<&'a crate::export::ExportOptions>,
     /// Parser options when the combined call receives source text.
-    pub parse: Option<&'a Options>,
+    pub parse: Option<&'a ParseOptions>,
 }
 
 impl Default for TablePreservationOptions<'_> {
@@ -272,7 +272,7 @@ pub fn assess_table_preservation(
     let html_flattens_table = target == PreservationTarget::Html
         && options.html.is_some_and(|html| {
             crate::tables::PROFILES.iter().any(|row| {
-                row.name == html.profile.name()
+                row.name == html.profile.as_str()
                     && (row.denied_block.contains(&"table")
                         || row
                             .allowed_block
@@ -315,7 +315,7 @@ impl super::Carve {
         target: PreservationTarget,
         options: TablePreservationOptions<'a>,
     ) -> Result<TablePreservedOutput, Error> {
-        let default_parse = Options::default();
+        let default_parse = ParseOptions::default();
         let mut parse_diagnostics = Vec::new();
         let mut source_text = None;
         let tree = match source.into() {
@@ -332,7 +332,7 @@ impl super::Carve {
             TableSource::Tree(tree) => std::borrow::Cow::Borrowed(tree),
         };
         let preservation = assess_table_preservation(&tree, target, options)?;
-        let default_html = Options::default();
+        let default_html = RenderOptions::default();
         let default_export = crate::export::ExportOptions::default();
         let (output, mut diagnostics) = if target == PreservationTarget::Html {
             let rendered = self.render_pipeline(

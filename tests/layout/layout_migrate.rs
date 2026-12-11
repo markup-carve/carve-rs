@@ -36,6 +36,6 @@ fn source_supplies_measured_layout_for_migration() {
         value
     })
     .unwrap();
-    let parsed = api::parse_with_layout(source.as_str(), &carve::Options::default()).unwrap();
+    let parsed = api::parse_with_layout(source.as_str(), &carve::ParseOptions::default()).unwrap();
     assert_eq!(migrated.layout, parsed.layout);
 }

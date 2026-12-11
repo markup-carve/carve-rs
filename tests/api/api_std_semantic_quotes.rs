@@ -2,17 +2,17 @@
 //! ported from carve-js (test/extensions/blocks-inline.test.ts).
 
 use carve::api::extensions::{self, Bundle, SmartQuotesOptions};
-use carve::api::{self, Carve, LintOptions, Options};
+use carve::api::{self, Carve, LintOptions, RenderOptions};
 
-fn html_with(source: &str, bundle: Bundle, opts: &Options) -> String {
+fn html_with(source: &str, bundle: Bundle, opts: &RenderOptions) -> String {
     let mut carve = Carve::new();
     carve.register(bundle).unwrap();
     carve.render(source, opts).unwrap()
 }
 
-fn smart() -> Options {
+fn smart() -> RenderOptions {
     {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.smart_typography = true;
         value
     }
@@ -50,7 +50,7 @@ fn semantic_span_renders_the_four_added_keys_in_the_0_1_nesting_order() {
         html_with(
             s,
             extensions::semantic_span(extensions::SemanticSpanOptions::default()),
-            &Options::default(),
+            &RenderOptions::default(),
         )
     };
     assert_eq!(
@@ -59,7 +59,7 @@ fn semantic_span_renders_the_four_added_keys_in_the_0_1_nesting_order() {
     );
     assert_eq!(html("[x]{kbd samp}"), "<p><kbd><samp>x</samp></kbd></p>");
     assert_eq!(
-        api::render("[x]{samp}", &Options::default()).unwrap(),
+        api::render("[x]{samp}", &RenderOptions::default()).unwrap(),
         "<p><span samp=\"\">x</span></p>"
     );
 }
@@ -70,7 +70,7 @@ fn semantic_span_nests_with_the_core_keys_and_keeps_an_authored_title_outside() 
         html_with(
             s,
             extensions::semantic_span(extensions::SemanticSpanOptions::default()),
-            &Options::default(),
+            &RenderOptions::default(),
         )
     };
     assert_eq!(
@@ -86,7 +86,7 @@ fn semantic_quote_wraps_other_keys_and_uses_only_a_valued_cite_as_its_source() {
         html_with(
             s,
             extensions::semantic_span(extensions::SemanticSpanOptions::default()),
-            &Options::default(),
+            &RenderOptions::default(),
         )
     };
     assert_eq!(html("[hello]{q}"), "<p><q>hello</q></p>");
@@ -116,7 +116,7 @@ fn semantic_quote_wraps_other_keys_and_uses_only_a_valued_cite_as_its_source() {
         "<p><cite>hello</cite></p>"
     );
     assert_eq!(
-        api::render("[hello]{q}", &Options::default()).unwrap(),
+        api::render("[hello]{q}", &RenderOptions::default()).unwrap(),
         "<p><span q=\"\">hello</span></p>"
     );
 }
@@ -157,7 +157,7 @@ fn smart_quotes_write_the_locale_quotes_and_apostrophes() {
         "<p>„Hi“ it’s ‚x‘</p>"
     );
     let off = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.smart_typography = false;
         value
     };

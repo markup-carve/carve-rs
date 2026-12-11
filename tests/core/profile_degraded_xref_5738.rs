@@ -1,9 +1,9 @@
 //! C2-H-165, C2-H-096: a cross-reference in degraded text writes its target's text (#5738).
 
-use carve::api::{self, Options, Profile};
+use carve::api::{self, Profile, RenderOptions};
 
 fn render(src: &str, profile: Profile) -> String {
-    let mut opts = Options::default();
+    let mut opts = RenderOptions::default();
     opts.profile = profile;
     api::render(src, &opts).expect("renders")
 }
@@ -79,7 +79,7 @@ fn degraded_text_follows_the_selected_display_form() {
                 &api::TreeReadOptions::default(),
             )
             .expect("tree");
-            let mut opts = Options::default();
+            let mut opts = RenderOptions::default();
             opts.profile = profile;
             opts.xref_display = true;
             let html = api::render_tree(&tree, &opts).expect("renders");

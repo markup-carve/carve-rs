@@ -2,10 +2,10 @@
 //! (C2-H-165), so its `profile-construct-degraded` loss names `figure`
 //! (C2-H-129, C2-H-163), as carve-js does.
 
-use carve::api::{self, Options, Profile};
+use carve::api::{self, Profile, RenderOptions};
 
 fn messages(input: &str, profile: Profile) -> Vec<String> {
-    let mut o = Options::default();
+    let mut o = RenderOptions::default();
     o.profile = profile;
     let r = api::render_with_diagnostics(input, &o).unwrap();
     r.diagnostics

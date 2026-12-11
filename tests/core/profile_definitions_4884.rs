@@ -2,9 +2,9 @@
 //! allow-list profile reports every definition it leaves out except an
 //! `abbreviation_def`, from source and from a supplied tree alike.
 
-use carve::api::{self, Options, Profile};
+use carve::api::{self, ParseOptions, Profile, RenderOptions};
 
-fn reports(rendered: &api::Rendered) -> Vec<String> {
+fn reports(rendered: &api::RenderResult) -> Vec<String> {
     rendered
         .diagnostics
         .iter()
@@ -13,9 +13,9 @@ fn reports(rendered: &api::Rendered) -> Vec<String> {
         .collect()
 }
 
-fn opts(profile: Profile) -> Options {
+fn opts(profile: Profile) -> RenderOptions {
     {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.profile = profile;
         value
     }
@@ -75,7 +75,7 @@ fn tree_render_names_the_profile_and_the_construct() {
 #[test]
 fn tree_render_keeps_the_nesting_message_and_the_range() {
     let source = "- a\n  - b\n    - c\n";
-    let tree = api::parse(source, &Options::default()).expect("parses");
+    let tree = api::parse(source, &ParseOptions::default()).expect("parses");
     let rendered =
         api::render_tree_with_diagnostics(&tree, &opts(Profile::Minimal)).expect("renders");
     let loss = rendered
@@ -105,11 +105,11 @@ fn tree_render_names_the_included_file_of_a_profile_loss() {
             .ok_or(api::Cause::NotFound)
     });
     let with_includes = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.includes = Some(api::Includes::new(resolver));
         value
     };
-    let tree = api::parse("top\n\n{{ a.crv }}\n", &with_includes).expect("parses");
+    let tree = api::parse("top\n\n{{ a.crv }}\n", &with_includes.parse_options()).expect("parses");
     let rendered =
         api::render_tree_with_diagnostics(&tree, &opts(Profile::Article)).expect("renders");
     let loss = rendered

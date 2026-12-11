@@ -2,7 +2,7 @@
 //! expanded include gives back (C2-A-142, C2-T-054, carve-rs#5666).
 
 use carve::api::ast::{Node, Pos};
-use carve::api::{self, Carve, Options};
+use carve::api::{self, Carve, RenderOptions};
 use carve::include::{Cause, Includes, Request};
 use std::sync::Arc;
 
@@ -37,7 +37,7 @@ fn the_render_view_keeps_pos_file_of_a_decoded_tree() {
     let json = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","pos":{"startLine":1,"endLine":1,"startColumn":1,"endColumn":3,"startOffset":0,"endOffset":2,"file":"a.crv"},"children":[{"type":"text","value":"Hi"}]}]}"#;
     let tree = api::decode_tree(json, &api::TreeReadOptions::default()).expect("tree");
     let view = Carve::new()
-        .render_view_tree(&tree, &Options::default())
+        .render_view_tree(&tree, &RenderOptions::default())
         .expect("view");
     let pos = view.document().children[0].pos().expect("pos");
     assert_eq!(pos, tree.document().children[0].pos().expect("pos"));
@@ -58,7 +58,7 @@ fn every_node_keeps_its_own_file_through_the_render_view() {
     );
     let tree = api::decode_tree(&json, &api::TreeReadOptions::default()).expect("tree");
     let view = Carve::new()
-        .render_view_tree(&tree, &Options::default())
+        .render_view_tree(&tree, &RenderOptions::default())
         .expect("view");
     let got = all(view.document());
     assert_eq!(got, all(tree.document()));
@@ -87,7 +87,7 @@ fn a_claimed_include_keeps_its_files_through_the_render_view() {
             .ok_or(Cause::NotFound)
     }));
     includes.file = None;
-    let mut options = Options::default();
+    let mut options = RenderOptions::default();
     options.includes = Some(includes);
     let mut host = Carve::new();
     host.enable_standard(
@@ -96,7 +96,7 @@ fn a_claimed_include_keeps_its_files_through_the_render_view() {
     )
     .expect("tabs");
     let tree = host
-        .parse("Top.\n\n{{ tabs.crv }}\n", &options)
+        .parse("Top.\n\n{{ tabs.crv }}\n", &options.parse_options())
         .expect("parse");
     let parsed = all(tree.document());
     assert!(
@@ -106,7 +106,7 @@ fn a_claimed_include_keeps_its_files_through_the_render_view() {
         "{parsed:?}"
     );
     let view = host
-        .render_view_tree(&tree, &Options::default())
+        .render_view_tree(&tree, &RenderOptions::default())
         .expect("view");
     assert_eq!(all(view.document()), parsed);
 }

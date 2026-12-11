@@ -1,10 +1,10 @@
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, ParseOptions, WriteOptions};
 
 #[test]
 fn repaired_extension_content_leaves_harmless_followers_bare() {
     let carve = Carve::new();
     for input in ["x :a[\\]]( y\n", ":a[\\[](/]\\\n", ":a[\\]]/\n"] {
-        let tree = carve.parse(input, &Options::default()).unwrap();
+        let tree = carve.parse(input, &ParseOptions::default()).unwrap();
         let written = carve
             .write_with_diagnostics(&tree, &WriteOptions::default())
             .unwrap();
@@ -22,11 +22,13 @@ fn repaired_extension_followers_across_contexts() {
                 for follower in ["(", "/", "( y", "/ y", "(/]"] {
                     for end in ["\n", "\\\n"] {
                         let input = format!("{prefix}:{name}[{content}]{follower}{end}");
-                        let tree = carve.parse(&input, &Options::default()).unwrap();
+                        let tree = carve.parse(&input, &ParseOptions::default()).unwrap();
                         let written = carve
                             .write_with_diagnostics(&tree, &WriteOptions::default())
                             .unwrap();
-                        let again = carve.parse(&written.source, &Options::default()).unwrap();
+                        let again = carve
+                            .parse(&written.source, &ParseOptions::default())
+                            .unwrap();
                         assert_eq!(
                             carve::ast::owned::wire::to_value(again.document()).unwrap(),
                             carve::ast::owned::wire::to_value(tree.document()).unwrap(),

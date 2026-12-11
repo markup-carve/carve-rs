@@ -125,7 +125,7 @@ fn import_file(
     path: &str,
     bytes: &[u8],
     host: &Carve,
-    opts: &Options,
+    opts: &RenderOptions,
     loss_reports: &mut Vec<Value>,
 ) -> Result<i32, i32> {
     let format = str_value(args, "from")
@@ -137,7 +137,7 @@ fn import_file(
     settings.from = format;
     settings.raw_html = bool_value(args, "raw-html", false);
     settings.adapter = str_value(args, "adapter")
-        .and_then(api::ImportAdapter::from_name)
+        .and_then(|s: &str| s.parse::<api::ImportAdapter>().ok())
         .unwrap_or_default();
     settings.list_table = bool_value(args, "list-table", false);
     settings.math = bool_value(args, "math", false);
@@ -202,7 +202,7 @@ fn render_file(
     path: &str,
     bytes: &[u8],
     standard: &StandardExtensions,
-    opts: &Options,
+    opts: &RenderOptions,
     loss_reports: &mut Vec<Value>,
     include_reports: &mut Vec<Value>,
 ) -> Result<i32, i32> {
@@ -267,9 +267,9 @@ fn write_export_target(
     host: &Carve,
     target: &str,
     tree: Option<&api::Tree>,
-    opts: &Options,
+    opts: &RenderOptions,
     args: &Args,
-) -> Result<api::Written, i32> {
+) -> Result<api::WriterResult, i32> {
     let mut writer_render = opts.clone();
     writer_render.strict_losses = false;
     let mut export = crate::export::ExportOptions::from_render(&writer_render);
@@ -281,10 +281,10 @@ fn write_export_target(
 }
 
 fn render_losses(
-    written: Option<&api::Written>,
-    rendered: &api::Rendered,
-    parsed: Option<&api::Parsed>,
-    opts: &Options,
+    written: Option<&api::WriterResult>,
+    rendered: &api::RenderResult,
+    parsed: Option<&api::ParseResult>,
+    opts: &RenderOptions,
 ) -> (Vec<Entry>, usize, bool) {
     let is_reportable_loss = |e: &&Entry| {
         e.channel == "render-loss" && !opts.allow_losses.iter().any(|code| code.as_str() == e.code.as_str())
@@ -329,8 +329,8 @@ fn render_input(
     path: &str,
     bytes: &[u8],
     standard: &StandardExtensions,
-    opts: &Options,
-) -> Result<(api::Rendered, Option<api::Tree>), i32> {
+    opts: &RenderOptions,
+) -> Result<(api::RenderResult, Option<api::Tree>), i32> {
     let host = &standard.host;
     if bool_value(args, "from-ast", false) {
         let tree = standard.decode_tree(strict_text(path, bytes)?)?;
@@ -351,14 +351,14 @@ fn tree_if_needed(
     args: &Args,
     bytes: &[u8],
     host: &Carve,
-    opts: &Options,
+    opts: &RenderOptions,
     existing: Option<&api::Tree>,
-) -> Result<Option<api::Parsed>, i32> {
+) -> Result<Option<api::ParseResult>, i32> {
     let needs_tree = str_value(args, "report-includes").is_some()
         || str_value(args, "to").is_some_and(|target| target != "html");
     if needs_tree && existing.is_none() {
         Ok(Some(
-            host.parse_with_diagnostics(bytes, opts).map_err(api_fail)?,
+            host.parse_with_diagnostics(bytes, &opts.parse_options()).map_err(api_fail)?,
         ))
     } else {
         Ok(None)
@@ -493,7 +493,7 @@ fn run_merge(args: &Args) -> i32 {
     let mut trees = Vec::with_capacity(3);
     for path in &args.files {
         let bytes = match read(path) { Ok(bytes) => bytes, Err(code) => return code };
-        let tree = match api::parse(bytes.as_slice(), &Options::default()) {
+        let tree = match api::parse(bytes.as_slice(), &api::ParseOptions::default()) {
             Ok(tree) => tree,
             Err(error) => return api_fail(error),
         };

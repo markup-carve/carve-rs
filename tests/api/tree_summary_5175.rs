@@ -1,9 +1,11 @@
 //! `Tree::summary`, the 0.2 form of the 0.1.14 `Document::summary` (carve-rs#5175).
 
-use carve::api::{self, Options, TreeSummary};
+use carve::api::{self, ParseOptions, TreeSummary};
 
 fn summary(source: &str) -> TreeSummary {
-    api::parse(source, &Options::default()).unwrap().summary()
+    api::parse(source, &ParseOptions::default())
+        .unwrap()
+        .summary()
 }
 
 #[test]
@@ -23,7 +25,7 @@ fn summary_counts_direct_children_only() {
     }
     source.push_str("private deep\n");
     let s = summary(&source);
-    let doc = api::parse(source.as_str(), &Options::default()).unwrap();
+    let doc = api::parse(source.as_str(), &ParseOptions::default()).unwrap();
     assert_eq!(s.root_blocks, doc.document().children.len());
     assert_eq!(s.footnote_definitions, 1);
     assert_eq!(s.frontmatter_blocks, 1);

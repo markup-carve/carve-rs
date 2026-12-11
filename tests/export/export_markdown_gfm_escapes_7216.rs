@@ -1,12 +1,12 @@
 //! Port of carve-js b6e90463 (carve#7216): keep GFM table pipes and
 //! cross-line underscores safe on Markdown readback.
 
-use carve::api::{self, Options, json::call};
+use carve::api::{self, ParseOptions, RenderOptions, json::call};
 use carve::export::{self, ExportOptions};
 use serde_json::{Value, json};
 
 fn markdown(source: &str) -> String {
-    let tree = api::parse(source, &Options::default()).unwrap();
+    let tree = api::parse(source, &ParseOptions::default()).unwrap();
     export::to_markdown(&tree, &ExportOptions::default())
         .unwrap()
         .output
@@ -18,14 +18,14 @@ fn read_gfm(output: &str) -> String {
     ))
     .unwrap();
     let source = response["ok"]["source"].as_str().unwrap();
-    api::render(source, &Options::default()).unwrap()
+    api::render(source, &RenderOptions::default()).unwrap()
 }
 
 fn check_readback(source: &str) {
     let output = markdown(source);
     assert_eq!(
         read_gfm(&output),
-        api::render(source, &Options::default()).unwrap(),
+        api::render(source, &RenderOptions::default()).unwrap(),
         "{source:?}: {output:?}"
     );
 }

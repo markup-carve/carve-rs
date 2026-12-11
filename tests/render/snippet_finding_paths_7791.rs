@@ -2,12 +2,12 @@
 //! the definition node it came from, and an authored node keeps its index in
 //! the tree when a copy of several nodes stands before it (carve#7791).
 
-use carve::options::Options;
+use carve::options::RenderOptions;
 
 /// A render loss: its code, tree path and byte range.
 type Loss = (String, Option<String>, Option<(u32, u32)>);
 
-fn losses(input: &str, options: &Options) -> Vec<Loss> {
+fn losses(input: &str, options: &RenderOptions) -> Vec<Loss> {
     carve::render_with_diagnostics(input, options)
         .diagnostics
         .iter()
@@ -24,7 +24,7 @@ fn losses(input: &str, options: &Options) -> Vec<Loss> {
 
 fn tree_losses(input: &str) -> Vec<(String, Option<String>)> {
     let tree = carve::parse(input).unwrap();
-    carve::render_tree_with_diagnostics(&tree, &Options::default())
+    carve::render_tree_with_diagnostics(&tree, &RenderOptions::default())
         .unwrap()
         .diagnostics
         .iter()
@@ -41,7 +41,7 @@ fn one(code: &str, path: &str, range: (u32, u32)) -> Vec<Loss> {
 fn copied_node_is_placed_at_its_definition_node() {
     let input = "{$v}{c}: []{data-carve-raw=l}\n{{ $v }}\n";
     assert_eq!(
-        losses(input, &Options::default()),
+        losses(input, &RenderOptions::default()),
         one(
             "carrier-attribute-dropped",
             "/children/0/children/0",
@@ -54,7 +54,7 @@ fn copied_node_is_placed_at_its_definition_node() {
 fn authored_node_after_a_copy_keeps_its_tree_index() {
     let input = "{$v}: *a* `b` c\n\nx {{ $v }} [y](javascript:c)\n";
     assert_eq!(
-        losses(input, &Options::default()),
+        losses(input, &RenderOptions::default()),
         one(
             "destination-denied",
             "/children/1/children/3/href",
@@ -73,7 +73,7 @@ fn authored_node_after_a_copy_keeps_its_tree_index() {
 #[test]
 fn unused_definition_reports_nothing() {
     for roundtrip in [false, true] {
-        let mut options = Options::default();
+        let mut options = RenderOptions::default();
         options.roundtrip = roundtrip;
         assert_eq!(
             losses("{$v}: []{data-carve-raw=l}\n\nx\n", &options),
@@ -88,7 +88,7 @@ fn unused_definition_reports_nothing() {
 
 #[test]
 fn every_copy_is_placed_at_the_same_definition_node() {
-    let mut options = Options::default();
+    let mut options = RenderOptions::default();
     options.roundtrip = true;
     let found = losses(
         "{$v}: [y](javascript:c)\n\nx {{ $v }} y {{ $v }}\n",
@@ -116,7 +116,7 @@ fn every_copy_is_placed_at_the_same_definition_node() {
 fn nested_copy_is_placed_at_the_inner_definition() {
     let input = "{$w}: [y](javascript:c)\n\n{$v}: *a* {{ $w }}\n\n> x {{ $v }} [z](javascript:d)\n";
     assert_eq!(
-        losses(input, &Options::default()),
+        losses(input, &RenderOptions::default()),
         [
             one(
                 "destination-denied",
@@ -137,7 +137,7 @@ fn nested_copy_is_placed_at_the_inner_definition() {
 fn carrier_on_a_wrapper_is_placed_at_the_use() {
     let input = "{$v}{data-carve-raw=z}: *a*\n\nx {{ $v }}\n";
     assert_eq!(
-        losses(input, &Options::default()),
+        losses(input, &RenderOptions::default()),
         one(
             "carrier-attribute-dropped",
             "/children/1/children/1",
@@ -151,7 +151,7 @@ fn a_host_renderer_runs_once_when_a_snippet_has_a_loss() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let calls = std::sync::Arc::new(AtomicUsize::new(0));
     let seen = calls.clone();
-    let mut options = Options::default();
+    let mut options = RenderOptions::default();
     options.code_block_renderer = Some(carve::api::CodeBlockRenderer::new(move |_| {
         seen.fetch_add(1, Ordering::SeqCst);
         None
@@ -163,14 +163,14 @@ fn a_host_renderer_runs_once_when_a_snippet_has_a_loss() {
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 
-fn with_include() -> Options {
+fn with_include() -> RenderOptions {
     let sources: std::collections::HashMap<String, Vec<u8>> = [(
         "c.crv".to_string(),
         b"i [k](javascript:k)\n\nj []{data-carve-raw=r}\n".to_vec(),
     )]
     .into_iter()
     .collect();
-    let mut options = Options::default();
+    let mut options = RenderOptions::default();
     options.includes = Some(carve::api::Includes::new(std::sync::Arc::new(
         move |request: &carve::api::Request<'_>| {
             sources

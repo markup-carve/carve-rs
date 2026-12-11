@@ -1,14 +1,14 @@
 //! carve-rs#4805: a fragment that joins a cell through a span mark is a piece of that cell's entry.
 
 use carve::api;
-use carve::options::Options;
+use carve::options::ParseOptions;
 use serde_json::{Value, json};
 
 const CELL: &str = "/children/0/children/0/children/0/children/0";
 const TEXT: &str = "/children/0/children/0/children/0/children/0/children/0/children/0";
 
 fn entries(src: &str) -> Vec<Value> {
-    let parsed = api::parse_with_layout(src, &Options::default()).unwrap();
+    let parsed = api::parse_with_layout(src, &ParseOptions::default()).unwrap();
     parsed.layout.as_value()["nodes"]
         .as_array()
         .unwrap()

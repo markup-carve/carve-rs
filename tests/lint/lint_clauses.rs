@@ -11,14 +11,17 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 fn rule_setting(state: &Value) -> carve::api::RuleSetting {
-    carve::api::RuleSetting::from_name(state.as_str().unwrap_or("")).expect("on or off")
+    (state.as_str().unwrap_or(""))
+        .parse::<carve::api::RuleSetting>()
+        .ok()
+        .expect("on or off")
 }
 
 fn options(case: &Value) -> LintOptions {
     let mut options = LintOptions::default();
     if let Some(heading_ids) = case["options"]["headingIds"]
         .as_str()
-        .and_then(HeadingIds::from_name)
+        .and_then(|s: &str| s.parse::<HeadingIds>().ok())
     {
         options.heading_ids = heading_ids;
     }
@@ -32,7 +35,7 @@ fn options(case: &Value) -> LintOptions {
         options.platforms = platforms
             .iter()
             .filter_map(Value::as_str)
-            .map(|name| carve::api::Platform::from_name(name).expect("platform"))
+            .map(|name| name.parse::<carve::api::Platform>().ok().expect("platform"))
             .collect();
     }
     if let Some(extensions) = case["options"]["extensions"].as_array() {

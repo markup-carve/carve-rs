@@ -1,5 +1,5 @@
 use super::LintOptions;
-use crate::api::{self, Options};
+use crate::api;
 use crate::options::HeadingIds;
 use crate::view::V;
 use crate::write::node::for_each_slot;
@@ -386,9 +386,9 @@ pub fn apply(
     if options.heading_ids == HeadingIds::Off || reported.is_empty() {
         return None;
     }
-    let parse_options = Options {
+    let parse_options = crate::options::ParseOptions {
         heading_ids: options.heading_ids,
-        ..Options::default()
+        ..crate::options::ParseOptions::default()
     };
     let tree = api::parse(source.as_bytes(), &parse_options).ok()?;
     let document: Value = serde_json::from_str(&api::encode_tree(&tree)).ok()?;
@@ -403,7 +403,7 @@ pub fn apply(
         return None;
     }
     let (resolved, _, _) =
-        crate::resolved_owned_expanded(tree.document(), &parse_options, &mut Vec::new());
+        crate::resolved_owned_expanded(tree.document(), &parse_options.render_options(), &mut Vec::new());
     let resolved = api::deep_json(&crate::owned_json(&resolved)).ok()?;
     let mut resolved_nodes = Vec::new();
     walk(&resolved, &mut resolved_nodes);

@@ -11,9 +11,9 @@
 //! the documentation and may change without notice.
 //!
 //! ```
-//! use carve::api::{self, Options};
+//! use carve::api::{self, RenderOptions};
 //!
-//! let html = api::render("Hello *world*", &Options::default())?;
+//! let html = api::render("Hello *world*", &RenderOptions::default())?;
 //! assert_eq!(html, "<p>Hello <strong>world</strong></p>");
 //! # Ok::<(), carve::api::Error>(())
 //! ```
@@ -131,6 +131,8 @@ mod heading_shift;
 mod import;
 #[rustfmt::skip]
 mod jotdown;
+mod labels;
+mod option_names;
 mod owned_str;
 mod pair_marks;
 mod render_service;

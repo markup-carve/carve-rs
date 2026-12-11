@@ -1,10 +1,10 @@
 //! carve#6678: the style of an `align` key stands at that key's place when no authored `style` exists (C2-H-009, C2-H-015).
 
-use carve::api::{Carve, Options};
+use carve::api::{Carve, RenderOptions};
 
 fn html(source: &str) -> String {
     Carve::new()
-        .render(source, &Options::default())
+        .render(source, &RenderOptions::default())
         .unwrap()
         .trim_end()
         .to_owned()

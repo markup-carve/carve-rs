@@ -1,7 +1,7 @@
 //! C2-W-125 row one escapes a brace glued before a tag on a later line, and a line-start brace the bare parse holds
 //! as text reports no line kind (C2-W-088; carve-rs#5711, #5712, #5713, as carve-js#6451).
 
-use carve::api::{Carve, FormatOptions, Options};
+use carve::api::{Carve, FormatOptions, ParseOptions};
 use serde_json::Value;
 
 fn shape(source: &str) -> Value {
@@ -17,7 +17,9 @@ fn shape(source: &str) -> Value {
             _ => {}
         }
     }
-    let tree = Carve::new().parse(source, &Options::default()).unwrap();
+    let tree = Carve::new()
+        .parse(source, &ParseOptions::default())
+        .unwrap();
     let mut value: Value = serde_json::from_str(&carve::api::encode_tree(&tree)).unwrap();
     strip(&mut value);
     value

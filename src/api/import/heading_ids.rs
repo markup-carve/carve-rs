@@ -102,7 +102,7 @@ pub(in crate::api) fn native_generated(value: Value) -> Option<Vec<Option<String
     let tree = Tree::trusted_imported_value(value).ok()?;
     let arena = crate::Arena::new();
     let mut resolved = tree.document().in_arena(&arena);
-    crate::resolve::resolve(&mut resolved, &crate::Options::default(), &arena);
+    crate::resolve::resolve(&mut resolved, &crate::RenderOptions::default(), &arena);
     let mut out = Vec::new();
     for node in &*resolved.children {
         generated(node, &mut out);

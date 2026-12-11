@@ -1,5 +1,5 @@
 //! Djot import batch 6: parity with djot.js 0.3.2 and carve-js main.
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 
 fn source(input: &str) -> String {
     Carve::new()
@@ -108,7 +108,8 @@ fn form_feed_alt_line_keeps_the_image() {
         )
         .unwrap();
     assert_eq!(
-        host.render_tree(&result.tree, &Options::default()).unwrap(),
+        host.render_tree(&result.tree, &RenderOptions::default())
+            .unwrap(),
         "<p><img src=\"/u\" alt=\"a\n\x0c\nb\"></p>"
     );
     assert_eq!(result.source, "![a\n\x0c\nb](/u)\n");

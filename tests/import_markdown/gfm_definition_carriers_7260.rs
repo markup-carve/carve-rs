@@ -13,7 +13,7 @@ fn rebuilds_a_nested_definition_list() {
     let source = ":: Outer\n: body\n\n  :: Inner\n  : inner body\n";
     assert_eq!(gfm(input), source);
     assert_eq!(
-        carve::render(source, &carve::Options::default()),
+        carve::render(source, &carve::RenderOptions::default()),
         "<dl>\n  <dt>Outer</dt>\n  <dd>\n    <p>body</p>\n    <dl>\n      <dt>Inner</dt>\n      <dd>inner body</dd>\n    </dl>\n  </dd>\n</dl>"
     );
 }

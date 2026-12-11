@@ -312,7 +312,7 @@ fn c2_a_189_opaque_data_is_not_a_core_node() {
 #[test]
 fn c2_a_171_accepts_parser_tree_at_the_block_limit() {
     let source = format!("{}x", "> ".repeat(200));
-    let tree = carve::tree_json(&source, &carve::Options::default());
+    let tree = carve::tree_json(&source, &carve::RenderOptions::default());
     assert!(read_tree_json(&tree).is_ok());
 }
 

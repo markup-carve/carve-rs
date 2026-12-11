@@ -1,7 +1,7 @@
 //! carve#6681: a reference label can change when its opener is escaped. Stage B
 //! reports the final unspellable bracket run after its bounded fallback.
 
-use carve::api::{Carve, Options, Tree, WriteOptions, encode_tree};
+use carve::api::{Carve, RenderOptions, Tree, WriteOptions, encode_tree};
 
 fn semantic(tree: &Tree) -> serde_json::Value {
     fn strip(value: &mut serde_json::Value) {
@@ -24,7 +24,7 @@ fn semantic(tree: &Tree) -> serde_json::Value {
 #[test]
 fn bracket_runs_follow_reported_rounds() {
     let carve = Carve::new();
-    let parse_options = Options::default();
+    let parse_options = RenderOptions::default();
     let write_options = WriteOptions::default();
     for (source, expected) in [
         ("\\[\\[\\[x\\]\n\n[x]: /u\n", "\\[[\\[x]\n\n[x]: /u\n"),
@@ -41,7 +41,7 @@ fn bracket_runs_follow_reported_rounds() {
         ("\\[\\[a \\[a [b\\] c](/u)\n", "\\[[a \\[a [b\\] c](/u)\n"),
         ("\\[\\[\\[x \\[b\\] c\\](u)\n", "\\[[\\[x \\[b] c](u)\n"),
     ] {
-        let tree = carve.parse(source, &parse_options).unwrap();
+        let tree = carve.parse(source, &parse_options.parse_options()).unwrap();
         let written = carve.write_with_diagnostics(&tree, &write_options).unwrap();
         assert!(
             written.diagnostics.is_empty(),
@@ -49,7 +49,9 @@ fn bracket_runs_follow_reported_rounds() {
             written.diagnostics
         );
         assert_eq!(written.source, expected, "{source:?}");
-        let back = carve.parse(expected, &parse_options).unwrap();
+        let back = carve
+            .parse(expected, &parse_options.parse_options())
+            .unwrap();
         assert_eq!(semantic(&tree), semantic(&back), "{source:?}");
         assert_eq!(
             carve
@@ -59,7 +61,7 @@ fn bracket_runs_follow_reported_rounds() {
         );
     }
     let source = "\\[\\[\\[x\\](u)\n";
-    let tree = carve.parse(source, &parse_options).unwrap();
+    let tree = carve.parse(source, &parse_options.parse_options()).unwrap();
     let written = carve.write_with_diagnostics(&tree, &write_options).unwrap();
     // carve#7872 (ruling B): the kind rescue of C2-W-088 writes the run without loss.
     assert_eq!(written.source, "\\[\\[\\[x](u)\n");

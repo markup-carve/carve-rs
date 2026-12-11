@@ -3,7 +3,7 @@
 //! (C2-W-090, C2-W-125), escapes the early closer instead where that keeps the tree (C2-W-125 case
 //! eight, CC-1753 to CC-1756), and keeps a `\[^]` the first round placed (CC-1716).
 
-use carve::api::{Carve, Options, WriteOptions, decode_tree};
+use carve::api::{Carve, ParseOptions, WriteOptions, decode_tree};
 
 fn write(tree: &carve::api::Tree) -> (String, Vec<String>) {
     let written = Carve::new()
@@ -19,7 +19,7 @@ fn write(tree: &carve::api::Tree) -> (String, Vec<String>) {
 
 fn fmt(src: &str) -> (String, Vec<String>) {
     let tree = Carve::new()
-        .parse(src, &Options::default())
+        .parse(src, &ParseOptions::default())
         .expect("a parse");
     write(&tree)
 }

@@ -1,10 +1,10 @@
 //! carve#6713: off a span, every spelling of `abbr`, `time` and `kbd` merges and the last value written wins (C2-A-035).
 
-use carve::api::{Carve, Options};
+use carve::api::{Carve, RenderOptions};
 
 fn html(source: &str) -> String {
     Carve::new()
-        .render(source, &Options::default())
+        .render(source, &RenderOptions::default())
         .unwrap()
         .trim_end()
         .to_owned()

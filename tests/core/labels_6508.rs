@@ -1,10 +1,10 @@
 //! C2-B-234 (carve#6508): a caption and a term continue only on lines indented
 //! past their marker, like a heading.
 use carve::lint::{LintOptions, lint};
-use carve::options::Options;
+use carve::options::RenderOptions;
 
 fn html(input: &str) -> String {
-    carve::render(input, &Options::default())
+    carve::render(input, &RenderOptions::default())
 }
 
 fn codes(input: &str) -> Vec<String> {

@@ -1,7 +1,7 @@
 //! carve#7241: repeated TOC placements share one output budget (port of
 //! carve-js `test/toc-placement-budget-7241.test.ts`).
 
-use carve::api::{Carve, Options, extensions};
+use carve::api::{Carve, RenderOptions, extensions};
 use carve::options::Mode;
 use std::fmt::Write as _;
 
@@ -19,7 +19,9 @@ fn host(renderers: bool) -> Carve {
 }
 
 fn render(source: &str) -> String {
-    host(true).render(source, &Options::default()).unwrap()
+    host(true)
+        .render(source, &RenderOptions::default())
+        .unwrap()
 }
 
 fn source(k: usize) -> String {
@@ -65,7 +67,9 @@ fn placements_stay_linear_and_keep_a_named_nav_at_every_directive() {
 #[test]
 fn the_renderer_free_fallback_is_bounded() {
     let input = source(1000);
-    let html = host(false).render(&input, &Options::default()).unwrap();
+    let html = host(false)
+        .render(&input, &RenderOptions::default())
+        .unwrap();
     assert_eq!(count(&html, "<div class=\"toc\">"), 1000);
     assert!(count(&html, FIRST) > 0);
     assert!(html.len() <= 1_000_000 + 16 * input.len());
@@ -74,7 +78,7 @@ fn the_renderer_free_fallback_is_bounded() {
 #[test]
 fn static_mode_uses_the_same_budget_silently() {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.mode = Mode::Static;
         value
     };
@@ -82,7 +86,7 @@ fn static_mode_uses_the_same_budget_silently() {
     assert!(count(&html, &empty_nav()) > 0);
     assert_eq!(count(&html, NAV), 1000);
     let rendered = host(true)
-        .render_with_diagnostics(&source(1000), &Options::default())
+        .render_with_diagnostics(&source(1000), &RenderOptions::default())
         .unwrap();
     assert!(count(&rendered.html, &empty_nav()) > 0);
     assert_eq!(rendered.diagnostics, []);

@@ -7,7 +7,7 @@
 //! `src/djot_migrate/attribute_list_tests.rs`, and carve-php 0.1.18
 //! `DjotLossReportTest.php` and `DjotFootnoteHeadingIdsTest.php`.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 
 fn imported(input: &str) -> (String, String) {
     let carve = Carve::new();
@@ -15,7 +15,7 @@ fn imported(input: &str) -> (String, String) {
         .import_document(input, &ImportOptions::new(ImportFormat::Djot))
         .expect("Djot import succeeds");
     let html = carve
-        .render_tree(&result.tree, &Options::default())
+        .render_tree(&result.tree, &RenderOptions::default())
         .expect("imported tree renders");
     (result.source, html)
 }

@@ -24,7 +24,7 @@ pub(crate) use inline::bare_or_quoted;
 
 use crate::ast::{Document, LinkReferenceDefinition, Node, XrefDisplay};
 use crate::hash::{AddrMap, AddrSet};
-use crate::options::Options;
+use crate::options::RenderOptions;
 use crate::render_service::CanonicalSpeller;
 use crate::resolve::order::{Order, addr, caption_of, is_panel, mark_of};
 use crate::resolve::{label_key, plain, slug};
@@ -37,7 +37,7 @@ use std::collections::{HashMap, HashSet};
 /// Renders a resolved tree (C2-H-001).
 #[must_use]
 #[cfg(any(test, carve_internal))]
-pub fn render(doc: &Document<'_>, opts: &Options) -> String {
+pub fn render(doc: &Document<'_>, opts: &RenderOptions) -> String {
     let mut r = Renderer::new(doc, opts, &crate::STANDARD_SPELLER);
     r.document();
     r.out
@@ -46,7 +46,7 @@ pub fn render(doc: &Document<'_>, opts: &Options) -> String {
 /// Renders and returns the render losses beside the HTML (C2-H-132).
 #[cfg(any(test, carve_internal))]
 #[must_use]
-pub fn render_with_losses(doc: &Document<'_>, opts: &Options) -> (String, Vec<&'static str>) {
+pub fn render_with_losses(doc: &Document<'_>, opts: &RenderOptions) -> (String, Vec<&'static str>) {
     let (html, losses, _) = render_with_details(doc, opts);
     (html, losses)
 }
@@ -54,7 +54,7 @@ pub fn render_with_losses(doc: &Document<'_>, opts: &Options) -> (String, Vec<&'
 #[cfg(any(test, carve_internal))]
 pub(crate) fn render_with_details(
     doc: &Document<'_>,
-    opts: &Options,
+    opts: &RenderOptions,
 ) -> (String, Vec<&'static str>, Option<usize>) {
     let mut r = Renderer::new(doc, opts, &crate::STANDARD_SPELLER);
     r.document();
@@ -80,7 +80,7 @@ pub(crate) struct TreeParts {
 pub(crate) fn render_tree_parts<'a>(
     doc: &Document<'a>,
     arena: &crate::Arena,
-    opts: &Options,
+    opts: &RenderOptions,
     files: Option<&crate::resolve::files::Files<'a>>,
     hook: Option<&dyn ExtensionHook>,
     shift_override: Option<crate::heading_shift::Found>,
@@ -95,7 +95,7 @@ pub(crate) fn render_tree_parts<'a>(
 pub(crate) fn render_body_parts<'a>(
     doc: &Document<'a>,
     arena: &crate::Arena,
-    opts: &Options,
+    opts: &RenderOptions,
     files: Option<&crate::resolve::files::Files<'a>>,
     hook: Option<&dyn ExtensionHook>,
     shift_override: Option<crate::heading_shift::Found>,
@@ -133,7 +133,7 @@ pub(crate) fn render_body_parts<'a>(
 #[cfg(any(test, carve_internal))]
 pub fn render_with_losses_source(
     doc: &Document<'_>,
-    opts: &Options,
+    opts: &RenderOptions,
     src: &str,
 ) -> (String, Vec<&'static str>) {
     if opts.profile != crate::options::Profile::Full && src.contains('\0') {
@@ -150,7 +150,7 @@ pub fn render_with_losses_source(
 #[cfg(any(test, carve_internal))]
 pub fn render_with_losses_source_bytes(
     doc: &Document<'_>,
-    opts: &Options,
+    opts: &RenderOptions,
     src: &[u8],
 ) -> (String, Vec<&'static str>) {
     let normalized = crate::source::Source::from_bytes(src);
@@ -163,7 +163,7 @@ pub fn render_with_losses_source_bytes(
 pub(crate) fn render_source(
     doc: &Document<'_>,
     arena: Option<&crate::Arena>,
-    opts: &Options,
+    opts: &RenderOptions,
     src: &str,
     ordered: bool,
     details: Option<&mut LossDetails>,
@@ -183,7 +183,7 @@ pub(crate) fn render_source(
 pub(crate) fn render_files<'a>(
     doc: &Document<'a>,
     arena: &crate::Arena,
-    opts: &Options,
+    opts: &RenderOptions,
     src: SourceView<'_>,
     files: &crate::resolve::files::Files<'a>,
     details: Option<&mut LossDetails>,
@@ -201,7 +201,7 @@ pub(crate) fn render_files<'a>(
 pub(crate) fn render_mapped_source(
     doc: &Document<'_>,
     arena: Option<&crate::Arena>,
-    opts: &Options,
+    opts: &RenderOptions,
     src: SourceView<'_>,
     ordered: bool,
     details: Option<&mut LossDetails>,
@@ -309,7 +309,7 @@ fn out_estimate(doc: &Document<'_>) -> usize {
 
 /// The state of one render.
 pub(crate) struct Renderer<'r, 'a> {
-    opts: &'r Options,
+    opts: &'r RenderOptions,
     speller: &'r dyn CanonicalSpeller,
     doc: &'r Document<'a>,
     src: Option<SourceView<'r>>,
@@ -435,13 +435,13 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
     }
 
-    fn new(doc: &'r Document<'a>, opts: &'r Options, speller: &'r dyn CanonicalSpeller) -> Self {
+    fn new(doc: &'r Document<'a>, opts: &'r RenderOptions, speller: &'r dyn CanonicalSpeller) -> Self {
         Self::with_order(doc, opts, true, speller)
     }
 
     fn with_order(
         doc: &'r Document<'a>,
-        opts: &'r Options,
+        opts: &'r RenderOptions,
         ordered: bool,
         speller: &'r dyn CanonicalSpeller,
     ) -> Self {
@@ -450,14 +450,14 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
     fn build(
         doc: &'r Document<'a>,
-        opts: &'r Options,
+        opts: &'r RenderOptions,
         ordered: bool,
         files: Option<&'r crate::resolve::files::Files<'a>>,
         speller: &'r dyn CanonicalSpeller,
     ) -> Self {
         let profile = crate::tables::PROFILES
             .iter()
-            .find(|p| p.name == opts.profile.name());
+            .find(|p| p.name == opts.profile.as_str());
         let hides_headings = profile.is_some_and(|row| {
             row.denied_block.contains(&"heading")
                 || row
@@ -1021,7 +1021,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
 /// unescaped (C2-H-095, C2-H-096); the first of an id wins.
 pub(crate) fn xref_targets_with_quotes(
     doc: &Document<'_>,
-    opts: &Options,
+    opts: &RenderOptions,
     quotes: Option<&crate::resolve::plain::QuoteGlyphs>,
     smart: bool,
 ) -> HashMap<String, String> {
@@ -1036,7 +1036,7 @@ pub(crate) fn xref_targets_with_quotes(
 /// The targets of a resolved document in order, before the first-wins rule.
 pub(crate) fn document_target_texts(
     doc: &Document<'_>,
-    opts: &Options,
+    opts: &RenderOptions,
     quotes: Option<&crate::resolve::plain::QuoteGlyphs>,
 ) -> Vec<(String, String, Option<String>)> {
     target_texts(&Order::build(doc), opts, quotes, opts.smart_typography)
@@ -1045,7 +1045,7 @@ pub(crate) fn document_target_texts(
 /// The targets in document order, before the first-wins rule.
 fn target_texts(
     order: &Order<'_, '_>,
-    opts: &Options,
+    opts: &RenderOptions,
     quotes: Option<&crate::resolve::plain::QuoteGlyphs>,
     smart: bool,
 ) -> Vec<(String, String, Option<String>)> {
@@ -1090,7 +1090,7 @@ fn target_texts(
 
 fn panel_targets(
     group: &crate::ast::FigureGroup<'_>,
-    opts: &Options,
+    opts: &RenderOptions,
     quotes: Option<&plain::QuoteGlyphs>,
     smart: bool,
 ) -> Vec<(String, String, Option<String>)> {

@@ -9,7 +9,7 @@ use carve::api::prosemirror::{
     Mapping, PmNode, ProseMirrorDoc, ProseMirrorImport, ProseMirrorInput, ProseMirrorOptions,
     carve_type_for, from_prosemirror, prosemirror_names, to_prosemirror,
 };
-use carve::api::{self, EncodeOptions, Error, Options, UrlPolicy, WriteOptions};
+use carve::api::{self, EncodeOptions, Error, ParseOptions, UrlPolicy, WriteOptions};
 use serde_json::{Value, json};
 
 fn deep(text: &str) -> Value {
@@ -89,7 +89,7 @@ fn tree_of(value: &Value) -> api::Tree {
 }
 
 fn parse(source: &str) -> api::Tree {
-    api::parse(source, &Options::default()).expect("parse")
+    api::parse(source, &ParseOptions::default()).expect("parse")
 }
 
 fn render(tree: &api::Tree) -> Result<ProseMirrorDoc, Error> {

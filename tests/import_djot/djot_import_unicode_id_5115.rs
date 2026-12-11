@@ -1,5 +1,5 @@
 //! carve-rs#5115: Djot shorthand ids can contain Unicode letters.
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 
 #[test]
 fn unicode_word_id_survives_the_html_bridge() {
@@ -9,7 +9,8 @@ fn unicode_word_id_survives_the_html_bridge() {
         .unwrap();
     assert_eq!(result.source, "[word]{id=\"über\"}\n");
     assert_eq!(
-        host.render_tree(&result.tree, &Options::default()).unwrap(),
+        host.render_tree(&result.tree, &RenderOptions::default())
+            .unwrap(),
         "<p><span id=\"über\">word</span></p>"
     );
 }

@@ -1,10 +1,10 @@
 //! carve#6632, carve#6634: whitespace is a space, a tab or a line break; a vertical tab or U+2028 is an ordinary character of a column value or a caption label.
 
-use carve::api::{Carve, Options};
+use carve::api::{Carve, RenderOptions};
 
 fn html(source: &str) -> String {
     Carve::new()
-        .render(source, &Options::default())
+        .render(source, &RenderOptions::default())
         .unwrap()
         .trim_end()
         .to_owned()

@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::fmt::Write;
 
-/// Options of one parse.
+/// RenderOptions of one parse.
 #[derive(Default)]
 struct Opts<'a> {
     kind: Option<ContentKind>,

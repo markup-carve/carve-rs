@@ -692,7 +692,7 @@ fn row_cells(s: &mut State<'_, '_>, row: &Value) -> Result<Vec<Cell>, Error> {
     let mut cells = Vec::new();
     for cell in children(row) {
         if int(cell, "colspan").unwrap_or(1) > 1 || int(cell, "rowspan").unwrap_or(1) > 1 {
-            let target = s.x.target.name();
+            let target = s.x.target.as_str();
             s.x.loss(
                 cell,
                 "table-span-flattened",
@@ -1065,7 +1065,7 @@ fn inline_abbreviation(s: &mut State<'_, '_>, node: &Value) -> R {
 
 fn inline_ruby(s: &mut State<'_, '_>, node: &Value) -> R {
     Ok({
-        let target = s.x.target.name();
+        let target = s.x.target.as_str();
         s.x.loss(
             node,
             "ruby-flattened",
@@ -1116,7 +1116,7 @@ fn inline_inline_extension(s: &mut State<'_, '_>, node: &Value) -> R {
 
 fn inline_critic_comment(s: &mut State<'_, '_>, node: &Value) -> R {
     Ok({
-        let target = s.x.target.name();
+        let target = s.x.target.as_str();
         s.x.loss(
             node,
             "editorial-comment-flattened",

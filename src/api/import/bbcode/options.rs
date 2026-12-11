@@ -18,7 +18,7 @@ pub(super) fn check_options(opts: &ImportOptions, limits: &LossOptions) -> Resul
     if opts.math {
         return Err(Error::option("math", "Markdown or GFM only"));
     }
-    if !opts.labels.is_empty() {
+    if opts.labels.is_some() {
         return Err(Error::option("labels", "HTML only"));
     }
     Ok(())

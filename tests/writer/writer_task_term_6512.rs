@@ -1,6 +1,6 @@
 //! markup-carve/carve#6512: a description list opened on a task item's marker line.
 
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, ParseOptions, WriteOptions};
 
 #[test]
 fn a_term_behind_a_task_box_keeps_its_entries_at_its_own_column() {
@@ -24,7 +24,7 @@ fn a_term_behind_a_task_box_keeps_its_entries_at_its_own_column() {
             input,
             "{input:?}"
         );
-        let tree = carve.parse(input, &Options::default()).unwrap();
+        let tree = carve.parse(input, &ParseOptions::default()).unwrap();
         assert_eq!(carve.write(&tree, &options).unwrap(), input, "{input:?}");
     }
 }

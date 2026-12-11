@@ -1,4 +1,4 @@
-use carve::api::{self, Options};
+use carve::api::{self, ParseOptions, RenderOptions};
 
 #[test]
 fn staged_diff_render_cases() {
@@ -71,10 +71,10 @@ fn staged_diff_render_cases() {
             "<p>Use <del class=\"carve-diff\"><code>old</code></del><ins class=\"carve-diff\"><code>new</code></ins>.</p>",
         ),
     ];
-    let opts = Options::default();
+    let opts = RenderOptions::default();
     for (id, before, after, expected) in rows {
-        let old = api::parse(before, &opts).unwrap();
-        let next = api::parse(after, &opts).unwrap();
+        let old = api::parse(before, &opts.parse_options()).unwrap();
+        let next = api::parse(after, &opts.parse_options()).unwrap();
         let actual = api::render_diff(&old, &next, &opts).unwrap();
         assert_eq!(actual, expected, "{id}");
     }
@@ -89,9 +89,9 @@ fn generated_diff_render_comparison() {
     let rows: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
     let mut failures = Vec::new();
     for (index, row) in rows.iter().enumerate() {
-        let old = api::parse(row["old"].as_str().unwrap(), &Options::default()).unwrap();
-        let next = api::parse(row["next"].as_str().unwrap(), &Options::default()).unwrap();
-        let mut opts = Options::default();
+        let old = api::parse(row["old"].as_str().unwrap(), &ParseOptions::default()).unwrap();
+        let next = api::parse(row["next"].as_str().unwrap(), &ParseOptions::default()).unwrap();
+        let mut opts = RenderOptions::default();
         if let Some(value) = row
             .pointer("/options/sections")
             .and_then(serde_json::Value::as_bool)
@@ -126,7 +126,7 @@ fn generated_diff_render_comparison() {
             .pointer("/options/profile")
             .and_then(serde_json::Value::as_str)
         {
-            opts.profile = carve::options::Profile::from_name(name).unwrap();
+            opts.profile = name.parse::<carve::options::Profile>().ok().unwrap();
         }
         let Some(expected) = row["expected"].as_str() else {
             continue;
@@ -155,10 +155,10 @@ fn generated_diff_render_comparison() {
 fn live_footnote_targets_follow_the_after_tree() {
     let before = "First[^a].\n\nSecond[^b].\n\n[^a]: A.\n[^b]: B.\n";
     let after = "First changed[^a].\n\nSecond[^b].\n\n[^a]: A.\n[^b]: B.\n";
-    let opts = Options::default();
+    let opts = RenderOptions::default();
     let html = api::render_diff(
-        &api::parse(before, &opts).unwrap(),
-        &api::parse(after, &opts).unwrap(),
+        &api::parse(before, &opts.parse_options()).unwrap(),
+        &api::parse(after, &opts.parse_options()).unwrap(),
         &opts,
     )
     .unwrap();
@@ -170,21 +170,21 @@ fn live_footnote_targets_follow_the_after_tree() {
 
 #[test]
 fn ordered_items_keep_their_after_ordinals() {
-    let opts = Options::default();
-    let before = api::parse("1. One\n2. Two\n3. Three\n", &opts).unwrap();
-    let after = api::parse("1. One\n2. Three\n", &opts).unwrap();
+    let opts = RenderOptions::default();
+    let before = api::parse("1. One\n2. Two\n3. Three\n", &opts.parse_options()).unwrap();
+    let after = api::parse("1. One\n2. Three\n", &opts.parse_options()).unwrap();
     let html = api::render_diff(&before, &after, &opts).unwrap();
     assert!(html.contains("<li value=\"2\">Three</li>"), "{html}");
 }
 
 #[test]
 fn deleted_code_renderer_output_is_escaped() {
-    let mut opts = Options::default();
+    let mut opts = RenderOptions::default();
     opts.code_block_renderer = Some(carve::options::CodeBlockRenderer::new(|_| {
         Some("<img src=x onerror=alert(1)>".into())
     }));
-    let before = api::parse("```\nold\n```\n", &Options::default()).unwrap();
-    let after = api::parse("", &Options::default()).unwrap();
+    let before = api::parse("```\nold\n```\n", &ParseOptions::default()).unwrap();
+    let after = api::parse("", &ParseOptions::default()).unwrap();
     let html = api::render_diff(&before, &after, &opts).unwrap();
     assert!(
         html.contains("&lt;img src=x onerror=alert(1)&gt;"),

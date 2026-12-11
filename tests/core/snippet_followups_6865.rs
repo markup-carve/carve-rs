@@ -2,7 +2,7 @@
 //! `unused-snippet` across the files of a lint with includes (C2-N-096).
 use carve::include::{Cause, Includes, Request};
 use carve::lint::{LintOptions, lint};
-use carve::options::Options;
+use carve::options::RenderOptions;
 use std::sync::Arc;
 
 fn codes(source: &str, opts: &LintOptions) -> Vec<(String, Option<String>, u32)> {
@@ -36,7 +36,7 @@ fn with_files(files: &'static [(&'static str, &'static str)]) -> LintOptions {
 /// C2-B-236: an id in a key-value or in a later attribute line refuses the definition too.
 #[test]
 fn an_id_anywhere_in_the_attribute_lines_refuses_the_definition() {
-    let opts = Options::default();
+    let opts = RenderOptions::default();
     assert_eq!(
         carve::render("{id=x}\n{$v}: X\n", &opts),
         "<p id=\"x\">{$v}: X</p>"

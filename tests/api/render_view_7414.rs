@@ -1,13 +1,13 @@
 //! The public render-view call is a transient tree, not an interchange tree.
 
-use carve::api::{self, Carve, Options};
+use carve::api::{self, Carve, ParseOptions, RenderOptions};
 use serde_json::{Value, json};
 
 #[test]
 fn render_view_call_and_supplied_tree_agree() {
     let source = "{$v}: X\n\n{{ $v }}\n";
-    let options = Options::default();
-    let parsed = api::parse(source, &options).unwrap();
+    let options = RenderOptions::default();
+    let parsed = api::parse(source, &options.parse_options()).unwrap();
     let from_source = api::render_view(source, &options).unwrap();
     let from_tree = Carve::new().render_view_tree(&parsed, &options).unwrap();
     assert_eq!(from_source, from_tree);
@@ -42,8 +42,8 @@ fn json_boundary_returns_a_render_view() {
 
 #[test]
 fn supplied_tree_without_positions_keeps_null_origin_use() {
-    let options = Options::default();
-    let parsed = api::parse("{$v}: X\n\n{{ $v }}\n", &options).unwrap();
+    let options = RenderOptions::default();
+    let parsed = api::parse("{$v}: X\n\n{{ $v }}\n", &options.parse_options()).unwrap();
     let mut encode_options = api::EncodeOptions::default();
     encode_options.positions = false;
     let stripped = api::encode_tree_with(&parsed, encode_options);
@@ -58,8 +58,8 @@ fn supplied_tree_without_positions_keeps_null_origin_use() {
 #[test]
 fn roundtrip_carriers_do_not_enter_the_render_view() {
     let source = "{$v}: X\n\nA {{ $v }} B.\n";
-    let default = api::render_view(source, &Options::default()).unwrap();
-    let mut roundtrip = Options::default();
+    let default = api::render_view(source, &RenderOptions::default()).unwrap();
+    let mut roundtrip = RenderOptions::default();
     roundtrip.roundtrip = true;
     assert_eq!(api::render_view(source, &roundtrip).unwrap(), default);
 }
@@ -68,7 +68,7 @@ fn roundtrip_carriers_do_not_enter_the_render_view() {
 fn caption_slot_keeps_its_inline_copy_origin() {
     let source = "{$v}: X\n\n![a](a.png)\n^ {{ $v }}\n";
     let view =
-        serde_json::to_value(api::render_view(source, &Options::default()).unwrap()).unwrap();
+        serde_json::to_value(api::render_view(source, &RenderOptions::default()).unwrap()).unwrap();
     assert_eq!(
         view["children"][1]["caption"]["children"][0]["children"][0]["origin"]["name"],
         "v"
@@ -108,7 +108,7 @@ fn supplied_extension_slot_expands_without_a_fallback_copy() {
 #[test]
 fn supplied_metadata_title_expands_its_inline_use() {
     let source = "{$v}: X\n\nA\n";
-    let parsed = api::parse(source, &Options::default()).unwrap();
+    let parsed = api::parse(source, &ParseOptions::default()).unwrap();
     let mut tree: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
     tree["children"][1]["metadata"] = json!({
         "title": [{ "type": "snippet_use", "name": "v", "mode": "inline" }]
@@ -124,7 +124,7 @@ fn supplied_metadata_title_expands_its_inline_use() {
 
 #[test]
 fn supplied_document_metadata_expands_in_the_render_view() {
-    let parsed = api::parse("{$v}: X\n\nA\n", &Options::default()).unwrap();
+    let parsed = api::parse("{$v}: X\n\nA\n", &ParseOptions::default()).unwrap();
     let mut tree: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
     tree["metadata"] = json!({
         "title": [{ "type": "snippet_use", "name": "v", "mode": "inline" }],
@@ -146,7 +146,7 @@ fn supplied_document_metadata_expands_in_the_render_view() {
 
 #[test]
 fn document_metadata_uses_follow_declared_slot_order_at_the_budget() {
-    let parsed = api::parse("{$v}: X\n\nA\n", &Options::default()).unwrap();
+    let parsed = api::parse("{$v}: X\n\nA\n", &ParseOptions::default()).unwrap();
     let mut tree: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
     tree["metadata"] = json!({
         "subtitle": [{ "type": "snippet_use", "name": "v", "mode": "inline" }],
@@ -160,7 +160,7 @@ fn document_metadata_uses_follow_declared_slot_order_at_the_budget() {
         },
         || {
             Carve::new()
-                .render_view_tree(&supplied, &Options::default())
+                .render_view_tree(&supplied, &RenderOptions::default())
                 .unwrap()
         },
     );
@@ -173,7 +173,7 @@ fn document_metadata_uses_follow_declared_slot_order_at_the_budget() {
 #[test]
 fn include_caption_and_metadata_expand_in_the_render_view() {
     let source = "{$v}: X\n\n{{ a.txt @code }}\n^ {{ $v }}\n";
-    let parsed = api::parse(source, &Options::default()).unwrap();
+    let parsed = api::parse(source, &ParseOptions::default()).unwrap();
     let mut tree: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
     tree["children"][1]["metadata"] = json!({
         "title": [{ "type": "snippet_use", "name": "v", "mode": "inline" }]

@@ -1,7 +1,7 @@
 //! carve#7167: the 0.1.18 carve-php `ATableWhoseCellsHoldBlocksImportsAsAListTableTest`
 //! shapes, as 0.1.17 wrote them (port of carve-js#5943).
 
-use carve::api::{self, Carve, Options, extensions};
+use carve::api::{self, Carve, ParseOptions, extensions};
 use carve::export::{self, ExportOptions};
 
 fn markdown(source: &str) -> String {
@@ -11,7 +11,7 @@ fn markdown(source: &str) -> String {
             extensions::ListTableOptions::default(),
         ))
         .unwrap();
-    let tree = carve.parse(source, &Options::default()).unwrap();
+    let tree = carve.parse(source, &ParseOptions::default()).unwrap();
     export::to_markdown(&tree, &ExportOptions::default())
         .unwrap()
         .output
@@ -52,7 +52,11 @@ fn writes_one_space_between_a_code_block_and_the_block_after_it() {
 
 #[test]
 fn writes_the_table_without_the_extension_registered() {
-    let tree = api::parse("::: list-table\n- - a\n  - b\n:::\n", &Options::default()).unwrap();
+    let tree = api::parse(
+        "::: list-table\n- - a\n  - b\n:::\n",
+        &ParseOptions::default(),
+    )
+    .unwrap();
     assert_eq!(
         export::to_markdown(&tree, &ExportOptions::default())
             .unwrap()

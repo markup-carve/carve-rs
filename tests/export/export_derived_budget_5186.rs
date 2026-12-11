@@ -1,6 +1,6 @@
 //! C2-H-201, C2-I-098: text exports charge and report the derived-text budget
 //! for an abbreviation whose expansion the parse left off (carve-rs#5186).
-use carve::api::{self, Options};
+use carve::api::{self, ParseOptions};
 use carve::export::{self, ExportOptions, Target};
 use serde_json::Value;
 
@@ -24,7 +24,7 @@ const TARGETS: [Target; 3] = [Target::Markdown, Target::Plain, Target::Ansi];
 #[test]
 fn a_use_past_the_parse_budget_is_reported_once_in_each_text_export() {
     for id in ["CC-661", "CC-1475"] {
-        let tree = api::parse(case(id).as_str(), &Options::default()).unwrap();
+        let tree = api::parse(case(id).as_str(), &ParseOptions::default()).unwrap();
         for target in TARGETS {
             let written = export::export_to(target, &tree, &ExportOptions::default()).unwrap();
             let codes: Vec<_> = written
@@ -45,7 +45,7 @@ fn a_use_past_the_parse_budget_is_reported_once_in_each_text_export() {
             );
         }
     }
-    let tree = api::parse(case("CC-662").as_str(), &Options::default()).unwrap();
+    let tree = api::parse(case("CC-662").as_str(), &ParseOptions::default()).unwrap();
     for target in TARGETS {
         let written = export::export_to(target, &tree, &ExportOptions::default()).unwrap();
         assert!(written.diagnostics.is_empty(), "{target:?}");
@@ -54,7 +54,7 @@ fn a_use_past_the_parse_budget_is_reported_once_in_each_text_export() {
 
 #[test]
 fn a_later_expansion_that_fits_what_remains_still_draws_on_it() {
-    let tree = api::parse(case("CC-1475").as_str(), &Options::default()).unwrap();
+    let tree = api::parse(case("CC-1475").as_str(), &ParseOptions::default()).unwrap();
     let written = export::export_to(Target::Plain, &tree, &ExportOptions::default()).unwrap();
     assert!(
         written.output.ends_with("B C (zzzzzzzzzz)\n"),
@@ -70,7 +70,7 @@ fn a_decoded_tree_scales_the_budget_by_its_json_length_at_most() {
         "x".repeat(100_000),
         ["A"; 300].join(" ")
     );
-    let tree = api::parse(source.as_str(), &Options::default()).unwrap();
+    let tree = api::parse(source.as_str(), &ParseOptions::default()).unwrap();
     let mut value: Value = serde_json::from_str(&api::encode_tree(&tree)).unwrap();
     value["srcByteLength"] = Value::from(1_000_000_000_u64);
     let json = value.to_string();

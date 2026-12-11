@@ -4,7 +4,7 @@ use crate::cli_stdin::WriteStdin;
 use crate::common;
 
 use carve::api::{self, ImportOptions};
-use carve::options::Options;
+use carve::options::RenderOptions;
 use common::parse_json;
 use serde_json::Value;
 use std::process::{Command, Stdio};
@@ -134,7 +134,7 @@ fn c2_h_080_render_import_render_keeps_each_state() {
         );
         let rendered = api::render_tree(
             &api::decode_tree(&tree, &api::TreeReadOptions::default()).unwrap(),
-            &Options::default(),
+            &RenderOptions::default(),
         )
         .unwrap();
         assert_eq!(rendered.trim_end(), html, "{image}");

@@ -2,12 +2,12 @@
 //! `data-carve-loose` (C2-H-138), and the importer reads it unless C2-H-186
 //! ignores it.
 
-use carve::Options;
+use carve::RenderOptions;
 use carve::api::{self, Carve, ImportFormat, ImportOptions};
 
 fn render(source: &str) -> String {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.roundtrip = true;
         value
     };

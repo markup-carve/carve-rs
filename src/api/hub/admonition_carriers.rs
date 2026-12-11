@@ -1,7 +1,7 @@
 //! Rebuild 0.1 GFM admonition carriers at their HTML host (carve#7217).
 
 use super::Sink;
-use crate::import::Parsed;
+use crate::import::ParseResult;
 use crate::import::dom::{Dom, Id, Kind, NodeData};
 use crate::import::value::Value;
 use std::collections::HashMap;
@@ -91,7 +91,7 @@ fn parsed_fields(marker: &Marker, preludes: &[String]) -> Option<Value> {
     source.push_str("\n%%\n");
     source.push_str(&":".repeat(marker.width));
     source.push('\n');
-    let tree = crate::api::parse(source.as_str(), &crate::Options::default()).ok()?;
+    let tree = crate::api::parse(source.as_str(), &crate::options::ParseOptions::default()).ok()?;
     let mut value = Value::from(tree.value().ok()?);
     let children = value.get_mut("children")?.as_array_mut()?;
     if children.len() != 1 || children.first()?.get("type")?.as_str()? != "admonition" {
@@ -257,7 +257,7 @@ fn pair_siblings(dom: &mut Dom, parent: Id, sink: &mut Sink) {
     dom.set_children(parent, result);
 }
 
-pub(super) fn prepare(parsed: &mut Parsed, input: &str, sink: &mut Sink) {
+pub(super) fn prepare(parsed: &mut ParseResult, input: &str, sink: &mut Sink) {
     sink.carrier_token = "CARVECARRIER".into();
     while input.contains(&sink.carrier_token) {
         sink.carrier_token.push('X');

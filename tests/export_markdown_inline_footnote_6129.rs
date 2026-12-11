@@ -1,8 +1,8 @@
-use carve::api::{self, Options};
+use carve::api::{self, ParseOptions};
 use carve::export::{self, ExportOptions};
 
 fn markdown(source: &str) -> String {
-    let tree = api::parse(source, &Options::default()).unwrap();
+    let tree = api::parse(source, &ParseOptions::default()).unwrap();
     let written = export::to_markdown(&tree, &ExportOptions::default()).unwrap();
     assert!(
         written.diagnostics.is_empty(),
@@ -35,7 +35,11 @@ fn keeps_distinct_definitions_from_two_converted_list_tables() {
 
 #[test]
 fn links_to_the_slug_of_a_heading_with_an_inline_note() {
-    let tree = api::parse("{#hi}\n# Head ^[note]\n\nSee </#hi>.", &Options::default()).unwrap();
+    let tree = api::parse(
+        "{#hi}\n# Head ^[note]\n\nSee </#hi>.",
+        &ParseOptions::default(),
+    )
+    .unwrap();
     let output = export::to_markdown(&tree, &ExportOptions::default())
         .unwrap()
         .output;

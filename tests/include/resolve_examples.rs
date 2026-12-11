@@ -4,15 +4,15 @@ use crate::common;
 use crate::holds;
 
 use carve::ast::owned::Node;
-use carve::options::Options;
+use carve::options::RenderOptions;
 use holds::{Gate, Holds};
 use serde_json::Value;
 
-pub fn options_of(opts: &Value) -> Options {
-    let mut o = Options::default();
+pub fn options_of(opts: &Value) -> RenderOptions {
+    let mut o = RenderOptions::default();
     if let Some(h) = opts["headingIds"]
         .as_str()
-        .and_then(carve::options::HeadingIds::from_name)
+        .and_then(|s: &str| s.parse::<carve::options::HeadingIds>().ok())
     {
         o.heading_ids = h;
     }

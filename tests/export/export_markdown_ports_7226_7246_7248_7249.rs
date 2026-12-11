@@ -1,12 +1,12 @@
 //! Ports of carve-js dfd3ef3e (carve#7226) and 6395cb41 (carve#7246,
 //! carve#7248, carve#7249, carve-js#6030).
 
-use carve::api::{self, Options, json::call};
+use carve::api::{self, ParseOptions, json::call};
 use carve::export::{self, ExportOptions};
 use serde_json::{Value, json};
 
 fn markdown(source: &str) -> String {
-    let tree = api::parse(source, &Options::default()).unwrap();
+    let tree = api::parse(source, &ParseOptions::default()).unwrap();
     export::to_markdown(&tree, &ExportOptions::default())
         .unwrap()
         .output

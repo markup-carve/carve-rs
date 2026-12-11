@@ -1,7 +1,7 @@
 //! carve#7218: a supplied keyed link's href must agree with the source that reads back.
 
 use crate::cli_stdin::WriteStdin;
-use carve::api::{self, Carve, Options, WriteOptions};
+use carve::api::{self, Carve, ParseOptions, WriteOptions};
 use serde_json::{Value, json};
 use std::process::{Command, Stdio};
 
@@ -54,7 +54,7 @@ fn first_link(value: &mut Value) -> Option<&mut Value> {
 
 fn parsed(source: &str) -> Value {
     let writer = Carve::new();
-    let tree = writer.parse(source, &Options::default()).unwrap();
+    let tree = writer.parse(source, &ParseOptions::default()).unwrap();
     serde_json::from_str(&api::encode_tree(&tree)).unwrap()
 }
 

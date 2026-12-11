@@ -1,5 +1,5 @@
 //! carve-rs#5193: an admonition keeps an authored accessible name; only the derived ones are dropped (C2-M-101, carve#1500).
-use carve::api::{self, ImportOptions, Options};
+use carve::api::{self, ImportOptions, RenderOptions};
 
 fn import(html: &str) -> String {
     let got = api::import_document(html, &ImportOptions::default()).unwrap();
@@ -17,7 +17,7 @@ fn a_titled_admonition_keeps_its_authored_label() {
         "{aria-label=Mine}\n::: note \"Careful\"\nBody\n:::\n"
     );
     assert_eq!(
-        api::render(&source, &Options::default()).unwrap(),
+        api::render(&source, &RenderOptions::default()).unwrap(),
         "<aside class=\"admonition note\" aria-label=\"Mine\">\n  <p class=\"admonition-title\">Careful</p>\n  <p>Body</p>\n</aside>"
     );
 }

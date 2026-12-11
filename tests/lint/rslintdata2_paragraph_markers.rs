@@ -8,7 +8,7 @@ use carve::lint::{LintOptions, lint};
 fn list_marker_between_item_and_description_columns_opens_a_nested_list() {
     let html = carve::render(
         "a. :: key [link](u)\n      :term\n  a. $$x$$\n",
-        &carve::Options::default(),
+        &carve::RenderOptions::default(),
     );
     assert_eq!(
         html,
@@ -18,7 +18,7 @@ fn list_marker_between_item_and_description_columns_opens_a_nested_list() {
 
 #[test]
 fn sibling_marker_still_ends_the_term() {
-    let html = carve::render("a. :: key\nb. next\n", &carve::Options::default());
+    let html = carve::render("a. :: key\nb. next\n", &carve::RenderOptions::default());
     assert_eq!(
         html,
         "<ol type=\"a\">\n  <li>\n    <dl>\n      <dt>key</dt>\n    </dl>\n  </li>\n  <li>next</li>\n</ol>"
@@ -41,7 +41,10 @@ fn nested_marker_in_a_div_in_an_item_is_a_lazy_line() {
 
 #[test]
 fn marker_on_a_lazy_line_ends_a_term_in_a_quote() {
-    let html = carve::render("i) %% c\n  > :: t\n  - -\n", &carve::Options::default());
+    let html = carve::render(
+        "i) %% c\n  > :: t\n  - -\n",
+        &carve::RenderOptions::default(),
+    );
     assert_eq!(
         html,
         "<ol type=\"i\" data-delim=\")\">\n  <li>\n    <blockquote>\n      <dl>\n        <dt>t</dt>\n      </dl>\n    </blockquote>\n    <ul>\n      <li>-</li>\n    </ul>\n  </li>\n</ol>"
@@ -52,7 +55,7 @@ fn marker_on_a_lazy_line_ends_a_term_in_a_quote() {
 fn marker_on_a_lazy_line_ends_a_div_paragraph_in_a_quote() {
     let html = carve::render(
         "1. > ::: glossary\n    > [@key]: A\n    >:::\n    - :: term $math$\n",
-        &carve::Options::default(),
+        &carve::RenderOptions::default(),
     );
     assert_eq!(
         html,

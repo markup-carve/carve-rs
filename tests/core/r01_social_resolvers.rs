@@ -1,12 +1,12 @@
 //! C2-H-126: the `resolveMention`, `resolveTag` and `context` fields of
-//! `social`, as `Options::social_resolvers`. Expected HTML is carve-js next2.
-use carve::options::{Options, Social, SocialKind, SocialResolver, SocialResolvers};
+//! `social`, as `RenderOptions::social_resolvers`. Expected HTML is carve-js next2.
+use carve::options::{RenderOptions, Social, SocialKind, SocialResolver, SocialResolvers};
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 
 fn render(source: &str, social: Option<Social>, resolvers: SocialResolvers) -> String {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.social = social;
         value.social_resolvers = Some(resolvers);
         value

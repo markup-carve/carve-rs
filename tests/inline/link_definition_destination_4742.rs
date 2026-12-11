@@ -1,4 +1,4 @@
-use carve::api::{Carve, Options};
+use carve::api::{Carve, ParseOptions};
 
 #[test]
 fn definition_destinations_only_consume_parenthesis_and_backslash_escapes() {
@@ -8,7 +8,7 @@ fn definition_destinations_only_consume_parenthesis_and_backslash_escapes() {
         ("[a]: \\(\n", "("),
         ("[a]: a\\\\b\n", "a\\b"),
     ] {
-        let tree = Carve::new().parse(input, &Options::default()).unwrap();
+        let tree = Carve::new().parse(input, &ParseOptions::default()).unwrap();
         let json: serde_json::Value =
             serde_json::from_str(&carve::api::encode_tree(&tree)).unwrap();
         assert_eq!(json["children"][0]["href"], href, "{input:?}");
@@ -25,7 +25,7 @@ fn definition_destination_variants_keep_other_escaped_punctuation() {
                 for label in ["a", "ab", "ref", "x"] {
                     let href = format!("{prefix}\\{punct}{suffix}");
                     let input = format!("[{label}]: {href}\n");
-                    let tree = carve.parse(&input, &Options::default()).unwrap();
+                    let tree = carve.parse(&input, &ParseOptions::default()).unwrap();
                     let json: serde_json::Value =
                         serde_json::from_str(&carve::api::encode_tree(&tree)).unwrap();
                     assert_eq!(json["children"][0]["href"], href, "{input:?}");

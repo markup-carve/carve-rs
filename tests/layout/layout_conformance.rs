@@ -3,7 +3,7 @@
 use crate::holds;
 
 use carve::api;
-use carve::options::Options;
+use carve::options::ParseOptions;
 use holds::{Gate, Holds};
 use serde::Deserialize;
 use serde_json::Value;
@@ -28,8 +28,8 @@ fn every_layout_clause_has_its_required_sidecar_facts() {
         checked += 1;
         gate.case(id, || {
             let source = case["input"].as_str().unwrap();
-            let result = api::parse_with_layout(source, &Options::default()).unwrap();
-            let ordinary = api::parse(source, &Options::default()).unwrap();
+            let result = api::parse_with_layout(source, &ParseOptions::default()).unwrap();
+            let ordinary = api::parse(source, &ParseOptions::default()).unwrap();
             assert_eq!(
                 api::encode_tree(&result.tree),
                 api::encode_tree(&ordinary),
@@ -89,7 +89,7 @@ fn every_layout_clause_has_its_required_sidecar_facts() {
 
 #[test]
 fn invalid_utf8_keeps_original_bytes_and_byte_ranges() {
-    let result = api::parse_with_layout(&[0x61, 0xff, 0x62][..], &Options::default()).unwrap();
+    let result = api::parse_with_layout(&[0x61, 0xff, 0x62][..], &ParseOptions::default()).unwrap();
     assert_eq!(result.layout.as_value()["encoding"], "base64");
     assert_eq!(result.layout.as_value()["source"], "Yf9i");
     assert_eq!(result.layout.as_value()["nodes"][0]["startOffset"], 0);
@@ -99,7 +99,7 @@ fn invalid_utf8_keeps_original_bytes_and_byte_ranges() {
 #[test]
 fn reference_spelling_stops_before_attributes_with_brackets() {
     let source = "[a][b]{title=\"]\"}\n\n[b]: u\n";
-    let result = api::parse_with_layout(source, &Options::default()).unwrap();
+    let result = api::parse_with_layout(source, &ParseOptions::default()).unwrap();
     let reference = result.layout.as_value()["nodes"]
         .as_array()
         .unwrap()

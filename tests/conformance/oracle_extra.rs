@@ -6,7 +6,7 @@
 use crate::common;
 
 use carve::ast::owned::Node;
-use carve::options::{HeadingIds, Mode, Options, Profile, UrlPolicy};
+use carve::options::{HeadingIds, Mode, Profile, RenderOptions, UrlPolicy};
 use serde_json::Value;
 
 fn strings(v: &Value) -> Vec<String> {
@@ -26,12 +26,18 @@ fn map(v: &Value) -> std::collections::BTreeMap<String, String> {
         .collect()
 }
 
-fn options_of(opts: &Value) -> Options {
-    let mut o = Options::default();
-    if let Some(h) = opts["headingIds"].as_str().and_then(HeadingIds::from_name) {
+fn options_of(opts: &Value) -> RenderOptions {
+    let mut o = RenderOptions::default();
+    if let Some(h) = opts["headingIds"]
+        .as_str()
+        .and_then(|s: &str| s.parse::<HeadingIds>().ok())
+    {
         o.heading_ids = h;
     }
-    if let Some(p) = opts["profile"].as_str().and_then(Profile::from_name) {
+    if let Some(p) = opts["profile"]
+        .as_str()
+        .and_then(|s: &str| s.parse::<Profile>().ok())
+    {
         o.profile = p;
     }
     let flag = |k: &str, d: bool| opts[k].as_bool().unwrap_or(d);
@@ -45,7 +51,7 @@ fn options_of(opts: &Value) -> Options {
     }
     o.symbols = map(&opts["symbols"]);
     for (k, v) in map(&opts["labels"]) {
-        o.labels.insert(k, v);
+        o.labels.set(&k, v).expect("label key");
     }
     if opts["urlPolicy"]["allow"].is_array() {
         o.url_policy = UrlPolicy::Allow(strings(&opts["urlPolicy"]["allow"]));

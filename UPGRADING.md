@@ -1,5 +1,41 @@
 # Upgrading to 0.2.1
 
+## Parse and render options, result names
+
+`parse` takes its own options, and the option and result types carry the carve-js names (carve#8042). There are no aliases for the old names.
+
+| Before | After |
+|---|---|
+| `api::Options` | `api::RenderOptions` |
+| `api::parse(input, &Options)`, `parse_with_diagnostics`, `parse_with_layout`, `Carve::parse`, `Carve::parse_with_diagnostics`, `SourceSnapshot::parse` | the same calls with `&ParseOptions` (`positions`, `heading_ids`, `includes`, `profile`) |
+| `Options::positions` | `ParseOptions::positions`; `RenderOptions::parse_options()` gives the parse settings of a render |
+| `StreamingSession::new(Options)` | `StreamingSession::new(StreamingOptions { render, positions })`; `StreamingOptions::from(render_options)` keeps positions |
+| `TablePreservationOptions::parse: Option<&Options>` | `Option<&ParseOptions>` |
+| `Parsed`, `ParsedLayout`, `Rendered`, `Migrated`, `Linted` | `ParseResult`, `LayoutResult`, `RenderResult`, `MigrationResult`, `LintResult` |
+| `Written { output, diagnostics }` and its `From` conversions to and from `WriteResult` | `WriterResult { output, diagnostics }`; `WriteResult { source, diagnostics }` stays the result of `write_with_diagnostics` and `format_with_diagnostics` |
+| `api::lint(&prepared, &options)` (the options were ignored), `LintArgument` | `prepared.lint()`; `api::lint` takes a source only |
+| `Options::labels: BTreeMap<String, String>` | `RenderOptions::labels: Labels`, one field per core key (`labels.endnotes`), qualified extension keys in `labels.extensions`; `Labels::get` and `Labels::set` take the option spelling |
+| `ImportOptions::labels: BTreeMap<String, String>` | `Option<Labels>` |
+| `RenderContext::labels() -> &BTreeMap<String, String>` | `-> &Labels` |
+| `HeadingIds::from_name`, `Profile::from_name`, `SoftBreak::from_name`, `Target::from_name`, `ImportAdapter::from_name`, `TabsMode::from_name`, `CitationMode::from_name`, `RuleSetting::from_name`, `Platform::from_name` | `"ascii".parse::<HeadingIds>()` (`FromStr`, error `Error::Option`) |
+| `Profile::name()`, `Target::name()`, `ImportAdapter::name()` | `as_str()`; every one of these enums, and `Mode`, also has `Display` |
+| `MergeResult`, `Abbreviations` matched exhaustively | add a wildcard arm: both are `#[non_exhaustive]` |
+
+```rust
+// 0.2.0
+let opts = Options::default();
+let tree = api::parse(source, &opts)?;
+let html = api::render_tree(&tree, &opts)?;
+let found = api::lint(&prepared, &LintOptions::default())?;
+
+// 0.2.1
+let tree = api::parse(source, &ParseOptions::default())?;
+let html = api::render_tree(&tree, &RenderOptions::default())?;
+let found = prepared.lint();
+```
+
+A misspelled core label is an option error: `labels.set("endnote", "Notes")` and the JSON option `{"labels": {"endnote": "Notes"}}` are refused, while `labels.set("carve.spoilerBlock", "Hidden")` is accepted.
+
 ## Byte ranges and kebab-case codes
 
 Every range of the source is a byte range with `startOffset` and `endOffset`, as positions and diagnostic ranges already were (carve#8042). Resolver causes and the layout `continuationStyle` value are kebab-case.

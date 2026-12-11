@@ -2,7 +2,7 @@
 
 use carve::api::ast::{BlockExtension, Node, Paragraph, Text};
 use carve::api::extensions::{Bundle, Claim, Claimed, Form, Matcher};
-use carve::api::{Carve, Extension, ExtensionDeclaration, Options};
+use carve::api::{Carve, Extension, ExtensionDeclaration, RenderOptions};
 use std::sync::{Arc, Mutex};
 
 fn paragraph(text: &str) -> Node {
@@ -62,7 +62,7 @@ fn host(seen: Arc<Mutex<Vec<String>>>) -> Carve {
     host
 }
 
-fn options() -> Options {
+fn options() -> RenderOptions {
     let resolver = Arc::new(|request: &carve::include::Request<'_>| {
         let text = match request.path {
             "inner.crv" => "Lead.\n\n::: inner\nIn.\n:::\n\n``` js\nx\n```\n",
@@ -71,7 +71,7 @@ fn options() -> Options {
         };
         Ok((text.as_bytes().to_vec(), request.path.to_string()))
     });
-    let mut value = Options::default();
+    let mut value = RenderOptions::default();
     value.includes = Some(carve::include::Includes::new(resolver));
     value
 }
@@ -113,7 +113,7 @@ fn a_claim_without_includes_reads_the_top_file() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let host = host(Arc::clone(&seen));
     let html = host
-        .render("::: box\n::: a\nA.\n:::\n:::\n", &Options::default())
+        .render("::: box\n::: a\nA.\n:::\n:::\n", &RenderOptions::default())
         .unwrap();
     assert_eq!(html, "<p>box a</p>");
     assert_eq!(seen.lock().unwrap().len(), 1);

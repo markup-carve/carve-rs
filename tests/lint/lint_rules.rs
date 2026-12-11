@@ -19,7 +19,9 @@ fn check(id: &str, data: &str) {
         for (code, state) in rules {
             options.rules.insert(
                 code.clone(),
-                carve::api::RuleSetting::from_name(state.as_str().unwrap_or(""))
+                (state.as_str().unwrap_or(""))
+                    .parse::<carve::api::RuleSetting>()
+                    .ok()
                     .expect("on or off"),
             );
         }
@@ -29,7 +31,7 @@ fn check(id: &str, data: &str) {
         options.platforms = platforms
             .iter()
             .filter_map(Value::as_str)
-            .map(|name| carve::api::Platform::from_name(name).expect("platform"))
+            .map(|name| name.parse::<carve::api::Platform>().ok().expect("platform"))
             .collect();
     }
     if let Some(files) = case["options"]["include"].as_object() {

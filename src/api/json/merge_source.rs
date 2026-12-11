@@ -63,14 +63,15 @@ fn create_source_patch(host: &Carve, req: &Value, options: &CallOptions) -> Resu
         Source::Text(text) => text.as_bytes(),
         Source::Bytes(bytes) => bytes,
     };
-    let mut parsed = api::parse_with_layout(input(&source), &options.options)?;
+    let mut parsed = api::parse_with_layout(input(&source), &options.options.parse_options())?;
     if let Some(tree) = raw.get("tree") {
         parsed.tree = Tree::from_value(tree)?;
     }
     if let Some(layout) = raw.get("layout") {
         parsed.layout = api::SourceLayout::from(layout.clone());
     }
-    let snapshot = api::SourceSnapshot::from_parts(bytes, parsed, &options.options)?;
+    let snapshot =
+        api::SourceSnapshot::from_parts(bytes, parsed, &options.options.parse_options())?;
     let target = tree_at(req, "targetTree")?;
     let declarations = declarations(host, options);
     let read = api::TreeReadOptions {

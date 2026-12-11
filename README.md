@@ -18,14 +18,14 @@ Rust 1.89 or newer is required. The crate is imported as `carve`. Its `fs` featu
 ## Usage
 
 ```rust
-use carve::api::{self, Options};
+use carve::api::{self, ParseOptions, RenderOptions};
 
 fn main() -> Result<(), api::Error> {
-    let opts = Options::default();
+    let opts = RenderOptions::default();
     let html = api::render("Hello *world*", &opts)?;
     println!("{html}");
 
-    let tree = api::parse("# Title", &opts)?;
+    let tree = api::parse("# Title", &ParseOptions::default())?;
     println!("{}", api::encode_tree(&tree));
     Ok(())
 }

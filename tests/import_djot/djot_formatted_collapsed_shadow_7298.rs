@@ -1,7 +1,7 @@
 //! carve#7298: an unresolved collapsed Djot reference with a formatted label
 //! stays literal when the key the writer spells names a heading (C2-I-084).
 
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 
 fn import(source: &str) -> carve::api::Imported {
     Carve::new()
@@ -10,7 +10,9 @@ fn import(source: &str) -> carve::api::Imported {
 }
 
 fn render(source: &str) -> String {
-    Carve::new().render(source, &Options::default()).unwrap()
+    Carve::new()
+        .render(source, &RenderOptions::default())
+        .unwrap()
 }
 
 #[test]

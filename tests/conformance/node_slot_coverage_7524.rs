@@ -5,8 +5,8 @@
 
 use crate::holds::{Gate, Holds};
 use carve::api::{
-    Carve, Entry, ImportFormat, ImportOptions, Options, Tree, WriteOptions, decode_tree,
-    encode_tree, parse,
+    Carve, Entry, ImportFormat, ImportOptions, ParseOptions, RenderOptions, Tree, WriteOptions,
+    decode_tree, encode_tree, parse,
 };
 use carve::export::{ExportOptions, to_markdown};
 use serde_json::Value;
@@ -261,7 +261,7 @@ fn harvest(slots: &[Slot]) -> BTreeMap<String, Sample> {
     for tree in pinned_trees() {
         harvest.take(&tree);
     }
-    let mut options = Options::default();
+    let mut options = ParseOptions::default();
     options.positions = false;
     for input in case_inputs() {
         if harvest.samples.len() == slots.len() {
@@ -345,7 +345,8 @@ fn paragraph_spelling() -> String {
 /// The writer and its escape rounds (C2-W-088) carry the probe or report its loss.
 fn writer_carries(slot: &Slot, sample: &Sample, spelling: &str) -> Result<(), String> {
     let (source, diagnostics) = written(&probed(slot, sample, PROBE));
-    let reparsed = parse(source.as_str(), &Options::default()).map_err(|e| format!("{e:?}"))?;
+    let reparsed =
+        parse(source.as_str(), &ParseOptions::default()).map_err(|e| format!("{e:?}"))?;
     let carried = text_of(&as_json(&reparsed)).contains(PROBE);
     let lost = lost_at(&diagnostics, &sample.pointer);
     if !carried && !lost {
@@ -371,7 +372,7 @@ fn imported_carries(input: &str, from: ImportFormat) -> bool {
 
 /// The HTML importer carries the marker from the rendered HTML, or reports its loss.
 fn html_carries(slot: &Slot, sample: &Sample) -> Result<(), String> {
-    let html = carve::api::render_tree(&probed(slot, sample, MARKER), &Options::default())
+    let html = carve::api::render_tree(&probed(slot, sample, MARKER), &RenderOptions::default())
         .map_err(|e| format!("{e:?}"))?;
     if !html.contains(MARKER) || imported_carries(&html, ImportFormat::Html) {
         return Ok(());

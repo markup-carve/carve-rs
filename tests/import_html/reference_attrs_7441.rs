@@ -2,10 +2,10 @@
 //! reference through a roundtrip render and HTML import (C2-H-224, C2-H-225).
 
 use carve::api::{self, ImportOptions};
-use carve::options::Options;
+use carve::options::RenderOptions;
 
 fn roundtrip(src: &str) -> String {
-    let mut opts = Options::default();
+    let mut opts = RenderOptions::default();
     opts.roundtrip = true;
     carve::render(src, &opts)
 }
@@ -31,7 +31,7 @@ fn c2_h_224_a_reference_names_the_attributes_of_its_definition() {
          id=\"i\" class=\"c\" k=\"2\">b</a></p>"
     );
     assert_eq!(
-        carve::render("[a]\n\n{.c}\n[a]: /u", &Options::default()),
+        carve::render("[a]\n\n{.c}\n[a]: /u", &RenderOptions::default()),
         "<p><a href=\"/u\" class=\"c\">a</a></p>"
     );
     assert_eq!(

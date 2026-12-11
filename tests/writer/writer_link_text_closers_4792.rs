@@ -1,6 +1,6 @@
 //! carve-rs#4792: link text holding escaped closing brackets after a lone `[` writes back as the source.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, Options, WriteOptions};
+use carve::api::{Carve, ImportFormat, ImportOptions, ParseOptions, RenderOptions, WriteOptions};
 
 #[test]
 fn link_text_closers_after_a_lone_bracket_format_unchanged() {
@@ -23,17 +23,21 @@ fn link_text_closers_after_a_lone_bracket_format_unchanged() {
             "{source:?}: {:?}",
             written.diagnostics
         );
-        let tree = carve.parse(source, &Options::default()).unwrap();
+        let tree = carve.parse(source, &ParseOptions::default()).unwrap();
         let supplied = carve.write_with_diagnostics(&tree, &opts).unwrap();
         assert!(
             supplied.diagnostics.is_empty(),
             "{source:?}: {:?}",
             supplied.diagnostics
         );
-        let again = carve.parse(&supplied.source, &Options::default()).unwrap();
+        let again = carve
+            .parse(&supplied.source, &ParseOptions::default())
+            .unwrap();
         assert_eq!(
-            carve.render_tree(&again, &Options::default()).unwrap(),
-            carve.render_tree(&tree, &Options::default()).unwrap(),
+            carve
+                .render_tree(&again, &RenderOptions::default())
+                .unwrap(),
+            carve.render_tree(&tree, &RenderOptions::default()).unwrap(),
             "{source:?} wrote {:?}",
             supplied.source
         );

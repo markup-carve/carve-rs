@@ -22,7 +22,7 @@ fn without_pos(v: &mut Value) {
 fn definitions(text: &str, ty: &str) -> Option<Vec<Value>> {
     let tree: Value = serde_json::from_str::<serde_json::Value>(&crate::tree_json(
         text,
-        &crate::Options::default(),
+        &crate::RenderOptions::default(),
     ))
     .ok()?
     .into();

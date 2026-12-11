@@ -1,10 +1,10 @@
 //! carve#6611: a valid block whose value starts where a failed outer block's value run ended is one atom printed as written (C2-I-035, C2-I-036).
 
-use carve::api::{Carve, Options};
+use carve::api::{Carve, RenderOptions};
 
 fn html(source: &str) -> String {
     Carve::new()
-        .render(source, &Options::default())
+        .render(source, &RenderOptions::default())
         .unwrap()
         .trim_end()
         .to_owned()

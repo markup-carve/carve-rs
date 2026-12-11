@@ -3,7 +3,7 @@
 //! exports of [`crate::export`] under the reserved targets `markdown`,
 //! `plain` and `ansi`.
 
-use super::{Entry, Error, Options, Tree};
+use super::{Entry, Error, RenderOptions, Tree};
 use crate::options::HeadingIds;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -45,11 +45,11 @@ pub struct FormatOptions {
 }
 
 impl FormatOptions {
-    pub(crate) fn parse_options(&self) -> Options {
-        Options {
+    pub(crate) fn parse_options(&self) -> crate::options::ParseOptions {
+        crate::options::ParseOptions {
             heading_ids: self.heading_ids,
             includes: self.includes.clone(),
-            ..Options::default()
+            ..crate::options::ParseOptions::default()
         }
     }
 }
@@ -61,7 +61,7 @@ pub enum WriteTargetOptions<'a> {
     /// Settings for the Carve tree writer and host-registered writers.
     Tree(&'a WriteOptions),
     /// Settings for HTML rendering.
-    Html(&'a Options),
+    Html(&'a RenderOptions),
     /// Settings for Markdown, plain-text or ANSI export.
     Export(&'a crate::export::ExportOptions),
 }
@@ -72,8 +72,8 @@ impl<'a> From<&'a WriteOptions> for WriteTargetOptions<'a> {
     }
 }
 
-impl<'a> From<&'a Options> for WriteTargetOptions<'a> {
-    fn from(options: &'a Options) -> Self {
+impl<'a> From<&'a RenderOptions> for WriteTargetOptions<'a> {
+    fn from(options: &'a RenderOptions) -> Self {
         Self::Html(options)
     }
 }
@@ -87,7 +87,7 @@ impl<'a> From<&'a crate::export::ExportOptions> for WriteTargetOptions<'a> {
 /// The output of a writer and its record (C2-W-134).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct Written {
+pub struct WriterResult {
     /// The written output.
     pub output: String,
     /// Diagnostics emitted by this operation.
@@ -105,20 +105,12 @@ pub struct WriteResult {
     pub diagnostics: Vec<Entry>,
 }
 
-impl From<Written> for WriteResult {
-    fn from(written: Written) -> Self {
-        Self {
-            source: written.output,
-            diagnostics: written.diagnostics,
-        }
-    }
-}
-
-impl From<WriteResult> for Written {
-    fn from(result: WriteResult) -> Self {
-        Self {
-            output: result.source,
-            diagnostics: result.diagnostics,
+impl WriterResult {
+    /// The Carve source this writer output holds.
+    pub(crate) fn into_write_result(self) -> WriteResult {
+        WriteResult {
+            source: self.output,
+            diagnostics: self.diagnostics,
         }
     }
 }
@@ -134,7 +126,7 @@ pub trait Writer: Send + Sync {
     /// # Errors
     ///
     /// [`Error::Write`] for a refused tree; any error of the calls it uses.
-    fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<Written, Error>;
+    fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error>;
 
     /// Writes the tree with the options of its stage; [`super::Carve::write_to`]
     /// calls this. The default writes tree options with [`Writer::write`] and
@@ -143,7 +135,7 @@ pub trait Writer: Send + Sync {
     /// # Errors
     ///
     /// [`Error::Option`] for options this writer does not read; the errors of [`Writer::write`].
-    fn write_with(&self, tree: &Tree, opts: WriteTargetOptions<'_>) -> Result<Written, Error> {
+    fn write_with(&self, tree: &Tree, opts: WriteTargetOptions<'_>) -> Result<WriterResult, Error> {
         match opts {
             WriteTargetOptions::Tree(options) => self.write(tree, options),
             _ => Err(Error::option(
@@ -165,17 +157,17 @@ impl Writer for HtmlWriter {
         "html"
     }
 
-    fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<Written, Error> {
+    fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error> {
         if !opts.is_default() {
             return Err(Error::unread_option(
                 "options",
                 "HTML does not read tree writer settings",
             ));
         }
-        self.write_with(tree, WriteTargetOptions::Html(&Options::default()))
+        self.write_with(tree, WriteTargetOptions::Html(&RenderOptions::default()))
     }
 
-    fn write_with(&self, tree: &Tree, opts: WriteTargetOptions<'_>) -> Result<Written, Error> {
+    fn write_with(&self, tree: &Tree, opts: WriteTargetOptions<'_>) -> Result<WriterResult, Error> {
         let render = match opts {
             WriteTargetOptions::Html(options) => options,
             WriteTargetOptions::Tree(_) => {
@@ -192,7 +184,7 @@ impl Writer for HtmlWriter {
             }
         };
         let rendered = super::render_tree_with_diagnostics(tree, render)?;
-        Ok(Written {
+        Ok(WriterResult {
             output: rendered.html,
             diagnostics: rendered.diagnostics,
         })
@@ -212,7 +204,7 @@ impl Writer for CarveWriter {
         "carve"
     }
 
-    fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<Written, Error> {
+    fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error> {
         check_extensions(&opts.extensions)?;
         let settings = crate::write::Settings {
             align_tables: opts.align_tables,
@@ -236,7 +228,7 @@ impl Writer for CarveWriter {
             let pool = crate::write::Pool::new();
             let (output, diagnostics) =
                 crate::write::write_view(crate::view::V::Doc(&document), &pool, &settings);
-            return Ok(Written {
+            return Ok(WriterResult {
                 output,
                 diagnostics,
             });
@@ -252,13 +244,13 @@ impl Writer for CarveWriter {
             let pool = crate::write::Pool::new();
             let (output, diagnostics) =
                 crate::write::write_owned_view(view, &pool, &settings, facts);
-            return Ok(Written {
+            return Ok(WriterResult {
                 output,
                 diagnostics,
             });
         }
         let (output, diagnostics) = crate::write::write_owned_normalized(tree, &settings, &facts);
-        Ok(Written {
+        Ok(WriterResult {
             output,
             diagnostics,
         })
@@ -322,7 +314,7 @@ impl Default for Writers {
         by_target.insert("carve".into(), Arc::new(CarveWriter));
         for &target in crate::export::EXPORT_TARGETS {
             by_target.insert(
-                target.name().into(),
+                target.as_str().into(),
                 Arc::new(crate::export::ExportWriter::new(target)),
             );
         }
@@ -345,7 +337,7 @@ impl Writers {
     /// name is one the exports reserve (`markdown`, `plain`, `ansi`).
     pub fn register(&mut self, writer: Arc<dyn Writer>) -> Result<(), Error> {
         let target = writer.target().to_string();
-        if crate::export::Target::from_name(&target).is_some() {
+        if target.parse::<crate::export::Target>().ok().is_some() {
             return Err(Error::option(
                 "writers",
                 format!("the target {target} is reserved"),

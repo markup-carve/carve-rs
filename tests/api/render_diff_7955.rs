@@ -1,14 +1,14 @@
-use carve::api::{self, Options};
+use carve::api::{self, RenderOptions};
 use carve::options::Profile;
 
-fn diff(before: &str, after: &str, opts: &Options) -> String {
-    let old = api::parse(before, opts).unwrap();
-    let next = api::parse(after, opts).unwrap();
+fn diff(before: &str, after: &str, opts: &RenderOptions) -> String {
+    let old = api::parse(before, &opts.parse_options()).unwrap();
+    let next = api::parse(after, &opts.parse_options()).unwrap();
     api::render_diff(&old, &next, opts).unwrap()
 }
 
-fn profile(profile: Profile) -> Options {
-    let mut opts = Options::default();
+fn profile(profile: Profile) -> RenderOptions {
+    let mut opts = RenderOptions::default();
     opts.profile = profile;
     opts
 }

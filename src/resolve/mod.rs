@@ -17,7 +17,7 @@ use crate::Arena;
 use crate::ast::{Document, Node, TableColumnResolvedAlign};
 use crate::chars::fold_label;
 use crate::hash::{AddrMap, AddrSet};
-use crate::options::{HeadingIds, Options};
+use crate::options::{HeadingIds, RenderOptions};
 
 use order::{Order, Visit, addr, caption_of, mark_of};
 use plain::Symbols;
@@ -60,7 +60,7 @@ enum Res<'a> {
 }
 
 /// Fills every result field of the tree and the root `stages` (C2-A-135).
-pub fn resolve<'a>(doc: &mut Document<'a>, opts: &Options, arena: &'a Arena) {
+pub fn resolve<'a>(doc: &mut Document<'a>, opts: &RenderOptions, arena: &'a Arena) {
     resolve_ordered(doc, opts, arena);
 }
 
@@ -163,7 +163,7 @@ fn clear_block_result(node: &mut Node<'_>) {
 /// titled block, the parts of the order the HTML renderer reads.
 pub(crate) fn resolve_ordered<'a>(
     doc: &mut Document<'a>,
-    opts: &Options,
+    opts: &RenderOptions,
     arena: &'a Arena,
 ) -> bool {
     resolve_files(doc, opts, arena, None, &mut Vec::new())
@@ -172,7 +172,7 @@ pub(crate) fn resolve_ordered<'a>(
 /// `resolve_ordered` over a tree whose includes were expanded (C2-N-053).
 pub(crate) fn resolve_files<'a>(
     doc: &mut Document<'a>,
-    opts: &Options,
+    opts: &RenderOptions,
     arena: &'a Arena,
     files: Option<&files::Files<'a>>,
     dups: &mut Vec<Duplicate>,
@@ -195,7 +195,7 @@ pub(crate) fn resolve_files<'a>(
 
 fn compute<'a>(
     doc: &Document<'a>,
-    opts: &Options,
+    opts: &RenderOptions,
     arena: &'a Arena,
     files: Option<&files::Files<'a>>,
     dups: &mut Vec<Duplicate>,
@@ -357,7 +357,7 @@ pub(crate) fn resolve_published_ids<'a>(
     arena: &'a Arena,
 ) {
     let _restore = crate::scoped::replace(&PUBLISHED_IDS, Some(published));
-    resolve(doc, &Options::default(), arena);
+    resolve(doc, &RenderOptions::default(), arena);
 }
 
 /// C2-H-022 to C2-H-025: authored ids are reserved first, in document order;
@@ -449,7 +449,7 @@ pub(crate) fn heading_ids_alone<'a>(
 /// resolution order, a node before the nodes inside it.
 fn caption_numbers(
     order: &Order<'_, '_>,
-    opts: &Options,
+    opts: &RenderOptions,
     res: &mut AddrMap<usize, Res<'_>>,
 ) -> AddrSet<usize> {
     let mut counts: HashMap<String, i64> = HashMap::new();
@@ -475,7 +475,7 @@ fn next(counts: &mut HashMap<String, i64>, key: &str) -> i64 {
 }
 
 /// The mark of a numbered caption and its sequence key (C2-B-208).
-fn caption_mark<'r, 'a>(v: &Visit<'r, 'a>, opts: &Options) -> Option<(&'r Node<'a>, String)> {
+fn caption_mark<'r, 'a>(v: &Visit<'r, 'a>, opts: &RenderOptions) -> Option<(&'r Node<'a>, String)> {
     if v.panel {
         return None;
     }

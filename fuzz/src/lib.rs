@@ -1,6 +1,6 @@
 //! Helpers shared by the fuzz targets.
 
-use carve::api::{self, EncodeOptions, Options};
+use carve::api::{self, EncodeOptions, RenderOptions};
 use serde_json::Value;
 
 /// Inputs longer than this are skipped: the targets look for crashes and
@@ -11,7 +11,7 @@ pub const MAX_INPUT: usize = 64 * 1024;
 /// `metadata.fields` is dropped: the frontmatter exception of C2-W-002.
 #[must_use]
 pub fn bare_tree(src: &str) -> Option<Value> {
-    let tree = api::parse(src, &Options::default()).ok()?;
+    let tree = api::parse(src, &RenderOptions::default()).ok()?;
     let mut v: Value = serde_json::from_str(&api::encode_tree_with(&tree, {
         let mut value = EncodeOptions::default();
         value.positions = false;
@@ -38,9 +38,9 @@ fn strip(v: &mut Value) {
 
 /// Render options picked by one selector byte.
 #[must_use]
-pub fn options(sel: u8) -> Options {
+pub fn options(sel: u8) -> RenderOptions {
     use carve::api::{HeadingIds, Mode, Profile, SoftBreak};
-    let mut o = Options::default();
+    let mut o = RenderOptions::default();
     o.profile = match sel & 3 {
         0 => Profile::Full,
         1 => Profile::Article,

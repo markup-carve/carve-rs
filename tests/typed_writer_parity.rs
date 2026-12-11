@@ -1,4 +1,4 @@
-use carve::api::{self, Carve, Options, WriteOptions};
+use carve::api::{self, Carve, ParseOptions, WriteOptions};
 use serde::Deserialize as _;
 
 #[test]
@@ -28,7 +28,7 @@ fn check_parity() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let Some(input) = case["input"].as_str() else {
             continue;
         };
-        let tree = api::parse(input, &Options::default())?;
+        let tree = api::parse(input, &ParseOptions::default())?;
         let decoded = api::decode_tree(&api::encode_tree(&tree), &api::TreeReadOptions::default())?;
         let options = WriteOptions::default();
         let direct = host.write_with_diagnostics(&tree, &options);

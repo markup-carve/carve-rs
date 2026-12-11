@@ -2,11 +2,11 @@
 //! keeps the escape of its caret, which only the escaped closer behind it needs, and is written
 //! as itself with no loss.
 
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, ParseOptions, WriteOptions};
 
 fn fmt(src: &str) -> (String, Vec<String>) {
     let carve = Carve::new();
-    let tree = carve.parse(src, &Options::default()).expect("a parse");
+    let tree = carve.parse(src, &ParseOptions::default()).expect("a parse");
     let written = carve
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .expect("a write");

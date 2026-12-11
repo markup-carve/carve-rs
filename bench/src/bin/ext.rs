@@ -86,7 +86,7 @@ impl Instructions {
     }
 }
 
-use carve::api::{self, Carve, Options, extensions};
+use carve::api::{self, Carve, RenderOptions, extensions};
 
 const UNIT: &str = "## Section heading\n\nA paragraph with *emphasis*, `code`, a [link](https://example.com) and \"quotes\" in it.\n\n```mermaid\ngraph TD; A-->B\n```\n\n- first item\n- second item\n\n```math\na^2 + b^2 = c^2\n```\n\n::: code-group\n```js [NPM]\nnpm i\n```\n\n```sh\nyarn add\n```\n:::\n\n```js\nlet a = 1 <1>\n```\n<1> First\n\n";
 
@@ -205,7 +205,7 @@ fn main() {
         .position(|a| a == "--rounds")
         .and_then(|i| args.get(i + 1)?.parse().ok())
         .unwrap_or(30);
-    let opts = Options::default();
+    let opts = RenderOptions::default();
     // `--dump DIR`: writes the hosted render of every spec input under each
     // standard extension to DIR, one file per extension, to diff two builds.
     if let Some(dir) = args
@@ -266,7 +266,7 @@ fn main() {
     }
 }
 
-fn profile(name: &str, opts: &Options) {
+fn profile(name: &str, opts: &RenderOptions) {
     let carve = host(name);
     let src = doc(128 * 1024);
     if std::env::var_os("EXT_T").is_some() {
@@ -290,7 +290,7 @@ const BUNDLES: [&str; 6] = [
     "fenced4",
 ];
 
-fn count(only: Option<&str>, opts: &Options) {
+fn count(only: Option<&str>, opts: &RenderOptions) {
     let Some(counter) = Instructions::open() else {
         eprintln!("the kernel refuses the instruction counter");
         return;
@@ -407,7 +407,7 @@ fn family() -> Vec<String> {
 fn dump(dir: &std::path::Path) {
     std::fs::create_dir_all(dir).unwrap();
     let inputs = inputs();
-    let opts = Options::default();
+    let opts = RenderOptions::default();
     let mut configs: Vec<(String, Carve)> = STANDARD
         .iter()
         .map(|name| {

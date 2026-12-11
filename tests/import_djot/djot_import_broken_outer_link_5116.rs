@@ -1,5 +1,5 @@
 //! carve-rs#5116: a broken outer link tail keeps a valid inner link.
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 
 #[test]
 fn invalid_outer_tail_does_not_consume_inner_link() {
@@ -12,7 +12,8 @@ fn invalid_outer_tail_does_not_consume_inner_link() {
         .unwrap();
     assert_eq!(result.source, "[a](b [c](d~x~) e)\n");
     assert_eq!(
-        host.render_tree(&result.tree, &Options::default()).unwrap(),
+        host.render_tree(&result.tree, &RenderOptions::default())
+            .unwrap(),
         "<p>[a](b <a href=\"d~x~\">c</a> e)</p>"
     );
 }

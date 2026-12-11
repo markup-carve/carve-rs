@@ -2,7 +2,7 @@
 //! registers an [`Extension`]: its declaration, a renderer per render channel
 //! (C2-X-052) and an optional document transform (C2-X-053).
 
-use super::{Entry, Error, Options, Tree};
+use super::{Entry, Error, RenderOptions, Tree};
 use crate::html::Hooked;
 use crate::options::Mode;
 use serde_json::Value;
@@ -330,7 +330,7 @@ impl Registry {
     /// the profile admits (C2-X-032, C2-H-163).
     pub(crate) fn rendered_in(
         &self,
-        opts: &Options,
+        opts: &RenderOptions,
         standard: super::standard::Standard,
     ) -> crate::resolve::view::Renderers {
         let channel = Channel::of(opts.mode);
@@ -588,7 +588,7 @@ pub(crate) struct Host<'a> {
     standard: super::standard::Standard,
     fields: &'a super::extensions::HostFields,
     quotes: Option<crate::resolve::plain::QuoteGlyphs>,
-    opts: &'a Options,
+    opts: &'a RenderOptions,
     failed: RefCell<Vec<String>>,
     /// Read from the resolved view on the first control id the render takes.
     ids: RefCell<Option<super::standard::UsedIds>>,
@@ -603,7 +603,7 @@ impl<'a> Host<'a> {
         registry: &'a Registry,
         standard: super::standard::Standard,
         fields: &'a super::extensions::HostFields,
-        opts: &'a Options,
+        opts: &'a RenderOptions,
         used_ids: &'a dyn Fn() -> super::standard::UsedIds,
         declared: Option<&'a Value>,
         escape_opaque: bool,

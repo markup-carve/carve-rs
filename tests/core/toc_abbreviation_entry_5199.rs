@@ -1,6 +1,6 @@
 //! carve-rs#5199: an extension slot renders the resolved view it was built from (C2-X-053),
 //! so a TOC entry keeps a heading's abbreviation (C2-H-098).
-use carve::api::{Carve, Options, extensions};
+use carve::api::{Carve, RenderOptions, extensions};
 
 #[test]
 fn the_toc_entry_keeps_the_abbreviation() {
@@ -12,7 +12,7 @@ fn the_toc_entry_keeps_the_abbreviation() {
     let out = host
         .render(
             "*[HTML]: HyperText Markup Language\n\n# The HTML h\n",
-            &Options::default(),
+            &RenderOptions::default(),
         )
         .unwrap();
     assert_eq!(

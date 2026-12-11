@@ -4,14 +4,14 @@
 
 use crate::holds;
 
-use carve::api::{self, Options};
+use carve::api::{self, ParseOptions, RenderOptions};
 use carve::include::{Cause, Includes, Request};
 use holds::{Gate, Holds};
 use serde_json::Value;
 use std::sync::Arc;
 
-fn same_as_reader(input: &str, opts: &Options) {
-    let tree = api::parse(input, opts).unwrap();
+fn same_as_reader(input: &str, opts: &RenderOptions) {
+    let tree = api::parse(input, &opts.parse_options()).unwrap();
     let read = api::decode_tree(
         &carve::tree_json(input, opts),
         &api::TreeReadOptions::default(),
@@ -46,7 +46,7 @@ fn every_clause_case_input_gives_the_reader_tree() {
     for case in cases["cases"].as_array().unwrap() {
         if let Some(input) = case["input"].as_str() {
             let id = case["id"].as_str().unwrap_or("");
-            gate.case(id, || same_as_reader(input, &Options::default()));
+            gate.case(id, || same_as_reader(input, &RenderOptions::default()));
             n += 1;
         }
     }
@@ -62,7 +62,7 @@ fn nul_bom_and_comment_only_sources_give_the_reader_tree() {
         &format!("%% {}\n", "x".repeat(4000)),
         "",
     ] {
-        same_as_reader(input, &Options::default());
+        same_as_reader(input, &RenderOptions::default());
     }
 }
 
@@ -74,7 +74,7 @@ fn an_expanded_include_gives_the_reader_tree() {
             .ok_or(Cause::NotFound)
     });
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.includes = Some(Includes::new(resolver));
         value
     };
@@ -84,7 +84,7 @@ fn an_expanded_include_gives_the_reader_tree() {
 #[test]
 fn malformed_bytes_give_the_reader_tree() {
     let bytes: &[u8] = b"a\xffb *c*\n\n- \xfe";
-    let tree = api::parse(bytes, &Options::default()).unwrap();
+    let tree = api::parse(bytes, &ParseOptions::default()).unwrap();
     let read =
         api::decode_tree(&api::encode_tree(&tree), &api::TreeReadOptions::default()).unwrap();
     assert_eq!(tree.document(), read.document());
@@ -94,7 +94,7 @@ fn malformed_bytes_give_the_reader_tree() {
 fn the_json_boundary_returns_the_encoded_tree() {
     let source = "# T\n\nA *b* [c](https://example.com).\n";
     let expected: Value =
-        serde_json::from_str(&carve::tree_json(source, &Options::default())).unwrap();
+        serde_json::from_str(&carve::tree_json(source, &RenderOptions::default())).unwrap();
     for call in ["parse", "parseWithDiagnostics"] {
         let request = serde_json::json!({ "call": call, "source": source }).to_string();
         let out: Value = serde_json::from_str(&api::json::call(&request)).unwrap();

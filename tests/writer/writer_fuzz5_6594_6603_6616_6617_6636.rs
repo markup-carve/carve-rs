@@ -1,4 +1,4 @@
-use carve::api::{Carve, FormatOptions, Options};
+use carve::api::{Carve, FormatOptions, ParseOptions, RenderOptions};
 
 fn semantic_tree(tree: &carve::api::Tree) -> serde_json::Value {
     fn strip(value: &mut serde_json::Value) {
@@ -31,8 +31,8 @@ fn check_formats(cases: &[(&str, &str)]) {
         let written = carve.format_with_diagnostics(source, &opts).unwrap();
         assert_eq!(written.source, expected, "{source:?}");
         assert!(written.diagnostics.is_empty(), "{source:?}");
-        let tree = carve.parse(source, &Options::default()).unwrap();
-        let back = carve.parse(expected, &Options::default()).unwrap();
+        let tree = carve.parse(source, &ParseOptions::default()).unwrap();
+        let back = carve.parse(expected, &ParseOptions::default()).unwrap();
         assert_eq!(semantic_tree(&back), semantic_tree(&tree), "{source:?}");
         let again = carve.format_with_diagnostics(expected, &opts).unwrap();
         assert_eq!(again.source, expected, "{source:?}");
@@ -98,12 +98,14 @@ fn continuation_piece_keeps_its_line() {
 fn lazy_caret_line_in_open_stanza() {
     let carve = Carve::new();
     let html = carve
-        .render("> ::: |\n> a\n^ A\n", &Options::default())
+        .render("> ::: |\n> a\n^ A\n", &RenderOptions::default())
         .unwrap();
     assert_eq!(
         html,
         "<blockquote>\n  <div class=\"line-block\">\n    <p>a<br>\n^ A</p>\n  </div>\n</blockquote>"
     );
-    let html = carve.render("> a\n^ A\n", &Options::default()).unwrap();
+    let html = carve
+        .render("> a\n^ A\n", &RenderOptions::default())
+        .unwrap();
     assert!(html.contains("<figcaption>A</figcaption>"), "{html}");
 }

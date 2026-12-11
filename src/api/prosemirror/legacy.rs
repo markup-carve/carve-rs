@@ -139,7 +139,7 @@ fn type_str(pm: &Node) -> &str {
 }
 
 fn spelled(source: &str, tree: &str, field: &str, name: &str) -> Option<Node> {
-    let parsed = crate::api::parse(source, &crate::api::Options::default()).ok()?;
+    let parsed = crate::api::parse(source, &crate::api::ParseOptions::default()).ok()?;
     let value = crate::api::deep_json(&crate::api::encode_tree(&parsed)).ok()?;
     let blocks = kit::nodes(value.get("children"));
     let [block] = blocks.as_slice() else {

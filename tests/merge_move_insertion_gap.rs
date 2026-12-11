@@ -1,13 +1,13 @@
 //! carve#7777: a move by one side that separates the anchors of the other side's insertion (C2-T-064).
 
-use carve::api::{self, MergeResult, Options};
+use carve::api::{self, MergeResult, ParseOptions};
 
 fn blocks(names: &str) -> String {
     format!("{}\n", names.split(' ').collect::<Vec<_>>().join("\n\n"))
 }
 
 fn merge(base: &str, ours: &str, theirs: &str) -> MergeResult {
-    let parse = |source: &str| api::parse(source, &Options::default()).unwrap();
+    let parse = |source: &str| api::parse(source, &ParseOptions::default()).unwrap();
     api::merge_tree(
         &parse(base),
         &parse(ours),

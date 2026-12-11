@@ -153,7 +153,7 @@ fn summary(mut v: Vec<f64>) -> Summary {
     }
 }
 
-fn stages(src: &str, opts: &carve::Options, reps: u32) -> [Stat; 5] {
+fn stages(src: &str, opts: &carve::RenderOptions, reps: u32) -> [Stat; 5] {
     let mut acc = [Stat::default(); 5];
     for _ in 0..reps {
         INLINE.set(Stat::default());
@@ -191,7 +191,7 @@ fn stages(src: &str, opts: &carve::Options, reps: u32) -> [Stat; 5] {
 /// For a sampling profiler: parse plus HTML of one document, again and again.
 fn run_loop(secs: u64, path: &str) {
     let src = std::fs::read_to_string(path).unwrap_or_default();
-    let opts = carve::Options::default();
+    let opts = carve::RenderOptions::default();
     let t0 = Instant::now();
     while t0.elapsed() < Duration::from_secs(secs) {
         black_box(carve::render(&src, &opts));
@@ -199,7 +199,7 @@ fn run_loop(secs: u64, path: &str) {
 }
 
 /// Times the four measures alternately and prints one row per measure.
-fn time_document(name: &str, src: &str, opts: &carve::Options, rounds: u64, ms: u64) {
+fn time_document(name: &str, src: &str, opts: &carve::RenderOptions, rounds: u64, ms: u64) {
     // The normal path: a fresh arena per parse, freed with the tree.
     let p2 = || {
         let arena = carve::Arena::for_input(src);
@@ -293,14 +293,14 @@ fn boundary(paths: &[String], rounds: u64, ms: u64) {
             })
             .collect()
     };
-    let opts = carve::Options::default();
+    let opts = carve::RenderOptions::default();
     println!("doc\tbytes\trender_ms\tparse_ms\tparse_encode_ms\tjson_call_ms");
     for (name, src) in &docs {
         let request = serde_json::json!({ "call": "parse", "source": src }).to_string();
         let render = || carve::render(src, &opts).len();
-        let parse = || carve::api::parse(src.as_str(), &opts).map_or(0, |_| 1);
+        let parse = || carve::api::parse(src.as_str(), &opts.parse_options()).map_or(0, |_| 1);
         let encode = || {
-            carve::api::parse(src.as_str(), &opts).map_or(0, |t| carve::api::encode_tree(&t).len())
+            carve::api::parse(src.as_str(), &opts.parse_options()).map_or(0, |t| carve::api::encode_tree(&t).len())
         };
         let call = || carve::api::json::call(&request).len();
         println!(
@@ -338,7 +338,7 @@ fn main() {
         return;
     }
     let _ = carve::profile::INLINE_HOOK.set(inline_hook);
-    let opts = carve::Options::default();
+    let opts = carve::RenderOptions::default();
     println!(
         "doc\tbytes\tmeasure\tv02_us\tv02_lo\tv02_hi\tv01_us\tv01_lo\tv01_hi\tspeedup\tround_ratio\tratio_lo\tratio_hi"
     );

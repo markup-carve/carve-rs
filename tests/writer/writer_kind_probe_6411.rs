@@ -1,4 +1,4 @@
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, ParseOptions, WriteOptions};
 
 fn nested_links(n: usize) -> String {
     format!("{}^*[*x](u){}\n", "^*[*[[*".repeat(n), "^]]](u)".repeat(n))
@@ -19,7 +19,7 @@ fn nested_links_write_the_reference_bytes() {
             .format(&source, &carve::api::FormatOptions::default())
             .unwrap();
         assert_eq!(written, expected, "n = {n}");
-        let tree = carve.parse(&source, &Options::default()).unwrap();
+        let tree = carve.parse(&source, &ParseOptions::default()).unwrap();
         assert_eq!(carve.write(&tree, &options).unwrap(), expected, "n = {n}");
     }
 }

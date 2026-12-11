@@ -60,7 +60,7 @@ fn patch_reads_its_result_with_the_same_registry() {
 
 #[test]
 fn registry_cases_cover_names_versions_and_slot_orders() {
-    let initial = api::parse("", &api::Options::default()).expect("empty document");
+    let initial = api::parse("", &api::ParseOptions::default()).expect("empty document");
     for index in 0..1_000 {
         let name = format!("example.widget{index}");
         let version = (index % 10 + 1).to_string();
@@ -115,7 +115,7 @@ fn registered_declarations_also_cover_annotation_sidecars() {
     let tree = api::decode_tree(&source.to_string(), &read).expect("registered tree with sidecar");
     api::validate_tree(&tree, &read).expect("registered tree and sidecar validate");
 
-    let initial = api::parse("", &api::Options::default()).expect("empty document");
+    let initial = api::parse("", &api::ParseOptions::default()).expect("empty document");
     let patch = api::JsonPatch::from(vec![
         json!({"op":"add", "path":"/extensions", "value":source["extensions"]}),
     ]);

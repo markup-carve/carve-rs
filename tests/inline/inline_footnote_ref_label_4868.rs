@@ -1,9 +1,9 @@
-use carve::api::{self, Options};
+use carve::api::{self, ParseOptions};
 
 #[test]
 fn footnote_closer_follows_the_full_reference_label() {
     for input in ["^[^[b][[c]]\n", "x ^[a ^[b][[c] d] y\n", "> ^[^[b][[c]]\n"] {
-        let tree = api::parse(input, &Options::default()).expect("parse");
+        let tree = api::parse(input, &ParseOptions::default()).expect("parse");
         let text: serde_json::Value =
             serde_json::from_str(&api::encode_tree(&tree)).expect("tree value");
         let paragraph = if input.starts_with('>') {
@@ -51,7 +51,7 @@ fn full_reference_label_stays_inside_the_note_across_1000_surroundings() {
                     for suffix in ["", " tail"] {
                         let input =
                             format!("{container}{prefix}^[^[{label}][[{target}]]{suffix}\n");
-                        let tree = api::parse(&input, &Options::default()).expect("parse");
+                        let tree = api::parse(&input, &ParseOptions::default()).expect("parse");
                         let json: serde_json::Value =
                             serde_json::from_str(&api::encode_tree(&tree)).expect("tree value");
                         assert_eq!(notes_with_key(&json, &format!("[{target}")), 1, "{input}");

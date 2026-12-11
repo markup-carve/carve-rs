@@ -1,4 +1,4 @@
-use carve::api::{Carve, Options, WriteOptions};
+use carve::api::{Carve, ParseOptions, WriteOptions};
 
 fn semantic_tree(tree: &carve::api::Tree) -> serde_json::Value {
     fn strip(value: &mut serde_json::Value) {
@@ -31,7 +31,7 @@ fn table_link_destination_preserves_literal_backslash_before_pipe() {
     let write = WriteOptions::default();
     for backslashes in [3, 5] {
         let source = format!("| [x](/a{}|b) |\n", "\\".repeat(backslashes));
-        let tree = carve.parse(&source, &Options::default()).unwrap();
+        let tree = carve.parse(&source, &ParseOptions::default()).unwrap();
         assert_eq!(carve.write(&tree, &write).unwrap(), source);
         assert_eq!(
             carve
@@ -57,14 +57,16 @@ fn table_destination_variants_read_back_without_loss() {
             _ => format!("| [other](u) | {link} | tail |"),
         };
         let source = format!("{row}\n");
-        let tree = carve.parse(&source, &Options::default()).unwrap();
+        let tree = carve.parse(&source, &ParseOptions::default()).unwrap();
         let written = carve.write_with_diagnostics(&tree, &write).unwrap();
         assert!(
             written.diagnostics.is_empty(),
             "{source:?}: {:?}",
             written.diagnostics
         );
-        let back = carve.parse(&written.source, &Options::default()).unwrap();
+        let back = carve
+            .parse(&written.source, &ParseOptions::default())
+            .unwrap();
         assert_eq!(semantic_tree(&tree), semantic_tree(&back), "{source:?}");
         assert_eq!(
             carve

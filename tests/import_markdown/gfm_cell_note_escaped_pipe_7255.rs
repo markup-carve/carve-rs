@@ -1,7 +1,7 @@
 //! carve#7255: a table cell's note reference finds the definition that spells
 //! its pipe `\|` (carve-js#6036).
 
-use carve::api::{self, Options, json::call};
+use carve::api::{self, RenderOptions, json::call};
 use serde_json::{Value, json};
 
 fn gfm(source: &str) -> String {
@@ -16,7 +16,7 @@ fn gfm(source: &str) -> String {
 fn resolves_the_reproduction() {
     let source = gfm("| [^a\\|b] |\n|---|\n\n[^a\\|b]: Note.\n");
     assert_eq!(source, "|= [^a\\|b] |\n\n[^a\\|b]: Note.\n");
-    let html = api::render(&source, &Options::default()).unwrap();
+    let html = api::render(&source, &RenderOptions::default()).unwrap();
     assert!(html.contains("role=\"doc-noteref\""), "{html}");
     assert!(html.contains("<p>Note.<a"), "{html}");
 }

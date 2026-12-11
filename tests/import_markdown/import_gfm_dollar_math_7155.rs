@@ -1,7 +1,7 @@
 //! carve#7155: opt-in dollar math follows the 0.1 rules. Expected values are
 //! carve-js 857cead6 (`gfm-dollar-math-7155.test.ts`).
 
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 
 fn source(input: &str, format: ImportFormat, math: bool) -> String {
     Carve::new()
@@ -42,7 +42,9 @@ fn reads_the_ticket_reproduction_as_0_1_did() {
     for format in [ImportFormat::Markdown, ImportFormat::Gfm] {
         let result = source(input, format, true);
         assert_eq!(result, expected);
-        let html = Carve::new().render(&result, &Options::default()).unwrap();
+        let html = Carve::new()
+            .render(&result, &RenderOptions::default())
+            .unwrap();
         assert_eq!(
             html,
             "<p>costs $5 and $6 today</p>\n\

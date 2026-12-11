@@ -1,7 +1,7 @@
 //! Port of carve-js#5990: the Markdown writer reports list-table span marks
 //! on their source list items (carve#7178).
 
-use carve::api::{self, Carve, Error, Options, extensions};
+use carve::api::{self, Carve, Error, ParseOptions, extensions};
 use carve::export::{self, ExportOptions, Target};
 
 const SOURCE: &str = "::: list-table\n- - a\n  - b\n- - ^\n  - <\n:::\n";
@@ -13,7 +13,7 @@ fn tree() -> api::Tree {
             extensions::ListTableOptions::default(),
         ))
         .unwrap();
-    carve.parse(SOURCE, &Options::default()).unwrap()
+    carve.parse(SOURCE, &ParseOptions::default()).unwrap()
 }
 
 #[test]
@@ -68,7 +68,7 @@ fn strict_losses_counts_both_marks_past_the_record_cap() {
 
 #[test]
 fn native_span_anchor_still_reports_one_loss() {
-    let tree = api::parse("| a | < |\n", &Options::default()).unwrap();
+    let tree = api::parse("| a | < |\n", &ParseOptions::default()).unwrap();
     let result = export::to_markdown(&tree, &ExportOptions::default()).unwrap();
     assert_eq!(result.diagnostics.len(), 1);
     assert_eq!(result.diagnostics[0].code, "table-span-flattened");

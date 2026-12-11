@@ -10,7 +10,7 @@
 #![allow(clippy::doc_markdown)]
 
 use carve::api::prosemirror::{ProseMirrorOptions, from_prosemirror};
-use carve::api::{self, Options, WriteOptions};
+use carve::api::{self, RenderOptions, WriteOptions};
 use serde_json::{Value, json};
 
 fn convert(doc: &Value) -> String {
@@ -114,7 +114,7 @@ fn the_stock_mention_renders_as_a_mention() {
         &json!({"type": "mention", "attrs": {"id": "alice"}}),
     ));
     assert_eq!(
-        api::render(source.as_str(), &Options::default()).expect("render"),
+        api::render(source.as_str(), &RenderOptions::default()).expect("render"),
         "<p>ping <span class=\"mention\"><strong>@alice</strong></span></p>"
     );
 }
@@ -197,7 +197,7 @@ fn text_directly_in_a_cell_reads_as_the_cell_paragraph() {
     let source = convert(&doc);
     assert_eq!(source, "| x |\n");
     assert_eq!(
-        api::render(source.as_str(), &Options::default()).expect("render"),
+        api::render(source.as_str(), &RenderOptions::default()).expect("render"),
         "<table>\n  <tbody>\n    <tr><td>x</td></tr>\n  </tbody>\n</table>"
     );
 }

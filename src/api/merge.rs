@@ -49,6 +49,7 @@ pub struct MergeConflict {
 
 /// A result with either one valid tree or one or more typed conflicts.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum MergeResult {
     /// No conflict; the tree has no source positions.
     Merged(Box<Tree>),

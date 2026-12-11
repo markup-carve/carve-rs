@@ -1,6 +1,7 @@
 //! The options of `options.json` that affect parse, resolution and HTML
 //! (C2-H-137). Defaults come from the generated tables.
 
+use crate::option_names::option_names;
 use crate::tables;
 use std::collections::BTreeMap;
 
@@ -25,22 +26,6 @@ pub enum HeadingIds {
     AsciiStrictLower,
 }
 
-impl HeadingIds {
-    /// Parses an option value.
-    #[must_use]
-    pub fn from_name(s: &str) -> Option<Self> {
-        match s {
-            "off" => Some(Self::Off),
-            "keep-case" => Some(Self::KeepCase),
-            "lower" => Some(Self::Lower),
-            "ascii" => Some(Self::Ascii),
-            "ascii-strict" => Some(Self::AsciiStrict),
-            "ascii-lower" => Some(Self::AsciiLower),
-            "ascii-strict-lower" => Some(Self::AsciiStrictLower),
-            _ => None,
-        }
-    }
-}
 
 /// `urlPolicy` (C2-H-128): a deny list or an allow list of schemes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,30 +63,6 @@ pub enum Profile {
     Minimal,
 }
 
-impl Profile {
-    /// Parses an option value.
-    #[must_use]
-    pub fn from_name(s: &str) -> Option<Self> {
-        match s {
-            "full" => Some(Self::Full),
-            "article" => Some(Self::Article),
-            "comment" => Some(Self::Comment),
-            "minimal" => Some(Self::Minimal),
-            _ => None,
-        }
-    }
-
-    /// The name as `url-policy.json` spells it.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Full => "full",
-            Self::Article => "article",
-            Self::Comment => "comment",
-            Self::Minimal => "minimal",
-        }
-    }
-}
 
 /// `softBreak` (C2-H-203): how a `soft_break` is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -116,18 +77,6 @@ pub enum SoftBreak {
     Br,
 }
 
-impl SoftBreak {
-    /// Parses an option value.
-    #[must_use]
-    pub fn from_name(s: &str) -> Option<Self> {
-        match s {
-            "newline" => Some(Self::Newline),
-            "space" => Some(Self::Space),
-            "br" => Some(Self::Br),
-            _ => None,
-        }
-    }
-}
 
 /// `mode` (C2-H-122).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -140,13 +89,72 @@ pub enum Mode {
     Static,
 }
 
-/// The render options (and `headingIds`, which the resolution reads).
+option_names!(HeadingIds, "headingIds",
+    Off => "off",
+    KeepCase => "keep-case",
+    Lower => "lower",
+    Ascii => "ascii",
+    AsciiStrict => "ascii-strict",
+    AsciiLower => "ascii-lower",
+    AsciiStrictLower => "ascii-strict-lower",
+);
+option_names!(Profile, "profile",
+    Full => "full",
+    Article => "article",
+    Comment => "comment",
+    Minimal => "minimal",
+);
+option_names!(SoftBreak, "softBreak", Newline => "newline", Space => "space", Br => "br");
+option_names!(Mode, "mode", Interactive => "interactive", Static => "static");
+
+/// The options of `parse` (C2-H-137): only the settings the parse stage
+/// reads. Render settings live in [`RenderOptions`].
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ParseOptions {
+    /// Keep source positions in the returned tree.
+    pub positions: bool,
+    /// `headingIds` (C2-H-131).
+    pub heading_ids: HeadingIds,
+    /// C2-N-003: the resolver and limits of include expansion; `None` expands nothing.
+    pub includes: Option<crate::include::Includes>,
+    /// `profile` (C2-H-129): it bounds the source length.
+    pub profile: Profile,
+}
+
+impl Default for ParseOptions {
+    fn default() -> Self {
+        Self {
+            positions: true,
+            heading_ids: HeadingIds::default(),
+            includes: None,
+            profile: Profile::default(),
+        }
+    }
+}
+
+impl ParseOptions {
+    /// The render options the parse stage runs with: these settings, every
+    /// other one at its default.
+    pub(crate) fn render_options(&self) -> RenderOptions {
+        RenderOptions {
+            positions: self.positions,
+            heading_ids: self.heading_ids,
+            includes: self.includes.clone(),
+            profile: self.profile,
+            ..RenderOptions::default()
+        }
+    }
+}
+
+/// The render options. A render from source parses with their parse settings
+/// (see [`RenderOptions::parse_options`]).
 #[derive(Debug, Clone)]
 #[allow(clippy::struct_excessive_bools)] // the option list is booleans by spec (C2-H-137)
 #[non_exhaustive]
-pub struct Options {
-    /// Keep source positions in a tree returned by `api::parse`.
-    pub positions: bool,
+pub struct RenderOptions {
+    /// Whether a tree parsed on the way keeps positions; [`ParseOptions`] sets it.
+    pub(crate) positions: bool,
     /// `headingIds` (C2-H-131).
     pub heading_ids: HeadingIds,
     /// `mode` (C2-H-122).
@@ -154,7 +162,7 @@ pub struct Options {
     /// `symbols`.
     pub symbols: BTreeMap<String, String>,
     /// `labels` (C2-H-125).
-    pub labels: BTreeMap<String, String>,
+    pub labels: crate::labels::Labels,
     /// `sourceLines` (C2-H-127).
     pub source_lines: bool,
     /// `sections` (C2-H-127).
@@ -199,9 +207,9 @@ pub struct Options {
 /// for the default. The HTML is trusted: no filter or profile touches it.
 ///
 /// ```
-/// use carve::api::{CodeBlockRenderer, Options};
+/// use carve::api::{CodeBlockRenderer, RenderOptions};
 ///
-/// let mut opts = Options::default();
+/// let mut opts = RenderOptions::default();
 /// opts.code_block_renderer = Some(CodeBlockRenderer::new(|request| {
 ///     (request.node.syntax.as_deref() == Some("ts"))
 ///         .then(|| format!("<div class=\"hl\">{}</div>", request.default_html))
@@ -267,9 +275,9 @@ pub struct Social {
 /// or an empty URL for, or panics on, renders as the inert span.
 ///
 /// ```
-/// use carve::api::{Options, SocialKind, SocialResolver, SocialResolvers};
+/// use carve::api::{RenderOptions, SocialKind, SocialResolver, SocialResolvers};
 ///
-/// let mut opts = Options::default();
+/// let mut opts = RenderOptions::default();
 /// let mut resolvers = SocialResolvers::default();
 /// resolvers.resolve_mention = Some(SocialResolver::new(|request| {
 ///     assert_eq!(request.kind, SocialKind::Mention);
@@ -353,17 +361,14 @@ impl std::fmt::Debug for SocialResolver {
     }
 }
 
-impl Default for Options {
+impl Default for RenderOptions {
     fn default() -> Self {
         Self {
             positions: true,
             heading_ids: HeadingIds::default(),
             mode: Mode::default(),
             symbols: BTreeMap::new(),
-            labels: tables::DEFAULT_LABELS
-                .iter()
-                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
-                .collect(),
+            labels: crate::labels::Labels::default(),
             source_lines: tables::DEFAULT_SOURCE_LINES,
             sections: tables::DEFAULT_SECTIONS,
             smart_typography: tables::DEFAULT_SMART_TYPOGRAPHY,
@@ -389,7 +394,18 @@ impl Default for Options {
 /// C2-H-205: the default of `maxLosses`.
 pub const DEFAULT_MAX_LOSSES: usize = 100;
 
-impl Options {
+impl RenderOptions {
+    /// The parse settings of these options, as a render from source uses them.
+    #[must_use]
+    pub fn parse_options(&self) -> ParseOptions {
+        ParseOptions {
+            positions: self.positions,
+            heading_ids: self.heading_ids,
+            includes: self.includes.clone(),
+            profile: self.profile,
+        }
+    }
+
     /// C2-H-204: whether `code` is an allowed loss.
     #[must_use]
     pub fn allows(&self, code: crate::api::DiagnosticCode) -> bool {
@@ -404,6 +420,6 @@ impl Options {
     /// A label string (C2-H-125); a key left out keeps its English default.
     #[must_use]
     pub fn label(&self, key: &str) -> &str {
-        self.labels.get(key).map_or("", String::as_str)
+        self.labels.get(key).unwrap_or_default()
     }
 }

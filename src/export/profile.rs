@@ -94,7 +94,7 @@ pub fn apply(
     if profile == Profile::Full {
         return none();
     }
-    let Some(row) = PROFILES.iter().find(|row| row.name == profile.name()) else {
+    let Some(row) = PROFILES.iter().find(|row| row.name == profile.as_str()) else {
         return none();
     };
     let mut filter = Filter {
@@ -125,7 +125,7 @@ pub fn apply(
 pub fn admits_inline(profile: Profile, kind: &str) -> bool {
     PROFILES
         .iter()
-        .find(|row| row.name == profile.name())
+        .find(|row| row.name == profile.as_str())
         .is_none_or(|row| {
             !row.denied_inline.contains(&kind)
                 && row.allowed_inline.is_none_or(|names| names.contains(&kind))

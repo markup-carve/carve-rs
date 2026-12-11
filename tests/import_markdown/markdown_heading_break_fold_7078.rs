@@ -1,14 +1,14 @@
 //! Markdown heading export folds tree line breaks to one space and keeps authored
 //! spaces and tabs, as the released 0.1 writer did (CARVE-P11-044, carve#7078).
 
-use carve::api::{self, Options};
+use carve::api::{self, ParseOptions};
 use carve::export::{self, ExportOptions};
 use serde_json::{Value, json};
 
 fn md_with_text(level: usize, value: &str) -> String {
     let parsed = api::parse(
         &format!("{} placeholder\n", "=".repeat(level)),
-        &Options::default(),
+        &ParseOptions::default(),
     )
     .unwrap();
     let mut tree: Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
@@ -48,7 +48,7 @@ fn spaces_and_tabs_around_a_break_are_kept() {
 // Port of the released 0.1.14 behavior for interior gaps, as in `= a\tb  c\t##`.
 #[test]
 fn interior_spaces_and_tabs_are_not_collapsed() {
-    let tree = api::parse("= a\tb  c\t##\n", &Options::default()).unwrap();
+    let tree = api::parse("= a\tb  c\t##\n", &ParseOptions::default()).unwrap();
     let output = export::to_markdown(&tree, &ExportOptions::default())
         .unwrap()
         .output;

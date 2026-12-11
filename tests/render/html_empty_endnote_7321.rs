@@ -22,13 +22,16 @@ fn rendered_empty_note_reaches_a_fixed_point() {
         ("x ^[]\n", "x [^1]\n\n[^1]: {%%}\n"),
         ("- a[^1]\n\n[^1]: %% n\n", "- a[^1]\n\n[^1]: {%%}\n"),
     ] {
-        let html = carve::render(input, &carve::Options::default());
+        let html = carve::render(input, &carve::RenderOptions::default());
         let (source, codes) = imported(&html);
         assert_eq!(source, expected, "{input:?}");
         assert!(codes.is_empty(), "{input:?}: {codes:?}");
-        assert_eq!(carve::render(&source, &carve::Options::default()), html);
         assert_eq!(
-            imported(&carve::render(&source, &carve::Options::default())).0,
+            carve::render(&source, &carve::RenderOptions::default()),
+            html
+        );
+        assert_eq!(
+            imported(&carve::render(&source, &carve::RenderOptions::default())).0,
             source
         );
     }
@@ -56,6 +59,6 @@ fn bare_and_backlink_only_endnotes_keep_a_spelling() {
 #[test]
 fn nonempty_note_stays_as_it_was() {
     let input = "a[^1]\n\n[^1]: n\n";
-    let html = carve::render(input, &carve::Options::default());
+    let html = carve::render(input, &carve::RenderOptions::default());
     assert_eq!(imported(&html), (input.into(), vec![]));
 }

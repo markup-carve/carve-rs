@@ -1,5 +1,5 @@
 //! carve#7126: the Djot HTML bridge encodes destinations that Carve cannot spell.
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 
 fn imported(input: &str) -> (String, String) {
     let host = Carve::new();
@@ -7,7 +7,9 @@ fn imported(input: &str) -> (String, String) {
         .import_document(input, &ImportOptions::new(ImportFormat::Djot))
         .unwrap();
     assert!(result.diagnostics.is_empty(), "{:?}", result.diagnostics);
-    let html = host.render_tree(&result.tree, &Options::default()).unwrap();
+    let html = host
+        .render_tree(&result.tree, &RenderOptions::default())
+        .unwrap();
     (result.source, html)
 }
 

@@ -2,7 +2,7 @@
 //! lines an opaque body held above a comment line that ends it (carve-rs#4726).
 
 use carve::lint::{LintOptions, lint};
-use carve::{Options, render};
+use carve::{RenderOptions, render};
 
 fn title_message(opener: &str) -> String {
     let source = format!("{opener}\ncode\n```\n");
@@ -90,7 +90,7 @@ const LOOSE_AFTER_QUOTE: &str = "<ul>\n  <li>\n    <blockquote>\n      <div clas
 
 #[test]
 fn c2_b_137_a_comment_line_ending_a_body_keeps_the_blank_lines_it_held() {
-    let opts = Options::default();
+    let opts = RenderOptions::default();
     assert_eq!(
         render("- > ::: |\n  > a\n  >\n%% c\n- y\n", &opts),
         LOOSE_AFTER_QUOTE

@@ -4,7 +4,7 @@
 mod cli_stdin;
 use crate::cli_stdin::WriteStdin;
 use carve::include::{Includes, fs};
-use carve::options::Options;
+use carve::options::RenderOptions;
 use std::path::{Path, PathBuf};
 
 struct Tree {
@@ -37,7 +37,7 @@ impl Tree {
         let mut inc = Includes::new(fs::resolver(&self.root()).unwrap());
         inc.file = Some("main.crv".into());
         let opts = {
-            let mut value = Options::default();
+            let mut value = RenderOptions::default();
             value.includes = Some(inc);
             value
         };

@@ -2,7 +2,7 @@
 //! (carve#7221, carve-rs#5164); empty code (carve-rs#5218) and an empty image
 //! destination (carve-rs#5221) follow carve-js.
 
-use carve::api::{Carve, ImportFormat, ImportOptions, Options};
+use carve::api::{Carve, ImportFormat, ImportOptions, RenderOptions};
 
 fn import(source: &str) -> (String, Vec<String>) {
     let imported = Carve::new()
@@ -18,7 +18,7 @@ fn import(source: &str) -> (String, Vec<String>) {
 
 fn render(source: &str) -> String {
     Carve::new()
-        .render(source, &Options::default())
+        .render(source, &RenderOptions::default())
         .expect("the written source renders")
 }
 

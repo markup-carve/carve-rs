@@ -2,12 +2,12 @@
 //! behind its run (C2-B-108), and an unclosed one ends with the line block and is
 //! kept by fmt (C2-B-111).
 
-use carve::api::{self, Carve, EncodeOptions, LintOptions, Options};
+use carve::api::{self, Carve, EncodeOptions, LintOptions, ParseOptions, RenderOptions};
 use serde_json::{Value, json};
 
 fn tree(source: &str) -> Value {
     let carve = Carve::new();
-    let encoded = api::encode_tree_with(&carve.parse(source, &Options::default()).unwrap(), {
+    let encoded = api::encode_tree_with(&carve.parse(source, &ParseOptions::default()).unwrap(), {
         let mut value = EncodeOptions::default();
         value.positions = false;
         value
@@ -24,7 +24,9 @@ fn fmt(source: &str) -> String {
 }
 
 fn render(source: &str) -> String {
-    Carve::new().render(source, &Options::default()).unwrap()
+    Carve::new()
+        .render(source, &RenderOptions::default())
+        .unwrap()
 }
 
 #[test]

@@ -1,6 +1,6 @@
 //! carve#7222: leading HTML descriptions retain their bodies before the term-led list.
 
-use carve::api::{self, ImportOptions, Options};
+use carve::api::{self, ImportOptions, RenderOptions};
 
 fn imported(html: &str) -> api::Imported {
     api::import_document(html, &ImportOptions::default()).unwrap()
@@ -18,8 +18,8 @@ fn check(html: &str, expected: &str, repairs: usize) {
         "{html}: {:?}",
         got.diagnostics
     );
-    let rendered = api::render(&got.source, &Options::default()).unwrap();
-    let tree_rendered = api::render_tree(&got.tree, &Options::default()).unwrap();
+    let rendered = api::render(&got.source, &RenderOptions::default()).unwrap();
+    let tree_rendered = api::render_tree(&got.tree, &RenderOptions::default()).unwrap();
     assert_eq!(rendered, tree_rendered, "{html}");
 }
 

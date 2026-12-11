@@ -5,10 +5,10 @@ use super::Value;
 use super::error::Error;
 use super::record::Entry;
 use super::{
-    Carve, Input, Parsed, Tree, claim_opener, extensions, img_fence, parse_with_diagnostics_full,
-    re_resolve_claimed, standard,
+    Carve, Input, ParseResult, Tree, claim_opener, extensions, img_fence,
+    parse_with_diagnostics_full, re_resolve_claimed, standard,
 };
-use crate::options::Options;
+use crate::options::{ParseOptions, RenderOptions};
 
 impl Carve {
     /// `parse` with the matchers of the enabled standard extensions
@@ -17,7 +17,11 @@ impl Carve {
     /// # Errors
     ///
     /// As [`parse`](super::parse).
-    pub fn parse<'a>(&self, input: impl Into<Input<'a>>, opts: &Options) -> Result<Tree, Error> {
+    pub fn parse<'a>(
+        &self,
+        input: impl Into<Input<'a>>,
+        opts: &ParseOptions,
+    ) -> Result<Tree, Error> {
         Ok(self.parse_with_diagnostics(input, opts)?.tree)
     }
 
@@ -31,8 +35,9 @@ impl Carve {
     pub fn parse_with_diagnostics<'a>(
         &self,
         input: impl Into<Input<'a>>,
-        opts: &Options,
-    ) -> Result<Parsed, Error> {
+        opts: &ParseOptions,
+    ) -> Result<ParseResult, Error> {
+        let opts = &opts.render_options();
         let mut parsed = self.parse_claiming(input, opts)?;
         parsed.tree = parsed.tree.with_positions(opts.positions);
         Ok(parsed)
@@ -41,8 +46,8 @@ impl Carve {
     pub(super) fn parse_claiming<'a>(
         &self,
         input: impl Into<Input<'a>>,
-        opts: &Options,
-    ) -> Result<Parsed, Error> {
+        opts: &RenderOptions,
+    ) -> Result<ParseResult, Error> {
         let input = input.into();
         let mut parsed = parse_with_diagnostics_full(input, opts)?;
         if !self.may_claim(&parsed.tree) {

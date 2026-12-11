@@ -1,10 +1,10 @@
-use carve::api::{Carve, Options, extensions};
+use carve::api::{Carve, RenderOptions, extensions};
 
 fn html(input: &str, bundle: extensions::Bundle) -> String {
     let mut host = Carve::new();
     host.register(bundle).unwrap();
     let result = host
-        .render_with_diagnostics(input, &Options::default())
+        .render_with_diagnostics(input, &RenderOptions::default())
         .unwrap();
     assert!(
         result
@@ -106,7 +106,7 @@ fn standard_cite_and_references_share_the_registered_claim() {
                 .unwrap();
         }
         let result = host
-            .render_with_diagnostics(source, &Options::default())
+            .render_with_diagnostics(source, &RenderOptions::default())
             .unwrap();
         assert!(
             result
@@ -145,7 +145,7 @@ fn all_three_bundles_share_a_document() {
         extensions::CitationsOptions::default(),
     ))
     .unwrap();
-    let out = host.render(source, &Options::default()).unwrap();
+    let out = host.render(source, &RenderOptions::default()).unwrap();
     assert!(
         out.contains("[<a href=\"#ref-doe\" data-cite-key=\"doe\">1</a>, p. 4]"),
         "{out}"
@@ -215,7 +215,10 @@ const DOE: &str = "See :cite[doe].\n\n::: bibliography\n:: [doe]{author=\"Doe\" 
 fn standard_cite_renderer_takes_the_host_mode() {
     let render = |mode: &str| {
         let mut host = Carve::new();
-        let mode = carve::api::extensions::CitationMode::from_name(mode).unwrap();
+        let mode = mode
+            .parse::<carve::api::extensions::CitationMode>()
+            .ok()
+            .unwrap();
         host.enable_standard(
             "carve.cite",
             carve::api::StandardOptions::new()
@@ -223,7 +226,7 @@ fn standard_cite_renderer_takes_the_host_mode() {
                 .with_citation_mode(mode),
         )
         .unwrap();
-        host.render(DOE, &Options::default()).unwrap()
+        host.render(DOE, &RenderOptions::default()).unwrap()
     };
     let numbered = [
         "<p>See [<a href=\"#ref-doe\" data-cite-key=\"doe\">1</a>].</p>",
@@ -242,7 +245,9 @@ fn standard_cite_renderer_takes_the_host_mode() {
     )
     .unwrap();
     assert_eq!(
-        host.render(DOE, &Options::default()).unwrap().trim_end(),
+        host.render(DOE, &RenderOptions::default())
+            .unwrap()
+            .trim_end(),
         numbered
     );
     assert_eq!(
@@ -258,7 +263,9 @@ fn standard_cite_renderer_takes_the_host_mode() {
         .join("\n")
     );
     assert_eq!(
-        carve::api::extensions::CitationMode::from_name("other"),
+        ("other")
+            .parse::<carve::api::extensions::CitationMode>()
+            .ok(),
         None
     );
 }
@@ -316,7 +323,7 @@ fn bundle_member_beside_its_bundle_registers_once() {
                 host.enable_standard(name, carve::api::StandardOptions::new().with_renderer(true))
                     .unwrap();
             }
-            let out = host.render(source, &Options::default()).unwrap();
+            let out = host.render(source, &RenderOptions::default()).unwrap();
             assert!(out.contains(piece), "{order:?}: {out}");
         }
     }
@@ -328,13 +335,13 @@ fn a_member_keeps_the_renderer_its_own_name_asks_for() {
     let mut host = Carve::new();
     host.enable_standard("carve.glossary", carve::api::StandardOptions::new())
         .unwrap();
-    let plain = host.render(source, &Options::default()).unwrap();
+    let plain = host.render(source, &RenderOptions::default()).unwrap();
     host.enable_standard(
         "carve.term",
         carve::api::StandardOptions::new().with_renderer(true),
     )
     .unwrap();
-    let out = host.render(source, &Options::default()).unwrap();
+    let out = host.render(source, &RenderOptions::default()).unwrap();
     assert_ne!(plain, out);
     assert!(
         out.contains("<a href=\"#gloss-API\" class=\"term\">API</a>"),

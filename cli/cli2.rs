@@ -1,6 +1,6 @@
 //! The 0.2 command-line contract in spec/0.2/tooling.md.
 use crate::api::{
-    self, Carve, Entry, FormatOptions, ImportOptions, LintOptions, Options, WriteOptions,
+    self, Carve, Entry, FormatOptions, ImportOptions, LintOptions, RenderOptions, WriteOptions,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashSet};

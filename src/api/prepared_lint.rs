@@ -1,8 +1,8 @@
 //! Prepared lint documents and their retained records (C2-T-005).
 
 use super::{
-    Entry, Error, Input, LintOptions, Linted, Options, Parsed, Tree, calls::check_length, options,
-    parse_with_diagnostics, record,
+    Entry, Error, Input, LintOptions, LintResult, ParseResult, RenderOptions, Tree,
+    calls::check_length, options, parse_with_diagnostics, record,
 };
 use crate::include::{Cause, Request, Resolver};
 use std::collections::HashMap;
@@ -45,36 +45,15 @@ impl PreparedLint {
     pub fn options(&self) -> &LintOptions {
         &self.options
     }
-}
 
-/// A source input or prepared handle accepted by [`super::lint`]. Generic callers
-/// with `impl Into<Input<'a>>` keep their source-input contract.
-pub trait LintArgument<'a> {
-    /// The lint record of this argument.
-    ///
-    /// # Errors
-    ///
-    /// As [`super::lint`].
-    fn lint(self, opts: &LintOptions) -> Result<Linted, Error>;
-}
-
-impl<'a, T: Into<Input<'a>>> LintArgument<'a> for T {
-    fn lint(self, opts: &LintOptions) -> Result<Linted, Error> {
-        options::check_lint(opts)?;
-        let (diagnostics, suppressed_diagnostics) = lint_source_keeping(self.into(), opts, None);
-        Ok(Linted {
-            diagnostics,
-            suppressed_diagnostics,
-        })
-    }
-}
-
-impl<'a> LintArgument<'a> for &'a PreparedLint {
-    fn lint(self, _opts: &LintOptions) -> Result<Linted, Error> {
-        Ok(Linted {
+    /// `lint` of a prepared handle: the lint record of the source with the
+    /// options captured at preparation (C2-W-103).
+    #[must_use]
+    pub fn lint(&self) -> LintResult {
+        LintResult {
             diagnostics: self.lint_record.clone(),
             suppressed_diagnostics: self.lint_suppressed,
-        })
+        }
     }
 }
 
@@ -125,8 +104,7 @@ fn stable_lint_options(opts: &LintOptions) -> LintOptions {
 }
 
 /// Prepare a resolved document, parse record, and lint facts for later linting.
-/// Options are captured here; the options argument to [`super::lint`] is ignored
-/// for a prepared handle. The document and parse record come from the pass the
+/// Options are captured here; [`PreparedLint::lint`] reads them. The document and parse record come from the pass the
 /// lint itself parsed, so the source is parsed once.
 ///
 /// # Errors
@@ -139,10 +117,10 @@ pub fn prepare_lint<'a>(
     options::check_lint(opts)?;
     let input = input.into();
     let stable = stable_lint_options(opts);
-    let parse_opts = Options {
+    let parse_opts = RenderOptions {
         heading_ids: stable.heading_ids,
         includes: stable.includes.clone(),
-        ..Options::default()
+        ..RenderOptions::default()
     };
     check_length(input.len(), &parse_opts)?;
     // A byte source that is not UTF-8 parses at its original offsets, which the
@@ -153,7 +131,7 @@ pub fn prepare_lint<'a>(
         lint_source_keeping(input, &stable, (!decoded).then_some(&mut kept));
     let parsed = match kept {
         Some(kept) => kept_parse(input, &parse_opts, kept),
-        None => parse_with_diagnostics(input, &parse_opts)?,
+        None => parse_with_diagnostics(input, &parse_opts.parse_options())?,
     };
     Ok(PreparedLint {
         document: parsed.tree,
@@ -166,7 +144,7 @@ pub fn prepare_lint<'a>(
 }
 
 /// The [`parse_with_diagnostics`] result of the pass a lint kept.
-fn kept_parse(input: Input<'_>, opts: &Options, kept: crate::Kept) -> Parsed {
+fn kept_parse(input: Input<'_>, opts: &RenderOptions, kept: crate::Kept) -> ParseResult {
     let top = opts.includes.as_ref().and_then(|i| i.file.clone());
     let tree = Tree::parsed(
         kept.document,
@@ -178,14 +156,14 @@ fn kept_parse(input: Input<'_>, opts: &Options, kept: crate::Kept) -> Parsed {
     .with_positions(opts.positions);
     let (mut diagnostics, suppressed_diagnostics) = record::cap_includes(&kept.diagnostics);
     input.remap(&mut diagnostics);
-    Parsed {
+    ParseResult {
         tree,
         diagnostics,
         suppressed_diagnostics,
     }
 }
 
-fn lint_source_keeping(
+pub(super) fn lint_source_keeping(
     input: Input<'_>,
     opts: &LintOptions,
     kept: Option<&mut Option<crate::Kept>>,

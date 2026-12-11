@@ -27,7 +27,7 @@ use crate::api::{ByteRange, Entry};
 use dom::{Dom, Id};
 pub(crate) use forms::{probe_reference, spell_references};
 pub(crate) use keys::{holds_comment, unspellable_key};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use value::{Map, Value, arr, obj};
 
 /// C2-A-171: the deepest foreign tree read; a list and its item take two
@@ -101,7 +101,7 @@ pub(crate) struct Cx {
     /// C2-M-118: the import made a figure group, so the nested-group repair runs.
     figure_groups: bool,
     /// C2-M-101: the caller's `labels`, for the generated admonition names.
-    labels: BTreeMap<String, String>,
+    labels: crate::labels::Labels,
     line_ends: line_ends::LineEnds,
     /// What the caller's `maxNodes` leaves.
     spare_nodes: Option<usize>,
@@ -219,7 +219,7 @@ impl Cx {
             unwrapped_parent: None,
             text_sources: Vec::new(),
             figure_groups: false,
-            labels: BTreeMap::new(),
+            labels: crate::labels::Labels::default(),
             line_ends: line_ends::LineEnds::Keep,
             spare_nodes: None,
             copy_budget: line_ends::CopyBudget::of(0),
@@ -342,7 +342,7 @@ pub(crate) fn import_html(
 }
 
 /// The parsed input of [`build`]. Parsing does not recurse, so it runs on any stack.
-pub(crate) struct Parsed {
+pub(crate) struct ParseResult {
     dom: Dom,
     full: bool,
     /// The deepest node of the parsed tree, which bounds the recursion of [`build`].
@@ -352,7 +352,7 @@ pub(crate) struct Parsed {
     copy_budget: line_ends::CopyBudget,
 }
 
-impl Parsed {
+impl ParseResult {
     /// C2-M-119: the copy budget follows `source`, the text the caller imports, not the HTML made from it.
     pub(crate) fn draw_on(&mut self, source: &str) {
         self.copy_budget = line_ends::CopyBudget::of(source.len());
@@ -364,12 +364,12 @@ impl Parsed {
 }
 
 /// The parse half of an import.
-pub(crate) fn parse_html(input: &str) -> Result<Parsed, Refused> {
+pub(crate) fn parse_html(input: &str) -> Result<ParseResult, Refused> {
     within_engine_depth(parse_dom(input))
 }
 
 /// [`parse_html`] without the engine's depth guard, for a caller budget that runs first.
-pub(crate) fn parse_dom(input: &str) -> Parsed {
+pub(crate) fn parse_dom(input: &str) -> ParseResult {
     let full = is_full_document(input);
     let dom = if full {
         parse::document(input)
@@ -377,7 +377,7 @@ pub(crate) fn parse_dom(input: &str) -> Parsed {
         parse::fragment(input)
     };
     let depth = dom.depth(dom.root);
-    Parsed {
+    ParseResult {
         dom,
         full,
         depth,
@@ -387,7 +387,7 @@ pub(crate) fn parse_dom(input: &str) -> Parsed {
 }
 
 /// The engine's own depth guard of [`parse_html`].
-pub(crate) fn within_engine_depth(parsed: Parsed) -> Result<Parsed, Refused> {
+pub(crate) fn within_engine_depth(parsed: ParseResult) -> Result<ParseResult, Refused> {
     if parsed.depth > MAX_FOREIGN_DEPTH {
         return Err(Refused(
             format!("Foreign input exceeds the engine tree depth limit of {MAX_FOREIGN_DEPTH}"),
@@ -409,7 +409,7 @@ pub(crate) enum Limit {
 /// measure element nesting from the body's top level (`html`, `head` and
 /// `body` do not count; text and comments are leaves).
 pub(crate) fn within_budget(
-    parsed: &mut Parsed,
+    parsed: &mut ParseResult,
     max_nodes: Option<usize>,
     max_depth: Option<usize>,
 ) -> Result<(), Limit> {
@@ -512,10 +512,9 @@ fn extra_slots(dom: &Dom, remaining: &[usize], id: Id) -> usize {
 
 /// The tree half of an import, recursing once per level of `parsed`.
 /// The string a `labels` key gave the render: the caller's map, then the default.
-fn label(labels: Option<&BTreeMap<String, String>>, key: &str) -> String {
+fn label(labels: Option<&crate::labels::Labels>, key: &str) -> String {
     labels
         .and_then(|map| map.get(key))
-        .map(String::as_str)
         .or_else(|| {
             crate::tables::DEFAULT_LABELS
                 .iter()
@@ -528,14 +527,14 @@ fn label(labels: Option<&BTreeMap<String, String>>, key: &str) -> String {
 
 pub(crate) fn build(
     input: &str,
-    parsed: Parsed,
+    parsed: ParseResult,
     raw_html: bool,
     note_pass: bool,
     list_table: bool,
     edges: Edges,
-    labels: Option<&BTreeMap<String, String>>,
+    labels: Option<&crate::labels::Labels>,
 ) -> Result<Imported, Refused> {
-    let Parsed {
+    let ParseResult {
         mut dom,
         full,
         spare_nodes,

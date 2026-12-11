@@ -2,7 +2,7 @@
 //! cases, which the core gate does not run, and the paths a host reaches.
 use crate::common;
 
-use carve::api::{self, Carve, Options, extensions};
+use carve::api::{self, Carve, ParseOptions, RenderOptions, extensions};
 use common::parse_json;
 use serde_json::{Value, json};
 use std::process::Command;
@@ -136,14 +136,14 @@ fn c2_h_208_transforms_see_the_shifted_levels_in_any_order() {
     ))
     .unwrap();
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.heading_shift = 1;
         value
     };
     let out = host.render("= A\n\n== B\n", &opts).unwrap();
     assert!(out.contains("<h2>"), "{out}");
     assert!(out.contains("<h3>"), "{out}");
-    let tree = host.parse("= A\n", &Options::default()).unwrap();
+    let tree = host.parse("= A\n", &ParseOptions::default()).unwrap();
     let from_tree = host.render_tree(&tree, &opts).unwrap();
     assert!(from_tree.contains("<h2>"), "{from_tree}");
 }
@@ -151,11 +151,11 @@ fn c2_h_208_transforms_see_the_shifted_levels_in_any_order() {
 #[test]
 fn c2_h_208_the_tree_and_the_formatter_keep_the_authored_levels() {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.heading_shift = 2;
         value
     };
-    let tree = api::parse("= A\n", &opts).unwrap();
+    let tree = api::parse("= A\n", &opts.parse_options()).unwrap();
     assert!(api::encode_tree(&tree).contains("\"level\":1"));
     let plain = api::render_tree(&tree, &opts).unwrap();
     assert_eq!(plain, "<section id=\"A\">\n  <h3>A</h3>\n</section>");
@@ -164,7 +164,7 @@ fn c2_h_208_the_tree_and_the_formatter_keep_the_authored_levels() {
 #[test]
 fn c2_h_208_strict_losses_refuses_a_level_above_6_unless_allowed() {
     let strict = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.heading_shift = 1;
         value.strict_losses = true;
         value
@@ -198,7 +198,7 @@ fn c2_h_208_a_host_render_places_the_loss_at_the_heading() {
     ))
     .unwrap();
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.heading_shift = 1;
         value
     };
@@ -217,7 +217,7 @@ fn c2_h_208_a_host_render_places_the_loss_at_the_heading() {
 #[test]
 fn c2_h_208_a_heading_in_a_degraded_container_is_reported() {
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.heading_shift = 1;
         value.profile = carve::options::Profile::Comment;
         value

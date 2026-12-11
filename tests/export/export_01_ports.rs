@@ -1,7 +1,7 @@
 //! 0.1 export assertions ported to the 0.2 tree and public export API.
 
 use crate::cli_stdin::WriteStdin;
-use carve::api::{self, Carve, Options, WriteOptions};
+use carve::api::{self, Carve, ParseOptions, RenderOptions, WriteOptions};
 use carve::export::{self, ExportOptions};
 use carve::include::{Cause, Includes, Request};
 use std::fmt::Write as _;
@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 fn md(source: &str) -> String {
-    let tree = api::parse(source, &Options::default()).unwrap();
+    let tree = api::parse(source, &ParseOptions::default()).unwrap();
     export::to_markdown(&tree, &ExportOptions::default())
         .unwrap()
         .output
@@ -75,11 +75,11 @@ fn unused_included_footnote_does_not_reach_other_definitions_7110() {
             .ok_or(Cause::NotFound)
     });
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.includes = Some(Includes::new(resolver));
         value
     };
-    let tree = api::parse("{{ notes.crv }}\n\n</#H>\n\n# H\n", &opts).unwrap();
+    let tree = api::parse("{{ notes.crv }}\n\n</#H>\n\n# H\n", &opts.parse_options()).unwrap();
     let output = export::to_markdown(&tree, &ExportOptions::default())
         .unwrap()
         .output;
@@ -194,7 +194,7 @@ fn terminal_hard_break_inside_strong_7050() {
 #[test]
 fn unresolved_footnote_keeps_visible_attributes_7037() {
     // Port of carve-js 0.1.17 test/unresolved-footnote-keeps-attribute-run.test.ts.
-    let tree = api::parse("x[^n]{.c}\n", &Options::default()).unwrap();
+    let tree = api::parse("x[^n]{.c}\n", &ParseOptions::default()).unwrap();
     for write in [export::to_plain_text, export::to_ansi] {
         assert_eq!(
             write(&tree, &ExportOptions::default()).unwrap().output,
@@ -208,7 +208,7 @@ fn promoted_image_reports_dropped_block_attributes_5021() {
     // Port of carve-rs 0.1.14 tests/a_promoted_image_reports_its_block_attribute_run.rs.
     let tree = api::parse(
         "{.outer k=one}\n![a](b){.inner k=two}\n",
-        &Options::default(),
+        &ParseOptions::default(),
     )
     .unwrap();
     let written = export::to_markdown(&tree, &ExportOptions::default()).unwrap();
@@ -440,7 +440,7 @@ fn nested_heading_needs_no_blank_before_it_7074() {
 fn link_definition_language_reaches_the_link_7036() {
     // Port of carve-php 0.1.18 tests/TestCase/Renderer/StructuralAttributeOrderTest.php.
     assert_eq!(
-        api::render("[a][r]\n\n[r]: /u {:x}\n", &Options::default()).unwrap(),
+        api::render("[a][r]\n\n[r]: /u {:x}\n", &RenderOptions::default()).unwrap(),
         "<p><a href=\"/u\" lang=\"x\">a</a></p>"
     );
 }
@@ -454,13 +454,13 @@ fn expanded_include_caption_is_written_once_7069() {
             .ok_or(Cause::NotFound)
     });
     let opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.includes = Some(Includes::new(resolver));
         value
     };
     let tree = api::parse(
         "{table}\n{{ data.csv @code:csv @rows:2-2 }}\n^ Plans\n",
-        &opts,
+        &opts.parse_options(),
     )
     .unwrap();
     let md = export::to_markdown(&tree, &ExportOptions::default())
@@ -482,7 +482,7 @@ fn generated_variants_of_changed_export_families() {
             .ok_or(Cause::NotFound)
     });
     let include_opts = {
-        let mut value = Options::default();
+        let mut value = RenderOptions::default();
         value.includes = Some(Includes::new(resolver));
         value
     };
@@ -586,9 +586,9 @@ fn check_code_container_variants(i: usize, word: &str) {
     }
 }
 
-fn check_structure_variants(i: usize, word: &str, include_opts: &Options) {
+fn check_structure_variants(i: usize, word: &str, include_opts: &RenderOptions) {
     let source = format!("[{word}]{{.{word}}}\n");
-    let tree = api::parse(&source, &Options::default()).unwrap();
+    let tree = api::parse(&source, &ParseOptions::default()).unwrap();
     let result = export::to_markdown(&tree, &ExportOptions::default()).unwrap();
     assert_eq!(result.output, format!("{word}\n"), "span text {i}");
     assert!(result.diagnostics.is_empty(), "span attributes {i}");
@@ -598,13 +598,13 @@ fn check_structure_variants(i: usize, word: &str, include_opts: &Options) {
 
     let source = format!("[{word}][r]\n\n[r]: /u {{:{word}}}\n");
     assert_eq!(
-        api::render(&source, &Options::default()).unwrap(),
+        api::render(&source, &RenderOptions::default()).unwrap(),
         format!("<p><a href=\"/u\" lang=\"{word}\">{word}</a></p>"),
         "definition language {i}"
     );
 
     let source = format!("x[^n]{{.{word}}}\n");
-    let tree = api::parse(&source, &Options::default()).unwrap();
+    let tree = api::parse(&source, &ParseOptions::default()).unwrap();
     assert_eq!(
         export::to_plain_text(&tree, &ExportOptions::default())
             .unwrap()
@@ -646,7 +646,7 @@ fn check_structure_variants(i: usize, word: &str, include_opts: &Options) {
     );
 
     let source = format!("{{table}}\n{{{{ data.csv @code:csv @rows:2-2 }}}}\n^ Plan{i}\n");
-    let tree = api::parse(&source, include_opts).unwrap();
+    let tree = api::parse(&source, &include_opts.parse_options()).unwrap();
     for output in [
         export::to_markdown(&tree, &ExportOptions::default())
             .unwrap()

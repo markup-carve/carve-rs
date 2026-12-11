@@ -352,7 +352,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     fn rel(&self, el: &mut El<'_>) {
         let profile: &[&str] = PROFILES
             .iter()
-            .find(|p| p.name == self.opts.profile.name())
+            .find(|p| p.name == self.opts.profile.as_str())
             .map_or(&[], |p| p.link_rel);
         let authored = el
             .attrs

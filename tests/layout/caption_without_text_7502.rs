@@ -1,6 +1,6 @@
 //! carve#7502: a caption that is written as nothing is left out; a bare `^` line would read back as text (C2-B-146).
 
-use carve::api::{self, Carve, ImportFormat, ImportOptions, Options, WriteOptions};
+use carve::api::{self, Carve, ImportFormat, ImportOptions, ParseOptions, WriteOptions};
 use serde_json::{Value, json};
 
 const HOSTS: [(&str, &str, &str); 4] = [
@@ -85,7 +85,9 @@ fn a_supplied_caption_that_is_written_as_nothing_is_left_out() {
     ];
     for source in ["![x](i.png)\n", "| x |\n", "```\nx\n```\n%% c\n", "> x\n"] {
         for (children, lost) in &cases {
-            let doc = Carve::new().parse(source, &Options::default()).unwrap();
+            let doc = Carve::new()
+                .parse(source, &ParseOptions::default())
+                .unwrap();
             let mut tree: Value = serde_json::from_str(&api::encode_tree(&doc)).unwrap();
             tree["children"][0]["caption"] = json!({"type": "caption",
                 "children": [{"type": "paragraph", "children": children}]});

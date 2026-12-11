@@ -832,11 +832,7 @@ pub(crate) fn render_tabs(
         .as_array()
         .cloned()
         .unwrap_or_default();
-    let label = cx
-        .options()
-        .labels
-        .get("tabsGroup")
-        .map_or("Tabs", String::as_str);
+    let label = cx.options().labels.tabs_group.as_str();
     let mut out = tabs_wrapper(node, cx, aria, label);
     let titles: Vec<(Vec<Value>, String)> = tabs
         .iter()
