@@ -543,11 +543,17 @@ fn existing_pairs(attrs: Option<&Map>) -> Vec<(String, String)> {
 fn ordered_pairs(authored: &Authored, existing: Vec<(String, String)>) -> Vec<(String, String)> {
     let mut pairs = Vec::new();
     let mut folded_marker = None;
+    let mut marker_seen = false;
     for (key, value) in &authored.pairs {
-        if key != CALL_MARKER && key.eq_ignore_ascii_case(CALL_MARKER) {
-            folded_marker = Some(value.clone());
-        } else if key == CALL_MARKER {
-            pairs.push((CALL_MARKER.to_owned(), value.clone()));
+        if key.eq_ignore_ascii_case(CALL_MARKER) {
+            if !marker_seen {
+                if key == CALL_MARKER {
+                    pairs.push((CALL_MARKER.to_owned(), value.clone()));
+                } else {
+                    folded_marker = Some(value.clone());
+                }
+                marker_seen = true;
+            }
         } else if GENERATED_KEYS.contains(&key.as_str()) {
             pairs.push((key.clone(), value.clone()));
         } else if let Some((_, kept)) = existing.iter().find(|(name, _)| name == key) {

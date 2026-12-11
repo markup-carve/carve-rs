@@ -189,3 +189,16 @@ fn marker_only_call_does_not_report_an_empty_attributes_loss() {
         imported.diagnostics
     );
 }
+
+#[test]
+fn case_folded_authored_marker_names_keep_the_first_value_once() {
+    let input = "[^m]{DATA-CARVE-NOTE-CALL=upper data-carve-note-call=lower}\n\n[^m]: note\n";
+    let imported = Carve::new()
+        .import_document(input, &ImportOptions::new(ImportFormat::Djot))
+        .expect("Djot import succeeds");
+    assert_eq!(
+        imported.source,
+        "[^m]{data-carve-note-call=upper}\n\n[^m]: note\n"
+    );
+    assert!(imported.diagnostics.is_empty());
+}
