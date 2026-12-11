@@ -218,7 +218,7 @@ fn same_exports(n: usize, word: &str) {
     )
     .expect("Carve source");
     let mut md = MarkdownExportOptions::default();
-    md.heading_shift = Some((n % 3) as u8);
+    md.heading_shift = Some([0_u8, 1, 2][n % 3]);
     let mut old = ExportOptions::default();
     old.heading_shift = md.heading_shift;
     assert_eq!(
