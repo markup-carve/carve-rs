@@ -8,7 +8,7 @@ An include resolver now receives `Request::options` as `api::ast::IncludeOptions
 
 ## Layout records and node kinds
 
-`SourceLayout::record()` exposes a typed `LayoutRecord` with `NodeLayout` and `LayoutWrap` entries and enums for encoding, line endings, table source format, continuation style, and attachment. The JSON boundary remains available through `from_json`, `as_value`, and `to_json`; a malformed unvalidated value has no decoded record and is still refused by the writer. Previously every field required indexing an untyped JSON value.
+`SourceLayout::record()` exposes a typed `LayoutRecord` with `NodeLayout` and `LayoutWrap` entries and enums for encoding, line endings, table source format, continuation style, and attachment. `SourceLayout::from_record` accepts edited typed facts. The JSON boundary remains available through `from_json`, `as_value`, and `to_json`; a malformed unvalidated value has no decoded record and is still refused by the writer. Previously every field required indexing an untyped JSON value.
 
 `TreeChange::node_type` is now `Option<NodeType>` instead of `Option<String>`. Match a variant such as `NodeType::Paragraph`, or compare `kind.as_str()` with a wire spelling. `NodeType` is generated from the pinned AST schema, so it includes every node kind.
 

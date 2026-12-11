@@ -16,6 +16,9 @@ fn parsed_layout_exposes_typed_source_and_node_facts() {
     assert_eq!(record.line_endings, LineEndings::Lf);
     assert_eq!(record.source, "= Title\n");
     assert!(record.nodes.iter().any(|entry| entry.path == "/children/0"));
+    let rebuilt = api::SourceLayout::from_record(record.clone()).expect("typed layout record");
+    assert_eq!(rebuilt.record(), Some(record));
+    assert_eq!(rebuilt.as_value(), parsed.layout.as_value());
     assert_eq!(
         parsed.layout.to_json(),
         parsed.layout.as_value().to_string()

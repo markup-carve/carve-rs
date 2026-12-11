@@ -26,6 +26,7 @@ mod nodes;
 mod pairs;
 mod plus;
 mod semantic_names;
+mod typed_extensions;
 // The command line (fs feature) and the conformance tests call it.
 #[cfg(any(test, carve_internal, feature = "fs"))]
 #[doc(hidden)]
@@ -52,27 +53,6 @@ pub struct LintOptions {
     pub includes: Option<crate::include::Includes>,
 }
 
-impl LintOptions {
-    /// Sets the standard extensions by their catalog variants.
-    #[must_use]
-    pub fn with_standard_extensions(
-        mut self,
-        names: impl IntoIterator<Item = crate::api::StandardExtension>,
-    ) -> Self {
-        self.extensions = names.into_iter().map(|name| name.to_string()).collect();
-        self
-    }
-
-    /// The catalog variants of the configured standard extensions.
-    ///
-    /// # Errors
-    ///
-    /// [`crate::api::Error::Option`] for an unrecognized name supplied through the string field.
-    pub fn standard_extensions(&self) -> Result<Vec<crate::api::StandardExtension>, crate::api::Error> {
-        self.extensions.iter().map(|name| name.parse()).collect()
-    }
-}
-
 /// The setting of one lint rule in [`LintOptions::rules`] (C2-W-109).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -84,7 +64,6 @@ pub enum RuleSetting {
 }
 
 option_names!(RuleSetting, "rules", On => "on", Off => "off");
-
 
 /// A platform of [`LintOptions::platforms`], a value of `platforms` in
 /// `data/options.json` (C2-W-109).

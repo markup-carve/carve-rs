@@ -1189,10 +1189,9 @@ fn migrate_v3(
     let document = Value::Object(old.clone());
     let wrapped = envelope.map(|e| Value::Object(e.clone()));
     let tree = read(&document, wrapped.as_ref())?;
-    let typed_envelope = wrapped.as_ref().map(TreeEnvelope::new).transpose()?;
     Ok(MigrationResult {
         tree,
-        envelope: typed_envelope,
+        envelope: wrapped.as_ref().map(TreeEnvelope::new).transpose()?,
         diagnostics: Vec::new(),
         layout: migration_layout(opts.source.as_deref(), Vec::new())?,
     })
@@ -1232,10 +1231,9 @@ fn migrate_v2(
         .and_then(|value| value.get("document"))
         .unwrap_or(&document);
     let tree = read(document_ref, wrapped.as_ref())?;
-    let typed_envelope = wrapped.as_ref().map(TreeEnvelope::new).transpose()?;
     Ok(MigrationResult {
         tree,
-        envelope: typed_envelope,
+        envelope: wrapped.as_ref().map(TreeEnvelope::new).transpose()?,
         diagnostics: state.diagnostics,
         layout: migration_layout(opts.source.as_deref(), Vec::new())?,
     })
@@ -1279,10 +1277,9 @@ fn migrate_legacy(
         .and_then(|value| value.get("document"))
         .unwrap_or(&document);
     let tree = read(document_ref, wrapped.as_ref())?;
-    let typed_envelope = wrapped.as_ref().map(TreeEnvelope::new).transpose()?;
     Ok(MigrationResult {
         tree,
-        envelope: typed_envelope,
+        envelope: wrapped.as_ref().map(TreeEnvelope::new).transpose()?,
         diagnostics: state.diagnostics,
         layout: migration_layout(opts.source.as_deref(), entries)?,
     })

@@ -200,6 +200,24 @@ impl SourceLayout {
         Self::from(value)
     }
 
+    /// Builds a layout sidecar from typed source facts.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Layout`] if the record cannot be encoded as JSON.
+    pub fn from_record(record: LayoutRecord) -> Result<Self, Error> {
+        let wire = serde_json::to_value(&record).map_err(|error| {
+            Error::layout(
+                "",
+                super::LayoutErrorReason::InvalidRecord,
+                format!("cannot encode layout record: {error}"),
+            )
+        })?;
+        let layout = Self::from(wire);
+        let _ = layout.record.set(Some(record));
+        Ok(layout)
+    }
+
     /// Reads the JSON text of a record.
     ///
     /// # Errors
