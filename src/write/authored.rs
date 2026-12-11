@@ -336,10 +336,22 @@ impl AuthoredHost<'_> {
         }
         let head = self.source.get(..self.from).unwrap_or_default();
         let leading = head.rsplit('\n').next().unwrap_or_default();
-        without_quote_markers(leading, self.prefixes.quotes)
+        after_last_quote_marker(leading, self.prefixes.quotes)
             .encode_utf16()
             .count()
     }
+}
+
+/// A list marker can stand before the quote (`- > `), so only the bytes after the last marker and one blank indent.
+fn after_last_quote_marker(leading: &str, quotes: usize) -> &str {
+    if quotes == 0 {
+        return leading;
+    }
+    let Some(at) = leading.rfind('>') else {
+        return leading;
+    };
+    let rest = &leading[at + 1..];
+    rest.strip_prefix([' ', '\t']).unwrap_or(rest)
 }
 
 /// C2-W-022, C2-W-024, C2-W-059: `trim_line_edges`, except that a line inside a multiline braced comment drops only

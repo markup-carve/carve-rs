@@ -188,9 +188,6 @@ struct OpenList {
     depth: u16,
     /// Index to event in tree, required to update list type and tightness.
     event: usize,
-    /// A blank before an item beginning with a nested list loosens this list
-    /// only when another direct sibling follows (carve-rs#5572, carve#7602).
-    pending_nested_blank: bool,
     /// The column of the first item's marker.
     indent: usize,
 }
@@ -502,8 +499,7 @@ impl<'s> TreeParser<'s> {
                 }
             }
 
-            // A nested-list item with a blank before it needs a later sibling
-            // before djot.js treats the outer list as loose.
+            // djot.js: an item that opens with a list clears the blank lines before it (carve#7815).
             let in_list = self
                 .open_lists
                 .last()
@@ -513,37 +509,24 @@ impl<'s> TreeParser<'s> {
                     IdentifiedBlock::new(&self.src[lines[0].clone()]).kind,
                     Kind::ListItem { .. }
                 );
-            let pending = self.open_lists.last_mut().and_then(|list| {
-                (matches!(kind, Kind::ListItem { .. })
-                    && self.open.len() == usize::from(list.depth)
-                    && std::mem::take(&mut list.pending_nested_blank))
-                .then_some(list.event)
-            });
-            if let Some(event) = pending
-                && let EventKind::Enter(Node::Container(List { tight, .. })) =
-                    &mut self.events[event].kind
-            {
-                *tight = false;
-            }
             if matches!(kind, Kind::Atom(Atom::Blankline)) {
                 self.prev_blankline |= in_list;
             } else {
                 self.prev_loose = false;
                 if self.prev_blankline {
-                    if let Some(list) = self.open_lists.last_mut() {
-                        if usize::from(list.depth) >= self.open.len() && item_opens_nested_list {
-                            list.pending_nested_blank = true;
-                        } else if (usize::from(list.depth) >= self.open.len())
+                    if let Some(&OpenList { event, depth, .. }) = self.open_lists.last() {
+                        let at_item = usize::from(depth) >= self.open.len();
+                        if (at_item && !item_opens_nested_list)
                             || (in_list && !matches!(kind, Kind::ListItem { .. }))
                         {
                             if let EventKind::Enter(Node::Container(List { tight, .. })) =
-                                &mut self.events[list.event].kind
+                                &mut self.events[event].kind
                             {
                                 if *tight {
                                     // carve-rs: only a block outside the item may still end the list, so
                                     // only then is the blank line kept out of it when the list closes.
-                                    self.prev_loose = usize::from(list.depth) >= self.open.len()
-                                        && !matches!(kind, Kind::ListItem { .. });
+                                    self.prev_loose =
+                                        at_item && !matches!(kind, Kind::ListItem { .. });
                                     *tight = false;
                                 }
                             }
@@ -878,7 +861,6 @@ impl<'s> TreeParser<'s> {
                     ty_alt: ty.ambiguity(),
                     depth: self.open.len().try_into().unwrap(),
                     event,
-                    pending_nested_blank: false,
                     indent: *indent,
                 });
             }
