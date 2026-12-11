@@ -59,6 +59,7 @@ mod json_payload;
 pub(crate) mod layout;
 mod merge;
 mod migrate;
+mod node_type;
 mod options;
 mod patch;
 mod prepared_lint;
@@ -72,6 +73,7 @@ pub(crate) mod render_view;
 mod reversible_patch;
 mod source_layout;
 mod source_patch;
+mod standard_extension;
 mod table_marks;
 mod table_preservation;
 pub use render_diff::render_diff;
@@ -138,7 +140,9 @@ use host_parse::early_slots_resolved;
 use host_render::{claim_opener, re_resolve_claimed};
 pub use hub::ImportFormat;
 pub use import::{
-    Abbreviations, ImportAdapter, ImportOptions, Imported, MarkdownDialect, import_document,
+    Abbreviations, BbcodeImportOptions, CommonImportOptions, DjotImportOptions, GfmImportOptions,
+    HtmlImportOptions, ImportAdapter, ImportOptions, Imported, MarkdownDialect,
+    MarkdownImportOptions, import_document,
 };
 // The directory migration of the command line; the engine's tests reach it.
 #[cfg(all(not(carve_internal), feature = "fs"))]
@@ -152,6 +156,7 @@ pub use info::{
 };
 pub use merge::{MergeConflict, MergeConflictReason, MergeResult, merge_tree};
 pub use migrate::{MigrateOptions, MigrationResult, TreeEnvelope, migrate_tree};
+pub use node_type::NodeType;
 pub use patch::{
     JsonPatch, PatchOperation, PatchOptions, apply_patch, diff_tree, source_fingerprint,
     tree_fingerprint,
@@ -171,12 +176,16 @@ pub use reversible_patch::{
     PatchDirection, ReversibleTreePatch, TreeChange, TreeChangeKind, apply_reversible_tree_patch,
     create_reversible_tree_patch, summarize_tree_changes,
 };
-pub use source_layout::SourceLayout;
+pub use source_layout::{
+    ContinuationStyle, LayoutAttachment, LayoutEncoding, LayoutRecord, LayoutWrap, LineEndings,
+    NodeLayout, SourceLayout, TableSourceFormat,
+};
 pub(crate) use source_patch::read_source_patch;
 pub use source_patch::{
     SourceEdit, SourceMedium, SourcePatch, SourcePatchDiagnostic, SourcePatchResult,
     SourceSnapshot, apply_source_patch, create_source_patch, format_source_patch,
 };
+pub use standard_extension::StandardExtension;
 pub use streaming::{StreamingOptions, StreamingSession, StreamingSnapshot};
 pub use table_preservation::{
     PreservationTarget, TableAssessment, TableDiagnosticCode, TableFeature,

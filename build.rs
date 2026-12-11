@@ -56,6 +56,14 @@ fn main() {
     write(&out.join("ast_view_gen.rs"), &view);
     write(&out.join("tables_gen.rs"), &gen_tables(&dir));
     write(&out.join("package_info_gen.rs"), &gen_package_info(&dir));
+    write(
+        &out.join("node_type_gen.rs"),
+        &gen_node_types(&load(&dir, "ast-schema.json")),
+    );
+    write(
+        &out.join("standard_extension_gen.rs"),
+        &gen_standard_extensions(&load(&dir, "extensions.json")),
+    );
     // The lint data as Rust constants, so a `carve lint` call parses no catalog or rule it does not reach (carve#6487).
     write(
         &out.join("lint_catalog_gen.rs"),
@@ -174,6 +182,71 @@ fn gen_package_info(dir: &Path) -> String {
         types("document"),
         types("paragraph"),
     )
+}
+
+/// A public discriminant from the same schema that generates the typed AST.
+fn gen_node_types(schema: &Value) -> String {
+    let mut variants = Vec::new();
+    if let Some(defs) = schema["$defs"].as_object() {
+        for definition in defs.values() {
+            if let Some(name) = definition["properties"]["type"]["const"].as_str() {
+                variants.push((camel(name), name.to_owned()));
+            }
+        }
+    }
+    let mut code = String::from(
+        "// Generated from ast-schema.json.\n/// A node kind of the pinned AST schema.\n#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize)]\n#[non_exhaustive]\npub enum NodeType {\n",
+    );
+    for (variant, name) in &variants {
+        let _ = writeln!(
+            code,
+            "    /// The `{name}` AST node.\n    #[serde(rename = {name:?})]\n    {variant},"
+        );
+    }
+    code.push_str("}\nimpl NodeType {\n    /// The AST wire spelling.\n    #[must_use]\n    pub const fn as_str(self) -> &'static str {\n        match self {\n");
+    for (variant, name) in &variants {
+        let _ = writeln!(code, "            Self::{variant} => {name:?},");
+    }
+    code.push_str("        }\n    }\n}\nimpl std::str::FromStr for NodeType {\n    type Err = crate::api::Error;\n    fn from_str(name: &str) -> Result<Self, Self::Err> {\n        match name {\n");
+    for (variant, name) in &variants {
+        let _ = writeln!(code, "            {name:?} => Ok(Self::{variant}),");
+    }
+    code.push_str("            _ => Err(crate::api::Error::option(\"nodeType\", format!(\"unknown node type {name}\"))),\n        }\n    }\n}\nimpl std::fmt::Display for NodeType {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {\n        f.write_str(self.as_str())\n    }\n}\n");
+    code
+}
+
+/// Named standard extension choices from the pinned extension catalog.
+fn gen_standard_extensions(catalog: &Value) -> String {
+    let mut names: Vec<_> = catalog["extensions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["name"].as_str())
+        .chain([
+            "carve.inlineFootnotesToParentheses",
+            "carve.linkPolicy",
+            "carve.references",
+        ])
+        .map(|name| (camel(name.trim_start_matches("carve.")), name.to_owned()))
+        .collect();
+    names.sort_by(|left, right| left.1.cmp(&right.1));
+    names.dedup_by(|left, right| left.1 == right.1);
+    let mut code = String::from(
+        "// Generated from extensions.json.\n/// A standard extension of the pinned catalog.\n#[derive(Debug, Clone, PartialEq, Eq, Hash)]\n#[non_exhaustive]\npub enum StandardExtension {\n",
+    );
+    for (variant, name) in &names {
+        let _ = writeln!(code, "    /// The `{name}` extension.\n    {variant},");
+    }
+    code.push_str("}\nimpl StandardExtension {\n    /// The qualified extension name.\n    #[must_use]\n    pub const fn as_str(&self) -> &'static str {\n        match self {\n");
+    for (variant, name) in &names {
+        let _ = writeln!(code, "            Self::{variant} => {name:?},");
+    }
+    code.push_str("        }\n    }\n}\nimpl std::str::FromStr for StandardExtension {\n    type Err = crate::api::Error;\n    fn from_str(name: &str) -> Result<Self, Self::Err> {\n        match name {\n");
+    for (variant, name) in &names {
+        let _ = writeln!(code, "            {name:?} => Ok(Self::{variant}),");
+    }
+    code.push_str("            _ => Err(crate::api::Error::option(\"extensions\", format!(\"{name} is not a standard extension\"))),\n        }\n    }\n}\nimpl TryFrom<&str> for StandardExtension {\n    type Error = crate::api::Error;\n    fn try_from(name: &str) -> Result<Self, Self::Error> {\n        name.parse()\n    }\n}\nimpl TryFrom<String> for StandardExtension {\n    type Error = crate::api::Error;\n    fn try_from(name: String) -> Result<Self, Self::Error> {\n        name.parse()\n    }\n}\nimpl TryFrom<&String> for StandardExtension {\n    type Error = crate::api::Error;\n    fn try_from(name: &String) -> Result<Self, Self::Error> {\n        name.parse()\n    }\n}\nimpl std::fmt::Display for StandardExtension {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {\n        f.write_str(self.as_str())\n    }\n}\n");
+    code
 }
 
 fn load(dir: &Path, name: &str) -> Value {

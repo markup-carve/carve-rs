@@ -122,6 +122,10 @@ assert_eq!(first.html, "<p>See [target][].</p>");
 
 ## Options
 
+For new import calls, use `HtmlImportOptions`, `MarkdownImportOptions`, `GfmImportOptions`, `DjotImportOptions`, or `BbcodeImportOptions`. Each has `common: CommonImportOptions` for loss settings, and the type selects the format. `api::import_document` and `Carve::import_document` still accept the flat `ImportOptions` during migration. For export, `export::to_markdown`, `to_plain_text`, and `to_ansi` accept `MarkdownExportOptions`, `PlainTextExportOptions`, and `AnsiExportOptions`; their `common: CommonExportOptions` holds shared settings.
+
+`Carve::enable_standard` accepts a `StandardExtension` enum value, generated from the pinned extension catalog. `SourceLayout::record()` exposes a typed `LayoutRecord` with node facts; `TreeEnvelope::document()` and `extensions()` expose a migration result without decoding its JSON. `TreeChange::node_type` is a schema-generated `NodeType`. Resolver `Request::options` is an `api::ast::IncludeOptions` value with typed members. The new option structs and enums are `#[non_exhaustive]`.
+
 `api::prepare_lint` retains a resolved document, the parse record, and lint
 findings. The handle owns its results and the options used to produce them, so
 the options passed to `api::lint` with a prepared handle are ignored. The

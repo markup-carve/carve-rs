@@ -70,7 +70,7 @@ impl StableResolver {
         let key = (
             request.path.to_string(),
             request.section.map(str::to_string),
-            request.options.to_string(),
+            serde_json::to_string(&request.options).unwrap_or_default(),
             request.from.map(str::to_string),
         );
         if let Some(value) = self

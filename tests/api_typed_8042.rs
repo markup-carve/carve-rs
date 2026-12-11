@@ -1,0 +1,116 @@
+use carve::api::{
+    self, LayoutEncoding, LineEndings, MigrateOptions, NodeType, ParseOptions, StandardExtension,
+};
+use serde_json::json;
+
+#[test]
+fn parsed_layout_exposes_typed_source_and_node_facts() {
+    let parsed = api::parse_with_layout("= Title\n", &ParseOptions::default())
+        .expect("valid typed API result");
+    let record = parsed
+        .layout
+        .record()
+        .expect("engine layout has a typed record");
+    assert_eq!(record.version, 2);
+    assert_eq!(record.encoding, LayoutEncoding::Utf8);
+    assert_eq!(record.line_endings, LineEndings::Lf);
+    assert_eq!(record.source, "= Title\n");
+    assert!(record.nodes.iter().any(|entry| entry.path == "/children/0"));
+    assert_eq!(
+        parsed.layout.to_json(),
+        parsed.layout.as_value().to_string()
+    );
+}
+
+#[test]
+fn closed_names_and_migrated_envelope_are_typed() {
+    let tabs: StandardExtension = "carve.tabs".parse().expect("valid typed API result");
+    assert_eq!(tabs, StandardExtension::Tabs);
+    assert!("carve.typo".parse::<StandardExtension>().is_err());
+    let writing = api::WriteOptions::default().with_standard_extensions([StandardExtension::Tabs]);
+    assert_eq!(
+        writing
+            .standard_extensions()
+            .expect("valid typed API result"),
+        vec![StandardExtension::Tabs]
+    );
+    let paragraph: NodeType = "paragraph".parse().expect("valid typed API result");
+    assert_eq!(paragraph, NodeType::Paragraph);
+    assert_eq!(
+        serde_json::to_string(&paragraph).expect("valid typed API result"),
+        "\"paragraph\""
+    );
+
+    let old = json!({"astVersion":"1.2","document":{
+        "type":"document","astVersion":"1.2","children":[]
+    }});
+    let migrated = api::migrate_tree(&old.to_string(), &MigrateOptions::default())
+        .expect("valid typed API result");
+    let envelope = migrated.envelope.expect("envelope input");
+    assert_eq!(envelope.ast_version(), "3.0");
+    assert_eq!(envelope.document(), migrated.tree.document());
+    assert_eq!(envelope.extensions(), None);
+}
+
+#[test]
+fn include_resolver_receives_decoded_options() {
+    use carve::api::{IncludeAnswer, Includes, RenderOptions, Request};
+    use std::sync::Arc;
+
+    let resolver = Arc::new(|request: &Request<'_>| {
+        assert_eq!(request.path, "chapter.crv");
+        assert_eq!(request.options.lines.as_deref(), Some("1-1"));
+        Ok(IncludeAnswer::new("included\n", "chapter.crv"))
+    });
+    let mut options = RenderOptions::default();
+    options.includes = Some(Includes::new(resolver));
+    let output =
+        api::render("{{ chapter.crv @lines:1-1 }}\n", &options).expect("valid typed API result");
+    assert!(output.contains("included"));
+}
+
+#[test]
+fn target_options_select_the_target_and_preserve_shared_settings() {
+    use carve::api::{GfmImportOptions, HtmlImportOptions, ImportFormat, ImportOptions};
+    use carve::export::{self, AnsiExportOptions, ExportOptions, MarkdownExportOptions};
+
+    let html = "<h1>Title</h1>";
+    let typed =
+        api::import_document(html, &HtmlImportOptions::default()).expect("valid typed API result");
+    let flat =
+        api::import_document(html, &ImportOptions::default()).expect("valid typed API result");
+    assert_eq!(api::encode_tree(&typed.tree), api::encode_tree(&flat.tree));
+    let gfm = api::import_document("# Title\n", &GfmImportOptions::default())
+        .expect("valid typed API result");
+    let gfm_flat = api::import_document("# Title\n", &ImportOptions::new(ImportFormat::Gfm))
+        .expect("valid typed API result");
+    assert_eq!(
+        api::encode_tree(&gfm.tree),
+        api::encode_tree(&gfm_flat.tree)
+    );
+
+    let mut markdown = MarkdownExportOptions::default();
+    markdown.heading_shift = Some(1);
+    let mut old = ExportOptions::default();
+    old.heading_shift = Some(1);
+    assert_eq!(
+        export::to_markdown(&typed.tree, &markdown)
+            .expect("valid typed API result")
+            .output,
+        export::to_markdown(&typed.tree, &old)
+            .expect("valid typed API result")
+            .output,
+    );
+    let mut ansi = AnsiExportOptions::default();
+    ansi.use_colors = Some(false);
+    old.heading_shift = None;
+    old.use_colors = Some(false);
+    assert_eq!(
+        export::to_ansi(&typed.tree, &ansi)
+            .expect("valid typed API result")
+            .output,
+        export::to_ansi(&typed.tree, &old)
+            .expect("valid typed API result")
+            .output,
+    );
+}

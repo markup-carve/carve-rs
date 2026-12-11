@@ -49,7 +49,7 @@ pub struct TreeChange {
     pub path: String,
     /// The node kind when a node was added or removed.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub node_type: Option<String>,
+    pub node_type: Option<super::NodeType>,
     /// The prior pointer for a moved node.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub before_path: Option<String>,

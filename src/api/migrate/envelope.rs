@@ -2,14 +2,46 @@
 
 /// The 3.0 envelope of a migrated envelope input (C2-A-012): the tree, its
 /// declarations and the envelope members the tree does not carry.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct TreeEnvelope {
     json: String,
+    ast_version: String,
+    document: crate::api::Document,
+    extensions: Option<Vec<crate::api::extension::ExtensionDeclaration>>,
 }
 
 impl TreeEnvelope {
-    pub(super) const fn new(json: String) -> Self {
-        Self { json }
+    pub(super) fn new(value: serde_json::Value, document: crate::api::Document) -> Self {
+        let ast_version = value["astVersion"].as_str().unwrap_or("3.0").to_owned();
+        let extensions = value
+            .get("extensions")
+            .and_then(|list| serde_json::from_value(list.clone()).ok());
+        let json = value.to_string();
+        Self {
+            json,
+            ast_version,
+            document,
+            extensions,
+        }
+    }
+
+    /// The envelope contract version.
+    #[must_use]
+    pub fn ast_version(&self) -> &str {
+        &self.ast_version
+    }
+
+    /// The decoded document carried by this envelope.
+    #[must_use]
+    pub fn document(&self) -> &crate::api::Document {
+        &self.document
+    }
+
+    /// The envelope's extension declarations, when present.
+    #[must_use]
+    pub fn extensions(&self) -> Option<&[crate::api::extension::ExtensionDeclaration]> {
+        self.extensions.as_deref()
     }
 
     /// The JSON text of the envelope.

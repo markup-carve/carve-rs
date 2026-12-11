@@ -327,13 +327,10 @@ fn ask(
     node: &ast::Include<'_>,
     frame: &Frame<'_>,
 ) -> Result<(String, String), Cause> {
-    let empty = Value::Object(serde_json::Map::new());
-    let request = Request {
-        path: node.path,
-        section: node.section,
-        options: node.options.unwrap_or(&empty),
-        from: frame.file,
-    };
+    let options = node.options
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+        .unwrap_or_default();
+    let request = Request::with_options(node.path, node.section, options, frame.file);
     let super::IncludeAnswer { text, id } = (exp.cfg.resolver)(&request)?;
     let text = String::from_utf8(text).map_err(|_| Cause::NonText)?;
     if text.contains('\0') {

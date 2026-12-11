@@ -22,6 +22,25 @@ pub struct WriteOptions {
 }
 
 impl WriteOptions {
+    /// Sets the standard extensions by their catalog variants.
+    #[must_use]
+    pub fn with_standard_extensions(
+        mut self,
+        names: impl IntoIterator<Item = super::StandardExtension>,
+    ) -> Self {
+        self.extensions = names.into_iter().map(|name| name.to_string()).collect();
+        self
+    }
+
+    /// The catalog variants of the configured standard extensions.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Option`] for an unrecognized name supplied through the string field.
+    pub fn standard_extensions(&self) -> Result<Vec<super::StandardExtension>, Error> {
+        self.extensions.iter().map(|name| name.parse()).collect()
+    }
+
     pub(crate) fn is_default(&self) -> bool {
         !self.align_tables && self.extensions.is_empty() && self.layout.is_none()
     }
@@ -45,6 +64,25 @@ pub struct FormatOptions {
 }
 
 impl FormatOptions {
+    /// Sets the standard extensions by their catalog variants.
+    #[must_use]
+    pub fn with_standard_extensions(
+        mut self,
+        names: impl IntoIterator<Item = super::StandardExtension>,
+    ) -> Self {
+        self.extensions = names.into_iter().map(|name| name.to_string()).collect();
+        self
+    }
+
+    /// The catalog variants of the configured standard extensions.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Option`] for an unrecognized name supplied through the string field.
+    pub fn standard_extensions(&self) -> Result<Vec<super::StandardExtension>, Error> {
+        self.extensions.iter().map(|name| name.parse()).collect()
+    }
+
     pub(crate) fn parse_options(&self) -> crate::options::ParseOptions {
         crate::options::ParseOptions {
             heading_ids: self.heading_ids,

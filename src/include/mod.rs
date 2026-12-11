@@ -203,7 +203,7 @@ impl Cause {
 }
 
 /// C2-N-007: what a resolver receives for one directive.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct Request<'r> {
     /// The decoded path of the directive (C2-B-202).
@@ -211,7 +211,7 @@ pub struct Request<'r> {
     /// The section name of the directive, if it names one.
     pub section: Option<&'r str>,
     /// The decoded valid options (C2-A-181), an object.
-    pub options: &'r serde_json::Value,
+    pub options: crate::api::ast::IncludeOptions,
     /// The id of the including file; `None` for a top-level document without one.
     pub from: Option<&'r str>,
 }
@@ -219,7 +219,7 @@ pub struct Request<'r> {
 impl<'r> Request<'r> {
     /// One include directive request passed to a resolver.
     #[must_use]
-    pub const fn new(
+    pub fn new(
         path: &'r str,
         section: Option<&'r str>,
         options: &'r serde_json::Value,
@@ -228,9 +228,20 @@ impl<'r> Request<'r> {
         Self {
             path,
             section,
-            options,
+            options: serde_json::from_value(options.clone()).unwrap_or_default(),
             from,
         }
+    }
+
+    /// Builds a request with decoded include options.
+    #[must_use]
+    pub fn with_options(
+        path: &'r str,
+        section: Option<&'r str>,
+        options: crate::api::ast::IncludeOptions,
+        from: Option<&'r str>,
+    ) -> Self {
+        Self { path, section, options, from }
     }
 }
 

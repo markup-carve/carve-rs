@@ -32,6 +32,11 @@ use crate::option_names::option_names;
 use crate::options::{HeadingIds, Profile, Social, SocialResolvers, UrlPolicy};
 use std::collections::HashMap;
 
+mod target_options;
+pub use target_options::{
+    AnsiExportOptions, CommonExportOptions, MarkdownExportOptions, PlainTextExportOptions,
+};
+
 /// The options every export reads.
 #[derive(Debug, Clone)]
 #[allow(clippy::struct_excessive_bools)] // independent export options
@@ -169,8 +174,11 @@ pub const EXPORT_LOSS_CODES: &[crate::api::DiagnosticCode] = &[
 /// # Errors
 ///
 /// As [`export_to`].
-pub fn to_markdown(tree: &Tree, options: &ExportOptions) -> Result<Exported, Error> {
-    export_to(Target::Markdown, tree, options)
+pub fn to_markdown<'a>(
+    tree: &Tree,
+    options: impl Into<std::borrow::Cow<'a, ExportOptions>>,
+) -> Result<Exported, Error> {
+    export_to(Target::Markdown, tree, &options.into())
 }
 
 /// The plain text of a tree.
@@ -178,8 +186,11 @@ pub fn to_markdown(tree: &Tree, options: &ExportOptions) -> Result<Exported, Err
 /// # Errors
 ///
 /// As [`export_to`].
-pub fn to_plain_text(tree: &Tree, options: &ExportOptions) -> Result<Exported, Error> {
-    export_to(Target::Plain, tree, options)
+pub fn to_plain_text<'a>(
+    tree: &Tree,
+    options: impl Into<std::borrow::Cow<'a, ExportOptions>>,
+) -> Result<Exported, Error> {
+    export_to(Target::Plain, tree, &options.into())
 }
 
 /// The text of a tree styled with ANSI escape sequences for a terminal.
@@ -187,8 +198,11 @@ pub fn to_plain_text(tree: &Tree, options: &ExportOptions) -> Result<Exported, E
 /// # Errors
 ///
 /// As [`export_to`].
-pub fn to_ansi(tree: &Tree, options: &ExportOptions) -> Result<Exported, Error> {
-    export_to(Target::Ansi, tree, options)
+pub fn to_ansi<'a>(
+    tree: &Tree,
+    options: impl Into<std::borrow::Cow<'a, ExportOptions>>,
+) -> Result<Exported, Error> {
+    export_to(Target::Ansi, tree, &options.into())
 }
 
 /// Refuses an option the target does not read, or a value out of range.

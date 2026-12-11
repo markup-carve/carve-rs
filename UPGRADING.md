@@ -1,5 +1,45 @@
 # Upgrading to 0.2.1
 
+## Typed include requests and migration envelopes
+
+An include resolver now receives `Request::options` as `api::ast::IncludeOptions`, with typed `lines`, `region`, `rows`, `cols`, `shift`, and `code` members. Previously it was a `serde_json::Value` object. Code that inspected `request.options["region"]` should use `request.options.region.as_deref()`. `Request::with_options` constructs a request from decoded options.
+
+`MigrationResult::envelope` now exposes its decoded `document`, `ast_version`, and extension declarations through accessors. `json()` remains available for transport. Previously a host had to parse that JSON to inspect these members.
+
+## Layout records and node kinds
+
+`SourceLayout::record()` exposes a typed `LayoutRecord` with `NodeLayout` and `LayoutWrap` entries and enums for encoding, line endings, table source format, continuation style, and attachment. The JSON boundary remains available through `from_json`, `as_value`, and `to_json`; a malformed unvalidated value has no decoded record and is still refused by the writer. Previously every field required indexing an untyped JSON value.
+
+`TreeChange::node_type` is now `Option<NodeType>` instead of `Option<String>`. Match a variant such as `NodeType::Paragraph`, or compare `kind.as_str()` with a wire spelling. `NodeType` is generated from the pinned AST schema, so it includes every node kind.
+
+## Standard extension names
+
+`Carve::enable_standard` accepts `StandardExtension` variants such as `StandardExtension::Tabs`. The enum is generated from the pinned extension catalog. `WriteOptions`, `FormatOptions`, and `LintOptions` expose `with_standard_extensions` and `standard_extensions` for the same variants; their string fields remain for existing callers. A string caller returns `Error::Option` for an unrecognized name; `"carve.tabs".parse::<StandardExtension>()` checks a name before it reaches the host. Previously every caller passed a bare qualified string.
+
+## Import and export target options
+
+The import call now accepts `HtmlImportOptions`, `MarkdownImportOptions`, `GfmImportOptions`, `DjotImportOptions`, or `BbcodeImportOptions`. Put shared loss settings in each type's `common` field. The `from` format is selected by the type, and fields for another format cannot be supplied. The older flat `ImportOptions` remains accepted for callers migrating one target at a time.
+
+`export::to_markdown`, `to_plain_text`, and `to_ansi` accept `MarkdownExportOptions`, `PlainTextExportOptions`, and `AnsiExportOptions`, respectively. Put shared settings in `common`; Markdown has heading and social settings, and ANSI has `use_colors`. The older flat `ExportOptions` remains accepted while callers migrate. The target-specific calls borrow it without cloning.
+
+```rust
+let html = "<p>Hello</p>";
+// 0.2.0
+let mut options = carve::api::ImportOptions::new(carve::api::ImportFormat::Html);
+options.list_table = true;
+let imported = carve::api::import_document(html, &options)?;
+
+// 0.2.1
+let mut options = carve::api::HtmlImportOptions::default();
+options.list_table = true;
+let imported = carve::api::import_document(html, &options)?;
+
+let mut markdown = carve::export::MarkdownExportOptions::default();
+markdown.heading_shift = Some(1);
+let exported = carve::export::to_markdown(&imported.tree, &markdown)?;
+# Ok::<(), carve::api::Error>(())
+```
+
 ## Include answers and typed codes
 
 The include resolver answers with a named struct, `include_region` takes options, and two code lists use `DiagnosticCode` (carve#8042). There are no aliases for the old shapes.
