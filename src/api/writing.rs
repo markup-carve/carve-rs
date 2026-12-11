@@ -88,11 +88,13 @@ impl Carve {
     /// readback claims what this host's parse claims (C2-X-005).
     fn with_standard<'o>(&self, opts: &'o WriteOptions) -> std::borrow::Cow<'o, WriteOptions> {
         let tabs = "carve.tabs";
-        if !self.standard.tabs || opts.extensions.iter().any(|e| e == tabs) {
+        if !self.standard.tabs || opts.extensions.iter().any(|e| e.as_str() == tabs) {
             return std::borrow::Cow::Borrowed(opts);
         }
         let mut owned = opts.clone();
-        owned.extensions.push(tabs.into());
+        owned.extensions.push(super::WriterExtension::Standard(
+            super::StandardExtension::Tabs,
+        ));
         std::borrow::Cow::Owned(owned)
     }
 
@@ -135,7 +137,7 @@ impl Carve {
         };
         let settings = crate::write::Settings {
             align_tables: opts.align_tables,
-            extensions: opts.extensions.clone(),
+            extensions: opts.extensions.iter().map(ToString::to_string).collect(),
             layout: None,
             source: valid.then(|| input.text().to_string()),
             scope: None,
@@ -163,12 +165,19 @@ impl Carve {
         writer::check_extensions(&opts.extensions)?;
         let mut host = self.clone();
         for name in &opts.extensions {
-            if !format_has_extension(&host, name) {
-                host.enable_standard(name, super::StandardOptions::new())?;
+            if !format_has_extension(&host, name.as_str()) {
+                host.enable_standard(name.as_str(), super::StandardOptions::new())?;
             }
         }
-        if self.standard.tabs && !opts.extensions.iter().any(|name| name == "carve.tabs") {
-            opts.extensions.push("carve.tabs".into());
+        if self.standard.tabs
+            && !opts
+                .extensions
+                .iter()
+                .any(|name| name.as_str() == "carve.tabs")
+        {
+            opts.extensions.push(super::WriterExtension::Standard(
+                super::StandardExtension::Tabs,
+            ));
         }
         Ok((host, opts))
     }

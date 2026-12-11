@@ -304,7 +304,11 @@ fn lint_options(
     let mut lint_opts = LintOptions::default();
     lint_opts.includes.clone_from(&opts.includes);
     lint_opts.heading_ids = opts.heading_ids;
-    lint_opts.extensions.clone_from(&standard.names);
+    lint_opts.extensions = standard
+        .names
+        .iter()
+        .map(|name| name.parse().map_err(api_fail))
+        .collect::<Result<_, _>>()?;
     if let Some(rules) = value(args, "rules") {
         lint_opts.rules = rule_states(rules)?;
     }

@@ -18,7 +18,10 @@ fn formatted(
     let mut settings = FormatOptions::default();
     settings.align_tables = bool_value(args, "align-tables", false);
     settings.normalize = bool_value(args, "normalize", false);
-    settings.extensions = extensions.to_vec();
+    settings.extensions = extensions
+        .iter()
+        .map(|name| name.parse().map_err(api_fail))
+        .collect::<Result<_, _>>()?;
     let before = if bool_value(args, "from-ast", false) {
         strict_text(path, bytes)?.to_string()
     } else {

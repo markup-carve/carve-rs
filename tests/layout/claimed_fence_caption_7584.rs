@@ -246,7 +246,11 @@ fn format_uses_an_already_registered_claiming_extension() {
         .unwrap();
     let options = {
         let mut value = carve::api::FormatOptions::default();
-        value.extensions = vec!["carve.fencedRender.mermaid".into()];
+        value.extensions = vec![
+            "carve.fencedRender.mermaid"
+                .parse()
+                .expect("catalog extension"),
+        ];
         value
     };
     assert_eq!(carve.format(MERMAID, &options).unwrap(), MERMAID);

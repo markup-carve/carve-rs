@@ -33,7 +33,10 @@ fn locale(name: &str) -> SmartQuotesOptions {
 fn lint_codes(source: &str, extensions: &[&str]) -> Vec<String> {
     let opts = {
         let mut value = LintOptions::default();
-        value.extensions = extensions.iter().map(|e| (*e).to_string()).collect();
+        value.extensions = extensions
+            .iter()
+            .map(|e| e.parse().expect("catalog extension"))
+            .collect();
         value
     };
     api::lint(source, &opts)

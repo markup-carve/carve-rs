@@ -483,7 +483,9 @@ fn source_patch_preserves_unedited_blocks_and_table_rows() {
 fn format_source_patch_fingerprints_the_enabled_extension_tree() {
     let source = ":::: tabs\n::: tab \"A\"\nx\n:::\n::::\n";
     let mut options = api::FormatOptions::default();
-    options.extensions.push("carve.tabs".into());
+    options
+        .extensions
+        .push("carve.tabs".parse().expect("catalog extension"));
     let result = api::format_source_patch(source.as_bytes(), &options).unwrap();
     let SourcePatchResult::Ready { patch, .. } = result else {
         panic!("tabs formatter patch: {result:?}")

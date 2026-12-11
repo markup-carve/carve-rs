@@ -154,6 +154,8 @@ pub use import::{
 pub use info::{
     NODE_TYPES, NodeTypes, Position, SPEC_VERSION, SpecVersion, VERSION, heading_id, position_of,
 };
+mod lint_extension;
+pub use lint_extension::LintExtension;
 pub use merge::{MergeConflict, MergeConflictReason, MergeResult, merge_tree};
 pub use migrate::{MigrateOptions, MigrationResult, TreeEnvelope, migrate_tree};
 pub use node_type::NodeType;
