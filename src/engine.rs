@@ -1032,7 +1032,8 @@ pub(crate) fn render_parts(
     diags: &mut Vec<diagnostic::Diagnostic>,
     details: &mut RenderDetails,
 ) -> Result<(String, Vec<&'static str>), RenderError> {
-    let (possible_snippet, possible_include) = possible_brace_uses(input);
+    let (possible_snippet, possible_include) =
+        possible_brace_uses(input, opts.includes.is_some());
     if !(opts.includes.is_some() && possible_include)
         && opts.code_block_renderer.is_none()
         && opts.social_resolvers.is_none()
@@ -1061,15 +1062,33 @@ pub(crate) fn render_parts(
 }
 
 /// A brace opener can name a snippet use or ask the host to resolve a file.
-fn possible_brace_uses(input: &str) -> (bool, bool) {
+fn possible_brace_uses(input: &str, include_enabled: bool) -> (bool, bool) {
+    let bytes = input.as_bytes();
+    let Some(first_brace) = memchr::memchr(b'{', bytes) else {
+        return (false, false);
+    };
+    let has_dollar = memchr::memchr(b'$', bytes).is_some();
+    if !has_dollar && !include_enabled {
+        return (false, false);
+    }
     let mut snippet = false;
     let mut include = false;
-    for (index, _) in input.match_indices("{{") {
-        let tail = input[index + 2..].trim_start_matches([' ', '\t']);
-        if tail.starts_with('$') {
+    let mut at = first_brace;
+    while let Some(found) = bytes.get(at..).and_then(|rest| memchr::memchr(b'{', rest)) {
+        let index = at + found;
+        at = index + 1;
+        if bytes.get(at) != Some(&b'{') {
+            continue;
+        }
+        at += 1;
+        let tail = input[at..].trim_start_matches([' ', '\t']);
+        if has_dollar && tail.starts_with('$') {
             snippet = true;
         } else {
             include = true;
+        }
+        if (snippet || !has_dollar) && (include || !include_enabled) {
+            break;
         }
     }
     (snippet, include)
