@@ -32,6 +32,11 @@ use crate::option_names::option_names;
 use crate::options::{HeadingIds, Profile, Social, SocialResolvers, UrlPolicy};
 use std::collections::HashMap;
 
+mod target_options;
+pub use target_options::{
+    AnsiExportOptions, CommonExportOptions, MarkdownExportOptions, PlainTextExportOptions,
+};
+
 /// The options every export reads.
 #[derive(Debug, Clone)]
 #[allow(clippy::struct_excessive_bools)] // independent export options
@@ -173,6 +178,18 @@ pub fn to_markdown(tree: &Tree, options: &ExportOptions) -> Result<Exported, Err
     export_to(Target::Markdown, tree, options)
 }
 
+/// Markdown export with target-specific options.
+///
+/// # Errors
+///
+/// As [`to_markdown`].
+pub fn to_markdown_with_options(
+    tree: &Tree,
+    options: &MarkdownExportOptions,
+) -> Result<Exported, Error> {
+    to_markdown(tree, &ExportOptions::from(options))
+}
+
 /// The plain text of a tree.
 ///
 /// # Errors
@@ -182,6 +199,18 @@ pub fn to_plain_text(tree: &Tree, options: &ExportOptions) -> Result<Exported, E
     export_to(Target::Plain, tree, options)
 }
 
+/// Plain-text export with target-specific options.
+///
+/// # Errors
+///
+/// As [`to_plain_text`].
+pub fn to_plain_text_with_options(
+    tree: &Tree,
+    options: &PlainTextExportOptions,
+) -> Result<Exported, Error> {
+    to_plain_text(tree, &ExportOptions::from(options))
+}
+
 /// The text of a tree styled with ANSI escape sequences for a terminal.
 ///
 /// # Errors
@@ -189,6 +218,15 @@ pub fn to_plain_text(tree: &Tree, options: &ExportOptions) -> Result<Exported, E
 /// As [`export_to`].
 pub fn to_ansi(tree: &Tree, options: &ExportOptions) -> Result<Exported, Error> {
     export_to(Target::Ansi, tree, options)
+}
+
+/// ANSI export with target-specific options.
+///
+/// # Errors
+///
+/// As [`to_ansi`].
+pub fn to_ansi_with_options(tree: &Tree, options: &AnsiExportOptions) -> Result<Exported, Error> {
+    to_ansi(tree, &ExportOptions::from(options))
 }
 
 /// Refuses an option the target does not read, or a value out of range.

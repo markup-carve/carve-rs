@@ -37,6 +37,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build/slot_codegen.rs");
     for file in [
         "build/names.rs",
+        "build/api_enums.rs",
         "build/ast_fields.rs",
         "build/ast_generated.rs",
         "build/ast_slots.rs",
@@ -56,6 +57,14 @@ fn main() {
     write(&out.join("ast_view_gen.rs"), &view);
     write(&out.join("tables_gen.rs"), &gen_tables(&dir));
     write(&out.join("package_info_gen.rs"), &gen_package_info(&dir));
+    write(
+        &out.join("node_type_gen.rs"),
+        &gen_node_types(&load(&dir, "ast-schema.json")),
+    );
+    write(
+        &out.join("standard_extension_gen.rs"),
+        &gen_standard_extensions(&load(&dir, "extensions.json")),
+    );
     // The lint data as Rust constants, so a `carve lint` call parses no catalog or rule it does not reach (carve#6487).
     write(
         &out.join("lint_catalog_gen.rs"),
@@ -153,28 +162,9 @@ fn gen_lint_model(model: &Value) -> String {
     out
 }
 
-/// `SPEC_COMMIT` and `NODE_TYPES` of the public library, from the pinned commit
-/// and the children of `document` and `paragraph` in the tree schema.
-fn gen_package_info(dir: &Path) -> String {
-    let commit = fs::read_to_string(dir.join("SOURCE_COMMIT")).unwrap_or_default();
-    let schema = load(dir, "ast-schema.json");
-    let types = |node: &str| -> String {
-        schema["$defs"][node]["properties"]["children"]["items"]["oneOf"]
-            .as_array()
-            .unwrap_or_else(|| panic!("ast-schema.json: no children of {node}"))
-            .iter()
-            .filter_map(|e| e["$ref"].as_str()?.rsplit('/').next())
-            .map(|t| format!("{t:?}"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    format!(
-        "pub(crate) const SPEC_COMMIT: &str = {:?};\npub(crate) const BLOCK_TYPES: &[&str] = &[{}];\npub(crate) const INLINE_TYPES: &[&str] = &[{}];\n",
-        commit.trim(),
-        types("document"),
-        types("paragraph"),
-    )
-}
+#[path = "build/api_enums.rs"]
+mod api_enums;
+use api_enums::{gen_node_types, gen_package_info, gen_standard_extensions};
 
 fn load(dir: &Path, name: &str) -> Value {
     let text = fs::read_to_string(dir.join(name)).unwrap_or_else(|e| panic!("read {name}: {e}"));

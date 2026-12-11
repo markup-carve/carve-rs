@@ -1,0 +1,176 @@
+//! Input-format-specific options at the public import boundary.
+
+use super::{ImportAdapter, ImportOptions, MarkdownDialect};
+use crate::api::{DiagnosticCode, ImportFormat};
+use crate::labels::Labels;
+use std::borrow::Cow;
+
+impl<'a> From<&'a ImportOptions> for Cow<'a, ImportOptions> {
+    fn from(options: &'a ImportOptions) -> Self {
+        Self::Borrowed(options)
+    }
+}
+
+impl<'a> From<&'a mut ImportOptions> for Cow<'a, ImportOptions> {
+    fn from(options: &'a mut ImportOptions) -> Self {
+        Self::Borrowed(options)
+    }
+}
+
+/// Settings every importer reads.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct CommonImportOptions {
+    /// Refuses a lossy import.
+    pub strict_losses: bool,
+    /// Loss codes omitted from the report.
+    pub allow_losses: Vec<DiagnosticCode>,
+    /// Maximum loss entries retained.
+    pub max_losses: usize,
+}
+
+impl Default for CommonImportOptions {
+    fn default() -> Self {
+        Self {
+            strict_losses: false,
+            allow_losses: Vec::new(),
+            max_losses: ImportOptions::default().max_losses,
+        }
+    }
+}
+
+impl CommonImportOptions {
+    fn into_flat(self, from: ImportFormat) -> ImportOptions {
+        ImportOptions {
+            from,
+            strict_losses: self.strict_losses,
+            allow_losses: self.allow_losses,
+            max_losses: self.max_losses,
+            ..ImportOptions::default()
+        }
+    }
+}
+
+/// Options read by the HTML importer.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct HtmlImportOptions {
+    /// Shared import settings.
+    pub common: CommonImportOptions,
+    /// Preserve comments and raw elements.
+    pub raw_html: bool,
+    /// Editor adapter.
+    pub adapter: ImportAdapter,
+    /// Import block-valued tables as list tables.
+    pub list_table: bool,
+    /// Labels used to render the HTML.
+    pub labels: Option<Labels>,
+    /// Maximum HTML node count.
+    pub max_nodes: Option<usize>,
+    /// Maximum HTML element depth.
+    pub max_depth: Option<usize>,
+}
+
+impl From<&HtmlImportOptions> for ImportOptions {
+    fn from(options: &HtmlImportOptions) -> Self {
+        let mut flat = options.common.clone().into_flat(ImportFormat::Html);
+        flat.raw_html = options.raw_html;
+        flat.adapter = options.adapter;
+        flat.list_table = options.list_table;
+        flat.labels.clone_from(&options.labels);
+        flat.max_nodes = options.max_nodes;
+        flat.max_depth = options.max_depth;
+        flat
+    }
+}
+
+/// Options read by the Markdown importer.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct MarkdownImportOptions {
+    /// Shared import settings.
+    pub common: CommonImportOptions,
+    /// Read dollar-delimited math.
+    pub math: bool,
+    /// Dialect switches.
+    pub dialect: MarkdownDialect,
+    /// Published heading IDs in document order.
+    pub preserve_heading_ids: Option<Vec<String>>,
+}
+
+impl MarkdownImportOptions {
+    fn flat_for(&self, from: ImportFormat) -> ImportOptions {
+        let mut flat = self.common.clone().into_flat(from);
+        flat.math = self.math;
+        flat.dialect = self.dialect;
+        flat.preserve_heading_ids
+            .clone_from(&self.preserve_heading_ids);
+        flat
+    }
+}
+
+impl From<&MarkdownImportOptions> for ImportOptions {
+    fn from(options: &MarkdownImportOptions) -> Self {
+        options.flat_for(ImportFormat::Markdown)
+    }
+}
+
+/// Options read by the GFM importer.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct GfmImportOptions {
+    /// Markdown-family settings.
+    pub markdown: MarkdownImportOptions,
+}
+
+impl From<&GfmImportOptions> for ImportOptions {
+    fn from(options: &GfmImportOptions) -> Self {
+        options.markdown.flat_for(ImportFormat::Gfm)
+    }
+}
+
+/// Options read by the Djot importer.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct DjotImportOptions {
+    /// Shared import settings.
+    pub common: CommonImportOptions,
+}
+
+impl From<&DjotImportOptions> for ImportOptions {
+    fn from(options: &DjotImportOptions) -> Self {
+        options.common.clone().into_flat(ImportFormat::Djot)
+    }
+}
+
+/// Options read by the `BBCode` importer.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct BbcodeImportOptions {
+    /// Shared import settings.
+    pub common: CommonImportOptions,
+}
+
+impl From<&BbcodeImportOptions> for ImportOptions {
+    fn from(options: &BbcodeImportOptions) -> Self {
+        options.common.clone().into_flat(ImportFormat::Bbcode)
+    }
+}
+
+macro_rules! import_option_cow {
+    ($($kind:ty),+ $(,)?) => {
+        $(impl<'a> From<$kind> for Cow<'a, ImportOptions> {
+            fn from(options: $kind) -> Self {
+                Self::Owned(ImportOptions::from(&options))
+            }
+        })+
+    };
+}
+
+import_option_cow!(
+    HtmlImportOptions,
+    MarkdownImportOptions,
+    GfmImportOptions,
+    DjotImportOptions,
+    BbcodeImportOptions
+);

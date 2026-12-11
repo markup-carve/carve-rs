@@ -26,6 +26,7 @@ mod nodes;
 mod pairs;
 mod plus;
 mod semantic_names;
+mod typed_extensions;
 // The command line (fs feature) and the conformance tests call it.
 #[cfg(any(test, carve_internal, feature = "fs"))]
 #[doc(hidden)]
@@ -63,7 +64,6 @@ pub enum RuleSetting {
 }
 
 option_names!(RuleSetting, "rules", On => "on", Off => "off");
-
 
 /// A platform of [`LintOptions::platforms`], a value of `platforms` in
 /// `data/options.json` (C2-W-109).

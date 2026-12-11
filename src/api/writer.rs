@@ -22,6 +22,25 @@ pub struct WriteOptions {
 }
 
 impl WriteOptions {
+    /// Sets standard bundles and writer child extensions by their variants.
+    #[must_use]
+    pub fn with_writer_extensions(
+        mut self,
+        names: impl IntoIterator<Item = super::WriterExtension>,
+    ) -> Self {
+        self.extensions = names.into_iter().map(|name| name.to_string()).collect();
+        self
+    }
+
+    /// The variants of the configured writer extensions.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Option`] for an unrecognized name supplied through the string field.
+    pub fn writer_extensions(&self) -> Result<Vec<super::WriterExtension>, Error> {
+        self.extensions.iter().map(|name| name.parse()).collect()
+    }
+
     pub(crate) fn is_default(&self) -> bool {
         !self.align_tables && self.extensions.is_empty() && self.layout.is_none()
     }
@@ -45,6 +64,25 @@ pub struct FormatOptions {
 }
 
 impl FormatOptions {
+    /// Sets standard bundles and formatter child extensions by their variants.
+    #[must_use]
+    pub fn with_writer_extensions(
+        mut self,
+        names: impl IntoIterator<Item = super::WriterExtension>,
+    ) -> Self {
+        self.extensions = names.into_iter().map(|name| name.to_string()).collect();
+        self
+    }
+
+    /// The variants of the configured formatter extensions.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Option`] for an unrecognized name supplied through the string field.
+    pub fn writer_extensions(&self) -> Result<Vec<super::WriterExtension>, Error> {
+        self.extensions.iter().map(|name| name.parse()).collect()
+    }
+
     pub(crate) fn parse_options(&self) -> crate::options::ParseOptions {
         crate::options::ParseOptions {
             heading_ids: self.heading_ids,

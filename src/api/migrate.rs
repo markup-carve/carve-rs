@@ -1191,7 +1191,7 @@ fn migrate_v3(
     let tree = read(&document, wrapped.as_ref())?;
     Ok(MigrationResult {
         tree,
-        envelope: wrapped.map(|json| TreeEnvelope::new(json.to_string())),
+        envelope: wrapped.as_ref().map(TreeEnvelope::new).transpose()?,
         diagnostics: Vec::new(),
         layout: migration_layout(opts.source.as_deref(), Vec::new())?,
     })
@@ -1233,7 +1233,7 @@ fn migrate_v2(
     let tree = read(document_ref, wrapped.as_ref())?;
     Ok(MigrationResult {
         tree,
-        envelope: wrapped.map(|json| TreeEnvelope::new(json.to_string())),
+        envelope: wrapped.as_ref().map(TreeEnvelope::new).transpose()?,
         diagnostics: state.diagnostics,
         layout: migration_layout(opts.source.as_deref(), Vec::new())?,
     })
@@ -1279,7 +1279,7 @@ fn migrate_legacy(
     let tree = read(document_ref, wrapped.as_ref())?;
     Ok(MigrationResult {
         tree,
-        envelope: wrapped.map(|json| TreeEnvelope::new(json.to_string())),
+        envelope: wrapped.as_ref().map(TreeEnvelope::new).transpose()?,
         diagnostics: state.diagnostics,
         layout: migration_layout(opts.source.as_deref(), entries)?,
     })

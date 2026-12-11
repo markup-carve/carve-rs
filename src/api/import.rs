@@ -11,6 +11,7 @@ mod djot_keys;
 mod fragments;
 pub(super) mod heading_ids;
 mod options;
+mod target_options;
 #[cfg(any(carve_internal, feature = "fs"))]
 pub use directory::try_migrate_markdown_for_directory;
 #[cfg(carve_internal)]
@@ -18,6 +19,10 @@ pub use directory::try_migrate_markdown_for_directory_with_destinations;
 use options::djot_line_ends;
 pub use options::{Abbreviations, ImportAdapter, ImportOptions, MarkdownDialect};
 pub(crate) use options::{ImportBudget, LossOptions};
+pub use target_options::{
+    BbcodeImportOptions, CommonImportOptions, DjotImportOptions, GfmImportOptions,
+    HtmlImportOptions, MarkdownImportOptions,
+};
 
 /// The imported tree, its canonical Carve source, and the record of the
 /// importer followed by that of the writer (C2-M-001, C2-T-005).
@@ -161,8 +166,12 @@ fn check_call(
 /// # Errors
 ///
 /// As [`super::Carve::import_document`].
-pub fn import_document(input: &str, opts: &ImportOptions) -> Result<Imported, Error> {
-    super::Carve::default().import_document(input, opts)
+pub fn import_document<'a>(
+    input: &str,
+    opts: impl Into<std::borrow::Cow<'a, ImportOptions>>,
+) -> Result<Imported, Error> {
+    let owned = opts.into();
+    super::Carve::default().import_document(input, owned.as_ref())
 }
 
 impl super::Carve {
@@ -178,7 +187,13 @@ impl super::Carve {
     /// or `max_depth`; [`Error::Render`] for an importer or writer
     /// loss under `strict_losses` (C2-M-082, C2-T-034); [`Error::Write`] for a
     /// writer loss without it.
-    pub fn import_document(&self, input: &str, opts: &ImportOptions) -> Result<Imported, Error> {
+    pub fn import_document<'a>(
+        &self,
+        input: &str,
+        opts: impl Into<std::borrow::Cow<'a, ImportOptions>>,
+    ) -> Result<Imported, Error> {
+        let owned = opts.into();
+        let opts = owned.as_ref();
         let limits = opts.limits();
         if opts.preserve_heading_ids.is_some()
             && !matches!(

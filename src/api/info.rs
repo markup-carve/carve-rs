@@ -36,6 +36,18 @@ pub struct NodeTypes {
     pub inline: &'static [&'static str],
 }
 
+impl NodeTypes {
+    /// Block kinds as schema-generated enum values.
+    pub fn block_kinds(&self) -> impl Iterator<Item = super::NodeType> + '_ {
+        self.block.iter().filter_map(|name| name.parse().ok())
+    }
+
+    /// Inline kinds as schema-generated enum values.
+    pub fn inline_kinds(&self) -> impl Iterator<Item = super::NodeType> + '_ {
+        self.inline.iter().filter_map(|name| name.parse().ok())
+    }
+}
+
 /// The node types of the pinned `data/ast-schema.json`.
 pub const NODE_TYPES: NodeTypes = NodeTypes {
     block: BLOCK_TYPES,
