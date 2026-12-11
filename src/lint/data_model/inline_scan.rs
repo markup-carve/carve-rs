@@ -21,6 +21,9 @@ impl<'a> Records<'a> {
                 }
             }
         }
+        for ranges in &mut masks {
+            ranges.sort_unstable();
+        }
         masks
     }
 

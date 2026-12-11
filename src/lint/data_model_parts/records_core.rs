@@ -358,13 +358,19 @@ impl<'a> Records<'a> {
                 let scan_text = self.attribute_scan_text(index);
                 let bytes = scan_text.as_bytes();
                 let ranges = &value_masks[index];
+                let mut mask_index = 0;
+                let mut mask_end = 0;
                 let mut at = 0;
                 while at < bytes.len() {
-                    if matches!(bytes[at], b'\\' | b'[' | b']')
-                        && ranges.iter().any(|&(from, to)| from <= at && at < to)
-                    {
-                        at += 1;
-                        continue;
+                    if matches!(bytes[at], b'\\' | b'[' | b']') {
+                        while ranges.get(mask_index).is_some_and(|&(from, _)| from <= at) {
+                            mask_end = mask_end.max(ranges[mask_index].1);
+                            mask_index += 1;
+                        }
+                        if at < mask_end {
+                            at += 1;
+                            continue;
+                        }
                     }
                     match bytes[at] {
                         b'\\' => at += 1,
