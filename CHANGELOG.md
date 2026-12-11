@@ -16,7 +16,7 @@ which the published crate does not carry.
 - `IncrementalParse` exposes its parsed tree as `.tree` instead of `.document`, matching the other public parse and import results (markup-carve/carve#7801).
 - The diagnostic record fields `Entry::code`, `Entry::severity`, `Entry::channel`, `Assessment::fidelity` and `Assessment::confidence` are enums; read them with `.as_str()` or match the enum. JSON output is unchanged (#5472, #5476, #5481).
 - The engine modules behind `carve::api` are private; import from `carve::api` and `carve::api::ast` instead of the crate root (#5505).
-- Each stage takes its own options: `FormatOptions` for `format`, `WriteOptions` for supplied trees, `Options` for HTML and `ExportOptions` for export targets. A value from the wrong stage returns `Error::Option` (#5485).
+- Each stage takes its own options: `FormatOptions` for `format`, `WriteOptions` for supplied trees, `RenderOptions` for HTML and `ExportOptions` for export targets. A value from the wrong stage returns `Error::Option` (#5485).
 - Extension renderers, code-block callbacks and the `RenderContext` helpers take typed AST nodes instead of `serde_json::Value`, and `api::render_view` returns `api::RenderView` (#5474, #5486, #5499).
 - `migrate_tree` takes `MigrateOptions` and returns `Migrated`, the `import_document_with*` variants fold into `ImportOptions`, and `IncrementalParseError` is an enum (#5480, #5492).
 - A lone `+` at column 0 under a list item or quote, or `- +`, now attaches the next block; write `\+` for a literal plus. `carve lint` reports `plus-attach` and `carve fix` writes the plus-free form (#5498).
@@ -25,10 +25,17 @@ which the published crate does not carry.
 - AST trees and envelopes use version 3.0, with host identity in each node's core `id` field; AST 2.x and retired identity declarations are refused (#5606).
 - `carve import` writes the nearest source and exits 0 when source cannot spell a field or node, reporting each loss; pass `--strict-losses` to keep failing the file (markup-carve/carve#7524).
 
-`docs/migrating-from-0.1.md` shows the before and after code for each change.
+- `parse` takes `ParseOptions` and rendering takes `RenderOptions` instead of one shared `Options`; render labels are a typed `Labels` record, and the result types carry the carve-js names (`ParseResult`, `RenderResult`, `LintResult`, `MigrationResult`, `WriterResult`). `api::lint` takes a source only; lint a prepared document with `prepared.lint()` (markup-carve/carve#8042, #5830).
+- Source positions are `api::ByteRange` (`start_offset`, `end_offset`), replacing `api::Range` and `api::ast::Pos`, and diagnostic codes are kebab-case (markup-carve/carve#8042, #5828).
+- Include resolvers return `IncludeAnswer`, `include_region` takes `RegionOptions`, `SourcePatchDiagnostic::code` is a `RecordCode`, and `export::EXPORT_LOSS_CODES` lists `DiagnosticCode` values (#5831).
+- `TreeReadOptions::annotations` takes typed `AnnotationRanges`, and `JsonPatch` exposes typed patch operations instead of `serde_json::Value` (#5837, #5840).
+- Removed 0.2.0 names without an alias, among them `api::validate_layout`, `api::try_render_html_streaming` and `StreamOutcome`, the `*_with` tree calls, `api::lint_with_suppressed`, `api::ImportBudget` and `api::LossOptions`, and `Error::ExportCapped`, `Error::ImportDepthLimit` and `Error::status()`. `UPGRADING.md` lists every removed name with its replacement (#5838).
+
+`UPGRADING.md` has the before and after code for the 0.2.1 changes; `docs/migrating-from-0.1.md` covers the move from 0.1.
 
 ### Fixes
 
+- `carve fmt --output` no longer empties the source when the output path is a symlink or hard link to it (#5839).
 - Lint warns when a snippet use contributes to a generated heading id; `carve fix` pins a safe id and updates its references (#5452).
 - Keep the core inline span in a tabs fallback inside a claimed div (#5422).
 - Writer: loss reports for empty and adjacent caption content, the cost of direct writes, and a stable `fmt` for continued table cells that end in a hard break (#5463, #5466).
@@ -54,6 +61,7 @@ which the published crate does not carry.
 
 ### Improvements
 
+- `api::parse` no longer builds render label and URL policy defaults it does not use (#5843).
 - Render options: opt-in `xrefDisplay` cross-reference forms, `idPrefix` for every emitted id, and semantic `q` spans with `cite` precedence (#5456, #5462, #5467).
 - `api::render_view` and `carve ast --view render` expose the resolved tree with snippet origins (#5455).
 - Tree tooling: typed `merge_tree` and `carve merge`, version 2 source snapshots and patches, reversible tree patches, `api::render_diff`, declared host node identity, typed annotation ranges, and registered extension declarations on decode, validate and patch (#5458, #5459, #5469, #5483, #5491, #5527).
