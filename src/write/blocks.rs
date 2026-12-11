@@ -1235,11 +1235,7 @@ const OPEN_CONTAINERS: &[NodeKind] = &[
 /// Whether a comment-only line directly below `node` would be read into it.
 fn takes_line_below(w: &Writer<'_>, node: V<'_>) -> bool {
     let t = kind(node);
-    if matches!(
-        t,
-        NodeKind::Paragraph | NodeKind::Heading | NodeKind::DefinitionTerm | NodeKind::Table
-    ) || has_caption(node)
-    {
+    if matches!(t, NodeKind::Paragraph | NodeKind::Heading | NodeKind::Table) || has_caption(node) {
         return true;
     }
     if !LAZY_CONTAINERS.contains(&t) || is_fenced(w, node) {
@@ -1456,7 +1452,7 @@ fn blank_among_end_comments(w: &Writer<'_>, node: V<'_>) -> bool {
 /// Whether a column-0 line directly below `node` would be a lazy line of a block in it (C2-B-024).
 fn takes_lazy_line(w: &Writer<'_>, node: V<'_>) -> bool {
     match kind(node) {
-        NodeKind::Paragraph | NodeKind::DefinitionTerm => true,
+        NodeKind::Paragraph => true,
         _ if is_open_container(w, node)
             || (kind(node) == NodeKind::BlockQuote && !is_fenced(w, node)) =>
         {

@@ -20,6 +20,14 @@ fn opener_paragraph() -> Value {
     json!({"type": "paragraph", "children": [em, text("yaml"), sb, text("k: v"), sb, em]})
 }
 
+/// carve#6606, C2-B-069 and C2-W-154: a term takes no lazy line.
+#[test]
+fn typed_opener_paragraph_below_a_term_only_description_is_direct() {
+    let source = ":: t\n---l\n";
+    let r = formatted(source);
+    assert_eq!(r["ok"]["source"].as_str(), Some(source), "{r}");
+}
+
 /// carve#6397, C2-W-154: a footnote or description list that ends in a closed block takes the paragraph on the
 /// line directly below it, as a list does.
 #[test]
