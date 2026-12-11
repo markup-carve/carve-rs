@@ -43,7 +43,69 @@ pub fn call_with_includes(request: &str, includes: Includes) -> String {
     call_in(request, Some(includes))
 }
 
+/// `serde_json`'s default nesting bound; a request within it reads on the
+/// caller's thread.
+const SHALLOW_DEPTH: usize = 128;
+
+/// The tree reader's bound (C2-A-171) and the request members that hold a
+/// tree: `snapshot` then `tree` in `createSourcePatch`.
+const REQUEST_DEPTH: usize = crate::reader::JSON_DEPTH + 3;
+
 fn call_in(request: &str, includes: Option<Includes>) -> String {
+    let depth = json_depth(request.as_bytes(), REQUEST_DEPTH);
+    if depth > REQUEST_DEPTH {
+        let e = Error::option("request", "JSON request nesting exceeds the limit");
+        return json!({ "error": error_reply::encode(&e) }).to_string();
+    }
+    // Reading and dropping a `Value` recurse once per level.
+    if depth <= SHALLOW_DEPTH || cfg!(target_family = "wasm") {
+        return call_read(request, includes);
+    }
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(128 * 1024 * 1024)
+            .spawn_scoped(scope, || call_read(request, includes))
+            .ok()
+            .and_then(|t| t.join().ok())
+            .unwrap_or_else(|| {
+                let e = Error::option("request", "the call failed");
+                json!({ "error": error_reply::encode(&e) }).to_string()
+            })
+    })
+}
+
+/// The deepest nesting of JSON text, counted no further than `cap + 1`.
+fn json_depth(bytes: &[u8], cap: usize) -> usize {
+    let (mut depth, mut max, mut in_string, mut escaped) = (0usize, 0usize, false, false);
+    for &b in bytes {
+        if in_string {
+            match (escaped, b) {
+                (true, _) => escaped = false,
+                (false, b'\\') => escaped = true,
+                (false, b'"') => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_string = true,
+            b'[' | b'{' => {
+                depth += 1;
+                if depth > max {
+                    max = depth;
+                    if max > cap {
+                        break;
+                    }
+                }
+            }
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    max
+}
+
+fn call_read(request: &str, includes: Option<Includes>) -> String {
     let mut de = serde_json::Deserializer::from_str(request);
     // A tree in a request nests past serde_json's default limit of 128.
     de.disable_recursion_limit();
