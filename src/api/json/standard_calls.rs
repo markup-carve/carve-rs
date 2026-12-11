@@ -26,12 +26,8 @@ pub(super) fn format_call(
 }
 
 pub(super) fn tree_call(name: &str, req: &Value) -> Result<Value, Error> {
-    let annotations = req
-        .get("annotations")
-        .cloned()
-        .map(super::super::AnnotationRanges::from_value)
-        .transpose()?;
     if name == "decodeTree" {
+        let annotations = parse_annotations(req)?;
         let text = req
             .get("json")
             .and_then(Value::as_str)
@@ -47,6 +43,7 @@ pub(super) fn tree_call(name: &str, req: &Value) -> Result<Value, Error> {
     tree.set_file(req.get("file").and_then(Value::as_str).map(str::to_string));
     Ok(match name {
         "validateTree" => {
+            let annotations = parse_annotations(req)?;
             super::super::validate_tree(
                 &tree,
                 &super::super::TreeReadOptions {
@@ -60,6 +57,13 @@ pub(super) fn tree_call(name: &str, req: &Value) -> Result<Value, Error> {
         "encodeEnvelope" => json!({ "json": super::super::encode_envelope(&tree) }),
         _ => json!({ "dependencies": dependencies(&tree) }),
     })
+}
+
+fn parse_annotations(req: &Value) -> Result<Option<super::super::AnnotationRanges>, Error> {
+    req.get("annotations")
+        .cloned()
+        .map(super::super::AnnotationRanges::from_value)
+        .transpose()
 }
 
 pub(super) fn parse_call(

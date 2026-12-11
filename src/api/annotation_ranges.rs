@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 /// A point in a node's annotation text, measured in UTF-8 bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct AnnotationEndpoint {
     /// RFC 6901 path to the node.
     pub path: String,
@@ -14,9 +15,21 @@ pub struct AnnotationEndpoint {
     pub offset: u64,
 }
 
+impl AnnotationEndpoint {
+    /// An endpoint at `offset` bytes into the node at `path`.
+    #[must_use]
+    pub fn new(path: impl Into<String>, offset: u64) -> Self {
+        Self {
+            path: path.into(),
+            offset,
+        }
+    }
+}
+
 /// One named annotation range.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct AnnotationRange {
     /// Unique range identifier.
     pub id: String,
@@ -29,15 +42,35 @@ pub struct AnnotationRange {
     pub data: Option<BTreeMap<String, JsonPayload>>,
 }
 
+impl AnnotationRange {
+    /// A named range with no extension data.
+    #[must_use]
+    pub fn new(id: impl Into<String>, start: AnnotationEndpoint, end: AnnotationEndpoint) -> Self {
+        Self {
+            id: id.into(),
+            start,
+            end,
+            data: None,
+        }
+    }
+}
+
 /// The annotation sidecar supplied to a tree reader.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub struct AnnotationRanges {
     /// Ranges in source order.
     pub ranges: Vec<AnnotationRange>,
 }
 
 impl AnnotationRanges {
+    /// A sidecar with ranges in source order.
+    #[must_use]
+    pub fn new(ranges: Vec<AnnotationRange>) -> Self {
+        Self { ranges }
+    }
+
     /// Reads the JSON wire form, keeping the sidecar's schema errors.
     ///
     /// # Errors

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 /// It is distinct from the fixed shape of the surrounding record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
+#[non_exhaustive]
 pub struct JsonPayload(serde_json::Value);
 
 impl JsonPayload {

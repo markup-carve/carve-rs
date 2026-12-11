@@ -24,6 +24,7 @@ pub fn tree_fingerprint(tree: &Tree) -> String {
 /// A typed RFC 6902 operation. Paths are checked against the tree when applied.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum PatchOperation {
     /// Insert a value at a path.
     Add {
@@ -86,6 +87,7 @@ impl JsonPatch {
             .iter()
             .enumerate()
             .map(|(index, operation)| {
+                check_operation_shape(operation, index)?;
                 serde_json::from_value(operation.clone()).map_err(|error| {
                     refuse(
                         &format!("/{index}/op"),
@@ -144,6 +146,36 @@ impl JsonPatch {
     #[must_use]
     pub fn to_json(&self) -> String {
         self.wire.to_string()
+    }
+}
+
+fn check_operation_shape(operation: &Value, index: usize) -> Result<(), Error> {
+    let at = format!("/{index}");
+    let Some(entry) = operation.as_object() else {
+        return Err(refuse(&at, Why::InvalidOperation, "not an operation"));
+    };
+    pointer(entry.get("path"), &format!("{at}/path"))?;
+    match entry.get("op").and_then(Value::as_str) {
+        Some("add" | "replace" | "test") if !entry.contains_key("value") => Err(refuse(
+            &format!("{at}/value"),
+            Why::InvalidOperation,
+            "missing",
+        )),
+        Some("move" | "copy") => {
+            pointer(entry.get("from"), &format!("{at}/from"))?;
+            Ok(())
+        }
+        Some("add" | "remove" | "replace" | "test") => Ok(()),
+        _ => Err(refuse(
+            &format!("{at}/op"),
+            Why::InvalidOperation,
+            format!(
+                "unknown operation {}",
+                entry
+                    .get("op")
+                    .map_or_else(|| "undefined".into(), Value::to_string)
+            ),
+        )),
     }
 }
 

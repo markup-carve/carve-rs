@@ -6,20 +6,11 @@ use serde_json::json;
 
 #[test]
 fn typed_annotations_keep_the_c2_a_203_wire_form_and_reader_checks() {
-    let annotations = AnnotationRanges {
-        ranges: vec![AnnotationRange {
-            id: "note".into(),
-            start: AnnotationEndpoint {
-                path: "/children/0".into(),
-                offset: 0,
-            },
-            end: AnnotationEndpoint {
-                path: "/children/0".into(),
-                offset: 1,
-            },
-            data: None,
-        }],
-    };
+    let annotations = AnnotationRanges::new(vec![AnnotationRange::new(
+        "note",
+        AnnotationEndpoint::new("/children/0", 0),
+        AnnotationEndpoint::new("/children/0", 1),
+    )]);
     assert_eq!(
         annotations.to_value(),
         json!({"ranges":[{"id":"note","start":{"path":"/children/0","offset":0},
@@ -61,4 +52,43 @@ fn typed_patch_operations_keep_rfc_6902_json() {
         ])
     );
     assert_eq!(JsonPatch::from_json(&patch.to_json()).unwrap(), patch);
+}
+
+#[test]
+fn malformed_wire_patch_points_at_the_field() {
+    let missing = JsonPatch::from_value(json!([{"op":"add","path":"/data"}])).unwrap_err();
+    assert_eq!(missing.path(), Some("/0/value"));
+    let path = JsonPatch::from_value(json!([{"op":"remove","path":42}])).unwrap_err();
+    assert_eq!(path.path(), Some("/0/path"));
+}
+
+#[test]
+fn tree_calls_ignore_annotations_when_the_call_does_not_read_them() {
+    let tree = json!({"astVersion":"3.0","children":[],"type":"document"});
+    let response: serde_json::Value = serde_json::from_str(&api::json::call(
+        &json!({
+            "call":"encodeTree", "tree":tree, "annotations":{"ranges":42}
+        })
+        .to_string(),
+    ))
+    .unwrap();
+    assert!(response.get("ok").is_some(), "{response}");
+}
+
+#[test]
+fn reversible_patch_keeps_its_error_for_a_non_list() {
+    let response: serde_json::Value = serde_json::from_str(&api::json::call(
+        &json!({
+            "call":"applyReversibleTreePatch",
+            "tree":{"astVersion":"3.0","children":[],"type":"document"},
+            "direction":"forward",
+            "patch":{"version":2,"beforeFingerprint":"x","afterFingerprint":"y",
+                "forward":{},"inverse":[]}
+        })
+        .to_string(),
+    ))
+    .unwrap();
+    assert_eq!(response["error"]["name"], "CarveReversiblePatchError");
+    assert_eq!(response["error"]["path"], "/forward");
+    assert_eq!(response["error"]["reason"], "invalid-patch");
 }
