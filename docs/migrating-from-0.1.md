@@ -838,3 +838,7 @@ A stored 0.2.0 tree with empty `children` still decodes; its spoiler renders emp
 ### `render_tree` and byte input render like `render`
 
 `api::render_tree` and `Carve::render_tree` now flatten the included files of a parsed tree, as `render_tree_with_diagnostics` and `render` already did (carve-rs#5801). In 0.2.0 they wrote each include directive as paragraph text. `api::render` on bytes that are not valid UTF-8 now decodes them as `render_with_diagnostics` does and runs the whole pipeline, so snippet uses and includes expand (carve-rs#5802). In 0.2.0 that path left snippet uses empty.
+
+### Typed nested AST fields in 0.2.1
+
+The generated owned tree no longer exposes `serde_json::Value` for schema-defined metadata, direction, document extensions and resources, include options, or citation locators. Use `api::ast::Metadata`, `Dir`, `Resource`, `Stage`, `IncludeOptions`, `CitationLocator`, and `api::ExtensionDeclaration` when building or editing a document. Host-owned `data` and extension `props` remain open JSON. See `UPGRADING.md` for the field-by-field changes.

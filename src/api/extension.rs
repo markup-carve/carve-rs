@@ -11,7 +11,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 /// An extension declaration (C2-A-017).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct ExtensionDeclaration {
     /// The qualified name (C2-A-123).

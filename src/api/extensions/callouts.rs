@@ -207,7 +207,7 @@ impl EngineTransform for Transform {
             return;
         }
         bind_tree(&mut doc.children, 0);
-        doc.extensions = declared(doc.extensions.as_ref());
+        doc.extensions = declared_owned(doc.extensions.as_deref());
     }
 
     // The binding reads code text and paragraph shapes, no resolution result.
@@ -236,6 +236,15 @@ fn declared(extensions: Option<&Value>) -> Option<Value> {
         &[(CODE, json!([])), (LIST, json!(["lines"]))],
     );
     declarations.get_mut("extensions").cloned()
+}
+
+fn declared_owned(
+    extensions: Option<&[crate::api::ExtensionDeclaration]>,
+) -> Option<Vec<crate::api::ExtensionDeclaration>> {
+    let code = crate::api::ExtensionDeclaration::new(CODE, "1");
+    let mut list = crate::api::ExtensionDeclaration::new(LIST, "1");
+    list.slots.push("lines".into());
+    super::declarations::merge(&[code, list], extensions)
 }
 
 /// The binding of the transform on a tree in an arena: a node it rewrites

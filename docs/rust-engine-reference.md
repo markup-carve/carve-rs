@@ -543,3 +543,7 @@ Option types: `carve::Options::new()` and `Options::default()` become `api::Opti
 - Extension host: resolution still visits only the fallback of an extension node, where C2-X-032 asks for its slots when a renderer is registered, so `render_blocks` and `render_inlines` render a slot as a document of its own, without the references, notes and ids of the whole document. The claim ownership of C2-X-054 is not tracked.
 - Include resolver on WASI preview 1 and Windows: Rust has no stable identity of an open file there, so the resolver checks after the open that the target still canonicalizes to itself inside the root and has the type, length and modification time of the opened file.
 - The social option's host functions (`resolveMention`, `resolveTag`, `context`, C2-H-126) are `Options::social_resolvers`, a `SocialResolvers` beside the `Social` templates. A resolver gets a `SocialRequest { kind, name, context }` and returns `Option<String>`; `context` is a `serde_json::Value`. They have no JSON form.
+
+## Typed AST fields in 0.2.1
+
+`api::ast` exposes typed metadata, direction, document declarations, resources, stages, include options and citation locators. `Metadata` holds `Children` for inline and block slots; custom metadata fields use the recursive `MetadataValue` enum. `Dir` and `Stage` are closed enums. `Document::extensions` uses `api::ExtensionDeclaration`. The JSON boundary remains `api::decode_tree` and `api::encode_tree`; these calls retain the existing AST JSON form.
