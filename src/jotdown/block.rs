@@ -1290,6 +1290,7 @@ enum Kind<'s> {
     },
     Blockquote {
         lazy: Lazy,
+        marker_col: usize,
         /// Indented quote-looking lines reparsed as literal content of a rejected attribute.
         literal: Vec<usize>,
         lines_seen: usize,
@@ -1344,6 +1345,22 @@ impl Lazy {
 
     fn step(&mut self, content: &str) {
         self.step_at(content, 0);
+    }
+
+    /// A quote marker keeps an open fence in the quote even when the code
+    /// line is left of a nested list item's content column.
+    fn step_quoted(&mut self, content: &str, shifted: bool) {
+        if let Some(fence) = self.fence.filter(|_| shifted) {
+            self.para = None;
+            self.heading = false;
+            self.open = None;
+            if fence.closed_by(content) {
+                self.fence = None;
+                self.open = Some(fence.path);
+            }
+        } else {
+            self.step(content);
+        }
     }
 
     /// `base` is the column of `content` in the line the container measures.
@@ -1546,6 +1563,7 @@ impl<'s> IdentifiedBlock<'s> {
                     Some((
                         Kind::Blockquote {
                             lazy: Lazy::default(),
+                            marker_col: indent,
                             literal: Vec::new(),
                             lines_seen: 1,
                         },
@@ -1868,7 +1886,7 @@ impl<'s> Kind<'s> {
                 has_closing_fence: true,
                 ..
             } => false,
-            Self::Blockquote { lazy, literal, lines_seen } => {
+            Self::Blockquote { lazy, marker_col, literal, lines_seen } => {
                 let next = IdentifiedBlock::new(line);
                 let indented = line.starts_with([' ', '\t']);
                 if indented
@@ -1880,7 +1898,7 @@ impl<'s> Kind<'s> {
                 *lines_seen += 1;
                 match next.kind {
                     Self::Blockquote { .. } => {
-                        lazy.step(&line[next.span.end..]);
+                        lazy.step_quoted(&line[next.span.end..], next.span.start > *marker_col);
                         true
                     }
                     Self::Paragraph
