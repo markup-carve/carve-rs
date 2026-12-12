@@ -306,7 +306,7 @@ pub(super) struct LostImageLink {
     paragraph: Option<usize>,
 }
 
-pub(super) fn lost_image_link(node: &AstNode<'_>) -> Option<LostImageLink> {
+pub(super) fn lost_image_link<'a>(node: &'a AstNode<'a>) -> Option<LostImageLink> {
     let url = match &node.data.borrow().value {
         NodeValue::Link(link) => link.url.clone(),
         _ => return None,
