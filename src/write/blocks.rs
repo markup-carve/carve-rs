@@ -1456,7 +1456,7 @@ fn blank_among_end_comments(w: &Writer<'_>, node: V<'_>) -> bool {
 /// Whether a column-0 line directly below `node` would be a lazy line of a block in it (C2-B-024).
 fn takes_lazy_line(w: &Writer<'_>, node: V<'_>) -> bool {
     match kind(node) {
-        NodeKind::Paragraph | NodeKind::DefinitionTerm => true,
+        NodeKind::Paragraph => true,
         _ if is_open_container(w, node)
             || (kind(node) == NodeKind::BlockQuote && !is_fenced(w, node)) =>
         {
