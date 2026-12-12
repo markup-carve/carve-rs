@@ -274,7 +274,9 @@ impl Sink {
         let cdata_span = self.cdata_text_span(id, start);
         if let Some(n) = self.nodes.borrow_mut().get_mut(id) {
             if let Some((from, to)) = cdata_span {
-                n.span = Some(n.span.map_or((from, to), |(s, e)| (s.min(from), e.max(to))));
+                n.span = Some(n.span.map_or((from, to.max(end)), |(s, e)| {
+                    (s.min(from), e.max(to).max(end))
+                }));
                 self.t.char_cursor.set(end);
                 return;
             }
@@ -766,7 +768,15 @@ fn run(input: &str, tok: &Tokenizer<Located>, t: &Tracker) {
         if t.cdata_span.get().is_some_and(|(_, end)| at >= end) {
             t.cdata_span.set(None);
         }
-        if lt && t.cdata_span.get().is_none() && input[at..].starts_with("<![CDATA[") {
+        if lt
+            && t.cdata_span.get().is_none()
+            && t.tag_start.get().is_none()
+            && tok
+                .sink
+                .tb
+                .adjusted_current_node_present_but_not_in_html_namespace()
+            && input[at..].starts_with("<![CDATA[")
+        {
             let end = input[at..]
                 .find("]]>")
                 .map_or(input.len(), |close| at + close + 3);

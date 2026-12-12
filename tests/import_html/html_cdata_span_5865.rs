@@ -41,6 +41,32 @@ fn simple_and_unterminated_cdata_keep_the_opener() {
 }
 
 #[test]
+fn comment_marker_and_following_text_do_not_distort_cdata_range() {
+    for (input, start, end) in [
+        (
+            "<!-- <![CDATA[ --><math><![CDATA[ x  y ]]></math> ]]>",
+            24,
+            42,
+        ),
+        ("<math><![CDATA[x]]> \n</math>", 6, 21),
+    ] {
+        let result = import_document(input, &ImportOptions::default()).unwrap();
+        assert!(
+            result.diagnostics.iter().any(|entry| {
+                entry.foreign_type.as_deref() == Some("#text")
+                    && entry.code == "import-whitespace-normalized"
+                    && entry
+                        .range
+                        .as_ref()
+                        .is_some_and(|range| (range.start_offset, range.end_offset) == (start, end))
+            }),
+            "{input:?}: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
 fn cdata_text_ranges_across_1000_foreign_content_variants() {
     for depth in 0..10 {
         for leading in 0..10 {
