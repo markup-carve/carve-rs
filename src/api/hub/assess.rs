@@ -236,8 +236,8 @@ fn inline_kind(value: &NodeValue, text: &[u8], at: usize) -> Option<&'static str
 /// A `$$` block the hub rewrote as a fence, which micromark reads as text math in a paragraph.
 const MATH_BLOCK: &str = "mathBlock";
 
-/// A backslash inside angle brackets is text in GFM, even when a later email
-/// pass links part of that text.
+/// An escape inside an angle email is text in GFM, even when a later email
+/// pass links part of that text. URI autolinks are assessed separately.
 fn escaped_angle(text: &str, at: usize, escaped_keys: &[(&str, u8)]) -> bool {
     let Some(tail) = text.get(at..) else {
         return false;
