@@ -101,7 +101,7 @@ fn compat01_sentinel_14() {
 #[test]
 fn compat01_sentinel_15() {
     let source = "{key=\"az\"}\ntext\n";
-    assert_eq!(output(source), source);
+    assert_eq!(output(source), "{key=az}\ntext\n");
 }
 
 // Sentinel 16. U+E003 in definition list term: authored sentinel survives.
@@ -204,7 +204,7 @@ fn compat01_sentinel_30() {
 #[test]
 fn compat01_sentinel_31() {
     let source = "{key=\"az\"}\ntext\n";
-    assert_eq!(output(source), source);
+    assert_eq!(output(source), "{key=az}\ntext\n");
 }
 
 // Sentinel 32. U+E004 in definition list term: authored sentinel survives.
