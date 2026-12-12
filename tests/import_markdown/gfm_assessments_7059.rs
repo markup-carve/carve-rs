@@ -92,13 +92,13 @@ fn generated_setext_definition_positions_match_micromark() {
         let intervening = (i / 48) % 2 == 1;
         let mut input = lead.to_owned();
         for j in 0..count {
-            write!(&mut input, "{prefix}[k{i}_{j}]: /u{j}\n").expect("string write");
+            writeln!(&mut input, "{prefix}[k{i}_{j}]: /u{j}").expect("string write");
         }
         if blank {
             input.push('\n');
         }
         if intervening {
-            write!(&mut input, "{prefix}# separate\n").expect("string write");
+            writeln!(&mut input, "{prefix}# separate").expect("string write");
         }
         write!(
             &mut input,
