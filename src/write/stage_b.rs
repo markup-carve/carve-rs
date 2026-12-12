@@ -5,7 +5,7 @@ use super::node::{N, children, id, text};
 use super::state::Writer;
 use super::{
     GroupCertificate, GroupReads, Round, SavedGroup, blocks, compare_group, escape_kinds,
-    group_end, refuse_repair, report_unread, reset_lines,
+    group_end, group_source, reads_as, refuse_repair, report_unread, reset_lines,
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -207,7 +207,7 @@ impl<'t> StageB<'_, 't, '_> {
         if self.round.equal {
             return;
         }
-        if self.capped_bracket_candidate(&bare) {
+        if self.early_candidate(&bare) {
             return;
         }
         if self.first && initial_blank(self.w, self.group, &bare, self.round.last, start_losses) {
@@ -227,12 +227,44 @@ impl<'t> StageB<'_, 't, '_> {
         if self.round.equal {
             return;
         }
-        // A kind found in the complete candidate can repair a dependent closer
-        // that the same comparison also proposed to escape.
+        // A kind in the candidate can repair its dependent closer.
         if !verified.constructs.is_empty() {
             brackets::drop_behind_except_backticks(&mut verified);
         }
         self.fallback(&bare, &verified, &choices, original, original_losses);
+    }
+
+    fn early_candidate(&mut self, bare: &Check<'t>) -> bool {
+        self.capped_bracket_candidate(bare) || self.try_leading_blank()
+    }
+
+    /// C2-W-099: try a leading blank before escaping openers hidden by line 1.
+    fn try_leading_blank(&mut self) -> bool {
+        if !self.first
+            || self
+                .group
+                .first()
+                .is_none_or(|node| kind(node) != NodeKind::Paragraph)
+            || self.round.last.is_none_or(|doc| {
+                children(doc)
+                    .first()
+                    .is_none_or(|node| kind(node) == NodeKind::Paragraph)
+            })
+            || !may_parse(self.w, self.group, false)
+        {
+            return false;
+        }
+        let source = format!("\n{}", group_source(self.w, true));
+        let reads = GroupReads {
+            kept: self.round.chunks,
+            reads: self.round.reads,
+        };
+        if !reads.read(self.w, source, |w, parsed| reads_as(w, self.group, parsed)) {
+            return false;
+        }
+        self.w.blank_first = true;
+        self.round.equal = true;
+        true
     }
 
     fn prepare(&mut self, bare: &mut Check<'t>) -> Choices<'t> {
