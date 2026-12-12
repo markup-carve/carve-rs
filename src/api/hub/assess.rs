@@ -238,13 +238,15 @@ const MATH_BLOCK: &str = "mathBlock";
 
 /// A backslash inside angle brackets is text in GFM, even when a later email
 /// pass links part of that text.
-fn escaped_angle(text: &[u8], at: usize) -> bool {
-    let Some(tail) = text.get(at + 1..) else {
+fn escaped_angle(text: &str, at: usize, escaped_keys: &[(&str, u8)]) -> bool {
+    let Some(tail) = text.get(at..) else {
         return false;
     };
-    tail.iter()
-        .take_while(|&&byte| byte != b'>' && byte != b'\n')
-        .any(|&byte| byte == b'\\')
+    let span = tail
+        .get(..tail.find(['>', '\n']).unwrap_or(tail.len()))
+        .unwrap_or(tail);
+    span.as_bytes().iter().skip(1).any(|&byte| byte == b'\\')
+        || escaped_keys.iter().any(|(key, _)| span.contains(key))
 }
 
 /// The micromark token a comrak node stands for, and the destination it reads.
@@ -252,6 +254,7 @@ fn kind_of(
     value: &NodeValue,
     lines: &Lines<'_>,
     at: usize,
+    escaped_keys: &[(&str, u8)],
 ) -> Option<(&'static str, Option<Option<String>>)> {
     let text = lines.text.as_bytes();
     Some(match value {
@@ -259,7 +262,7 @@ fn kind_of(
         NodeValue::FootnoteReference(note) => ("gfmFootnoteCall", Some(Some(note.name.clone()))),
         NodeValue::Image(link) => ("image", Some(checked(&link.url))),
         NodeValue::Link(link) => {
-            if text.get(at) == Some(&b'<') && escaped_angle(text, at) {
+            if text.get(at) == Some(&b'<') && escaped_angle(lines.text, at, escaped_keys) {
                 return None;
             }
             let kind = match text.get(at) {
@@ -294,6 +297,7 @@ pub(super) fn collect<'a>(
     lines: &Lines<'_>,
     definitions: &[(usize, usize, String)],
     frontmatter: Option<&'static str>,
+    escaped_keys: &[(&str, u8)],
 ) -> Vec<Assessed> {
     let text = lines.text.as_bytes();
     let mut found: Vec<Found> = Vec::new();
@@ -306,7 +310,7 @@ pub(super) fn collect<'a>(
         if at >= text.len() {
             continue;
         }
-        let Some((kind, url)) = kind_of(&data.value, lines, at) else {
+        let Some((kind, url)) = kind_of(&data.value, lines, at, escaped_keys) else {
             continue;
         };
         let key = (pos.start.line, pos.start.column);
