@@ -582,8 +582,8 @@ fn verified_destinations(assessed: &[Assessed], tree: &Value) -> HashSet<usize> 
     let mut expected: HashMap<(String, String), usize> = HashMap::new();
     let keyed: Vec<Option<(String, String)>> = assessed
         .iter()
-        .map(|a| match (&a.url, node_of(a.kind), a.synthetic_lost) {
-            (Some(Some(url)), Some(node), false) => Some(destination_key(node, url)),
+        .map(|a| match (&a.url, node_of(a.kind)) {
+            (Some(Some(url)), Some(node)) => Some(destination_key(node, url)),
             _ => None,
         })
         .collect();
