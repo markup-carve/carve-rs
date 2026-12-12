@@ -1,15 +1,15 @@
 //! Stable identities for copies of positionless diff fragments.
 
-use super::{Error, Tree};
+use super::Tree;
 use crate::ast::owned::{ExtensionSlots, Node, Pos};
 
 /// A copied positionless tree needs an occurrence identity that survives a fragment copy.
-pub(super) fn stable_fragment_positions(mut tree: Tree) -> Result<(Tree, bool), Error> {
+pub(super) fn stable_fragment_positions(mut tree: Tree) -> (Tree, bool) {
     let children = &tree.document().children;
     if !children.iter().any(|node| has_numbered(node, 1))
         || !children.iter().any(|node| missing_position(node, 1))
     {
-        return Ok((tree, false));
+        return (tree, false);
     }
     tree.document.with_mut(|document| {
         let mut next = 0;
@@ -21,7 +21,7 @@ pub(super) fn stable_fragment_positions(mut tree: Tree) -> Result<(Tree, bool), 
         }
     });
     tree.json = std::sync::OnceLock::new();
-    Ok((tree, true))
+    (tree, true)
 }
 
 fn has_numbered(node: &Node, depth: usize) -> bool {

@@ -86,9 +86,9 @@ impl Carve {
         opts: &RenderOptions,
     ) -> Result<String, Error> {
         let (before_tree, old_internal_positions) =
-            stable_fragment_positions(expanded(before, opts)?)?;
+            stable_fragment_positions(expanded(before, opts)?);
         let (after_tree, next_internal_positions) =
-            stable_fragment_positions(expanded(after, opts)?)?;
+            stable_fragment_positions(expanded(after, opts)?);
         let mut old = super::deep_json(&super::encode_tree(&before_tree))
             .map_err(|e| Error::option("before", e.to_string()))?;
         let mut next = super::deep_json(&super::encode_tree(&after_tree))
