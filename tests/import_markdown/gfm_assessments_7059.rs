@@ -3,6 +3,7 @@
 //! as carve-js `import/test/gfm-01-port.test.ts` states them.
 
 use carve::api::{Carve, Entry, ImportFormat, ImportOptions};
+use std::fmt::Write as _;
 
 fn diagnostics(input: &str) -> (String, Vec<Entry>) {
     let imported = Carve::new()
@@ -65,11 +66,19 @@ fn setext_below_reference_definitions_uses_micromark_token_start() {
         ("[x]: /u\n# a\nbar\n===", 3),
     ];
     for (input, line) in cases {
-        let (_, entries) = diagnostics(input);
-        let heading = with_code(&entries, "markdown-setext-heading");
-        assert_eq!(heading.len(), 1, "{input:?}");
-        assert_eq!(fields(heading[0]).1, line, "{input:?}");
+        check_setext_line(input, line);
     }
+}
+
+fn check_setext_line(input: &str, expected: usize) {
+    let (_, entries) = diagnostics(input);
+    let heading = with_code(&entries, "markdown-setext-heading");
+    assert_eq!(heading.len(), 1, "{input:?}");
+    assert_eq!(fields(heading[0]).1, expected, "{input:?}");
+}
+
+#[test]
+fn generated_setext_definition_positions_match_micromark() {
     for i in 0..1000 {
         let count = 1 + i % 3;
         let blank = (i / 3) % 2 == 1;
@@ -83,17 +92,19 @@ fn setext_below_reference_definitions_uses_micromark_token_start() {
         let intervening = (i / 48) % 2 == 1;
         let mut input = lead.to_owned();
         for j in 0..count {
-            input.push_str(&format!("{prefix}[k{i}_{j}]: /u{j}\n"));
+            write!(&mut input, "{prefix}[k{i}_{j}]: /u{j}\n").expect("string write");
         }
         if blank {
             input.push('\n');
         }
         if intervening {
-            input.push_str(&format!("{prefix}# separate\n"));
+            write!(&mut input, "{prefix}# separate\n").expect("string write");
         }
-        input.push_str(&format!(
+        write!(
+            &mut input,
             "{prefix}heading {i}\n{prefix}{marker}\n{prefix}[k{i}_0]"
-        ));
+        )
+        .expect("string write");
         let expected = usize::from(!lead.is_empty()) * 2
             + if intervening {
                 count + usize::from(blank) + 2
@@ -102,10 +113,7 @@ fn setext_below_reference_definitions_uses_micromark_token_start() {
             } else {
                 1
             };
-        let (_, entries) = diagnostics(&input);
-        let heading = with_code(&entries, "markdown-setext-heading");
-        assert_eq!(heading.len(), 1, "{input:?}");
-        assert_eq!(fields(heading[0]).1, expected, "{input:?}");
+        check_setext_line(&input, expected);
     }
 }
 
