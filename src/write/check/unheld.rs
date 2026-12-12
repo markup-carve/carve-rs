@@ -42,8 +42,10 @@ pub(super) struct WrittenMap<'t> {
 pub(super) const MAP_DEPTH: usize = 64;
 
 mod children;
+mod lines;
 mod spellings;
 use children::{pair_flags, written_children};
+use lines::{content_lines, to_content};
 #[cfg(test)]
 pub(super) use spellings::map_written;
 use spellings::{end_spellings, find_spelled, record_spellings};
@@ -129,7 +131,15 @@ pub(super) fn report_unheld<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
     // The write of the content records the spellings the map takes, so no node is written twice.
     let saved = record_spellings(w, &kids, 0);
     let content = super::super::inline::write_content(w, &kids, c.flags);
-    let lines = content_lines(&source, start, &content);
+    let lines = content_lines(&source, start, &content).or_else(|| {
+        // An attribute line can hide an unheld code span. In that case the
+        // first parsed inline locates the content line behind the attribute.
+        if !c.inline_context.unheld_code {
+            return None;
+        }
+        let first = children(a).first().and_then(span).map_or(start, |(s, _)| s);
+        content_lines(&source, first, &content)
+    });
     let mut map = WrittenMap::default();
     if lines.is_some() {
         map_level(
@@ -161,53 +171,6 @@ pub(super) fn report_unheld<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
             super::match_nodes::record_unheld_capped(c, x.node, offset);
         }
     }
-}
-
-/// Each line of the written `content` of a paragraph behind the prefix its line of `source` holds, from the
-/// paragraph's `start`: (content offset, source offset). `None` where a line is not there.
-pub(super) fn content_lines(
-    source: &str,
-    start: usize,
-    content: &str,
-) -> Option<Vec<(usize, usize)>> {
-    let mut lines = Vec::new();
-    let mut line_start = source
-        .get(..start)
-        .and_then(|b| b.rfind('\n'))
-        .map_or(0, |p| p + 1);
-    let mut content_at = 0;
-    for part in content.split('\n') {
-        let line_end = source
-            .get(line_start..)
-            .and_then(|r| r.find('\n'))
-            .map_or(source.len(), |p| p + line_start);
-        let line = source.get(line_start..line_end)?;
-        let part_start = if line.ends_with(part) {
-            line_end - part.len()
-        } else {
-            // A table cell's content stops before the rest of its row.
-            let from = line_start.max(start);
-            if content_at != 0 || from > line_end {
-                return None;
-            }
-            from + source.get(from..line_end)?.find(part)?
-        };
-        lines.push((content_at, part_start));
-        content_at += part.len() + 1;
-        line_start = line_end + 1;
-    }
-    Some(lines)
-}
-
-/// The content offset of source offset `at`, where a line of [`content_lines`] holds it.
-pub(super) fn to_content(lines: &[(usize, usize)], content: &str, at: usize) -> Option<usize> {
-    let k = lines.partition_point(|&(_, s)| s <= at).checked_sub(1)?;
-    let &(c_at, s_at) = lines.get(k)?;
-    let next = lines
-        .get(k + 1)
-        .map_or(content.len(), |&(n, _)| n.saturating_sub(1));
-    let off = c_at + (at - s_at);
-    (off < next.max(c_at + 1)).then_some(off)
 }
 
 /// The tree text and value offset of the opener of the parse node `node`, where it opens at or behind `behind` on a
