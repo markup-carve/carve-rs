@@ -4,23 +4,15 @@ use super::{Sink, djot_note_slots};
 use crate::import::value::{Value, arr, obj};
 use std::collections::HashMap;
 
-pub(super) fn restore_djot_notes(children: &mut Vec<Value>, sink: &Sink) {
+pub(super) fn restore_djot_notes(children: &mut Vec<Value>, sink: &Sink) -> Vec<Option<String>> {
     if sink.djot_positions.is_empty() {
         comment_empty_djot_notes(children);
-        return;
+        return Vec::new();
     }
     let authored = djot_note_slots::take(children, &sink.djot_note_marker);
-    let mut flow = Vec::new();
-    let mut notes = Vec::new();
-    for node in std::mem::take(children) {
-        if node.get("type").and_then(Value::as_str) == Some("footnote") {
-            notes.push(Some(node));
-        } else {
-            flow.push(node);
-        }
-    }
+    let SplitNotes { flow, mut notes } = SplitNotes::take(children);
     let flow_len = flow.len();
-    let mut slots: Vec<Vec<Value>> = vec![Vec::new(); flow_len + 1];
+    let mut slots: Vec<Vec<(Value, String)>> = vec![Vec::new(); flow_len + 1];
     let mut last = HashMap::new();
     for (index, (label, _)) in sink.djot_positions.iter().enumerate() {
         last.insert(label.as_str(), index);
@@ -32,18 +24,8 @@ pub(super) fn restore_djot_notes(children: &mut Vec<Value>, sink: &Sink) {
         let Some(&ordinal) = sink.djot_numbers.get(label) else {
             continue;
         };
-        // The HTML renderer may emit a nested, unreferenced definition before
-        // its outer definition. Prefer its authored key over renderer order.
-        let by_key = notes.iter().position(|candidate| {
-            candidate
-                .as_ref()
-                .and_then(|note| note.get("key"))
-                .and_then(Value::as_str)
-                == Some(label.as_str())
-        });
-        if let Some(note) = notes
-            .get_mut(by_key.unwrap_or_else(|| ordinal.saturating_sub(1)))
-            .and_then(Option::take)
+        let note_index = note_index(&notes, label, ordinal);
+        if let Some(note) = notes.get_mut(note_index).and_then(Option::take)
             && let Some(slot) = slots.get_mut(
                 authored
                     .get(index)
@@ -53,20 +35,85 @@ pub(super) fn restore_djot_notes(children: &mut Vec<Value>, sink: &Sink) {
                     .min(flow_len),
             )
         {
-            slot.push(note);
+            slot.push((note, label.clone()));
         }
     }
-    let mut placed = Vec::with_capacity(flow_len + notes.len());
+    let mut placed = PlacedNotes::with_capacity(flow_len + notes.len());
     for (slot, node) in slots.iter_mut().zip(flow) {
-        placed.append(slot);
-        placed.push(node);
+        placed.append_slot(slot);
+        placed.children.push(node);
     }
-    placed.extend(notes.into_iter().flatten());
+    for note in notes.into_iter().flatten() {
+        placed.push_note(note, None);
+    }
     if let Some(slot) = slots.last_mut() {
-        placed.append(slot);
+        placed.append_slot(slot);
     }
-    *children = placed;
+    *children = placed.children;
     comment_empty_djot_notes(children);
+    placed.scopes
+}
+
+fn note_index(notes: &[Option<Value>], label: &str, ordinal: usize) -> usize {
+    // The renderer may emit a nested, unreferenced definition before its
+    // outer definition. Prefer its authored key over renderer order.
+    notes
+        .iter()
+        .position(|candidate| {
+            candidate
+                .as_ref()
+                .and_then(|note| note.get("key"))
+                .and_then(Value::as_str)
+                == Some(label)
+        })
+        .unwrap_or_else(|| ordinal.saturating_sub(1))
+}
+
+struct SplitNotes {
+    flow: Vec<Value>,
+    notes: Vec<Option<Value>>,
+}
+
+impl SplitNotes {
+    fn take(children: &mut Vec<Value>) -> Self {
+        let mut split = Self {
+            flow: Vec::new(),
+            notes: Vec::new(),
+        };
+        for node in std::mem::take(children) {
+            if node.get("type").and_then(Value::as_str) == Some("footnote") {
+                split.notes.push(Some(node));
+            } else {
+                split.flow.push(node);
+            }
+        }
+        split
+    }
+}
+
+struct PlacedNotes {
+    children: Vec<Value>,
+    scopes: Vec<Option<String>>,
+}
+
+impl PlacedNotes {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            children: Vec::with_capacity(capacity),
+            scopes: Vec::new(),
+        }
+    }
+
+    fn push_note(&mut self, note: Value, label: Option<String>) {
+        self.children.push(note);
+        self.scopes.push(label);
+    }
+
+    fn append_slot(&mut self, slot: &mut Vec<(Value, String)>) {
+        for (note, label) in slot.drain(..) {
+            self.push_note(note, Some(label));
+        }
+    }
 }
 
 pub(super) fn comment_empty_djot_notes(children: &mut [Value]) {
