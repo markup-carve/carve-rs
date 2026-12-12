@@ -1,5 +1,6 @@
 use carve::api::json::call;
 use carve::api::{self, RenderOptions};
+use carve::ast::SmartPunctuationKind;
 use carve::reader::read_tree_value;
 use serde_json::{Value, json};
 
@@ -107,4 +108,11 @@ fn long_arrow_keeps_its_kind_and_source_through_writer() {
         serde_json::from_str(&call(&json!({"call":"write","tree":tree}).to_string()))
             .expect("write response");
     assert_eq!(written["ok"]["output"], source);
+}
+
+#[test]
+fn new_arrow_kinds_keep_existing_public_discriminants_stable() {
+    assert_eq!(SmartPunctuationKind::LeftDoubleQuote as usize, 12);
+    assert_eq!(SmartPunctuationKind::EnDash as usize, 18);
+    assert_eq!(SmartPunctuationKind::LongRightwardsArrow as usize, 19);
 }
