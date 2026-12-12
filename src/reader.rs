@@ -18,6 +18,7 @@ mod declarations;
 mod identity;
 mod registered;
 mod schema;
+mod smart;
 pub(crate) use annotations::check_annotations;
 pub(crate) use annotations::validate_annotation_shape;
 use declarations::extension_names_with;
@@ -1054,7 +1055,7 @@ fn check_type(
                 "default autolink text equals href",
             ))
         }
-        Some("smart_punctuation") => check_glyph(value, path),
+        Some("smart_punctuation") => smart::check_glyph(value, path),
         Some("include") => check_range(value, path),
         Some("inline_extension" | "block_extension") => check_extension(value, path, declarations),
         _ => Ok(()),
@@ -1453,36 +1454,6 @@ fn check_rowspans(table: &Value, path: &str) -> Result<(), TreeError> {
                 }
             }
         }
-    }
-    Ok(())
-}
-
-fn check_glyph(node: &Value, path: &str) -> Result<(), TreeError> {
-    let kind = node["kind"].as_str().unwrap_or("");
-    let glyph = node["glyph"].as_str().unwrap_or("");
-    let expected = crate::tables::SMART_RUNS
-        .iter()
-        .find(|row| row.2 == kind)
-        .map(|row| (row.0, row.3))
-        .or_else(|| {
-            crate::tables::SMART_QUOTES
-                .iter()
-                .find(|row| row.0 == kind)
-                .map(|row| (row.1, row.2))
-        })
-        .or_else(|| {
-            crate::tables::SMART_DASHES
-                .iter()
-                .find(|row| row.0 == kind)
-                .map(|row| (row.1, row.2))
-        });
-    if expected
-        .is_none_or(|(source, expected_glyph)| node["source"] != source || glyph != expected_glyph)
-    {
-        return Err(reader(
-            path,
-            "smart punctuation source or glyph differs from its kind",
-        ));
     }
     Ok(())
 }

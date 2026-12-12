@@ -70,8 +70,7 @@
           "ticket-carve-7872-words",
           "ticket-carve-7876-strong-closer",
           "ticket-carve-7876-strong-slash",
-          "ticket-carve-7876-brace-strong",
-          "test-html-c0df670900"
+          "ticket-carve-7876-brace-strong"
         ]
       },
       "causes": [
@@ -347,7 +346,7 @@
           "fails": {
             "js": 0,
             "php": 0,
-            "rs": 1
+            "rs": 0
           }
         },
         {
@@ -904,7 +903,6 @@
           "ticket-carve-7475",
           "ticket-carve-7507-sibling",
           "ticket-carve-7573",
-          "ticket-carve-7827",
           "ticket-carve-js-6190",
           "ticket-carve-js-6356-0ce3f4ccf0",
           "ticket-carve-js-6356-19e754b42e",
@@ -936,10 +934,6 @@
           "test-djot-ccdc08f776",
           "test-djot-ffd3c002e7",
           "ticket-carve-7508",
-          "ticket-carve-7815-3a52bad6ca",
-          "ticket-carve-7815-46a26e0355",
-          "ticket-carve-7815-50b4547290",
-          "ticket-carve-7815-b2606f0f5a",
           "ticket-carve-7827",
           "ticket-carve-php-6504",
           "ticket-carve-php-6606-note-heading"
@@ -1843,7 +1837,7 @@
           "fails": {
             "js": 0,
             "php": 0,
-            "rs": 4
+            "rs": 0
           }
         },
         {
@@ -1961,7 +1955,7 @@
           ],
           "fails": {
             "js": 0,
-            "php": 2,
+            "php": 1,
             "rs": 1
           }
         },

@@ -253,7 +253,8 @@ fn find_smart(s: &str) -> usize {
 }
 
 fn starts_smart_slow(c: char) -> bool {
-    matches!(c, '-' | '"' | '\'') || tables::SMART_RUNS.iter().any(|r| r.1 && r.0.starts_with(c))
+    matches!(c, '-' | '=' | '<' | '"' | '\'')
+        || tables::SMART_RUNS.iter().any(|r| r.1 && r.0.starts_with(c))
 }
 
 /// Whether any replaced run begins outside ASCII.
@@ -293,6 +294,17 @@ fn run_at(
     next_flow: Option<char>,
 ) -> Option<(usize, Option<(&'static str, &'static str)>)> {
     let rest = t.get(p..v1)?;
+    if let Some(arrow) = arrow_run(rest) {
+        return Some((arrow.0, Some(arrow.1)));
+    }
+    // A plain equals run has no dash fallback. Consume it once instead of
+    // rescanning every suffix while looking for an arrow's closing `>`.
+    if rest.starts_with('=') {
+        let run = rest.bytes().take_while(|&b| b == b'=').count();
+        if run > 1 {
+            return Some((run, None));
+        }
+    }
     let mut best: Option<(usize, Option<(&'static str, &'static str)>)> = None;
     for &(src, replaced, kind, glyph) in tables::SMART_RUNS {
         // GAP INL-014: a run that is not replaced (`->`) takes no characters.
@@ -314,6 +326,50 @@ fn run_at(
         best = Some((src.len(), replaced.then_some((kind, glyph))));
     }
     best
+}
+
+/// C2-I-115: claim the entire uniform run before its hyphens become dashes.
+fn arrow_run(rest: &str) -> Option<(usize, (&'static str, &'static str))> {
+    let bytes = rest.as_bytes();
+    let left = bytes.first() == Some(&b'<');
+    let start = usize::from(left);
+    let marker = *bytes.get(start)?;
+    if marker != b'-' && marker != b'=' {
+        return None;
+    }
+    let run = bytes.get(start..)?.iter().take_while(|&&b| b == marker).count();
+    let end = start + run;
+    let right = bytes.get(end) == Some(&b'>');
+    let len = end + usize::from(right);
+    if (!left && !right) || len < 3 {
+        return None;
+    }
+    Some((len, arrow_kind(marker, left, right)?))
+}
+
+fn arrow_kind(marker: u8, left: bool, right: bool) -> Option<(&'static str, &'static str)> {
+    Some(match (marker, left, right) {
+        (b'-', true, true) => ("left_right_arrow", "↔"),
+        (b'-', true, false) => ("leftwards_arrow", "←"),
+        (b'-', false, true) => ("rightwards_arrow", "→"),
+        (b'=', true, true) => ("left_right_double_arrow", "⇔"),
+        (b'=', true, false) => ("leftwards_double_arrow", "⇐"),
+        (b'=', false, true) => ("rightwards_double_arrow", "⇒"),
+        _ => return None,
+    })
+}
+
+/// C2-A-098: arrow nodes store one canonical source per kind.
+pub(crate) fn canonical_arrow_source(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "rightwards_arrow" => "-->",
+        "leftwards_arrow" => "<--",
+        "left_right_arrow" => "<-->",
+        "rightwards_double_arrow" => "==>",
+        "leftwards_double_arrow" => "<==",
+        "left_right_double_arrow" => "<==>",
+        _ => return None,
+    })
 }
 
 /// C2-I-111: a hyphen run of two or more becomes dashes.
