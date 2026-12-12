@@ -121,3 +121,4 @@
 5878: changelog bookkeeping only; the final 0.2.1 catch-up.
 5555: release cut only; version bump and the 0.2.1 changelog heading.
 5879: spec pin bump to the carve 0.2.1 tag; no engine behavior changed.
+5881: changelog section regrouping only; no engine behavior changed.
