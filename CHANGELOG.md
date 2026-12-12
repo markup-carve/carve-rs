@@ -54,7 +54,6 @@ carve-rs 0.2.1 types the public API more strictly, brings back 0.1 features and 
 - Command line: `--version` prints `carve-rs VERSION`, `carve fix` refuses `--fix` and `--no-fix`, `--batch` is removed, and `carve region` errors use the category format. `carve::run_command_line` takes the arguments and returns an `ExitCode`, and the `profile` Cargo feature is renamed `unstable-profile` (#5655, #5665).
 - Lint entries come in source position order; entries from included files are no longer appended at the end (#5682).
 - `<=>` renders as literal text; 0.2.0 rendered `⇔`. Write `<==>` for `⇔` (markup-carve/carve#8096, #5876).
-- Smart punctuation has six new long-arrow kinds (`⟶`, `⟵`, `⟷`, `⟹`, `⟸`, `⟺`) in the public tree; code that matches every kind must handle them (markup-carve/carve#8096, #5876).
 
 `UPGRADING.md` has the before and after code for the 0.2.1 changes; `docs/migrating-from-0.1.md` covers the move from 0.1.
 
@@ -103,6 +102,7 @@ carve-rs 0.2.1 types the public API more strictly, brings back 0.1 features and 
 - Tree writes keep a multiline code span whole after an ordered-list marker, keep a leading paragraph that a frontmatter fence would shadow, and escape the backticks of a code span that crosses a link (markup-carve/carve#7991, markup-carve/carve#8090, markup-carve/carve#8091, #5874, #5875).
 ### Improvements
 
+- Smart punctuation has six new long-arrow kinds (`⟶`, `⟵`, `⟷`, `⟹`, `⟸`, `⟺`) in the public tree (markup-carve/carve#8096, #5876).
 - `api::parse` no longer builds render label and URL policy defaults it does not use (#5843).
 - Render options: opt-in `xrefDisplay` cross-reference forms, `idPrefix` for every emitted id, and semantic `q` spans with `cite` precedence (#5456, #5462, #5467).
 - `api::render_view` and `carve ast --view render` expose the resolved tree with snippet origins (#5455).
