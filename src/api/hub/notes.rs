@@ -245,11 +245,11 @@ pub(super) fn nested_same_label_source(
     if edits.is_empty() {
         return None;
     }
-    let mut repaired = input.to_owned();
+    let mut repaired = input.as_bytes().to_vec();
     for (from, to) in edits {
-        repaired.replace_range(from..to, &" ".repeat(to - from));
+        repaired.get_mut(from..to)?.fill(b' ');
     }
-    Some(repaired)
+    String::from_utf8(repaired).ok()
 }
 
 fn after_space(line: &str, at: usize) -> usize {
