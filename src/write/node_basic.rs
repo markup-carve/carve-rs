@@ -30,7 +30,7 @@ pub fn kind<'t>(n: impl Into<V<'t>>) -> NodeKind {
         V::Imp(_) => NodeKind::Unknown,
         V::Json(value) => NodeKind::from_name(
             crate::view::json_field(value, "type")
-                .and_then(serde_json::Value::as_str)
+                .and_then(|field| field.as_str())
                 .unwrap_or(""),
         ),
         _ => unknown_kind(n),
