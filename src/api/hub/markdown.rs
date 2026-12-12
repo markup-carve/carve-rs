@@ -114,7 +114,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     }
     dialect::read(&arena, root, read, sink, fences.as_mut());
     keep_alt_breaks(root);
-    gfm_directives::restore(&arena, root, read);
+    gfm_directives::restore(&arena, root, read, &sink.references.notes);
     let out = format_read(root, &options, gfm)?;
     let out = destinations.restore(&out);
     let out = repair

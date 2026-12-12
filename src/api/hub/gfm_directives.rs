@@ -1,6 +1,7 @@
 //! Carry GFM container directive names and attributes through comrak's HTML.
 
 use comrak::nodes::{AstNode, NodeHtmlBlock, NodeValue};
+use std::collections::HashMap;
 
 pub(super) fn has_named_opener(input: &str) -> bool {
     if !input.contains(":::") {
@@ -42,7 +43,7 @@ fn named_opener(line: &str) -> bool {
         .split_once(['{', '['])
         .map_or(info, |(name, _)| name)
         .trim_end_matches([' ', '\t']);
-    valid_name(name) && opening_tag(info).is_some()
+    valid_name(name) && opening_tag(info, &HashMap::new()).is_some()
 }
 
 fn content_line(mut line: &str) -> &str {
@@ -110,13 +111,22 @@ pub(super) fn loosen_spread_lists<'a>(root: &'a AstNode<'a>, options: &comrak::O
     }
 }
 
-pub(super) fn restore<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read: &str) {
+pub(super) fn restore<'a>(
+    arena: &'a comrak::Arena<'a>,
+    root: &'a AstNode<'a>,
+    read: &str,
+    notes: &[String],
+) {
     if !read.contains(":::") {
         return;
     }
     let directives: Vec<_> = root
         .descendants()
         .filter(|node| matches!(node.data.borrow().value, NodeValue::BlockDirective(_)))
+        .collect();
+    let note_labels: HashMap<_, _> = notes
+        .iter()
+        .map(|label| (super::label_fold(label), label.as_str()))
         .collect();
     let lines: Vec<_> = read.lines().collect();
     for node in directives {
@@ -125,7 +135,7 @@ pub(super) fn restore<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, r
             let NodeValue::BlockDirective(directive) = &data.value else {
                 continue;
             };
-            opening_tag(&directive.info)
+            opening_tag(&directive.info, &note_labels)
         };
         let Some((open, close)) = open else {
             if node.children().next().is_none()
@@ -153,7 +163,7 @@ pub(super) fn restore<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, r
     }
 }
 
-fn opening_tag(info: &str) -> Option<(String, &'static str)> {
+fn opening_tag(info: &str, notes: &HashMap<String, &str>) -> Option<(String, &'static str)> {
     let (name, attrs) = match info.split_once('{') {
         Some((name, attrs)) => (name.trim(), attrs.strip_suffix('}')?),
         None => (info.trim(), ""),
@@ -195,10 +205,47 @@ fn opening_tag(info: &str) -> Option<(String, &'static str)> {
         } else {
             "<p class=\"div-label\">"
         });
-        html.push_str(&super::escape(title));
+        html.push_str(&title_html(title, notes));
         html.push_str("</p>");
     }
     Some((html, if admonition { "</aside>" } else { "</div>" }))
+}
+
+/// A GFM note called in a directive title uses the same HTML carrier as a note called in its body.
+fn title_html(title: &str, notes: &HashMap<String, &str>) -> String {
+    let mut html = String::new();
+    let mut copied = 0;
+    let mut search = 0;
+    while let Some(relative) = title.get(search..).and_then(|tail| tail.find("[^")) {
+        let open = search + relative;
+        let Some(close) = title.get(open + 2..).and_then(|tail| tail.find(']')) else {
+            break;
+        };
+        let close = open + 2 + close;
+        search = close + 1;
+        let escaped = title.as_bytes()[copied..open]
+            .iter()
+            .rev()
+            .take_while(|&&byte| byte == b'\\')
+            .count()
+            % 2
+            == 1;
+        let label = &title[open + 2..close];
+        if escaped || label.is_empty() || label.contains(['[', '\n', '\r']) {
+            continue;
+        }
+        let folded = super::label_fold(label);
+        let Some(defined) = notes.get(&folded) else {
+            continue;
+        };
+        html.push_str(&super::escape(&title[copied..open]));
+        html.push_str("<sup class=\"footnote-ref\"><a href=\"#fn-");
+        html.push_str(&super::escape(defined));
+        html.push_str("\" data-footnote-ref>1</a></sup>");
+        copied = close + 1;
+    }
+    html.push_str(&super::escape(&title[copied..]));
+    html
 }
 
 struct Attributes<'a> {
