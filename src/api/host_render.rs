@@ -415,14 +415,23 @@ impl Carve {
         let run = || {
             let (mut resolved, _, mut kept) =
                 crate::resolved_owned_expanded(tree.document(), opts, &mut Vec::new());
+            let positions = crate::resolve::fragment::take_internal_positions(&mut resolved);
             if self.extensions.owned_transforms_only() {
                 crate::snippet::expand::transforming(&mut kept, || {
                     self.extensions.transform_owned(&mut resolved);
                 });
+                crate::resolve::fragment::restore_internal_positions(&mut resolved, &positions);
                 return Tree::render_view(resolved, tree.top.clone());
             }
             let view = Tree::lazy_view(resolved, tree.top.clone());
-            crate::snippet::expand::transforming(&mut kept, || self.extensions.transform(view)).0
+            let mut view =
+                crate::snippet::expand::transforming(&mut kept, || self.extensions.transform(view))
+                    .0;
+            view.document.with_mut(|doc| {
+                crate::resolve::fragment::restore_internal_positions(doc, &positions);
+            });
+            view.json = std::sync::OnceLock::new();
+            view
         };
         Some(crate::resolve::view::with_renderers(
             self.extensions.rendered_in(opts, self.standard),

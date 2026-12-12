@@ -101,8 +101,14 @@ impl Carve {
             .chain(children(&next))
             .any(|n| kind(n) == "footnote");
         // C2-H-096: fragments resolve against the authored trees, as the profile degrades after resolution.
-        let old_facts = self.fragment_facts(&before_tree, opts);
-        let next_facts = self.fragment_facts(&after_tree, opts);
+        let old_facts =
+            crate::resolve::fragment::Facts::scope(None, old_internal_positions, || {
+                self.fragment_facts(&before_tree, opts)
+            });
+        let next_facts =
+            crate::resolve::fragment::Facts::scope(None, next_internal_positions, || {
+                self.fragment_facts(&after_tree, opts)
+            });
         // The degraded blocks still resolve against the authored definitions, which the profile drops.
         let old_base = fragment_base(&old);
         let next_base = fragment_base(&next);

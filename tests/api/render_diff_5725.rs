@@ -441,6 +441,22 @@ fn a_target_a_transform_changes_reads_its_changed_text() {
 }
 
 #[test]
+fn a_positionless_cross_reference_reads_transformed_target_text() {
+    let mut host = api::Carve::new();
+    host.register_extension(
+        api::Extension::new(api::ExtensionDeclaration::new("test.rename", "1"))
+            .with_transform(RenameHeading),
+    )
+    .expect("extension registers");
+    let old = positionless("{#t}\n# Original *x*\n\nP\n");
+    let next = positionless("{#t}\n# Original *x*\n\nSee </#t>.\n");
+    let html = host
+        .render_diff(&old, &next, &RenderOptions::default())
+        .expect("diff renders");
+    assert!(html.contains("<a href=\"#t\">Changed x</a>"), "{html}");
+}
+
+#[test]
 fn a_reference_reads_a_target_a_transform_changes_in_another_block() {
     let mut declaration = api::ExtensionDeclaration::new("", "");
     declaration.name = "test.rename".into();
