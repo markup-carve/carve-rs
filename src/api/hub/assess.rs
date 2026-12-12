@@ -245,6 +245,10 @@ fn escaped_angle(text: &str, at: usize, escaped_keys: &[(&str, u8)]) -> bool {
     let span = tail
         .get(..tail.find(['>', '\n']).unwrap_or(tail.len()))
         .unwrap_or(tail);
+    let local = span.split('@').next().unwrap_or(span);
+    if local.contains(':') {
+        return false;
+    }
     span.as_bytes().iter().skip(1).any(|&byte| byte == b'\\')
         || escaped_keys.iter().any(|(key, _)| span.contains(key))
 }

@@ -19,6 +19,18 @@ fn escaped_angle_email_has_no_autolink_assessment() {
         .collect();
     assert_eq!(codes, ["markdown-paragraph"]);
 
+    let uri = Carve::new()
+        .import_document(
+            "<mailto:foo@bar.com\\path>",
+            &ImportOptions::new(ImportFormat::Gfm),
+        )
+        .expect("import URI");
+    assert!(
+        uri.diagnostics
+            .iter()
+            .any(|d| d.code == "markdown-autolink")
+    );
+
     let prefixes = ["", "x ", "> ", "- ", "1. "];
     let suffixes = ["", " tail"];
     let escapes = ['+', '_', '-', '.'];
