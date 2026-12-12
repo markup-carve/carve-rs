@@ -178,8 +178,13 @@ pub(super) fn capture(input: &str, events: &mut [Event<'_>], marker: &str) -> Op
         .map(|call| calls.is_kept(call))
         .collect();
     let (multi, definition_only) = calls.call_modes(&kept);
+    let marker_key = if multi.is_empty() && calls.entries.iter().all(|call| call.body.is_none()) {
+        String::new()
+    } else {
+        marker_key(&calls.entries)
+    };
     let mut notes = NoteAttrs {
-        marker_key: marker_key(&calls.entries),
+        marker_key,
         body_labels: bodies.iter().cloned().collect(),
         bodies,
         ..NoteAttrs::default()
