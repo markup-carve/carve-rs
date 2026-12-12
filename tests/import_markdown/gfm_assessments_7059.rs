@@ -66,6 +66,7 @@ fn setext_below_reference_definitions_uses_micromark_token_start() {
         ("[x]: /u\n# a\nbar\n===", 3),
         ("[x]: /u\n  bar\n  ===", 1),
         ("> [x]: /u\n> \n> bar\n> ===", 3),
+        ("[x]: /u\n> bar\n> ===", 2),
     ];
     for (input, line) in cases {
         check_setext_line(input, line);

@@ -347,6 +347,16 @@ impl LostImageLink {
     pub(super) fn in_notes(&self, notes: &std::collections::HashSet<usize>) -> bool {
         self.note.is_some_and(|id| notes.contains(&id))
     }
+fn quote_depth(line: &str) -> usize {
+    let mut rest = line.trim_start_matches([' ', '\t']);
+    let mut depth = 0;
+    while let Some(after) = rest.strip_prefix('>') {
+        depth += 1;
+        rest = after.trim_start_matches([' ', '\t']);
+    }
+    depth
+}
+
 /// Micromark starts a setext token at a reference definition immediately before
 /// its heading text. Comrak starts the heading at the first text line instead.
 fn setext_starts<'a>(
@@ -370,6 +380,7 @@ fn setext_starts<'a>(
     let mut starts = Vec::with_capacity(lines.starts.len());
     let mut definitions = definitions.iter().peekable();
     let mut first = None;
+    let mut first_depth = None;
     for (index, &offset) in lines.starts.iter().enumerate() {
         let line = index + 1;
         let end = lines
@@ -379,8 +390,13 @@ fn setext_starts<'a>(
             .unwrap_or(lines.text.len());
         let line_text = lines.text.get(offset..end).unwrap_or_default();
         let container_blank = line_text.chars().all(|ch| ch == '>' || ch.is_whitespace());
-        if block_ends.get(index).copied().unwrap_or(false) || container_blank {
+        let depth = quote_depth(line_text);
+        if block_ends.get(index).copied().unwrap_or(false)
+            || container_blank
+            || first_depth.is_some_and(|previous| previous != depth)
+        {
             first = None;
+            first_depth = None;
         }
         while definitions.peek().is_some_and(|(at, _, _)| *at < line) {
             definitions.next();
@@ -389,6 +405,7 @@ fn setext_starts<'a>(
             && *at == line
         {
             first.get_or_insert(*at);
+            first_depth.get_or_insert(depth);
         }
         starts.push(first);
     }
