@@ -5,6 +5,7 @@
 use super::enclosing::enclosing;
 use comrak::nodes::{AstNode, NodeLink, NodeValue, Sourcepos};
 use finl_unicode::categories::CharacterCategories;
+use std::collections::HashMap;
 
 pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read: &str) {
     if !read.contains("www.") {
@@ -26,6 +27,7 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
         })
         .map(|(node, _)| node)
         .collect();
+    let mut brackets: HashMap<*const AstNode<'a>, Brackets> = HashMap::new();
     for node in nodes {
         let (text, pos) = {
             let data = node.data.borrow();
@@ -37,16 +39,7 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
         if pos.start.line != pos.end.line {
             continue;
         }
-        let Some(start) = starts
-            .get(pos.start.line.wrapping_sub(1))
-            .map(|line| line + pos.start.column - 1)
-        else {
-            continue;
-        };
-        let Some(end) = starts
-            .get(pos.end.line.wrapping_sub(1))
-            .and_then(|line| line.checked_add(pos.end.column))
-        else {
+        let Some((start, end)) = offsets(pos, &starts) else {
             continue;
         };
         let Some(raw) = read.get(start..end) else {
@@ -55,7 +48,30 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
         if raw != text && !raw.contains('\\') {
             continue;
         }
-        let spans = spans(read, start, raw.len());
+        let context = inline_context(node);
+        if let Some(context) = context {
+            let key = std::ptr::from_ref(context);
+            if let std::collections::hash_map::Entry::Vacant(entry) = brackets.entry(key)
+                && let Some(state) = Brackets::new(context, read, &starts)
+            {
+                entry.insert(state);
+            }
+        }
+        let state = context.and_then(|context| brackets.get(&std::ptr::from_ref(context)));
+        let trimmed_context = context.is_some_and(|context| {
+            matches!(
+                context.data.borrow().value,
+                NodeValue::Heading(_) | NodeValue::TableCell
+            )
+        });
+        let spans = spans(
+            read,
+            state,
+            start,
+            raw.len(),
+            ends_block(node),
+            trimmed_context,
+        );
         if !spans.is_empty() {
             let escaped_prefix = read[..start]
                 .bytes()
@@ -69,10 +85,121 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
     }
 }
 
+fn offsets(pos: Sourcepos, starts: &[usize]) -> Option<(usize, usize)> {
+    let start = starts
+        .get(pos.start.line.checked_sub(1)?)?
+        .checked_add(pos.start.column.checked_sub(1)?)?;
+    let end = starts
+        .get(pos.end.line.checked_sub(1)?)?
+        .checked_add(pos.end.column)?;
+    Some((start, end))
+}
+
+/// The inline container whose bracket state precedes this text node.
+fn inline_context<'a>(node: &'a AstNode<'a>) -> Option<&'a AstNode<'a>> {
+    let mut at = node.parent();
+    while let Some(parent) = at {
+        if matches!(
+            parent.data.borrow().value,
+            NodeValue::Paragraph | NodeValue::Heading(_) | NodeValue::TableCell
+        ) {
+            return Some(parent);
+        }
+        at = parent.parent();
+    }
+    None
+}
+
+/// Bracket depth before each byte of a paragraph, heading or table cell.
+struct Brackets {
+    start: usize,
+    open: Vec<bool>,
+}
+
+impl Brackets {
+    fn new<'a>(container: &'a AstNode<'a>, read: &str, starts: &[usize]) -> Option<Self> {
+        let pos = container.data.borrow().sourcepos;
+        let start = starts.get(pos.start.line.checked_sub(1)?)? + pos.start.column - 1;
+        let end = starts.get(pos.end.line.checked_sub(1)?)? + pos.end.column;
+        let raw = read.get(start..end)?;
+        let mut masked = vec![false; raw.len()];
+        for node in container.descendants().skip(1) {
+            if !matches!(
+                node.data.borrow().value,
+                NodeValue::Code(_)
+                    | NodeValue::HtmlInline(_)
+                    | NodeValue::Link(_)
+                    | NodeValue::Image(_)
+            ) {
+                continue;
+            }
+            let pos = node.data.borrow().sourcepos;
+            let Some((from, to)) = offsets(pos, starts) else {
+                continue;
+            };
+            if let Some(slice) =
+                masked.get_mut(from.saturating_sub(start)..to.saturating_sub(start))
+            {
+                slice.fill(true);
+            }
+        }
+        let mut open = Vec::with_capacity(raw.len() + 1);
+        open.push(false);
+        let mut depth = 0usize;
+        let mut escaped = false;
+        for (&byte, &skip) in raw.as_bytes().iter().zip(&masked) {
+            depth = match (byte, skip, escaped) {
+                (b'[', false, false) => depth + 1,
+                (b']', false, false) => depth.saturating_sub(1),
+                _ => depth,
+            };
+            open.push(depth > 0);
+            escaped = !skip && byte == b'\\' && !escaped;
+        }
+        Some(Self { start, open })
+    }
+
+    fn open(&self, at: usize) -> bool {
+        at.checked_sub(self.start)
+            .and_then(|offset| self.open.get(offset))
+            .copied()
+            .unwrap_or(false)
+    }
+}
+
+/// Whether no inline follows `node` in its block.
+fn ends_block(node: &AstNode<'_>) -> bool {
+    let mut at = node;
+    loop {
+        if at.next_sibling().is_some() {
+            return false;
+        }
+        match at.parent() {
+            Some(parent) if !parent.data.borrow().value.block() => at = parent,
+            _ => return true,
+        }
+    }
+}
+
 /// The `(from, to)` text offsets of each one-label `www.` link in the node
-/// whose source is `read[start..start + len]`.
-fn spans(read: &str, start: usize, len: usize) -> Vec<(usize, usize)> {
-    let bytes = read.as_bytes();
+/// whose source is `read[start..start + len]`. micromark also takes `www`
+/// alone as the domain where no label follows, short of the block's end.
+fn spans(
+    read: &str,
+    brackets: Option<&Brackets>,
+    start: usize,
+    len: usize,
+    last: bool,
+    trimmed_context: bool,
+) -> Vec<(usize, usize)> {
+    let node = Node {
+        read,
+        brackets,
+        start,
+        len,
+        last,
+        trimmed_context,
+    };
     let mut found = Vec::new();
     let mut from = 0;
     while let Some(at) = read
@@ -81,37 +208,96 @@ fn spans(read: &str, start: usize, len: usize) -> Vec<(usize, usize)> {
     {
         let i = from + at;
         from = i + 4;
-        let before = (start + i)
-            .checked_sub(1)
-            .and_then(|b| bytes.get(b).copied());
-        if before.is_some_and(|b| !b.is_ascii_whitespace() && !b"*_~([".contains(&b)) {
-            continue;
+        if let Some(end) = node.span_end(i) {
+            found.push((i, end - start));
+            from = end - start;
         }
-        let host_start = start + i + 4;
-        let host_len: usize = read[host_start..]
-            .chars()
-            .take_while(|&c| c == '_' || !host_boundary(c))
-            .map(char::len_utf8)
-            .sum();
-        let host = &read[host_start..host_start + host_len];
-        let second_label = read[host_start + host_len..]
-            .strip_prefix('.')
-            .and_then(|rest| rest.chars().next())
-            .is_some_and(|c| c == '_' || !host_boundary(c));
-        if host.is_empty() || host.contains('_') || second_label {
-            continue;
-        }
-        let extent = read[start + i..]
-            .find(|c: char| c.is_ascii_whitespace())
-            .map_or(read.len(), |e| start + i + e);
-        let end = trim(&read[start + i..extent]) + start + i;
-        if end < host_start + host_len || end > start + len {
-            continue;
-        }
-        found.push((i, end - start));
-        from = end - start;
     }
     found
+}
+
+/// A text node whose source is `read[start..start + len]`; `last` when no
+/// inline follows it in its block.
+struct Node<'r> {
+    read: &'r str,
+    brackets: Option<&'r Brackets>,
+    start: usize,
+    len: usize,
+    last: bool,
+    trimmed_context: bool,
+}
+
+impl Node<'_> {
+    /// The source end of the link a `www.` at text offset `i` opens.
+    fn span_end(&self, i: usize) -> Option<usize> {
+        let (read, at) = (self.read, self.start + i);
+        let before = at
+            .checked_sub(1)
+            .and_then(|b| read.as_bytes().get(b).copied());
+        if before.is_some_and(|b| !b.is_ascii_whitespace() && !b"*_~([".contains(&b))
+            || self.brackets.is_some_and(|brackets| brackets.open(at))
+        {
+            return None;
+        }
+        let host_start = at + 4;
+        let (host, second_label) = host(read.get(host_start..)?);
+        let bare = self.bare(host, host_start)?;
+        if second_label || !bare && host.contains('_') {
+            return None;
+        }
+        let extent = read[at..]
+            .find(|c: char| c.is_ascii_whitespace())
+            .map_or(read.len(), |e| at + e);
+        let mut end = trim(&read[at..extent]) + at;
+        // micromark trails a `]` off a path that follows no host.
+        while bare && read[..end].ends_with(']') {
+            end = trim(&read[at..end - 1]) + at;
+        }
+        let floor = if bare {
+            host_start - 1
+        } else {
+            host_start + host.len()
+        };
+        (floor..=self.start + self.len)
+            .contains(&end)
+            .then_some(end)
+    }
+
+    /// Whether a host of `_` alone, which micromark trails off, leaves `www`
+    /// as the domain; `None` where micromark links nothing. It refuses an
+    /// empty host only where the block ends right after `www.`.
+    fn bare(&self, host: &str, host_start: usize) -> Option<bool> {
+        if !host.bytes().all(|b| b == b'_') {
+            return Some(false);
+        }
+        if self.read.as_bytes().get(host_start + host.len()) == Some(&b'\\') {
+            return None;
+        }
+        let closes = self.read[host_start..]
+            .chars()
+            .next()
+            .is_none_or(char::is_whitespace);
+        let whitespace_after = matches!(self.read.as_bytes().get(host_start), Some(b' ' | b'\t'));
+        let ends = self.last
+            && host_start == self.start + self.len
+            && closes
+            && (self.trimmed_context || !whitespace_after);
+        (!ends).then_some(true)
+    }
+}
+
+/// The host label at the start of `rest`, and whether a second label follows.
+fn host(rest: &str) -> (&str, bool) {
+    let len: usize = rest
+        .chars()
+        .take_while(|&c| c == '_' || !host_boundary(c))
+        .map(char::len_utf8)
+        .sum();
+    let second = rest[len..]
+        .strip_prefix('.')
+        .and_then(|r| r.chars().next())
+        .is_some_and(|c| c == '_' || !host_boundary(c));
+    (&rest[..len], second)
 }
 
 fn host_boundary(ch: char) -> bool {

@@ -38,6 +38,7 @@ mod note_spacing;
 mod numeric_refs;
 mod recovery;
 mod semantic_tags;
+mod text_emails;
 mod tildes;
 mod title_positions;
 mod www_hosts;
