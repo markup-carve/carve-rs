@@ -5,7 +5,7 @@ use super::node::{N, children, id, span, text};
 use super::state::Writer;
 use super::{
     GroupCertificate, GroupReads, Round, SavedGroup, blocks, compare_group, escape_kinds,
-    group_end, group_source, pairs, reads_as, refuse_repair, report_unread, reset_lines,
+    group_end, group_source, pairs, reads_as, refuse_repair, reset_lines,
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -27,10 +27,13 @@ mod choices;
 mod forest;
 #[path = "stage_b_prune.rs"]
 mod prune;
+#[path = "stage_b_losses.rs"]
+mod losses;
 #[path = "stage_b_rescues.rs"]
 mod rescues;
 #[path = "table_cert.rs"]
 mod table_cert;
+use losses::report_losses;
 
 pub(super) fn repair_group<'t>(
     w: &mut Writer<'t>,
@@ -233,6 +236,27 @@ impl<'t> StageB<'_, 't, '_> {
         let mut verified = self.compare();
         if self.round.equal {
             return;
+        }
+        // A proposed bulk opener escape can expose a closer of its enclosing pair. That closer belongs to the
+        // bulk candidate under C2-W-088, before an authored-source fallback can keep the earlier spelling.
+        let freed: Vec<_> = verified
+            .escapes
+            .iter()
+            .copied()
+            .filter(|(node, at)| verified.closers.contains(&(id(*node), *at)))
+            .collect();
+        if !freed.is_empty() {
+            for (node, at) in freed {
+                self.w.add_escape(node, at);
+            }
+            self.write();
+            if !self.may_parse() {
+                return;
+            }
+            verified = self.compare();
+            if self.round.equal {
+                return;
+            }
         }
         // A kind in the candidate can repair its dependent closer.
         if !verified.constructs.is_empty() {
@@ -734,40 +758,3 @@ pub(super) fn may_parse(w: &mut Writer<'_>, group: Arr<'_>, first: bool) -> bool
     false
 }
 
-fn report_losses<'t>(
-    w: &mut Writer<'_>,
-    group: Arr<'_>,
-    bare: &Check<'t>,
-    verified: &Check<'t>,
-    _fallback: &Check<'t>,
-    last: Option<crate::view::V<'_>>,
-    before: usize,
-) {
-    let relevant = if verified.losses.is_empty() {
-        bare
-    } else {
-        verified
-    };
-    for (node, field) in &relevant.losses {
-        if field.is_none() {
-            let mut below = Vec::new();
-            super::node::descendants(*node, &mut below);
-            if below
-                .iter()
-                .any(|child| id(*child) != id(*node) && w.sp.lost.contains(&id(*child)))
-            {
-                continue;
-            }
-        }
-        super::state::lose_at(
-            w,
-            node,
-            field.as_deref(),
-            relevant.value_at.get(&id(*node)).copied(),
-        );
-    }
-    backticks::report_backtick_losses(w, group, last);
-    if w.sp.losses.len() == before {
-        report_unread(w, group, last);
-    }
-}
