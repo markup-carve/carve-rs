@@ -62,6 +62,7 @@ fn setext_below_reference_definitions_uses_micromark_token_start() {
         ("[foo]: /url\n\nbar\n===\n[foo]", 3),
         ("[a]: /u\n[b]: /v\nbar\n===\n[a]", 1),
         ("> [a]: /u\n> bar\n> ===\n> [a]", 1),
+        ("[x]: /u\n# a\nbar\n===", 3),
     ];
     for (input, line) in cases {
         let (_, entries) = diagnostics(input);
@@ -73,8 +74,13 @@ fn setext_below_reference_definitions_uses_micromark_token_start() {
         let count = 1 + i % 3;
         let blank = (i / 3) % 2 == 1;
         let marker = if (i / 6) % 2 == 1 { "---" } else { "===" };
-        let prefix = if (i / 12) % 2 == 1 { "> " } else { "" };
+        let prefix = if (i / 12) % 2 == 1 {
+            if (i / 96) % 2 == 1 { ">  " } else { "> " }
+        } else {
+            ""
+        };
         let lead = if (i / 24) % 2 == 1 { "intro\n\n" } else { "" };
+        let intervening = (i / 48) % 2 == 1;
         let mut input = lead.to_owned();
         for j in 0..count {
             input.push_str(&format!("{prefix}[k{i}_{j}]: /u{j}\n"));
@@ -82,10 +88,20 @@ fn setext_below_reference_definitions_uses_micromark_token_start() {
         if blank {
             input.push('\n');
         }
+        if intervening {
+            input.push_str(&format!("{prefix}# separate\n"));
+        }
         input.push_str(&format!(
             "{prefix}heading {i}\n{prefix}{marker}\n{prefix}[k{i}_0]"
         ));
-        let expected = usize::from(!lead.is_empty()) * 2 + if blank { count + 2 } else { 1 };
+        let expected = usize::from(!lead.is_empty()) * 2
+            + if intervening {
+                count + usize::from(blank) + 2
+            } else if blank {
+                count + 2
+            } else {
+                1
+            };
         let (_, entries) = diagnostics(&input);
         let heading = with_code(&entries, "markdown-setext-heading");
         assert_eq!(heading.len(), 1, "{input:?}");

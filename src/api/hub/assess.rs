@@ -352,6 +352,7 @@ impl LostImageLink {
 fn setext_starts(
     lines: &Lines<'_>,
     definitions: &[(usize, usize, String)],
+    block_ends: &[bool],
 ) -> Vec<Option<(usize, usize)>> {
     let mut starts = Vec::with_capacity(lines.starts.len());
     let mut definitions = definitions.iter().peekable();
@@ -363,7 +364,9 @@ fn setext_starts(
             .get(index + 1)
             .copied()
             .unwrap_or(lines.text.len());
-        if lines.text[offset..end].trim().is_empty() {
+        if block_ends.get(index).copied().unwrap_or(false)
+            || lines.text[offset..end].trim().is_empty()
+        {
             first = None;
         }
         while definitions.peek().is_some_and(|(at, _, _)| *at < line) {
@@ -391,7 +394,17 @@ pub(super) fn collect<'a>(
 ) -> Vec<Assessed> {
     let text = lines.text.as_bytes();
     let mut found: Vec<Found> = Vec::new();
-    let setext_starts = setext_starts(lines, definitions);
+    let mut block_ends = vec![false; lines.starts.len() + 1];
+    for node in trees.iter().flat_map(|tree| tree.descendants()) {
+        let data = node.data.borrow();
+        if block_kind(&data.value, lines.math_fence).is_some() {
+            let end = data.sourcepos.end.line;
+            if end < block_ends.len() {
+                block_ends[end] = true;
+            }
+        }
+    }
+    let setext_starts = setext_starts(lines, definitions, &block_ends);
     let is_paragraph = |n: &'a AstNode<'a>| matches!(n.data.borrow().value, NodeValue::Paragraph);
     let nodes = trees.iter().flat_map(|&tree| enclosing(tree, is_paragraph));
     for (node, paragraph) in nodes {
