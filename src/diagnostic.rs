@@ -141,8 +141,9 @@ mod tests {
     #[test]
     fn message_catalog_is_sorted_by_unique_code() {
         assert!(crate::tables::MESSAGES
-            .windows(2)
-            .all(|pair| pair[0].0 < pair[1].0));
+            .iter()
+            .zip(crate::tables::MESSAGES.iter().skip(1))
+            .all(|(left, right)| left.0 < right.0));
     }
 
     #[test]
