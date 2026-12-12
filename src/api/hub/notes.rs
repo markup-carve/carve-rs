@@ -232,7 +232,7 @@ pub(super) fn nested_same_label_source(
         }
         let mut at = after_space(line, after);
         while let Some((inner, end)) = note_marker(line, at) {
-            if label_fold(inner) != name {
+            if !valid_note_label(inner) || label_fold(inner) != name {
                 break;
             }
             edits.push((start + at, start + end));
@@ -247,6 +247,10 @@ pub(super) fn nested_same_label_source(
         repaired.get_mut(from..to)?.fill(b' ');
     }
     String::from_utf8(repaired).ok()
+}
+
+fn valid_note_label(label: &str) -> bool {
+    !label.is_empty() && label.chars().all(|ch| !ch.is_whitespace() && !ch.is_control())
 }
 
 fn after_space(line: &str, at: usize) -> usize {

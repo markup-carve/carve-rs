@@ -43,3 +43,11 @@ fn repeated_marker_keeps_continuation_blocks() {
     let fenced = imported("[^n]\n\n[^n]: [^n]: ```\n    c\n    ```\n");
     assert!(fenced.contains("c"), "{fenced}");
 }
+
+#[test]
+fn spaced_link_reference_label_is_not_a_nested_note() {
+    assert_eq!(
+        imported("[^n]\n\n[^n]: [^ n ]: /url\n\n[link][^ n ]\n"),
+        "[^n]\n\n[link](/url)\n\n[^n]: {%%}\n"
+    );
+}
