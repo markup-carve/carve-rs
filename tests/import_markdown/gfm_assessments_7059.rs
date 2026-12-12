@@ -64,6 +64,8 @@ fn setext_below_reference_definitions_uses_micromark_token_start() {
         ("[a]: /u\n[b]: /v\nbar\n===\n[a]", 1),
         ("> [a]: /u\n> bar\n> ===\n> [a]", 1),
         ("[x]: /u\n# a\nbar\n===", 3),
+        ("[x]: /u\n  bar\n  ===", 1),
+        ("> [x]: /u\n> \n> bar\n> ===", 3),
     ];
     for (input, line) in cases {
         check_setext_line(input, line);
@@ -90,19 +92,24 @@ fn generated_setext_definition_positions_match_micromark() {
         };
         let lead = if (i / 24) % 2 == 1 { "intro\n\n" } else { "" };
         let intervening = (i / 48) % 2 == 1;
+        let heading_pad = if (i / 192) % 2 == 1 { "  " } else { "" };
         let mut input = lead.to_owned();
         for j in 0..count {
             writeln!(&mut input, "{prefix}[k{i}_{j}]: /u{j}").expect("string write");
         }
         if blank {
-            input.push('\n');
+            if prefix.starts_with('>') && (i / 384) % 2 == 1 {
+                writeln!(&mut input, "{prefix}").expect("string write");
+            } else {
+                input.push('\n');
+            }
         }
         if intervening {
             writeln!(&mut input, "{prefix}# separate").expect("string write");
         }
         write!(
             &mut input,
-            "{prefix}heading {i}\n{prefix}{marker}\n{prefix}[k{i}_0]"
+            "{prefix}{heading_pad}heading {i}\n{prefix}{heading_pad}{marker}\n{prefix}[k{i}_0]"
         )
         .expect("string write");
         let expected = usize::from(!lead.is_empty()) * 2

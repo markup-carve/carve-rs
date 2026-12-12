@@ -353,7 +353,7 @@ fn setext_starts<'a>(
     trees: &[&'a AstNode<'a>],
     lines: &Lines<'_>,
     definitions: &[(usize, usize, String)],
-) -> Vec<Option<(usize, usize)>> {
+) -> Vec<Option<usize>> {
     if definitions.is_empty() {
         return Vec::new();
     }
@@ -377,18 +377,18 @@ fn setext_starts<'a>(
             .get(index + 1)
             .copied()
             .unwrap_or(lines.text.len());
-        if block_ends.get(index).copied().unwrap_or(false)
-            || lines.text[offset..end].trim().is_empty()
-        {
+        let line_text = lines.text.get(offset..end).unwrap_or_default();
+        let container_blank = line_text.chars().all(|ch| ch == '>' || ch.is_whitespace());
+        if block_ends.get(index).copied().unwrap_or(false) || container_blank {
             first = None;
         }
         while definitions.peek().is_some_and(|(at, _, _)| *at < line) {
             definitions.next();
         }
-        if let Some((at, column, _)) = definitions.peek()
+        if let Some((at, _, _)) = definitions.peek()
             && *at == line
         {
-            first.get_or_insert((*at, *column));
+            first.get_or_insert(*at);
         }
         starts.push(first);
     }
@@ -425,8 +425,7 @@ pub(super) fn collect<'a>(
             setext_starts
                 .get(pos.start.line.saturating_sub(1))
                 .and_then(|start| *start)
-                .filter(|(_, column)| *column == pos.start.column)
-                .map_or(pos.start.line, |(line, _)| line)
+                .unwrap_or(pos.start.line)
         } else {
             pos.start.line
         };
