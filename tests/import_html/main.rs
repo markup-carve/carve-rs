@@ -5,6 +5,7 @@ mod cli_stdin;
 mod common;
 #[path = "../support/holds.rs"]
 mod holds;
+mod html_cdata_span_5865;
 mod html_import_5353;
 mod html_import_alt_list_marker_7523;
 mod html_import_cell_text_join_7723;
