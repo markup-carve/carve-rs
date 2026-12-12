@@ -7,11 +7,6 @@ pub(super) fn check_glyph(node: &Value, path: &str) -> Result<(), TreeError> {
     let kind = node["kind"].as_str().unwrap_or("");
     let glyph = node["glyph"].as_str().unwrap_or("");
     let source = node["source"].as_str().unwrap_or("");
-    if crate::inline::arrow_source(source)
-        .is_some_and(|(arrow_kind, arrow_glyph)| kind == arrow_kind && glyph == arrow_glyph)
-    {
-        return Ok(());
-    }
     let expected = crate::tables::SMART_RUNS
         .iter()
         .find(|row| row.2 == kind)

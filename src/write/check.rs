@@ -478,9 +478,6 @@ fn same_fields(l: V<'_>, r: V<'_>) -> bool {
 }
 
 fn is_compared(c: &Check<'_>, node: V<'_>, fields: Option<&Fields>, name: &str) -> bool {
-    if name == "source" && super::smart::is_arrow(node) {
-        return false;
-    }
     if matches!(name, "children" | "caption" | "id") {
         return false;
     }

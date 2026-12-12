@@ -253,7 +253,8 @@ fn find_smart(s: &str) -> usize {
 }
 
 fn starts_smart_slow(c: char) -> bool {
-    matches!(c, '-' | '"' | '\'') || tables::SMART_RUNS.iter().any(|r| r.1 && r.0.starts_with(c))
+    matches!(c, '-' | '=' | '<' | '"' | '\'')
+        || tables::SMART_RUNS.iter().any(|r| r.1 && r.0.starts_with(c))
 }
 
 /// Whether any replaced run begins outside ASCII.
@@ -350,10 +351,17 @@ fn arrow_kind(marker: u8, left: bool, right: bool) -> Option<(&'static str, &'st
     })
 }
 
-/// The kind and glyph of a complete authored arrow source, for AST validation.
-pub(crate) fn arrow_source(source: &str) -> Option<(&'static str, &'static str)> {
-    let (len, arrow) = arrow_run(source)?;
-    (len == source.len()).then_some(arrow)
+/// C2-A-098: arrow nodes store one canonical source per kind.
+pub(crate) fn canonical_arrow_source(kind: &str) -> Option<&'static str> {
+    Some(match kind {
+        "rightwards_arrow" => "-->",
+        "leftwards_arrow" => "<--",
+        "left_right_arrow" => "<-->",
+        "rightwards_double_arrow" => "==>",
+        "leftwards_double_arrow" => "<==",
+        "left_right_double_arrow" => "<==>",
+        _ => return None,
+    })
 }
 
 /// C2-I-111: a hyphen run of two or more becomes dashes.

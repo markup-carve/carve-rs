@@ -343,7 +343,6 @@ pub(super) fn reported_comment_closer(
 
 pub(super) fn writer_equal(w: &Writer<'_>, expected: V<'_>, actual: V<'_>) -> bool {
     if node::trees_equal(expected, actual)
-        || super::smart::same_after_canonicalizing(expected, actual)
         || extension::source_core_equivalent(w, expected, Some(actual))
     {
         return true;

@@ -45,15 +45,20 @@ fn escaped_literal_prefix_does_not_consume_the_arrow() {
 }
 
 #[test]
-fn longer_arrow_source_is_valid_ast_without_changing_its_kind() {
+fn longer_arrow_run_has_canonical_ast_source() {
+    let parsed: Value = serde_json::from_str(&call(
+        &json!({"call":"parse","source":"<====>"}).to_string(),
+    ))
+    .expect("parse response");
+    assert!(parsed.to_string().contains("\"source\":\"<==>\""));
     let tree = json!({"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","children":[
             {"type":"smart_punctuation","kind":"left_right_double_arrow","glyph":"⇔","source":"<====>"}
         ]}
     ]});
-    assert!(read_tree_value(tree.clone()).is_ok());
+    assert!(read_tree_value(tree.clone()).is_err());
     let written: Value =
         serde_json::from_str(&call(&json!({"call":"write","tree":tree}).to_string()))
             .expect("write response");
-    assert_eq!(written["ok"]["output"], "<==>\n");
+    assert!(written.get("error").is_some());
 }
