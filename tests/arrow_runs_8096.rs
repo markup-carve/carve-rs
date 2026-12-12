@@ -14,16 +14,13 @@ fn fmt(source: &str) -> String {
 }
 
 #[test]
-fn arrow_runs_render_and_format_canonically() {
+fn arrow_runs_render_and_format_as_written() {
     let source = "a <-> b, a <--> b, a <---> b, a <=> b, a <==> b, a <===> b\na ---> b, a <=== b, a ===> b, a -> b, a <- b, a => b, a <= b\n";
     assert_eq!(
         api::render(source, &RenderOptions::default()).expect("render"),
-        "<p>a ↔ b, a ↔ b, a ↔ b, a ⇔ b, a ⇔ b, a ⇔ b\na → b, a ⇐ b, a ⇒ b, a -&gt; b, a &lt;- b, a =&gt; b, a ≤ b</p>"
+        "<p>a &lt;-&gt; b, a ↔ b, a ⟷ b, a &lt;=&gt; b, a ⇔ b, a ⟺ b\na ⟶ b, a ⟸ b, a ⟹ b, a -&gt; b, a &lt;- b, a =&gt; b, a ≤ b</p>"
     );
-    assert_eq!(
-        fmt(source),
-        "a <--> b, a <--> b, a <--> b, a <==> b, a <==> b, a <==> b\na --> b, a <== b, a ==> b, a -> b, a <- b, a => b, a <= b\n"
-    );
+    assert_eq!(fmt(source), source);
 }
 
 #[test]
@@ -50,23 +47,23 @@ fn escaped_literal_prefix_does_not_consume_the_arrow() {
     let source = "a \\<---> b, a \\<===> b, a \\----> b\n";
     assert_eq!(
         api::render(source, &RenderOptions::default()).expect("render"),
-        "<p>a &lt;→ b, a &lt;⇒ b, a -→ b</p>"
+        "<p>a &lt;⟶ b, a &lt;⟹ b, a -⟶ b</p>"
     );
 }
 
 #[test]
-fn longer_arrow_run_has_canonical_ast_source() {
+fn longer_arrow_run_stays_text() {
     let parsed: Value = serde_json::from_str(&call(
         &json!({"call":"parse","source":"<====>"}).to_string(),
     ))
     .expect("parse response");
-    assert!(parsed.to_string().contains("\"source\":\"<==>\""));
+    assert!(!parsed.to_string().contains("left_right_double_arrow"));
     assert!(read_tree_value(parsed["ok"]["tree"].clone()).is_ok());
     let mut plain = RenderOptions::default();
     plain.smart_typography = false;
     assert_eq!(
         api::render("<====>", &plain).expect("plain render"),
-        "<p>&lt;==&gt;</p>"
+        "<p>&lt;====&gt;</p>"
     );
     let tree = json!({"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","children":[
@@ -78,4 +75,36 @@ fn longer_arrow_run_has_canonical_ast_source() {
         serde_json::from_str(&call(&json!({"call":"write","tree":tree}).to_string()))
             .expect("write response");
     assert!(written.get("error").is_some());
+}
+
+#[test]
+fn long_arrow_keeps_its_kind_and_source_through_writer() {
+    let source = "a ---> b, a <--- b, a <---> b, a ===> b, a <=== b, a <===> b\n";
+    let parsed: Value =
+        serde_json::from_str(&call(&json!({"call":"parse","source":source}).to_string()))
+            .expect("parse response");
+    let tree = &parsed["ok"]["tree"];
+    for (kind, spelling) in [
+        ("long_rightwards_arrow", "--->"),
+        ("long_leftwards_arrow", "<---"),
+        ("long_left_right_arrow", "<--->"),
+        ("long_rightwards_double_arrow", "===>"),
+        ("long_leftwards_double_arrow", "<==="),
+        ("long_left_right_double_arrow", "<===>"),
+    ] {
+        assert!(
+            tree.to_string().contains(&format!("\"kind\":\"{kind}\"")),
+            "{kind}"
+        );
+        assert!(
+            tree.to_string()
+                .contains(&format!("\"source\":\"{spelling}\"")),
+            "{spelling}"
+        );
+    }
+    assert!(read_tree_value(tree.clone()).is_ok());
+    let written: Value =
+        serde_json::from_str(&call(&json!({"call":"write","tree":tree}).to_string()))
+            .expect("write response");
+    assert_eq!(written["ok"]["output"], source);
 }

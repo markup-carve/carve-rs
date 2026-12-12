@@ -561,12 +561,11 @@ impl<'r, 'a> Builder<'r, '_, 'a> {
                     kind,
                     glyph,
                 } => {
-                    let canonical = super::canonical_arrow_source(kind);
                     let Some(kind) = crate::ast::SmartPunctuationKind::from_name(kind) else {
                         continue;
                     };
                     let pos = self.pos(v0, v1);
-                    let source = canonical.unwrap_or_else(|| self.c.slice(v0, v1));
+                    let source = self.c.slice(v0, v1);
                     let node = SmartPunctuation {
                         kind,
                         glyph,
