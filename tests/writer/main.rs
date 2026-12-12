@@ -39,6 +39,7 @@ mod writer_closer_chain_8023;
 mod writer_closer_children_8031;
 mod writer_closer_repairs_rs41;
 mod writer_code_span_sibling_7749;
+mod writer_code_value_line_feed_7991;
 mod writer_comment_closer_4757;
 mod writer_definition_label_7496;
 mod writer_delimiter_before_hard_break_4901;

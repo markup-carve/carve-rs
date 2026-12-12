@@ -60,7 +60,8 @@ pub(crate) use entry::{write_imported, write_view};
 use groups::{group_end, group_source, reset_lines, write_document};
 pub(crate) use json_facts::JsonFacts;
 use json_facts::replace_attribute_lines;
-use located::{in_document_order, located, loss_entry};
+pub(crate) use located::in_document_order;
+use located::{located, loss_entry};
 #[cfg(test)]
 use repair::json_estimate;
 use repair::{
@@ -84,6 +85,8 @@ use node::children;
 use serde_json::Value;
 use state::{GroupCertificate, Writer};
 use std::collections::HashSet;
+pub(crate) use typed::NormalizedPaths;
+pub(crate) use typed::{for_each_owned_node, for_each_owned_node_mut};
 pub(crate) use typed::{write_owned_normalized, write_owned_view};
 
 pub(crate) use scope::{Definition, SourceScope};
@@ -197,6 +200,24 @@ pub(crate) fn parse_plain(body: &str) -> Option<Value> {
     crate::api::writer::tree_value(&crate::tree_json(body, &crate::RenderOptions::default())).ok()
 }
 
+/// Reads writer probes with the same definitions and standard claims as their write.
+pub(crate) struct CodeReadback {
+    scope: SourceScope,
+    extensions: Vec<String>,
+}
+
+impl CodeReadback {
+    pub(crate) fn new(scope: SourceScope, extensions: Vec<String>) -> Self {
+        Self { scope, extensions }
+    }
+
+    pub(crate) fn inspect<R>(&self, source: &str, inspect: impl FnOnce(V<'_>) -> R) -> Option<R> {
+        let mut parsed = parse_in_scope(source, &self.scope)?;
+        extension::apply_claims(&mut parsed, &self.extensions, source, &self.scope);
+        Some(inspect(V::Json(&parsed)))
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     static REPAIR_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -295,3 +316,7 @@ mod json_facts_tests;
 #[cfg(test)]
 #[path = "tests/break_after_break_test.rs"]
 mod break_after_break_test;
+
+#[cfg(test)]
+#[path = "tests/code_readback_claims_7991.rs"]
+mod code_readback_claims_7991;

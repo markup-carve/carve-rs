@@ -110,6 +110,19 @@ impl Lazy {
 }
 
 impl Tree {
+    /// A mutable writer candidate needs the document, but not the cached JSON wire form.
+    pub(super) fn clone_for_write_repair(&self) -> Self {
+        Self {
+            document: self.document().to_owned().into(),
+            json: std::sync::OnceLock::new(),
+            canonical: self.canonical,
+            top: self.top.clone(),
+            sources: self.sources.clone(),
+            heading_ids: self.heading_ids,
+            json_source_len: self.json_source_len,
+        }
+    }
+
     /// The owned AST of the tree.
     #[must_use]
     pub fn document(&self) -> &Document {

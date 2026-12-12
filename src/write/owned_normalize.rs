@@ -17,6 +17,115 @@ trait Visit {
     }
 }
 
+struct NodeWalk<'a> {
+    visit: &'a mut dyn FnMut(&mut Node, &str) -> bool,
+    done: bool,
+}
+
+impl Visit for NodeWalk<'_> {
+    fn attrs(&mut self, _: Option<&mut Attrs>, _: &str) {}
+
+    fn json(&mut self, _: &mut Value, _: &str, _: &str) {}
+
+    fn list(&mut self, nodes: &mut Children, path: &str) {
+        for (index, node) in nodes.iter_mut().enumerate() {
+            if self.done {
+                break;
+            }
+            self.node(node, &format!("{path}/{index}"));
+        }
+    }
+
+    fn node(&mut self, node: &mut Node, path: &str) {
+        if self.done {
+            return;
+        }
+        self.done = (self.visit)(node, path);
+        if !self.done {
+            visit_fields(node, path, self);
+        }
+    }
+}
+
+/// Visit every typed node-bearing slot in source order, stopping when requested.
+pub(crate) fn for_each_owned_node_mut(
+    doc: &mut Document,
+    visit: &mut dyn FnMut(&mut Node, &str) -> bool,
+) {
+    NodeWalk { visit, done: false }.list(&mut doc.children, "/children");
+}
+
+struct ReadWalk<'a> {
+    visit: &'a mut dyn FnMut(&Node, &str) -> bool,
+    done: bool,
+}
+
+impl ReadWalk<'_> {
+    fn list(&mut self, nodes: &Children, path: &str) {
+        for (index, node) in nodes.iter().enumerate() {
+            if self.done {
+                break;
+            }
+            self.node(node, &format!("{path}/{index}"));
+        }
+    }
+
+    fn node(&mut self, node: &Node, path: &str) {
+        if self.done {
+            return;
+        }
+        self.done = (self.visit)(node, path);
+        if !self.done {
+            read_fields(node, path, self);
+        }
+    }
+}
+
+/// Visit typed node-bearing slots without copying the supplied document.
+pub(crate) fn for_each_owned_node(doc: &Document, visit: &mut dyn FnMut(&Node, &str) -> bool) {
+    ReadWalk { visit, done: false }.list(&doc.children, "/children");
+}
+
+fn read_slots(node: &Node, path: &str, visitor: &mut ReadWalk<'_>) {
+    let slots = match node {
+        Node::BlockExtension(extension) => extension.slots.as_ref(),
+        Node::InlineExtension(extension) => extension.slots.as_ref(),
+        _ => None,
+    };
+    for slot in slots.into_iter().flatten() {
+        let name = slot.name.replace('~', "~0").replace('/', "~1");
+        visitor.list(&slot.nodes, &format!("{path}/slots/{name}"));
+    }
+}
+
+macro_rules! read_field {
+    ($visitor:ident, $node:ident, $path:ident, $field:ident, list) => {
+        $visitor.list(&$node.$field, &format!("{}/{}", $path, field_name!($field)));
+    };
+    ($visitor:ident, $node:ident, $path:ident, $field:ident, optional_list) => {
+        if let Some(nodes) = &$node.$field {
+            $visitor.list(nodes, &format!("{}/{}", $path, field_name!($field)));
+        }
+    };
+    ($visitor:ident, $node:ident, $path:ident, $field:ident, one) => {
+        if let Some(node) = &$node.$field {
+            $visitor.node(node, &format!("{}/{}", $path, field_name!($field)));
+        }
+    };
+}
+
+macro_rules! read_variants {
+    ($node:ident, $path:ident, $visitor:ident; $( $variant:ident { $( $field:ident : $kind:ident ),* } ),* $(,)?) => {
+        match $node {
+            $( Node::$variant(n) => {
+                let _ = n;
+                $( read_field!($visitor, n, $path, $field, $kind); )*
+            } ),*,
+            Node::SnippetUse(_) => {}
+        }
+    };
+}
+
 macro_rules! field_name {
     (long_description) => {
         "longDescription"
@@ -75,6 +184,11 @@ macro_rules! define_visit_fields {
         fn visit_fields<V: Visit + ?Sized>(node: &mut Node, path: &str, visitor: &mut V) {
             visit_opaque_fields(node, path, visitor);
             visit_variants!(node, path, visitor; $($fields)*);
+        }
+
+        fn read_fields(node: &Node, path: &str, visitor: &mut ReadWalk<'_>) {
+            read_slots(node, path, visitor);
+            read_variants!(node, path, visitor; $($fields)*);
         }
     };
 }
