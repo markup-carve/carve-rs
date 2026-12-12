@@ -235,17 +235,23 @@ pub(super) fn capped_bracket_leaves<'t>(
 pub(super) fn escape_all_text_brackets<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
     let mut pending = vec![(group, false)];
     while let Some((slot, inside_mark)) = pending.pop() {
-        let mut previous_bracket = false;
+        let mut run = None;
         for node in slot {
             if kind(node) == NodeKind::Text {
                 for (at, &byte) in text(node).as_bytes().iter().enumerate() {
-                    if byte == b'[' && (inside_mark || !previous_bracket) {
-                        w.add_escape(node, at);
+                    if byte == b'[' {
+                        if let Some((_, _, last, last_at)) = &mut run {
+                            *last = node;
+                            *last_at = at;
+                        } else {
+                            run = Some((node, at, node, at));
+                        }
+                    } else {
+                        finish_bracket_run(w, &mut run, inside_mark);
                     }
-                    previous_bracket = byte == b'[';
                 }
             } else {
-                previous_bracket = false;
+                finish_bracket_run(w, &mut run, inside_mark);
                 let in_child_mark =
                     inside_mark || matches!(kind(node), NodeKind::Strong | NodeKind::Emphasis);
                 super::super::node::for_each_slot(node, false, &mut |children, _, _| {
@@ -253,6 +259,21 @@ pub(super) fn escape_all_text_brackets<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
                 });
             }
         }
+        finish_bracket_run(w, &mut run, inside_mark);
+    }
+}
+
+fn finish_bracket_run<'t>(
+    w: &mut Writer<'t>,
+    run: &mut Option<(N<'t>, usize, N<'t>, usize)>,
+    inside_mark: bool,
+) {
+    let Some((first, first_at, last, last_at)) = run.take() else {
+        return;
+    };
+    w.add_escape(first, first_at);
+    if inside_mark && (id(first) != id(last) || first_at != last_at) {
+        w.add_escape(last, last_at);
     }
 }
 
