@@ -76,8 +76,9 @@ impl Diagnostic {
     ) -> Self {
         let (channel, severity, template) =
             MESSAGES
-                .iter()
-                .find(|m| m.0 == code)
+                .binary_search_by(|m| m.0.cmp(code))
+                .ok()
+                .and_then(|at| MESSAGES.get(at))
                 .map_or(("parse", "warning", code), |m| {
                     (
                         m.1,
@@ -137,6 +138,13 @@ fn fill(template: &str, values: &[(&str, &str)]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn message_catalog_is_sorted_by_unique_code() {
+        assert!(crate::tables::MESSAGES
+            .windows(2)
+            .all(|pair| pair[0].0 < pair[1].0));
+    }
+
     #[test]
     fn c2_n_068_message_names_the_path_as_written() {
         let d = super::Diagnostic::new("include-not-found", &[("path", "a.crv")], None, None);
