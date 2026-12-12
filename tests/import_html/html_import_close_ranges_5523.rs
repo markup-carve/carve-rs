@@ -34,6 +34,14 @@ fn a_foster_parented_sibling_does_not_end_the_row() {
 }
 
 #[test]
+fn foster_parented_text_does_not_hide_the_inserted_html_start() {
+    assert_eq!(
+        dropped_ranges("<!doctype html><table><tr><td>x</td></tr>y</table><html id=x>"),
+        [(15, 61)]
+    );
+}
+
+#[test]
 fn an_ignored_end_tag_does_not_end_the_header_cell() {
     assert_eq!(
         dropped_ranges("<table><tr><td><th onclick=x></td></tr></table>"),

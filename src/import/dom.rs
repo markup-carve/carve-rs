@@ -217,17 +217,15 @@ impl Dom {
     }
 
     fn first_source_start(&self, id: Id) -> Option<usize> {
-        if let Some((start, _)) = self.node(id).span {
-            return Some(start);
-        }
-        self.children(id)
+        let own = self.node(id).span.map(|(start, _)| start);
+        let children = self.children(id)
             .iter()
-            .find_map(|&child| self.first_source_start(child))
-            .or_else(|| {
-                self.node(id)
-                    .content
-                    .and_then(|content| self.first_source_start(content))
-            })
+            .filter_map(|&child| self.first_source_start(child));
+        let content = self
+            .node(id)
+            .content
+            .and_then(|content| self.first_source_start(content));
+        own.into_iter().chain(children).chain(content).min()
     }
 
     fn next_source_start(&self, id: Id, after: usize) -> Option<usize> {
