@@ -93,7 +93,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
             "Foreign input exceeds the nesting limit of 200 levels",
         ));
     }
-    repair_read(&arena, root, read, &options, gfm);
+    let lost_image_links = repair_read(&arena, root, read, &options, gfm);
     let email_keys = reread.email_keys();
     if gfm {
         text_emails::link(&arena, root, read, &email_keys);
@@ -133,7 +133,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
             },
             |noted| vec![noted],
         );
-        sink.assessments = gfm_assessments(&trees, read, base, whole, sink, &email_keys);
+        sink.assessments = gfm_assessments(&trees, read, base, whole, sink, &lost_image_links, &email_keys);
     }
     let destinations = Destinations::new(&sink.marker).held(root, read);
     gfm_directives::loosen_spread_lists(root, &options);
@@ -166,6 +166,7 @@ fn gfm_assessments(
     base: usize,
     whole: &str,
     sink: &Sink,
+    lost_image_links: &[assess::LostImageLink],
     escaped_keys: &[(&str, u8)],
 ) -> Vec<assess::Assessed> {
     let lines = assess::Lines {
@@ -193,6 +194,7 @@ fn gfm_assessments(
         trees,
         &lines,
         &sink.references.assessed,
+        lost_image_links,
         frontmatter,
         escaped_keys,
     )
@@ -239,7 +241,7 @@ fn repair_read<'a>(
     read: &str,
     options: &comrak::Options<'_>,
     gfm: bool,
-) {
+) -> Vec<assess::LostImageLink> {
     list_cap::graft(arena, root, read, options);
     control_url::drop_control_autolinks(arena, root, read);
     control_url::recover_gfm(arena, root, read, gfm);
@@ -248,7 +250,7 @@ fn repair_read<'a>(
     }
     title_positions::restore(root, read);
     caret_images::restore(root, read);
-    flatten_nested_links(arena, root, read);
+    flatten_nested_links(arena, root, read)
 }
 
 /// The tree with every note definition in its place, when `root` misses one: comrak

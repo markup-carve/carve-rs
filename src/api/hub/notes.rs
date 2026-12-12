@@ -2,7 +2,7 @@
 //! holds.
 
 use super::{
-    backticks, cell_note_keys, control_url, enclosing, escaped_note_brackets, is_image,
+    assess, backticks, cell_note_keys, control_url, enclosing, escaped_note_brackets, is_image,
     math_pairing, reread, tildes,
 };
 
@@ -452,7 +452,7 @@ pub(super) fn flatten_nested_links<'a>(
     arena: &'a comrak::Arena<'a>,
     root: &'a comrak::nodes::AstNode<'a>,
     read: &str,
-) {
+) -> Vec<assess::LostImageLink> {
     use comrak::nodes::NodeValue;
     let is_media = |n: &'a comrak::nodes::AstNode<'a>| {
         matches!(
@@ -465,8 +465,9 @@ pub(super) fn flatten_nested_links<'a>(
         .map(|(n, _)| n)
         .collect();
     if nested.is_empty() {
-        return;
+        return Vec::new();
     }
+    let mut lost_image_links = Vec::new();
     let starts: Vec<usize> = std::iter::once(0)
         .chain(read.match_indices('\n').map(|(at, _)| at + 1))
         .collect();
@@ -477,11 +478,13 @@ pub(super) fn flatten_nested_links<'a>(
         {
             continue;
         }
+        lost_image_links.extend(assess::lost_image_link(link));
         for child in link.children().collect::<Vec<_>>() {
             link.insert_before(child);
         }
         link.detach();
     }
+    lost_image_links
 }
 
 /// A later bracket pair reopens link matching in GFM. Comrak can instead

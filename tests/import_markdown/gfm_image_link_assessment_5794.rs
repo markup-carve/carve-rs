@@ -1,0 +1,72 @@
+use carve::api::{Carve, ImportFormat, ImportOptions};
+
+fn import(input: &str) -> carve::api::Imported {
+    Carve::new()
+        .import_document(input, &ImportOptions::new(ImportFormat::Gfm))
+        .expect("import")
+}
+
+fn fidelity(result: &carve::api::Imported, code: &str) -> Vec<String> {
+    result
+        .diagnostics
+        .iter()
+        .filter(|entry| entry.code == code)
+        .map(|entry| {
+            entry
+                .assessment
+                .as_ref()
+                .expect("assessment")
+                .fidelity
+                .as_str()
+                .to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn a_link_lost_inside_an_image_is_assessed() {
+    let cases = [
+        ("![foo [bar](/url)](/url2)", "![foo bar](/url2)\n"),
+        ("![[[foo](uri1)](uri2)](uri3)", "![[foo](uri2)](uri3)\n"),
+    ];
+    for (input, source) in cases {
+        let result = import(input);
+        assert_eq!(result.source, source);
+        assert_eq!(fidelity(&result, "markdown-paragraph"), ["degraded"]);
+        assert_eq!(fidelity(&result, "markdown-image"), ["preserved"]);
+        assert_eq!(fidelity(&result, "markdown-link"), ["degraded"]);
+    }
+    let prefixes = ["", "x ", "> ", "- ", "> > ", "- > "];
+    let descriptions = [
+        "[bar](/url)",
+        "pre [bar](/url)",
+        "[bar](/url) post",
+        "pre [bar](/url) post",
+    ];
+    let suffixes = ["", " tail"];
+    for i in 0..1000 {
+        let input = format!(
+            "{}![{}](/img{}){}",
+            prefixes[i % prefixes.len()],
+            descriptions[(i / 6) % descriptions.len()],
+            i,
+            suffixes[(i / 24) % suffixes.len()]
+        );
+        let result = import(&input);
+        assert_eq!(
+            fidelity(&result, "markdown-paragraph"),
+            ["degraded"],
+            "{input:?}"
+        );
+        assert_eq!(
+            fidelity(&result, "markdown-image"),
+            ["preserved"],
+            "{input:?}"
+        );
+        assert_eq!(
+            fidelity(&result, "markdown-link"),
+            ["degraded"],
+            "{input:?}"
+        );
+    }
+}

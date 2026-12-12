@@ -297,12 +297,48 @@ fn node_id(node: &AstNode<'_>) -> usize {
     std::ptr::from_ref(node) as usize
 }
 
+/// A GFM link token whose destination is lost when its image description is
+/// flattened to text for import.
+pub(super) struct LostImageLink {
+    line: usize,
+    column: usize,
+    url: String,
+    paragraph: Option<usize>,
+}
+
+pub(super) fn lost_image_link(node: &AstNode<'_>) -> Option<LostImageLink> {
+    let url = match &node.data.borrow().value {
+        NodeValue::Link(link) => link.url.clone(),
+        _ => return None,
+    };
+    let mut image = false;
+    let mut paragraph = None;
+    for ancestor in node.ancestors().skip(1) {
+        match &ancestor.data.borrow().value {
+            NodeValue::Image(_) => image = true,
+            NodeValue::Paragraph => paragraph = Some(node_id(ancestor)),
+            _ => {}
+        }
+    }
+    if !image {
+        return None;
+    }
+    let start = node.data.borrow().sourcepos.start;
+    Some(LostImageLink {
+        line: start.line,
+        column: start.column,
+        url,
+        paragraph,
+    })
+}
+
 /// The assessments of comrak trees read from one input, in input order. `definitions`
 /// holds each reference definition's line, column and decoded destination.
 pub(super) fn collect<'a>(
     trees: &[&'a AstNode<'a>],
     lines: &Lines<'_>,
     definitions: &[(usize, usize, String)],
+    lost_image_links: &[LostImageLink],
     frontmatter: Option<&'static str>,
     escaped_keys: &[(&str, u8)],
 ) -> Vec<Assessed> {
@@ -365,6 +401,16 @@ pub(super) fn collect<'a>(
             key: (*line, *column),
             id: 0,
             parent: None,
+            entry,
+        });
+    }
+    for link in lost_image_links {
+        let mut entry = assessed("link", lines.source_line(link.line, link.column));
+        entry.url = Some(checked(&link.url));
+        found.push(Found {
+            key: (link.line, link.column),
+            id: 0,
+            parent: link.paragraph,
             entry,
         });
     }
