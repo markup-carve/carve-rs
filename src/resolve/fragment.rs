@@ -5,7 +5,7 @@
 use super::order::{Order, Visit, addr, caption_of};
 use super::{Needs, Res, caption_mark, caption_numbers, every_node, heading_ids, lookups, plain};
 use crate::Arena;
-use crate::ast::{Document, Node};
+use crate::ast::{Document, Node, owned};
 use crate::hash::AddrMap;
 use crate::options::RenderOptions;
 use std::cell::{Cell, RefCell};
@@ -41,6 +41,88 @@ pub(crate) struct Facts {
 thread_local! {
     static FACTS: RefCell<Option<Rc<Facts>>> = const { RefCell::new(None) };
     static INTERNAL_POSITIONS: Cell<bool> = const { Cell::new(false) };
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum PositionPath {
+    Child(usize),
+    Slot(usize, usize),
+}
+
+/// Internal spans saved while a document transform reads the authored tree.
+#[derive(Default)]
+pub(crate) struct InternalPositions(
+    HashMap<Vec<PositionPath>, (std::mem::Discriminant<owned::Node>, owned::Pos)>,
+);
+
+pub(crate) fn take_internal_positions(doc: &mut owned::Document) -> InternalPositions {
+    if !INTERNAL_POSITIONS.with(Cell::get) {
+        return InternalPositions::default();
+    }
+    let mut positions = InternalPositions::default();
+    for (index, node) in doc.children.iter_mut().enumerate() {
+        take_position(node, &mut vec![PositionPath::Child(index)], &mut positions);
+    }
+    positions
+}
+
+pub(crate) fn restore_internal_positions(doc: &mut owned::Document, positions: &InternalPositions) {
+    if positions.0.is_empty() {
+        return;
+    }
+    for (index, node) in doc.children.iter_mut().enumerate() {
+        restore_position(node, &mut vec![PositionPath::Child(index)], positions);
+    }
+}
+
+fn take_position(node: &mut owned::Node, path: &mut Vec<PositionPath>, out: &mut InternalPositions) {
+    let kind = std::mem::discriminant(&*node);
+    if let Some(slot) = node.pos_slot()
+        && slot.as_ref().is_some_and(|pos| pos.start_line == INTERNAL_LINE)
+        && let Some(pos) = slot.take()
+    {
+        out.0.insert(path.clone(), (kind, pos));
+    }
+    walk_owned_slots(node, path, &mut |child, path| take_position(child, path, out));
+}
+
+fn restore_position(node: &mut owned::Node, path: &mut Vec<PositionPath>, saved: &InternalPositions) {
+    if let Some((kind, pos)) = saved.0.get(path)
+        && *kind == std::mem::discriminant(&*node)
+        && let Some(slot) = node.pos_slot()
+        && slot.is_none()
+    {
+        *slot = Some(pos.clone());
+    }
+    walk_owned_slots(node, path, &mut |child, path| restore_position(child, path, saved));
+}
+
+fn walk_owned_slots(
+    node: &mut owned::Node,
+    path: &mut Vec<PositionPath>,
+    visit: &mut impl FnMut(&mut owned::Node, &mut Vec<PositionPath>),
+) {
+    let mut index = 0;
+    node.for_each_child_mut(&mut |child| {
+        path.push(PositionPath::Child(index));
+        visit(child, path);
+        path.pop();
+        index += 1;
+    });
+    let slots = match node {
+        owned::Node::BlockExtension(ext) => ext.slots.as_mut(),
+        owned::Node::InlineExtension(ext) => ext.slots.as_mut(),
+        _ => None,
+    };
+    if let Some(slots) = slots {
+        for (slot_index, slot) in slots.0.iter_mut().enumerate() {
+            for (child_index, child) in slot.nodes.iter_mut().enumerate() {
+                path.push(PositionPath::Slot(slot_index, child_index));
+                visit(child, path);
+                path.pop();
+            }
+        }
+    }
 }
 
 impl Facts {

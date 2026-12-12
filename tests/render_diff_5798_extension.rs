@@ -87,3 +87,51 @@ fn host_renderer_sees_the_original_positionless_node() {
     assert!(diff.contains("positionless"), "{diff}");
     assert!(!diff.contains("positioned"), "{diff}");
 }
+
+struct RoundTripTransform;
+
+impl api::DocumentTransform for RoundTripTransform {
+    fn transform(&self, view: api::Tree) -> Result<api::Tree, Error> {
+        let text = api::encode_tree(&view).replace("\"Q\"", "\"Z\"");
+        api::decode_tree(&text, &TreeReadOptions::default())
+    }
+}
+
+#[test]
+fn host_transform_can_round_trip_a_positionless_diff_view() {
+    let mut host = Carve::new();
+    host.register_extension(
+        Extension::new(ExtensionDeclaration::new("ex.round-trip", "1"))
+            .with_transform(RoundTripTransform),
+    )
+    .expect("extension registers");
+    let before = positionless(&host, "P\n");
+    let after = positionless(&host, "Q\n");
+    let opts = RenderOptions::default();
+    let whole = host.render_tree(&after, &opts).expect("tree renders");
+    let diff = host
+        .render_diff(&before, &after, &opts)
+        .expect("diff renders");
+    assert!(whole.contains(">Z<"), "{whole}");
+    assert!(diff.contains(">Z<"), "{diff}");
+}
+
+#[test]
+fn transformed_duplicate_equations_keep_distinct_numbers() {
+    let mut host = Carve::new();
+    host.register_extension(
+        Extension::new(ExtensionDeclaration::new("ex.round-trip", "1"))
+            .with_transform(RoundTripTransform),
+    )
+    .expect("extension registers");
+    let before = positionless(&host, "P\n");
+    let after = positionless(
+        &host,
+        "$$`x`\n^ Equation #: Same\n\n$$`x`\n^ Equation #: Same\n",
+    );
+    let html = host
+        .render_diff(&before, &after, &RenderOptions::default())
+        .expect("diff renders");
+    assert!(html.contains("Equation 1"), "{html}");
+    assert!(html.contains("Equation 2"), "{html}");
+}

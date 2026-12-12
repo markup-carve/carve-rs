@@ -474,17 +474,26 @@ impl Carve {
                 crate::resolved_owned_expanded(tree.document(), opts, &mut snippets);
             authored = Some(marks);
             kept = carried;
+            let positions = crate::resolve::fragment::take_internal_positions(&mut resolved);
             crate::snippet::expand::transforming(&mut kept, || {
                 self.extensions.transform_owned(&mut resolved);
             });
+            crate::resolve::fragment::restore_internal_positions(&mut resolved, &positions);
             (Tree::render_view(resolved, tree.top), Vec::new())
         } else if self.extensions.has_transforms() {
-            let (resolved, marks, carried) =
+            let (mut resolved, marks, carried) =
                 crate::resolved_owned_expanded(tree.document(), opts, &mut snippets);
             authored = Some(marks);
             kept = carried;
+            let positions = crate::resolve::fragment::take_internal_positions(&mut resolved);
             let view = Tree::lazy_view(resolved, tree.top);
-            crate::snippet::expand::transforming(&mut kept, || self.extensions.transform(view))
+            let (mut view, entries) =
+                crate::snippet::expand::transforming(&mut kept, || self.extensions.transform(view));
+            view.document.with_mut(|doc| {
+                crate::resolve::fragment::restore_internal_positions(doc, &positions);
+            });
+            view.json = std::sync::OnceLock::new();
+            (view, entries)
         } else {
             (tree, Vec::new())
         };
