@@ -456,16 +456,12 @@ impl<'t> StageB<'_, 't, '_> {
 }
 
 fn mark_reported_line_kinds(w: &Writer<'_>, check: &mut Check<'_>, group: Arr<'_>) {
-    let paragraph_lost = check.losses.iter().any(|(node, field)| {
-        matches!(kind(*node), NodeKind::Paragraph | NodeKind::CellParagraph)
-            && (field.is_none() || field.as_deref() == Some("attrs"))
-    });
-    if !paragraph_lost || check.escapes.is_empty() {
+    if check.escapes.is_empty() {
         return;
     }
     let blocks = super::kinds::KindBlocks::new(w, group);
     for (node, at) in &check.escapes {
-        if text(*node).as_bytes().get(*at) == Some(&b'{') && blocks.line_key(*node, *at).is_some() {
+        if blocks.line_key(*node, *at).is_some() {
             let key = (id(*node), *at);
             check.line_escapes.insert(key);
             check.own_escapes.remove(&key);
