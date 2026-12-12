@@ -1,9 +1,7 @@
-//! Canonical source spellings of smart punctuation nodes.
+//! Canonical source spellings and readback of smart punctuation nodes.
 
-use super::node;
-use super::node::{N, s};
+use super::node::{self, N, s};
 use crate::view::V;
-use serde_json::Value;
 
 pub(super) fn source(node: N<'_>) -> &str {
     match s(node, "kind") {
@@ -31,17 +29,9 @@ pub(super) fn is_arrow(node: N<'_>) -> bool {
     )
 }
 
-/// A canonical arrow spelling keeps the kind and glyph, though its authored
-/// `source` field differs when the result is parsed again.
+/// Canonical source may differ from authored source while kind and glyph stay fixed.
 pub(super) fn same_after_canonicalizing(a: V<'_>, b: V<'_>) -> bool {
-    if !has_arrow(a) {
-        return false;
-    }
-    let mut left = a.to_value();
-    let mut right = b.to_value();
-    normalize_arrow_sources(&mut left);
-    normalize_arrow_sources(&mut right);
-    node::trees_equal(&left, &right)
+    has_arrow(a) && same_except_arrow_source(a, b)
 }
 
 fn has_arrow(value: V<'_>) -> bool {
@@ -60,26 +50,35 @@ fn has_arrow(value: V<'_>) -> bool {
     found
 }
 
-fn normalize_arrow_sources(value: &mut Value) {
-    match value {
-        Value::Array(items) => items.iter_mut().for_each(normalize_arrow_sources),
-        Value::Object(fields) => {
-            if fields.get("type").and_then(Value::as_str) == Some("smart_punctuation") {
-                let canonical = match fields.get("kind").and_then(Value::as_str) {
-                    Some("rightwards_arrow") => Some("-->"),
-                    Some("leftwards_arrow") => Some("<--"),
-                    Some("left_right_arrow") => Some("<-->"),
-                    Some("rightwards_double_arrow") => Some("==>"),
-                    Some("leftwards_double_arrow") => Some("<=="),
-                    Some("left_right_double_arrow") => Some("<==>"),
-                    _ => None,
-                };
-                if let Some(source) = canonical {
-                    fields.insert("source".into(), Value::String(source.into()));
-                }
-            }
-            fields.values_mut().for_each(normalize_arrow_sources);
-        }
-        _ => {}
+fn same_except_arrow_source(a: V<'_>, b: V<'_>) -> bool {
+    if node::trees_equal(a, b) {
+        return true;
     }
+    if let (Some(left), Some(right)) = (a.as_array(), b.as_array()) {
+        return left.len() == right.len()
+            && left
+                .iter()
+                .zip(right.iter())
+                .all(|(x, y)| same_except_arrow_source(x, y));
+    }
+    if !a.is_object() || !b.is_object() {
+        return false;
+    }
+    let (mut equal, mut left_count, mut right_count) = (true, 0, 0);
+    a.each(&mut |name, value| {
+        if node::skipped_in(a, node::result_fields(a), name, false) {
+            return;
+        }
+        left_count += 1;
+        if name == "source" && is_arrow(a) && s(a, "kind") == s(b, "kind") {
+            return;
+        }
+        equal &= b
+            .get(name)
+            .is_some_and(|other| same_except_arrow_source(value, other));
+    });
+    b.each(&mut |name, _| {
+        right_count += usize::from(!node::skipped_in(b, node::result_fields(b), name, false));
+    });
+    equal && left_count == right_count
 }

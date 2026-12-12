@@ -334,14 +334,18 @@ fn arrow_run(
     if !left && before.is_some_and(|c| c == char::from(marker) || c == '<') {
         return None;
     }
-    let run = bytes[start..].iter().take_while(|&&b| b == marker).count();
+    let run = bytes.get(start..)?.iter().take_while(|&&b| b == marker).count();
     let end = start + run;
     let right = bytes.get(end) == Some(&b'>');
     let len = end + usize::from(right);
     if (!left && !right) || len < 3 {
         return None;
     }
-    let kind = match (marker, left, right) {
+    Some((len, arrow_kind(marker, left, right)?))
+}
+
+fn arrow_kind(marker: u8, left: bool, right: bool) -> Option<(&'static str, &'static str)> {
+    Some(match (marker, left, right) {
         (b'-', true, true) => ("left_right_arrow", "↔"),
         (b'-', true, false) => ("leftwards_arrow", "←"),
         (b'-', false, true) => ("rightwards_arrow", "→"),
@@ -349,8 +353,13 @@ fn arrow_run(
         (b'=', true, false) => ("leftwards_double_arrow", "⇐"),
         (b'=', false, true) => ("rightwards_double_arrow", "⇒"),
         _ => return None,
-    };
-    Some((len, kind))
+    })
+}
+
+/// The kind and glyph of a complete authored arrow source, for AST validation.
+pub(crate) fn arrow_source(source: &str) -> Option<(&'static str, &'static str)> {
+    let (len, arrow) = arrow_run(source, None)?;
+    (len == source.len()).then_some(arrow)
 }
 
 /// C2-I-111: a hyphen run of two or more becomes dashes.

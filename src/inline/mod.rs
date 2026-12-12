@@ -36,6 +36,7 @@ mod events;
 mod note_passes;
 mod scan;
 mod smart;
+pub(crate) use smart::arrow_source;
 mod token;
 
 /// The bracket behind an inline extension name whose colon is at `i` (C2-I-094).
