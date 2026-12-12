@@ -72,16 +72,49 @@ pub(crate) fn restore_internal_positions(doc: &mut owned::Document, positions: &
     if positions.paths.is_empty() {
         return;
     }
-    let mut caption = 0;
-    let mut math = 0;
-    for (index, node) in doc.children.iter_mut().enumerate() {
-        restore_position(
-            node,
-            &mut vec![PositionPath::Child(index)],
-            positions,
-            &mut caption,
-            &mut math,
+    let mut missing = (0, 0);
+    for node in &doc.children {
+        count_missing_numbered(node, &mut missing, 1);
+    }
+    let restore_numbered = missing
+        == (
+            positions.caption_numbers.len(),
+            positions.display_math.len(),
         );
+    let mut cursor = RestoreCursor {
+        saved: positions,
+        caption: 0,
+        math: 0,
+        restore_numbered,
+    };
+    for (index, node) in doc.children.iter_mut().enumerate() {
+        cursor.visit(node, &mut vec![PositionPath::Child(index)]);
+    }
+}
+
+fn count_missing_numbered(node: &owned::Node, counts: &mut (usize, usize), depth: usize) {
+    if depth > super::WALK_CAP {
+        return;
+    }
+    if node.pos().is_none() {
+        match node {
+            owned::Node::CaptionNumber(_) => counts.0 += 1,
+            owned::Node::Math(math) if math.display && math.number_prefix.is_some() => {
+                counts.1 += 1;
+            }
+            _ => {}
+        }
+    }
+    node.for_each_child(&mut |child| count_missing_numbered(child, counts, depth + 1));
+    let slots = match node {
+        owned::Node::BlockExtension(ext) => ext.slots.as_ref(),
+        owned::Node::InlineExtension(ext) => ext.slots.as_ref(),
+        _ => None,
+    };
+    if let Some(slots) = slots {
+        for child in slots.0.iter().flat_map(|slot| slot.nodes.iter()) {
+            count_missing_numbered(child, counts, depth + 1);
+        }
     }
 }
 
@@ -111,42 +144,50 @@ fn take_position(
     });
 }
 
-fn restore_position(
-    node: &mut owned::Node,
-    path: &mut Vec<PositionPath>,
-    saved: &InternalPositions,
-    caption: &mut usize,
-    math: &mut usize,
-) {
-    let ordinal = match node {
-        _ if node.pos().is_some() => None,
-        owned::Node::CaptionNumber(_) => {
-            let pos = saved.caption_numbers.get(*caption);
-            *caption += 1;
-            Some(pos)
+struct RestoreCursor<'a> {
+    saved: &'a InternalPositions,
+    caption: usize,
+    math: usize,
+    restore_numbered: bool,
+}
+
+impl RestoreCursor<'_> {
+    fn position_for(&mut self, node: &owned::Node, path: &[PositionPath]) -> Option<owned::Pos> {
+        let numbered = matches!(node, owned::Node::CaptionNumber(_))
+            || matches!(node, owned::Node::Math(m) if m.display && m.number_prefix.is_some());
+        if numbered && !self.restore_numbered {
+            return None;
         }
-        owned::Node::Math(m) if m.display && m.number_prefix.is_some() => {
-            let pos = saved.display_math.get(*math);
-            *math += 1;
-            Some(pos)
+        if node.pos().is_none() {
+            match node {
+                owned::Node::CaptionNumber(_) => {
+                    let pos = self.saved.caption_numbers.get(self.caption).cloned();
+                    self.caption += 1;
+                    return pos;
+                }
+                owned::Node::Math(m) if m.display && m.number_prefix.is_some() => {
+                    let pos = self.saved.display_math.get(self.math).cloned();
+                    self.math += 1;
+                    return pos;
+                }
+                _ => {}
+            }
         }
-        _ => None,
-    };
-    let position = ordinal.flatten().or_else(|| {
-        saved
+        self.saved
             .paths
             .get(path)
-            .and_then(|(kind, pos)| (*kind == std::mem::discriminant(&*node)).then_some(pos))
-    });
-    if let Some(pos) = position
-        && let Some(slot) = node.pos_slot()
-        && slot.is_none()
-    {
-        *slot = Some(pos.clone());
+            .and_then(|(kind, pos)| (*kind == std::mem::discriminant(node)).then(|| pos.clone()))
     }
-    walk_owned_slots(node, path, &mut |child, path| {
-        restore_position(child, path, saved, caption, math);
-    });
+
+    fn visit(&mut self, node: &mut owned::Node, path: &mut Vec<PositionPath>) {
+        if let Some(pos) = self.position_for(node, path)
+            && let Some(slot) = node.pos_slot()
+            && slot.is_none()
+        {
+            *slot = Some(pos);
+        }
+        walk_owned_slots(node, path, &mut |child, path| self.visit(child, path));
+    }
 }
 
 fn walk_owned_slots(
