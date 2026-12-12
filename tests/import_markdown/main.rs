@@ -10,6 +10,7 @@ mod gfm_comment_nested_list_7527;
 mod gfm_control_url_7212;
 mod gfm_definition_carriers_7260;
 mod gfm_directive_5400;
+mod gfm_directive_title_notes_5563;
 mod gfm_empty_reference_destination_5202;
 mod gfm_escaped_title_5387;
 mod gfm_image_alt_html_5815;
