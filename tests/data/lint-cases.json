@@ -141,7 +141,7 @@
     "options": { "upgrade": true },
     "origin": "../carve/tests/corpus/830-an-arrow-a-highlight-closes-leaves-its-rest-to-read-with-what-follows.crv",
     "trigger": "=a<=>=b=\n",
-    "near": "=a<=>\n",
+    "near": "=a<->\n",
     "fragment": "=b=",
     "message": "A bare equals pair is text in 0.2. Write the braced highlight."
   },

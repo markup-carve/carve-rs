@@ -595,12 +595,12 @@ fn c2_i_111_dash_runs() {
 
 #[test]
 fn c2_i_115_arrows_take_complete_runs() {
-    assert!(p("a--->b").contains("rightwards_arrow"));
+    assert!(p("a--->b").contains("long_rightwards_arrow"));
     assert!(p("a --> b").contains("rightwards_arrow"));
-    assert!(p("<=>").contains("left_right_double_arrow"));
+    assert!(!p("<=>").contains("smart_punctuation"));
     assert!(p("<==>").contains("left_right_double_arrow"));
-    assert!(p("<->").contains("left_right_arrow"));
-    assert!(p("<--->").contains("left_right_arrow"));
+    assert!(!p("<->").contains("smart_punctuation"));
+    assert!(p("<--->").contains("long_left_right_arrow"));
     assert!(!p("x -> y").contains("smart"));
 }
 

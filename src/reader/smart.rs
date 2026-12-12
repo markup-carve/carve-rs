@@ -10,7 +10,7 @@ pub(super) fn check_glyph(node: &Value, path: &str) -> Result<(), TreeError> {
     let expected = crate::tables::SMART_RUNS
         .iter()
         .find(|row| row.2 == kind)
-        .map(|row| (crate::inline::canonical_arrow_source(kind).unwrap_or(row.0), row.3))
+        .map(|row| (row.0, row.3))
         .or_else(|| {
             crate::tables::SMART_QUOTES
                 .iter()
