@@ -47,11 +47,22 @@ pub(crate) trait ExtensionHook {
         &self,
         _node: &crate::ast::Node<'_>,
         _origin: &super::NodeOrigin<'_, '_>,
+        _mark_ids: &crate::hash::AddrMap<usize, String>,
         _block: bool,
         _depth: usize,
         _captioned: bool,
     ) -> Option<Option<Result<Hooked, ()>>> {
         None
+    }
+
+    /// The note targets of the enclosing render while a renderer writes a slot.
+    fn enclosing_note_ids(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Replaces the enclosing note targets for the duration of a callback.
+    fn replace_enclosing_note_ids(&self, _ids: Vec<String>) -> Vec<String> {
+        Vec::new()
     }
 
     /// The core render of the nodes of a content output node (C2-X-083),
@@ -66,6 +77,23 @@ pub(crate) trait ExtensionHook {
     /// The quote glyphs of a registered `smartQuotes`.
     fn quotes(&self) -> Option<&crate::resolve::plain::QuoteGlyphs> {
         None
+    }
+}
+
+pub(super) struct EnclosingNotes<'a> {
+    hook: &'a dyn ExtensionHook,
+    previous: Vec<String>,
+}
+
+impl<'a> EnclosingNotes<'a> {
+    pub(super) fn new(hook: &'a dyn ExtensionHook, ids: &[String]) -> Self {
+        Self { hook, previous: hook.replace_enclosing_note_ids(ids.to_vec()) }
+    }
+}
+
+impl Drop for EnclosingNotes<'_> {
+    fn drop(&mut self) {
+        self.hook.replace_enclosing_note_ids(std::mem::take(&mut self.previous));
     }
 }
 
