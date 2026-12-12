@@ -41,14 +41,15 @@ pub(super) fn arena(mut built: Vec<Node>, root: Option<Option<Id>>) -> Dom {
                 std::mem::take(&mut n.children),
                 n.span,
                 n.close_tag,
+                n.merged_tag_end,
             )
         })
     };
-    let (_, document_children, _, _) =
-        take(DOCUMENT).unwrap_or((Built::Document, Vec::new(), None, None));
+    let (_, document_children, _, _, _) =
+        take(DOCUMENT).unwrap_or((Built::Document, Vec::new(), None, None, None));
     let children = match root {
         None => document_children,
-        Some(Some(r)) => take(r).map(|(_, c, _, _)| c).unwrap_or_default(),
+        Some(Some(r)) => take(r).map(|(_, c, _, _, _)| c).unwrap_or_default(),
         Some(None) => Vec::new(),
     };
     let top = dom.push(NodeData {
@@ -58,11 +59,12 @@ pub(super) fn arena(mut built: Vec<Node>, root: Option<Option<Id>>) -> Dom {
         content: None,
         span: None,
         close_tag: None,
+        merged_tag_end: None,
     });
     let mut pending: Vec<(Id, Id, bool)> =
         children.iter().rev().map(|&c| (c, top, false)).collect();
     while let Some((h, parent, is_content)) = pending.pop() {
-        let Some((data, children, span, close_tag)) = take(h) else {
+        let Some((data, children, span, close_tag, merged_tag_end)) = take(h) else {
             continue;
         };
         let template = match &data {
@@ -76,6 +78,7 @@ pub(super) fn arena(mut built: Vec<Node>, root: Option<Option<Id>>) -> Dom {
             content: None,
             span,
             close_tag,
+            merged_tag_end,
         });
         if let Some(p) = dom.nodes.get_mut(parent) {
             if is_content {
