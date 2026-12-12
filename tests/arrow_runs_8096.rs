@@ -36,6 +36,16 @@ fn short_forms_and_code_remain_text() {
 }
 
 #[test]
+fn long_equals_run_without_arrow_remains_text() {
+    let source = format!("{}\n", "=".repeat(32_768));
+    let html = format!("<p>{}</p>", "=".repeat(32_768));
+    assert_eq!(
+        api::render(&source, &RenderOptions::default()).expect("render"),
+        html
+    );
+}
+
+#[test]
 fn escaped_literal_prefix_does_not_consume_the_arrow() {
     let source = "a \\<---> b, a \\<===> b, a \\----> b\n";
     assert_eq!(
@@ -51,6 +61,7 @@ fn longer_arrow_run_has_canonical_ast_source() {
     ))
     .expect("parse response");
     assert!(parsed.to_string().contains("\"source\":\"<==>\""));
+    assert!(read_tree_value(parsed["ok"]["tree"].clone()).is_ok());
     let tree = json!({"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","children":[
             {"type":"smart_punctuation","kind":"left_right_double_arrow","glyph":"⇔","source":"<====>"}

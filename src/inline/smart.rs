@@ -297,6 +297,14 @@ fn run_at(
     if let Some(arrow) = arrow_run(rest) {
         return Some((arrow.0, Some(arrow.1)));
     }
+    // A plain equals run has no dash fallback. Consume it once instead of
+    // rescanning every suffix while looking for an arrow's closing `>`.
+    if rest.starts_with('=') {
+        let run = rest.bytes().take_while(|&b| b == b'=').count();
+        if run > 1 {
+            return Some((run, None));
+        }
+    }
     let mut best: Option<(usize, Option<(&'static str, &'static str)>)> = None;
     for &(src, replaced, kind, glyph) in tables::SMART_RUNS {
         // GAP INL-014: a run that is not replaced (`->`) takes no characters.
