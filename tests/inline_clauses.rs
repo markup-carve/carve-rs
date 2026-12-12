@@ -594,10 +594,13 @@ fn c2_i_111_dash_runs() {
 }
 
 #[test]
-fn c2_i_115_c2_i_116_arrows_need_exact_runs() {
-    assert_eq!(p("a--->b").matches("em_dash").count(), 1);
+fn c2_i_115_arrows_take_complete_runs() {
+    assert!(p("a--->b").contains("rightwards_arrow"));
     assert!(p("a --> b").contains("rightwards_arrow"));
     assert!(p("<=>").contains("left_right_double_arrow"));
+    assert!(p("<==>").contains("left_right_double_arrow"));
+    assert!(p("<->").contains("left_right_arrow"));
+    assert!(p("<--->").contains("left_right_arrow"));
     assert!(!p("x -> y").contains("smart"));
 }
 

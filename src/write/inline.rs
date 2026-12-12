@@ -1536,7 +1536,7 @@ fn own_symbols<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String
 fn own_misc<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
     Some(match kind(node) {
         NodeKind::NonBreakingSpace => "\\ ".into(),
-        NodeKind::SmartPunctuation => s(node, "source").unwrap_or("").to_string(),
+        NodeKind::SmartPunctuation => super::smart::source(node).to_string(),
         NodeKind::Abbreviation => abbreviation_node(w, node),
         // The mark of a caption number is the first bare `#` of the caption (C2-B-207).
         NodeKind::CaptionNumber => "#".into(),

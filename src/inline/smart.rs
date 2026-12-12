@@ -293,6 +293,9 @@ fn run_at(
     next_flow: Option<char>,
 ) -> Option<(usize, Option<(&'static str, &'static str)>)> {
     let rest = t.get(p..v1)?;
+    if let Some(arrow) = arrow_run(rest, before) {
+        return Some((arrow.0, Some(arrow.1)));
+    }
     let mut best: Option<(usize, Option<(&'static str, &'static str)>)> = None;
     for &(src, replaced, kind, glyph) in tables::SMART_RUNS {
         // GAP INL-014: a run that is not replaced (`->`) takes no characters.
@@ -314,6 +317,40 @@ fn run_at(
         best = Some((src.len(), replaced.then_some((kind, glyph))));
     }
     best
+}
+
+/// C2-I-115: claim the entire uniform run before its hyphens become dashes.
+fn arrow_run(
+    rest: &str,
+    before: Option<char>,
+) -> Option<(usize, (&'static str, &'static str))> {
+    let bytes = rest.as_bytes();
+    let left = bytes.first() == Some(&b'<');
+    let start = usize::from(left);
+    let marker = *bytes.get(start)?;
+    if marker != b'-' && marker != b'=' {
+        return None;
+    }
+    if !left && before.is_some_and(|c| c == char::from(marker) || c == '<') {
+        return None;
+    }
+    let run = bytes[start..].iter().take_while(|&&b| b == marker).count();
+    let end = start + run;
+    let right = bytes.get(end) == Some(&b'>');
+    let len = end + usize::from(right);
+    if (!left && !right) || len < 3 {
+        return None;
+    }
+    let kind = match (marker, left, right) {
+        (b'-', true, true) => ("left_right_arrow", "↔"),
+        (b'-', true, false) => ("leftwards_arrow", "←"),
+        (b'-', false, true) => ("rightwards_arrow", "→"),
+        (b'=', true, true) => ("left_right_double_arrow", "⇔"),
+        (b'=', true, false) => ("leftwards_double_arrow", "⇐"),
+        (b'=', false, true) => ("rightwards_double_arrow", "⇒"),
+        _ => return None,
+    };
+    Some((len, kind))
 }
 
 /// C2-I-111: a hyphen run of two or more becomes dashes.
