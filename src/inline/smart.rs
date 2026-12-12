@@ -311,7 +311,13 @@ fn run_at(
         if !replaced || !rest.starts_with(src) || best.is_some_and(|(l, _)| l >= src.len()) {
             continue;
         }
-        let edge: &str = if src == "+-" { "+-" } else { "-" };
+        let edge: &str = if matches!(src, "!=" | "<=" | ">=") {
+            "<>=!"
+        } else if src == "+-" {
+            "+-"
+        } else {
+            "-"
+        };
         let after = rest
             .get(src.len()..)
             .and_then(|s| s.chars().next())
