@@ -41,3 +41,16 @@ fn fewer_open_notes_keep_the_bulk_reading() {
         .expect("render returns HTML");
     assert_eq!(html.matches("role=\"doc-noteref\"").count(), 0, "{html}");
 }
+
+#[test]
+fn final_ordered_retry_is_rendered() {
+    let source = format!("{}^[[^1]^[^[*^[*^[[^1]^[[[^1]![ %%]]", "[*".repeat(98));
+    let response: Value = serde_json::from_str(&call(
+        &json!({"call": "render", "source": source}).to_string(),
+    ))
+    .expect("render response is JSON");
+    let html = response["ok"]["html"]
+        .as_str()
+        .expect("render returns HTML");
+    assert_eq!(html.matches("role=\"doc-noteref\"").count(), 2, "{html}");
+}

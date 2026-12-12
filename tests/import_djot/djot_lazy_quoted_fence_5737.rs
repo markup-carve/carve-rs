@@ -27,3 +27,11 @@ fn a_quote_at_its_original_column_still_allows_lazy_paragraph_text() {
         "> - ```\n>   ```\n>\n> j\n> end\n"
     );
 }
+
+#[test]
+fn leaving_a_nested_quote_keeps_the_outer_paragraph_lazy() {
+    assert_eq!(
+        imported("> > - ```\n > j\nend\n"),
+        "> > - ```\n> >   ```\n>\n> j\n> end\n"
+    );
+}

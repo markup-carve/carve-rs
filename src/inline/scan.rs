@@ -180,7 +180,7 @@ pub fn scan<'a>(
         };
         // An ordered retry waits for the image reading to stabilize. The
         // ordinary bulk reading still advances on an image change.
-        notes_moved = (!ordered || !images_moved) && notes.narrow(pass, ordered);
+        notes_moved = notes.narrow(pass, ordered);
         pct |= p;
         if !notes_moved && !images_moved {
             break;
