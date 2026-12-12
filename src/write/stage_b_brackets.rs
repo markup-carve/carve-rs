@@ -232,48 +232,81 @@ pub(super) fn capped_bracket_leaves<'t>(
     leaves
 }
 
-pub(super) fn escape_all_text_brackets<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
-    let mut pending = vec![(group, false)];
-    while let Some((slot, inside_mark)) = pending.pop() {
-        let mut run = None;
-        for node in slot {
-            if kind(node) == NodeKind::Text {
-                for (at, &byte) in text(node).as_bytes().iter().enumerate() {
-                    if byte == b'[' {
-                        if let Some((_, _, last, last_at)) = &mut run {
-                            *last = node;
-                            *last_at = at;
-                        } else {
-                            run = Some((node, at, node, at));
-                        }
-                    } else {
-                        finish_bracket_run(w, &mut run, inside_mark);
-                    }
+struct BracketRun<'t> {
+    first: (N<'t>, usize),
+    last: (N<'t>, usize),
+    reported: bool,
+}
+
+pub(super) fn bracket_reports(reported: &[(N<'_>, usize)]) -> HashSet<(usize, usize)> {
+    reported.iter().map(|(node, at)| (id(*node), *at)).collect()
+}
+
+pub(super) fn escape_all_text_brackets<'t>(
+    w: &mut Writer<'t>,
+    group: Arr<'t>,
+    reported: &HashSet<(usize, usize)>,
+) {
+    let mut pending: Vec<Option<N<'t>>> = group.iter().rev().map(Some).collect();
+    let mut run: Option<BracketRun<'t>> = None;
+    let mut rightmost = None;
+    while let Some(entry) = pending.pop() {
+        let Some(node) = entry else {
+            finish_bracket_run(w, &mut run, &mut rightmost);
+            continue;
+        };
+        if kind(node) != NodeKind::Text {
+            finish_bracket_run(w, &mut run, &mut rightmost);
+            let mut slots = Vec::new();
+            super::super::node::for_each_slot(node, false, &mut |children, _, _| {
+                slots.push(children);
+            });
+            for slot in slots.into_iter().rev() {
+                pending.push(None);
+                pending.extend(slot.iter().rev().map(Some));
+            }
+            continue;
+        }
+        for (at, &byte) in text(node).as_bytes().iter().enumerate() {
+            if byte == b'[' {
+                let is_reported = reported.contains(&(id(node), at));
+                if let Some(current) = &mut run {
+                    current.last = (node, at);
+                    current.reported |= is_reported;
+                } else {
+                    run = Some(BracketRun {
+                        first: (node, at),
+                        last: (node, at),
+                        reported: is_reported,
+                    });
                 }
             } else {
-                finish_bracket_run(w, &mut run, inside_mark);
-                let in_child_mark =
-                    inside_mark || matches!(kind(node), NodeKind::Strong | NodeKind::Emphasis);
-                super::super::node::for_each_slot(node, false, &mut |children, _, _| {
-                    pending.push((children, in_child_mark));
-                });
+                finish_bracket_run(w, &mut run, &mut rightmost);
             }
         }
-        finish_bracket_run(w, &mut run, inside_mark);
+    }
+    finish_bracket_run(w, &mut run, &mut rightmost);
+    if let Some(BracketRun {
+        last: (node, at), ..
+    }) = rightmost
+    {
+        w.add_escape(node, at);
     }
 }
 
 fn finish_bracket_run<'t>(
     w: &mut Writer<'t>,
-    run: &mut Option<(N<'t>, usize, N<'t>, usize)>,
-    inside_mark: bool,
+    run: &mut Option<BracketRun<'t>>,
+    rightmost: &mut Option<BracketRun<'t>>,
 ) {
-    let Some((first, first_at, last, last_at)) = run.take() else {
+    let Some(current) = run.take() else {
         return;
     };
+    let (first, first_at) = current.first;
+    let (last, last_at) = current.last;
     w.add_escape(first, first_at);
-    if inside_mark && (id(first) != id(last) || first_at != last_at) {
-        w.add_escape(last, last_at);
+    if current.reported && (id(first) != id(last) || first_at != last_at) {
+        *rightmost = Some(current);
     }
 }
 
