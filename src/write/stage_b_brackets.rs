@@ -246,8 +246,8 @@ pub(super) fn escape_all_text_brackets<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
                 }
             } else {
                 previous_bracket = false;
-                let in_child_mark = inside_mark
-                    || matches!(kind(node), NodeKind::Strong | NodeKind::Emphasis);
+                let in_child_mark =
+                    inside_mark || matches!(kind(node), NodeKind::Strong | NodeKind::Emphasis);
                 super::super::node::for_each_slot(node, false, &mut |children, _, _| {
                     pending.push((children, in_child_mark));
                 });
