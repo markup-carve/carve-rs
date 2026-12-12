@@ -93,7 +93,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
             "Foreign input exceeds the nesting limit of 200 levels",
         ));
     }
-    let lost_image_links = repair_read(&arena, root, read, &options, gfm);
+    let mut lost_image_links = repair_read(&arena, root, read, &options, gfm);
     let email_keys = reread.email_keys();
     if gfm {
         text_emails::link(&arena, root, read, &email_keys);
@@ -111,7 +111,14 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
         }
     }
     let noted = if gfm {
-        uncalled_notes(&arena, root, read, &options, &email_keys)
+        uncalled_notes(
+            &arena,
+            root,
+            read,
+            &options,
+            &email_keys,
+            &mut lost_image_links,
+        )
     } else {
         None
     };
@@ -128,7 +135,14 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
         let trees = noted.map_or_else(
             || {
                 let mut trees = vec![root];
-                trees.extend(repeated_notes(&arena, root, read, &options, &email_keys));
+                trees.extend(repeated_notes(
+                    &arena,
+                    root,
+                    read,
+                    &options,
+                    &email_keys,
+                    &mut lost_image_links,
+                ));
                 trees
             },
             |noted| vec![noted],
@@ -261,6 +275,7 @@ pub(super) fn uncalled_notes<'a>(
     read: &str,
     options: &comrak::Options<'_>,
     email_keys: &[(&str, u8)],
+    lost_image_links: &mut Vec<assess::LostImageLink>,
 ) -> Option<comrak::nodes::Node<'a>> {
     if !read.contains("[^") || !read.contains("]:") {
         return None;
@@ -275,7 +290,10 @@ pub(super) fn uncalled_notes<'a>(
     note_definition_labels(read, root)
         .into_iter()
         .any(|(start, end)| !present.contains(&label_fold(&read[start..end])))
-        .then(|| note_read(arena, read, options, email_keys))
+        .then(|| {
+            lost_image_links.clear();
+            note_read(arena, read, options, email_keys, lost_image_links)
+        })
 }
 
 /// A GFM read that leaves every note definition in place, repaired as the import read is.
@@ -284,6 +302,7 @@ fn note_read<'a>(
     read: &str,
     options: &comrak::Options<'_>,
     email_keys: &[(&str, u8)],
+    lost_image_links: &mut Vec<assess::LostImageLink>,
 ) -> comrak::nodes::Node<'a> {
     let mut options = options.clone();
     options.parse.leave_footnote_definitions = true;
@@ -293,7 +312,7 @@ fn note_read<'a>(
     if let Some((_, key)) = brackets {
         super::escaped_note_brackets::settle(noted, key);
     }
-    repair_read(arena, noted, read, &options, true);
+    lost_image_links.extend(repair_read(arena, noted, read, &options, true));
     text_emails::link(arena, noted, read, email_keys);
     reference_tasks(noted, read, true);
     noted
@@ -307,6 +326,7 @@ fn repeated_notes<'a>(
     read: &str,
     options: &comrak::Options<'_>,
     email_keys: &[(&str, u8)],
+    lost_image_links: &mut Vec<assess::LostImageLink>,
 ) -> Vec<comrak::nodes::Node<'a>> {
     use comrak::nodes::NodeValue;
     if !read.contains("[^") || !read.contains("]:") {
@@ -331,7 +351,8 @@ fn repeated_notes<'a>(
         .filter(|&n| is_note(n))
         .map(start)
         .collect();
-    let noted = note_read(arena, read, options, email_keys);
+    let mut noted_links = Vec::new();
+    let noted = note_read(arena, read, options, email_keys, &mut noted_links);
     // A dropped definition is assessed on its own, without the definitions in it that
     // `root` keeps; one inside a kept definition is a dropped root of its own.
     let dropped: Vec<_> = noted
@@ -352,6 +373,17 @@ fn repeated_notes<'a>(
     for node in retained {
         node.detach();
     }
+    let dropped_ids: std::collections::HashSet<_> = dropped
+        .iter()
+        .flat_map(|node| node.descendants())
+        .filter(|&node| is_note(node))
+        .map(|node| node_id(node))
+        .collect();
+    lost_image_links.extend(
+        noted_links
+            .into_iter()
+            .filter(|link| link.in_notes(&dropped_ids)),
+    );
     dropped
 }
 

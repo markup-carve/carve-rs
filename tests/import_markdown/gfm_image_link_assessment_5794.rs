@@ -70,3 +70,24 @@ fn a_link_lost_inside_an_image_is_assessed() {
         );
     }
 }
+
+#[test]
+fn a_lost_image_link_does_not_degrade_a_preserved_sibling() {
+    let result = import("![foo [bar](/u)](/img) [good](/other)");
+    assert_eq!(
+        fidelity(&result, "markdown-link"),
+        ["degraded", "preserved"]
+    );
+}
+
+#[test]
+fn a_lost_image_link_in_an_uncalled_note_is_assessed() {
+    let result = import("[^n]: ![foo [bar](/u)](/img)");
+    assert_eq!(fidelity(&result, "markdown-link"), ["degraded"]);
+}
+
+#[test]
+fn a_lost_image_link_in_a_repeated_note_is_assessed() {
+    let result = import("[^n]: first\n[^n]: ![foo [bar](/u)](/img)\n\n[^n]");
+    assert!(fidelity(&result, "markdown-link").contains(&"degraded".to_owned()));
+}
