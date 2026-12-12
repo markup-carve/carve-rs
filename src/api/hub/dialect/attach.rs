@@ -59,6 +59,7 @@ fn new_node(dom: &mut Dom, kind: Kind, parent: Id) -> Id {
         content: None,
         span: None,
         close_tag: None,
+        merged_tag_end: None,
     })
 }
 

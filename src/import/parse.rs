@@ -125,6 +125,7 @@ struct Node {
     span: Option<(usize, usize)>,
     /// The source token of a matched end tag, separate from the element span.
     close_tag: Option<(usize, usize)>,
+    merged_tag_end: Option<usize>,
     /// C2-M-081: a located element the parser has not popped yet.
     open: bool,
 }
@@ -193,6 +194,7 @@ impl Sink {
             parent: None,
             span: None,
             close_tag: None,
+            merged_tag_end: None,
             open: false,
         });
         nodes.len() - 1
@@ -503,15 +505,27 @@ impl TreeSink for Sink {
         self.inserted(None, child);
     }
     fn add_attrs_if_missing(&self, target: &Id, attrs: Vec<Attribute>) {
+        let tag_end = match self.t.current.get() {
+            Current::Start(_, end) => Some(end),
+            _ => None,
+        };
         if let Some(Node {
             data: Built::Element {
                 attrs: existing, ..
             },
+            merged_tag_end,
             ..
         }) = self.nodes.borrow_mut().get_mut(*target)
         {
             let names: HashSet<QualName> = existing.iter().map(|e| e.name.clone()).collect();
-            existing.extend(attrs.into_iter().filter(|a| !names.contains(&a.name)));
+            let added: Vec<_> = attrs
+                .into_iter()
+                .filter(|a| !names.contains(&a.name))
+                .collect();
+            if !added.is_empty() {
+                *merged_tag_end = tag_end;
+                existing.extend(added);
+            }
         }
     }
     fn remove_from_parent(&self, target: &Id) {
