@@ -56,6 +56,44 @@ fn reports_an_autolink_assessment() {
 }
 
 #[test]
+fn setext_below_reference_definitions_uses_micromark_token_start() {
+    let cases = [
+        ("[foo]: /url\nbar\n===\n[foo]", 1),
+        ("[foo]: /url\n\nbar\n===\n[foo]", 3),
+        ("[a]: /u\n[b]: /v\nbar\n===\n[a]", 1),
+        ("> [a]: /u\n> bar\n> ===\n> [a]", 1),
+    ];
+    for (input, line) in cases {
+        let (_, entries) = diagnostics(input);
+        let heading = with_code(&entries, "markdown-setext-heading");
+        assert_eq!(heading.len(), 1, "{input:?}");
+        assert_eq!(fields(heading[0]).1, line, "{input:?}");
+    }
+    for i in 0..1000 {
+        let count = 1 + i % 3;
+        let blank = (i / 3) % 2 == 1;
+        let marker = if (i / 6) % 2 == 1 { "---" } else { "===" };
+        let prefix = if (i / 12) % 2 == 1 { "> " } else { "" };
+        let lead = if (i / 24) % 2 == 1 { "intro\n\n" } else { "" };
+        let mut input = lead.to_owned();
+        for j in 0..count {
+            input.push_str(&format!("{prefix}[k{i}_{j}]: /u{j}\n"));
+        }
+        if blank {
+            input.push('\n');
+        }
+        input.push_str(&format!(
+            "{prefix}heading {i}\n{prefix}{marker}\n{prefix}[k{i}_0]"
+        ));
+        let expected = usize::from(!lead.is_empty()) * 2 + if blank { count + 2 } else { 1 };
+        let (_, entries) = diagnostics(&input);
+        let heading = with_code(&entries, "markdown-setext-heading");
+        assert_eq!(heading.len(), 1, "{input:?}");
+        assert_eq!(fields(heading[0]).1, expected, "{input:?}");
+    }
+}
+
+#[test]
 fn reports_construct_assessments_on_their_channel() {
     let (_, entries) = diagnostics("[l](/u) *e*\n");
     let found: Vec<_> = entries.iter().map(fields).collect();

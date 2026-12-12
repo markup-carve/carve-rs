@@ -347,6 +347,36 @@ impl LostImageLink {
     pub(super) fn in_notes(&self, notes: &std::collections::HashSet<usize>) -> bool {
         self.note.is_some_and(|id| notes.contains(&id))
     }
+/// Micromark starts a setext token at a reference definition immediately before
+/// its heading text. Comrak starts the heading at the first text line instead.
+fn setext_starts(
+    lines: &Lines<'_>,
+    definitions: &[(usize, usize, String)],
+) -> Vec<Option<(usize, usize)>> {
+    let mut starts = Vec::with_capacity(lines.starts.len());
+    let mut definitions = definitions.iter().peekable();
+    let mut first = None;
+    for (index, &offset) in lines.starts.iter().enumerate() {
+        let line = index + 1;
+        let end = lines
+            .starts
+            .get(index + 1)
+            .copied()
+            .unwrap_or(lines.text.len());
+        if lines.text[offset..end].trim().is_empty() {
+            first = None;
+        }
+        while definitions.peek().is_some_and(|(at, _, _)| *at < line) {
+            definitions.next();
+        }
+        if let Some((at, column, _)) = definitions.peek()
+            && *at == line
+        {
+            first.get_or_insert((*at, *column));
+        }
+        starts.push(first);
+    }
+    starts
 }
 
 /// The assessments of comrak trees read from one input, in input order. `definitions`
@@ -361,6 +391,7 @@ pub(super) fn collect<'a>(
 ) -> Vec<Assessed> {
     let text = lines.text.as_bytes();
     let mut found: Vec<Found> = Vec::new();
+    let setext_starts = setext_starts(lines, definitions);
     let is_paragraph = |n: &'a AstNode<'a>| matches!(n.data.borrow().value, NodeValue::Paragraph);
     let nodes = trees.iter().flat_map(|&tree| enclosing(tree, is_paragraph));
     for (node, paragraph) in nodes {
@@ -374,7 +405,16 @@ pub(super) fn collect<'a>(
             continue;
         };
         let key = (pos.start.line, pos.start.column);
-        let line = lines.source_line(pos.start.line, pos.start.column);
+        let source_line = if kind == "setextHeading" {
+            setext_starts
+                .get(pos.start.line.saturating_sub(1))
+                .and_then(|start| *start)
+                .filter(|(_, column)| *column == pos.start.column)
+                .map_or(pos.start.line, |(line, _)| line)
+        } else {
+            pos.start.line
+        };
+        let line = lines.source_line(source_line, pos.start.column);
         let id = node_id(node);
         if kind == MATH_BLOCK {
             let paragraph = assessed("paragraph", line);
