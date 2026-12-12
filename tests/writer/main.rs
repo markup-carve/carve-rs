@@ -55,6 +55,8 @@ mod writer_fmt_cost_4849;
 mod writer_footnote_family_7199;
 mod writer_form_behind_4651;
 mod writer_fuzz5_6594_6603_6616_6617_6636;
+mod writer_fuzz_8090;
+mod writer_fuzz_8091;
 mod writer_glued_attribute_line_7018;
 mod writer_header_cell_backtick_7433;
 mod writer_heading_link_tick_7752;
