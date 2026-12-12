@@ -133,7 +133,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
             },
             |noted| vec![noted],
         );
-        sink.assessments = gfm_assessments(&trees, read, base, whole, sink);
+        sink.assessments = gfm_assessments(&trees, read, base, whole, sink, &email_keys);
     }
     let destinations = Destinations::new(&sink.marker).held(root, read);
     gfm_directives::loosen_spread_lists(root, &options);
@@ -166,6 +166,7 @@ fn gfm_assessments(
     base: usize,
     whole: &str,
     sink: &Sink,
+    escaped_keys: &[(&str, u8)],
 ) -> Vec<assess::Assessed> {
     let lines = assess::Lines {
         text: read,
@@ -188,7 +189,13 @@ fn gfm_assessments(
             "yaml"
         }
     });
-    assess::collect(trees, &lines, &sink.references.assessed, frontmatter)
+    assess::collect(
+        trees,
+        &lines,
+        &sink.references.assessed,
+        frontmatter,
+        escaped_keys,
+    )
 }
 
 /// The text comrak reads and the escapes in it that shield an angle destination.
