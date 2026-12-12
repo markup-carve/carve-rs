@@ -436,7 +436,7 @@ pub(super) struct EachProgram {
     pub subject: GeneratedExpr,
     pub kind: &'static str,
     pub pattern: &'static str,
-    pub strict: bool,
+    pub mode: super::pairs::Mode,
     pub base: GeneratedExpr,
 }
 

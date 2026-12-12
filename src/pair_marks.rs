@@ -38,11 +38,20 @@ fn edge_space(ch: char) -> bool {
 fn closer_space(ch: char) -> bool {
     zs(ch) || matches!(ch, '\t' | '\n' | '\r')
 }
+fn operator_neighbor(ch: Option<char>) -> bool {
+    ch.is_some_and(|ch| matches!(ch, '<' | '>' | '=' | '!'))
+}
+pub(crate) fn eligible_highlight(text: &str, at: usize) -> bool {
+    !operator_neighbor(before(text, at)) && !operator_neighbor(next(text, at + 1))
+}
 fn can_open(text: &str, mark: &str, id: &str, at: usize) -> bool {
     if !id.starts_with("deprecated-bare-") {
         return true;
     }
-    if joined(text, mark, id, at) || escaped(text, at) {
+    if joined(text, mark, id, at)
+        || escaped(text, at)
+        || (mark == "=" && !eligible_highlight(text, at))
+    {
         return false;
     }
     if id.starts_with("deprecated-bare-") && before(text, at) == mark.chars().next() {
@@ -102,6 +111,7 @@ pub(crate) fn pairs(text: &str, mark: &str, id: &str) -> Vec<(usize, usize)> {
             if before(text, candidate).is_some_and(closer_space)
                 || escaped(text, candidate)
                 || joined(text, mark, id, candidate)
+                || (mark == "=" && !eligible_highlight(text, candidate))
             {
                 search = candidate + mark.len();
                 continue;
@@ -134,5 +144,21 @@ mod tests {
             vec![(0, 5)]
         );
         assert!(pairs("~a\u{a0}~", "~", "deprecated-bare-strike").is_empty());
+    }
+
+    #[test]
+    fn operator_equals_cannot_open_or_close_highlight() {
+        let id = "deprecated-bare-highlight";
+        for source in [
+            "a<=>b, x <=> y",
+            "f >=> g, f <=< g, x =>= y",
+            "a =>b= c",
+            "a =b=> c",
+            "a !=b= c",
+            "a =b=! c",
+        ] {
+            assert!(pairs(source, "=", id).is_empty(), "{source:?}");
+        }
+        assert_eq!(pairs("x =h= c", "=", id), vec![(2, 5)]);
     }
 }

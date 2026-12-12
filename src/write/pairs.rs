@@ -1,6 +1,7 @@
 //! C2-W-146: find lint pairs in the text runs the writer spells.
-use super::node::{N, children, for_each_slot, id, is_inline_parent, outer_text, text};
+use super::node::{N, children, for_each_slot, id, is_inline_parent, outer_text, s, text};
 use super::state::Writer;
+use super::{attrs, smart};
 use crate::ast::NodeKind;
 use crate::pair_marks::{RULES, pairs};
 use crate::view::Arr;
@@ -30,14 +31,37 @@ fn spell<'t>(w: &Writer<'t>, node: N<'t>, source: &mut Vec<u8>, places: &mut Vec
     }
 }
 
-fn check<'t>(source: &[u8], places: &[Place<'t>], found: &mut Vec<(N<'t>, usize)>) {
-    let Ok(source) = std::str::from_utf8(source) else {
+fn check<'t>(
+    run: &Run<'t>,
+    before: Option<char>,
+    after: Option<char>,
+    found: &mut Vec<(N<'t>, usize)>,
+) {
+    let Ok(run_source) = std::str::from_utf8(&run.source) else {
         return;
     };
+    let mut edged = String::new();
+    let shift = before.map_or(0, char::len_utf8);
+    let source = if before.is_none() && after.is_none() {
+        run_source
+    } else {
+        edged.reserve(shift + run_source.len() + after.map_or(0, char::len_utf8));
+        if let Some(ch) = before {
+            edged.push(ch);
+        }
+        edged.push_str(run_source);
+        if let Some(ch) = after {
+            edged.push(ch);
+        }
+        &edged
+    };
     for (mark, id) in RULES {
-        for (start, _) in pairs(source, mark, id) {
-            for at in start..start + mark.len() {
-                if let Some(Some((node, offset))) = places.get(at) {
+        for (start, end) in pairs(source, mark, id) {
+            if start < shift || end > shift + run_source.len() {
+                continue;
+            }
+            for at in start - shift..start - shift + mark.len() {
+                if let Some(Some((node, offset))) = run.places.get(at) {
                     found.push((*node, *offset));
                 }
             }
@@ -61,6 +85,35 @@ struct Run<'t> {
     places: Vec<Place<'t>>,
 }
 
+/// The first and last spelling characters that can affect a text run's bare-pair scan.
+fn pair_boundary(node: N<'_>) -> (Option<char>, Option<char>) {
+    match kind(node) {
+        NodeKind::Autolink => (
+            Some('<'),
+            Some(if attrs::plain_block(node).is_empty() {
+                '>'
+            } else {
+                '}'
+            }),
+        ),
+        NodeKind::Xref => (Some('<'), Some('>')),
+        NodeKind::Image | NodeKind::LiteralInline => (Some('!'), None),
+        NodeKind::SmartPunctuation => (
+            smart::source(node).chars().next(),
+            smart::source(node).chars().next_back(),
+        ),
+        NodeKind::CitationGroup => (
+            s(node, "raw").and_then(|raw| raw.chars().next()),
+            if attrs::plain_block(node).is_empty() {
+                s(node, "raw").and_then(|raw| raw.chars().next_back())
+            } else {
+                Some('}')
+            },
+        ),
+        _ => (None, None),
+    }
+}
+
 /// Test the text runs of one inline content.
 fn check_content<'t>(
     w: &Writer<'t>,
@@ -76,6 +129,7 @@ fn check_content<'t>(
     }
     run.source.clear();
     run.places.clear();
+    let mut before = None;
     for child in content {
         match kind(child) {
             NodeKind::Text => spell(w, child, &mut run.source, &mut run.places),
@@ -84,13 +138,15 @@ fn check_content<'t>(
                 run.places.push(None);
             }
             _ => {
-                check(&run.source, &run.places, found);
+                let (first, last) = pair_boundary(child);
+                check(run, before, first, found);
                 run.source.clear();
                 run.places.clear();
+                before = last;
             }
         }
     }
-    check(&run.source, &run.places, found);
+    check(run, before, None, found);
 }
 
 fn walk<'t>(
