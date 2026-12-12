@@ -8,6 +8,9 @@ use crate::options::HeadingIds;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+#[path = "code_value_repair.rs"]
+mod code_value_repair;
+
 /// The options of a supplied-tree writer.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
@@ -274,6 +277,34 @@ impl Writer for CarveWriter {
     }
 
     fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error> {
+        let first = Self::write_base(tree, opts)?;
+        if first.diagnostics.is_empty() {
+            return Ok(first);
+        }
+        let scope = crate::write::SourceScope::new(
+            tree.document()
+                .children
+                .iter()
+                .filter_map(crate::write::Definition::of_owned),
+        );
+        let readback = crate::write::CodeReadback::new(
+            scope,
+            opts.extensions.iter().map(ToString::to_string).collect(),
+        );
+        Ok(code_value_repair::repair(
+            tree,
+            first,
+            &readback,
+            tree.resolved_heading_ids().is_none()
+                || opts.layout.is_some()
+                || !opts.extensions.is_empty(),
+            |candidate| Self::write_base(candidate, opts),
+        ))
+    }
+}
+
+impl CarveWriter {
+    fn write_base(tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error> {
         check_extensions(&opts.extensions)?;
         let settings = crate::write::Settings {
             align_tables: opts.align_tables,
