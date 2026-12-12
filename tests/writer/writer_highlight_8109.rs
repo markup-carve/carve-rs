@@ -25,7 +25,9 @@ fn operator_equals_stays_typed_in_lint_and_format() {
     ] {
         assert_eq!(highlight_count(source), 0, "{source:?}");
         assert_eq!(
-            carve.format(source, &FormatOptions::default()).expect("format"),
+            carve
+                .format(source, &FormatOptions::default())
+                .expect("format"),
             source
         );
     }
@@ -40,7 +42,9 @@ fn ordinary_highlight_still_reports_and_escapes() {
     ] {
         assert_eq!(highlight_count(source), 1, "{source:?}");
         assert_eq!(
-            carve.format(source, &FormatOptions::default()).expect("format"),
+            carve
+                .format(source, &FormatOptions::default())
+                .expect("format"),
             expected
         );
     }
