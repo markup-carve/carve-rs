@@ -8,7 +8,7 @@ use finl_unicode::categories::CharacterCategories;
 use std::collections::HashMap;
 
 pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read: &str) {
-    if !read.contains("www.") {
+    if !has_www(read) {
         return;
     }
     let starts: Vec<usize> = std::iter::once(0)
@@ -22,8 +22,7 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
     };
     let nodes: Vec<_> = enclosing(root, is_media)
         .filter(|(node, media)| {
-            media.is_none()
-                && matches!(&node.data.borrow().value, NodeValue::Text(t) if t.contains("www."))
+            media.is_none() && matches!(&node.data.borrow().value, NodeValue::Text(t) if has_www(t))
         })
         .map(|(node, _)| node)
         .collect();
@@ -202,10 +201,7 @@ fn spans(
     };
     let mut found = Vec::new();
     let mut from = 0;
-    while let Some(at) = read
-        .get(start + from..start + len)
-        .and_then(|t| t.find("www."))
-    {
+    while let Some(at) = read.get(start + from..start + len).and_then(find_www) {
         let i = from + at;
         from = i + 4;
         if let Some(end) = node.span_end(i) {
@@ -214,6 +210,16 @@ fn spans(
         }
     }
     found
+}
+
+fn find_www(text: &str) -> Option<usize> {
+    text.as_bytes()
+        .windows(4)
+        .position(|bytes| bytes.eq_ignore_ascii_case(b"www."))
+}
+
+fn has_www(text: &str) -> bool {
+    text.contains("www.") || find_www(text).is_some()
 }
 
 /// A text node whose source is `read[start..start + len]`; `last` when no
