@@ -9,6 +9,7 @@ use super::resume::{resume_ended_leaf, resume_leaf_line};
 use super::{
     Check, Chunk, closing_mark, compare_block, escape_at, escape_line_start, exhausted,
     missing_block, opener_offsets, opener_shift, reads_into_closer, refs, run_offset, text_at,
+    written_newlines,
 };
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
@@ -649,11 +650,12 @@ impl OpenerLines<'_> {
         for (at, &node) in nodes.iter().enumerate() {
             if has(node, "children") {
                 self.visit(w, c, &refs(children(node)), owner);
+                continue;
             }
+            self.line += i64::try_from(written_newlines(w, c.flags, node)).unwrap_or(0);
             if !is_break(Some(node)) {
                 continue;
             }
-            self.line += 1;
             let later_div_fence = self
                 .starts
                 .first_div_line
