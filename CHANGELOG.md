@@ -49,6 +49,8 @@ which the published crate does not carry.
 - Owned AST: `Pos` carries the included `file` and is `Clone` instead of `Copy`, owned nodes no longer implement serde (use `decode_tree` and `encode_tree`), extension `slots`, `source` and `payload` are typed, and the generated metadata, declaration, resource, include and citation fields are typed (#5661, #5677, #5826).
 - Command line: `--version` prints `carve-rs VERSION`, `carve fix` refuses `--fix` and `--no-fix`, `--batch` is removed, and `carve region` errors use the category format. `carve::run_command_line` takes the arguments and returns an `ExitCode`, and the `profile` Cargo feature is renamed `unstable-profile` (#5655, #5665).
 - Lint entries come in source position order; entries from included files are no longer appended at the end (#5682).
+- `<=>` renders as literal text; 0.2.0 rendered `⇔`. Write `<==>` for `⇔` (markup-carve/carve#8096, #5876).
+- Smart punctuation has six new long-arrow kinds (`⟶`, `⟵`, `⟷`, `⟹`, `⟸`, `⟺`) in the public tree; code that matches every kind must handle them (markup-carve/carve#8096, #5876).
 
 `UPGRADING.md` has the before and after code for the 0.2.1 changes; `docs/migrating-from-0.1.md` covers the move from 0.1.
 
@@ -88,10 +90,13 @@ which the published crate does not carry.
 - `carve fmt` output is stable for a braced comment followed by a line break, multiline comment padding, quoted lines inside a node, continuation rows that end in a hard break, and lines after a failed read-back check, and writes a paragraph directly below a term-only description item (#5683, #5684, #5688, #5746, #5835, #5869).
 - Parser: a column-0 plus after an open fence or comment body, a mark at the depth cap, and inline notes around an unclosed `^[` or an unmatched `]` read as in carve-js (#5692, #5696, #5706, #5722, #5736, #5744, #5749).
 - HTML rendering: an include's authored id no longer reserves note or admonition ids; text a profile degrades writes cross-reference targets and counts toward the derived-text budget, whose loss names the budget; refused captioned blocks are reported as figures; findings on snippet copies point at the definition; `pos.file` survives every render path; output attribute names may start with `_`; and spoiler content lives in `children`, with references resolved in rendered slots (#5607, #5670, #5693, #5745, #5750, #5760, #5763, #5803, #5858).
-- `render_diff` compares snippet-expanded trees, profile-degraded blocks and items holding blocks as `render` writes them, resolves each fragment against its whole tree, bounds its alignment work, and stays linear on footnote documents (#5717, #5724, #5751, #5756, #5758, #5764, #5813, #5823).
+- `render_diff` compares snippet-expanded trees, profile-degraded blocks and items holding blocks as `render` writes them, resolves each fragment against its whole tree, bounds its alignment work, stays linear on footnote documents, and numbers a positionless tree in occurrence order (#5717, #5724, #5751, #5756, #5758, #5764, #5813, #5823, #5868).
 - Lint reads the inline content of snippet definitions and masks attribute and bracket values only where the parse formed them; `carve lint` ends a finding from an included file with its include sites (#5685, #5702, #5861, #5863).
 - Markdown export keeps nested emphasis and strong as star runs when text or punctuation separates them (#5825, #5836).
 - `carve` checks `--include-root` before it reads any document (#5662).
+- Arrows follow the exact spelling table: `-->`, `<--`, `<-->`, `==>`, `<==` and `<==>` render as `→ ← ↔ ⇒ ⇐ ⇔`, one more shaft character gives the long arrow, and `->`, `<-`, `=>`, `<->` and shafts of four or more characters stay text. `carve fmt` writes each arrow as typed. Comparison signs need neither neighbor to be `<`, `>`, `=` or `!`, so `a !== b` and `x <<= 1` stay as typed (markup-carve/carve#8096, markup-carve/carve#8098, #5872, #5876).
+- Lint `deprecated-bare-highlight` and `carve fmt` no longer read the `=` in `<=>`, `>=>`, `<=<` or `=>=` as a bare highlight mark (markup-carve/carve#8109, #5877).
+- Tree writes keep a multiline code span whole after an ordered-list marker, keep a leading paragraph that a frontmatter fence would shadow, and escape the backticks of a code span that crosses a link (markup-carve/carve#7991, markup-carve/carve#8090, markup-carve/carve#8091, #5874, #5875).
 ### Improvements
 
 - `api::parse` no longer builds render label and URL policy defaults it does not use (#5843).
