@@ -46,12 +46,12 @@ impl Carve {
             return Ok(TaskLabels::default());
         }
         let authored = task_labels(&self.render_tree(source, opts)?);
-        let view = Tree::trusted_view(tree.clone(), None)?;
-        let degraded = task_labels(&crate::resolve::fragment::Facts::scope(
-            None,
-            internal_positions,
-            || self.render_tree(&view, opts),
-        )?);
+        let view = Tree::trusted_view(std::mem::take(tree), None)?;
+        let rendered = crate::resolve::fragment::Facts::scope(None, internal_positions, || {
+            self.render_tree(&view, opts)
+        });
+        *tree = view.value()?;
+        let degraded = task_labels(&rendered?);
         if authored.len() != degraded.len() || authored == degraded {
             return Ok(TaskLabels::default());
         }

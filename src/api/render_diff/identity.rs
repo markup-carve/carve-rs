@@ -4,22 +4,24 @@ use super::{Error, Tree};
 use crate::ast::owned::{ExtensionSlots, Node, Pos};
 
 /// A copied positionless tree needs an occurrence identity that survives a fragment copy.
-pub(super) fn stable_fragment_positions(tree: Tree) -> Result<(Tree, bool), Error> {
+pub(super) fn stable_fragment_positions(mut tree: Tree) -> Result<(Tree, bool), Error> {
     let children = &tree.document().children;
     if !children.iter().any(|node| has_numbered(node, 1))
         || !children.iter().any(|node| missing_position(node, 1))
     {
         return Ok((tree, false));
     }
-    let mut document = tree.document().clone();
-    let mut next = 0;
-    for node in &mut document.children {
-        highest_offset(node, &mut next, 1);
-    }
-    for node in &mut document.children {
-        assign_missing_positions(node, &mut next, 1);
-    }
-    Tree::from_owned(document, tree.top.clone()).map(|tree| (tree, true))
+    tree.document.with_mut(|document| {
+        let mut next = 0;
+        for node in &mut document.children {
+            highest_offset(node, &mut next, 1);
+        }
+        for node in &mut document.children {
+            assign_missing_positions(node, &mut next, 1);
+        }
+    });
+    tree.json = std::sync::OnceLock::new();
+    Ok((tree, true))
 }
 
 fn has_numbered(node: &Node, depth: usize) -> bool {

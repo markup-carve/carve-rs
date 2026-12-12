@@ -55,6 +55,7 @@ pub(crate) struct InternalPositions {
     paths: HashMap<Vec<PositionPath>, (std::mem::Discriminant<owned::Node>, owned::Pos)>,
     caption_numbers: Vec<owned::Pos>,
     display_math: Vec<owned::Pos>,
+    numbered_shapes: Vec<owned::Node>,
 }
 
 pub(crate) fn take_internal_positions(doc: &mut owned::Document) -> InternalPositions {
@@ -65,6 +66,7 @@ pub(crate) fn take_internal_positions(doc: &mut owned::Document) -> InternalPosi
     for (index, node) in doc.children.iter_mut().enumerate() {
         take_position(node, &mut vec![PositionPath::Child(index)], &mut positions);
     }
+    positions.numbered_shapes = NumberedShapeSummary::of(doc).shapes;
     positions
 }
 
@@ -72,15 +74,10 @@ pub(crate) fn restore_internal_positions(doc: &mut owned::Document, positions: &
     if positions.paths.is_empty() {
         return;
     }
-    let mut missing = (0, 0);
-    for node in &doc.children {
-        count_missing_numbered(node, &mut missing, 1);
-    }
-    let restore_numbered = missing
-        == (
-            positions.caption_numbers.len(),
-            positions.display_math.len(),
-        );
+    let summary = NumberedShapeSummary::of(doc);
+    let restore_numbered = summary.missing_caption == positions.caption_numbers.len()
+        && summary.missing_math == positions.display_math.len()
+        && summary.shapes == positions.numbered_shapes;
     let mut cursor = RestoreCursor {
         saved: positions,
         caption: 0,
@@ -92,30 +89,67 @@ pub(crate) fn restore_internal_positions(doc: &mut owned::Document, positions: &
     }
 }
 
-fn count_missing_numbered(node: &owned::Node, counts: &mut (usize, usize), depth: usize) {
-    if depth > super::WALK_CAP {
-        return;
+#[derive(Default)]
+struct NumberedShapeSummary {
+    missing_caption: usize,
+    missing_math: usize,
+    shapes: Vec<owned::Node>,
+}
+
+impl NumberedShapeSummary {
+    fn of(doc: &owned::Document) -> Self {
+        let mut summary = Self::default();
+        for node in &doc.children {
+            summary.visit(node, 1);
+        }
+        summary
     }
-    if node.pos().is_none() {
+
+    fn visit(&mut self, node: &owned::Node, depth: usize) {
+        if depth > super::WALK_CAP {
+            return;
+        }
         match node {
-            owned::Node::CaptionNumber(_) => counts.0 += 1,
+            owned::Node::Caption(_) if has_caption_number(node, depth) => {
+                self.shapes.push(node.clone());
+            }
             owned::Node::Math(math) if math.display && math.number_prefix.is_some() => {
-                counts.1 += 1;
+                self.shapes.push(node.clone());
+                self.missing_math += usize::from(node.pos().is_none());
+            }
+            owned::Node::CaptionNumber(_) => {
+                self.missing_caption += usize::from(node.pos().is_none());
             }
             _ => {}
         }
-    }
-    node.for_each_child(&mut |child| count_missing_numbered(child, counts, depth + 1));
-    let slots = match node {
-        owned::Node::BlockExtension(ext) => ext.slots.as_ref(),
-        owned::Node::InlineExtension(ext) => ext.slots.as_ref(),
-        _ => None,
-    };
-    if let Some(slots) = slots {
-        for child in slots.0.iter().flat_map(|slot| slot.nodes.iter()) {
-            count_missing_numbered(child, counts, depth + 1);
+        node.for_each_child(&mut |child| self.visit(child, depth + 1));
+        let slots = match node {
+            owned::Node::BlockExtension(ext) => ext.slots.as_ref(),
+            owned::Node::InlineExtension(ext) => ext.slots.as_ref(),
+            _ => None,
+        };
+        if let Some(slots) = slots {
+            for child in slots.0.iter().flat_map(|slot| slot.nodes.iter()) {
+                self.visit(child, depth + 1);
+            }
         }
     }
+}
+
+fn has_caption_number(node: &owned::Node, depth: usize) -> bool {
+    if depth > super::WALK_CAP {
+        return false;
+    }
+    if matches!(node, owned::Node::CaptionNumber(_)) {
+        return true;
+    }
+    let mut found = false;
+    node.for_each_child(&mut |child| {
+        if !found {
+            found = has_caption_number(child, depth + 1);
+        }
+    });
+    found
 }
 
 fn take_position(

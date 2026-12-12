@@ -192,3 +192,47 @@ fn transformed_mixed_position_equations_keep_their_numbers() {
     assert!(html.contains("Equation 1"), "{html}");
     assert!(html.contains("Equation 2"), "{html}");
 }
+
+struct RenameSecondCaption;
+
+impl api::DocumentTransform for RenameSecondCaption {
+    fn transform(&self, view: api::Tree) -> Result<api::Tree, Error> {
+        let mut value: Value =
+            serde_json::from_str(&api::encode_tree(&view)).expect("resolved view encodes");
+        for child in value["children"].as_array_mut().expect("document children") {
+            let Some(inlines) = child
+                .pointer_mut("/caption/children/0/children")
+                .and_then(Value::as_array_mut)
+            else {
+                continue;
+            };
+            if inlines.iter().any(|node| node["value"] == ": B") {
+                for node in inlines {
+                    if node["value"] == "Equation " {
+                        node["value"] = json!("Figure ");
+                    }
+                }
+            }
+        }
+        api::decode_tree(&value.to_string(), &TreeReadOptions::default())
+    }
+}
+
+#[test]
+fn changed_caption_label_does_not_reuse_its_old_number() {
+    let mut host = Carve::new();
+    host.register_extension(
+        Extension::new(ExtensionDeclaration::new("ex.rename-caption", "1"))
+            .with_transform(RenameSecondCaption),
+    )
+    .expect("extension registers");
+    let before = positionless(&host, "P\n");
+    let after = positionless(&host, "$$`x`\n^ Equation #: A\n\n$$`y`\n^ Equation #: B\n");
+    let html = host
+        .render_diff(&before, &after, &RenderOptions::default())
+        .expect("diff renders");
+    assert!(
+        html.contains("<figcaption>Figure 1: B</figcaption>"),
+        "{html}"
+    );
+}
