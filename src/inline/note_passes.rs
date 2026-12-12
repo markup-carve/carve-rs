@@ -40,9 +40,21 @@ pub(super) struct PassNotes {
 }
 
 impl Notes {
-    /// Only a note left open by the first pass that read a caret pair in a
-    /// note is retried; one a later pass leaves open stays text.
-    fn retry_unclosed(&mut self, unclosed: Vec<(usize, usize)>) -> bool {
+    /// Retry the outermost unclosed note before those it may have swallowed.
+    fn retry_unclosed(&mut self, unclosed: impl Iterator<Item = (usize, usize)>, ordered: bool) -> bool {
+        if ordered {
+            let candidate = unclosed.filter(|(start, _)| {
+                !self.demote.contains_key(start)
+                    && !self.tie.contains_key(start)
+                    && !self.settled.contains(start)
+            }).min_by_key(|(start, _)| *start);
+            if let Some((start, end)) = candidate {
+                self.demote.insert(start, end);
+                self.retry.insert(start);
+                return true;
+            }
+            return false;
+        }
         let mut changed = false;
         for (start, end) in unclosed {
             if !self.demote.contains_key(&start)
@@ -57,8 +69,27 @@ impl Notes {
         changed
     }
 
+    fn retry_open_notes(
+        &mut self,
+        caret_unclosed: Vec<(usize, usize)>,
+        unclosed: Vec<(usize, usize)>,
+        first: bool,
+        ordered: bool,
+    ) -> bool {
+        if ordered && self.narrowed {
+            // A capped image can expose a closer on a later pass. Settle the
+            // outer note before deciding which inner caret pairs are openers.
+            return self.retry_unclosed(caret_unclosed.into_iter().chain(unclosed), true);
+        }
+        if !first {
+            return false;
+        }
+        let changed = self.retry_unclosed(caret_unclosed.into_iter(), false);
+        changed | (self.narrowed && self.retry_unclosed(unclosed.into_iter(), false))
+    }
+
     /// Takes what a pass read; returns whether the next pass reads otherwise.
-    pub(super) fn narrow(&mut self, pass: PassNotes) -> bool {
+    pub(super) fn narrow(&mut self, pass: PassNotes, ordered: bool) -> bool {
         let first = !self.narrowed;
         self.narrowed |= !pass.caret_closed.is_empty() || !pass.caret_unclosed.is_empty();
         let mut changed = false;
@@ -68,15 +99,7 @@ impl Notes {
                 changed = true;
             }
         }
-        if first {
-            changed |= self.retry_unclosed(pass.caret_unclosed);
-            // Once a caret pair was read in a note, every note the first pass
-            // left open is retried: one that stays open is text and keeps
-            // its depth (C2-I-118).
-            if self.narrowed {
-                changed |= self.retry_unclosed(pass.unclosed);
-            }
-        }
+        changed |= self.retry_open_notes(pass.caret_unclosed, pass.unclosed, first, ordered);
         for start in pass.failed {
             if let Some(end) = self.demote.remove(&start) {
                 if self.retry.remove(&start) {
