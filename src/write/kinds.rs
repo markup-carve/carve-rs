@@ -175,14 +175,6 @@ impl<'t> KindBlocks<'t> {
             return None;
         }
         let &mark = bytes.get(offset)?;
-        if crate::tables::WRITER_LINE_TRIGGERS
-            .get(usize::from(mark))
-            .copied()
-            .unwrap_or(0)
-            == 0
-        {
-            return None;
-        }
         if mark == b'{' && brace_key(run, offset) != "{" {
             return None;
         }
@@ -415,15 +407,6 @@ fn line_marker_offsets(key: &str, value: &str) -> Vec<usize> {
                     .contains(&b)
             })
             .map_or_else(Vec::new, |_| vec![at]);
-    }
-    if value.as_bytes().first().is_none_or(|&b| {
-        crate::tables::WRITER_LINE_TRIGGERS
-            .get(usize::from(b))
-            .copied()
-            .unwrap_or(0)
-            == 0
-    }) {
-        return Vec::new();
     }
     vec![usize::from(value.starts_with("--"))]
 }
