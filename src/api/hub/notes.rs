@@ -218,9 +218,6 @@ pub(super) fn nested_same_label_source(
         let NodeValue::FootnoteDefinition(def) = &data.value else {
             continue;
         };
-        if node.first_child().is_some() {
-            continue;
-        }
         let line_at = data.sourcepos.start.line.saturating_sub(1);
         let (Some(line), Some(&start)) = (lines.get(line_at), starts.get(line_at)) else {
             continue;

@@ -29,3 +29,17 @@ fn another_nested_label_still_has_its_own_definition() {
         "[^n]\n\n[^n]: {%%}\n\n[^m]: x\n"
     );
 }
+
+#[test]
+fn repeated_marker_keeps_continuation_blocks() {
+    let paragraph = imported("[^n]\n\n[^n]: [^n]: x\n\n    more\n");
+    assert!(paragraph.contains("[^n]: x"), "{paragraph}");
+    assert!(paragraph.contains("more"), "{paragraph}");
+
+    let list = imported("[^n]\n\n[^n]: [^n]: - a\n    - b\n");
+    assert!(list.contains("a"), "{list}");
+    assert!(list.contains("b"), "{list}");
+
+    let fenced = imported("[^n]\n\n[^n]: [^n]: ```\n    c\n    ```\n");
+    assert!(fenced.contains("c"), "{fenced}");
+}
