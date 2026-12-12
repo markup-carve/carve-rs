@@ -82,7 +82,7 @@ fn compat01_formfeed_8() {
 // setext_heading: complete direct and tree HTML for this Markdown input.
 #[test]
 fn compat01_formfeed_9() {
-    let source = check(
+    check(
         "a\u{c}\n===\n",
         "<section id=\"a\">\n  <h1>a\u{c}</h1>\n</section>",
     );
