@@ -47,6 +47,8 @@ struct Tracker {
     char_cursor: Cell<usize>,
     /// Character tokens the tree builder held back (table text): the token that flushes them inserts their text.
     held_chars: Cell<Option<(usize, usize)>>,
+    /// Full source token of a CDATA section while its character tokens arrive.
+    cdata_span: Cell<Option<(usize, usize)>>,
     /// The current character token reached a text node.
     chars_placed: Cell<bool>,
     current: Cell<Current>,
@@ -269,18 +271,19 @@ impl Sink {
         let Some((start, end)) = self.t.text_span() else {
             return;
         };
+        let cdata_span = self.cdata_text_span(id, start);
         if let Some(n) = self.nodes.borrow_mut().get_mut(id) {
+            if let Some((from, to)) = cdata_span {
+                n.span = Some(n.span.map_or((from, to), |(s, e)| (s.min(from), e.max(to))));
+                self.t.char_cursor.set(end);
+                return;
+            }
             // The tree builder may split a character token between an implied
             // head and body. Locate each literal piece inside that token.
             let first_start = match &n.data {
                 Built::Text(value) if n.span.is_none() => {
                     let cursor = self.t.char_cursor.get().clamp(start, end);
                     let raw = self.t.input.get(cursor..end).unwrap_or("");
-                    if raw.starts_with("<![CDATA[") && raw.ends_with("]]>") {
-                        self.t.char_cursor.set(end);
-                        n.span = Some((cursor, end));
-                        return;
-                    }
                     if raw.len() == value.len() {
                         self.t.char_cursor.set(end);
                         n.span = Some((cursor, end));
@@ -311,6 +314,17 @@ impl Sink {
             };
             n.span = Some(n.span.map_or((first_start, end), |(s, e)| (s, e.max(end))));
         }
+    }
+
+    fn cdata_text_span(&self, id: Id, start: usize) -> Option<(usize, usize)> {
+        let span = self
+            .t
+            .cdata_span
+            .get()
+            .filter(|&(from, to)| start >= from && start <= to)?;
+        let nodes = self.nodes.borrow();
+        let parent = nodes.get(id)?.parent.and_then(|id| nodes.get(id))?;
+        matches!(&parent.data, Built::Element { name, .. } if name.ns != ns!(html)).then_some(span)
     }
 
     fn detach(nodes: &mut [Node], child: Id) {
@@ -674,15 +688,7 @@ impl TokenSink for Located {
 impl Located {
     fn chars(&self, end: usize, text: Option<&str>) {
         let t = &self.t;
-        let mut start = t.last_end.get().min(end);
-        // The tokenizer emits CDATA content as characters after consuming its
-        // opener. The resulting text node owns the full CDATA source token.
-        if t.input
-            .get(..start)
-            .is_some_and(|prefix| prefix.ends_with("<![CDATA["))
-        {
-            start -= "<![CDATA[".len();
-        }
+        let start = t.last_end.get().min(end);
         // A character reference may flush when the next `<` chunk is already
         // being tokenized. A literal `<` in that chunk, however, belongs to it.
         let (chunk_start, _, tag_chunk) = t.chunk.get();
@@ -690,7 +696,14 @@ impl Located {
             .input
             .get(start..chunk_start)
             .is_some_and(|source| source.starts_with('&'));
-        let continuation = start == chunk_start && text.is_some_and(|part| !part.contains('<'));
+        // CDATA may be emitted at the start of its chunk without an inner `<`.
+        // Its opener still belongs to the text token, so do not clamp its end.
+        let cdata = t
+            .cdata_span
+            .get()
+            .is_some_and(|(from, to)| start >= from && start < to);
+        let continuation =
+            start == chunk_start && !cdata && text.is_some_and(|part| !part.contains('<'));
         let end = if tag_chunk && (deferred || continuation) {
             end.min(chunk_start)
         } else {
@@ -724,6 +737,7 @@ fn tracker(input: &str) -> Rc<Tracker> {
         last_end: Cell::new(0),
         char_cursor: Cell::new(0),
         held_chars: Cell::new(None),
+        cdata_span: Cell::new(None),
         chars_placed: Cell::new(false),
         current: Cell::new(Current::None),
         current_name: RefCell::new(None),
@@ -749,6 +763,15 @@ fn run(input: &str, tok: &Tokenizer<Located>, t: &Tracker) {
             .and_then(|rest| rest.find('<'))
             .map_or(input.len(), |i| at + 1 + i);
         let lt = input.as_bytes().get(at) == Some(&b'<');
+        if t.cdata_span.get().is_some_and(|(_, end)| at >= end) {
+            t.cdata_span.set(None);
+        }
+        if lt && t.cdata_span.get().is_none() && input[at..].starts_with("<![CDATA[") {
+            let end = input[at..]
+                .find("]]>")
+                .map_or(input.len(), |close| at + close + 3);
+            t.cdata_span.set(Some((at, end)));
+        }
         t.chunk.set((at, next, lt));
         t.chunk_spoiled.set(false);
         if lt && t.tag_start.get().is_none() {

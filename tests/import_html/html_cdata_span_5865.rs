@@ -15,12 +15,44 @@ fn cdata_whitespace_loss_uses_the_whole_text_token() {
 }
 
 #[test]
+fn simple_and_unterminated_cdata_keep_the_opener() {
+    for input in [
+        "<math><![CDATA[ x  y ]]></math>",
+        "<math><![CDATA[x> ]]></math>",
+        "<math><![CDATA[ x < y  ",
+        "<math><![CDATA[\0 x < y  ]]></math>",
+    ] {
+        let result = import_document(input, &ImportOptions::default()).unwrap();
+        let start = input.find("<![CDATA[").unwrap();
+        let end = input.find("]]>").map_or(input.len(), |at| at + 3);
+        assert!(
+            result.diagnostics.iter().any(|entry| {
+                entry.foreign_type.as_deref() == Some("#text")
+                    && entry.code == "import-whitespace-normalized"
+                    && entry
+                        .range
+                        .as_ref()
+                        .is_some_and(|range| (range.start_offset, range.end_offset) == (start, end))
+            }),
+            "{input:?}: {:?}",
+            result.diagnostics
+        );
+    }
+}
+
+#[test]
 fn cdata_text_ranges_across_1000_foreign_content_variants() {
     for depth in 0..10 {
         for leading in 0..10 {
             for trailing in 0..10 {
+                let payload = match (depth + leading + trailing) % 4 {
+                    0 => "x> <p>",
+                    1 => "x  y",
+                    2 => "x < y",
+                    _ => "x\0 y",
+                };
                 let input = format!(
-                    "<math>{}<![CDATA[{}x> <p>{} ]]>{}</math>",
+                    "<math>{}<![CDATA[{}{payload}{} ]]>{}</math>",
                     "<mrow>".repeat(depth),
                     " ".repeat(leading),
                     " ".repeat(trailing),
