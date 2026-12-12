@@ -236,6 +236,17 @@ fn inline_kind(value: &NodeValue, text: &[u8], at: usize) -> Option<&'static str
 /// A `$$` block the hub rewrote as a fence, which micromark reads as text math in a paragraph.
 const MATH_BLOCK: &str = "mathBlock";
 
+/// A backslash inside angle brackets is text in GFM, even when a later email
+/// pass links part of that text.
+fn escaped_angle(text: &[u8], at: usize) -> bool {
+    let Some(tail) = text.get(at + 1..) else {
+        return false;
+    };
+    tail.iter()
+        .take_while(|&&byte| byte != b'>' && byte != b'\n')
+        .any(|&byte| byte == b'\\')
+}
+
 /// The micromark token a comrak node stands for, and the destination it reads.
 fn kind_of(
     value: &NodeValue,
@@ -248,6 +259,9 @@ fn kind_of(
         NodeValue::FootnoteReference(note) => ("gfmFootnoteCall", Some(Some(note.name.clone()))),
         NodeValue::Image(link) => ("image", Some(checked(&link.url))),
         NodeValue::Link(link) => {
+            if text.get(at) == Some(&b'<') && escaped_angle(text, at) {
+                return None;
+            }
             let kind = match text.get(at) {
                 Some(b'<') => "autolink",
                 Some(b'[') => "link",
