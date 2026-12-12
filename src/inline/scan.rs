@@ -178,8 +178,8 @@ pub fn scan<'a>(
             }
             None => false,
         };
-        // An ordered retry waits for the image reading to stabilize. The
-        // ordinary bulk reading still advances on an image change.
+        // Advance the note reading even when the image set changes, so the
+        // last bounded pass returns tokens scanned with the settled notes.
         notes_moved = notes.narrow(pass, ordered);
         pct |= p;
         if !notes_moved && !images_moved {
