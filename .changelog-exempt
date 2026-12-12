@@ -105,6 +105,7 @@
 5538: spec pin move to the 0.2.x freeze candidate and the matching spec-conformance copies; no behavior change.
 5543: spec pin move to carve a4252324 and the matching spec-conformance copies and test hold; no behavior change.
 5545: README badges only.
+5554: changelog and exemption bookkeeping only; it is not a separate release change to list.
 5608: changelog bookkeeping only; adds Unreleased lines for earlier merges.
 5637: the writer root module split by pipeline stage. No behavior moved.
 5639: the writer's escaping check split by repair stage. No behavior moved.
@@ -116,3 +117,5 @@
 5855: changelog and UPGRADING.md bookkeeping only; Unreleased lines for the typed API and option structs.
 5791: fuzz targets and seeds only; nothing in the published crate moved.
 5870: changelog and exemption bookkeeping only; cites the merges since 0.2.0.
+5871: changelog and exemption bookkeeping only; cites two merges after the catch-up.
+5878: changelog bookkeeping only; the final 0.2.1 catch-up.
