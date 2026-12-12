@@ -323,22 +323,6 @@ const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
     ("test-bbcode-ad97b70dc2", "carve#7833"),
     ("test-djot-a38e6e53f5", "carve#7930"),
     ("test-djot-ffd3c002e7", "carve#7930"),
-    (
-        "ticket-carve-7815-3a52bad6ca",
-        "carve#7815 rs expected-fail entry",
-    ),
-    (
-        "ticket-carve-7815-46a26e0355",
-        "carve#7815 rs expected-fail entry",
-    ),
-    (
-        "ticket-carve-7815-50b4547290",
-        "carve#7815 rs expected-fail entry",
-    ),
-    (
-        "ticket-carve-7815-b2606f0f5a",
-        "carve#7815 rs expected-fail entry",
-    ),
     ("ticket-carve-7833-hr-in-strong", "carve#7833"),
     ("ticket-carve-7833-inline-inside-flattened", "carve#7833"),
     ("ticket-carve-7833-link-host", "carve#7833"),
@@ -357,7 +341,6 @@ const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
     ("test-gfm-f84b587fc5", "carve-rs#5575 hold retirement"),
     ("test-gfm-fa3fb96a29", "carve-rs#5575 hold retirement"),
     ("ticket-carve-7872", "carve#7872 rs expected-fail entry"),
-    ("test-html-c0df670900", "carve#8058 rs expected-fail entry"),
     (
         "ticket-carve-7872-words",
         "carve#7872 rs expected-fail entry",
