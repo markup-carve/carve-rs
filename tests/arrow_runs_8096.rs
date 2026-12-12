@@ -62,6 +62,12 @@ fn longer_arrow_run_has_canonical_ast_source() {
     .expect("parse response");
     assert!(parsed.to_string().contains("\"source\":\"<==>\""));
     assert!(read_tree_value(parsed["ok"]["tree"].clone()).is_ok());
+    let mut plain = RenderOptions::default();
+    plain.smart_typography = false;
+    assert_eq!(
+        api::render("<====>", &plain).expect("plain render"),
+        "<p>&lt;==&gt;</p>"
+    );
     let tree = json!({"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","children":[
             {"type":"smart_punctuation","kind":"left_right_double_arrow","glyph":"⇔","source":"<====>"}
