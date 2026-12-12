@@ -67,6 +67,28 @@ fn comment_marker_and_following_text_do_not_distort_cdata_range() {
 }
 
 #[test]
+fn adjacent_cdata_sections_keep_the_merged_text_range() {
+    for (input, start, end) in [
+        ("<math><![CDATA[x]]><![CDATA[ a  b ]]></math>", 6, 37),
+        ("<math><![CDATA[ a  b ]]><![CDATA[ c  d ]]></math>", 6, 42),
+        ("<math><![CDATA[]]><![CDATA[ a  b ]]></math>", 18, 36),
+    ] {
+        let result = import_document(input, &ImportOptions::default()).unwrap();
+        let entry = result
+            .diagnostics
+            .iter()
+            .find(|entry| entry.code == "import-whitespace-normalized")
+            .expect("whitespace diagnostic");
+        let range = entry.range.as_ref().expect("source range");
+        assert_eq!(
+            (range.start_offset, range.end_offset),
+            (start, end),
+            "{input:?}"
+        );
+    }
+}
+
+#[test]
 fn cdata_text_ranges_across_1000_foreign_content_variants() {
     for depth in 0..10 {
         for leading in 0..10 {

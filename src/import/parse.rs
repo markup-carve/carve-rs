@@ -725,8 +725,12 @@ impl Located {
         t.char_cursor.set(start);
         t.last_end.set(end);
         let (chunk_start, _, lt) = t.chunk.get();
+        let in_cdata = t
+            .cdata_span
+            .get()
+            .is_some_and(|(from, to)| chunk_start >= from && chunk_start < to);
         t.tag_start
-            .set((lt && !t.chunk_spoiled.get()).then_some(chunk_start));
+            .set((lt && !in_cdata && !t.chunk_spoiled.get()).then_some(chunk_start));
     }
 }
 
@@ -784,7 +788,11 @@ fn run(input: &str, tok: &Tokenizer<Located>, t: &Tracker) {
         }
         t.chunk.set((at, next, lt));
         t.chunk_spoiled.set(false);
-        if lt && t.tag_start.get().is_none() {
+        let in_cdata = t
+            .cdata_span
+            .get()
+            .is_some_and(|(from, to)| at >= from && at < to);
+        if lt && !in_cdata && t.tag_start.get().is_none() {
             t.tag_start.set(Some(at));
         }
         let chunk = match (u32::try_from(at), u32::try_from(next - at)) {
