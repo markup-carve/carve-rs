@@ -11,6 +11,10 @@ which the published crate does not carry.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-12
+
+carve-rs 0.2.1 types the public API more strictly, brings back 0.1 features and follows the 0.2.1 specification. `docs/migrating-from-0.1.md` covers each breaking change.
+
 ### Breaking
 
 - `IncrementalParse` exposes its parsed tree as `.tree` instead of `.document`, matching the other public parse and import results (markup-carve/carve#7801, #5609).
