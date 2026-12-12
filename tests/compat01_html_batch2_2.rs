@@ -526,7 +526,7 @@ fn compat01_html_e9623db88ba7() {
 #[test]
 fn compat01_html_d910eeb6c5a9() {
     assert_eq!(
-        render("﻿# T", &RenderOptions::default()),
+        render("\u{feff}# T", &RenderOptions::default()),
         "<section id=\"T\">\n  <h1>T</h1>\n</section>"
     );
 }
@@ -535,8 +535,8 @@ fn compat01_html_d910eeb6c5a9() {
 #[test]
 fn compat01_html_983db7a6fe9f() {
     assert_eq!(
-        render("> ﻿# T", &RenderOptions::default()),
-        "<blockquote><p>﻿# T</p></blockquote>"
+        render("> \u{feff}# T", &RenderOptions::default()),
+        "<blockquote><p>\u{feff}# T</p></blockquote>"
     );
 }
 

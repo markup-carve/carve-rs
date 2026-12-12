@@ -43,8 +43,8 @@ fn compat01_html_8eddd12e363f() {
 #[test]
 fn compat01_html_6b29123ee20f() {
     assert_eq!(
-        render("[a]: /u﻿\n\n[a][]\n", &RenderOptions::default()),
-        "<p><a href=\"/u﻿\">a</a></p>"
+        render("[a]: /u\u{feff}\n\n[a][]\n", &RenderOptions::default()),
+        "<p><a href=\"/u\u{feff}\">a</a></p>"
     );
 }
 
@@ -355,7 +355,7 @@ fn compat01_html_941ca40835e9() {
 #[test]
 fn compat01_html_dea9417ba186() {
     assert_eq!(
-        render("﻿# T\n", &RenderOptions::default()),
+        render("\u{feff}# T\n", &RenderOptions::default()),
         "<section id=\"T\">\n  <h1>T</h1>\n</section>"
     );
 }

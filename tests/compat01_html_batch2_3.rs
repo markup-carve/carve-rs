@@ -171,7 +171,10 @@ fn compat01_html_c2b7d503fccf() {
 // tests/trailing_whitespace_is_dropped.rs :: a_byte_order_mark_between_two_spaces_keeps_the_mark [line 162]
 #[test]
 fn compat01_html_37dc6107e7a1() {
-    assert_eq!(render(" ﻿ \n", &RenderOptions::default()), "<p>﻿</p>");
+    assert_eq!(
+        render(" \u{feff} \n", &RenderOptions::default()),
+        "<p>\u{feff}</p>"
+    );
 }
 
 // tests/trailing_whitespace_is_dropped.rs :: control_whitespace_inside_a_construct_is_not_at_a_line_end [line 186]

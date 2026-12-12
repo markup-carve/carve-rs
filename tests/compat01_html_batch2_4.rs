@@ -154,8 +154,8 @@ fn compat01_html_1d26a2b4b230() {
 #[test]
 fn compat01_html_3856cb084e3c() {
     assert_eq!(
-        render("# Café", &RenderOptions::default()),
-        "<section id=\"Café\">\n  <h1>Café</h1>\n</section>"
+        render("# Cafe\u{301}", &RenderOptions::default()),
+        "<section id=\"Café\">\n  <h1>Cafe\u{301}</h1>\n</section>"
     );
 }
 
@@ -172,8 +172,8 @@ fn compat01_html_c465c13a5429() {
 #[test]
 fn compat01_html_556c7d99056d() {
     assert_eq!(
-        render("# A\u{202e}B​C", &RenderOptions::default()),
-        "<section id=\"ABC\">\n  <h1>AB​C</h1>\n</section>"
+        render("# A\u{202e}B\u{200b}C", &RenderOptions::default()),
+        "<section id=\"ABC\">\n  <h1>AB\u{200b}C</h1>\n</section>"
     );
 }
 
@@ -195,13 +195,19 @@ fn compat01_html_f91e58351fde() {
 // tests/trojan_source_hardening.rs :: text_keeps_directional_marks_and_zero_width [line 93]
 #[test]
 fn compat01_html_2909605e11bb() {
-    assert_eq!(render("a‎b", &RenderOptions::default()), "<p>a‎b</p>");
+    assert_eq!(
+        render("a\u{200e}b", &RenderOptions::default()),
+        "<p>a\u{200e}b</p>"
+    );
 }
 
 // tests/trojan_source_hardening.rs :: text_keeps_directional_marks_and_zero_width [line 94]
 #[test]
 fn compat01_html_713787362318() {
-    assert_eq!(render("a​b", &RenderOptions::default()), "<p>a​b</p>");
+    assert_eq!(
+        render("a\u{200b}b", &RenderOptions::default()),
+        "<p>a\u{200b}b</p>"
+    );
 }
 
 // tests/marker_line_sublist.rs :: following_same_indent_markers_merge_into_marker_line_sublist [line 14]
