@@ -652,7 +652,14 @@ impl OpenerLines<'_> {
                 self.visit(w, c, &refs(children(node)), owner);
                 continue;
             }
-            self.line += i64::try_from(written_newlines(w, c.flags, node)).unwrap_or(0);
+            let newlines = written_newlines(w, c.flags, node);
+            // The cell writer removes a text's first newline after a break.
+            let dropped = c.flags & super::super::inline::IN_CELL != 0
+                && kind(node) == NodeKind::Text
+                && text(node).starts_with('\n')
+                && at > 0
+                && is_break(nodes.get(at - 1).copied());
+            self.line += i64::try_from(newlines - usize::from(dropped)).unwrap_or(0);
             if !is_break(Some(node)) {
                 continue;
             }
