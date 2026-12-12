@@ -26,6 +26,7 @@ mod gfm_multiline_title_positions_5100;
 mod gfm_native_destinations_7054;
 mod gfm_nested_footnote_5222;
 mod gfm_nested_link_5396;
+mod gfm_nested_same_note_5799;
 mod gfm_note_blocks_7486;
 mod gfm_note_definitions_5360;
 mod gfm_note_labels_5178_5181;
