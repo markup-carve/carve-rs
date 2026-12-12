@@ -1,6 +1,7 @@
 #[path = "../support/cli_stdin.rs"]
 mod cli_stdin;
 // Integration tests grouped by area to share one Cargo test executable.
+mod capped_note_before_image_5740;
 mod caret_pairs_6453;
 mod caret_pairs_pass_bound;
 #[path = "../support/common.rs"]
