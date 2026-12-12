@@ -262,7 +262,10 @@ fn kind_of(
         NodeValue::FootnoteReference(note) => ("gfmFootnoteCall", Some(Some(note.name.clone()))),
         NodeValue::Image(link) => ("image", Some(checked(&link.url))),
         NodeValue::Link(link) => {
-            if text.get(at) == Some(&b'<') && escaped_angle(lines.text, at, escaped_keys) {
+            if text.get(at) == Some(&b'<')
+                && link.url.starts_with("mailto:")
+                && escaped_angle(lines.text, at, escaped_keys)
+            {
                 return None;
             }
             let kind = match text.get(at) {
