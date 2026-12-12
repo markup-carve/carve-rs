@@ -36,6 +36,15 @@ fn short_forms_and_code_remain_text() {
 }
 
 #[test]
+fn escaped_literal_prefix_does_not_consume_the_arrow() {
+    let source = "a \\<---> b, a \\<===> b, a \\----> b\n";
+    assert_eq!(
+        api::render(source, &RenderOptions::default()).expect("render"),
+        "<p>a &lt;→ b, a &lt;⇒ b, a -→ b</p>"
+    );
+}
+
+#[test]
 fn longer_arrow_source_is_valid_ast_without_changing_its_kind() {
     let tree = json!({"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","children":[

@@ -293,7 +293,7 @@ fn run_at(
     next_flow: Option<char>,
 ) -> Option<(usize, Option<(&'static str, &'static str)>)> {
     let rest = t.get(p..v1)?;
-    if let Some(arrow) = arrow_run(rest, before) {
+    if let Some(arrow) = arrow_run(rest) {
         return Some((arrow.0, Some(arrow.1)));
     }
     let mut best: Option<(usize, Option<(&'static str, &'static str)>)> = None;
@@ -320,18 +320,12 @@ fn run_at(
 }
 
 /// C2-I-115: claim the entire uniform run before its hyphens become dashes.
-fn arrow_run(
-    rest: &str,
-    before: Option<char>,
-) -> Option<(usize, (&'static str, &'static str))> {
+fn arrow_run(rest: &str) -> Option<(usize, (&'static str, &'static str))> {
     let bytes = rest.as_bytes();
     let left = bytes.first() == Some(&b'<');
     let start = usize::from(left);
     let marker = *bytes.get(start)?;
     if marker != b'-' && marker != b'=' {
-        return None;
-    }
-    if !left && before.is_some_and(|c| c == char::from(marker) || c == '<') {
         return None;
     }
     let run = bytes.get(start..)?.iter().take_while(|&&b| b == marker).count();
@@ -358,7 +352,7 @@ fn arrow_kind(marker: u8, left: bool, right: bool) -> Option<(&'static str, &'st
 
 /// The kind and glyph of a complete authored arrow source, for AST validation.
 pub(crate) fn arrow_source(source: &str) -> Option<(&'static str, &'static str)> {
-    let (len, arrow) = arrow_run(source, None)?;
+    let (len, arrow) = arrow_run(source)?;
     (len == source.len()).then_some(arrow)
 }
 
