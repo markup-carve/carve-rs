@@ -1,7 +1,7 @@
 //! Source ranges for character tokens, including foreign-content CDATA.
 
 use super::super::literal::{literal_piece_at, literal_piece_len, one_character_reference_prefix};
-use super::*;
+use super::{Built, Current, Id, Located, Sink, ns};
 
 impl Sink {
     /// The located token reaches the text node `id`: its span starts at the first and ends at the last.
