@@ -214,7 +214,10 @@ fn compat01_bare_span_40() {
 // inline row 42
 #[test]
 fn compat01_bare_span_42() {
-    assert_eq!(render("/a/é/\n", &RenderOptions::default()), "<p>/a/é/</p>");
+    assert_eq!(
+        render("/a/e\u{301}/\n", &RenderOptions::default()),
+        "<p>/a/e\u{301}/</p>"
+    );
 }
 
 // inline row 43
