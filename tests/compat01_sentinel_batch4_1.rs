@@ -97,6 +97,13 @@ fn compat01_sentinel_14() {
     assert_eq!(output(":::\nbody\n:::\n"), ":::\nbody\n:::\n");
 }
 
+// Sentinel 15. U+E003 in attribute value: authored sentinel survives.
+#[test]
+fn compat01_sentinel_15() {
+    let source = "{key=\"az\"}\ntext\n";
+    assert_eq!(output(source), "{key=az}\ntext\n");
+}
+
 // Sentinel 16. U+E003 in definition list term: authored sentinel survives.
 #[test]
 fn compat01_sentinel_16() {
@@ -191,6 +198,13 @@ fn compat01_sentinel_29() {
 #[test]
 fn compat01_sentinel_30() {
     assert_eq!(output(":::\nbody\n:::\n"), ":::\nbody\n:::\n");
+}
+
+// Sentinel 31. U+E004 in attribute value: authored sentinel survives.
+#[test]
+fn compat01_sentinel_31() {
+    let source = "{key=\"az\"}\ntext\n";
+    assert_eq!(output(source), "{key=az}\ntext\n");
 }
 
 // Sentinel 32. U+E004 in definition list term: authored sentinel survives.
