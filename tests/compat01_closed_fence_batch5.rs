@@ -3,15 +3,15 @@ use carve::api::{Carve, FormatOptions};
 use carve::{RenderOptions, render};
 
 fn check(source: &str, expected_html: &str, expected_formatted: &str) {
-    let formatter = Carve::new();
-    let formatted = formatter
+    let carve = Carve::new();
+    let formatted = carve
         .format(source, &FormatOptions::default())
         .expect("fmt");
     assert_eq!(render(source, &RenderOptions::default()), expected_html);
     assert_eq!(formatted, expected_formatted);
     assert_eq!(render(&formatted, &RenderOptions::default()), expected_html);
     assert_eq!(
-        formatter
+        carve
             .format(&formatted, &FormatOptions::default())
             .expect("refmt"),
         formatted
