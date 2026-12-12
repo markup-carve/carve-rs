@@ -44,7 +44,7 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
         let Some(raw) = read.get(start..end) else {
             continue;
         };
-        if raw != text && !raw.contains('\\') {
+        if raw != text && !raw.contains('\\') && !raw.contains('&') {
             continue;
         }
         let context = inline_context(node);
@@ -246,9 +246,10 @@ impl Node<'_> {
             return None;
         }
         let host_start = at + 4;
-        let (host, second_label) = host(read.get(host_start..)?);
+        let host = host(read.get(host_start..)?);
         let bare = self.bare(host, host_start)?;
-        if second_label || !bare && host.contains('_') {
+        let host_len = trim(host);
+        if !bare && host[..host_len].contains('_') {
             return None;
         }
         let extent = read[at..]
@@ -262,7 +263,7 @@ impl Node<'_> {
         let floor = if bare {
             host_start - 1
         } else {
-            host_start + host.len()
+            host_start + host_len
         };
         (floor..=self.start + self.len)
             .contains(&end)
@@ -275,9 +276,6 @@ impl Node<'_> {
     fn bare(&self, host: &str, host_start: usize) -> Option<bool> {
         if !host.bytes().all(|b| b == b'_') {
             return Some(false);
-        }
-        if self.read.as_bytes().get(host_start + host.len()) == Some(&b'\\') {
-            return None;
         }
         let closes = self.read[host_start..]
             .chars()
@@ -292,18 +290,14 @@ impl Node<'_> {
     }
 }
 
-/// The host label at the start of `rest`, and whether a second label follows.
-fn host(rest: &str) -> (&str, bool) {
+/// The host label at the start of `rest`.
+fn host(rest: &str) -> &str {
     let len: usize = rest
         .chars()
         .take_while(|&c| c == '_' || !host_boundary(c))
         .map(char::len_utf8)
         .sum();
-    let second = rest[len..]
-        .strip_prefix('.')
-        .and_then(|r| r.chars().next())
-        .is_some_and(|c| c == '_' || !host_boundary(c));
-    (&rest[..len], second)
+    &rest[..len]
 }
 
 fn host_boundary(ch: char) -> bool {
