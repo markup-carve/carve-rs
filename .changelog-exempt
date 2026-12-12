@@ -119,3 +119,5 @@
 5870: changelog and exemption bookkeeping only; cites the merges since 0.2.0.
 5871: changelog and exemption bookkeeping only; cites two merges after the catch-up.
 5878: changelog bookkeeping only; the final 0.2.1 catch-up.
+5555: release cut only; version bump and the 0.2.1 changelog heading.
+5879: spec pin bump to the carve 0.2.1 tag; no engine behavior changed.
