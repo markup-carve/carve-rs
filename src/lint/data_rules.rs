@@ -211,8 +211,11 @@ fn run_each(
         _ => 0,
     };
     if each.kind == "pairs" {
-        let (mark, strict) = (each.pattern, each.strict);
-        for pair in pairs::scan(&text, mark, strict) {
+        let edges = match &eval.subject {
+            Subject::Inline(record) => record.edges(eval.records.source),
+            _ => (None, None),
+        };
+        for pair in pairs::scan(&text, each.pattern, each.mode, edges) {
             eval.spans.clear();
             eval.spans.extend(pair);
             eval.base = base;

@@ -61,6 +61,7 @@ mod writer_fuzz_8091;
 mod writer_glued_attribute_line_7018;
 mod writer_header_cell_backtick_7433;
 mod writer_heading_link_tick_7752;
+mod writer_highlight_8109;
 mod writer_hyphen_runs;
 mod writer_image_alt_6443;
 mod writer_image_src_tracking_5011;

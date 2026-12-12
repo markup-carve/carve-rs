@@ -454,6 +454,13 @@ impl InlineRec<'_> {
     pub fn text(&self) -> &str {
         self.text
     }
+
+    pub fn edges(&self, source: &str) -> (Option<char>, Option<char>) {
+        (
+            source.get(..self.start).and_then(|part| part.chars().next_back()),
+            source.get(self.end..).and_then(|part| part.chars().next()),
+        )
+    }
 }
 
 /// The record a rule runs over.
@@ -473,7 +480,7 @@ pub(super) enum Node<'a> {
 }
 
 pub(super) struct Records<'a> {
-    source: &'a str,
+    pub(super) source: &'a str,
     positions: &'a Source<'a>,
     pub ranges: &'a [Range<'a>],
     holders: &'a [Holder],
