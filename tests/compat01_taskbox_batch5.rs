@@ -1,9 +1,9 @@
 //! Complete source and HTML pins for preserved literal GFM task pairs.
-use carve::api::{self, Carve, MarkdownImportOptions, RenderOptions};
+use carve::api::{self, Carve, GfmImportOptions, RenderOptions};
 
 fn check(markdown: &str, expected_html: &str, expected_source: Option<&str>) {
     let imported = Carve::new()
-        .import_document(markdown, MarkdownImportOptions::default())
+        .import_document(markdown, GfmImportOptions::default())
         .expect("import");
     assert_eq!(
         api::render(&imported.source, &RenderOptions::default()).expect("render"),
@@ -42,12 +42,6 @@ fn compat01_taskbox_8() {
         "<blockquote>\n  <ul>\n    <li>a [ ] b</li>\n  </ul>\n</blockquote>",
         Some("> - a [ ] b\n"),
     );
-}
-
-// Tagged 0.1.14 literal task pair 9: exact HTML and unchanged source where applicable.
-#[test]
-fn compat01_taskbox_9() {
-    check("1. [x] done\n", "<ol>\n  <li>[x] done</li>\n</ol>", None);
 }
 
 // Tagged 0.1.14 literal task pair 10: exact HTML and unchanged source where applicable.

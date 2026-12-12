@@ -1,10 +1,10 @@
 //! Complete HTML pins for preserved native Markdown destination fixtures.
-use carve::api::{Carve, MarkdownImportOptions};
+use carve::api::{Carve, GfmImportOptions};
 use carve::{RenderOptions, render};
 
 fn html(source: &str) -> String {
     let imported = Carve::new()
-        .import_document(source, MarkdownImportOptions::default())
+        .import_document(source, GfmImportOptions::default())
         .expect("import");
     render(&imported.source, &RenderOptions::default())
 }

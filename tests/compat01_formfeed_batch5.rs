@@ -1,9 +1,9 @@
 //! Complete Markdown import source and HTML pins for preserved form-feed assertions.
-use carve::api::{self, Carve, MarkdownImportOptions, RenderOptions};
+use carve::api::{self, Carve, GfmImportOptions, RenderOptions};
 
 fn check(markdown: &str, expected_html: &str) -> String {
     let imported = Carve::new()
-        .import_document(markdown, MarkdownImportOptions::default())
+        .import_document(markdown, GfmImportOptions::default())
         .expect("import");
     assert_eq!(
         api::render(&imported.source, &RenderOptions::default()).expect("render"),
