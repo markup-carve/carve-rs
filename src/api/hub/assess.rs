@@ -390,7 +390,11 @@ fn setext_starts<'a>(
             .unwrap_or(lines.text.len());
         let line_text = lines.text.get(offset..end).unwrap_or_default();
         let container_blank = line_text.chars().all(|ch| ch == '>' || ch.is_whitespace());
-        let depth = quote_depth(line_text);
+        let depth = if matches!(line_text.as_bytes().first(), Some(b'>' | b' ' | b'\t')) {
+            quote_depth(line_text)
+        } else {
+            0
+        };
         if block_ends.get(index).copied().unwrap_or(false)
             || container_blank
             || first_depth.is_some_and(|previous| previous != depth)
