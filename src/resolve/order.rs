@@ -253,11 +253,24 @@ impl<'r, 'a> Order<'r, 'a> {
             self.walk_list(part, defs, inner, depth + 1);
         }
         if matches!(n, Node::BlockExtension(_) | Node::InlineExtension(_)) {
-            for slot in super::view::rendered_slots(n) {
-                self.walk_list(slot.nodes, defs, inner, depth + 1);
-            }
+            self.walk_rendered_slots(n, defs, inner, depth + 1);
         }
         self.gather_columns(n, depth, ctx.note);
+    }
+
+    fn walk_rendered_slots(&mut self, n: &'r Node<'a>, defs: &Defs<'r, 'a, '_>, ctx: Ctx, depth: usize) {
+        let slots = super::view::rendered_slots(n);
+        // The details renderer writes its title before its body even though
+        // the interchange slot map stores names in key order.
+        let title_first = matches!(n, Node::BlockExtension(e) if matches!(e.name, "carve.details" | "carve.spoilerBlock" | "carve.tab"));
+        if title_first && let Some(title) = slots.iter().find(|slot| slot.name == "title") {
+            self.walk_list(title.nodes, defs, ctx, depth);
+        }
+        for slot in slots {
+            if !title_first || slot.name != "title" {
+                self.walk_list(slot.nodes, defs, ctx, depth);
+            }
+        }
     }
 
     /// C2-N-090: a snippet definition renders nothing; its notes take no number.

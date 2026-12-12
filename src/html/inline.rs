@@ -669,7 +669,11 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
     /// C2-H-086, C2-H-088.
     fn note_mark(&mut self, n: &'r Node<'a>, out: &mut String) {
-        let Some(num) = self.order.number.get(&addr(n)).copied() else {
+        let Some(num) = self.order.number.get(&addr(n)).copied().or_else(|| match n {
+            Node::FootnoteRef(r) => r.number.and_then(|n| usize::try_from(n).ok()).filter(|n| *n > 0),
+            Node::InlineFootnote(r) => r.number.and_then(|n| usize::try_from(n).ok()).filter(|n| *n > 0),
+            _ => None,
+        }) else {
             if let Node::FootnoteRef(r) = n {
                 esc::text(&format!("[^{}]", r.key), out);
                 out.push_str(&attr_text(r.attrs, r.lang));
@@ -681,8 +685,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
         el.id = self
             .mark_ids
             .get(&addr(n))
-            .map(|s| Cow::Borrowed(s.as_str()));
-        el.id_first = true;
+            .map(|s| Cow::Borrowed(s.as_str()))
+            .or_else(|| n.attrs().and_then(|a| a.id).map(Cow::Borrowed));
+        el.id_first = el.id.is_some();
         let href = match self.note_ids.get(num - 1) {
             Some(id) => format!("#{id}"),
             None => format!("#fn{num}"),
