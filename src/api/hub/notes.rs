@@ -250,7 +250,10 @@ pub(super) fn nested_same_label_source(
 }
 
 fn valid_note_label(label: &str) -> bool {
-    !label.is_empty() && label.chars().all(|ch| !ch.is_whitespace() && !ch.is_control())
+    !label.is_empty()
+        && label
+            .chars()
+            .all(|ch| !ch.is_whitespace() && !ch.is_control())
 }
 
 fn after_space(line: &str, at: usize) -> usize {
