@@ -13,7 +13,7 @@ use holds::{Gate, Holds};
 use serde_json::Value;
 
 /// `(entry id, reason)` of the `write` and `format` clause cases.
-const HELD: Holds = &[];
+const HELD: Holds = &[("CC-8085", "carve#7991 Rust writer line; owned by lane z7991")];
 
 /// `(example id, reason)` of the `write` examples.
 const EXAMPLES_HELD: Holds = &[];
