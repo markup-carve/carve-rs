@@ -244,6 +244,17 @@ impl Located {
             {
                 None
             }
+            Current::Chars(start, end)
+                if self.tb.sink.html_local(id) == Some(local_name!("head")) =>
+            {
+                let source = self.t.input.get(start..end).unwrap_or("");
+                let kept = source
+                    .as_bytes()
+                    .iter()
+                    .take_while(|&&byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0c))
+                    .count();
+                Some(start + kept)
+            }
             Current::Start(s, _)
             | Current::End(s, _)
             | Current::Other(s, _)

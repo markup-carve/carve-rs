@@ -18,6 +18,26 @@ fn implied_head_starts_at_the_title_token() {
 }
 
 #[test]
+fn head_popped_by_text_ends_after_whitespace_it_kept() {
+    let suffixes = ["a", " x", "  xyz<p>y</p>", "a</em>"];
+    let ends = [31, 32, 33, 31];
+    for (suffix, end) in suffixes.into_iter().zip(ends) {
+        let input = format!("<!DOCTYPE html><head onclick=2>{suffix}");
+        assert_eq!(head_range(&input), Some((15, end)), "{input}");
+    }
+    for whitespace in ["", " ", "  ", "\t", "\r\n", "\u{000c}"] {
+        for text in ["x", "xyz", "x<p>y</p>", "é"] {
+            let input = format!("<!DOCTYPE html><head onclick=2>{whitespace}{text}");
+            assert_eq!(
+                head_range(&input),
+                Some((15, 31 + whitespace.len())),
+                "{input:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn explicit_ancestor_close_precedes_later_siblings() {
     let prefixes = ["<html>", "<html lang=en>", "<!doctype html><html>"];
     let tags = ["title", "style", "template", "noframes"];
