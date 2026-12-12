@@ -229,6 +229,16 @@ impl<'t> StageB<'_, 't, '_> {
         let case_eight = super::check::seed_text_note_closers(self.w, self.group) > 0;
         move_case_eight_openers(&mut bare, case_eight);
         let choices = self.prepare(&mut bare);
+        self.bulk_and_fallback(&bare, &choices, original, original_losses);
+    }
+
+    fn bulk_and_fallback(
+        &mut self,
+        bare: &Check<'t>,
+        choices: &Choices<'t>,
+        original: SavedGroup<'t>,
+        losses: usize,
+    ) {
         self.write();
         if !self.may_parse() {
             return;
@@ -262,7 +272,7 @@ impl<'t> StageB<'_, 't, '_> {
         if !verified.constructs.is_empty() {
             brackets::drop_behind_except_backticks(&mut verified);
         }
-        self.fallback(&bare, &verified, &choices, original, original_losses);
+        self.fallback(bare, &verified, choices, original, losses);
     }
 
     fn early_candidate(&mut self, bare: &Check<'t>) -> bool {
