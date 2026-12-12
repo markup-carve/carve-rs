@@ -349,11 +349,24 @@ impl LostImageLink {
     }
 /// Micromark starts a setext token at a reference definition immediately before
 /// its heading text. Comrak starts the heading at the first text line instead.
-fn setext_starts(
+fn setext_starts<'a>(
+    trees: &[&'a AstNode<'a>],
     lines: &Lines<'_>,
     definitions: &[(usize, usize, String)],
-    block_ends: &[bool],
 ) -> Vec<Option<(usize, usize)>> {
+    if definitions.is_empty() {
+        return Vec::new();
+    }
+    let mut block_ends = vec![false; lines.starts.len() + 1];
+    for node in trees.iter().flat_map(|tree| tree.descendants()) {
+        let data = node.data.borrow();
+        if block_kind(&data.value, lines.math_fence).is_some() {
+            let end = data.sourcepos.end.line;
+            if let Some(slot) = block_ends.get_mut(end) {
+                *slot = true;
+            }
+        }
+    }
     let mut starts = Vec::with_capacity(lines.starts.len());
     let mut definitions = definitions.iter().peekable();
     let mut first = None;
@@ -394,17 +407,7 @@ pub(super) fn collect<'a>(
 ) -> Vec<Assessed> {
     let text = lines.text.as_bytes();
     let mut found: Vec<Found> = Vec::new();
-    let mut block_ends = vec![false; lines.starts.len() + 1];
-    for node in trees.iter().flat_map(|tree| tree.descendants()) {
-        let data = node.data.borrow();
-        if block_kind(&data.value, lines.math_fence).is_some() {
-            let end = data.sourcepos.end.line;
-            if end < block_ends.len() {
-                block_ends[end] = true;
-            }
-        }
-    }
-    let setext_starts = setext_starts(lines, definitions, &block_ends);
+    let setext_starts = setext_starts(trees, lines, definitions);
     let is_paragraph = |n: &'a AstNode<'a>| matches!(n.data.borrow().value, NodeValue::Paragraph);
     let nodes = trees.iter().flat_map(|&tree| enclosing(tree, is_paragraph));
     for (node, paragraph) in nodes {
