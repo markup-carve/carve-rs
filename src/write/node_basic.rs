@@ -28,6 +28,11 @@ pub fn kind<'t>(n: impl Into<V<'t>>) -> NodeKind {
         V::Doc(_) => NodeKind::Document,
         V::Imp(crate::shared_value::Value::Object(map)) => map.kind(),
         V::Imp(_) => NodeKind::Unknown,
+        V::Json(value) => NodeKind::from_name(
+            crate::view::json_field(value, "type")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or(""),
+        ),
         _ => unknown_kind(n),
     }
 }
