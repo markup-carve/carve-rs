@@ -135,3 +135,60 @@ fn transformed_duplicate_equations_keep_distinct_numbers() {
     assert!(html.contains("Equation 1"), "{html}");
     assert!(html.contains("Equation 2"), "{html}");
 }
+
+struct PrependLead;
+
+impl api::DocumentTransform for PrependLead {
+    fn transform(&self, view: api::Tree) -> Result<api::Tree, Error> {
+        let mut value: Value =
+            serde_json::from_str(&api::encode_tree(&view)).expect("resolved view encodes");
+        let lead = api::parse("Lead\n", &ParseOptions::default()).expect("lead parses");
+        let added: Value = serde_json::from_str(&api::encode_tree(&lead)).expect("lead encodes");
+        value["children"]
+            .as_array_mut()
+            .expect("document children")
+            .insert(0, added["children"][0].clone());
+        api::decode_tree(&value.to_string(), &TreeReadOptions::default())
+    }
+}
+
+#[test]
+fn prepended_sibling_keeps_positionless_equation_order() {
+    let mut host = Carve::new();
+    host.register_extension(
+        Extension::new(ExtensionDeclaration::new("ex.prepend", "1")).with_transform(PrependLead),
+    )
+    .expect("extension registers");
+    let before = positionless(&host, "P\n");
+    let after = positionless(
+        &host,
+        "$$`x`\n^ Equation #: Same\n\n$$`x`\n^ Equation #: Same\n",
+    );
+    let html = host
+        .render_diff(&before, &after, &RenderOptions::default())
+        .expect("diff renders");
+    assert!(html.contains("Equation 1"), "{html}");
+    assert!(html.contains("Equation 2"), "{html}");
+}
+
+#[test]
+fn transformed_mixed_position_equations_keep_their_numbers() {
+    let mut host = Carve::new();
+    host.register_extension(
+        Extension::new(ExtensionDeclaration::new("ex.round-trip", "1"))
+            .with_transform(RoundTripTransform),
+    )
+    .expect("extension registers");
+    let source = "$$`x`\n^ Equation #: Same\n\n$$`x`\n^ Equation #: Same\n";
+    let parsed = api::parse(source, &ParseOptions::default()).expect("source parses");
+    let mut value: Value = serde_json::from_str(&api::encode_tree(&parsed)).expect("tree encodes");
+    strip_positions(&mut value["children"][1]);
+    let after = api::decode_tree(&value.to_string(), &TreeReadOptions::default())
+        .expect("mixed-position tree decodes");
+    let before = positionless(&host, "P\n");
+    let html = host
+        .render_diff(&before, &after, &RenderOptions::default())
+        .expect("diff renders");
+    assert!(html.contains("Equation 1"), "{html}");
+    assert!(html.contains("Equation 2"), "{html}");
+}

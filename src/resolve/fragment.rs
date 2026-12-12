@@ -51,9 +51,11 @@ enum PositionPath {
 
 /// Internal spans saved while a document transform reads the authored tree.
 #[derive(Default)]
-pub(crate) struct InternalPositions(
-    HashMap<Vec<PositionPath>, (std::mem::Discriminant<owned::Node>, owned::Pos)>,
-);
+pub(crate) struct InternalPositions {
+    paths: HashMap<Vec<PositionPath>, (std::mem::Discriminant<owned::Node>, owned::Pos)>,
+    caption_numbers: Vec<owned::Pos>,
+    display_math: Vec<owned::Pos>,
+}
 
 pub(crate) fn take_internal_positions(doc: &mut owned::Document) -> InternalPositions {
     if !INTERNAL_POSITIONS.with(Cell::get) {
@@ -67,34 +69,84 @@ pub(crate) fn take_internal_positions(doc: &mut owned::Document) -> InternalPosi
 }
 
 pub(crate) fn restore_internal_positions(doc: &mut owned::Document, positions: &InternalPositions) {
-    if positions.0.is_empty() {
+    if positions.paths.is_empty() {
         return;
     }
+    let mut caption = 0;
+    let mut math = 0;
     for (index, node) in doc.children.iter_mut().enumerate() {
-        restore_position(node, &mut vec![PositionPath::Child(index)], positions);
+        restore_position(
+            node,
+            &mut vec![PositionPath::Child(index)],
+            positions,
+            &mut caption,
+            &mut math,
+        );
     }
 }
 
-fn take_position(node: &mut owned::Node, path: &mut Vec<PositionPath>, out: &mut InternalPositions) {
+fn take_position(
+    node: &mut owned::Node,
+    path: &mut Vec<PositionPath>,
+    out: &mut InternalPositions,
+) {
     let kind = std::mem::discriminant(&*node);
     if let Some(slot) = node.pos_slot()
-        && slot.as_ref().is_some_and(|pos| pos.start_line == INTERNAL_LINE)
+        && slot
+            .as_ref()
+            .is_some_and(|pos| pos.start_line == INTERNAL_LINE)
         && let Some(pos) = slot.take()
     {
-        out.0.insert(path.clone(), (kind, pos));
+        match node {
+            owned::Node::CaptionNumber(_) => out.caption_numbers.push(pos.clone()),
+            owned::Node::Math(math) if math.display && math.number_prefix.is_some() => {
+                out.display_math.push(pos.clone());
+            }
+            _ => {}
+        }
+        out.paths.insert(path.clone(), (kind, pos));
     }
-    walk_owned_slots(node, path, &mut |child, path| take_position(child, path, out));
+    walk_owned_slots(node, path, &mut |child, path| {
+        take_position(child, path, out);
+    });
 }
 
-fn restore_position(node: &mut owned::Node, path: &mut Vec<PositionPath>, saved: &InternalPositions) {
-    if let Some((kind, pos)) = saved.0.get(path)
-        && *kind == std::mem::discriminant(&*node)
+fn restore_position(
+    node: &mut owned::Node,
+    path: &mut Vec<PositionPath>,
+    saved: &InternalPositions,
+    caption: &mut usize,
+    math: &mut usize,
+) {
+    let ordinal = match node {
+        _ if node.pos().is_some() => None,
+        owned::Node::CaptionNumber(_) => {
+            let pos = saved.caption_numbers.get(*caption);
+            *caption += 1;
+            Some(pos)
+        }
+        owned::Node::Math(m) if m.display && m.number_prefix.is_some() => {
+            let pos = saved.display_math.get(*math);
+            *math += 1;
+            Some(pos)
+        }
+        _ => None,
+    };
+    let position = ordinal.flatten().or_else(|| {
+        saved
+            .paths
+            .get(path)
+            .and_then(|(kind, pos)| (*kind == std::mem::discriminant(&*node)).then_some(pos))
+    });
+    if let Some(pos) = position
         && let Some(slot) = node.pos_slot()
         && slot.is_none()
     {
         *slot = Some(pos.clone());
     }
-    walk_owned_slots(node, path, &mut |child, path| restore_position(child, path, saved));
+    walk_owned_slots(node, path, &mut |child, path| {
+        restore_position(child, path, saved, caption, math);
+    });
 }
 
 fn walk_owned_slots(
@@ -135,7 +187,14 @@ impl Facts {
             all
         });
         let mut res = AddrMap::default();
-        let (ids, _) = heading_ids(&all, &order, opts.heading_ids, &mut res, arena, &mut Vec::new());
+        let (ids, _) = heading_ids(
+            &all,
+            &order,
+            opts.heading_ids,
+            &mut res,
+            arena,
+            &mut Vec::new(),
+        );
         let owners = caption_numbers(&order, opts, &mut res);
         let needs = Needs {
             headings: true,
@@ -159,7 +218,10 @@ impl Facts {
             }
         }
         Self {
-            targets: targets.into_iter().map(|(k, v)| (k, v.to_string())).collect(),
+            targets: targets
+                .into_iter()
+                .map(|(k, v)| (k, v.to_string()))
+                .collect(),
             heading_ids: heading_ids.into_iter().map(str::to_string).collect(),
             heading_by_text,
             numbers,
@@ -243,7 +305,9 @@ fn clear_node_position(node: &mut Node<'_>, depth: usize) {
         return;
     }
     if let Some(slot) = node.pos_slot()
-        && slot.as_ref().is_some_and(|pos| pos.start_line == INTERNAL_LINE)
+        && slot
+            .as_ref()
+            .is_some_and(|pos| pos.start_line == INTERNAL_LINE)
     {
         *slot = None;
     }
@@ -266,15 +330,20 @@ pub(crate) fn current() -> Option<Rc<Facts>> {
 }
 
 /// The caption marks and display equations `caption_numbers` numbers, with their identities.
-fn numbered<'r, 'a>(order: &Order<'r, 'a>, opts: &RenderOptions) -> Vec<(&'r Node<'a>, Vec<Identity>)> {
+fn numbered<'r, 'a>(
+    order: &Order<'r, 'a>,
+    opts: &RenderOptions,
+) -> Vec<(&'r Node<'a>, Vec<Identity>)> {
     // Identical content in a tree without positions still differs by the id of its block.
     let mut block_id = None;
     order
         .visits
         .iter()
         .filter_map(|v| {
-            if matches!(v.node, Node::Paragraph(_) | Node::CodeBlock(_) | Node::Table(_) | Node::Heading(_))
-                || crate::reader::is_block(v.node.type_name())
+            if matches!(
+                v.node,
+                Node::Paragraph(_) | Node::CodeBlock(_) | Node::Table(_) | Node::Heading(_)
+            ) || crate::reader::is_block(v.node.type_name())
             {
                 block_id = v.node.attrs().and_then(|a| a.id);
             }
@@ -288,13 +357,19 @@ fn numbered<'r, 'a>(order: &Order<'r, 'a>, opts: &RenderOptions) -> Vec<(&'r Nod
             let span = node
                 .pos()
                 .map(|pos| Identity::Span(pos.start_offset, pos.end_offset));
-            let identities = span.into_iter().chain([Identity::Content(content)]).collect();
+            let identities = span
+                .into_iter()
+                .chain([Identity::Content(content)])
+                .collect();
             (node, identities)
         })
         .collect()
 }
 
-fn numbered_node<'r, 'a>(v: &Visit<'r, 'a>, opts: &RenderOptions) -> Option<(&'r Node<'a>, String)> {
+fn numbered_node<'r, 'a>(
+    v: &Visit<'r, 'a>,
+    opts: &RenderOptions,
+) -> Option<(&'r Node<'a>, String)> {
     if let Some((mark, label)) = caption_mark(v, opts) {
         let mut content = format!("caption\0{label}");
         if let Some(Node::Caption(caption)) = caption_of(v.node) {
@@ -302,7 +377,11 @@ fn numbered_node<'r, 'a>(v: &Visit<'r, 'a>, opts: &RenderOptions) -> Option<(&'r
                 if let Node::Paragraph(p) = block {
                     content.push('\0');
                     // The mark is left out: a supplied tree may carry its earlier number.
-                    for inline in p.children.iter().filter(|n| !matches!(n, Node::CaptionNumber(_))) {
+                    for inline in p
+                        .children
+                        .iter()
+                        .filter(|n| !matches!(n, Node::CaptionNumber(_)))
+                    {
                         content.push_str(&plain::text_of(std::slice::from_ref(inline)));
                     }
                 }
@@ -319,7 +398,11 @@ fn numbered_node<'r, 'a>(v: &Visit<'r, 'a>, opts: &RenderOptions) -> Option<(&'r
 }
 
 /// The numbers of the scoped whole tree replace the fragment's own.
-pub(super) fn renumber<'a>(order: &Order<'_, 'a>, opts: &RenderOptions, res: &mut AddrMap<usize, Res<'a>>) {
+pub(super) fn renumber<'a>(
+    order: &Order<'_, 'a>,
+    opts: &RenderOptions,
+    res: &mut AddrMap<usize, Res<'a>>,
+) {
     let Some(facts) = current() else { return };
     for (node, identities) in numbered(order, opts) {
         // The span decides; its content only where no span names one number (included files share offsets).

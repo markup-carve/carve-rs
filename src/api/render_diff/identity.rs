@@ -5,11 +5,9 @@ use crate::ast::owned::{ExtensionSlots, Node, Pos};
 
 /// A copied positionless tree needs an occurrence identity that survives a fragment copy.
 pub(super) fn stable_fragment_positions(tree: Tree) -> Result<(Tree, bool), Error> {
-    if !tree
-        .document()
-        .children
-        .iter()
-        .any(|node| missing_position(node, 1))
+    let children = &tree.document().children;
+    if !children.iter().any(|node| has_numbered(node, 1))
+        || !children.iter().any(|node| missing_position(node, 1))
     {
         return Ok((tree, false));
     }
@@ -22,6 +20,31 @@ pub(super) fn stable_fragment_positions(tree: Tree) -> Result<(Tree, bool), Erro
         assign_missing_positions(node, &mut next, 1);
     }
     Tree::from_owned(document, tree.top.clone()).map(|tree| (tree, true))
+}
+
+fn has_numbered(node: &Node, depth: usize) -> bool {
+    if depth > crate::resolve::WALK_CAP {
+        return false;
+    }
+    if matches!(node, Node::CaptionNumber(_))
+        || matches!(node, Node::Math(math) if math.display && math.number_prefix.is_some())
+    {
+        return true;
+    }
+    let mut found = false;
+    node.for_each_child(&mut |child| {
+        if !found {
+            found = has_numbered(child, depth + 1);
+        }
+    });
+    found
+        || extension_slots(node).is_some_and(|slots| {
+            slots.0.iter().any(|slot| {
+                slot.nodes
+                    .iter()
+                    .any(|child| has_numbered(child, depth + 1))
+            })
+        })
 }
 
 fn missing_position(node: &Node, depth: usize) -> bool {
