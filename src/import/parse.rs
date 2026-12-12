@@ -276,6 +276,11 @@ impl Sink {
                 Built::Text(value) if n.span.is_none() => {
                     let cursor = self.t.char_cursor.get().clamp(start, end);
                     let raw = self.t.input.get(cursor..end).unwrap_or("");
+                    if raw.starts_with("<![CDATA[") && raw.ends_with("]]>") {
+                        self.t.char_cursor.set(end);
+                        n.span = Some((cursor, end));
+                        return;
+                    }
                     if raw.len() == value.len() {
                         self.t.char_cursor.set(end);
                         n.span = Some((cursor, end));
@@ -669,7 +674,15 @@ impl TokenSink for Located {
 impl Located {
     fn chars(&self, end: usize, text: Option<&str>) {
         let t = &self.t;
-        let start = t.last_end.get().min(end);
+        let mut start = t.last_end.get().min(end);
+        // The tokenizer emits CDATA content as characters after consuming its
+        // opener. The resulting text node owns the full CDATA source token.
+        if t.input
+            .get(..start)
+            .is_some_and(|prefix| prefix.ends_with("<![CDATA["))
+        {
+            start -= "<![CDATA[".len();
+        }
         // A character reference may flush when the next `<` chunk is already
         // being tokenized. A literal `<` in that chunk, however, belongs to it.
         let (chunk_start, _, tag_chunk) = t.chunk.get();
