@@ -275,11 +275,7 @@ fn kind_of(
             {
                 return None;
             }
-            let kind = match text.get(at) {
-                Some(b'<') => "autolink",
-                Some(b'[') => "link",
-                _ => "literalAutolink",
-            };
+            let kind = link_kind(text, at);
             (kind, Some(checked(&link.url)))
         }
         _ => (
@@ -287,6 +283,14 @@ fn kind_of(
             None,
         ),
     })
+}
+
+fn link_kind(text: &[u8], at: usize) -> &'static str {
+    match text.get(at) {
+        Some(b'<') => "autolink",
+        Some(b'[') => "link",
+        _ => "literalAutolink",
+    }
 }
 
 struct Found {
@@ -418,7 +422,11 @@ pub(super) fn collect<'a>(
         });
     }
     for link in lost_image_links {
-        let mut entry = assessed("link", lines.source_line(link.line, link.column));
+        let at = lines.offset(link.line, link.column);
+        let mut entry = assessed(
+            link_kind(text, at),
+            lines.source_line(link.line, link.column),
+        );
         entry.url = Some(checked(&link.url));
         entry.synthetic_lost = true;
         found.push(Found {
@@ -574,8 +582,8 @@ fn verified_destinations(assessed: &[Assessed], tree: &Value) -> HashSet<usize> 
     let mut expected: HashMap<(String, String), usize> = HashMap::new();
     let keyed: Vec<Option<(String, String)>> = assessed
         .iter()
-        .map(|a| match (&a.url, node_of(a.kind)) {
-            (Some(Some(url)), Some(node)) => Some(destination_key(node, url)),
+        .map(|a| match (&a.url, node_of(a.kind), a.synthetic_lost) {
+            (Some(Some(url)), Some(node), false) => Some(destination_key(node, url)),
             _ => None,
         })
         .collect();

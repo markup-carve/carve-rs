@@ -66,9 +66,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     options.extension.math_dollars = sink.math == Math::On;
     options.extension.math_code = sink.math == Math::On;
     // The lines the frontmatter took, for the source lines of the assessments.
-    let base = whole
-        .get(..whole.len() - input.len())
-        .map_or(0, |head| lf_endings(head).matches('\n').count());
+    let base = frontmatter_lines(whole, input);
     let input = ended_lines(input);
     let (input, mut fences) = dialect::mask_fences(input, &mut options, sink);
     let repair = numeric_refs::Repair::new(&input);
@@ -86,69 +84,21 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     let input = text.as_ref();
     let root = reread.root;
     let read = reread.text.as_deref().unwrap_or(input);
-    if list_cap::too_deep(root, read, &options, gfm) {
-        return Err(Error::import_input(
-            from_of(gfm),
-            ImportInputReason::TooDeep,
-            "Foreign input exceeds the nesting limit of 200 levels",
-        ));
-    }
-    let mut lost_image_links = repair_read(&arena, root, read, &options, gfm);
-    let email_keys = reread.email_keys();
-    if gfm {
-        text_emails::link(&arena, root, read, &email_keys);
-    }
-    let shields = mapped_shields(input, read, &shields);
-    drop_repeated_notes(root);
-    keep_image_notes(&arena, root, read);
-    reference_tasks(root, read, gfm);
-    if sink.abbreviations_on() && read.contains("*[") {
-        sink.abbreviations = abbreviations::evidence(root, read);
-        if reread.text.is_some() {
-            for evidence in &mut sink.abbreviations {
-                evidence.read_back(|text| reread.read_back(text));
-            }
-        }
-    }
-    let noted = if gfm {
-        uncalled_notes(
-            &arena,
+    let noted = collect_evidence(
+        EvidenceRead {
+            arena: &arena,
             root,
             read,
-            &options,
-            &email_keys,
-            &mut lost_image_links,
-        )
-    } else {
-        None
-    };
-    if wants_reference_scan(read, gfm) {
-        sink.references =
-            super::super::gfm::collect(root, noted, read, &shields, gfm, Some(reread.stand_in()));
-        if reread.text.is_some() {
-            sink.references
-                .read_back_sources(|text| reread.escaped_label(text));
-            sink.references.read_back(|text| reread.read_back(text));
-        }
-    }
-    if gfm {
-        let trees = noted.map_or_else(
-            || {
-                let mut trees = vec![root];
-                trees.extend(repeated_notes(
-                    &arena,
-                    root,
-                    read,
-                    &options,
-                    &email_keys,
-                    &mut lost_image_links,
-                ));
-                trees
-            },
-            |noted| vec![noted],
-        );
-        sink.assessments = gfm_assessments(&trees, read, base, whole, sink, &lost_image_links, &email_keys);
-    }
+            input,
+            options: &options,
+            gfm,
+            reread: &reread,
+            shields: &shields,
+            base,
+            whole,
+        },
+        sink,
+    )?;
     let destinations = Destinations::new(&sink.marker).held(root, read);
     gfm_directives::loosen_spread_lists(root, &options);
     // Uncalled notes are only in the tree that leaves them in place.
@@ -161,16 +111,169 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     dialect::read(&arena, root, read, sink, fences.as_mut());
     keep_alt_breaks(root);
     gfm_directives::restore(&arena, root, read);
-    let mut out = String::new();
-    comrak::format_html(root, &options, &mut out).map_err(|e| {
-        Error::import_input(from_of(gfm), ImportInputReason::InvalidInput, e.to_string())
-    })?;
+    let out = format_read(root, &options, gfm)?;
     let out = destinations.restore(&out);
     let out = repair
         .as_ref()
         .and_then(|r| r.restore_text(&out))
         .unwrap_or(out);
     Ok(mark_tight(&out, &tight))
+}
+
+fn frontmatter_lines(whole: &str, body: &str) -> usize {
+    whole
+        .get(..whole.len() - body.len())
+        .map_or(0, |head| lf_endings(head).matches('\n').count())
+}
+
+#[derive(Clone, Copy)]
+struct EvidenceRead<'a, 's> {
+    arena: &'a comrak::Arena<'a>,
+    root: comrak::nodes::Node<'a>,
+    read: &'s str,
+    input: &'s str,
+    options: &'s comrak::Options<'static>,
+    gfm: bool,
+    reread: &'s super::notes::Reread<'a>,
+    shields: &'s [usize],
+    base: usize,
+    whole: &'s str,
+}
+
+fn collect_evidence<'a>(
+    work: EvidenceRead<'a, '_>,
+    sink: &mut Sink,
+) -> Result<Option<comrak::nodes::Node<'a>>, Error> {
+    let EvidenceRead {
+        arena,
+        root,
+        read,
+        input,
+        options,
+        gfm,
+        reread,
+        shields,
+        ..
+    } = work;
+    if list_cap::too_deep(root, read, options, gfm) {
+        return Err(Error::import_input(
+            from_of(gfm),
+            ImportInputReason::TooDeep,
+            "Foreign input exceeds the nesting limit of 200 levels",
+        ));
+    }
+    let mut lost_image_links = repair_read(arena, root, read, options, gfm);
+    let email_keys = reread.email_keys();
+    if gfm {
+        text_emails::link(arena, root, read, &email_keys);
+    }
+    let shields = mapped_shields(input, read, shields);
+    drop_repeated_notes(root);
+    keep_image_notes(arena, root, read);
+    reference_tasks(root, read, gfm);
+    collect_abbreviations(root, read, reread, sink);
+    let noted = if gfm {
+        uncalled_notes(
+            arena,
+            root,
+            read,
+            options,
+            &email_keys,
+            &mut lost_image_links,
+        )
+    } else {
+        None
+    };
+    collect_references(work, noted, &shields, sink);
+    if gfm {
+        collect_assessments(work, noted, &email_keys, &mut lost_image_links, sink);
+    }
+    Ok(noted)
+}
+
+fn collect_abbreviations(
+    root: comrak::nodes::Node<'_>,
+    read: &str,
+    reread: &super::notes::Reread<'_>,
+    sink: &mut Sink,
+) {
+    if sink.abbreviations_on() && read.contains("*[") {
+        sink.abbreviations = abbreviations::evidence(root, read);
+        if reread.text.is_some() {
+            for evidence in &mut sink.abbreviations {
+                evidence.read_back(|text| reread.read_back(text));
+            }
+        }
+    }
+}
+
+fn collect_references<'a>(
+    work: EvidenceRead<'a, '_>,
+    noted: Option<comrak::nodes::Node<'a>>,
+    shields: &[usize],
+    sink: &mut Sink,
+) {
+    if wants_reference_scan(work.read, work.gfm) {
+        sink.references = super::super::gfm::collect(
+            work.root,
+            noted,
+            work.read,
+            shields,
+            work.gfm,
+            Some(work.reread.stand_in()),
+        );
+        if work.reread.text.is_some() {
+            sink.references
+                .read_back_sources(|text| work.reread.escaped_label(text));
+            sink.references
+                .read_back(|text| work.reread.read_back(text));
+        }
+    }
+}
+
+fn collect_assessments<'a>(
+    work: EvidenceRead<'a, '_>,
+    noted: Option<comrak::nodes::Node<'a>>,
+    email_keys: &[(&str, u8)],
+    lost_image_links: &mut Vec<assess::LostImageLink>,
+    sink: &mut Sink,
+) {
+    let trees = noted.map_or_else(
+        || {
+            let mut trees = vec![work.root];
+            trees.extend(repeated_notes(
+                work.arena,
+                work.root,
+                work.read,
+                work.options,
+                email_keys,
+                lost_image_links,
+            ));
+            trees
+        },
+        |noted| vec![noted],
+    );
+    sink.assessments = gfm_assessments(
+        &trees,
+        work.read,
+        work.base,
+        work.whole,
+        sink,
+        lost_image_links,
+        email_keys,
+    );
+}
+
+fn format_read(
+    root: comrak::nodes::Node<'_>,
+    options: &comrak::Options<'_>,
+    gfm: bool,
+) -> Result<String, Error> {
+    let mut out = String::new();
+    comrak::format_html(root, options, &mut out).map_err(|e| {
+        Error::import_input(from_of(gfm), ImportInputReason::InvalidInput, e.to_string())
+    })?;
+    Ok(out)
 }
 
 /// The assessments of a GFM read; `base` is the count of frontmatter lines before `read`.

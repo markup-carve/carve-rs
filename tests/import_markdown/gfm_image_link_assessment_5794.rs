@@ -78,6 +78,18 @@ fn a_lost_image_link_does_not_degrade_a_preserved_sibling() {
         fidelity(&result, "markdown-link"),
         ["degraded", "preserved"]
     );
+    let denied = import("![foo [bar](/u)](/img) [good](/u) [bad](javascript:x)");
+    assert_eq!(
+        fidelity(&denied, "markdown-link"),
+        ["degraded", "degraded", "degraded"]
+    );
+}
+
+#[test]
+fn a_lost_angle_autolink_keeps_its_source_kind() {
+    let result = import("![<https://a.test>](/img)");
+    assert_eq!(fidelity(&result, "markdown-autolink"), ["degraded"]);
+    assert!(fidelity(&result, "markdown-link").is_empty());
 }
 
 #[test]
