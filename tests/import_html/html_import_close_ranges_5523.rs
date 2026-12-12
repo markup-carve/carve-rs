@@ -43,14 +43,27 @@ fn foster_parented_text_does_not_hide_the_inserted_html_start() {
 
 #[test]
 fn foster_parented_inserted_html_keeps_source_order_in_a_thousand_variants() {
-    let cells = ["<td>x</td>", "<td><b>x</b></td>", "<td>xy</td>", "<td><i>x</i></td>"];
+    let cells = [
+        "<td>x</td>",
+        "<td><b>x</b></td>",
+        "<td>xy</td>",
+        "<td><i>x</i></td>",
+    ];
     let trailers = ["y", "zz", "é", "a b", "text"];
     for index in 0..1000 {
         let prefix = " ".repeat(index % 5);
-        let table = format!("<table><tr>{}</tr>{}</table>", cells[index % 4], trailers[index / 4 % 5]);
+        let table = format!(
+            "<table><tr>{}</tr>{}</table>",
+            cells[index % 4],
+            trailers[index / 4 % 5]
+        );
         let input = format!("<!doctype html>{prefix}{table}<html id=x>");
         let start = input.find("<table>").unwrap();
-        assert_eq!(dropped_ranges(&input), [(start, input.len())], "variant {index}");
+        assert_eq!(
+            dropped_ranges(&input),
+            [(start, input.len())],
+            "variant {index}"
+        );
     }
 }
 
