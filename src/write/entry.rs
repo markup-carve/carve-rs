@@ -9,9 +9,10 @@ use super::state::Writer;
 use super::typed::report_nested_empty_captions;
 use super::{
     Coalesced, JsonFacts, Pool, Settings, TEXT_AT, captions, coalesce_plain_text, controls, facts,
-    flatten, format_tree, has_loss, in_document_order, inline, located, loss_entry, markers, node,
-    pairs, parse_in_scope, parse_plain, read_abbreviations, reference_href, repair_budget,
-    replace_attribute_lines, spans, state, table, trim, write_document, written_estimate,
+    flatten, format_tree, has_loss, in_document_order, joined_code_losses, located, loss_entry,
+    markers, node, pairs, parse_in_scope, parse_plain, read_abbreviations, reference_href,
+    repair_budget, replace_attribute_lines, spans, state, table, trim, write_document,
+    written_estimate,
 };
 use crate::api::Entry;
 use crate::ast::NodeKind;
@@ -445,7 +446,7 @@ pub(super) fn write_tree_once<'t>(
         captions::report(&mut w);
     }
     lost |= report_marker_fields(&mut w, supplied, settings, facts);
-    inline::suppress_joined_code_carrier_losses(&mut w, supplied);
+    joined_code_losses::suppress_carrier_losses(&mut w, supplied);
     let entries = located(supplied, &w, settings.text_at);
     Written {
         source,
