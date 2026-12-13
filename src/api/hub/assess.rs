@@ -373,7 +373,7 @@ fn collect_tree_nodes<'a>(
             continue;
         };
         let key = (pos.start.line, pos.start.column);
-        let source_line = assessed_line(kind, pos.start.line, pos.end.line, lines, &setext_starts);
+        let source_line = assessed_line(kind, pos.start.line, pos.end.line, lines, setext_starts);
         let line = lines.source_line(source_line, pos.start.column);
         let id = node_id(node);
         if kind == MATH_BLOCK {
