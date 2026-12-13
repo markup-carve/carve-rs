@@ -652,7 +652,8 @@ impl OpenerLines<'_> {
                 self.visit(w, c, &refs(children(node)), owner);
                 continue;
             }
-            self.advance_leaf_line(w, c, node, nodes[..at].last().copied());
+            let prior = nodes.get(..at).and_then(|prefix| prefix.last()).copied();
+            self.advance_leaf_line(w, c, node, prior);
             if !is_break(Some(node)) {
                 continue;
             }
