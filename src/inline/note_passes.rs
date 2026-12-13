@@ -103,7 +103,11 @@ impl Notes {
         for start in pass.failed {
             if let Some(end) = self.demote.remove(&start) {
                 if self.retry.remove(&start) {
-                    self.settled.insert(start);
+                    if let Some(closed_end) = self.closed.remove(&start) {
+                        self.tie.insert(start, closed_end);
+                    } else {
+                        self.settled.insert(start);
+                    }
                 } else {
                     self.tie.insert(start, end);
                 }
@@ -115,7 +119,7 @@ impl Notes {
             }
         }
         for (start, end) in pass.closed {
-            if !self.demote.contains_key(&start) && !self.tie.contains_key(&start) {
+            if !self.tie.contains_key(&start) {
                 self.closed.entry(start).or_insert(end);
             }
         }
