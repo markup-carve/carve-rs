@@ -411,11 +411,27 @@ impl Carve {
     }
 
     /// The resolved view the registered transforms return for `tree`, `None` without a transform.
-    pub(super) fn transformed_view(&self, tree: &Tree, opts: &RenderOptions) -> Option<Tree> {
+    pub(super) fn transformed_view(
+        &self,
+        tree: &Tree,
+        opts: &RenderOptions,
+    ) -> Result<Option<Tree>, Error> {
         if !self.has_document_transforms() {
-            return None;
+            return Ok(None);
         }
-        let run = || {
+        let run = || -> Result<Tree, Error> {
+            let mut tree = tree.clone();
+            if opts.heading_shift != 0 {
+                tree.document.with_mut(|doc| {
+                    crate::heading_shift::apply_owned(&mut doc.children, opts.heading_shift);
+                });
+                tree.json = std::sync::OnceLock::new();
+            }
+            if opts.smart_typography
+                && let Some(quotes) = self.quote_glyphs.as_ref()
+            {
+                tree = render_quote_view(tree, quotes)?;
+            }
             let (mut resolved, _, mut kept) =
                 crate::resolved_owned_expanded(tree.document(), opts, &mut Vec::new());
             let positions = crate::resolve::fragment::take_internal_positions(&mut resolved);
@@ -424,7 +440,7 @@ impl Carve {
                     self.extensions.transform_owned(&mut resolved);
                 });
                 crate::resolve::fragment::restore_internal_positions(&mut resolved, &positions);
-                return Tree::render_view(resolved, tree.top.clone());
+                return Ok(Tree::render_view(resolved, tree.top.clone()));
             }
             let view = Tree::lazy_view(resolved, tree.top.clone());
             let mut view =
@@ -434,9 +450,9 @@ impl Carve {
                 crate::resolve::fragment::restore_internal_positions(doc, &positions);
             });
             view.json = std::sync::OnceLock::new();
-            view
+            Ok(view)
         };
-        Some(crate::resolve::view::with_renderers(
+        Ok(Some(crate::resolve::view::with_renderers(
             self.extensions.rendered_in(opts, self.standard),
             || {
                 crate::resolve::plain::with_text_typography(
@@ -445,7 +461,7 @@ impl Carve {
                     run,
                 )
             },
-        ))
+        )?))
     }
 
     fn render_view_quoted(

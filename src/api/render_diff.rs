@@ -52,6 +52,7 @@ struct Diff<'a> {
     old_base: FragmentContext,
     next_base: FragmentContext,
     opts: &'a RenderOptions,
+    live_opts: &'a RenderOptions,
     old_tasks: profile::OldTasks,
     /// The whole-tree resolution the fragments of each side read.
     old_facts: Option<std::rc::Rc<crate::resolve::fragment::Facts>>,
@@ -86,8 +87,8 @@ impl Carve {
         after: &Tree,
         opts: &RenderOptions,
     ) -> Result<String, Error> {
-        let before_view = self.transformed_view(before, opts);
-        let after_view = self.transformed_view(after, opts);
+        let before_view = self.transformed_view(before, opts)?;
+        let after_view = self.transformed_view(after, opts)?;
         let before_view = match before_view {
             Some(view) => view,
             None => expanded(before, opts)?,
@@ -114,29 +115,33 @@ impl Carve {
             host.diff_transformed_view = true;
             host
         });
+        let mut compared_opts = opts.clone();
+        if fragment_host.is_some() {
+            compared_opts.heading_shift = 0;
+        }
         // C2-H-096: fragments resolve against the authored trees, as the profile degrades after resolution.
         let old_facts =
             crate::resolve::fragment::Facts::scope(None, old_internal_positions, || {
                 fragment_host
                     .as_ref()
                     .unwrap_or(self)
-                    .fragment_facts(&before_tree, opts)
+                    .fragment_facts(&before_tree, &compared_opts)
             });
         let next_facts =
             crate::resolve::fragment::Facts::scope(None, next_internal_positions, || {
                 fragment_host
                     .as_ref()
                     .unwrap_or(self)
-                    .fragment_facts(&after_tree, opts)
+                    .fragment_facts(&after_tree, &compared_opts)
             });
         // The degraded blocks still resolve against the authored definitions, which the profile drops.
         let old_base = fragment_base(&old);
         let next_base = fragment_base(&next);
         // C2-H-219: the blocks are compared in the form the profile writes them (C2-H-165).
         let labels =
-            self.degrade_profile_blocks(&mut next, after, opts, next_internal_positions)?;
+            self.degrade_profile_blocks(&mut next, after, &compared_opts, next_internal_positions)?;
         let old_labels =
-            self.degrade_profile_blocks(&mut old, before, opts, old_internal_positions)?;
+            self.degrade_profile_blocks(&mut old, before, &compared_opts, old_internal_positions)?;
         let diff = Diff {
             host: self,
             fragment_host,
@@ -145,7 +150,8 @@ impl Carve {
             changed: compare::ChangedDefinitions::between(&old_base, &next_base),
             old_base: FragmentContext::new(old_base),
             next_base: FragmentContext::new(next_base),
-            opts,
+            opts: &compared_opts,
+            live_opts: opts,
             old_tasks: profile::OldTasks::new(old_labels, &old),
             old_facts,
             next_facts,
@@ -600,8 +606,10 @@ impl Diff<'_> {
     }
 
     fn notes(&self, before: &Tree, after: &Tree) -> Result<String, Error> {
-        let old = note_section(&self.old_host().render_tree(before, &self.old_options())?);
-        let next = note_section(&self.host.render_tree(after, self.opts)?);
+        let mut old_options = self.old_options();
+        old_options.heading_shift = self.live_opts.heading_shift;
+        let old = note_section(&self.old_host().render_tree(before, &old_options)?);
+        let next = note_section(&self.host.render_tree(after, self.live_opts)?);
         if old == next {
             return Ok(next);
         }
