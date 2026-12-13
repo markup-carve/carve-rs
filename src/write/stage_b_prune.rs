@@ -6,7 +6,7 @@ use super::super::{SavedGroup, group_source};
 use super::StageB;
 use crate::ast::NodeKind;
 
-impl<'w, 't, 'r> StageB<'w, 't, 'r> {
+impl<'t> StageB<'_, 't, '_> {
     pub(super) fn prune_dollar_escapes(&mut self) {
         let candidates = self.dollar_escapes();
         if candidates.is_empty() {

@@ -14,14 +14,13 @@ pub(super) fn report_backtick_losses(w: &mut Writer<'_>, expected: Arr<'_>, pars
         }
         let mut read_slots = Vec::new();
         for_each_slot(read, false, &mut |slot, path, _| {
-            read_slots.push((path.to_owned(), slot))
+            read_slots.push((path.to_owned(), slot));
         });
         for_each_slot(tree, false, &mut |slot, path, _| {
             let read_slot = read_slots
                 .iter()
                 .find(|(name, _)| name == path)
-                .map(|(_, slot)| *slot)
-                .unwrap_or_else(Arr::empty);
+                .map_or_else(Arr::empty, |(_, slot)| *slot);
             report_slot(w, slot, read_slot);
             pending.extend(paired(slot, read_slot));
         });
@@ -44,10 +43,15 @@ fn report_slot(w: &mut Writer<'_>, expected: Arr<'_>, parsed: Arr<'_>) {
     }
     let mut at = 0;
     for read in parsed.iter().filter(|node| backtick_span(*node)) {
-        let Some(next) = (at..spans.len()).find(|&index| kind(spans[index]) == kind(read)) else {
+        let Some(next) = spans
+            .iter()
+            .enumerate()
+            .skip(at)
+            .find_map(|(index, span)| (kind(*span) == kind(read)).then_some(index))
+        else {
             continue;
         };
-        for node in &spans[at..next] {
+        for node in spans.get(at..next).unwrap_or_default() {
             if !w.sp.lost.contains(&id(*node)) {
                 lose(w, *node, None);
             }
