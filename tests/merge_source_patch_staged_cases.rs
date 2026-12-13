@@ -32,6 +32,9 @@ struct Case {
     expected_status: Option<i32>,
     expected_stdout: Option<String>,
     expected_stderr_category: Option<String>,
+    expected_stderr: Option<String>,
+    expected_stdout_prefix: Option<String>,
+    expected_readback_source: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -227,6 +230,7 @@ fn staged_merge_cli_cases_with_arguments() {
                 case.draft_id
             );
         }
+        check_kept_layout(case, &output);
         if let Some(category) = &case.expected_stderr_category {
             assert!(
                 String::from_utf8_lossy(&output.stderr).starts_with(&format!("carve[{category}]:")),
@@ -236,4 +240,80 @@ fn staged_merge_cli_cases_with_arguments() {
             );
         }
     }
+}
+
+/// The `--keep-layout` fields of C2-T-065: stderr, the bytes no island
+/// reaches, and readback to the merged tree (compared as canonical writes).
+fn check_kept_layout(case: &Case, output: &std::process::Output) {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if let Some(expected) = &case.expected_stderr {
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            *expected,
+            "{}",
+            case.draft_id
+        );
+    }
+    if let Some(prefix) = &case.expected_stdout_prefix {
+        assert!(
+            stdout.starts_with(prefix.as_str()),
+            "{}: {stdout:?}",
+            case.draft_id
+        );
+    }
+    if let Some(expected) = &case.expected_readback_source {
+        let host = api::Carve::default();
+        let write = |source: &str| {
+            let tree = api::parse(source, &ParseOptions::default()).unwrap();
+            host.write(&tree, &api::WriteOptions::default()).unwrap()
+        };
+        assert_eq!(write(&stdout), write(expected), "{}", case.draft_id);
+    }
+}
+
+fn merge_files(name: &str, files: &[(&str, &str)], args: &[&str]) -> std::process::Output {
+    let dir = std::env::temp_dir().join(format!("carve-keep-layout-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (file, source) in files {
+        std::fs::write(dir.join(file), source).unwrap();
+    }
+    Command::new(env!("CARGO_BIN_EXE_carve"))
+        .args(args)
+        .current_dir(&dir)
+        .output()
+        .unwrap()
+}
+
+/// C2-T-065 `--keep-layout` (carve#7676): OURS byte for byte when the merge
+/// leaves its tree alone, and the canonical output with one stderr line when
+/// no source patch exists.
+#[test]
+fn keep_layout_keeps_ours_and_falls_back_with_one_line() {
+    let ours = "|= A |\n|  x  |\n\nb\r\n";
+    let kept = merge_files(
+        "same",
+        &[("b.crv", "|= A |\n|  x  |\n\na\n"), ("o.crv", ours)],
+        &["merge", "--keep-layout", "b.crv", "o.crv", "b.crv"],
+    );
+    assert_eq!(kept.status.code(), Some(0));
+    assert_eq!(kept.stdout, ours.as_bytes());
+    assert_eq!(String::from_utf8_lossy(&kept.stderr), "");
+    let files = [
+        ("h.crv", "# H\n\n> q\n\na\n"),
+        ("t.crv", "---\n\n> q\n\na\n"),
+    ];
+    let plain = merge_files("plain", &files, &["merge", "h.crv", "h.crv", "t.crv"]);
+    let fallback = merge_files(
+        "fallback",
+        &files,
+        &["merge", "--keep-layout", "h.crv", "h.crv", "t.crv"],
+    );
+    assert_eq!(fallback.status.code(), Some(0));
+    assert_eq!(fallback.stdout, plain.stdout);
+    let stderr = String::from_utf8_lossy(&fallback.stderr);
+    assert!(
+        stderr.starts_with("carve: merge --keep-layout wrote canonical output"),
+        "{stderr}"
+    );
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
 }

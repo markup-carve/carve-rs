@@ -46,7 +46,7 @@ Flags:
       --math                  Read dollar math in Markdown
       --max-render-losses <count>
                               Losses to keep per file (default: 100)
-  -o, --output <path>         Write the result to this file instead of standard output
+  -o, --output <path>         Write the result to this file, or to this directory with --directory
       --raw-html              Keep HTML without a Carve form as raw HTML (off by default)
       --report-losses <path>  Write the losses as JSON; - is standard error
       --strict-losses         Fail instead of writing output that loses content
@@ -100,6 +100,6 @@ fn help_describes_a_flag_as_the_command_reads_it() {
     assert!(fix.contains(replaces), "{fix}");
     assert!(!fix.contains("      --fix "), "{fix}");
     let merge = run(&["merge", "--help"], "").1;
-    assert!(merge.starts_with("Usage: carve merge [--json] BASE OURS THEIRS\n"));
+    assert!(merge.starts_with("Usage: carve merge [--json | --keep-layout] BASE OURS THEIRS\n"));
     assert!(merge.contains("--json                  Print the merge result as JSON\n"));
 }
