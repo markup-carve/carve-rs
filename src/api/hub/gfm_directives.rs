@@ -231,7 +231,10 @@ fn title_html(title: &str, notes: &HashMap<String, &str>) -> String {
         };
         let close = open + 2 + close;
         search = close + 1;
-        let escaped = title.as_bytes()[copied..open]
+        let escaped = title
+            .as_bytes()
+            .get(copied..open)
+            .unwrap_or_default()
             .iter()
             .rev()
             .take_while(|&&byte| byte == b'\\')
