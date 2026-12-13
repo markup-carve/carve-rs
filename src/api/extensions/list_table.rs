@@ -253,10 +253,16 @@ const TABLE_KEYS: &[&str] = &[
     "widths",
 ];
 
-fn author_attrs(node: &Node, drop: &[&str], cx: &RenderContext<'_>) -> Vec<Attribute> {
-    let mut attrs = cx.attributes(node);
+fn author_attrs(
+    node: &Node,
+    drop: &[&str],
+    omit_source_line: bool,
+    cx: &RenderContext<'_>,
+) -> Vec<Attribute> {
+    let mut attrs = RenderContext::authored_attributes(node);
     attrs.retain(|a| {
-        a.name != "data-source-line" && !drop.iter().any(|k| a.name.eq_ignore_ascii_case(k))
+        !(drop.iter().any(|k| a.name.eq_ignore_ascii_case(k))
+            || omit_source_line && cx.source_lines() && a.name == "data-source-line")
     });
     attrs
 }
@@ -362,7 +368,7 @@ impl Table<'_> {
         if cell.colspan > 1 {
             attrs.push(Attribute::new("colspan", cell.colspan.to_string()));
         }
-        let mut authored = author_attrs(&cell.item, CELL_KEYS, cx);
+        let mut authored = author_attrs(&cell.item, CELL_KEYS, false, cx);
         style_after(&mut authored, &self.cell_style(cell, col));
         attrs.extend(authored);
         Some(
@@ -550,7 +556,7 @@ impl ListTable {
             .slot("caption")
             .map_or(&[], owned::Children::as_slice);
         let children = table_children(&table, caption, &boundaries, body_end, cx);
-        let mut attrs = author_attrs(node, TABLE_KEYS, cx);
+        let mut attrs = author_attrs(node, TABLE_KEYS, true, cx);
         attrs.extend(source_attrs(Some(node), cx));
         let table: Output = Element::new("table")
             .with_attributes(attrs)

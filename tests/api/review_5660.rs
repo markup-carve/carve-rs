@@ -2,7 +2,7 @@ use carve::api::json;
 use serde_json::{Value, json};
 
 fn call(request: Value) -> Value {
-    serde_json::from_str(&json::call(&request.to_string())).unwrap()
+    serde_json::from_str(&json::call(&request.to_string())).expect("JSON response")
 }
 
 #[test]
@@ -15,7 +15,7 @@ fn list_table_keeps_authored_style_before_generated_alignment() {
             "renderers": {"carve.listTable": "standard"},
         },
     }));
-    let html = answer["ok"]["html"].as_str().unwrap();
+    let html = answer["ok"]["html"].as_str().expect("rendered HTML");
     assert!(
         html.contains("<td style=\"color:red; text-align: center;\">A</td>"),
         "{html}"
@@ -40,7 +40,7 @@ fn prefixed_radio_names_are_mapped_once() {
             "call": "render", "source": source,
             "options": {"idPrefix": "p-", "extensions": [extension], "renderers": {extension: "standard"}},
         }));
-        let html = answer["ok"]["html"].as_str().unwrap();
+        let html = answer["ok"]["html"].as_str().expect("rendered HTML");
         assert!(html.contains(&format!("name=\"p-{group}\"")), "{html}");
         assert!(!html.contains(&format!("name=\"p-p-{group}\"")), "{html}");
     }
@@ -59,7 +59,58 @@ fn standard_renderer_does_not_restore_filtered_class() {
     let mut tree = parsed["ok"]["tree"].clone();
     tree["children"][0]["attrs"] = json!({"classes": ["javascript:x", "safe"]});
     let answer = call(json!({"call": "render", "tree": tree, "options": options}));
-    let html = answer["ok"]["html"].as_str().unwrap();
+    let html = answer["ok"]["html"].as_str().expect("rendered HTML");
     assert!(html.contains("class=\"safe\""), "{html}");
     assert!(!html.contains("javascript:x"), "{html}");
+}
+
+#[test]
+fn list_table_keeps_authored_source_line_where_it_is_not_replaced() {
+    let source = "{data-source-line=42}\n::: list-table\n- -{data-source-line=77} A\n  - B\n:::\n";
+    for (enabled, table_line) in [(false, "42"), (true, "1")] {
+        let answer = call(json!({
+            "call": "render", "source": source,
+            "options": {
+                "sourceLines": enabled,
+                "extensions": ["carve.listTable"],
+                "renderers": {"carve.listTable": "standard"},
+            },
+        }));
+        let html = answer["ok"]["html"].as_str().expect("rendered HTML");
+        assert!(
+            html.starts_with(&format!("<table data-source-line=\"{table_line}\">")),
+            "{html}"
+        );
+        assert!(
+            html.contains("<td data-source-line=\"77\">A</td>"),
+            "{html}"
+        );
+    }
+}
+
+#[test]
+fn math_role_stays_before_generated_source_line() {
+    let answer = call(json!({
+        "call": "render", "source": "```math\nx\n```",
+        "options": {
+            "sourceLines": true,
+            "extensions": ["carve.mathBlock"],
+            "renderers": {"carve.mathBlock": "standard"},
+        },
+    }));
+    assert_eq!(
+        answer["ok"]["html"],
+        "<div class=\"math display\" role=\"math\" data-source-line=\"1\">\\[x\\]</div>"
+    );
+    let authored = call(json!({
+        "call": "render", "source": "{data-source-line=77}\n```math\nx\n```",
+        "options": {
+            "extensions": ["carve.mathBlock"],
+            "renderers": {"carve.mathBlock": "standard"},
+        },
+    }));
+    assert_eq!(
+        authored["ok"]["html"],
+        "<div class=\"math display\" data-source-line=\"77\" role=\"math\">\\[x\\]</div>"
+    );
 }

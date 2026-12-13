@@ -77,7 +77,15 @@ fn tex(node: &crate::ast::owned::BlockExtension) -> &str {
 
 fn math_output(node: &crate::ast::owned::Node, cx: &RenderContext<'_>, content: Output) -> Output {
     let mut attrs = output_attrs(node, cx, &["math", "display"], &["role"]);
-    attrs.push(Attribute::new("role", "math"));
+    let before_source = if cx.source_lines() && node.pos().is_some() {
+        attrs
+            .iter()
+            .position(|attr| attr.name == "data-source-line")
+            .unwrap_or(attrs.len())
+    } else {
+        attrs.len()
+    };
+    attrs.insert(before_source, Attribute::new("role", "math"));
     Element::new("div")
         .with_attributes(attrs)
         .with_child(content)

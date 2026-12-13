@@ -90,6 +90,15 @@ impl RenderContext<'_> {
         pairs
     }
 
+    /// Authored attributes without the block's generated source line.
+    pub(crate) fn authored_attributes(node: &Node) -> Vec<Attribute> {
+        let mut pairs = Vec::new();
+        if let Some(attrs) = node.attrs() {
+            authored_pairs(attrs, false, &mut pairs);
+        }
+        pairs
+    }
+
     /// A control id of the form `{prefix}-{n}` that no authored id, generated
     /// heading id or earlier control id of the render takes (C2-X-048). The
     /// host maps `idPrefix` when it writes the id.
