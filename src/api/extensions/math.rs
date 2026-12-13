@@ -1,11 +1,11 @@
 //! `mathBlock` (carve-js#5068).
 
+use super::apparatus::output_attrs;
 use super::{
-    Bundle, Claim, Form, Made, Matcher, Parts, bare_fallback, classes, declaration, fence_source,
-    key_values, moved_fallback, payload_text, typed, typed_payload, with_attrs,
+    Bundle, Claim, Form, Made, Matcher, bare_fallback, declaration, fence_source, moved_fallback,
 };
-use crate::api::extension::{ArenaRenderer, JsonRenderer};
-use crate::api::{Channel, Error, Extension, RenderContext};
+use crate::api::extension::ArenaRenderer;
+use crate::api::{Attribute, Channel, Element, Error, Extension, Output, RenderContext};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -58,78 +58,79 @@ pub struct MathBlockOptions {
 
 const NAME: &str = "carve.mathBlock";
 
-fn open(node: &Value, cx: &RenderContext<'_>) -> String {
-    let attrs = node.get("attrs");
-    let mut cls = vec![Value::from("math"), Value::from("display")];
-    cls.extend(classes(attrs));
-    let mut keys = key_values(attrs);
-    keys.retain(|pair| {
-        !pair
-            .get(0)
-            .and_then(Value::as_str)
-            .is_some_and(|name| name.eq_ignore_ascii_case("role"))
-    });
-    keys.push(json!(["role", "math"]));
-    format!("<div{}>", cx.attributes_json(&with_attrs(node, cls, keys)))
+fn math_node(node: &crate::ast::owned::Node) -> Result<&crate::ast::owned::BlockExtension, Error> {
+    let crate::ast::owned::Node::BlockExtension(extension) = node else {
+        return Err(Error::option("renderer", "math needs a block extension"));
+    };
+    Ok(extension)
 }
 
-/// [`open`] of a typed node.
-fn typed_open(node: &crate::ast::BlockExtension<'_>, cx: &RenderContext<'_>) -> String {
-    let mut parts = Parts::of(node.attrs).with_classes(&["math", "display"]);
-    parts
-        .key_values
-        .retain(|(name, _)| !name.eq_ignore_ascii_case("role"));
-    parts.key_values.push(("role", "math"));
-    format!("<div{}>", cx.write_parts(&parts, node.pos.as_ref()))
+fn tex(node: &crate::ast::owned::BlockExtension) -> &str {
+    fence_source(
+        node.payload
+            .as_ref()
+            .and_then(|entries| entries.first())
+            .and_then(|entry| entry.value.as_str())
+            .unwrap_or(""),
+    )
+}
+
+fn math_output(node: &crate::ast::owned::Node, cx: &RenderContext<'_>, content: Output) -> Output {
+    let mut attrs = output_attrs(node, cx, &["math", "display"], &["role"]);
+    attrs.push(Attribute::new("role", "math"));
+    Element::new("div")
+        .with_attributes(attrs)
+        .with_child(content)
+        .into()
 }
 
 struct Interactive;
 
-impl JsonRenderer for Interactive {
-    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        Ok(format!(
-            "{}\\[{}\\]</div>",
-            open(node, cx),
-            crate::html::esc::text_str(fence_source(payload_text(node)))
-        ))
-    }
-
-    fn render_typed(
+impl ArenaRenderer for Interactive {
+    fn render_arena(
         &self,
         node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
         cx: &RenderContext<'_>,
-    ) -> Option<Result<String, Error>> {
-        let node = typed(node)?;
-        Some(Ok(format!(
-            "{}\\[{}\\]</div>",
-            typed_open(node, cx),
-            crate::html::esc::text_str(fence_source(typed_payload(node)))
-        )))
+    ) -> Result<Output, Error> {
+        self.render_owned(&origin.node(node), cx)
+    }
+
+    fn render_owned(
+        &self,
+        node: &crate::ast::owned::Node,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        Ok(math_output(
+            node,
+            cx,
+            Output::text(format!("\\[{}\\]", tex(math_node(node)?))),
+        ))
     }
 }
 
 struct BuildTime(MathBuilder);
 
-impl JsonRenderer for BuildTime {
-    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let built = self.0.call(&MathRequest {
-            tex: fence_source(payload_text(node)),
-            display: true,
-        })?;
-        Ok(format!("{}{built}</div>", open(node, cx)))
-    }
-
-    fn render_typed(
+impl ArenaRenderer for BuildTime {
+    fn render_arena(
         &self,
         node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
         cx: &RenderContext<'_>,
-    ) -> Option<Result<String, Error>> {
-        let node = typed(node)?;
+    ) -> Result<Output, Error> {
+        self.render_owned(&origin.node(node), cx)
+    }
+
+    fn render_owned(
+        &self,
+        node: &crate::ast::owned::Node,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
         let built = self.0.call(&MathRequest {
-            tex: fence_source(typed_payload(node)),
+            tex: tex(math_node(node)?),
             display: true,
-        });
-        Some(built.map(|built| format!("{}{built}</div>", typed_open(node, cx))))
+        })?;
+        Ok(math_output(node, cx, Output::raw(built)))
     }
 }
 
