@@ -13,10 +13,18 @@ which the published crate does not carry.
 
 ### Improvements
 
+- `carve merge --keep-layout` retains the layout of ours, and tree builders from C2-T-082 are available (#5939, #5942).
+- Per-rule lint trigger and near-miss pairs come from the spec; lint of spec tooling uses fewer instructions (#5940, #5954).
+
 - `carve COMMAND --help` says what the command and each of its flags do, shows the short form next to the long one and no longer prints `switch` as a value (carve#8147, #5911).
 - JSON node-kind lookup and parser diagnostics do less repeated lookup work (#5902, #5903).
 
 ### Fixes
+
+- GFM setext assessment points to the correct source location (#5933).
+- BBCode mapped losses follow the recovered tag tree; dropped fence info is reported as `import-attribute-dropped`, and HTML import keeps a definition's authored `lang` key (#5938, #5941, #5943).
+- Markdown export keeps nested star delimiters at an enclosing mark's edge (#5945).
+- Tree merge reports a conflict when a revision duplicates an id-less base sibling (#5946).
 
 - HTML import locates foster-parented elements, keeps the range of an element whose head text pops it, and preserves CDATA text source spans (#5887, #5894, #5900).
 - Extension-rendered footnote slots keep their marks, and render diffs compare the result after structural transforms (#5889, #5912).
