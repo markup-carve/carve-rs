@@ -2,6 +2,7 @@
 
 use super::{Lines, block_kind};
 use comrak::nodes::{AstNode, NodeValue};
+use std::collections::BinaryHeap;
 
 struct Boundaries {
     starts: Vec<bool>,
@@ -54,17 +55,15 @@ fn boundaries<'a>(trees: &[&'a AstNode<'a>], lines: &Lines<'_>) -> Boundaries {
     let mut starts = vec![false; count];
     let mut ends = vec![false; count];
     let mut quote_delta = vec![0isize; count + 1];
-    let mut list_indent = vec![0; count];
+    let mut item_starts = vec![Vec::new(); count];
     for node in trees.iter().flat_map(|tree| tree.descendants()) {
         let data = node.data.borrow();
         let start = data.sourcepos.start.line;
         let end = data.sourcepos.end.line;
         if let NodeValue::Item(item) = &data.value {
             let content = data.sourcepos.start.column.saturating_sub(1) + item.padding;
-            for line in start..=end {
-                if let Some(slot) = list_indent.get_mut(line) {
-                    *slot = (*slot).max(content);
-                }
+            if let Some(starts) = item_starts.get_mut(start) {
+                starts.push((content, end));
             }
         }
         if matches!(data.value, NodeValue::BlockQuote) {
@@ -101,6 +100,20 @@ fn boundaries<'a>(trees: &[&'a AstNode<'a>], lines: &Lines<'_>) -> Boundaries {
         .map(|delta| {
             depth += delta;
             usize::try_from(depth).unwrap_or_default()
+        })
+        .collect();
+    let mut active_items = BinaryHeap::new();
+    let list_indent = item_starts
+        .into_iter()
+        .enumerate()
+        .map(|(line, starts)| {
+            for item in starts {
+                active_items.push(item);
+            }
+            while active_items.peek().is_some_and(|(_, end)| *end < line) {
+                active_items.pop();
+            }
+            active_items.peek().map_or(0, |(content, _)| *content)
         })
         .collect();
     Boundaries {
