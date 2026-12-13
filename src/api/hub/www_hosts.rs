@@ -3,7 +3,7 @@
 //! spans, with comrak's start and trailing-punctuation rules.
 
 use super::enclosing::enclosing;
-use comrak::nodes::{AstNode, NodeLink, NodeValue, Sourcepos};
+use comrak::nodes::{Ast, AstNode, NodeLink, NodeValue, Sourcepos};
 use finl_unicode::categories::CharacterCategories;
 use std::collections::HashMap;
 
@@ -14,50 +14,72 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
     let starts: Vec<usize> = std::iter::once(0)
         .chain(read.match_indices('\n').map(|(at, _)| at + 1))
         .collect();
-    let is_media = |n: &'a AstNode<'a>| {
+    promote_emphasis(arena, root, read, &starts);
+    let mut scan = WwwScan {
+        arena,
+        read,
+        starts,
+        brackets: HashMap::new(),
+    };
+    for node in candidate_nodes(root) {
+        scan.link_node(node);
+    }
+}
+
+fn candidate_nodes<'a>(root: &'a AstNode<'a>) -> Vec<&'a AstNode<'a>> {
+    let media = |n: &'a AstNode<'a>| {
         matches!(
             n.data.borrow().value,
             NodeValue::Link(_) | NodeValue::Image(_)
         )
     };
-    let nodes: Vec<_> = enclosing(root, is_media)
+    enclosing(root, media)
         .filter(|(node, media)| {
             media.is_none()
                 && matches!(&node.data.borrow().value, NodeValue::Text(t) if t.as_bytes().windows(4).any(is_www))
         })
         .map(|(node, _)| node)
-        .collect();
-    let mut brackets: HashMap<*const AstNode<'a>, Brackets> = HashMap::new();
-    for node in nodes {
+        .collect()
+}
+
+struct WwwScan<'a, 'r> {
+    arena: &'a comrak::Arena<'a>,
+    read: &'r str,
+    starts: Vec<usize>,
+    brackets: HashMap<*const AstNode<'a>, Brackets>,
+}
+
+impl<'a> WwwScan<'a, '_> {
+    fn link_node(&mut self, node: &'a AstNode<'a>) {
         let (text, pos) = {
             let data = node.data.borrow();
             let NodeValue::Text(text) = &data.value else {
-                continue;
+                return;
             };
             (text.to_string(), data.sourcepos)
         };
         if pos.start.line != pos.end.line {
-            continue;
+            return;
         }
-        let Some((start, end)) = offsets(pos, &starts) else {
-            continue;
+        let Some((start, end)) = offsets(pos, &self.starts) else {
+            return;
         };
-        let Some(raw) = read.get(start..end) else {
-            continue;
+        let Some(raw) = self.read.get(start..end) else {
+            return;
         };
-        if raw != text && !raw.contains('\\') {
-            continue;
+        if raw != text && !raw.contains('\\') && !raw.contains('&') {
+            return;
         }
         let context = inline_context(node);
         if let Some(context) = context {
             let key = std::ptr::from_ref(context);
-            if let std::collections::hash_map::Entry::Vacant(entry) = brackets.entry(key)
-                && let Some(state) = Brackets::new(context, read, &starts)
+            if let std::collections::hash_map::Entry::Vacant(entry) = self.brackets.entry(key)
+                && let Some(state) = Brackets::new(context, self.read, &self.starts)
             {
                 entry.insert(state);
             }
         }
-        let state = context.and_then(|context| brackets.get(&std::ptr::from_ref(context)));
+        let state = context.and_then(|context| self.brackets.get(&std::ptr::from_ref(context)));
         let trimmed_context = context.is_some_and(|context| {
             matches!(
                 context.data.borrow().value,
@@ -65,7 +87,7 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
             )
         });
         let spans = spans(
-            read,
+            self.read,
             state,
             start,
             raw.len(),
@@ -73,16 +95,90 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
             trimmed_context,
         );
         if !spans.is_empty() {
-            let escaped_prefix = read[..start]
+            let escaped_prefix = self.read[..start]
                 .bytes()
                 .rev()
                 .take_while(|&b| b == b'\\')
                 .count()
                 % 2
                 == 1;
-            split(arena, node, raw, pos, &spans, escaped_prefix);
+            split(self.arena, node, raw, pos, &spans, escaped_prefix);
         }
     }
+}
+
+/// A GFM www literal consumes the opening emphasis marker and its text before
+/// comrak can pair the marker with its closer. Leave that closer as text.
+fn promote_emphasis<'a>(
+    arena: &'a comrak::Arena<'a>,
+    root: &'a AstNode<'a>,
+    read: &str,
+    starts: &[usize],
+) {
+    for node in candidate_nodes(root) {
+        promote_emphasis_node(arena, node, read, starts);
+    }
+}
+
+fn promote_emphasis_node<'a>(
+    arena: &'a comrak::Arena<'a>,
+    node: &'a AstNode<'a>,
+    read: &str,
+    starts: &[usize],
+) {
+    let Some(next) = node.next_sibling() else {
+        return;
+    };
+    if !matches!(next.data.borrow().value, NodeValue::Emph(_)) {
+        return;
+    }
+    let first = node.data.borrow().sourcepos;
+    let emph = next.data.borrow().sourcepos;
+    if first.end.line != emph.start.line || first.end.column + 1 != emph.start.column {
+        return;
+    }
+    let Some((from, to)) = offsets(emph, starts) else {
+        return;
+    };
+    let Some(raw) = read
+        .get(from..to)
+        .filter(|raw| raw.starts_with('*') && raw.ends_with('*'))
+    else {
+        return;
+    };
+    if next.children().count() != 1
+        || !next
+            .first_child()
+            .is_some_and(|n| matches!(n.data.borrow().value, NodeValue::Text(_)))
+    {
+        return;
+    }
+    let mut data = node.data.borrow_mut();
+    let NodeValue::Text(text) = &mut data.value else {
+        return;
+    };
+    text.to_mut().push_str(&raw[..raw.len() - 1]);
+    data.sourcepos = Sourcepos::from((
+        first.start.line,
+        first.start.column,
+        emph.end.line,
+        emph.end.column - 1,
+    ));
+    drop(data);
+    let tail = arena.alloc(
+        Ast::new_with_sourcepos(
+            NodeValue::Text("*".into()),
+            Sourcepos::from((
+                emph.end.line,
+                emph.end.column,
+                emph.end.line,
+                emph.end.column,
+            )),
+        )
+        .into(),
+    );
+    next.insert_after(tail);
+    next.detach();
 }
 
 fn offsets(pos: Sourcepos, starts: &[usize]) -> Option<(usize, usize)> {
@@ -245,6 +341,11 @@ impl Node<'_> {
         }
         let host_start = at + 4;
         let (host, second_label) = host(read.get(host_start..)?);
+        let host = if host.bytes().any(|byte| byte != b'_') {
+            host.trim_end_matches('_')
+        } else {
+            host
+        };
         let bare = self.bare(host, host_start)?;
         if second_label && read.get(at..at + 4) == Some("www.") || !bare && host.contains('_') {
             return None;
