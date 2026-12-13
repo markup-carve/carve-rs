@@ -29,6 +29,7 @@ mod import_marker_field_losses_5539;
 mod import_unused_heading_carrier;
 mod markdown_dialect_options;
 mod reference_attrs_7441;
+mod reference_lang_key_8177;
 
 mod shared_fixture_refusal_losses;
 mod shared_fixtures;
