@@ -24,7 +24,9 @@ which the published crate does not carry.
 - Capped inline note retries keep their closing spans and the final note after an image; nested same-label GFM notes keep their text (#5891, #5904, #5918, #5926).
 - GFM import reports losses for escaped angle email links and links flattened inside image descriptions, preserves escaped brackets in footnote labels, and recognizes email and `www` links at their proper boundaries (#5905, #5906, #5915, #5920, #5921).
 - Markdown import and writer preserve definition-first list items, unclosed definition titles, and the shared import cases (#5922).
+- Standard extensions render structured output in diffs, so removed content remains HTML instead of escaped markup (#5924).
 - Writer repair keeps adjacent bracket kind escapes, multiline comments, tilde line-kind openers, and braced kind openers (#5914, #5916, #5919, #5923).
+- Writer bulk repairs escape closers exposed by proposed opener escapes (#5908).
 
 ## [0.2.1] - 2026-12-12
 
