@@ -89,6 +89,7 @@ fn repair_group_stage_b<'t>(
 struct Choices<'t> {
     direct: Vec<(N<'t>, usize)>,
     reported: Vec<(N<'t>, usize)>,
+    kind_openers: Vec<(N<'t>, usize)>,
     /// Bare-round trials no C2-W-125 row asked for, which the fallback leaves to the authored block.
     rowless: HashSet<(usize, usize)>,
 }
@@ -304,6 +305,7 @@ impl<'t> StageB<'_, 't, '_> {
                 .copied()
                 .collect(),
             reported: bare.constructs.clone(),
+            kind_openers: Vec::new(),
             rowless: if self.w.authored.is_some() {
                 bare.rowless_trials.clone()
             } else {
@@ -324,7 +326,18 @@ impl<'t> StageB<'_, 't, '_> {
                 bare.closers.insert((id(*node), *at));
             }
         }
+        let before_kinds: HashSet<_> = bare
+            .escapes
+            .iter()
+            .map(|(node, at)| (id(*node), *at))
+            .collect();
         escape_kinds(self.w, bare, self.group);
+        choices.kind_openers = bare
+            .escapes
+            .iter()
+            .copied()
+            .filter(|(node, at)| !before_kinds.contains(&(id(*node), *at)))
+            .collect();
         brackets::drop_literal_carets(self.w, bare);
         let active: HashSet<_> = bare
             .escapes
@@ -463,6 +476,7 @@ impl<'t> StageB<'_, 't, '_> {
         for (node, at) in choices
             .reported
             .iter()
+            .chain(choices.kind_openers.iter())
             .chain(verified.constructs.iter())
             .chain(
                 choices
