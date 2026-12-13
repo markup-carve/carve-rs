@@ -146,6 +146,9 @@ fn promote_emphasis_node<'a>(
     else {
         return;
     };
+    if !emphasis_link_consumes_open(read, starts, first, to) {
+        return;
+    }
     if next.children().count() != 1
         || !next
             .first_child()
@@ -165,7 +168,13 @@ fn promote_emphasis_node<'a>(
         emph.end.column - 1,
     ));
     drop(data);
-    let tail = arena.alloc(
+    let tail = emphasis_tail(arena, emph);
+    next.insert_after(tail);
+    next.detach();
+}
+
+fn emphasis_tail<'a>(arena: &'a comrak::Arena<'a>, emph: Sourcepos) -> &'a AstNode<'a> {
+    arena.alloc(
         Ast::new_with_sourcepos(
             NodeValue::Text("*".into()),
             Sourcepos::from((
@@ -176,9 +185,17 @@ fn promote_emphasis_node<'a>(
             )),
         )
         .into(),
-    );
-    next.insert_after(tail);
-    next.detach();
+    )
+}
+
+fn emphasis_link_consumes_open(read: &str, starts: &[usize], first: Sourcepos, to: usize) -> bool {
+    let Some((start, _)) = offsets(first, starts) else {
+        return false;
+    };
+    let consumed = to.saturating_sub(start + 1);
+    spans(read, None, start, consumed, false, false)
+        .iter()
+        .any(|&(_, end)| end == consumed)
 }
 
 fn offsets(pos: Sourcepos, starts: &[usize]) -> Option<(usize, usize)> {
@@ -340,14 +357,14 @@ impl Node<'_> {
             return None;
         }
         let host_start = at + 4;
-        let (host, second_label) = host(read.get(host_start..)?);
-        let host = if host.bytes().any(|byte| byte != b'_') {
-            host.trim_end_matches('_')
+        let (raw_host, second_label) = host(read.get(host_start..)?);
+        let host = if raw_host.bytes().any(|byte| byte != b'_') {
+            raw_host.trim_end_matches('_')
         } else {
-            host
+            raw_host
         };
         let bare = self.bare(host, host_start)?;
-        if second_label && read.get(at..at + 4) == Some("www.") || !bare && host.contains('_') {
+        if invalid_host(read, at, host_start, raw_host, host, second_label, bare) {
             return None;
         }
         let extent = read[at..]
@@ -399,6 +416,32 @@ impl Node<'_> {
             && (self.trimmed_context || !whitespace_after);
         (!ends).then_some(true)
     }
+}
+
+fn invalid_host(
+    read: &str,
+    at: usize,
+    host_start: usize,
+    raw_host: &str,
+    host: &str,
+    second_label: bool,
+    bare: bool,
+) -> bool {
+    let after_host = read.as_bytes().get(host_start + raw_host.len());
+    let continued_after_underscore =
+        raw_host.len() != host.len() && matches!(after_host, Some(b'/' | b'?' | b'#' | b'.'));
+    let later_label_has_underscore = second_label
+        && read
+            .get(host_start + raw_host.len() + 1..)
+            .is_some_and(|rest| {
+                rest.split(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#'))
+                    .next()
+                    .is_some_and(|label| label.contains('_'))
+            });
+    continued_after_underscore
+        || later_label_has_underscore
+        || second_label && read.get(at..at + 4) == Some("www.")
+        || !bare && host.contains('_')
 }
 
 /// The host label at the start of `rest`, and whether a second label follows.

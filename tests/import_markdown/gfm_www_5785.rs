@@ -24,6 +24,12 @@ fn www_literals_match_the_reference() {
         ("www.&amp;.", "[www](http://www).&.\n"),
         ("www.a_", "[www.a](http://www.a)_\n"),
         ("_www.-_", "/[www.-](http://www.-)/\n"),
+        ("www.foo *bar*", "[www.foo](http://www.foo) /bar/\n"),
+        ("awww.foo *bar*", "awww.foo /bar/\n"),
+        ("www.a_/path", "www.a_/path\n"),
+        ("www.a_#x", "www.a_\\#x\n"),
+        ("WWW.a.b_c", "WWW.a.b_c\n"),
+        ("WWW.a._b", "WWW.a._b\n"),
     ];
     for (source, expected) in cases {
         assert_eq!(import(source), expected, "{source:?}");
