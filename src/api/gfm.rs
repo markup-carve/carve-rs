@@ -133,7 +133,7 @@ impl Evidence {
         // A key the source spelled with a stand-in can repeat a scanned one.
         let mut seen = HashSet::new();
         self.definitions
-            .retain(|definition| seen.insert(case_fold(&definition.key)));
+            .retain(|definition| seen.insert(reference_fold(&definition.key)));
         for (_, _, href) in &mut self.assessed {
             apply(href);
         }
@@ -459,7 +459,7 @@ fn scan_definitions(
             definition.href.clone(),
         ));
         at += definition.source.lines().count().saturating_sub(1);
-        let folded = case_fold(&definition.key);
+        let folded = reference_fold(&definition.key);
         if seen.insert(folded.clone()) {
             definitions.push(definition);
         } else {
@@ -616,7 +616,7 @@ fn inline_unspellable_definitions(evidence: &mut Evidence) {
         if !spellable_definition(definition) {
             definition.inline = true;
             let empty_title = definition.tooltip.as_deref() == Some("");
-            inline.insert(case_fold(&definition.key), empty_title);
+            inline.insert(reference_fold(&definition.key), empty_title);
         }
     }
     if inline.is_empty() {
@@ -626,7 +626,7 @@ fn inline_unspellable_definitions(evidence: &mut Evidence) {
         let found = entry
             .key
             .as_ref()
-            .and_then(|key| inline.get(&case_fold(key)));
+            .and_then(|key| inline.get(&reference_fold(key)));
         if let Some(&empty_title) = found {
             entry.key = None;
             entry.form = None;
@@ -1262,10 +1262,16 @@ pub(super) fn label_key(label: &str) -> String {
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    case_fold(&label)
+    reference_fold(&label)
 }
 
-/// The full Unicode case fold `CommonMark` matches labels with; `ẞ` folds to `ss`.
+/// Micromark normalizes GFM reference identifiers through uppercase before
+/// lowercase, which also makes dotless i match ASCII i.
+fn reference_fold(label: &str) -> String {
+    label.to_lowercase().to_uppercase().to_lowercase()
+}
+
+/// The full Unicode case fold used for note labels; `ẞ` folds to `ss`.
 pub(super) fn case_fold(label: &str) -> String {
     if label.is_ascii() {
         label.to_ascii_lowercase()
@@ -1451,14 +1457,14 @@ pub(super) fn restore_expansion_references(children: &mut [Value], source: &str)
     let keys: HashMap<String, &str> = evidence
         .definitions
         .iter()
-        .map(|definition| (case_fold(&definition.key), definition.key.as_str()))
+        .map(|definition| (reference_fold(&definition.key), definition.key.as_str()))
         .collect();
     let mut media = evidence.media.clone();
     // The key is spelled as its definition writes it; a collapsed reference
     // then spelled otherwise than its label needs the full form.
     for entry in &mut media {
         if let Some(key) = entry.key.as_mut()
-            && let Some(written) = keys.get(&case_fold(key))
+            && let Some(written) = keys.get(&reference_fold(key))
             && key != written
         {
             (*written).clone_into(key);
