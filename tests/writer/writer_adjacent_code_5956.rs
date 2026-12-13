@@ -82,3 +82,19 @@ fn joined_code_generated_siblings_keep_the_carrier() {
         assert_eq!(actual, expected, "seed {seed}");
     }
 }
+
+#[test]
+fn empty_code_run_reports_each_unspellable_node() {
+    let json = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"code","value":""},{"type":"code","value":""}]}]}"#;
+    let tree = api::decode_tree(json, &api::TreeReadOptions::default()).unwrap();
+    let result = Carve::new()
+        .write_with_diagnostics(&tree, &WriteOptions::default())
+        .unwrap();
+    let paths: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|entry| entry.code == "structure-unspellable")
+        .map(|entry| entry.path.as_deref().unwrap_or(""))
+        .collect();
+    assert_eq!(paths, ["/children/0/children/0", "/children/0/children/1"]);
+}

@@ -1871,6 +1871,7 @@ pub(super) fn suppress_joined_code_carrier_losses(w: &mut Writer<'_>, root: V<'_
     }) {
         return;
     }
+    let mut carriers = AddrSet::default();
     let mut pending = vec![root];
     while let Some(parent) = pending.pop() {
         super::node::for_each_slot(parent, false, &mut |slot, _, _| {
@@ -1883,17 +1884,30 @@ pub(super) fn suppress_joined_code_carrier_losses(w: &mut Writer<'_>, root: V<'_
                 if !joins_next_code(&nodes, at) {
                     continue;
                 }
+                if !nodes[at..]
+                    .iter()
+                    .take_while(|node| kind(**node) == NodeKind::Code)
+                    .any(|node| !text(*node).is_empty())
+                {
+                    continue;
+                }
                 if !w.sp.lost.contains(&id(*second)) {
                     continue;
                 }
-                let first_id = id(*first);
-                w.sp.losses.retain(|loss| {
-                    loss.code != "structure-unspellable" || loss.node != Some(first_id)
-                });
-                w.sp.lost.remove(&first_id);
+                carriers.insert(id(*first));
             }
             pending.extend(nodes);
         });
+    }
+    if carriers.is_empty() {
+        return;
+    }
+    w.sp.losses.retain(|loss| {
+        loss.code != "structure-unspellable"
+            || !loss.node.is_some_and(|node| carriers.contains(&node))
+    });
+    for carrier in carriers {
+        w.sp.lost.remove(&carrier);
     }
 }
 
