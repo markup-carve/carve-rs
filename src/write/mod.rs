@@ -19,6 +19,7 @@ mod facts;
 pub(crate) use facts::locate_wraps;
 mod flatten;
 mod inline;
+mod joined_code_losses;
 mod kinds;
 mod leaf;
 mod markers;
