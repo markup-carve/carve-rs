@@ -39,6 +39,9 @@ fn named_opener(line: &str) -> bool {
         return false;
     };
     let info = tail.trim_start_matches(':').trim_end_matches([' ', '\t']);
+    if info.contains("\\[") {
+        return false;
+    }
     let name = info
         .split_once(['{', '['])
         .map_or(info, |(name, _)| name)
@@ -126,7 +129,12 @@ pub(super) fn restore<'a>(
         .collect();
     let note_labels: HashMap<_, _> = notes
         .iter()
-        .map(|label| (super::label_fold(label), label.as_str()))
+        .map(|label| {
+            (
+                super::label_fold(&super::super::gfm::unescape(label)),
+                label.as_str(),
+            )
+        })
         .collect();
     let lines: Vec<_> = read.lines().collect();
     for node in directives {
