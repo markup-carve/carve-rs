@@ -1273,6 +1273,9 @@ fn alt_source(alt: &str, form: AltForm, escape_markers: bool) -> String {
 fn alt_list_markers(alt: &str, lone: &mut AddrSet<usize>) {
     let mut start = 0;
     for line in alt.split('\n') {
+        if start > 0 && (line.starts_with(":::") || line.starts_with("%%%")) {
+            lone.insert(start);
+        }
         if start > 0
             && let Some(marker) = list_marker(&Cursor::new(line, 0))
         {
@@ -1285,6 +1288,18 @@ fn alt_list_markers(alt: &str, lone: &mut AddrSet<usize>) {
             lone.insert(start + delimiter);
         }
         start += line.len() + 1;
+    }
+}
+
+#[cfg(test)]
+mod alt_fence_8189_tests {
+    use super::{AltForm, alt_source};
+
+    #[test]
+    fn continued_fence_lines_are_escaped() {
+        for marker in ["::: c", "%%% c"] {
+            assert_eq!(alt_source(&format!("a\n{marker}"), AltForm::Clause, true), format!("a\n\\{marker}"));
+        }
     }
 }
 
