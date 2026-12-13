@@ -47,12 +47,11 @@ fn escaped_closing_ranges(input: &str) -> Vec<(usize, usize)> {
             } else if byte == b'\\' {
                 escaped = true;
             } else if byte == b']' {
-                at = label;
                 break;
             }
             label += 1;
         }
-        at += 1;
+        at = label.saturating_add(1);
     }
     ranges
 }
@@ -65,12 +64,15 @@ pub(super) fn settle<'a>(root: &'a AstNode<'a>, key: char) {
     };
     for node in root.descendants() {
         let value = &mut node.data.borrow_mut().value;
-        if let NodeValue::Text(text) = value {
-            if text.contains(key) {
+        match value {
+            NodeValue::Text(text) if text.contains(key) => {
                 *text = text.replace(key, "]").into();
             }
-        } else {
-            super::reread::pipes::restore(value, key, &mut back);
+            NodeValue::Link(link) | NodeValue::Image(link) => {
+                link.url = link.url.replace(key, "]");
+                link.title = link.title.replace(key, "]");
+            }
+            _ => super::reread::pipes::restore(value, key, &mut back),
         }
     }
 }

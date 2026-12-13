@@ -19,6 +19,7 @@ fn escaped_bracket_in_unresolved_text_or_link_keeps_gfm_text_reading() {
             "foo [^a\\]b](http://x) bar\n",
             "foo [\\^a\\]b](http://x) bar\n",
         ),
+        ("[x](url \"[^a\\]b\")\n", "[x](url \"[^a]b\")\n"),
     ] {
         let actual = carve
             .import_document(input, &ImportOptions::new(ImportFormat::Gfm))
