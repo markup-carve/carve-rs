@@ -15,6 +15,14 @@ fn defined_note_calls_in_directive_titles_count_before_body_calls() {
             ":::note[Head[^Missing]]\nBody\n:::\n",
             "::: note \"Head\\[^Missing]\"\nBody\n:::\n",
         ),
+        (
+            ":::note[Head\\[^A]]\nBody\n:::\n\n[^A]: x\n",
+            "\\:::note[Head\\[^A]]\nBody\n\\:::\n\n[^A]: x\n",
+        ),
+        (
+            ":::note[Head[^a\\*]]\nBody\n:::\n\n[^a\\*]: x\n",
+            "::: note \"Head[^a\\*]\"\nBody\n:::\n\n[^a\\*]: x\n",
+        ),
     ] {
         let imported = Carve::new()
             .import_document(input, &ImportOptions::new(ImportFormat::Gfm))
