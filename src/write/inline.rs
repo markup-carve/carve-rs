@@ -1884,8 +1884,9 @@ pub(super) fn suppress_joined_code_carrier_losses(w: &mut Writer<'_>, root: V<'_
                 if !joins_next_code(&nodes, at) {
                     continue;
                 }
-                if !nodes[at..]
+                if !nodes
                     .iter()
+                    .skip(at)
                     .take_while(|node| kind(**node) == NodeKind::Code)
                     .any(|node| !text(*node).is_empty())
                 {
