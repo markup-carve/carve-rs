@@ -1,6 +1,6 @@
 //! Standard renderer classes and authored attributes in core writer order.
 
-use crate::api::{Attribute, RenderContext};
+use crate::api::{Attribute, AttributeValue, RenderContext};
 use crate::ast::owned::Node;
 
 pub(crate) fn output_attrs(
@@ -18,13 +18,22 @@ pub(crate) fn output_attrs(
     if base.is_empty() {
         return attributes;
     }
+    let filtered_classes = attributes
+        .iter()
+        .find_map(|attribute| match attribute {
+            Attribute {
+                name,
+                value: AttributeValue::Text(value),
+                ..
+            } if name == "class" => Some(value.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
     attributes.retain(|attribute| attribute.name != "class");
     let mut classes: Vec<&str> = base.to_vec();
-    if let Some(authored) = node.attrs() {
-        for class in &authored.classes {
-            if !classes.contains(&class.as_str()) {
-                classes.push(class);
-            }
+    for class in filtered_classes.split_whitespace() {
+        if !classes.contains(&class) {
+            classes.push(class);
         }
     }
     let index = usize::from(

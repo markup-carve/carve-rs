@@ -285,8 +285,9 @@ fn style_after(attrs: &mut Vec<Attribute>, declarations: &[String]) {
         .find(|a| a.name.eq_ignore_ascii_case("style"))
     {
         if let crate::api::AttributeValue::Text(value) = &mut style.value {
-            if !value.is_empty() && !value.ends_with(char::is_whitespace) {
-                value.push(' ');
+            *value = value.trim().to_string();
+            if !value.is_empty() {
+                value.push_str(if value.ends_with(';') { " " } else { "; " });
             }
             value.push_str(&suffix);
         }

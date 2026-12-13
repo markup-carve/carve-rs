@@ -104,7 +104,7 @@ fn css_controls(
         let id = format!("{group}-{at}");
         let mut input = Element::new("input")
             .with_attribute("type", "radio")
-            .with_attribute("name", cx.attribute("id", group, None))
+            .with_attribute("name", group)
             .with_attribute("id", &id);
         if at == selected {
             input = input.with_flag("checked");

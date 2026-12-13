@@ -248,7 +248,7 @@ impl Look {
             let id = format!("{group}-tab-{}", index + 1);
             let mut input = Element::new("input")
                 .with_attribute("type", "radio")
-                .with_attribute("name", cx.attribute("id", &group, None))
+                .with_attribute("name", &group)
                 .with_attribute("id", &id)
                 .with_attribute("class", &self.radio);
             if panel.selected {

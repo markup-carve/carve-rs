@@ -147,11 +147,6 @@ impl RenderContext<'_> {
         self.host.opts
     }
 
-    /// An escaped attribute after the C2-H-223 identifier mapping.
-    pub(crate) fn attribute(&self, name: &str, value: &str, element: Option<&str>) -> String {
-        crate::html::attrs::escaped(&self.host.opts.id_prefix, name, value, element)
-    }
-
     pub(crate) fn label(&self, key: &str) -> Option<&str> {
         self.host.opts.labels.get(key)
     }
