@@ -124,3 +124,4 @@
 5881: changelog section regrouping only; no engine behavior changed.
 5925: internal typed node constructors replace raw HTML import node construction; imported output is unchanged.
 5927: private Markdown export stages split into modules; export output is unchanged.
+5929: changelog and exemption bookkeeping only; no separate release change to list.
