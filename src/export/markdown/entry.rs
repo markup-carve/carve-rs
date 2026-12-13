@@ -90,6 +90,8 @@ fn state<'x, 'v>(x: &'x mut Exporter<'v>, initial: Initial<'v>, roundtrip: bool)
         open: Vec::new(),
         html_boundary: false,
         combined_strong: false,
+        star_children: false,
+        star_edge: false,
         single_line: 0,
         unwrap_strong: 0,
         uncaptioned: None,

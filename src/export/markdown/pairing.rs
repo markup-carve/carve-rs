@@ -4,7 +4,7 @@ use super::{
     HashSet, R, State, Value, VerseMode, autolink_escapes, children, clean, cleaned_len,
     delimited_node, element, escape_text_autolinks, flanking_fallback, flanking_safe, flanks,
     has_attributes, inline, inline_underscore_pairs, is_joining, is_skipped_break, is_word,
-    merged_underscore_pairs, pairs_of, sv, ty,
+    may_flank, merged_underscore_pairs, pairs_of, sv, ty,
 };
 
 /// The list of inlines to write: in a title, each strong without attributes
@@ -96,10 +96,13 @@ pub(super) fn verse_lead_text(list: &[&Value]) -> Option<usize> {
 }
 
 pub(super) fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
+    let star_children = std::mem::take(&mut m.star_children);
     m.x.enter()?;
     let autolink_root = enter_autolink_line(m, nodes);
     let inside = m.inline_level > 0;
     let list = flattened(m, nodes);
+    // A title's unwrapped strong moves other nodes to the list's edges.
+    let star_edge = std::mem::replace(&mut m.star_edge, star_children && list.len() == nodes.len());
     let lead_text = if matches!(m.verse, VerseMode::Line) && !inside {
         verse_lead_text(&list)
     } else {
@@ -133,6 +136,7 @@ pub(super) fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
             Ok(w) => w,
             Err(e) => {
                 m.inline_level -= 1;
+                m.star_edge = star_edge;
                 if let Some(prior) = prior_pairs {
                     m.underscore_pairs = prior;
                 }
@@ -155,6 +159,7 @@ pub(super) fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
         at += 1;
     }
     m.inline_level -= 1;
+    m.star_edge = star_edge;
     if let Some(prior) = prior_pairs {
         m.underscore_pairs = prior;
     }
@@ -321,28 +326,24 @@ pub(super) fn inline_at(m: &mut State<'_, '_>, list: &[&Value], at: usize) -> R 
     if !matches!(kind, "emphasis" | "strong") || m.open.is_empty() {
         return inline(m, node);
     }
-    let content = children(node);
-    let separated = match (
-        at.checked_sub(1).and_then(|i| list.get(i)),
-        list.get(at + 1),
-        content.first(),
-        content.last(),
-    ) {
-        (Some(before), Some(after), Some(first), Some(last))
-            if ty(before) == "text"
-                && ty(after) == "text"
-                && ty(first) == "text"
-                && ty(last) == "text" =>
-        {
-            separated_by_text(
-                sv(before, "value").unwrap_or(""),
-                sv(after, "value").unwrap_or(""),
-                sv(first, "value").unwrap_or(""),
-                sv(last, "value").unwrap_or(""),
-            )
+    let text = |node: Option<&&_>| {
+        let node = node?;
+        match ty(node) {
+            "text" => Some(sv(node, "value").unwrap_or("").to_owned()),
+            "smart_punctuation" => Some(m.x.smart_text(node).to_owned()),
+            _ => None,
         }
-        _ => false,
     };
+    let content = children(node);
+    let sides = StarSides {
+        before: at.checked_sub(1).and_then(|i| text(list.get(i))),
+        after: text(list.get(at + 1)),
+        first: text(content.first().as_ref()),
+        last: text(content.last().as_ref()),
+        opens_with_outer: m.star_edge && at == 0,
+        closes_with_outer: m.star_edge && at + 1 == list.len(),
+    };
+    let separated = sides.separated(kind == "strong");
     if kind == "emphasis" {
         delimited_node(m, node, "*", "em", separated)
     } else {
@@ -350,21 +351,78 @@ pub(super) fn inline_at(m: &mut State<'_, '_>, list: &[&Value], at: usize) -> R 
     }
 }
 
+/// What stands beside a nested star run and inside its edges: plain text, or `None` for other inlines.
+struct StarSides {
+    before: Option<String>,
+    after: Option<String>,
+    first: Option<String>,
+    last: Option<String>,
+    opens_with_outer: bool,
+    closes_with_outer: bool,
+}
+
+impl StarSides {
+    /// carve#8039, #8057 and #8190: text on both sides, or text on one side and the enclosing delimiter on the
+    /// other (`**a *b***`), keeps a nested opposite star run from pairing with the enclosing one. Both sides
+    /// touching keeps the element (carve#7048).
+    fn separated(&self, strong: bool) -> bool {
+        let (Some(first), Some(last)) = (self.first.as_deref(), self.last.as_deref()) else {
+            return false;
+        };
+        let (before, after) = (self.before.as_deref(), self.after.as_deref());
+        match (self.opens_with_outer, self.closes_with_outer, before, after) {
+            (true, false, _, Some(text)) => touching_star_text(text, first, last, true),
+            (false, true, Some(text), _) => touching_star_text(text, first, last, false),
+            (false, false, Some(before), Some(after)) => {
+                separated_by_text(before, after, first, last, strong)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// The inner run touches the enclosing delimiter on one side. The text side must be non-blank, and the inner run
+/// there must pair only one way for every reader, or it could close or open the enclosing run instead.
+fn touching_star_text(text: &str, first: &str, last: &str, at_opening: bool) -> bool {
+    if text
+        .chars()
+        .filter(|&c| exported_char(c))
+        .all(char::is_whitespace)
+    {
+        return false;
+    }
+    let (Some(first), Some(last)) = (first_exported(first), last_exported(last)) else {
+        return false;
+    };
+    let pairs_one_way = |before: Option<char>, after: Option<char>, opening: bool| {
+        flanks(before, after, opening) && !may_flank(before, after, !opening)
+    };
+    if at_opening {
+        let after = first_exported(text);
+        !first.is_whitespace()
+            && !after.is_some_and(is_joining)
+            && pairs_one_way(Some(last), after, false)
+    } else {
+        !last.is_whitespace() && pairs_one_way(last_exported(text), Some(first), true)
+    }
+}
+
+/// Whitespace on one side joins the runs; on both sides only a strong inside emphasis reads back (`***b***`,
+/// carve#8069).
 pub(super) fn separated_by_text(
     before_text: &str,
     after_text: &str,
     first: &str,
     last: &str,
+    strong: bool,
 ) -> bool {
-    if before_text
-        .chars()
-        .filter(|&c| exported_char(c))
-        .all(char::is_whitespace)
-        || after_text
-            .chars()
+    let blank = |text: &str| {
+        text.chars()
             .filter(|&c| exported_char(c))
             .all(char::is_whitespace)
-    {
+    };
+    let (blank_before, blank_after) = (blank(before_text), blank(after_text));
+    if (blank_before || blank_after) && !(strong && blank_before && blank_after) {
         return false;
     }
     let before = last_exported(before_text);
