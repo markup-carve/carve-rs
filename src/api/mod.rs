@@ -81,6 +81,7 @@ pub use render_diff::render_diff;
 pub use render_view::{OriginKind, RenderNodeIndex, RenderOrigin, RenderView, render_view};
 pub(crate) mod standard;
 pub mod streaming;
+mod tree_builders;
 mod tree_read;
 mod tree_typography;
 pub mod writer;
@@ -202,6 +203,10 @@ pub use table_preservation::{
     render_with_table_preservation,
 };
 pub use tree::{Tree, TreeSummary};
+pub use tree_builders::{
+    BulletListOptions, Child, IntoChildren, OrderedListOptions, TableOptions, bullet_list, code,
+    code_block, emphasis, heading, link, list_item, ordered_list, paragraph, strong, table, text,
+};
 pub use tree_read::{TreeReadOptions, decode_tree, validate_tree};
 pub use tree_typography::{TreeTypographyOptions, smart_typography_tree};
 pub use writer::{

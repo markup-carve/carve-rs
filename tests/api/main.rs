@@ -41,6 +41,7 @@ mod rsapi3_import_losses;
 mod rsapi3_migrate;
 mod run_command_line_5634;
 mod stream_and_session;
+mod tree_builders_8043;
 mod tree_call_conventions_5631;
 mod tree_numbers_6099;
 mod tree_reader;
