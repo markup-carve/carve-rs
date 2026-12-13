@@ -161,6 +161,15 @@ fn attributed_empty_code_loss_8210() {
                 "structure-unspellable /children/0/children/1",
             ],
         ),
+        (
+            r#"{"type":"code","value":"","attrs":{"classes":["c"]}},{"type":"code","value":""},{"type":"code","value":""}"#,
+            "``{.c}``\n",
+            vec![
+                "field-unspellable /children/0/children/0/value",
+                "structure-unspellable /children/0/children/1",
+                "structure-unspellable /children/0/children/2",
+            ],
+        ),
     ] {
         let json = format!(
             r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":[{children}]}}]}}"#
