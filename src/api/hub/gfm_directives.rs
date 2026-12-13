@@ -39,7 +39,11 @@ fn named_opener(line: &str) -> bool {
         return false;
     };
     let info = tail.trim_start_matches(':').trim_end_matches([' ', '\t']);
-    if info.contains("\\[") {
+    if info
+        .split_once('{')
+        .map_or(info, |(head, _)| head)
+        .contains("\\[")
+    {
         return false;
     }
     let name = info
@@ -47,6 +51,17 @@ fn named_opener(line: &str) -> bool {
         .map_or(info, |(name, _)| name)
         .trim_end_matches([' ', '\t']);
     valid_name(name) && opening_tag(info, &HashMap::new()).is_some()
+}
+
+#[cfg(test)]
+mod title_note_opener_tests {
+    use super::has_named_opener;
+
+    #[test]
+    fn escaped_bracket_in_attributes_keeps_the_directive_enabled() {
+        assert!(has_named_opener(":::note{key=\\[}\nBody\n:::\n"));
+        assert!(!has_named_opener(":::note[Head\\[^A]]\nBody\n:::\n"));
+    }
 }
 
 fn content_line(mut line: &str) -> &str {
