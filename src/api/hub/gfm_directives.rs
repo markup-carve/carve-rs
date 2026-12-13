@@ -14,7 +14,7 @@ pub(super) fn escape_invalid_titles(input: &str) -> Option<String> {
     if candidates.iter().all(Option::is_none) {
         return None;
     }
-    let code = code_block_lines(input);
+    let code = literal_block_lines(input);
     let mut output = String::with_capacity(input.len() + candidates.len());
     let mut invalid_open = false;
     let mut nested = 0;
@@ -106,22 +106,23 @@ pub(super) fn has_named_opener(input: &str) -> bool {
     if candidates.is_empty() {
         return false;
     }
-    if !input.lines().any(might_hold_code_block) {
+    if !input.lines().any(might_hold_literal_block) {
         return true;
     }
-    let code = code_block_lines(input);
+    let code = literal_block_lines(input);
     candidates
         .into_iter()
         .any(|line| code.get(line).is_some_and(|inside_code| !inside_code))
 }
 
-fn might_hold_code_block(line: &str) -> bool {
+fn might_hold_literal_block(line: &str) -> bool {
     let rest = line.trim_start_matches([' ', '\t']);
     let content = content_line(line);
     line.starts_with('\t')
         || line.len() - rest.len() >= 4
         || content.starts_with("```")
         || content.starts_with("~~~")
+        || content.starts_with('<')
 }
 
 fn named_opener(line: &str) -> bool {
@@ -153,13 +154,16 @@ fn content_line(mut line: &str) -> &str {
     }
 }
 
-fn code_block_lines(input: &str) -> Vec<bool> {
+fn literal_block_lines(input: &str) -> Vec<bool> {
     let arena = comrak::Arena::new();
     let root = comrak::parse_document(&arena, input, &comrak::Options::default());
     let mut code = vec![false; input.lines().count()];
     for node in root.descendants() {
         let data = node.data.borrow();
-        if matches!(&data.value, NodeValue::CodeBlock(_)) {
+        if matches!(
+            &data.value,
+            NodeValue::CodeBlock(_) | NodeValue::HtmlBlock(_)
+        ) {
             for line in data.sourcepos.start.line..=data.sourcepos.end.line {
                 if let Some(slot) = code.get_mut(line.saturating_sub(1)) {
                     *slot = true;
@@ -260,7 +264,7 @@ fn title_note_labels<'a>(read: &'a str, notes: &'a [String]) -> HashMap<String, 
         })
         .collect();
     if read.contains("[^") && read.contains(':') {
-        let code = code_block_lines(read);
+        let code = literal_block_lines(read);
         for (line, source) in read.lines().enumerate() {
             if code.get(line).copied().unwrap_or_default() {
                 continue;

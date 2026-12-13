@@ -47,6 +47,14 @@ fn defined_note_calls_in_directive_titles_count_before_body_calls() {
             ":::note[Head\\[^A]]\n:::tip[Inner]\nx\n:::\nBody\n:::\n\n:::tip[Good]\nLater\n:::",
             "\\:::note[Head\\[^A]]\n\n::: tip \"Inner\"\nx\n:::\n\nBody\n\\:::\n\n::: tip \"Good\"\nLater\n:::\n",
         ),
+        (
+            "<div>\n:::note[Head\\[^A]]\n</div>\n\n:::tip[Good]\nLater\n:::",
+            "```=html\n<div>\n:::note[Head\\[^A]]\n</div>\n```\n\n::: tip \"Good\"\nLater\n:::\n",
+        ),
+        (
+            ":::note[Head[^A]]\nBody\n:::\n\n<div>\n[^A]: x\n</div>",
+            "::: note \"Head\\[^A]\"\nBody\n:::\n\n```=html\n<div>\n[^A]: x\n</div>\n```\n",
+        ),
     ] {
         let imported = Carve::new()
             .import_document(input, &ImportOptions::new(ImportFormat::Gfm))
