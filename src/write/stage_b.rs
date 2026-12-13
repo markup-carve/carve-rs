@@ -5,7 +5,7 @@ use super::node::{N, children, id, text};
 use super::state::Writer;
 use super::{
     GroupCertificate, GroupReads, Round, SavedGroup, blocks, compare_group, escape_kinds,
-    group_end, group_source, reads_as, refuse_repair, report_unread, reset_lines,
+    group_end, group_source, pairs, reads_as, refuse_repair, report_unread, reset_lines,
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -368,6 +368,9 @@ impl<'t> StageB<'_, 't, '_> {
         ) {
             return;
         }
+        if self.pair_rescue(&fallback) {
+            return;
+        }
         if depth_rescue(
             self.w,
             self.doc,
@@ -395,6 +398,34 @@ impl<'t> StageB<'_, 't, '_> {
             self.round.last,
             losses,
         );
+    }
+
+    /// Combine a pair opener with the repairs the failed fallback parse
+    /// requested, then keep the candidate only when it reads back.
+    fn pair_rescue(&mut self, fallback: &Check<'t>) -> bool {
+        let asked = pairs::asked(self.w, self.group);
+        if asked.is_empty() {
+            return false;
+        }
+        let saved = SavedGroup::new(self.w, self.group);
+        let losses = self.w.sp.losses.len();
+        for (node, at) in asked.iter().chain(&fallback.escapes) {
+            self.w.add_escape(*node, *at);
+        }
+        for (node, _) in &asked {
+            for (at, _) in text(*node).match_indices('`') {
+                self.w.add_escape(*node, at);
+            }
+        }
+        self.write();
+        if self.may_parse() {
+            let _ = self.compare();
+            if self.round.equal {
+                return true;
+            }
+        }
+        saved.restore(self.w, losses, self.group);
+        false
     }
 
     fn apply_fallback(&mut self, verified: &Check<'t>, choices: &Choices<'t>) {
