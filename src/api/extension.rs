@@ -64,7 +64,6 @@ mod render_context;
 pub(crate) use harness::{InsertTransform, SetLevelTransform, SetValueTransform};
 pub(crate) use output::is_void as is_void_element;
 pub use output::{Attribute, AttributeValue, Content, Element, MAX_OUTPUT_DEPTH, Output};
-pub(crate) use render_context::escape_attribute;
 pub use render_context::{RenderContext, RenderNodes};
 
 /// A host renderer of extension nodes (C2-X-033, C2-X-034).

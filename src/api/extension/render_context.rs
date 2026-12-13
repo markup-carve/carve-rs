@@ -230,13 +230,6 @@ impl RenderContext<'_> {
     }
 }
 
-/// Escapes text for a double-quoted attribute value.
-pub(crate) fn escape_attribute(text: &str) -> String {
-    let mut out = String::new();
-    crate::html::esc::attr(text, &mut out);
-    out
-}
-
 /// The authored id, classes and keys of an element as core writer pairs.
 fn authored_pairs(attrs: &crate::ast::owned::Attrs, source_line: bool, pairs: &mut Vec<Attribute>) {
     use crate::html::{attrs::RESERVED, url};
