@@ -1273,7 +1273,7 @@ fn alt_source(alt: &str, form: AltForm, escape_markers: bool) -> String {
 fn alt_list_markers(alt: &str, lone: &mut AddrSet<usize>) {
     let mut start = 0;
     for line in alt.split('\n') {
-        if start > 0 && (line.starts_with(":::") || line.starts_with("%%%")) {
+        if start > 0 && (line.starts_with(":::") || line.starts_with("%%")) {
             lone.insert(start);
         }
         if start > 0
@@ -1304,7 +1304,8 @@ mod alt_fence_8189_tests {
             );
         }
         for index in 0..1000 {
-            let marker = if index % 2 == 0 { ":" } else { "%" }.repeat(3 + index % 5);
+            let marker = if index % 2 == 0 { ":" } else { "%" }
+                .repeat((if index % 2 == 0 { 3 } else { 2 }) + index % 5);
             let alt = format!("a{index}\n{marker} c");
             assert_eq!(
                 alt_source(&alt, AltForm::Clause, true),
