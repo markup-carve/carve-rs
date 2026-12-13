@@ -144,20 +144,21 @@ struct AppendAfterShiftedHeading;
 
 struct AppendAfterGermanQuote;
 
+fn has_open_quote(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => {
+            map.get("glyph").and_then(Value::as_str) == Some("„")
+                || map.values().any(has_open_quote)
+        }
+        Value::Array(values) => values.iter().any(has_open_quote),
+        _ => false,
+    }
+}
+
 impl api::DocumentTransform for AppendAfterGermanQuote {
     fn transform(&self, view: api::Tree) -> Result<api::Tree, Error> {
         let value: Value =
             serde_json::from_str(&api::encode_tree(&view)).expect("resolved view encodes");
-        fn has_open_quote(value: &Value) -> bool {
-            match value {
-                Value::Object(map) => {
-                    map.get("glyph").and_then(Value::as_str) == Some("„")
-                        || map.values().any(has_open_quote)
-                }
-                Value::Array(values) => values.iter().any(has_open_quote),
-                _ => false,
-            }
-        }
         if has_open_quote(&value) {
             api::parse("QUOTED\n", &ParseOptions::default())
         } else {
