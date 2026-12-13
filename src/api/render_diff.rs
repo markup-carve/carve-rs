@@ -87,16 +87,8 @@ impl Carve {
         after: &Tree,
         opts: &RenderOptions,
     ) -> Result<String, Error> {
-        let before_view = self.transformed_view(before, opts)?;
-        let after_view = self.transformed_view(after, opts)?;
-        let before_view = match before_view {
-            Some(view) => view,
-            None => expanded(before, opts)?,
-        };
-        let after_view = match after_view {
-            Some(view) => view,
-            None => expanded(after, opts)?,
-        };
+        let before_view = self.diff_view(before, opts)?;
+        let after_view = self.diff_view(after, opts)?;
         let (before_tree, old_internal_positions) = stable_fragment_positions(before_view);
         let (after_tree, next_internal_positions) = stable_fragment_positions(after_view);
         let mut old = super::deep_json(&super::encode_tree(&before_tree))
@@ -174,6 +166,13 @@ impl Carve {
             .join("\n");
         let html = reconcile_live(&html, &self.render_tree(after, opts)?);
         Ok(labels.restore(html))
+    }
+
+    fn diff_view(&self, tree: &Tree, opts: &RenderOptions) -> Result<Tree, Error> {
+        match self.transformed_view(tree, opts)? {
+            Some(view) => Ok(view),
+            None => expanded(tree, opts),
+        }
     }
 }
 
