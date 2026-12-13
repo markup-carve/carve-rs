@@ -1350,7 +1350,10 @@ impl Lazy {
     /// A quote marker keeps an open fence in the quote even when the code
     /// line is left of a nested list item's content column.
     fn step_quoted(&mut self, content: &str, shifted: bool) {
-        if let Some(fence) = self.fence.filter(|f| shifted && f.path.quotes == 0) {
+        if let Some(fence) = self.fence.filter(|f| {
+            let (level, _) = f.path.walk(content, 0);
+            shifted && f.path.prefix(level).quotes == f.path.quotes
+        }) {
             self.para = None;
             self.heading = false;
             self.open = None;
