@@ -30,7 +30,7 @@ fn import_help_describes_each_accepted_engine_flag_once() {
     assert_eq!(stderr, "");
     assert_eq!(
         stdout,
-        r#"Usage: carve import [FLAG...] [FILE...]
+        r"Usage: carve import [FLAG...] [FILE...]
 
 Convert another format to Carve source.
 Use - or omit FILE to read standard input.
@@ -55,7 +55,7 @@ Flags:
 
 A flag without a value, except --help and --version, also has a --no- form that turns it off,
 such as --no-list-table.
-"#
+"
     );
 }
 
@@ -65,7 +65,7 @@ fn help_says_what_the_command_and_each_flag_do() {
     assert_eq!((status, stderr.as_str()), (0, ""));
     assert_eq!(
         stdout,
-        r#"Usage: carve fmt [FLAG...] [FILE...]
+        r"Usage: carve fmt [FLAG...] [FILE...]
 
 Print the source in canonical form, or rewrite the files with --write.
 Use - or omit FILE to read standard input; --write needs a file.
@@ -86,7 +86,7 @@ Flags:
 
 A flag without a value, except --help and --version, also has a --no- form that turns it off,
 such as --no-align-tables.
-"#
+"
     );
 }
 
