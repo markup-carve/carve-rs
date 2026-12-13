@@ -211,7 +211,10 @@ fn lint_pairs_cover_every_catalog_rule() {
         let yes = run(&pair["trigger"]);
         for expected in pair["trigger"]["findings"].as_array().into_iter().flatten() {
             match yes.iter().find(|d| agrees(expected, d)) {
-                Some(found) if !found.message.is_empty() && !found.message.contains("${") => {}
+                Some(found)
+                    if found.pos.is_some()
+                        && !found.message.is_empty()
+                        && !found.message.contains("${") => {}
                 _ => failures.push(format!("{rule}: expected {expected}; actual {yes:?}")),
             }
         }
