@@ -1,7 +1,7 @@
 //! C2-W-112: the first node of an adjacent code run carries the joined value.
 
 use super::inline::joins_next_code;
-use super::node::{for_each_slot, id, text};
+use super::node::{for_each_slot, has, id, text, ty};
 use super::state::Writer;
 use crate::ast::NodeKind;
 use crate::hash::AddrSet;
@@ -22,6 +22,28 @@ pub(super) fn suppress_carrier_losses(w: &mut Writer<'_>, root: V<'_>) {
     while let Some(parent) = pending.pop() {
         for_each_slot(parent, false, &mut |slot, _, _| {
             let nodes: Vec<_> = slot.iter().collect();
+            for pair in nodes.windows(2) {
+                let [first, second] = pair else { continue };
+                if kind(*first) != NodeKind::Code
+                    || kind(*second) != NodeKind::Code
+                    || !text(*first).is_empty()
+                    || !has(*first, "attrs")
+                {
+                    continue;
+                }
+                for loss in &mut w.sp.losses {
+                    if loss.node == Some(id(*first))
+                        && loss.code == "field-unspellable"
+                        && loss.step.as_deref() == Some("/attrs")
+                    {
+                        loss.step = Some("/value".into());
+                        loss.message = format!(
+                            "Carve source cannot spell field value of a {} node here",
+                            ty(*first)
+                        );
+                    }
+                }
+            }
             for (at, pair) in nodes.windows(2).enumerate() {
                 let [first, second] = pair else { continue };
                 if at > 0 && joins_next_code(&nodes, at - 1) {
@@ -39,7 +61,12 @@ pub(super) fn suppress_carrier_losses(w: &mut Writer<'_>, root: V<'_>) {
                     .take_while(|node| kind(**node) == NodeKind::Code)
                     .map(|node| text(*node))
                     .collect::<String>();
-                if joined.is_empty() || has_blank_line(&joined) {
+                if has_blank_line(&joined) {
+                    continue;
+                }
+                // An empty run after an attributed span still leaves its first
+                // empty span in source; an entirely empty run does not.
+                if joined.is_empty() && (at == 0 || !has(nodes[at - 1], "attrs")) {
                     continue;
                 }
                 carriers.insert(id(*first));
