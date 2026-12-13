@@ -180,7 +180,11 @@ pub fn scan<'a>(
         };
         // Advance the note reading even when the image set changes, so the
         // last bounded pass returns tokens scanned with the settled notes.
+        let failed_batch = capped_image && pass.failed.len() > 1;
         notes_moved = notes.narrow(pass, ordered);
+        if failed_batch {
+            notes.release_inner_retries();
+        }
         pct |= p;
         if !notes_moved && !images_moved {
             break;
