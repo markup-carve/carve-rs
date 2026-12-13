@@ -8,10 +8,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 mod cell_keys;
 mod lines;
+mod reference_labels;
 
 use cell_keys::CellKeys;
 use lines::LineSets;
 pub(super) use lines::definition_labels;
+use reference_labels::reference_fold;
 
 type MediaQueues = HashMap<(String, String, String), VecDeque<usize>>;
 
@@ -401,7 +403,13 @@ fn resolve_reference_keys(evidence: &mut Evidence) {
             }
             entry.plain_key = Some(unescape(&definition.key));
             entry.key = Some(definition.key.clone());
-            if misread_escapes(&definition.source) {
+            let newly_folded = entry.href != definition.href
+                && evidence.colliding_keys.contains(&decoded)
+                && evidence
+                    .colliding_definitions
+                    .values()
+                    .any(|other| other.href == entry.href);
+            if newly_folded || misread_escapes(&definition.source) {
                 let title = definition.tooltip.clone().unwrap_or_default();
                 entry.authored = Some((definition.href.clone(), title));
             } else if super::hub::angles::trimmed_edges(&definition.href, &entry.href) {
@@ -1263,12 +1271,6 @@ pub(super) fn label_key(label: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ");
     reference_fold(&label)
-}
-
-/// Micromark normalizes GFM reference identifiers through uppercase before
-/// lowercase, which also makes dotless i match ASCII i.
-fn reference_fold(label: &str) -> String {
-    label.to_lowercase().to_uppercase().to_lowercase()
 }
 
 /// The full Unicode case fold used for note labels; `ẞ` folds to `ss`.

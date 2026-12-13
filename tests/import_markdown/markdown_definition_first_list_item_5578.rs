@@ -7,6 +7,6 @@ fn indented_paragraph_stays_in_definition_first_item() {
             "- [r]: https://e\n\n\n  a\n",
             &ImportOptions::new(ImportFormat::Markdown),
         )
-        .unwrap();
+        .expect("import succeeds");
     assert_eq!(imported.source, "- a\n\n[r]: https://e\n");
 }

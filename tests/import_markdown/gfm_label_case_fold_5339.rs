@@ -38,7 +38,7 @@ fn the_first_definition_of_a_folded_label_counts() {
 }
 
 #[test]
-fn dotless_i_matches_i() {
+fn dotless_i_is_no_i() {
     assert_eq!(
         imported("[I] [ı]\n\n[ı]: /a\n[I]: /b\n"),
         "[I][ı] [ı]\n\n[ı]: /a\n"

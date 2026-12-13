@@ -3,7 +3,7 @@ use carve::api::{Carve, ImportFormat, ImportOptions};
 fn imported(input: &str, format: ImportFormat) -> String {
     Carve::new()
         .import_document(input, &ImportOptions::new(format))
-        .unwrap()
+        .expect("import succeeds")
         .source
 }
 

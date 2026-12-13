@@ -5,6 +5,9 @@ use comrak::nodes::{Node, NodeValue};
 /// A paragraph indented under a definition-first item still belongs to that item
 /// after blank lines in CommonMark and GFM.
 pub(super) fn restore(root: Node<'_>, source: &str) {
+    if !source.contains("]:") {
+        return;
+    }
     let lines: Vec<&str> = source.lines().collect();
     let parents: Vec<_> = root.descendants().collect();
     for parent in parents {

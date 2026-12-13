@@ -15,12 +15,16 @@ use std::collections::{HashMap, HashSet};
 
 pub(super) use rescues::{DeferredKindRescue, deferred_kind_rescue};
 
+#[path = "stage_b_backticks.rs"]
+mod backticks;
 #[path = "stage_b_brackets.rs"]
 mod brackets;
 #[path = "stage_b_capped.rs"]
 mod capped;
 #[path = "stage_b_forest.rs"]
 mod forest;
+#[path = "stage_b_prune.rs"]
+mod prune;
 #[path = "stage_b_rescues.rs"]
 mod rescues;
 #[path = "table_cert.rs"]
@@ -398,6 +402,7 @@ impl<'t> StageB<'_, 't, '_> {
             self.round.last,
             losses,
         );
+        self.prune_dollar_escapes();
     }
 
     /// Combine a pair opener with the repairs the failed fallback parse
@@ -886,6 +891,7 @@ fn report_losses<'t>(
             relevant.value_at.get(&id(*node)).copied(),
         );
     }
+    backticks::report_backtick_losses(w, group, last);
     if w.sp.losses.len() == before {
         report_unread(w, group, last);
     }
