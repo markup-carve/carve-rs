@@ -352,19 +352,14 @@ impl LostImageLink {
 mod setext;
 use setext::{assessed_line, setext_starts};
 
-/// The assessments of comrak trees read from one input, in input order. `definitions`
-/// holds each reference definition's line, column and decoded destination.
-pub(super) fn collect<'a>(
+fn collect_tree_nodes<'a>(
     trees: &[&'a AstNode<'a>],
     lines: &Lines<'_>,
-    definitions: &[(usize, usize, String)],
-    lost_image_links: &[LostImageLink],
-    frontmatter: Option<&'static str>,
     escaped_keys: &[(&str, u8)],
-) -> Vec<Assessed> {
+    setext_starts: &[Option<usize>],
+) -> Vec<Found> {
     let text = lines.text.as_bytes();
-    let mut found: Vec<Found> = Vec::new();
-    let setext_starts = setext_starts(trees, lines, definitions);
+    let mut found = Vec::new();
     let is_paragraph = |n: &'a AstNode<'a>| matches!(n.data.borrow().value, NodeValue::Paragraph);
     let nodes = trees.iter().flat_map(|&tree| enclosing(tree, is_paragraph));
     for (node, paragraph) in nodes {
@@ -412,6 +407,11 @@ pub(super) fn collect<'a>(
             entry,
         });
     }
+    found
+}
+
+fn definition_entries(lines: &Lines<'_>, definitions: &[(usize, usize, String)]) -> Vec<Found> {
+    let mut entries = Vec::with_capacity(definitions.len());
     for (line, column, href) in definitions {
         let mut entry = assessed("definition", lines.source_line(*line, *column));
         if denied(href) {
@@ -419,13 +419,36 @@ pub(super) fn collect<'a>(
             entry.fidelity = "dropped";
             "Denied URL scheme in reference definition".clone_into(&mut entry.message);
         }
-        found.push(Found {
+        entries.push(Found {
             key: (*line, *column),
             id: 0,
             parent: None,
             entry,
         });
     }
+    entries
+}
+
+/// The assessments of comrak trees read from one input, in input order. `definitions`
+/// holds each reference definition's line, column and decoded destination.
+pub(super) fn collect<'a>(
+    trees: &[&'a AstNode<'a>],
+    lines: &Lines<'_>,
+    definitions: &[(usize, usize, String)],
+    lost_image_links: &[LostImageLink],
+    frontmatter: Option<&'static str>,
+    escaped_keys: &[(&str, u8)],
+) -> Vec<Assessed> {
+    let text = lines.text.as_bytes();
+    let mut found: Vec<Found> = Vec::new();
+    let setext_starts = setext_starts(trees, lines, definitions);
+    found.extend(collect_tree_nodes(
+        trees,
+        lines,
+        escaped_keys,
+        &setext_starts,
+    ));
+    found.extend(definition_entries(lines, definitions));
     for link in lost_image_links {
         let at = lines.offset(link.line, link.column);
         let mut entry = assessed(
