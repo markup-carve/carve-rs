@@ -1,15 +1,14 @@
 //! `codeCallouts` (carve-js#5068): a document transform (C2-X-053).
 
-use super::{
-    Bundle, Parts, classes, declaration, key_values, payload_text, typed, typed_payload, with_attrs,
-};
+use super::{Bundle, declaration};
+use crate::api::extension::ArenaRenderer;
 use crate::api::extension::EngineTransform;
-use crate::api::extension::JsonRenderer;
 use crate::api::extension::engine_transform;
-use crate::api::{Channel, DocumentTransform, Error, Extension, RenderContext, Tree};
+use crate::api::{
+    Channel, DocumentTransform, Element, Error, Extension, Output, RenderContext, Tree,
+};
 use crate::ast::owned::{self, Node};
 use serde_json::{Value, json};
-use std::fmt::Write as _;
 
 const CODE: &str = "carve.codeCallouts.code";
 const LIST: &str = "carve.codeCallouts.list";
@@ -30,27 +29,6 @@ fn item(text: &str) -> Option<(&str, &str)> {
     let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
     let after = rest.get(digits..)?.strip_prefix("> ")?;
     (digits > 0).then_some((rest.get(..digits)?, after))
-}
-
-fn ty(v: &Value) -> &str {
-    v.get("type").and_then(Value::as_str).unwrap_or("")
-}
-
-fn lines(children: &[Value]) -> Vec<Vec<Value>> {
-    let mut out: Vec<Vec<Value>> = vec![Vec::new()];
-    for child in children {
-        if ty(child) == "soft_break" {
-            out.push(Vec::new());
-        } else if let Some(last) = out.last_mut() {
-            last.push(child.clone());
-        }
-    }
-    out.retain(|l| !l.is_empty());
-    out
-}
-
-fn item_text(v: &Value) -> Option<&str> {
-    (ty(v) == "text").then(|| v.get("value").and_then(Value::as_str))?
 }
 
 fn is_list(node: &Node) -> bool {
@@ -397,116 +375,123 @@ mod arena {
 struct Code;
 
 impl Code {
-    fn html(payload: &str, language: Option<&str>, attributes: &str) -> String {
-        let body: Vec<String> = payload
-            .split('\n')
-            .map(|line| {
-                let Some((at, n)) = marker(line) else {
-                    return crate::html::esc::text_str(line);
-                };
-                let before = line.get(..at).unwrap_or("");
-                let text = before.trim_end();
-                format!(
-                    r#"{}{}<b class="callout" data-callout="{n}">{n}</b>"#,
-                    crate::html::esc::text_str(text),
-                    before.get(text.len()..).unwrap_or("")
-                )
-            })
-            .collect();
-        let code = language
-            .map(|l| {
-                format!(
-                    r#" class="language-{}""#,
-                    crate::api::extension::escape_attribute(l)
-                )
-            })
-            .unwrap_or_default();
-        format!(
-            "<pre{attributes}><code{code}>{}</code></pre>",
-            body.join("\n")
-        )
+    fn line(line: &str) -> Output {
+        let Some((at, n)) = marker(line) else {
+            return Output::text(line);
+        };
+        let before = line.get(..at).unwrap_or("");
+        let text = before.trim_end();
+        Output::fragment([
+            Output::text(text),
+            Output::text(before.get(text.len()..).unwrap_or("")),
+            Element::new("b")
+                .with_attribute("class", "callout")
+                .with_attribute("data-callout", n)
+                .with_child(Output::text(n))
+                .into(),
+        ])
     }
 }
 
-impl JsonRenderer for Code {
-    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        Ok(Self::html(
-            payload_text(node),
-            node.pointer("/props/language").and_then(Value::as_str),
-            &cx.attributes_json(node),
-        ))
-    }
-
-    fn render_typed(
+impl ArenaRenderer for Code {
+    fn render_arena(
         &self,
         node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
         cx: &RenderContext<'_>,
-    ) -> Option<Result<String, Error>> {
-        let node = typed(node)?;
-        Some(Ok(Self::html(
-            typed_payload(node),
-            node.props
-                .and_then(|p| p.get("language"))
-                .and_then(Value::as_str),
-            &cx.write_parts(&Parts::of(node.attrs), node.pos.as_ref()),
-        )))
+    ) -> Result<Output, Error> {
+        self.render_owned(&origin.node(node), cx)
+    }
+
+    fn render_owned(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let Node::BlockExtension(extension) = node else {
+            return Err(Error::option(
+                "renderer",
+                "callout code needs a block extension",
+            ));
+        };
+        let payload = extension
+            .payload
+            .as_ref()
+            .and_then(|parts| parts.first())
+            .and_then(|part| part.value.as_str())
+            .unwrap_or("");
+        let language = extension
+            .props
+            .as_ref()
+            .and_then(|props| props.get("language"))
+            .and_then(Value::as_str);
+        let mut children = Vec::new();
+        for (index, line) in payload.split('\n').enumerate() {
+            if index > 0 {
+                children.push(Output::text("\n"));
+            }
+            children.push(Self::line(line));
+        }
+        let mut code = Element::new("code").with_children(children);
+        if let Some(language) = language {
+            code = code.with_attribute("class", format!("language-{language}"));
+        }
+        Ok(Element::new("pre")
+            .with_attributes(cx.attributes(node))
+            .with_child(code)
+            .into())
     }
 }
 
 struct List;
 
 impl List {
-    fn items(slot: Option<&Value>, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let slot = slot
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
-        let mut items = String::new();
-        for line in lines(slot) {
-            let Some((n, text)) = line.first().and_then(item_text).and_then(item) else {
-                continue;
-            };
-            let mut rest = vec![json!({"type": "text", "value": text})];
-            rest.extend(line.iter().skip(1).cloned());
-            let _ = write!(
-                items,
-                r#"<li value="{n}">{}</li>"#,
-                cx.render_inlines_json(&Value::Array(rest))?
-            );
-        }
-        Ok(items)
+    fn item(line: &[Node], cx: &RenderContext<'_>) -> Option<Output> {
+        let Node::Text(first) = line.first()? else {
+            return None;
+        };
+        let (number, text) = item(&first.value)?;
+        let mut rest = line.to_vec();
+        let Node::Text(first) = &mut rest[0] else {
+            return None;
+        };
+        first.value = text.to_string().into();
+        Some(
+            Element::new("li")
+                .with_attribute("value", number)
+                .with_child(cx.inlines(rest.as_slice()))
+                .into(),
+        )
     }
 }
 
-impl JsonRenderer for List {
-    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let items = Self::items(node.pointer("/slots/lines"), cx)?;
-        let attrs = node.get("attrs");
-        let mut cls = vec![Value::from("callouts")];
-        cls.extend(classes(attrs));
-        Ok(format!(
-            "<ol{}>{items}</ol>",
-            cx.attributes_json(&with_attrs(node, cls, key_values(attrs)))
-        ))
-    }
-
-    fn render_typed(
+impl ArenaRenderer for List {
+    fn render_arena(
         &self,
         node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
         cx: &RenderContext<'_>,
-    ) -> Option<Result<String, Error>> {
-        let node = typed(node)?;
-        let lines = node
-            .slots
-            .as_deref()
-            .and_then(|s| crate::ast::extension::slot(s, "lines"))
-            .and_then(|nodes| serde_json::to_value(nodes).ok());
-        Some(Self::items(lines.as_ref(), cx).map(|items| {
-            let parts = Parts::of(node.attrs).with_classes(&["callouts"]);
-            format!(
-                "<ol{}>{items}</ol>",
-                cx.write_parts(&parts, node.pos.as_ref())
-            )
-        }))
+    ) -> Result<Output, Error> {
+        self.render_owned(&origin.node(node), cx)
+    }
+
+    fn render_owned(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let Node::BlockExtension(extension) = node else {
+            return Err(Error::option(
+                "renderer",
+                "callout list needs a block extension",
+            ));
+        };
+        let items = extension
+            .slot("lines")
+            .map(|lines| {
+                lines
+                    .as_slice()
+                    .split(|child| matches!(child, Node::SoftBreak(_)))
+                    .filter_map(|line| Self::item(line, cx))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        Ok(Element::new("ol")
+            .with_attributes(super::apparatus::output_attrs(node, cx, &["callouts"], &[]))
+            .with_children(items)
+            .into())
     }
 }
 
@@ -523,7 +508,7 @@ pub fn code_callouts(_options: CodeCalloutsOptions) -> Bundle {
     Bundle {
         extensions: vec![
             Extension {
-                trusted_raw: true,
+                trusted_raw: false,
                 declaration: declaration(CODE, &[]),
                 renderers: vec![
                     (Channel::Interactive, Box::new(Code)),
@@ -532,7 +517,7 @@ pub fn code_callouts(_options: CodeCalloutsOptions) -> Bundle {
                 transform: Some(engine_transform(Box::new(Transform))),
             },
             Extension {
-                trusted_raw: true,
+                trusted_raw: false,
                 declaration: declaration(LIST, &["lines"]),
                 renderers: vec![
                     (Channel::Interactive, Box::new(List)),

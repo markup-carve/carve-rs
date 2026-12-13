@@ -1,6 +1,5 @@
 //! Shared document-view operations for glossary, index and citations.
 
-use super::{classes, key_values, with_attrs};
 use crate::api::{Error, RenderContext, Tree};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -163,41 +162,6 @@ pub(super) fn claim_directive(name: &str, authored: &Value, body: &[Value]) -> V
         map.insert("pos".into(), pos.clone());
     }
     node
-}
-
-pub(super) fn inline_attrs(
-    node: &Value,
-    cx: &RenderContext<'_>,
-    base: &str,
-    drop: &[&str],
-) -> String {
-    inline_attrs_on(node, cx, base, drop, None)
-}
-
-pub(super) fn inline_attrs_on(
-    node: &Value,
-    cx: &RenderContext<'_>,
-    base: &str,
-    drop: &[&str],
-    element: Option<&'static str>,
-) -> String {
-    let attrs = node.get("attrs");
-    let mut names = vec![Value::from(base)];
-    names.extend(classes(attrs));
-    let pairs = key_values(attrs)
-        .into_iter()
-        .filter(|pair| {
-            !pair
-                .get(0)
-                .and_then(Value::as_str)
-                .is_some_and(|name| drop.contains(&name))
-        })
-        .collect();
-    let node = with_attrs(node, names, pairs);
-    element.map_or_else(
-        || cx.attributes_json(&node),
-        |tag| cx.attributes_on(&node, tag),
-    )
 }
 
 pub(super) fn view(view: &Tree) -> Result<Value, Error> {
