@@ -349,6 +349,94 @@ fn block_inside_inline_reports_structure_loss() {
     ));
 }
 
+#[test]
+fn mismatched_closer_reports_losses_from_recovered_tree() {
+    for (input, source, expected_range) in [
+        (
+            "[quote][b][code]x[/code][/quote]",
+            "> [b]\n>\n> ```\n> x\n> ```\n",
+            None,
+        ),
+        (
+            "[b][quote][code]x[/code][/b]",
+            "*[quote]x*\n",
+            Some((10, 16)),
+        ),
+    ] {
+        let imported = import(input);
+        assert_eq!(imported.source, source, "{input}");
+        let mapped: Vec<_> = imported
+            .diagnostics
+            .iter()
+            .filter(|entry| entry.code == "import-element-mapped")
+            .collect();
+        assert_eq!(
+            mapped.len(),
+            usize::from(expected_range.is_some()),
+            "{input}"
+        );
+        if let Some((start, end)) = expected_range {
+            let range = mapped[0].range.expect("mapped opener range");
+            assert_eq!((range.start_offset, range.end_offset), (start, end));
+            assert_eq!(mapped[0].foreign_type.as_deref(), Some("bbcode:code"));
+        }
+        let mut options = ImportOptions::default();
+        options.from = ImportFormat::Bbcode;
+        options.strict_losses = true;
+        assert_eq!(
+            api::import_document(input, &options).is_err(),
+            expected_range.is_some(),
+            "{input}"
+        );
+    }
+}
+
+#[test]
+fn final_tree_keeps_mapped_losses_for_other_flattening_hosts() {
+    for (input, start, end) in [
+        ("[youtube][quote]abc[/quote][/youtube]", 9, 16),
+        ("[img][quote]x.png[/quote][/img]", 5, 12),
+        ("[table][tr][quote]x[/quote][td]v[/td][/tr][/table]", 11, 18),
+    ] {
+        let imported = import(input);
+        let mapped: Vec<_> = imported
+            .diagnostics
+            .iter()
+            .filter(|entry| entry.code == "import-element-mapped")
+            .collect();
+        assert_eq!(mapped.len(), 1, "{input}: {:?}", imported.diagnostics);
+        let range = mapped[0].range.expect("mapped opener range");
+        assert_eq!((range.start_offset, range.end_offset), (start, end));
+        assert_eq!(mapped[0].foreign_type.as_deref(), Some("bbcode:quote"));
+    }
+}
+
+#[test]
+fn row_outsider_does_not_hide_flattened_descendant_loss() {
+    let input = "[table][tr][quote][b][code]x[/code][/b][/quote][td]v[/td][/tr][/table]";
+    let imported = import(input);
+    let mapped: Vec<_> = imported
+        .diagnostics
+        .iter()
+        .filter(|entry| entry.code == "import-element-mapped")
+        .map(|entry| {
+            let range = entry.range.expect("mapped opener range");
+            (
+                entry.foreign_type.as_deref(),
+                range.start_offset,
+                range.end_offset,
+            )
+        })
+        .collect();
+    assert_eq!(
+        mapped,
+        vec![
+            (Some("bbcode:code"), 21, 27),
+            (Some("bbcode:quote"), 11, 18)
+        ]
+    );
+}
+
 /// carve#7706, C2-T-077: an unclosed known opener stays literal with the tags it holds.
 #[test]
 fn unclosed_structure_keeps_nested_delimiters_literal() {
