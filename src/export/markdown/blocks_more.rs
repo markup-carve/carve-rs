@@ -105,7 +105,12 @@ fn paragraphs_all_wrapped(node: &Value) -> bool {
             .is_none_or(|kind| kind != "paragraph" && kind != "include")
     }) && items
         .iter()
-        .any(|item| children(item).iter().any(|block| ty(block) == "paragraph"))
+        .any(|item| children(item).iter().any(visible_paragraph))
+}
+
+/// A paragraph of comments alone writes nothing.
+fn visible_paragraph(block: &Value) -> bool {
+    ty(block) == "paragraph" && children(block).iter().any(|inline| ty(inline) != "comment")
 }
 
 static INTERRUPTERS: LazyLock<Vec<Regex>> = LazyLock::new(|| {

@@ -21,6 +21,10 @@ fn markdown_reads_back_as_the_tree() {
         ("[a](foo\\bar)\n", "[a](foo\\bar)\n"),
         ("[a](a\\_b)\n", "[a](a\\\\_b)\n"),
         (
+            "- ```\n  a\n  ```\n\n  {% c %}\n- ```\n  b\n  ```\n",
+            "- ```\n  a\n  ```\n- ```\n  b\n  ```\n",
+        ),
+        (
             "- {{ a.crv }}\n  ```\n  x\n  ```\n  para\n",
             "- {{ a.crv }}\n  ```\n  x\n  ```\n  para\n",
         ),
