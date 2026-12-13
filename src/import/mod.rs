@@ -15,6 +15,7 @@ mod keys;
 mod line_ends;
 mod list_table;
 pub(crate) mod literal;
+mod node_kind;
 pub(crate) mod notes;
 pub(crate) mod open_stack;
 pub(crate) mod parse;
