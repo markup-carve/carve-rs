@@ -114,7 +114,10 @@ const NODE_NAMES: [&str; 51] = [
 
 impl NodeKind {
     pub(super) const fn as_str(self) -> &'static str {
-        NODE_NAMES[self as usize]
+        match NODE_NAMES.get(self as usize) {
+            Some(name) => name,
+            None => panic!("missing importer node kind"),
+        }
     }
 }
 
