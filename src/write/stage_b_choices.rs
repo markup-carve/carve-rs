@@ -1,6 +1,10 @@
 //! Choosing and carrying C2-W-088 kind escapes through the fallback.
 
-use super::*;
+use super::{
+    Check, Choices, HashSet, N, StageB, apply_candidate, brackets, collapsed_reference_texts,
+    drop_case_eight_carets, escape_comment_text, escape_kinds, id, mark_reported_line_kinds,
+    repair_before_siblings, repair_bracket_content, text,
+};
 
 impl<'t> StageB<'_, 't, '_> {
     pub(super) fn prepare(&mut self, bare: &mut Check<'t>) -> Choices<'t> {

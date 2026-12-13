@@ -3,7 +3,7 @@
 use carve::api::json::call;
 use serde_json::{Value, json};
 
-fn write(tree: Value) -> String {
+fn write(tree: &Value) -> String {
     let reply: Value =
         serde_json::from_str(&call(&json!({"call": "write", "tree": tree}).to_string()))
             .expect("JSON reply");
@@ -19,7 +19,7 @@ fn a_held_brace_does_not_spread_the_kind() {
             {"type":"text","value":"=}{={=}{^"}
         ]}]}
     ]});
-    assert_eq!(write(tree), "{=/x/\\=}\\{=\\{\\=}{^=}\n");
+    assert_eq!(write(&tree), "{=/x/\\=}\\{=\\{\\=}{^=}\n");
 }
 
 #[test]
@@ -30,5 +30,5 @@ fn a_reported_brace_escapes_its_whole_kind() {
             {"type":"text","value":"{^}{^{_"}
         ]}]}
     ]});
-    assert_eq!(write(tree), "{^{^x^}\\{\\^}\\{^\\{_^}\n");
+    assert_eq!(write(&tree), "{^{^x^}\\{\\^}\\{^\\{_^}\n");
 }
