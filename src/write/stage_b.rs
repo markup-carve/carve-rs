@@ -432,7 +432,11 @@ impl<'t> StageB<'_, 't, '_> {
                 self.w.add_escape(*node, at);
             }
             for (at, _) in source.match_indices('`') {
-                if at > 0 && pairs::is_mark_byte(source.as_bytes()[at - 1]) {
+                if source
+                    .as_bytes()
+                    .get(at.wrapping_sub(1))
+                    .is_some_and(|&byte| pairs::is_mark_byte(byte))
+                {
                     self.w.add_escape(*node, at);
                 }
             }
@@ -715,7 +719,9 @@ fn authored_backticks(w: &Writer<'_>, node: N<'_>) -> Vec<usize> {
     let escaped: Vec<_> = raw
         .match_indices('`')
         .map(|(at, _)| {
-            raw.as_bytes()[..at]
+            raw.as_bytes()
+                .get(..at)
+                .unwrap_or_default()
                 .iter()
                 .rev()
                 .take_while(|&&ch| ch == b'\\')
