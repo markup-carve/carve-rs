@@ -420,7 +420,7 @@ impl Carve {
             return Ok(None);
         }
         let run = || -> Result<Tree, Error> {
-            let mut tree = tree.clone();
+            let mut tree = Tree::lazy_view(tree.document().clone(), tree.top.clone());
             if opts.heading_shift != 0 {
                 tree.document.with_mut(|doc| {
                     crate::heading_shift::apply_owned(&mut doc.children, opts.heading_shift);
