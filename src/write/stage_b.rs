@@ -1,11 +1,11 @@
 //! The bounded C2-W-088 group procedure with document-wide parse accounting.
 
 use super::check::Check;
-use super::node::{N, children, id, span, text};
+use super::node::{N, children, id, text};
 use super::state::Writer;
 use super::{
     GroupCertificate, GroupReads, Round, SavedGroup, blocks, compare_group, escape_kinds,
-    group_end, group_source, pairs, reads_as, refuse_repair, report_unread, reset_lines,
+    group_end, group_source, pairs, reads_as, refuse_repair, reset_lines,
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -25,12 +25,18 @@ mod capped;
 mod choices;
 #[path = "stage_b_forest.rs"]
 mod forest;
+#[path = "stage_b_losses.rs"]
+mod losses;
 #[path = "stage_b_prune.rs"]
 mod prune;
 #[path = "stage_b_rescues.rs"]
 mod rescues;
+#[path = "stage_b_siblings.rs"]
+mod siblings;
 #[path = "table_cert.rs"]
 mod table_cert;
+use losses::report_losses;
+use siblings::{authored_backticks, repair_before_siblings};
 
 pub(super) fn repair_group<'t>(
     w: &mut Writer<'t>,
@@ -226,6 +232,16 @@ impl<'t> StageB<'_, 't, '_> {
         let case_eight = super::check::seed_text_note_closers(self.w, self.group) > 0;
         move_case_eight_openers(&mut bare, case_eight);
         let choices = self.prepare(&mut bare);
+        self.bulk_and_fallback(&bare, &choices, original, original_losses);
+    }
+
+    fn bulk_and_fallback(
+        &mut self,
+        bare: &Check<'t>,
+        choices: &Choices<'t>,
+        original: SavedGroup<'t>,
+        losses: usize,
+    ) {
         self.write();
         if !self.may_parse() {
             return;
@@ -234,11 +250,32 @@ impl<'t> StageB<'_, 't, '_> {
         if self.round.equal {
             return;
         }
+        // A proposed bulk opener escape can expose a closer of its enclosing pair. That closer belongs to the
+        // bulk candidate under C2-W-088, before an authored-source fallback can keep the earlier spelling.
+        let freed: Vec<_> = verified
+            .escapes
+            .iter()
+            .copied()
+            .filter(|(node, at)| verified.closers.contains(&(id(*node), *at)))
+            .collect();
+        if !freed.is_empty() {
+            for (node, at) in freed {
+                self.w.add_escape(node, at);
+            }
+            self.write();
+            if !self.may_parse() {
+                return;
+            }
+            verified = self.compare();
+            if self.round.equal {
+                return;
+            }
+        }
         // A kind in the candidate can repair its dependent closer.
         if !verified.constructs.is_empty() {
             brackets::drop_behind_except_backticks(&mut verified);
         }
-        self.fallback(&bare, &verified, &choices, original, original_losses);
+        self.fallback(bare, &verified, choices, original, losses);
     }
 
     fn early_candidate(&mut self, bare: &Check<'t>) -> bool {
@@ -522,104 +559,6 @@ fn collapsed_reference_texts(group: Arr<'_>) -> HashSet<usize> {
     texts
 }
 
-fn repair_before_siblings<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<'t>) {
-    if check.before_node.is_empty() {
-        return;
-    }
-    let held: HashSet<_> = check.constructs.iter().map(|(node, _)| id(*node)).collect();
-    let mut pairs = Vec::new();
-    for node in group {
-        collect_before_pairs(node, &mut pairs);
-    }
-    let positions: HashMap<_, _> = pairs
-        .iter()
-        .enumerate()
-        .map(|(at, (node, _))| (id(*node), at))
-        .collect();
-    let mut next = HashMap::new();
-    let mut successor = vec![None; pairs.len()];
-    for at in (0..pairs.len()).rev() {
-        let Some(&(node, kind)) = pairs.get(at) else {
-            continue;
-        };
-        let Some(&mark) = text(node).as_bytes().last() else {
-            continue;
-        };
-        let key = (mark, kind);
-        if let Some(slot) = successor.get_mut(at) {
-            *slot = next.get(&key).copied();
-        }
-        if !held.contains(&id(node)) {
-            next.insert(key, node);
-        }
-    }
-    for (node, _) in check.before_node.clone() {
-        if !held.contains(&id(node)) {
-            continue;
-        }
-        let Some(&at) = positions.get(&id(node)) else {
-            continue;
-        };
-        let Some(next) = successor.get(at).copied().flatten() else {
-            continue;
-        };
-        if let Some(last) = text(next).len().checked_sub(1) {
-            super::check::escape_at(w, check, next, last);
-        }
-    }
-}
-
-fn collect_before_pairs<'t>(node: N<'t>, out: &mut Vec<(N<'t>, NodeKind)>) {
-    super::node::for_each_slot(node, false, &mut |slot, _, _| {
-        let children: Vec<_> = slot.iter().collect();
-        for (at, &child) in children.iter().enumerate() {
-            collect_before_pairs(child, out);
-            if let Some(&following) = children.get(at + 1)
-                && let Some(last) = super::check::last_text(Some(child))
-            {
-                out.push((last, kind(following)));
-            }
-        }
-    });
-}
-
-/// Preserve the escaped backticks of a text node whose authored span is still available.
-fn authored_backticks(w: &Writer<'_>, node: N<'_>) -> Vec<usize> {
-    let Some((from, to)) = span(node) else {
-        return Vec::new();
-    };
-    let Some(raw) = w
-        .authored
-        .as_deref()
-        .and_then(|source| source.get(from..to))
-    else {
-        return Vec::new();
-    };
-    let positions: Vec<_> = text(node).match_indices('`').map(|(at, _)| at).collect();
-    let escaped: Vec<_> = raw
-        .match_indices('`')
-        .map(|(at, _)| {
-            raw.as_bytes()
-                .get(..at)
-                .unwrap_or_default()
-                .iter()
-                .rev()
-                .take_while(|&&ch| ch == b'\\')
-                .count()
-                % 2
-                == 1
-        })
-        .collect();
-    if positions.len() != escaped.len() {
-        return Vec::new();
-    }
-    positions
-        .into_iter()
-        .zip(escaped)
-        .filter_map(|(at, escaped)| escaped.then_some(at))
-        .collect()
-}
-
 fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
     if w.sp.losses.len() == before {
         return;
@@ -732,42 +671,4 @@ pub(super) fn may_parse(w: &mut Writer<'_>, group: Arr<'_>, first: bool) -> bool
         refuse_repair(w, node);
     }
     false
-}
-
-fn report_losses<'t>(
-    w: &mut Writer<'_>,
-    group: Arr<'_>,
-    bare: &Check<'t>,
-    verified: &Check<'t>,
-    _fallback: &Check<'t>,
-    last: Option<crate::view::V<'_>>,
-    before: usize,
-) {
-    let relevant = if verified.losses.is_empty() {
-        bare
-    } else {
-        verified
-    };
-    for (node, field) in &relevant.losses {
-        if field.is_none() {
-            let mut below = Vec::new();
-            super::node::descendants(*node, &mut below);
-            if below
-                .iter()
-                .any(|child| id(*child) != id(*node) && w.sp.lost.contains(&id(*child)))
-            {
-                continue;
-            }
-        }
-        super::state::lose_at(
-            w,
-            node,
-            field.as_deref(),
-            relevant.value_at.get(&id(*node)).copied(),
-        );
-    }
-    backticks::report_backtick_losses(w, group, last);
-    if w.sp.losses.len() == before {
-        report_unread(w, group, last);
-    }
 }

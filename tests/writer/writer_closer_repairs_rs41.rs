@@ -26,30 +26,6 @@ fn check_paths(source: &str, expected: &str, plain: &str) {
     );
 }
 
-/// fmt keeps `source`; writing its tree without the sidecar gives `plain` and no loss.
-fn check_lossless(source: &str, plain: &str) {
-    let carve = Carve::new();
-    let written = carve
-        .format(source, &carve::api::FormatOptions::default())
-        .unwrap();
-    assert_eq!(written, source);
-    let tree = carve.parse(source, &ParseOptions::default()).unwrap();
-    let w = carve
-        .write_with_diagnostics(&tree, &WriteOptions::default())
-        .unwrap();
-    assert_eq!(w.source, plain, "{source:?}");
-    assert!(w.diagnostics.is_empty(), "{source:?}: {:?}", w.diagnostics);
-    let encode = |tree: &carve::api::Tree| {
-        let mut options = carve::api::EncodeOptions::default();
-        options.positions = false;
-        let value: serde_json::Value =
-            serde_json::from_str(&carve::api::encode_tree_with(tree, options)).unwrap();
-        value["children"].clone()
-    };
-    let read_back = carve.parse(plain, &ParseOptions::default()).unwrap();
-    assert_eq!(encode(&read_back), encode(&tree), "{plain:?} reads back");
-}
-
 #[test]
 fn nothing_behind_a_content_that_ended_early_asks_for_an_escape() {
     check("{*}\\*}*}|\n", "{*}\\*}*}|\n");
@@ -59,9 +35,8 @@ fn nothing_behind_a_content_that_ended_early_asks_for_an_escape() {
 
 #[test]
 fn a_closer_repair_gives_no_kind_in_the_group_rounds() {
-    // From the tree alone the repair rounds of the kind rescue read back (C2-W-088, ruling A+ on carve#7876);
-    // fmt keeps the authored block.
-    check_lossless("- \\{^{^^{^^}^^}^}\n", "- \\{^{^^\\{^\\^}^^}^}\n");
+    // The bulk candidate includes the closer exposed by its opener escapes (carve#7900 ruling B).
+    check("- \\{^{^^{^^}^^}^}\n", "- \\{^{^^\\{^\\^}^^}^}\n");
     // Stage B keeps the first readback-safe candidate (C2-W-088).
     check(
         "{^{^^}{,^{^[,}^}{^]\\{}[^}^}\n",
