@@ -25,10 +25,10 @@ mod capped;
 mod choices;
 #[path = "stage_b_forest.rs"]
 mod forest;
-#[path = "stage_b_prune.rs"]
-mod prune;
 #[path = "stage_b_losses.rs"]
 mod losses;
+#[path = "stage_b_prune.rs"]
+mod prune;
 #[path = "stage_b_rescues.rs"]
 mod rescues;
 #[path = "stage_b_siblings.rs"]
@@ -672,4 +672,3 @@ pub(super) fn may_parse(w: &mut Writer<'_>, group: Arr<'_>, first: bool) -> bool
     }
     false
 }
-

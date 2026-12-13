@@ -38,6 +38,7 @@ pub(super) fn report_losses<'t>(
             relevant.value_at.get(&id(*node)).copied(),
         );
     }
+    super::backticks::report_backtick_losses(w, group, last);
     if w.sp.losses.len() == before {
         report_unread(w, group, last);
     }
