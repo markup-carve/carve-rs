@@ -56,6 +56,7 @@ mod import_gfm_math_code_5935;
 mod import_gfm_note_label_case_7172;
 mod import_gfm_note_order_7142;
 mod markdown_authored_destinations_7476;
+mod markdown_unclosed_definition_title_5578;
 mod markdown_frontmatter_6939;
 mod markdown_heading_break_fold_7078;
 mod markdown_heading_hash_whitespace_7078;

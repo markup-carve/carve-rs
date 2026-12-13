@@ -323,6 +323,12 @@ pub(super) fn recovered_source<'t>(
     options: &comrak::Options<'_>,
     gfm: bool,
 ) -> (std::borrow::Cow<'t, str>, Vec<usize>) {
+    if !gfm {
+        return match recovery::shield_invalid_titles(input, options) {
+            Some(text) => (text.into(), Vec::new()),
+            None => (input.into(), Vec::new()),
+        };
+    }
     match gfm
         .then(|| recovery::recover_destinations(input, options))
         .flatten()
