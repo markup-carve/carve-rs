@@ -46,7 +46,7 @@ Flags:
       --math                  Read dollar math in Markdown
       --max-render-losses <count>
                               Losses to keep per file (default: 100)
-  -o, --output <path>         Write the result to this file instead of standard output
+  -o, --output <path>         Write the result to this file, or to this directory with --directory
       --raw-html              Keep HTML without a Carve form as raw HTML (off by default)
       --report-losses <path>  Write the losses as JSON; - is standard error
       --strict-losses         Fail instead of writing output that loses content
