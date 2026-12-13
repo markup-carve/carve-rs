@@ -475,7 +475,7 @@ impl<'a> SequencePlan<'a> {
     }
 
     fn conflict(&self) -> Option<(Vec<Option<usize>>, MergeConflictReason)> {
-        if ambiguous_duplicates(self.base, self.ours, self.theirs) {
+        if ambiguous_duplicates([self.base, self.ours, self.theirs]) {
             return Some((vec![None], MergeConflictReason::ConcurrentSequenceEdit));
         }
         if let Some(index) = self.ambiguous_match {

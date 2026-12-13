@@ -145,14 +145,18 @@ impl Matcher {
     }
 }
 
+/// The base, ours and theirs versions of one sibling list.
+pub(super) type SiblingLists<'a> = [&'a [Value]; 3];
+
 /// Repeated sibling values without host identity whose pairing is a guess (C2-T-064): a revision holds more
 /// copies than the base, or two base copies have no shared exact anchor between them and do not stay in place.
-pub(super) fn ambiguous_duplicates(base: &[Value], ours: &[Value], theirs: &[Value]) -> bool {
+pub(super) fn ambiguous_duplicates(lists: SiblingLists<'_>) -> bool {
+    let [base, ours, theirs] = lists;
     if base == ours || base == theirs {
         return false;
     }
-    let counts = SiblingCounts::new(base, ours, theirs);
-    let stable = counts.stable(base, ours, theirs);
+    let counts = SiblingCounts::new(lists);
+    let stable = counts.stable();
     let anchors = counts.anchor_prefix();
     let anchored_between = |first: usize, last: usize| anchors.get(last) > anchors.get(first + 1);
     let mut seen = HashMap::<&str, usize>::new();
@@ -175,36 +179,32 @@ pub(super) fn ambiguous_duplicates(base: &[Value], ours: &[Value], theirs: &[Val
 }
 
 /// Exact-value occurrence counts of one sibling list in the base and both revisions.
-struct SiblingCounts {
+struct SiblingCounts<'a> {
+    lists: SiblingLists<'a>,
     keys: Vec<String>,
-    base: HashMap<String, usize>,
-    ours: HashMap<String, usize>,
-    theirs: HashMap<String, usize>,
+    counts: [HashMap<String, usize>; 3],
 }
 
-impl SiblingCounts {
-    fn new(base: &[Value], ours: &[Value], theirs: &[Value]) -> Self {
+impl<'a> SiblingCounts<'a> {
+    fn new(lists: SiblingLists<'a>) -> Self {
         Self {
-            keys: base.iter().map(Value::to_string).collect(),
-            base: signature_counts(base),
-            ours: signature_counts(ours),
-            theirs: signature_counts(theirs),
+            lists,
+            keys: lists[0].iter().map(ToString::to_string).collect(),
+            counts: lists.map(signature_counts),
         }
     }
 
-    fn count(counts: &HashMap<String, usize>, key: &str) -> usize {
-        counts.get(key).copied().unwrap_or(0)
+    fn count(&self, list: usize, key: &str) -> usize {
+        self.counts
+            .get(list)
+            .and_then(|counts| counts.get(key))
+            .copied()
+            .unwrap_or(0)
     }
 
     fn extra_copy(&self, key: &str) -> bool {
-        let copies = Self::count(&self.base, key);
-        Self::count(&self.ours, key) > copies || Self::count(&self.theirs, key) > copies
-    }
-
-    fn unique_everywhere(&self, key: &str) -> bool {
-        Self::count(&self.base, key) == 1
-            && Self::count(&self.ours, key) == 1
-            && Self::count(&self.theirs, key) == 1
+        let copies = self.count(0, key);
+        self.count(1, key) > copies || self.count(2, key) > copies
     }
 
     /// Prefix counts of base positions whose value is unique in all three lists.
@@ -212,19 +212,15 @@ impl SiblingCounts {
         let mut prefix = vec![0];
         let mut total = 0;
         for key in &self.keys {
-            total += usize::from(self.unique_everywhere(key));
+            total += usize::from((0..3).all(|list| self.count(list, key) == 1));
             prefix.push(total);
         }
         prefix
     }
 
     /// Whether every base copy of a value stays at its index in both revisions.
-    fn stable<'k>(
-        &'k self,
-        base: &[Value],
-        ours: &[Value],
-        theirs: &[Value],
-    ) -> HashMap<&'k str, bool> {
+    fn stable(&self) -> HashMap<&str, bool> {
+        let [base, ours, theirs] = self.lists;
         let mut stable = HashMap::new();
         for (at, (node, key)) in base.iter().zip(&self.keys).enumerate() {
             let kept = ours.get(at) == Some(node) && theirs.get(at) == Some(node);
@@ -234,7 +230,7 @@ impl SiblingCounts {
     }
 }
 
-fn signature_counts(items: &[Value]) -> HashMap<String, usize> {
+fn signature_counts<T: ToString>(items: &[T]) -> HashMap<String, usize> {
     let mut counts = HashMap::new();
     for item in items {
         *counts.entry(item.to_string()).or_insert(0) += 1;
