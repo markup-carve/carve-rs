@@ -348,6 +348,11 @@ const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
         "ticket-carve-8173-unclosed-inline-strict",
         "carve-rs#5938 (carve#8173)",
     ),
+    ("ticket-carve-8177", "carve-rs#5943 (carve#8177)"),
+    (
+        "ticket-carve-8177-repeated-key",
+        "carve-rs#5943 (carve#8177)",
+    ),
     ("test-gfm-d7b936bd7b", "carve-rs#5346 hold retirement"),
     ("ticket-carve-rs-5346", "carve-rs#5346 hold retirement"),
     ("ticket-carve-rs-5348", "carve-rs#5348 hold retirement"),

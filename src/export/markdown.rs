@@ -49,6 +49,10 @@ struct State<'x, 'v> {
     html_boundary: bool,
     /// The current emphasis contains exactly one strong child, so their stars may form one run.
     combined_strong: bool,
+    /// The next inline list written is the children of a star run written as delimiters.
+    star_children: bool,
+    /// The inline list being written is the children of a star run written as delimiters.
+    star_edge: bool,
     /// Inside a table cell or a heading, which hold one line: a hard break is
     /// `<br>` and a soft break a space.
     single_line: usize,
@@ -108,7 +112,7 @@ use escape::{
     trim_line,
 };
 use inline::{
-    delimited_node, element, flanking_fallback, flanking_safe, flanks, inline, is_edge,
+    delimited_node, element, flanking_fallback, flanking_safe, flanks, inline, is_edge, may_flank,
     punctuation_readers, single_line,
 };
 use pairing::{
