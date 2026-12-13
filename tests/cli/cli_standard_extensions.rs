@@ -167,8 +167,11 @@ fn c2_t_010_ast_reads_the_standard_matchers() {
 fn c2_t_010_help_lists_the_flags() {
     let out = carve(&std::env::temp_dir(), &["lint", "--help"]);
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("  --extensions json\n"), "{text}");
-    assert!(text.contains("  --extension-options json\n"), "{text}");
+    assert!(text.contains("      --extensions <json> "), "{text}");
+    assert!(
+        text.contains("      --extension-options <json>\n"),
+        "{text}"
+    );
 }
 
 #[test]

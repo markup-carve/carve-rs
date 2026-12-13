@@ -60,7 +60,7 @@ fn explicit_render_help_keeps_its_flags() {
     assert_eq!(status, 0);
     assert!(stderr.is_empty());
     assert!(stdout.starts_with("Usage: carve render [FLAG...] [FILE...]\n"));
-    assert!(stdout.contains("  --to html|markdown|plain|ansi\n"));
+    assert!(stdout.contains("      --to <html|markdown|plain|ansi>\n"));
 }
 
 #[test]
