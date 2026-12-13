@@ -11,6 +11,10 @@ which the published crate does not carry.
 
 ## [Unreleased]
 
+### Improvements
+
+- `carve COMMAND --help` says what the command and each of its flags do, shows the short form next to the long one and no longer prints `switch` as a value (carve#8147).
+
 ## [0.2.1] - 2026-12-12
 
 carve-rs 0.2.1 types the public API more strictly, brings back 0.1 features and follows the 0.2.1 specification. `docs/migrating-from-0.1.md` covers each breaking change.

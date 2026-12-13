@@ -368,42 +368,96 @@ fn tree_if_needed(
     }
 }
 
-/// The usage line and the flags `data/cli.json` gives the command.
-fn help(command: &str) -> String {
-    let mut out = if command == "merge" {
-        "Usage: carve merge [--json] BASE OURS THEIRS\n".to_string()
-    } else {
-        format!("Usage: carve {command} [FLAG...] [FILE...]\n")
+const HELP_COLUMN: usize = 30;
+
+fn help_line(short: Option<&str>, long: &str, text: &str) -> String {
+    let left = match short {
+        Some(short) => format!("  {short}, --{long}"),
+        None => format!("      --{long}"),
     };
-    let command = flags_command(command);
-    let mut flags = Vec::new();
-    for row in flag_rows() {
-        if flag_row(
-            std::slice::from_ref(&row),
-            command,
-            row["name"].as_str().unwrap_or(""),
-        )
-        .is_none()
-        {
-            continue;
-        }
-        let kind = if command == "import" && row["name"] == "from" {
-            IMPORT_FROM_VALUES.join("|")
-        } else {
-            match row["values"].as_array() {
-                Some(values) => values
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join("|"),
-                None => row["kind"].as_str().unwrap_or("").to_string(),
-            }
-        };
-        flags.push((row["name"].as_str().unwrap_or("").to_string(), kind));
+    if left.len() > HELP_COLUMN - 2 {
+        format!("{left}\n{:HELP_COLUMN$}{text}\n", "")
+    } else {
+        format!("{left:HELP_COLUMN$}{text}\n")
     }
-    flags.sort_by(|a, b| a.0.cmp(&b.0));
-    for (name, kind) in flags {
-        let _ = writeln!(out, "  --{name} {kind}");
+}
+
+/// The value a flag takes, as ` <json>`, or nothing for a switch.
+fn help_value(command: &str, row: &Value) -> String {
+    let kind = row["kind"].as_str().unwrap_or("");
+    if kind == "switch" {
+        return String::new();
+    }
+    if command == "import" && row["name"] == "from" {
+        return format!(" <{}>", IMPORT_FROM_VALUES.join("|"));
+    }
+    match row["values"].as_array() {
+        Some(values) => {
+            let values: Vec<&str> = values.iter().filter_map(Value::as_str).collect();
+            format!(" <{}>", values.join("|"))
+        }
+        None => format!(" <{kind}>"),
+    }
+}
+
+fn command_help(command: &str) -> String {
+    #[derive(serde::Deserialize)]
+    struct Commands {
+        commands: Vec<Value>,
+    }
+    serde_json::from_str::<Commands>(include_str!("../../spec-data/cli.json"))
+        .unwrap()
+        .commands
+        .iter()
+        .find(|row| row["name"] == command)
+        .and_then(|row| row["help"].as_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+/// C2-T-007: the flags by name with the texts of `data/cli.json`, then `--help` and `--version`.
+fn help(command: &str) -> String {
+    let mut rows: Vec<Value> = flag_rows()
+        .into_iter()
+        .filter(|row| {
+            let name = row["name"].as_str().unwrap_or("");
+            name != command && flag_row(std::slice::from_ref(row), flags_command(command), name).is_some()
+        })
+        .collect();
+    rows.sort_by_key(|row| {
+        let name = row["name"].as_str().unwrap_or("").to_string();
+        (matches!(name.as_str(), "help" | "version"), name)
+    });
+    let (operands, input) = if command == "merge" {
+        ("[--json] BASE OURS THEIRS", "All three files are required.")
+    } else if rows.iter().any(|row| row["name"] == "write") {
+        ("[FLAG...] [FILE...]", "Use - or omit FILE to read standard input; --write needs a file.")
+    } else {
+        ("[FLAG...] [FILE...]", "Use - or omit FILE to read standard input.")
+    };
+    let mut out = format!(
+        "Usage: carve {command} {operands}\n\n{}.\n{input}\n\nFlags:\n",
+        command_help(command)
+    );
+    for row in &rows {
+        let name = row["name"].as_str().unwrap_or("");
+        let text = row["help_for"][command].as_str().or(row["help"].as_str());
+        out.push_str(&help_line(
+            row["short"].as_str(),
+            &format!("{name}{}", help_value(command, row)),
+            text.unwrap_or(""),
+        ));
+    }
+    let switch = rows
+        .iter()
+        .find(|row| row["kind"] == "switch")
+        .and_then(|row| row["name"].as_str())
+        .filter(|name| !matches!(*name, "help" | "version"));
+    if let Some(name) = switch {
+        let _ = writeln!(
+            out,
+            "\nA flag without a value, except --help and --version, also has a --no- form that turns it off,\nsuch as --no-{name}."
+        );
     }
     out
 }
