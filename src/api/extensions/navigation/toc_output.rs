@@ -4,7 +4,6 @@ use super::TocRenderer;
 use crate::api::extension::ArenaRenderer;
 use crate::api::{Attribute, Element, Error, Output, RenderContext};
 use crate::ast::owned::{BlockExtension, Children, Node};
-use serde_json::Value;
 
 fn slot<'a>(node: &'a BlockExtension, name: &str) -> &'a [Node] {
     node.slot(name).map_or(&[], Children::as_slice)
@@ -27,7 +26,10 @@ fn props_string<'a>(node: &'a BlockExtension, key: &str) -> Option<&'a str> {
 }
 
 fn props_true(node: &BlockExtension, key: &str) -> bool {
-    node.props.as_ref().and_then(|props| props.get(key)) == Some(&Value::Bool(true))
+    node.props
+        .as_ref()
+        .and_then(|props| props.get(key))
+        .is_some_and(|value| value.as_bool() == Some(true))
 }
 
 fn plain_toc(node: &Node, extension: &BlockExtension, cx: &RenderContext<'_>) -> Output {
