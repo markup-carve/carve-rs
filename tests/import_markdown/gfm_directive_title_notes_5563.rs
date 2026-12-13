@@ -90,3 +90,22 @@ fn escaped_brackets_that_balance_keep_the_directive() {
         assert_eq!(imported.source, expected, "{input:?}");
     }
 }
+
+#[test]
+fn markdown_titles_shield_invalid_openers_and_keep_link_calls() {
+    for (input, expected) in [
+        (
+            ":::note[Head\\[^A]]\nB\n:::\n\n:::tip[Good]\nL\n:::\n",
+            "\\:::note[Head\\[^A]]\nB\n\\:::\n\n::: tip \"Good\"\nL\n:::\n",
+        ),
+        (
+            ":::note[Head[^A]]\nB [^A]\n:::\n\n[^A]: /url\n",
+            "::: note \"Head[\\^A](/url)\"\nB [\\^A](/url)\n:::\n",
+        ),
+    ] {
+        let imported = Carve::new()
+            .import_document(input, &ImportOptions::new(ImportFormat::Markdown))
+            .unwrap();
+        assert_eq!(imported.source, expected, "{input:?}");
+    }
+}
