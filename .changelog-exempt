@@ -122,3 +122,5 @@
 5555: release cut only; version bump and the 0.2.1 changelog heading.
 5879: spec pin bump to the carve 0.2.1 tag; no engine behavior changed.
 5881: changelog section regrouping only; no engine behavior changed.
+5925: internal typed node constructors replace raw HTML import node construction; imported output is unchanged.
+5927: private Markdown export stages split into modules; export output is unchanged.
