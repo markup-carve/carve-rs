@@ -34,7 +34,13 @@ pub fn kind<'t>(n: impl Into<V<'t>>) -> NodeKind {
 
 #[cold]
 fn unknown_kind(n: V<'_>) -> NodeKind {
-    NodeKind::from_name(ty(n))
+    let name = match n {
+        V::Json(value) => crate::view::json_field(value, "type")
+            .and_then(|field| field.as_str())
+            .unwrap_or(""),
+        _ => ty(n),
+    };
+    NodeKind::from_name(name)
 }
 
 /// Whether `a` and `b` have one type; two unknown types compare by name.
