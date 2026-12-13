@@ -97,7 +97,7 @@ impl BulletListOptions {
 #[non_exhaustive]
 pub struct OrderedListOptions {
     /// The first number; 1 by default, and a start of 1 is left out of the tree.
-    pub start: Option<u64>,
+    pub start: Option<i64>,
     /// `tight` by default.
     pub spacing: ListSpacing,
 }
@@ -105,7 +105,7 @@ pub struct OrderedListOptions {
 impl OrderedListOptions {
     /// These options with `start`.
     #[must_use]
-    pub fn start(mut self, start: u64) -> Self {
+    pub fn start(mut self, start: i64) -> Self {
         self.start = Some(start);
         self
     }
@@ -256,10 +256,7 @@ pub fn ordered_list(items: impl IntoIterator<Item = Node>, options: OrderedListO
         kind: "ordered".to_owned(),
         style: Some("1".to_owned()),
         delimiter: Some(".".to_owned()),
-        start: options
-            .start
-            .filter(|&start| start != 1)
-            .map(|start| i64::try_from(start).unwrap_or(i64::MAX)),
+        start: options.start.filter(|&start| start != 1),
         ..Marker::default()
     };
     list(items, marker, options.spacing)

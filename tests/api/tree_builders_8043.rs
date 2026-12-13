@@ -81,7 +81,7 @@ fn build(call: &Value) -> Node {
         ),
         "orderedList" => {
             let mut built = OrderedListOptions::default().spacing(spacing(&options));
-            if let Some(start) = options["start"].as_u64() {
+            if let Some(start) = options["start"].as_i64() {
                 built = built.start(start);
             }
             api::ordered_list(nodes(&args[0]), built)
