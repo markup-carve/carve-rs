@@ -1,11 +1,11 @@
 //! The bounded C2-W-088 group procedure with document-wide parse accounting.
 
 use super::check::Check;
-use super::node::{N, children, id, text};
+use super::node::{N, children, id, span, text};
 use super::state::Writer;
 use super::{
     GroupCertificate, GroupReads, Round, SavedGroup, blocks, compare_group, escape_kinds,
-    group_end, group_source, reads_as, refuse_repair, report_unread, reset_lines,
+    group_end, group_source, pairs, reads_as, refuse_repair, report_unread, reset_lines,
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -386,6 +386,9 @@ impl<'t> StageB<'_, 't, '_> {
         if kind_rescue_now_or_later(self.w, at, &mut self.round, bulk, seed) {
             return;
         }
+        if self.pair_rescue(&fallback) {
+            return;
+        }
         report_losses(
             self.w,
             self.group,
@@ -395,6 +398,58 @@ impl<'t> StageB<'_, 't, '_> {
             self.round.last,
             losses,
         );
+    }
+
+    /// Combine a pair opener with the repairs the failed fallback parse
+    /// requested, then keep the candidate only when it reads back.
+    fn pair_rescue(&mut self, fallback: &Check<'t>) -> bool {
+        // A root paragraph can keep authored quote markers as literal text.
+        // Only container blocks need the pair repair after marker rewriting.
+        if self.group.len() == 1
+            && self
+                .group
+                .first()
+                .is_some_and(|node| kind(node) == NodeKind::Paragraph)
+        {
+            return false;
+        }
+        let asked = pairs::asked(self.w, self.group);
+        if asked.is_empty() {
+            return false;
+        }
+        let saved = SavedGroup::new(self.w, self.group);
+        let losses = self.w.sp.losses.len();
+        for (node, at) in asked.iter().chain(&fallback.escapes) {
+            self.w.add_escape(*node, *at);
+        }
+        let mut scanned = HashSet::new();
+        for (node, _) in &asked {
+            if !scanned.insert(id(*node)) {
+                continue;
+            }
+            let source = text(*node);
+            for at in authored_backticks(self.w, *node) {
+                self.w.add_escape(*node, at);
+            }
+            for (at, _) in source.match_indices('`') {
+                if source
+                    .as_bytes()
+                    .get(at.wrapping_sub(1))
+                    .is_some_and(|&byte| pairs::is_mark_byte(byte))
+                {
+                    self.w.add_escape(*node, at);
+                }
+            }
+        }
+        self.write();
+        if self.may_parse() {
+            let _ = self.compare();
+            if self.round.equal {
+                return true;
+            }
+        }
+        saved.restore(self.w, losses, self.group);
+        false
     }
 
     fn apply_fallback(&mut self, verified: &Check<'t>, choices: &Choices<'t>) {
@@ -646,6 +701,43 @@ fn collect_before_pairs<'t>(node: N<'t>, out: &mut Vec<(N<'t>, NodeKind)>) {
             }
         }
     });
+}
+
+/// Preserve the escaped backticks of a text node whose authored span is still available.
+fn authored_backticks(w: &Writer<'_>, node: N<'_>) -> Vec<usize> {
+    let Some((from, to)) = span(node) else {
+        return Vec::new();
+    };
+    let Some(raw) = w
+        .authored
+        .as_deref()
+        .and_then(|source| source.get(from..to))
+    else {
+        return Vec::new();
+    };
+    let positions: Vec<_> = text(node).match_indices('`').map(|(at, _)| at).collect();
+    let escaped: Vec<_> = raw
+        .match_indices('`')
+        .map(|(at, _)| {
+            raw.as_bytes()
+                .get(..at)
+                .unwrap_or_default()
+                .iter()
+                .rev()
+                .take_while(|&&ch| ch == b'\\')
+                .count()
+                % 2
+                == 1
+        })
+        .collect();
+    if positions.len() != escaped.len() {
+        return Vec::new();
+    }
+    positions
+        .into_iter()
+        .zip(escaped)
+        .filter_map(|(at, escaped)| escaped.then_some(at))
+        .collect()
 }
 
 fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
