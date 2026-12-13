@@ -127,3 +127,4 @@
 5929: changelog and exemption bookkeeping only; no separate release change to list.
 5930: exemption bookkeeping only; records the changelog PRs omitted from release notes.
 5932: changelog-only catch-up for merges after #5929; no separate release change to list.
+5931: recovers the retry cost of #5926 in this unreleased window; #5926 covers the output, and no release shipped the slower path.
