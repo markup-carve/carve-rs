@@ -13,7 +13,18 @@ which the published crate does not carry.
 
 ### Improvements
 
-- `carve COMMAND --help` says what the command and each of its flags do, shows the short form next to the long one and no longer prints `switch` as a value (carve#8147).
+- `carve COMMAND --help` says what the command and each of its flags do, shows the short form next to the long one and no longer prints `switch` as a value (carve#8147, #5911).
+- JSON node-kind lookup and parser diagnostics do less repeated lookup work (#5902, #5903).
+
+### Fixes
+
+- HTML import locates foster-parented elements, keeps the range of an element whose head text pops it, and preserves CDATA text source spans (#5887, #5894, #5900).
+- Extension-rendered footnote slots keep their marks, and render diffs compare the result after structural transforms (#5889, #5912).
+- Djot import keeps lazy quote content after nested quoted fences (#5891, #5913).
+- Capped inline note retries keep their closing spans and the final note after an image; nested same-label GFM notes keep their text (#5891, #5904, #5918, #5926).
+- GFM import reports losses for escaped angle email links and links flattened inside image descriptions, preserves escaped brackets in footnote labels, and recognizes email and `www` links at their proper boundaries (#5905, #5906, #5915, #5920, #5921).
+- Markdown import and writer preserve definition-first list items, unclosed definition titles, and the shared import cases (#5922).
+- Writer repair keeps adjacent bracket kind escapes, multiline comments, tilde line-kind openers, and braced kind openers (#5914, #5916, #5919, #5923).
 
 ## [0.2.1] - 2026-12-12
 
