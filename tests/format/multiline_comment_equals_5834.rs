@@ -31,3 +31,28 @@ fn a_prior_paragraph_keeps_quote_markers_literal() {
         expected
     );
 }
+
+#[test]
+fn a_safe_trailing_backtick_keeps_its_spelling() {
+    let input = "> > {%\n> >  %}`\n> > >`\\=\\`\\`}\\`}=\\`x\\``\n";
+    let carve = Carve::new();
+    assert_eq!(
+        carve
+            .format(input, &FormatOptions::default())
+            .expect("fmt succeeds"),
+        input
+    );
+}
+
+#[test]
+fn repair_preserves_a_later_escaped_tick() {
+    let input = "> > {%\n%}`\n> >`=\\`\\`}\\`}=`x\\``";
+    let expected = "> > {%\n> >  %}`\n> > >`\\=\\`\\`}\\`}=\\`x\\``\n";
+    let carve = Carve::new();
+    assert_eq!(
+        carve
+            .format(input, &FormatOptions::default())
+            .expect("fmt succeeds"),
+        expected
+    );
+}

@@ -1,7 +1,7 @@
 //! The bounded C2-W-088 group procedure with document-wide parse accounting.
 
 use super::check::Check;
-use super::node::{N, children, id, text};
+use super::node::{N, children, id, span, text};
 use super::state::Writer;
 use super::{
     GroupCertificate, GroupReads, Round, SavedGroup, blocks, compare_group, escape_kinds,
@@ -427,8 +427,14 @@ impl<'t> StageB<'_, 't, '_> {
             if !scanned.insert(id(*node)) {
                 continue;
             }
-            for (at, _) in text(*node).match_indices('`') {
+            let source = text(*node);
+            for at in authored_backticks(self.w, *node) {
                 self.w.add_escape(*node, at);
+            }
+            for (at, _) in source.match_indices('`') {
+                if at > 0 && pairs::is_mark_byte(source.as_bytes()[at - 1]) {
+                    self.w.add_escape(*node, at);
+                }
             }
         }
         self.write();
@@ -691,6 +697,41 @@ fn collect_before_pairs<'t>(node: N<'t>, out: &mut Vec<(N<'t>, NodeKind)>) {
             }
         }
     });
+}
+
+/// Preserve the escaped backticks of a text node whose authored span is still available.
+fn authored_backticks(w: &Writer<'_>, node: N<'_>) -> Vec<usize> {
+    let Some((from, to)) = span(node) else {
+        return Vec::new();
+    };
+    let Some(raw) = w
+        .authored
+        .as_deref()
+        .and_then(|source| source.get(from..to))
+    else {
+        return Vec::new();
+    };
+    let positions: Vec<_> = text(node).match_indices('`').map(|(at, _)| at).collect();
+    let escaped: Vec<_> = raw
+        .match_indices('`')
+        .map(|(at, _)| {
+            raw.as_bytes()[..at]
+                .iter()
+                .rev()
+                .take_while(|&&ch| ch == b'\\')
+                .count()
+                % 2
+                == 1
+        })
+        .collect();
+    if positions.len() != escaped.len() {
+        return Vec::new();
+    }
+    positions
+        .into_iter()
+        .zip(escaped)
+        .filter_map(|(at, escaped)| escaped.then_some(at))
+        .collect()
 }
 
 fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
