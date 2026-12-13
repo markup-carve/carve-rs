@@ -340,6 +340,7 @@ const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
     ("test-gfm-a33ffae3bf", "carve-rs#5575 hold retirement"),
     ("test-gfm-f84b587fc5", "carve-rs#5575 hold retirement"),
     ("test-gfm-fa3fb96a29", "carve-rs#5575 hold retirement"),
+    ("test-gfm-48429be288", "carve-rs#5563 hold retirement"),
     ("ticket-carve-7872", "carve#7872 rs expected-fail entry"),
     (
         "ticket-carve-7872-words",
