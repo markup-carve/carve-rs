@@ -288,7 +288,8 @@ pub(super) fn destination_text(url: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for (byte, ch) in value.char_indices() {
         match ch {
-            '\\' => out.push_str(if pipes { "%5C" } else { "\\" }),
+            // A backslash before punctuation would escape it, so it is escaped itself.
+            '\\' => out.push_str(if pipes { "%5C" } else { "\\\\" }),
             '|' => out.push_str("%7C"),
             ' ' => out.push_str("%20"),
             '\n' => out.push_str("%0A"),
