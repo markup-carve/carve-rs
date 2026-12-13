@@ -16,38 +16,36 @@ pub(super) fn escape_invalid_titles(input: &str) -> Option<String> {
     }
     let code = literal_block_lines(input);
     let mut output = String::with_capacity(input.len() + candidates.len());
-    let mut invalid_open = false;
-    let mut nested = 0;
+    // An invalid opener opens nothing: a closer belongs to the innermost valid directive,
+    // and one with none open after an invalid opener is text.
+    let mut seen_invalid = false;
+    let mut depth = 0usize;
     for (line, text) in input.split_inclusive('\n').enumerate() {
-        if let Some(offset) = candidates.get(line).copied().flatten()
-            && !code.get(line).copied().unwrap_or_default()
-        {
-            if invalid_open {
-                nested += 1;
+        let escape_at = if code.get(line).copied().unwrap_or_default() {
+            None
+        } else if let Some(offset) = candidates.get(line).copied().flatten() {
+            seen_invalid = true;
+            Some(offset)
+        } else if content_line(text).trim() == ":::" {
+            if depth > 0 {
+                depth -= 1;
+                None
+            } else {
+                seen_invalid.then(|| text.len() - content_line(text).len())
             }
-            invalid_open = true;
-            output.push_str(&text[..offset]);
-            output.push('\\');
-            output.push_str(&text[offset..]);
-        } else if invalid_open
-            && !code.get(line).copied().unwrap_or_default()
-            && content_line(text).trim() == ":::"
-        {
-            if nested > 0 {
-                nested -= 1;
-                output.push_str(text);
-                continue;
-            }
-            invalid_open = false;
-            let offset = text.len() - content_line(text).len();
-            output.push_str(&text[..offset]);
-            output.push('\\');
-            output.push_str(&text[offset..]);
         } else {
-            if invalid_open && named_opener(text) && !code.get(line).copied().unwrap_or_default() {
-                nested += 1;
+            if named_opener(text) {
+                depth += 1;
             }
-            output.push_str(text);
+            None
+        };
+        match escape_at {
+            Some(offset) => {
+                output.push_str(&text[..offset]);
+                output.push('\\');
+                output.push_str(&text[offset..]);
+            }
+            None => output.push_str(text),
         }
     }
     Some(output)
@@ -375,7 +373,11 @@ fn title_html(
             % 2
             == 1;
         let label = &title[open + 2..close];
-        if escaped || label.is_empty() || label.contains(['[', '\n', '\r']) {
+        if escaped
+            || label.is_empty()
+            || label.contains(['[', '\n', '\r'])
+            || in_code_span(title, open)
+        {
             continue;
         }
         let folded = super::label_fold(label);
@@ -402,6 +404,38 @@ fn title_html(
     };
     html.push_str(&super::escape(&tail));
     html
+}
+
+fn in_code_span(text: &str, at: usize) -> bool {
+    let bytes = text.as_bytes();
+    let run_end = |from: usize| from + bytes[from..].iter().take_while(|&&b| b == b'`').count();
+    let mut index = 0;
+    while index < at {
+        if bytes[index] != b'`' {
+            index += 1;
+            continue;
+        }
+        let end = run_end(index);
+        let width = end - index;
+        let mut probe = end;
+        let close = loop {
+            let Some(next) = bytes[probe..].iter().position(|&b| b == b'`') else {
+                break None;
+            };
+            let start = probe + next;
+            let stop = run_end(start);
+            if stop - start == width {
+                break Some(stop);
+            }
+            probe = stop;
+        };
+        match close {
+            Some(close) if at < close => return true,
+            Some(close) => index = close,
+            None => index = end,
+        }
+    }
+    false
 }
 
 fn append_title_reference(

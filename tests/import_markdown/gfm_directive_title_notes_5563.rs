@@ -109,3 +109,22 @@ fn markdown_titles_shield_invalid_openers_and_keep_link_calls() {
         assert_eq!(imported.source, expected, "{input:?}");
     }
 }
+
+#[test]
+fn an_invalid_title_opens_nothing_and_title_code_keeps_its_calls() {
+    for (input, expected) in [
+        (
+            ":::tip[Out]\n:::note[Bad\\[^A]]\nin\n:::\nafter\n:::\n\n[^A]: x\n",
+            "::: tip \"Out\"\n\\:::note[Bad\\[^A]]\nin\n:::\n\nafter\n\\:::\n\n[^A]: x\n",
+        ),
+        (
+            ":::note[Head `[^A]`]\nB\n:::\n\n[^A]: x\n",
+            "::: note \"Head \\`\\[^A]`\"\nB\n:::\n\n[^A]: x\n",
+        ),
+    ] {
+        let imported = Carve::new()
+            .import_document(input, &ImportOptions::new(ImportFormat::Gfm))
+            .unwrap();
+        assert_eq!(imported.source, expected, "{input:?}");
+    }
+}
