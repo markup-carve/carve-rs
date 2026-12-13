@@ -9,6 +9,22 @@ struct Boundaries {
     quote_depth: Vec<usize>,
 }
 
+fn hyphen_run(line: &str) -> usize {
+    let indent = line
+        .bytes()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .count();
+    if indent > 3 {
+        return 0;
+    }
+    let text = line.trim();
+    if text.bytes().all(|byte| byte == b'-') {
+        text.len()
+    } else {
+        0
+    }
+}
+
 fn boundaries<'a>(trees: &[&'a AstNode<'a>], lines: &Lines<'_>) -> Boundaries {
     let count = lines.starts.len() + 1;
     let mut starts = vec![false; count];
@@ -85,10 +101,9 @@ pub(super) fn setext_starts<'a>(
             .unwrap_or(lines.text.len());
         let line_text = lines.text.get(offset..end).unwrap_or_default();
         let container_blank = line_text.chars().all(|ch| ch == '>' || ch.is_whitespace());
-        let trimmed = line_text.trim();
-        let thematic_opener = trimmed.len() >= 3 && trimmed.bytes().all(|byte| byte == b'-');
-        let short_hyphen =
-            (1..=2).contains(&trimmed.len()) && trimmed.bytes().all(|byte| byte == b'-');
+        let run = hyphen_run(line_text);
+        let thematic_opener = run >= 3;
+        let short_hyphen = (1..=2).contains(&run);
         let depth = boundary.quote_depth.get(line).copied().unwrap_or_default();
         if boundary.ends.get(index).copied().unwrap_or_default()
             || boundary.starts.get(line).copied().unwrap_or_default()
@@ -123,8 +138,8 @@ fn setext_text_start(lines: &Lines<'_>, start: usize, end: usize) -> usize {
                 .copied()
                 .unwrap_or(0);
             let finish = lines.starts.get(line).copied().unwrap_or(lines.text.len());
-            let trimmed = lines.text.get(begin..finish).unwrap_or_default().trim();
-            trimmed.len() < 3 || !trimmed.bytes().all(|byte| byte == b'-')
+            let source = lines.text.get(begin..finish).unwrap_or_default();
+            hyphen_run(source) < 3
         })
         .unwrap_or(start)
 }

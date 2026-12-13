@@ -76,6 +76,8 @@ fn setext_below_reference_definitions_uses_micromark_token_start() {
         ("[x]: /u\n[^n]:\n    heading\n    ===\n\n[^n]", 3),
         ("[x]: /u\n-\nfoo\n===", 2),
         ("[x]: /u\n--\nfoo\n===", 2),
+        ("[x]: /u\n    ---\nfoo\n===", 1),
+        ("[x]: /u\n  ---\nfoo\n===", 3),
     ];
     for (input, line) in cases {
         check_setext_line(input, line);
