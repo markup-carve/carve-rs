@@ -1,0 +1,147 @@
+//! Source line recovery for GFM setext assessments.
+
+use super::{Lines, block_kind};
+use comrak::nodes::{AstNode, NodeValue};
+
+struct Boundaries {
+    starts: Vec<bool>,
+    ends: Vec<bool>,
+    quote_depth: Vec<usize>,
+}
+
+fn boundaries<'a>(trees: &[&'a AstNode<'a>], lines: &Lines<'_>) -> Boundaries {
+    let count = lines.starts.len() + 1;
+    let mut starts = vec![false; count];
+    let mut ends = vec![false; count];
+    let mut quote_delta = vec![0isize; count + 1];
+    for node in trees.iter().flat_map(|tree| tree.descendants()) {
+        let data = node.data.borrow();
+        let start = data.sourcepos.start.line;
+        let end = data.sourcepos.end.line;
+        if matches!(data.value, NodeValue::BlockQuote) {
+            if let Some(slot) = quote_delta.get_mut(start) {
+                *slot += 1;
+            }
+            if let Some(slot) = quote_delta.get_mut(end + 1) {
+                *slot -= 1;
+            }
+        }
+        if matches!(
+            data.value,
+            NodeValue::Item(_)
+                | NodeValue::BlockQuote
+                | NodeValue::ThematicBreak(_)
+                | NodeValue::FootnoteDefinition(_)
+        ) && let Some(slot) = starts.get_mut(start)
+        {
+            *slot = true;
+        }
+        if (block_kind(&data.value, lines.math_fence).is_some()
+            || matches!(
+                data.value,
+                NodeValue::Item(_) | NodeValue::FootnoteDefinition(_)
+            ))
+            && let Some(slot) = ends.get_mut(end)
+        {
+            *slot = true;
+        }
+    }
+    let mut depth = 0isize;
+    let quote_depth = quote_delta
+        .into_iter()
+        .map(|delta| {
+            depth += delta;
+            usize::try_from(depth).unwrap_or_default()
+        })
+        .collect();
+    Boundaries {
+        starts,
+        ends,
+        quote_depth,
+    }
+}
+
+/// Micromark starts a setext token at a reference definition immediately before
+/// its heading text. Comrak starts the heading at the first text line instead.
+pub(super) fn setext_starts<'a>(
+    trees: &[&'a AstNode<'a>],
+    lines: &Lines<'_>,
+    definitions: &[(usize, usize, String)],
+) -> Vec<Option<usize>> {
+    if definitions.is_empty() {
+        return Vec::new();
+    }
+    let boundary = boundaries(trees, lines);
+    let mut starts = Vec::with_capacity(lines.starts.len());
+    let mut definitions = definitions.iter().peekable();
+    let mut first = None;
+    let mut first_depth = None;
+    for (index, &offset) in lines.starts.iter().enumerate() {
+        let line = index + 1;
+        let end = lines
+            .starts
+            .get(index + 1)
+            .copied()
+            .unwrap_or(lines.text.len());
+        let line_text = lines.text.get(offset..end).unwrap_or_default();
+        let container_blank = line_text.chars().all(|ch| ch == '>' || ch.is_whitespace());
+        let trimmed = line_text.trim();
+        let thematic_opener = trimmed.len() >= 3 && trimmed.bytes().all(|byte| byte == b'-');
+        let short_hyphen =
+            (1..=2).contains(&trimmed.len()) && trimmed.bytes().all(|byte| byte == b'-');
+        let depth = boundary.quote_depth.get(line).copied().unwrap_or_default();
+        if boundary.ends.get(index).copied().unwrap_or_default()
+            || boundary.starts.get(line).copied().unwrap_or_default()
+            || thematic_opener
+            || short_hyphen
+            || container_blank
+            || first_depth.is_some_and(|previous| previous != depth)
+        {
+            first = None;
+            first_depth = None;
+        }
+        while definitions.peek().is_some_and(|(at, _, _)| *at < line) {
+            definitions.next();
+        }
+        if let Some((at, _, _)) = definitions.peek()
+            && *at == line
+        {
+            first.get_or_insert(*at);
+            first_depth.get_or_insert(depth);
+        }
+        starts.push(first);
+    }
+    starts
+}
+
+fn setext_text_start(lines: &Lines<'_>, start: usize, end: usize) -> usize {
+    (start..end)
+        .find(|&line| {
+            let begin = lines
+                .starts
+                .get(line.saturating_sub(1))
+                .copied()
+                .unwrap_or(0);
+            let finish = lines.starts.get(line).copied().unwrap_or(lines.text.len());
+            let trimmed = lines.text.get(begin..finish).unwrap_or_default().trim();
+            trimmed.len() < 3 || !trimmed.bytes().all(|byte| byte == b'-')
+        })
+        .unwrap_or(start)
+}
+
+pub(super) fn assessed_line(
+    kind: &str,
+    start: usize,
+    end: usize,
+    lines: &Lines<'_>,
+    setext_starts: &[Option<usize>],
+) -> usize {
+    if kind != "setextHeading" {
+        return start;
+    }
+    let text_start = setext_text_start(lines, start, end);
+    setext_starts
+        .get(text_start.saturating_sub(1))
+        .and_then(|line| *line)
+        .unwrap_or(text_start)
+}
