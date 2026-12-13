@@ -126,3 +126,4 @@
 5927: private Markdown export stages split into modules; export output is unchanged.
 5929: changelog and exemption bookkeeping only; no separate release change to list.
 5930: exemption bookkeeping only; records the changelog PRs omitted from release notes.
+5932: changelog-only catch-up for merges after #5929; no separate release change to list.
