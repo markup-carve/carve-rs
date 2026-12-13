@@ -1,4 +1,4 @@
-//! Losses whose existence depends on the final BBCode tag ancestry.
+//! Losses whose existence depends on the final `BBCode` tag ancestry.
 
 use super::{Item, Tag, is_block, loss};
 use crate::api::{ByteRange, Entry};
