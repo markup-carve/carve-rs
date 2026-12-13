@@ -30,6 +30,7 @@ mod djot_words;
 mod dollar_math;
 mod enclosing;
 mod escaped_note_brackets;
+pub(crate) mod fence_meta;
 mod gfm_directives;
 mod lazy_html;
 mod list_cap;
@@ -173,6 +174,10 @@ pub(crate) struct Sink {
     body_line: usize,
     /// The 1-based input lines where a raw span lost line-end whitespace (carve#2804).
     pub(crate) trimmed_raw_lines: Vec<usize>,
+    /// The 1-based input lines of fence openers whose info string holds more than the language (carve#7851).
+    pub(crate) fence_meta_lines: Vec<usize>,
+    /// The input lines before the body, with CR, CRLF and LF line ends counted alike.
+    fence_line_base: usize,
     /// The construct assessments of a GFM import (carve#7059).
     pub(crate) assessments: Vec<assess::Assessed>,
     /// Dollar math is read, with the 0.1 rules (carve#7155).
