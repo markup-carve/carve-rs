@@ -1,11 +1,11 @@
 //! `fencedRender` and its diagram presets (carve-js#5068).
 
 use super::{
-    Bundle, Claim, Form, Made, Matcher, Parts, authored, bare_fallback, classes, declaration,
-    fence_source, key_values, moved_fallback, payload_text, typed, typed_payload, with_attrs,
+    Bundle, Claim, Form, Made, Matcher, bare_fallback, declaration, fence_source, moved_fallback,
 };
-use crate::api::extension::{ArenaRenderer, JsonRenderer};
-use crate::api::{Channel, Error, Extension, RenderContext};
+use crate::api::extension::ArenaRenderer;
+use crate::api::{Attribute, Channel, Element, Error, Extension, Output, RenderContext};
+use crate::ast::owned::Node;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -147,96 +147,68 @@ struct Look {
 }
 
 impl Look {
-    /// The css class ahead of the author's classes; `role="img"` never
-    /// without a name, the author's own winning.
-    fn attributes(&self, node: &Value, cx: &RenderContext<'_>) -> String {
-        let attrs = node.get("attrs");
-        let authored_name = authored(attrs, "aria-label") || authored(attrs, "aria-labelledby");
-        let write_name = !self.label.is_empty() && !authored_name;
-        let write_role = !authored(attrs, "role") && (authored_name || !self.label.is_empty());
-        let mut kv = key_values(attrs);
-        if write_role {
-            kv.push(json!(["role", "img"]));
-        }
-        if write_name {
-            kv.push(json!(["aria-label", self.label]));
-        }
-        let mut cls = vec![Value::from(self.css_class.as_str())];
-        cls.extend(classes(attrs));
-        let title = node.pointer("/source/title").and_then(Value::as_str);
-        match title.filter(|_| !authored(attrs, "title")) {
-            Some(title) => {
-                kv.insert(0, json!(["title", ""]));
-                with_title(&cx.attributes_json(&with_attrs(node, cls, kv)), title)
-            }
-            None => cx.attributes_json(&with_attrs(node, cls, kv)),
-        }
-    }
-
-    /// [`Look::attributes`] of a typed node.
-    fn typed_attributes(
-        &self,
-        node: &crate::ast::BlockExtension<'_>,
-        cx: &RenderContext<'_>,
-    ) -> String {
-        let parts = Parts::of(node.attrs);
-        let authored_name = parts.authored("aria-label") || parts.authored("aria-labelledby");
-        let write_name = !self.label.is_empty() && !authored_name;
-        let write_role = !parts.authored("role") && (authored_name || !self.label.is_empty());
-        let title = node
+    fn attributes(&self, node: &Node, cx: &RenderContext<'_>) -> Vec<Attribute> {
+        let authored = |key| node.attrs().and_then(|attrs| attrs.get(key)).is_some();
+        let authored_name = authored("aria-label") || authored("aria-labelledby");
+        let mut attributes =
+            super::apparatus::output_attrs(node, cx, &[self.css_class.as_str()], &[]);
+        let Node::BlockExtension(extension) = node else {
+            return attributes;
+        };
+        if let Some(title) = extension
             .source
-            .and_then(|s| s.title)
-            .filter(|_| !parts.authored("title"));
-        let mut parts = parts.with_classes(&[self.css_class.as_str()]);
-        if title.is_some() {
-            parts.key_values.insert(0, ("title", ""));
+            .as_ref()
+            .and_then(|source| source.title.as_deref())
+            .filter(|_| !authored("title"))
+        {
+            let first_key =
+                usize::from(attributes.first().is_some_and(|attr| attr.name == "id")) + 1;
+            attributes.insert(first_key, Attribute::new("title", title));
         }
-        if write_role {
-            parts.key_values.push(("role", "img"));
+        let source_line = attributes
+            .iter()
+            .position(|attr| attr.name == "data-source-line")
+            .unwrap_or(attributes.len());
+        if !authored("role") && (authored_name || !self.label.is_empty()) {
+            attributes.insert(source_line, Attribute::new("role", "img"));
         }
-        if write_name {
-            parts.key_values.push(("aria-label", self.label.as_str()));
+        if !self.label.is_empty() && !authored_name {
+            let source_line = attributes
+                .iter()
+                .position(|attr| attr.name == "data-source-line")
+                .unwrap_or(attributes.len());
+            attributes.insert(source_line, Attribute::new("aria-label", &self.label));
         }
-        let html = cx.write_parts(&parts, node.pos.as_ref());
-        match title {
-            Some(title) => with_title(&html, title),
-            None => html,
+        attributes
+    }
+
+    fn figure(&self, body: Output, cx: &RenderContext<'_>) -> Output {
+        match self.figure.as_ref().filter(|_| !cx.captioned()) {
+            Some(class) => Element::new("figure")
+                .with_attribute("class", class)
+                .with_child(body)
+                .into(),
+            None => body,
         }
     }
 
-    fn interactive(&self, payload: &str, attributes: &str, cx: &RenderContext<'_>) -> String {
-        let source = fence_source(payload);
+    fn interactive(&self, node: &Node, cx: &RenderContext<'_>) -> Output {
+        let source = fence_source(payload(node));
         let body = match self.mode {
-            ContentMode::Json => format!(
+            ContentMode::Json => Output::raw(format!(
                 r#"<script type="application/json">{}</script>"#,
                 guard_script(source)
-            ),
-            // `>` stays so arrow syntax reaches the client library as written.
-            ContentMode::Text => source.replace('&', "&amp;").replace('<', "&lt;"),
+            )),
+            ContentMode::Text => Output::raw(source.replace('&', "&amp;").replace('<', "&lt;")),
         };
-        let tag = self.tag.name();
-        self.figure(format!("<{tag}{attributes}>{body}</{tag}>"), cx)
+        self.figure(
+            Element::new(self.tag.name())
+                .with_attributes(self.attributes(node, cx))
+                .with_child(body)
+                .into(),
+            cx,
+        )
     }
-
-    fn figure(&self, html: String, cx: &RenderContext<'_>) -> String {
-        match self.figure.as_ref().filter(|_| !cx.captioned) {
-            Some(class) => format!(
-                r#"<figure class="{}">{html}</figure>"#,
-                crate::api::extension::escape_attribute(class)
-            ),
-            None => html,
-        }
-    }
-}
-
-/// The quoted fence title is plain text, not an authored key for URL
-/// filtering: the host places an empty `title`, then its escaped value fills it.
-fn with_title(html: &str, title: &str) -> String {
-    let filled = format!(
-        r#" title="{}""#,
-        crate::api::extension::escape_attribute(title)
-    );
-    html.replacen(r#" title="""#, &filled, 1)
 }
 
 /// `</` would close the script early, and `<!--` followed by `<script` would
@@ -247,58 +219,57 @@ fn guard_script(source: &str) -> String {
 
 struct Interactive(Arc<Look>);
 
-impl JsonRenderer for Interactive {
-    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let look = &self.0;
-        Ok(look.interactive(payload_text(node), &look.attributes(node, cx), cx))
-    }
+fn payload(node: &Node) -> &str {
+    let Node::BlockExtension(extension) = node else {
+        return "";
+    };
+    extension
+        .payload
+        .as_ref()
+        .and_then(|parts| parts.first())
+        .and_then(|part| part.value.as_str())
+        .unwrap_or("")
+}
 
-    fn render_typed(
+impl ArenaRenderer for Interactive {
+    fn render_arena(
         &self,
         node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
         cx: &RenderContext<'_>,
-    ) -> Option<Result<String, Error>> {
-        let node = typed(node)?;
-        let look = &self.0;
-        Some(Ok(look.interactive(
-            typed_payload(node),
-            &look.typed_attributes(node, cx),
-            cx,
-        )))
+    ) -> Result<Output, Error> {
+        self.render_owned(&origin.node(node), cx)
+    }
+
+    fn render_owned(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        Ok(self.0.interactive(node, cx))
     }
 }
 
 struct BuildTime(Arc<Look>, DiagramBuilder);
 
-impl JsonRenderer for BuildTime {
-    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let look = &self.0;
-        let built = self.1.call(&DiagramRequest {
-            source: fence_source(payload_text(node)),
-        })?;
-        Ok(look.figure(
-            format!("<div{}>{built}</div>", look.attributes(node, cx)),
-            cx,
-        ))
-    }
-
-    fn render_typed(
+impl ArenaRenderer for BuildTime {
+    fn render_arena(
         &self,
         node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
         cx: &RenderContext<'_>,
-    ) -> Option<Result<String, Error>> {
-        let node = typed(node)?;
+    ) -> Result<Output, Error> {
+        self.render_owned(&origin.node(node), cx)
+    }
+
+    fn render_owned(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
         let look = &self.0;
-        let built = match self.1.call(&DiagramRequest {
-            source: fence_source(typed_payload(node)),
-        }) {
-            Ok(built) => built,
-            Err(e) => return Some(Err(e)),
-        };
-        Some(Ok(look.figure(
-            format!("<div{}>{built}</div>", look.typed_attributes(node, cx)),
+        let built = self.1.call(&DiagramRequest {
+            source: fence_source(payload(node)),
+        })?;
+        Ok(look.figure(
+            Element::new("div")
+                .with_attributes(look.attributes(node, cx))
+                .with_child(Output::raw(built))
+                .into(),
             cx,
-        )))
+        ))
     }
 }
 

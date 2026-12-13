@@ -1288,12 +1288,6 @@ pub(crate) fn fence_source(value: &str) -> &str {
     value.strip_suffix('\n').unwrap_or(value)
 }
 
-pub(crate) fn payload_text(node: &Value) -> &str {
-    node.pointer("/payload/0/value")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-}
-
 /// The attribute parts of an extension element, read from the typed node.
 pub(crate) struct Parts<'n> {
     pub(crate) id: Option<&'n str>,
@@ -1334,12 +1328,4 @@ pub(crate) fn typed<'n, 'a>(
         crate::ast::Node::BlockExtension(e) => Some(&**e),
         _ => None,
     }
-}
-
-/// [`payload_text`] of a typed node.
-pub(crate) fn typed_payload<'a>(node: &crate::ast::BlockExtension<'a>) -> &'a str {
-    node.payload
-        .and_then(<[_]>::first)
-        .and_then(|p| p.value.as_str())
-        .unwrap_or("")
 }

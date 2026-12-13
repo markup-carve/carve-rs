@@ -448,7 +448,7 @@ impl List {
         };
         let (number, text) = item(&first.value)?;
         let mut rest = line.to_vec();
-        let Node::Text(first) = &mut rest[0] else {
+        let Some(Node::Text(first)) = rest.first_mut() else {
             return None;
         };
         first.value = text.to_string().into();
