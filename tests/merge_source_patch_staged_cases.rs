@@ -297,7 +297,7 @@ fn keep_layout_keeps_ours_and_falls_back_with_one_line() {
     );
     assert_eq!(kept.status.code(), Some(0));
     assert_eq!(kept.stdout, ours.as_bytes());
-    assert!(kept.stderr.is_empty());
+    assert_eq!(String::from_utf8_lossy(&kept.stderr), "");
     let files = [
         ("h.crv", "# H\n\n> q\n\na\n"),
         ("t.crv", "---\n\n> q\n\na\n"),
