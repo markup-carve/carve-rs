@@ -8,7 +8,7 @@ use finl_unicode::categories::CharacterCategories;
 use std::collections::HashMap;
 
 pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read: &str) {
-    if !read.contains("www.") {
+    if !read.as_bytes().windows(4).any(is_www) {
         return;
     }
     let starts: Vec<usize> = std::iter::once(0)
@@ -23,7 +23,7 @@ pub(super) fn link<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read
     let nodes: Vec<_> = enclosing(root, is_media)
         .filter(|(node, media)| {
             media.is_none()
-                && matches!(&node.data.borrow().value, NodeValue::Text(t) if t.contains("www."))
+                && matches!(&node.data.borrow().value, NodeValue::Text(t) if t.as_bytes().windows(4).any(is_www))
         })
         .map(|(node, _)| node)
         .collect();
@@ -204,7 +204,7 @@ fn spans(
     let mut from = 0;
     while let Some(at) = read
         .get(start + from..start + len)
-        .and_then(|t| t.find("www."))
+        .and_then(|t| t.as_bytes().windows(4).position(is_www))
     {
         let i = from + at;
         from = i + 4;
@@ -214,6 +214,10 @@ fn spans(
         }
     }
     found
+}
+
+fn is_www(bytes: &[u8]) -> bool {
+    bytes.eq_ignore_ascii_case(b"www.")
 }
 
 /// A text node whose source is `read[start..start + len]`; `last` when no
@@ -242,7 +246,7 @@ impl Node<'_> {
         let host_start = at + 4;
         let (host, second_label) = host(read.get(host_start..)?);
         let bare = self.bare(host, host_start)?;
-        if second_label || !bare && host.contains('_') {
+        if second_label && read.get(at..at + 4) == Some("www.") || !bare && host.contains('_') {
             return None;
         }
         let extent = read[at..]
@@ -267,6 +271,16 @@ impl Node<'_> {
     /// as the domain; `None` where micromark links nothing. It refuses an
     /// empty host only where the block ends right after `www.`.
     fn bare(&self, host: &str, host_start: usize) -> Option<bool> {
+        if host.is_empty()
+            && self.read.as_bytes().get(host_start) == Some(&b'\\')
+            && self
+                .read
+                .as_bytes()
+                .get(host_start + 1)
+                .is_some_and(u8::is_ascii_punctuation)
+        {
+            return Some(false);
+        }
         if !host.bytes().all(|b| b == b'_') {
             return Some(false);
         }
