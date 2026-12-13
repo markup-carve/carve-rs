@@ -209,7 +209,39 @@ struct Run<'a> {
     /// An address may start at the run's start, or end at its end.
     open_before: bool,
     open_after: bool,
-    escape_boundary: bool,
+}
+
+impl Run<'_> {
+    fn scan(&self, source: &Source<'_>) -> Vec<u8> {
+        let mut scan = Vec::with_capacity(self.text.len());
+        let mut last_at = None;
+        let mut brackets = 0usize;
+        let raw_at = self
+            .text
+            .bytes()
+            .zip(&self.bytes)
+            .any(|(byte, &(from, _))| byte == b'@' && source.byte(from) == Some(b'@'));
+        let plain_plus = raw_at && self.atoms.iter().all(|atom| !atom.link);
+        for (byte, &range) in self.text.bytes().zip(&self.bytes) {
+            let mut scanned = source.scanned(byte, range);
+            if scanned == PLUS && plain_plus {
+                scanned = b'+';
+            }
+            if escape_ends_address(self, source, range, last_at, &scan, brackets) {
+                scanned = REFERENCE;
+            }
+            if source.byte(range.0) == Some(b'[') {
+                brackets += 1;
+            } else if source.byte(range.0) == Some(b']') {
+                brackets = brackets.saturating_sub(1);
+            }
+            scan.push(scanned);
+            if scanned == b'@' {
+                last_at = Some(scan.len() - 1);
+            }
+        }
+        scan
+    }
 }
 
 #[derive(PartialEq, Eq, Clone, Copy)]
@@ -468,14 +500,12 @@ fn run<'a>(
     let after = source.byte(last.end());
     let open_before = !before.is_some_and(local) || marker(first.node.previous_sibling());
     let open_after = !after.is_some_and(domain) || marker(next);
-    let escape_boundary = emphasis(parent) || text.starts_with('_');
     Some(Run {
         atoms,
         text,
         bytes,
         open_before,
         open_after,
-        escape_boundary,
     })
 }
 
@@ -520,20 +550,7 @@ fn address_at(text: &[u8], at: usize) -> Option<(usize, usize)> {
 /// before it that no address character opens. A character reference or an
 /// escaped `+` ends an address, as carve-js reads them apart from the run.
 fn parts(run: &Run<'_>, source: &Source<'_>) -> Vec<Part> {
-    let mut scan = Vec::with_capacity(run.text.len());
-    let mut last_at = None;
-    for (byte, &range) in run.text.bytes().zip(&run.bytes) {
-        let mut scanned = source.scanned(byte, range);
-        // micromark ends a complete email literal before the next escape.
-        // Escapes within an unfinished address still join it.
-        if escape_ends_address(run, source, range, last_at, &scan) {
-            scanned = REFERENCE;
-        }
-        scan.push(scanned);
-        if scanned == b'@' {
-            last_at = Some(scan.len() - 1);
-        }
-    }
+    let scan = run.scan(source);
     let mut parts = Vec::new();
     let mut from = 0;
     let ats = scan.iter().enumerate().filter(|&(_, &b)| b == b'@');
@@ -568,8 +585,9 @@ fn escape_ends_address(
     range: (usize, usize),
     last_at: Option<usize>,
     scan: &[u8],
+    brackets: usize,
 ) -> bool {
-    run.escape_boundary
+    brackets == 0
         && source.byte(range.0) == Some(b'\\')
         && last_at.is_some_and(|at| {
             address_at(scan, at).is_some_and(|(start, end)| {
