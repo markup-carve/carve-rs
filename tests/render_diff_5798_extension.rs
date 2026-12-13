@@ -1,4 +1,4 @@
-use carve::api::extensions::{self, ListTableOptions};
+use carve::api::extensions::{self, ListTableOptions, SmartQuotesOptions};
 use carve::api::{
     self, Carve, Channel, Element, Error, Extension, ExtensionDeclaration, Output, ParseOptions,
     RenderContext, RenderOptions, Renderer, TreeReadOptions,
@@ -137,6 +137,203 @@ fn transformed_duplicate_equations_keep_distinct_numbers() {
 }
 
 struct PrependLead;
+
+struct DuplicateFirstCaptionedBlock;
+
+struct AppendAfterShiftedHeading;
+
+struct AppendAfterGermanQuote;
+
+fn has_open_quote(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => {
+            map.get("glyph").and_then(Value::as_str) == Some("„")
+                || map.values().any(has_open_quote)
+        }
+        Value::Array(values) => values.iter().any(has_open_quote),
+        _ => false,
+    }
+}
+
+impl api::DocumentTransform for AppendAfterGermanQuote {
+    fn transform(&self, view: api::Tree) -> Result<api::Tree, Error> {
+        let value: Value =
+            serde_json::from_str(&api::encode_tree(&view)).expect("resolved view encodes");
+        if has_open_quote(&value) {
+            api::parse("QUOTED\n", &ParseOptions::default())
+        } else {
+            Ok(view)
+        }
+    }
+}
+
+struct NoopTransform;
+
+impl api::DocumentTransform for NoopTransform {
+    fn transform(&self, view: api::Tree) -> Result<api::Tree, Error> {
+        Ok(view)
+    }
+}
+
+#[test]
+fn transformed_view_sees_locale_quotes_before_comparison() {
+    let mut host = Carve::new();
+    let mut quotes = SmartQuotesOptions::default();
+    quotes.locale = Some("de".into());
+    host.register(extensions::smart_quotes(quotes))
+        .expect("smart quotes register");
+    host.register_extension(
+        Extension::new(ExtensionDeclaration::new("ex.quote", "1"))
+            .with_transform(AppendAfterGermanQuote),
+    )
+    .expect("extension registers");
+    let before = positionless(&host, "P\n");
+    let after = positionless(&host, "\"Hi\"\n");
+    let mut opts = RenderOptions::default();
+    opts.smart_typography = true;
+    let whole = host.render_tree(&after, &opts).expect("whole tree renders");
+    let diff = host
+        .render_diff(&before, &after, &opts)
+        .expect("diff renders");
+    assert!(whole.contains("QUOTED"), "{whole}");
+    assert!(diff.contains("QUOTED"), "{diff}");
+}
+
+#[test]
+fn changed_note_heading_keeps_shift_when_whole_notes_render() {
+    let mut host = Carve::new();
+    host.register_extension(
+        Extension::new(ExtensionDeclaration::new("ex.noop", "1")).with_transform(NoopTransform),
+    )
+    .expect("extension registers");
+    let before = positionless(&host, "P\n");
+    let after = positionless(&host, "X[^n]\n\n[^n]: Note\n\n    # H\n");
+    let mut opts = RenderOptions::default();
+    opts.heading_shift = 1;
+    let whole = host.render_tree(&after, &opts).expect("whole tree renders");
+    let diff = host
+        .render_diff(&before, &after, &opts)
+        .expect("diff renders");
+    assert!(whole.contains("<h2 id=\"H\">H</h2>"), "{whole}");
+    assert!(diff.contains("<h2 id=\"H\">H</h2>"), "{diff}");
+}
+
+impl api::DocumentTransform for AppendAfterShiftedHeading {
+    fn transform(&self, view: api::Tree) -> Result<api::Tree, Error> {
+        let mut value: Value =
+            serde_json::from_str(&api::encode_tree(&view)).expect("resolved view encodes");
+        let children = value["children"].as_array_mut().expect("document children");
+        if children
+            .iter()
+            .any(|node| node["type"] == "heading" && node["level"] == 2)
+        {
+            let extra = api::parse("SHIFTED\n", &ParseOptions::default()).expect("extra parses");
+            let extra: Value =
+                serde_json::from_str(&api::encode_tree(&extra)).expect("extra encodes");
+            children.push(extra["children"][0].clone());
+        }
+        api::decode_tree(&value.to_string(), &TreeReadOptions::default())
+    }
+}
+
+#[test]
+fn transformed_view_sees_heading_shift_before_comparison() {
+    let mut host = Carve::new();
+    host.register_extension(
+        Extension::new(ExtensionDeclaration::new("ex.shift", "1"))
+            .with_transform(AppendAfterShiftedHeading),
+    )
+    .expect("extension registers");
+    let before = positionless(&host, "P\n");
+    let after = positionless(&host, "# H\n");
+    let mut opts = RenderOptions::default();
+    opts.heading_shift = 1;
+    let whole = host.render_tree(&after, &opts).expect("whole tree renders");
+    let diff = host
+        .render_diff(&before, &after, &opts)
+        .expect("diff renders");
+    assert!(whole.contains("SHIFTED"), "{whole}");
+    assert!(diff.contains("SHIFTED"), "{diff}");
+    assert!(diff.contains("<h2>H</h2>"), "{diff}");
+    assert!(!diff.contains("<h3>H</h3>"), "{diff}");
+}
+
+impl api::DocumentTransform for DuplicateFirstCaptionedBlock {
+    fn transform(&self, view: api::Tree) -> Result<api::Tree, Error> {
+        let mut value: Value =
+            serde_json::from_str(&api::encode_tree(&view)).expect("resolved view encodes");
+        let children = value["children"].as_array_mut().expect("document children");
+        if children
+            .first()
+            .and_then(|block| block.get("caption"))
+            .is_some()
+        {
+            children.insert(0, children[0].clone());
+        }
+        api::decode_tree(&value.to_string(), &TreeReadOptions::default())
+    }
+}
+
+#[test]
+fn structural_transform_is_compared_once_per_document() {
+    let mut host = Carve::new();
+    host.register_extension(
+        Extension::new(ExtensionDeclaration::new("ex.duplicate", "1"))
+            .with_transform(DuplicateFirstCaptionedBlock),
+    )
+    .expect("extension registers");
+    let before = positionless(&host, "P\n");
+    let after = positionless(&host, "$$`x`\n^ Equation #: Same\n");
+    let html = host
+        .render_diff(&before, &after, &RenderOptions::default())
+        .expect("diff renders");
+    assert_eq!(
+        html.matches("<ins class=\"carve-diff\">").count(),
+        2,
+        "{html}"
+    );
+    assert!(
+        html.contains("<figcaption>Equation 1: Same</figcaption>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<figcaption>Equation 2: Same</figcaption>"),
+        "{html}"
+    );
+}
+
+#[test]
+fn structural_transform_matches_manual_whole_tree_diff_for_variants() {
+    let mut host = Carve::new();
+    host.register_extension(
+        Extension::new(ExtensionDeclaration::new("ex.duplicate", "1"))
+            .with_transform(DuplicateFirstCaptionedBlock),
+    )
+    .expect("extension registers");
+    let opts = RenderOptions::default();
+    for caption in 0..20 {
+        for paragraph in 0..10 {
+            for trailing in 0..5 {
+                let before = positionless(&host, &format!("P{paragraph}\n"));
+                let source =
+                    format!("$$`x{caption}`\n^ Equation #: C{caption}\n\nTail {trailing}\n");
+                let after = positionless(&host, &source);
+                let transformed =
+                    api::DocumentTransform::transform(&DuplicateFirstCaptionedBlock, after.clone())
+                        .expect("manual transform succeeds");
+                let expected =
+                    api::render_diff(&before, &transformed, &opts).expect("manual diff renders");
+                let actual = host
+                    .render_diff(&before, &after, &opts)
+                    .expect("host diff renders");
+                assert_eq!(
+                    actual, expected,
+                    "caption={caption} paragraph={paragraph} trailing={trailing}"
+                );
+            }
+        }
+    }
+}
 
 impl api::DocumentTransform for PrependLead {
     fn transform(&self, view: api::Tree) -> Result<api::Tree, Error> {
