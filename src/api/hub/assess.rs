@@ -349,12 +349,29 @@ impl LostImageLink {
     }
 fn quote_depth(line: &str) -> usize {
     let mut rest = line.trim_start_matches([' ', '\t']);
+    while let Some(after) = super::super::gfm::list_marker(rest) {
+        rest = after.trim_start_matches([' ', '\t']);
+    }
     let mut depth = 0;
     while let Some(after) = rest.strip_prefix('>') {
         depth += 1;
         rest = after.trim_start_matches([' ', '\t']);
     }
     depth
+}
+
+fn block_end_lines<'a>(trees: &[&'a AstNode<'a>], lines: &Lines<'_>) -> Vec<bool> {
+    let mut ends = vec![false; lines.starts.len() + 1];
+    for node in trees.iter().flat_map(|tree| tree.descendants()) {
+        let data = node.data.borrow();
+        if (block_kind(&data.value, lines.math_fence).is_some()
+            || matches!(data.value, NodeValue::Item(_)))
+            && let Some(slot) = ends.get_mut(data.sourcepos.end.line)
+        {
+            *slot = true;
+        }
+    }
+    ends
 }
 
 /// Micromark starts a setext token at a reference definition immediately before
@@ -367,16 +384,7 @@ fn setext_starts<'a>(
     if definitions.is_empty() {
         return Vec::new();
     }
-    let mut block_ends = vec![false; lines.starts.len() + 1];
-    for node in trees.iter().flat_map(|tree| tree.descendants()) {
-        let data = node.data.borrow();
-        if block_kind(&data.value, lines.math_fence).is_some() {
-            let end = data.sourcepos.end.line;
-            if let Some(slot) = block_ends.get_mut(end) {
-                *slot = true;
-            }
-        }
-    }
+    let block_ends = block_end_lines(trees, lines);
     let mut starts = Vec::with_capacity(lines.starts.len());
     let mut definitions = definitions.iter().peekable();
     let mut first = None;
@@ -390,7 +398,10 @@ fn setext_starts<'a>(
             .unwrap_or(lines.text.len());
         let line_text = lines.text.get(offset..end).unwrap_or_default();
         let container_blank = line_text.chars().all(|ch| ch == '>' || ch.is_whitespace());
-        let depth = if matches!(line_text.as_bytes().first(), Some(b'>' | b' ' | b'\t')) {
+        let depth = if matches!(
+            line_text.as_bytes().first(),
+            Some(b'>' | b' ' | b'\t' | b'-' | b'+' | b'*' | b'0'..=b'9')
+        ) {
             quote_depth(line_text)
         } else {
             0
