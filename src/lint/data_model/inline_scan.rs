@@ -70,6 +70,9 @@ impl<'a> Records<'a> {
         if masks.is_empty() {
             return Cow::Borrowed(line.text);
         }
+        if let Some(text) = masked_on_boundaries(line.text, line.start, masks) {
+            return Cow::Owned(text);
+        }
         let mut bytes = line.text.as_bytes().to_vec();
         for &(from, to) in masks {
             let from = from.saturating_sub(line.start).min(bytes.len());
@@ -186,4 +189,30 @@ impl<'s> GluedRuns<'s> {
         }
         crate::lint::data_attrs::block_extent(self.source, at, self.end).map(|stop| (stop, false))
     }
+}
+
+/// The line with each mask filled with NUL bytes, built from slices when every mask edge falls on
+/// a character boundary; then no character is split and the lossy reading would change nothing.
+/// Masks must start in order, so a mask's part before `at` lies inside an earlier one.
+fn masked_on_boundaries(text: &str, base: usize, masks: &[(usize, usize)]) -> Option<String> {
+    if !masks.windows(2).all(|pair| pair[0].0 <= pair[1].0) {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for &(from, to) in masks {
+        let from = from.saturating_sub(base).min(text.len()).max(at);
+        let to = to.saturating_sub(base).min(text.len());
+        if from >= to {
+            continue;
+        }
+        if !text.is_char_boundary(from) || !text.is_char_boundary(to) {
+            return None;
+        }
+        out.push_str(&text[at..from]);
+        out.extend(std::iter::repeat_n('\0', to - from));
+        at = to;
+    }
+    out.push_str(&text[at..]);
+    Some(out)
 }
