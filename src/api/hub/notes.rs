@@ -63,6 +63,11 @@ pub(super) fn read_document<'a>(
     let pipes = reread::pipes::rewrite(input);
     let first = pipes.as_ref().map_or(input, |(text, _)| text.as_str());
     let mut root = comrak::parse_document(arena, first, options);
+    let same_note = gfm.then(|| nested_same_label_source(root, first)).flatten();
+    let first = same_note.as_deref().unwrap_or(first);
+    if same_note.is_some() {
+        root = comrak::parse_document(arena, first, options);
+    }
     let tilde = (options.extension.strikethrough && first.contains('~'))
         .then(|| tildes::reread(arena, root, first, options))
         .flatten()
@@ -111,7 +116,10 @@ pub(super) fn read_document<'a>(
     if let Some(mask) = mask {
         mask.restore(root);
     }
-    let mut text = second.or(tilde).or_else(|| pipes.map(|(text, _)| text));
+    let mut text = second
+        .or(tilde)
+        .or(same_note)
+        .or_else(|| pipes.map(|(text, _)| text));
     if let Some((_, key)) = isolate {
         reread::isolate::settle(root, key);
         text = text.map(|text| reread::isolate::restored(&text, key));
@@ -187,6 +195,89 @@ pub(super) fn cell_note<'a>(
 
 pub(super) fn label_fold(label: &str) -> String {
     super::super::gfm::case_fold(&label.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// Comrak leaves a note empty when its body starts with a definition of that
+/// same label. Blank the redundant markers at their authored offsets, then
+/// let the ordinary GFM parser read the body and its inline syntax.
+pub(super) fn nested_same_label_source(
+    root: comrak::nodes::Node<'_>,
+    input: &str,
+) -> Option<String> {
+    use comrak::nodes::NodeValue;
+    if !input.contains("[^") {
+        return None;
+    }
+    let lines: Vec<&str> = input.split('\n').collect();
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(input.match_indices('\n').map(|(at, _)| at + 1))
+        .collect();
+    let mut edits = Vec::new();
+    for node in root.descendants() {
+        let data = node.data.borrow();
+        let NodeValue::FootnoteDefinition(def) = &data.value else {
+            continue;
+        };
+        let line_at = data.sourcepos.start.line.saturating_sub(1);
+        let (Some(line), Some(&start)) = (lines.get(line_at), starts.get(line_at)) else {
+            continue;
+        };
+        let at = data.sourcepos.start.column.saturating_sub(1);
+        let Some((outer, after)) = note_marker(line, at) else {
+            continue;
+        };
+        let name = label_fold(&def.name);
+        if label_fold(outer) != name {
+            continue;
+        }
+        let mut at = after_space(line, after);
+        while let Some((inner, end)) = note_marker(line, at) {
+            if !valid_note_label(inner) || label_fold(inner) != name {
+                break;
+            }
+            edits.push((start + at, start + end));
+            at = after_space(line, end);
+        }
+    }
+    if edits.is_empty() {
+        return None;
+    }
+    let mut repaired = input.as_bytes().to_vec();
+    for (from, to) in edits {
+        repaired.get_mut(from..to)?.fill(b' ');
+    }
+    String::from_utf8(repaired).ok()
+}
+
+fn valid_note_label(label: &str) -> bool {
+    !label.is_empty()
+        && label
+            .chars()
+            .all(|ch| !ch.is_whitespace() && !ch.is_control())
+}
+
+fn after_space(line: &str, at: usize) -> usize {
+    at + line
+        .get(at..)
+        .unwrap_or("")
+        .bytes()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .count()
+}
+
+fn note_marker(line: &str, at: usize) -> Option<(&str, usize)> {
+    let rest = line.get(at..)?.strip_prefix("[^")?;
+    let mut escaped = false;
+    for (end, ch) in rest.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if ch == '\\' {
+            escaped = true;
+        } else if ch == ']' && rest.get(end + 1..)?.starts_with(':') {
+            return Some((rest.get(..end)?, at + 2 + end + 2));
+        }
+    }
+    None
 }
 
 /// The folded labels of the note definitions, which a table cell's reference
