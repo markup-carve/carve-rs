@@ -63,6 +63,11 @@ struct Definition {
     inline: bool,
 }
 
+pub(super) struct TitleLink {
+    pub(super) href: String,
+    pub(super) tooltip: Option<String>,
+}
+
 struct DefinitionScan {
     definitions: Vec<Definition>,
     assessed: Vec<(usize, usize, String)>,
@@ -71,6 +76,24 @@ struct DefinitionScan {
 }
 
 impl Evidence {
+    /// Reference destinations available to inline text in directive titles.
+    pub(super) fn title_links(&self) -> HashMap<String, TitleLink> {
+        let policy = crate::options::UrlPolicy::default();
+        self.definitions
+            .iter()
+            .filter(|definition| crate::html::url::allowed(&definition.href, &policy))
+            .map(|definition| {
+                (
+                    label_key(&unescape(&definition.key)),
+                    TitleLink {
+                        href: definition.href.clone(),
+                        tooltip: definition.tooltip.clone(),
+                    },
+                )
+            })
+            .collect()
+    }
+
     /// The sources of the allowed reference definitions, first of each label.
     pub(super) fn definition_sources(&self) -> Vec<String> {
         let policy = crate::options::UrlPolicy::default();
@@ -1000,7 +1023,7 @@ fn spellable_key(key: &str) -> String {
     out
 }
 
-fn unescape(value: &str) -> String {
+pub(super) fn unescape(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut chars = value.chars();
     while let Some(c) = chars.next() {

@@ -1,6 +1,89 @@
 //! Carry GFM container directive names and attributes through comrak's HTML.
 
 use comrak::nodes::{AstNode, NodeHtmlBlock, NodeValue};
+use std::collections::HashMap;
+
+use super::super::gfm::TitleLink;
+
+/// Keep an invalid title opener as Markdown text even when another line enables directives.
+pub(super) fn escape_invalid_titles(input: &str) -> Option<String> {
+    if !input.contains(":::") || !input.contains('\\') {
+        return None;
+    }
+    let candidates: Vec<_> = input.lines().map(invalid_title_offset).collect();
+    if candidates.iter().all(Option::is_none) {
+        return None;
+    }
+    let code = literal_block_lines(input);
+    let mut output = String::with_capacity(input.len() + candidates.len());
+    // An invalid opener opens nothing: a closer belongs to the innermost valid directive,
+    // and one with none open after an invalid opener is text.
+    let mut seen_invalid = false;
+    let mut depth = 0usize;
+    for (line, text) in input.split_inclusive('\n').enumerate() {
+        let escape_at = if code.get(line).copied().unwrap_or_default() {
+            None
+        } else if let Some(offset) = candidates.get(line).copied().flatten() {
+            seen_invalid = true;
+            Some(offset)
+        } else if content_line(text).trim() == ":::" {
+            if depth > 0 {
+                depth -= 1;
+                None
+            } else {
+                seen_invalid.then(|| text.len() - content_line(text).len())
+            }
+        } else {
+            if named_opener(text) {
+                depth += 1;
+            }
+            None
+        };
+        match escape_at {
+            Some(offset) => {
+                output.push_str(&text[..offset]);
+                output.push('\\');
+                output.push_str(&text[offset..]);
+            }
+            None => output.push_str(text),
+        }
+    }
+    Some(output)
+}
+
+fn invalid_title_offset(line: &str) -> Option<usize> {
+    let content = content_line(line);
+    let info = content.strip_prefix(":::")?.trim_start_matches(':');
+    let head = info.split_once('{').map_or(info, |(head, _)| head);
+    let (name, _) = head.split_once('[')?;
+    (valid_name(name.trim()) && escape_breaks_title(head)).then_some(line.len() - content.len())
+}
+
+/// An escaped bracket does not nest, so the title can close before comrak's bracket count says.
+fn escape_breaks_title(head: &str) -> bool {
+    let Some((_, title)) = head.split_once('[') else {
+        return false;
+    };
+    if !title.contains('\\') {
+        return false;
+    }
+    let mut depth = 0usize;
+    let mut bytes = title.bytes().enumerate();
+    while let Some((at, byte)) = bytes.next() {
+        match byte {
+            b'\\' => {
+                bytes.next();
+            }
+            b'[' => depth += 1,
+            b']' if depth == 0 => {
+                return !title.get(at + 1..).unwrap_or_default().trim().is_empty();
+            }
+            b']' => depth -= 1,
+            _ => {}
+        }
+    }
+    true
+}
 
 pub(super) fn has_named_opener(input: &str) -> bool {
     if !input.contains(":::") {
@@ -14,22 +97,23 @@ pub(super) fn has_named_opener(input: &str) -> bool {
     if candidates.is_empty() {
         return false;
     }
-    if !input.lines().any(might_hold_code_block) {
+    if !input.lines().any(might_hold_literal_block) {
         return true;
     }
-    let code = code_block_lines(input);
+    let code = literal_block_lines(input);
     candidates
         .into_iter()
         .any(|line| code.get(line).is_some_and(|inside_code| !inside_code))
 }
 
-fn might_hold_code_block(line: &str) -> bool {
+fn might_hold_literal_block(line: &str) -> bool {
     let rest = line.trim_start_matches([' ', '\t']);
     let content = content_line(line);
     line.starts_with('\t')
         || line.len() - rest.len() >= 4
         || content.starts_with("```")
         || content.starts_with("~~~")
+        || content.starts_with('<')
 }
 
 fn named_opener(line: &str) -> bool {
@@ -38,11 +122,14 @@ fn named_opener(line: &str) -> bool {
         return false;
     };
     let info = tail.trim_start_matches(':').trim_end_matches([' ', '\t']);
+    if escape_breaks_title(info.split_once('{').map_or(info, |(head, _)| head)) {
+        return false;
+    }
     let name = info
         .split_once(['{', '['])
         .map_or(info, |(name, _)| name)
         .trim_end_matches([' ', '\t']);
-    valid_name(name) && opening_tag(info).is_some()
+    valid_name(name) && opening_tag(info, &TitleNotes::disabled(), &HashMap::new(), false).is_some()
 }
 
 fn content_line(mut line: &str) -> &str {
@@ -58,13 +145,16 @@ fn content_line(mut line: &str) -> &str {
     }
 }
 
-fn code_block_lines(input: &str) -> Vec<bool> {
+fn literal_block_lines(input: &str) -> Vec<bool> {
     let arena = comrak::Arena::new();
     let root = comrak::parse_document(&arena, input, &comrak::Options::default());
     let mut code = vec![false; input.lines().count()];
     for node in root.descendants() {
         let data = node.data.borrow();
-        if matches!(&data.value, NodeValue::CodeBlock(_)) {
+        if matches!(
+            &data.value,
+            NodeValue::CodeBlock(_) | NodeValue::HtmlBlock(_)
+        ) {
             for line in data.sourcepos.start.line..=data.sourcepos.end.line {
                 if let Some(slot) = code.get_mut(line.saturating_sub(1)) {
                     *slot = true;
@@ -110,7 +200,13 @@ pub(super) fn loosen_spread_lists<'a>(root: &'a AstNode<'a>, options: &comrak::O
     }
 }
 
-pub(super) fn restore<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, read: &str) {
+pub(super) fn restore<'a>(
+    arena: &'a comrak::Arena<'a>,
+    root: &'a AstNode<'a>,
+    read: &str,
+    notes: Option<&[String]>,
+    links: &HashMap<String, TitleLink>,
+) {
     if !read.contains(":::") {
         return;
     }
@@ -118,15 +214,10 @@ pub(super) fn restore<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, r
         .descendants()
         .filter(|node| matches!(node.data.borrow().value, NodeValue::BlockDirective(_)))
         .collect();
+    let note_labels = TitleNotes::new(read, notes);
     let lines: Vec<_> = read.lines().collect();
     for node in directives {
-        let open = {
-            let data = node.data.borrow();
-            let NodeValue::BlockDirective(directive) = &data.value else {
-                continue;
-            };
-            opening_tag(&directive.info)
-        };
+        let open = directive_opening(node, &lines, &note_labels, links);
         let Some((open, close)) = open else {
             if node.children().next().is_none()
                 && matches!(&node.data.borrow().value, NodeValue::BlockDirective(d) if d.info.is_empty())
@@ -153,7 +244,100 @@ pub(super) fn restore<'a>(arena: &'a comrak::Arena<'a>, root: &'a AstNode<'a>, r
     }
 }
 
-fn opening_tag(info: &str) -> Option<(String, &'static str)> {
+/// Labels a title call may resolve to. The source scan for definitions that the
+/// collected notes miss costs a second parse, so it runs only on a miss.
+struct TitleNotes<'a> {
+    read: &'a str,
+    known: HashMap<String, &'a str>,
+    scanned: std::cell::OnceCell<HashMap<String, &'a str>>,
+    enabled: bool,
+}
+
+impl<'a> TitleNotes<'a> {
+    /// Markdown has no footnotes, so `notes` is `None` there and title calls stay links or text.
+    fn new(read: &'a str, notes: Option<&'a [String]>) -> Self {
+        let known = notes
+            .unwrap_or_default()
+            .iter()
+            .map(|label| {
+                (
+                    super::label_fold(&super::super::gfm::unescape(label)),
+                    label.as_str(),
+                )
+            })
+            .collect();
+        Self {
+            read,
+            known,
+            scanned: std::cell::OnceCell::new(),
+            enabled: notes.is_some(),
+        }
+    }
+
+    fn disabled() -> Self {
+        Self::new("", None)
+    }
+
+    fn get(&self, folded: &str) -> Option<&'a str> {
+        if !self.enabled {
+            return None;
+        }
+        self.known
+            .get(folded)
+            .or_else(|| {
+                self.scanned
+                    .get_or_init(|| scan_note_labels(self.read))
+                    .get(folded)
+            })
+            .copied()
+    }
+}
+
+fn scan_note_labels(read: &str) -> HashMap<String, &str> {
+    let mut labels = HashMap::new();
+    if !read.contains("[^") {
+        return labels;
+    }
+    let code = literal_block_lines(read);
+    for (line, source) in read.lines().enumerate() {
+        if code.get(line).copied().unwrap_or_default() {
+            continue;
+        }
+        if let Some(label) = super::super::gfm::note_label(content_line(source)) {
+            labels
+                .entry(super::label_fold(&super::super::gfm::unescape(label)))
+                .or_insert(label);
+        }
+    }
+    labels
+}
+
+fn directive_opening(
+    node: &AstNode<'_>,
+    lines: &[&str],
+    notes: &TitleNotes<'_>,
+    links: &HashMap<String, TitleLink>,
+) -> Option<(String, &'static str)> {
+    let data = node.data.borrow();
+    let NodeValue::BlockDirective(directive) = &data.value else {
+        return None;
+    };
+    let raw = lines
+        .get(data.sourcepos.start.line.saturating_sub(1))
+        .and_then(|line| line.get(data.sourcepos.start.column.saturating_sub(1)..))
+        .map(str::trim_end)
+        .filter(|line| line.starts_with(":::"))
+        .map(|line| line.trim_start_matches(':'))
+        .filter(|raw| raw.contains('\\'));
+    opening_tag(raw.unwrap_or(&directive.info), notes, links, raw.is_some())
+}
+
+fn opening_tag(
+    info: &str,
+    notes: &TitleNotes<'_>,
+    links: &HashMap<String, TitleLink>,
+    raw_info: bool,
+) -> Option<(String, &'static str)> {
     let (name, attrs) = match info.split_once('{') {
         Some((name, attrs)) => (name.trim(), attrs.strip_suffix('}')?),
         None => (info.trim(), ""),
@@ -195,10 +379,151 @@ fn opening_tag(info: &str) -> Option<(String, &'static str)> {
         } else {
             "<p class=\"div-label\">"
         });
-        html.push_str(&super::escape(title));
+        html.push_str(&title_html(title, notes, links, raw_info));
         html.push_str("</p>");
     }
     Some((html, if admonition { "</aside>" } else { "</div>" }))
+}
+
+/// A GFM note called in a directive title uses the same HTML carrier as a note called in its body.
+fn title_html(
+    title: &str,
+    notes: &TitleNotes<'_>,
+    links: &HashMap<String, TitleLink>,
+    raw_info: bool,
+) -> String {
+    let mut html = String::new();
+    let mut copied = 0;
+    let mut search = 0;
+    while let Some(relative) = title.get(search..).and_then(|tail| tail.find("[^")) {
+        let open = search + relative;
+        let Some(close) = title.get(open + 2..).and_then(unescaped_close) else {
+            break;
+        };
+        let close = open + 2 + close;
+        search = close + 1;
+        let escaped = title
+            .as_bytes()
+            .get(copied..open)
+            .unwrap_or_default()
+            .iter()
+            .rev()
+            .take_while(|&&byte| byte == b'\\')
+            .count()
+            % 2
+            == 1;
+        let label = &title[open + 2..close];
+        if escaped
+            || label.is_empty()
+            || label.contains(['[', '\n', '\r'])
+            || in_code_span(title, open)
+        {
+            continue;
+        }
+        let folded = super::label_fold(&super::super::gfm::unescape(label));
+        let defined = notes.get(&folded);
+        let link = links.get(&super::super::gfm::label_key(&format!("^{label}")));
+        if defined.is_none() && link.is_none() {
+            continue;
+        }
+        let prefix = &title[copied..open];
+        let prefix = if raw_info {
+            super::super::gfm::unescape(prefix)
+        } else {
+            prefix.to_owned()
+        };
+        html.push_str(&super::escape(&prefix));
+        append_title_reference(&mut html, defined, link, label);
+        copied = close + 1;
+    }
+    let tail = &title[copied..];
+    let tail = if raw_info {
+        super::super::gfm::unescape(tail)
+    } else {
+        tail.to_owned()
+    };
+    html.push_str(&super::escape(&tail));
+    html
+}
+
+fn unescaped_close(text: &str) -> Option<usize> {
+    text.bytes()
+        .enumerate()
+        .find(|&(at, byte)| byte == b']' && backslashes_before(text.as_bytes(), at) % 2 == 0)
+        .map(|(at, _)| at)
+}
+
+fn backslashes_before(bytes: &[u8], at: usize) -> usize {
+    bytes
+        .get(..at)
+        .unwrap_or_default()
+        .iter()
+        .rev()
+        .take_while(|&&byte| byte == b'\\')
+        .count()
+}
+
+fn in_code_span(text: &str, at: usize) -> bool {
+    let bytes = text.as_bytes();
+    let tick_run = |from: usize| {
+        bytes
+            .get(from..)
+            .unwrap_or_default()
+            .iter()
+            .take_while(|&&byte| byte == b'`')
+            .count()
+    };
+    let mut index = 0;
+    while index < at {
+        let width = tick_run(index);
+        if width == 0 || backslashes_before(bytes, index) % 2 == 1 {
+            index += 1;
+            continue;
+        }
+        let mut probe = index + width;
+        let close = loop {
+            let Some(next) = bytes
+                .get(probe..)
+                .and_then(|rest| rest.iter().position(|&byte| byte == b'`'))
+            else {
+                break None;
+            };
+            let run = tick_run(probe + next);
+            if run == width {
+                break Some(probe + next + run);
+            }
+            probe += next + run;
+        };
+        match close {
+            Some(close) if at < close => return true,
+            Some(close) => index = close,
+            None => index += width,
+        }
+    }
+    false
+}
+
+fn append_title_reference(
+    html: &mut String,
+    defined: Option<&str>,
+    link: Option<&TitleLink>,
+    label: &str,
+) {
+    if let Some(defined) = defined {
+        html.push_str("<sup class=\"footnote-ref\"><a href=\"#fn-");
+        html.push_str(&super::escape(defined));
+        html.push_str("\" data-footnote-ref>1</a></sup>");
+    } else if let Some(link) = link {
+        html.push_str("<a href=\"");
+        html.push_str(&super::escape(&link.href));
+        if let Some(tooltip) = &link.tooltip {
+            html.push_str("\" title=\"");
+            html.push_str(&super::escape(tooltip));
+        }
+        html.push_str("\">^");
+        html.push_str(&super::escape(label));
+        html.push_str("</a>");
+    }
 }
 
 struct Attributes<'a> {
@@ -271,4 +596,15 @@ fn attribute_tokens(attrs: &str) -> Option<Vec<&str>> {
         tokens.push(&attrs[from..]);
     }
     Some(tokens)
+}
+
+#[cfg(test)]
+mod title_note_opener_tests {
+    use super::has_named_opener;
+
+    #[test]
+    fn escaped_bracket_in_attributes_keeps_the_directive_enabled() {
+        assert!(has_named_opener(":::note{key=\\[}\nBody\n:::\n"));
+        assert!(!has_named_opener(":::note[Head\\[^A]]\nBody\n:::\n"));
+    }
 }
