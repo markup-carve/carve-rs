@@ -20,6 +20,10 @@ fn defined_note_calls_in_directive_titles_count_before_body_calls() {
             "\\:::note[Head\\[^A]]\nBody\n\\:::\n\n[^A]: x\n",
         ),
         (
+            ":::note[Head\\[^A]]\nBody\n:::\n\n:::tip[Good]\nLater\n:::\n",
+            "\\:::note[Head\\[^A]]\nBody\n\\:::\n\n::: tip \"Good\"\nLater\n:::\n",
+        ),
+        (
             ":::note[Head[^a\\*]]\nBody\n:::\n\n[^a\\*]: x\n",
             "::: note \"Head[^a\\*]\"\nBody\n:::\n\n[^a\\*]: x\n",
         ),

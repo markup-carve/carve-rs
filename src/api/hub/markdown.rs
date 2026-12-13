@@ -70,6 +70,11 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     sink.fence_line_base = base;
     let input = ended_lines(input);
     let (input, mut fences) = dialect::mask_fences(input, &mut options, sink);
+    let input = if gfm {
+        gfm_directives::escape_invalid_titles(&input).map_or(input, std::borrow::Cow::Owned)
+    } else {
+        input
+    };
     let repair = numeric_refs::Repair::new(&input);
     let input = repair.as_ref().map_or(input, |repair| {
         std::borrow::Cow::Owned(repair.source().to_owned())

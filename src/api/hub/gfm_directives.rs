@@ -3,6 +3,51 @@
 use comrak::nodes::{AstNode, NodeHtmlBlock, NodeValue};
 use std::collections::HashMap;
 
+/// Keep an invalid title opener as Markdown text even when another line enables directives.
+pub(super) fn escape_invalid_titles(input: &str) -> Option<String> {
+    if !input.contains(":::") || !input.contains("\\[") {
+        return None;
+    }
+    let candidates: Vec<_> = input
+        .lines()
+        .enumerate()
+        .filter_map(|(line, text)| invalid_title_offset(text).map(|offset| (line, offset)))
+        .collect();
+    if candidates.is_empty() {
+        return None;
+    }
+    let code = code_block_lines(input);
+    let mut output = String::with_capacity(input.len() + candidates.len());
+    let mut invalid_open = false;
+    for (line, text) in input.split_inclusive('\n').enumerate() {
+        if let Some((_, offset)) = candidates.iter().find(|(at, _)| *at == line)
+            && !code.get(line).copied().unwrap_or_default()
+        {
+            invalid_open = true;
+            output.push_str(&text[..*offset]);
+            output.push('\\');
+            output.push_str(&text[*offset..]);
+        } else if invalid_open && content_line(text).trim() == ":::" {
+            invalid_open = false;
+            let offset = text.len() - content_line(text).len();
+            output.push_str(&text[..offset]);
+            output.push('\\');
+            output.push_str(&text[offset..]);
+        } else {
+            output.push_str(text);
+        }
+    }
+    Some(output)
+}
+
+fn invalid_title_offset(line: &str) -> Option<usize> {
+    let content = content_line(line);
+    let info = content.strip_prefix(":::")?.trim_start_matches(':');
+    let head = info.split_once('{').map_or(info, |(head, _)| head);
+    let (name, _) = head.split_once('[')?;
+    (valid_name(name.trim()) && head.contains("\\[")).then_some(line.len() - content.len())
+}
+
 pub(super) fn has_named_opener(input: &str) -> bool {
     if !input.contains(":::") {
         return false;
