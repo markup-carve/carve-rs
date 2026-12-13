@@ -347,31 +347,59 @@ impl LostImageLink {
     pub(super) fn in_notes(&self, notes: &std::collections::HashSet<usize>) -> bool {
         self.note.is_some_and(|id| notes.contains(&id))
     }
-fn quote_depth(line: &str) -> usize {
-    let mut rest = line.trim_start_matches([' ', '\t']);
-    while let Some(after) = super::super::gfm::list_marker(rest) {
-        rest = after.trim_start_matches([' ', '\t']);
-    }
-    let mut depth = 0;
-    while let Some(after) = rest.strip_prefix('>') {
-        depth += 1;
-        rest = after.trim_start_matches([' ', '\t']);
-    }
-    depth
 }
 
-fn block_end_lines<'a>(trees: &[&'a AstNode<'a>], lines: &Lines<'_>) -> Vec<bool> {
-    let mut ends = vec![false; lines.starts.len() + 1];
+struct Boundaries {
+    starts: Vec<bool>,
+    ends: Vec<bool>,
+    quote_depth: Vec<usize>,
+}
+
+fn boundaries<'a>(trees: &[&'a AstNode<'a>], lines: &Lines<'_>) -> Boundaries {
+    let count = lines.starts.len() + 1;
+    let mut starts = vec![false; count];
+    let mut ends = vec![false; count];
+    let mut quote_delta = vec![0isize; count + 1];
     for node in trees.iter().flat_map(|tree| tree.descendants()) {
         let data = node.data.borrow();
+        let start = data.sourcepos.start.line;
+        let end = data.sourcepos.end.line;
+        if matches!(data.value, NodeValue::BlockQuote) {
+            if let Some(slot) = quote_delta.get_mut(start) {
+                *slot += 1;
+            }
+            if let Some(slot) = quote_delta.get_mut(end + 1) {
+                *slot -= 1;
+            }
+        }
+        if matches!(
+            data.value,
+            NodeValue::Item(_) | NodeValue::BlockQuote | NodeValue::ThematicBreak(_)
+        ) {
+            if let Some(slot) = starts.get_mut(start) {
+                *slot = true;
+            }
+        }
         if (block_kind(&data.value, lines.math_fence).is_some()
             || matches!(data.value, NodeValue::Item(_)))
-            && let Some(slot) = ends.get_mut(data.sourcepos.end.line)
+            && let Some(slot) = ends.get_mut(end)
         {
             *slot = true;
         }
     }
-    ends
+    let mut depth = 0isize;
+    let quote_depth = quote_delta
+        .into_iter()
+        .map(|delta| {
+            depth += delta;
+            depth.max(0) as usize
+        })
+        .collect();
+    Boundaries {
+        starts,
+        ends,
+        quote_depth,
+    }
 }
 
 /// Micromark starts a setext token at a reference definition immediately before
@@ -384,7 +412,7 @@ fn setext_starts<'a>(
     if definitions.is_empty() {
         return Vec::new();
     }
-    let block_ends = block_end_lines(trees, lines);
+    let boundary = boundaries(trees, lines);
     let mut starts = Vec::with_capacity(lines.starts.len());
     let mut definitions = definitions.iter().peekable();
     let mut first = None;
@@ -398,15 +426,12 @@ fn setext_starts<'a>(
             .unwrap_or(lines.text.len());
         let line_text = lines.text.get(offset..end).unwrap_or_default();
         let container_blank = line_text.chars().all(|ch| ch == '>' || ch.is_whitespace());
-        let depth = if matches!(
-            line_text.as_bytes().first(),
-            Some(b'>' | b' ' | b'\t' | b'-' | b'+' | b'*' | b'0'..=b'9')
-        ) {
-            quote_depth(line_text)
-        } else {
-            0
-        };
-        if block_ends.get(index).copied().unwrap_or(false)
+        let trimmed = line_text.trim();
+        let thematic_opener = trimmed.len() >= 3 && trimmed.bytes().all(|byte| byte == b'-');
+        let depth = boundary.quote_depth[line];
+        if boundary.ends[index]
+            || boundary.starts[line]
+            || thematic_opener
             || container_blank
             || first_depth.is_some_and(|previous| previous != depth)
         {
@@ -425,6 +450,21 @@ fn setext_starts<'a>(
         starts.push(first);
     }
     starts
+}
+
+fn setext_text_start(lines: &Lines<'_>, start: usize, end: usize) -> usize {
+    (start..end)
+        .find(|&line| {
+            let begin = lines
+                .starts
+                .get(line.saturating_sub(1))
+                .copied()
+                .unwrap_or(0);
+            let finish = lines.starts.get(line).copied().unwrap_or(lines.text.len());
+            let trimmed = lines.text.get(begin..finish).unwrap_or_default().trim();
+            trimmed.len() < 3 || !trimmed.bytes().all(|byte| byte == b'-')
+        })
+        .unwrap_or(start)
 }
 
 /// The assessments of comrak trees read from one input, in input order. `definitions`
@@ -454,10 +494,11 @@ pub(super) fn collect<'a>(
         };
         let key = (pos.start.line, pos.start.column);
         let source_line = if kind == "setextHeading" {
+            let text_start = setext_text_start(lines, pos.start.line, pos.end.line);
             setext_starts
-                .get(pos.start.line.saturating_sub(1))
+                .get(text_start.saturating_sub(1))
                 .and_then(|start| *start)
-                .unwrap_or(pos.start.line)
+                .unwrap_or(text_start)
         } else {
             pos.start.line
         };
