@@ -349,6 +349,48 @@ fn block_inside_inline_reports_structure_loss() {
     ));
 }
 
+#[test]
+fn mismatched_closer_reports_losses_from_recovered_tree() {
+    for (input, source, expected_range) in [
+        (
+            "[quote][b][code]x[/code][/quote]",
+            "> [b]\n>\n> ```\n> x\n> ```\n",
+            None,
+        ),
+        (
+            "[b][quote][code]x[/code][/b]",
+            "*[quote]x*\n",
+            Some((10, 16)),
+        ),
+    ] {
+        let imported = import(input);
+        assert_eq!(imported.source, source, "{input}");
+        let mapped: Vec<_> = imported
+            .diagnostics
+            .iter()
+            .filter(|entry| entry.code == "import-element-mapped")
+            .collect();
+        assert_eq!(
+            mapped.len(),
+            usize::from(expected_range.is_some()),
+            "{input}"
+        );
+        if let Some((start, end)) = expected_range {
+            let range = mapped[0].range.expect("mapped opener range");
+            assert_eq!((range.start_offset, range.end_offset), (start, end));
+            assert_eq!(mapped[0].foreign_type.as_deref(), Some("bbcode:code"));
+        }
+        let mut options = ImportOptions::default();
+        options.from = ImportFormat::Bbcode;
+        options.strict_losses = true;
+        assert_eq!(
+            api::import_document(input, &options).is_err(),
+            expected_range.is_some(),
+            "{input}"
+        );
+    }
+}
+
 /// carve#7706, C2-T-077: an unclosed known opener stays literal with the tags it holds.
 #[test]
 fn unclosed_structure_keeps_nested_delimiters_literal() {
