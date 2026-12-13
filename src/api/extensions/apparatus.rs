@@ -5,6 +5,10 @@ use crate::api::{Error, RenderContext, Tree};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
+#[path = "apparatus_output_attrs.rs"]
+mod typed_attrs;
+pub(super) use typed_attrs::output_attrs;
+
 pub(super) fn ty(node: &Value) -> &str {
     node.get("type").and_then(Value::as_str).unwrap_or("")
 }
@@ -205,8 +209,27 @@ pub(super) fn finish(view: &Tree, doc: Value) -> Result<Tree, Error> {
 }
 
 pub(super) struct Body;
-impl crate::api::extension::JsonRenderer for Body {
-    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        cx.render_blocks_json(node.pointer("/slots/body").unwrap_or(&Value::Null))
+impl crate::api::extension::ArenaRenderer for Body {
+    fn render_arena(
+        &self,
+        node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
+        cx: &RenderContext<'_>,
+    ) -> Result<crate::api::Output, Error> {
+        self.render_owned(&origin.node(node), cx)
+    }
+
+    fn render_owned(
+        &self,
+        node: &crate::ast::owned::Node,
+        cx: &RenderContext<'_>,
+    ) -> Result<crate::api::Output, Error> {
+        let crate::ast::owned::Node::BlockExtension(extension) = node else {
+            return Err(Error::option("renderer", "body needs a block extension"));
+        };
+        let body = extension
+            .slot("body")
+            .map_or(&[][..], crate::ast::owned::Children::as_slice);
+        Ok(cx.blocks(body))
     }
 }

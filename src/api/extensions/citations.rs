@@ -613,7 +613,7 @@ pub fn citations(options: CitationsOptions) -> Bundle {
                 transform: None,
             },
             Extension {
-                trusted_raw: true,
+                trusted_raw: false,
                 declaration: declaration(REFERENCES, &["body"]),
                 renderers: vec![
                     (Channel::Interactive, Box::new(Body)),

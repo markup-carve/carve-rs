@@ -1,8 +1,9 @@
 //! `details` and `spoiler` (carve-js#5070).
 
+use super::apparatus::output_attrs;
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
 use crate::api::extension::ArenaRenderer;
-use crate::api::{Attribute, Channel, Element, Error, Extension, Output, RenderContext};
+use crate::api::{Channel, Element, Error, Extension, Output, RenderContext};
 use crate::ast::owned::{BlockExtension, Children, Node};
 use serde_json::{Value, json};
 
@@ -82,29 +83,6 @@ fn slot<'a>(node: &'a BlockExtension, name: &str) -> &'a [Node] {
     node.slot(name).map_or(&[], Children::as_slice)
 }
 
-fn output_attrs(node: &Node, cx: &RenderContext<'_>, base: &[&str]) -> Vec<Attribute> {
-    let mut attributes = cx.attributes(node);
-    if base.is_empty() {
-        return attributes;
-    }
-    attributes.retain(|attribute| attribute.name != "class");
-    let mut classes: Vec<&str> = base.to_vec();
-    if let Some(authored) = node.attrs() {
-        for class in &authored.classes {
-            if !classes.contains(&class.as_str()) {
-                classes.push(class);
-            }
-        }
-    }
-    let index = usize::from(
-        attributes
-            .first()
-            .is_some_and(|attribute| attribute.name == "id"),
-    );
-    attributes.insert(index, Attribute::new("class", classes.join(" ")));
-    attributes
-}
-
 fn title_output(node: &BlockExtension, label: &str, cx: &RenderContext<'_>) -> Output {
     let title = slot(node, "title");
     if title.is_empty() {
@@ -147,7 +125,7 @@ fn disclosure_output(
     if cx.mode() == crate::options::Mode::Static && !authored_open {
         details = details.with_flag("open");
     }
-    details = details.with_attributes(output_attrs(node, cx, base));
+    details = details.with_attributes(output_attrs(node, cx, base, &[]));
     let summary = Element::new("summary").with_child(title_output(extension, label, cx));
     Ok(container_output(
         details,
@@ -239,7 +217,7 @@ impl ArenaRenderer for SpoilerInline {
             ));
         };
         Ok(Element::new("span")
-            .with_attributes(output_attrs(node, cx, self.classes()))
+            .with_attributes(output_attrs(node, cx, self.classes(), &[]))
             .with_child(cx.inlines(&extension.children))
             .into())
     }
@@ -267,6 +245,7 @@ impl ArenaRenderer for SpoilerBlock {
             node,
             cx,
             &["spoiler", "spoiler-revealed"],
+            &[],
         ));
         let heading = Element::new("h3")
             .with_attribute("class", "spoiler-title")
