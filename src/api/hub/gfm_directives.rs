@@ -328,7 +328,7 @@ fn directive_opening(
         .map(str::trim_end)
         .filter(|line| line.starts_with(":::"))
         .map(|line| line.trim_start_matches(':'))
-        .filter(|raw| raw.contains("\\[") || raw.contains("\\]"));
+        .filter(|raw| raw.contains('\\'));
     opening_tag(raw.unwrap_or(&directive.info), notes, links, raw.is_some())
 }
 
@@ -397,7 +397,7 @@ fn title_html(
     let mut search = 0;
     while let Some(relative) = title.get(search..).and_then(|tail| tail.find("[^")) {
         let open = search + relative;
-        let Some(close) = title.get(open + 2..).and_then(|tail| tail.find(']')) else {
+        let Some(close) = title.get(open + 2..).and_then(unescaped_close) else {
             break;
         };
         let close = open + 2 + close;
@@ -420,7 +420,7 @@ fn title_html(
         {
             continue;
         }
-        let folded = super::label_fold(label);
+        let folded = super::label_fold(&super::super::gfm::unescape(label));
         let defined = notes.get(&folded);
         let link = links.get(&super::super::gfm::label_key(&format!("^{label}")));
         if defined.is_none() && link.is_none() {
@@ -446,6 +446,23 @@ fn title_html(
     html
 }
 
+fn unescaped_close(text: &str) -> Option<usize> {
+    text.bytes()
+        .enumerate()
+        .find(|&(at, byte)| byte == b']' && backslashes_before(text.as_bytes(), at) % 2 == 0)
+        .map(|(at, _)| at)
+}
+
+fn backslashes_before(bytes: &[u8], at: usize) -> usize {
+    bytes
+        .get(..at)
+        .unwrap_or_default()
+        .iter()
+        .rev()
+        .take_while(|&&byte| byte == b'\\')
+        .count()
+}
+
 fn in_code_span(text: &str, at: usize) -> bool {
     let bytes = text.as_bytes();
     let tick_run = |from: usize| {
@@ -459,7 +476,7 @@ fn in_code_span(text: &str, at: usize) -> bool {
     let mut index = 0;
     while index < at {
         let width = tick_run(index);
-        if width == 0 {
+        if width == 0 || backslashes_before(bytes, index) % 2 == 1 {
             index += 1;
             continue;
         }

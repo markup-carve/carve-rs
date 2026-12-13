@@ -128,3 +128,22 @@ fn an_invalid_title_opens_nothing_and_title_code_keeps_its_calls() {
         assert_eq!(imported.source, expected, "{input:?}");
     }
 }
+
+#[test]
+fn escaped_label_brackets_and_backticks_keep_title_calls() {
+    for (input, expected) in [
+        (
+            ":::note[Head[^a\\]]]\nB[^c]\n:::\n\n[^a\\]]: x\n\n[^c]: y\n",
+            "::: note \"Head[^a\\]]\"\nB[^c]\n:::\n\n[^a\\]]: x\n\n[^c]: y\n",
+        ),
+        (
+            ":::note[Head \\`[^A]`]\nB[^b]\n:::\n\n[^A]: x\n\n[^b]: y\n",
+            "::: note \"Head \\`[^A]\\`\"\nB[^b]\n:::\n\n[^A]: x\n\n[^b]: y\n",
+        ),
+    ] {
+        let imported = Carve::new()
+            .import_document(input, &ImportOptions::new(ImportFormat::Gfm))
+            .unwrap();
+        assert_eq!(imported.source, expected, "{input:?}");
+    }
+}
