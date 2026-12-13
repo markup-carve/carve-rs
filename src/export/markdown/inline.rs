@@ -50,6 +50,7 @@ pub(super) fn delimited_node(
         &mut m.combined_strong,
         delimiter == "*" && matches!(children(node), [only] if ty(only) == "strong"),
     );
+    m.star_children = matches!(delimiter, "*" | "**");
     let inner = inlines(m, children(node));
     m.combined_strong = previous_combined_strong;
     m.open.pop();
@@ -118,6 +119,21 @@ pub(super) fn flanks(before: Option<char>, after: Option<char>, opening: bool) -
     inside == 0
         || is_edge(outside)
         || outside.is_some_and(|c| inside & !punctuation_readers(c) == 0)
+}
+
+/// Whether some reader lets a run between `before` and `after` open (or close); `flanks` asks that every reader does.
+pub(super) fn may_flank(before: Option<char>, after: Option<char>, opening: bool) -> bool {
+    let (inside, outside) = if opening {
+        (after, before)
+    } else {
+        (before, after)
+    };
+    let Some(inside) = inside.filter(|c| !c.is_whitespace()) else {
+        return false;
+    };
+    is_edge(outside)
+        || outside
+            .is_some_and(|c| punctuation_readers(inside) & !punctuation_readers(c) != EVERY_READER)
 }
 
 /// A delimiter run written next to a letter on one side and punctuation
