@@ -18,7 +18,13 @@ fn markdown_reads_back_as_the_tree() {
         ("- Foo\n- ***\n", "- Foo\n- ***\n"),
         ("1. ***\n", "1. ---\n"),
         ("[a](/bar\\/)\n", "[a](/bar\\\\/)\n"),
-        ("[a](foo\\bar)\n", "[a](foo\\\\bar)\n"),
+        ("[a](foo\\bar)\n", "[a](foo\\bar)\n"),
+        ("[a](a\\_b)\n", "[a](a\\\\_b)\n"),
+        ("- %% c\n  para\n- %% d\n  more\n", "- para\n- more\n"),
+        (
+            "- %% c\n  ```\n  code\n  ```\n  para\n",
+            "- ```\n  code\n  ```\n\n  para\n",
+        ),
         (
             "1. ```\n   foo\n   ```\n\n   bar\n",
             "1. ```\n   foo\n   ```\n\n   bar\n",

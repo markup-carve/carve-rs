@@ -26,7 +26,8 @@ which the published crate does not carry.
 - Markdown export keeps nested star delimiters at an enclosing mark's edge (#5945).
 - Tree merge reports a conflict when a revision duplicates an id-less base sibling (#5946).
 
-- The Markdown export reads back as the tree in four more places: a literal `!` before a link is escaped instead of turning the pair into an image, a thematic break that starts a `-` list item is written as `***` instead of `---`, which ended the list, a backslash in a link destination is escaped, and a tight list whose items do not start with a paragraph is written loose so its paragraphs keep `<p>` (#5952, port of carve-js#6590).
+
+- The Markdown export reads back as the tree in more places: a literal `!` before a link is escaped instead of turning the pair into an image, a thematic break that starts a `-` list item is written as `***` instead of `---`, which ended the list, a backslash before punctuation in a link destination is escaped, a comment before an item's first block no longer decides the list spacing, and a tight list whose items do not start with a paragraph is written loose so its paragraphs keep `<p>` (#5952, port of carve-js#6590).
 - HTML import locates foster-parented elements, keeps the range of an element whose head text pops it, and preserves CDATA text source spans (#5887, #5894, #5900).
 - Extension-rendered footnote slots keep their marks, and render diffs compare the result after structural transforms (#5889, #5912).
 - Djot import keeps lazy quote content after nested quoted fences (#5891, #5913).

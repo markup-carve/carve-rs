@@ -96,12 +96,15 @@ pub(super) fn list_block(m: &mut State<'_, '_>, node: &Value, mark: &str) -> R {
 /// which Markdown gives only a loose list.
 fn paragraphs_all_wrapped(node: &Value) -> bool {
     let items = children(node);
-    items
-        .iter()
-        .all(|item| children(item).first().map(ty) != Some("paragraph"))
-        && items
+    items.iter().all(|item| {
+        children(item)
             .iter()
-            .any(|item| children(item).iter().any(|block| ty(block) == "paragraph"))
+            .map(ty)
+            .find(|kind| *kind != "comment")
+            != Some("paragraph")
+    }) && items
+        .iter()
+        .any(|item| children(item).iter().any(|block| ty(block) == "paragraph"))
 }
 
 static INTERRUPTERS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
