@@ -657,11 +657,7 @@ pub(super) fn source_content(mut line: &str) -> &str {
     line.trim_end()
 }
 
-/// The label of a GFM note definition, which holds no whitespace.
-pub(super) fn note_label(text: &str) -> Option<&str> {
-    let (label, after) = text.strip_prefix("[^")?.split_once(']')?;
-    (after.starts_with(':') && !label.is_empty() && !label.contains([' ', '\t'])).then_some(label)
-}
+pub(super) use super::note_label::source_note_label as note_label;
 
 /// An ATX heading or a code fence opener, the block starts that end a paragraph.
 fn interrupts_paragraph(text: &str) -> bool {

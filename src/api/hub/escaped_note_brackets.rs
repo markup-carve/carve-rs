@@ -1,6 +1,6 @@
 //! Keep escaped closing brackets inside GFM note labels through Comrak's read.
 
-use comrak::nodes::AstNode;
+use comrak::nodes::{AstNode, NodeValue};
 
 const KEYS: [char; 4] = ['§', '¶', '¤', '¿'];
 
@@ -9,6 +9,22 @@ pub(super) fn rewrite(input: &str) -> Option<(String, char)> {
         return None;
     }
     let key = KEYS.into_iter().find(|&key| !input.contains(key))?;
+    let ranges = escaped_closing_ranges(input);
+    if ranges.is_empty() {
+        return None;
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut from = 0;
+    for (start, end) in ranges {
+        out.push_str(input.get(from..start)?);
+        out.push(key);
+        from = end;
+    }
+    out.push_str(input.get(from..)?);
+    Some((out, key))
+}
+
+fn escaped_closing_ranges(input: &str) -> Vec<(usize, usize)> {
     let bytes = input.as_bytes();
     let mut ranges = Vec::new();
     let mut at = 0;
@@ -38,18 +54,7 @@ pub(super) fn rewrite(input: &str) -> Option<(String, char)> {
         }
         at += 1;
     }
-    if ranges.is_empty() {
-        return None;
-    }
-    let mut out = String::with_capacity(input.len());
-    let mut from = 0;
-    for (start, end) in ranges {
-        out.push_str(input.get(from..start)?);
-        out.push(key);
-        from = end;
-    }
-    out.push_str(input.get(from..)?);
-    Some((out, key))
+    ranges
 }
 
 pub(super) fn settle<'a>(root: &'a AstNode<'a>, key: char) {
@@ -59,6 +64,13 @@ pub(super) fn settle<'a>(root: &'a AstNode<'a>, key: char) {
         }
     };
     for node in root.descendants() {
-        super::reread::pipes::restore(&mut node.data.borrow_mut().value, key, &mut back);
+        let value = &mut node.data.borrow_mut().value;
+        if let NodeValue::Text(text) = value {
+            if text.contains(key) {
+                *text = text.replace(key, "]").into();
+            }
+        } else {
+            super::reread::pipes::restore(value, key, &mut back);
+        }
     }
 }
