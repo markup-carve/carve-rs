@@ -124,36 +124,6 @@ impl ArenaRenderer for HostRenderer {
     }
 }
 
-/// The standard renderers, engine code that writes its HTML through the
-/// interchange representation; registered with `trusted_raw`.
-pub(crate) trait JsonRenderer: Send + Sync {
-    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error>;
-
-    fn render_typed(
-        &self,
-        _node: &crate::ast::Node<'_>,
-        _cx: &RenderContext<'_>,
-    ) -> Option<Result<String, Error>> {
-        None
-    }
-}
-
-impl<T: JsonRenderer> ArenaRenderer for T {
-    fn render_arena(
-        &self,
-        node: &crate::ast::Node<'_>,
-        _origin: &crate::html::NodeOrigin<'_, '_>,
-        cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
-        if let Some(result) = JsonRenderer::render_typed(self, node, cx) {
-            return result.map(Output::Raw);
-        }
-        let value = serde_json::to_value(node)
-            .map_err(|error| Error::option("renderer", error.to_string()))?;
-        self.render_json(&value, cx).map(Output::Raw)
-    }
-}
-
 /// A document transform (C2-X-053): takes a copy of the resolved render view
 /// and returns a view.
 pub trait DocumentTransform: Send + Sync {
@@ -648,24 +618,6 @@ impl<'a> Host<'a> {
                 )
             })
             .collect()
-    }
-
-    fn render_list(&self, nodes: &Value) -> Result<String, Error> {
-        let children: Vec<crate::ast::owned::Node> = crate::ast::owned::Wire::de(nodes)
-            .map_err(|e: serde_json::Error| Error::option("nodes", e.to_string()))?;
-        Ok(self.render_nodes(&children))
-    }
-
-    fn render_nodes(&self, children: &[crate::ast::owned::Node]) -> String {
-        self.render_nodes_at(children, None)
-    }
-
-    fn render_nodes_at(
-        &self,
-        children: &[crate::ast::owned::Node],
-        depth: Option<usize>,
-    ) -> String {
-        self.render_parts(children, depth).html
     }
 
     fn render_parts(

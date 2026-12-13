@@ -1,6 +1,8 @@
 //! The standard `imgFence` matchers and their trusted SVG
 //! sanitizer (C2-X-059, C2-X-060).
 
+use crate::api::{Attribute, Element, Output, RenderContext};
+use crate::ast::owned::Node;
 use crate::import::dom::{Dom, Id, Kind};
 use serde_json::{Map, Value, json};
 use std::fmt::Write as _;
@@ -207,39 +209,27 @@ fn node(code: &Map<String, Value>, qualified: &str) -> Map<String, Value> {
     out
 }
 
-/// The `<img>` of a claimed node, or `None` when the sanitizer refuses its
-/// body and the fallback is written (C2-X-050, C2-X-059).
-/// The authored `alt` is the alt text and the other authored attributes go on
-/// the `<img>` (C2-H-013); `attributes` writes them for a node without `alt`.
-pub(crate) fn render(node: &Value, attributes: &dyn Fn(&Value) -> String) -> Option<String> {
-    let body = node.pointer("/source/body").and_then(Value::as_str)?;
-    let url = image_url(body)?;
-    let mut rest = node.clone();
-    let mut alt = String::new();
-    if let Some(pairs) = rest
-        .pointer_mut("/attrs/keyValues")
-        .and_then(Value::as_array_mut)
-    {
-        if let Some(value) = pairs
-            .iter()
-            .find(|pair| key_is(pair, "alt"))
-            .and_then(|pair| pair.get(1).and_then(Value::as_str))
-        {
-            crate::html::esc::attr(value, &mut alt);
-        }
-        // C2-H-013: the image's own `src` and `alt` replace authored keys of either name.
-        pairs.retain(|pair| !key_is(pair, "alt") && !key_is(pair, "src"));
-    }
-    Some(format!(
-        "<img src=\"{url}\" alt=\"{alt}\"{}>",
-        attributes(&rest)
-    ))
-}
-
-fn key_is(pair: &Value, name: &str) -> bool {
-    pair.get(0)
-        .and_then(Value::as_str)
-        .is_some_and(|key| key.eq_ignore_ascii_case(name))
+/// A sanitized image URL reaches this private sink without the authored URL
+/// filter; the public output constructor cannot set that provenance bit.
+pub(crate) fn render(node: &Node, cx: &RenderContext<'_>) -> Option<Output> {
+    let Node::BlockExtension(extension) = node else {
+        return None;
+    };
+    let url = image_url(&extension.source.as_ref()?.body)?;
+    let alt = node
+        .attrs()
+        .and_then(|attrs| attrs.get("alt"))
+        .unwrap_or("");
+    let mut attrs = vec![Attribute::new("src", url), Attribute::new("alt", alt)];
+    attrs.extend(cx.attributes(node).into_iter().filter(|attribute| {
+        !attribute.name.eq_ignore_ascii_case("src") && !attribute.name.eq_ignore_ascii_case("alt")
+    }));
+    Some(
+        Element::new("img")
+            .with_attributes(attrs)
+            .with_sanitized_svg_source()
+            .into(),
+    )
 }
 
 /// C2-X-059, C2-X-060: the sanitized SVG as a `data:image/svg+xml` URL.

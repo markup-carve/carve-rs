@@ -1,11 +1,11 @@
 //! `listTable` (carve-js#5070): `::: list-table`, a nested bullet list
 //! written as a table.
 
-use super::{Bundle, Claim, Engine, Form, Matcher, declaration, key_values, with_attrs};
-use crate::api::extension::JsonRenderer;
-use crate::api::{Channel, Error, Extension, RenderContext};
+use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
+use crate::api::extension::ArenaRenderer;
+use crate::api::{Attribute, Channel, Element, Error, Extension, Output, RenderContext};
+use crate::ast::owned::{self, BlockExtension, Node};
 use serde_json::{Value, json};
-use std::fmt::Write as _;
 
 const MAX_ROWS: usize = 10_000;
 const MAX_CELLS: usize = 100_000;
@@ -17,7 +17,7 @@ enum Mark {
 }
 
 struct Cell {
-    item: Value,
+    item: Node,
     mark: Option<Mark>,
     rowspan: usize,
     colspan: usize,
@@ -92,31 +92,6 @@ fn claim(claim: &Claim<'_>) -> Option<Value> {
     Some(node)
 }
 
-/// The value of the authored key `name` (lowercase), ASCII case ignored.
-fn attr_value<'a>(attrs: Option<&'a Value>, name: &str) -> Option<&'a str> {
-    attrs?
-        .get("keyValues")?
-        .as_array()?
-        .iter()
-        .find(|kv| {
-            kv.get(0)
-                .and_then(Value::as_str)
-                .is_some_and(|k| k.to_lowercase() == name)
-        })?
-        .get(1)?
-        .as_str()
-}
-
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn header_count(attrs: Option<&Value>, key: &str) -> usize {
-    match attr_value(attrs, key) {
-        None | Some("") => 0,
-        Some(v) => js_number(v)
-            .filter(|n| n.fract() == 0.0 && (0.0..=10_000.0).contains(n))
-            .map_or(0, |n| n as usize),
-    }
-}
-
 /// `Number(value)` for the decimal forms a count is written in.
 #[allow(clippy::cast_precision_loss)]
 fn js_number(value: &str) -> Option<f64> {
@@ -140,19 +115,20 @@ fn js_number(value: &str) -> Option<f64> {
     None
 }
 
-fn mark(item: &Value) -> Option<Mark> {
-    if item.get("attrs").is_some() {
+fn mark(item: &Node) -> Option<Mark> {
+    if item.attrs().is_some() {
         return None;
     }
-    let [para] = children(item) else { return None };
-    if !is(Some(para), "paragraph") {
+    let Node::ListItem(item) = item else {
         return None;
-    }
-    let [text] = children(para) else { return None };
-    if !is(Some(text), "text") {
+    };
+    let [Node::Paragraph(para)] = item.children.as_slice() else {
         return None;
-    }
-    match text.get("value").and_then(Value::as_str)?.trim() {
+    };
+    let [Node::Text(text)] = para.children.as_slice() else {
+        return None;
+    };
+    match text.value.trim() {
         "<" => Some(Mark::Left),
         "^" => Some(Mark::Up),
         _ => None,
@@ -233,13 +209,25 @@ fn resolve_spans(rows: &mut [Vec<Cell>], groups: &[usize]) {
 struct Table<'a> {
     rows: Vec<Vec<Cell>>,
     row_heads: Vec<bool>,
-    attrs: Option<&'a Value>,
+    attrs: Option<&'a owned::Attrs>,
     head: usize,
     head_cols: usize,
     width: usize,
 }
 
-/// A cell's own `align` or `valign`, read as C2-H-015 reads `align` (C2-X-078).
+fn attr<'a>(attrs: Option<&'a owned::Attrs>, key: &str) -> Option<&'a str> {
+    attrs.and_then(|attrs| attrs.get(key))
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn count(attrs: Option<&owned::Attrs>, key: &str) -> usize {
+    attr(attrs, key)
+        .and_then(js_number)
+        .filter(|n| n.fract() == 0.0 && (0.0..=10_000.0).contains(n))
+        .map_or(0, |n| n as usize)
+}
+
+/// A cell's own alignment, as C2-H-015 reads `align`.
 fn own_alignment(value: Option<&str>, allowed: &[&'static str]) -> Option<&'static str> {
     let folded = value?
         .trim_matches(|c: char| c.is_ascii_whitespace())
@@ -265,66 +253,80 @@ const TABLE_KEYS: &[&str] = &[
     "widths",
 ];
 
-fn without_keys(attrs: Option<&Value>, consumed: &[&str]) -> Vec<Value> {
-    key_values(attrs)
-        .into_iter()
-        .filter(|kv| {
-            kv.get(0)
-                .and_then(Value::as_str)
-                .is_none_or(|k| !consumed.contains(&k.to_lowercase().as_str()))
-        })
-        .collect()
+fn author_attrs(node: &Node, drop: &[&str], cx: &RenderContext<'_>) -> Vec<Attribute> {
+    let mut attrs = cx.attributes(node);
+    attrs.retain(|a| {
+        a.name != "data-source-line" && !drop.iter().any(|k| a.name.eq_ignore_ascii_case(k))
+    });
+    attrs
 }
 
-/// The authored attributes of `attrs` without the consumed keys and without
-/// a source line.
-fn author_attrs(attrs: Option<&Value>, consumed: &[&str], cx: &RenderContext<'_>) -> String {
-    author_attrs_styled(attrs, consumed, Vec::new(), cx)
-}
-
-/// [`author_attrs`] with `style` declarations after an authored `style`
-/// (C2-X-078, C2-H-057).
-fn author_attrs_styled(
-    attrs: Option<&Value>,
-    consumed: &[&str],
-    style: Vec<String>,
-    cx: &RenderContext<'_>,
-) -> String {
-    let node = match attrs {
-        Some(a) => with_attrs(
-            &json!({ "attrs": a }),
-            super::classes(Some(a)),
-            without_keys(Some(a), consumed),
-        ),
-        None if style.is_empty() => return String::new(),
-        None => json!({}),
-    };
-    cx.attributes_styled(&node, style)
-}
-
-/// The source line of a block element, without authored attributes.
-fn source_line(node: Option<&Value>, cx: &RenderContext<'_>) -> String {
-    match node.and_then(|n| n.get("pos")) {
-        Some(pos) if cx.options().source_lines => cx.attributes_json(&json!({ "pos": pos })),
-        _ => String::new(),
+fn source_attrs(node: Option<&Node>, cx: &RenderContext<'_>) -> Vec<Attribute> {
+    if !cx.source_lines() {
+        return Vec::new();
     }
+    node.and_then(Node::pos)
+        .map(|pos| {
+            vec![Attribute::new(
+                "data-source-line",
+                pos.start_line.to_string(),
+            )]
+        })
+        .unwrap_or_default()
+}
+
+fn style_after(attrs: &mut Vec<Attribute>, declarations: &[String]) {
+    if declarations.is_empty() {
+        return;
+    }
+    let suffix = declarations.join(" ");
+    if let Some(style) = attrs
+        .iter_mut()
+        .find(|a| a.name.eq_ignore_ascii_case("style"))
+    {
+        if let crate::api::AttributeValue::Text(value) = &mut style.value {
+            if !value.is_empty() && !value.ends_with(char::is_whitespace) {
+                value.push(' ');
+            }
+            value.push_str(&suffix);
+        }
+    } else {
+        attrs.push(Attribute::new("style", suffix));
+    }
+}
+
+fn cell_content(item: &Node, cx: &RenderContext<'_>) -> Output {
+    let Node::ListItem(item) = item else {
+        return Output::fragment([]);
+    };
+    if let [Node::Paragraph(para)] = item.children.as_slice() {
+        return cx.inlines(&para.children);
+    }
+    Output::fragment(item.children.iter().enumerate().flat_map(|(at, node)| {
+        let mut parts = Vec::new();
+        if at > 0 {
+            parts.push(Output::text("\n"));
+        }
+        parts.push(cx.blocks_at(&[node.clone()][..], cx.block_depth()));
+        parts
+    }))
 }
 
 impl Table<'_> {
     fn cell_style(&self, cell: &Cell, col: usize) -> Vec<String> {
         use crate::ast::TableColumnAlign;
         use crate::tree::table::{column_list, valigns_entry};
-        let aligns = attr_value(self.attrs, "aligns")
+        let aligns = attr(self.attrs, "aligns")
             .and_then(|v| column_list(v, TableColumnAlign::from_name))
             .unwrap_or_default();
-        let valigns = attr_value(self.attrs, "valigns")
+        let valigns = attr(self.attrs, "valigns")
             .and_then(|v| column_list(v, valigns_entry))
             .unwrap_or_default();
-        let own = cell.item.get("attrs");
-        let h = own_alignment(attr_value(own, "align"), &["left", "right", "center"])
+        let own = cell.item.attrs();
+        let h = own_alignment(attr(own, "align"), &["left", "right", "center"])
             .or_else(|| aligns.get(col).map(|a| a.as_str()));
         let v = own_alignment(
-            attr_value(own, "valign"),
+            attr(own, "valign"),
             &["top", "middle", "bottom", "baseline"],
         )
         .or_else(|| valigns.get(col).map(|v| v.as_str()));
@@ -334,68 +336,55 @@ impl Table<'_> {
             .collect()
     }
 
-    fn cell(
-        &self,
-        cell: &Cell,
-        col: usize,
-        row: usize,
-        cx: &RenderContext<'_>,
-    ) -> Result<String, Error> {
+    fn cell(&self, cell: &Cell, col: usize, row: usize, cx: &RenderContext<'_>) -> Option<Output> {
         if cell.skip {
-            return Ok(String::new());
+            return None;
         }
-        let own = cell.item.get("attrs");
+        let own = cell.item.attrs();
         let row_head = self.row_heads.get(row).copied().unwrap_or(false);
-        let heading = row < self.head
-            || row_head
-            || col < self.head_cols
-            || attr_value(own, "header").is_some();
-        let tag = if heading { "th" } else { "td" };
-        let mut open = format!("<{tag}");
+        let heading =
+            row < self.head || row_head || col < self.head_cols || attr(own, "header").is_some();
+        let mut attrs = Vec::new();
         if heading {
-            let scope = if row < self.head || row_head {
-                "col"
-            } else {
-                "row"
-            };
-            let _ = write!(open, r#" scope="{scope}""#);
+            attrs.push(Attribute::new(
+                "scope",
+                if row < self.head || row_head {
+                    "col"
+                } else {
+                    "row"
+                },
+            ));
         }
-        open.push_str(&self.cell_attributes(cell, col, cx));
-        Ok(format!("{open}>{}</{tag}>", cell_content(&cell.item, cx)?))
-    }
-
-    /// The spans, the authored attributes and the alignment style of a cell.
-    fn cell_attributes(&self, cell: &Cell, col: usize, cx: &RenderContext<'_>) -> String {
-        let mut open = String::new();
         if cell.rowspan > 1 {
-            let _ = write!(open, r#" rowspan="{}""#, cell.rowspan);
+            attrs.push(Attribute::new("rowspan", cell.rowspan.to_string()));
         }
         if cell.colspan > 1 {
-            let _ = write!(open, r#" colspan="{}""#, cell.colspan);
+            attrs.push(Attribute::new("colspan", cell.colspan.to_string()));
         }
-        open.push_str(&author_attrs_styled(
-            cell.item.get("attrs"),
-            CELL_KEYS,
-            self.cell_style(cell, col),
-            cx,
-        ));
-        open
+        let mut authored = author_attrs(&cell.item, CELL_KEYS, cx);
+        style_after(&mut authored, &self.cell_style(cell, col));
+        attrs.extend(authored);
+        Some(
+            Element::new(if heading { "th" } else { "td" })
+                .with_attributes(attrs)
+                .with_child(cell_content(&cell.item, cx))
+                .into(),
+        )
     }
 
-    fn row(&self, row: usize, cx: &RenderContext<'_>) -> Result<String, Error> {
+    fn row(&self, row: usize, cx: &RenderContext<'_>) -> Output {
         let Some(cells) = self.rows.get(row) else {
-            return Ok(String::new());
+            return Output::fragment([]);
         };
-        let mut out = format!(
-            "    <tr{}>",
-            source_line(cells.first().map(|c| &c.item), cx)
-        );
-        for (col, cell) in cells.iter().enumerate() {
-            out.push_str(&self.cell(cell, col, row, cx)?);
-        }
-        out.push_str(&"<td></td>".repeat(self.width.saturating_sub(cells.len())));
-        out.push_str("</tr>");
-        Ok(out)
+        let content = cells
+            .iter()
+            .enumerate()
+            .filter_map(|(col, cell)| self.cell(cell, col, row, cx))
+            .chain((cells.len()..self.width).map(|_| Element::new("td").into()));
+        Element::new("tr")
+            .with_attributes(source_attrs(cells.first().map(|c| &c.item), cx))
+            .with_children(content)
+            .into()
     }
 
     fn group(
@@ -404,69 +393,81 @@ impl Table<'_> {
         end: usize,
         name: &str,
         cx: &RenderContext<'_>,
-    ) -> Result<String, Error> {
+    ) -> Option<Output> {
         if start >= end {
-            return Ok(String::new());
+            return None;
         }
-        let rows = (start..end)
-            .map(|r| self.row(r, cx))
-            .collect::<Result<Vec<_>, _>>()?
-            .join("\n");
-        let line = source_line(
-            self.rows
-                .get(start)
-                .and_then(|r| r.first())
-                .map(|c| &c.item),
-            cx,
-        );
-        Ok(format!("  <{name}{line}>\n{rows}\n  </{name}>\n"))
+        let mut children = Vec::new();
+        for row in start..end {
+            children.push(Output::text(format!(
+                "\n{}    ",
+                "  ".repeat(cx.block_depth())
+            )));
+            children.push(self.row(row, cx));
+        }
+        children.push(Output::text(format!(
+            "\n{}  ",
+            "  ".repeat(cx.block_depth())
+        )));
+        Some(
+            Element::new(name)
+                .with_attributes(source_attrs(
+                    self.rows
+                        .get(start)
+                        .and_then(|r| r.first())
+                        .map(|c| &c.item),
+                    cx,
+                ))
+                .with_children(children)
+                .into(),
+        )
     }
 }
 
-/// C2-H-152: one `<col>` per column once `widths` is valid (C2-B-212).
-fn columns(attrs: Option<&Value>, count: usize) -> String {
-    let Some(widths) = attr_value(attrs, "widths")
-        .and_then(|v| crate::tree::table::column_list(v, crate::tree::table::width))
-    else {
-        return String::new();
-    };
+fn columns(attrs: Option<&owned::Attrs>, count: usize, cx: &RenderContext<'_>) -> Option<Output> {
+    let widths = attr(attrs, "widths")
+        .and_then(|v| crate::tree::table::column_list(v, crate::tree::table::width))?;
     if count == 0 {
-        return String::new();
+        return None;
     }
-    let cols = (0..count)
-        .map(|at| match widths.get(at) {
-            Some(&w) => format!(r#"    <col style="width: {}%;">"#, crate::html::percent(w)),
-            None => "    <col>".to_string(),
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    format!("  <colgroup>\n{cols}\n  </colgroup>\n")
+    let mut children = Vec::new();
+    for at in 0..count {
+        children.push(Output::text(format!(
+            "\n{}    ",
+            "  ".repeat(cx.block_depth())
+        )));
+        let mut col = Element::new("col");
+        if let Some(&width) = widths.get(at) {
+            col = col.with_attribute("style", format!("width: {}%;", crate::html::percent(width)));
+        }
+        children.push(col.into());
+    }
+    children.push(Output::text(format!(
+        "\n{}  ",
+        "  ".repeat(cx.block_depth())
+    )));
+    Some(Element::new("colgroup").with_children(children).into())
 }
 
-/// A cell with one paragraph writes its inlines; any other body its blocks.
-fn cell_content(item: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-    let blocks = children(item);
-    if let [para] = blocks
-        && is(Some(para), "paragraph")
-    {
-        return cx.render_inlines_json(para.get("children").unwrap_or(&json!([])));
-    }
-    Ok(blocks
-        .iter()
-        .map(|b| cx.render_blocks_json(&json!([b])))
-        .collect::<Result<Vec<_>, _>>()?
-        .join("\n"))
+fn row_cells_owned(row: &Node) -> Option<&[Node]> {
+    let Node::ListItem(row) = row else {
+        return None;
+    };
+    let [Node::List(list)] = row.children.as_slice() else {
+        return None;
+    };
+    Some(list.children.as_slice())
 }
 
-/// The cells of each row and whether the row is a header row; `None` when a
-/// row is not a list.
-fn extract(list: &Value) -> Option<(Vec<Vec<Cell>>, Vec<bool>)> {
+fn extract(list: &Node) -> Option<(Vec<Vec<Cell>>, Vec<bool>)> {
+    let Node::List(list) = list else {
+        return None;
+    };
     let mut rows = Vec::new();
     let mut row_heads = Vec::new();
-    for row in children(list) {
-        let items = row_cells(row)?;
-        row_heads
-            .push(attr_value(items.first().and_then(|i| i.get("attrs")), "header-row").is_some());
+    for row in &list.children {
+        let items = row_cells_owned(row)?;
+        row_heads.push(attr(items.first().and_then(Node::attrs), "header-row").is_some());
         rows.push(
             items
                 .iter()
@@ -477,90 +478,120 @@ fn extract(list: &Value) -> Option<(Vec<Vec<Cell>>, Vec<bool>)> {
                     colspan: 1,
                     skip: false,
                 })
-                .collect::<Vec<_>>(),
+                .collect(),
         );
     }
     Some((rows, row_heads))
 }
 
+fn table_children(
+    table: &Table<'_>,
+    caption: &[Node],
+    boundaries: &[usize],
+    body_end: usize,
+    cx: &RenderContext<'_>,
+) -> Vec<Output> {
+    let indent = "  ".repeat(cx.block_depth());
+    let mut children = Vec::new();
+    if !caption.is_empty() {
+        children.push(Output::text(format!("\n{indent}  ")));
+        children.push(
+            Element::new("caption")
+                .with_child(cx.inlines(caption))
+                .into(),
+        );
+    }
+    if let Some(cols) = columns(table.attrs, table.width, cx) {
+        children.push(Output::text(format!("\n{indent}  ")));
+        children.push(cols);
+    }
+    for (start, end, name) in std::iter::once((0, table.head, "thead"))
+        .chain(boundaries.windows(2).filter_map(|p| {
+            p.first()
+                .zip(p.get(1))
+                .map(|(&start, &end)| (start, end, "tbody"))
+        }))
+        .chain(std::iter::once((body_end, table.rows.len(), "tfoot")))
+    {
+        if let Some(group) = table.group(start, end, name, cx) {
+            children.push(Output::text(format!("\n{indent}  ")));
+            children.push(group);
+        }
+    }
+    children.push(Output::text(format!("\n{indent}")));
+    children
+}
+
 struct ListTable;
 
 impl ListTable {
-    fn table(node: &Value, cx: &RenderContext<'_>) -> Result<Option<String>, Error> {
-        let Some(list) = node
-            .pointer("/slots/rows/0")
-            .filter(|l| is(Some(l), "list"))
-        else {
-            return Ok(None);
-        };
-        let Some((mut rows, row_heads)) = extract(list) else {
-            return Ok(None);
-        };
-        let attrs = node.get("attrs");
-        let count = rows.len();
-        let head = header_count(attrs, "header-rows").min(count);
-        let foot = header_count(attrs, "footer-rows").min(count - head);
+    fn table(node: &Node, extension: &BlockExtension, cx: &RenderContext<'_>) -> Option<Output> {
+        let list = extension.slot("rows")?.first()?;
+        let (mut rows, row_heads) = extract(list)?;
+        let attrs = node.attrs();
+        let row_count = rows.len();
+        let head = count(attrs, "header-rows").min(row_count);
+        let foot = count(attrs, "footer-rows").min(row_count - head);
         let width = rows.iter().map(Vec::len).max().unwrap_or(0);
-        let body_end = count - foot;
+        let body_end = row_count - foot;
         let boundaries = body_boundaries(&row_heads, head, body_end);
-        resolve_spans(&mut rows, &group_ids(count, head, foot, &boundaries));
+        resolve_spans(&mut rows, &group_ids(row_count, head, foot, &boundaries));
         let table = Table {
             rows,
             row_heads,
             attrs,
             head,
-            head_cols: header_count(attrs, "header-cols"),
+            head_cols: count(attrs, "header-cols"),
             width,
         };
-        let label = match node.pointer("/props/label").and_then(Value::as_str) {
-            Some(l) if !l.is_empty() => format!(
-                "<p class=\"div-label\">{}</p>\n",
-                crate::html::esc::text_str(l)
-            ),
-            _ => String::new(),
-        };
-        let title = node
-            .pointer("/slots/caption")
-            .cloned()
-            .unwrap_or_else(|| json!([]));
-        let caption = if title.as_array().is_some_and(|t| !t.is_empty()) {
-            format!("  <caption>{}</caption>\n", cx.render_inlines_json(&title)?)
-        } else {
-            String::new()
-        };
-        let mut consumed = TABLE_KEYS.to_vec();
-        if cx.options().source_lines {
-            consumed.push("data-source-line");
-        }
-        let mut open = author_attrs(attrs, &consumed, cx);
-        open.push_str(&source_line(Some(node), cx));
-        let mut html = format!(
-            "{label}<table{open}>\n{caption}{}",
-            columns(attrs, table.width)
-        );
-        html.push_str(&table.group(0, head, "thead", cx)?);
-        for pair in boundaries.windows(2) {
-            if let [start, end] = pair {
-                html.push_str(&table.group(*start, *end, "tbody", cx)?);
-            }
-        }
-        html.push_str(&table.group(body_end, count, "tfoot", cx)?);
-        html.push_str("</table>");
         let indent = "  ".repeat(cx.block_depth());
-        Ok(Some(if indent.is_empty() {
-            html
-        } else {
-            html.replace('\n', &format!("\n{indent}"))
-        }))
+        let caption: &[Node] = extension
+            .slot("caption")
+            .map_or(&[], owned::Children::as_slice);
+        let children = table_children(&table, caption, &boundaries, body_end, cx);
+        let mut attrs = author_attrs(node, TABLE_KEYS, cx);
+        attrs.extend(source_attrs(Some(node), cx));
+        let table: Output = Element::new("table")
+            .with_attributes(attrs)
+            .with_children(children)
+            .into();
+        let label = extension
+            .props
+            .as_ref()
+            .and_then(|p| p.get("label"))
+            .and_then(Value::as_str);
+        Some(match label.filter(|label| !label.is_empty()) {
+            Some(label) => Output::fragment([
+                Element::new("p")
+                    .with_attribute("class", "div-label")
+                    .with_child(Output::text(label))
+                    .into(),
+                Output::text(format!("\n{indent}")),
+                table,
+            ]),
+            None => table,
+        })
     }
 }
 
-impl JsonRenderer for ListTable {
-    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        match Self::table(node, cx)? {
-            Some(html) => Ok(html),
-            None => cx.render_blocks_json(node.get("fallback").unwrap_or(&json!([]))),
-        }
+impl ArenaRenderer for ListTable {
+    fn render_arena(
+        &self,
+        node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        self.render_owned(&origin.node(node), cx)
+    }
+
+    fn render_owned(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let Node::BlockExtension(extension) = node else {
+            return Err(Error::option(
+                "renderer",
+                "list table needs a block extension",
+            ));
+        };
+        Ok(Self::table(node, extension, cx).unwrap_or_else(|| cx.blocks(&extension.fallback)))
     }
 }
 
@@ -574,7 +605,7 @@ pub struct ListTableOptions {}
 pub fn list_table(_options: ListTableOptions) -> Bundle {
     Bundle {
         extensions: vec![Extension {
-            trusted_raw: true,
+            trusted_raw: false,
             declaration: declaration("carve.listTable", &["rows", "caption"]),
             renderers: vec![
                 (Channel::Interactive, Box::new(ListTable)),

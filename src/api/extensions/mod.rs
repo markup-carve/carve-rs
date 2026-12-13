@@ -1223,45 +1223,12 @@ fn entry(code: &str, message: &str) -> Entry {
     }
 }
 
-pub(crate) fn key_values(attrs: Option<&Value>) -> Vec<Value> {
-    attrs
-        .and_then(|a| a.get("keyValues"))
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
-}
-
 pub(crate) fn classes(attrs: Option<&Value>) -> Vec<Value> {
     attrs
         .and_then(|a| a.get("classes"))
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default()
-}
-
-/// The `pos` of `node` and its attributes replaced by `id` (kept), `classes`
-/// and `key_values`, for an element's attribute list.
-pub(crate) fn with_attrs(node: &Value, classes: Vec<Value>, key_values: Vec<Value>) -> Value {
-    let mut attrs = Map::new();
-    if let Some(id) = node.pointer("/attrs/id") {
-        attrs.insert("id".into(), id.clone());
-    }
-    if !classes.is_empty() {
-        attrs.insert("classes".into(), Value::Array(classes));
-    }
-    if !key_values.is_empty() {
-        attrs.insert("keyValues".into(), Value::Array(key_values));
-    }
-    // Every caller hands the result to `RenderContext::attributes`, which
-    // reads only `attrs` and `pos`, so the rest of the node is not copied.
-    let mut out = Map::new();
-    if let Some(pos) = node.get("pos") {
-        out.insert("pos".into(), pos.clone());
-    }
-    if !attrs.is_empty() {
-        out.insert("attrs".into(), Value::Object(attrs));
-    }
-    Value::Object(out)
 }
 
 /// The code block a fence claim carries as its fallback, without the
