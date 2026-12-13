@@ -23,6 +23,8 @@ pub(crate) struct Assessed {
     severity: &'static str,
     confidence: &'static str,
     message: String,
+    /// Evidence captured before an image description lost this link.
+    synthetic_lost: bool,
 }
 
 impl Assessed {
@@ -177,6 +179,7 @@ fn assessed(kind: &'static str, line: usize) -> Assessed {
         severity: "info",
         confidence: "exact",
         message,
+        synthetic_lost: false,
     }
 }
 
@@ -272,11 +275,7 @@ fn kind_of(
             {
                 return None;
             }
-            let kind = match text.get(at) {
-                Some(b'<') => "autolink",
-                Some(b'[') => "link",
-                _ => "literalAutolink",
-            };
+            let kind = link_kind(text, at);
             (kind, Some(checked(&link.url)))
         }
         _ => (
@@ -284,6 +283,14 @@ fn kind_of(
             None,
         ),
     })
+}
+
+fn link_kind(text: &[u8], at: usize) -> &'static str {
+    match text.get(at) {
+        Some(b'<') => "autolink",
+        Some(b'[') => "link",
+        _ => "literalAutolink",
+    }
 }
 
 struct Found {
@@ -297,12 +304,58 @@ fn node_id(node: &AstNode<'_>) -> usize {
     std::ptr::from_ref(node) as usize
 }
 
+/// A GFM link token whose destination is lost when its image description is
+/// flattened to text for import.
+pub(super) struct LostImageLink {
+    line: usize,
+    column: usize,
+    url: String,
+    paragraph: Option<usize>,
+    note: Option<usize>,
+}
+
+pub(super) fn lost_image_link<'a>(node: &'a AstNode<'a>) -> Option<LostImageLink> {
+    let url = match &node.data.borrow().value {
+        NodeValue::Link(link) => link.url.clone(),
+        _ => return None,
+    };
+    let mut image = false;
+    let mut paragraph = None;
+    let mut note = None;
+    for ancestor in node.ancestors().skip(1) {
+        match &ancestor.data.borrow().value {
+            NodeValue::Image(_) => image = true,
+            NodeValue::Paragraph => paragraph = Some(node_id(ancestor)),
+            NodeValue::FootnoteDefinition(_) if note.is_none() => note = Some(node_id(ancestor)),
+            _ => {}
+        }
+    }
+    if !image {
+        return None;
+    }
+    let start = node.data.borrow().sourcepos.start;
+    Some(LostImageLink {
+        line: start.line,
+        column: start.column,
+        url,
+        paragraph,
+        note,
+    })
+}
+
+impl LostImageLink {
+    pub(super) fn in_notes(&self, notes: &std::collections::HashSet<usize>) -> bool {
+        self.note.is_some_and(|id| notes.contains(&id))
+    }
+}
+
 /// The assessments of comrak trees read from one input, in input order. `definitions`
 /// holds each reference definition's line, column and decoded destination.
 pub(super) fn collect<'a>(
     trees: &[&'a AstNode<'a>],
     lines: &Lines<'_>,
     definitions: &[(usize, usize, String)],
+    lost_image_links: &[LostImageLink],
     frontmatter: Option<&'static str>,
     escaped_keys: &[(&str, u8)],
 ) -> Vec<Assessed> {
@@ -365,6 +418,21 @@ pub(super) fn collect<'a>(
             key: (*line, *column),
             id: 0,
             parent: None,
+            entry,
+        });
+    }
+    for link in lost_image_links {
+        let at = lines.offset(link.line, link.column);
+        let mut entry = assessed(
+            link_kind(text, at),
+            lines.source_line(link.line, link.column),
+        );
+        entry.url = Some(checked(&link.url));
+        entry.synthetic_lost = true;
+        found.push(Found {
+            key: (link.line, link.column),
+            id: 0,
+            parent: link.paragraph,
             entry,
         });
     }
@@ -463,7 +531,11 @@ fn unverified_nodes(assessed: &[Assessed], count: &dyn Fn(&str) -> usize) -> Has
         return HashSet::new();
     }
     let mut expected: HashMap<&str, usize> = HashMap::new();
-    for node in assessed.iter().filter_map(|a| node_of(a.kind)) {
+    for node in assessed
+        .iter()
+        .filter(|a| !a.synthetic_lost)
+        .filter_map(|a| node_of(a.kind))
+    {
         *expected.entry(group(node)).or_insert(0) += 1;
     }
     let failures: HashSet<&str> = expected
@@ -473,6 +545,7 @@ fn unverified_nodes(assessed: &[Assessed], count: &dyn Fn(&str) -> usize) -> Has
         .collect();
     assessed
         .iter()
+        .filter(|a| !a.synthetic_lost)
         .filter_map(|a| node_of(a.kind))
         .filter(|node| failures.contains(group(node)))
         .collect()
@@ -589,6 +662,13 @@ fn degrade(entry: &mut Assessed, message: String) {
 }
 
 fn finish_one(index: usize, entry: &mut Assessed, cx: &Context<'_>) {
+    if entry.synthetic_lost {
+        degrade(
+            entry,
+            "link was flattened inside an image description".to_owned(),
+        );
+        return;
+    }
     let node = if entry.kind == "paragraph" {
         Some("paragraph")
     } else {
@@ -623,7 +703,8 @@ pub(crate) fn finish(
     tree: &Value,
     count: &dyn Fn(&str) -> usize,
 ) -> Vec<Entry> {
-    let quick = diagnostics.is_empty() && assessed.iter().all(|a| direct(a.kind));
+    let quick =
+        diagnostics.is_empty() && assessed.iter().all(|a| direct(a.kind) && !a.synthetic_lost);
     if !quick {
         let cx = context(&assessed, diagnostics, tree, count);
         for index in 0..assessed.len() {
