@@ -1,6 +1,11 @@
 //! Private Markdown export pairing stage.
 
-use super::*;
+use super::{
+    HashSet, R, State, Value, VerseMode, autolink_escapes, children, clean, cleaned_len,
+    delimited_node, element, escape_text_autolinks, flanking_fallback, flanking_safe, flanks,
+    has_attributes, inline, inline_underscore_pairs, is_joining, is_skipped_break, is_word,
+    merged_underscore_pairs, pairs_of, sv, ty,
+};
 
 /// The list of inlines to write: in a title, each strong without attributes
 /// gives way to its children.

@@ -2,6 +2,7 @@
 
 use super::*;
 
+/// Drops what the target cannot carry: CR, DEL and the C1 range. The other C0 controls are content.
 pub(super) fn clean(text: &str) -> String {
     text.chars()
         .filter(|&c| c != '\r' && !('\u{7f}'..='\u{9f}').contains(&c))

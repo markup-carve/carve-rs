@@ -1,6 +1,10 @@
 //! Private Markdown export entry stage.
 
-use super::*;
+use super::{
+    Exporter, HashMap, HashSet, R, State, VerseMode, blocks, children, collapse_blank_lines,
+    each_owned_node, footnote_section, frontmatter, heading_slugs, holds_slug_heading,
+    is_unresolved, strip_bidi, sv, trim_end_line, ty, visible_footnotes,
+};
 
 struct Initial<'v> {
     footnotes: HashSet<&'v str>,

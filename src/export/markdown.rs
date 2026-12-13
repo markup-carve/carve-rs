@@ -90,14 +90,27 @@ impl State<'_, '_> {
 mod blocks;
 mod blocks_more;
 mod entry;
-/// Drops what the target cannot carry: CR, DEL and the C1 range. The other C0 controls are content.
 mod escape;
 mod inline;
 mod pairing;
 
-use blocks::*;
-use blocks_more::*;
+use blocks::{BlockRun, blocks, captioned, fence, fence_info, paragraph_text, write_block};
+use blocks_more::{
+    code_block, collapse_blank_lines, each_owned_node, footnote_section, frontmatter,
+    heading_slugs, holds_slug_heading, list_block, quote, table, table_with_sources,
+    visible_footnotes, with_marker,
+};
 pub use entry::export_markdown;
-use escape::*;
-use inline::*;
-use pairing::*;
+use escape::{
+    Re, clean, cleaned_len, delimited, destination_text, escape_attribute, escape_html,
+    escape_raw_html, escape_text, escape_text_autolinks, escape_title, has_attributes, hit,
+    html_attributes, inline_underscore_pairs, merged_underscore_pairs, pairs_of, trim_end_line,
+    trim_line,
+};
+use inline::{
+    delimited_node, element, flanking_fallback, flanking_safe, flanks, inline, is_edge,
+    punctuation_readers, single_line,
+};
+use pairing::{
+    autolinks_of, flattened_inlines, inline_literal, inlines, mark_delimiter, slot_inlines,
+};
