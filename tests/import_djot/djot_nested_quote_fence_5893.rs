@@ -16,6 +16,19 @@ fn shifted_nested_quote_fence_ends_before_unquoted_line() {
 }
 
 #[test]
+fn shifted_nested_quote_fence_recognizes_its_closer() {
+    let output = imported("> > - ```\n > > j\n > > ```\n > > after\nend\n");
+    assert_eq!(
+        output,
+        "> > - ```\n> >   j\n> >   ```\n> >\n> >   after\n> >   end\n"
+    );
+    assert_eq!(
+        imported("> > - ```\n > > j\n > > ```\n > > # H\nend\n"),
+        "> > - ```\n> >   j\n> >   ```\n> >\n> >   = H\n> >     end\n"
+    );
+}
+
+#[test]
 fn shifted_nested_fence_variants_leave_all_quotes() {
     let mut checked = 0;
     for marker in ["```", "````", "`````", "~~~", "~~~~"] {
