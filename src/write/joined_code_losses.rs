@@ -30,15 +30,16 @@ pub(super) fn suppress_carrier_losses(w: &mut Writer<'_>, root: V<'_>) {
                 if !joins_next_code(&nodes, at) {
                     continue;
                 }
-                if !nodes
+                if !w.sp.lost.contains(&id(*second)) {
+                    continue;
+                }
+                let joined = nodes
                     .iter()
                     .skip(at)
                     .take_while(|node| kind(**node) == NodeKind::Code)
-                    .any(|node| !text(*node).is_empty())
-                {
-                    continue;
-                }
-                if !w.sp.lost.contains(&id(*second)) {
+                    .map(|node| text(*node))
+                    .collect::<String>();
+                if joined.is_empty() || has_blank_line(&joined) {
                     continue;
                 }
                 carriers.insert(id(*first));
@@ -56,4 +57,11 @@ pub(super) fn suppress_carrier_losses(w: &mut Writer<'_>, root: V<'_>) {
     for carrier in carriers {
         w.sp.lost.remove(&carrier);
     }
+}
+
+fn has_blank_line(value: &str) -> bool {
+    value
+        .split_terminator('\n')
+        .skip(1)
+        .any(|line| line.trim_matches([' ', '\t', '\r']).is_empty())
 }
