@@ -28,6 +28,7 @@ mod djot_whitespace_loss;
 mod djot_words;
 mod dollar_math;
 mod enclosing;
+mod escaped_note_brackets;
 mod gfm_directives;
 mod lazy_html;
 mod list_cap;

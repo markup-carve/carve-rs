@@ -2,7 +2,8 @@
 //! holds.
 
 use super::{
-    backticks, cell_note_keys, control_url, enclosing, is_image, math_pairing, reread, tildes,
+    backticks, cell_note_keys, control_url, enclosing, escaped_note_brackets, is_image,
+    math_pairing, reread, tildes,
 };
 
 /// comrak's tree of `input`, and the rewritten text it read when
@@ -12,25 +13,33 @@ pub(super) struct Reread<'a> {
     pub(super) text: Option<String>,
     keys: reread::Keys,
     pipe: Option<char>,
+    bracket: Option<char>,
 }
 
 impl Reread<'_> {
     /// `text` of the rewritten input with every key read back, for evidence
     /// scanned from the source rather than the tree.
     pub(super) fn read_back(&self, text: &str) -> Option<String> {
-        let keyed = self.keys.read_back(text);
-        let pipe = self
-            .pipe
-            .filter(|&k| keyed.as_deref().unwrap_or(text).contains(k));
-        match (keyed, pipe) {
-            (keyed, Some(key)) => Some(keyed.as_deref().unwrap_or(text).replace(key, "|")),
-            (keyed, None) => keyed,
+        let mut value = self.keys.read_back(text).unwrap_or_else(|| text.to_owned());
+        if let Some(key) = self.bracket {
+            value = value.replace(key, "\\]");
         }
+        if let Some(key) = self.pipe {
+            value = value.replace(key, "|");
+        }
+        (value != text).then_some(value)
     }
 
     /// `text` with the pipe of each label spelled escaped, as a definition source spells it.
     pub(super) fn escaped_label(&self, text: &str) -> Option<String> {
-        self.keys.escaped_label(text)
+        let mut value = self
+            .keys
+            .escaped_label(text)
+            .unwrap_or_else(|| text.to_owned());
+        if let Some(key) = self.bracket {
+            value = value.replace(key, "\\]");
+        }
+        (value != text).then_some(value)
     }
 
     pub(super) fn email_keys(&self) -> [(&str, u8); 4] {
@@ -50,6 +59,8 @@ pub(super) fn read_document<'a>(
     marker: &str,
     gfm: bool,
 ) -> Reread<'a> {
+    let brackets = gfm.then(|| escaped_note_brackets::rewrite(input)).flatten();
+    let input = brackets.as_ref().map_or(input, |(text, _)| text.as_str());
     let cell_notes = gfm
         .then(|| cell_note_keys::rewrite(input, options))
         .flatten();
@@ -119,7 +130,8 @@ pub(super) fn read_document<'a>(
     let mut text = second
         .or(tilde)
         .or(same_note)
-        .or_else(|| pipes.map(|(text, _)| text));
+        .or_else(|| pipes.map(|(text, _)| text))
+        .or_else(|| brackets.as_ref().map(|(text, _)| text.clone()));
     if let Some((_, key)) = isolate {
         reread::isolate::settle(root, key);
         text = text.map(|text| reread::isolate::restored(&text, key));
@@ -128,11 +140,17 @@ pub(super) fn read_document<'a>(
         cell_note_keys::settle(root, key);
         text = text.map(|text| text.replace(key, "\\|"));
     }
+    let bracket = brackets.as_ref().map(|(_, key)| *key);
+    if let Some(key) = bracket {
+        escaped_note_brackets::settle(root, key);
+        text = text.map(|text| text.replace(key, "\\]"));
+    }
     Reread {
         root,
         text,
         keys,
         pipe,
+        bracket,
     }
 }
 
