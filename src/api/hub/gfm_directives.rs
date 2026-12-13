@@ -129,7 +129,7 @@ fn named_opener(line: &str) -> bool {
         .split_once(['{', '['])
         .map_or(info, |(name, _)| name)
         .trim_end_matches([' ', '\t']);
-    valid_name(name) && opening_tag(info, &HashMap::new(), &HashMap::new(), false).is_some()
+    valid_name(name) && opening_tag(info, &TitleNotes::disabled(), &HashMap::new(), false).is_some()
 }
 
 fn content_line(mut line: &str) -> &str {
@@ -214,7 +214,7 @@ pub(super) fn restore<'a>(
         .descendants()
         .filter(|node| matches!(node.data.borrow().value, NodeValue::BlockDirective(_)))
         .collect();
-    let note_labels = title_note_labels(read, notes);
+    let note_labels = TitleNotes::new(read, notes);
     let lines: Vec<_> = read.lines().collect();
     for node in directives {
         let open = directive_opening(node, &lines, &note_labels, links);
@@ -244,40 +244,78 @@ pub(super) fn restore<'a>(
     }
 }
 
-/// Markdown has no footnotes, so `notes` is `None` there and title calls stay links or text.
-fn title_note_labels<'a>(read: &'a str, notes: Option<&'a [String]>) -> HashMap<String, &'a str> {
-    let Some(notes) = notes else {
-        return HashMap::new();
-    };
-    let mut note_labels: HashMap<String, &str> = notes
-        .iter()
-        .map(|label| {
-            (
-                super::label_fold(&super::super::gfm::unescape(label)),
-                label.as_str(),
-            )
-        })
-        .collect();
-    if read.contains("[^") && read.contains(':') {
-        let code = literal_block_lines(read);
-        for (line, source) in read.lines().enumerate() {
-            if code.get(line).copied().unwrap_or_default() {
-                continue;
-            }
-            if let Some(label) = super::super::gfm::note_label(content_line(source)) {
-                note_labels
-                    .entry(super::label_fold(&super::super::gfm::unescape(label)))
-                    .or_insert(label);
-            }
+/// Labels a title call may resolve to. The source scan for definitions that the
+/// collected notes miss costs a second parse, so it runs only on a miss.
+struct TitleNotes<'a> {
+    read: &'a str,
+    known: HashMap<String, &'a str>,
+    scanned: std::cell::OnceCell<HashMap<String, &'a str>>,
+    enabled: bool,
+}
+
+impl<'a> TitleNotes<'a> {
+    /// Markdown has no footnotes, so `notes` is `None` there and title calls stay links or text.
+    fn new(read: &'a str, notes: Option<&'a [String]>) -> Self {
+        let known = notes
+            .unwrap_or_default()
+            .iter()
+            .map(|label| {
+                (
+                    super::label_fold(&super::super::gfm::unescape(label)),
+                    label.as_str(),
+                )
+            })
+            .collect();
+        Self {
+            read,
+            known,
+            scanned: std::cell::OnceCell::new(),
+            enabled: notes.is_some(),
         }
     }
-    note_labels
+
+    fn disabled() -> Self {
+        Self::new("", None)
+    }
+
+    fn get(&self, folded: &str) -> Option<&'a str> {
+        if !self.enabled {
+            return None;
+        }
+        self.known
+            .get(folded)
+            .or_else(|| {
+                self.scanned
+                    .get_or_init(|| scan_note_labels(self.read))
+                    .get(folded)
+            })
+            .copied()
+    }
+}
+
+fn scan_note_labels(read: &str) -> HashMap<String, &str> {
+    let mut labels = HashMap::new();
+    if !read.contains("[^") {
+        return labels;
+    }
+    let code = literal_block_lines(read);
+    for (line, source) in read.lines().enumerate() {
+        if code.get(line).copied().unwrap_or_default() {
+            continue;
+        }
+        if let Some(label) = super::super::gfm::note_label(content_line(source)) {
+            labels
+                .entry(super::label_fold(&super::super::gfm::unescape(label)))
+                .or_insert(label);
+        }
+    }
+    labels
 }
 
 fn directive_opening(
     node: &AstNode<'_>,
     lines: &[&str],
-    notes: &HashMap<String, &str>,
+    notes: &TitleNotes<'_>,
     links: &HashMap<String, TitleLink>,
 ) -> Option<(String, &'static str)> {
     let data = node.data.borrow();
@@ -296,7 +334,7 @@ fn directive_opening(
 
 fn opening_tag(
     info: &str,
-    notes: &HashMap<String, &str>,
+    notes: &TitleNotes<'_>,
     links: &HashMap<String, TitleLink>,
     raw_info: bool,
 ) -> Option<(String, &'static str)> {
@@ -350,7 +388,7 @@ fn opening_tag(
 /// A GFM note called in a directive title uses the same HTML carrier as a note called in its body.
 fn title_html(
     title: &str,
-    notes: &HashMap<String, &str>,
+    notes: &TitleNotes<'_>,
     links: &HashMap<String, TitleLink>,
     raw_info: bool,
 ) -> String {
@@ -395,7 +433,7 @@ fn title_html(
             prefix.to_owned()
         };
         html.push_str(&super::escape(&prefix));
-        append_title_reference(&mut html, defined.copied(), link, label);
+        append_title_reference(&mut html, defined, link, label);
         copied = close + 1;
     }
     let tail = &title[copied..];
