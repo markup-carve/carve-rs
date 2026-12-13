@@ -12,40 +12,52 @@ pub(super) fn restore(root: Node<'_>, source: &str) {
     let parents: Vec<_> = root.descendants().collect();
     for parent in parents {
         let children: Vec<_> = parent.children().collect();
-        for pair in children.windows(2) {
-            let [list, paragraph] = pair else { continue };
-            let Some(item) = detached_item(list, paragraph, &lines) else {
-                continue;
-            };
-            let end = paragraph.data.borrow().sourcepos.end;
-            item.append(paragraph);
-            item.data.borrow_mut().sourcepos.end = end;
-            let mut list_data = list.data.borrow_mut();
-            list_data.sourcepos.end = end;
-            if let NodeValue::List(value) = &mut list_data.value {
-                value.tight = false;
+        for (index, list) in children.iter().enumerate() {
+            for block in children.iter().skip(index + 1) {
+                if !block.parent().is_some_and(|p| std::ptr::eq(p, parent))
+                    || !attach(list, block, &lines)
+                {
+                    break;
+                }
             }
         }
     }
 }
 
-fn detached_item<'a>(list: Node<'a>, paragraph: Node<'a>, lines: &[&str]) -> Option<Node<'a>> {
+fn attach<'a>(list: Node<'a>, block: Node<'a>, lines: &[&str]) -> bool {
+    let Some(item) = detached_item(list, block, lines) else {
+        return false;
+    };
+    let end = block.data.borrow().sourcepos.end;
+    item.append(block);
+    item.data.borrow_mut().sourcepos.end = end;
+    let mut list_data = list.data.borrow_mut();
+    list_data.sourcepos.end = end;
+    if let NodeValue::List(value) = &mut list_data.value {
+        value.tight = false;
+    }
+    true
+}
+
+fn detached_item<'a>(list: Node<'a>, block: Node<'a>, lines: &[&str]) -> Option<Node<'a>> {
     let list_data = list.data.borrow();
     let NodeValue::List(kind) = &list_data.value else {
         return None;
     };
     let item = list.last_child()?;
-    if item.first_child().is_some()
-        || !matches!(paragraph.data.borrow().value, NodeValue::Paragraph)
-    {
+    if !matches!(
+        block.data.borrow().value,
+        NodeValue::Paragraph | NodeValue::List(_)
+    ) {
         return None;
     }
     let item_line = item.data.borrow().sourcepos.start.line;
-    let paragraph_pos = paragraph.data.borrow().sourcepos.start;
-    if paragraph_pos.column < item.data.borrow().sourcepos.start.column + kind.padding
-        || paragraph_pos.line <= item_line + 1
+    let block_pos = block.data.borrow().sourcepos.start;
+    let previous_end = item.data.borrow().sourcepos.end.line;
+    if block_pos.column < item.data.borrow().sourcepos.start.column + kind.padding
+        || block_pos.line <= previous_end + 1
         || !lines
-            .get(item_line..paragraph_pos.line - 1)?
+            .get(previous_end..block_pos.line - 1)?
             .iter()
             .all(|line| line.trim().is_empty())
     {
