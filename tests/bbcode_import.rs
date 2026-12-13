@@ -411,6 +411,32 @@ fn final_tree_keeps_mapped_losses_for_other_flattening_hosts() {
     }
 }
 
+#[test]
+fn row_outsider_does_not_hide_flattened_descendant_loss() {
+    let input = "[table][tr][quote][b][code]x[/code][/b][/quote][td]v[/td][/tr][/table]";
+    let imported = import(input);
+    let mapped: Vec<_> = imported
+        .diagnostics
+        .iter()
+        .filter(|entry| entry.code == "import-element-mapped")
+        .map(|entry| {
+            let range = entry.range.expect("mapped opener range");
+            (
+                entry.foreign_type.as_deref(),
+                range.start_offset,
+                range.end_offset,
+            )
+        })
+        .collect();
+    assert_eq!(
+        mapped,
+        vec![
+            (Some("bbcode:code"), 21, 27),
+            (Some("bbcode:quote"), 11, 18)
+        ]
+    );
+}
+
 /// carve#7706, C2-T-077: an unclosed known opener stays literal with the tags it holds.
 #[test]
 fn unclosed_structure_keeps_nested_delimiters_literal() {
