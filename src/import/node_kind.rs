@@ -111,12 +111,14 @@ const NODE_NAMES: [&str; 51] = [
     "underline",
     "xref",
 ];
+const _: [(); NODE_NAMES.len()] = [(); NodeKind::Xref as usize + 1];
 
 impl NodeKind {
     pub(super) fn as_str(self) -> &'static str {
         match NODE_NAMES.get(self as usize) {
             Some(name) => name,
-            None => panic!("missing importer node kind"),
+            // The array length is checked against the last enum discriminant.
+            None => "",
         }
     }
 }
