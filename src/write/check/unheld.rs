@@ -652,14 +652,7 @@ impl OpenerLines<'_> {
                 self.visit(w, c, &refs(children(node)), owner);
                 continue;
             }
-            let newlines = written_newlines(w, c.flags, node);
-            // The cell writer removes a text's first newline after a break.
-            let dropped = c.flags & super::super::inline::IN_CELL != 0
-                && kind(node) == NodeKind::Text
-                && text(node).starts_with('\n')
-                && at > 0
-                && is_break(nodes.get(at - 1).copied());
-            self.line += i64::try_from(newlines - usize::from(dropped)).unwrap_or(0);
+            self.advance_leaf_line(w, c, node, nodes[..at].last().copied());
             if !is_break(Some(node)) {
                 continue;
             }
@@ -687,6 +680,22 @@ impl OpenerLines<'_> {
             self.nested(w, c, nodes.get(at + 1).copied());
             self.held_brace(c, nodes.get(at + 1).copied());
         }
+    }
+
+    fn advance_leaf_line<'t>(
+        &mut self,
+        w: &mut Writer<'t>,
+        c: &Check<'_>,
+        node: N<'t>,
+        prior: Option<N<'t>>,
+    ) {
+        let newlines = written_newlines(w, c.flags, node);
+        // The cell writer removes a text's first newline after a break.
+        let dropped = c.flags & super::super::inline::IN_CELL != 0
+            && kind(node) == NodeKind::Text
+            && text(node).starts_with('\n')
+            && is_break(prior);
+        self.line += i64::try_from(newlines - usize::from(dropped)).unwrap_or(0);
     }
 }
 
