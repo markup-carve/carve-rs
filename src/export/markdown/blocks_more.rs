@@ -93,7 +93,8 @@ pub(super) fn list_block(m: &mut State<'_, '_>, node: &Value, mark: &str) -> R {
 
 /// A tight list writes a paragraph bare only as the first block of its item
 /// (C2-H-034). Where no item starts with one, every paragraph has `<p>`,
-/// which Markdown gives only a loose list.
+/// which Markdown gives only a loose list. An unresolved include renders
+/// bare like a tight paragraph.
 fn paragraphs_all_wrapped(node: &Value) -> bool {
     let items = children(node);
     items.iter().all(|item| {
@@ -101,7 +102,7 @@ fn paragraphs_all_wrapped(node: &Value) -> bool {
             .iter()
             .map(ty)
             .find(|kind| *kind != "comment")
-            != Some("paragraph")
+            .is_none_or(|kind| kind != "paragraph" && kind != "include")
     }) && items
         .iter()
         .any(|item| children(item).iter().any(|block| ty(block) == "paragraph"))
