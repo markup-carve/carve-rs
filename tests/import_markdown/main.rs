@@ -70,5 +70,6 @@ mod markdown_panel_hash_7081;
 mod markdown_unclosed_definition_title_5578;
 mod markdown_unicode_space_6438;
 
+mod fence_meta_7851;
 mod gfm_definition_collision_5767;
 mod gfm_www_control_5771;

@@ -21,7 +21,7 @@ const WRITER_HELD: Holds = &[];
 /// HTML importer slots held with their tickets.
 const HTML_HELD: Holds = &[];
 /// GFM importer slots held with their tickets.
-const GFM_HELD: Holds = &[("code_block.title", "markup-carve/carve#7851")];
+const GFM_HELD: Holds = &[];
 
 /// Text that needs escapes in Carve, and a plain word that every format spells as itself.
 const PROBE: &str = r"`a b` x `c *p* q* :x: \u";

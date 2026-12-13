@@ -456,6 +456,12 @@ fn hub_diagnostics(
         let rows = trimmed_raw_spans(input, &sink.trimmed_raw_lines);
         diagnostics.splice(0..0, rows);
     }
+    if !sink.fence_meta_lines.is_empty() {
+        diagnostics.extend(super::hub::fence_meta::losses(
+            input,
+            &sink.fence_meta_lines,
+        ));
+    }
     if format == super::ImportFormat::Djot {
         let line_ends = &sink.djot_line_ends;
         let read = if line_ends.is_empty() {

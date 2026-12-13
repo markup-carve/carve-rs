@@ -551,6 +551,12 @@ pub(super) fn transform_markdown_nodes<'a>(
                     &input_lines,
                 ));
             }
+            NodeValue::CodeBlock(block)
+                if block.fenced && super::fence_meta::has_meta(&block.info) =>
+            {
+                let line = node.data.borrow().sourcepos.start.line;
+                sink.fence_meta_lines.push(sink.body_line + line);
+            }
             _ if gfm => rewrite_gfm_node(arena, node, &value, &source_lines),
             _ => {}
         }
