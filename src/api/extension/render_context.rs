@@ -161,14 +161,6 @@ impl RenderContext<'_> {
         self.host.render_list(nodes)
     }
 
-    /// The standard renderers' block HTML as the body of a container at
-    /// `depth`: every line indented by it, no top-level sections.
-    pub(crate) fn render_blocks_at(&self, nodes: &Value, depth: usize) -> Result<String, Error> {
-        let children: Vec<crate::ast::owned::Node> = crate::ast::owned::Wire::de(nodes)
-            .map_err(|e: serde_json::Error| Error::option("nodes", e.to_string()))?;
-        Ok(self.host.render_nodes_at(&children, Some(depth)))
-    }
-
     /// The standard renderers' block HTML of one block node.
     pub(crate) fn render_block(&self, node: &Value) -> Result<String, Error> {
         let node: crate::ast::owned::Node = crate::ast::owned::Wire::de(node)
@@ -252,18 +244,6 @@ impl RenderContext<'_> {
             policy: Some(&self.host.opts.url_policy),
             id_prefix: &self.host.opts.id_prefix,
         })
-    }
-
-    /// The standard renderers' inline HTML of typed nodes.
-    pub(crate) fn render_inline_nodes(&self, nodes: &[crate::ast::Node<'_>]) -> String {
-        let paragraph = Node::Paragraph(Box::new(crate::ast::owned::Paragraph {
-            children: nodes.iter().map(crate::ast::Node::owned).collect(),
-            ..Default::default()
-        }));
-        let html = self.host.render_nodes(&[paragraph]);
-        html.strip_prefix("<p>")
-            .and_then(|h| h.strip_suffix("</p>"))
-            .map_or_else(|| html.clone(), str::to_string)
     }
 
     /// The standard renderers' inline HTML of interchange values.
