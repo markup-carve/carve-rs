@@ -170,3 +170,55 @@ fn pinned_lint_clause_cases() {
     println!("checked {checked} lint clause expectations");
     gate.finish();
 }
+
+fn read_spec(path: &str) -> Value {
+    let path = format!("{}/{path}", env!("CARGO_MANIFEST_DIR"));
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// C2-W-106: the spec's trigger and near miss of every live lint rule, both run with the pair's options.
+#[test]
+fn lint_pairs_cover_every_catalog_rule() {
+    let pairs = read_spec("spec-conformance/lint-pairs.json");
+    let pairs = pairs["pairs"].as_array().expect("pairs");
+    let catalog = read_spec("spec-data/lint-rules.json");
+    let mut live: Vec<&str> = catalog["rules"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| {
+            row["channel"] == "lint" && row["status"] != "void" && row["status"] != "obsolete"
+        })
+        .filter_map(|row| row["id"].as_str())
+        .collect();
+    let mut covered: Vec<&str> = pairs
+        .iter()
+        .filter_map(|pair| pair["rule"].as_str())
+        .collect();
+    live.sort_unstable();
+    covered.sort_unstable();
+    assert_eq!(covered, live);
+    let mut failures = Vec::new();
+    for pair in pairs {
+        let rule = pair["rule"].as_str().unwrap_or("");
+        let run = |side: &Value| {
+            let mut case = serde_json::json!({ "options": pair["options"] });
+            if let Some(files) = side.get("files") {
+                case["files"] = files.clone();
+            }
+            lint(side["input"].as_str().unwrap_or(""), &options(&case))
+        };
+        let yes = run(&pair["trigger"]);
+        for expected in pair["trigger"]["findings"].as_array().into_iter().flatten() {
+            match yes.iter().find(|d| agrees(expected, d)) {
+                Some(found) if !found.message.is_empty() && !found.message.contains("${") => {}
+                _ => failures.push(format!("{rule}: expected {expected}; actual {yes:?}")),
+            }
+        }
+        let no = run(&pair["nearMiss"]);
+        if no.iter().any(|d| d.code == rule) {
+            failures.push(format!("{rule}: near miss reports; actual {no:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
