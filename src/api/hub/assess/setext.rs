@@ -9,15 +9,33 @@ struct Boundaries {
     quote_depth: Vec<usize>,
 }
 
+fn indent(line: &str) -> (usize, &str) {
+    let mut column = 0;
+    let mut bytes = 0;
+    for byte in line.bytes() {
+        match byte {
+            b' ' => column += 1,
+            b'\t' => column += 4 - column % 4,
+            _ => break,
+        }
+        bytes += 1;
+    }
+    (column, line.get(bytes..).unwrap_or_default())
+}
+
 fn hyphen_run(line: &str) -> usize {
-    let indent = line
-        .bytes()
-        .take_while(|byte| matches!(byte, b' ' | b'\t'))
-        .count();
-    if indent > 3 {
+    let (mut width, mut text) = indent(line);
+    while width <= 3 {
+        let Some(after) = text.strip_prefix('>') else {
+            break;
+        };
+        let after = after.strip_prefix(' ').unwrap_or(after);
+        (width, text) = indent(after);
+    }
+    if width > 3 {
         return 0;
     }
-    let text = line.trim();
+    let text = text.trim_end();
     if text.bytes().all(|byte| byte == b'-') {
         text.len()
     } else {
