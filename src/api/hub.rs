@@ -13,6 +13,7 @@ mod caret_images;
 mod cell_note_keys;
 mod control_url;
 mod definition_carriers;
+mod definition_items;
 mod dialect;
 pub(crate) use dialect::Reading;
 mod djot_frontmatter;

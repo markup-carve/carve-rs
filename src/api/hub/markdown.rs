@@ -4,10 +4,10 @@
 use super::super::{Error, ImportFormat, ImportInputReason};
 use super::{
     Destinations, Math, Sink, abbreviations, alert, alert_eligible, assess, caret_images,
-    control_url, dialect, drop_repeated_notes, enclosing, escape, flatten_nested_links,
-    gfm_directives, keep_image_notes, label_fold, lazy_html, lf_endings, list_cap, mapped_shields,
-    mark_tight, markdown_body_options, node_id, note_definition_labels, numeric_refs,
-    orphan_thematic, paired_abbreviation_tags, placeholder, read_document, recovery,
+    control_url, definition_items, dialect, drop_repeated_notes, enclosing, escape,
+    flatten_nested_links, gfm_directives, keep_image_notes, label_fold, lazy_html, lf_endings,
+    list_cap, mapped_shields, mark_tight, markdown_body_options, node_id, note_definition_labels,
+    numeric_refs, orphan_thematic, paired_abbreviation_tags, placeholder, read_document, recovery,
     reference_tasks, rewrite_math, scope_task, semantic_tags, split_frontmatter, tabbed_break,
     text_emails, title_positions, www_hosts,
 };
@@ -84,6 +84,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     let input = text.as_ref();
     let root = reread.root;
     let read = reread.text.as_deref().unwrap_or(input);
+    definition_items::restore(root, read);
     let noted = collect_evidence(
         EvidenceRead {
             arena: &arena,
@@ -323,6 +324,12 @@ pub(super) fn recovered_source<'t>(
     options: &comrak::Options<'_>,
     gfm: bool,
 ) -> (std::borrow::Cow<'t, str>, Vec<usize>) {
+    if !gfm {
+        return match recovery::shield_invalid_titles(input, options) {
+            Some(text) => (text.into(), Vec::new()),
+            None => (input.into(), Vec::new()),
+        };
+    }
     match gfm
         .then(|| recovery::recover_destinations(input, options))
         .flatten()

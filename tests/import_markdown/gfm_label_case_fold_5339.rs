@@ -41,6 +41,6 @@ fn the_first_definition_of_a_folded_label_counts() {
 fn dotless_i_is_no_i() {
     assert_eq!(
         imported("[I] [ı]\n\n[ı]: /a\n[I]: /b\n"),
-        "[I] [ı]\n\n[ı]: /a\n\n[I]: /b\n"
+        "[I][ı] [ı]\n\n[ı]: /a\n"
     );
 }

@@ -104,7 +104,7 @@ pub(super) fn recover_destinations(
 /// A title's escaped closing delimiter is text, even when Comrak accepts it as
 /// a link or silently consumes its definition. Hide that candidate's opener
 /// from Comrak so the original characters are read as ordinary text.
-fn shield_invalid_titles(input: &str, options: &comrak::Options<'_>) -> Option<String> {
+pub(super) fn shield_invalid_titles(input: &str, options: &comrak::Options<'_>) -> Option<String> {
     let escaped_closer = input.contains("\\\"") || input.contains("\\'") || input.contains("\\)");
     if !escaped_closer || (!input.contains("](") && !input.contains("]:")) {
         return None;

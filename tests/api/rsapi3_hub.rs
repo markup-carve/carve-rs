@@ -163,11 +163,11 @@ fn codes(from: &str, source: &str) -> Vec<String> {
 #[test]
 fn empty_items_are_a_marker_and_a_comment() {
     let cases = [
-        // carve#7258: the definition keeps its CommonMark form.
+        // carve-rs#5578: the definition keeps its form and the indented body stays in the item.
         (
             "markdown",
             "- [r]: https://e\n\n\n  a\n",
-            "- %%\n\na\n\n[r]: https://e\n",
+            "- a\n\n[r]: https://e\n",
         ),
         ("markdown", "-\n\na\n", "- %%\n\na\n"),
         ("markdown", "- a\n-\n", "- a\n- %%\n"),
