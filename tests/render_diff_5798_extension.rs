@@ -138,6 +138,52 @@ fn transformed_duplicate_equations_keep_distinct_numbers() {
 
 struct PrependLead;
 
+struct DuplicateFirstCaptionedBlock;
+
+impl api::DocumentTransform for DuplicateFirstCaptionedBlock {
+    fn transform(&self, view: api::Tree) -> Result<api::Tree, Error> {
+        let mut value: Value =
+            serde_json::from_str(&api::encode_tree(&view)).expect("resolved view encodes");
+        let children = value["children"].as_array_mut().expect("document children");
+        if children
+            .first()
+            .and_then(|block| block.get("caption"))
+            .is_some()
+        {
+            children.insert(0, children[0].clone());
+        }
+        api::decode_tree(&value.to_string(), &TreeReadOptions::default())
+    }
+}
+
+#[test]
+fn structural_transform_is_compared_once_per_document() {
+    let mut host = Carve::new();
+    host.register_extension(
+        Extension::new(ExtensionDeclaration::new("ex.duplicate", "1"))
+            .with_transform(DuplicateFirstCaptionedBlock),
+    )
+    .expect("extension registers");
+    let before = positionless(&host, "P\n");
+    let after = positionless(&host, "$$`x`\n^ Equation #: Same\n");
+    let html = host
+        .render_diff(&before, &after, &RenderOptions::default())
+        .expect("diff renders");
+    assert_eq!(
+        html.matches("<ins class=\"carve-diff\">").count(),
+        2,
+        "{html}"
+    );
+    assert!(
+        html.contains("<figcaption>Equation 1: Same</figcaption>"),
+        "{html}"
+    );
+    assert!(
+        html.contains("<figcaption>Equation 2: Same</figcaption>"),
+        "{html}"
+    );
+}
+
 impl api::DocumentTransform for PrependLead {
     fn transform(&self, view: api::Tree) -> Result<api::Tree, Error> {
         let mut value: Value =

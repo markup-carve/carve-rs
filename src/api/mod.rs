@@ -394,6 +394,8 @@ pub struct Carve {
     brought: Vec<(String, String)>,
     /// Escape opaque host output while rendering an old-only diff fragment.
     diff_inert_renderer: bool,
+    /// A diff fragment is already part of a transformed whole-document view.
+    diff_transformed_view: bool,
 }
 
 #[cfg(test)]

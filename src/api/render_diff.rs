@@ -45,6 +45,7 @@ struct Step<'a> {
 
 struct Diff<'a> {
     host: &'a Carve,
+    fragment_host: Carve,
     old: &'a Value,
     next: &'a Value,
     /// Definitions each fragment may read, with notes selected by its references.
@@ -85,10 +86,18 @@ impl Carve {
         after: &Tree,
         opts: &RenderOptions,
     ) -> Result<String, Error> {
-        let (before_tree, old_internal_positions) =
-            stable_fragment_positions(expanded(before, opts)?);
-        let (after_tree, next_internal_positions) =
-            stable_fragment_positions(expanded(after, opts)?);
+        let before_view = self.transformed_view(before, opts);
+        let after_view = self.transformed_view(after, opts);
+        let before_view = match before_view {
+            Some(view) => view,
+            None => expanded(before, opts)?,
+        };
+        let after_view = match after_view {
+            Some(view) => view,
+            None => expanded(after, opts)?,
+        };
+        let (before_tree, old_internal_positions) = stable_fragment_positions(before_view);
+        let (after_tree, next_internal_positions) = stable_fragment_positions(after_view);
         let mut old = super::deep_json(&super::encode_tree(&before_tree))
             .map_err(|e| Error::option("before", e.to_string()))?;
         let mut next = super::deep_json(&super::encode_tree(&after_tree))
@@ -100,14 +109,16 @@ impl Carve {
             .iter()
             .chain(children(&next))
             .any(|n| kind(n) == "footnote");
+        let mut fragment_host = self.clone();
+        fragment_host.diff_transformed_view = true;
         // C2-H-096: fragments resolve against the authored trees, as the profile degrades after resolution.
         let old_facts =
             crate::resolve::fragment::Facts::scope(None, old_internal_positions, || {
-                self.fragment_facts(&before_tree, opts)
+                fragment_host.fragment_facts(&before_tree, opts)
             });
         let next_facts =
             crate::resolve::fragment::Facts::scope(None, next_internal_positions, || {
-                self.fragment_facts(&after_tree, opts)
+                fragment_host.fragment_facts(&after_tree, opts)
             });
         // The degraded blocks still resolve against the authored definitions, which the profile drops.
         let old_base = fragment_base(&old);
@@ -119,6 +130,7 @@ impl Carve {
             self.degrade_profile_blocks(&mut old, before, opts, old_internal_positions)?;
         let diff = Diff {
             host: self,
+            fragment_host,
             old: &old,
             next: &next,
             changed: compare::ChangedDefinitions::between(&old_base, &next_base),
@@ -662,8 +674,12 @@ impl Diff<'_> {
         if self.nested.get() > 0 {
             options.sections = false;
         }
-        let inert_host = deleted.then(|| self.old_host());
-        let host = inert_host.as_ref().unwrap_or(self.host);
+        let inert_host = deleted.then(|| {
+            let mut host = self.old_host();
+            host.diff_transformed_view = true;
+            host
+        });
+        let host = inert_host.as_ref().unwrap_or(&self.fragment_host);
         let mut html = crate::resolve::fragment::Facts::scope(facts, internal_positions, || {
             host.render_tree(&tree, &options)
         })?;
