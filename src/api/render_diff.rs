@@ -45,7 +45,7 @@ struct Step<'a> {
 
 struct Diff<'a> {
     host: &'a Carve,
-    fragment_host: Carve,
+    fragment_host: Option<Carve>,
     old: &'a Value,
     next: &'a Value,
     /// Definitions each fragment may read, with notes selected by its references.
@@ -109,16 +109,25 @@ impl Carve {
             .iter()
             .chain(children(&next))
             .any(|n| kind(n) == "footnote");
-        let mut fragment_host = self.clone();
-        fragment_host.diff_transformed_view = true;
+        let fragment_host = self.extensions.has_transforms().then(|| {
+            let mut host = self.clone();
+            host.diff_transformed_view = true;
+            host
+        });
         // C2-H-096: fragments resolve against the authored trees, as the profile degrades after resolution.
         let old_facts =
             crate::resolve::fragment::Facts::scope(None, old_internal_positions, || {
-                fragment_host.fragment_facts(&before_tree, opts)
+                fragment_host
+                    .as_ref()
+                    .unwrap_or(self)
+                    .fragment_facts(&before_tree, opts)
             });
         let next_facts =
             crate::resolve::fragment::Facts::scope(None, next_internal_positions, || {
-                fragment_host.fragment_facts(&after_tree, opts)
+                fragment_host
+                    .as_ref()
+                    .unwrap_or(self)
+                    .fragment_facts(&after_tree, opts)
             });
         // The degraded blocks still resolve against the authored definitions, which the profile drops.
         let old_base = fragment_base(&old);
@@ -679,7 +688,10 @@ impl Diff<'_> {
             host.diff_transformed_view = true;
             host
         });
-        let host = inert_host.as_ref().unwrap_or(&self.fragment_host);
+        let host = inert_host
+            .as_ref()
+            .or(self.fragment_host.as_ref())
+            .unwrap_or(self.host);
         let mut html = crate::resolve::fragment::Facts::scope(facts, internal_positions, || {
             host.render_tree(&tree, &options)
         })?;
