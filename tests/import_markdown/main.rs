@@ -56,7 +56,7 @@ mod import_gfm_math_code_5935;
 mod import_gfm_note_label_case_7172;
 mod import_gfm_note_order_7142;
 mod markdown_authored_destinations_7476;
-mod markdown_unclosed_definition_title_5578;
+mod markdown_definition_first_list_item_5578;
 mod markdown_frontmatter_6939;
 mod markdown_heading_break_fold_7078;
 mod markdown_heading_hash_whitespace_7078;
@@ -66,6 +66,7 @@ mod markdown_lazy_html_7503;
 mod markdown_mark_runs_and_cells_7048;
 mod markdown_note_keys_depth_7491;
 mod markdown_panel_hash_7081;
+mod markdown_unclosed_definition_title_5578;
 mod markdown_unicode_space_6438;
 
 mod gfm_definition_collision_5767;
