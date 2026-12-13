@@ -1865,6 +1865,12 @@ pub fn joins_next_code(nodes: &[N<'_>], at: usize) -> bool {
 /// A joined code run reads back with its first node carrying all values. The
 /// later nodes lose their boundary; the carrier itself does not lose its kind.
 pub(super) fn suppress_joined_code_carrier_losses(w: &mut Writer<'_>, root: V<'_>) {
+    if !w.sp.losses.iter().any(|loss| {
+        loss.code == "structure-unspellable"
+            && loss.message == "Carve source cannot spell a code node here"
+    }) {
+        return;
+    }
     let mut pending = vec![root];
     while let Some(parent) = pending.pop() {
         super::node::for_each_slot(parent, false, &mut |slot, _, _| {
