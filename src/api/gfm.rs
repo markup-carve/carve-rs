@@ -71,6 +71,21 @@ struct DefinitionScan {
 }
 
 impl Evidence {
+    /// Reference destinations available to inline text in directive titles.
+    pub(super) fn title_links(&self) -> HashMap<String, String> {
+        let policy = crate::options::UrlPolicy::default();
+        self.definitions
+            .iter()
+            .filter(|definition| crate::html::url::allowed(&definition.href, &policy))
+            .map(|definition| {
+                (
+                    label_key(&unescape(&definition.key)),
+                    definition.href.clone(),
+                )
+            })
+            .collect()
+    }
+
     /// The sources of the allowed reference definitions, first of each label.
     pub(super) fn definition_sources(&self) -> Vec<String> {
         let policy = crate::options::UrlPolicy::default();

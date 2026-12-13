@@ -8,25 +8,21 @@ pub(super) fn escape_invalid_titles(input: &str) -> Option<String> {
     if !input.contains(":::") || !input.contains("\\[") {
         return None;
     }
-    let candidates: Vec<_> = input
-        .lines()
-        .enumerate()
-        .filter_map(|(line, text)| invalid_title_offset(text).map(|offset| (line, offset)))
-        .collect();
-    if candidates.is_empty() {
+    let candidates: Vec<_> = input.lines().map(invalid_title_offset).collect();
+    if candidates.iter().all(Option::is_none) {
         return None;
     }
     let code = code_block_lines(input);
     let mut output = String::with_capacity(input.len() + candidates.len());
     let mut invalid_open = false;
     for (line, text) in input.split_inclusive('\n').enumerate() {
-        if let Some((_, offset)) = candidates.iter().find(|(at, _)| *at == line)
+        if let Some(offset) = candidates.get(line).copied().flatten()
             && !code.get(line).copied().unwrap_or_default()
         {
             invalid_open = true;
-            output.push_str(&text[..*offset]);
+            output.push_str(&text[..offset]);
             output.push('\\');
-            output.push_str(&text[*offset..]);
+            output.push_str(&text[offset..]);
         } else if invalid_open && content_line(text).trim() == ":::" {
             invalid_open = false;
             let offset = text.len() - content_line(text).len();
@@ -95,7 +91,7 @@ fn named_opener(line: &str) -> bool {
         .split_once(['{', '['])
         .map_or(info, |(name, _)| name)
         .trim_end_matches([' ', '\t']);
-    valid_name(name) && opening_tag(info, &HashMap::new()).is_some()
+    valid_name(name) && opening_tag(info, &HashMap::new(), &HashMap::new()).is_some()
 }
 
 #[cfg(test)]
@@ -179,6 +175,7 @@ pub(super) fn restore<'a>(
     root: &'a AstNode<'a>,
     read: &str,
     notes: &[String],
+    links: &HashMap<String, String>,
 ) {
     if !read.contains(":::") {
         return;
@@ -203,7 +200,7 @@ pub(super) fn restore<'a>(
             let NodeValue::BlockDirective(directive) = &data.value else {
                 continue;
             };
-            opening_tag(&directive.info, &note_labels)
+            opening_tag(&directive.info, &note_labels, links)
         };
         let Some((open, close)) = open else {
             if node.children().next().is_none()
@@ -231,7 +228,11 @@ pub(super) fn restore<'a>(
     }
 }
 
-fn opening_tag(info: &str, notes: &HashMap<String, &str>) -> Option<(String, &'static str)> {
+fn opening_tag(
+    info: &str,
+    notes: &HashMap<String, &str>,
+    links: &HashMap<String, String>,
+) -> Option<(String, &'static str)> {
     let (name, attrs) = match info.split_once('{') {
         Some((name, attrs)) => (name.trim(), attrs.strip_suffix('}')?),
         None => (info.trim(), ""),
@@ -273,14 +274,18 @@ fn opening_tag(info: &str, notes: &HashMap<String, &str>) -> Option<(String, &'s
         } else {
             "<p class=\"div-label\">"
         });
-        html.push_str(&title_html(title, notes));
+        html.push_str(&title_html(title, notes, links));
         html.push_str("</p>");
     }
     Some((html, if admonition { "</aside>" } else { "</div>" }))
 }
 
 /// A GFM note called in a directive title uses the same HTML carrier as a note called in its body.
-fn title_html(title: &str, notes: &HashMap<String, &str>) -> String {
+fn title_html(
+    title: &str,
+    notes: &HashMap<String, &str>,
+    links: &HashMap<String, String>,
+) -> String {
     let mut html = String::new();
     let mut copied = 0;
     let mut search = 0;
@@ -303,13 +308,23 @@ fn title_html(title: &str, notes: &HashMap<String, &str>) -> String {
             continue;
         }
         let folded = super::label_fold(label);
-        let Some(defined) = notes.get(&folded) else {
+        let defined = notes.get(&folded);
+        let link = links.get(&super::super::gfm::label_key(&format!("^{label}")));
+        if defined.is_none() && link.is_none() {
             continue;
-        };
+        }
         html.push_str(&super::escape(&title[copied..open]));
-        html.push_str("<sup class=\"footnote-ref\"><a href=\"#fn-");
-        html.push_str(&super::escape(defined));
-        html.push_str("\" data-footnote-ref>1</a></sup>");
+        if let Some(defined) = defined {
+            html.push_str("<sup class=\"footnote-ref\"><a href=\"#fn-");
+            html.push_str(&super::escape(defined));
+            html.push_str("\" data-footnote-ref>1</a></sup>");
+        } else if let Some(href) = link {
+            html.push_str("<a href=\"");
+            html.push_str(&super::escape(href));
+            html.push_str("\">^");
+            html.push_str(&super::escape(label));
+            html.push_str("</a>");
+        }
         copied = close + 1;
     }
     html.push_str(&super::escape(&title[copied..]));
