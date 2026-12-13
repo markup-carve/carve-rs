@@ -458,6 +458,7 @@ The response is `{"ok": RESULT}` or an error with the row of C2-T-040:
 | `carve import --from html\|markdown\|gfm\|djot` | converts a document to Carve; `--directory` converts a Markdown folder. A loss source cannot spell is reported and the nearest source is written with status 0; the file fails only under `--strict-losses` (`render-loss`) or when the writer gave up on a block group (`writer-refused`, C2-T-034) |
 | `carve migrate-ast` | reads a 0.1 tree and writes a 2.0 tree |
 | `carve flatten` | writes the source with includes expanded |
+| `carve merge BASE OURS THEIRS` | three-way merge through `api::merge_tree`; canonical source, a JSON result with `--json`, or with `--keep-layout` OURS with the `create_source_patch` result applied, so its layout stays outside the changed blocks (one stderr line and canonical output when no safe patch exists) |
 | `carve region [--code] NAME [file]` | prints the lines of an include region as JSON; a region the file does not open is `carve[include-unresolved]` with status 1 |
 | `carve call` | one request of the JSON boundary on standard input (see below) |
 
