@@ -5,15 +5,11 @@ use crate::api::{ByteRange, Entry};
 
 /// A mismatched closer can move a closed block across an inline host.
 pub(super) fn flattened_blocks(items: &[Item]) -> Vec<Entry> {
-    let mut pending: Vec<_> = items
-        .iter()
-        .rev()
-        .map(|item| (item, false, false))
-        .collect();
+    let mut pending: Vec<_> = items.iter().rev().map(|item| (item, None, false)).collect();
     let mut losses = Vec::new();
-    while let Some((item, inline, flattened)) = pending.pop() {
+    while let Some((item, parent, flattened)) = pending.pop() {
         let Item::Tag(tag) = item else { continue };
-        let mapped = inline && is_block(&tag.name) && !flattened;
+        let mapped = is_block(&tag.name) && parent.is_some_and(flattens_block) && !flattened;
         if mapped {
             let mut entry = loss(
                 "import-element-mapped",
@@ -23,30 +19,16 @@ pub(super) fn flattened_blocks(items: &[Item]) -> Vec<Entry> {
             entry.range = Some(ByteRange::new(tag.start, tag.start + tag.open_len));
             losses.push(entry);
         }
-        let child_inline = inline || is_inline_host(&tag.name);
         pending.extend(
             tag.children
                 .iter()
                 .rev()
-                .map(|child| (child, child_inline, flattened || mapped)),
+                .map(|child| (child, Some(tag.name.as_str()), flattened || mapped)),
         );
     }
     losses
 }
 
-fn is_inline_host(name: &str) -> bool {
-    matches!(
-        name,
-        "b" | "i"
-            | "u"
-            | "s"
-            | "strike"
-            | "sup"
-            | "sub"
-            | "color"
-            | "size"
-            | "font"
-            | "url"
-            | "email"
-    )
+fn flattens_block(parent: &str) -> bool {
+    !is_block(parent) && !matches!(parent, "*" | "td" | "th")
 }

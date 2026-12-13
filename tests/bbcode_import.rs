@@ -391,6 +391,26 @@ fn mismatched_closer_reports_losses_from_recovered_tree() {
     }
 }
 
+#[test]
+fn final_tree_keeps_mapped_losses_for_other_flattening_hosts() {
+    for (input, start, end) in [
+        ("[youtube][quote]abc[/quote][/youtube]", 9, 16),
+        ("[img][quote]x.png[/quote][/img]", 5, 12),
+        ("[table][tr][quote]x[/quote][td]v[/td][/tr][/table]", 11, 18),
+    ] {
+        let imported = import(input);
+        let mapped: Vec<_> = imported
+            .diagnostics
+            .iter()
+            .filter(|entry| entry.code == "import-element-mapped")
+            .collect();
+        assert_eq!(mapped.len(), 1, "{input}: {:?}", imported.diagnostics);
+        let range = mapped[0].range.expect("mapped opener range");
+        assert_eq!((range.start_offset, range.end_offset), (start, end));
+        assert_eq!(mapped[0].foreign_type.as_deref(), Some("bbcode:quote"));
+    }
+}
+
 /// carve#7706, C2-T-077: an unclosed known opener stays literal with the tags it holds.
 #[test]
 fn unclosed_structure_keeps_nested_delimiters_literal() {
