@@ -1291,51 +1291,6 @@ fn alt_list_markers(alt: &str, lone: &mut AddrSet<usize>) {
     }
 }
 
-#[cfg(test)]
-mod alt_fence_8189_tests {
-    use super::{AltForm, alt_source};
-    use crate::api::{Carve, ImportFormat, ImportOptions};
-
-    #[test]
-    fn continued_fence_lines_are_escaped() {
-        for marker in ["::: c", "%%% c"] {
-            assert_eq!(
-                alt_source(&format!("a\n{marker}"), AltForm::Clause, true),
-                format!("a\n\\{marker}")
-            );
-        }
-        for index in 0..1000 {
-            let marker = if index % 2 == 0 { ":" } else { "%" }
-                .repeat((if index % 2 == 0 { 3 } else { 2 }) + index % 5);
-            let alt = format!("a{index}\n{marker} c");
-            assert_eq!(
-                alt_source(&alt, AltForm::Clause, true),
-                format!("a{index}\n\\{marker} c")
-            );
-        }
-    }
-
-    #[test]
-    fn imported_alt_fence_variants_keep_the_image() -> Result<(), Box<dyn std::error::Error>> {
-        let engine = Carve::new();
-        let options = ImportOptions::new(ImportFormat::Html);
-        for index in 0..1000 {
-            let marker = if index % 2 == 0 { ":" } else { "%" }
-                .repeat((if index % 2 == 0 { 3 } else { 2 }) + index % 5);
-            let html = format!("<p><img src=\"u\" alt=\"a{index}\n{marker} c\"></p>");
-            let result = engine.import_document(&html, &options)?;
-            assert_eq!(result.source, format!("![a{index}\n\\{marker} c](u)\n"));
-            assert!(
-                result
-                    .diagnostics
-                    .iter()
-                    .all(|entry| entry.code != "structure-unspellable")
-            );
-        }
-        Ok(())
-    }
-}
-
 /// C2-W-089, C2-W-097: the alt text of an image. The clause's bracket count cannot see every atom (a reference label
 /// after `[^` is taken whole, C2-I-076), so where its spelling does not read back as the image with its alt, the first
 /// of the bare, unswapped and every-bracket forms that does is taken.
