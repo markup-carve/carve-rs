@@ -429,7 +429,7 @@ fn help(command: &str) -> String {
         (matches!(name.as_str(), "help" | "version"), name)
     });
     let (operands, input) = if command == "merge" {
-        ("[--json] BASE OURS THEIRS", "All three files are required.")
+        ("[--json | --keep-layout] BASE OURS THEIRS", "All three files are required.")
     } else if rows.iter().any(|row| row["name"] == "write") {
         ("[FLAG...] [FILE...]", "Use - or omit FILE to read standard input; --write needs a file.")
     } else {
@@ -547,6 +547,7 @@ pub fn run(arguments: &[String]) -> i32 {
 }
 
 fn run_merge(args: &Args) -> i32 {
+    let mut sources = Vec::with_capacity(3);
     let mut trees = Vec::with_capacity(3);
     for path in &args.files {
         let bytes = match read(path) { Ok(bytes) => bytes, Err(code) => return code };
@@ -554,6 +555,7 @@ fn run_merge(args: &Args) -> i32 {
             Ok(tree) => tree,
             Err(error) => return api_fail(error),
         };
+        sources.push(bytes);
         trees.push(tree);
     }
     let merged = match api::merge_tree(
@@ -566,6 +568,7 @@ fn run_merge(args: &Args) -> i32 {
         Err(error) => return api_fail(error),
     };
     match merged {
+        api::MergeResult::Merged(tree) if yes(args, "keep-layout") => run_kept_layout(&sources[1], &tree),
         api::MergeResult::Merged(tree) => run_merged_tree(&tree, yes(args, "json")),
         api::MergeResult::Conflicted(conflicts) => {
             if yes(args, "json") {
@@ -591,6 +594,39 @@ fn run_merged_tree(tree: &api::Tree, json_mode: bool) -> i32 {
         Err(error) => return api_fail(error),
     };
     output(&source).err().unwrap_or(0)
+}
+
+/// C2-T-065 `--keep-layout`: OURS with the source patch to the merged tree
+/// applied, or the canonical output and one stderr line when the planner
+/// returns `Unresolved` (C2-T-067 forbids a silent whole-file rewrite).
+fn run_kept_layout(ours: &[u8], tree: &api::Tree) -> i32 {
+    let planned = api::SourceSnapshot::parse(ours, &api::ParseOptions::default()).and_then(|snapshot| {
+        api::create_source_patch(&snapshot, tree, &api::TreeReadOptions::default())
+    });
+    let diagnostics = match planned {
+        Ok(api::SourcePatchResult::Ready { patch, .. }) => {
+            return match api::apply_source_patch(ours, &patch) {
+                Ok(bytes) => output_bytes(&bytes).err().unwrap_or(0),
+                Err(error) => api_fail(error),
+            };
+        }
+        Ok(api::SourcePatchResult::Unresolved { diagnostics }) => diagnostics,
+        Err(error) => return api_fail(error),
+    };
+    let source = match Carve::default().write(tree, &WriteOptions::default()) {
+        Ok(source) => source,
+        Err(error) => return api_fail(error),
+    };
+    if let Err(code) = output(&source) { return code; }
+    let detail = diagnostics.first().map_or_else(String::new, |entry| format!(": {} {}", entry.code, entry.message));
+    eprintln!("carve: merge --keep-layout wrote canonical output, no source patch{detail}");
+    0
+}
+
+fn output_bytes(bytes: &[u8]) -> Result<(), i32> {
+    std::io::stdout()
+        .write_all(bytes)
+        .map_err(|e| fail("output-unwritable", e))
 }
 
 fn read_run_input(

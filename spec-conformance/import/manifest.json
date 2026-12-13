@@ -699,19 +699,7 @@
         "bbcode/tests.json"
       ],
       "expectedFails": {
-        "js": [
-          "test-bbcode-2d389a4957",
-          "test-bbcode-ad97b70dc2",
-          "ticket-carve-7833-hr-in-strong",
-          "ticket-carve-7833-inline-inside-flattened",
-          "ticket-carve-7833-link-host",
-          "ticket-carve-7833-list-in-strong",
-          "ticket-carve-7833-nested-blocks",
-          "ticket-carve-7833-quote-in-emphasis",
-          "ticket-carve-7833-strict",
-          "ticket-carve-7833-style-host",
-          "ticket-carve-7833-two-inline-hosts"
-        ],
+        "js": [],
         "php": [
           "test-bbcode-2d389a4957",
           "test-bbcode-ad97b70dc2",
@@ -723,7 +711,11 @@
           "ticket-carve-7833-quote-in-emphasis",
           "ticket-carve-7833-strict",
           "ticket-carve-7833-style-host",
-          "ticket-carve-7833-two-inline-hosts"
+          "ticket-carve-7833-two-inline-hosts",
+          "ticket-carve-8173-unclosed-block",
+          "ticket-carve-8173-unclosed-block-strict",
+          "ticket-carve-8173-unclosed-inline",
+          "ticket-carve-8173-unclosed-inline-strict"
         ],
         "rs": [
           "test-bbcode-ad97b70dc2",
@@ -736,7 +728,11 @@
           "ticket-carve-7833-quote-in-emphasis",
           "ticket-carve-7833-strict-allowed",
           "ticket-carve-7833-style-host",
-          "ticket-carve-7833-two-inline-hosts"
+          "ticket-carve-7833-two-inline-hosts",
+          "ticket-carve-8173-unclosed-block",
+          "ticket-carve-8173-unclosed-block-strict",
+          "ticket-carve-8173-unclosed-inline",
+          "ticket-carve-8173-unclosed-inline-strict"
         ]
       },
       "verifiedBaseline": {
@@ -759,7 +755,9 @@
         "djot/sweep.json"
       ],
       "expectedFails": {
-        "js": [],
+        "js": [
+          "ticket-carve-js-6556"
+        ],
         "php": [
           "shared-cc-2760",
           "shared-cc-3117",
@@ -935,6 +933,7 @@
           "test-djot-ffd3c002e7",
           "ticket-carve-7508",
           "ticket-carve-7827",
+          "ticket-carve-js-6556",
           "ticket-carve-php-6504",
           "ticket-carve-php-6606-note-heading"
         ]
@@ -2004,6 +2003,21 @@
           }
         },
         {
+          "id": "djot-raw-inline-list",
+          "summary": "Raw-only Djot inline paragraphs remain in tight lists",
+          "cases": [
+            "ticket-carve-js-6556"
+          ],
+          "tickets": [
+            "markup-carve/carve-js#6556"
+          ],
+          "fails": {
+            "js": 1,
+            "php": 0,
+            "rs": 1
+          }
+        },
+        {
           "id": "djot-raw-block-line-endings",
           "summary": "Cases harvested from import/test/raw-block-line-endings-6183.test.ts",
           "cases": [
@@ -2169,6 +2183,27 @@
           "fails": {
             "js": 0,
             "php": 27,
+            "rs": 0
+          }
+        },
+        {
+          "id": "djot-parser-7869",
+          "summary": "Djot 0.1.37 punctuation, empty-term and fence parsing",
+          "cases": [
+            "ticket-carve-7869-brace-dash",
+            "ticket-carve-7869-brace-underscore",
+            "ticket-carve-7869-colon-dashes",
+            "ticket-carve-7869-underscore-colons",
+            "ticket-carve-7869-curly-quotes",
+            "ticket-carve-7869-empty-term",
+            "ticket-carve-7869-fence-backtick"
+          ],
+          "tickets": [
+            "markup-carve/carve#7869"
+          ],
+          "fails": {
+            "js": 0,
+            "php": 0,
             "rs": 0
           }
         }
