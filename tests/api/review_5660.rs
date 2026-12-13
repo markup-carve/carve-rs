@@ -114,3 +114,80 @@ fn math_role_stays_before_generated_source_line() {
         "<div class=\"math display\" data-source-line=\"77\" role=\"math\">\\[x\\]</div>"
     );
 }
+
+#[test]
+fn disclosure_title_trims_its_edges() {
+    for (source, summary) in [
+        ("::: details \"  More  \"\nx\n:::\n", "More"),
+        ("::: details \"  *X*  \"\nx\n:::\n", "<strong>X</strong>"),
+    ] {
+        let answer = call(json!({
+            "call": "render", "source": source,
+            "options": {
+                "extensions": ["carve.details"],
+                "renderers": {"carve.details": "standard"},
+            },
+        }));
+        let html = answer["ok"]["html"].as_str().expect("rendered HTML");
+        assert!(
+            html.contains(&format!("<summary>{summary}</summary>")),
+            "{html}"
+        );
+    }
+
+    let parsed = call(json!({
+        "call": "parse", "source": "::: details \"A\"\nx\n:::\n",
+        "options": {"extensions": ["carve.details"]},
+    }));
+    let mut tree = parsed["ok"]["tree"].clone();
+    tree["children"][0]["slots"]["title"] = json!([{"type": "text", "value": "   "}]);
+    let answer = call(json!({
+        "call": "render", "tree": tree,
+        "options": {
+            "extensions": ["carve.details"],
+            "renderers": {"carve.details": "standard"},
+        },
+    }));
+    let html = answer["ok"]["html"].as_str().expect("rendered HTML");
+    assert!(html.contains("<summary>Details</summary>"), "{html}");
+}
+
+#[test]
+fn integral_citation_replaces_authored_mode_attribute() {
+    use carve::api::{Carve, RenderOptions, extensions};
+    let source = ":cite[doe]{mode=author-in-text data-cite-mode=custom}\n\n::: references\n:: doe\n: Doe.\n:::\n";
+    let mut host = Carve::new();
+    host.register(extensions::citations(Default::default()))
+        .expect("citations register");
+    let html = host
+        .render(source, &RenderOptions::default())
+        .expect("citations render");
+    assert!(html.contains("data-cite-mode=\"integral\""), "{html}");
+    assert!(!html.contains("data-cite-mode=\"custom\""), "{html}");
+    assert!(html.contains("href=\"#ref-doe\""), "{html}");
+}
+
+#[test]
+fn collapsible_toc_keeps_one_open_attribute() {
+    let tree = json!({
+        "type": "document", "astVersion": "3.0", "srcByteLength": 0,
+        "children": [{
+            "type": "block_extension", "name": "carve.toc", "version": "1",
+            "children": [], "fallback": [],
+            "attrs": {"keyValues": [["open", ""]]},
+            "props": {"collapsible": true, "open": true, "summary": "Contents"},
+            "slots": {"list": []},
+        }],
+        "extensions": [{"name": "carve.toc", "version": "1", "required": false, "slots": ["list"]}],
+    });
+    let answer = call(json!({
+        "call": "render", "tree": tree,
+        "options": {
+            "extensions": ["carve.toc"],
+            "renderers": {"carve.toc": "standard"},
+        },
+    }));
+    let html = answer["ok"]["html"].as_str().expect("rendered HTML");
+    assert!(html.starts_with("<details open>"), "{html}");
+    assert_eq!(html.matches(" open").count(), 1, "{html}");
+}

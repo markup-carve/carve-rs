@@ -9,7 +9,7 @@ use crate::option_names::option_names;
 use super::apparatus::{self as app, Body};
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
 use crate::api::{
-    Channel, DocumentTransform, Element, Error, Extension, Output, RenderContext, Tree,
+    Attribute, Channel, DocumentTransform, Element, Error, Extension, Output, RenderContext, Tree,
 };
 use crate::ast::owned::Node;
 use serde_json::{Value, json};
@@ -610,13 +610,15 @@ impl ArenaRenderer for Cite {
         if !integral && !Self::has_own_attrs(attrs) {
             return Ok(Output::fragment(parts));
         }
-        let mut span = Element::new("span")
-            .with_attributes(app::output_attrs(node, cx, &["citation"], OWN))
-            .with_children(parts);
+        let mut attributes = app::output_attrs(node, cx, &["citation"], OWN);
         if integral {
-            span = span.with_attribute("data-cite-mode", "integral");
+            attributes.retain(|attribute| !attribute.name.eq_ignore_ascii_case("data-cite-mode"));
+            attributes.push(Attribute::new("data-cite-mode", "integral"));
         }
-        Ok(span.into())
+        Ok(Element::new("span")
+            .with_attributes(attributes)
+            .with_children(parts)
+            .into())
     }
 }
 

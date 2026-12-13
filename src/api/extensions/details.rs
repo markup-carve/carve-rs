@@ -83,12 +83,39 @@ fn slot<'a>(node: &'a BlockExtension, name: &str) -> &'a [Node] {
     node.slot(name).map_or(&[], Children::as_slice)
 }
 
+fn blank_title_edge(node: &Node) -> bool {
+    match node {
+        Node::SoftBreak(_) => true,
+        Node::Text(text) => text.value.trim().is_empty(),
+        _ => false,
+    }
+}
+
+fn trimmed_title(nodes: &[Node]) -> Vec<Node> {
+    let start = nodes.iter().position(|node| !blank_title_edge(node));
+    let Some(start) = start else {
+        return Vec::new();
+    };
+    let end = nodes
+        .iter()
+        .rposition(|node| !blank_title_edge(node))
+        .map_or(start + 1, |at| at + 1);
+    let mut title = nodes.get(start..end).unwrap_or_default().to_vec();
+    if let Some(Node::Text(first)) = title.first_mut() {
+        first.value = first.value.trim_start().to_owned().into();
+    }
+    if let Some(Node::Text(last)) = title.last_mut() {
+        last.value = last.value.trim_end().to_owned().into();
+    }
+    title
+}
+
 fn title_output(node: &BlockExtension, label: &str, cx: &RenderContext<'_>) -> Output {
-    let title = slot(node, "title");
+    let title = trimmed_title(slot(node, "title"));
     if title.is_empty() {
         Output::text(label)
     } else {
-        cx.inlines(title)
+        cx.inlines(title.as_slice())
     }
 }
 

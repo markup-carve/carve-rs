@@ -39,7 +39,18 @@ fn plain_toc(node: &Node, extension: &BlockExtension, cx: &RenderContext<'_>) ->
     let list = cx.blocks_at(slot(extension, "list"), depth + 1);
     if props_true(extension, "collapsible") {
         if props_true(extension, "open") {
-            attrs.push(Attribute::flag("open"));
+            if let Some(authored) = attrs
+                .iter_mut()
+                .find(|attribute| attribute.name.eq_ignore_ascii_case("open"))
+            {
+                *authored = Attribute::flag("open");
+            } else {
+                let before_source = attrs
+                    .iter()
+                    .position(|attribute| attribute.name == "data-source-line")
+                    .unwrap_or(attrs.len());
+                attrs.insert(before_source, Attribute::flag("open"));
+            }
         }
         let summary = props_string(extension, "summary").unwrap_or("Table of Contents");
         return Element::new("details")
