@@ -1,0 +1,164 @@
+//! Structured output of generated and placed tables of contents.
+
+use super::TocRenderer;
+use crate::api::extension::ArenaRenderer;
+use crate::api::{Attribute, Element, Error, Output, RenderContext};
+use crate::ast::owned::{BlockExtension, Children, Node};
+
+fn slot<'a>(node: &'a BlockExtension, name: &str) -> &'a [Node] {
+    node.slot(name).map_or(&[], Children::as_slice)
+}
+
+fn nav_name(node: &Node, cx: &RenderContext<'_>) -> Vec<Attribute> {
+    let authored = node.attrs().is_some_and(|attrs| {
+        attrs.get("aria-label").is_some() || attrs.get("aria-labelledby").is_some()
+    });
+    let label = cx.label("tocNav").unwrap_or("Table of contents");
+    if authored || label.is_empty() {
+        Vec::new()
+    } else {
+        vec![Attribute::new("aria-label", label)]
+    }
+}
+
+fn props_string<'a>(node: &'a BlockExtension, key: &str) -> Option<&'a str> {
+    node.props.as_ref()?.get(key)?.as_str()
+}
+
+fn props_true(node: &BlockExtension, key: &str) -> bool {
+    node.props
+        .as_ref()
+        .and_then(|props| props.get(key))
+        .is_some_and(|value| value.as_bool() == Some(true))
+}
+
+fn plain_toc(node: &Node, extension: &BlockExtension, cx: &RenderContext<'_>) -> Output {
+    let depth = cx.block_depth();
+    let close = format!("\n{}", "  ".repeat(depth));
+    let mut attrs = cx.attributes(node);
+    let list = cx.blocks_at(slot(extension, "list"), depth + 1);
+    if props_true(extension, "collapsible") {
+        if props_true(extension, "open") {
+            if let Some(authored) = attrs
+                .iter_mut()
+                .find(|attribute| attribute.name.eq_ignore_ascii_case("open"))
+            {
+                *authored = Attribute::flag("open");
+            } else {
+                let before_source = attrs
+                    .iter()
+                    .position(|attribute| attribute.name == "data-source-line")
+                    .unwrap_or(attrs.len());
+                attrs.insert(before_source, Attribute::flag("open"));
+            }
+        }
+        let summary = props_string(extension, "summary").unwrap_or("Table of Contents");
+        return Element::new("details")
+            .with_attributes(attrs)
+            .with_child(Output::text(format!("\n{}", "  ".repeat(depth + 1))))
+            .with_child(Element::new("summary").with_child(Output::text(summary)))
+            .with_child(Output::text("\n"))
+            .with_child(list)
+            .with_child(Output::text(close))
+            .into();
+    }
+    attrs.extend(nav_name(node, cx));
+    Element::new("nav")
+        .with_attributes(attrs)
+        .with_child(Output::text("\n"))
+        .with_child(list)
+        .with_child(Output::text(close))
+        .into()
+}
+
+fn placement_head(
+    node: &Node,
+    extension: &BlockExtension,
+    cx: &RenderContext<'_>,
+) -> (Vec<Output>, Vec<Attribute>) {
+    let mut head = Vec::new();
+    let mut name = nav_name(node, cx);
+    let title = slot(extension, "title");
+    if !title.is_empty() {
+        let id = if name.is_empty() {
+            String::new()
+        } else {
+            cx.next_id("toc-title")
+        };
+        if !id.is_empty() {
+            name = vec![Attribute::new("aria-labelledby", &id)];
+        }
+        let mut paragraph = Element::new("p").with_attribute("class", "admonition-title");
+        if !id.is_empty() {
+            paragraph = paragraph.with_attribute("id", id);
+        }
+        head.push(paragraph.with_child(cx.inlines(title)).into());
+    }
+    if let Some(label) = props_string(extension, "label").filter(|label| !label.is_empty()) {
+        head.push(
+            Element::new("p")
+                .with_attribute("class", "div-label")
+                .with_child(Output::text(label))
+                .into(),
+        );
+    }
+    (head, name)
+}
+
+fn placed_toc(node: &Node, extension: &BlockExtension, cx: &RenderContext<'_>) -> Output {
+    let depth = cx.block_depth();
+    let inner = "  ".repeat(depth + 1);
+    let close = "  ".repeat(depth);
+    let (head, name) = placement_head(node, extension, cx);
+    let mut children = Vec::new();
+    for line in head {
+        children.push(Output::text(format!("\n{inner}")));
+        children.push(line);
+    }
+    let list = slot(extension, "list");
+    if !list.is_empty() {
+        children.push(Output::text("\n"));
+        children.push(cx.blocks_at(list, depth + 1));
+    }
+    if !children.is_empty() {
+        children.push(Output::text(format!("\n{close}")));
+    }
+    let mut attrs = cx.attributes(node);
+    attrs.extend(name);
+    let nav: Output = Element::new("nav")
+        .with_attributes(attrs)
+        .with_children(children)
+        .into();
+    let body = slot(extension, "body");
+    if body.is_empty() {
+        nav
+    } else {
+        Output::fragment([
+            cx.blocks_at(body, depth),
+            Output::text(format!("\n{close}")),
+            nav,
+        ])
+    }
+}
+
+impl ArenaRenderer for TocRenderer {
+    fn render_arena(
+        &self,
+        node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        self.render_owned(&origin.node(node), cx)
+    }
+
+    fn render_owned(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let Node::BlockExtension(extension) = node else {
+            return Err(Error::option("renderer", "toc needs a block extension"));
+        };
+        Ok(if self.placed {
+            placed_toc(node, extension, cx)
+        } else {
+            plain_toc(node, extension, cx)
+        })
+    }
+}

@@ -1,7 +1,7 @@
 //! The render hook of a host: the renderer of each extension node and the
 //! check of its output (C2-X-050, C2-X-084).
 
-use super::{Content, Error, Host, Output, Value};
+use super::{Content, Error, Host, Value};
 use crate::html::Hooked;
 
 impl crate::html::ExtensionHook for Host<'_> {
@@ -47,20 +47,32 @@ impl crate::html::ExtensionHook for Host<'_> {
                     .map_or(0, Vec::len);
                 self.next_tabs_id(count, self.standard.tabs_aria)
             };
-            let html =
-                crate::api::standard::render_tabs(node, &cx, &group, self.standard.tabs_aria);
+            let owned = typed.map_or_else(
+                || crate::ast::owned::from_value(node.clone()).ok(),
+                |typed| Some(typed()),
+            )?;
+            let output = crate::api::standard::tabs_output::render(
+                &owned,
+                &cx,
+                &group,
+                self.standard.tabs_aria,
+            );
             return Some(
-                self.checked(name, html.map(Output::Raw), true)
-                    .map(Hooked::unescaped),
+                self.checked(name, output, false)
+                    .map(|output| self.hooked(output)),
             );
         }
         if self.standard.renders(name) && version == Some("1") {
             let cx = self.context(block, depth, captioned);
-            let html = crate::api::img_fence::render(node, &|n| cx.attributes_on(n, "img"))
+            let owned = typed.map_or_else(
+                || crate::ast::owned::from_value(node.clone()).ok(),
+                |typed| Some(typed()),
+            )?;
+            let output = crate::api::img_fence::render(&owned, &cx)
                 .ok_or_else(|| Error::option("renderer", "imgFence"));
             return Some(
-                self.checked(name, html.map(Output::Raw), true)
-                    .map(Hooked::unescaped),
+                self.checked(name, output, false)
+                    .map(|output| self.hooked(output)),
             );
         }
         // Captioned extensions arrive here as the inner, caption-free node

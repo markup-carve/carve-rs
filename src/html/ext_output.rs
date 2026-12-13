@@ -16,16 +16,6 @@ pub(crate) struct Hooked {
     pub raw_as_text: bool,
 }
 
-impl Hooked {
-    /// Output written as given, raw nodes included.
-    pub(crate) const fn unescaped(output: crate::api::Output) -> Self {
-        Self {
-            output,
-            raw_as_text: false,
-        }
-    }
-}
-
 pub(crate) trait ExtensionHook {
     /// The checked output of the node, given as its JSON value (and as the
     /// owned node a host renderer receives, when the caller holds it), and whether
@@ -153,7 +143,11 @@ impl Sink<'_> {
             out.push(' ');
             out.push_str(key);
             if let AttributeValue::Text(value) = &attribute.value {
-                let value = self.value(key, value);
+                let value = if element.sanitized_svg_source && name == "img" && key == "src" {
+                    value.as_str()
+                } else {
+                    self.value(key, value)
+                };
                 out.push_str("=\"");
                 esc::attr(&self.mapped(name, key, value), out);
                 out.push('"');

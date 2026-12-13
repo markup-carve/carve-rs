@@ -2,15 +2,14 @@
 
 use super::{Bundle, declaration};
 use crate::api::extension::EngineTransform;
-use crate::api::extension::JsonRenderer;
 use crate::api::extension::engine_transform;
-use crate::api::{Channel, DocumentTransform, Error, Extension, RenderContext, Tree};
+use crate::api::{Channel, DocumentTransform, Error, Extension, Tree};
 use references::{Reference, frozen_xref, marked_data};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 
 mod references;
+mod toc_output;
 mod tree;
 
 fn bundle(name: &str, transform: impl EngineTransform + 'static) -> Bundle {
@@ -766,174 +765,14 @@ pub fn toc_placement(_options: TocPlacementOptions) -> Bundle {
     toc_bundle("carve.tocPlacement", TocPlacement, true)
 }
 
-fn indent_html(text: &str, depth: usize) -> String {
-    let prefix = "  ".repeat(depth);
-    text.lines()
-        .map(|line| format!("{prefix}{line}"))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 struct TocRenderer {
     placed: bool,
-}
-fn toc_nav_name(node: &Value, cx: &RenderContext<'_>) -> String {
-    let label = cx.label("tocNav").unwrap_or("Table of contents");
-    let authored = node
-        .pointer("/attrs/keyValues")
-        .and_then(Value::as_array)
-        .is_some_and(|pairs| {
-            pairs.iter().any(|pair| {
-                pair.get(0).and_then(Value::as_str).is_some_and(|name| {
-                    matches!(
-                        name.to_ascii_lowercase().as_str(),
-                        "aria-label" | "aria-labelledby"
-                    )
-                })
-            })
-        });
-    if authored || label.is_empty() {
-        String::new()
-    } else {
-        format!(
-            " aria-label=\"{}\"",
-            crate::api::extension::escape_attribute(label)
-        )
-    }
-}
-impl JsonRenderer for TocRenderer {
-    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        self.render_parts(node, node.get("slots"), cx)
-    }
-
-    // The slots are read in place: the node's JSON value would copy the
-    // slots and the fallback, each holding the whole list.
-    fn render_typed(
-        &self,
-        node: &crate::ast::Node<'_>,
-        cx: &RenderContext<'_>,
-    ) -> Option<Result<String, Error>> {
-        let crate::ast::Node::BlockExtension(e) = node else {
-            return None;
-        };
-        let mut head = Map::new();
-        if let Some(attrs) = e.attrs {
-            head.insert("attrs".into(), serde_json::to_value(attrs).ok()?);
-        }
-        if let Some(pos) = &e.pos {
-            head.insert("pos".into(), serde_json::to_value(pos).ok()?);
-        }
-        if let Some(props) = e.props {
-            head.insert("props".into(), Value::Object(props.clone()));
-        }
-        let slots = e.slots.as_deref().map(crate::ast::extension::slots_value);
-        Some(self.render_parts(&Value::Object(head), slots.as_ref(), cx))
-    }
-}
-
-/// The title and label paragraphs of a placed TOC, and the `aria-labelledby` naming that the title gives the nav.
-fn placed_head(
-    node: &Value,
-    title_slot: Option<&Value>,
-    cx: &RenderContext<'_>,
-    depth: usize,
-) -> Result<(String, String), Error> {
-    let mut name = toc_nav_name(node, cx);
-    let title = title_slot.and_then(Value::as_array);
-    let mut head = String::new();
-    if title.is_some_and(|items| !items.is_empty()) {
-        let id = if name.is_empty() {
-            String::new()
-        } else {
-            cx.next_id("toc-title")
-        };
-        if !id.is_empty() {
-            name = format!(
-                " aria-labelledby=\"{}\"",
-                cx.attribute("aria-labelledby", &id, None)
-            );
-        }
-        let title_html = cx.render_inlines_json(title_slot.unwrap_or(&Value::Null))?;
-        let _ = writeln!(
-            head,
-            "{}<p class=\"admonition-title\"{}>{title_html}</p>",
-            "  ".repeat(depth + 1),
-            if id.is_empty() {
-                String::new()
-            } else {
-                format!(" id=\"{}\"", cx.attribute("id", &id, None))
-            }
-        );
-    }
-    if let Some(label) = node
-        .pointer("/props/label")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
-        let _ = writeln!(
-            head,
-            "{}<p class=\"div-label\">{}</p>",
-            "  ".repeat(depth + 1),
-            crate::html::esc::text_str(label)
-        );
-    }
-    Ok((head, name))
-}
-
-impl TocRenderer {
-    /// `node` gives the attributes, position and props; `slots` the slots.
-    fn render_parts(
-        &self,
-        node: &Value,
-        slots: Option<&Value>,
-        cx: &RenderContext<'_>,
-    ) -> Result<String, Error> {
-        let slot = |name: &str| slots.and_then(|s| s.get(name));
-        let list = cx.render_blocks_json(slot("list").unwrap_or(&Value::Null))?;
-        let depth = cx.block_depth();
-        let lead = "  ".repeat(depth);
-        let list = indent_html(&list, depth + 1);
-        let attrs = cx.attributes_json(node);
-        if self.placed {
-            let (head, name) = placed_head(node, slot("title"), cx, depth)?;
-            let nav = match (head.is_empty(), list.is_empty()) {
-                (true, true) => format!("<nav{attrs}{name}></nav>"),
-                (false, true) => format!("<nav{attrs}{name}>\n{head}{lead}</nav>"),
-                _ => format!("<nav{attrs}{name}>\n{head}{list}\n{lead}</nav>"),
-            };
-            let body = cx.render_blocks_json(slot("body").unwrap_or(&Value::Null))?;
-            return Ok(if body.is_empty() {
-                nav
-            } else {
-                format!("{body}\n{lead}{nav}")
-            });
-        }
-        if node.pointer("/props/collapsible") == Some(&Value::Bool(true)) {
-            let summary = node
-                .pointer("/props/summary")
-                .and_then(Value::as_str)
-                .unwrap_or("Table of Contents");
-            let open = if node.pointer("/props/open") == Some(&Value::Bool(true)) {
-                " open"
-            } else {
-                ""
-            };
-            Ok(format!(
-                "<details{attrs}{open}>\n{}<summary>{}</summary>\n{list}\n{lead}</details>",
-                "  ".repeat(depth + 1),
-                crate::html::esc::text_str(summary)
-            ))
-        } else {
-            let name = toc_nav_name(node, cx);
-            Ok(format!("<nav{attrs}{name}>\n{list}\n{lead}</nav>"))
-        }
-    }
 }
 
 fn toc_bundle(name: &str, transform: impl EngineTransform + 'static, placed: bool) -> Bundle {
     Bundle {
         extensions: vec![Extension {
-            trusted_raw: true,
+            trusted_raw: false,
             // C2-X-053: a placed table also has the directive's title and body.
             declaration: declaration(
                 name,

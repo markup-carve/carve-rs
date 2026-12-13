@@ -1,13 +1,15 @@
 //! The index bundle of the 0.2 reference.
 
 #![allow(clippy::indexing_slicing)]
+use crate::api::extension::ArenaRenderer;
 use crate::api::extension::EngineTransform;
-use crate::api::extension::JsonRenderer;
 use crate::api::extension::engine_transform;
 
 use super::apparatus::{self as app, Body};
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
-use crate::api::{Channel, DocumentTransform, Error, Extension, RenderContext, Tree};
+use crate::api::{
+    Channel, DocumentTransform, Element, Error, Extension, Output, RenderContext, Tree,
+};
 use crate::options::HeadingIds;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -157,26 +159,43 @@ impl DocumentTransform for Transform {
 impl EngineTransform for Transform {}
 
 struct Marker;
-impl JsonRenderer for Marker {
-    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        Ok(node
-            .pointer("/props/id")
-            .and_then(Value::as_str)
-            .map_or_else(
-                || "<span class=\"index-term\"></span>".to_string(),
-                |id| {
-                    format!(
-                        "<span id=\"{}\" class=\"index-term\"></span>",
-                        cx.attribute("id", id, None)
-                    )
-                },
-            ))
+impl ArenaRenderer for Marker {
+    fn render_arena(
+        &self,
+        node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        self.render_owned(&origin.node(node), cx)
+    }
+
+    fn render_owned(
+        &self,
+        node: &crate::ast::owned::Node,
+        _cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        let crate::ast::owned::Node::InlineExtension(extension) = node else {
+            return Err(Error::option(
+                "renderer",
+                "index term needs an inline extension",
+            ));
+        };
+        let id = extension
+            .props
+            .as_ref()
+            .and_then(|props| props.get("id"))
+            .and_then(Value::as_str);
+        let mut element = Element::new("span");
+        if let Some(id) = id {
+            element = element.with_attribute("id", id);
+        }
+        Ok(element.with_attribute("class", "index-term").into())
     }
 }
 
 fn marker_extension() -> Extension {
     Extension {
-        trusted_raw: true,
+        trusted_raw: false,
         declaration: declaration(MARKER, &["term"]),
         renderers: vec![
             (Channel::Interactive, Box::new(Marker)),
@@ -213,7 +232,7 @@ pub fn index(options: IndexOptions) -> Bundle {
         extensions: vec![
             marker_extension(),
             Extension {
-                trusted_raw: true,
+                trusted_raw: false,
                 declaration: declaration(INDEX, &["body"]),
                 renderers: vec![
                     (Channel::Interactive, Box::new(Body)),

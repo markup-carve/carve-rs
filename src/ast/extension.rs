@@ -77,19 +77,6 @@ macro_rules! slot_accessors {
 
 slot_accessors!(BlockExtension, InlineExtension);
 
-/// The JSON object of `slots`, as the node serializes it.
-pub(crate) fn slots_value(slots: &[ExtensionSlot<'_>]) -> Value {
-    Value::Object(
-        slots
-            .iter()
-            .map(|s| {
-                let nodes = serde_json::to_value(&*s.nodes).unwrap_or_default();
-                (s.name.to_string(), nodes)
-            })
-            .collect(),
-    )
-}
-
 /// `source` of an arena extension node (C2-X-040).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]

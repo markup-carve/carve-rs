@@ -1,8 +1,11 @@
 //! `colorSwatch` (carve-js#5070): `:color[value]` with a swatch renderer.
 
-use super::{Bundle, Claim, Engine, Form, Matcher, classes, declaration, key_values, with_attrs};
-use crate::api::extension::{ArenaRenderer, JsonRenderer};
-use crate::api::{Channel, Error, Extension, RenderContext};
+use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
+use crate::api::extension::ArenaRenderer;
+use crate::api::{
+    Attribute, AttributeValue, Channel, Element, Error, Extension, Output, RenderContext,
+};
+use crate::ast::owned::Node;
 use serde_json::{Value, json};
 
 /// Where the chip stands beside the value.
@@ -342,36 +345,46 @@ fn claim(claim: &Claim<'_>) -> Option<Value> {
     }))
 }
 
-fn has_key(kv: &[Value], name: &str) -> bool {
-    kv.iter().any(|p| {
-        p.get(0)
-            .and_then(Value::as_str)
-            .is_some_and(|k| k.to_lowercase() == name)
-    })
-}
-
-fn with_default(kv: &mut Vec<Value>, name: &str, value: &str) {
-    if !has_key(kv, name) {
-        kv.push(json!([name, value]));
-    }
-}
-
-/// The authored pairs without `contrast`, which the renderer consumes.
-fn authored_pairs(node: &Value) -> Vec<Value> {
-    key_values(node.get("attrs"))
-        .into_iter()
-        .filter(|p| {
-            p.get(0)
-                .and_then(Value::as_str)
-                .is_none_or(|k| k.to_lowercase() != "contrast")
-        })
-        .collect()
-}
-
 struct Swatch(ColorSwatchOptions);
 
 impl Swatch {
-    fn swatch(&self, node: &Value, value: &str, cx: &RenderContext<'_>) -> String {
+    fn attributes(
+        node: &Node,
+        cx: &RenderContext<'_>,
+        base: &str,
+        extra: &[&str],
+    ) -> Vec<Attribute> {
+        let mut attrs = super::apparatus::output_attrs(node, cx, &[base], &["contrast"]);
+        if let Some(Attribute {
+            value: AttributeValue::Text(classes),
+            ..
+        }) = attrs.iter_mut().find(|attr| attr.name == "class")
+        {
+            for class in extra {
+                if !classes.split_whitespace().any(|name| name == *class) {
+                    classes.push(' ');
+                    classes.push_str(class);
+                }
+            }
+        }
+        attrs
+    }
+
+    fn default_attr(node: &Node, attrs: &mut Vec<Attribute>, name: &str, value: String) {
+        if node
+            .attrs()
+            .and_then(|authored| authored.get(name))
+            .is_none()
+        {
+            let before_source = attrs
+                .iter()
+                .position(|attr| attr.name == "data-source-line")
+                .unwrap_or(attrs.len());
+            attrs.insert(before_source, Attribute::new(name, value));
+        }
+    }
+
+    fn swatch(&self, node: &Node, value: &str, cx: &RenderContext<'_>) -> Output {
         let ColorSwatchOptions {
             position,
             shape,
@@ -390,85 +403,106 @@ impl Swatch {
                 format!("border-color:{value}"),
             ),
         };
-        let chip = format!(
-            r#"<span class="{chip_class}" style="{}"></span>"#,
-            crate::api::extension::escape_attribute(&style)
-        );
-        let escaped = crate::html::esc::text_str(value);
-        let mut cls = vec![Value::from("swatch")];
-        cls.extend(classes(node.get("attrs")));
+        let chip: Output = Element::new("span")
+            .with_attribute("class", chip_class)
+            .with_attribute("style", style)
+            .into();
+        let mut extras = Vec::new();
         if tint {
-            cls.push("swatch-tint".into());
+            extras.push("swatch-tint");
         }
         if position == SwatchPosition::None {
-            cls.push("swatch-chip-only".into());
+            extras.push("swatch-chip-only");
         }
         if reveal {
-            cls.push("swatch-reveal".into());
+            extras.push("swatch-reveal");
         }
-        let mut kv = authored_pairs(node);
+        let mut attrs = Self::attributes(node, cx, "swatch", &extras);
         if tint {
-            with_default(
-                &mut kv,
+            Self::default_attr(
+                node,
+                &mut attrs,
                 "style",
-                &format!("background-color:color-mix(in srgb, {value} 12%, transparent)"),
+                format!("background-color:color-mix(in srgb, {value} 12%, transparent)"),
             );
         }
         if position == SwatchPosition::None {
-            with_default(&mut kv, "title", value);
+            Self::default_attr(node, &mut attrs, "title", value.to_string());
         }
         if reveal {
-            with_default(&mut kv, "tabindex", "0");
+            Self::default_attr(node, &mut attrs, "tabindex", "0".into());
         }
-        let outer = cx.attributes_json(&with_attrs(node, cls, kv));
         let visible = if reveal {
-            format!(r#"<span class="swatch-val">{escaped}</span>"#)
+            Element::new("span")
+                .with_attribute("class", "swatch-val")
+                .with_child(Output::text(value))
+                .into()
         } else {
-            escaped
+            Output::text(value)
         };
-        let inner = match position {
-            SwatchPosition::None => chip,
-            SwatchPosition::After => format!("{visible} {chip}"),
-            SwatchPosition::Before => format!("{chip} {visible}"),
+        let children = match position {
+            SwatchPosition::None => vec![chip],
+            SwatchPosition::After => vec![visible, Output::text(" "), chip],
+            SwatchPosition::Before => vec![chip, Output::text(" "), visible],
         };
-        format!("<span{outer}>{inner}</span>")
+        Element::new("span")
+            .with_attributes(attrs)
+            .with_children(children)
+            .into()
     }
 }
 
-impl JsonRenderer for Swatch {
-    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let value = node
-            .pointer("/props/value")
+impl ArenaRenderer for Swatch {
+    fn render_arena(
+        &self,
+        node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        self.render_owned(&origin.node(node), cx)
+    }
+
+    fn render_owned(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let Node::InlineExtension(extension) = node else {
+            return Err(Error::option(
+                "renderer",
+                "swatch needs an inline extension",
+            ));
+        };
+        let value = extension
+            .props
+            .as_ref()
+            .and_then(|props| props.get("value"))
             .and_then(Value::as_str)
             .unwrap_or("");
         if safe_color(value).is_none() {
-            // C2-X-035: the fallback of a node with attributes stands in a span that carries them.
-            // The value slot holds the same content and is the view resolution visits (C2-X-032).
-            let content = node
-                .pointer("/slots/value")
-                .or_else(|| node.get("fallback"))
-                .unwrap_or(&Value::Null);
-            let fallback = cx.render_inlines_json(content)?;
-            return Ok(match node.get("attrs") {
-                None | Some(Value::Null) => fallback,
-                Some(_) => format!("<span{}>{fallback}</span>", cx.attributes_json(node)),
+            let content = extension.slot("value").or(extension.fallback.as_ref());
+            let fallback =
+                content.map_or_else(|| Output::fragment([]), |content| cx.inlines(content));
+            return Ok(match extension.attrs.as_ref() {
+                None => fallback,
+                Some(_) => Element::new("span")
+                    .with_attributes(cx.attributes(node))
+                    .with_child(fallback)
+                    .into(),
             });
         }
-        let contrast = has_key(&key_values(node.get("attrs")), "contrast");
+        let contrast = node
+            .attrs()
+            .and_then(|attrs| attrs.get("contrast"))
+            .is_some();
         if let Some(color) = contrast.then(|| contrast_text(value)).flatten() {
-            let mut cls = vec![Value::from("swatch-label")];
-            cls.extend(classes(node.get("attrs")));
-            let mut kv = authored_pairs(node);
-            with_default(
-                &mut kv,
+            let mut attrs = Self::attributes(node, cx, "swatch-label", &[]);
+            Self::default_attr(
+                node,
+                &mut attrs,
                 "style",
-                &format!("background:{value};color:{color}"),
+                format!("background:{value};color:{color}"),
             );
-            return Ok(format!(
-                "<span{}>{}</span>",
-                cx.attributes_json(&with_attrs(node, cls, kv)),
-                crate::html::esc::text_str(value)
-            ));
+            return Ok(Element::new("span")
+                .with_attributes(attrs)
+                .with_child(Output::text(value))
+                .into());
         }
         Ok(self.swatch(node, value, cx))
     }
@@ -481,7 +515,7 @@ pub fn color_swatch(options: ColorSwatchOptions) -> Bundle {
     let swatch = move || Box::new(Swatch(options.clone())) as Box<dyn ArenaRenderer>;
     Bundle {
         extensions: vec![Extension {
-            trusted_raw: true,
+            trusted_raw: false,
             declaration: declaration("carve.colorSwatch", &["value"]),
             renderers: vec![
                 (Channel::Interactive, swatch()),
