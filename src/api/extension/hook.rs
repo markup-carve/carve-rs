@@ -47,11 +47,19 @@ impl crate::html::ExtensionHook for Host<'_> {
                     .map_or(0, Vec::len);
                 self.next_tabs_id(count, self.standard.tabs_aria)
             };
-            let html =
-                crate::api::standard::render_tabs(node, &cx, &group, self.standard.tabs_aria);
+            let owned = typed.map_or_else(
+                || crate::ast::owned::from_value(node.clone()).ok(),
+                |typed| Some(typed()),
+            )?;
+            let output = crate::api::standard::tabs_output::render(
+                &owned,
+                &cx,
+                &group,
+                self.standard.tabs_aria,
+            );
             return Some(
-                self.checked(name, html.map(Output::Raw), true)
-                    .map(Hooked::unescaped),
+                self.checked(name, output, false)
+                    .map(|output| self.hooked(output)),
             );
         }
         if self.standard.renders(name) && version == Some("1") {
