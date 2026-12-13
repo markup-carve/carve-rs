@@ -31,6 +31,22 @@ fn defined_note_calls_in_directive_titles_count_before_body_calls() {
             ":::note[Head[^a b]]\nBody\n:::\n\n[^a b]: x\n",
             "::: note \"Head[\\^a b](x)\"\nBody\n:::\n",
         ),
+        (
+            ":::note[Head[^a b]]\nBody\n:::\n\n[^a b]: /url \"Tip\"\n",
+            "::: note \"Head[\\^a b](/url \\\"Tip\\\")\"\nBody\n:::\n",
+        ),
+        (
+            ":::note[Head\\\\[^A]]\nBody\n:::\n\n[^A]: x\n",
+            "::: note \"Head\\\\[^A]\"\nBody\n:::\n\n[^A]: x\n",
+        ),
+        (
+            ":::note[Head\\[^A]]\n```\n:::\n```\nBody\n:::\n\n:::tip[Good]\nLater\n:::",
+            "\\:::note[Head\\[^A]]\n\n```\n:::\n```\n\nBody\n\\:::\n\n::: tip \"Good\"\nLater\n:::\n",
+        ),
+        (
+            ":::note[Head\\[^A]]\n:::tip[Inner]\nx\n:::\nBody\n:::\n\n:::tip[Good]\nLater\n:::",
+            "\\:::note[Head\\[^A]]\n\n::: tip \"Inner\"\nx\n:::\n\nBody\n\\:::\n\n::: tip \"Good\"\nLater\n:::\n",
+        ),
     ] {
         let imported = Carve::new()
             .import_document(input, &ImportOptions::new(ImportFormat::Gfm))

@@ -119,7 +119,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     }
     dialect::read(&arena, root, read, sink, fences.as_mut());
     keep_alt_breaks(root);
-    if read.contains(":::") {
+    if options.extension.block_directive {
         gfm_directives::restore(
             &arena,
             root,

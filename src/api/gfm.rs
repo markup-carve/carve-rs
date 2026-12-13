@@ -63,6 +63,11 @@ struct Definition {
     inline: bool,
 }
 
+pub(super) struct TitleLink {
+    pub(super) href: String,
+    pub(super) tooltip: Option<String>,
+}
+
 struct DefinitionScan {
     definitions: Vec<Definition>,
     assessed: Vec<(usize, usize, String)>,
@@ -72,7 +77,7 @@ struct DefinitionScan {
 
 impl Evidence {
     /// Reference destinations available to inline text in directive titles.
-    pub(super) fn title_links(&self) -> HashMap<String, String> {
+    pub(super) fn title_links(&self) -> HashMap<String, TitleLink> {
         let policy = crate::options::UrlPolicy::default();
         self.definitions
             .iter()
@@ -80,7 +85,10 @@ impl Evidence {
             .map(|definition| {
                 (
                     label_key(&unescape(&definition.key)),
-                    definition.href.clone(),
+                    TitleLink {
+                        href: definition.href.clone(),
+                        tooltip: definition.tooltip.clone(),
+                    },
                 )
             })
             .collect()
