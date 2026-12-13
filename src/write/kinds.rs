@@ -416,15 +416,8 @@ fn line_marker_offsets(key: &str, value: &str) -> Vec<usize> {
             })
             .map_or_else(Vec::new, |_| vec![at]);
     }
-    if value.as_bytes().first().is_none_or(|&b| {
-        crate::tables::WRITER_LINE_TRIGGERS
-            .get(usize::from(b))
-            .copied()
-            .unwrap_or(0)
-            == 0
-    }) {
-        return Vec::new();
-    }
+    // The failed parse already reported this line kind. A sibling line need
+    // only start with its marker; it need not open a block on its own.
     vec![usize::from(value.starts_with("--"))]
 }
 
