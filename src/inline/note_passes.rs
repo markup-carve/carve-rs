@@ -23,7 +23,7 @@ pub(super) struct Notes {
     pub(super) narrowed: bool,
     /// Notes released from a capped-image retry batch may be retried once
     /// they become visible under their own reading.
-    released: AddrSet<usize>,
+    released: Vec<usize>,
 }
 
 /// What one pass read of the notes.
@@ -53,7 +53,7 @@ impl Notes {
         for start in inner {
             self.retry.remove(&start);
             self.demote.remove(&start);
-            self.released.insert(start);
+            self.released.push(start);
         }
     }
 
@@ -106,7 +106,9 @@ impl Notes {
                 .filter(|(start, _)| self.released.contains(start))
                 .min_by_key(|(start, _)| *start);
             if let Some((start, end)) = next {
-                self.released.remove(&start);
+                if let Some(index) = self.released.iter().position(|&released| released == start) {
+                    self.released.swap_remove(index);
+                }
                 vec![(start, end)]
             } else {
                 Vec::new()
