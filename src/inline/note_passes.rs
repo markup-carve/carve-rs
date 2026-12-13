@@ -23,7 +23,7 @@ pub(super) struct Notes {
     pub(super) narrowed: bool,
     /// Notes released from a capped-image retry batch may be retried once
     /// they become visible under their own reading.
-    released: AddrSet<usize>,
+    released: Vec<(usize, usize)>,
 }
 
 /// What one pass read of the notes.
@@ -52,9 +52,28 @@ impl Notes {
         let inner: Vec<_> = self.retry.iter().filter(|&&start| start != outer).copied().collect();
         for start in inner {
             self.retry.remove(&start);
-            self.demote.remove(&start);
-            self.released.insert(start);
+            if let Some(end) = self.demote.remove(&start) {
+                self.released.push((start, end));
+            }
         }
+    }
+
+    /// Once the last outer retry fails, the earliest released note can be
+    /// retried using the end already found by its earlier own reading.
+    fn promote_released(&mut self) -> bool {
+        if self.released.is_empty() || !self.retry.is_empty() || !self.demote.is_empty() {
+            return false;
+        }
+        while let Some((index, &(start, end))) = self.released.iter().enumerate().min_by_key(|(_, pair)| pair.0) {
+            self.released.swap_remove(index);
+            if self.closed.contains_key(&start) || self.tie.contains_key(&start) || self.settled.contains(&start) {
+                continue;
+            }
+            self.demote.insert(start, end);
+            self.retry.insert(start);
+            return true;
+        }
+        false
     }
 
     /// Retry the outermost unclosed note before those it may have swallowed.
@@ -103,10 +122,12 @@ impl Notes {
         } else {
             let next = caret_unclosed
                 .into_iter()
-                .filter(|(start, _)| self.released.contains(start))
+                .filter(|(start, _)| self.released.iter().any(|(released, _)| released == start))
                 .min_by_key(|(start, _)| *start);
             if let Some((start, end)) = next {
-                self.released.remove(&start);
+                if let Some(index) = self.released.iter().position(|&(released, _)| released == start) {
+                    self.released.swap_remove(index);
+                }
                 vec![(start, end)]
             } else {
                 Vec::new()
@@ -151,7 +172,7 @@ impl Notes {
                 self.closed.entry(start).or_insert(end);
             }
         }
-        changed
+        changed | self.promote_released()
     }
 }
 
