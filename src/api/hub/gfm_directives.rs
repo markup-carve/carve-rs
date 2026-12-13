@@ -75,7 +75,9 @@ fn escape_breaks_title(head: &str) -> bool {
                 bytes.next();
             }
             b'[' => depth += 1,
-            b']' if depth == 0 => return !title[at + 1..].trim().is_empty(),
+            b']' if depth == 0 => {
+                return !title.get(at + 1..).unwrap_or_default().trim().is_empty();
+            }
             b']' => depth -= 1,
             _ => {}
         }
@@ -408,31 +410,39 @@ fn title_html(
 
 fn in_code_span(text: &str, at: usize) -> bool {
     let bytes = text.as_bytes();
-    let run_end = |from: usize| from + bytes[from..].iter().take_while(|&&b| b == b'`').count();
+    let tick_run = |from: usize| {
+        bytes
+            .get(from..)
+            .unwrap_or_default()
+            .iter()
+            .take_while(|&&byte| byte == b'`')
+            .count()
+    };
     let mut index = 0;
     while index < at {
-        if bytes[index] != b'`' {
+        let width = tick_run(index);
+        if width == 0 {
             index += 1;
             continue;
         }
-        let end = run_end(index);
-        let width = end - index;
-        let mut probe = end;
+        let mut probe = index + width;
         let close = loop {
-            let Some(next) = bytes[probe..].iter().position(|&b| b == b'`') else {
+            let Some(next) = bytes
+                .get(probe..)
+                .and_then(|rest| rest.iter().position(|&byte| byte == b'`'))
+            else {
                 break None;
             };
-            let start = probe + next;
-            let stop = run_end(start);
-            if stop - start == width {
-                break Some(stop);
+            let run = tick_run(probe + next);
+            if run == width {
+                break Some(probe + next + run);
             }
-            probe = stop;
+            probe += next + run;
         };
         match close {
             Some(close) if at < close => return true,
             Some(close) => index = close,
-            None => index = end,
+            None => index += width,
         }
     }
     false
