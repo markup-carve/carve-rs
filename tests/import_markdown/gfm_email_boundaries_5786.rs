@@ -51,3 +51,24 @@ fn generated_email_boundaries_match_the_reference() {
         }
     }
 }
+
+#[test]
+fn neighboring_addresses_keep_their_own_boundaries() {
+    let cases = [
+        (
+            "&#x61;a\\+b@c.d\\_x@z.com",
+            "aa+b@[c.d_x@z.com](mailto:c.d_x@z.com)\n",
+        ),
+        (
+            "&#x61;a\\+b@c.d\\+x@z.com",
+            "a[a+b@c.d](mailto:a+b@c.d)+x@z.com\n",
+        ),
+        (
+            "&#x61;a\\+b@c.d x@z.com",
+            "a[a+b@c.d](mailto:a+b@c.d) [x@z.com](mailto:x@z.com)\n",
+        ),
+    ];
+    for (source, expected) in cases {
+        assert_eq!(import(source), expected, "{source:?}");
+    }
+}

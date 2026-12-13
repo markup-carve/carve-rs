@@ -213,32 +213,58 @@ struct Run<'a> {
 
 impl Run<'_> {
     /// A raw @ reachable from each byte through email-local characters.
-    fn raw_at_ahead(&self, source: &Source<'_>) -> Vec<bool> {
+    fn raw_at_ahead(&self, source: &Source<'_>) -> (Vec<bool>, Vec<bool>) {
         let mut ahead = vec![false; self.text.len()];
+        let mut plus_only = vec![false; self.text.len()];
         let mut raw_at = false;
+        let mut plus_at = false;
         for (index, (byte, &(from, _))) in self.text.bytes().zip(&self.bytes).enumerate().rev() {
             raw_at = if byte == b'@' {
                 source.byte(from) == Some(b'@')
             } else {
                 raw_at && local(byte)
             };
+            plus_at = if byte == b'@' {
+                source.byte(from) == Some(b'@')
+            } else {
+                plus_at
+                    && local(byte)
+                    && (source.byte(from) != Some(b'\\') || source.byte(from + 1) == Some(b'+'))
+            };
             ahead[index] = raw_at;
+            plus_only[index] = plus_at;
         }
-        ahead
+        (ahead, plus_only)
     }
 
     fn scan(&self, source: &Source<'_>) -> Vec<u8> {
         let mut scan = Vec::with_capacity(self.text.len());
         let mut last_at = None;
         let mut brackets = 0usize;
-        let raw_at_ahead = self.raw_at_ahead(source);
-        let plain_plus = self.atoms.iter().all(|atom| !atom.link);
+        let (raw_at_ahead, plus_only) = self.raw_at_ahead(source);
+        let mut atom_index = 0usize;
         for (index, (byte, &range)) in self.text.bytes().zip(&self.bytes).enumerate() {
             let mut scanned = source.scanned(byte, range);
-            if scanned == PLUS && plain_plus && raw_at_ahead[index] {
+            while self
+                .atoms
+                .get(atom_index)
+                .is_some_and(|atom| range.0 >= atom.end())
+            {
+                atom_index += 1;
+            }
+            let unlinked = self.atoms.get(atom_index).is_some_and(|atom| !atom.link);
+            if scanned == PLUS && unlinked && plus_only[index] {
                 scanned = b'+';
             }
-            if escape_ends_address(self, source, range, last_at, &scan, brackets) {
+            if escape_ends_address(
+                self,
+                source,
+                range,
+                last_at,
+                &scan,
+                brackets,
+                raw_at_ahead[index],
+            ) {
                 scanned = REFERENCE;
             }
             if source.byte(range.0) == Some(b'[') {
@@ -597,9 +623,11 @@ fn escape_ends_address(
     last_at: Option<usize>,
     scan: &[u8],
     brackets: usize,
+    following_address: bool,
 ) -> bool {
     brackets == 0
         && source.byte(range.0) == Some(b'\\')
+        && (!following_address || source.byte(range.0 + 1) == Some(b'+'))
         && last_at.is_some_and(|at| {
             address_at(scan, at).is_some_and(|(start, end)| {
                 end == scan.len()
@@ -621,7 +649,13 @@ fn skips_address(
     end: usize,
 ) -> bool {
     start < from
-        || start.checked_sub(1).and_then(|b| scan.get(b)) == Some(&PLUS)
+        || start.checked_sub(1).is_some_and(|before| {
+            scan.get(before) == Some(&PLUS)
+                || run
+                    .bytes
+                    .get(before)
+                    .is_some_and(|&(at, _)| source.read.get(at..at + 2) == Some("\\+"))
+        })
         || start == 0 && !run.open_before
         || end == scan.len() && !run.open_after
         || www_owns(run, source, start)
