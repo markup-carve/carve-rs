@@ -153,6 +153,7 @@ pub(super) fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
         let safe = flanking_safe(node, written, before, || {
             first_character(m, &list, at + 1, node)
         });
+        bang_before_link(&mut out, &safe);
         let safe = adjacent_tilde_fallback(node, &out, safe);
         last_break = hard_break_at(node, &safe, out.len()).or(last_break);
         out.push_str(&safe);
@@ -166,6 +167,21 @@ pub(super) fn inlines(m: &mut State<'_, '_>, nodes: &[Value]) -> R {
     leave_autolink_line(m, autolink_root);
     m.x.leave();
     Ok(terminal_break(out, last_break))
+}
+
+/// A literal `!` right before a link would turn the pair into an image, so it takes an escape.
+fn bang_before_link(out: &mut String, next: &str) {
+    if !next.starts_with('[') || !out.ends_with('!') {
+        return;
+    }
+    let slashes = out[..out.len() - 1]
+        .bytes()
+        .rev()
+        .take_while(|b| *b == b'\\')
+        .count();
+    if slashes % 2 == 0 {
+        out.insert(out.len() - 1, '\\');
+    }
 }
 
 /// `at` when `node` is a hard break written as a backslash line end.

@@ -62,7 +62,7 @@ pub(super) fn list_block(m: &mut State<'_, '_>, node: &Value, mark: &str) -> R {
         let message = format!("Dropped the ordered list style \"{style}\" in Markdown");
         m.x.loss(node, "list-style-dropped", message);
     }
-    let tight = sv(node, "spacing") == Some("tight");
+    let tight = sv(node, "spacing") == Some("tight") && !paragraphs_all_wrapped(node);
     let mut counter = int(marker, "start").unwrap_or(1);
     let mut out = String::new();
     for (at, item) in children(node).iter().enumerate() {
@@ -84,11 +84,33 @@ pub(super) fn list_block(m: &mut State<'_, '_>, node: &Value, mark: &str) -> R {
                 "[ ] "
             });
         }
-        let content = item_content(m, children(item), tight)?;
+        let content = item_content(m, children(item), tight, mark)?;
         out.push_str(&with_marker(&prefix, &content, pad));
     }
     out.push('\n');
     Ok(out)
+}
+
+/// A tight list writes a paragraph bare only as the first block of its item
+/// (C2-H-034). Where no item starts with one, every paragraph has `<p>`,
+/// which Markdown gives only a loose list. An unresolved include renders
+/// bare like a tight paragraph.
+fn paragraphs_all_wrapped(node: &Value) -> bool {
+    let items = children(node);
+    items.iter().all(|item| {
+        children(item)
+            .iter()
+            .map(ty)
+            .find(|kind| *kind != "comment")
+            .is_none_or(|kind| kind != "paragraph" && kind != "include")
+    }) && items
+        .iter()
+        .any(|item| children(item).iter().any(visible_paragraph))
+}
+
+/// A paragraph of comments alone writes nothing.
+fn visible_paragraph(block: &Value) -> bool {
+    ty(block) == "paragraph" && children(block).iter().any(|inline| ty(inline) != "comment")
 }
 
 static INTERRUPTERS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
@@ -136,7 +158,7 @@ pub(super) fn separator_can_go(written: &str, above: Option<&str>, above_written
 
 /// The blocks of an item; a tight item drops the blank line between two
 /// blocks wherever the second interrupts.
-pub(super) fn item_content(m: &mut State<'_, '_>, nodes: &[Value], tight: bool) -> R {
+pub(super) fn item_content(m: &mut State<'_, '_>, nodes: &[Value], tight: bool, mark: &str) -> R {
     let mut out = String::new();
     let mut above: Option<&str> = None;
     let mut above_written = String::new();
@@ -152,6 +174,10 @@ pub(super) fn item_content(m: &mut State<'_, '_>, nodes: &[Value], tight: bool) 
             && ty(child) == "thematic_break"
             && matches!(above, Some("paragraph" | "block_quote"))
         {
+            written = "***\n\n".into();
+        }
+        // `- ---` is a thematic break on its own, which would end the list.
+        if above.is_none() && mark == "-" && ty(child) == "thematic_break" {
             written = "***\n\n".into();
         }
         if (tight || above == Some("list"))
