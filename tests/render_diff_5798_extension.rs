@@ -184,6 +184,39 @@ fn structural_transform_is_compared_once_per_document() {
     );
 }
 
+#[test]
+fn structural_transform_matches_manual_whole_tree_diff_for_variants() {
+    let mut host = Carve::new();
+    host.register_extension(
+        Extension::new(ExtensionDeclaration::new("ex.duplicate", "1"))
+            .with_transform(DuplicateFirstCaptionedBlock),
+    )
+    .expect("extension registers");
+    let opts = RenderOptions::default();
+    for caption in 0..20 {
+        for paragraph in 0..10 {
+            for trailing in 0..5 {
+                let before = positionless(&host, &format!("P{paragraph}\n"));
+                let source =
+                    format!("$$`x{caption}`\n^ Equation #: C{caption}\n\nTail {trailing}\n");
+                let after = positionless(&host, &source);
+                let transformed =
+                    api::DocumentTransform::transform(&DuplicateFirstCaptionedBlock, after.clone())
+                        .expect("manual transform succeeds");
+                let expected =
+                    api::render_diff(&before, &transformed, &opts).expect("manual diff renders");
+                let actual = host
+                    .render_diff(&before, &after, &opts)
+                    .expect("host diff renders");
+                assert_eq!(
+                    actual, expected,
+                    "caption={caption} paragraph={paragraph} trailing={trailing}"
+                );
+            }
+        }
+    }
+}
+
 impl api::DocumentTransform for PrependLead {
     fn transform(&self, view: api::Tree) -> Result<api::Tree, Error> {
         let mut value: Value =
