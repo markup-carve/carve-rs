@@ -22,6 +22,7 @@ mod writer_brace_kind_before_mark_6733;
 mod writer_brace_line_below_fence_7935;
 mod writer_brace_line_kind_7016;
 mod writer_brace_lines_before_comment_6731;
+mod writer_brace_report_5811;
 mod writer_braced_comment_line_break_7902;
 mod writer_braced_edge_mark_6469;
 mod writer_braced_sibling_6420;

@@ -1,0 +1,159 @@
+//! Choosing and carrying C2-W-088 kind escapes through the fallback.
+
+use super::{
+    Check, Choices, HashSet, N, StageB, apply_candidate, brackets, collapsed_reference_texts,
+    drop_case_eight_carets, escape_comment_text, escape_kinds, id, mark_reported_line_kinds,
+    repair_before_siblings, repair_bracket_content, text,
+};
+
+impl<'t> StageB<'_, 't, '_> {
+    pub(super) fn prepare(&mut self, bare: &mut Check<'t>) -> Choices<'t> {
+        if !bare.constructs.is_empty() {
+            brackets::drop_behind_except_backticks(bare);
+            let holders: HashSet<_> = bare.constructs.iter().map(|(node, _)| id(*node)).collect();
+            for (node, at) in bare.before_node.clone() {
+                if holders.contains(&id(node)) {
+                    bare.drop_escapes(id(node), at);
+                }
+            }
+        }
+        crate::write::check::drop_early_trials(bare);
+        repair_bracket_content(self.w, bare, self.group);
+        crate::write::check::drop_dependent_trials(bare);
+        brackets::drop_literal_carets(self.w, bare);
+        bare.constructs
+            .retain(|(node, at)| !bare.read_on.contains(&(id(*node), *at)));
+        brackets::repair_nested_closers(self.w, bare, self.group);
+        repair_before_siblings(self.w, bare, self.group);
+        escape_comment_text(self.w, bare, self.group);
+        mark_reported_line_kinds(self.w, bare, self.group);
+        let mut choices = self.initial_choices(bare);
+        let before_kinds: HashSet<_> = bare
+            .escapes
+            .iter()
+            .map(|(node, at)| (id(*node), *at))
+            .collect();
+        escape_kinds(self.w, bare, self.group);
+        choices.kind_openers = bare
+            .escapes
+            .iter()
+            .copied()
+            .filter(|(node, at)| {
+                self.w.authored.is_none()
+                    && text(*node).as_bytes().get(*at) == Some(&b'{')
+                    && !before_kinds.contains(&(id(*node), *at))
+            })
+            .collect();
+        brackets::drop_literal_carets(self.w, bare);
+        let active: HashSet<_> = bare
+            .escapes
+            .iter()
+            .map(|(node, at)| (id(*node), *at))
+            .collect();
+        choices.direct.retain(|(node, at)| {
+            !matches!(text(*node).as_bytes().get(*at).copied(), Some(b'#' | b'%'))
+                || active.contains(&(id(*node), *at))
+        });
+        repair_bracket_content(self.w, bare, self.group);
+        brackets::repair_nested_closers(self.w, bare, self.group);
+        apply_candidate(self.w, bare);
+        drop_case_eight_carets(self.w, self.group);
+        choices
+    }
+
+    pub(super) fn initial_choices(&self, bare: &mut Check<'t>) -> Choices<'t> {
+        let reported: HashSet<_> = bare
+            .constructs
+            .iter()
+            .map(|(node, at)| (id(*node), *at))
+            .collect();
+        let choices = Choices {
+            direct: bare
+                .escapes
+                .iter()
+                .filter(|(node, at)| !reported.contains(&(id(*node), *at)))
+                .copied()
+                .collect(),
+            reported: bare.constructs.clone(),
+            kind_openers: Vec::new(),
+            rowless: if self.w.authored.is_some() {
+                bare.rowless_trials.clone()
+            } else {
+                HashSet::new()
+            },
+        };
+        let kinds: HashSet<_> = choices
+            .reported
+            .iter()
+            .map(|(node, at)| (id(*node), *at))
+            .collect();
+        for (node, at) in &choices.direct {
+            let task_kind = bare.boxed.is_some() && text(*node).as_bytes().get(*at) == Some(&b'[');
+            if !kinds.contains(&(id(*node), *at))
+                && !task_kind
+                && !bare.line_escapes.contains(&(id(*node), *at))
+            {
+                bare.closers.insert((id(*node), *at));
+            }
+        }
+        choices
+    }
+
+    pub(super) fn apply_fallback(&mut self, verified: &Check<'t>, choices: &Choices<'t>) {
+        let mut offsets = HashSet::new();
+        let collapsed = collapsed_reference_texts(self.group);
+        for (node, at) in choices
+            .reported
+            .iter()
+            .chain(choices.kind_openers.iter())
+            .chain(verified.constructs.iter())
+            .chain(
+                choices
+                    .direct
+                    .iter()
+                    .filter(|(node, at)| !choices.rowless.contains(&(id(*node), *at))),
+            )
+        {
+            if collapsed.contains(&id(*node)) && text(*node).as_bytes().get(*at) == Some(&b'[') {
+                continue;
+            }
+            if offsets.insert((id(*node), *at)) {
+                self.w.add_escape(*node, *at);
+            }
+        }
+        for (node, at) in self.verified_repairs(verified, &collapsed) {
+            if offsets.insert((id(node), at)) {
+                self.w.add_escape(node, at);
+            }
+        }
+        drop_case_eight_carets(self.w, self.group);
+    }
+
+    /// The repairs of the verified comparison the fallback adds beside the reported openers and direct repairs.
+    pub(super) fn verified_repairs(
+        &self,
+        verified: &Check<'t>,
+        collapsed: &HashSet<usize>,
+    ) -> Vec<(N<'t>, usize)> {
+        let constructs: HashSet<_> = verified
+            .constructs
+            .iter()
+            .map(|(node, at)| (id(*node), *at))
+            .collect();
+        // A trial no C2-W-125 row asked for gives way to the authored block, as in carve-js (carve-rs#5596).
+        let rowless = |key: &(usize, usize)| {
+            self.w.authored.is_some() && verified.rowless_trials.contains(key)
+        };
+        verified
+            .escapes
+            .iter()
+            .copied()
+            .filter(|&(node, at)| {
+                let key = (id(node), at);
+                let skipped =
+                    collapsed.contains(&key.0) || constructs.contains(&key) || rowless(&key);
+                !skipped
+            })
+            .collect()
+    }
+}
