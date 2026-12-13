@@ -9,6 +9,7 @@ use super::resume::{resume_ended_leaf, resume_leaf_line};
 use super::{
     Check, Chunk, closing_mark, compare_block, escape_at, escape_line_start, exhausted,
     missing_block, opener_offsets, opener_shift, reads_into_closer, refs, run_offset, text_at,
+    written_newlines,
 };
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
@@ -649,11 +650,13 @@ impl OpenerLines<'_> {
         for (at, &node) in nodes.iter().enumerate() {
             if has(node, "children") {
                 self.visit(w, c, &refs(children(node)), owner);
+                continue;
             }
+            let prior = nodes.get(..at).and_then(|prefix| prefix.last()).copied();
+            self.advance_leaf_line(w, c, node, prior);
             if !is_break(Some(node)) {
                 continue;
             }
-            self.line += 1;
             let later_div_fence = self
                 .starts
                 .first_div_line
@@ -678,6 +681,22 @@ impl OpenerLines<'_> {
             self.nested(w, c, nodes.get(at + 1).copied());
             self.held_brace(c, nodes.get(at + 1).copied());
         }
+    }
+
+    fn advance_leaf_line<'t>(
+        &mut self,
+        w: &mut Writer<'t>,
+        c: &Check<'_>,
+        node: N<'t>,
+        prior: Option<N<'t>>,
+    ) {
+        let newlines = written_newlines(w, c.flags, node);
+        // The cell writer removes a text's first newline after a break.
+        let dropped = c.flags & super::super::inline::IN_CELL != 0
+            && kind(node) == NodeKind::Text
+            && text(node).starts_with('\n')
+            && is_break(prior);
+        self.line += i64::try_from(newlines - usize::from(dropped)).unwrap_or(0);
     }
 }
 
