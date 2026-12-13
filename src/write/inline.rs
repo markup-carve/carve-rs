@@ -1878,7 +1878,7 @@ pub(super) fn suppress_joined_code_carrier_losses(w: &mut Writer<'_>, root: V<'_
             let nodes: Vec<_> = slot.iter().collect();
             for (at, pair) in nodes.windows(2).enumerate() {
                 let [first, second] = pair else { continue };
-                if at > 0 && kind(nodes[at - 1]) == NodeKind::Code {
+                if at > 0 && joins_next_code(&nodes, at - 1) {
                     continue;
                 }
                 if !joins_next_code(&nodes, at) {

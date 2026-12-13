@@ -10,10 +10,10 @@ fn joined_code_reports_only_later_boundaries() {
         let json = format!(
             r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"{wrapper}","children":[{children}]}}]}}"#
         );
-        let tree = api::decode_tree(&json, &api::TreeReadOptions::default()).unwrap();
+        let tree = api::decode_tree(&json, &api::TreeReadOptions::default()).expect("tree");
         let result = Carve::new()
             .write_with_diagnostics(&tree, &WriteOptions::default())
-            .unwrap();
+            .expect("written");
         let actual: Vec<_> = result
             .diagnostics
             .iter()
@@ -61,10 +61,10 @@ fn joined_code_generated_siblings_keep_the_carrier() {
             paragraph
         };
         let json = format!(r#"{{"type":"document","astVersion":"3.0","children":[{block}]}}"#);
-        let tree = api::decode_tree(&json, &api::TreeReadOptions::default()).unwrap();
+        let tree = api::decode_tree(&json, &api::TreeReadOptions::default()).expect("tree");
         let result = Carve::new()
             .write_with_diagnostics(&tree, &WriteOptions::default())
-            .unwrap();
+            .expect("written");
         let prefix = if nested {
             "/children/0/children/0/children"
         } else {
@@ -86,10 +86,10 @@ fn joined_code_generated_siblings_keep_the_carrier() {
 #[test]
 fn empty_code_run_reports_each_unspellable_node() {
     let json = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"code","value":""},{"type":"code","value":""}]}]}"#;
-    let tree = api::decode_tree(json, &api::TreeReadOptions::default()).unwrap();
+    let tree = api::decode_tree(json, &api::TreeReadOptions::default()).expect("tree");
     let result = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
-        .unwrap();
+        .expect("written");
     let paths: Vec<_> = result
         .diagnostics
         .iter()
@@ -97,4 +97,34 @@ fn empty_code_run_reports_each_unspellable_node() {
         .map(|entry| entry.path.as_deref().unwrap_or(""))
         .collect();
     assert_eq!(paths, ["/children/0/children/0", "/children/0/children/1"]);
+}
+
+#[test]
+fn attributed_code_sets_a_new_join_boundary() {
+    let cases = [
+        (
+            r#"[{"type":"code","value":"a","attrs":{"classes":["c"]}},{"type":"code","value":"b"},{"type":"code","value":"c"}]"#,
+            vec!["/children/0/children/2"],
+        ),
+        (
+            r#"[{"type":"code","value":""},{"type":"code","value":""},{"type":"code","value":"c","attrs":{"classes":["c"]}}]"#,
+            vec!["/children/0/children/1", "/children/0/children/2"],
+        ),
+    ];
+    for (children, expected) in cases {
+        let json = format!(
+            r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":{children}}}]}}"#
+        );
+        let tree = api::decode_tree(&json, &api::TreeReadOptions::default()).expect("tree");
+        let result = Carve::new()
+            .write_with_diagnostics(&tree, &WriteOptions::default())
+            .expect("written");
+        let paths: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter(|entry| entry.code == "structure-unspellable")
+            .map(|entry| entry.path.as_deref().unwrap_or(""))
+            .collect();
+        assert_eq!(paths, expected, "{children}");
+    }
 }
