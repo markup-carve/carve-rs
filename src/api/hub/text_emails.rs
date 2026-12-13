@@ -212,19 +212,30 @@ struct Run<'a> {
 }
 
 impl Run<'_> {
+    /// A raw @ reachable from each byte through email-local characters.
+    fn raw_at_ahead(&self, source: &Source<'_>) -> Vec<bool> {
+        let mut ahead = vec![false; self.text.len()];
+        let mut raw_at = false;
+        for (index, (byte, &(from, _))) in self.text.bytes().zip(&self.bytes).enumerate().rev() {
+            raw_at = if byte == b'@' {
+                source.byte(from) == Some(b'@')
+            } else {
+                raw_at && local(byte)
+            };
+            ahead[index] = raw_at;
+        }
+        ahead
+    }
+
     fn scan(&self, source: &Source<'_>) -> Vec<u8> {
         let mut scan = Vec::with_capacity(self.text.len());
         let mut last_at = None;
         let mut brackets = 0usize;
-        let raw_at = self
-            .text
-            .bytes()
-            .zip(&self.bytes)
-            .any(|(byte, &(from, _))| byte == b'@' && source.byte(from) == Some(b'@'));
-        let plain_plus = raw_at && self.atoms.iter().all(|atom| !atom.link);
-        for (byte, &range) in self.text.bytes().zip(&self.bytes) {
+        let raw_at_ahead = self.raw_at_ahead(source);
+        let plain_plus = self.atoms.iter().all(|atom| !atom.link);
+        for (index, (byte, &range)) in self.text.bytes().zip(&self.bytes).enumerate() {
             let mut scanned = source.scanned(byte, range);
-            if scanned == PLUS && plain_plus {
+            if scanned == PLUS && plain_plus && raw_at_ahead[index] {
                 scanned = b'+';
             }
             if escape_ends_address(self, source, range, last_at, &scan, brackets) {

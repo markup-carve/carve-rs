@@ -20,6 +20,7 @@ fn email_literals_follow_reference_and_escape_boundaries() {
         ),
         ("- [\\+Bca@q.r.st", "- [[+Bca@q.r.st](mailto:+Bca@q.r.st)\n"),
         ("&#x61;a\\+@x.com", "a[a+\\@x.com](mailto:a+@x.com)\n"),
+        ("a\\+b\\@c.d x@z.com", "a+b@c.d [x@z.com](mailto:x@z.com)\n"),
     ];
     for (source, expected) in cases {
         assert_eq!(import(source), expected, "{source:?}");
