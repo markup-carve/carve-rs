@@ -100,6 +100,6 @@ fn help_describes_a_flag_as_the_command_reads_it() {
     assert!(fix.contains(replaces), "{fix}");
     assert!(!fix.contains("      --fix "), "{fix}");
     let merge = run(&["merge", "--help"], "").1;
-    assert!(merge.starts_with("Usage: carve merge [--json] BASE OURS THEIRS\n"));
+    assert!(merge.starts_with("Usage: carve merge [--json | --keep-layout] BASE OURS THEIRS\n"));
     assert!(merge.contains("--json                  Print the merge result as JSON\n"));
 }
