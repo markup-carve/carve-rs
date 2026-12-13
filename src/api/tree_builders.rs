@@ -13,6 +13,7 @@ use crate::ast::owned::{
 /// One child given to a builder: a node, or a string that stands for a text
 /// node in inline children and for a paragraph in list item children.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Child {
     /// A node, kept as given.
     Node(Node),
