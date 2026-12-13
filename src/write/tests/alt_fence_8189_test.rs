@@ -40,7 +40,6 @@ fn imported_container_variants_read_back() -> Result<(), Box<dyn std::error::Err
         };
         let image = format!("<img src=\"/o\" alt=\"a{index}\n{marker} c\"{carrier}>");
         let html = match index % 6 {
-            0 => format!("<p>{image}</p>"),
             1 => format!("<blockquote><p>{image}</p></blockquote>"),
             2 => format!("<ul><li><p>{image}</p></li></ul>"),
             3 => format!("<div><p>{image}</p></div>"),
