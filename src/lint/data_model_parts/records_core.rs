@@ -76,6 +76,7 @@ impl<'a> Records<'a> {
             line_nodes: OnceCell::new(),
             bracket_ends: OnceCell::new(),
             attribute_masks: OnceCell::new(),
+            lookup_kinds: [OnceCell::new(), OnceCell::new()],
             formats: RefCell::new(Vec::new()),
             columns: RefCell::new(Vec::new()),
             rows: RefCell::new(Vec::new()),
@@ -361,16 +362,19 @@ impl<'a> Records<'a> {
                 let mut mask_index = 0;
                 let mut mask_end = 0;
                 let mut at = 0;
-                while at < bytes.len() {
-                    if matches!(bytes[at], b'\\' | b'[' | b']') {
-                        while ranges.get(mask_index).is_some_and(|&(from, _)| from <= at) {
-                            mask_end = mask_end.max(ranges[mask_index].1);
-                            mask_index += 1;
-                        }
-                        if at < mask_end {
-                            at += 1;
-                            continue;
-                        }
+                // Only a backslash or a bracket moves the scan, so it jumps between them.
+                while let Some(found) = bytes
+                    .get(at..)
+                    .and_then(|rest| memchr::memchr3(b'\\', b'[', b']', rest))
+                {
+                    at += found;
+                    while ranges.get(mask_index).is_some_and(|&(from, _)| from <= at) {
+                        mask_end = mask_end.max(ranges[mask_index].1);
+                        mask_index += 1;
+                    }
+                    if at < mask_end {
+                        at += 1;
+                        continue;
                     }
                     match bytes[at] {
                         b'\\' => at += 1,

@@ -507,12 +507,23 @@ pub(super) struct Records<'a> {
     line_nodes: OnceCell<Vec<Option<u32>>>,
     bracket_ends: OnceCell<Vec<Vec<usize>>>,
     attribute_masks: OnceCell<Vec<Vec<(usize, usize)>>>,
+    /// The block and inline records by kind, read once for every lookup site.
+    lookup_kinds: [OnceCell<LookupKinds>; 2],
     /// The source format of each table read so far, by range.
     formats: RefCell<Vec<Option<&'static str>>>,
     /// The marker and content columns of each item read so far, by range.
     columns: RefCell<Vec<Option<Columns>>>,
     /// The rows before each node among its siblings, counted so far, by range.
     rows: RefCell<Vec<Option<usize>>>,
+}
+
+/// The block or inline records a lookup can read, grouped by kind in range order, so a site's
+/// type filter compares each kind once instead of once per record. `kinds` holds the first range
+/// of each kind.
+#[derive(Default)]
+struct LookupKinds {
+    kinds: Vec<u32>,
+    records: Vec<Vec<u32>>,
 }
 
 /// The marker and content columns of an item.
