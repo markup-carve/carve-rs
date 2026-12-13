@@ -3,6 +3,7 @@
 //! as carve-js `import/test/gfm-01-port.test.ts` states them.
 
 use carve::api::{Carve, Entry, ImportFormat, ImportOptions};
+use std::fmt::Write as _;
 
 fn diagnostics(input: &str) -> (String, Vec<Entry>) {
     let imported = Carve::new()
@@ -53,6 +54,90 @@ fn reports_an_autolink_assessment() {
             owned("markdown-autolink", 1, "normalized", "info", "exact"),
         ]
     );
+}
+
+#[test]
+fn setext_below_reference_definitions_uses_micromark_token_start() {
+    let cases = [
+        ("[foo]: /url\nbar\n===\n[foo]", 1),
+        ("[foo]: /url\n\nbar\n===\n[foo]", 3),
+        ("[a]: /u\n[b]: /v\nbar\n===\n[a]", 1),
+        ("> [a]: /u\n> bar\n> ===\n> [a]", 1),
+        ("[x]: /u\n# a\nbar\n===", 3),
+        ("- [x]: /u\n    ---\na\n  ===", 3),
+        ("[x]: /u\n  bar\n  ===", 1),
+        ("> [x]: /u\n> \n> bar\n> ===", 3),
+        ("[x]: /u\n> bar\n> ===", 2),
+        ("- [x]: /u\n- bar\n  ===", 2),
+        ("- > [x]: /u\n  > bar\n  > ===", 1),
+        ("[x]: /u\n---\nbar\n===", 3),
+        ("[x]: /u\n- bar\n  ===", 2),
+        ("> [x]: /u\na\n> bar\n> ===", 1),
+        ("[x]: /u\n[^n]: heading\n    ===\n\n[^n]", 2),
+        ("[x]: /u\n[^n]:\n    heading\n    ===\n\n[^n]", 3),
+        ("[x]: /u\n-\nfoo\n===", 2),
+        ("[x]: /u\n--\nfoo\n===", 2),
+        ("[x]: /u\n    ---\nfoo\n===", 1),
+        ("[x]: /u\n  ---\nfoo\n===", 3),
+        ("[x]: /u\n\t---\nfoo\n===", 1),
+        ("> [x]: /u\n> -\n> foo\n> ===", 2),
+        ("> [x]: /u\n> ---\n> foo\n> ===", 3),
+    ];
+    for (input, line) in cases {
+        check_setext_line(input, line);
+    }
+}
+
+fn check_setext_line(input: &str, expected: usize) {
+    let (_, entries) = diagnostics(input);
+    let heading = with_code(&entries, "markdown-setext-heading");
+    assert_eq!(heading.len(), 1, "{input:?}");
+    assert_eq!(fields(heading[0]).1, expected, "{input:?}");
+}
+
+#[test]
+fn generated_setext_definition_positions_match_micromark() {
+    for i in 0..1000 {
+        let count = 1 + i % 3;
+        let blank = (i / 3) % 2 == 1;
+        let marker = if (i / 6) % 2 == 1 { "---" } else { "===" };
+        let prefix = if (i / 12) % 2 == 1 {
+            if (i / 96) % 2 == 1 { ">  " } else { "> " }
+        } else {
+            ""
+        };
+        let lead = if (i / 24) % 2 == 1 { "intro\n\n" } else { "" };
+        let intervening = (i / 48) % 2 == 1;
+        let heading_pad = if (i / 192) % 2 == 1 { "  " } else { "" };
+        let mut input = lead.to_owned();
+        for j in 0..count {
+            writeln!(&mut input, "{prefix}[k{i}_{j}]: /u{j}").expect("string write");
+        }
+        if blank {
+            if prefix.starts_with('>') && (i / 384) % 2 == 1 {
+                writeln!(&mut input, "{prefix}").expect("string write");
+            } else {
+                input.push('\n');
+            }
+        }
+        if intervening {
+            writeln!(&mut input, "{prefix}# separate").expect("string write");
+        }
+        write!(
+            &mut input,
+            "{prefix}{heading_pad}heading {i}\n{prefix}{heading_pad}{marker}\n{prefix}[k{i}_0]"
+        )
+        .expect("string write");
+        let expected = usize::from(!lead.is_empty()) * 2
+            + if intervening {
+                count + usize::from(blank) + 2
+            } else if blank {
+                count + 2
+            } else {
+                1
+            };
+        check_setext_line(&input, expected);
+    }
 }
 
 #[test]
