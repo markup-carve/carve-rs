@@ -151,12 +151,16 @@ fn attributed_empty_code_loss_8210() {
         (
             r#"{"type":"code","value":"a","attrs":{"classes":["c"]}},{"type":"code","value":""},{"type":"code","value":""}"#,
             "`a`{.c}``\n",
-            vec!["structure-unspellable /children/0/children/2"],
+            vec![
+                "structure-unspellable /children/0/children/1",
+                "structure-unspellable /children/0/children/2",
+            ],
         ),
         (
             r#"{"type":"code","value":"","attrs":{"classes":["c"]}},{"type":"code","value":""}"#,
             "``{.c}``\n",
             vec![
+                "field-unspellable /children/0/children/0/attrs",
                 "field-unspellable /children/0/children/0/value",
                 "structure-unspellable /children/0/children/1",
             ],
@@ -165,6 +169,7 @@ fn attributed_empty_code_loss_8210() {
             r#"{"type":"code","value":"","attrs":{"classes":["c"]}},{"type":"code","value":""},{"type":"code","value":""}"#,
             "``{.c}``\n",
             vec![
+                "field-unspellable /children/0/children/0/attrs",
                 "field-unspellable /children/0/children/0/value",
                 "structure-unspellable /children/0/children/1",
                 "structure-unspellable /children/0/children/2",

@@ -2,7 +2,7 @@
 
 use super::inline::joins_next_code;
 use super::node::{for_each_slot, has, id, text, ty};
-use super::state::Writer;
+use super::state::{Loss, Writer};
 use crate::ast::NodeKind;
 use crate::hash::AddrSet;
 use crate::view::V;
@@ -22,7 +22,7 @@ pub(super) fn suppress_carrier_losses(w: &mut Writer<'_>, root: V<'_>) {
     while let Some(parent) = pending.pop() {
         for_each_slot(parent, false, &mut |slot, _, _| {
             let nodes: Vec<_> = slot.iter().collect();
-            move_empty_value_losses(w, &nodes);
+            report_empty_value_losses(w, &nodes);
             for (at, pair) in nodes.windows(2).enumerate() {
                 let [first, second] = pair else { continue };
                 if carrier_survives(w, &nodes, at, *second) {
@@ -44,7 +44,7 @@ pub(super) fn suppress_carrier_losses(w: &mut Writer<'_>, root: V<'_>) {
     }
 }
 
-fn move_empty_value_losses(w: &mut Writer<'_>, nodes: &[V<'_>]) {
+fn report_empty_value_losses(w: &mut Writer<'_>, nodes: &[V<'_>]) {
     for pair in nodes.windows(2) {
         let [first, second] = pair else { continue };
         if kind(*first) != NodeKind::Code
@@ -54,17 +54,26 @@ fn move_empty_value_losses(w: &mut Writer<'_>, nodes: &[V<'_>]) {
         {
             continue;
         }
-        for loss in &mut w.sp.losses {
-            if loss.node == Some(id(*first))
+        if w.sp.losses.iter().any(|loss| {
+            loss.node == Some(id(*first))
                 && loss.code == "field-unspellable"
                 && loss.step.as_deref() == Some("/attrs")
-            {
-                loss.step = Some("/value".into());
-                loss.message = format!(
+        }) && !w
+            .sp
+            .losses
+            .iter()
+            .any(|loss| loss.node == Some(id(*first)) && loss.step.as_deref() == Some("/value"))
+        {
+            w.sp.losses.push(Loss {
+                code: "field-unspellable",
+                message: format!(
                     "Carve source cannot spell field value of a {} node here",
                     ty(*first)
-                );
-            }
+                ),
+                node: Some(id(*first)),
+                step: Some("/value".into()),
+                at: None,
+            });
         }
     }
 }
@@ -82,9 +91,7 @@ fn carrier_survives(w: &Writer<'_>, nodes: &[V<'_>], at: usize, second: V<'_>) -
         .take_while(|node| kind(**node) == NodeKind::Code)
         .map(|node| text(*node))
         .collect::<String>();
-    !has_blank_line(&joined)
-        && (!joined.is_empty()
-            || (at > 0 && has(nodes[at - 1], "attrs") && !text(nodes[at - 1]).is_empty()))
+    !joined.is_empty() && !has_blank_line(&joined)
 }
 
 fn has_blank_line(value: &str) -> bool {
