@@ -7,6 +7,7 @@ mod migrated_writer_parity_6943;
 mod rsext_tabs_writer;
 mod write_bare_dot_attrs;
 mod write_cell_title_backtick_7051;
+mod writer_adjacent_bracket_kind_5867;
 mod writer_adjacent_lists_6456;
 mod writer_attribute_line_feed_6542;
 mod writer_authored_blocks_6848;

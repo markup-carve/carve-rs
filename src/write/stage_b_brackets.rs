@@ -233,21 +233,23 @@ pub(super) fn capped_bracket_leaves<'t>(
 }
 
 pub(super) fn escape_all_text_brackets<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
-    let mut pending = vec![group];
-    while let Some(slot) = pending.pop() {
+    let mut pending = vec![(group, false)];
+    while let Some((slot, inside_mark)) = pending.pop() {
         let mut previous_bracket = false;
         for node in slot {
             if kind(node) == NodeKind::Text {
                 for (at, &byte) in text(node).as_bytes().iter().enumerate() {
-                    if byte == b'[' && !previous_bracket {
+                    if byte == b'[' && (inside_mark || !previous_bracket) {
                         w.add_escape(node, at);
                     }
                     previous_bracket = byte == b'[';
                 }
             } else {
                 previous_bracket = false;
+                let nested_mark =
+                    inside_mark || matches!(kind(node), NodeKind::Strong | NodeKind::Emphasis);
                 super::super::node::for_each_slot(node, false, &mut |children, _, _| {
-                    pending.push(children);
+                    pending.push((children, nested_mark));
                 });
             }
         }
