@@ -7,7 +7,7 @@ use super::super::gfm::TitleLink;
 
 /// Keep an invalid title opener as Markdown text even when another line enables directives.
 pub(super) fn escape_invalid_titles(input: &str) -> Option<String> {
-    if !input.contains(":::") || !input.contains("\\[") {
+    if !input.contains(":::") || !input.contains('\\') {
         return None;
     }
     let candidates: Vec<_> = input.lines().map(invalid_title_offset).collect();
@@ -58,40 +58,31 @@ fn invalid_title_offset(line: &str) -> Option<usize> {
     let info = content.strip_prefix(":::")?.trim_start_matches(':');
     let head = info.split_once('{').map_or(info, |(head, _)| head);
     let (name, _) = head.split_once('[')?;
-    (valid_name(name.trim()) && has_escaped_bracket(head)).then_some(line.len() - content.len())
+    (valid_name(name.trim()) && escape_breaks_title(head)).then_some(line.len() - content.len())
 }
 
-fn has_escaped_bracket(text: &str) -> bool {
-    text.bytes().enumerate().any(|(at, byte)| {
-        byte == b'['
-            && text
-                .as_bytes()
-                .get(..at)
-                .unwrap_or_default()
-                .iter()
-                .rev()
-                .take_while(|&&before| before == b'\\')
-                .count()
-                % 2
-                == 1
-    })
-}
-
-fn has_even_backslash_bracket(text: &str) -> bool {
-    text.bytes().enumerate().any(|(at, byte)| {
-        if byte != b'[' {
-            return false;
+/// An escaped bracket does not nest, so the title can close before comrak's bracket count says.
+fn escape_breaks_title(head: &str) -> bool {
+    let Some((_, title)) = head.split_once('[') else {
+        return false;
+    };
+    if !title.contains('\\') {
+        return false;
+    }
+    let mut depth = 0usize;
+    let mut bytes = title.bytes().enumerate();
+    while let Some((at, byte)) = bytes.next() {
+        match byte {
+            b'\\' => {
+                bytes.next();
+            }
+            b'[' => depth += 1,
+            b']' if depth == 0 => return !title[at + 1..].trim().is_empty(),
+            b']' => depth -= 1,
+            _ => {}
         }
-        let run = text
-            .as_bytes()
-            .get(..at)
-            .unwrap_or_default()
-            .iter()
-            .rev()
-            .take_while(|&&before| before == b'\\')
-            .count();
-        run >= 2 && run % 2 == 0
-    })
+    }
+    true
 }
 
 pub(super) fn has_named_opener(input: &str) -> bool {
@@ -131,7 +122,7 @@ fn named_opener(line: &str) -> bool {
         return false;
     };
     let info = tail.trim_start_matches(':').trim_end_matches([' ', '\t']);
-    if has_escaped_bracket(info.split_once('{').map_or(info, |(head, _)| head)) {
+    if escape_breaks_title(info.split_once('{').map_or(info, |(head, _)| head)) {
         return false;
     }
     let name = info
@@ -213,7 +204,7 @@ pub(super) fn restore<'a>(
     arena: &'a comrak::Arena<'a>,
     root: &'a AstNode<'a>,
     read: &str,
-    notes: &[String],
+    notes: Option<&[String]>,
     links: &HashMap<String, TitleLink>,
 ) {
     if !read.contains(":::") {
@@ -253,7 +244,11 @@ pub(super) fn restore<'a>(
     }
 }
 
-fn title_note_labels<'a>(read: &'a str, notes: &'a [String]) -> HashMap<String, &'a str> {
+/// Markdown has no footnotes, so `notes` is `None` there and title calls stay links or text.
+fn title_note_labels<'a>(read: &'a str, notes: Option<&'a [String]>) -> HashMap<String, &'a str> {
+    let Some(notes) = notes else {
+        return HashMap::new();
+    };
     let mut note_labels: HashMap<String, &str> = notes
         .iter()
         .map(|label| {
@@ -295,7 +290,7 @@ fn directive_opening(
         .map(str::trim_end)
         .filter(|line| line.starts_with(":::"))
         .map(|line| line.trim_start_matches(':'))
-        .filter(|raw| has_even_backslash_bracket(raw));
+        .filter(|raw| raw.contains("\\[") || raw.contains("\\]"));
     opening_tag(raw.unwrap_or(&directive.info), notes, links, raw.is_some())
 }
 

@@ -62,3 +62,31 @@ fn defined_note_calls_in_directive_titles_count_before_body_calls() {
         assert_eq!(imported.source, expected, "{input:?}");
     }
 }
+
+#[test]
+fn escaped_brackets_that_balance_keep_the_directive() {
+    for (input, expected) in [
+        (
+            ":::note[Head\\[x\\]]\nB\n:::\n",
+            "::: note \"Head[x]\"\nB\n:::\n",
+        ),
+        (
+            ":::note[Head\\[x]]\nB\n:::\n",
+            "\\:::note[Head[x]]\nB\n\\:::\n",
+        ),
+        (":::note[a\\]]\nB\n:::\n", "::: note \"a]\"\nB\n:::\n"),
+        (
+            ":::note[Head\\[^N\\]]\nB\n:::\n\n[^N]: x\n",
+            "::: note \"Head\\[^N]\"\nB\n:::\n\n[^N]: x\n",
+        ),
+        (
+            ":::note[Head\\[x\\] [^N]]\nB\n:::\n\n[^N]: x\n",
+            "::: note \"Head[x] [^N]\"\nB\n:::\n\n[^N]: x\n",
+        ),
+    ] {
+        let imported = Carve::new()
+            .import_document(input, &ImportOptions::new(ImportFormat::Gfm))
+            .unwrap();
+        assert_eq!(imported.source, expected, "{input:?}");
+    }
+}
