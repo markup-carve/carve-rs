@@ -27,6 +27,7 @@ which the published crate does not carry.
 - Standard extensions render structured output in diffs, so removed content remains HTML instead of escaped markup (#5924).
 - Writer repair keeps adjacent bracket kind escapes, multiline comments, tilde line-kind openers, and braced kind openers (#5914, #5916, #5919, #5923).
 - Writer bulk repairs escape closers exposed by proposed opener escapes (#5908).
+- Writer opener lines stay aligned after multiline inline content (#5907).
 
 ## [0.2.1] - 2026-12-12
 
