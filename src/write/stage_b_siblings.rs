@@ -1,8 +1,8 @@
 //! Repairs for text pairs around following siblings.
 
-use super::check::Check;
-use super::node::{N, id, span, text};
-use super::state::Writer;
+use super::super::check::Check;
+use super::super::node::{N, id, span, text};
+use super::super::state::Writer;
 use crate::ast::NodeKind;
 use crate::view::Arr;
 use crate::write::node::kind;
@@ -50,18 +50,18 @@ pub(super) fn repair_before_siblings<'t>(w: &Writer<'t>, check: &mut Check<'t>, 
             continue;
         };
         if let Some(last) = text(next).len().checked_sub(1) {
-            super::check::escape_at(w, check, next, last);
+            super::super::check::escape_at(w, check, next, last);
         }
     }
 }
 
 fn collect_before_pairs<'t>(node: N<'t>, out: &mut Vec<(N<'t>, NodeKind)>) {
-    super::node::for_each_slot(node, false, &mut |slot, _, _| {
+    super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
         let children: Vec<_> = slot.iter().collect();
         for (at, &child) in children.iter().enumerate() {
             collect_before_pairs(child, out);
             if let Some(&following) = children.get(at + 1)
-                && let Some(last) = super::check::last_text(Some(child))
+                && let Some(last) = super::super::check::last_text(Some(child))
             {
                 out.push((last, kind(following)));
             }
