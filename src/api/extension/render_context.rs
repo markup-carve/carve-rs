@@ -161,13 +161,6 @@ impl RenderContext<'_> {
         self.host.render_list(nodes)
     }
 
-    /// The standard renderers' block HTML of one block node.
-    pub(crate) fn render_block(&self, node: &Value) -> Result<String, Error> {
-        let node: crate::ast::owned::Node = crate::ast::owned::Wire::de(node)
-            .map_err(|e: serde_json::Error| Error::option("nodes", e.to_string()))?;
-        Ok(self.host.render_nodes(&[node]))
-    }
-
     /// The written attribute list of an interchange value.
     pub(crate) fn attributes_json(&self, node: &Value) -> String {
         self.attributes_styled_on(node, Vec::new(), None)
@@ -217,29 +210,6 @@ impl RenderContext<'_> {
                 .and_then(|n| u32::try_from(n).ok());
         }
         element.style_after = style_after;
-        element.write(Filter {
-            policy: Some(&self.host.opts.url_policy),
-            id_prefix: &self.host.opts.id_prefix,
-        })
-    }
-
-    /// The written attribute list of typed attribute parts and the
-    /// position of the node.
-    pub(crate) fn write_parts(
-        &self,
-        parts: &crate::api::extensions::Parts<'_>,
-        pos: Option<&crate::ast::Pos>,
-    ) -> String {
-        use crate::html::attrs::{El, Filter};
-        let attrs = crate::ast::Attrs {
-            id: parts.id,
-            classes: &parts.classes,
-            key_values: &parts.key_values,
-        };
-        let mut element = El::new((!attrs.is_empty()).then_some(&attrs), None);
-        if self.block && self.host.opts.source_lines {
-            element.source_line = pos.map(|p| p.start_line);
-        }
         element.write(Filter {
             policy: Some(&self.host.opts.url_policy),
             id_prefix: &self.host.opts.id_prefix,
