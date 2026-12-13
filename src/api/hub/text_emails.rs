@@ -231,8 +231,12 @@ impl Run<'_> {
                     && local(byte)
                     && (source.byte(from) != Some(b'\\') || source.byte(from + 1) == Some(b'+'))
             };
-            ahead[index] = raw_at;
-            plus_only[index] = plus_at;
+            if let Some(slot) = ahead.get_mut(index) {
+                *slot = raw_at;
+            }
+            if let Some(slot) = plus_only.get_mut(index) {
+                *slot = plus_at;
+            }
         }
         (ahead, plus_only)
     }
@@ -253,7 +257,7 @@ impl Run<'_> {
                 atom_index += 1;
             }
             let unlinked = self.atoms.get(atom_index).is_some_and(|atom| !atom.link);
-            if scanned == PLUS && unlinked && plus_only[index] {
+            if scanned == PLUS && unlinked && plus_only.get(index) == Some(&true) {
                 scanned = b'+';
             }
             if escape_ends_address(
@@ -263,7 +267,7 @@ impl Run<'_> {
                 last_at,
                 &scan,
                 brackets,
-                raw_at_ahead[index],
+                raw_at_ahead.get(index).copied().unwrap_or(false),
             ) {
                 scanned = REFERENCE;
             }
