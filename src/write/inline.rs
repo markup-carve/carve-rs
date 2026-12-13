@@ -1298,7 +1298,18 @@ mod alt_fence_8189_tests {
     #[test]
     fn continued_fence_lines_are_escaped() {
         for marker in ["::: c", "%%% c"] {
-            assert_eq!(alt_source(&format!("a\n{marker}"), AltForm::Clause, true), format!("a\n\\{marker}"));
+            assert_eq!(
+                alt_source(&format!("a\n{marker}"), AltForm::Clause, true),
+                format!("a\n\\{marker}")
+            );
+        }
+        for index in 0..1000 {
+            let marker = if index % 2 == 0 { ":" } else { "%" }.repeat(3 + index % 5);
+            let alt = format!("a{index}\n{marker} c");
+            assert_eq!(
+                alt_source(&alt, AltForm::Clause, true),
+                format!("a{index}\n\\{marker} c")
+            );
         }
     }
 }
