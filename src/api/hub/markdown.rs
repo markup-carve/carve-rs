@@ -67,6 +67,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     options.extension.math_code = sink.math == Math::On;
     // The lines the frontmatter took, for the source lines of the assessments.
     let base = frontmatter_lines(whole, input);
+    sink.fence_line_base = base;
     let input = ended_lines(input);
     let (input, mut fences) = dialect::mask_fences(input, &mut options, sink);
     let repair = numeric_refs::Repair::new(&input);
@@ -555,7 +556,7 @@ pub(super) fn transform_markdown_nodes<'a>(
                 if block.fenced && super::fence_meta::has_meta(&block.info) =>
             {
                 let line = node.data.borrow().sourcepos.start.line;
-                sink.fence_meta_lines.push(sink.body_line + line);
+                sink.fence_meta_lines.push(sink.fence_line_base + line);
             }
             _ if gfm => rewrite_gfm_node(arena, node, &value, &source_lines),
             _ => {}

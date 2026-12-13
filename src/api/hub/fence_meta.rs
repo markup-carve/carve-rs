@@ -8,7 +8,8 @@ pub(super) fn has_meta(info: &str) -> bool {
     info.trim().contains([' ', '\t'])
 }
 
-/// One `import-attribute-dropped` per fence opener on `lines` (1-based lines of `input`), ranged over its meta.
+/// One `import-attribute-dropped` per fence opener on `lines` (1-based lines of `input`), ranged over its meta
+/// where the line spells one.
 pub(crate) fn losses(input: &str, lines: &[usize]) -> Vec<Entry> {
     let starts = line_starts(input);
     let mut lines = lines.to_vec();
@@ -20,8 +21,11 @@ pub(crate) fn losses(input: &str, lines: &[usize]) -> Vec<Entry> {
             let start = *starts.get(line.checked_sub(1)?)?;
             let end = starts.get(line).copied().unwrap_or(input.len());
             let text = input.get(start..end)?.trim_end_matches(['\n', '\r']);
-            let (from, to) = meta_span(text)?;
-            Some(entry(start + from, start + to))
+            // comrak splits the info string after decoding it; a meta behind an entity such as `&#32;` has no
+            // span of its own.
+            Some(entry(
+                meta_span(text).map(|(from, to)| (start + from, start + to)),
+            ))
         })
         .collect()
 }
@@ -60,16 +64,16 @@ fn blank_run(text: &str) -> usize {
         .count()
 }
 
-fn entry(start: usize, end: usize) -> Entry {
+fn entry(span: Option<(usize, usize)>) -> Entry {
     Entry {
         code: "import-attribute-dropped".into(),
         severity: "warning".into(),
         channel: "render-loss".into(),
         message: "Code fence info after the language dropped".into(),
         path: None,
-        range: Some(ByteRange {
-            start_offset: start,
-            end_offset: end,
+        range: span.map(|(start_offset, end_offset)| ByteRange {
+            start_offset,
+            end_offset,
         }),
         file: None,
         foreign_type: Some("codeFencedFenceMeta".into()),

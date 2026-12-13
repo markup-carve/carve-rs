@@ -176,6 +176,8 @@ pub(crate) struct Sink {
     pub(crate) trimmed_raw_lines: Vec<usize>,
     /// The 1-based input lines of fence openers whose info string holds more than the language (carve#7851).
     pub(crate) fence_meta_lines: Vec<usize>,
+    /// The input lines before the body, with CR, CRLF and LF line ends counted alike.
+    fence_line_base: usize,
     /// The construct assessments of a GFM import (carve#7059).
     pub(crate) assessments: Vec<assess::Assessed>,
     /// Dollar math is read, with the 0.1 rules (carve#7155).

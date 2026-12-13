@@ -104,3 +104,28 @@ fn a_language_alone_reports_nothing() {
         assert!(ranges(input, ImportFormat::Gfm).is_empty(), "{input:?}");
     }
 }
+
+#[test]
+fn lone_cr_frontmatter_keeps_the_line() {
+    assert_eq!(
+        ranges("---\ra: 1\r---\r\r```js \"a\"\rx\r```\r", ImportFormat::Gfm),
+        [(20, 23)]
+    );
+}
+
+#[test]
+fn an_entity_separator_is_reported_without_a_range() {
+    let imported = Carve::new()
+        .import_document(
+            "```js&#32;meta\nx\n```\n",
+            &ImportOptions::new(ImportFormat::Gfm),
+        )
+        .expect("import");
+    let losses: Vec<_> = imported
+        .diagnostics
+        .iter()
+        .filter(|d| d.channel == "render-loss")
+        .map(|d| (d.code.to_string(), d.range.is_some()))
+        .collect();
+    assert_eq!(losses, [("import-attribute-dropped".into(), false)]);
+}
