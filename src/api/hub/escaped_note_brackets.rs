@@ -1,0 +1,78 @@
+//! Keep escaped closing brackets inside GFM note labels through Comrak's read.
+
+use comrak::nodes::{AstNode, NodeValue};
+
+const KEYS: [char; 4] = ['§', '¶', '¤', '¿'];
+
+pub(super) fn rewrite(input: &str) -> Option<(String, char)> {
+    if !input.contains("[^") || !input.contains("\\]") {
+        return None;
+    }
+    let key = KEYS.into_iter().find(|&key| !input.contains(key))?;
+    let ranges = escaped_closing_ranges(input);
+    if ranges.is_empty() {
+        return None;
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut from = 0;
+    for (start, end) in ranges {
+        out.push_str(input.get(from..start)?);
+        out.push(key);
+        from = end;
+    }
+    out.push_str(input.get(from..)?);
+    Some((out, key))
+}
+
+fn escaped_closing_ranges(input: &str) -> Vec<(usize, usize)> {
+    let bytes = input.as_bytes();
+    let mut ranges = Vec::new();
+    let mut at = 0;
+    while at + 2 < bytes.len() {
+        if bytes.get(at..at + 2) != Some(b"[^".as_slice()) {
+            at += 1;
+            continue;
+        }
+        let mut label = at + 2;
+        let mut escaped = false;
+        while let Some(&byte) = bytes.get(label) {
+            if byte == b'\n' {
+                break;
+            }
+            if escaped {
+                if byte == b']' {
+                    ranges.push((label - 1, label + 1));
+                }
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b']' {
+                break;
+            }
+            label += 1;
+        }
+        at = label.saturating_add(1);
+    }
+    ranges
+}
+
+pub(super) fn settle<'a>(root: &'a AstNode<'a>, key: char) {
+    let mut back = |text: &mut String| {
+        if text.contains(key) {
+            *text = text.replace(key, "\\]");
+        }
+    };
+    for node in root.descendants() {
+        let value = &mut node.data.borrow_mut().value;
+        match value {
+            NodeValue::Text(text) if text.contains(key) => {
+                *text = text.replace(key, "]").into();
+            }
+            NodeValue::Link(link) | NodeValue::Image(link) => {
+                link.url = link.url.replace(key, "]");
+                link.title = link.title.replace(key, "]");
+            }
+            _ => super::reread::pipes::restore(value, key, &mut back),
+        }
+    }
+}

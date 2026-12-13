@@ -60,6 +60,7 @@ pub(crate) mod layout;
 mod merge;
 mod migrate;
 mod node_type;
+mod note_label;
 mod options;
 mod patch;
 mod prepared_lint;

@@ -285,7 +285,12 @@ fn note_read<'a>(
 ) -> comrak::nodes::Node<'a> {
     let mut options = options.clone();
     options.parse.leave_footnote_definitions = true;
-    let noted = comrak::parse_document(arena, read, &options);
+    let brackets = super::escaped_note_brackets::rewrite(read);
+    let source = brackets.as_ref().map_or(read, |(text, _)| text.as_str());
+    let noted = comrak::parse_document(arena, source, &options);
+    if let Some((_, key)) = brackets {
+        super::escaped_note_brackets::settle(noted, key);
+    }
     repair_read(arena, noted, read, &options, true);
     text_emails::link(arena, noted, read, email_keys);
     reference_tasks(noted, read, true);
