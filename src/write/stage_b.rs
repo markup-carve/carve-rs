@@ -368,9 +368,6 @@ impl<'t> StageB<'_, 't, '_> {
         ) {
             return;
         }
-        if self.pair_rescue(&fallback) {
-            return;
-        }
         if depth_rescue(
             self.w,
             self.doc,
@@ -389,6 +386,9 @@ impl<'t> StageB<'_, 't, '_> {
         if kind_rescue_now_or_later(self.w, at, &mut self.round, bulk, seed) {
             return;
         }
+        if self.pair_rescue(&fallback) {
+            return;
+        }
         report_losses(
             self.w,
             self.group,
@@ -403,6 +403,16 @@ impl<'t> StageB<'_, 't, '_> {
     /// Combine a pair opener with the repairs the failed fallback parse
     /// requested, then keep the candidate only when it reads back.
     fn pair_rescue(&mut self, fallback: &Check<'t>) -> bool {
+        // A root paragraph can keep authored quote markers as literal text.
+        // Only container blocks need the pair repair after marker rewriting.
+        if self.group.len() == 1
+            && self
+                .group
+                .first()
+                .is_some_and(|node| kind(node) == NodeKind::Paragraph)
+        {
+            return false;
+        }
         let asked = pairs::asked(self.w, self.group);
         if asked.is_empty() {
             return false;
@@ -412,7 +422,11 @@ impl<'t> StageB<'_, 't, '_> {
         for (node, at) in asked.iter().chain(&fallback.escapes) {
             self.w.add_escape(*node, *at);
         }
+        let mut scanned = HashSet::new();
         for (node, _) in &asked {
+            if !scanned.insert(id(*node)) {
+                continue;
+            }
             for (at, _) in text(*node).match_indices('`') {
                 self.w.add_escape(*node, at);
             }
