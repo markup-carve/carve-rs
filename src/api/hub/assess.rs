@@ -374,14 +374,19 @@ fn boundaries<'a>(trees: &[&'a AstNode<'a>], lines: &Lines<'_>) -> Boundaries {
         }
         if matches!(
             data.value,
-            NodeValue::Item(_) | NodeValue::BlockQuote | NodeValue::ThematicBreak(_)
-        ) {
-            if let Some(slot) = starts.get_mut(start) {
-                *slot = true;
-            }
+            NodeValue::Item(_)
+                | NodeValue::BlockQuote
+                | NodeValue::ThematicBreak(_)
+                | NodeValue::FootnoteDefinition(_)
+        ) && let Some(slot) = starts.get_mut(start)
+        {
+            *slot = true;
         }
         if (block_kind(&data.value, lines.math_fence).is_some()
-            || matches!(data.value, NodeValue::Item(_)))
+            || matches!(
+                data.value,
+                NodeValue::Item(_) | NodeValue::FootnoteDefinition(_)
+            ))
             && let Some(slot) = ends.get_mut(end)
         {
             *slot = true;
@@ -392,7 +397,7 @@ fn boundaries<'a>(trees: &[&'a AstNode<'a>], lines: &Lines<'_>) -> Boundaries {
         .into_iter()
         .map(|delta| {
             depth += delta;
-            depth.max(0) as usize
+            usize::try_from(depth).unwrap_or_default()
         })
         .collect();
     Boundaries {
@@ -428,9 +433,9 @@ fn setext_starts<'a>(
         let container_blank = line_text.chars().all(|ch| ch == '>' || ch.is_whitespace());
         let trimmed = line_text.trim();
         let thematic_opener = trimmed.len() >= 3 && trimmed.bytes().all(|byte| byte == b'-');
-        let depth = boundary.quote_depth[line];
-        if boundary.ends[index]
-            || boundary.starts[line]
+        let depth = boundary.quote_depth.get(line).copied().unwrap_or_default();
+        if boundary.ends.get(index).copied().unwrap_or_default()
+            || boundary.starts.get(line).copied().unwrap_or_default()
             || thematic_opener
             || container_blank
             || first_depth.is_some_and(|previous| previous != depth)
@@ -467,6 +472,23 @@ fn setext_text_start(lines: &Lines<'_>, start: usize, end: usize) -> usize {
         .unwrap_or(start)
 }
 
+fn assessed_line(
+    kind: &str,
+    start: usize,
+    end: usize,
+    lines: &Lines<'_>,
+    setext_starts: &[Option<usize>],
+) -> usize {
+    if kind != "setextHeading" {
+        return start;
+    }
+    let text_start = setext_text_start(lines, start, end);
+    setext_starts
+        .get(text_start.saturating_sub(1))
+        .and_then(|line| *line)
+        .unwrap_or(text_start)
+}
+
 /// The assessments of comrak trees read from one input, in input order. `definitions`
 /// holds each reference definition's line, column and decoded destination.
 pub(super) fn collect<'a>(
@@ -493,15 +515,7 @@ pub(super) fn collect<'a>(
             continue;
         };
         let key = (pos.start.line, pos.start.column);
-        let source_line = if kind == "setextHeading" {
-            let text_start = setext_text_start(lines, pos.start.line, pos.end.line);
-            setext_starts
-                .get(text_start.saturating_sub(1))
-                .and_then(|start| *start)
-                .unwrap_or(text_start)
-        } else {
-            pos.start.line
-        };
+        let source_line = assessed_line(kind, pos.start.line, pos.end.line, lines, &setext_starts);
         let line = lines.source_line(source_line, pos.start.column);
         let id = node_id(node);
         if kind == MATH_BLOCK {
