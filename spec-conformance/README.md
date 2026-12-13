@@ -21,9 +21,13 @@ The shared import fixture contract is in [`import/`](import/README.md). Its HTML
 
 `restore-capabilities.json` holds 57 staged cases (CC-3195 to CC-3250 and CC-3298) for reversible tree patches, table preservation assessment and BBCode import. Engine ports materialize exact 3.0 trees and diagnostics before readiness adoption. The BBCode mapping is in `data/bbcode-import.json`; the BBCode cases that name `expected.fixtures` hold their input and result in `import/bbcode/clause-cases.json`. These cases are not loaded by the current readiness runner.
 
+`lint-pairs.json` gives every live lint-channel rule of `data/lint-rules.json` one clause case that reports it (`trigger`, with that rule's expected `findings`) and one that does not (`nearMiss`), both run through `lint` with the pair's `options` (C2-W-106). `scripts/lint-pairs.mjs` generates it from `clause-cases.json`: a pair without `files` wins, then the lowest trigger id, then the lowest near-miss id. `npm test` fails when it is stale or a rule has no such pair. Engines read this file for their per-rule catalog check.
+
 `id-prefix.json` holds the staged C2-H-223 HTML cases (IP-001 to IP-010). Each case records the output of the current engine in `before` and the output with `idPrefix` in `expected`. Its `status` is `staged`, so the shared readiness runner does not load it until the engines implement the render option. A port runs these cases directly before adopting them into the shared gate.
 
 `writer-escape-stage-b.json` records the adopted C2-W-088 output decisions. Its `before` and `expected` bytes now match the shared clause cases: CC-2627 has the Stage B bytes ruled on #6579, and CC-2165 keeps the nested bare-construct bytes required by #6772. The readiness runner reads the shared clause cases rather than this reference file. Engine pins move with each Stage B port.
+
+`builders.json` holds the staged tree builder cases of C2-T-082 and C2-T-083 (BLD-001 to BLD-029). Each case gives `blocks`, the builder calls of a document's children: a call is `{ builder, args }`, calls nest in the arguments, a string stands for a `text` node in inline children and for a `paragraph` in list item children, and a plain object is an options argument. `expected.children` is the built tree without positions and `expected.carve` is what `write` gives for the document holding it. `node scripts/spec2-builders.mjs --write` fills both from the builder model of that script and checks that `parse` of the source reads back as the built document; `npm test` runs the same check.
 
 ## Examples
 

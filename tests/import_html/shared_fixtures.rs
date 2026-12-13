@@ -383,6 +383,10 @@ const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
         "ticket-carve-7876-brace-strong",
         "carve-rs#5658 (Stage B escape bytes)",
     ),
+    ("ticket-carve-8173-unclosed-block", "carve#8173"),
+    ("ticket-carve-8173-unclosed-block-strict", "carve#8173"),
+    ("ticket-carve-8173-unclosed-inline", "carve#8173"),
+    ("ticket-carve-8173-unclosed-inline-strict", "carve#8173"),
 ];
 
 fn run_shared_import_cases() {
