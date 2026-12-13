@@ -475,6 +475,9 @@ impl<'a> SequencePlan<'a> {
     }
 
     fn conflict(&self) -> Option<(Vec<Option<usize>>, MergeConflictReason)> {
+        if ambiguous_duplicates(self.base, self.ours, self.theirs) {
+            return Some((vec![None], MergeConflictReason::ConcurrentSequenceEdit));
+        }
         if let Some(index) = self.ambiguous_match {
             return Some((
                 vec![Some(index)],
@@ -496,14 +499,7 @@ impl<'a> SequencePlan<'a> {
                 MergeConflictReason::ConcurrentSequenceEdit,
             ));
         }
-        if ambiguous_duplicates(
-            self.base,
-            self.ours,
-            self.theirs,
-            &self.ours_map,
-            &self.theirs_map,
-        ) || self.incompatible_moves
-        {
+        if self.incompatible_moves {
             return Some((vec![None], MergeConflictReason::ConcurrentSequenceEdit));
         }
         let displaced = displaced_gaps(

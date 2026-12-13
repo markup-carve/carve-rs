@@ -145,39 +145,101 @@ impl Matcher {
     }
 }
 
-pub(super) fn ambiguous_duplicates(
-    base: &[Value],
-    ours: &[Value],
-    theirs: &[Value],
-    ours_map: &[Option<usize>],
-    theirs_map: &[Option<usize>],
-) -> bool {
+/// Repeated sibling values without host identity whose pairing is a guess (C2-T-064): a revision holds more
+/// copies than the base, or two base copies have no shared exact anchor between them and do not stay in place.
+pub(super) fn ambiguous_duplicates(base: &[Value], ours: &[Value], theirs: &[Value]) -> bool {
     if base == ours || base == theirs {
         return false;
     }
-    let mut groups = HashMap::<String, Vec<usize>>::new();
-    for (index, node) in base.iter().enumerate() {
-        if identity(node).is_none() {
-            groups.entry(node.to_string()).or_default().push(index);
+    let counts = SiblingCounts::new(base, ours, theirs);
+    let stable = counts.stable(base, ours, theirs);
+    let anchors = counts.anchor_prefix();
+    let anchored_between = |first: usize, last: usize| anchors.get(last) > anchors.get(first + 1);
+    let mut seen = HashMap::<&str, usize>::new();
+    for (at, (node, key)) in base.iter().zip(&counts.keys).enumerate() {
+        if identity(node).is_some() {
+            continue;
+        }
+        if counts.extra_copy(key) {
+            return true;
+        }
+        if let Some(&prior) = seen.get(key.as_str())
+            && !anchored_between(prior, at)
+            && stable.get(key.as_str()) != Some(&true)
+        {
+            return true;
+        }
+        seen.insert(key, at);
+    }
+    false
+}
+
+/// Exact-value occurrence counts of one sibling list in the base and both revisions.
+struct SiblingCounts {
+    keys: Vec<String>,
+    base: HashMap<String, usize>,
+    ours: HashMap<String, usize>,
+    theirs: HashMap<String, usize>,
+}
+
+impl SiblingCounts {
+    fn new(base: &[Value], ours: &[Value], theirs: &[Value]) -> Self {
+        Self {
+            keys: base.iter().map(Value::to_string).collect(),
+            base: signature_counts(base),
+            ours: signature_counts(ours),
+            theirs: signature_counts(theirs),
         }
     }
-    groups.values().any(|indices| {
-        indices.len() > 1
-            && indices.iter().any(|&index| {
-                let expected = base.get(index);
-                let ours = ours_map
-                    .get(index)
-                    .copied()
-                    .flatten()
-                    .and_then(|at| ours.get(at));
-                let theirs = theirs_map
-                    .get(index)
-                    .copied()
-                    .flatten()
-                    .and_then(|at| theirs.get(at));
-                ours != expected || theirs != expected
-            })
-    })
+
+    fn count(counts: &HashMap<String, usize>, key: &str) -> usize {
+        counts.get(key).copied().unwrap_or(0)
+    }
+
+    fn extra_copy(&self, key: &str) -> bool {
+        let copies = Self::count(&self.base, key);
+        Self::count(&self.ours, key) > copies || Self::count(&self.theirs, key) > copies
+    }
+
+    fn unique_everywhere(&self, key: &str) -> bool {
+        Self::count(&self.base, key) == 1
+            && Self::count(&self.ours, key) == 1
+            && Self::count(&self.theirs, key) == 1
+    }
+
+    /// Prefix counts of base positions whose value is unique in all three lists.
+    fn anchor_prefix(&self) -> Vec<usize> {
+        let mut prefix = vec![0];
+        let mut total = 0;
+        for key in &self.keys {
+            total += usize::from(self.unique_everywhere(key));
+            prefix.push(total);
+        }
+        prefix
+    }
+
+    /// Whether every base copy of a value stays at its index in both revisions.
+    fn stable<'k>(
+        &'k self,
+        base: &[Value],
+        ours: &[Value],
+        theirs: &[Value],
+    ) -> HashMap<&'k str, bool> {
+        let mut stable = HashMap::new();
+        for (at, (node, key)) in base.iter().zip(&self.keys).enumerate() {
+            let kept = ours.get(at) == Some(node) && theirs.get(at) == Some(node);
+            *stable.entry(key.as_str()).or_insert(true) &= kept;
+        }
+        stable
+    }
+}
+
+fn signature_counts(items: &[Value]) -> HashMap<String, usize> {
+    let mut counts = HashMap::new();
+    for item in items {
+        *counts.entry(item.to_string()).or_insert(0) += 1;
+    }
+    counts
 }
 
 pub(super) fn cross_gap_collision(ours: &[Vec<Value>], theirs: &[Vec<Value>]) -> Option<usize> {
