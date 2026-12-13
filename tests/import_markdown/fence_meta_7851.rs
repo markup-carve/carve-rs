@@ -129,3 +129,16 @@ fn an_entity_separator_is_reported_without_a_range() {
         .collect();
     assert_eq!(losses, [("import-attribute-dropped".into(), false)]);
 }
+
+#[test]
+fn an_uncalled_note_and_a_folded_abbreviation_keep_the_line() {
+    let gfm = ImportFormat::Gfm;
+    assert_eq!(
+        ranges("[^1]: n\n    ```py \"in note\"\n    y\n    ```\n", gfm),
+        [(18, 27)]
+    );
+    assert_eq!(
+        ranges("*[A]: `one\ntwo`\n\n```js title=x\nx\n```\n", gfm),
+        [(23, 30)]
+    );
+}

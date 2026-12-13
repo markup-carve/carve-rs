@@ -101,6 +101,8 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
         },
         sink,
     )?;
+    // Uncalled notes are only in the tree that leaves them in place.
+    super::fence_meta::record(noted.unwrap_or(root), sink);
     let destinations = Destinations::new(&sink.marker).held(root, read);
     gfm_directives::loosen_spread_lists(root, &options);
     // Uncalled notes are only in the tree that leaves them in place.
@@ -551,12 +553,6 @@ pub(super) fn transform_markdown_nodes<'a>(
                     notes,
                     &input_lines,
                 ));
-            }
-            NodeValue::CodeBlock(block)
-                if block.fenced && super::fence_meta::has_meta(&block.info) =>
-            {
-                let line = node.data.borrow().sourcepos.start.line;
-                sink.fence_meta_lines.push(sink.fence_line_base + line);
             }
             _ if gfm => rewrite_gfm_node(arena, node, &value, &source_lines),
             _ => {}

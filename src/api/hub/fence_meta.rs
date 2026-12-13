@@ -3,9 +3,18 @@
 use super::super::Entry;
 use super::super::record::ByteRange;
 
-/// Whether comrak's info string holds more than the language.
-pub(super) fn has_meta(info: &str) -> bool {
-    info.trim().contains([' ', '\t'])
+/// Records the input line of each fence whose info string holds more than the language.
+pub(super) fn record(root: comrak::nodes::Node<'_>, sink: &mut super::Sink) {
+    for node in root.descendants() {
+        let data = node.data.borrow();
+        if let comrak::nodes::NodeValue::CodeBlock(block) = &data.value
+            && block.fenced
+            && block.info.trim().contains([' ', '\t'])
+        {
+            sink.fence_meta_lines
+                .push(sink.fence_line_base + data.sourcepos.start.line);
+        }
+    }
 }
 
 /// One `import-attribute-dropped` per fence opener on `lines` (1-based lines of `input`), ranged over its meta
