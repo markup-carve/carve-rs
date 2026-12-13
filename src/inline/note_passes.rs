@@ -21,8 +21,9 @@ pub(super) struct Notes {
     pub(super) closed: AddrMap<usize, usize>,
     /// A pass has read a caret pair inside a note.
     pub(super) narrowed: bool,
-    /// A capped image exposed later notes after a batch of outer retries settled.
-    pub(super) late_retry: bool,
+    /// Notes released from a capped-image retry batch may be retried once
+    /// they become visible under their own reading.
+    released: AddrSet<usize>,
 }
 
 /// What one pass read of the notes.
@@ -49,10 +50,10 @@ impl Notes {
             return;
         };
         let inner: Vec<_> = self.retry.iter().filter(|&&start| start != outer).copied().collect();
-        self.late_retry |= !inner.is_empty();
         for start in inner {
             self.retry.remove(&start);
             self.demote.remove(&start);
+            self.released.insert(start);
         }
     }
 
@@ -97,10 +98,21 @@ impl Notes {
             // outer note before deciding which inner caret pairs are openers.
             return self.retry_unclosed(caret_unclosed.into_iter().chain(unclosed), true);
         }
-        if !first && !self.late_retry {
-            return false;
-        }
-        let changed = self.retry_unclosed(caret_unclosed.into_iter(), false);
+        let candidates = if first {
+            caret_unclosed
+        } else {
+            let next = caret_unclosed
+                .into_iter()
+                .filter(|(start, _)| self.released.contains(start))
+                .min_by_key(|(start, _)| *start);
+            if let Some((start, end)) = next {
+                self.released.remove(&start);
+                vec![(start, end)]
+            } else {
+                Vec::new()
+            }
+        };
+        let changed = self.retry_unclosed(candidates.into_iter(), false);
         changed | (first && self.narrowed && self.retry_unclosed(unclosed.into_iter(), false))
     }
 
