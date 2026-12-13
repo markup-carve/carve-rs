@@ -53,17 +53,6 @@ fn named_opener(line: &str) -> bool {
     valid_name(name) && opening_tag(info, &HashMap::new()).is_some()
 }
 
-#[cfg(test)]
-mod title_note_opener_tests {
-    use super::has_named_opener;
-
-    #[test]
-    fn escaped_bracket_in_attributes_keeps_the_directive_enabled() {
-        assert!(has_named_opener(":::note{key=\\[}\nBody\n:::\n"));
-        assert!(!has_named_opener(":::note[Head\\[^A]]\nBody\n:::\n"));
-    }
-}
-
 fn content_line(mut line: &str) -> &str {
     loop {
         line = line.trim_start_matches([' ', '\t']);
@@ -344,4 +333,15 @@ fn attribute_tokens(attrs: &str) -> Option<Vec<&str>> {
         tokens.push(&attrs[from..]);
     }
     Some(tokens)
+}
+
+#[cfg(test)]
+mod title_note_opener_tests {
+    use super::has_named_opener;
+
+    #[test]
+    fn escaped_bracket_in_attributes_keeps_the_directive_enabled() {
+        assert!(has_named_opener(":::note{key=\\[}\nBody\n:::\n"));
+        assert!(!has_named_opener(":::note[Head\\[^A]]\nBody\n:::\n"));
+    }
 }
