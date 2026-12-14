@@ -12,8 +12,7 @@ pub(super) fn source_note_label(text: &str) -> Option<&str> {
         } else if ch == ']' {
             let label = rest.get(..at)?;
             let after = rest.get(at + 1..)?;
-            return (after.starts_with(':') && !label.is_empty() && !label.contains([' ', '\t']))
-                .then_some(label);
+            return (after.starts_with(':') && !label.is_empty()).then_some(label);
         }
     }
     None

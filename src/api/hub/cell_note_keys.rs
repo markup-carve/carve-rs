@@ -5,6 +5,7 @@
 
 use comrak::nodes::{AstNode, NodeValue};
 use regex::Regex;
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 /// Two UTF-8 bytes each, the length of `\|`; the first one the input lacks.
@@ -92,13 +93,27 @@ fn read(input: &str, options: &comrak::Options<'_>) -> (Ranges, Ranges) {
 }
 
 /// The input with the escaped pipes of each matched label pair swapped for a key.
-pub(super) fn rewrite(input: &str, options: &comrak::Options<'_>) -> Option<(String, char)> {
+pub(super) fn rewrite(
+    input: &str,
+    options: &comrak::Options<'_>,
+) -> Option<(String, char, HashSet<String>)> {
     if !options.extension.footnotes || !input.contains("[^") || !input.contains("\\|") {
         return None;
     }
     let key = KEYS.into_iter().find(|&k| !input.contains(k))?;
     let pattern = CELL_NOTE.as_ref()?;
     let (defs, cells) = read(input, options);
+    let encoded_labels = defs
+        .iter()
+        .filter_map(|&(start, end)| {
+            let label = input.get(start..end)?;
+            let prefix = label.split_once("\\|")?.0;
+            (prefix
+                .chars()
+                .any(|ch| !ch.is_ascii() || ch.is_whitespace()))
+            .then(|| crate::api::gfm::label_key(label))
+        })
+        .collect();
     let mut ranges = Vec::new();
     for (start, end) in cells {
         if let Some(content) = input.get(start..end) {
@@ -111,7 +126,7 @@ pub(super) fn rewrite(input: &str, options: &comrak::Options<'_>) -> Option<(Str
     add_bare_references(input, &defs, &mut ranges);
     ranges.sort_unstable();
     ranges.dedup();
-    Some((swapped(input, &ranges, key), key))
+    Some((swapped(input, &ranges, key), key, encoded_labels))
 }
 
 fn add_bare_references(input: &str, defs: &Ranges, ranges: &mut Ranges) {

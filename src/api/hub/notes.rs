@@ -15,6 +15,7 @@ pub(super) struct Reread<'a> {
     pipe: Option<char>,
     bracket: Option<char>,
     cell_notes: bool,
+    encoded_cell_labels: std::collections::HashSet<String>,
 }
 
 impl Reread<'_> {
@@ -43,10 +44,14 @@ impl Reread<'_> {
                 .and_then(|s| s.strip_suffix('"'))
                 && id.contains("%5C%7C")
             {
-                let key = if id.contains('%') && id.replace("%5C%7C", "").contains('%') {
+                let decoded = crate::api::gfm::percent_decode(id);
+                let key = if self
+                    .encoded_cell_labels
+                    .contains(&crate::api::gfm::label_key(&decoded))
+                {
                     id.replace("%5C%7C", "%7C")
                 } else {
-                    crate::api::gfm::percent_decode(id)
+                    decoded
                 };
                 out.push_str(" data-carve-footnote-label=\"");
                 out.push_str(&super::escape(&key));
@@ -104,7 +109,9 @@ pub(super) fn read_document<'a>(
     let cell_notes = gfm
         .then(|| cell_note_keys::rewrite(input, options))
         .flatten();
-    let input = cell_notes.as_ref().map_or(input, |(text, _)| text.as_str());
+    let input = cell_notes
+        .as_ref()
+        .map_or(input, |(text, _, _)| text.as_str());
     let isolate = options
         .extension
         .autolink
@@ -177,7 +184,9 @@ pub(super) fn read_document<'a>(
         text = text.map(|text| reread::isolate::restored(&text, key));
     }
     let has_cell_notes = cell_notes.is_some();
-    if let Some((_, key)) = cell_notes {
+    let mut encoded_cell_labels = std::collections::HashSet::new();
+    if let Some((_, key, labels)) = cell_notes {
+        encoded_cell_labels = labels;
         cell_note_keys::settle(root, key);
         text = text.map(|text| text.replace(key, "\\|"));
     }
@@ -193,6 +202,7 @@ pub(super) fn read_document<'a>(
         pipe,
         bracket,
         cell_notes: has_cell_notes,
+        encoded_cell_labels,
     }
 }
 
