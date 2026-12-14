@@ -36,3 +36,22 @@ fn indented_hyphen_lines_do_not_make_setext_headings() {
         );
     }
 }
+
+#[test]
+fn quoted_indented_runs_keep_their_container_and_boundaries() {
+    for (input, expected) in [
+        (
+            "> [x]: /u\n> ---\n>     ---\n> foo\n> ===\n",
+            "> ***\n>\n> ```\n> ---\n> ```\n>\n> = foo\n\n[x]: /u\n",
+        ),
+        (
+            "> > [x]: /u\n> > ---\n> >     x\n> > ---\n> > y\n> >     ===\n",
+            "> > ***\n> >\n> > ```\n> > x\n> > ```\n> >\n> > ***\n> >\n> > y\n> > ===\n\n[x]: /u\n",
+        ),
+    ] {
+        let result = Carve::new()
+            .import_document(input, &ImportOptions::new(ImportFormat::Gfm))
+            .unwrap();
+        assert_eq!(result.source, expected);
+    }
+}

@@ -14,8 +14,22 @@ impl Rewritten {
     }
 }
 
+pub(super) fn quote_content(mut line: &str) -> (&str, &str) {
+    let original = line;
+    loop {
+        let trimmed = line.trim_start_matches(' ');
+        let Some(after) = trimmed.strip_prefix('>') else {
+            break;
+        };
+        line = after.strip_prefix(' ').unwrap_or(after);
+    }
+    (&original[..original.len() - line.len()], line)
+}
+
 fn indent(line: &str) -> usize {
-    line.bytes()
+    quote_content(line)
+        .1
+        .bytes()
         .take_while(|&byte| matches!(byte, b' ' | b'\t'))
         .fold(0, |col, byte| {
             if byte == b'\t' {
@@ -27,7 +41,7 @@ fn indent(line: &str) -> usize {
 }
 
 fn thematic_hyphens(line: &str) -> bool {
-    let text = line.trim();
+    let text = quote_content(line).1.trim();
     text.len() >= 3 && text.bytes().all(|byte| byte == b'-')
 }
 
@@ -44,6 +58,7 @@ pub(super) fn rewrite(input: &str) -> Option<Rewritten> {
     for (index, line) in lines.iter().enumerate() {
         let next = lines.get(index + 1).copied().unwrap_or_default();
         if code_run && indent(line) < 4 && !line.trim().is_empty() {
+            output.push_str(quote_content(line).0);
             output.push('\n');
             mapped.push(index);
             changed = true;
@@ -53,6 +68,7 @@ pub(super) fn rewrite(input: &str) -> Option<Rewritten> {
         mapped.push(index + 1);
         definition |= line.contains("]:");
         if definition && thematic_hyphens(line) && indent(next) >= 4 {
+            output.push_str(quote_content(next).0);
             output.push('\n');
             mapped.push(index + 1);
             changed = true;

@@ -230,6 +230,7 @@ pub(super) fn orphan_thematic(node: comrak::nodes::Node<'_>, lines: &[&str]) -> 
     let Some(line) = lines.get(pos.end.line.saturating_sub(1)) else {
         return false;
     };
+    let line = super::indented_setext::quote_content(line).1;
     let is_only_text = node.first_child().is_some_and(|child| {
         child.next_sibling().is_none()
             && matches!(&child.data.borrow().value, comrak::nodes::NodeValue::Text(value) if value == line.trim())
