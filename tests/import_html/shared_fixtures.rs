@@ -332,6 +332,7 @@ const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
     ("ticket-carve-7833-strict-allowed", "carve#7833"),
     ("ticket-carve-7833-style-host", "carve#7833"),
     ("ticket-carve-7833-two-inline-hosts", "carve#7833"),
+    ("ticket-carve-7827", "carve#7827 Rust note-call scope fix"),
     ("ticket-carve-8177", "carve-rs#5943 (carve#8177)"),
     (
         "ticket-carve-8177-repeated-key",

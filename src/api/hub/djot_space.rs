@@ -7,21 +7,23 @@ use crate::import::value::{Value, obj};
 use crate::jotdown::Event;
 
 /// A marker absent from the input, or `None` when the input has no comment.
-pub(super) fn marker(input: &str) -> Option<String> {
+pub(super) fn marker(input: &str, note_marker: &str) -> Option<String> {
     if !input.contains("{%") {
         return None;
     }
     if let Some(c) = ['Q', 'Z', 'J', 'X']
         .into_iter()
-        .find(|c| !input.contains(*c))
+        .find(|c| !input.contains(*c) && !note_marker.contains(*c))
     {
         return Some(c.to_string());
     }
-    if let Some(c) = ('\u{E000}'..='\u{F8FF}').find(|c| !input.contains(*c)) {
+    if let Some(c) =
+        ('\u{E000}'..='\u{F8FF}').find(|c| !input.contains(*c) && !note_marker.contains(*c))
+    {
         return Some(c.to_string());
     }
     let mut marker = String::from("\u{E000}\u{E000}");
-    while input.contains(&marker) {
+    while input.contains(&marker) || note_marker.contains(&marker) {
         marker = marker.repeat(2);
     }
     Some(marker)
