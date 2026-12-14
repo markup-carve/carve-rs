@@ -1,5 +1,5 @@
 //! Keep generated labels in deleted fragments at their original document positions.
-use super::Value;
+use super::{Diff, Error, Tree, Value};
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -17,6 +17,18 @@ pub(super) fn admonition_ranks(root: &Value) -> HashMap<usize, usize> {
         }
     }
     ranks
+}
+
+pub(super) fn reconcile_if_needed(
+    diff: &Diff<'_>,
+    before: &Tree,
+    html: String,
+) -> Result<String, Error> {
+    if !html.contains("<del class=\"carve-diff\">") || !html.contains("aria-labelledby=\"adm-") {
+        return Ok(html);
+    }
+    let old_html = diff.old_host().render_tree(before, &diff.old_options())?;
+    Ok(reconcile(&html, &old_html))
 }
 
 static LABEL: LazyLock<regex::Regex> = LazyLock::new(|| {

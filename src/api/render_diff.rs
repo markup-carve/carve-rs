@@ -167,14 +167,7 @@ impl Carve {
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join("\n");
-        let html = if html.contains("<del class=\"carve-diff\">")
-            && html.contains("aria-labelledby=\"adm-")
-        {
-            let old_html = diff.old_host().render_tree(before, &diff.old_options())?;
-            old_identity::reconcile(&html, &old_html)
-        } else {
-            html
-        };
+        let html = old_identity::reconcile_if_needed(&diff, before, html)?;
         let html = reconcile_live(&html, &self.render_tree(after, opts)?);
         Ok(labels.restore(html))
     }
