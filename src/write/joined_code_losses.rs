@@ -18,11 +18,28 @@ pub(super) fn suppress_carrier_losses(w: &mut Writer<'_>, root: V<'_>) {
         return;
     }
     let mut carriers = AddrSet::default();
+    let mut attrs_lost = AddrSet::default();
+    let mut values_lost = AddrSet::default();
+    for loss in &w.sp.losses {
+        if loss.code == "field-unspellable" {
+            if let Some(node) = loss.node {
+                match loss.step.as_deref() {
+                    Some("/attrs") => {
+                        attrs_lost.insert(node);
+                    }
+                    Some("/value") => {
+                        values_lost.insert(node);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
     let mut pending = vec![root];
     while let Some(parent) = pending.pop() {
         for_each_slot(parent, false, &mut |slot, _, _| {
             let nodes: Vec<_> = slot.iter().collect();
-            report_empty_value_losses(w, &nodes);
+            report_empty_value_losses(w, &nodes, &mut attrs_lost, &mut values_lost);
             for (at, pair) in nodes.windows(2).enumerate() {
                 let [first, second] = pair else { continue };
                 if carrier_survives(w, &nodes, at, *second) {
@@ -44,7 +61,12 @@ pub(super) fn suppress_carrier_losses(w: &mut Writer<'_>, root: V<'_>) {
     }
 }
 
-fn report_empty_value_losses(w: &mut Writer<'_>, nodes: &[V<'_>]) {
+fn report_empty_value_losses(
+    w: &mut Writer<'_>,
+    nodes: &[V<'_>],
+    attrs_lost: &mut AddrSet<usize>,
+    values_lost: &mut AddrSet<usize>,
+) {
     for pair in nodes.windows(2) {
         let [first, second] = pair else { continue };
         if kind(*first) != NodeKind::Code
@@ -54,16 +76,7 @@ fn report_empty_value_losses(w: &mut Writer<'_>, nodes: &[V<'_>]) {
         {
             continue;
         }
-        if w.sp.losses.iter().any(|loss| {
-            loss.node == Some(id(*first))
-                && loss.code == "field-unspellable"
-                && loss.step.as_deref() == Some("/attrs")
-        }) && !w
-            .sp
-            .losses
-            .iter()
-            .any(|loss| loss.node == Some(id(*first)) && loss.step.as_deref() == Some("/value"))
-        {
+        if attrs_lost.contains(&id(*first)) && !values_lost.contains(&id(*first)) {
             w.sp.losses.push(Loss {
                 code: "field-unspellable",
                 message: format!(
@@ -74,16 +87,14 @@ fn report_empty_value_losses(w: &mut Writer<'_>, nodes: &[V<'_>]) {
                 step: Some("/value".into()),
                 at: None,
             });
+            values_lost.insert(id(*first));
         }
         // The following attribute suffix belongs to the later code node.
         // Even when it has the same spelling, it cannot preserve the first
         // node's attributes after that node's empty value absorbs its suffix.
         if has(*second, "attrs")
-            && !w
-                .sp
-                .losses
-                .iter()
-                .any(|loss| loss.node == Some(id(*first)) && loss.step.as_deref() == Some("/attrs"))
+            && values_lost.contains(&id(*first))
+            && !attrs_lost.contains(&id(*first))
         {
             w.sp.losses.push(Loss {
                 code: "field-unspellable",
@@ -95,6 +106,7 @@ fn report_empty_value_losses(w: &mut Writer<'_>, nodes: &[V<'_>]) {
                 step: Some("/attrs".into()),
                 at: None,
             });
+            attrs_lost.insert(id(*first));
         }
     }
 }
