@@ -208,6 +208,22 @@ fn attributed_empty_code_loss_8210() {
 }
 
 #[test]
+fn attribute_suffix_value_stays_with_earlier_code() {
+    let json = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"code","value":"","attrs":{"classes":["c"]}},{"type":"code","value":"","attrs":{"classes":["c"]}},{"type":"code","value":"{.c}"}]}]}"#;
+    let tree = api::decode_tree(json, &api::TreeReadOptions::default()).expect("tree");
+    let result = Carve::new()
+        .write_with_diagnostics(&tree, &WriteOptions::default())
+        .expect("write");
+    let losses: Vec<_> = result
+        .diagnostics
+        .iter()
+        .map(|entry| format!("{} {}", entry.code, entry.path.as_deref().unwrap_or("")))
+        .collect();
+    assert!(losses.contains(&"field-unspellable /children/0/children/0/value".to_owned()));
+    assert!(losses.contains(&"field-unspellable /children/0/children/0/attrs".to_owned()));
+}
+
+#[test]
 fn longer_attributed_empty_code_run_8216() {
     let json = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"code","value":"","attrs":{"classes":["c"]}},{"type":"code","value":"","attrs":{"classes":["c"]}},{"type":"code","value":""}]}]}"#;
     let tree = api::decode_tree(json, &api::TreeReadOptions::default()).expect("tree");

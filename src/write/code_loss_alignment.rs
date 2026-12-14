@@ -264,7 +264,23 @@ fn reconcile_segment(
                 text(*candidate) == text(*node) && attrs_equal(*candidate, *node)
             })
             .map(|(at, _)| at);
-        let target = exact.unwrap_or(cursor);
+        // A written attribute suffix can become the parsed value of an earlier
+        // empty code node. In that case an equal literal value on a later node
+        // is not evidence that the earlier node disappeared.
+        let suffix_owner = exact.and_then(|end| {
+            supplied
+                .iter()
+                .enumerate()
+                .skip(cursor)
+                .take(end - cursor)
+                .find(|(_, (_, candidate))| {
+                    text(*candidate).is_empty()
+                        && candidate.get("attrs").is_some()
+                        && text(*node).starts_with('{')
+                })
+                .map(|(at, _)| at)
+        });
+        let target = suffix_owner.or(exact).unwrap_or(cursor);
         for &(at, original) in supplied.iter().skip(cursor).take(target - cursor) {
             add_loss(base, at, original, None, added);
         }
