@@ -10,6 +10,7 @@ mod alt;
 pub(crate) mod attrs;
 mod blocks;
 mod cell_breaks;
+mod declarations;
 mod docs_paste;
 pub(crate) mod dom;
 mod figure_repair;

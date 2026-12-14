@@ -5,6 +5,7 @@ use super::attrs::{
     self, Attrs, Mapped, Treatment, class_list, dropped_attribute, is_carrier, is_raw_span,
 };
 use super::cell_breaks::flatten_breaks;
+use super::declarations::{CellStyle, cell_style};
 use super::dom::{Id, Kind};
 use super::figure_repair::FIGURE_ORIGIN;
 use super::inline::{coalesce, footnote_key, paragraph, soft_text, ty};
@@ -1918,12 +1919,20 @@ impl Cx {
         if let Some(r) = rowspan {
             m.insert("rowspan".into(), r.into());
         }
-        let styled = self.cell_marks(id, &mut m, in_head);
+        let declared = self.cell_marks(id, &mut m, in_head);
+        let rest = declared.as_ref().map(|d| d.rest.as_deref());
         let mut omit = vec!["colspan", "rowspan", "scope", "align", "valign"];
-        if styled {
+        if rest == Some(None) {
             omit.push("style");
         }
-        self.attrs(id, &omit, false).apply(&mut m);
+        // C2-M-040: the declarations left stand in the style's place among the attributes.
+        let mut list = self.dom.attrs(id).to_vec();
+        if let Some(Some(r)) = rest
+            && let Some(slot) = list.iter_mut().find(|(k, _)| k == "style")
+        {
+            r.clone_into(&mut slot.1);
+        }
+        self.attrs_of_list(id, list, &omit, false).apply(&mut m);
         Value::Object(m)
     }
 
@@ -1962,14 +1971,19 @@ impl Cx {
     }
 
     /// C2-H-056 to C2-H-058, C2-M-040: the scope and the alignments.
-    fn cell_marks(&mut self, id: Id, m: &mut Map, in_head: bool) -> bool {
+    fn cell_marks(&mut self, id: Id, m: &mut Map, in_head: bool) -> Option<CellStyle> {
         let scope = self.cell_value(id, "scope", SCOPES);
         let implied = self.dom.is(id, "th") && scope == Some(if in_head { "col" } else { "row" });
         if let Some(s) = scope.filter(|_| !implied) {
             m.insert("scope".into(), s.into());
         }
-        let declared = cell_style(self.dom.attr(id, "style"));
-        let (da, dv) = declared.unwrap_or((None, None));
+        let declared = self
+            .dom
+            .attr(id, "style")
+            .and_then(|s| cell_style(s, ALIGNS, VALIGNS));
+        let (da, dv) = declared
+            .as_ref()
+            .map_or((None, None), |d| (d.align, d.valign));
         let align = self.cell_axis(id, "align", ALIGNS, da);
         let valign = self.cell_axis(id, "valign", VALIGNS, dv);
         if let Some(a) = align {
@@ -1978,7 +1992,7 @@ impl Cx {
         if let Some(v) = valign {
             m.insert("valign".into(), v.into());
         }
-        declared.is_some()
+        declared
     }
 
     fn cell_inline(&mut self, id: Id) -> Vec<Value> {
@@ -2564,26 +2578,6 @@ fn takes_caption(block: &Value, captioned: bool) -> bool {
         "code_block" | "block_quote" | "table" | "figure_group"
     ) || (kind == "paragraph" && block.get("role").is_some());
     slot && (!captioned || block.get("caption").is_none())
-}
-
-/// C2-M-040: a `style` exactly as a render writes it (C2-H-057).
-fn cell_style(style: Option<&str>) -> Option<(Option<&'static str>, Option<&'static str>)> {
-    let style = style?;
-    if let Some(a) = declaration(style, "text-align: ", ALIGNS) {
-        return Some((Some(a), None));
-    }
-    if let Some(v) = declaration(style, "vertical-align: ", VALIGNS) {
-        return Some((None, Some(v)));
-    }
-    let gap = style.find("; ")?;
-    let first = declaration(style.get(..=gap)?, "text-align: ", ALIGNS)?;
-    let second = declaration(style.get(gap + 2..)?, "vertical-align: ", VALIGNS)?;
-    Some((Some(first), Some(second)))
-}
-
-fn declaration(text: &str, property: &str, set: &[&'static str]) -> Option<&'static str> {
-    let value = text.strip_prefix(property)?.strip_suffix(';')?;
-    set.iter().copied().find(|v| *v == value)
 }
 
 /// C2-M-041, C2-B-212: `width: N%;` with N above 0 and at most 100.

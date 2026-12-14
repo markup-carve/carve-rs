@@ -332,22 +332,6 @@ const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
     ("ticket-carve-7833-strict-allowed", "carve#7833"),
     ("ticket-carve-7833-style-host", "carve#7833"),
     ("ticket-carve-7833-two-inline-hosts", "carve#7833"),
-    (
-        "ticket-carve-8173-unclosed-block",
-        "carve-rs#5938 (carve#8173)",
-    ),
-    (
-        "ticket-carve-8173-unclosed-block-strict",
-        "carve-rs#5938 (carve#8173)",
-    ),
-    (
-        "ticket-carve-8173-unclosed-inline",
-        "carve-rs#5938 (carve#8173)",
-    ),
-    (
-        "ticket-carve-8173-unclosed-inline-strict",
-        "carve-rs#5938 (carve#8173)",
-    ),
     ("ticket-carve-8177", "carve-rs#5943 (carve#8177)"),
     (
         "ticket-carve-8177-repeated-key",
@@ -389,12 +373,9 @@ const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
         "ticket-carve-7876-brace-strong",
         "carve-rs#5658 (Stage B escape bytes)",
     ),
-    ("ticket-carve-8173-unclosed-block", "carve#8173"),
-    ("ticket-carve-8173-unclosed-block-strict", "carve#8173"),
-    ("ticket-carve-8173-unclosed-inline", "carve#8173"),
-    ("ticket-carve-8173-unclosed-inline-strict", "carve#8173"),
     ("ticket-carve-8177", "carve#8177"),
     ("ticket-carve-8177-repeated-key", "carve#8177"),
+    ("test-html-018a86c3a7", "carve#8195 rs expected-fail entry"),
 ];
 
 fn run_shared_import_cases() {

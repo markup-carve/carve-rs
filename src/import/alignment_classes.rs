@@ -1,4 +1,5 @@
 //! C2-M-121: opt-in classes for an effective HTML text alignment.
+use super::declarations::{applying, declarations};
 use crate::api::Error;
 
 /// Caller-supplied classes for HTML text alignment (C2-M-121).
@@ -71,20 +72,13 @@ impl AlignmentClasses {
 
     pub(crate) fn mapped(&self, style: Option<&str>, align: Option<&str>) -> Option<Mapping> {
         let declarations = style.map(declarations).unwrap_or_default();
-        let alignments: Vec<_> = declarations
-            .iter()
-            .filter(|d| d.name == "text-align")
-            .collect();
-        let effective = alignments
-            .iter()
-            .rev()
-            .find(|d| d.important)
-            .or_else(|| alignments.last());
-        let value = effective
-            .map(|d| d.value.as_str())
-            .or(if alignments.is_empty() { align } else { None })?;
+        let effective = applying(&declarations, "text-align");
+        let from_style = effective.is_some();
+        let value =
+            effective
+                .map(|d| d.value.as_str())
+                .or(if from_style { None } else { align })?;
         let class_name = self.get(&value.to_ascii_lowercase())?.to_string();
-        let from_style = !alignments.is_empty();
         let rest_style = from_style.then(|| {
             declarations
                 .iter()
@@ -107,49 +101,9 @@ pub(crate) struct Mapping {
     pub from_style: bool,
 }
 
-struct Declaration {
-    name: String,
-    value: String,
-    important: bool,
-    text: String,
-}
-
-fn declarations(style: &str) -> Vec<Declaration> {
-    style
-        .split(';')
-        .filter_map(|part| {
-            let text = part.trim_matches(css_space);
-            if text.is_empty() {
-                return None;
-            }
-            let (name, raw) = text.split_once(':').unwrap_or(("", ""));
-            let raw = raw.trim_matches(css_space);
-            let lower = raw.to_ascii_lowercase();
-            let mark = lower
-                .rfind('!')
-                .filter(|&at| lower[at + 1..].trim_matches(css_space) == "important");
-            let value = raw
-                .get(..mark.unwrap_or(raw.len()))
-                .unwrap_or(raw)
-                .trim_matches(css_space)
-                .to_ascii_lowercase();
-            Some(Declaration {
-                name: name.trim_matches(css_space).to_ascii_lowercase(),
-                value,
-                important: mark.is_some(),
-                text: text.to_string(),
-            })
-        })
-        .collect()
-}
-
 fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-}
-
-fn css_space(c: char) -> bool {
-    matches!(c, '\t' | '\n' | '\x0c' | '\r' | ' ')
 }
