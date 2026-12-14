@@ -13,9 +13,9 @@ fn alignment_classes_map_css_and_align() {
         "<p class='old' style='color:red; text-align:right'>x</p>",
         classes.clone(),
     );
-    assert_eq!(result["source"], "{.old .align-right style=color:red}\nx\n");
+    assert_eq!(result["ok"]["source"], "{.old .align-right style=color:red}\nx\n", "{result}");
     let result = imported("<h2 class='old' align='center'>x</h2>", classes);
-    assert_eq!(result["source"], "## {.old .align-center} x\n");
+    assert_eq!(result["ok"]["source"], "{.old .align-center}\n== x\n");
 }
 
 #[test]
