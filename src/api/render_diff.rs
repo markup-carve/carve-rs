@@ -10,6 +10,7 @@ mod identity;
 mod items;
 mod layout;
 mod lcs;
+mod old_identity;
 mod profile;
 mod resolution;
 
@@ -18,6 +19,7 @@ use compare::{Source, compatible, equal, results_differ};
 use fragment_context::FragmentContext;
 use identity::stable_fragment_positions;
 use layout::indent_html;
+use old_identity::map_live_tags;
 
 use super::{Carve, Error, RenderOptions, Tree};
 use finl_unicode::categories::{CharacterCategories, MajorCategory};
@@ -42,7 +44,6 @@ struct Step<'a> {
     old: Option<&'a Value>,
     next: Option<&'a Value>,
 }
-
 struct Diff<'a> {
     host: &'a Carve,
     fragment_host: Option<Carve>,
@@ -63,8 +64,9 @@ struct Diff<'a> {
     nested: std::cell::Cell<usize>,
     /// The definitions that differ, whose anchored uses may render differently.
     changed: compare::ChangedDefinitions,
+    old_admonition_ranks: HashMap<usize, usize>,
+    next_admonition_ranks: HashMap<usize, usize>,
 }
-
 /// Renders the change from `before` to `after` as a safe HTML fragment.
 /// The trees are left unchanged and ordinary render options apply.
 ///
@@ -74,7 +76,6 @@ struct Diff<'a> {
 pub fn render_diff(before: &Tree, after: &Tree, opts: &RenderOptions) -> Result<String, Error> {
     Carve::new().render_diff(before, after, opts)
 }
-
 impl Carve {
     /// A readable HTML diff with this host's registered renderers.
     ///
@@ -140,6 +141,8 @@ impl Carve {
             old: &old,
             next: &next,
             changed: compare::ChangedDefinitions::between(&old_base, &next_base),
+            old_admonition_ranks: old_identity::admonition_ranks(&old),
+            next_admonition_ranks: old_identity::admonition_ranks(&next),
             old_base: FragmentContext::new(old_base),
             next_base: FragmentContext::new(next_base),
             opts: &compared_opts,
@@ -164,6 +167,7 @@ impl Carve {
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join("\n");
+        let html = old_identity::reconcile_if_needed(&diff, before, html)?;
         let html = reconcile_live(&html, &self.render_tree(after, opts)?);
         Ok(labels.restore(html))
     }
@@ -406,51 +410,6 @@ fn note_section(html: &str) -> String {
         }
     }
     String::new()
-}
-
-fn tag_end(html: &str, start: usize) -> Option<usize> {
-    let mut quote = None;
-    for (offset, ch) in html[start..].char_indices() {
-        match (quote, ch) {
-            (Some(q), c) if c == q => quote = None,
-            (None, '"' | '\'') => quote = Some(ch),
-            (None, '>') => return Some(start + offset + 1),
-            _ => {}
-        }
-    }
-    None
-}
-
-fn map_live_tags(html: &str, mut visit: impl FnMut(&str) -> String) -> String {
-    let re = regex::Regex::new(r"</?[A-Za-z]").expect("fixed tag regex");
-    let mut out = String::new();
-    let mut last = 0;
-    let mut hidden: Vec<bool> = Vec::new();
-    for found in re.find_iter(html) {
-        if found.start() < last {
-            continue;
-        }
-        let Some(end) = tag_end(html, found.start()) else {
-            break;
-        };
-        out.push_str(&html[last..found.start()]);
-        let tag = &html[found.start()..end];
-        if tag.starts_with("</del") {
-            hidden.pop();
-            out.push_str(tag);
-        } else if tag.starts_with("<del") {
-            let behind = hidden.last().copied().unwrap_or(false);
-            hidden.push(behind || tag.contains("class=\"carve-diff\""));
-            out.push_str(tag);
-        } else if hidden.last() == Some(&true) {
-            out.push_str(tag);
-        } else {
-            out.push_str(&visit(tag));
-        }
-        last = end;
-    }
-    out.push_str(&html[last..]);
-    out
 }
 
 fn identity_pattern() -> regex::Regex {

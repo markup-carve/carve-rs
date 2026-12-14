@@ -47,10 +47,26 @@ impl Diff<'_> {
     }
 
     fn same_block(&self, old: &Value, next: &Value) -> Result<String, Error> {
-        if !results_differ(old, next) && !self.changed.used_by(old, next) {
-            return self.fragment(self.next, next, false);
-        }
         let after = self.fragment(self.next, next, false)?;
+        let shifted_admonition = super::kind(next) == "admonition"
+            && self
+                .old_admonition_ranks
+                .get(&(std::ptr::from_ref(old) as usize))
+                != self
+                    .next_admonition_ranks
+                    .get(&(std::ptr::from_ref(next) as usize));
+        if shifted_admonition {
+            return self.paired_block(old, next, &after);
+        }
+        // Generated ids are outside authored equality, but a neighboring
+        // deletion can change the id a surviving block renders.
+        if !results_differ(old, next)
+            && !self.changed.used_by(old, next)
+            && !after.contains("aria-labelledby=")
+            && !after.contains(" id=")
+        {
+            return Ok(after);
+        }
         let before = self.fragment(self.old, old, false)?;
         if inert(&compare::number_notes(old, before))
             == inert(&compare::number_notes(next, after.clone()))

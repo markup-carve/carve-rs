@@ -151,7 +151,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
         );
     }
     super::fence_options::restore(root);
-    let out = format_read(root, &options, gfm)?;
+    let out = reread.cell_note_carriers(&format_read(root, &options, gfm)?);
     let out = destinations.restore(&out);
     let out = repair
         .as_ref()

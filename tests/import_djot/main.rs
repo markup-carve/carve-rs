@@ -89,6 +89,7 @@ mod djot_note_order_5331;
 mod djot_note_scope_7827;
 mod djot_ordered_delimiter_7214;
 mod djot_quoted_destination_paren_5390;
+mod djot_raw_only_list_8156;
 mod djot_rejected_multiline_comment_5157;
 mod djot_remaining_fixture_cases_5573;
 mod djot_scheme_autolinks_7213;

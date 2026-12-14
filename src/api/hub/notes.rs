@@ -14,9 +14,45 @@ pub(super) struct Reread<'a> {
     keys: reread::Keys,
     pipe: Option<char>,
     bracket: Option<char>,
+    cell_notes: bool,
 }
 
 impl Reread<'_> {
+    /// Keep a pipe that was escaped in a GFM table label distinct from the
+    /// percent-encoded spelling when the HTML bridge reads the note back.
+    pub(super) fn cell_note_carriers(&self, html: &str) -> String {
+        if !self.cell_notes || !html.contains("%5C%7C") {
+            return html.to_owned();
+        }
+        let mut out = String::with_capacity(html.len());
+        let mut rest = html;
+        while let Some(at) = rest.find("<li id=\"fn-") {
+            out.push_str(&rest[..at]);
+            let tail = &rest[at..];
+            let Some(end) = tail
+                .find('"')
+                .and_then(|first| tail[first + 1..].find('"').map(|e| first + 1 + e))
+            else {
+                out.push_str(tail);
+                return out;
+            };
+            let tag = &tail[..=end];
+            out.push_str(tag);
+            if let Some(id) = tag
+                .strip_prefix("<li id=\"fn-")
+                .and_then(|s| s.strip_suffix('"'))
+                && id.contains("%5C%7C")
+            {
+                let key = crate::api::gfm::percent_decode(id);
+                out.push_str(" data-carve-footnote-label=\"");
+                out.push_str(&super::escape(&key));
+                out.push('"');
+            }
+            rest = &tail[end + 1..];
+        }
+        out.push_str(rest);
+        out
+    }
     /// `text` of the rewritten input with every key read back, for evidence
     /// scanned from the source rather than the tree.
     pub(super) fn read_back(&self, text: &str) -> Option<String> {
@@ -136,6 +172,7 @@ pub(super) fn read_document<'a>(
         reread::isolate::settle(root, key);
         text = text.map(|text| reread::isolate::restored(&text, key));
     }
+    let has_cell_notes = cell_notes.is_some();
     if let Some((_, key)) = cell_notes {
         cell_note_keys::settle(root, key);
         text = text.map(|text| text.replace(key, "\\|"));
@@ -151,6 +188,7 @@ pub(super) fn read_document<'a>(
         keys,
         pipe,
         bracket,
+        cell_notes: has_cell_notes,
     }
 }
 

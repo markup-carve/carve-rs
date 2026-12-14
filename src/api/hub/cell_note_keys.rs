@@ -12,6 +12,8 @@ const KEYS: [char; 4] = ['\u{a6}', '\u{a7}', '\u{b6}', '\u{a4}'];
 
 static CELL_NOTE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"\[\^([^\]\n]*\\\|[^\]\n]*)\]").ok());
+static BARE_NOTE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"\[\^([^\]\n]*\|[^\]\n]*)\]").ok());
 
 /// Byte ranges of the input.
 type Ranges = Vec<(usize, usize)>;
@@ -106,9 +108,38 @@ pub(super) fn rewrite(input: &str, options: &comrak::Options<'_>) -> Option<(Str
     if ranges.is_empty() {
         return None;
     }
+    add_bare_references(input, &defs, &mut ranges);
     ranges.sort_unstable();
     ranges.dedup();
     Some((swapped(input, &ranges, key), key))
+}
+
+fn add_bare_references(input: &str, defs: &Ranges, ranges: &mut Ranges) {
+    let Some(pattern) = BARE_NOTE.as_ref() else {
+        return;
+    };
+    let changed: Vec<String> = defs
+        .iter()
+        .filter(|range| ranges.contains(range))
+        .map(|&(start, end)| crate::api::gfm::label_key(input.get(start..end).unwrap_or_default()))
+        .collect();
+    let spans = code_spans(input);
+    for found in pattern.captures_iter(input) {
+        let (Some(whole), Some(label)) = (found.get(0), found.get(1)) else {
+            continue;
+        };
+        let range = (label.start(), label.end());
+        if defs.contains(&range)
+            || spans
+                .iter()
+                .any(|&(start, end)| whole.start() >= start && whole.start() < end)
+        {
+            continue;
+        }
+        if changed.contains(&crate::api::gfm::label_key(label.as_str())) {
+            ranges.push(range);
+        }
+    }
 }
 
 /// The label of each reference in the cell `content` at `start` that only a
@@ -135,8 +166,15 @@ fn cell_ranges(
             continue;
         }
         let decoded = crate::api::gfm::label_key(&raw.as_str().replace("\\|", "|"));
-        // comrak already pairs a definition that spells the pipe bare.
-        if defs.iter().any(|d| key_of(d) == decoded) {
+        // A bare-pipe definition normally pairs without a rewrite. Protect
+        // it when another definition spells the pipe as percent-encoded text:
+        // their HTML ids otherwise collapse to the same key.
+        if let Some(&bare) = defs.iter().find(|d| key_of(d) == decoded) {
+            let encoded = crate::api::gfm::label_key(&decoded.replace('|', "%7C"));
+            if defs.iter().any(|d| key_of(d) == encoded) {
+                ranges.push((start + raw.start(), start + raw.end()));
+                ranges.push(bare);
+            }
             continue;
         }
         let fold = crate::api::gfm::label_key(raw.as_str());
@@ -156,12 +194,13 @@ fn swapped(input: &str, ranges: &[(usize, usize)], key: char) -> String {
             continue;
         }
         out.push_str(input.get(from..start).unwrap_or_default());
-        out.push_str(
-            &input
-                .get(start..end)
-                .unwrap_or_default()
-                .replace("\\|", &key.to_string()),
-        );
+        let label = input.get(start..end).unwrap_or_default();
+        let changed = if label.contains("\\|") {
+            label.replace("\\|", &key.to_string())
+        } else {
+            label.replace('|', &key.to_string())
+        };
+        out.push_str(&changed);
         from = end;
     }
     out.push_str(input.get(from..).unwrap_or_default());
