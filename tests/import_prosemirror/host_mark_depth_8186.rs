@@ -40,7 +40,7 @@ fn a_host_mark_without_depth_stays_outside_after_loading() {
     }]}]});
     assert_eq!(
         save_source(&mixed, &options),
-        "*[[x](https://example.com)]{.text-style color=#c00}*\n"
+        "*[[x]{.text-style color=#c00}](https://example.com)*\n"
     );
     let kit_outside = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{
         "type": "text", "text": "x", "marks": [
@@ -61,6 +61,17 @@ fn a_host_mark_without_depth_stays_outside_after_loading() {
     assert_eq!(
         save_source(&deleted_outer, &options),
         "*[x]{.text-style color=#c00}*\n"
+    );
+    let normalized_three = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{
+        "type": "text", "text": "x", "marks": [
+            {"type": "italic", "attrs": {"carve": {"$depth": 1}}},
+            {"type": "textStyle", "attrs": {"color": "#c00"}},
+            {"type": "bold", "attrs": {"carve": {"$depth": 0}}}
+        ]
+    }]}]});
+    assert_eq!(
+        save_source(&normalized_three, &options),
+        "*/[x]{.text-style color=#c00}/*\n"
     );
     for variant in 0..1000 {
         let marks = if variant % 2 == 0 {

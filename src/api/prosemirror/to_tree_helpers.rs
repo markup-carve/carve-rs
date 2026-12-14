@@ -385,7 +385,8 @@ fn effective_depths(marks: &[Node]) -> Vec<f64> {
         }
         let next = following[at];
         depths[at] = Some(match (left, next) {
-            (Some(l), Some(r)) => (l + r) / 2.0,
+            (Some(l), Some(r)) if l < r => (l + r) / 2.0,
+            (Some(l), Some(_)) => l + 0.5,
             (Some(l), None) => l + 0.5,
             (None, Some(r)) if r > 0.0 => r - 0.5,
             (None, Some(r)) => r + 0.5,
