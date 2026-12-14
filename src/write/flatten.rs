@@ -126,6 +126,16 @@ fn is_blank_out(node: &Out<'_>) -> bool {
     }
 }
 
+/// A break run before other caption content needs normalization before planning.
+fn has_leading_break_run(block: V<'_>) -> bool {
+    let inline = children(block);
+    let leading = inline
+        .iter()
+        .take_while(|node| is_break(Some(*node)))
+        .count();
+    leading > 0 && leading < inline.len()
+}
+
 /// Whether source can hold the blocks of the slot as they are. C2-B-146: a caption line needs content.
 fn is_spelled(slot: V<'_>) -> bool {
     let blocks = children(slot);
@@ -135,15 +145,10 @@ fn is_spelled(slot: V<'_>) -> bool {
     if is_table_cell(slot) {
         kind(block) == NodeKind::CellParagraph
     } else {
-        let inline = children(block);
-        let leading = inline
-            .iter()
-            .take_while(|node| is_break(Some(*node)))
-            .count();
         kind(block) == NodeKind::Paragraph
             && !has(block, "caption")
             && !children(block).iter().all(is_blank)
-            && !(leading > 0 && leading < inline.len())
+            && !has_leading_break_run(block)
     }
 }
 

@@ -3,7 +3,7 @@ use carve::api::{self, Carve, EncodeOptions, TreeReadOptions, WriteOptions};
 use carve::options::ParseOptions;
 use serde_json::{Value, json};
 
-fn tree(children: Vec<Value>) -> Value {
+fn tree(children: &[Value]) -> Value {
     json!({
         "type": "document", "astVersion": "3.0", "children": [{
             "type": "block_quote", "children": [{"type":"paragraph","children":[{"type":"text","value":"x"}]}],
@@ -12,7 +12,7 @@ fn tree(children: Vec<Value>) -> Value {
     })
 }
 
-fn write(children: Vec<Value>) -> (String, usize) {
+fn write(children: &[Value]) -> (String, usize) {
     let input = tree(children);
     write_value(&input)
 }
@@ -38,28 +38,28 @@ fn host_tree(source: &str) -> Value {
 #[test]
 fn caption_leading_break_cases() {
     assert_eq!(
-        write(vec![
+        write(&[
             json!({"type":"soft_break"}),
             json!({"type":"text","value":"*a* b"})
         ]),
         ("> x\n^ \\*a* b\n".into(), 1)
     );
     assert_eq!(
-        write(vec![
+        write(&[
             json!({"type":"soft_break"}),
             json!({"type":"text","value":"# x"})
         ]),
         ("> x\n^ \\# x\n".into(), 1)
     );
     assert_eq!(
-        write(vec![
+        write(&[
             json!({"type":"hard_break"}),
             json!({"type":"text","value":"a"})
         ]),
         ("> x\n^ \\\n  a\n".into(), 0)
     );
     assert_eq!(
-        write(vec![
+        write(&[
             json!({"type":"hard_break"}),
             json!({"type":"soft_break"}),
             json!({"type":"text","value":"a"})
