@@ -51,7 +51,7 @@ carve-rs 0.2.2 adds document paste adapters, import alignment options and tree e
 - Recognized fence line options become attributes during fix and import, including when a fence is repaired (#5964).
 - Leading empty blocks retain their source line, and writer code losses follow text and hard breaks (#5971, #5975).
 - Import and render diffs preserve the tracked source and host structure, including mapped mark identity and partial edits (#5977, #5982).
-- Inline parsing retains authored spans at the depth cap and settles notes next to capped images (#5978, #5979).
+- Inline parsing retains authored spans at the depth cap and settles notes next to capped images, including image rereads (#5978, #5979, #5983).
 - Each GFM table note label gets its own key, so repeated labels do not reuse another note's text (#5980).
 
 ## [0.2.1] - 2026-12-12
