@@ -323,6 +323,7 @@ const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
     ("ticket-carve-7508", "carve#7508"),
     ("ticket-carve-js-6556", "carve#7508"),
     ("test-gfm-c5325d1c32", "carve#7444"),
+    ("test-gfm-5882aeeb6c", "carve#7444"),
     ("ticket-carve-7444-taken", "carve#7444"),
     ("test-bbcode-ad97b70dc2", "carve#7833"),
     ("test-djot-a38e6e53f5", "carve#7930"),
