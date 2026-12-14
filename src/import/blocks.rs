@@ -114,8 +114,7 @@ impl Cx {
     fn is_raw(&self, id: Id) -> bool {
         self.dom.is_comment(id)
             || (self.dom.is_element(id)
-                && (attrs::treatment(&self.dom, id) == Treatment::Raw
-                    || is_raw_span(&self.dom, id)))
+                && attrs::treatment(&self.dom, id) == Treatment::Raw)
     }
 
     /// Exception C2-M-013: a run of only images, whitespace and comments,
