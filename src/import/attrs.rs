@@ -432,47 +432,10 @@ impl Cx {
                 };
                 self.ignored_carrier(id, &name, why);
             }
-            if !is_authored(&name, &value, omit) {
-                continue;
-            }
-            if mapped.is_some() && name == "align" {
-                if mapped.as_ref().is_some_and(|m| m.from_style) {
-                    self.report(
-                        id,
-                        Code::AttributeDropped,
-                        "An align attribute beside a text-align declaration dropped",
-                    );
-                }
-                continue;
-            }
-            if styled && name == "align" {
-                self.report(
-                    id,
-                    Code::AttributeDropped,
-                    "An align attribute beside a text-align declaration dropped",
-                );
-                continue;
-            }
-            if name == "style"
-                && let Some(mapping) = mapped.as_ref().filter(|m| m.from_style)
+            if let Some(entry) =
+                self.authored_entry(id, name, value, omit, styled, align_styled, mapped.as_ref())
             {
-                if let Some(rest) = mapping.rest_style.as_ref().filter(|rest| !rest.is_empty()) {
-                    entries.push((name, self.one_line(id, "style", rest.clone())));
-                }
-                continue;
-            }
-            let align = if name == "style" && align_styled {
-                align_style(Some(&value))
-            } else {
-                None
-            };
-            match align {
-                Some(a) => entries.push(("align".to_string(), a.to_string())),
-                None if name == "class" => entries.push((name, value)),
-                None => {
-                    let value = self.one_line(id, &name, value);
-                    entries.push((name, value));
-                }
+                entries.push(entry);
             }
         }
         let mut attrs = attrs_of(entries);
@@ -488,6 +451,59 @@ impl Cx {
                 .map(str::to_string),
             dir: direction_of(self.dom.attr(id, "dir")).map(str::to_string),
         }
+    }
+
+    fn authored_entry(
+        &mut self,
+        id: Id,
+        name: String,
+        value: String,
+        omit: &[&str],
+        styled: bool,
+        align_styled: bool,
+        mapped: Option<&super::alignment_classes::Mapping>,
+    ) -> Option<(String, String)> {
+        if !is_authored(&name, &value, omit) {
+            return None;
+        }
+        if name == "align" && mapped.is_some() {
+            if mapped.is_some_and(|m| m.from_style) {
+                self.report(
+                    id,
+                    Code::AttributeDropped,
+                    "An align attribute beside a text-align declaration dropped",
+                );
+            }
+            return None;
+        }
+        if styled && name == "align" {
+            self.report(
+                id,
+                Code::AttributeDropped,
+                "An align attribute beside a text-align declaration dropped",
+            );
+            return None;
+        }
+        if name == "style"
+            && let Some(mapping) = mapped.filter(|m| m.from_style)
+        {
+            return mapping
+                .rest_style
+                .as_ref()
+                .filter(|rest| !rest.is_empty())
+                .map(|rest| (name, self.one_line(id, "style", rest.clone())));
+        }
+        if name == "style"
+            && align_styled
+            && let Some(align) = align_style(Some(&value))
+        {
+            return Some(("align".to_string(), align.to_string()));
+        }
+        if name == "class" {
+            return Some((name, value));
+        }
+        let value = self.one_line(id, &name, value);
+        Some((name, value))
     }
 
     /// C2-M-052: an attribute block and a link tail stand on one line, so each line break in a value is read as a space.

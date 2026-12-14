@@ -269,21 +269,10 @@ impl ImportOptions {
     #[cfg(carve_internal)]
     fn read_json_field(&mut self, name: &str, value: &Value) -> Result<(), Error> {
         match name {
-            "from" => {
-                let format = value
-                    .as_str()
-                    .ok_or_else(|| Error::option(name, "not a string"))?;
-                self.from = ImportFormat::from_name(format)
-                    .ok_or_else(|| Error::option(name, format!("unknown value \"{format}\"")))?;
-            }
+            "from" | "adapter" => self.read_enum_field(name, value)?,
             "rawHtml" | "strictLosses" | "listTable" | "math" | "highlight" | "superscript"
             | "fencedDivs" | "attributes" | "inlineFootnotes" | "abbreviations" => {
-                let on = value
-                    .as_bool()
-                    .ok_or_else(|| Error::option(name, "not a boolean"))?;
-                if !self.dialect.set(name, on) {
-                    *self.switch(name) = on;
-                }
+                self.read_switch(name, value)?
             }
             "labels" => self.labels = Some(labels_from_json(value)?),
             "alignmentClasses" => {
@@ -291,13 +280,35 @@ impl ImportOptions {
             }
             "allowLosses" => self.allow_losses = super::super::options::loss_codes(value)?,
             "maxLosses" | "maxNodes" | "maxDepth" => self.read_count(name, value)?,
-            "adapter" => {
-                self.adapter = value
-                    .as_str()
-                    .and_then(|s: &str| s.parse::<ImportAdapter>().ok())
-                    .ok_or_else(|| Error::option(name, format!("unknown value {value}")))?;
-            }
             _ => return Err(Error::unknown_option(name, "unknown option")),
+        }
+        Ok(())
+    }
+
+    #[cfg(carve_internal)]
+    fn read_enum_field(&mut self, name: &str, value: &Value) -> Result<(), Error> {
+        if name == "from" {
+            let format = value
+                .as_str()
+                .ok_or_else(|| Error::option(name, "not a string"))?;
+            self.from = ImportFormat::from_name(format)
+                .ok_or_else(|| Error::option(name, format!("unknown value \"{format}\"")))?;
+        } else {
+            self.adapter = value
+                .as_str()
+                .and_then(|s| s.parse::<ImportAdapter>().ok())
+                .ok_or_else(|| Error::option(name, format!("unknown value {value}")))?;
+        }
+        Ok(())
+    }
+
+    #[cfg(carve_internal)]
+    fn read_switch(&mut self, name: &str, value: &Value) -> Result<(), Error> {
+        let on = value
+            .as_bool()
+            .ok_or_else(|| Error::option(name, "not a boolean"))?;
+        if !self.dialect.set(name, on) {
+            *self.switch(name) = on;
         }
         Ok(())
     }

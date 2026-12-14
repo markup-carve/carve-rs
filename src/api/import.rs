@@ -168,7 +168,11 @@ fn check_call(
     if let Some(labels) = &opts.labels {
         labels.check()?;
     }
-    opts.check_budget_format(format)
+    opts.check_budget_format(format)?;
+    if format != super::ImportFormat::Html && !opts.alignment_classes.is_empty() {
+        return Err(Error::option("alignmentClasses", "HTML only"));
+    }
+    Ok(())
 }
 
 /// `importDocument` (C2-M-001) on `Carve::default()`.
@@ -277,9 +281,6 @@ impl super::Carve {
         }
         if format == super::ImportFormat::Html {
             return self.import_html(input, opts, limits, opts.budget());
-        }
-        if !opts.alignment_classes.is_empty() {
-            return Err(Error::option("alignmentClasses", "HTML only"));
         }
         if opts.list_table {
             return Err(Error::option("listTable", "HTML only"));
