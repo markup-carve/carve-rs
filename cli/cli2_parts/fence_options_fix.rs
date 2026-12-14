@@ -27,33 +27,50 @@ pub(super) fn candidate(
         let break_text = source.get(prior_end..line_start)?;
         return Some(((prior_start, end), format!("{merged}{break_text}{opener}")));
     }
-    insert_attribute(
-        source, line_start, prior_end, prior, prefix, opener, end, &parts,
-    )
+    AttributeInsertion {
+        source,
+        line_start,
+        prior_end,
+        prior,
+        prefix,
+        opener,
+        end,
+        parts,
+    }
+    .build()
 }
 
-fn insert_attribute(
-    source: &str,
+struct AttributeInsertion<'a> {
+    source: &'a str,
     line_start: usize,
     prior_end: usize,
-    prior: &str,
-    prefix: &str,
-    opener: &str,
+    prior: &'a str,
+    prefix: &'a str,
+    opener: &'a str,
     end: usize,
-    parts: &[String],
-) -> Option<((usize, usize), String)> {
-    let br = line_break(source, end);
-    let separator = if prefix.is_empty() && !prior.is_empty() {
-        source.get(prior_end..line_start)?
-    } else {
-        ""
-    };
-    let continuation = list_continuation(prefix).unwrap_or_else(|| prefix.to_string());
-    let opener = format!("{continuation}{}", opener.get(prefix.len()..)?);
-    Some((
-        (line_start, end),
-        format!("{separator}{prefix}{{{}}}{br}{opener}", parts.join(" ")),
-    ))
+    parts: Vec<String>,
+}
+
+impl AttributeInsertion<'_> {
+    fn build(self) -> Option<((usize, usize), String)> {
+        let br = line_break(self.source, self.end);
+        let separator = if self.prefix.is_empty() && !self.prior.is_empty() {
+            self.source.get(self.prior_end..self.line_start)?
+        } else {
+            ""
+        };
+        let continuation =
+            list_continuation(self.prefix).unwrap_or_else(|| self.prefix.to_string());
+        let opener = format!("{continuation}{}", self.opener.get(self.prefix.len()..)?);
+        Some((
+            (self.line_start, self.end),
+            format!(
+                "{separator}{}{{{}}}{br}{opener}",
+                self.prefix,
+                self.parts.join(" ")
+            ),
+        ))
+    }
 }
 
 fn opener_prefix(before: &str) -> Option<&str> {
