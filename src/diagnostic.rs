@@ -86,6 +86,12 @@ impl Diagnostic {
                         m.3.get(n).or(m.3.first()).copied().unwrap_or(code),
                     )
                 });
+        // C2-T-049's bounded fix message is ahead of this engine's pinned data snapshot.
+        let template = if code == "fence-title-syntax" && n == 7 {
+            "These line options are not part of the code fence. Run lint --fix to move them to a preceding attribute line as .line-numbers, data-highlight and data-line-start where applicable; existing attribute keys win."
+        } else {
+            template
+        };
         Self {
             code,
             channel,

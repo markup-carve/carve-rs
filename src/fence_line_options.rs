@@ -58,18 +58,24 @@ impl LineOptions {
         Self::parse(&words).map(|options| (lang, options))
     }
 
-    pub(crate) fn attributes(&self, existing: &str) -> Vec<String> {
+    pub(crate) fn attributes(&self, existing: &crate::ast::owned::Attrs) -> Vec<String> {
         let mut parts = Vec::new();
-        if self.line_numbers && !existing.contains(".line-numbers") {
+        if self.line_numbers && !existing.classes.iter().any(|name| name == "line-numbers") {
             parts.push(".line-numbers".into());
         }
         if let Some(highlight) = &self.highlight
-            && !existing.contains("data-highlight=")
+            && !existing
+                .key_values
+                .iter()
+                .any(|(name, _)| name == "data-highlight")
         {
             parts.push(format!("data-highlight={highlight}"));
         }
         if let Some(start) = &self.start
-            && !existing.contains("data-line-start=")
+            && !existing
+                .key_values
+                .iter()
+                .any(|(name, _)| name == "data-line-start")
         {
             parts.push(format!("data-line-start={start}"));
         }
@@ -121,10 +127,14 @@ mod tests {
                     ":line-numbers=42",
                 ] {
                     for prefix in ["", "> ", "> > ", "  "] {
-                        for existing in ["", "{data-highlight=9}"] {
+                        for existing in [false, true] {
                             let info = format!("{lang} {range} {start}");
                             let (_, options) = LineOptions::from_info(&info).expect("recognized");
-                            assert!(!options.attributes(existing).is_empty(), "{prefix}{info}");
+                            let mut attrs = crate::ast::owned::Attrs::default();
+                            if existing {
+                                attrs.key_values.push(("data-highlight".into(), "9".into()));
+                            }
+                            assert!(!options.attributes(&attrs).is_empty(), "{prefix}{info}");
                             count += 1;
                         }
                     }

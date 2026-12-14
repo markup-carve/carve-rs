@@ -33,6 +33,18 @@ fn lint_fix_moves_options_and_keeps_list_and_existing_keys() {
             "- ```js {1}\n  a\n  ```\n",
             "- {data-highlight=1}\n  ```js\n  a\n  ```\n",
         ),
+        (
+            "- > ```js {1}\n  > a\n  > ```\n",
+            "- > {data-highlight=1}\n  > ```js\n  > a\n  > ```\n",
+        ),
+        (
+            "- {x=1}\n- ```js {1}\n  a\n  ```\n",
+            "- {x=1}\n- {data-highlight=1}\n  ```js\n  a\n  ```\n",
+        ),
+        (
+            "{.line-numbers-extra}\n```js showLineNumbers\na\n```\n",
+            "{.line-numbers-extra .line-numbers}\n```js\na\n```\n",
+        ),
     ];
     for (input, expected) in rows {
         let mut child = Command::new(env!("CARGO_BIN_EXE_carve"))
