@@ -3,9 +3,14 @@
 use super::dom::{Dom, Id, Kind, NodeData};
 use crate::api::ImportAdapter;
 use html5ever::LocalName;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-fn element(dom: &mut Dom, name: &str, attrs: Vec<(String, String)>, children: Vec<Id>) -> Id {
+pub(super) fn element(
+    dom: &mut Dom,
+    name: &str,
+    attrs: Vec<(String, String)>,
+    children: Vec<Id>,
+) -> Id {
     let id = dom.push(NodeData {
         kind: Kind::Element {
             name: LocalName::from(name),
@@ -25,23 +30,14 @@ fn element(dom: &mut Dom, name: &str, attrs: Vec<(String, String)>, children: Ve
     id
 }
 
-fn replace(dom: &mut Dom, parent: Id, children: Vec<Id>) {
+pub(super) fn replace(dom: &mut Dom, parent: Id, children: Vec<Id>) {
     for &child in &children {
         dom.set_parent(child, Some(parent));
     }
     dom.set_children(parent, children);
 }
 
-fn set_name(dom: &mut Dom, id: Id, name: &str) {
-    let Some(node) = dom.nodes.get_mut(id) else {
-        return;
-    };
-    if let Kind::Element { name: tag, .. } = &mut node.kind {
-        *tag = LocalName::from(name);
-    }
-}
-
-fn set_attrs(dom: &mut Dom, id: Id, attrs: Vec<(String, String)>) {
+pub(super) fn set_attrs(dom: &mut Dom, id: Id, attrs: Vec<(String, String)>) {
     let Some(node) = dom.nodes.get_mut(id) else {
         return;
     };
@@ -52,7 +48,7 @@ fn set_attrs(dom: &mut Dom, id: Id, attrs: Vec<(String, String)>) {
 
 // A CSS declaration ends only outside strings and parentheses. Clipboard styles
 // often contain data URLs with semicolons, so a plain split would corrupt them.
-fn declarations(style: &str) -> Vec<(String, String)> {
+pub(super) fn declarations(style: &str) -> Vec<(String, String)> {
     let mut parts = Vec::new();
     let mut start = 0;
     let mut depth = 0usize;
@@ -90,7 +86,7 @@ fn declarations(style: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-fn style(dom: &Dom, id: Id, key: &str) -> Option<String> {
+pub(super) fn style(dom: &Dom, id: Id, key: &str) -> Option<String> {
     declarations(dom.attr(id, "style").unwrap_or(""))
         .into_iter()
         .rev()
@@ -98,7 +94,7 @@ fn style(dom: &Dom, id: Id, key: &str) -> Option<String> {
         .map(|(_, v)| v)
 }
 
-fn css_text(parts: &[(String, String)]) -> String {
+pub(super) fn css_text(parts: &[(String, String)]) -> String {
     parts
         .iter()
         .map(|(key, value)| format!("{key}: {value}"))
@@ -106,147 +102,10 @@ fn css_text(parts: &[(String, String)]) -> String {
         .join("; ")
 }
 
-fn clean_style(dom: &mut Dom, id: Id, keep: impl Fn(&str) -> bool) {
-    let attrs = dom
-        .attrs(id)
-        .iter()
-        .flat_map(|(key, value)| {
-            if key != "style" {
-                return vec![(key.clone(), value.clone())];
-            }
-            let kept: Vec<_> = declarations(value)
-                .into_iter()
-                .filter(|(name, _)| keep(name))
-                .collect();
-            if kept.is_empty() {
-                Vec::new()
-            } else {
-                vec![(key.clone(), css_text(&kept))]
-            }
-        })
-        .collect();
-    set_attrs(dom, id, attrs);
-}
-
-fn is_normal(weight: &str) -> bool {
-    weight.eq_ignore_ascii_case("normal") || weight.parse::<u16>().is_ok_and(|value| value < 600)
-}
-
-fn is_bold(weight: &str) -> bool {
-    weight.eq_ignore_ascii_case("bold") || weight.parse::<u16>().is_ok_and(|value| value >= 600)
-}
-
-fn docs_span(dom: &mut Dom, id: Id, overrides: &mut HashSet<Id>) -> Vec<Id> {
-    let weight = style(dom, id, "font-weight").unwrap_or_default();
-    if is_normal(&weight) {
-        overrides.insert(id);
-    }
-    let bold = is_bold(&weight);
-    let italic = style(dom, id, "font-style").is_some_and(|s| s.eq_ignore_ascii_case("italic"));
-    if !bold && !italic {
-        return vec![id];
-    }
-    clean_style(dom, id, |name| {
-        name != "font-weight" && name != "font-style"
-    });
-    if bold
-        && dom
-            .children(id)
-            .iter()
-            .any(|&child| normal_weight_child(dom, child, overrides))
-    {
-        return split_bold(dom, id, italic, overrides);
-    }
-    set_name(dom, id, if bold { "strong" } else { "em" });
-    if bold && italic {
-        let children = dom.children(id).to_vec();
-        let em = element(dom, "em", Vec::new(), children);
-        replace(dom, id, vec![em]);
-    }
-    vec![id]
-}
-
-fn normal_weight_child(dom: &Dom, id: Id, overrides: &HashSet<Id>) -> bool {
-    overrides.contains(&id)
-        || dom.is(id, "span") && style(dom, id, "font-weight").is_some_and(|s| is_normal(&s))
-}
-
-struct BoldSplit {
-    output: Vec<Id>,
-    pending: Vec<Id>,
-    italic: bool,
-}
-
-impl BoldSplit {
-    fn flush(&mut self, dom: &mut Dom) {
-        if self.pending.is_empty() {
-            return;
-        }
-        let children = std::mem::take(&mut self.pending);
-        let inner = if self.italic {
-            vec![element(dom, "em", Vec::new(), children)]
-        } else {
-            children
-        };
-        self.output.push(element(dom, "strong", Vec::new(), inner));
-    }
-}
-
-fn split_bold(dom: &mut Dom, id: Id, italic: bool, overrides: &HashSet<Id>) -> Vec<Id> {
-    let mut split = BoldSplit {
-        output: Vec::new(),
-        pending: Vec::new(),
-        italic,
-    };
-    for child in dom.children(id).to_vec() {
-        if !normal_weight_child(dom, child, overrides) {
-            split.pending.push(child);
-            continue;
-        }
-        split.flush(dom);
-        clean_style(dom, child, |name| name != "font-weight");
-        if dom.is(child, "span") && dom.attrs(child).is_empty() {
-            split.output.extend(dom.children(child).iter().copied());
-        } else {
-            split.output.push(child);
-        }
-    }
-    split.flush(dom);
-    if dom.attrs(id).is_empty() {
-        split.output
-    } else {
-        replace(dom, id, split.output);
-        vec![id]
-    }
-}
-
-fn visit_docs(dom: &mut Dom, parent: Id, overrides: &mut HashSet<Id>) {
-    let mut output = Vec::new();
-    for child in dom.children(parent).to_vec() {
-        if !dom.is_element(child) {
-            output.push(child);
-            continue;
-        }
-        visit_docs(dom, child, overrides);
-        let wrapper = dom.is(child, "b")
-            && dom
-                .attr(child, "id")
-                .is_some_and(|id| id.starts_with("docs-internal-guid-"));
-        if wrapper {
-            output.extend(dom.children(child).iter().copied());
-        } else if dom.is(child, "span") {
-            output.extend(docs_span(dom, child, overrides));
-        } else {
-            output.push(child);
-        }
-    }
-    replace(dom, parent, output);
-}
-
 pub(crate) fn normalize(dom: &mut Dom, adapter: ImportAdapter, raw_html: bool) {
     match adapter {
         ImportAdapter::Word => word(dom, raw_html),
-        ImportAdapter::GoogleDocs => visit_docs(dom, dom.root, &mut HashSet::new()),
+        ImportAdapter::GoogleDocs => super::docs_paste::normalize(dom),
         _ => {}
     }
 }
