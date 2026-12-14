@@ -341,30 +341,48 @@ pub(super) fn authored_definition_labels<'a>(
     root: &'a comrak::nodes::AstNode<'a>,
 ) -> Vec<(usize, usize)> {
     use comrak::nodes::NodeValue;
+    let lines: Vec<&str> = read.lines().collect();
     let mut text = std::collections::HashSet::new();
+    let mut notes = Vec::new();
     for node in root.descendants() {
         let data = node.data.borrow();
-        let pos = data.sourcepos;
+        let (start, end) = (data.sourcepos.start.line, data.sourcepos.end.line);
         match data.value {
             NodeValue::CodeBlock(_) | NodeValue::HtmlBlock(_) | NodeValue::TableRow(_) => {
-                text.extend(pos.start.line..=pos.end.line);
+                text.extend(start..=end);
             }
-            NodeValue::Paragraph
-                if node
+            NodeValue::Paragraph => {
+                let in_list = node
                     .ancestors()
-                    .any(|n| matches!(n.data.borrow().value, NodeValue::List(_))) =>
-            {
-                text.extend(pos.start.line..=pos.end.line);
+                    .any(|n| matches!(n.data.borrow().value, NodeValue::List(_)));
+                text.extend((start..=end).filter(|at| {
+                    in_list || lines.get(at - 1).is_some_and(|line| indented_text(line))
+                }));
             }
+            NodeValue::FootnoteDefinition(_) => notes.push(start),
             _ => {}
         }
     }
-    for node in root.descendants() {
-        if matches!(node.data.borrow().value, NodeValue::FootnoteDefinition(_)) {
-            text.remove(&node.data.borrow().sourcepos.start.line);
-        }
+    for line in &notes {
+        text.remove(line);
     }
     definition_labels_off(read, &text, super::super::gfm::spaced_note_label)
+}
+
+/// Whether the content of a quoted or plain line stands four columns in, where
+/// no block starts.
+fn indented_text(line: &str) -> bool {
+    let mut rest = line;
+    loop {
+        let content = rest.trim_start_matches(' ');
+        if rest.len() - content.len() > 3 || content.starts_with('\t') {
+            return true;
+        }
+        let Some(quoted) = content.strip_prefix('>') else {
+            return false;
+        };
+        rest = quoted.strip_prefix(' ').unwrap_or(quoted);
+    }
 }
 
 /// The labels of the definitions on the lines of `read` outside `text`.

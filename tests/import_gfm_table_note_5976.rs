@@ -74,6 +74,14 @@ fn an_item_paragraph_that_looks_like_a_definition_stays_text() -> Outcome {
 }
 
 #[test]
+fn an_indented_paragraph_line_is_no_definition() -> Outcome {
+    let input = "Para\n    [^l b|c]: fake\n\n| T[^l b\\|c] |\n|---|\n\n[^l b\\|c]: Real.\n";
+    let expected = "Para\n\\[^l b|c]: fake\n\n|= T[^l b\\|c] |\n\n[^l b\\|c]: Real.\n";
+    assert_eq!(gfm(input)?, expected);
+    Ok(())
+}
+
+#[test]
 fn a_call_is_assessed_under_its_imported_label() -> Outcome {
     let input = "[x](javascript:1)\n\n[^l b|b]: Note.\n\n| T[^l b\\|b] |\n|---|\n";
     let options = ImportOptions::new(ImportFormat::Gfm);

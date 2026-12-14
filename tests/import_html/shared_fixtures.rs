@@ -322,6 +322,10 @@ fn shared_html_import_cases() {
 const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
     ("ticket-carve-7508", "carve#7508"),
     ("ticket-carve-js-6556", "carve#7508"),
+    ("test-gfm-150963ae40", "carve-rs#5976"),
+    ("test-gfm-b3b3811d5e", "carve-rs#5976"),
+    ("test-gfm-d254599206", "carve-rs#5976"),
+    ("test-gfm-d2d2c96def", "carve-rs#5976"),
     ("test-gfm-c5325d1c32", "carve#7444"),
     ("test-gfm-5882aeeb6c", "carve#7444"),
     ("ticket-carve-7444-taken", "carve#7444"),

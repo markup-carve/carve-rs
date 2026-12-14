@@ -93,15 +93,12 @@ impl Placeholders {
             let found = part.split_once('x').and_then(|(number, rest)| {
                 Some((self.held.get(number.parse::<usize>().ok()?)?, rest))
             });
-            match found {
-                Some((held, rest)) => {
-                    out.push_str(&back(held));
-                    out.push_str(rest);
-                }
-                None => {
-                    out.push_str(&self.prefix);
-                    out.push_str(part);
-                }
+            if let Some((held, rest)) = found {
+                out.push_str(&back(held));
+                out.push_str(rest);
+            } else {
+                out.push_str(&self.prefix);
+                out.push_str(part);
             }
         }
         Some(out)
@@ -308,7 +305,11 @@ impl<'s> Labels<'s> {
         [encoded.clone(), authored.replace('|', "\\|")]
             .into_iter()
             .find(free)
-            .or_else(|| (2..).map(|n| format!("{encoded}-{n}")).find(free))
+            .or_else(|| {
+                (2..=self.first.len() + 2)
+                    .map(|n| format!("{encoded}-{n}"))
+                    .find(free)
+            })
             .unwrap_or(encoded)
     }
 }
