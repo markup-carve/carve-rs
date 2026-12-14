@@ -45,6 +45,34 @@ fn lint_fix_moves_options_and_keeps_list_and_existing_keys() {
             "{.line-numbers-extra}\n```js showLineNumbers\na\n```\n",
             "{.line-numbers-extra .line-numbers}\n```js\na\n```\n",
         ),
+        (
+            "text\n```js {1}\na\n```\n",
+            "text\n\n{data-highlight=1}\n```js\na\n```\n",
+        ),
+        (
+            "text\n{x=1}\n```js {1}\na\n```\n",
+            "text\n{x=1}\n\n{data-highlight=1}\n```js\na\n```\n",
+        ),
+        (
+            "- {data-highlight=9}\n  ```js {1}\n  a\n  ```\n",
+            "- {data-highlight=9}\n  ```js\n  a\n  ```\n",
+        ),
+        (
+            "a. ```js {1}\n   a\n   ```\n",
+            "a. {data-highlight=1}\n   ```js\n   a\n   ```\n",
+        ),
+        (
+            "```js \"title\" {1}\na\n```\n",
+            "{data-highlight=1}\n```js \"title\"\na\n```\n",
+        ),
+        (
+            "```js [label] {1}\na\n```\n",
+            "{data-highlight=1}\n```js [label]\na\n```\n",
+        ),
+        (
+            "```js\t{1}\na\n```\n",
+            "{data-highlight=1}\n```js\na\n```\n",
+        ),
     ];
     for (input, expected) in rows {
         let mut child = Command::new(env!("CARGO_BIN_EXE_carve"))

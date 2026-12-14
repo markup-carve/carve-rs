@@ -58,6 +58,7 @@ impl LineOptions {
         Self::parse(&words).map(|options| (lang, options))
     }
 
+    #[cfg(feature = "fs")]
     pub(crate) fn attributes(&self, existing: &crate::ast::owned::Attrs) -> Vec<String> {
         let mut parts = Vec::new();
         if self.line_numbers && !existing.classes.iter().any(|name| name == "line-numbers") {
