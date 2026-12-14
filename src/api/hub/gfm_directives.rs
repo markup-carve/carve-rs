@@ -150,7 +150,7 @@ fn named_opener(line: &str) -> bool {
         .split_once(['{', '['])
         .map_or(info, |(name, _)| name)
         .trim_end_matches([' ', '\t']);
-    valid_name(name) && opening_tag(info, &TitleNotes::disabled(), &HashMap::new(), false).is_some()
+    valid_name(name) && opening_tag(info, &TitleNotes::disabled(), &HashMap::new()).is_some()
 }
 
 fn content_line(mut line: &str) -> &str {
@@ -350,14 +350,13 @@ fn directive_opening(
         .filter(|line| line.starts_with(":::"))
         .map(|line| line.trim_start_matches(':'))
         .filter(|raw| raw.contains('\\'));
-    opening_tag(raw.unwrap_or(&directive.info), notes, links, raw.is_some())
+    opening_tag(raw.unwrap_or(&directive.info), notes, links)
 }
 
 fn opening_tag(
     info: &str,
     notes: &TitleNotes<'_>,
     links: &HashMap<String, TitleLink>,
-    raw_info: bool,
 ) -> Option<(String, &'static str)> {
     let (name, attrs) = match info.split_once('{') {
         Some((name, attrs)) => (name.trim(), attrs.strip_suffix('}')?),
@@ -396,19 +395,14 @@ fn opening_tag(
     html.push('>');
     if let Some(title) = title {
         html.push_str("<p class=\"admonition-title\">");
-        html.push_str(&title_html(title, notes, links, raw_info));
+        html.push_str(&title_html(title, notes, links));
         html.push_str("</p>");
     }
     Some((html, if admonition { "</aside>" } else { "</div>" }))
 }
 
 /// A GFM note called in a directive title uses the same HTML carrier as a note called in its body.
-fn title_html(
-    title: &str,
-    notes: &TitleNotes<'_>,
-    links: &HashMap<String, TitleLink>,
-    raw_info: bool,
-) -> String {
+fn title_html(title: &str, notes: &TitleNotes<'_>, links: &HashMap<String, TitleLink>) -> String {
     let mut html = String::new();
     let mut copied = 0;
     let mut search = 0;
@@ -444,23 +438,33 @@ fn title_html(
             continue;
         }
         let prefix = &title[copied..open];
-        let prefix = if raw_info {
-            super::super::gfm::unescape(prefix)
-        } else {
-            prefix.to_owned()
-        };
-        html.push_str(&super::escape(&prefix));
+        html.push_str(&title_fragment(prefix, links));
         append_title_reference(&mut html, defined, link, label);
         copied = close + 1;
     }
     let tail = &title[copied..];
-    let tail = if raw_info {
-        super::super::gfm::unescape(tail)
-    } else {
-        tail.to_owned()
-    };
-    html.push_str(&super::escape(&tail));
+    html.push_str(&title_fragment(tail, links));
     html
+}
+
+/// Parse ordinary Markdown in a directive title with the document's reference definitions.
+fn title_fragment(text: &str, links: &HashMap<String, TitleLink>) -> String {
+    if !text.contains(['[', '`', '&', '*', '_', '~']) {
+        return super::escape(text);
+    }
+    let mut source = text.to_owned();
+    for (key, link) in links {
+        source.push_str("\n\n[");
+        source.push_str(key);
+        source.push_str("]: <");
+        source.push_str(&link.href);
+        source.push('>');
+    }
+    let rendered = comrak::markdown_to_html(&source, &comrak::Options::default());
+    rendered
+        .strip_prefix("<p>")
+        .and_then(|body| body.split_once("</p>"))
+        .map_or_else(|| super::escape(text), |(body, _)| body.to_owned())
 }
 
 fn unescaped_close(text: &str) -> Option<usize> {
