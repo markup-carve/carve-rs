@@ -82414,13 +82414,13 @@
    "C2-M-040",
    "C2-M-055"
   ],
-  "why": "C2-M-040: these spellings are compared exactly, not read as declarations as C2-M-041 reads a `<col>`. C2-M-055: A `style` is a key with its value as written, except the exact declarations of C2-M-040 and C2-M-075 and the `style` of a `<col>`, whose declarations C2-M-041 reads.",
-  "summary": "a cell style that is no exact alignment spelling stays a style key and gives no alignment",
+  "why": "C2-M-040: The `style` is read as declarations as C2-M-041 reads the `style` of a `<col>`, and on each axis the declaration that applies is the last one marked important, or else the last one. It gives the axis where its value, compared without ASCII case, is `left`, `right` or `center` for `text-align`, and `top`, `middle`, `bottom` or `baseline` for `vertical-align`. C2-M-040: Every declaration of a property that gives its axis is taken out of the `style`, and nothing is reported for it. The declarations left, each without leading and trailing ASCII whitespace and in their order, joined by `; `, are the cell's `style` key; a cell with none left has no `style`.",
+  "summary": "the unspaced markdown-it spelling of a cell alignment gives the alignment and leaves no style (carve#8195)",
   "kind": "import",
   "html": "<table><tr><td style=\"text-align:right\">a</td></tr></table>",
   "options": {},
   "expected": {
-   "carve": "|{style=text-align:right} a |\n",
+   "carve": "{aligns=right}\n| a |\n",
    "diagnostics": [],
    "diagnosticsComplete": true
   },
@@ -126238,13 +126238,14 @@
  {
   "id": "CC-3444",
   "clauses": [
-   "C2-W-164"
+   "C2-W-164",
+   "C2-N-003",
+   "C2-N-085"
   ],
-  "why": "C2-W-164: A lint call lists the entries of its record in source order, so every engine gives them in one sequence. ... Entries with the same key are ordered by code, in code-point order, then by the end of their range, the earlier first.",
-  "summary": "lint entries come in source order, and two entries at one offset in code order (carve#7897)",
+  "why": "C2-W-164: A lint call lists the entries of its record in source order, so every engine gives them in one sequence. ... Entries with the same key are ordered by code, in code-point order, then by the end of their range, the earlier first. C2-N-003: A library call that gives no resolver expands nothing: every include stays unexpanded and is reported with `include-no-resolver` (C2-N-061). C2-N-085: Without one it reads no include target, and each include reports `include-no-resolver` as in any parse.",
+  "summary": "lint entries come in source order, and an include with no resolver reports include-no-resolver at the shared offset (carve#7897, carve#8121)",
   "kind": "lint",
   "input": "::: note Title\nbody\n:::\n\n{#x}\n{{ missing.txt }}\n",
-  "files": {},
   "options": {},
   "expected": {
    "diagnostics": [
@@ -126263,7 +126264,7 @@
      "severity": "warning"
     },
     {
-     "code": "include-not-found",
+     "code": "include-no-resolver",
      "line": 5,
      "column": 1,
      "channel": "parse",
@@ -136784,6 +136785,873 @@
     ]
    },
    "from": []
+  },
+  {
+   "id": "CC-3573",
+   "clauses": ["C2-M-081"],
+   "why": "C2-M-081: An element the HTML parser inserts without a tag of its own starts at the token that caused its insertion and ends where that element ends.",
+   "summary": "an implied head starts at the title token that inserted it",
+   "kind": "import",
+   "html": "<html><title onclick=x>",
+   "options": {},
+   "expected": {
+    "diagnostics": [{
+     "code": "import-element-dropped",
+     "channel": "render-loss",
+     "severity": "warning",
+     "foreignType": "head",
+     "range": {"startOffset": 6, "endOffset": 23}
+    }],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8083",
+   "clauses": [
+    "C2-I-036",
+    "C2-W-107"
+   ],
+   "why": "C2-W-107: Lint does not search the body of a comment block ... an attribute key or value ... unless the row expressly names that place. C2-I-036: A valid attribute block attaches when it is glued to the end of a formed host, and is literal text otherwise.",
+   "summary": "formed attribute value bracket cannot open a later text pair",
+   "kind": "lint",
+   "input": "*x*{title=\"[\"} ]{#?}\n",
+   "options": {},
+   "expected": {
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8084",
+   "clauses": [
+    "C2-I-040",
+    "C2-W-107"
+   ],
+   "why": "C2-I-040: The block with no part, `{}` or braces around spaces, is valid only in the glued run after a bracket pair C2-W-107: Lint does not search the body of a comment block ... an attribute key or value ... unless the row expressly names that place.",
+   "summary": "span value bracket remains opaque through a glued empty block",
+   "kind": "lint",
+   "input": "[x]{title=\"[\"}{} ]{#?}\n",
+   "options": {},
+   "expected": {
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+{
+  "id": "CC-8085",
+  "clauses": [
+    "C2-W-016",
+    "C2-W-117"
+  ],
+  "why": "C2-W-016: Where that line would open a block (C2-B-014 to C2-B-019), or would be a comment-only line because it starts with `%%` after its spaces and tabs (C2-B-137, C2-B-138), no spelling keeps the value, and the writer refuses it with `field-unspellable`. C2-W-117: the writer writes the nearest form it can spell, or leaves the node or field out, and reports the loss",
+  "summary": "a code span with a line break before an ordered marker keeps the list and code node (carve#7991)",
+  "kind": "write",
+  "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+      {
+        "type": "list",
+        "marker": {
+          "kind": "bullet",
+          "char": "-"
+        },
+        "spacing": "tight",
+        "children": [
+          {
+            "type": "list_item",
+            "children": [
+              {
+                "type": "paragraph",
+                "children": [
+                  {
+                    "type": "text",
+                    "value": "a"
+                  },
+                  {
+                    "type": "soft_break"
+                  },
+                  {
+                    "type": "text",
+                    "value": "1. "
+                  },
+                  {
+                    "type": "code",
+                    "value": "\n1. "
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "options": {},
+  "expected": {
+    "carve": "- a\n  1\\. ` 1. `\n",
+    "diagnostics": [
+      {
+        "code": "field-unspellable",
+        "path": "/children/0/children/0/children/0/children/3/value",
+        "channel": "render-loss",
+        "severity": "warning"
+      }
+    ],
+    "diagnosticsComplete": true
+  },
+  "from": []
+},
+{
+  "id": "CC-8086",
+  "clauses": [
+    "C2-I-115"
+  ],
+  "why": "C2-I-115: A shaft of one character is too short: `->`, `<-`, `=>`, `<->` and `<=>` are text, and `<=` is the comparison sign of C2-I-117 only where it stands alone, so `<=>` holds none.",
+  "summary": "the two-character forms `->`, `<-` and `=>` stay text (carve#8096)",
+  "kind": "render",
+  "input": "a -> b, a <- b, a => b\n",
+  "options": {},
+  "expected": {
+    "html": "<p>a -&gt; b, a &lt;- b, a =&gt; b</p>"
+  },
+  "from": []
+},
+{
+  "id": "CC-8087",
+  "clauses": [
+    "C2-W-078",
+    "C2-I-115"
+  ],
+  "why": "C2-W-078: A smart-punctuation node is written as its `source` (C2-A-098). Every arrow is thus written as typed (C2-I-115): `fmt` writes `a --> b <==> c ---> d` unchanged. C2-I-115: A shaft of one character is too short: `->`, `<-`, `=>`, `<->` and `<=>` are text, and `<=` is the comparison sign of C2-I-117 only where it stands alone, so `<=>` holds none.",
+  "summary": "the two-character forms `->`, `<-` and `=>` stay text, and fmt writes it as typed (carve#8096)",
+  "kind": "format",
+  "input": "a -> b, a <- b, a => b\n",
+  "options": {},
+  "expected": {
+    "carve": "a -> b, a <- b, a => b\n"
+  },
+  "from": []
+},
+{
+  "id": "CC-8088",
+  "clauses": [
+    "C2-I-115"
+  ],
+  "why": "C2-I-115: A shaft of one character is too short: `->`, `<-`, `=>`, `<->` and `<=>` are text, and `<=` is the comparison sign of C2-I-117 only where it stands alone, so `<=>` holds none.",
+  "summary": "`<=` stays the comparison sign (carve#8096)",
+  "kind": "render",
+  "input": "a <= b\n",
+  "options": {},
+  "expected": {
+    "html": "<p>a ≤ b</p>"
+  },
+  "from": []
+},
+{
+  "id": "CC-8089",
+  "clauses": [
+    "C2-W-078",
+    "C2-I-115"
+  ],
+  "why": "C2-W-078: A smart-punctuation node is written as its `source` (C2-A-098). Every arrow is thus written as typed (C2-I-115): `fmt` writes `a --> b <==> c ---> d` unchanged. C2-I-115: A shaft of one character is too short: `->`, `<-`, `=>`, `<->` and `<=>` are text, and `<=` is the comparison sign of C2-I-117 only where it stands alone, so `<=>` holds none.",
+  "summary": "`<=` stays the comparison sign, and fmt writes it as typed (carve#8096)",
+  "kind": "format",
+  "input": "a <= b\n",
+  "options": {},
+  "expected": {
+    "carve": "a <= b\n"
+  },
+  "from": []
+},
+{
+  "id": "CC-8090",
+  "clauses": [
+    "C2-I-115"
+  ],
+  "why": "C2-I-115: Twelve runs become arrows, each with its own glyph: `-->` gives `→`, `<--` gives `←`, `<-->` gives `↔`, `==>` gives `⇒`, `<==` gives `⇐` and `<==>` gives `⇔`; the long arrows `--->`, `<---`, `<--->`, `===>`, `<===` and `<===>` give `⟶`, `⟵`, `⟷`, `⟹`, `⟸` and `⟺`. ... A run of four or more hyphens or equals signs with `<` before it or `>` after it is text, angle brackets included: `a ----> b` and `a <==== b` hold no arrow, no sign and no dash.",
+  "summary": "a hyphen run with `>` after it: two hyphens give `→`, three `⟶`, four are text (carve#8096)",
+  "kind": "render",
+  "input": "a --> b, a ---> b, a ----> b\n",
+  "options": {},
+  "expected": {
+    "html": "<p>a → b, a ⟶ b, a ----&gt; b</p>"
+  },
+  "from": []
+},
+{
+  "id": "CC-8091",
+  "clauses": [
+    "C2-W-078",
+    "C2-I-115"
+  ],
+  "why": "C2-W-078: A smart-punctuation node is written as its `source` (C2-A-098). Every arrow is thus written as typed (C2-I-115): `fmt` writes `a --> b <==> c ---> d` unchanged. C2-I-115: Twelve runs become arrows, each with its own glyph: `-->` gives `→`, `<--` gives `←`, `<-->` gives `↔`, `==>` gives `⇒`, `<==` gives `⇐` and `<==>` gives `⇔`; the long arrows `--->`, `<---`, `<--->`, `===>`, `<===` and `<===>` give `⟶`, `⟵`, `⟷`, `⟹`, `⟸` and `⟺`. ... A run of four or more hyphens or equals signs with `<` before it or `>` after it is text, angle brackets included: `a ----> b` and `a <==== b` hold no arrow, no sign and no dash.",
+  "summary": "a hyphen run with `>` after it: two hyphens give `→`, three `⟶`, four are text, and fmt writes it as typed (carve#8096)",
+  "kind": "format",
+  "input": "a --> b, a ---> b, a ----> b\n",
+  "options": {},
+  "expected": {
+    "carve": "a --> b, a ---> b, a ----> b\n"
+  },
+  "from": []
+},
+{
+  "id": "CC-8092",
+  "clauses": [
+    "C2-I-115"
+  ],
+  "why": "C2-I-115: Twelve runs become arrows, each with its own glyph: `-->` gives `→`, `<--` gives `←`, `<-->` gives `↔`, `==>` gives `⇒`, `<==` gives `⇐` and `<==>` gives `⇔`; the long arrows `--->`, `<---`, `<--->`, `===>`, `<===` and `<===>` give `⟶`, `⟵`, `⟷`, `⟹`, `⟸` and `⟺`. ... A run of four or more hyphens or equals signs with `<` before it or `>` after it is text, angle brackets included: `a ----> b` and `a <==== b` hold no arrow, no sign and no dash.",
+  "summary": "a hyphen run with `<` before it: two hyphens give `←`, three `⟵`, four are text (carve#8096)",
+  "kind": "render",
+  "input": "a <-- b, a <--- b, a <---- b\n",
+  "options": {},
+  "expected": {
+    "html": "<p>a ← b, a ⟵ b, a &lt;---- b</p>"
+  },
+  "from": []
+},
+{
+  "id": "CC-8093",
+  "clauses": [
+    "C2-W-078",
+    "C2-I-115"
+  ],
+  "why": "C2-W-078: A smart-punctuation node is written as its `source` (C2-A-098). Every arrow is thus written as typed (C2-I-115): `fmt` writes `a --> b <==> c ---> d` unchanged. C2-I-115: Twelve runs become arrows, each with its own glyph: `-->` gives `→`, `<--` gives `←`, `<-->` gives `↔`, `==>` gives `⇒`, `<==` gives `⇐` and `<==>` gives `⇔`; the long arrows `--->`, `<---`, `<--->`, `===>`, `<===` and `<===>` give `⟶`, `⟵`, `⟷`, `⟹`, `⟸` and `⟺`. ... A run of four or more hyphens or equals signs with `<` before it or `>` after it is text, angle brackets included: `a ----> b` and `a <==== b` hold no arrow, no sign and no dash.",
+  "summary": "a hyphen run with `<` before it: two hyphens give `←`, three `⟵`, four are text, and fmt writes it as typed (carve#8096)",
+  "kind": "format",
+  "input": "a <-- b, a <--- b, a <---- b\n",
+  "options": {},
+  "expected": {
+    "carve": "a <-- b, a <--- b, a <---- b\n"
+  },
+  "from": []
+},
+{
+  "id": "CC-8094",
+  "clauses": [
+    "C2-I-115"
+  ],
+  "why": "C2-I-115: Twelve runs become arrows, each with its own glyph: `-->` gives `→`, `<--` gives `←`, `<-->` gives `↔`, `==>` gives `⇒`, `<==` gives `⇐` and `<==>` gives `⇔`; the long arrows `--->`, `<---`, `<--->`, `===>`, `<===` and `<===>` give `⟶`, `⟵`, `⟷`, `⟹`, `⟸` and `⟺`. ... A run of four or more hyphens or equals signs with `<` before it or `>` after it is text, angle brackets included: `a ----> b` and `a <==== b` hold no arrow, no sign and no dash. A shaft of one character is too short: `->`, `<-`, `=>`, `<->` and `<=>` are text, and `<=` is the comparison sign of C2-I-117 only where it stands alone, so `<=>` holds none.",
+  "summary": "a hyphen run between `<` and `>`: one hyphen is text, two give `↔`, three `⟷`, four are text (carve#8096)",
+  "kind": "render",
+  "input": "a <-> b, a <--> b, a <---> b, a <----> b\n",
+  "options": {},
+  "expected": {
+    "html": "<p>a &lt;-&gt; b, a ↔ b, a ⟷ b, a &lt;----&gt; b</p>"
+  },
+  "from": []
+},
+{
+  "id": "CC-8095",
+  "clauses": [
+    "C2-W-078",
+    "C2-I-115"
+  ],
+  "why": "C2-W-078: A smart-punctuation node is written as its `source` (C2-A-098). Every arrow is thus written as typed (C2-I-115): `fmt` writes `a --> b <==> c ---> d` unchanged. C2-I-115: Twelve runs become arrows, each with its own glyph: `-->` gives `→`, `<--` gives `←`, `<-->` gives `↔`, `==>` gives `⇒`, `<==` gives `⇐` and `<==>` gives `⇔`; the long arrows `--->`, `<---`, `<--->`, `===>`, `<===` and `<===>` give `⟶`, `⟵`, `⟷`, `⟹`, `⟸` and `⟺`. ... A run of four or more hyphens or equals signs with `<` before it or `>` after it is text, angle brackets included: `a ----> b` and `a <==== b` hold no arrow, no sign and no dash. A shaft of one character is too short: `->`, `<-`, `=>`, `<->` and `<=>` are text, and `<=` is the comparison sign of C2-I-117 only where it stands alone, so `<=>` holds none.",
+  "summary": "a hyphen run between `<` and `>`: one hyphen is text, two give `↔`, three `⟷`, four are text, and fmt writes it as typed (carve#8096)",
+  "kind": "format",
+  "input": "a <-> b, a <--> b, a <---> b, a <----> b\n",
+  "options": {},
+  "expected": {
+    "carve": "a <-> b, a <--> b, a <---> b, a <----> b\n"
+  },
+  "from": []
+},
+{
+  "id": "CC-8096",
+  "clauses": [
+    "C2-I-115"
+  ],
+  "why": "C2-I-115: Twelve runs become arrows, each with its own glyph: `-->` gives `→`, `<--` gives `←`, `<-->` gives `↔`, `==>` gives `⇒`, `<==` gives `⇐` and `<==>` gives `⇔`; the long arrows `--->`, `<---`, `<--->`, `===>`, `<===` and `<===>` give `⟶`, `⟵`, `⟷`, `⟹`, `⟸` and `⟺`. ... A run of four or more hyphens or equals signs with `<` before it or `>` after it is text, angle brackets included: `a ----> b` and `a <==== b` hold no arrow, no sign and no dash.",
+  "summary": "an equals run with `>` after it: two give `⇒`, three `⟹`, four are text (carve#8096)",
+  "kind": "render",
+  "input": "a ==> b, a ===> b, a ====> b\n",
+  "options": {},
+  "expected": {
+    "html": "<p>a ⇒ b, a ⟹ b, a ====&gt; b</p>"
+  },
+  "from": []
+},
+{
+  "id": "CC-8097",
+  "clauses": [
+    "C2-W-078",
+    "C2-I-115"
+  ],
+  "why": "C2-W-078: A smart-punctuation node is written as its `source` (C2-A-098). Every arrow is thus written as typed (C2-I-115): `fmt` writes `a --> b <==> c ---> d` unchanged. C2-I-115: Twelve runs become arrows, each with its own glyph: `-->` gives `→`, `<--` gives `←`, `<-->` gives `↔`, `==>` gives `⇒`, `<==` gives `⇐` and `<==>` gives `⇔`; the long arrows `--->`, `<---`, `<--->`, `===>`, `<===` and `<===>` give `⟶`, `⟵`, `⟷`, `⟹`, `⟸` and `⟺`. ... A run of four or more hyphens or equals signs with `<` before it or `>` after it is text, angle brackets included: `a ----> b` and `a <==== b` hold no arrow, no sign and no dash.",
+  "summary": "an equals run with `>` after it: two give `⇒`, three `⟹`, four are text, and fmt writes it as typed (carve#8096)",
+  "kind": "format",
+  "input": "a ==> b, a ===> b, a ====> b\n",
+  "options": {},
+  "expected": {
+    "carve": "a ==> b, a ===> b, a ====> b\n"
+  },
+  "from": []
+},
+{
+  "id": "CC-8098",
+  "clauses": [
+    "C2-I-115"
+  ],
+  "why": "C2-I-115: Twelve runs become arrows, each with its own glyph: `-->` gives `→`, `<--` gives `←`, `<-->` gives `↔`, `==>` gives `⇒`, `<==` gives `⇐` and `<==>` gives `⇔`; the long arrows `--->`, `<---`, `<--->`, `===>`, `<===` and `<===>` give `⟶`, `⟵`, `⟷`, `⟹`, `⟸` and `⟺`. ... A run of four or more hyphens or equals signs with `<` before it or `>` after it is text, angle brackets included: `a ----> b` and `a <==== b` hold no arrow, no sign and no dash.",
+  "summary": "an equals run with `<` before it: two give `⇐`, three `⟸`, four are text (carve#8096)",
+  "kind": "render",
+  "input": "a <== b, a <=== b, a <==== b\n",
+  "options": {},
+  "expected": {
+    "html": "<p>a ⇐ b, a ⟸ b, a &lt;==== b</p>"
+  },
+  "from": []
+},
+{
+  "id": "CC-8099",
+  "clauses": [
+    "C2-W-078",
+    "C2-I-115"
+  ],
+  "why": "C2-W-078: A smart-punctuation node is written as its `source` (C2-A-098). Every arrow is thus written as typed (C2-I-115): `fmt` writes `a --> b <==> c ---> d` unchanged. C2-I-115: Twelve runs become arrows, each with its own glyph: `-->` gives `→`, `<--` gives `←`, `<-->` gives `↔`, `==>` gives `⇒`, `<==` gives `⇐` and `<==>` gives `⇔`; the long arrows `--->`, `<---`, `<--->`, `===>`, `<===` and `<===>` give `⟶`, `⟵`, `⟷`, `⟹`, `⟸` and `⟺`. ... A run of four or more hyphens or equals signs with `<` before it or `>` after it is text, angle brackets included: `a ----> b` and `a <==== b` hold no arrow, no sign and no dash.",
+  "summary": "an equals run with `<` before it: two give `⇐`, three `⟸`, four are text, and fmt writes it as typed (carve#8096)",
+  "kind": "format",
+  "input": "a <== b, a <=== b, a <==== b\n",
+  "options": {},
+  "expected": {
+    "carve": "a <== b, a <=== b, a <==== b\n"
+  },
+  "from": []
+},
+{
+  "id": "CC-8100",
+  "clauses": [
+    "C2-I-115"
+  ],
+  "why": "C2-I-115: Twelve runs become arrows, each with its own glyph: `-->` gives `→`, `<--` gives `←`, `<-->` gives `↔`, `==>` gives `⇒`, `<==` gives `⇐` and `<==>` gives `⇔`; the long arrows `--->`, `<---`, `<--->`, `===>`, `<===` and `<===>` give `⟶`, `⟵`, `⟷`, `⟹`, `⟸` and `⟺`. ... A run of four or more hyphens or equals signs with `<` before it or `>` after it is text, angle brackets included: `a ----> b` and `a <==== b` hold no arrow, no sign and no dash. A shaft of one character is too short: `->`, `<-`, `=>`, `<->` and `<=>` are text, and `<=` is the comparison sign of C2-I-117 only where it stands alone, so `<=>` holds none.",
+  "summary": "an equals run between `<` and `>`: one is text with no sign, two give `⇔`, three `⟺`, four are text (carve#8096)",
+  "kind": "render",
+  "input": "a <=> b, a <==> b, a <===> b, a <====> b\n",
+  "options": {},
+  "expected": {
+    "html": "<p>a &lt;=&gt; b, a ⇔ b, a ⟺ b, a &lt;====&gt; b</p>"
+  },
+  "from": []
+},
+{
+  "id": "CC-8101",
+  "clauses": [
+    "C2-W-078",
+    "C2-I-115"
+  ],
+  "why": "C2-W-078: A smart-punctuation node is written as its `source` (C2-A-098). Every arrow is thus written as typed (C2-I-115): `fmt` writes `a --> b <==> c ---> d` unchanged. C2-I-115: Twelve runs become arrows, each with its own glyph: `-->` gives `→`, `<--` gives `←`, `<-->` gives `↔`, `==>` gives `⇒`, `<==` gives `⇐` and `<==>` gives `⇔`; the long arrows `--->`, `<---`, `<--->`, `===>`, `<===` and `<===>` give `⟶`, `⟵`, `⟷`, `⟹`, `⟸` and `⟺`. ... A run of four or more hyphens or equals signs with `<` before it or `>` after it is text, angle brackets included: `a ----> b` and `a <==== b` hold no arrow, no sign and no dash. A shaft of one character is too short: `->`, `<-`, `=>`, `<->` and `<=>` are text, and `<=` is the comparison sign of C2-I-117 only where it stands alone, so `<=>` holds none.",
+  "summary": "an equals run between `<` and `>`: one is text with no sign, two give `⇔`, three `⟺`, four are text, and fmt writes it as typed (carve#8096)",
+  "kind": "format",
+  "input": "a <=> b, a <==> b, a <===> b, a <====> b\n",
+  "options": {},
+  "expected": {
+    "carve": "a <=> b, a <==> b, a <===> b, a <====> b\n"
+  },
+  "from": []
+}
+,
+{
+  "id": "CC-8102",
+  "clauses": [
+    "C2-W-099",
+    "C2-B-161"
+  ],
+  "why": "C2-W-099: Where the first block of the document would read as another tree on line 1 and reads as itself below a blank line, as a paragraph that holds only an em dash node with the source `---` does (C2-B-161), the output starts with one blank line. C2-B-161: Line 1 opens frontmatter when it is exactly three hyphens at column 0",
+  "summary": "the first paragraph of carve#8090 starts below a blank line to avoid frontmatter",
+  "kind": "format",
+  "input": " ---\n---\n= ading that\n",
+  "options": {},
+  "expected": {
+    "carve": "\n---\n---\n= ading that\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+  },
+  "from": []
+},
+{
+  "id": "CC-8103",
+  "clauses": [
+    "C2-W-088",
+    "C2-I-015"
+  ],
+  "why": "C2-W-088: Compare it with the tree and report each construct it holds that the tree does not, including nested constructs at different offsets. C2-I-015: The span closes at the next backtick run of exactly the opener's length.",
+  "summary": "the HTML import of carve#8091 escapes text backticks across both links",
+  "kind": "import",
+  "html": "<p>intro</p>\n<section id=\"a-a\">\n  <h1>_<a href=\"\">`a</a>_ a`</h1>\n</section>\n<section id=\"a-a-2\">\n  <h1>_<a href=\"\">`a</a>_ a`</h1>\n</section>\n",
+  "options": {},
+  "expected": {
+    "carve": "intro\n\n{#a-a}\n= _[\\`a]()_ a\\`\n\n{#a-a-2}\n= _[\\`a]()_ a\\`\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+  },
+  "from": []
+},
+{
+  "id": "CC-8104",
+  "clauses": [
+    "C2-I-117"
+  ],
+  "why": "C2-I-117: The comparison signs need theirs too: next to `<`, `>`, `=` or `!` they are text, so `!==`, `>>=` and `f >=> g` stay as typed; the arrows of C2-I-115 are matched first, so `<==` stays an arrow.",
+  "summary": "a comparison sign next to `<`, `>`, `=` or `!` is text (carve#8098)",
+  "kind": "render",
+  "input": "a !== b, a >>= b, x <<= 1, f >=> g, f <=< g, x =>= y, a !=! b\na != b, a!=b, 0<=x<=1, x >= y, a<=b\n",
+  "options": {},
+  "expected": {
+    "html": "<p>a !== b, a &gt;&gt;= b, x &lt;&lt;= 1, f &gt;=&gt; g, f &lt;=&lt; g, x =&gt;= y, a !=! b\na ≠ b, a≠b, 0≤x≤1, x ≥ y, a≤b</p>"
+  },
+  "from": []
+},
+{
+  "id": "CC-8105",
+  "clauses": [
+    "C2-W-078",
+    "C2-I-117"
+  ],
+  "why": "C2-W-078: A smart-punctuation node is written as its `source` (C2-A-098). C2-I-117: The comparison signs need theirs too: next to `<`, `>`, `=` or `!` they are text, so `!==`, `>>=` and `f >=> g` stay as typed; the arrows of C2-I-115 are matched first, so `<==` stays an arrow.",
+  "summary": "a comparison sign next to `<`, `>`, `=` or `!` is text, and fmt writes it as typed (carve#8098)",
+  "kind": "format",
+  "input": "a !== b, a >>= b, x <<= 1, a !=! b\na != b, a!=b, 0<=x<=1, x >= y, a<=b\n",
+  "options": {},
+  "expected": {
+    "carve": "a !== b, a >>= b, x <<= 1, a !=! b\na != b, a!=b, 0<=x<=1, x >= y, a<=b\n"
+  },
+  "from": []
+},
+{
+  "id": "CC-8106",
+  "clauses": [
+    "C2-I-115"
+  ],
+  "why": "C2-I-115: The arrow takes the whole run of hyphens or equals signs beside its angle brackets, and it is matched before a hyphen run is split into dashes (C2-I-111). ... A run of four or more hyphens or equals signs with `<` before it or `>` after it is text, angle brackets included: `a ----> b` and `a <==== b` hold no arrow, no sign and no dash.",
+  "summary": "without spaces a run of three is a long arrow and no dash, a run of four is text and no dash (carve#8096)",
+  "kind": "render",
+  "input": "a--->b a<---b a---->b a<----b a<====>b\n",
+  "options": {},
+  "expected": {
+    "html": "<p>a⟶b a⟵b a----&gt;b a&lt;----b a&lt;====&gt;b</p>"
+  },
+  "from": []
+},
+{
+  "id": "CC-8107",
+  "clauses": [
+    "C2-I-115"
+  ],
+  "why": "C2-I-115: The arrow takes the whole run of hyphens or equals signs beside its angle brackets, and it is matched before a hyphen run is split into dashes (C2-I-111). ... A run of four or more hyphens or equals signs with `<` before it or `>` after it is text, angle brackets included: `a ----> b` and `a <==== b` hold no arrow, no sign and no dash.",
+  "summary": "only `<` before a run and `>` after it make an arrow: a run beside other angle brackets is split into dashes (carve#8096)",
+  "kind": "render",
+  "input": "a ----< b, a >---- b, a >--< b\n",
+  "options": {},
+  "expected": {
+    "html": "<p>a ––&lt; b, a &gt;–– b, a &gt;–&lt; b</p>"
+  },
+  "from": []
+},
+{
+  "id": "CC-8108",
+  "clauses": [
+    "C2-I-115"
+  ],
+  "why": "C2-I-115: A shaft of one character is too short: `->`, `<-`, `=>`, `<->` and `<=>` are text, and `<=` is the comparison sign of C2-I-117 only where it stands alone, so `<=>` holds none.",
+  "summary": "`<=>` and `<->` are text, glued or spaced, and `<=>` holds no `≤` (carve#8096)",
+  "kind": "render",
+  "input": "a<=>b, a<->b\n\nx <=> y, x <-> y\n",
+  "options": {},
+  "expected": {
+    "html": "<p>a&lt;=&gt;b, a&lt;-&gt;b</p>\n<p>x &lt;=&gt; y, x &lt;-&gt; y</p>"
+  },
+  "from": []
+},
+{
+  "id": "CC-8109",
+  "clauses": [
+    "C2-W-078",
+    "C2-I-115"
+  ],
+  "why": "C2-W-078: A smart-punctuation node is written as its `source` (C2-A-098). Every arrow is thus written as typed (C2-I-115): `fmt` writes `a --> b <==> c ---> d` unchanged. C2-I-115: A shaft of one character is too short: `->`, `<-`, `=>`, `<->` and `<=>` are text, and `<=` is the comparison sign of C2-I-117 only where it stands alone, so `<=>` holds none.",
+  "summary": "`<=>` and `<->` are text, and fmt writes them as typed (carve#8096)",
+  "kind": "format",
+  "input": "a<=>b, a<->b\n\nx <=> y, x <-> y\n",
+  "options": {},
+  "expected": {
+    "carve": "a<=>b, a<->b\n\nx <=> y, x <-> y\n"
+  },
+  "from": []
+},
+{
+ "id": "CC-8110",
+ "clauses": [
+  "C2-W-146",
+  "C2-I-117"
+ ],
+ "why": "C2-W-146: Canonical output passes the lint rules that report a pair of bare marks that stays text. C2-I-117: The comparison signs need theirs too: next to `<`, `>`, `=` or `!` they are text",
+ "summary": "operator equals marks stay literal in canonical source (carve#8109)",
+ "kind": "format",
+ "input": "a<=>b, x <=> y\n",
+ "options": {},
+ "expected": {
+  "carve": "a<=>b, x <=> y\n"
+ },
+ "from": []
+},
+{
+ "id": "CC-8111",
+ "clauses": [
+  "C2-W-146",
+  "C2-I-117"
+ ],
+ "why": "C2-W-146: Canonical output passes the lint rules that report a pair of bare marks that stays text. C2-I-117: The comparison signs need theirs too: next to `<`, `>`, `=` or `!` they are text",
+ "summary": "operator equals marks do not report deprecated highlight (carve#8109)",
+ "kind": "lint",
+ "input": "a<=>b, x <=> y\n",
+ "options": {
+  "upgrade": true
+ },
+ "expected": {
+  "notReported": [
+   "deprecated-bare-highlight"
+  ]
+ },
+ "from": []
+},
+{
+ "id": "CC-8112",
+ "clauses": [
+  "C2-W-146",
+  "C2-I-117"
+ ],
+ "why": "C2-W-146: Canonical output passes the lint rules that report a pair of bare marks that stays text. C2-I-117: The comparison signs need theirs too: next to `<`, `>`, `=` or `!` they are text",
+ "summary": "adjacent comparison operators stay literal in canonical source (carve#8109)",
+ "kind": "format",
+ "input": "f >=> g, f <=< g, x =>= y\n",
+ "options": {},
+ "expected": {
+  "carve": "f >=> g, f <=< g, x =>= y\n"
+ },
+ "from": []
+},
+{
+ "id": "CC-8113",
+ "clauses": [
+  "C2-W-146",
+  "C2-I-117"
+ ],
+ "why": "C2-W-146: Canonical output passes the lint rules that report a pair of bare marks that stays text. C2-I-117: The comparison signs need theirs too: next to `<`, `>`, `=` or `!` they are text",
+ "summary": "adjacent comparison operators do not report deprecated highlight (carve#8109)",
+ "kind": "lint",
+ "input": "f >=> g, f <=< g, x =>= y\n",
+ "options": {
+  "upgrade": true
+ },
+ "expected": {
+  "notReported": [
+   "deprecated-bare-highlight"
+  ]
+ },
+ "from": []
+},
+{
+ "id": "CC-8114",
+ "clauses": [
+  "C2-W-146",
+  "C2-I-117"
+ ],
+ "why": "C2-W-146: Canonical output passes the lint rules that report a pair of bare marks that stays text. C2-I-117: The comparison signs need theirs too: next to `<`, `>`, `=` or `!` they are text",
+ "summary": "an opener followed by an angle sign takes no closer (carve#8109)",
+ "kind": "lint",
+ "input": "a =>b= c\n",
+ "options": {
+  "upgrade": true
+ },
+ "expected": {
+  "notReported": [
+   "deprecated-bare-highlight"
+  ]
+ },
+ "from": []
+},
+{
+ "id": "CC-8115",
+ "clauses": [
+  "C2-W-146",
+  "C2-I-117"
+ ],
+ "why": "C2-W-146: Canonical output passes the lint rules that report a pair of bare marks that stays text. C2-I-117: The comparison signs need theirs too: next to `<`, `>`, `=` or `!` they are text",
+ "summary": "an operator equals cannot close but a later ordinary pair reports (carve#8109)",
+ "kind": "lint",
+ "input": "a =b=> c\n\nx =h= c\n",
+ "options": {
+  "upgrade": true
+ },
+ "expected": {
+  "diagnostics": [
+   {
+    "code": "deprecated-bare-highlight",
+    "line": 3,
+    "column": 3,
+    "channel": "lint",
+    "severity": "warning"
+   }
+  ]
+ },
+ "from": []
+},
+{
+ "id": "CC-8122",
+ "clauses": [
+  "C2-I-079"
+ ],
+ "why": "C2-I-079: A label whose key is empty after folding, one that holds only spaces, tabs or a line break, is no label: the brackets are text.",
+ "summary": "a footnote reference with a one-letter label is not reported as blank under the upgrade options of its trigger (carve#8021)",
+ "kind": "lint",
+ "input": "a[^b]\n",
+ "options": {
+  "upgrade": true
+ },
+ "expected": {
+  "notReported": [
+   "blank-reference-label"
+  ]
+ },
+ "from": []
+},
+{
+ "id": "CC-8123",
+ "clauses": [
+  "C2-B-110",
+  "C2-B-195"
+ ],
+ "why": "C2-B-110: The closer of a code fence and of a comment block is a bare run: a run followed by other text is content of the body. C2-B-195: `comment-fence-closer-with-text` reports a percent run followed by other text in the body of a comment block.",
+ "summary": "a comment fence closer after text on its line is not reported under the upgrade options of its trigger (carve#8021)",
+ "kind": "lint",
+ "input": "%%%\nx %%%\n%%%\n",
+ "options": {
+  "upgrade": true
+ },
+ "expected": {
+  "notReported": [
+   "comment-fence-closer-with-text"
+  ]
+ },
+ "from": []
+},
+{
+ "id": "CC-8124",
+ "clauses": [
+  "C2-W-106",
+  "C2-I-046"
+ ],
+ "why": "C2-W-106: Every code is an entry of one catalog, `data/lint-rules.json`. C2-I-046: `/` is the emphasis delimiter and `*` is the strong delimiter.",
+ "summary": "an emphasis followed by text on its line is not reported as a heading with the rule on (carve#8021)",
+ "kind": "lint",
+ "input": "/Title/ a\n",
+ "options": {
+  "rules": {
+   "emphasis-as-heading": "on"
   }
+ },
+ "expected": {
+  "notReported": [
+   "emphasis-as-heading"
+  ]
+ },
+ "from": []
+},
+{
+ "id": "CC-8125",
+ "clauses": [
+  "C2-W-106",
+  "C2-I-066",
+  "C2-I-072"
+ ],
+ "why": "C2-W-106: Every code is an entry of one catalog, `data/lint-rules.json`. C2-I-066: A bracket pair with a link tail glued to it is an inline link. C2-I-072: A pair without another bracket construct glued to it is a shortcut reference when the folded source of its text is a key of a link definition in the document.",
+ "summary": "a link whose aria-label names its target is not reported with the rule on (carve#8021)",
+ "kind": "lint",
+ "input": "[here](/u){aria-label=\"Guide\"}\n",
+ "options": {
+  "rules": {
+   "non-descriptive-link-text": "on"
+  }
+ },
+ "expected": {
+  "notReported": [
+   "non-descriptive-link-text"
+  ]
+ },
+ "from": []
+},
+{
+ "id": "CC-8126",
+ "clauses": [
+  "C2-W-106",
+  "C2-I-090"
+ ],
+ "why": "C2-W-106: Every code is an entry of one catalog, `data/lint-rules.json`. C2-I-090: A sigil starts a form only at the start of the content or after a character outside the Unicode letter-or-number class.",
+ "summary": "a mention after a letter and a space is not reported under the upgrade options of its trigger (carve#8021)",
+ "kind": "lint",
+ "input": "ü @bob\n",
+ "options": {
+  "upgrade": true
+ },
+ "expected": {
+  "notReported": [
+   "sigil-after-letter"
+  ]
+ },
+ "from": []
+},
+ {
+  "id": "CC-8128",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-090",
+   "C2-W-097"
+  ],
+  "why": "C2-W-088: A block opener at the start of a line has a line kind: its first character, or the delimiter behind an ordered marker's digits or letters. C2-W-090: The backslash stands before the first ASCII punctuation character of the construct, with two exceptions.",
+  "summary": "continued image alt line starting with ::: keeps its image via an escaped fence (carve#8189)",
+  "kind": "import",
+  "html": "<p><img src=\"u\" alt=\"a\n::: c\"></p>",
+  "options": {},
+  "expected": {
+   "carve": "![a\n\\::: c](u)\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true,
+   "notReported": [
+    "structure-unspellable"
+   ]
+  },
+  "from": []
+ },
+ {
+  "id": "CC-8129",
+  "clauses": [
+   "C2-W-088",
+   "C2-W-090",
+   "C2-W-097"
+  ],
+  "why": "C2-W-088: A block opener at the start of a line has a line kind: its first character, or the delimiter behind an ordered marker's digits or letters. C2-W-090: The backslash stands before the first ASCII punctuation character of the construct, with two exceptions.",
+  "summary": "continued image alt line starting with %%% keeps its image via an escaped fence (carve#8189)",
+  "kind": "import",
+  "html": "<p><img src=\"u\" alt=\"a\n%%% c\"></p>",
+  "options": {},
+  "expected": {
+   "carve": "![a\n\\%%% c](u)\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true,
+   "notReported": [
+    "structure-unspellable"
+   ]
+  },
+  "from": []
+ },
+  {
+  "id": "CC-8130",
+  "clauses": [
+   "C2-M-040"
+  ],
+  "why": "C2-M-040: The `style` is read as declarations as C2-M-041 reads the `style` of a `<col>`, and on each axis the declaration that applies is the last one marked important, or else the last one. It gives the axis where its value, compared without ASCII case, is `left`, `right` or `center` for `text-align`, and `top`, `middle`, `bottom` or `baseline` for `vertical-align`. C2-M-040: Every declaration of a property that gives its axis is taken out of the `style`, and nothing is reported for it. The declarations left, each without leading and trailing ASCII whitespace and in their order, joined by `; `, are the cell's `style` key; a cell with none left has no `style`.",
+  "summary": "a text-align declaration with a space after the colon and no semicolon gives the cell alignment (carve#8195)",
+  "kind": "import",
+  "html": "<table><tr><td style=\"text-align: right\">a</td></tr></table>",
+  "options": {},
+  "expected": {
+   "carve": "{aligns=right}\n| a |\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-8131",
+  "clauses": [
+   "C2-M-040"
+  ],
+  "why": "C2-M-040: The `style` is read as declarations as C2-M-041 reads the `style` of a `<col>`, and on each axis the declaration that applies is the last one marked important, or else the last one. It gives the axis where its value, compared without ASCII case, is `left`, `right` or `center` for `text-align`, and `top`, `middle`, `bottom` or `baseline` for `vertical-align`. C2-M-040: Every declaration of a property that gives its axis is taken out of the `style`, and nothing is reported for it. The declarations left, each without leading and trailing ASCII whitespace and in their order, joined by `; `, are the cell's `style` key; a cell with none left has no `style`.",
+  "summary": "an upper-case property name, a mixed-case value and spaces around the colon and semicolon give the cell alignment (carve#8195)",
+  "kind": "import",
+  "html": "<table><tr><td style=\"TEXT-ALIGN : Right ;\">a</td></tr></table>",
+  "options": {},
+  "expected": {
+   "carve": "{aligns=right}\n| a |\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-8132",
+  "clauses": [
+   "C2-M-040",
+   "C2-M-055"
+  ],
+  "why": "C2-M-040: Every declaration of a property that gives its axis is taken out of the `style`, and nothing is reported for it. The declarations left, each without leading and trailing ASCII whitespace and in their order, joined by `; `, are the cell's `style` key; a cell with none left has no `style`.",
+  "summary": "a mixed cell style gives the alignment and keeps its other declaration as the style key (carve#8195)",
+  "kind": "import",
+  "html": "<table><tr><td style=\"text-align:right; color:red\">a</td></tr></table>",
+  "options": {},
+  "expected": {
+   "carve": "{aligns=right}\n|{style=color:red} a |\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-8133",
+  "clauses": [
+   "C2-M-040",
+   "C2-M-041"
+  ],
+  "why": "C2-M-040: The `style` is read as declarations as C2-M-041 reads the `style` of a `<col>`, and on each axis the declaration that applies is the last one marked important, or else the last one. It gives the axis where its value, compared without ASCII case, is `left`, `right` or `center` for `text-align`, and `top`, `middle`, `bottom` or `baseline` for `vertical-align`. C2-M-041: A value that ends in `!` and `important`, compared without ASCII case and with optional ASCII whitespace before and after the `!`, is marked important, and the mark is not part of the value.",
+  "summary": "a text-align declaration marked important gives the cell alignment (carve#8195)",
+  "kind": "import",
+  "html": "<table><tr><td style=\"text-align: right !important\">a</td></tr></table>",
+  "options": {},
+  "expected": {
+   "carve": "{aligns=right}\n| a |\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-8134",
+  "clauses": [
+   "C2-M-040",
+   "C2-M-055"
+  ],
+  "why": "C2-M-040: A `style` that gives neither axis is a key as written, also where it holds a `text-align` or `vertical-align` declaration with another value (C2-M-055). C2-M-055: A `style` is a key with its value as written, except the exact declarations of C2-M-075, the `style` of a table cell, whose alignment declarations C2-M-040 takes out, and the `style` of a `<col>`, whose declarations C2-M-041 reads.",
+  "summary": "a text-align declaration with a value outside the set gives no alignment and the style stays a key as written (carve#8195)",
+  "kind": "import",
+  "html": "<table><tr><td style=\"text-align: justify\">a</td></tr></table>",
+  "options": {},
+  "expected": {
+   "carve": "|{style=\"text-align: justify\"} a |\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+  "id": "CC-8135",
+  "clauses": [
+   "C2-M-040"
+  ],
+  "why": "C2-M-040: The `style` is read as declarations as C2-M-041 reads the `style` of a `<col>`, and on each axis the declaration that applies is the last one marked important, or else the last one. It gives the axis where its value, compared without ASCII case, is `left`, `right` or `center` for `text-align`, and `top`, `middle`, `bottom` or `baseline` for `vertical-align`. C2-M-040: Every declaration of a property that gives its axis is taken out of the `style`, and nothing is reported for it. The declarations left, each without leading and trailing ASCII whitespace and in their order, joined by `; `, are the cell's `style` key; a cell with none left has no `style`.",
+  "summary": "a vertical-align declaration after another declaration gives the vertical alignment and the other stays the style key (carve#8195)",
+  "kind": "import",
+  "html": "<table><tr><td style=\"color:red; vertical-align:BOTTOM\">a</td></tr></table>",
+  "options": {},
+  "expected": {
+   "carve": "{valigns=bottom}\n|{style=color:red} a |\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ }
 ]
 }

@@ -8,10 +8,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 mod cell_keys;
 mod lines;
+mod reference_labels;
 
 use cell_keys::CellKeys;
 use lines::LineSets;
 pub(super) use lines::definition_labels;
+use reference_labels::reference_fold;
 
 type MediaQueues = HashMap<(String, String, String), VecDeque<usize>>;
 
@@ -61,6 +63,11 @@ struct Definition {
     inline: bool,
 }
 
+pub(super) struct TitleLink {
+    pub(super) href: String,
+    pub(super) tooltip: Option<String>,
+}
+
 struct DefinitionScan {
     definitions: Vec<Definition>,
     assessed: Vec<(usize, usize, String)>,
@@ -69,6 +76,24 @@ struct DefinitionScan {
 }
 
 impl Evidence {
+    /// Reference destinations available to inline text in directive titles.
+    pub(super) fn title_links(&self) -> HashMap<String, TitleLink> {
+        let policy = crate::options::UrlPolicy::default();
+        self.definitions
+            .iter()
+            .filter(|definition| crate::html::url::allowed(&definition.href, &policy))
+            .map(|definition| {
+                (
+                    label_key(&unescape(&definition.key)),
+                    TitleLink {
+                        href: definition.href.clone(),
+                        tooltip: definition.tooltip.clone(),
+                    },
+                )
+            })
+            .collect()
+    }
+
     /// The sources of the allowed reference definitions, first of each label.
     pub(super) fn definition_sources(&self) -> Vec<String> {
         let policy = crate::options::UrlPolicy::default();
@@ -133,7 +158,7 @@ impl Evidence {
         // A key the source spelled with a stand-in can repeat a scanned one.
         let mut seen = HashSet::new();
         self.definitions
-            .retain(|definition| seen.insert(case_fold(&definition.key)));
+            .retain(|definition| seen.insert(reference_fold(&definition.key)));
         for (_, _, href) in &mut self.assessed {
             apply(href);
         }
@@ -401,7 +426,13 @@ fn resolve_reference_keys(evidence: &mut Evidence) {
             }
             entry.plain_key = Some(unescape(&definition.key));
             entry.key = Some(definition.key.clone());
-            if misread_escapes(&definition.source) {
+            let newly_folded = entry.href != definition.href
+                && evidence.colliding_keys.contains(&decoded)
+                && evidence
+                    .colliding_definitions
+                    .values()
+                    .any(|other| other.href == entry.href);
+            if newly_folded || misread_escapes(&definition.source) {
                 let title = definition.tooltip.clone().unwrap_or_default();
                 entry.authored = Some((definition.href.clone(), title));
             } else if super::hub::angles::trimmed_edges(&definition.href, &entry.href) {
@@ -459,7 +490,7 @@ fn scan_definitions(
             definition.href.clone(),
         ));
         at += definition.source.lines().count().saturating_sub(1);
-        let folded = case_fold(&definition.key);
+        let folded = reference_fold(&definition.key);
         if seen.insert(folded.clone()) {
             definitions.push(definition);
         } else {
@@ -616,7 +647,7 @@ fn inline_unspellable_definitions(evidence: &mut Evidence) {
         if !spellable_definition(definition) {
             definition.inline = true;
             let empty_title = definition.tooltip.as_deref() == Some("");
-            inline.insert(case_fold(&definition.key), empty_title);
+            inline.insert(reference_fold(&definition.key), empty_title);
         }
     }
     if inline.is_empty() {
@@ -626,7 +657,7 @@ fn inline_unspellable_definitions(evidence: &mut Evidence) {
         let found = entry
             .key
             .as_ref()
-            .and_then(|key| inline.get(&case_fold(key)));
+            .and_then(|key| inline.get(&reference_fold(key)));
         if let Some(&empty_title) = found {
             entry.key = None;
             entry.form = None;
@@ -657,11 +688,7 @@ pub(super) fn source_content(mut line: &str) -> &str {
     line.trim_end()
 }
 
-/// The label of a GFM note definition, which holds no whitespace.
-pub(super) fn note_label(text: &str) -> Option<&str> {
-    let (label, after) = text.strip_prefix("[^")?.split_once(']')?;
-    (after.starts_with(':') && !label.is_empty() && !label.contains([' ', '\t'])).then_some(label)
-}
+pub(super) use super::note_label::source_note_label as note_label;
 
 /// An ATX heading or a code fence opener, the block starts that end a paragraph.
 fn interrupts_paragraph(text: &str) -> bool {
@@ -996,7 +1023,7 @@ fn spellable_key(key: &str) -> String {
     out
 }
 
-fn unescape(value: &str) -> String {
+pub(super) fn unescape(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut chars = value.chars();
     while let Some(c) = chars.next() {
@@ -1241,7 +1268,6 @@ pub(super) fn restore(
     }
     spell_references(children, &media);
     restore_unused_notes(children, evidence, reading, losses);
-    order_notes_by_source(children, evidence);
     let policy = crate::options::UrlPolicy::default();
     for definition in &evidence.definitions {
         if definition.inline || !crate::html::url::allowed(&definition.href, &policy) {
@@ -1257,6 +1283,7 @@ pub(super) fn restore(
         children.push(value);
     }
     restore_note_labels(children, evidence);
+    order_notes_by_source(children, evidence);
 }
 
 /// A label as GFM matches it: whitespace folded, case folded.
@@ -1266,10 +1293,10 @@ pub(super) fn label_key(label: &str) -> String {
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
-    case_fold(&label)
+    reference_fold(&label)
 }
 
-/// The full Unicode case fold `CommonMark` matches labels with; `ẞ` folds to `ss`.
+/// The full Unicode case fold used for note labels; `ẞ` folds to `ss`.
 pub(super) fn case_fold(label: &str) -> String {
     if label.is_ascii() {
         label.to_ascii_lowercase()
@@ -1455,14 +1482,14 @@ pub(super) fn restore_expansion_references(children: &mut [Value], source: &str)
     let keys: HashMap<String, &str> = evidence
         .definitions
         .iter()
-        .map(|definition| (case_fold(&definition.key), definition.key.as_str()))
+        .map(|definition| (reference_fold(&definition.key), definition.key.as_str()))
         .collect();
     let mut media = evidence.media.clone();
     // The key is spelled as its definition writes it; a collapsed reference
     // then spelled otherwise than its label needs the full form.
     for entry in &mut media {
         if let Some(key) = entry.key.as_mut()
-            && let Some(written) = keys.get(&case_fold(key))
+            && let Some(written) = keys.get(&reference_fold(key))
             && key != written
         {
             (*written).clone_into(key);

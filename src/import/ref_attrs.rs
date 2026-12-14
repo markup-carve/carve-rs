@@ -106,17 +106,34 @@ fn held_keys(mut read: DefinitionAttrs, mapped: &Mapped) -> DefinitionAttrs {
         .iter()
         .map(|(name, _)| name.to_lowercase())
         .collect();
-    read.attrs
-        .key_values
-        .retain(|(name, _)| names.contains(&name.to_lowercase()));
+    let lang_held = held_language_key(&read, mapped.lang.as_deref());
+    read.attrs.key_values.retain(|(name, _)| {
+        let name = name.to_lowercase();
+        names.contains(&name) || (lang_held && name == "lang")
+    });
     read
+}
+
+/// C2-A-037: an authored `lang` key of a definition without a language part, which the element holds as its language.
+fn held_language_key(read: &DefinitionAttrs, lang: Option<&str>) -> bool {
+    let Some(lang) = lang else {
+        return false;
+    };
+    read.lang.is_none()
+        && read
+            .attrs
+            .key_values
+            .iter()
+            .any(|(name, value)| name.eq_ignore_ascii_case("lang") && value == lang)
 }
 
 /// C2-H-225: the attributes the reference keeps beside the definition's: the definition classes
 /// leave the front, and an id, a language and each key equal to the definition's leave too.
 fn own_attrs(mapped: &Mapped, read: &DefinitionAttrs) -> Mapped {
     let mut own = mapped.clone();
-    if read.lang.is_some() && mapped.lang == read.lang {
+    if (read.lang.is_some() && mapped.lang == read.lang)
+        || held_language_key(read, mapped.lang.as_deref())
+    {
         own.lang = None;
     }
     let element = &mapped.attrs;

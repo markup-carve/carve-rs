@@ -9,6 +9,51 @@ use crate::write::node::kind;
 
 #[path = "owned_normalize.rs"]
 mod owned_normalize;
+pub(crate) use owned_normalize::{for_each_owned_node, for_each_owned_node_mut};
+
+/// Paths in the tree actually offered to the source writer after owned normalization.
+pub(crate) struct NormalizedPaths {
+    state: Option<NormalizedPathState>,
+}
+
+struct NormalizedPathState {
+    coalesced: super::Coalesced,
+    trimmed: Option<super::trim::PathMap>,
+}
+
+impl NormalizedPaths {
+    pub(crate) fn of_tree(tree: &crate::api::Tree, normalizes: bool) -> Self {
+        if !normalizes {
+            return Self { state: None };
+        }
+        let arena = crate::Arena::new();
+        let document = tree.document().in_arena(&arena);
+        let facts = JsonFacts::of_view(V::Doc(&document));
+        if !facts.needs_normalizing() {
+            return Self { state: None };
+        }
+        let mut normalized = tree.document().clone();
+        let (coalesced, _) = owned_normalize::normalize(&mut normalized);
+        let trimmed = facts
+            .spaced_text
+            .then(|| owned_normalize::trim(&mut normalized, None));
+        Self {
+            state: Some(NormalizedPathState { coalesced, trimmed }),
+        }
+    }
+
+    pub(crate) fn forward(&self, path: &str) -> Option<String> {
+        match &self.state {
+            None => Some(path.to_string()),
+            Some(NormalizedPathState { coalesced, trimmed }) => {
+                let path = coalesced.forward(path);
+                trimmed
+                    .as_ref()
+                    .map_or(Some(path.clone()), |map| map.forward(&path))
+            }
+        }
+    }
+}
 
 impl JsonFacts {
     /// Gather writer facts from an owned tree without constructing its JSON form.

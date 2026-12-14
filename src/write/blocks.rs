@@ -12,8 +12,8 @@ use super::inline::{
     write_inlines,
 };
 use super::node::{
-    N, caption, children, classes, has, id, int, is_break, list, marker, marker_start, s, task,
-    task_mark, text,
+    N, caption, children, classes, has, id, int, list, marker, marker_start, s, task, task_mark,
+    text,
 };
 use super::state::{Below, Writer, emit, emit_lines, lose, note_place};
 use super::table::{table_attribute, write_table};
@@ -856,8 +856,11 @@ fn write_caption<'t>(w: &mut Writer<'t>, node: Option<N<'t>>, prefix: &str, flag
         lose(w, node, Some("short"));
     }
     let mut nodes = refs(children(block));
-    // C2-B-146, C2-W-117: content must stand on the caret line, so leading breaks are lost.
-    let first = nodes.iter().take_while(|n| is_break(Some(**n))).count();
+    // C2-B-146, C2-W-117: only leading soft breaks cannot occupy the caret line.
+    let first = nodes
+        .iter()
+        .take_while(|n| kind(**n) == NodeKind::SoftBreak)
+        .count();
     for &lost in nodes.get(..first).unwrap_or(&[]) {
         lose(w, lost, None);
     }
@@ -1456,7 +1459,7 @@ fn blank_among_end_comments(w: &Writer<'_>, node: V<'_>) -> bool {
 /// Whether a column-0 line directly below `node` would be a lazy line of a block in it (C2-B-024).
 fn takes_lazy_line(w: &Writer<'_>, node: V<'_>) -> bool {
     match kind(node) {
-        NodeKind::Paragraph | NodeKind::DefinitionTerm => true,
+        NodeKind::Paragraph => true,
         _ if is_open_container(w, node)
             || (kind(node) == NodeKind::BlockQuote && !is_fenced(w, node)) =>
         {

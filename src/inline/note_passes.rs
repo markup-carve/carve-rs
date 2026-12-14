@@ -21,6 +21,9 @@ pub(super) struct Notes {
     pub(super) closed: AddrMap<usize, usize>,
     /// A pass has read a caret pair inside a note.
     pub(super) narrowed: bool,
+    /// Notes released from a capped-image retry batch may be retried once
+    /// they become visible under their own reading.
+    released: Vec<(usize, usize)>,
 }
 
 /// What one pass read of the notes.
@@ -40,9 +43,54 @@ pub(super) struct PassNotes {
 }
 
 impl Notes {
-    /// Only a note left open by the first pass that read a caret pair in a
-    /// note is retried; one a later pass leaves open stays text.
-    fn retry_unclosed(&mut self, unclosed: Vec<(usize, usize)>) -> bool {
+    /// Once a batch of outer retries has become text, later notes must be
+    /// read with those outer carets ordinary before they can be retried.
+    pub(super) fn release_inner_retries(&mut self) {
+        let Some(outer) = self.retry.iter().min().copied() else {
+            return;
+        };
+        let inner: Vec<_> = self.retry.iter().filter(|&&start| start != outer).copied().collect();
+        for start in inner {
+            self.retry.remove(&start);
+            if let Some(end) = self.demote.remove(&start) {
+                self.released.push((start, end));
+            }
+        }
+    }
+
+    /// Once the last outer retry fails, the earliest released note can be
+    /// retried using the end already found by its earlier own reading.
+    fn promote_released(&mut self) -> bool {
+        if self.released.is_empty() || !self.retry.is_empty() || !self.demote.is_empty() {
+            return false;
+        }
+        while let Some((index, &(start, end))) = self.released.iter().enumerate().min_by_key(|(_, pair)| pair.0) {
+            self.released.swap_remove(index);
+            if self.closed.contains_key(&start) || self.tie.contains_key(&start) || self.settled.contains(&start) {
+                continue;
+            }
+            self.demote.insert(start, end);
+            self.retry.insert(start);
+            return true;
+        }
+        false
+    }
+
+    /// Retry the outermost unclosed note before those it may have swallowed.
+    fn retry_unclosed(&mut self, unclosed: impl Iterator<Item = (usize, usize)>, ordered: bool) -> bool {
+        if ordered {
+            let candidate = unclosed.filter(|(start, _)| {
+                !self.demote.contains_key(start)
+                    && !self.tie.contains_key(start)
+                    && !self.settled.contains(start)
+            }).min_by_key(|(start, _)| *start);
+            if let Some((start, end)) = candidate {
+                self.demote.insert(start, end);
+                self.retry.insert(start);
+                return true;
+            }
+            return false;
+        }
         let mut changed = false;
         for (start, end) in unclosed {
             if !self.demote.contains_key(&start)
@@ -57,8 +105,40 @@ impl Notes {
         changed
     }
 
+    fn retry_open_notes(
+        &mut self,
+        caret_unclosed: Vec<(usize, usize)>,
+        unclosed: Vec<(usize, usize)>,
+        first: bool,
+        ordered: bool,
+    ) -> bool {
+        if ordered && self.narrowed {
+            // A capped image can expose a closer on a later pass. Settle the
+            // outer note before deciding which inner caret pairs are openers.
+            return self.retry_unclosed(caret_unclosed.into_iter().chain(unclosed), true);
+        }
+        let candidates = if first {
+            caret_unclosed
+        } else {
+            let next = caret_unclosed
+                .into_iter()
+                .filter(|(start, _)| self.released.iter().any(|(released, _)| released == start))
+                .min_by_key(|(start, _)| *start);
+            if let Some((start, end)) = next {
+                if let Some(index) = self.released.iter().position(|&(released, _)| released == start) {
+                    self.released.swap_remove(index);
+                }
+                vec![(start, end)]
+            } else {
+                Vec::new()
+            }
+        };
+        let changed = self.retry_unclosed(candidates.into_iter(), false);
+        changed | (first && self.narrowed && self.retry_unclosed(unclosed.into_iter(), false))
+    }
+
     /// Takes what a pass read; returns whether the next pass reads otherwise.
-    pub(super) fn narrow(&mut self, pass: PassNotes) -> bool {
+    pub(super) fn narrow(&mut self, pass: PassNotes, ordered: bool) -> bool {
         let first = !self.narrowed;
         self.narrowed |= !pass.caret_closed.is_empty() || !pass.caret_unclosed.is_empty();
         let mut changed = false;
@@ -68,19 +148,15 @@ impl Notes {
                 changed = true;
             }
         }
-        if first {
-            changed |= self.retry_unclosed(pass.caret_unclosed);
-            // Once a caret pair was read in a note, every note the first pass
-            // left open is retried: one that stays open is text and keeps
-            // its depth (C2-I-118).
-            if self.narrowed {
-                changed |= self.retry_unclosed(pass.unclosed);
-            }
-        }
+        changed |= self.retry_open_notes(pass.caret_unclosed, pass.unclosed, first, ordered);
         for start in pass.failed {
             if let Some(end) = self.demote.remove(&start) {
                 if self.retry.remove(&start) {
-                    self.settled.insert(start);
+                    if let Some(closed_end) = self.closed.remove(&start) {
+                        self.tie.insert(start, closed_end);
+                    } else {
+                        self.settled.insert(start);
+                    }
                 } else {
                     self.tie.insert(start, end);
                 }
@@ -92,11 +168,11 @@ impl Notes {
             }
         }
         for (start, end) in pass.closed {
-            if !self.demote.contains_key(&start) && !self.tie.contains_key(&start) {
+            if !self.tie.contains_key(&start) {
                 self.closed.entry(start).or_insert(end);
             }
         }
-        changed
+        changed | self.promote_released()
     }
 }
 

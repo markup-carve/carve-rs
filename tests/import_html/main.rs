@@ -5,6 +5,7 @@ mod cli_stdin;
 mod common;
 #[path = "../support/holds.rs"]
 mod holds;
+mod html_cdata_span_5865;
 mod html_import_5353;
 mod html_import_alt_list_marker_7523;
 mod html_import_cell_text_join_7723;
@@ -28,6 +29,11 @@ mod import_marker_field_losses_5539;
 mod import_unused_heading_carrier;
 mod markdown_dialect_options;
 mod reference_attrs_7441;
+mod reference_lang_key_8177;
 
 mod shared_fixture_refusal_losses;
 mod shared_fixtures;
+
+mod paste_adapters_6273;
+
+mod paste_spec_6273;

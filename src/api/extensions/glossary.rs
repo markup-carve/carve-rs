@@ -1,13 +1,16 @@
 //! The glossary bundle of the 0.2 reference.
 
 #![allow(clippy::indexing_slicing)]
+use crate::api::extension::ArenaRenderer;
 use crate::api::extension::EngineTransform;
-use crate::api::extension::JsonRenderer;
 use crate::api::extension::engine_transform;
 
+use super::apparatus::output_attrs;
 use super::apparatus::{self as app, Body};
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
-use crate::api::{Channel, DocumentTransform, Error, Extension, RenderContext, Tree};
+use crate::api::{
+    Channel, DocumentTransform, Element, Error, Extension, Output, RenderContext, Tree,
+};
 use crate::options::HeadingIds;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -154,27 +157,45 @@ impl DocumentTransform for Transform {
 impl EngineTransform for Transform {}
 
 struct Term;
-impl JsonRenderer for Term {
-    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let text = cx.render_inlines_json(node.pointer("/slots/text").unwrap_or(&Value::Null))?;
-        let href = node.pointer("/props/href").and_then(Value::as_str);
-        Ok(match href {
-            Some(href) => format!(
-                "<a href=\"{}\"{}>{text}</a>",
-                cx.attribute("href", href, Some("a")),
-                app::inline_attrs_on(node, cx, "term", &["href", "HREF"], Some("a"))
-            ),
-            None => format!(
-                "<span{}>{text}</span>",
-                app::inline_attrs(node, cx, "term", &[])
-            ),
-        })
+impl ArenaRenderer for Term {
+    fn render_arena(
+        &self,
+        node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        self.render_owned(&origin.node(node), cx)
+    }
+
+    fn render_owned(
+        &self,
+        node: &crate::ast::owned::Node,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        let crate::ast::owned::Node::InlineExtension(extension) = node else {
+            return Err(Error::option("renderer", "term needs an inline extension"));
+        };
+        let content = extension
+            .slot("text")
+            .map_or(&[][..], crate::ast::owned::Children::as_slice);
+        let href = extension
+            .props
+            .as_ref()
+            .and_then(|props| props.get("href"))
+            .and_then(Value::as_str);
+        let mut element = if let Some(href) = href {
+            Element::new("a").with_attribute("href", href)
+        } else {
+            Element::new("span")
+        };
+        element = element.with_attributes(output_attrs(node, cx, &["term"], &["href"]));
+        Ok(element.with_child(cx.inlines(content)).into())
     }
 }
 
 fn term_extension() -> Extension {
     Extension {
-        trusted_raw: true,
+        trusted_raw: false,
         declaration: declaration(TERM, &["text"]),
         renderers: vec![
             (Channel::Interactive, Box::new(Term)),
@@ -215,7 +236,7 @@ pub fn glossary(_options: GlossaryOptions) -> Bundle {
         extensions: vec![
             term_extension(),
             Extension {
-                trusted_raw: true,
+                trusted_raw: false,
                 declaration: declaration(GLOSSARY, &["body"]),
                 renderers: vec![
                     (Channel::Interactive, Box::new(Body)),

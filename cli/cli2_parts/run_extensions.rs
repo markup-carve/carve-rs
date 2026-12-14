@@ -237,14 +237,18 @@ fn collect_fix_candidates(
     };
     for entry in entries {
         // An included file's offsets are local to that file, not to the entry source.
-        if entry.file.is_some() {
-            continue;
-        }
-        let Some(range) = entry.range else {
+        let Some(range) = entry.range.filter(|_| entry.file.is_none()) else {
             continue;
         };
         if entry.code == "deprecated-semantic-name-form" {
             semantic.push((range.start_offset, range.end_offset));
+            continue;
+        }
+        if entry.code == "fence-title-syntax" {
+            if let Some((range, replacement)) = fence_options_fix::candidate(source, range.start_offset, range.end_offset) {
+                candidates.entry(range).or_default().push((entry.code.to_string(), replacement));
+                if !order.iter().any(|code| code == entry.code.as_str()) { order.push(entry.code.to_string()); }
+            }
             continue;
         }
         if entry.code == "plus-attach" {
@@ -252,30 +256,22 @@ fn collect_fix_candidates(
             continue;
         }
         headings.extend((entry.code == "snippet-in-heading-id").then_some(range.start_offset));
-        let Some(slice) = source.get(range.start_offset..range.end_offset) else {
-            continue;
-        };
-        if let Some(replacement) = fix_fragment(entry.code.as_str(), slice)
-            && replacement != slice
-        {
-            if !order.iter().any(|code| code == entry.code.as_str()) {
-                order.push(entry.code.to_string());
-            }
-            let start = if entry.code == "heading-closing-hashes"
-                && range.start_offset > 0
-                && source.as_bytes()[range.start_offset - 1] == b' '
-            {
-                range.start_offset - 1
-            } else {
-                range.start_offset
-            };
-            candidates
-                .entry((start, range.end_offset))
-                .or_default()
-                .push((entry.code.to_string(), replacement));
+        if let Some((range, replacement)) = fragment_candidate(source, entry.code.as_str(), range.start_offset, range.end_offset) {
+            if !order.iter().any(|code| code == entry.code.as_str()) { order.push(entry.code.to_string()); }
+            candidates.entry(range).or_default().push((entry.code.to_string(), replacement));
         }
     }
     Ok((candidates, order, headings, semantic))
+}
+
+fn fragment_candidate(source: &str, code: &str, start: usize, end: usize) -> Option<((usize, usize), String)> {
+    let slice = source.get(start..end)?;
+    let replacement = fix_fragment(code, slice)?;
+    if replacement == slice { return None; }
+    let start = if code == "heading-closing-hashes" && start > 0 && source.as_bytes()[start - 1] == b' ' {
+        start - 1
+    } else { start };
+    Some(((start, end), replacement))
 }
 
 /// C2-W-162: the fix range of a plus is wider than its finding.

@@ -80,6 +80,7 @@ pub struct Element {
     pub attributes: Vec<Attribute>,
     /// The children; a void element has none.
     pub children: Vec<Output>,
+    pub(crate) sanitized_svg_source: bool,
 }
 
 impl Element {
@@ -124,6 +125,11 @@ impl Element {
     #[must_use]
     pub fn with_children(mut self, children: impl IntoIterator<Item = Output>) -> Self {
         self.children.extend(children);
+        self
+    }
+
+    pub(crate) fn with_sanitized_svg_source(mut self) -> Self {
+        self.sanitized_svg_source = true;
         self
     }
 }
@@ -224,6 +230,7 @@ fn read(value: &Value, depth: usize) -> Result<Output, String> {
             name: read_string(object, "name")?,
             attributes: read_attributes(object.get("attributes"))?,
             children: read_children(object.get("children"), true, depth)?,
+            sanitized_svg_source: false,
         })),
         Some("text") => Ok(Output::Text(read_string(object, "value")?)),
         Some("fragment") => Ok(Output::Fragment(read_children(

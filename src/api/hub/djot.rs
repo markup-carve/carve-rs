@@ -203,6 +203,18 @@ pub(super) fn push_djot_raw_inline(
 /// Markdown, a start of 0 is kept (C2-B-041), and generated ids are
 /// left out.
 pub(super) fn djot_html(input: &str, sink: &mut Sink) -> String {
+    let source = if terminal_blank_candidate(input) {
+        let events = djot_events(input, None, None)
+            .map(|(event, _)| event)
+            .collect::<Vec<_>>();
+        terminal_unclosed_code_source(input, &events).unwrap_or(input)
+    } else {
+        input
+    };
+    djot_html_inner(source, sink)
+}
+
+fn djot_html_inner(input: &str, sink: &mut Sink) -> String {
     use crate::jotdown::{Attributes, Container, Event};
     let terminated = djot_terminated(input);
     let input = terminated.as_ref();
@@ -300,6 +312,72 @@ pub(super) fn djot_html(input: &str, sink: &mut Sink) -> String {
         .collect();
     record_djot_whitespace_losses(input, &events, &raw_image_text_indices, sink);
     render_djot_html(events, input, sink, has_section_carrier, has_image)
+}
+
+fn terminal_blank_candidate(input: &str) -> bool {
+    let source = input.trim_end_matches(['\n', '\r']);
+    let Some((_, last)) = source.rsplit_once('\n') else {
+        return false;
+    };
+    matches!(last.trim(), "" | ">") && input.lines().any(container_code_opener)
+}
+
+/// Jotdown retains a final blank in an unclosed fenced code block. Reparse
+/// without that source line so nested list and quote events follow the same rule.
+fn terminal_unclosed_code_source<'a>(
+    input: &'a str,
+    events: &[crate::jotdown::Event<'_>],
+) -> Option<&'a str> {
+    use crate::jotdown::{Container, Event};
+    let source = input.trim_end_matches(['\n', '\r']);
+    let (before, last) = source.rsplit_once('\n')?;
+    if !matches!(last.trim(), "" | ">")
+        || before
+            .lines()
+            .last()
+            .is_some_and(|line| line.trim_start().starts_with("```"))
+    {
+        return None;
+    }
+    let end = events
+        .iter()
+        .rposition(|event| matches!(event, Event::End(Container::CodeBlock { .. })))?;
+    let mut host_depth = 0usize;
+    for event in events.iter().take(end + 1) {
+        match event {
+            Event::Start(
+                Container::Blockquote | Container::ListItem | Container::TaskListItem { .. },
+                _,
+            ) => host_depth += 1,
+            Event::End(
+                Container::Blockquote | Container::ListItem | Container::TaskListItem { .. },
+            ) => host_depth = host_depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    if host_depth == 0 {
+        return None;
+    }
+    if events
+        .iter()
+        .skip(end + 1)
+        .any(|event| matches!(event, Event::Start(..) | Event::Str(..)))
+    {
+        return None;
+    }
+    Some(&input[..before.len() + 1])
+}
+
+fn container_code_opener(line: &str) -> bool {
+    let Some(at) = line.find("```") else {
+        return false;
+    };
+    let prefix = line[..at].trim_end();
+    prefix.ends_with(['>', '-', '+', '*'])
+        || prefix.chars().last().is_some_and(|last| {
+            matches!(last, '.' | ')')
+                && prefix[..prefix.len() - 1].ends_with(|c: char| c.is_ascii_digit())
+        })
 }
 
 /// One event inside raw content: text gathers, and the end of the raw block

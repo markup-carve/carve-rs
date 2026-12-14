@@ -5,12 +5,12 @@ use super::attrs::{
     self, Attrs, Mapped, Treatment, class_list, dropped_attribute, is_carrier, is_raw_span,
 };
 use super::cell_breaks::flatten_breaks;
+use super::declarations::{CellStyle, cell_style};
 use super::dom::{Id, Kind};
 use super::figure_repair::FIGURE_ORIGIN;
-use super::inline::{
-    coalesce, footnote_key, node, paragraph, parent, soft_text, ty, with, with_role,
-};
+use super::inline::{coalesce, footnote_key, paragraph, soft_text, ty};
 use super::line_ends::{LineEnds, Part, parts_at_breaks};
+use super::node_kind::{NodeKind, node, parent, with, with_role};
 use super::notes::{has_footnote_marker, is_footnote_section};
 use super::value::{Map, Value, arr, obj};
 use super::{Code, Cx};
@@ -45,7 +45,7 @@ pub(super) fn html_span(value: Option<&str>, maximum: i64) -> Option<i64> {
 /// display formula has the role `math`.
 fn run_paragraph(children: Vec<Value>) -> Value {
     if is_block_image(&children) {
-        return with_role("paragraph", "image", children);
+        return with_role(NodeKind::Paragraph, "image", children);
     }
     if let [only] = children.as_slice()
         && ty(only) == "math"
@@ -53,7 +53,7 @@ fn run_paragraph(children: Vec<Value>) -> Value {
         // C2-B-198: a math block is one display math line, so a formula with a line break stays a plain paragraph.
         && !only["value"].as_str().is_some_and(|v| v.contains(['\n', '\r']))
     {
-        return with_role("paragraph", "math", children);
+        return with_role(NodeKind::Paragraph, "math", children);
     }
     paragraph(children)
 }
@@ -302,7 +302,7 @@ impl Cx {
         self.report(id, Code::ElementMapped, format!("HTML {tag} read as a div"));
         let children = self.div_children(id);
         let mapped = self.plain_attrs(id);
-        Some(vec![with("div", children, &mapped)])
+        Some(vec![with(NodeKind::Div, children, &mapped)])
     }
 
     /// C2-M-059: the first `<summary>` of a `<details>` and the `<legend>` of a
@@ -414,7 +414,7 @@ impl Cx {
         }
         let titled = self.dom.has(id, "title");
         let label = self.code_label(id, code);
-        let mut m = node("code_block");
+        let mut m = node(NodeKind::CodeBlock);
         m.insert("value".into(), value.into());
         if let Some(l) = language.filter(|l| !l.is_empty()) {
             m.insert("syntax".into(), l.into());
@@ -462,14 +462,14 @@ impl Cx {
                 self.with_content(h, id)
             }
             "hr" => {
-                let mut m = node("thematic_break");
+                let mut m = node(NodeKind::ThematicBreak);
                 self.plain_attrs(id).apply(&mut m);
                 vec![Value::Object(m)]
             }
             "blockquote" => {
                 let children = self.block_children(id);
                 let mapped = self.plain_attrs(id);
-                vec![with("block_quote", children, &mapped)]
+                vec![with(NodeKind::BlockQuote, children, &mapped)]
             }
             "section" => self.section(id, Reader::Block),
             "aside" => match self.admonition(id) {
@@ -525,7 +525,7 @@ impl Cx {
         }
         let level = self.source_level(id, level);
         let children = self.inline_children(id);
-        let mut m = node("heading");
+        let mut m = node(NodeKind::Heading);
         m.insert("level".into(), level.into());
         m.insert("children".into(), Value::Array(children));
         mapped.apply(&mut m);
@@ -638,7 +638,7 @@ impl Cx {
             );
             let children = self.block_children(id);
             let mapped = self.plain_attrs(id);
-            return vec![with("div", children, &mapped)];
+            return vec![with(NodeKind::Div, children, &mapped)];
         };
         self.section_attributes(id);
         let rest = kids.get(index + 1..).unwrap_or(&[]).to_vec();
@@ -674,7 +674,7 @@ impl Cx {
             return self.flow_of(&children, id, reader);
         }
         let children = self.block_children(id);
-        vec![with("div", children, &mapped)]
+        vec![with(NodeKind::Div, children, &mapped)]
     }
 
     /// C2-M-026: the id of the section is the heading's, unless the heading
@@ -772,15 +772,10 @@ impl Cx {
         if parts.title.is_none() && parts.label.is_none() && !behind {
             return Vec::new();
         }
-        let mut m = node("directive");
+        let mut m = node(NodeKind::Directive);
         m.insert("kind".into(), "footnotes".into());
         m.insert("children".into(), Value::Array(Vec::new()));
-        if let Some(t) = &parts.title {
-            m.insert("title".into(), Value::Array(t.clone()));
-        }
-        if let Some(l) = &parts.label {
-            m.insert("groupLabel".into(), l.clone().into());
-        }
+        parts.apply(&mut m);
         vec![Value::Object(m)]
     }
 
@@ -869,7 +864,7 @@ impl Cx {
             .without_classes(&["admonition", &kind])
             .without_keys(&omit);
         let children = self.flow_of(&parts.rest, id, Reader::Block);
-        let mut m = node("admonition");
+        let mut m = node(NodeKind::Admonition);
         m.insert("kind".into(), kind.into());
         parts.apply(&mut m);
         m.insert("children".into(), Value::Array(children));
@@ -910,7 +905,7 @@ impl Cx {
         if !crate::syntax::is_claimable_name("leaf", name, false) || !self.only_inline_content(id) {
             return None;
         }
-        let mut m = node("leaf_extension");
+        let mut m = node(NodeKind::LeafExtension);
         m.insert("name".into(), name.into());
         m.insert("children".into(), Value::Array(self.inline_children(id)));
         self.plain_attrs(id)
@@ -943,21 +938,21 @@ impl Cx {
 
     fn div_element(&mut self, id: Id) -> Value {
         let parts = self.titled(id);
+        let kind = class_list(&self.dom, id).first().cloned();
         let authored = self.attrs(id, &[], true);
-        let mapped = self.without_generated_name(authored);
-        let kind = mapped.attrs.classes.first().cloned();
+        let mapped = self.without_generated_name(authored, kind.as_deref());
         let children = self.flow_of(&parts.rest, id, Reader::Block);
         // C2-H-157: a directive that places nothing is a div with its kind as the first class.
         if is_kind(DIRECTIVE_KINDS, kind.as_deref()) {
             let kind = kind.unwrap_or_default();
-            let mut m = node("directive");
+            let mut m = node(NodeKind::Directive);
             m.insert("kind".into(), kind.clone().into());
             parts.apply(&mut m);
             m.insert("children".into(), Value::Array(children));
             mapped.without_classes(&[&kind]).apply(&mut m);
             return Value::Object(m);
         }
-        let mut m = node("div");
+        let mut m = node(NodeKind::Div);
         parts.apply(&mut m);
         m.insert("children".into(), Value::Array(children));
         mapped.apply(&mut m);
@@ -966,9 +961,9 @@ impl Cx {
 
     /// C2-M-101: an `aria-label` equal to the `tabsGroup` or `codeGroup`
     /// label the HTML was rendered with is generated, not authored.
-    fn without_generated_name(&self, mapped: Mapped) -> Mapped {
+    fn without_generated_name(&self, mapped: Mapped, first_class: Option<&str>) -> Mapped {
         let [tabs, code_group] = &self.group_labels;
-        let generated = match mapped.attrs.classes.first().map(String::as_str) {
+        let generated = match first_class {
             Some("tabs") => tabs,
             Some("code-group") => code_group,
             _ => return mapped,
@@ -1000,9 +995,9 @@ impl Cx {
             lines.extend(stanza_lines);
         }
         self.line_ends = LineEnds::Keep;
-        let mut m = node("line_block");
+        let mut m = node(NodeKind::LineBlock);
         m.insert("children".into(), Value::Array(lines));
-        self.plain_attrs(id)
+        self.attrs(id, &[], true)
             .without_classes(&["line-block"])
             .apply(&mut m);
         Value::Object(m)
@@ -1033,7 +1028,11 @@ impl Cx {
         }
         let before = edge_before(&lines);
         let parts = self.line_parts(&current, stanza, before, Edge::Stanza);
-        lines.extend(parts.into_iter().map(|children| parent("line", children)));
+        lines.extend(
+            parts
+                .into_iter()
+                .map(|children| parent(NodeKind::Line, children)),
+        );
         lines
     }
 
@@ -1041,7 +1040,7 @@ impl Cx {
         if let Some(children) = parts.last_mut() {
             // carve#6786: keep the break where the line cannot be written without it.
             if last || needs_hard_break(children) {
-                let mut hard = node("hard_break");
+                let mut hard = node(NodeKind::HardBreak);
                 self.plain_attrs(br).apply(&mut hard);
                 children.push(Value::Object(hard));
             } else {
@@ -1050,7 +1049,7 @@ impl Cx {
         }
         parts
             .into_iter()
-            .map(|children| parent("line", children))
+            .map(|children| parent(NodeKind::Line, children))
             .collect()
     }
 
@@ -1179,7 +1178,7 @@ impl Cx {
                 .last()
                 .is_some_and(|c| ty(c) == "soft_break" || str_value(c).ends_with([' ', '\t']));
         if sentinel {
-            children.push(Value::Object(node("hard_break")));
+            children.push(Value::Object(node(NodeKind::HardBreak)));
         }
         let mut content = self.normalize_breaks(children, host);
         if sentinel {
@@ -1240,7 +1239,7 @@ impl Cx {
                 self.report_dropped_break(&end, host);
             }
         } else if !line.is_empty() && needs_hard_break(line) {
-            line.push(Value::Object(node("hard_break")));
+            line.push(Value::Object(node(NodeKind::HardBreak)));
         }
     }
 
@@ -1526,7 +1525,7 @@ impl Cx {
         let mapped = self.attrs(id, dropped, false);
         let marker = self.list_marker(id);
         let spacing = self.list_spacing(id, &items);
-        let mut m = node("list");
+        let mut m = node(NodeKind::List);
         m.insert("children".into(), Value::Array(items));
         m.insert("marker".into(), marker);
         m.insert("spacing".into(), spacing.into());
@@ -1707,7 +1706,7 @@ impl Cx {
         if body.is_some() && !self.own_run(id, &[label, checkbox, body]) {
             self.bare_items.remove(&id);
         }
-        let mut m = node("list_item");
+        let mut m = node(NodeKind::ListItem);
         m.insert("children".into(), Value::Array(children));
         if let Some(t) = task {
             m.insert("task".into(), obj! { "mark" => t });
@@ -1729,7 +1728,7 @@ impl Cx {
             }
         }
         let mapped = self.plain_attrs(id);
-        with("caption", children, &mapped)
+        with(NodeKind::Caption, children, &mapped)
     }
 
     /// C2-H-199, C2-H-063, C2-H-064, C2-M-042, C2-M-043: a figure, a figure
@@ -1767,7 +1766,7 @@ impl Cx {
             }
         };
         if group {
-            let mut m = node("figure_group");
+            let mut m = node(NodeKind::FigureGroup);
             m.insert("children".into(), Value::Array(children));
             put_caption(&mut m);
             self.plain_attrs(id)
@@ -1794,7 +1793,7 @@ impl Cx {
             }
             return Value::Object(m);
         }
-        let mut m = node("figure_group");
+        let mut m = node(NodeKind::FigureGroup);
         m.insert("children".into(), Value::Array(children));
         put_caption(&mut m);
         own.apply(&mut m);
@@ -1887,7 +1886,7 @@ impl Cx {
             self.block_children(id)
         } else {
             let inline = self.cell_inline(id);
-            vec![parent("cell_paragraph", coalesce(inline))]
+            vec![parent(NodeKind::CellParagraph, coalesce(inline))]
         };
         // C2-M-038, C2-A-091: a cell whose blocks were all dropped keeps one empty paragraph.
         if children.is_empty() {
@@ -1898,7 +1897,7 @@ impl Cx {
                 "A table cell whose blocks were all dropped holds an empty paragraph",
             );
         }
-        let mut m = node("table_cell");
+        let mut m = node(NodeKind::TableCell);
         m.insert("header".into(), header.into());
         m.insert("children".into(), Value::Array(children));
         if let Some(c) = html_span(self.dom.attr(id, "colspan"), 1_000) {
@@ -1920,12 +1919,20 @@ impl Cx {
         if let Some(r) = rowspan {
             m.insert("rowspan".into(), r.into());
         }
-        let styled = self.cell_marks(id, &mut m, in_head);
+        let declared = self.cell_marks(id, &mut m, in_head);
+        let rest = declared.as_ref().map(|d| d.rest.as_deref());
         let mut omit = vec!["colspan", "rowspan", "scope", "align", "valign"];
-        if styled {
+        if rest == Some(None) {
             omit.push("style");
         }
-        self.attrs(id, &omit, false).apply(&mut m);
+        // C2-M-040: the declarations left stand in the style's place among the attributes.
+        let mut list = self.dom.attrs(id).to_vec();
+        if let Some(Some(r)) = rest
+            && let Some(slot) = list.iter_mut().find(|(k, _)| k == "style")
+        {
+            r.clone_into(&mut slot.1);
+        }
+        self.attrs_of_list(id, list, &omit, false).apply(&mut m);
         Value::Object(m)
     }
 
@@ -1964,14 +1971,19 @@ impl Cx {
     }
 
     /// C2-H-056 to C2-H-058, C2-M-040: the scope and the alignments.
-    fn cell_marks(&mut self, id: Id, m: &mut Map, in_head: bool) -> bool {
+    fn cell_marks(&mut self, id: Id, m: &mut Map, in_head: bool) -> Option<CellStyle> {
         let scope = self.cell_value(id, "scope", SCOPES);
         let implied = self.dom.is(id, "th") && scope == Some(if in_head { "col" } else { "row" });
         if let Some(s) = scope.filter(|_| !implied) {
             m.insert("scope".into(), s.into());
         }
-        let declared = cell_style(self.dom.attr(id, "style"));
-        let (da, dv) = declared.unwrap_or((None, None));
+        let declared = self
+            .dom
+            .attr(id, "style")
+            .and_then(|s| cell_style(s, ALIGNS, VALIGNS));
+        let (da, dv) = declared
+            .as_ref()
+            .map_or((None, None), |d| (d.align, d.valign));
         let align = self.cell_axis(id, "align", ALIGNS, da);
         let valign = self.cell_axis(id, "valign", VALIGNS, dv);
         if let Some(a) = align {
@@ -1980,7 +1992,7 @@ impl Cx {
         if let Some(v) = valign {
             m.insert("valign".into(), v.into());
         }
-        declared.is_some()
+        declared
     }
 
     fn cell_inline(&mut self, id: Id) -> Vec<Value> {
@@ -2044,7 +2056,7 @@ impl Cx {
                 }
             }
             let mapped = self.plain_attrs(r);
-            out.push(with("table_row", cells, &mapped));
+            out.push(with(NodeKind::TableRow, cells, &mapped));
         }
         // The clamp reads every cell again; a group without a row span skips it.
         if spanned {
@@ -2152,7 +2164,7 @@ impl Cx {
             );
             let emptied = rows.is_empty() && Some(g) == first_body && !head_rows.is_empty();
             let mapped = self.plain_attrs(g);
-            let body = with("table_body", rows, &mapped);
+            let body = with(NodeKind::TableBody, rows, &mapped);
             if !emptied {
                 children.push(body);
             } else if body.as_object().is_some_and(|m| m.len() > 2) {
@@ -2164,19 +2176,19 @@ impl Cx {
             }
         }
         if !direct.is_empty() {
-            children.insert(0, parent("table_body", direct));
+            children.insert(0, parent(NodeKind::TableBody, direct));
         }
         if let Some(h) = head {
             let rows = self.rows(h, true);
             let mapped = self.plain_attrs(h);
-            children.insert(0, with("table_head", rows, &mapped));
+            children.insert(0, with(NodeKind::TableHead, rows, &mapped));
         } else if !head_rows.is_empty() {
-            children.insert(0, parent("table_head", head_rows));
+            children.insert(0, parent(NodeKind::TableHead, head_rows));
         }
         if let Some(f) = foot {
             let rows = self.rows(f, false);
             let mapped = self.plain_attrs(f);
-            children.push(with("table_foot", rows, &mapped));
+            children.push(with(NodeKind::TableFoot, rows, &mapped));
         }
         children
     }
@@ -2298,7 +2310,7 @@ impl Cx {
         let caption = captions.first().map(|&c| self.figure_caption(c));
         let cells = super::align::placed(&children);
         let columns = self.table_columns(super::align::grid_width(&cells), id);
-        let mut m = node("table");
+        let mut m = node(NodeKind::Table);
         m.insert("children".into(), Value::Array(children));
         m.insert("columns".into(), Value::Array(columns));
         if let Some(c) = caption {
@@ -2324,13 +2336,13 @@ impl Cx {
                             .push(obj! { "type" => "comment", "form" => "line", "value" => "" });
                     }
                     let mapped = self.plain_attrs(child);
-                    let term = with("definition_term", children, &mapped);
+                    let term = with(NodeKind::DefinitionTerm, children, &mapped);
                     out.extend(self.with_content(term, child));
                 }
                 Some("dd") => {
                     let children = body_blocks(self.block_children(child));
                     let mapped = self.plain_attrs(child);
-                    out.push(with("definition_description", children, &mapped));
+                    out.push(with(NodeKind::DefinitionDescription, children, &mapped));
                 }
                 // C2-M-036: the HTML Standard allows a div around a group.
                 Some("div") if !in_group => {
@@ -2424,13 +2436,13 @@ impl Cx {
             }
         }
         if first_term.is_some() {
-            blocks.push(parent("definition_list", remaining));
+            blocks.push(parent(NodeKind::DefinitionList, remaining));
         }
         let mapped = self.plain_attrs(id);
         if mapped.attrs.is_empty() && mapped.lang.is_none() && mapped.dir.is_none() {
             blocks
         } else {
-            vec![with("div", blocks, &mapped)]
+            vec![with(NodeKind::Div, blocks, &mapped)]
         }
     }
 
@@ -2453,7 +2465,7 @@ impl Cx {
             return self.repair_leading_descriptions(id, children);
         }
         let mapped = self.plain_attrs(id);
-        vec![with("definition_list", children, &mapped)]
+        vec![with(NodeKind::DefinitionList, children, &mapped)]
     }
 
     fn fallback_block(&mut self, id: Id) -> Vec<Value> {
@@ -2566,26 +2578,6 @@ fn takes_caption(block: &Value, captioned: bool) -> bool {
         "code_block" | "block_quote" | "table" | "figure_group"
     ) || (kind == "paragraph" && block.get("role").is_some());
     slot && (!captioned || block.get("caption").is_none())
-}
-
-/// C2-M-040: a `style` exactly as a render writes it (C2-H-057).
-fn cell_style(style: Option<&str>) -> Option<(Option<&'static str>, Option<&'static str>)> {
-    let style = style?;
-    if let Some(a) = declaration(style, "text-align: ", ALIGNS) {
-        return Some((Some(a), None));
-    }
-    if let Some(v) = declaration(style, "vertical-align: ", VALIGNS) {
-        return Some((None, Some(v)));
-    }
-    let gap = style.find("; ")?;
-    let first = declaration(style.get(..=gap)?, "text-align: ", ALIGNS)?;
-    let second = declaration(style.get(gap + 2..)?, "vertical-align: ", VALIGNS)?;
-    Some((Some(first), Some(second)))
-}
-
-fn declaration(text: &str, property: &str, set: &[&'static str]) -> Option<&'static str> {
-    let value = text.strip_prefix(property)?.strip_suffix(';')?;
-    set.iter().copied().find(|v| *v == value)
 }
 
 /// C2-M-041, C2-B-212: `width: N%;` with N above 0 and at most 100.

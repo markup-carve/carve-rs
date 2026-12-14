@@ -253,7 +253,8 @@ fn find_smart(s: &str) -> usize {
 }
 
 fn starts_smart_slow(c: char) -> bool {
-    matches!(c, '-' | '"' | '\'') || tables::SMART_RUNS.iter().any(|r| r.1 && r.0.starts_with(c))
+    matches!(c, '-' | '=' | '<' | '"' | '\'')
+        || tables::SMART_RUNS.iter().any(|r| r.1 && r.0.starts_with(c))
 }
 
 /// Whether any replaced run begins outside ASCII.
@@ -293,13 +294,30 @@ fn run_at(
     next_flow: Option<char>,
 ) -> Option<(usize, Option<(&'static str, &'static str)>)> {
     let rest = t.get(p..v1)?;
+    if let Some(arrow) = arrow_run(rest) {
+        return Some(arrow);
+    }
+    // A plain equals run has no dash fallback. Consume it once instead of
+    // rescanning every suffix while looking for an arrow's closing `>`.
+    if rest.starts_with('=') {
+        let run = rest.bytes().take_while(|&b| b == b'=').count();
+        if run > 1 {
+            return Some((run, None));
+        }
+    }
     let mut best: Option<(usize, Option<(&'static str, &'static str)>)> = None;
     for &(src, replaced, kind, glyph) in tables::SMART_RUNS {
         // GAP INL-014: a run that is not replaced (`->`) takes no characters.
         if !replaced || !rest.starts_with(src) || best.is_some_and(|(l, _)| l >= src.len()) {
             continue;
         }
-        let edge: &str = if src == "+-" { "+-" } else { "-" };
+        let edge: &str = if matches!(src, "!=" | "<=" | ">=") {
+            "<>=!"
+        } else if src == "+-" {
+            "+-"
+        } else {
+            "-"
+        };
         let after = rest
             .get(src.len()..)
             .and_then(|s| s.chars().next())
@@ -314,6 +332,33 @@ fn run_at(
         best = Some((src.len(), replaced.then_some((kind, glyph))));
     }
     best
+}
+
+/// C2-I-115: claim the whole angle-adjacent run, including literal overlong
+/// runs, before a suffix can turn into a dash or comparison sign.
+fn arrow_run(rest: &str) -> Option<(usize, Option<(&'static str, &'static str)>)> {
+    let bytes = rest.as_bytes();
+    let left = bytes.first() == Some(&b'<');
+    let start = usize::from(left);
+    let marker = *bytes.get(start)?;
+    if marker != b'-' && marker != b'=' {
+        return None;
+    }
+    let run = bytes.get(start..)?.iter().take_while(|&&b| b == marker).count();
+    let end = start + run;
+    let right = bytes.get(end) == Some(&b'>');
+    let len = end + usize::from(right);
+    if (!left && !right) || len < 3 {
+        return None;
+    }
+    let kind = (run <= 3).then_some(()).and_then(|()| {
+        let source = rest.get(..len)?;
+        tables::SMART_RUNS
+            .iter()
+            .find(|row| row.1 && row.0 == source)
+            .map(|row| (row.2, row.3))
+    });
+    Some((len, kind))
 }
 
 /// C2-I-111: a hyphen run of two or more becomes dashes.

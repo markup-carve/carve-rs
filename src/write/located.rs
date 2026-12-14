@@ -84,7 +84,7 @@ pub(super) fn located(doc: V<'_>, w: &Writer<'_>, text_at: bool) -> Vec<Entry> {
 
 /// C2-W-158 for entries that carry only their paths: each sorts on the node its path names. An entry
 /// resumes from the deepest node its path shares with the entry before it.
-pub(super) fn in_document_order(doc: V<'_>, entries: Vec<Entry>) -> Vec<Entry> {
+pub(crate) fn in_document_order(doc: V<'_>, entries: Vec<Entry>) -> Vec<Entry> {
     if entries.len() < 2 {
         return entries;
     }

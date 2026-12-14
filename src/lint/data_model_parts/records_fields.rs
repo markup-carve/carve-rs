@@ -356,26 +356,57 @@ impl<'a> Records<'a> {
             }
             LookupOver::Block | LookupOver::Inline => {}
         }
-        let inline = over == LookupOver::Inline;
-        let mut found: Vec<(u32, usize, usize)> = self
-            .ranges
-            .iter()
-            .enumerate()
-            .filter(|(_, range)| {
-                (if types.is_empty() {
-                    range.kind != "document"
-                } else {
-                    types.contains(&range.kind)
-                }) && range.start_line.saturating_sub(1) < self.lines.len()
-                    && self.inline_held(range) == inline
-            })
-            .map(|(at, range)| (at as u32, range.start, range.end))
-            .collect();
-        found.sort_by(|a, b| a.1.cmp(&b.1).then(b.2.cmp(&a.2)));
+        let grouped = self.lookup_kinds(over == LookupOver::Inline);
+        let mut found: Vec<(u32, usize, usize)> = Vec::new();
+        for (first, records) in grouped.kinds.iter().zip(&grouped.records) {
+            let kind = self.ranges[*first as usize].kind;
+            let wanted = if types.is_empty() {
+                kind != "document"
+            } else {
+                types.contains(&kind)
+            };
+            if wanted {
+                found.extend(records.iter().map(|&at| {
+                    let range = &self.ranges[at as usize];
+                    (at, range.start, range.end)
+                }));
+            }
+        }
+        // Start, then outer before inner, then range order: the order of one pass over the ranges.
+        found.sort_unstable_by(|a, b| a.1.cmp(&b.1).then(b.2.cmp(&a.2)).then(a.0.cmp(&b.0)));
         found
             .into_iter()
             .map(|(at, start, _)| (at, start))
             .collect()
+    }
+
+    fn lookup_kinds(&self, inline: bool) -> &LookupKinds {
+        self.lookup_kinds[usize::from(inline)].get_or_init(|| {
+            let mut grouped = LookupKinds::default();
+            let mut last: Option<(&str, usize)> = None;
+            for (at, range) in self.ranges.iter().enumerate() {
+                if range.start_line.saturating_sub(1) >= self.lines.len()
+                    || self.inline_held(range) != inline
+                {
+                    continue;
+                }
+                let slot = match last {
+                    Some((kind, slot)) if kind == range.kind => slot,
+                    _ => {
+                        let known = |first: &u32| self.ranges[*first as usize].kind == range.kind;
+                        let slot = grouped.kinds.iter().position(known).unwrap_or_else(|| {
+                            grouped.kinds.push(at as u32);
+                            grouped.records.push(Vec::new());
+                            grouped.kinds.len() - 1
+                        });
+                        last = Some((range.kind, slot));
+                        slot
+                    }
+                };
+                grouped.records[slot].push(at as u32);
+            }
+            grouped
+        })
     }
 
     fn record_field(&self, at: u32, name: F) -> Val<'a> {

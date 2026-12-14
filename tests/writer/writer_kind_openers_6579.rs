@@ -121,3 +121,13 @@ fn capped_bracket_kind_covers_whole_leaf() {
     );
     assert_fmt(&[(separate_leaf.as_str(), separate_leaf.as_str())]);
 }
+
+// carve-rs#5860: a reported bracket kind also spans text split across inline nodes below the entry cap.
+#[test]
+fn below_cap_bracket_kind_covers_whole_leaf() {
+    for count in [2, 4, 96, 98] {
+        let source = format!("{}[][]`\n `]\\[]\n", "[*".repeat(count));
+        let expected = format!("{}\\[]\\[]`\n`]\\[]\n", "\\[*".repeat(count));
+        assert_fmt(&[(source.as_str(), expected.as_str())]);
+    }
+}

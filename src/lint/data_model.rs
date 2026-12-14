@@ -454,6 +454,13 @@ impl InlineRec<'_> {
     pub fn text(&self) -> &str {
         self.text
     }
+
+    pub fn edges(&self, source: &str) -> (Option<char>, Option<char>) {
+        (
+            source.get(..self.start).and_then(|part| part.chars().next_back()),
+            source.get(self.end..).and_then(|part| part.chars().next()),
+        )
+    }
 }
 
 /// The record a rule runs over.
@@ -473,7 +480,7 @@ pub(super) enum Node<'a> {
 }
 
 pub(super) struct Records<'a> {
-    source: &'a str,
+    pub(super) source: &'a str,
     positions: &'a Source<'a>,
     pub ranges: &'a [Range<'a>],
     holders: &'a [Holder],
@@ -500,12 +507,23 @@ pub(super) struct Records<'a> {
     line_nodes: OnceCell<Vec<Option<u32>>>,
     bracket_ends: OnceCell<Vec<Vec<usize>>>,
     attribute_masks: OnceCell<Vec<Vec<(usize, usize)>>>,
+    /// The block and inline records by kind, read once for every lookup site.
+    lookup_kinds: [OnceCell<LookupKinds>; 2],
     /// The source format of each table read so far, by range.
     formats: RefCell<Vec<Option<&'static str>>>,
     /// The marker and content columns of each item read so far, by range.
     columns: RefCell<Vec<Option<Columns>>>,
     /// The rows before each node among its siblings, counted so far, by range.
     rows: RefCell<Vec<Option<usize>>>,
+}
+
+/// The block or inline records a lookup can read, grouped by kind in range order, so a site's
+/// type filter compares each kind once instead of once per record. `kinds` holds the first range
+/// of each kind.
+#[derive(Default)]
+struct LookupKinds {
+    kinds: Vec<u32>,
+    records: Vec<Vec<u32>>,
 }
 
 /// The marker and content columns of an item.

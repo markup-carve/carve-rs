@@ -64,7 +64,6 @@ mod render_context;
 pub(crate) use harness::{InsertTransform, SetLevelTransform, SetValueTransform};
 pub(crate) use output::is_void as is_void_element;
 pub use output::{Attribute, AttributeValue, Content, Element, MAX_OUTPUT_DEPTH, Output};
-pub(crate) use render_context::escape_attribute;
 pub use render_context::{RenderContext, RenderNodes};
 
 /// A host renderer of extension nodes (C2-X-033, C2-X-034).
@@ -122,36 +121,6 @@ impl ArenaRenderer for HostRenderer {
         cx: &RenderContext<'_>,
     ) -> Result<Output, Error> {
         self.0.render(node, cx)
-    }
-}
-
-/// The standard renderers, engine code that writes its HTML through the
-/// interchange representation; registered with `trusted_raw`.
-pub(crate) trait JsonRenderer: Send + Sync {
-    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error>;
-
-    fn render_typed(
-        &self,
-        _node: &crate::ast::Node<'_>,
-        _cx: &RenderContext<'_>,
-    ) -> Option<Result<String, Error>> {
-        None
-    }
-}
-
-impl<T: JsonRenderer> ArenaRenderer for T {
-    fn render_arena(
-        &self,
-        node: &crate::ast::Node<'_>,
-        _origin: &crate::html::NodeOrigin<'_, '_>,
-        cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
-        if let Some(result) = JsonRenderer::render_typed(self, node, cx) {
-            return result.map(Output::Raw);
-        }
-        let value = serde_json::to_value(node)
-            .map_err(|error| Error::option("renderer", error.to_string()))?;
-        self.render_json(&value, cx).map(Output::Raw)
     }
 }
 
@@ -590,6 +559,8 @@ pub(crate) struct Host<'a> {
     quotes: Option<crate::resolve::plain::QuoteGlyphs>,
     opts: &'a RenderOptions,
     failed: RefCell<Vec<String>>,
+    /// Note targets inherited by a fragment rendered inside a callback.
+    note_ids: RefCell<Vec<String>>,
     /// Read from the resolved view on the first control id the render takes.
     ids: RefCell<Option<super::standard::UsedIds>>,
     used_ids: &'a dyn Fn() -> super::standard::UsedIds,
@@ -615,6 +586,7 @@ impl<'a> Host<'a> {
             quotes: fields.quote_glyphs(),
             opts,
             failed: RefCell::new(Vec::new()),
+            note_ids: RefCell::new(Vec::new()),
             ids: RefCell::new(None),
             used_ids,
             declared: declared.filter(|d| d.is_array()),
@@ -646,24 +618,6 @@ impl<'a> Host<'a> {
                 )
             })
             .collect()
-    }
-
-    fn render_list(&self, nodes: &Value) -> Result<String, Error> {
-        let children: Vec<crate::ast::owned::Node> = crate::ast::owned::Wire::de(nodes)
-            .map_err(|e: serde_json::Error| Error::option("nodes", e.to_string()))?;
-        Ok(self.render_nodes(&children))
-    }
-
-    fn render_nodes(&self, children: &[crate::ast::owned::Node]) -> String {
-        self.render_nodes_at(children, None)
-    }
-
-    fn render_nodes_at(
-        &self,
-        children: &[crate::ast::owned::Node],
-        depth: Option<usize>,
-    ) -> String {
-        self.render_parts(children, depth).html
     }
 
     fn render_parts(

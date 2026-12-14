@@ -1,10 +1,10 @@
 //! `details` and `spoiler` (carve-js#5070).
 
-use super::{
-    Bundle, Claim, Engine, Form, Matcher, authored, classes, declaration, key_values, with_attrs,
-};
-use crate::api::extension::JsonRenderer;
-use crate::api::{Channel, Error, Extension, RenderContext};
+use super::apparatus::output_attrs;
+use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
+use crate::api::extension::ArenaRenderer;
+use crate::api::{Channel, Element, Error, Extension, Output, RenderContext};
+use crate::ast::owned::{BlockExtension, Children, Node};
 use serde_json::{Value, json};
 
 /// C2-X-042 precedent: the title as a `strong` paragraph, then the body.
@@ -69,80 +69,118 @@ fn claim_spoiler(claim: &Claim<'_>) -> Option<Value> {
     }))
 }
 
-/// `node` with `base` ahead of its classes, written as attributes.
-fn attrs_with(node: &Value, base: &[&str], cx: &RenderContext<'_>) -> String {
-    let attrs = node.get("attrs");
-    let mut cls: Vec<Value> = base.iter().map(|c| Value::from(*c)).collect();
-    cls.extend(classes(attrs));
-    cx.attributes_json(&with_attrs(node, cls, key_values(attrs)))
-}
-
-/// Structural lines around a body already rendered at its own depth.
-fn container(head: &str, inner: &str, body: &str, tail: &str, cx: &RenderContext<'_>) -> String {
-    let indent = "  ".repeat(cx.block_depth());
-    let mut out = format!("{head}\n{indent}  {inner}");
-    if !body.is_empty() {
-        out.push('\n');
-        out.push_str(body);
-    }
-    out.push('\n');
-    out.push_str(&indent);
-    out.push_str(tail);
-    out
-}
-
-fn summary(node: &Value, label: &str, cx: &RenderContext<'_>) -> Result<String, Error> {
-    let slot = node
-        .pointer("/slots/title")
-        .cloned()
-        .unwrap_or_else(|| json!([]));
-    let text = if slot.as_array().is_some_and(|s| !s.is_empty()) {
-        cx.render_inlines_json(&slot)?.trim().to_string()
-    } else {
-        String::new()
+fn block(node: &Node) -> Result<&BlockExtension, Error> {
+    let Node::BlockExtension(extension) = node else {
+        return Err(Error::option(
+            "renderer",
+            "disclosure needs a block extension",
+        ));
     };
-    Ok(if text.is_empty() {
-        crate::html::esc::text_str(label)
+    Ok(extension)
+}
+
+fn slot<'a>(node: &'a BlockExtension, name: &str) -> &'a [Node] {
+    node.slot(name).map_or(&[], Children::as_slice)
+}
+
+fn blank_title_edge(node: &Node) -> bool {
+    match node {
+        Node::SoftBreak(_) => true,
+        Node::Text(text) => text.value.trim().is_empty(),
+        _ => false,
+    }
+}
+
+fn trimmed_title(nodes: &[Node]) -> Vec<Node> {
+    let start = nodes.iter().position(|node| !blank_title_edge(node));
+    let Some(start) = start else {
+        return Vec::new();
+    };
+    let end = nodes
+        .iter()
+        .rposition(|node| !blank_title_edge(node))
+        .map_or(start + 1, |at| at + 1);
+    let mut title = nodes.get(start..end).unwrap_or_default().to_vec();
+    if let Some(Node::Text(first)) = title.first_mut() {
+        first.value = first.value.trim_start().to_owned().into();
+    }
+    if let Some(Node::Text(last)) = title.last_mut() {
+        last.value = last.value.trim_end().to_owned().into();
+    }
+    title
+}
+
+fn title_output(node: &BlockExtension, label: &str, cx: &RenderContext<'_>) -> Output {
+    let title = trimmed_title(slot(node, "title"));
+    if title.is_empty() {
+        Output::text(label)
     } else {
-        text
-    })
+        cx.inlines(title.as_slice())
+    }
 }
 
-fn body(node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-    cx.render_blocks_at(
-        node.pointer("/slots/body").unwrap_or(&json!([])),
-        cx.block_depth() + 1,
-    )
+fn container_output(
+    element: Element,
+    heading: Element,
+    body: &[Node],
+    cx: &RenderContext<'_>,
+) -> Output {
+    let indent = "  ".repeat(cx.block_depth());
+    let mut children = vec![Output::text(format!("\n{indent}  ")), heading.into()];
+    if !body.is_empty() {
+        children.push(Output::text("\n"));
+        children.push(cx.blocks_at(body, cx.block_depth() + 1));
+    }
+    children.push(Output::text(format!("\n{indent}")));
+    element.with_children(children).into()
 }
 
-/// The disclosure of a titled div; `open` in static mode unless authored.
-fn render_disclosure(
-    node: &Value,
+fn disclosure_output(
+    node: &Node,
     cx: &RenderContext<'_>,
     label: &str,
     base: &[&str],
-) -> Result<String, Error> {
-    let open = cx.mode() == crate::options::Mode::Static && !authored(node.get("attrs"), "open");
-    let body = body(node, cx)?;
-    Ok(container(
-        &format!(
-            "<details{}{}>",
-            if open { " open" } else { "" },
-            attrs_with(node, base, cx)
-        ),
-        &format!("<summary>{}</summary>", summary(node, label, cx)?),
-        &body,
-        "</details>",
+) -> Result<Output, Error> {
+    let extension = block(node)?;
+    let authored_open = extension.attrs.as_ref().is_some_and(|attrs| {
+        attrs
+            .key_values
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case("open"))
+    });
+    let mut details = Element::new("details");
+    if cx.mode() == crate::options::Mode::Static && !authored_open {
+        details = details.with_flag("open");
+    }
+    details = details.with_attributes(output_attrs(node, cx, base, &[]));
+    let summary = Element::new("summary").with_child(title_output(extension, label, cx));
+    Ok(container_output(
+        details,
+        summary,
+        slot(extension, "body"),
         cx,
     ))
 }
 
 struct Details;
 
-impl JsonRenderer for Details {
-    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let label = cx.label("carve.details").unwrap_or("Details").to_string();
-        render_disclosure(node, cx, &label, &[])
+impl ArenaRenderer for Details {
+    fn render_arena(
+        &self,
+        node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        self.render_owned(&origin.node(node), cx)
+    }
+
+    fn render_owned(
+        &self,
+        node: &crate::ast::owned::Node,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        let label = cx.label("carve.details").unwrap_or("Details");
+        disclosure_output(node, cx, label, &[])
     }
 }
 
@@ -156,7 +194,7 @@ pub struct DetailsOptions {}
 pub fn details(_options: DetailsOptions) -> Bundle {
     Bundle {
         extensions: vec![Extension {
-            trusted_raw: true,
+            trusted_raw: false,
             declaration: declaration("carve.details", &["title", "body"]),
             renderers: vec![
                 (Channel::Interactive, Box::new(Details)),
@@ -188,56 +226,61 @@ impl SpoilerInline {
 }
 
 // C2-X-064: the content is in `children`, which resolution visits (C2-X-032).
-impl JsonRenderer for SpoilerInline {
-    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let content = node.get("children").cloned().unwrap_or_else(|| json!([]));
-        Ok(format!(
-            "<span{}>{}</span>",
-            attrs_with(node, self.classes(), cx),
-            cx.render_inlines_json(&content)?
-        ))
-    }
-
-    fn render_typed(
+impl ArenaRenderer for SpoilerInline {
+    fn render_arena(
         &self,
         node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
         cx: &RenderContext<'_>,
-    ) -> Option<Result<String, Error>> {
-        let crate::ast::Node::InlineExtension(node) = node else {
-            return None;
+    ) -> Result<Output, Error> {
+        self.render_owned(&origin.node(node), cx)
+    }
+
+    fn render_owned(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let Node::InlineExtension(extension) = node else {
+            return Err(Error::option(
+                "renderer",
+                "spoiler needs an inline extension",
+            ));
         };
-        let parts = super::Parts::of(node.attrs).with_classes(self.classes());
-        Some(Ok(format!(
-            "<span{}>{}</span>",
-            cx.write_parts(&parts, node.pos.as_ref()),
-            cx.render_inline_nodes(node.children)
-        )))
+        Ok(Element::new("span")
+            .with_attributes(output_attrs(node, cx, self.classes(), &[]))
+            .with_child(cx.inlines(&extension.children))
+            .into())
     }
 }
 
 struct SpoilerBlock(bool);
 
-impl JsonRenderer for SpoilerBlock {
-    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let label = cx
-            .label("carve.spoilerBlock")
-            .unwrap_or("Spoiler")
-            .to_string();
+impl ArenaRenderer for SpoilerBlock {
+    fn render_arena(
+        &self,
+        node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        self.render_owned(&origin.node(node), cx)
+    }
+
+    fn render_owned(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let label = cx.label("carve.spoilerBlock").unwrap_or("Spoiler");
         if !self.0 {
-            return render_disclosure(node, cx, &label, &["spoiler"]);
+            return disclosure_output(node, cx, label, &["spoiler"]);
         }
-        let body = body(node, cx)?;
-        Ok(container(
-            &format!(
-                "<section{}>",
-                attrs_with(node, &["spoiler", "spoiler-revealed"], cx)
-            ),
-            &format!(
-                r#"<h3 class="spoiler-title">{}</h3>"#,
-                summary(node, &label, cx)?
-            ),
-            &body,
-            "</section>",
+        let extension = block(node)?;
+        let section = Element::new("section").with_attributes(output_attrs(
+            node,
+            cx,
+            &["spoiler", "spoiler-revealed"],
+            &[],
+        ));
+        let heading = Element::new("h3")
+            .with_attribute("class", "spoiler-title")
+            .with_child(title_output(extension, label, cx));
+        Ok(container_output(
+            section,
+            heading,
+            slot(extension, "body"),
             cx,
         ))
     }
@@ -255,7 +298,7 @@ pub fn spoiler(_options: SpoilerOptions) -> Bundle {
     Bundle {
         extensions: vec![
             Extension {
-                trusted_raw: true,
+                trusted_raw: false,
                 declaration: declaration("carve.spoiler", &[]),
                 renderers: vec![
                     (Channel::Interactive, Box::new(SpoilerInline(false))),
@@ -264,7 +307,7 @@ pub fn spoiler(_options: SpoilerOptions) -> Bundle {
                 transform: None,
             },
             Extension {
-                trusted_raw: true,
+                trusted_raw: false,
                 declaration: declaration("carve.spoilerBlock", &["title", "body"]),
                 renderers: vec![
                     (Channel::Interactive, Box::new(SpoilerBlock(false))),

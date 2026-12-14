@@ -1,14 +1,17 @@
 //! The citations bundle of the 0.2 reference.
 
 #![allow(clippy::indexing_slicing)]
+use crate::api::extension::ArenaRenderer;
 use crate::api::extension::EngineTransform;
-use crate::api::extension::JsonRenderer;
 use crate::api::extension::engine_transform;
 use crate::option_names::option_names;
 
 use super::apparatus::{self as app, Body};
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
-use crate::api::{Channel, DocumentTransform, Error, Extension, RenderContext, Tree};
+use crate::api::{
+    Attribute, Channel, DocumentTransform, Element, Error, Extension, Output, RenderContext, Tree,
+};
+use crate::ast::owned::Node;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -518,83 +521,104 @@ fn place(
 struct Cite {
     mode: CitationMode,
 }
-impl JsonRenderer for Cite {
-    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let Some(refs) = node.pointer("/props/refs").and_then(Value::as_array) else {
-            return cx.render_inlines_json(node.get("fallback").unwrap_or(&Value::Null));
-        };
-        let mut items = Vec::new();
-        for reference in refs {
-            let id = reference
-                .get("id")
-                .and_then(Value::as_str)
-                .map(|id| format!(" id=\"{}\"", cx.attribute("id", id, Some("a"))))
-                .unwrap_or_default();
-            let href = cx.attribute(
-                "href",
-                reference.get("href").and_then(Value::as_str).unwrap_or(""),
-                Some("a"),
-            );
-            let key = crate::api::extension::escape_attribute(
-                reference.get("key").and_then(Value::as_str).unwrap_or(""),
-            );
-            let label = crate::html::esc::text_str(
-                reference.get("label").and_then(Value::as_str).unwrap_or(""),
-            );
-            items.push(format!(
-                "<a{id} href=\"{href}\" data-cite-key=\"{key}\">{label}</a>"
-            ));
+
+impl Cite {
+    fn link(reference: &Value) -> Output {
+        let mut link = Element::new("a");
+        if let Some(id) = reference.get("id").and_then(Value::as_str) {
+            link = link.with_attribute("id", id);
         }
-        let part = |key, before: &str, after: &str| {
-            app::attr(node, key).map_or(String::new(), |value| {
-                format!("{before}{}{after}", crate::html::esc::text_str(value))
-            })
-        };
-        let separator = if self.mode == CitationMode::AuthorDate {
-            "; "
-        } else {
-            ", "
-        };
-        let inner = format!(
-            "{}{}{}{}",
-            part("prefix", "", " "),
-            items.join(separator),
-            part("locator", ", ", ""),
-            part("suffix", " ", "")
-        );
-        let text = if self.mode == CitationMode::AuthorDate {
-            format!("({inner})")
-        } else {
-            format!("[{inner}]")
-        };
-        let integral = app::attr(node, "mode") == Some("author-in-text");
-        let own = node.pointer("/attrs/id").is_some()
-            || node
-                .pointer("/attrs/classes")
-                .and_then(Value::as_array)
-                .is_some_and(|classes| !classes.is_empty())
-            || node
-                .pointer("/attrs/keyValues")
-                .and_then(Value::as_array)
-                .is_some_and(|pairs| {
-                    pairs.iter().any(|pair| {
-                        pair.get(0)
-                            .and_then(Value::as_str)
-                            .is_some_and(|key| !OWN.contains(&key))
-                    })
-                });
-        if !integral && !own {
-            return Ok(text);
-        }
-        Ok(format!(
-            "<span{}{}>{text}</span>",
-            app::inline_attrs(node, cx, "citation", OWN),
-            if integral {
-                " data-cite-mode=\"integral\""
-            } else {
-                ""
-            }
+        link.with_attribute(
+            "href",
+            reference.get("href").and_then(Value::as_str).unwrap_or(""),
+        )
+        .with_attribute(
+            "data-cite-key",
+            reference.get("key").and_then(Value::as_str).unwrap_or(""),
+        )
+        .with_child(Output::text(
+            reference.get("label").and_then(Value::as_str).unwrap_or(""),
         ))
+        .into()
+    }
+
+    fn parts(&self, refs: &[Value], attrs: Option<&crate::ast::owned::Attrs>) -> Vec<Output> {
+        let author_date = self.mode == CitationMode::AuthorDate;
+        let mut parts = vec![Output::text(if author_date { "(" } else { "[" })];
+        if let Some(prefix) = attrs.and_then(|attrs| attrs.get("prefix")) {
+            parts.push(Output::text(format!("{prefix} ")));
+        }
+        for (index, reference) in refs.iter().enumerate() {
+            if index > 0 {
+                parts.push(Output::text(if author_date { "; " } else { ", " }));
+            }
+            parts.push(Self::link(reference));
+        }
+        if let Some(locator) = attrs.and_then(|attrs| attrs.get("locator")) {
+            parts.push(Output::text(format!(", {locator}")));
+        }
+        if let Some(suffix) = attrs.and_then(|attrs| attrs.get("suffix")) {
+            parts.push(Output::text(format!(" {suffix}")));
+        }
+        parts.push(Output::text(if author_date { ")" } else { "]" }));
+        parts
+    }
+
+    fn has_own_attrs(attrs: Option<&crate::ast::owned::Attrs>) -> bool {
+        attrs.is_some_and(|attrs| {
+            attrs.id.is_some()
+                || !attrs.classes.is_empty()
+                || attrs
+                    .key_values
+                    .iter()
+                    .any(|(key, _)| !OWN.contains(&key.as_str()))
+        })
+    }
+}
+
+impl ArenaRenderer for Cite {
+    fn render_arena(
+        &self,
+        node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        self.render_owned(&origin.node(node), cx)
+    }
+
+    fn render_owned(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let Node::InlineExtension(extension) = node else {
+            return Err(Error::option(
+                "renderer",
+                "citation needs an inline extension",
+            ));
+        };
+        let Some(refs) = extension
+            .props
+            .as_ref()
+            .and_then(|props| props.get("refs"))
+            .and_then(Value::as_array)
+        else {
+            return Ok(extension
+                .fallback
+                .as_ref()
+                .map_or_else(|| Output::fragment([]), |fallback| cx.inlines(fallback)));
+        };
+        let attrs = extension.attrs.as_deref();
+        let parts = self.parts(refs, attrs);
+        let integral = attrs.and_then(|attrs| attrs.get("mode")) == Some("author-in-text");
+        if !integral && !Self::has_own_attrs(attrs) {
+            return Ok(Output::fragment(parts));
+        }
+        let mut attributes = app::output_attrs(node, cx, &["citation"], OWN);
+        if integral {
+            attributes.retain(|attribute| !attribute.name.eq_ignore_ascii_case("data-cite-mode"));
+            attributes.push(Attribute::new("data-cite-mode", "integral"));
+        }
+        Ok(Element::new("span")
+            .with_attributes(attributes)
+            .with_children(parts)
+            .into())
     }
 }
 
@@ -604,7 +628,7 @@ pub fn citations(options: CitationsOptions) -> Bundle {
     Bundle {
         extensions: vec![
             Extension {
-                trusted_raw: true,
+                trusted_raw: false,
                 declaration: declaration(CITE, &[]),
                 renderers: vec![
                     (Channel::Interactive, Box::new(Cite { mode: options.mode })),
@@ -613,7 +637,7 @@ pub fn citations(options: CitationsOptions) -> Bundle {
                 transform: None,
             },
             Extension {
-                trusted_raw: true,
+                trusted_raw: false,
                 declaration: declaration(REFERENCES, &["body"]),
                 renderers: vec![
                     (Channel::Interactive, Box::new(Body)),

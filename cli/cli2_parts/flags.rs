@@ -229,12 +229,19 @@ fn enum_flag_value(name: &str, input: &str, row: &Value) -> bool {
             .is_some_and(|values| values.iter().any(|value| value == input))
     }
 }
+/// C2-T-065: three file paths, and `--keep-layout` never with `--json`.
+fn validate_merge(parsed: &Args) -> Result<(), String> {
+    if parsed.files.len() != 3 || parsed.files.iter().any(|file| file == "-") {
+        return Err("merge requires exactly three file paths: BASE OURS THEIRS".into());
+    }
+    if yes(parsed, "json") && yes(parsed, "keep-layout") {
+        return Err("--keep-layout cannot be combined with --json".into());
+    }
+    Ok(())
+}
 fn validate_args(parsed: &Args) -> Result<(), String> {
     if parsed.command == "merge" {
-        if parsed.files.len() != 3 || parsed.files.iter().any(|file| file == "-") {
-            return Err("merge requires exactly three file paths: BASE OURS THEIRS".into());
-        }
-        return Ok(());
+        return validate_merge(parsed);
     }
     if parsed.command == "ast"
         && str_value(parsed, "view") == Some("render")

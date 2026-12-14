@@ -2,11 +2,16 @@
 //! record of what the tree does not hold (C2-M-001, C2-M-080).
 
 mod adapter;
+mod alignment_classes;
+mod paste;
+pub use alignment_classes::AlignmentClasses;
 mod align;
 mod alt;
 pub(crate) mod attrs;
 mod blocks;
 mod cell_breaks;
+mod declarations;
+mod docs_paste;
 pub(crate) mod dom;
 mod figure_repair;
 mod forms;
@@ -15,6 +20,7 @@ mod keys;
 mod line_ends;
 mod list_table;
 pub(crate) mod literal;
+mod node_kind;
 pub(crate) mod notes;
 pub(crate) mod open_stack;
 pub(crate) mod parse;
@@ -54,6 +60,7 @@ pub(crate) struct Cx {
     raw_html: bool,
     /// C2-M-112: tables whose cells hold blocks become list tables.
     list_table: bool,
+    alignment_classes: AlignmentClasses,
     /// Markdown and GFM through the hub: a block's edges keep U+000C (carve#7076).
     /// A source format through the hub: an empty term holds an empty line comment (carve#7156).
     edges: Edges,
@@ -192,6 +199,7 @@ impl Cx {
             dom,
             raw_html,
             list_table: false,
+            alignment_classes: AlignmentClasses::default(),
             edges: Edges::Html,
             diagnostics: Vec::new(),
             root_lang: None,
@@ -334,10 +342,17 @@ pub(crate) fn import_html(
         input,
         parse_html(input)?,
         raw_html,
-        note_pass,
+        if note_pass {
+            crate::api::ImportAdapter::Word
+        } else {
+            crate::api::ImportAdapter::Generic
+        },
         false,
         Edges::Html,
-        None,
+        BuildOptions {
+            labels: None,
+            alignment_classes: None,
+        },
     )
 }
 
@@ -525,15 +540,25 @@ fn label(labels: Option<&crate::labels::Labels>, key: &str) -> String {
         .to_string()
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct BuildOptions<'a> {
+    pub labels: Option<&'a crate::labels::Labels>,
+    pub alignment_classes: Option<&'a AlignmentClasses>,
+}
+
 pub(crate) fn build(
     input: &str,
     parsed: ParseResult,
     raw_html: bool,
-    note_pass: bool,
+    adapter: crate::api::ImportAdapter,
     list_table: bool,
     edges: Edges,
-    labels: Option<&crate::labels::Labels>,
+    options: BuildOptions<'_>,
 ) -> Result<Imported, Refused> {
+    let BuildOptions {
+        labels,
+        alignment_classes,
+    } = options;
     let ParseResult {
         mut dom,
         full,
@@ -541,13 +566,15 @@ pub(crate) fn build(
         copy_budget,
         ..
     } = parsed;
-    if note_pass {
+    paste::normalize(&mut dom, adapter, raw_html);
+    if adapter.runs_note_pass() {
         adapter::note_pass(&mut dom);
     }
     let mut cx = Cx::new(dom, raw_html);
     cx.group_labels = ["tabsGroup", "codeGroup"].map(|key| label(labels, key));
     cx.labels = labels.cloned().unwrap_or_default();
     cx.list_table = list_table;
+    cx.alignment_classes = alignment_classes.cloned().unwrap_or_default();
     cx.edges = edges;
     cx.spare_nodes = spare_nodes;
     cx.copy_budget = copy_budget;

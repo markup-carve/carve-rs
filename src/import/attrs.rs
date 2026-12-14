@@ -392,6 +392,13 @@ fn is_authored(name: &str, value: &str, omit: &[&str]) -> bool {
     !is_carrier(name) && dropped_attribute(name, value).is_none()
 }
 
+#[derive(Clone, Copy)]
+struct AlignmentRead<'a> {
+    styled: bool,
+    align_styled: bool,
+    mapped: Option<&'a super::alignment_classes::Mapping>,
+}
+
 impl Cx {
     /// C2-M-009: a section that opens at a heading accepts only its ID carriers.
     pub(crate) fn section_carrier(&mut self, id: Id, name: &str) {
@@ -409,10 +416,30 @@ impl Cx {
     /// names and the names C2-M-052 drops. With `align_styled`, an exact
     /// alignment declaration is the key `align` (C2-M-075).
     pub(crate) fn attrs(&mut self, id: Id, omit: &[&str], align_styled: bool) -> Mapped {
-        let styled = align_styled && align_style(self.dom.attr(id, "style")).is_some();
         let list = self.dom.attrs(id).to_vec();
-        let mut entries = Vec::new();
+        self.attrs_of_list(id, list, omit, align_styled)
+    }
+
+    /// `attrs` over `list` in place of the element's own attributes.
+    pub(crate) fn attrs_of_list(
+        &mut self,
+        id: Id,
+        list: Vec<(String, String)>,
+        omit: &[&str],
+        align_styled: bool,
+    ) -> Mapped {
         let tag = self.dom.tag_name(id);
+        let eligible = tag.as_str() == "p"
+            || tag.as_str() == "div"
+            || matches!(tag.as_str(), "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
+        let mapped = (align_styled && eligible && !self.alignment_classes.is_empty())
+            .then(|| {
+                self.alignment_classes
+                    .mapped(self.dom.attr(id, "style"), self.dom.attr(id, "align"))
+            })
+            .flatten();
+        let styled = align_styled && align_style(self.dom.attr(id, "style")).is_some();
+        let mut entries = Vec::new();
         for (name, value) in list {
             if is_carrier(&name) && !reads_carrier(&tag, &name, || self.heading_level(id).is_some())
             {
@@ -423,33 +450,21 @@ impl Cx {
                 };
                 self.ignored_carrier(id, &name, why);
             }
-            if !is_authored(&name, &value, omit) {
-                continue;
-            }
-            if styled && name == "align" {
-                self.report(
-                    id,
-                    Code::AttributeDropped,
-                    "An align attribute beside a text-align declaration dropped",
-                );
-                continue;
-            }
-            let align = if name == "style" && align_styled {
-                align_style(Some(&value))
-            } else {
-                None
+            let reading = AlignmentRead {
+                styled,
+                align_styled,
+                mapped: mapped.as_ref(),
             };
-            match align {
-                Some(a) => entries.push(("align".to_string(), a.to_string())),
-                None if name == "class" => entries.push((name, value)),
-                None => {
-                    let value = self.one_line(id, &name, value);
-                    entries.push((name, value));
-                }
+            if let Some(entry) = self.authored_entry(id, name, value, omit, reading) {
+                entries.push(entry);
             }
         }
+        let mut attrs = attrs_of(entries);
+        if let Some(mapping) = mapped {
+            attrs.classes.push(mapping.class_name);
+        }
         Mapped {
-            attrs: attrs_of(entries),
+            attrs,
             lang: self
                 .dom
                 .attr(id, "lang")
@@ -457,6 +472,62 @@ impl Cx {
                 .map(str::to_string),
             dir: direction_of(self.dom.attr(id, "dir")).map(str::to_string),
         }
+    }
+
+    fn authored_entry(
+        &mut self,
+        id: Id,
+        name: String,
+        value: String,
+        omit: &[&str],
+        reading: AlignmentRead<'_>,
+    ) -> Option<(String, String)> {
+        let AlignmentRead {
+            styled,
+            align_styled,
+            mapped,
+        } = reading;
+        if !is_authored(&name, &value, omit) {
+            return None;
+        }
+        if name == "align" && mapped.is_some() {
+            if mapped.is_some_and(|m| m.from_style) {
+                self.report(
+                    id,
+                    Code::AttributeDropped,
+                    "An align attribute beside a text-align declaration dropped",
+                );
+            }
+            return None;
+        }
+        if styled && name == "align" {
+            self.report(
+                id,
+                Code::AttributeDropped,
+                "An align attribute beside a text-align declaration dropped",
+            );
+            return None;
+        }
+        if name == "style"
+            && let Some(mapping) = mapped.filter(|m| m.from_style)
+        {
+            return mapping
+                .rest_style
+                .as_ref()
+                .filter(|rest| !rest.is_empty())
+                .map(|rest| (name, self.one_line(id, "style", rest.clone())));
+        }
+        if name == "style"
+            && align_styled
+            && let Some(align) = align_style(Some(&value))
+        {
+            return Some(("align".to_string(), align.to_string()));
+        }
+        if name == "class" {
+            return Some((name, value));
+        }
+        let value = self.one_line(id, &name, value);
+        Some((name, value))
     }
 
     /// C2-M-052: an attribute block and a link tail stand on one line, so each line break in a value is read as a space.

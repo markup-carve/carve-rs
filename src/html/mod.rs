@@ -105,6 +105,12 @@ pub(crate) fn render_body_parts<'a>(
     let mut r = Renderer::build(doc, opts, true, files, &crate::STANDARD_SPELLER);
     r.src = source.map(SourceView::direct);
     r.hook = hook;
+    if let Some(hook) = hook {
+        let enclosing = hook.enclosing_note_ids();
+        if !enclosing.is_empty() {
+            r.note_ids = enclosing;
+        }
+    }
     r.arena = Some(arena);
     if opts.smart_typography && hook.is_some_and(|h| h.quotes().is_some()) {
         r.xref_text.clear();
@@ -472,6 +478,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 || row.allowed_inline.is_some()
                 || row.max_nesting.is_some()
         });
+        let _view = (ordered || hides_headings).then(crate::resolve::view::scope);
         let order = if ordered || hides_headings {
             Order::build_with(doc, files)
         } else {
@@ -567,8 +574,10 @@ impl<'r, 'a> Renderer<'r, 'a> {
         depth: usize,
     ) -> Option<bool> {
         let hook = self.hook?;
+        let _notes = (!self.note_ids.is_empty())
+            .then(|| ext_output::EnclosingNotes::new(hook, &self.note_ids));
         let captioned = self.caption_inner == Some(crate::resolve::order::addr(n));
-        let rendered = match hook.render_node(n, &self.origin(), block, depth, captioned) {
+        let rendered = match hook.render_node(n, &self.origin(), &self.mark_ids, block, depth, captioned) {
             Some(rendered) => rendered?,
             None => hook.render(&serde_json::to_value(n).ok()?, None, block, depth, captioned)?,
         };
@@ -1318,6 +1327,11 @@ fn reserve_ids(nodes: &[Node], taken: &mut slug::Taken, depth: usize) {
         }
         for c in crate::resolve::order::slots(n) {
             reserve_ids(std::slice::from_ref(c), taken, depth + 1);
+        }
+        if matches!(n, Node::BlockExtension(_) | Node::InlineExtension(_)) {
+            for slot in crate::resolve::view::rendered_slots(n) {
+                reserve_ids(slot.nodes, taken, depth + 1);
+            }
         }
     }
 }

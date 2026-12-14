@@ -2,6 +2,22 @@
 
 use regex::Regex;
 use std::sync::OnceLock;
+use crate::pair_marks::eligible_highlight;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
+    Loose,
+    Strict,
+    Highlight,
+}
+
+type Edges = (Option<char>, Option<char>);
+
+fn eligible(text: &str, at: usize, edges: Edges) -> bool {
+    eligible_highlight(text, at)
+        && (at != 0 || !edges.0.is_some_and(|ch| matches!(ch, '<' | '>' | '=' | '!')))
+        && (at + 1 != text.len() || !edges.1.is_some_and(|ch| matches!(ch, '<' | '>' | '=' | '!')))
+}
 
 /// The named groups of one pair as byte spans of the text: `open`, `close`, `inner`, `before`, `backslashes`,
 /// `after`.
@@ -62,14 +78,15 @@ fn can_open(text: &str, at: usize, mark: &str) -> bool {
         || (mark.chars().count() == 1 && ahead.is_some_and(letter_or_number)))
 }
 
-fn can_close(text: &str, at: usize, mark: &str, strict: bool) -> bool {
+fn can_close(text: &str, at: usize, mark: &str, mode: Mode, edges: Edges) -> bool {
     !(before(text, at).is_some_and(space)
         || escaped(text, at)
-        || (strict && after(text, at + mark.len()).is_some_and(joins)))
+        || (mode != Mode::Loose && after(text, at + mark.len()).is_some_and(joins))
+        || (mode == Mode::Highlight && !eligible(text, at, edges)))
 }
 
 /// The pairs of the scan, left to right; a strict scan passes openers that cannot open a bare pair.
-pub(super) fn scan(text: &str, mark: &str, strict: bool) -> Vec<Pair> {
+pub(super) fn scan(text: &str, mark: &str, mode: Mode, edges: Edges) -> Vec<Pair> {
     let mut out = Vec::new();
     let mut from = 0;
     if mark.is_empty() {
@@ -78,7 +95,9 @@ pub(super) fn scan(text: &str, mark: &str, strict: bool) -> Vec<Pair> {
     while let Some(found) = text.get(from..).and_then(|rest| rest.find(mark)) {
         let open = from + found;
         let open_end = open + mark.len();
-        if strict && !can_open(text, open, mark) {
+        if (mode != Mode::Loose && !can_open(text, open, mark))
+            || (mode == Mode::Highlight && !eligible(text, open, edges))
+        {
             from = open_end;
             continue;
         }
@@ -92,7 +111,7 @@ pub(super) fn scan(text: &str, mark: &str, strict: bool) -> Vec<Pair> {
                 break None;
             };
             let at = search + found;
-            if can_close(text, at, mark, strict) {
+            if can_close(text, at, mark, mode, edges) {
                 break Some(at);
             }
             search = at + after(text, at).map_or(1, char::len_utf8);

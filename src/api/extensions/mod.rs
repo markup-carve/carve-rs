@@ -1223,54 +1223,12 @@ fn entry(code: &str, message: &str) -> Entry {
     }
 }
 
-/// Whether the authored attributes hold the key `name`, ASCII case ignored.
-pub(crate) fn authored(attrs: Option<&Value>, name: &str) -> bool {
-    key_values(attrs).iter().any(|kv| {
-        kv.get(0)
-            .and_then(Value::as_str)
-            .is_some_and(|k| k.eq_ignore_ascii_case(name))
-    })
-}
-
-pub(crate) fn key_values(attrs: Option<&Value>) -> Vec<Value> {
-    attrs
-        .and_then(|a| a.get("keyValues"))
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
-}
-
 pub(crate) fn classes(attrs: Option<&Value>) -> Vec<Value> {
     attrs
         .and_then(|a| a.get("classes"))
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default()
-}
-
-/// The `pos` of `node` and its attributes replaced by `id` (kept), `classes`
-/// and `key_values`, for an element's attribute list.
-pub(crate) fn with_attrs(node: &Value, classes: Vec<Value>, key_values: Vec<Value>) -> Value {
-    let mut attrs = Map::new();
-    if let Some(id) = node.pointer("/attrs/id") {
-        attrs.insert("id".into(), id.clone());
-    }
-    if !classes.is_empty() {
-        attrs.insert("classes".into(), Value::Array(classes));
-    }
-    if !key_values.is_empty() {
-        attrs.insert("keyValues".into(), Value::Array(key_values));
-    }
-    // Every caller hands the result to `RenderContext::attributes`, which
-    // reads only `attrs` and `pos`, so the rest of the node is not copied.
-    let mut out = Map::new();
-    if let Some(pos) = node.get("pos") {
-        out.insert("pos".into(), pos.clone());
-    }
-    if !attrs.is_empty() {
-        out.insert("attrs".into(), Value::Object(attrs));
-    }
-    Value::Object(out)
 }
 
 /// The code block a fence claim carries as its fallback, without the
@@ -1286,60 +1244,4 @@ pub(crate) fn bare_fallback(node: &Value) -> Value {
 /// The fence body without its final line break.
 pub(crate) fn fence_source(value: &str) -> &str {
     value.strip_suffix('\n').unwrap_or(value)
-}
-
-pub(crate) fn payload_text(node: &Value) -> &str {
-    node.pointer("/payload/0/value")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-}
-
-/// The attribute parts of an extension element, read from the typed node.
-pub(crate) struct Parts<'n> {
-    pub(crate) id: Option<&'n str>,
-    pub(crate) classes: Vec<&'n str>,
-    pub(crate) key_values: Vec<(&'n str, &'n str)>,
-}
-
-impl<'n> Parts<'n> {
-    pub(crate) fn of(attrs: Option<&'n crate::ast::Attrs<'n>>) -> Self {
-        Self {
-            id: attrs.and_then(|a| a.id),
-            classes: attrs.map_or_else(Vec::new, |a| a.classes.to_vec()),
-            key_values: attrs.map_or_else(Vec::new, |a| a.key_values.to_vec()),
-        }
-    }
-
-    /// [`authored`] of the typed attributes.
-    pub(crate) fn authored(&self, name: &str) -> bool {
-        self.key_values
-            .iter()
-            .any(|(k, _)| k.eq_ignore_ascii_case(name))
-    }
-
-    /// `base` ahead of the authored classes.
-    pub(crate) fn with_classes(mut self, base: &[&'n str]) -> Self {
-        let mut classes = base.to_vec();
-        classes.append(&mut self.classes);
-        self.classes = classes;
-        self
-    }
-}
-
-/// The block extension node a typed renderer reads.
-pub(crate) fn typed<'n, 'a>(
-    node: &'n crate::ast::Node<'a>,
-) -> Option<&'n crate::ast::BlockExtension<'a>> {
-    match node {
-        crate::ast::Node::BlockExtension(e) => Some(&**e),
-        _ => None,
-    }
-}
-
-/// [`payload_text`] of a typed node.
-pub(crate) fn typed_payload<'a>(node: &crate::ast::BlockExtension<'a>) -> &'a str {
-    node.payload
-        .and_then(<[_]>::first)
-        .and_then(|p| p.value.as_str())
-        .unwrap_or("")
 }

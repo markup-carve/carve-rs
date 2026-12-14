@@ -5,7 +5,7 @@ use super::node::{N, children, id, text};
 use super::state::Writer;
 use super::{
     GroupCertificate, GroupReads, Round, SavedGroup, blocks, compare_group, escape_kinds,
-    group_end, refuse_repair, report_unread, reset_lines,
+    group_end, group_source, pairs, reads_as, refuse_repair, reset_lines,
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -15,16 +15,28 @@ use std::collections::{HashMap, HashSet};
 
 pub(super) use rescues::{DeferredKindRescue, deferred_kind_rescue};
 
+#[path = "stage_b_backticks.rs"]
+mod backticks;
 #[path = "stage_b_brackets.rs"]
 mod brackets;
 #[path = "stage_b_capped.rs"]
 mod capped;
+#[path = "stage_b_choices.rs"]
+mod choices;
 #[path = "stage_b_forest.rs"]
 mod forest;
+#[path = "stage_b_losses.rs"]
+mod losses;
+#[path = "stage_b_prune.rs"]
+mod prune;
 #[path = "stage_b_rescues.rs"]
 mod rescues;
+#[path = "stage_b_siblings.rs"]
+mod siblings;
 #[path = "table_cert.rs"]
 mod table_cert;
+use losses::report_losses;
+use siblings::{authored_backticks, repair_before_siblings};
 
 pub(super) fn repair_group<'t>(
     w: &mut Writer<'t>,
@@ -85,6 +97,7 @@ fn repair_group_stage_b<'t>(
 struct Choices<'t> {
     direct: Vec<(N<'t>, usize)>,
     reported: Vec<(N<'t>, usize)>,
+    kind_openers: Vec<(N<'t>, usize)>,
     /// Bare-round trials no C2-W-125 row asked for, which the fallback leaves to the authored block.
     rowless: HashSet<(usize, usize)>,
 }
@@ -207,7 +220,7 @@ impl<'t> StageB<'_, 't, '_> {
         if self.round.equal {
             return;
         }
-        if self.capped_bracket_candidate(&bare) {
+        if self.early_candidate(&bare) {
             return;
         }
         if self.first && initial_blank(self.w, self.group, &bare, self.round.last, start_losses) {
@@ -219,6 +232,16 @@ impl<'t> StageB<'_, 't, '_> {
         let case_eight = super::check::seed_text_note_closers(self.w, self.group) > 0;
         move_case_eight_openers(&mut bare, case_eight);
         let choices = self.prepare(&mut bare);
+        self.bulk_and_fallback(&bare, &choices, original, original_losses);
+    }
+
+    fn bulk_and_fallback(
+        &mut self,
+        bare: &Check<'t>,
+        choices: &Choices<'t>,
+        original: SavedGroup<'t>,
+        losses: usize,
+    ) {
         self.write();
         if !self.may_parse() {
             return;
@@ -227,83 +250,65 @@ impl<'t> StageB<'_, 't, '_> {
         if self.round.equal {
             return;
         }
-        // A kind found in the complete candidate can repair a dependent closer
-        // that the same comparison also proposed to escape.
+        // A proposed bulk opener escape can expose a closer of its enclosing pair. That closer belongs to the
+        // bulk candidate under C2-W-088, before an authored-source fallback can keep the earlier spelling.
+        let freed: Vec<_> = verified
+            .escapes
+            .iter()
+            .copied()
+            .filter(|(node, at)| verified.closers.contains(&(id(*node), *at)))
+            .collect();
+        if !freed.is_empty() {
+            for (node, at) in freed {
+                self.w.add_escape(node, at);
+            }
+            self.write();
+            if !self.may_parse() {
+                return;
+            }
+            verified = self.compare();
+            if self.round.equal {
+                return;
+            }
+        }
+        // A kind in the candidate can repair its dependent closer.
         if !verified.constructs.is_empty() {
             brackets::drop_behind_except_backticks(&mut verified);
         }
-        self.fallback(&bare, &verified, &choices, original, original_losses);
+        self.fallback(bare, &verified, choices, original, losses);
     }
 
-    fn prepare(&mut self, bare: &mut Check<'t>) -> Choices<'t> {
-        if !bare.constructs.is_empty() {
-            brackets::drop_behind_except_backticks(bare);
-            let holders: HashSet<_> = bare.constructs.iter().map(|(node, _)| id(*node)).collect();
-            for (node, at) in bare.before_node.clone() {
-                if holders.contains(&id(node)) {
-                    bare.drop_escapes(id(node), at);
-                }
-            }
+    fn early_candidate(&mut self, bare: &Check<'t>) -> bool {
+        self.capped_bracket_candidate(bare) || self.try_leading_blank()
+    }
+
+    /// C2-W-099: try a leading blank before escaping openers hidden by line 1.
+    fn try_leading_blank(&mut self) -> bool {
+        if !self.first
+            || self
+                .group
+                .first()
+                .is_none_or(|node| kind(node) != NodeKind::Paragraph)
+            || self.round.last.is_none_or(|doc| {
+                children(doc)
+                    .first()
+                    .is_none_or(|node| kind(node) == NodeKind::Paragraph)
+            })
+            || !may_parse(self.w, self.group, false)
+        {
+            return false;
         }
-        super::check::drop_early_trials(bare);
-        repair_bracket_content(self.w, bare, self.group);
-        super::check::drop_dependent_trials(bare);
-        brackets::drop_literal_carets(self.w, bare);
-        bare.constructs
-            .retain(|(node, at)| !bare.read_on.contains(&(id(*node), *at)));
-        brackets::repair_nested_closers(self.w, bare, self.group);
-        repair_before_siblings(self.w, bare, self.group);
-        escape_comment_text(self.w, bare, self.group);
-        mark_reported_line_kinds(self.w, bare, self.group);
-        let reported: HashSet<_> = bare
-            .constructs
-            .iter()
-            .map(|(node, at)| (id(*node), *at))
-            .collect();
-        let mut choices = Choices {
-            direct: bare
-                .escapes
-                .iter()
-                .filter(|(node, at)| !reported.contains(&(id(*node), *at)))
-                .copied()
-                .collect(),
-            reported: bare.constructs.clone(),
-            rowless: if self.w.authored.is_some() {
-                bare.rowless_trials.clone()
-            } else {
-                HashSet::new()
-            },
+        let source = format!("\n{}", group_source(self.w, true));
+        let reads = GroupReads {
+            kept: self.round.chunks,
+            reads: self.round.reads,
         };
-        let kinds: HashSet<_> = choices
-            .reported
-            .iter()
-            .map(|(node, at)| (id(*node), *at))
-            .collect();
-        for (node, at) in &choices.direct {
-            let task_kind = bare.boxed.is_some() && text(*node).as_bytes().get(*at) == Some(&b'[');
-            if !kinds.contains(&(id(*node), *at))
-                && !task_kind
-                && !bare.line_escapes.contains(&(id(*node), *at))
-            {
-                bare.closers.insert((id(*node), *at));
-            }
+        if !reads.read(self.w, source, |w, parsed| reads_as(w, self.group, parsed)) {
+            return false;
         }
-        escape_kinds(self.w, bare, self.group);
-        brackets::drop_literal_carets(self.w, bare);
-        let active: HashSet<_> = bare
-            .escapes
-            .iter()
-            .map(|(node, at)| (id(*node), *at))
-            .collect();
-        choices.direct.retain(|(node, at)| {
-            !matches!(text(*node).as_bytes().get(*at).copied(), Some(b'#' | b'%'))
-                || active.contains(&(id(*node), *at))
-        });
-        repair_bracket_content(self.w, bare, self.group);
-        brackets::repair_nested_closers(self.w, bare, self.group);
-        apply_candidate(self.w, bare);
-        drop_case_eight_carets(self.w, self.group);
-        choices
+        self.w.blank_first = true;
+        self.round.equal = true;
+        true
     }
 
     fn fallback(
@@ -354,6 +359,9 @@ impl<'t> StageB<'_, 't, '_> {
         if kind_rescue_now_or_later(self.w, at, &mut self.round, bulk, seed) {
             return;
         }
+        if self.pair_rescue(&fallback) {
+            return;
+        }
         report_losses(
             self.w,
             self.group,
@@ -363,63 +371,59 @@ impl<'t> StageB<'_, 't, '_> {
             self.round.last,
             losses,
         );
+        self.prune_dollar_escapes();
     }
 
-    fn apply_fallback(&mut self, verified: &Check<'t>, choices: &Choices<'t>) {
-        let mut offsets = HashSet::new();
-        let collapsed = collapsed_reference_texts(self.group);
-        for (node, at) in choices
-            .reported
-            .iter()
-            .chain(verified.constructs.iter())
-            .chain(
-                choices
-                    .direct
-                    .iter()
-                    .filter(|(node, at)| !choices.rowless.contains(&(id(*node), *at))),
-            )
+    /// Combine a pair opener with the repairs the failed fallback parse
+    /// requested, then keep the candidate only when it reads back.
+    fn pair_rescue(&mut self, fallback: &Check<'t>) -> bool {
+        // A root paragraph can keep authored quote markers as literal text.
+        // Only container blocks need the pair repair after marker rewriting.
+        if self.group.len() == 1
+            && self
+                .group
+                .first()
+                .is_some_and(|node| kind(node) == NodeKind::Paragraph)
         {
-            if collapsed.contains(&id(*node)) && text(*node).as_bytes().get(*at) == Some(&b'[') {
+            return false;
+        }
+        let asked = pairs::asked(self.w, self.group);
+        if asked.is_empty() {
+            return false;
+        }
+        let saved = SavedGroup::new(self.w, self.group);
+        let losses = self.w.sp.losses.len();
+        for (node, at) in asked.iter().chain(&fallback.escapes) {
+            self.w.add_escape(*node, *at);
+        }
+        let mut scanned = HashSet::new();
+        for (node, _) in &asked {
+            if !scanned.insert(id(*node)) {
                 continue;
             }
-            if offsets.insert((id(*node), *at)) {
-                self.w.add_escape(*node, *at);
+            let source = text(*node);
+            for at in authored_backticks(self.w, *node) {
+                self.w.add_escape(*node, at);
+            }
+            for (at, _) in source.match_indices('`') {
+                if source
+                    .as_bytes()
+                    .get(at.wrapping_sub(1))
+                    .is_some_and(|&byte| pairs::is_mark_byte(byte))
+                {
+                    self.w.add_escape(*node, at);
+                }
             }
         }
-        for (node, at) in self.verified_repairs(verified, &collapsed) {
-            if offsets.insert((id(node), at)) {
-                self.w.add_escape(node, at);
+        self.write();
+        if self.may_parse() {
+            let _ = self.compare();
+            if self.round.equal {
+                return true;
             }
         }
-        drop_case_eight_carets(self.w, self.group);
-    }
-
-    /// The repairs of the verified comparison the fallback adds beside the reported openers and direct repairs.
-    fn verified_repairs(
-        &self,
-        verified: &Check<'t>,
-        collapsed: &HashSet<usize>,
-    ) -> Vec<(N<'t>, usize)> {
-        let constructs: HashSet<_> = verified
-            .constructs
-            .iter()
-            .map(|(node, at)| (id(*node), *at))
-            .collect();
-        // A trial no C2-W-125 row asked for gives way to the authored block, as in carve-js (carve-rs#5596).
-        let rowless = |key: &(usize, usize)| {
-            self.w.authored.is_some() && verified.rowless_trials.contains(key)
-        };
-        verified
-            .escapes
-            .iter()
-            .copied()
-            .filter(|&(node, at)| {
-                let key = (id(node), at);
-                let skipped =
-                    collapsed.contains(&key.0) || constructs.contains(&key) || rowless(&key);
-                !skipped
-            })
-            .collect()
+        saved.restore(self.w, losses, self.group);
+        false
     }
 }
 
@@ -555,67 +559,6 @@ fn collapsed_reference_texts(group: Arr<'_>) -> HashSet<usize> {
     texts
 }
 
-fn repair_before_siblings<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<'t>) {
-    if check.before_node.is_empty() {
-        return;
-    }
-    let held: HashSet<_> = check.constructs.iter().map(|(node, _)| id(*node)).collect();
-    let mut pairs = Vec::new();
-    for node in group {
-        collect_before_pairs(node, &mut pairs);
-    }
-    let positions: HashMap<_, _> = pairs
-        .iter()
-        .enumerate()
-        .map(|(at, (node, _))| (id(*node), at))
-        .collect();
-    let mut next = HashMap::new();
-    let mut successor = vec![None; pairs.len()];
-    for at in (0..pairs.len()).rev() {
-        let Some(&(node, kind)) = pairs.get(at) else {
-            continue;
-        };
-        let Some(&mark) = text(node).as_bytes().last() else {
-            continue;
-        };
-        let key = (mark, kind);
-        if let Some(slot) = successor.get_mut(at) {
-            *slot = next.get(&key).copied();
-        }
-        if !held.contains(&id(node)) {
-            next.insert(key, node);
-        }
-    }
-    for (node, _) in check.before_node.clone() {
-        if !held.contains(&id(node)) {
-            continue;
-        }
-        let Some(&at) = positions.get(&id(node)) else {
-            continue;
-        };
-        let Some(next) = successor.get(at).copied().flatten() else {
-            continue;
-        };
-        if let Some(last) = text(next).len().checked_sub(1) {
-            super::check::escape_at(w, check, next, last);
-        }
-    }
-}
-
-fn collect_before_pairs<'t>(node: N<'t>, out: &mut Vec<(N<'t>, NodeKind)>) {
-    super::node::for_each_slot(node, false, &mut |slot, _, _| {
-        let children: Vec<_> = slot.iter().collect();
-        for (at, &child) in children.iter().enumerate() {
-            collect_before_pairs(child, out);
-            if let Some(&following) = children.get(at + 1)
-                && let Some(last) = super::check::last_text(Some(child))
-            {
-                out.push((last, kind(following)));
-            }
-        }
-    });
-}
-
 fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
     if w.sp.losses.len() == before {
         return;
@@ -728,41 +671,4 @@ pub(super) fn may_parse(w: &mut Writer<'_>, group: Arr<'_>, first: bool) -> bool
         refuse_repair(w, node);
     }
     false
-}
-
-fn report_losses<'t>(
-    w: &mut Writer<'_>,
-    group: Arr<'_>,
-    bare: &Check<'t>,
-    verified: &Check<'t>,
-    _fallback: &Check<'t>,
-    last: Option<crate::view::V<'_>>,
-    before: usize,
-) {
-    let relevant = if verified.losses.is_empty() {
-        bare
-    } else {
-        verified
-    };
-    for (node, field) in &relevant.losses {
-        if field.is_none() {
-            let mut below = Vec::new();
-            super::node::descendants(*node, &mut below);
-            if below
-                .iter()
-                .any(|child| id(*child) != id(*node) && w.sp.lost.contains(&id(*child)))
-            {
-                continue;
-            }
-        }
-        super::state::lose_at(
-            w,
-            node,
-            field.as_deref(),
-            relevant.value_at.get(&id(*node)).copied(),
-        );
-    }
-    if w.sp.losses.len() == before {
-        report_unread(w, group, last);
-    }
 }

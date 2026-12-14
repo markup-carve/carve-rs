@@ -161,28 +161,24 @@ pub(super) fn reaches_cap(group: Arr<'_>) -> bool {
     false
 }
 
-/// A source run can consume the inline cap with alternating text brackets and formed inline
-/// openers. Count both kinds of entries before trying its whole-leaf bracket candidate.
-pub(super) fn reaches_entry_cap(group: Arr<'_>) -> bool {
-    let mut count = 0;
-    let mut formed_marks = false;
+/// A formed mark can split a bracket run into several text nodes. The kind shortcut must
+/// span those nodes when a bracket inside the mark contributes to the reported opener.
+fn contains_bracket_mark(group: Arr<'_>) -> bool {
     let mut pending: Vec<_> = group.iter().collect();
     while let Some(node) = pending.pop() {
-        if kind(node) == NodeKind::Text {
-            count += text(node).bytes().filter(|&byte| byte == b'[').count();
-        } else {
-            if matches!(kind(node), NodeKind::Strong | NodeKind::Emphasis) {
-                count += 2;
-                formed_marks = true;
-            } else if super::super::node::is_inline_parent(node) {
-                count += 1;
-            }
-            super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
-                pending.extend(slot.iter());
-            });
+        if matches!(kind(node), NodeKind::Strong | NodeKind::Emphasis)
+            && children(node)
+                .iter()
+                .all(|child| kind(child) == NodeKind::Text)
+            && children(node).iter().any(|child| text(child).contains('['))
+        {
+            return true;
         }
+        super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
+            pending.extend(slot.iter());
+        });
     }
-    formed_marks && count >= crate::tables::INLINE_DEPTH
+    false
 }
 
 fn is_text_leaf(kind: NodeKind) -> bool {
@@ -198,7 +194,7 @@ fn is_text_leaf(kind: NodeKind) -> bool {
     )
 }
 
-/// Only a leaf containing a reported bracket may take the capped kind candidate. A group can
+/// Only a leaf containing a reported bracket may take the whole-leaf kind candidate. A group can
 /// contain several paragraphs, and an escape in one does not give a kind to the others.
 pub(super) fn capped_bracket_leaves<'t>(
     group: Arr<'t>,
@@ -225,7 +221,7 @@ pub(super) fn capped_bracket_leaves<'t>(
             && targets.contains(&id(node))
             && let Some(owner) = leaf
             && seen.insert(id(owner))
-            && reaches_entry_cap(children(owner))
+            && contains_bracket_mark(children(owner))
         {
             leaves.push(children(owner));
         }
@@ -237,21 +233,23 @@ pub(super) fn capped_bracket_leaves<'t>(
 }
 
 pub(super) fn escape_all_text_brackets<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
-    let mut pending = vec![group];
-    while let Some(slot) = pending.pop() {
+    let mut pending = vec![(group, false)];
+    while let Some((slot, inside_mark)) = pending.pop() {
         let mut previous_bracket = false;
         for node in slot {
             if kind(node) == NodeKind::Text {
                 for (at, &byte) in text(node).as_bytes().iter().enumerate() {
-                    if byte == b'[' && !previous_bracket {
+                    if byte == b'[' && (inside_mark || !previous_bracket) {
                         w.add_escape(node, at);
                     }
                     previous_bracket = byte == b'[';
                 }
             } else {
                 previous_bracket = false;
+                let nested_mark =
+                    inside_mark || matches!(kind(node), NodeKind::Strong | NodeKind::Emphasis);
                 super::super::node::for_each_slot(node, false, &mut |children, _, _| {
-                    pending.push(children);
+                    pending.push((children, nested_mark));
                 });
             }
         }

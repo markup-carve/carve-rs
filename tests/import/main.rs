@@ -6,6 +6,7 @@ mod holds;
 mod import_cases;
 mod import_conformance_47;
 mod import_display_math_line_break_7183;
+mod import_djot_terminal_fence_8218;
 mod import_empty_inline_lang_dir_6884;
 mod import_empty_lang_7066;
 mod import_empty_math_5099;

@@ -103,7 +103,11 @@ impl Compiler<'_> {
                 };
                 let subject = self.expr(&args[0], &lets);
                 let pattern = args.get(1).and_then(Value::as_str).expect("each pattern");
-                let strict = args.get(2).and_then(Value::as_str) == Some("strict");
+                let mode = match args.get(2).and_then(Value::as_str) {
+                    Some("strict") => "Strict",
+                    Some("highlight") => "Highlight",
+                    _ => "Loose",
+                };
                 let base = match args[0]["f"].as_str() {
                     Some("text" | "attribute_scan_text") => {
                         self.expr(&serde_json::json!({"f":"start"}), &lets)
@@ -112,7 +116,7 @@ impl Compiler<'_> {
                     _ => self.expr(&Value::Null, &lets),
                 };
                 format!(
-                    "Some(EachProgram {{ subject: {subject}, kind: {kind:?}, pattern: {pattern:?}, strict: {strict}, base: {base} }})"
+                    "Some(EachProgram {{ subject: {subject}, kind: {kind:?}, pattern: {pattern:?}, mode: crate::lint::pairs::Mode::{mode}, base: {base} }})"
                 )
             }
         };

@@ -1,9 +1,10 @@
 //! `wikilinks` (carve-js#5070): the standard `:wiki` matcher (C2-X-057)
 //! with a link renderer.
 
-use super::{Bundle, Claim, Engine, Form, Matcher, classes, declaration, key_values, with_attrs};
-use crate::api::extension::{ArenaRenderer, JsonRenderer};
-use crate::api::{Channel, Error, Extension, RenderContext};
+use super::apparatus::output_attrs;
+use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
+use crate::api::extension::ArenaRenderer;
+use crate::api::{Attribute, Channel, Element, Error, Extension, Output, RenderContext};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -113,32 +114,42 @@ fn claim(claim: &Claim<'_>) -> Option<Value> {
     }))
 }
 
-/// The end of the leading ` id="..."` and ` class="..."` of a written list.
-fn after_id_and_class(written: &str) -> usize {
-    let mut at = 0;
-    for name in [" id=\"", " class=\""] {
-        if let Some(rest) = written[at..].strip_prefix(name)
-            && let Some(close) = rest.find('"')
-        {
-            at += name.len() + close + 1;
-        }
-    }
-    at
-}
-
 struct Link {
     generate: Option<UrlGenerator>,
     classes: Vec<String>,
     new_window: bool,
 }
 
-impl JsonRenderer for Link {
-    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let fallback = node.get("fallback").cloned().unwrap_or_else(|| json!([]));
-        let display =
-            crate::api::standard::plain_text(fallback.as_array().map_or(&[][..], Vec::as_slice));
-        let source = node
-            .pointer("/props/target")
+impl ArenaRenderer for Link {
+    fn render_arena(
+        &self,
+        node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        self.render_owned(&origin.node(node), cx)
+    }
+
+    fn render_owned(
+        &self,
+        node: &crate::ast::owned::Node,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        let crate::ast::owned::Node::InlineExtension(extension) = node else {
+            return Err(Error::option(
+                "renderer",
+                "wiki link needs an inline extension",
+            ));
+        };
+        let fallback = extension
+            .fallback
+            .as_ref()
+            .map_or(&[][..], crate::ast::owned::Children::as_slice);
+        let display = cx.plain_text(fallback);
+        let source = extension
+            .props
+            .as_ref()
+            .and_then(|props| props.get("target"))
             .and_then(Value::as_str)
             .unwrap_or(&display);
         let (page, anchor) = target(source);
@@ -152,39 +163,28 @@ impl JsonRenderer for Link {
         if (page.is_empty() && anchor.is_empty())
             || !crate::html::url::allowed(&href, &cx.options().url_policy)
         {
-            return cx.render_inlines_json(&fallback);
+            return Ok(cx.inlines(fallback));
         }
-        // The generated pairs replace authored ones, so `{rel=opener}` cannot undo `noopener`.
-        let mut generated = vec![("data-wikilink", page.clone())];
-        if self.new_window {
-            generated.push(("target", "_blank".into()));
-            generated.push(("rel", "noopener".into()));
-        }
-        let attrs = node.get("attrs");
-        let authored: Vec<Value> = key_values(attrs)
-            .into_iter()
-            .filter(|kv| {
-                let k = kv
-                    .get(0)
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_lowercase();
-                k != "href" && !generated.iter().any(|(n, _)| *n == k)
-            })
-            .collect();
-        let mut kv = authored;
-        kv.extend(generated.iter().skip(1).map(|(n, v)| json!([n, v])));
-        let mut cls: Vec<Value> = self
-            .classes
+        let base: Vec<_> = self.classes.iter().map(String::as_str).collect();
+        let drop = if self.new_window {
+            &["href", "data-wikilink", "target", "rel"][..]
+        } else {
+            &["href", "data-wikilink"][..]
+        };
+        let mut attrs = output_attrs(node, cx, &base, drop);
+        let at = attrs
             .iter()
-            .map(|c| Value::from(c.as_str()))
-            .collect();
-        cls.extend(classes(attrs));
-        let barless = node.pointer("/source/form").and_then(Value::as_str) == Some("inline")
-            && node
-                .pointer("/source/body")
-                .and_then(Value::as_str)
-                .is_some_and(|body| !body.contains('|'));
+            .take_while(|attribute| matches!(attribute.name.as_str(), "id" | "class"))
+            .count();
+        attrs.insert(at, Attribute::new("data-wikilink", &page));
+        if self.new_window {
+            attrs.push(Attribute::new("target", "_blank"));
+            attrs.push(Attribute::new("rel", "noopener"));
+        }
+        let barless = extension
+            .source
+            .as_ref()
+            .is_some_and(|source| source.form == Form::Inline && !source.body.contains('|'));
         let shown = if !barless {
             display
         } else if page.is_empty() {
@@ -192,22 +192,11 @@ impl JsonRenderer for Link {
         } else {
             page.clone()
         };
-        // C2-H-161: the page is taken from text, so it is no authored value.
-        let mut written = cx.attributes_on(&with_attrs(node, cls, kv), "a");
-        let at = after_id_and_class(&written);
-        written.insert_str(
-            at,
-            &format!(
-                r#" data-wikilink="{}""#,
-                crate::api::extension::escape_attribute(&page)
-            ),
-        );
-        Ok(format!(
-            r#"<a href="{}"{}>{}</a>"#,
-            cx.attribute("href", &href, Some("a")),
-            written,
-            crate::html::esc::text_str(&shown)
-        ))
+        Ok(Element::new("a")
+            .with_attribute("href", href)
+            .with_attributes(attrs)
+            .with_child(Output::text(shown))
+            .into())
     }
 }
 
@@ -233,7 +222,7 @@ pub fn wikilinks(options: WikilinksOptions) -> Bundle {
     };
     Bundle {
         extensions: vec![Extension {
-            trusted_raw: true,
+            trusted_raw: false,
             declaration: declaration("carve.wiki", &[]),
             renderers: vec![(Channel::Interactive, link()), (Channel::BuildTime, link())],
             transform: None,

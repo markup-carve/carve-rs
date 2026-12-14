@@ -90,6 +90,9 @@ pub(super) fn claim_opener(
 }
 
 impl Carve {
+    fn has_document_transforms(&self) -> bool {
+        !self.diff_transformed_view && self.extensions.has_transforms()
+    }
     /// `render` with the registered extensions: the source is parsed, the
     /// document transforms run on the resolved view (C2-X-053), and the view
     /// is rendered with the renderers of the channel of `opts.mode`
@@ -194,10 +197,10 @@ impl Carve {
         }?;
         (self.standard.is_empty()
             && (opts.includes.is_none() || !text.contains("{{"))
-            && (!self.extensions.has_transforms() || self.extensions.owned_transforms_only())
+            && (!self.has_document_transforms() || self.extensions.owned_transforms_only())
             && (self.host.quotes.is_none()
                 || !opts.smart_typography
-                || !self.extensions.has_transforms()))
+                || !self.has_document_transforms()))
         .then_some(text)
     }
 
@@ -235,7 +238,7 @@ impl Carve {
         claim_before_resolve: bool,
     ) -> Option<Result<RenderResult, Error>> {
         // C2-N-091: snippet uses meet document transforms on the general path, which keeps their carriers.
-        if self.extensions.has_transforms() && text.contains("{{") {
+        if self.has_document_transforms() && text.contains("{{") {
             return None;
         }
         let arena = crate::Arena::for_input(text);
@@ -262,7 +265,7 @@ impl Carve {
                     early_shift_override = crate::heading_shift::shifted_fact(
                         shifted,
                         opts.heading_shift,
-                        self.extensions.has_transforms(),
+                        self.has_document_transforms(),
                     );
                 }
                 if early && claimed.is_ok() {
@@ -288,7 +291,7 @@ impl Carve {
             late_shift_override = crate::heading_shift::shifted_fact(
                 shifted,
                 opts.heading_shift,
-                self.extensions.has_transforms(),
+                self.has_document_transforms(),
             );
         }
         early_slots_resolved(early_claims, claimed.as_ref(), &doc)?;
@@ -339,7 +342,7 @@ impl Carve {
     ) {
         if early {
             (doc, None)
-        } else if self.extensions.has_transforms() {
+        } else if self.has_document_transforms() {
             // C2-X-053: a transform sees the resolved view, which is resolved again after it.
             if changed {
                 let _ = crate::resolve_tree_unflattened(&mut doc, opts, arena);
@@ -408,23 +411,48 @@ impl Carve {
     }
 
     /// The resolved view the registered transforms return for `tree`, `None` without a transform.
-    pub(super) fn transformed_view(&self, tree: &Tree, opts: &RenderOptions) -> Option<Tree> {
-        if !self.extensions.has_transforms() {
-            return None;
+    pub(super) fn transformed_view(
+        &self,
+        tree: &Tree,
+        opts: &RenderOptions,
+    ) -> Result<Option<Tree>, Error> {
+        if !self.has_document_transforms() {
+            return Ok(None);
         }
-        let run = || {
+        let run = || -> Result<Tree, Error> {
+            let mut tree = Tree::lazy_view(tree.document().clone(), tree.top.clone());
+            if opts.heading_shift != 0 {
+                tree.document.with_mut(|doc| {
+                    crate::heading_shift::apply_owned(&mut doc.children, opts.heading_shift);
+                });
+                tree.json = std::sync::OnceLock::new();
+            }
+            if opts.smart_typography
+                && let Some(quotes) = self.quote_glyphs.as_ref()
+            {
+                tree = render_quote_view(tree, quotes)?;
+            }
             let (mut resolved, _, mut kept) =
                 crate::resolved_owned_expanded(tree.document(), opts, &mut Vec::new());
-            if self.extensions.owned_transforms_only() {
+            let positions = crate::resolve::fragment::take_internal_positions(&mut resolved);
+            if self.has_document_transforms() && self.extensions.owned_transforms_only() {
                 crate::snippet::expand::transforming(&mut kept, || {
                     self.extensions.transform_owned(&mut resolved);
                 });
-                return Tree::render_view(resolved, tree.top.clone());
+                crate::resolve::fragment::restore_internal_positions(&mut resolved, &positions);
+                return Ok(Tree::render_view(resolved, tree.top.clone()));
             }
             let view = Tree::lazy_view(resolved, tree.top.clone());
-            crate::snippet::expand::transforming(&mut kept, || self.extensions.transform(view)).0
+            let mut view =
+                crate::snippet::expand::transforming(&mut kept, || self.extensions.transform(view))
+                    .0;
+            view.document.with_mut(|doc| {
+                crate::resolve::fragment::restore_internal_positions(doc, &positions);
+            });
+            view.json = std::sync::OnceLock::new();
+            Ok(view)
         };
-        Some(crate::resolve::view::with_renderers(
+        Ok(Some(crate::resolve::view::with_renderers(
             self.extensions.rendered_in(opts, self.standard),
             || {
                 crate::resolve::plain::with_text_typography(
@@ -433,7 +461,7 @@ impl Carve {
                     run,
                 )
             },
-        ))
+        )?))
     }
 
     fn render_view_quoted(
@@ -454,7 +482,7 @@ impl Carve {
             tree.canonical = true;
         }
         if opts.smart_typography
-            && self.extensions.has_transforms()
+            && self.has_document_transforms()
             && let Some(quotes) = self.quote_glyphs.as_ref()
         {
             tree = render_quote_view(tree, quotes)?;
@@ -462,29 +490,40 @@ impl Carve {
         let shift_override = crate::heading_shift::shifted_fact(
             shifted,
             opts.heading_shift,
-            self.extensions.has_transforms(),
+            self.has_document_transforms(),
         );
         // C2-X-053: transforms see the resolved view; without one the render resolves the tree itself.
         // C2-N-091: the view they receive is expanded; the findings of the expansion stand for it.
         let mut snippets = Vec::new();
         let mut authored = None;
         let mut kept = crate::snippet::expand::Kept::default();
-        let (view, mut transform_entries) = if self.extensions.owned_transforms_only() {
+        let (view, mut transform_entries) = if self.has_document_transforms()
+            && self.extensions.owned_transforms_only()
+        {
             let (mut resolved, marks, carried) =
                 crate::resolved_owned_expanded(tree.document(), opts, &mut snippets);
             authored = Some(marks);
             kept = carried;
+            let positions = crate::resolve::fragment::take_internal_positions(&mut resolved);
             crate::snippet::expand::transforming(&mut kept, || {
                 self.extensions.transform_owned(&mut resolved);
             });
+            crate::resolve::fragment::restore_internal_positions(&mut resolved, &positions);
             (Tree::render_view(resolved, tree.top), Vec::new())
-        } else if self.extensions.has_transforms() {
-            let (resolved, marks, carried) =
+        } else if self.has_document_transforms() {
+            let (mut resolved, marks, carried) =
                 crate::resolved_owned_expanded(tree.document(), opts, &mut snippets);
             authored = Some(marks);
             kept = carried;
+            let positions = crate::resolve::fragment::take_internal_positions(&mut resolved);
             let view = Tree::lazy_view(resolved, tree.top);
-            crate::snippet::expand::transforming(&mut kept, || self.extensions.transform(view))
+            let (mut view, entries) =
+                crate::snippet::expand::transforming(&mut kept, || self.extensions.transform(view));
+            view.document.with_mut(|doc| {
+                crate::resolve::fragment::restore_internal_positions(doc, &positions);
+            });
+            view.json = std::sync::OnceLock::new();
+            (view, entries)
         } else {
             (tree, Vec::new())
         };
@@ -505,7 +544,7 @@ impl Carve {
             entries.append(&mut transform_entries);
             transform_entries = entries;
         }
-        let files = crate::resolve_tree(&mut doc, opts, &arena);
+        let files = crate::resolve::fragment::resolve_for_render(&mut doc, opts, &arena);
         self.render_arena(
             &doc,
             files.as_ref(),

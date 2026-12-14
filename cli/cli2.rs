@@ -8,6 +8,8 @@ use std::fmt::Write as _;
 use std::io::{IsTerminal, Read, Write};
 use std::path::Path;
 
+#[path = "cli2_parts/fence_options_fix.rs"]
+mod fence_options_fix;
 #[path = "lint_llms.rs"]
 mod lint_llms;
 #[path = "cli2_parts/semantic_fix.rs"]

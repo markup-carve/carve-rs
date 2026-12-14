@@ -236,3 +236,5 @@ The public `api::ast` node structs now type the fields that the AST schema defin
 | `citation.locator: Option<serde_json::Value>` | `Option<api::ast::CitationLocator>` |
 
 For example, set `node.dir = Some(Box::new(api::ast::Dir::Rtl))` in place of `Some(Box::new("rtl".into()))`. Use `api::decode_tree` and `api::encode_tree` for the JSON boundary.
+
+HTML import now offers `alignmentClasses` in JSON and `HtmlImportOptions::alignment_classes` in Rust. It maps effective left, center, or right text alignment to caller-supplied classes; the default empty map preserves existing 0.2 output (C2-M-121).

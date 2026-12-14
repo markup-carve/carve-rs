@@ -123,6 +123,7 @@ pub(crate) struct CallOptions {
     pub adapter: super::ImportAdapter,
     /// `listTable` of the HTML importer (C2-M-112).
     pub list_table: bool,
+    pub alignment_classes: crate::import::AlignmentClasses,
     /// `maxNodes` of the HTML importer (C2-M-114).
     pub max_nodes: Option<usize>,
     /// `maxDepth` of the HTML importer (carve-js#5846).
@@ -290,6 +291,10 @@ pub(crate) fn validate_render_options(opts: &RenderOptions) -> Result<(), Error>
 /// The engine options of `importDocument` outside `data/options.json`.
 fn import_option(out: &mut CallOptions, name: &str, v: &Value) -> Result<bool, Error> {
     match name {
+        "alignmentClasses" => {
+            out.alignment_classes =
+                crate::import::AlignmentClasses::from_pairs(string_map(name, v)?)?;
+        }
         "math" => {
             out.math = v
                 .as_bool()
@@ -547,7 +552,7 @@ fn object<'v>(name: &str, v: &'v Value) -> Result<&'v Map<String, Value>, Error>
         .ok_or_else(|| Error::option(name, "the value is not an object"))
 }
 
-fn string_map(name: &str, v: &Value) -> Result<Vec<(String, String)>, Error> {
+pub(crate) fn string_map(name: &str, v: &Value) -> Result<Vec<(String, String)>, Error> {
     object(name, v)?
         .iter()
         .map(|(k, item)| {

@@ -1,14 +1,11 @@
 //! `codeGroup` (carve-js#5068).
 
-use super::{
-    Bundle, Claim, Form, Made, Matcher, Parts, authored, classes, declaration, key_values, typed,
-    with_attrs,
-};
-use crate::api::extension::JsonRenderer;
-use crate::api::{Channel, Error, Extension, RenderContext};
+use super::{Bundle, Claim, Form, Made, Matcher, declaration};
+use crate::api::extension::ArenaRenderer;
+use crate::api::{Attribute, Channel, Element, Error, Extension, Output, RenderContext};
+use crate::ast::owned::{self, Node};
 use serde_json::{Value, json};
 use std::borrow::Cow;
-use std::fmt::Write as _;
 use std::sync::Arc;
 
 /// How the interactive channel switches panels.
@@ -94,41 +91,24 @@ struct Look {
     highlighter: Option<Highlighter>,
 }
 
-/// `node` is what the panel renders: the code block, or a node a document
-/// transform put in its place.
-struct Panel<'n> {
-    block: Cow<'n, Value>,
-    node: &'n Value,
+/// The code block and the node a transform left in its place.
+struct Panel<'a> {
+    block: Cow<'a, owned::CodeBlock>,
+    node: &'a Node,
     label: String,
     selected: bool,
 }
 
-fn has_selected(attrs: Option<&Value>) -> bool {
-    attrs
-        .and_then(|a| a.get("keyValues"))
-        .and_then(Value::as_array)
-        .is_some_and(|kvs| {
-            kvs.iter()
-                .any(|kv| kv.get(0).and_then(Value::as_str) == Some("selected"))
-        })
-}
-
-/// The code block of a panel; a transform such as codeCallouts may have
-/// replaced it by a node with it as its one fallback block.
-fn code_of(node: &Value) -> Option<Cow<'_, Value>> {
-    match node.get("type").and_then(Value::as_str)? {
-        "code_block" => Some(Cow::Borrowed(node)),
-        "block_extension" => {
-            let fallback = node.get("fallback")?.as_array()?;
-            let [code] = fallback.as_slice() else {
+fn code_of(node: &Node) -> Option<Cow<'_, owned::CodeBlock>> {
+    match node {
+        Node::CodeBlock(code) => Some(Cow::Borrowed(code)),
+        Node::BlockExtension(extension) => {
+            let [Node::CodeBlock(code)] = extension.fallback.as_slice() else {
                 return None;
             };
-            if code.get("type").and_then(Value::as_str) != Some("code_block") {
-                return None;
-            }
-            let mut code = code.clone();
-            if let (Some(attrs), Some(map)) = (node.get("attrs"), code.as_object_mut()) {
-                map.insert("attrs".into(), attrs.clone());
+            let mut code = (**code).clone();
+            if let Some(attrs) = &extension.attrs {
+                code.attrs = Some(attrs.clone());
             }
             Some(Cow::Owned(code))
         }
@@ -136,30 +116,25 @@ fn code_of(node: &Value) -> Option<Cow<'_, Value>> {
     }
 }
 
-fn panels(slots: Option<&Value>) -> Vec<Panel<'_>> {
-    let mut out: Vec<Panel> = Vec::new();
-    for child in slots
-        .and_then(|s| s.get("panels"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
+fn selected(attrs: Option<&owned::Attrs>) -> bool {
+    attrs.is_some_and(|attrs| attrs.key_values.iter().any(|(key, _)| key == "selected"))
+}
+
+fn panels<'a>(node: &'a owned::BlockExtension, cx: &RenderContext<'_>) -> Vec<Panel<'a>> {
+    let mut out = Vec::new();
+    for child in node.slot("panels").into_iter().flat_map(|slot| slot.iter()) {
         let Some(block) = code_of(child) else {
             continue;
         };
         let title = block
-            .get("title")
-            .and_then(Value::as_array)
-            .map(|t| crate::api::standard::plain_text(t).trim().to_string())
-            .unwrap_or_default();
-        let group = block
-            .get("groupLabel")
-            .and_then(Value::as_str)
-            .map_or("", str::trim);
-        let syntax = block.get("syntax").and_then(Value::as_str).unwrap_or("");
+            .title
+            .as_ref()
+            .map_or_else(String::new, |title| cx.plain_text(title).trim().to_string());
+        let group = block.group_label.as_deref().map_or("", str::trim);
+        let syntax = block.syntax.as_deref().unwrap_or("");
         let label = [group, title.as_str(), syntax]
             .into_iter()
-            .find(|s| !s.is_empty())
+            .find(|name| !name.is_empty())
             .map_or_else(|| format!("Code {}", out.len() + 1), str::to_string);
         out.push(Panel {
             block,
@@ -170,57 +145,25 @@ fn panels(slots: Option<&Value>) -> Vec<Panel<'_>> {
     }
     let marked = out
         .iter()
-        .position(|p| has_selected(p.block.get("attrs")))
+        .position(|panel| selected(panel.block.attrs.as_deref()))
         .unwrap_or(0);
-    if let Some(p) = out.get_mut(marked) {
-        p.selected = true;
+    if let Some(panel) = out.get_mut(marked) {
+        panel.selected = true;
     }
     out
 }
 
-fn without_selected(node: &Value) -> Cow<'_, Value> {
-    let attrs = node.get("attrs");
-    if !has_selected(attrs) {
-        return Cow::Borrowed(node);
-    }
-    let rest: Vec<Value> = key_values(attrs)
-        .into_iter()
-        .filter(|kv| kv.get(0).and_then(Value::as_str) != Some("selected"))
-        .collect();
+fn without_selected(node: &Node) -> Node {
     let mut out = node.clone();
-    let Some(map) = out.as_object_mut() else {
-        return Cow::Owned(out);
+    let attrs = match &mut out {
+        Node::CodeBlock(code) => code.attrs.as_deref_mut(),
+        Node::BlockExtension(extension) => extension.attrs.as_deref_mut(),
+        _ => None,
     };
-    if let Some(a) = map.get_mut("attrs").and_then(Value::as_object_mut) {
-        if rest.is_empty() {
-            a.remove("keyValues");
-        } else {
-            a.insert("keyValues".into(), Value::Array(rest));
-        }
-        if a.is_empty() {
-            map.remove("attrs");
-        }
+    if let Some(attrs) = attrs {
+        attrs.key_values.retain(|(key, _)| key != "selected");
     }
-    Cow::Owned(out)
-}
-
-/// The extension node a group renders, as its JSON value or typed.
-#[derive(Clone, Copy)]
-enum Group<'n, 'a> {
-    Json(&'n Value),
-    Typed(&'n crate::ast::BlockExtension<'a>),
-}
-
-impl Group<'_, '_> {
-    fn slots(&self) -> Option<std::borrow::Cow<'_, Value>> {
-        match self {
-            Self::Json(node) => node.get("slots").map(std::borrow::Cow::Borrowed),
-            Self::Typed(node) => node
-                .slots
-                .as_deref()
-                .map(|s| std::borrow::Cow::Owned(crate::ast::extension::slots_value(s))),
-        }
-    }
+    out
 }
 
 impl Look {
@@ -231,163 +174,187 @@ impl Look {
             .unwrap_or_else(|| "Code examples".to_string())
     }
 
-    fn wrapper(&self, group: Group<'_, '_>, cx: &RenderContext<'_>, role: &str) -> String {
-        let node = match group {
-            Group::Json(node) => node,
-            Group::Typed(node) => return self.typed_wrapper(node, cx, role),
-        };
-        let attrs = node.get("attrs");
-        let name = self.name(cx);
-        let mut kv = key_values(attrs);
-        if !authored(attrs, "role") {
-            kv.push(json!(["role", role]));
-        }
-        if !name.is_empty() && !authored(attrs, "aria-label") && !authored(attrs, "aria-labelledby")
-        {
-            kv.push(json!(["aria-label", name]));
-        }
-        let mut cls = vec![Value::from(self.wrapper.as_str())];
-        cls.extend(
-            classes(attrs)
-                .into_iter()
-                .filter(|c| c.as_str() != Some(&self.wrapper)),
-        );
-        format!("<div{}>", cx.attributes_json(&with_attrs(node, cls, kv)))
-    }
-
-    fn typed_wrapper(
+    fn wrapper(
         &self,
-        node: &crate::ast::BlockExtension<'_>,
+        node: &Node,
         cx: &RenderContext<'_>,
         role: &str,
-    ) -> String {
+        children: Vec<Output>,
+    ) -> Output {
+        let attrs = node.attrs();
+        let authored = |key| attrs.and_then(|attrs| attrs.get(key)).is_some();
+        let mut attributes =
+            super::apparatus::output_attrs(node, cx, &[self.wrapper.as_str()], &[]);
+        let mut source_line = attributes
+            .iter()
+            .position(|attr| attr.name == "data-source-line")
+            .unwrap_or(attributes.len());
+        if !authored("role") {
+            attributes.insert(source_line, Attribute::new("role", role));
+            source_line += 1;
+        }
         let name = self.name(cx);
-        let mut parts = Parts::of(node.attrs);
-        if !parts.authored("role") {
-            parts.key_values.push(("role", role));
+        if !name.is_empty() && !authored("aria-label") && !authored("aria-labelledby") {
+            attributes.insert(source_line, Attribute::new("aria-label", name));
         }
-        if !name.is_empty() && !parts.authored("aria-label") && !parts.authored("aria-labelledby") {
-            parts.key_values.push(("aria-label", name.as_str()));
-        }
-        parts.classes.retain(|c| *c != self.wrapper);
-        let parts = parts.with_classes(&[self.wrapper.as_str()]);
-        format!("<div{}>", cx.write_parts(&parts, node.pos.as_ref()))
+        Element::new("div")
+            .with_attributes(attributes)
+            .with_children(children)
+            .into()
     }
 
-    fn code(&self, panel: &Panel<'_>, cx: &RenderContext<'_>) -> Result<String, Error> {
-        if let Some(h) = &self.highlighter {
-            let value = panel
-                .block
-                .get("value")
-                .and_then(Value::as_str)
-                .unwrap_or("");
+    fn code(&self, panel: &Panel<'_>, cx: &RenderContext<'_>) -> Output {
+        if let Some(highlighter) = &self.highlighter {
             let request = HighlightRequest {
-                code: value.trim_end_matches('\n'),
-                language: panel.block.get("syntax").and_then(Value::as_str),
+                code: panel.block.value.trim_end_matches('\n'),
+                language: panel.block.syntax.as_deref(),
             };
-            if let Some(html) = h.call(&request) {
-                return Ok(html);
+            if let Some(html) = highlighter.call(&request) {
+                let raw = Output::raw(html);
+                let Some(caption) = panel
+                    .block
+                    .caption
+                    .as_ref()
+                    .and_then(|caption| caption.children())
+                else {
+                    return raw;
+                };
+                let content = match caption.as_slice() {
+                    [Node::Paragraph(paragraph)] => cx.inlines(&paragraph.children),
+                    _ => cx.blocks(caption),
+                };
+                return Element::new("figure")
+                    .with_attributes(cx.attributes(&without_selected(panel.node)))
+                    .with_child(raw)
+                    .with_child(Element::new("figcaption").with_child(content))
+                    .into();
             }
         }
-        cx.render_block(&without_selected(panel.node))
+        let block = without_selected(panel.node);
+        cx.blocks(std::slice::from_ref(&block))
     }
 
-    fn css(&self, node: Group<'_, '_>, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let slots = node.slots();
-        let panels = panels(slots.as_deref());
+    fn css(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let Node::BlockExtension(extension) = node else {
+            return Err(Error::option(
+                "renderer",
+                "code group needs a block extension",
+            ));
+        };
+        let panels = panels(extension, cx);
         let group = cx.next_id(&self.prefix);
-        let a = |v: &str| crate::api::extension::escape_attribute(v);
-        let (mut controls, mut bodies) = (String::new(), String::new());
-        for (i, p) in panels.iter().enumerate() {
-            let id = format!("{group}-tab-{}", i + 1);
-            let _ = write!(
-                controls,
-                r#"<input type="radio" name="{}" id="{}" class="{}"{}><label for="{}" class="{}">{}</label>"#,
-                cx.attribute("id", &group, None),
-                cx.attribute("id", &id, None),
-                a(&self.radio),
-                if p.selected { " checked" } else { "" },
-                cx.attribute("for", &id, None),
-                a(&self.label),
-                crate::html::esc::text_str(&p.label)
-            );
-            let _ = write!(
-                bodies,
-                r#"<div class="{}" role="group" aria-label="{}">{}</div>"#,
-                a(&self.panel),
-                a(&p.label),
-                self.code(p, cx)?
+        let mut children = Vec::new();
+        for (index, panel) in panels.iter().enumerate() {
+            let id = format!("{group}-tab-{}", index + 1);
+            let mut input = Element::new("input")
+                .with_attribute("type", "radio")
+                .with_attribute("name", &group)
+                .with_attribute("id", &id)
+                .with_attribute("class", &self.radio);
+            if panel.selected {
+                input = input.with_flag("checked");
+            }
+            children.push(input.into());
+            children.push(
+                Element::new("label")
+                    .with_attribute("for", &id)
+                    .with_attribute("class", &self.label)
+                    .with_child(Output::text(&panel.label))
+                    .into(),
             );
         }
-        Ok(format!(
-            "{}{controls}{bodies}</div>",
-            self.wrapper(node, cx, "group")
-        ))
+        for panel in &panels {
+            children.push(
+                Element::new("div")
+                    .with_attribute("class", &self.panel)
+                    .with_attribute("role", "group")
+                    .with_attribute("aria-label", &panel.label)
+                    .with_child(self.code(panel, cx))
+                    .into(),
+            );
+        }
+        Ok(self.wrapper(node, cx, "group", children))
     }
 
-    fn aria(&self, node: Group<'_, '_>, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let slots = node.slots();
-        let panels = panels(slots.as_deref());
+    fn aria(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let Node::BlockExtension(extension) = node else {
+            return Err(Error::option(
+                "renderer",
+                "code group needs a block extension",
+            ));
+        };
+        let panels = panels(extension, cx);
         let group = cx.next_id(&self.prefix);
-        let a = |v: &str| crate::api::extension::escape_attribute(v);
-        let (mut controls, mut bodies) = (String::new(), String::new());
-        for (i, p) in panels.iter().enumerate() {
-            let tab = format!("{group}-tab-{}", i + 1);
-            let body = format!("{group}-panel-{}", i + 1);
-            // `type="button"`: a bare button inside a form would submit it.
-            let _ = write!(
-                controls,
-                r#"<button type="button" role="tab" id="{}" aria-selected="{}" aria-controls="{}" class="{}"{}>{}</button>"#,
-                cx.attribute("id", &tab, None),
-                p.selected,
-                cx.attribute("aria-controls", &body, None),
-                a(&self.label),
-                if p.selected { "" } else { r#" tabindex="-1""# },
-                crate::html::esc::text_str(&p.label)
-            );
-            let _ = write!(
-                bodies,
-                r#"<div role="tabpanel" id="{}" aria-labelledby="{}" class="{}"{}>{}</div>"#,
-                cx.attribute("id", &body, None),
-                cx.attribute("aria-labelledby", &tab, None),
-                a(&self.panel),
-                if p.selected { "" } else { " hidden" },
-                self.code(p, cx)?
-            );
+        let mut children = Vec::new();
+        for (index, panel) in panels.iter().enumerate() {
+            let tab = format!("{group}-tab-{}", index + 1);
+            let body = format!("{group}-panel-{}", index + 1);
+            let mut button = Element::new("button")
+                .with_attribute("type", "button")
+                .with_attribute("role", "tab")
+                .with_attribute("id", &tab)
+                .with_attribute("aria-selected", panel.selected.to_string())
+                .with_attribute("aria-controls", &body)
+                .with_attribute("class", &self.label);
+            if !panel.selected {
+                button = button.with_attribute("tabindex", "-1");
+            }
+            children.push(button.with_child(Output::text(&panel.label)).into());
         }
-        Ok(format!(
-            "{}{controls}{bodies}</div>",
-            self.wrapper(node, cx, "tablist")
-        ))
+        for (index, panel) in panels.iter().enumerate() {
+            let tab = format!("{group}-tab-{}", index + 1);
+            let body = format!("{group}-panel-{}", index + 1);
+            let mut section = Element::new("div")
+                .with_attribute("role", "tabpanel")
+                .with_attribute("id", body)
+                .with_attribute("aria-labelledby", tab)
+                .with_attribute("class", &self.panel);
+            if !panel.selected {
+                section = section.with_flag("hidden");
+            }
+            children.push(section.with_child(self.code(panel, cx)).into());
+        }
+        Ok(self.wrapper(node, cx, "tablist", children))
     }
 
-    /// C2-X-052: one section per panel headed by its label, no controls and
-    /// no generated ids.
-    fn build_time(&self, node: Group<'_, '_>, cx: &RenderContext<'_>) -> Result<String, Error> {
-        let a = |v: &str| crate::api::extension::escape_attribute(v);
-        let mut sections = String::new();
-        let slots = node.slots();
-        for p in panels(slots.as_deref()) {
-            let _ = write!(
-                sections,
-                r#"<section class="{}"><h3 class="{}">{}</h3>{}</section>"#,
-                a(&self.panel),
-                a(&self.label),
-                crate::html::esc::text_str(&p.label),
-                self.code(&p, cx)?
-            );
-        }
-        Ok(format!(
-            "{}{sections}</div>",
-            self.wrapper(node, cx, "group")
-        ))
+    fn build_time(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let Node::BlockExtension(extension) = node else {
+            return Err(Error::option(
+                "renderer",
+                "code group needs a block extension",
+            ));
+        };
+        let children = panels(extension, cx)
+            .iter()
+            .map(|panel| {
+                Element::new("section")
+                    .with_attribute("class", &self.panel)
+                    .with_child(
+                        Element::new("h3")
+                            .with_attribute("class", &self.label)
+                            .with_child(Output::text(&panel.label)),
+                    )
+                    .with_child(self.code(panel, cx))
+                    .into()
+            })
+            .collect();
+        Ok(self.wrapper(node, cx, "group", children))
     }
 }
 
 struct Interactive(Arc<Look>);
 
-impl Interactive {
-    fn group(&self, node: Group<'_, '_>, cx: &RenderContext<'_>) -> Result<String, Error> {
+impl ArenaRenderer for Interactive {
+    fn render_arena(
+        &self,
+        node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        self.render_owned(&origin.node(node), cx)
+    }
+
+    fn render_owned(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
         match self.0.mode {
             CodeGroupMode::Css => self.0.css(node, cx),
             CodeGroupMode::Aria => self.0.aria(node, cx),
@@ -395,33 +362,20 @@ impl Interactive {
     }
 }
 
-impl JsonRenderer for Interactive {
-    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        self.group(Group::Json(node), cx)
-    }
-
-    fn render_typed(
-        &self,
-        node: &crate::ast::Node<'_>,
-        cx: &RenderContext<'_>,
-    ) -> Option<Result<String, Error>> {
-        Some(self.group(Group::Typed(typed(node)?), cx))
-    }
-}
-
 struct BuildTime(Arc<Look>);
 
-impl JsonRenderer for BuildTime {
-    fn render_json(&self, node: &Value, cx: &RenderContext<'_>) -> Result<String, Error> {
-        self.0.build_time(Group::Json(node), cx)
-    }
-
-    fn render_typed(
+impl ArenaRenderer for BuildTime {
+    fn render_arena(
         &self,
         node: &crate::ast::Node<'_>,
+        origin: &crate::html::NodeOrigin<'_, '_>,
         cx: &RenderContext<'_>,
-    ) -> Option<Result<String, Error>> {
-        Some(self.0.build_time(Group::Typed(typed(node)?), cx))
+    ) -> Result<Output, Error> {
+        self.render_owned(&origin.node(node), cx)
+    }
+
+    fn render_owned(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        self.0.build_time(node, cx)
     }
 }
 
@@ -498,9 +452,10 @@ pub fn code_group(options: CodeGroupOptions) -> Bundle {
         group_label: options.group_label,
         highlighter: options.highlighter,
     });
+    let trusted_raw = look.highlighter.is_some();
     Bundle {
         extensions: vec![Extension {
-            trusted_raw: true,
+            trusted_raw,
             declaration: declaration(NAME, &["panels"]),
             renderers: vec![
                 (Channel::Interactive, Box::new(Interactive(look.clone()))),

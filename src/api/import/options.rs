@@ -169,6 +169,8 @@ pub struct ImportOptions {
     pub adapter: ImportAdapter,
     /// Imports a table whose cells hold blocks as a list table (C2-M-112). HTML only.
     pub list_table: bool,
+    /// Optional HTML text-alignment classes (C2-M-121).
+    pub alignment_classes: crate::import::AlignmentClasses,
     /// Reads dollar math with the 0.1 rules (carve#7155). Markdown and GFM only.
     pub math: bool,
     /// The `labels` map the HTML was rendered with (C2-M-101): a tabs or
@@ -199,6 +201,7 @@ impl Default for ImportOptions {
             strict_losses: false,
             adapter: ImportAdapter::default(),
             list_table: false,
+            alignment_classes: crate::import::AlignmentClasses::default(),
             math: false,
             labels: None,
             allow_losses: Vec::new(),
@@ -246,7 +249,14 @@ impl ImportOptions {
             return Err(Error::option("from", "required"));
         }
         if out.from == ImportFormat::Bbcode {
-            for name in ["rawHtml", "adapter", "listTable", "labels", "math"] {
+            for name in [
+                "rawHtml",
+                "adapter",
+                "listTable",
+                "labels",
+                "math",
+                "alignmentClasses",
+            ] {
                 if map.contains_key(name) {
                     return Err(Error::option(name, "HTML or Markdown only"));
                 }
@@ -259,34 +269,53 @@ impl ImportOptions {
     #[cfg(carve_internal)]
     fn read_json_field(&mut self, name: &str, value: &Value) -> Result<(), Error> {
         match name {
-            "from" => {
-                let format = value
+            "from" | "adapter" => self.read_enum_field(
+                name,
+                value
                     .as_str()
-                    .ok_or_else(|| Error::option(name, "not a string"))?;
-                self.from = ImportFormat::from_name(format)
-                    .ok_or_else(|| Error::option(name, format!("unknown value \"{format}\"")))?;
-            }
+                    .ok_or_else(|| Error::option(name, "not a string"))?,
+            )?,
             "rawHtml" | "strictLosses" | "listTable" | "math" | "highlight" | "superscript"
             | "fencedDivs" | "attributes" | "inlineFootnotes" | "abbreviations" => {
-                let on = value
-                    .as_bool()
-                    .ok_or_else(|| Error::option(name, "not a boolean"))?;
-                if !self.dialect.set(name, on) {
-                    *self.switch(name) = on;
-                }
+                self.read_switch(
+                    name,
+                    value
+                        .as_bool()
+                        .ok_or_else(|| Error::option(name, "not a boolean"))?,
+                );
             }
             "labels" => self.labels = Some(labels_from_json(value)?),
+            "alignmentClasses" => {
+                self.alignment_classes = crate::import::AlignmentClasses::from_pairs(
+                    super::super::options::string_map(name, value)?,
+                )?;
+            }
             "allowLosses" => self.allow_losses = super::super::options::loss_codes(value)?,
             "maxLosses" | "maxNodes" | "maxDepth" => self.read_count(name, value)?,
-            "adapter" => {
-                self.adapter = value
-                    .as_str()
-                    .and_then(|s: &str| s.parse::<ImportAdapter>().ok())
-                    .ok_or_else(|| Error::option(name, format!("unknown value {value}")))?;
-            }
             _ => return Err(Error::unknown_option(name, "unknown option")),
         }
         Ok(())
+    }
+
+    #[cfg(carve_internal)]
+    fn read_enum_field(&mut self, name: &str, value: &str) -> Result<(), Error> {
+        if name == "from" {
+            self.from = ImportFormat::from_name(value)
+                .ok_or_else(|| Error::option(name, format!("unknown value \"{value}\"")))?;
+        } else {
+            self.adapter = value
+                .parse::<ImportAdapter>()
+                .ok()
+                .ok_or_else(|| Error::option(name, format!("unknown value {value}")))?;
+        }
+        Ok(())
+    }
+
+    #[cfg(carve_internal)]
+    fn read_switch(&mut self, name: &str, on: bool) {
+        if !self.dialect.set(name, on) {
+            *self.switch(name) = on;
+        }
     }
 
     #[cfg(carve_internal)]
@@ -311,6 +340,9 @@ impl ImportOptions {
         }
         if format == ImportFormat::Html {
             return Ok(());
+        }
+        if !self.alignment_classes.is_empty() {
+            return Err(Error::option("alignmentClasses", "HTML only"));
         }
         if self.max_nodes.is_some() {
             return Err(Error::option("maxNodes", "HTML only"));

@@ -5,7 +5,6 @@
 //! the token that closed it.
 
 use super::dom::{Dom, Id};
-use super::literal::{literal_piece_at, literal_piece_len, one_character_reference_prefix};
 use super::open_stack::{
     OpenStack, Reconstructable, Traced, is_foreign_scope_boundary, is_formatting_element,
     is_scope_boundary, is_table_part, is_void,
@@ -25,6 +24,7 @@ use std::rc::Rc;
 
 mod arena;
 mod settle;
+mod text;
 
 use self::arena::arena;
 
@@ -47,6 +47,8 @@ struct Tracker {
     char_cursor: Cell<usize>,
     /// Character tokens the tree builder held back (table text): the token that flushes them inserts their text.
     held_chars: Cell<Option<(usize, usize)>>,
+    /// Full source token of a CDATA section while its character tokens arrive.
+    cdata_span: Cell<Option<(usize, usize)>>,
     /// The current character token reached a text node.
     chars_placed: Cell<bool>,
     current: Cell<Current>,
@@ -125,6 +127,7 @@ struct Node {
     span: Option<(usize, usize)>,
     /// The source token of a matched end tag, separate from the element span.
     close_tag: Option<(usize, usize)>,
+    merged_tag_end: Option<usize>,
     /// C2-M-081: a located element the parser has not popped yet.
     open: bool,
 }
@@ -193,6 +196,7 @@ impl Sink {
             parent: None,
             span: None,
             close_tag: None,
+            merged_tag_end: None,
             open: false,
         });
         nodes.len() - 1
@@ -258,51 +262,6 @@ impl Sink {
     fn set_span(&self, id: Id, span: (usize, usize)) {
         if let Some(n) = self.nodes.borrow_mut().get_mut(id) {
             n.span = Some(span);
-        }
-    }
-
-    /// The located token reaches the text node `id`: its span starts at the first and ends at the last.
-    fn text(&self, id: Id) {
-        self.t.chars_placed.set(true);
-        let Some((start, end)) = self.t.text_span() else {
-            return;
-        };
-        if let Some(n) = self.nodes.borrow_mut().get_mut(id) {
-            // The tree builder may split a character token between an implied
-            // head and body. Locate each literal piece inside that token.
-            let first_start = match &n.data {
-                Built::Text(value) if n.span.is_none() => {
-                    let cursor = self.t.char_cursor.get().clamp(start, end);
-                    let raw = self.t.input.get(cursor..end).unwrap_or("");
-                    if raw.len() == value.len() {
-                        self.t.char_cursor.set(end);
-                        n.span = Some((cursor, end));
-                        return;
-                    }
-                    if let Some(prefix_len) = one_character_reference_prefix(raw, value) {
-                        self.t.char_cursor.set(cursor + prefix_len);
-                        n.span = Some((cursor, end));
-                        return;
-                    }
-                    let piece = literal_piece_len(raw, value)
-                        .map(|len| (0, len))
-                        .or_else(|| {
-                            if value.chars().all(char::is_whitespace) {
-                                None
-                            } else {
-                                literal_piece_at(raw, value)
-                            }
-                        });
-                    if let Some((skip, len)) = piece {
-                        self.t.char_cursor.set(cursor + skip + len);
-                        cursor + skip
-                    } else {
-                        cursor
-                    }
-                }
-                _ => start,
-            };
-            n.span = Some(n.span.map_or((first_start, end), |(s, e)| (s, e.max(end))));
         }
     }
 
@@ -503,15 +462,27 @@ impl TreeSink for Sink {
         self.inserted(None, child);
     }
     fn add_attrs_if_missing(&self, target: &Id, attrs: Vec<Attribute>) {
+        let tag_end = match self.t.current.get() {
+            Current::Start(_, end) => Some(end),
+            _ => None,
+        };
         if let Some(Node {
             data: Built::Element {
                 attrs: existing, ..
             },
+            merged_tag_end,
             ..
         }) = self.nodes.borrow_mut().get_mut(*target)
         {
             let names: HashSet<QualName> = existing.iter().map(|e| e.name.clone()).collect();
-            existing.extend(attrs.into_iter().filter(|a| !names.contains(&a.name)));
+            let added: Vec<_> = attrs
+                .into_iter()
+                .filter(|a| !names.contains(&a.name))
+                .collect();
+            if !added.is_empty() {
+                *merged_tag_end = tag_end;
+                existing.extend(added);
+            }
         }
     }
     fn remove_from_parent(&self, target: &Id) {
@@ -652,42 +623,6 @@ impl TokenSink for Located {
     }
 }
 
-impl Located {
-    fn chars(&self, end: usize, text: Option<&str>) {
-        let t = &self.t;
-        let start = t.last_end.get().min(end);
-        // A character reference may flush when the next `<` chunk is already
-        // being tokenized. A literal `<` in that chunk, however, belongs to it.
-        let (chunk_start, _, tag_chunk) = t.chunk.get();
-        let deferred = t
-            .input
-            .get(start..chunk_start)
-            .is_some_and(|source| source.starts_with('&'));
-        let continuation = start == chunk_start && text.is_some_and(|part| !part.contains('<'));
-        let end = if tag_chunk && (deferred || continuation) {
-            end.min(chunk_start)
-        } else {
-            end
-        };
-        // The tokenizer emits a CR as a line feed before it reads the LF of the pair, which belongs to this token too.
-        let bytes = t.input.as_bytes();
-        let end = if end > start
-            && bytes.get(end - 1) == Some(&b'\r')
-            && bytes.get(end) == Some(&b'\n')
-        {
-            end + 1
-        } else {
-            end
-        };
-        t.current.set(Current::Chars(start, end));
-        t.char_cursor.set(start);
-        t.last_end.set(end);
-        let (chunk_start, _, lt) = t.chunk.get();
-        t.tag_start
-            .set((lt && !t.chunk_spoiled.get()).then_some(chunk_start));
-    }
-}
-
 fn tracker(input: &str) -> Rc<Tracker> {
     Rc::new(Tracker {
         queue: BufferQueue::default(),
@@ -697,6 +632,7 @@ fn tracker(input: &str) -> Rc<Tracker> {
         last_end: Cell::new(0),
         char_cursor: Cell::new(0),
         held_chars: Cell::new(None),
+        cdata_span: Cell::new(None),
         chars_placed: Cell::new(false),
         current: Cell::new(Current::None),
         current_name: RefCell::new(None),
@@ -722,9 +658,30 @@ fn run(input: &str, tok: &Tokenizer<Located>, t: &Tracker) {
             .and_then(|rest| rest.find('<'))
             .map_or(input.len(), |i| at + 1 + i);
         let lt = input.as_bytes().get(at) == Some(&b'<');
+        if t.cdata_span.get().is_some_and(|(_, end)| at >= end) {
+            t.cdata_span.set(None);
+        }
+        if lt
+            && t.cdata_span.get().is_none()
+            && t.tag_start.get().is_none()
+            && tok
+                .sink
+                .tb
+                .adjusted_current_node_present_but_not_in_html_namespace()
+            && input[at..].starts_with("<![CDATA[")
+        {
+            let end = input[at..]
+                .find("]]>")
+                .map_or(input.len(), |close| at + close + 3);
+            t.cdata_span.set(Some((at, end)));
+        }
         t.chunk.set((at, next, lt));
         t.chunk_spoiled.set(false);
-        if lt && t.tag_start.get().is_none() {
+        let in_cdata = t
+            .cdata_span
+            .get()
+            .is_some_and(|(from, to)| at >= from && at < to);
+        if lt && !in_cdata && t.tag_start.get().is_none() {
             t.tag_start.set(Some(at));
         }
         let chunk = match (u32::try_from(at), u32::try_from(next - at)) {

@@ -7,6 +7,7 @@ use super::keys::{
     BRACKET_KEY, UNSPELLABLE_KEY, undefinable_key, unspellable_key, unspelled_label,
 };
 use super::line_ends::{CopyBudget, LineEnds, line_children};
+use super::node_kind::{NodeKind, node, parent, with};
 use super::notes;
 use super::value::{Map, Value, arr, obj};
 use super::{Code, Cx};
@@ -14,34 +15,6 @@ use crate::chars::{fold_label, js_space};
 
 pub(crate) fn ty(v: &Value) -> &str {
     v["type"].as_str().unwrap_or("")
-}
-
-pub(crate) fn node(kind: &str) -> Map {
-    let mut m = Map::new();
-    m.insert("type".into(), kind.into());
-    m
-}
-
-pub(crate) fn with(kind: &str, children: Vec<Value>, mapped: &Mapped) -> Value {
-    let mut m = node(kind);
-    m.insert("children".into(), Value::Array(children));
-    mapped.apply(&mut m);
-    Value::Object(m)
-}
-
-/// A node of `kind` holding `children`, moved where `obj!` would take a copy.
-pub(crate) fn parent(kind: &str, children: Vec<Value>) -> Value {
-    let mut m = node(kind);
-    m.insert("children".into(), Value::Array(children));
-    Value::Object(m)
-}
-
-/// [`parent`] with a `role`.
-pub(crate) fn with_role(kind: &str, role: &str, children: Vec<Value>) -> Value {
-    let mut m = node(kind);
-    m.insert("role".into(), role.into());
-    m.insert("children".into(), Value::Array(children));
-    Value::Object(m)
 }
 
 /// The text a reference's label would be spelled from.
@@ -219,7 +192,7 @@ fn span_kids_mut(value: &mut Value) -> Option<&mut Vec<Value>> {
 }
 
 pub(crate) fn paragraph(children: Vec<Value>) -> Value {
-    parent("paragraph", coalesce(children))
+    parent(NodeKind::Paragraph, coalesce(children))
 }
 
 const EDGE_ELEMENTS: &[&str] = &[
@@ -715,7 +688,7 @@ impl Cx {
         );
         let children = self.inline_children(id);
         let mapped = self.plain_attrs(id);
-        Some(self.non_empty(vec![with("span", children, &mapped)], id))
+        Some(self.non_empty(vec![with(NodeKind::Span, children, &mapped)], id))
     }
 
     fn inline_element(&mut self, id: Id) -> Vec<Value> {
@@ -744,7 +717,7 @@ impl Cx {
         let tag = self.dom.tag_name(id);
         if let Some(kind) = format_kind(&tag) {
             let mut mapped = self.plain_attrs(id);
-            if matches!(kind, "insert" | "delete") {
+            if matches!(kind, NodeKind::Insert | NodeKind::Delete) {
                 revision_keys(&mut mapped, &[("data-author", "author")]);
             }
             return self.non_empty(vec![with(kind, children, &mapped)], id);
@@ -758,7 +731,7 @@ impl Cx {
             "time" | "kbd" => vec![self.semantic_span(id, children)],
             _ => {
                 let mapped = self.plain_attrs(id);
-                self.non_empty(vec![with("span", children, &mapped)], id)
+                self.non_empty(vec![with(NodeKind::Span, children, &mapped)], id)
             }
         }
     }
@@ -770,7 +743,7 @@ impl Cx {
             "math" => self.html_math(id),
             "ruby" => self.html_ruby(id),
             "code" => {
-                let mut m = node("code");
+                let mut m = node(NodeKind::Code);
                 m.insert("value".into(), self.code_value(id).into());
                 self.plain_attrs(id).apply(&mut m);
                 self.non_empty(vec![Value::Object(m)], id)
@@ -781,7 +754,7 @@ impl Cx {
 
     /// C2-M-052: a `<br>` keeps its attributes on the hard break (carve#7250).
     fn html_break(&mut self, id: Id) -> Value {
-        let mut m = node("hard_break");
+        let mut m = node(NodeKind::HardBreak);
         self.plain_attrs(id).apply(&mut m);
         if m.len() > 1 {
             let at = serde_json::Number::from(self.break_sources.len());
@@ -935,10 +908,10 @@ impl Cx {
             && label.is_none()
         {
             let children = self.note_inline(n.item);
-            return Some(vec![with("inline_footnote", children, &mapped)]);
+            return Some(vec![with(NodeKind::InlineFootnote, children, &mapped)]);
         }
         let key = self.note_key(id, label.as_deref(), note.as_ref(), &href);
-        let mut m = node("footnote_ref");
+        let mut m = node(NodeKind::FootnoteRef);
         m.insert("key".into(), key.into());
         m.insert("namespace".into(), "footnote".into());
         mapped.apply(&mut m);
@@ -1016,7 +989,7 @@ impl Cx {
             return None;
         }
         let label = self.dom.plain(id);
-        let mut m = node("autolink");
+        let mut m = node(NodeKind::Autolink);
         m.insert("href".into(), href.clone().into());
         if label != href {
             m.insert("text".into(), label.into());
@@ -1034,7 +1007,7 @@ impl Cx {
             self.ignored_carrier(id, "data-carve-xref", "the target is no cross-reference id");
             return None;
         }
-        let mut m = node("xref");
+        let mut m = node(NodeKind::Xref);
         m.insert("key".into(), key.into());
         m.insert("namespace".into(), "heading".into());
         m.insert("href".into(), href.clone().into());
@@ -1107,7 +1080,7 @@ impl Cx {
             return self.math_span(id, second == Some("display"));
         }
         if first == "critic-comment" {
-            let mut m = node("critic_comment");
+            let mut m = node(NodeKind::CriticComment);
             m.insert("value".into(), self.dom.plain(id).into());
             let mut mapped = self.plain_attrs(id).without_classes(&[&first]);
             revision_keys(
@@ -1126,7 +1099,7 @@ impl Cx {
         {
             let children = self.inline_children(id);
             let mapped = self.plain_attrs(id).without_classes(&[&first]);
-            let mut m = node("inline_extension");
+            let mut m = node(NodeKind::InlineExtension);
             m.insert("name".into(), name.into());
             m.insert("children".into(), Value::Array(children));
             mapped.apply(&mut m);
@@ -1148,7 +1121,7 @@ impl Cx {
                 Some(Vec::new())
             }
             Ranged::Start { lost } => {
-                let mut m = node("critic_comment");
+                let mut m = node(NodeKind::CriticComment);
                 m.insert("value".into(), self.dom.plain(id).into());
                 let mut mapped = self
                     .attrs(id, &["data-comment-id"], false)
@@ -1186,7 +1159,7 @@ impl Cx {
             .plain_attrs(id)
             .without_classes(&["math", "inline", "display"])
             .without_keys(&["role"]);
-        let mut m = node("math");
+        let mut m = node(NodeKind::Math);
         m.insert("display".into(), display.into());
         m.insert("value".into(), inner.into());
         mapped.apply(&mut m);
@@ -1218,11 +1191,11 @@ impl Cx {
         }
         let mapped = self.plain_attrs(id).without_classes(&[kind]);
         let mut m = if kind == "tag" {
-            let mut m = node("tag");
+            let mut m = node(NodeKind::Tag);
             m.insert("name".into(), rest.into());
             m
         } else {
-            let mut m = node("mention");
+            let mut m = node(NodeKind::Mention);
             m.insert("target".into(), rest.into());
             m.insert("kind".into(), "user".into());
             m
@@ -1240,7 +1213,7 @@ impl Cx {
             .get(&key)
             .is_some_and(|d| d["expansion"].as_str().map(str::to_string) == expansion);
         if defined && self.dom.elements(id).is_empty() {
-            let mut m = node("abbreviation");
+            let mut m = node(NodeKind::Abbreviation);
             m.insert("key".into(), key.into());
             m.insert("namespace".into(), "abbr".into());
             if let Some(e) = expansion {
@@ -1274,7 +1247,7 @@ impl Cx {
             }
         }
         mapped.attrs.key_values.insert(0, (tag.to_string(), value));
-        with("span", children, &mapped)
+        with(NodeKind::Span, children, &mapped)
     }
 
     fn html_math(&mut self, id: Id) -> Vec<Value> {
@@ -1379,7 +1352,7 @@ impl Cx {
         if pairs.is_empty() {
             return base;
         }
-        let mut m = node("ruby");
+        let mut m = node(NodeKind::Ruby);
         m.insert("pairs".into(), Value::Array(pairs));
         self.plain_attrs(id).apply(&mut m);
         let mut out = vec![Value::Object(m)];
@@ -1519,7 +1492,7 @@ impl Cx {
         if self.dom.is(id, "a") && href.starts_with('#') {
             self.anchor_keys.insert(key.to_string());
         }
-        let mut m = node("link_reference_definition");
+        let mut m = node(NodeKind::LinkReferenceDefinition);
         m.insert("key".into(), key.into());
         m.insert("namespace".into(), "link".into());
         m.insert("href".into(), href.into());
@@ -1570,7 +1543,7 @@ impl Cx {
             super::ref_attrs::own_free(&own)
                 && self.plain_reference_form(key, form, Label::Inlines(&children))
         });
-        let mut m = node("link");
+        let mut m = node(NodeKind::Link);
         m.insert("children".into(), Value::Array(children));
         if let Some(s) = &safe {
             m.insert("href".into(), s.clone().into());
@@ -1620,7 +1593,7 @@ impl Cx {
         if present && safe.is_none() && reference.is_none() {
             return self.denied_image(id, long_safe.is_some());
         }
-        let mut m = node("image");
+        let mut m = node(NodeKind::Image);
         if let Some(s) = &safe {
             m.insert("src".into(), s.clone().into());
         }
@@ -1682,7 +1655,7 @@ impl Cx {
 
     /// C2-M-051: the span of a denied image keeps its `title` and an allowed `longdesc` as attributes.
     pub(super) fn denied_image(&mut self, id: Id, long_allowed: bool) -> Vec<Value> {
-        let mut m = node("image");
+        let mut m = node(NodeKind::Image);
         self.image_alt(id, &mut m);
         let dropped: &[&str] = if long_allowed {
             &["src", "alt"]
@@ -2077,17 +2050,17 @@ const NEEDS_CONTENT: &[&str] = &[
     "span",
 ];
 
-pub(super) fn format_kind(tag: &str) -> Option<&'static str> {
+pub(super) fn format_kind(tag: &str) -> Option<NodeKind> {
     Some(match tag {
-        "em" | "i" => "emphasis",
-        "strong" | "b" => "strong",
-        "s" | "strike" => "strike",
-        "del" => "delete",
-        "ins" => "insert",
-        "mark" => "highlight",
-        "u" => "underline",
-        "sub" => "subscript",
-        "sup" => "superscript",
+        "em" | "i" => NodeKind::Emphasis,
+        "strong" | "b" => NodeKind::Strong,
+        "s" | "strike" => NodeKind::Strike,
+        "del" => NodeKind::Delete,
+        "ins" => NodeKind::Insert,
+        "mark" => NodeKind::Highlight,
+        "u" => NodeKind::Underline,
+        "sub" => NodeKind::Subscript,
+        "sup" => NodeKind::Superscript,
         _ => return None,
     })
 }
@@ -2356,7 +2329,7 @@ pub(super) fn with_destination(v: Value) -> Vec<Value> {
         if carried.is_empty() {
             return children;
         }
-        let mut m = node("span");
+        let mut m = node(NodeKind::Span);
         m.insert("children".into(), Value::Array(children));
         for (k, x) in carried {
             m.insert(k.into(), x.clone());

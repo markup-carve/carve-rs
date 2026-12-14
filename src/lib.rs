@@ -127,6 +127,7 @@ mod arena;
 mod canonical_json;
 mod canonical_speller;
 mod fast_plain;
+mod fence_line_options;
 mod heading_shift;
 mod import;
 #[rustfmt::skip]

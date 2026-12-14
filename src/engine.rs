@@ -170,7 +170,7 @@ pub fn render_tree(tree: &ast::owned::Document, opts: &RenderOptions) -> Result<
     let mut doc = tree.in_arena(&arena);
     heading_shift::apply(doc.children, opts.heading_shift);
     let _snippets = expand_tree(&mut doc, opts, &arena, &mut Vec::new());
-    let files = resolve_tree(&mut doc, opts, &arena);
+    let files = resolve::fragment::resolve_for_render(&mut doc, opts, &arena);
     let parts = html::render_tree_parts(&doc, &arena, opts, files.as_ref(), None, None, None);
     let html = parts.html;
     let losses = unallowed(parts.losses, opts);
@@ -192,7 +192,7 @@ pub fn render_tree_with_diagnostics(
     heading_shift::apply(doc.children, opts.heading_shift);
     let mut expanded = Vec::new();
     let _snippets = expand_tree(&mut doc, opts, &arena, &mut expanded);
-    let files = resolve_tree(&mut doc, opts, &arena);
+    let files = resolve::fragment::resolve_for_render(&mut doc, opts, &arena);
     let mut parts = html::render_tree_parts(&doc, &arena, opts, files.as_ref(), None, None, None);
     let losses = unallowed(std::mem::take(&mut parts.losses), opts);
     let lost = !losses.is_empty();

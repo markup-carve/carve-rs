@@ -103,19 +103,15 @@ fn help_lists_the_catalog_and_engine_flags_of_each_command() {
     for command in ["render", "import", "lint", "fmt", "ast"] {
         let mut want = names(&catalog["flags"], command);
         want.extend(names(&engine_rows, command));
-        want.sort();
+        want.sort_by_key(|name| (matches!(name.as_str(), "help" | "version"), name.clone()));
         let (status, stdout, _) = run(&[command, "--help"], "");
         assert_eq!(status, 0);
         let listed: Vec<String> = stdout
             .lines()
-            .skip(1)
+            .filter(|line| line.starts_with("      --") || line.starts_with("  -"))
             .map(|line| {
-                line.trim_start()
-                    .trim_start_matches("--")
-                    .split(' ')
-                    .next()
-                    .unwrap()
-                    .to_string()
+                let (_, flag) = line.split_once("--").unwrap();
+                flag.split(' ').next().unwrap().to_string()
             })
             .collect();
         assert_eq!(listed, want, "{command}");

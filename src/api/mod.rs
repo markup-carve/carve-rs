@@ -60,6 +60,7 @@ pub(crate) mod layout;
 mod merge;
 mod migrate;
 mod node_type;
+mod note_label;
 mod options;
 mod patch;
 mod prepared_lint;
@@ -80,6 +81,7 @@ pub use render_diff::render_diff;
 pub use render_view::{OriginKind, RenderNodeIndex, RenderOrigin, RenderView, render_view};
 pub(crate) mod standard;
 pub mod streaming;
+mod tree_builders;
 mod tree_read;
 mod tree_typography;
 pub mod writer;
@@ -107,6 +109,7 @@ pub use host::StandardOptions;
 mod host_parse;
 mod host_render;
 mod tree;
+pub use crate::import::AlignmentClasses;
 #[cfg(feature = "fs")]
 pub use crate::include::fs;
 pub use crate::include::{
@@ -201,6 +204,10 @@ pub use table_preservation::{
     render_with_table_preservation,
 };
 pub use tree::{Tree, TreeSummary};
+pub use tree_builders::{
+    BulletListOptions, Child, IntoChildren, OrderedListOptions, TableOptions, bullet_list, code,
+    code_block, emphasis, heading, link, list_item, ordered_list, paragraph, strong, table, text,
+};
 pub use tree_read::{TreeReadOptions, decode_tree, validate_tree};
 pub use tree_typography::{TreeTypographyOptions, smart_typography_tree};
 pub use writer::{
@@ -393,6 +400,8 @@ pub struct Carve {
     brought: Vec<(String, String)>,
     /// Escape opaque host output while rendering an old-only diff fragment.
     diff_inert_renderer: bool,
+    /// A diff fragment is already part of a transformed whole-document view.
+    diff_transformed_view: bool,
 }
 
 #[cfg(test)]

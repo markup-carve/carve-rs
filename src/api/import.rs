@@ -53,6 +53,7 @@ struct RunExtras<'a> {
     /// The text the caller imports.
     source: &'a str,
     labels: Option<&'a crate::labels::Labels>,
+    alignment_classes: Option<&'a crate::import::AlignmentClasses>,
     carrier: Option<(&'a str, &'a mut super::hub::Sink)>,
 }
 
@@ -74,6 +75,7 @@ pub(crate) fn import_document_edited(
             from: super::ImportFormat::Html,
             source: html,
             labels: None,
+            alignment_classes: None,
             carrier: None,
         },
     )?;
@@ -135,10 +137,13 @@ fn run(
             html,
             parsed,
             raw_html,
-            adapter.runs_note_pass(),
+            adapter,
             list_table,
             edges,
-            extras.labels,
+            crate::import::BuildOptions {
+                labels: extras.labels,
+                alignment_classes: extras.alignment_classes,
+            },
         )
         .map_err(refused)
     };
@@ -165,7 +170,11 @@ fn check_call(
     if let Some(labels) = &opts.labels {
         labels.check()?;
     }
-    opts.check_budget_format(format)
+    opts.check_budget_format(format)?;
+    if format != super::ImportFormat::Html && !opts.alignment_classes.is_empty() {
+        return Err(Error::option("alignmentClasses", "HTML only"));
+    }
+    Ok(())
 }
 
 /// `importDocument` (C2-M-001) on `Carve::default()`.
@@ -230,6 +239,7 @@ impl super::Carve {
         budget: ImportBudget,
     ) -> Result<Imported, Error> {
         super::options::check_loss_codes(&limits.allow_losses)?;
+        opts.alignment_classes.validate()?;
         let imported = run(
             html,
             opts.raw_html,
@@ -241,6 +251,7 @@ impl super::Carve {
                 from: super::ImportFormat::Html,
                 source: html,
                 labels: opts.labels.as_ref(),
+                alignment_classes: Some(&opts.alignment_classes),
                 carrier: None,
             },
         )?;
@@ -298,6 +309,7 @@ impl super::Carve {
                 from: format,
                 source: input,
                 labels: None,
+                alignment_classes: None,
                 carrier: prepares_dom(format, input, &sink).then_some((input, &mut sink)),
             },
         )?;
@@ -455,6 +467,12 @@ fn hub_diagnostics(
     if !sink.trimmed_raw_lines.is_empty() {
         let rows = trimmed_raw_spans(input, &sink.trimmed_raw_lines);
         diagnostics.splice(0..0, rows);
+    }
+    if !sink.fence_meta_lines.is_empty() {
+        diagnostics.extend(super::hub::fence_meta::losses(
+            input,
+            &sink.fence_meta_lines,
+        ));
     }
     if format == super::ImportFormat::Djot {
         let line_ends = &sink.djot_line_ends;

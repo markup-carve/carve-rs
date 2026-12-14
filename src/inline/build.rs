@@ -565,10 +565,11 @@ impl<'r, 'a> Builder<'r, '_, 'a> {
                         continue;
                     };
                     let pos = self.pos(v0, v1);
+                    let source = self.c.slice(v0, v1);
                     let node = SmartPunctuation {
                         kind,
                         glyph,
-                        source: self.c.slice(v0, v1),
+                        source,
                         pos,
                         ..Default::default()
                     };

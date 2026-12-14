@@ -55,3 +55,13 @@ fn generated_line_opener_families_read_back() {
         }
     }
 }
+
+#[test]
+fn a_later_tilde_fence_reports_its_kind_to_an_earlier_line() {
+    check("#\n~\n\\:::\n~~~\n", "#\n\\~\n\\:::\n\\~~~\n");
+    for i in 0..1_000 {
+        let source = format!("#\n~\n\\:::\n~~~lang{i}\n");
+        let expected = format!("#\n\\~\n\\:::\n\\~~~lang{i}\n");
+        check(&source, &expected);
+    }
+}

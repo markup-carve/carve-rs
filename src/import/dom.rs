@@ -30,6 +30,8 @@ pub(crate) struct NodeData {
     pub span: Option<(usize, usize)>,
     /// The authored closing tag, when the parser matched one to this element.
     pub close_tag: Option<(usize, usize)>,
+    /// End of a later authored start tag whose attributes were merged into this element.
+    pub merged_tag_end: Option<usize>,
 }
 
 static EMPTY: NodeData = NodeData {
@@ -39,6 +41,7 @@ static EMPTY: NodeData = NodeData {
     content: None,
     span: None,
     close_tag: None,
+    merged_tag_end: None,
 };
 
 #[derive(Debug, Default, Clone)]
@@ -217,17 +220,16 @@ impl Dom {
     }
 
     fn first_source_start(&self, id: Id) -> Option<usize> {
-        if let Some((start, _)) = self.node(id).span {
-            return Some(start);
-        }
-        self.children(id)
+        let own = self.node(id).span.map(|(start, _)| start);
+        let children = self
+            .children(id)
             .iter()
-            .find_map(|&child| self.first_source_start(child))
-            .or_else(|| {
-                self.node(id)
-                    .content
-                    .and_then(|content| self.first_source_start(content))
-            })
+            .filter_map(|&child| self.first_source_start(child));
+        let content = self
+            .node(id)
+            .content
+            .and_then(|content| self.first_source_start(content));
+        own.into_iter().chain(children).chain(content).min()
     }
 
     fn next_source_start(&self, id: Id, after: usize) -> Option<usize> {
@@ -289,7 +291,10 @@ impl Dom {
             current = parent;
         }
         let content_end = self.last_source_end(id);
-        end.into_iter().chain(content_end).max()
+        end.into_iter()
+            .chain(content_end)
+            .chain(self.node(id).merged_tag_end)
+            .max()
     }
 
     /// C2-M-081: an inserted element begins at its triggering token and ends

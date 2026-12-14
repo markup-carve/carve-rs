@@ -50,7 +50,11 @@ pub(in crate::api::hub) fn settle<'a>(root: &'a AstNode<'a>, key: char) {
 }
 
 /// Applies `back` to every string of `value` that can hold `key`.
-pub(super) fn restore(value: &mut NodeValue, key: char, back: &mut impl FnMut(&mut String)) {
+pub(in crate::api::hub) fn restore(
+    value: &mut NodeValue,
+    key: char,
+    back: &mut impl FnMut(&mut String),
+) {
     match value {
         NodeValue::Text(text) if text.contains(key) => {
             let mut owned = text.to_string();

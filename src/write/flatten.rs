@@ -126,6 +126,16 @@ fn is_blank_out(node: &Out<'_>) -> bool {
     }
 }
 
+/// A break run before other caption content needs normalization before planning.
+fn has_leading_break_run(block: V<'_>) -> bool {
+    let inline = children(block);
+    let leading = inline
+        .iter()
+        .take_while(|node| is_break(Some(*node)))
+        .count();
+    leading > 0 && leading < inline.len()
+}
+
 /// Whether source can hold the blocks of the slot as they are. C2-B-146: a caption line needs content.
 fn is_spelled(slot: V<'_>) -> bool {
     let blocks = children(slot);
@@ -138,6 +148,7 @@ fn is_spelled(slot: V<'_>) -> bool {
         kind(block) == NodeKind::Paragraph
             && !has(block, "caption")
             && !children(block).iter().all(is_blank)
+            && !has_leading_break_run(block)
     }
 }
 
@@ -246,6 +257,36 @@ fn verbatim(node: N<'_>) -> Vec<Out<'_>> {
 }
 
 impl<'t> Flat<'t> {
+    /// One leading hard break can occupy the caption mark; the other leading breaks cannot.
+    fn normalize_caption_breaks(&mut self, content: &mut Vec<Out<'t>>) {
+        let leading = content
+            .iter()
+            .take_while(|node| match node {
+                Out::Kept(node) => is_break(Some(*node)),
+                Out::Break => true,
+                _ => false,
+            })
+            .count();
+        if leading == 0 || leading == content.len() {
+            return;
+        }
+        let mut removed: Vec<_> = content.drain(..leading).collect();
+        let hard = removed.iter().position(|node| {
+            matches!(node,
+            Out::Kept(n) if kind(*n) == NodeKind::HardBreak)
+        });
+        for (at, node) in removed.iter().enumerate() {
+            if Some(at) != hard
+                && let Out::Kept(node) = node
+            {
+                self.lost.push((*node, None));
+            }
+        }
+        if let Some(at) = hard {
+            content.insert(0, removed.remove(at));
+        }
+    }
+
     /// The parts of `node` in the order a page shows them: its label and title, the caption of a table, its content,
     /// its caption.
     fn parts(&mut self, node: N<'t>) -> Vec<Vec<Out<'t>>> {
@@ -372,6 +413,9 @@ impl<'t> Flat<'t> {
         }
         let parts = self.flatten(slot);
         let mut content = self.as_parsed(parts, is_table_cell(slot));
+        if !is_table_cell(slot) {
+            self.normalize_caption_breaks(&mut content);
+        }
         if let Some(Out::Text(first)) = content.first_mut() {
             *first = first.trim_start_matches([' ', '\t']).to_string();
         }

@@ -242,6 +242,7 @@ fn pair_siblings(dom: &mut Dom, parent: Id, sink: &mut Sink) {
                 content: None,
                 span: None,
                 close_tag: None,
+                merged_tag_end: None,
             });
             for child in dom.children(aside).to_vec() {
                 dom.set_parent(child, Some(aside));

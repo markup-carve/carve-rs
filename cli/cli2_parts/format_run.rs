@@ -368,42 +368,96 @@ fn tree_if_needed(
     }
 }
 
-/// The usage line and the flags `data/cli.json` gives the command.
-fn help(command: &str) -> String {
-    let mut out = if command == "merge" {
-        "Usage: carve merge [--json] BASE OURS THEIRS\n".to_string()
-    } else {
-        format!("Usage: carve {command} [FLAG...] [FILE...]\n")
+const HELP_COLUMN: usize = 30;
+
+fn help_line(short: Option<&str>, long: &str, text: &str) -> String {
+    let left = match short {
+        Some(short) => format!("  {short}, --{long}"),
+        None => format!("      --{long}"),
     };
-    let command = flags_command(command);
-    let mut flags = Vec::new();
-    for row in flag_rows() {
-        if flag_row(
-            std::slice::from_ref(&row),
-            command,
-            row["name"].as_str().unwrap_or(""),
-        )
-        .is_none()
-        {
-            continue;
-        }
-        let kind = if command == "import" && row["name"] == "from" {
-            IMPORT_FROM_VALUES.join("|")
-        } else {
-            match row["values"].as_array() {
-                Some(values) => values
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join("|"),
-                None => row["kind"].as_str().unwrap_or("").to_string(),
-            }
-        };
-        flags.push((row["name"].as_str().unwrap_or("").to_string(), kind));
+    if left.len() > HELP_COLUMN - 2 {
+        format!("{left}\n{:HELP_COLUMN$}{text}\n", "")
+    } else {
+        format!("{left:HELP_COLUMN$}{text}\n")
     }
-    flags.sort_by(|a, b| a.0.cmp(&b.0));
-    for (name, kind) in flags {
-        let _ = writeln!(out, "  --{name} {kind}");
+}
+
+/// The value a flag takes, as ` <json>`, or nothing for a switch.
+fn help_value(command: &str, row: &Value) -> String {
+    let kind = row["kind"].as_str().unwrap_or("");
+    if kind == "switch" {
+        return String::new();
+    }
+    if command == "import" && row["name"] == "from" {
+        return format!(" <{}>", IMPORT_FROM_VALUES.join("|"));
+    }
+    match row["values"].as_array() {
+        Some(values) => {
+            let values: Vec<&str> = values.iter().filter_map(Value::as_str).collect();
+            format!(" <{}>", values.join("|"))
+        }
+        None => format!(" <{kind}>"),
+    }
+}
+
+fn command_help(command: &str) -> String {
+    #[derive(serde::Deserialize)]
+    struct Commands {
+        commands: Vec<Value>,
+    }
+    serde_json::from_str::<Commands>(include_str!("../../spec-data/cli.json"))
+        .unwrap()
+        .commands
+        .iter()
+        .find(|row| row["name"] == command)
+        .and_then(|row| row["help"].as_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+/// C2-T-007: the flags by name with the texts of `data/cli.json`, then `--help` and `--version`.
+fn help(command: &str) -> String {
+    let mut rows: Vec<Value> = flag_rows()
+        .into_iter()
+        .filter(|row| {
+            let name = row["name"].as_str().unwrap_or("");
+            name != command && flag_row(std::slice::from_ref(row), flags_command(command), name).is_some()
+        })
+        .collect();
+    rows.sort_by_key(|row| {
+        let name = row["name"].as_str().unwrap_or("").to_string();
+        (matches!(name.as_str(), "help" | "version"), name)
+    });
+    let (operands, input) = if command == "merge" {
+        ("[--json | --keep-layout] BASE OURS THEIRS", "All three files are required.")
+    } else if rows.iter().any(|row| row["name"] == "write") {
+        ("[FLAG...] [FILE...]", "Use - or omit FILE to read standard input; --write needs a file.")
+    } else {
+        ("[FLAG...] [FILE...]", "Use - or omit FILE to read standard input.")
+    };
+    let mut out = format!(
+        "Usage: carve {command} {operands}\n\n{}.\n{input}\n\nFlags:\n",
+        command_help(command)
+    );
+    for row in &rows {
+        let name = row["name"].as_str().unwrap_or("");
+        let text = row["help_for"][command].as_str().or(row["help"].as_str());
+        out.push_str(&help_line(
+            row["short"].as_str(),
+            &format!("{name}{}", help_value(command, row)),
+            text.unwrap_or(""),
+        ));
+    }
+    let switch = rows
+        .iter()
+        .find(|row| row["kind"] == "switch")
+        .and_then(|row| row["name"].as_str())
+        .filter(|name| !matches!(*name, "help" | "version"));
+    if let Some(name) = switch {
+        let _ = writeln!(
+            out,
+            "\nA flag without a value, except --help and --version, also has a --no- form that turns it off,\nsuch as --no-{name}."
+        );
     }
     out
 }
@@ -493,6 +547,7 @@ pub fn run(arguments: &[String]) -> i32 {
 }
 
 fn run_merge(args: &Args) -> i32 {
+    let mut sources = Vec::with_capacity(3);
     let mut trees = Vec::with_capacity(3);
     for path in &args.files {
         let bytes = match read(path) { Ok(bytes) => bytes, Err(code) => return code };
@@ -500,6 +555,7 @@ fn run_merge(args: &Args) -> i32 {
             Ok(tree) => tree,
             Err(error) => return api_fail(error),
         };
+        sources.push(bytes);
         trees.push(tree);
     }
     let merged = match api::merge_tree(
@@ -512,6 +568,7 @@ fn run_merge(args: &Args) -> i32 {
         Err(error) => return api_fail(error),
     };
     match merged {
+        api::MergeResult::Merged(tree) if yes(args, "keep-layout") => run_kept_layout(&sources[1], &tree),
         api::MergeResult::Merged(tree) => run_merged_tree(&tree, yes(args, "json")),
         api::MergeResult::Conflicted(conflicts) => {
             if yes(args, "json") {
@@ -537,6 +594,39 @@ fn run_merged_tree(tree: &api::Tree, json_mode: bool) -> i32 {
         Err(error) => return api_fail(error),
     };
     output(&source).err().unwrap_or(0)
+}
+
+/// C2-T-065 `--keep-layout`: OURS with the source patch to the merged tree
+/// applied, or the canonical output and one stderr line when the planner
+/// returns `Unresolved` (C2-T-067 forbids a silent whole-file rewrite).
+fn run_kept_layout(ours: &[u8], tree: &api::Tree) -> i32 {
+    let planned = api::SourceSnapshot::parse(ours, &api::ParseOptions::default()).and_then(|snapshot| {
+        api::create_source_patch(&snapshot, tree, &api::TreeReadOptions::default())
+    });
+    let diagnostics = match planned {
+        Ok(api::SourcePatchResult::Ready { patch, .. }) => {
+            return match api::apply_source_patch(ours, &patch) {
+                Ok(bytes) => output_bytes(&bytes).err().unwrap_or(0),
+                Err(error) => api_fail(error),
+            };
+        }
+        Ok(api::SourcePatchResult::Unresolved { diagnostics }) => diagnostics,
+        Err(error) => return api_fail(error),
+    };
+    let source = match Carve::default().write(tree, &WriteOptions::default()) {
+        Ok(source) => source,
+        Err(error) => return api_fail(error),
+    };
+    if let Err(code) = output(&source) { return code; }
+    let detail = diagnostics.first().map_or_else(String::new, |entry| format!(": {} {}", entry.code, entry.message));
+    eprintln!("carve: merge --keep-layout wrote canonical output, no source patch{detail}");
+    0
+}
+
+fn output_bytes(bytes: &[u8]) -> Result<(), i32> {
+    std::io::stdout()
+        .write_all(bytes)
+        .map_err(|e| fail("output-unwritable", e))
 }
 
 fn read_run_input(

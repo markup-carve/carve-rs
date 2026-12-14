@@ -23,6 +23,7 @@
           "ticket-carve-7876-brace-strong"
         ],
         "php": [
+          "test-html-018a86c3a7",
           "test-html-027800ddc6",
           "test-html-053e004a45",
           "test-html-0a8c4cdbd9",
@@ -66,12 +67,14 @@
           "ticket-carve-php-6396"
         ],
         "rs": [
+          "test-html-018a86c3a7",
           "ticket-carve-7872",
           "ticket-carve-7872-words",
           "ticket-carve-7876-strong-closer",
           "ticket-carve-7876-strong-slash",
           "ticket-carve-7876-brace-strong",
-          "test-html-c0df670900"
+          "ticket-carve-8177",
+          "ticket-carve-8177-repeated-key"
         ]
       },
       "causes": [
@@ -347,7 +350,7 @@
           "fails": {
             "js": 0,
             "php": 0,
-            "rs": 1
+            "rs": 0
           }
         },
         {
@@ -686,6 +689,37 @@
             "php": 5,
             "rs": 3
           }
+        },
+        {
+          "id": "html-reference-definition-keys",
+          "summary": "HTML import of the definition attributes a reference carrier names: an authored lang key and repeated keys",
+          "cases": [
+            "ticket-carve-8177",
+            "ticket-carve-8177-repeated-key"
+          ],
+          "tickets": [
+            "markup-carve/carve#8177"
+          ],
+          "fails": {
+            "js": 0,
+            "php": 0,
+            "rs": 2
+          }
+        },
+        {
+          "id": "html-cell-align-style",
+          "summary": "HTML import of a cell alignment from any text-align declaration of the cell style, as 0.1 read it",
+          "cases": [
+            "test-html-018a86c3a7"
+          ],
+          "tickets": [
+            "markup-carve/carve#8195"
+          ],
+          "fails": {
+            "js": 0,
+            "php": 1,
+            "rs": 1
+          }
         }
       ],
       "verifiedBaseline": {
@@ -700,19 +734,7 @@
         "bbcode/tests.json"
       ],
       "expectedFails": {
-        "js": [
-          "test-bbcode-2d389a4957",
-          "test-bbcode-ad97b70dc2",
-          "ticket-carve-7833-hr-in-strong",
-          "ticket-carve-7833-inline-inside-flattened",
-          "ticket-carve-7833-link-host",
-          "ticket-carve-7833-list-in-strong",
-          "ticket-carve-7833-nested-blocks",
-          "ticket-carve-7833-quote-in-emphasis",
-          "ticket-carve-7833-strict",
-          "ticket-carve-7833-style-host",
-          "ticket-carve-7833-two-inline-hosts"
-        ],
+        "js": [],
         "php": [
           "test-bbcode-2d389a4957",
           "test-bbcode-ad97b70dc2",
@@ -904,7 +926,6 @@
           "ticket-carve-7475",
           "ticket-carve-7507-sibling",
           "ticket-carve-7573",
-          "ticket-carve-7827",
           "ticket-carve-js-6190",
           "ticket-carve-js-6356-0ce3f4ccf0",
           "ticket-carve-js-6356-19e754b42e",
@@ -936,11 +957,8 @@
           "test-djot-ccdc08f776",
           "test-djot-ffd3c002e7",
           "ticket-carve-7508",
-          "ticket-carve-7815-3a52bad6ca",
-          "ticket-carve-7815-46a26e0355",
-          "ticket-carve-7815-50b4547290",
-          "ticket-carve-7815-b2606f0f5a",
           "ticket-carve-7827",
+          "ticket-carve-js-6556",
           "ticket-carve-php-6504",
           "ticket-carve-php-6606-note-heading"
         ]
@@ -1843,7 +1861,7 @@
           "fails": {
             "js": 0,
             "php": 0,
-            "rs": 4
+            "rs": 0
           }
         },
         {
@@ -1961,7 +1979,7 @@
           ],
           "fails": {
             "js": 0,
-            "php": 2,
+            "php": 1,
             "rs": 1
           }
         },
@@ -2007,6 +2025,21 @@
             "js": 0,
             "php": 4,
             "rs": 0
+          }
+        },
+        {
+          "id": "djot-raw-inline-list",
+          "summary": "Raw-only Djot inline paragraphs remain in tight lists",
+          "cases": [
+            "ticket-carve-js-6556"
+          ],
+          "tickets": [
+            "markup-carve/carve-js#6556"
+          ],
+          "fails": {
+            "js": 0,
+            "php": 0,
+            "rs": 1
           }
         },
         {
@@ -2175,6 +2208,27 @@
           "fails": {
             "js": 0,
             "php": 27,
+            "rs": 0
+          }
+        },
+        {
+          "id": "djot-parser-7869",
+          "summary": "Djot 0.1.37 punctuation, empty-term and fence parsing",
+          "cases": [
+            "ticket-carve-7869-brace-dash",
+            "ticket-carve-7869-brace-underscore",
+            "ticket-carve-7869-colon-dashes",
+            "ticket-carve-7869-underscore-colons",
+            "ticket-carve-7869-curly-quotes",
+            "ticket-carve-7869-empty-term",
+            "ticket-carve-7869-fence-backtick"
+          ],
+          "tickets": [
+            "markup-carve/carve#7869"
+          ],
+          "fails": {
+            "js": 0,
+            "php": 0,
             "rs": 0
           }
         }

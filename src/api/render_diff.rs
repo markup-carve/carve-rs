@@ -6,6 +6,7 @@
 mod blocks;
 mod compare;
 mod fragment_context;
+mod identity;
 mod items;
 mod layout;
 mod lcs;
@@ -15,6 +16,7 @@ mod resolution;
 use compare::Authored;
 use compare::{Source, compatible, equal, results_differ};
 use fragment_context::FragmentContext;
+use identity::stable_fragment_positions;
 use layout::indent_html;
 
 use super::{Carve, Error, RenderOptions, Tree};
@@ -43,16 +45,20 @@ struct Step<'a> {
 
 struct Diff<'a> {
     host: &'a Carve,
+    fragment_host: Option<Carve>,
     old: &'a Value,
     next: &'a Value,
     /// Definitions each fragment may read, with notes selected by its references.
     old_base: FragmentContext,
     next_base: FragmentContext,
     opts: &'a RenderOptions,
+    live_opts: &'a RenderOptions,
     old_tasks: profile::OldTasks,
     /// The whole-tree resolution the fragments of each side read.
     old_facts: Option<std::rc::Rc<crate::resolve::fragment::Facts>>,
     next_facts: Option<std::rc::Rc<crate::resolve::fragment::Facts>>,
+    old_internal_positions: bool,
+    next_internal_positions: bool,
     /// Blocks inside a container: headings there render without a section wrapper.
     nested: std::cell::Cell<usize>,
     /// The definitions that differ, whose anchored uses may render differently.
@@ -81,8 +87,10 @@ impl Carve {
         after: &Tree,
         opts: &RenderOptions,
     ) -> Result<String, Error> {
-        let before_tree = expanded(before, opts)?;
-        let after_tree = expanded(after, opts)?;
+        let before_view = self.diff_view(before, opts)?;
+        let after_view = self.diff_view(after, opts)?;
+        let (before_tree, old_internal_positions) = stable_fragment_positions(before_view);
+        let (after_tree, next_internal_positions) = stable_fragment_positions(after_view);
         let mut old = super::deep_json(&super::encode_tree(&before_tree))
             .map_err(|e| Error::option("before", e.to_string()))?;
         let mut next = super::deep_json(&super::encode_tree(&after_tree))
@@ -94,26 +102,53 @@ impl Carve {
             .iter()
             .chain(children(&next))
             .any(|n| kind(n) == "footnote");
+        let fragment_host = self.extensions.has_transforms().then(|| {
+            let mut host = self.clone();
+            host.diff_transformed_view = true;
+            host
+        });
+        let mut compared_opts = opts.clone();
+        if fragment_host.is_some() {
+            compared_opts.heading_shift = 0;
+        }
         // C2-H-096: fragments resolve against the authored trees, as the profile degrades after resolution.
-        let old_facts = self.fragment_facts(&before_tree, opts);
-        let next_facts = self.fragment_facts(&after_tree, opts);
+        let old_facts =
+            crate::resolve::fragment::Facts::scope(None, old_internal_positions, || {
+                fragment_host
+                    .as_ref()
+                    .unwrap_or(self)
+                    .fragment_facts(&before_tree, &compared_opts)
+            });
+        let next_facts =
+            crate::resolve::fragment::Facts::scope(None, next_internal_positions, || {
+                fragment_host
+                    .as_ref()
+                    .unwrap_or(self)
+                    .fragment_facts(&after_tree, &compared_opts)
+            });
         // The degraded blocks still resolve against the authored definitions, which the profile drops.
         let old_base = fragment_base(&old);
         let next_base = fragment_base(&next);
         // C2-H-219: the blocks are compared in the form the profile writes them (C2-H-165).
-        let labels = self.degrade_profile_blocks(&mut next, after, opts)?;
-        let old_labels = self.degrade_profile_blocks(&mut old, before, opts)?;
+        let labels =
+            self.degrade_profile_blocks(&mut next, after, &compared_opts, next_internal_positions)?;
+        let old_labels =
+            self.degrade_profile_blocks(&mut old, before, &compared_opts, old_internal_positions)?;
         let diff = Diff {
             host: self,
+            fragment_host,
             old: &old,
             next: &next,
             changed: compare::ChangedDefinitions::between(&old_base, &next_base),
             old_base: FragmentContext::new(old_base),
             next_base: FragmentContext::new(next_base),
-            opts,
+            opts: &compared_opts,
+            live_opts: opts,
             old_tasks: profile::OldTasks::new(old_labels, &old),
             old_facts,
             next_facts,
+            old_internal_positions,
+            next_internal_positions,
             nested: std::cell::Cell::new(0),
         };
         let a = children(&old);
@@ -131,6 +166,13 @@ impl Carve {
             .join("\n");
         let html = reconcile_live(&html, &self.render_tree(after, opts)?);
         Ok(labels.restore(html))
+    }
+
+    fn diff_view(&self, tree: &Tree, opts: &RenderOptions) -> Result<Tree, Error> {
+        match self.transformed_view(tree, opts)? {
+            Some(view) => Ok(view),
+            None => expanded(tree, opts),
+        }
     }
 }
 
@@ -563,8 +605,10 @@ impl Diff<'_> {
     }
 
     fn notes(&self, before: &Tree, after: &Tree) -> Result<String, Error> {
-        let old = note_section(&self.old_host().render_tree(before, &self.old_options())?);
-        let next = note_section(&self.host.render_tree(after, self.opts)?);
+        let mut old_options = self.old_options();
+        old_options.heading_shift = self.live_opts.heading_shift;
+        let old = note_section(&self.old_host().render_tree(before, &old_options)?);
+        let next = note_section(&self.host.render_tree(after, self.live_opts)?);
         if old == next {
             return Ok(next);
         }
@@ -624,10 +668,18 @@ impl Diff<'_> {
     }
     fn fragment(&self, doc: &Value, node: &Value, deleted: bool) -> Result<String, Error> {
         debug_assert!(std::ptr::eq(doc, self.old) || std::ptr::eq(doc, self.next));
-        let (base, facts) = if std::ptr::eq(doc, self.old) {
-            (&self.old_base, self.old_facts.as_ref())
+        let (base, facts, internal_positions) = if std::ptr::eq(doc, self.old) {
+            (
+                &self.old_base,
+                self.old_facts.as_ref(),
+                self.old_internal_positions,
+            )
         } else {
-            (&self.next_base, self.next_facts.as_ref())
+            (
+                &self.next_base,
+                self.next_facts.as_ref(),
+                self.next_internal_positions,
+            )
         };
         let tree = Tree::trusted_view(base.for_node(node), None)?;
         let mut options = if deleted {
@@ -638,10 +690,18 @@ impl Diff<'_> {
         if self.nested.get() > 0 {
             options.sections = false;
         }
-        let inert_host = deleted.then(|| self.old_host());
-        let host = inert_host.as_ref().unwrap_or(self.host);
-        let mut html =
-            crate::resolve::fragment::Facts::scope(facts, || host.render_tree(&tree, &options))?;
+        let inert_host = deleted.then(|| {
+            let mut host = self.old_host();
+            host.diff_transformed_view = true;
+            host
+        });
+        let host = inert_host
+            .as_ref()
+            .or(self.fragment_host.as_ref())
+            .unwrap_or(self.host);
+        let mut html = crate::resolve::fragment::Facts::scope(facts, internal_positions, || {
+            host.render_tree(&tree, &options)
+        })?;
         if let Some(at) = html.find("\n<section role=\"doc-endnotes\"") {
             html.truncate(at);
         }

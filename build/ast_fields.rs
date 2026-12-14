@@ -533,7 +533,11 @@ fn plain_type(kind: &FieldKind, arena: bool) -> &'static str {
         FieldKind::Strings => ("&'a [&'a str]", "Vec<String>"),
         _ => ("&'a str", "crate::ast::owned::Str"),
     };
-    if arena { a } else { o }
+    if arena {
+        a
+    } else {
+        o
+    }
 }
 
 fn field_type(f: &Field, fam: Fam) -> String {
@@ -566,6 +570,39 @@ fn serde_attrs(f: &Field, fam: Fam) -> Vec<String> {
 }
 
 fn write_enum(out: &mut String, name: &str, values: &[String]) {
+    // The schema may group newly added spellings with related values. Keep the
+    // public 0.2.0 discriminants stable when generating this Rust enum.
+    const SMART_020: &[&str] = &[
+        "not_equal",
+        "trademark",
+        "plus_minus",
+        "rightwards_arrow",
+        "ellipsis",
+        "leftwards_arrow",
+        "left_right_arrow",
+        "less_than_or_equal",
+        "leftwards_double_arrow",
+        "left_right_double_arrow",
+        "rightwards_double_arrow",
+        "greater_than_or_equal",
+        "left_double_quote",
+        "left_single_quote",
+        "right_double_quote",
+        "right_single_quote",
+        "apostrophe",
+        "em_dash",
+        "en_dash",
+    ];
+    let mut ordered = values.to_vec();
+    if name == "SmartPunctuationKind" {
+        ordered.sort_by_key(|value| {
+            SMART_020
+                .iter()
+                .position(|old| *old == value)
+                .unwrap_or(usize::MAX)
+        });
+    }
+    let values = &ordered;
     let _ = writeln!(
         out,
         concat!(

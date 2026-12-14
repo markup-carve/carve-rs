@@ -230,6 +230,7 @@ pub(super) fn orphan_thematic(node: comrak::nodes::Node<'_>, lines: &[&str]) -> 
     let Some(line) = lines.get(pos.end.line.saturating_sub(1)) else {
         return false;
     };
+    let line = super::indented_setext::quote_content(line).1;
     let is_only_text = node.first_child().is_some_and(|child| {
         child.next_sibling().is_none()
             && matches!(&child.data.borrow().value, comrak::nodes::NodeValue::Text(value) if value == line.trim())
@@ -238,7 +239,19 @@ pub(super) fn orphan_thematic(node: comrak::nodes::Node<'_>, lines: &[&str]) -> 
         return false;
     }
     let spaces = line.bytes().take_while(|&b| b == b' ').count();
-    if spaces > 3 {
+    let content_column = node
+        .ancestors()
+        .find_map(|ancestor| {
+            let data = ancestor.data.borrow();
+            match &data.value {
+                comrak::nodes::NodeValue::Item(item) => {
+                    Some(data.sourcepos.start.column.saturating_sub(1) + item.padding)
+                }
+                _ => None,
+            }
+        })
+        .unwrap_or_default();
+    if spaces.saturating_sub(content_column) > 3 {
         return false;
     }
     let mut mark = None;

@@ -323,22 +323,6 @@ const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
     ("test-bbcode-ad97b70dc2", "carve#7833"),
     ("test-djot-a38e6e53f5", "carve#7930"),
     ("test-djot-ffd3c002e7", "carve#7930"),
-    (
-        "ticket-carve-7815-3a52bad6ca",
-        "carve#7815 rs expected-fail entry",
-    ),
-    (
-        "ticket-carve-7815-46a26e0355",
-        "carve#7815 rs expected-fail entry",
-    ),
-    (
-        "ticket-carve-7815-50b4547290",
-        "carve#7815 rs expected-fail entry",
-    ),
-    (
-        "ticket-carve-7815-b2606f0f5a",
-        "carve#7815 rs expected-fail entry",
-    ),
     ("ticket-carve-7833-hr-in-strong", "carve#7833"),
     ("ticket-carve-7833-inline-inside-flattened", "carve#7833"),
     ("ticket-carve-7833-link-host", "carve#7833"),
@@ -349,11 +333,31 @@ const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
     ("ticket-carve-7833-style-host", "carve#7833"),
     ("ticket-carve-7833-two-inline-hosts", "carve#7833"),
     ("ticket-carve-7827", "carve#7827 Rust note-call scope fix"),
+    ("ticket-carve-8177", "carve-rs#5943 (carve#8177)"),
+    (
+        "ticket-carve-8177-repeated-key",
+        "carve-rs#5943 (carve#8177)",
+    ),
     ("test-gfm-d7b936bd7b", "carve-rs#5346 hold retirement"),
+    ("test-gfm-48429be288", "carve-rs#5563 hold retirement"),
     ("ticket-carve-rs-5346", "carve-rs#5346 hold retirement"),
     ("ticket-carve-rs-5348", "carve-rs#5348 hold retirement"),
+    ("test-gfm-2db1294593", "carve-rs#5575 hold retirement"),
+    ("test-gfm-3bc5e6a15c", "carve-rs#5575 hold retirement"),
+    ("test-gfm-a33ffae3bf", "carve-rs#5575 hold retirement"),
+    ("test-gfm-f84b587fc5", "carve-rs#5575 hold retirement"),
+    ("test-gfm-fa3fb96a29", "carve-rs#5575 hold retirement"),
+    (
+        "test-commonmark-3896038f78",
+        "carve-rs#5578 hold retirement",
+    ),
+    (
+        "test-commonmark-f1072eb0b0",
+        "carve-rs#5578 hold retirement",
+    ),
+    ("test-gfm-ebb381e9fc", "carve-rs#5578 hold retirement"),
+    ("test-gfm-edfd8d8f05", "carve-rs#5578 hold retirement"),
     ("ticket-carve-7872", "carve#7872 rs expected-fail entry"),
-    ("test-html-c0df670900", "carve#8058 rs expected-fail entry"),
     (
         "ticket-carve-7872-words",
         "carve#7872 rs expected-fail entry",
@@ -370,6 +374,9 @@ const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
         "ticket-carve-7876-brace-strong",
         "carve-rs#5658 (Stage B escape bytes)",
     ),
+    ("ticket-carve-8177", "carve#8177"),
+    ("ticket-carve-8177-repeated-key", "carve#8177"),
+    ("test-html-018a86c3a7", "carve#8195 rs expected-fail entry"),
 ];
 
 fn run_shared_import_cases() {

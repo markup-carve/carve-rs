@@ -109,6 +109,9 @@ struct Scanner<'r, 'e, 'a> {
     formed_images: Option<&'r HashSet<usize>>,
     /// The first pass kept a `%%` inside an open image.
     pct_in_image: bool,
+    /// An image opener refused at the depth cap can change which note closes
+    /// when its later line comment is read.
+    capped_image: bool,
     formed_now: Vec<usize>,
     notes: &'r Notes,
     /// Caret pairs read so far that opened.
@@ -147,18 +150,22 @@ pub fn scan<'a>(
     known: usize,
 ) -> Scanned<'a> {
     let mut notes = Notes::default();
-    let (mut out, mut pct, formed_now, pass) = scan_pass(c, env, toks, bufs, known, None, &notes);
-    let mut notes_moved = notes.narrow(pass);
+    let (mut out, mut pct, formed_now, pass, capped_image) =
+        scan_pass(c, env, toks, bufs, known, None, &notes);
+    // An ordered retry may take one pass per note plus an image pass. Keep
+    // the bulk reading when that cannot settle within the pass bound.
+    let ordered = capped_image
+        && pass.caret_unclosed.len() + pass.unclosed.len() == MAX_PASSES / 2;
+    let mut notes_moved = notes.narrow(pass, ordered);
     if !pct && !notes_moved {
         return out;
     }
     let mut formed: Option<HashSet<usize>> = pct.then(|| formed_now.into_iter().collect());
     for _ in 0..MAX_PASSES {
         bufs.comments = std::mem::take(&mut out.comments);
-        let (next, p, now, pass) =
+        let (next, p, now, pass, _) =
             scan_pass(c, env, out.toks, bufs, known, formed.as_ref(), &notes);
         out = next;
-        notes_moved = notes.narrow(pass);
         let images_moved = match formed.as_mut() {
             Some(f) => {
                 let before = f.len();
@@ -171,6 +178,16 @@ pub fn scan<'a>(
             }
             None => false,
         };
+        // Advance the note reading even when the image set changes, so the
+        // last bounded pass returns tokens scanned with the settled notes.
+        let failed_batch = capped_image
+            && pass.failed.len() > 1
+            && pass.closed.is_empty()
+            && pass.caret_closed.is_empty();
+        notes_moved = notes.narrow(pass, ordered);
+        if failed_batch {
+            notes.release_inner_retries();
+        }
         pct |= p;
         if !notes_moved && !images_moved {
             break;
@@ -187,7 +204,7 @@ fn scan_pass<'a>(
     known: usize,
     formed_images: Option<&HashSet<usize>>,
     notes: &Notes,
-) -> (Scanned<'a>, bool, Vec<usize>, PassNotes) {
+) -> (Scanned<'a>, bool, Vec<usize>, PassNotes, bool) {
     let t = c.text.as_str();
     toks.clear();
     let mut brackets = std::mem::take(&mut bufs.brackets);
@@ -218,6 +235,7 @@ fn scan_pass<'a>(
         caption_done: env.kind != ContentKind::Caption,
         formed_images,
         pct_in_image: false,
+        capped_image: false,
         formed_now: Vec::new(),
         notes,
         carets: 0,
@@ -254,6 +272,7 @@ fn scan_pass<'a>(
         s.pct_in_image,
         s.formed_now,
         s.pass_notes,
+        s.capped_image,
     )
 }
 
@@ -964,6 +983,14 @@ impl<'a> Scanner<'_, '_, 'a> {
         }
         // A settled note keeps the depth entry it took when it was pushed.
         if open >= self.env.depth_cap && kind != BKind::TextNote {
+            self.capped_image |= matches!(kind, BKind::Image { .. })
+                && self
+                    .brackets
+                    .iter()
+                    .filter(|b| b.kind == BKind::Footnote)
+                    .take(MAX_PASSES / 2)
+                    .count()
+                    == MAX_PASSES / 2;
             self.flush();
             self.text_from = Some(v0);
             self.i = v1;

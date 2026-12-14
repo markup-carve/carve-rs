@@ -7,7 +7,7 @@ use super::node::{N, attrs, children, has, id, s, text, ty, written_inlines};
 use super::state::{Writer, lose, trim_end};
 use crate::ast::NodeKind;
 use crate::block::line::Cursor;
-use crate::block::shapes::{MarkerKind, list_marker};
+use crate::block::shapes::{MarkerKind, div_opener, list_marker};
 use crate::hash::AddrSet;
 use crate::view::{Arr, V};
 use crate::write::node::kind;
@@ -1273,6 +1273,9 @@ fn alt_source(alt: &str, form: AltForm, escape_markers: bool) -> String {
 fn alt_list_markers(alt: &str, lone: &mut AddrSet<usize>) {
     let mut start = 0;
     for line in alt.split('\n') {
+        if start > 0 && alt_fence_line(alt, start, line) {
+            lone.insert(start);
+        }
         if start > 0
             && let Some(marker) = list_marker(&Cursor::new(line, 0))
         {
@@ -1286,6 +1289,19 @@ fn alt_list_markers(alt: &str, lone: &mut AddrSet<usize>) {
         }
         start += line.len() + 1;
     }
+}
+
+fn alt_fence_line(alt: &str, start: usize, line: &str) -> bool {
+    if line.starts_with("%%%") {
+        return true;
+    }
+    if !line.starts_with(":::") {
+        return false;
+    }
+    if start + line.len() == alt.len() {
+        return div_opener(&Cursor::new(&format!("{line}]"), 0)).is_some();
+    }
+    div_opener(&Cursor::new(line, 0)).is_some()
 }
 
 /// C2-W-089, C2-W-097: the alt text of an image. The clause's bracket count cannot see every atom (a reference label
@@ -1536,7 +1552,7 @@ fn own_symbols<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String
 fn own_misc<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
     Some(match kind(node) {
         NodeKind::NonBreakingSpace => "\\ ".into(),
-        NodeKind::SmartPunctuation => s(node, "source").unwrap_or("").to_string(),
+        NodeKind::SmartPunctuation => super::smart::source(node).to_string(),
         NodeKind::Abbreviation => abbreviation_node(w, node),
         // The mark of a caption number is the first bare `#` of the caption (C2-B-207).
         NodeKind::CaptionNumber => "#".into(),

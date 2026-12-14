@@ -8,6 +8,7 @@ use options::{check_options, tighten_lists};
 use std::collections::HashMap;
 
 mod containers;
+mod losses;
 mod options;
 mod quote;
 
@@ -95,17 +96,6 @@ impl Reader {
 
     fn complete(&mut self, tag: Tag) {
         self.record_tag_metadata_losses(&tag);
-        if is_block(&tag.name)
-            && self.stack.last().is_some_and(|open| {
-                !is_block(&open.tag.name) && !matches!(open.tag.name.as_str(), "*" | "td" | "th")
-            })
-        {
-            self.report_tag_loss(
-                &tag,
-                "import-element-mapped",
-                "BBCode block tag inside an inline tag is flattened; its text is kept",
-            );
-        }
         self.push(Item::Tag(tag));
     }
 
@@ -314,6 +304,9 @@ impl Reader {
         }
         self.text(&input[at..]);
         self.unwind_unclosed(input);
+        let mut mapped = losses::flattened_blocks(&self.root);
+        mapped.append(&mut self.diagnostics);
+        self.diagnostics = mapped;
         Ok((self.root, self.diagnostics))
     }
 }
@@ -730,6 +723,7 @@ pub(super) fn import(
             from: ImportFormat::Bbcode,
             source: &normalized,
             labels: None,
+            alignment_classes: None,
             carrier: None,
         },
     )?;

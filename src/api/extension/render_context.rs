@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use super::{Attribute, Content, Error, Host, Output, RenderOptions, Value};
+use super::{Attribute, Content, Host, Output, RenderOptions};
 use crate::api::ast::Node;
 use crate::options::{Mode, Profile, UrlPolicy};
 
@@ -90,6 +90,15 @@ impl RenderContext<'_> {
         pairs
     }
 
+    /// Authored attributes without the block's generated source line.
+    pub(crate) fn authored_attributes(node: &Node) -> Vec<Attribute> {
+        let mut pairs = Vec::new();
+        if let Some(attrs) = node.attrs() {
+            authored_pairs(attrs, false, &mut pairs);
+        }
+        pairs
+    }
+
     /// A control id of the form `{prefix}-{n}` that no authored id, generated
     /// heading id or earlier control id of the render takes (C2-X-048). The
     /// host maps `idPrefix` when it writes the id.
@@ -147,144 +156,9 @@ impl RenderContext<'_> {
         self.host.opts
     }
 
-    /// An escaped attribute after the C2-H-223 identifier mapping.
-    pub(crate) fn attribute(&self, name: &str, value: &str, element: Option<&str>) -> String {
-        crate::html::attrs::escaped(&self.host.opts.id_prefix, name, value, element)
-    }
-
     pub(crate) fn label(&self, key: &str) -> Option<&str> {
         self.host.opts.labels.get(key)
     }
-
-    /// The standard renderers' block HTML of interchange values.
-    pub(crate) fn render_blocks_json(&self, nodes: &Value) -> Result<String, Error> {
-        self.host.render_list(nodes)
-    }
-
-    /// The standard renderers' block HTML as the body of a container at
-    /// `depth`: every line indented by it, no top-level sections.
-    pub(crate) fn render_blocks_at(&self, nodes: &Value, depth: usize) -> Result<String, Error> {
-        let children: Vec<crate::ast::owned::Node> = crate::ast::owned::Wire::de(nodes)
-            .map_err(|e: serde_json::Error| Error::option("nodes", e.to_string()))?;
-        Ok(self.host.render_nodes_at(&children, Some(depth)))
-    }
-
-    /// The standard renderers' block HTML of one block node.
-    pub(crate) fn render_block(&self, node: &Value) -> Result<String, Error> {
-        let node: crate::ast::owned::Node = crate::ast::owned::Wire::de(node)
-            .map_err(|e: serde_json::Error| Error::option("nodes", e.to_string()))?;
-        Ok(self.host.render_nodes(&[node]))
-    }
-
-    /// The written attribute list of an interchange value.
-    pub(crate) fn attributes_json(&self, node: &Value) -> String {
-        self.attributes_styled_on(node, Vec::new(), None)
-    }
-
-    /// Node attributes on an element eligible for a named `name` property.
-    pub(crate) fn attributes_on(&self, node: &Value, element: &'static str) -> String {
-        self.attributes_styled_on(node, Vec::new(), Some(element))
-    }
-
-    /// The written attribute list with `style_after` declarations that
-    /// follow an authored `style` in its value (C2-H-057).
-    pub(crate) fn attributes_styled(&self, node: &Value, style_after: Vec<String>) -> String {
-        self.attributes_styled_on(node, style_after, None)
-    }
-
-    fn attributes_styled_on(
-        &self,
-        node: &Value,
-        style_after: Vec<String>,
-        tag: Option<&'static str>,
-    ) -> String {
-        use crate::html::attrs::{El, Filter};
-        let attrs: Option<crate::ast::owned::Attrs> = node
-            .get("attrs")
-            .and_then(|value| crate::ast::owned::from_value(value.clone()).ok());
-        let classes: Vec<&str> = attrs.as_ref().map_or(Vec::new(), |a| {
-            a.classes.iter().map(String::as_str).collect()
-        });
-        let keys: Vec<(&str, &str)> = attrs.as_ref().map_or(Vec::new(), |a| {
-            a.key_values
-                .iter()
-                .map(|(k, v)| (k.as_str(), v.as_str()))
-                .collect()
-        });
-        let borrowed = attrs.as_ref().map(|a| crate::ast::Attrs {
-            id: a.id.as_deref(),
-            classes: &classes,
-            key_values: &keys,
-        });
-        let mut element = El::new(borrowed.as_ref(), None);
-        element.element = tag;
-        if self.block && self.host.opts.source_lines {
-            element.source_line = node
-                .pointer("/pos/startLine")
-                .and_then(Value::as_u64)
-                .and_then(|n| u32::try_from(n).ok());
-        }
-        element.style_after = style_after;
-        element.write(Filter {
-            policy: Some(&self.host.opts.url_policy),
-            id_prefix: &self.host.opts.id_prefix,
-        })
-    }
-
-    /// The written attribute list of typed attribute parts and the
-    /// position of the node.
-    pub(crate) fn write_parts(
-        &self,
-        parts: &crate::api::extensions::Parts<'_>,
-        pos: Option<&crate::ast::Pos>,
-    ) -> String {
-        use crate::html::attrs::{El, Filter};
-        let attrs = crate::ast::Attrs {
-            id: parts.id,
-            classes: &parts.classes,
-            key_values: &parts.key_values,
-        };
-        let mut element = El::new((!attrs.is_empty()).then_some(&attrs), None);
-        if self.block && self.host.opts.source_lines {
-            element.source_line = pos.map(|p| p.start_line);
-        }
-        element.write(Filter {
-            policy: Some(&self.host.opts.url_policy),
-            id_prefix: &self.host.opts.id_prefix,
-        })
-    }
-
-    /// The standard renderers' inline HTML of typed nodes.
-    pub(crate) fn render_inline_nodes(&self, nodes: &[crate::ast::Node<'_>]) -> String {
-        let paragraph = Node::Paragraph(Box::new(crate::ast::owned::Paragraph {
-            children: nodes.iter().map(crate::ast::Node::owned).collect(),
-            ..Default::default()
-        }));
-        let html = self.host.render_nodes(&[paragraph]);
-        html.strip_prefix("<p>")
-            .and_then(|h| h.strip_suffix("</p>"))
-            .map_or_else(|| html.clone(), str::to_string)
-    }
-
-    /// The standard renderers' inline HTML of interchange values.
-    pub(crate) fn render_inlines_json(&self, nodes: &Value) -> Result<String, Error> {
-        let paragraph = Value::Array(vec![serde_json::json!({
-            "type": "paragraph",
-            "children": nodes,
-        })]);
-        let html = self.host.render_list(&paragraph)?;
-        Ok(html
-            .strip_prefix("<p>")
-            .and_then(|h| h.strip_suffix("</p>"))
-            .map_or(html.clone(), str::to_string))
-    }
-}
-
-/// Escapes text for a double-quoted attribute value.
-pub(crate) fn escape_attribute(text: &str) -> String {
-    let mut out = String::new();
-    crate::html::esc::attr(text, &mut out);
-    out
 }
 
 /// The authored id, classes and keys of an element as core writer pairs.
