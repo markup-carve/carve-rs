@@ -221,10 +221,13 @@ fn longer_attributed_empty_code_run_8216() {
         .collect();
     actual.sort();
     assert_eq!(result.source, "``{.c}``{.c}``\n");
-    assert_eq!(actual, [
-        "field-unspellable /children/0/children/0/attrs",
-        "field-unspellable /children/0/children/0/value",
-        "structure-unspellable /children/0/children/1",
-        "structure-unspellable /children/0/children/2",
-    ]);
+    assert_eq!(
+        actual,
+        [
+            "field-unspellable /children/0/children/0/attrs",
+            "field-unspellable /children/0/children/0/value",
+            "structure-unspellable /children/0/children/1",
+            "structure-unspellable /children/0/children/2",
+        ]
+    );
 }
