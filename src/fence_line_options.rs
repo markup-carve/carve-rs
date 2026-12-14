@@ -129,9 +129,9 @@ mod tests {
                     for prefix in ["", "> ", "> > ", "  "] {
                         for existing in [false, true] {
                             let info = format!("{lang} {range} {start}");
-                            let Some((_, options)) = LineOptions::from_info(&info) else {
-                                panic!("unrecognized {info}");
-                            };
+                            let parsed = LineOptions::from_info(&info);
+                            assert!(parsed.is_some(), "unrecognized {info}");
+                            let Some((_, options)) = parsed else { continue };
                             let mut attrs = crate::ast::owned::Attrs::default();
                             if existing {
                                 attrs.key_values.push(("data-highlight".into(), "9".into()));
