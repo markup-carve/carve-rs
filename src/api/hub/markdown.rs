@@ -68,6 +68,12 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     // The lines the frontmatter took, for the source lines of the assessments.
     let base = frontmatter_lines(whole, input);
     sink.fence_line_base = base;
+    let repaired = gfm
+        .then(|| super::indented_setext::rewrite(input))
+        .flatten();
+    let input = repaired
+        .as_ref()
+        .map_or(input, |repair| repair.text.as_str());
     let input = ended_lines(input);
     let (input, mut fences) = dialect::mask_fences(input, &mut options, sink);
     let input =
@@ -103,6 +109,11 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
         },
         sink,
     )?;
+    if let Some(repair) = &repaired {
+        for assessed in &mut sink.assessments {
+            assessed.remap_line(|line| repair.original_line(line.saturating_sub(base)) + base);
+        }
+    }
     // Uncalled notes are only in the tree that leaves them in place.
     super::fence_meta::record(noted.unwrap_or(root), sink);
     let destinations = Destinations::new(&sink.marker).held(root, read);
