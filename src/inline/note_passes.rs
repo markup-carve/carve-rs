@@ -24,6 +24,9 @@ pub(super) struct Notes {
     /// Notes released from a capped-image retry batch may be retried once
     /// they become visible under their own reading.
     released: Vec<(usize, usize)>,
+    /// Ordered capped-image reads keep each note's last known closing span.
+    ordered_started: bool,
+    pub(super) candidates: AddrMap<usize, Option<usize>>,
 }
 
 /// What one pass read of the notes.
@@ -40,9 +43,88 @@ pub(super) struct PassNotes {
     pub(super) failed: Vec<usize>,
     /// `(start, end)` of notes that closed with no caret pair inside.
     pub(super) closed: Vec<(usize, usize)>,
+    /// Every note opened in this pass, with its closer when it found one.
+    pub(super) read: AddrMap<usize, Option<usize>>,
+    /// Candidate notes whose caret was swallowed by an enclosing note.
+    pub(super) swallowed: Vec<usize>,
 }
 
 impl Notes {
+    pub(super) fn probes(&self, start: usize) -> bool {
+        self.demote.contains_key(&start)
+            || self.closed.contains_key(&start)
+            || self.candidates.contains_key(&start)
+    }
+
+    pub(super) fn demotes(&self, start: usize) -> bool {
+        self.demote.contains_key(&start) || self.candidates.contains_key(&start)
+    }
+
+    fn update_candidates(&mut self, read: AddrMap<usize, Option<usize>>) -> bool {
+        let prior = std::mem::take(&mut self.candidates);
+        let mut changed = false;
+        for (start, end) in prior {
+            match read.get(&start) {
+                Some(&None) => {
+                    if let Some(end) = end {
+                        self.tie.insert(start, end);
+                    } else {
+                        self.settled.insert(start);
+                    }
+                    changed = true;
+                }
+                Some(&Some(now)) => {
+                    self.candidates.insert(start, Some(end.unwrap_or(now)));
+                }
+                None => {
+                    self.candidates.insert(start, end);
+                }
+            }
+        }
+        for (start, end) in read {
+            if end.is_some() && !self.candidates.contains_key(&start)
+                && !self.tie.contains_key(&start) && !self.settled.contains(&start)
+            {
+                self.candidates.insert(start, end);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    fn settle_swallowed(&mut self, swallowed: Vec<usize>, failed: &[usize]) -> bool {
+        let unclosed: AddrSet<usize> = failed.iter().copied().collect();
+        let mut reach = 0;
+        let mut changed = false;
+        for start in swallowed {
+            if start < reach || !unclosed.contains(&start)
+                || self.tie.contains_key(&start) || self.settled.contains(&start)
+            {
+                continue;
+            }
+            let Some(end) = self.candidates.remove(&start) else { continue };
+            if let Some(end) = end {
+                self.tie.insert(start, end);
+                reach = end;
+            } else {
+                self.settled.insert(start);
+                reach = start + 1;
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    fn narrow_ordered(&mut self, pass: PassNotes, settle: bool) -> bool {
+        if !self.ordered_started {
+            self.ordered_started = true;
+            self.candidates = pass.read;
+            return !self.candidates.is_empty();
+        }
+        let changed = self.update_candidates(pass.read);
+        changed | (settle && self.settle_swallowed(pass.swallowed, &pass.failed))
+    }
+
     /// Once a batch of outer retries has become text, later notes must be
     /// read with those outer carets ordinary before they can be retried.
     pub(super) fn release_inner_retries(&mut self) {
@@ -138,7 +220,10 @@ impl Notes {
     }
 
     /// Takes what a pass read; returns whether the next pass reads otherwise.
-    pub(super) fn narrow(&mut self, pass: PassNotes, ordered: bool) -> bool {
+    pub(super) fn narrow(&mut self, pass: PassNotes, ordered: bool, group: bool, settle: bool) -> bool {
+        if group {
+            return self.narrow_ordered(pass, settle);
+        }
         let first = !self.narrowed;
         self.narrowed |= !pass.caret_closed.is_empty() || !pass.caret_unclosed.is_empty();
         let mut changed = false;
