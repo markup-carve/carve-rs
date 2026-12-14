@@ -342,8 +342,10 @@ pub(crate) fn import_html(
         note_pass,
         false,
         Edges::Html,
-        None,
-        None,
+        BuildOptions {
+            labels: None,
+            alignment_classes: None,
+        },
     )
 }
 
@@ -531,6 +533,12 @@ fn label(labels: Option<&crate::labels::Labels>, key: &str) -> String {
         .to_string()
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct BuildOptions<'a> {
+    pub labels: Option<&'a crate::labels::Labels>,
+    pub alignment_classes: Option<&'a AlignmentClasses>,
+}
+
 pub(crate) fn build(
     input: &str,
     parsed: ParseResult,
@@ -538,9 +546,12 @@ pub(crate) fn build(
     note_pass: bool,
     list_table: bool,
     edges: Edges,
-    labels: Option<&crate::labels::Labels>,
-    alignment_classes: Option<&AlignmentClasses>,
+    options: BuildOptions<'_>,
 ) -> Result<Imported, Refused> {
+    let BuildOptions {
+        labels,
+        alignment_classes,
+    } = options;
     let ParseResult {
         mut dom,
         full,

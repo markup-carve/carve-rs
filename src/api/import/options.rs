@@ -272,11 +272,11 @@ impl ImportOptions {
             "from" | "adapter" => self.read_enum_field(name, value)?,
             "rawHtml" | "strictLosses" | "listTable" | "math" | "highlight" | "superscript"
             | "fencedDivs" | "attributes" | "inlineFootnotes" | "abbreviations" => {
-                self.read_switch(name, value)?
+                self.read_switch(name, value)?;
             }
             "labels" => self.labels = Some(labels_from_json(value)?),
             "alignmentClasses" => {
-                self.alignment_classes = crate::import::AlignmentClasses::from_json(value)?
+                self.alignment_classes = crate::import::AlignmentClasses::from_json(value)?;
             }
             "allowLosses" => self.allow_losses = super::super::options::loss_codes(value)?,
             "maxLosses" | "maxNodes" | "maxDepth" => self.read_count(name, value)?,

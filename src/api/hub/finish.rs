@@ -30,8 +30,10 @@ pub(in crate::api) fn import_notes(
         false,
         false,
         crate::import::Edges::Markdown,
-        None,
-        None,
+        crate::import::BuildOptions {
+            labels: None,
+            alignment_classes: None,
+        },
     )
     .ok()?;
     let mut items = html.match_indices("<li id=\"fn-").map(|(at, _)| at);

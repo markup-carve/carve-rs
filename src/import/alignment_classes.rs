@@ -15,6 +15,7 @@ pub struct AlignmentClasses {
 
 impl AlignmentClasses {
     /// Whether no alignment has a mapped class.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.left.is_none() && self.center.is_none() && self.right.is_none()
     }
@@ -85,7 +86,7 @@ impl AlignmentClasses {
             .or_else(|| alignments.last());
         let value = effective
             .map(|d| d.value.as_str())
-            .or_else(|| if alignments.is_empty() { align } else { None })?;
+            .or(if alignments.is_empty() { align } else { None })?;
         let class_name = self.get(&value.to_ascii_lowercase())?.to_string();
         let from_style = !alignments.is_empty();
         let rest_style = from_style.then(|| {

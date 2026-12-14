@@ -292,7 +292,7 @@ pub(crate) fn validate_render_options(opts: &RenderOptions) -> Result<(), Error>
 fn import_option(out: &mut CallOptions, name: &str, v: &Value) -> Result<bool, Error> {
     match name {
         "alignmentClasses" => {
-            out.alignment_classes = crate::import::AlignmentClasses::from_json(v)?
+            out.alignment_classes = crate::import::AlignmentClasses::from_json(v)?;
         }
         "math" => {
             out.math = v

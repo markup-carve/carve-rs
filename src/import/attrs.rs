@@ -392,6 +392,13 @@ fn is_authored(name: &str, value: &str, omit: &[&str]) -> bool {
     !is_carrier(name) && dropped_attribute(name, value).is_none()
 }
 
+#[derive(Clone, Copy)]
+struct AlignmentRead<'a> {
+    styled: bool,
+    align_styled: bool,
+    mapped: Option<&'a super::alignment_classes::Mapping>,
+}
+
 impl Cx {
     /// C2-M-009: a section that opens at a heading accepts only its ID carriers.
     pub(crate) fn section_carrier(&mut self, id: Id, name: &str) {
@@ -432,9 +439,12 @@ impl Cx {
                 };
                 self.ignored_carrier(id, &name, why);
             }
-            if let Some(entry) =
-                self.authored_entry(id, name, value, omit, styled, align_styled, mapped.as_ref())
-            {
+            let reading = AlignmentRead {
+                styled,
+                align_styled,
+                mapped: mapped.as_ref(),
+            };
+            if let Some(entry) = self.authored_entry(id, name, value, omit, reading) {
                 entries.push(entry);
             }
         }
@@ -459,10 +469,13 @@ impl Cx {
         name: String,
         value: String,
         omit: &[&str],
-        styled: bool,
-        align_styled: bool,
-        mapped: Option<&super::alignment_classes::Mapping>,
+        reading: AlignmentRead<'_>,
     ) -> Option<(String, String)> {
+        let AlignmentRead {
+            styled,
+            align_styled,
+            mapped,
+        } = reading;
         if !is_authored(&name, &value, omit) {
             return None;
         }

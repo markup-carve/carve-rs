@@ -140,8 +140,10 @@ fn run(
             adapter.runs_note_pass(),
             list_table,
             edges,
-            extras.labels,
-            extras.alignment_classes,
+            crate::import::BuildOptions {
+                labels: extras.labels,
+                alignment_classes: extras.alignment_classes,
+            },
         )
         .map_err(refused)
     };
