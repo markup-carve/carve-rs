@@ -1,5 +1,23 @@
 //! Keep generated labels in deleted fragments at their original document positions.
+use super::Value;
+use std::collections::HashMap;
 use std::sync::LazyLock;
+
+/// Document-order admonition identities before fragment rendering resets them.
+pub(super) fn admonition_ranks(root: &Value) -> HashMap<usize, usize> {
+    let mut ranks = HashMap::new();
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if node["type"] == "admonition" {
+            let rank = ranks.len() + 1;
+            ranks.insert(std::ptr::from_ref(node) as usize, rank);
+        }
+        if let Some(children) = node["children"].as_array() {
+            pending.extend(children.iter().rev());
+        }
+    }
+    ranks
+}
 
 static LABEL: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r#"\saria-labelledby=(?:"([^"]*)"|'([^']*)')"#).expect("fixed label regex")

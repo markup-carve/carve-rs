@@ -65,6 +65,8 @@ struct Diff<'a> {
     nested: std::cell::Cell<usize>,
     /// The definitions that differ, whose anchored uses may render differently.
     changed: compare::ChangedDefinitions,
+    old_admonition_ranks: HashMap<usize, usize>,
+    next_admonition_ranks: HashMap<usize, usize>,
 }
 
 /// Renders the change from `before` to `after` as a safe HTML fragment.
@@ -142,6 +144,8 @@ impl Carve {
             old: &old,
             next: &next,
             changed: compare::ChangedDefinitions::between(&old_base, &next_base),
+            old_admonition_ranks: old_identity::admonition_ranks(&old),
+            next_admonition_ranks: old_identity::admonition_ranks(&next),
             old_base: FragmentContext::new(old_base),
             next_base: FragmentContext::new(next_base),
             opts: &compared_opts,
