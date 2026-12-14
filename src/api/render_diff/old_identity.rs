@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 pub(super) fn admonition_ranks<T: JsonTree>(root: &T) -> HashMap<usize, usize> {
     let mut ranks = HashMap::new();
     let mut rank = 0;
-    let placing = has_note_call(root);
+    let placing = placing_directive(root);
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
         if node.field("title").and_then(T::items).is_some() {
@@ -16,10 +16,7 @@ pub(super) fn admonition_ranks<T: JsonTree>(root: &T) -> HashMap<usize, usize> {
             {
                 rank += 1;
                 ranks.insert(std::ptr::from_ref(node) as usize, rank);
-            } else if placing
-                && node.field("type").and_then(T::string) == Some("directive")
-                && node.field("kind").and_then(T::string) == Some("footnotes")
-            {
+            } else if placing == Some(std::ptr::from_ref(node) as usize) {
                 rank += 1;
             }
         }
@@ -64,12 +61,26 @@ fn has_note_call<T: JsonTree>(root: &T) -> bool {
     false
 }
 
+fn placing_directive<T: JsonTree>(root: &T) -> Option<usize> {
+    if !has_note_call(root) {
+        return None;
+    }
+    root.field("children")
+        .and_then(T::items)?
+        .iter()
+        .find(|child| {
+            child.field("type").and_then(T::string) == Some("directive")
+                && child.field("kind").and_then(T::string) == Some("footnotes")
+        })
+        .map(|child| std::ptr::from_ref(child) as usize)
+}
+
 pub(super) fn reconcile_if_needed(
     diff: &Diff<'_>,
     before: &Tree,
     html: String,
 ) -> Result<String, Error> {
-    if !html.contains("<del class=\"carve-diff\">") || !html.contains("aria-labelledby=\"adm-") {
+    if !html.contains("<del class=\"carve-diff\">") || !html.contains("aria-labelledby=") {
         return Ok(html);
     }
     let old_html = diff.old_host().render_tree(before, &diff.old_options())?;

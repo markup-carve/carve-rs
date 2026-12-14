@@ -12,6 +12,8 @@ const KEYS: [char; 4] = ['\u{a6}', '\u{a7}', '\u{b6}', '\u{a4}'];
 
 static CELL_NOTE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"\[\^([^\]\n]*\\\|[^\]\n]*)\]").ok());
+static BARE_NOTE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"\[\^([^\]\n]*\|[^\]\n]*)\]").ok());
 
 /// Byte ranges of the input.
 type Ranges = Vec<(usize, usize)>;
@@ -106,9 +108,38 @@ pub(super) fn rewrite(input: &str, options: &comrak::Options<'_>) -> Option<(Str
     if ranges.is_empty() {
         return None;
     }
+    add_bare_references(input, &defs, &mut ranges);
     ranges.sort_unstable();
     ranges.dedup();
     Some((swapped(input, &ranges, key), key))
+}
+
+fn add_bare_references(input: &str, defs: &Ranges, ranges: &mut Ranges) {
+    let Some(pattern) = BARE_NOTE.as_ref() else {
+        return;
+    };
+    let changed: Vec<String> = defs
+        .iter()
+        .filter(|range| ranges.contains(range))
+        .map(|&(start, end)| crate::api::gfm::label_key(input.get(start..end).unwrap_or_default()))
+        .collect();
+    let spans = code_spans(input);
+    for found in pattern.captures_iter(input) {
+        let (Some(whole), Some(label)) = (found.get(0), found.get(1)) else {
+            continue;
+        };
+        let range = (label.start(), label.end());
+        if defs.contains(&range)
+            || spans
+                .iter()
+                .any(|&(start, end)| whole.start() >= start && whole.start() < end)
+        {
+            continue;
+        }
+        if changed.contains(&crate::api::gfm::label_key(label.as_str())) {
+            ranges.push(range);
+        }
+    }
 }
 
 /// The label of each reference in the cell `content` at `start` that only a

@@ -1081,7 +1081,7 @@ impl Cx {
             return false;
         }
         if (self.dom.is_element(id) && attrs::treatment(&self.dom, id) == Treatment::Drop)
-            || (!self.raw_html && self.is_raw(id))
+            || (!self.raw_html && (self.is_raw(id) || is_raw_span(&self.dom, id)))
         {
             return true;
         }
