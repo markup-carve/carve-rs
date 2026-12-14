@@ -363,27 +363,41 @@ pub(super) fn mark_key(mark: &Node) -> String {
     }
 }
 
-/// The marks of `leaf` not open yet, in the order they open: the longest run
-/// first, then the loaded depth.
-pub(super) fn fresh(leaf: &Leaf, opened: &[String], run: &BTreeMap<String, usize>) -> Vec<Fresh> {
-    let mut depths: Vec<Option<f64>> = leaf
-        .marks
+/// Infer positions for host marks from the neighboring recorded kit depths.
+fn effective_depths(marks: &[Node]) -> Vec<f64> {
+    let mut depths: Vec<Option<f64>> = marks
         .iter()
         .map(|mark| carve_of(mark).get("$depth").and_then(Value::as_f64))
         .collect();
-    let used: std::collections::HashSet<u64> = depths.iter().flatten().map(|n| n.to_bits()).collect();
-    let mut next = 0u32;
-    for at in 0..depths.len() {
+    let mut following = vec![None; depths.len()];
+    let mut right = None;
+    for at in (0..depths.len()).rev() {
+        following[at] = right;
         if depths[at].is_some() {
+            right = depths[at];
+        }
+    }
+    let mut left = None;
+    for at in 0..depths.len() {
+        if let Some(depth) = depths[at] {
+            left = Some(depth);
             continue;
         }
-        while used.contains(&f64::from(next).to_bits()) {
-            next += 1;
-        }
-        depths[at] = Some(f64::from(next));
-        next += 1;
+        let next = following[at];
+        depths[at] = Some(match (left, next) {
+            (Some(l), Some(r)) => (l + r) / 2.0,
+            (Some(l), None) => l + 0.5,
+            (None, Some(r)) if r > 0.0 => r - 0.5,
+            (None, Some(r)) => r + 0.5,
+            (None, None) => at as f64,
+        });
     }
-    let mut out: Vec<(Fresh, f64)> = Vec::new();
+    depths.into_iter().map(Option::unwrap_or_default).collect()
+}
+
+/// The unopened marks, with the longer run first and then inferred depth.
+pub(super) fn fresh(leaf: &Leaf, opened: &[String], run: &BTreeMap<String, usize>) -> Vec<Fresh> {
+    let mut out = Vec::new();
     for order in 0..leaf.marks.len() {
         let Some(key) = leaf.keys.get(order) else {
             continue;
@@ -391,23 +405,23 @@ pub(super) fn fresh(leaf: &Leaf, opened: &[String], run: &BTreeMap<String, usize
         if opened.contains(key) {
             continue;
         }
-        let depth = depths[order].unwrap_or_default();
-        out.push((
-            Fresh {
-                order,
-                key: key.clone(),
-            },
-            depth,
-        ));
+        out.push(Fresh {
+            order,
+            key: key.clone(),
+        });
     }
-    out.sort_by(|(a, da), (b, db)| {
+    if out.len() < 2 {
+        return out;
+    }
+    let depths = effective_depths(&leaf.marks);
+    out.sort_by(|a, b| {
         let ra = run.get(&a.key).copied().unwrap_or(0);
         let rb = run.get(&b.key).copied().unwrap_or(0);
         rb.cmp(&ra)
-            .then(da.total_cmp(db))
+            .then(depths[a.order].total_cmp(&depths[b.order]))
             .then(a.order.cmp(&b.order))
     });
-    out.into_iter().map(|(f, _)| f).collect()
+    out
 }
 
 pub(super) fn assemble(

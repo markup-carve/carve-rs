@@ -52,6 +52,16 @@ fn a_host_mark_without_depth_stays_outside_after_loading() {
         save_source(&kit_outside, &options),
         "*[x]{.text-style color=#c00}*\n"
     );
+    let deleted_outer = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{
+        "type": "text", "text": "x", "marks": [
+            {"type": "bold", "attrs": {"carve": {"$depth": 1}}},
+            {"type": "textStyle", "attrs": {"color": "#c00"}}
+        ]
+    }]}]});
+    assert_eq!(
+        save_source(&deleted_outer, &options),
+        "*[x]{.text-style color=#c00}*\n"
+    );
     for variant in 0..1000 {
         let marks = if variant % 2 == 0 {
             json!([{"type": "textStyle", "attrs": {"color": "#c00"}}, {"type": "bold"}])
