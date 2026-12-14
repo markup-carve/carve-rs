@@ -79,6 +79,7 @@ mod writer_kind_probe_6411;
 mod writer_lazy_comment_run_6472;
 mod writer_lazy_label_containers_5592;
 mod writer_lead_fence_indent_6440;
+mod writer_leading_empty_text_8228;
 mod writer_leaf_backtick_5260;
 mod writer_leaf_block_unheld_5558;
 mod writer_line_block_lines_7983;
