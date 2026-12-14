@@ -28,6 +28,9 @@ pub(crate) struct Assessed {
 }
 
 impl Assessed {
+    pub(super) fn remap_line(&mut self, remap: impl Fn(usize) -> usize) {
+        self.line = remap(self.line);
+    }
     pub(super) fn read_back(&mut self, back: impl Fn(&str) -> Option<String>) {
         if let Some(Some(url)) = &mut self.url
             && let Some(restored) = back(url)

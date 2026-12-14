@@ -32,6 +32,7 @@ mod enclosing;
 mod escaped_note_brackets;
 pub(crate) mod fence_meta;
 mod gfm_directives;
+mod indented_setext;
 mod lazy_html;
 mod list_cap;
 mod math_code;
