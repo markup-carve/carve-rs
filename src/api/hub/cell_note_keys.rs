@@ -51,7 +51,13 @@ pub(super) fn encode_prefixes(input: &str) -> Option<String> {
                 out.push(ch);
             }
         }
-        out.push_str(pipe.as_str());
+        out.push_str("%7C");
+        out.push_str(
+            pipe.as_str()
+                .strip_prefix("\\|")
+                .or_else(|| pipe.as_str().strip_prefix('|'))
+                .unwrap_or_default(),
+        );
         out.push(']');
         out.push_str(colon.as_str());
         from = whole.end();
