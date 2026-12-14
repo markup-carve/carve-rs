@@ -44,7 +44,6 @@ struct Step<'a> {
     old: Option<&'a Value>,
     next: Option<&'a Value>,
 }
-
 struct Diff<'a> {
     host: &'a Carve,
     fragment_host: Option<Carve>,
@@ -68,7 +67,6 @@ struct Diff<'a> {
     old_admonition_ranks: HashMap<usize, usize>,
     next_admonition_ranks: HashMap<usize, usize>,
 }
-
 /// Renders the change from `before` to `after` as a safe HTML fragment.
 /// The trees are left unchanged and ordinary render options apply.
 ///
@@ -78,7 +76,6 @@ struct Diff<'a> {
 pub fn render_diff(before: &Tree, after: &Tree, opts: &RenderOptions) -> Result<String, Error> {
     Carve::new().render_diff(before, after, opts)
 }
-
 impl Carve {
     /// A readable HTML diff with this host's registered renderers.
     ///
