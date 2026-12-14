@@ -366,15 +366,32 @@ pub(super) fn mark_key(mark: &Node) -> String {
 /// The marks of `leaf` not open yet, in the order they open: the longest run
 /// first, then the loaded depth.
 pub(super) fn fresh(leaf: &Leaf, opened: &[String], run: &BTreeMap<String, usize>) -> Vec<Fresh> {
-    let mut out: Vec<(Fresh, Option<f64>)> = Vec::new();
-    for (order, mark) in leaf.marks.iter().enumerate() {
+    let mut depths: Vec<Option<f64>> = leaf
+        .marks
+        .iter()
+        .map(|mark| carve_of(mark).get("$depth").and_then(Value::as_f64))
+        .collect();
+    let used: std::collections::HashSet<u64> = depths.iter().flatten().map(|n| n.to_bits()).collect();
+    let mut next = 0u32;
+    for at in 0..depths.len() {
+        if depths[at].is_some() {
+            continue;
+        }
+        while used.contains(&f64::from(next).to_bits()) {
+            next += 1;
+        }
+        depths[at] = Some(f64::from(next));
+        next += 1;
+    }
+    let mut out: Vec<(Fresh, f64)> = Vec::new();
+    for order in 0..leaf.marks.len() {
         let Some(key) = leaf.keys.get(order) else {
             continue;
         };
         if opened.contains(key) {
             continue;
         }
-        let depth = carve_of(mark).get("$depth").and_then(Value::as_f64);
+        let depth = depths[order].unwrap_or_default();
         out.push((
             Fresh {
                 order,
@@ -387,10 +404,7 @@ pub(super) fn fresh(leaf: &Leaf, opened: &[String], run: &BTreeMap<String, usize
         let ra = run.get(&a.key).copied().unwrap_or(0);
         let rb = run.get(&b.key).copied().unwrap_or(0);
         rb.cmp(&ra)
-            .then_with(|| match (da, db) {
-                (Some(a), Some(b)) => a.total_cmp(b),
-                _ => std::cmp::Ordering::Equal,
-            })
+            .then(da.total_cmp(db))
             .then(a.order.cmp(&b.order))
     });
     out.into_iter().map(|(f, _)| f).collect()
