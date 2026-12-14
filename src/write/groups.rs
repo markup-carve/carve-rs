@@ -96,6 +96,9 @@ pub(super) fn write_group<'t>(
         (Some(b), Some(n)) => blocks::blank_lines_between(w, b, *list, n, false),
         _ => 0,
     };
+    // A document that starts with an empty block keeps its leading line in
+    // addition to the separator to the next sibling (C2-W-017).
+    let blanks = blanks + usize::from(blanks > 0 && out.len() == 1 && out[0].is_empty());
     out.extend(std::iter::repeat_n(String::new(), blanks));
     w.written_chars += blanks + w.lines.iter().map(|l| l.len() + 1).sum::<usize>();
     out.append(&mut w.lines);
