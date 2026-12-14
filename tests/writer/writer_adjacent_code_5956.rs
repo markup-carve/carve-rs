@@ -1,6 +1,173 @@
 use carve::api::{self, Carve, WriteOptions};
 
 #[test]
+fn absorbed_separator_text_reports_every_original_path_8230() {
+    let json = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"code","value":""},{"type":"code","value":""},{"type":"text","value":"x"},{"type":"code","value":""}]}]}"#;
+    let tree = api::decode_tree(json, &api::TreeReadOptions::default()).expect("tree");
+    let result = Carve::new()
+        .write_with_diagnostics(&tree, &WriteOptions::default())
+        .expect("write");
+    let losses: Vec<_> = result
+        .diagnostics
+        .iter()
+        .map(|entry| format!("{} {}", entry.code, entry.path.as_deref().unwrap_or("")))
+        .collect();
+    assert_eq!(result.source, "``x``\n");
+    assert_eq!(
+        losses,
+        [
+            "field-unspellable /children/0/children/0/value",
+            "structure-unspellable /children/0/children/1",
+            "structure-unspellable /children/0/children/2",
+            "structure-unspellable /children/0/children/3",
+        ]
+    );
+}
+
+#[test]
+fn hard_break_separates_empty_code_runs_8231() {
+    let json = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"code","value":"","attrs":{"classes":["a"]}},{"type":"code","value":""},{"type":"hard_break"},{"type":"code","value":"","attrs":{"classes":["b"]}},{"type":"code","value":""}]}]}"#;
+    let tree = api::decode_tree(json, &api::TreeReadOptions::default()).expect("tree");
+    let result = Carve::new()
+        .write_with_diagnostics(&tree, &WriteOptions::default())
+        .expect("write");
+    let losses: Vec<_> = result
+        .diagnostics
+        .iter()
+        .map(|entry| format!("{} {}", entry.code, entry.path.as_deref().unwrap_or("")))
+        .collect();
+    assert_eq!(result.source, "``{.a}``\\\n``{.b}``\n");
+    assert_eq!(
+        losses,
+        [
+            "field-unspellable /children/0/children/0/attrs",
+            "field-unspellable /children/0/children/0/value",
+            "structure-unspellable /children/0/children/1",
+            "field-unspellable /children/0/children/3/attrs",
+            "field-unspellable /children/0/children/3/value",
+            "structure-unspellable /children/0/children/4",
+        ]
+    );
+}
+
+#[test]
+fn swallowed_hard_break_keeps_first_code_attribute_loss() {
+    let json = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"code","value":"","attrs":{"classes":["c"]}},{"type":"hard_break"},{"type":"code","value":"","attrs":{"classes":["c"]}}]}]}"#;
+    let tree = api::decode_tree(json, &api::TreeReadOptions::default()).expect("tree");
+    let result = Carve::new()
+        .write_with_diagnostics(&tree, &WriteOptions::default())
+        .expect("write");
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|entry| entry.path.as_deref() == Some("/children/0/children/0/attrs"))
+    );
+}
+
+#[test]
+fn synthetic_text_after_hard_break_does_not_lose_later_code() {
+    let json = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"hard_break"},{"type":"code","value":"","attrs":{"classes":["c"]}},{"type":"code","value":"x"},{"type":"code","value":""}]}]}"#;
+    let tree = api::decode_tree(json, &api::TreeReadOptions::default()).expect("tree");
+    let result = Carve::new()
+        .write_with_diagnostics(&tree, &WriteOptions::default())
+        .expect("write");
+    assert!(
+        !result
+            .diagnostics
+            .iter()
+            .any(|entry| entry.code == "structure-unspellable"
+                && entry.path.as_deref() == Some("/children/0/children/2"))
+    );
+}
+
+#[test]
+fn code_that_acquires_readback_attributes_reports_its_node() {
+    let json = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"code","value":""},{"type":"hard_break"},{"type":"code","value":"x"},{"type":"code","value":"","attrs":{"classes":["a"]}}]}]}"#;
+    let tree = api::decode_tree(json, &api::TreeReadOptions::default()).expect("tree");
+    let result = Carve::new()
+        .write_with_diagnostics(&tree, &WriteOptions::default())
+        .expect("write");
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .any(|entry| entry.code == "structure-unspellable"
+                && entry.path.as_deref() == Some("/children/0/children/2"))
+    );
+}
+
+#[test]
+fn generated_text_and_hard_break_runs_keep_original_paths() {
+    for seed in 0..1000 {
+        let left = 2 + seed % 3;
+        let right = 1 + seed % 3;
+        let mut nodes = Vec::new();
+        for at in 0..left {
+            let attrs = if seed % 2 == 1 && at == 0 {
+                format!(r#","attrs":{{"classes":["a{seed}"]}}"#)
+            } else {
+                String::new()
+            };
+            nodes.push(format!(r#"{{"type":"code","value":""{attrs}}}"#));
+        }
+        nodes.push(if seed % 2 == 0 {
+            format!(r#"{{"type":"text","value":"x{seed}"}}"#)
+        } else {
+            r#"{"type":"hard_break"}"#.to_owned()
+        });
+        for at in 0..right + seed % 2 {
+            let attrs = if seed % 2 == 1 && at == 0 {
+                format!(r#","attrs":{{"classes":["b{seed}"]}}"#)
+            } else {
+                String::new()
+            };
+            nodes.push(format!(r#"{{"type":"code","value":""{attrs}}}"#));
+        }
+        let json = format!(
+            r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":[{}]}}]}}"#,
+            nodes.join(",")
+        );
+        let tree = api::decode_tree(&json, &api::TreeReadOptions::default()).expect("tree");
+        let result = Carve::new()
+            .write_with_diagnostics(&tree, &WriteOptions::default())
+            .expect("write");
+        let losses: Vec<_> = result
+            .diagnostics
+            .iter()
+            .map(|entry| format!("{} {}", entry.code, entry.path.as_deref().unwrap_or("")))
+            .collect();
+        assert!(
+            losses.contains(&"field-unspellable /children/0/children/0/value".to_owned()),
+            "seed {seed}"
+        );
+        if seed % 2 == 0 {
+            for at in 1..nodes.len() {
+                assert!(
+                    losses.contains(&format!("structure-unspellable /children/0/children/{at}")),
+                    "seed {seed}"
+                );
+            }
+        } else {
+            assert!(
+                losses.contains(&format!(
+                    "structure-unspellable /children/0/children/{}",
+                    left - 1
+                )),
+                "seed {seed}"
+            );
+            assert!(
+                losses.contains(&format!(
+                    "field-unspellable /children/0/children/{}/value",
+                    left + 1
+                )),
+                "seed {seed}"
+            );
+        }
+    }
+}
+
+#[test]
 fn joined_code_reports_only_later_boundaries() {
     for (count, wrapper) in [(2, "paragraph"), (3, "paragraph"), (4, "paragraph")] {
         let children = (0..count)

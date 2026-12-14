@@ -89,7 +89,7 @@ fn reconcile_slot(
     added: &mut Vec<Entry>,
 ) {
     let nodes: Vec<_> = slot.iter().collect();
-    let segments = code_segments(&nodes);
+    let segments = code_segments(&nodes, false, true);
     if !segments
         .iter()
         .any(|segment| segment.len() >= 2 && segment.iter().any(|(_, node)| text(*node).is_empty()))
@@ -116,9 +116,12 @@ fn reconcile_slot(
     }
     let actual_nodes: Vec<_> = read_slot.iter().collect();
     if !same_text_anchors(&nodes, &actual_nodes) {
+        if reconcile_absorbed_text(&nodes, &actual_nodes, base, replaced, added) {
+            return;
+        }
         return;
     }
-    reconcile_code_runs(&segments, &actual_nodes, base, added);
+    reconcile_code_runs(&nodes, &actual_nodes, base, added);
     for &(at, _) in &supplied {
         replaced.insert(format!("{base}/{at}"));
     }
@@ -152,10 +155,16 @@ fn related_code_slot(supplied: &[(usize, V<'_>)], actual: Arr<'_>) -> bool {
         })
 }
 
-fn code_segments<'a>(nodes: &[V<'a>]) -> Vec<Vec<(usize, V<'a>)>> {
+fn code_segments<'a>(
+    nodes: &[V<'a>],
+    hard_breaks: bool,
+    text_anchors: bool,
+) -> Vec<Vec<(usize, V<'a>)>> {
     let mut segments = vec![Vec::new()];
     for (at, node) in nodes.iter().enumerate() {
-        if kind(*node) == NodeKind::Text && !text(*node).is_empty() {
+        if hard_breaks && kind(*node) == NodeKind::HardBreak
+            || text_anchors && kind(*node) == NodeKind::Text && !text(*node).is_empty()
+        {
             segments.push(Vec::new());
         } else if kind(*node) == NodeKind::Code
             && let Some(current) = segments.last_mut()
@@ -178,13 +187,77 @@ fn same_text_anchors(original: &[V<'_>], actual: &[V<'_>]) -> bool {
     expected.is_empty() || expected == values(actual)
 }
 
-fn reconcile_code_runs(
-    supplied: &[Vec<(usize, V<'_>)>],
+fn reconcile_absorbed_text(
+    original: &[V<'_>],
     actual: &[V<'_>],
     base: &str,
+    replaced: &mut HashSet<String>,
     added: &mut Vec<Entry>,
-) {
-    if let [segment] = supplied {
+) -> bool {
+    let codes: Vec<_> = original
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| kind(**node) == NodeKind::Code)
+        .collect();
+    let texts: Vec<_> = original
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| kind(**node) == NodeKind::Text)
+        .collect();
+    let read_codes: Vec<_> = actual
+        .iter()
+        .filter(|node| kind(**node) == NodeKind::Code)
+        .collect();
+    if codes.len() < 2
+        || texts.is_empty()
+        || read_codes.len() != 1
+        || original
+            .iter()
+            .any(|node| !matches!(kind(*node), NodeKind::Code | NodeKind::Text))
+        || codes.iter().any(|(_, node)| !text(**node).is_empty())
+        || read_codes[0].get("attrs").is_some()
+        || text(*read_codes[0])
+            != texts
+                .iter()
+                .map(|(_, node)| text(**node))
+                .collect::<String>()
+    {
+        return false;
+    }
+    for (index, (at, node)) in codes.iter().enumerate() {
+        replaced.insert(format!("{base}/{at}"));
+        if index == 0 {
+            add_loss(base, *at, **node, Some("value"), added);
+            if node.get("attrs").is_some() {
+                add_loss(base, *at, **node, Some("attrs"), added);
+            }
+        } else {
+            add_loss(base, *at, **node, None, added);
+        }
+    }
+    for (at, node) in texts {
+        let path = format!("{base}/{at}");
+        replaced.insert(path.clone());
+        added.push(loss_entry(
+            "structure-unspellable",
+            "Carve source cannot spell a text node here".into(),
+            path,
+            node_range(*node),
+        ));
+    }
+    true
+}
+
+fn reconcile_code_runs(original: &[V<'_>], actual: &[V<'_>], base: &str, added: &mut Vec<Entry>) {
+    let breaks = |nodes: &[V<'_>]| {
+        nodes
+            .iter()
+            .filter(|node| kind(**node) == NodeKind::HardBreak)
+            .count()
+    };
+    let split_breaks = breaks(original) > 0 && breaks(original) == breaks(actual);
+    let supplied = code_segments(original, split_breaks, true);
+    if let [segment] = supplied.as_slice() {
         let read: Vec<_> = actual
             .iter()
             .filter(|node| kind(**node) == NodeKind::Code)
@@ -193,7 +266,13 @@ fn reconcile_code_runs(
         reconcile_segment(segment, &read, base, added);
         return;
     }
-    for (original, read) in supplied.iter().zip(code_segments(actual)) {
+    let has_text = original
+        .iter()
+        .any(|node| kind(*node) == NodeKind::Text && !text(*node).is_empty());
+    for (original, read) in supplied
+        .iter()
+        .zip(code_segments(actual, split_breaks, has_text))
+    {
         let codes: Vec<_> = read.into_iter().map(|(_, node)| node).collect();
         reconcile_segment(original, &codes, base, added);
     }
@@ -287,6 +366,9 @@ fn reconcile_segment(
         let Some(&(at, original)) = supplied.get(target) else {
             break;
         };
+        if original.get("attrs").is_none() && node.get("attrs").is_some() {
+            add_loss(base, at, original, None, added);
+        }
         if original.get("attrs").is_some()
             && (!attrs_equal(original, *node)
                 || (text(original).is_empty()
