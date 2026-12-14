@@ -31,6 +31,7 @@ mod dollar_math;
 mod enclosing;
 mod escaped_note_brackets;
 pub(crate) mod fence_meta;
+mod fence_options;
 mod gfm_directives;
 mod indented_setext;
 mod lazy_html;
