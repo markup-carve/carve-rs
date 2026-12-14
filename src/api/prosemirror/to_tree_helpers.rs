@@ -390,7 +390,7 @@ fn effective_depths(marks: &[Node]) -> Vec<f64> {
             (Some(l), None) => l + 0.5,
             (None, Some(r)) if r > 0.0 => r - 0.5,
             (None, Some(r)) => r + 0.5,
-            (None, None) => at as f64,
+            (None, None) => f64::from(u32::try_from(at).unwrap_or(u32::MAX)),
         });
     }
     depths.into_iter().map(Option::unwrap_or_default).collect()
