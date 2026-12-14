@@ -10,6 +10,7 @@ mod identity;
 mod items;
 mod layout;
 mod lcs;
+mod old_identity;
 mod profile;
 mod resolution;
 
@@ -18,6 +19,7 @@ use compare::{Source, compatible, equal, results_differ};
 use fragment_context::FragmentContext;
 use identity::stable_fragment_positions;
 use layout::indent_html;
+use old_identity::map_live_tags;
 
 use super::{Carve, Error, RenderOptions, Tree};
 use finl_unicode::categories::{CharacterCategories, MajorCategory};
@@ -164,6 +166,14 @@ impl Carve {
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join("\n");
+        let html = if html.contains("<del class=\"carve-diff\">")
+            && html.contains("aria-labelledby=\"adm-")
+        {
+            let old_html = diff.old_host().render_tree(before, &diff.old_options())?;
+            old_identity::reconcile(&html, &old_html)
+        } else {
+            html
+        };
         let html = reconcile_live(&html, &self.render_tree(after, opts)?);
         Ok(labels.restore(html))
     }
@@ -406,51 +416,6 @@ fn note_section(html: &str) -> String {
         }
     }
     String::new()
-}
-
-fn tag_end(html: &str, start: usize) -> Option<usize> {
-    let mut quote = None;
-    for (offset, ch) in html[start..].char_indices() {
-        match (quote, ch) {
-            (Some(q), c) if c == q => quote = None,
-            (None, '"' | '\'') => quote = Some(ch),
-            (None, '>') => return Some(start + offset + 1),
-            _ => {}
-        }
-    }
-    None
-}
-
-fn map_live_tags(html: &str, mut visit: impl FnMut(&str) -> String) -> String {
-    let re = regex::Regex::new(r"</?[A-Za-z]").expect("fixed tag regex");
-    let mut out = String::new();
-    let mut last = 0;
-    let mut hidden: Vec<bool> = Vec::new();
-    for found in re.find_iter(html) {
-        if found.start() < last {
-            continue;
-        }
-        let Some(end) = tag_end(html, found.start()) else {
-            break;
-        };
-        out.push_str(&html[last..found.start()]);
-        let tag = &html[found.start()..end];
-        if tag.starts_with("</del") {
-            hidden.pop();
-            out.push_str(tag);
-        } else if tag.starts_with("<del") {
-            let behind = hidden.last().copied().unwrap_or(false);
-            hidden.push(behind || tag.contains("class=\"carve-diff\""));
-            out.push_str(tag);
-        } else if hidden.last() == Some(&true) {
-            out.push_str(tag);
-        } else {
-            out.push_str(&visit(tag));
-        }
-        last = end;
-    }
-    out.push_str(&html[last..]);
-    out
 }
 
 fn identity_pattern() -> regex::Regex {
