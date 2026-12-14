@@ -420,7 +420,7 @@ impl Cx {
         let eligible = tag.as_str() == "p"
             || tag.as_str() == "div"
             || matches!(tag.as_str(), "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
-        let mapped = (align_styled && eligible)
+        let mapped = (align_styled && eligible && !self.alignment_classes.is_empty())
             .then(|| {
                 self.alignment_classes
                     .mapped(self.dom.attr(id, "style"), self.dom.attr(id, "align"))
