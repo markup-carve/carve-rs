@@ -111,11 +111,23 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     )?;
     if let Some(repair) = &repaired {
         for assessed in &mut sink.assessments {
-            assessed.remap_line(|line| repair.original_line(line.saturating_sub(base)) + base);
+            assessed.remap_line(|line| {
+                if line <= base {
+                    line
+                } else {
+                    repair.original_line(line - base) + base
+                }
+            });
         }
     }
     // Uncalled notes are only in the tree that leaves them in place.
+    let fence_start = sink.fence_meta_lines.len();
     super::fence_meta::record(noted.unwrap_or(root), sink);
+    if let Some(repair) = &repaired {
+        for line in &mut sink.fence_meta_lines[fence_start..] {
+            *line = repair.original_line(line.saturating_sub(base)) + base;
+        }
+    }
     let destinations = Destinations::new(&sink.marker).held(root, read);
     gfm_directives::loosen_spread_lists(root, &options);
     // Uncalled notes are only in the tree that leaves them in place.

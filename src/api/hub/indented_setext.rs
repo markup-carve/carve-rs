@@ -18,6 +18,9 @@ pub(super) fn quote_content(mut line: &str) -> (&str, &str) {
     let original = line;
     loop {
         let trimmed = line.trim_start_matches(' ');
+        if line.len() - trimmed.len() > 3 {
+            break;
+        }
         let Some(after) = trimmed.strip_prefix('>') else {
             break;
         };

@@ -64,3 +64,34 @@ fn literal_fences_do_not_receive_parser_boundaries() {
         .unwrap();
     assert_eq!(result.source, input);
 }
+
+#[test]
+fn indented_code_with_quote_marker_is_not_a_quote() {
+    let input = "[x]: /u\n---\n    >     ---\nfoo\n";
+    let result = Carve::new()
+        .import_document(input, &ImportOptions::new(ImportFormat::Gfm))
+        .unwrap();
+    assert!(result.source.contains("```\n>     ---\n```"));
+}
+
+#[test]
+fn inserted_boundaries_preserve_diagnostic_positions() {
+    let input = "---\nkey: value\n---\n[x]: /u\n---\n    code\n```rust extra\nx\n```\n";
+    let result = Carve::new()
+        .import_document(input, &ImportOptions::new(ImportFormat::Gfm))
+        .unwrap();
+    let yaml = result
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "markdown-yaml")
+        .unwrap();
+    assert_eq!(yaml.assessment.as_ref().unwrap().source_line, 1);
+    let fence = result
+        .diagnostics
+        .iter()
+        .find(|d| d.code == "import-attribute-dropped")
+        .unwrap();
+    let start = input.find("extra").unwrap();
+    assert_eq!(fence.range.as_ref().unwrap().start_offset, start);
+    assert_eq!(fence.range.as_ref().unwrap().end_offset, start + 5);
+}
