@@ -247,6 +247,13 @@ fn collect_fix_candidates(
             semantic.push((range.start_offset, range.end_offset));
             continue;
         }
+        if entry.code == "fence-title-syntax" {
+            if let Some((range, replacement)) = fence_options_fix::candidate(source, range.start_offset, range.end_offset) {
+                candidates.entry(range).or_default().push((entry.code.to_string(), replacement));
+                if !order.iter().any(|code| code == entry.code.as_str()) { order.push(entry.code.to_string()); }
+            }
+            continue;
+        }
         if entry.code == "plus-attach" {
             plus_candidate(&plus, range.start_offset, &mut candidates, &mut order);
             continue;

@@ -10,6 +10,7 @@ pub(super) fn record(root: comrak::nodes::Node<'_>, sink: &mut super::Sink) {
         if let comrak::nodes::NodeValue::CodeBlock(block) = &data.value
             && block.fenced
             && block.info.trim().contains([' ', '\t'])
+            && crate::fence_line_options::LineOptions::from_info(&block.info).is_none()
         {
             sink.fence_meta_lines
                 .push(sink.fence_line_base + data.sourcepos.start.line);

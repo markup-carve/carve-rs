@@ -1696,6 +1696,9 @@ fn code_fence_advice(
         (1, Vec::new())
     } else if word > 0 && after_word.starts_with('\t') {
         (6, vec![("respaced", respaced())])
+    } else if text.get(start..).and_then(|suffix| suffix.lines().next())
+        .is_some_and(|suffix| crate::fence_line_options::LineOptions::parse(suffix.trim()).is_some()) {
+        (7, Vec::new())
     } else if let Some(advice) = code.and_then(|info| title_advice(line, run, start, info, text)) {
         advice
     } else {

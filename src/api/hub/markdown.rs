@@ -150,6 +150,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
             &sink.references.title_links(),
         );
     }
+    super::fence_options::restore(root);
     let out = format_read(root, &options, gfm)?;
     let out = destinations.restore(&out);
     let out = repair
