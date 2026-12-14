@@ -10,7 +10,7 @@ use super::legacy::{self, Spelled};
 use super::to_tree::Saver;
 use super::to_tree::invalid;
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 type Node = Map<String, Value>;
 type Result<T> = std::result::Result<T, Error>;
@@ -355,14 +355,34 @@ pub(super) fn table_sections(sections: &[Node], rows_of: Vec<Vec<Node>>) -> Vec<
 /// A mark's identity: the loaded node it came from, or for a mark the editor
 /// added, its type and attributes.
 pub(super) fn mark_key(mark: &Node) -> String {
-    match carve_of(mark).get("$id") {
+    let attrs = mark.get("attrs").and_then(Value::as_object);
+    let id = attrs
+        .and_then(|attrs| attrs.get("carve"))
+        .and_then(Value::as_object)
+        .and_then(|carve| carve.get("$id"));
+    match id {
         Some(Value::Null) | None => format!("{}:{}", type_of(mark), Value::Object(attrs_of(mark))),
         Some(id) => {
-            let mut owned = attrs_of(mark);
-            owned.remove("carve");
-            format!("#{id}:{}:{}", type_of(mark), Value::Object(owned))
+            let ty = type_of(mark);
+            let mut owned = attrs
+                .into_iter()
+                .flat_map(|attrs| attrs.iter())
+                .filter(|(name, _)| name.as_str() != "carve");
+            match (owned.next(), owned.next()) {
+                (None, _) => format!("#{id}:{ty}"),
+                (Some((name, value)), None) => format!("#{id}:{ty}:{name}:{value}"),
+                (Some(first), Some(second)) => {
+                    let mut rest = vec![first, second];
+                    rest.extend(owned);
+                    format!("#{id}:{ty}:{rest:?}")
+                }
+            }
         }
     }
+}
+
+fn mark_depth(mark: &Node) -> Option<&Value> {
+    mark.get("attrs")?.get("carve")?.get("$depth")
 }
 
 /// The marks of `leaf` not open yet, in the order they open: the longest run
@@ -374,14 +394,7 @@ pub(super) fn fresh(
     mapping: &Mapping,
 ) -> Vec<Fresh> {
     let mut out: Vec<(Fresh, f64)> = Vec::new();
-    let mut used: BTreeSet<usize> = leaf
-        .marks
-        .iter()
-        .zip(&leaf.keys)
-        .filter(|(_, key)| !opened.contains(key))
-        .filter_map(|(mark, _)| carve_of(mark).get("$depth").and_then(Value::as_u64))
-        .filter_map(|depth| usize::try_from(depth).ok())
-        .collect();
+    let mut used: Option<Vec<usize>> = None;
     let mut next = opened.len();
     for (order, mark) in leaf.marks.iter().enumerate() {
         let Some(key) = leaf.keys.get(order) else {
@@ -390,15 +403,24 @@ pub(super) fn fresh(
         if opened.contains(key) {
             continue;
         }
-        let recorded = carve_of(mark).get("$depth").and_then(Value::as_f64);
+        let recorded = mark_depth(mark).and_then(Value::as_f64);
         let depth = match recorded {
             Some(depth) if depth.fract() == 0.0 => depth,
             _ if mapping.mark(&type_of(mark)).is_some() => {
-                while used.contains(&next) {
+                let occupied = used.get_or_insert_with(|| {
+                    leaf.marks
+                        .iter()
+                        .zip(&leaf.keys)
+                        .filter(|(_, key)| !opened.contains(key))
+                        .filter_map(|(mark, _)| mark_depth(mark).and_then(Value::as_u64))
+                        .filter_map(|depth| usize::try_from(depth).ok())
+                        .collect()
+                });
+                while occupied.contains(&next) {
                     next += 1;
                 }
                 let depth = next;
-                used.insert(depth);
+                next += 1;
                 u32::try_from(depth).map(f64::from).unwrap_or(f64::INFINITY)
             }
             _ => f64::INFINITY,
