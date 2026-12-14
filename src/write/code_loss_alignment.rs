@@ -363,30 +363,37 @@ fn reconcile_segment(
         for &(at, original) in supplied.iter().skip(cursor).take(target - cursor) {
             add_loss(base, at, original, None, added);
         }
-        let Some(&(at, original)) = supplied.get(target) else {
-            break;
-        };
-        if original.get("attrs").is_none() && node.get("attrs").is_some() {
-            add_loss(base, at, original, None, added);
-        }
-        if original.get("attrs").is_some()
-            && (!attrs_equal(original, *node)
-                || (text(original).is_empty()
-                    && text(original) != text(*node)
-                    && supplied
-                        .iter()
-                        .skip(target + 1)
-                        .any(|(_, later)| later.get("attrs").is_some())))
-        {
-            add_loss(base, at, original, Some("attrs"), added);
-        }
-        if text(original) != text(*node) {
-            add_loss(base, at, original, Some("value"), added);
-        }
+        report_matched_code_fields(supplied, target, *node, base, added);
         cursor = target + 1;
     }
     for &(at, original) in supplied.iter().skip(cursor) {
         add_loss(base, at, original, None, added);
+    }
+}
+
+fn report_matched_code_fields(
+    supplied: &[(usize, V<'_>)],
+    target: usize,
+    actual: V<'_>,
+    base: &str,
+    added: &mut Vec<Entry>,
+) {
+    let (at, original) = supplied[target];
+    if original.get("attrs").is_none() && actual.get("attrs").is_some() {
+        add_loss(base, at, original, None, added);
+    }
+    let later_attrs = supplied
+        .iter()
+        .skip(target + 1)
+        .any(|(_, later)| later.get("attrs").is_some());
+    if original.get("attrs").is_some()
+        && (!attrs_equal(original, actual)
+            || text(original).is_empty() && text(original) != text(actual) && later_attrs)
+    {
+        add_loss(base, at, original, Some("attrs"), added);
+    }
+    if text(original) != text(actual) {
+        add_loss(base, at, original, Some("value"), added);
     }
 }
 
