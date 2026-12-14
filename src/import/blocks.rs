@@ -937,9 +937,9 @@ impl Cx {
 
     fn div_element(&mut self, id: Id) -> Value {
         let parts = self.titled(id);
+        let kind = class_list(&self.dom, id).first().cloned();
         let authored = self.attrs(id, &[], true);
-        let mapped = self.without_generated_name(authored);
-        let kind = mapped.attrs.classes.first().cloned();
+        let mapped = self.without_generated_name(authored, kind.as_deref());
         let children = self.flow_of(&parts.rest, id, Reader::Block);
         // C2-H-157: a directive that places nothing is a div with its kind as the first class.
         if is_kind(DIRECTIVE_KINDS, kind.as_deref()) {
@@ -960,9 +960,9 @@ impl Cx {
 
     /// C2-M-101: an `aria-label` equal to the `tabsGroup` or `codeGroup`
     /// label the HTML was rendered with is generated, not authored.
-    fn without_generated_name(&self, mapped: Mapped) -> Mapped {
+    fn without_generated_name(&self, mapped: Mapped, first_class: Option<&str>) -> Mapped {
         let [tabs, code_group] = &self.group_labels;
-        let generated = match mapped.attrs.classes.first().map(String::as_str) {
+        let generated = match first_class {
             Some("tabs") => tabs,
             Some("code-group") => code_group,
             _ => return mapped,
@@ -996,7 +996,7 @@ impl Cx {
         self.line_ends = LineEnds::Keep;
         let mut m = node(NodeKind::LineBlock);
         m.insert("children".into(), Value::Array(lines));
-        self.plain_attrs(id)
+        self.attrs(id, &[], true)
             .without_classes(&["line-block"])
             .apply(&mut m);
         Value::Object(m)

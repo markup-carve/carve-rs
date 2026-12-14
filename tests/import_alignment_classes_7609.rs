@@ -13,7 +13,10 @@ fn alignment_classes_map_css_and_align() {
         "<p class='old' style='color:red; text-align:right'>x</p>",
         classes.clone(),
     );
-    assert_eq!(result["ok"]["source"], "{.old .align-right style=color:red}\nx\n", "{result}");
+    assert_eq!(
+        result["ok"]["source"], "{.old .align-right style=color:red}\nx\n",
+        "{result}"
+    );
     let result = imported("<h2 class='old' align='center'>x</h2>", classes);
     assert_eq!(result["ok"]["source"], "{.old .align-center}\n== x\n");
 }
@@ -36,4 +39,25 @@ fn typed_option_maps_alignment() {
     };
     let result = api::import_document("<p style='text-align:right'>x</p>", &options).unwrap();
     assert_eq!(result.source, "{.align-right}\nx\n");
+}
+
+#[test]
+fn css_importance_and_special_div_paths() {
+    let classes = json!({"left":"note","center":"align-center","right":"align-right"});
+    let result = imported(
+        "<p style='text-align:right; color:red; text-align:left !important; text-align:center'>x</p>",
+        classes.clone(),
+    );
+    assert_eq!(result["ok"]["source"], "{.note style=color:red}\nx\n");
+    let result = imported("<div style='text-align:left'>x</div>", classes.clone());
+    assert_eq!(result["ok"]["tree"]["children"][0]["type"], "div");
+    let result = imported(
+        "<div class='line-block' data-carve-line-block style='text-align:center'><p>x</p></div>",
+        classes,
+    );
+    assert_eq!(result["ok"]["tree"]["children"][0]["type"], "line_block");
+    assert_eq!(
+        result["ok"]["tree"]["children"][0]["attrs"]["classes"][0],
+        "align-center"
+    );
 }
