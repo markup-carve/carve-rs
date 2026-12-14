@@ -65,7 +65,7 @@ fn css_importance_and_special_div_paths() {
 }
 
 #[test]
-fn default_line_block_style_is_unchanged() {
+fn line_block_uses_div_alignment_rule() {
     let html =
         "<div class='line-block' data-carve-line-block style='text-align: left;'><p>x</p></div>";
     let default = json!({"call":"importDocument","from":"html","source":html});
@@ -73,10 +73,12 @@ fn default_line_block_style_is_unchanged() {
         serde_json::from_str(&api::json::call(&default.to_string())).expect("valid test value");
     let empty_map = imported(html, &json!({}));
     assert_eq!(empty_map["ok"]["source"], response["ok"]["source"]);
+    let unmapped = imported(html, &json!({"right":"align-right"}));
+    assert_eq!(unmapped["ok"]["source"], response["ok"]["source"]);
     assert!(
         response["ok"]["source"]
             .as_str()
             .expect("valid test value")
-            .contains("style=")
+            .contains("align=left")
     );
 }
