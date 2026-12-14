@@ -135,12 +135,13 @@ struct Scanner<'r, 'e, 'a> {
 /// the notes in which a caret pair opens nothing (C2-I-089).
 const MAX_PASSES: usize = 8;
 
-fn note_group_read(pass: &PassNotes, capped_image: bool) -> bool {
-    capped_image && (!pass.caret_closed.is_empty() || !pass.closed.is_empty())
+fn note_group_read(pass: &PassNotes, capped_image: bool, text: &str) -> bool {
+    let closed = !pass.caret_closed.is_empty() || !pass.closed.is_empty();
+    capped_image && closed || !capped_image && !pass.read.is_empty() && text.contains("%%")
 }
 
-fn note_modes(pass: &PassNotes, capped_image: bool) -> (bool, bool) {
-    let group = note_group_read(pass, capped_image);
+fn note_modes(pass: &PassNotes, capped_image: bool, text: &str) -> (bool, bool) {
+    let group = note_group_read(pass, capped_image, text);
     let ordered = group
         || capped_image && pass.caret_unclosed.len() + pass.unclosed.len() == MAX_PASSES / 2;
     (group, ordered)
@@ -165,7 +166,7 @@ pub fn scan<'a>(
         scan_pass(c, env, toks, bufs, known, None, &notes);
     // An ordered retry may take one pass per note plus an image pass. Keep
     // the bulk reading when that cannot settle within the pass bound.
-    let (group, ordered) = note_modes(&pass, capped_image);
+    let (group, ordered) = note_modes(&pass, capped_image, &c.text);
     let mut notes_moved = notes.narrow(pass, ordered, group, !pct);
     if !pct && !notes_moved {
         return out;
