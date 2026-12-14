@@ -73,6 +73,17 @@ fn a_host_mark_without_depth_stays_outside_after_loading() {
         save_source(&normalized_three, &options),
         "*/[x]{.text-style color=#c00}/*\n"
     );
+    let no_depth_gap = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{
+        "type": "text", "text": "x", "marks": [
+            {"type": "bold", "attrs": {"carve": {"$depth": 0}}},
+            {"type": "textStyle", "attrs": {"color": "#c00"}},
+            {"type": "italic", "attrs": {"carve": {"$depth": 1}}}
+        ]
+    }]}]});
+    assert_eq!(
+        save_source(&no_depth_gap, &options),
+        "*/[x]{.text-style color=#c00}/*\n"
+    );
     for variant in 0..1000 {
         let marks = if variant % 2 == 0 {
             json!([{"type": "textStyle", "attrs": {"color": "#c00"}}, {"type": "bold"}])
