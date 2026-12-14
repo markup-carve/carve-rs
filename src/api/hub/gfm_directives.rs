@@ -271,6 +271,7 @@ struct TitleNotes<'a> {
     read: &'a str,
     known: HashMap<String, &'a str>,
     scanned: std::cell::OnceCell<HashMap<String, &'a str>>,
+    references: std::cell::OnceCell<String>,
     enabled: bool,
 }
 
@@ -291,6 +292,7 @@ impl<'a> TitleNotes<'a> {
             read,
             known,
             scanned: std::cell::OnceCell::new(),
+            references: std::cell::OnceCell::new(),
             enabled: notes.is_some(),
         }
     }
@@ -311,6 +313,24 @@ impl<'a> TitleNotes<'a> {
                     .get(folded)
             })
             .copied()
+    }
+
+    fn reference_source(&self) -> &str {
+        self.references.get_or_init(|| {
+            if !self.read.contains("]:") {
+                return String::new();
+            }
+            let literal = literal_block_lines(self.read);
+            self.read
+                .lines()
+                .enumerate()
+                .filter(|(at, _)| !literal.get(*at).copied().unwrap_or_default())
+                .map(|(_, line)| line)
+                .map(content_line)
+                .filter(|line| line.starts_with('[') && line.contains("]:"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
     }
 }
 
@@ -438,12 +458,12 @@ fn title_html(title: &str, notes: &TitleNotes<'_>, links: &HashMap<String, Title
             continue;
         }
         let prefix = &title[copied..open];
-        html.push_str(&title_fragment(prefix, notes.read));
+        html.push_str(&title_fragment(prefix, notes.reference_source()));
         append_title_reference(&mut html, defined, link, label);
         copied = close + 1;
     }
     let tail = &title[copied..];
-    html.push_str(&title_fragment(tail, notes.read));
+    html.push_str(&title_fragment(tail, notes.reference_source()));
     html
 }
 
@@ -453,10 +473,12 @@ fn title_fragment(text: &str, read: &str) -> String {
         return super::escape(text);
     }
     let trimmed = text.trim_end_matches([' ', '\t']);
-    let source = format!("{trimmed}\n\n{read}");
-    let rendered = comrak::markdown_to_html(&source, &comrak::Options::default());
+    let source = format!("x {trimmed}\n\n{read}");
+    let mut options = comrak::Options::default();
+    options.render.r#unsafe = true;
+    let rendered = comrak::markdown_to_html(&source, &options);
     let mut html = rendered
-        .strip_prefix("<p>")
+        .strip_prefix("<p>x ")
         .and_then(|body| body.split_once("</p>"))
         .map_or_else(|| super::escape(trimmed), |(body, _)| body.to_owned());
     html.push_str(&super::escape(&text[trimmed.len()..]));
