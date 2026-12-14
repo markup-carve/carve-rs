@@ -89,18 +89,11 @@ fn reconcile_slot(
     added: &mut Vec<Entry>,
 ) {
     let nodes: Vec<_> = slot.iter().collect();
-    let supplied: Vec<_> = nodes
+    let segments = code_segments(&nodes);
+    if !segments
         .iter()
-        .enumerate()
-        .filter(|(_, node)| kind(**node) == NodeKind::Code)
-        .map(|(at, node)| (at, *node))
-        .collect();
-    if supplied.len() < 2
-        || !supplied.iter().any(|(_, node)| text(*node).is_empty())
-        || nodes
-            .iter()
-            .any(|node| kind(*node) == NodeKind::Text && !text(*node).is_empty())
-        || supplied.iter().any(|(_, node)| {
+        .any(|segment| segment.len() >= 2 && segment.iter().any(|(_, node)| text(*node).is_empty()))
+        || segments.iter().flatten().any(|(_, node)| {
             ["lang", "dir", "data", "metadata"]
                 .iter()
                 .any(|field| node.get(field).is_some())
@@ -117,21 +110,25 @@ fn reconcile_slot(
     let Some(read_slot) = read_slot else {
         return;
     };
+    let supplied: Vec<_> = segments.iter().flatten().copied().collect();
     if !stable && !related_code_slot(&supplied, read_slot) {
         return;
     }
-    let actual: Vec<_> = read_slot
-        .iter()
-        .filter(|node| kind(*node) == NodeKind::Code)
-        .collect();
-    reconcile_segment(&supplied, &actual, base, added);
+    let actual_nodes: Vec<_> = read_slot.iter().collect();
+    if !same_text_anchors(&nodes, &actual_nodes) {
+        return;
+    }
+    reconcile_code_runs(&segments, &actual_nodes, base, added);
     for &(at, _) in &supplied {
         replaced.insert(format!("{base}/{at}"));
     }
     for (at, node) in nodes.iter().enumerate() {
-        if kind(*node) == NodeKind::Text && text(*node).is_empty() {
-            let path = format!("{base}/{at}");
-            replaced.insert(path.clone());
+        if kind(*node) != NodeKind::Text {
+            continue;
+        }
+        let path = format!("{base}/{at}");
+        replaced.insert(path.clone());
+        if text(*node).is_empty() {
             added.push(loss_entry(
                 "structure-unspellable",
                 "Carve source cannot spell a text node here".into(),
@@ -153,6 +150,53 @@ fn related_code_slot(supplied: &[(usize, V<'_>)], actual: Arr<'_>) -> bool {
                     || (original.get("attrs").is_some() && text(node).contains('{'))
             })
         })
+}
+
+fn code_segments<'a>(nodes: &[V<'a>]) -> Vec<Vec<(usize, V<'a>)>> {
+    let mut segments = vec![Vec::new()];
+    for (at, node) in nodes.iter().enumerate() {
+        if kind(*node) == NodeKind::Text && !text(*node).is_empty() {
+            segments.push(Vec::new());
+        } else if kind(*node) == NodeKind::Code
+            && let Some(current) = segments.last_mut()
+        {
+            current.push((at, *node));
+        }
+    }
+    segments
+}
+
+fn same_text_anchors(original: &[V<'_>], actual: &[V<'_>]) -> bool {
+    let values = |nodes: &[V<'_>]| {
+        nodes
+            .iter()
+            .filter(|node| kind(**node) == NodeKind::Text && !text(**node).is_empty())
+            .map(|node| text(*node).to_string())
+            .collect::<Vec<_>>()
+    };
+    let expected = values(original);
+    expected.is_empty() || expected == values(actual)
+}
+
+fn reconcile_code_runs(
+    supplied: &[Vec<(usize, V<'_>)>],
+    actual: &[V<'_>],
+    base: &str,
+    added: &mut Vec<Entry>,
+) {
+    if let [segment] = supplied {
+        let read: Vec<_> = actual
+            .iter()
+            .filter(|node| kind(**node) == NodeKind::Code)
+            .copied()
+            .collect();
+        reconcile_segment(segment, &read, base, added);
+        return;
+    }
+    for (original, read) in supplied.iter().zip(code_segments(actual)) {
+        let codes: Vec<_> = read.into_iter().map(|(_, node)| node).collect();
+        reconcile_segment(original, &codes, base, added);
+    }
 }
 
 fn unique_code_slot(read: V<'_>) -> Option<Arr<'_>> {
@@ -220,7 +264,23 @@ fn reconcile_segment(
                 text(*candidate) == text(*node) && attrs_equal(*candidate, *node)
             })
             .map(|(at, _)| at);
-        let target = exact.unwrap_or(cursor);
+        // A written attribute suffix can become the parsed value of an earlier
+        // empty code node. In that case an equal literal value on a later node
+        // is not evidence that the earlier node disappeared.
+        let suffix_owner = exact.and_then(|end| {
+            supplied
+                .iter()
+                .enumerate()
+                .skip(cursor)
+                .take(end - cursor)
+                .find(|(_, (_, candidate))| {
+                    text(*candidate).is_empty()
+                        && candidate.get("attrs").is_some()
+                        && text(*node).starts_with('{')
+                })
+                .map(|(at, _)| at)
+        });
+        let target = suffix_owner.or(exact).unwrap_or(cursor);
         for &(at, original) in supplied.iter().skip(cursor).take(target - cursor) {
             add_loss(base, at, original, None, added);
         }
