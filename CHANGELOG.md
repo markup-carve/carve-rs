@@ -11,10 +11,16 @@ which the published crate does not carry.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-14
+
+carve-rs 0.2.2 adds document paste adapters, import alignment options and tree editing tools while improving import, export and writer fidelity.
+
 ### Improvements
 
 - `carve merge --keep-layout` retains the layout of ours, and tree builders from C2-T-082 are available (#5939, #5942).
 - Per-rule lint trigger and near-miss pairs come from the spec; lint of spec tooling uses fewer instructions (#5940, #5954).
+- HTML import can map text and vertical alignment into opt-in classes, including cell declarations written in either CSS property (#5969, #5972).
+- Word and Google Docs paste adapters bring document content into Carve; inherited Google Docs styles are retained (#5970, #5973).
 
 - `carve COMMAND --help` says what the command and each of its flags do, shows the short form next to the long one and no longer prints `switch` as a value (carve#8147, #5911).
 - JSON node-kind lookup and parser diagnostics do less repeated lookup work (#5902, #5903).
@@ -38,6 +44,15 @@ which the published crate does not carry.
 - Writer repair keeps adjacent bracket kind escapes, multiline comments, tilde line-kind openers, and braced kind openers (#5914, #5916, #5919, #5923).
 - Writer bulk repairs escape closers exposed by proposed opener escapes (#5908).
 - Writer opener lines stay aligned after multiline inline content (#5907).
+- Djot note calls retain attributes when definitions move; GFM directive titles and escaped siblings keep their call and note order (#5862, #5934, #5961).
+- Continued image captions retain escapes and hard breaks, and block fence openers on following alt lines remain text (#5951, #5962).
+- Adjacent code spans and empty runs report losses at the affected node without dropping text; diagnostics for longer empty runs stay aligned (#5958, #5959, #5966, #5968).
+- GFM definitions preserve following hyphen and indented code boundaries; Djot unclosed container fences keep the terminal blank (#5963, #5965).
+- Recognized fence line options become attributes during fix and import, including when a fence is repaired (#5964).
+- Leading empty blocks retain their source line, and writer code losses follow text and hard breaks (#5971, #5975).
+- Import and render diffs preserve the tracked source and host structure, including mapped mark identity and partial edits (#5977, #5982).
+- Inline parsing retains authored spans at the depth cap and settles notes next to capped images, including image rereads (#5978, #5979, #5983).
+- Each GFM table note label gets its own key, so repeated labels do not reuse another note's text (#5980).
 
 ## [0.2.1] - 2026-12-12
 
