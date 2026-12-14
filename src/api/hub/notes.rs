@@ -43,7 +43,11 @@ impl Reread<'_> {
                 .and_then(|s| s.strip_suffix('"'))
                 && id.contains("%5C%7C")
             {
-                let key = crate::api::gfm::percent_decode(id);
+                let key = if id.contains('%') && id.replace("%5C%7C", "").contains('%') {
+                    id.replace("%5C%7C", "%7C")
+                } else {
+                    crate::api::gfm::percent_decode(id)
+                };
                 out.push_str(" data-carve-footnote-label=\"");
                 out.push_str(&super::escape(&key));
                 out.push('"');
