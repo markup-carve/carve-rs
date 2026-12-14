@@ -21,17 +21,17 @@ pub(super) fn suppress_carrier_losses(w: &mut Writer<'_>, root: V<'_>) {
     let mut attrs_lost = AddrSet::default();
     let mut values_lost = AddrSet::default();
     for loss in &w.sp.losses {
-        if loss.code == "field-unspellable" {
-            if let Some(node) = loss.node {
-                match loss.step.as_deref() {
-                    Some("/attrs") => {
-                        attrs_lost.insert(node);
-                    }
-                    Some("/value") => {
-                        values_lost.insert(node);
-                    }
-                    _ => {}
+        if loss.code == "field-unspellable"
+            && let Some(node) = loss.node
+        {
+            match loss.step.as_deref() {
+                Some("/attrs") => {
+                    attrs_lost.insert(node);
                 }
+                Some("/value") => {
+                    values_lost.insert(node);
+                }
+                _ => {}
             }
         }
     }
