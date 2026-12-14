@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 
 static CELL_NOTE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"\[\^([^\]\n]*\\\|[^\]\n]*)\]").ok());
-static ANY_NOTE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\[\^([^\]\n]+)\]").ok());
+static ANY_NOTE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\[\^[^\]\n]+\]").ok());
 
 type Range = (usize, usize);
 
@@ -24,6 +24,14 @@ struct Placeholder {
     authored: String,
     /// The label of the imported note.
     label: String,
+}
+
+/// How a node writes a placeholder that it holds.
+#[derive(Clone, Copy)]
+enum Kind {
+    Note,
+    Text,
+    Other,
 }
 
 /// The placeholders of one import, in the order the cells call them: the key of
@@ -53,7 +61,11 @@ impl Placeholders {
         }
         let mut pending: Vec<&mut Value> = children.iter_mut().collect();
         while let Some(node) = pending.pop() {
-            let kind = node["type"].as_str().unwrap_or("").to_owned();
+            let kind = match node["type"].as_str() {
+                Some("footnote" | "footnote_ref") => Kind::Note,
+                Some("text") => Kind::Text,
+                _ => Kind::Other,
+            };
             match node {
                 Value::String(text) => {
                     if let Some(back) = self.authored(text) {
@@ -63,9 +75,12 @@ impl Placeholders {
                 Value::Array(items) => pending.extend(items.iter_mut()),
                 Value::Object(map) => {
                     for (name, value) in map.iter_mut() {
-                        match value.as_str().and_then(|text| self.slot(&kind, name, text)) {
-                            Some(back) => *value = back.into(),
-                            None => pending.push(value),
+                        if let Some(text) = value.as_str() {
+                            if let Some(back) = self.slot(kind, name, text) {
+                                *value = back.into();
+                            }
+                        } else if value.is_array() || value.is_object() {
+                            pending.push(value);
                         }
                     }
                 }
@@ -74,10 +89,10 @@ impl Placeholders {
         }
     }
 
-    fn slot(&self, kind: &str, name: &str, text: &str) -> Option<String> {
+    fn slot(&self, kind: Kind, name: &str, text: &str) -> Option<String> {
         match (kind, name) {
-            ("footnote" | "footnote_ref", "key") => self.label(text),
-            ("text", _) => self.replaced(text, |held| held.authored.replace("\\|", "|")),
+            (Kind::Note, "key") => self.label(text),
+            (Kind::Text, _) => self.replaced(text, |held| held.authored.replace("\\|", "|")),
             _ => self.authored(text),
         }
     }
@@ -419,17 +434,22 @@ fn outside_calls(labels: &Labels<'_>, layout: &Layout, edits: &mut Vec<(Range, S
         &layout.destinations,
     ];
     // A placeholder for a label with a space would make such a part a destination.
-    let spaced = destination_spans(input);
+    let spaced = if labels.keys.keys().any(|key| key.contains(' ')) {
+        destination_spans(input)
+    } else {
+        Vec::new()
+    };
     let definitions: HashSet<Range> = labels.definitions.iter().copied().collect();
-    for raw in pattern.captures_iter(input).filter_map(|c| c.get(1)) {
-        let range = (raw.start(), raw.end());
-        let Some(key) = labels.keys.get(&label_key(raw.as_str())) else {
+    for call in pattern.find_iter(input) {
+        let opener = call.start();
+        let range = (opener + "[^".len(), call.end() - "]".len());
+        let raw = input.get(range.0..range.1).unwrap_or_default();
+        let Some(key) = labels.keys.get(&label_key(raw)) else {
             continue;
         };
-        let opener = range.0 - "[^".len();
         let held = definitions.contains(&range)
             || text_only.iter().any(|ranges| inside(ranges, opener))
-            || raw.as_str().contains([' ', '\t']) && inside(&spaced, opener);
+            || raw.contains([' ', '\t']) && inside(&spaced, opener);
         if !held && !escaped(input, opener) {
             edits.push((range, key.clone()));
         }
