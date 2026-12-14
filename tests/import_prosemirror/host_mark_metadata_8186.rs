@@ -183,6 +183,30 @@ fn callback_mark_cannot_replace_scalar_carve_attribute() {
 }
 
 #[test]
+fn callback_null_carve_attribute_receives_metadata() {
+    let to_tree: ToTree = Arc::new(|_, _| Ok(ast::Node::Span(Box::default())));
+    let from_tree: FromTree = Arc::new(|node, _| {
+        if !matches!(node, ast::Node::Span(_)) {
+            return Ok(None);
+        }
+        let mut mark = PmNode::new("textStyle");
+        mark.attrs = Some([("carve".into(), Value::Null)].into());
+        Ok(Some(mark))
+    });
+    let mut options = ProseMirrorOptions::default();
+    options
+        .mapping
+        .marks
+        .push(("textStyle".into(), Callback::new(to_tree, from_tree).into()));
+    let tree = api::parse("[x]{.text-style}\n", &ParseOptions::default()).expect("parse");
+    let doc: Value =
+        serde_json::from_str(&to_prosemirror(&tree, &options).expect("load").json()).expect("JSON");
+    let metadata = &doc["content"][0]["content"][0]["marks"][0]["attrs"]["carve"];
+    assert!(metadata["$id"].is_number());
+    assert_eq!(metadata["$depth"], 0);
+}
+
+#[test]
 fn loaded_mark_identity_uses_only_saved_editor_attributes() {
     let mut options = options();
     if let carve::api::prosemirror::MappingEntry::Declared(entry) = &mut options.mapping.marks[0].1

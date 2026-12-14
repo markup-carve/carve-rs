@@ -218,7 +218,7 @@ impl Renderer {
             Some(Value::Object(attrs)) => attrs,
             _ => Map::new(),
         };
-        let mut carve = match attrs.remove("carve") {
+        let mut carve = match attrs.remove("carve").filter(|value| !value.is_null()) {
             Some(Value::Object(carve)) => carve,
             Some(_) => {
                 let ty = type_of(&mark);
