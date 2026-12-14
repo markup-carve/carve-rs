@@ -1,6 +1,12 @@
 //! The mapped-mark identity contract shared with the Tiptap editor kit.
 
-use carve::api::prosemirror::{Mapping, ProseMirrorOptions, from_prosemirror, to_prosemirror};
+use std::sync::Arc;
+
+use carve::api::ast;
+use carve::api::prosemirror::{
+    Callback, FromTree, Mapping, PmNode, ProseMirrorOptions, ToTree, from_prosemirror,
+    to_prosemirror,
+};
 use carve::api::{self, EncodeOptions, ParseOptions, WriteOptions};
 use serde_json::{Value, json};
 
@@ -106,6 +112,30 @@ fn mapping_flag_does_not_change_host_mark_metadata() {
             expected
         );
     }
+}
+
+#[test]
+fn callback_host_marks_receive_metadata_without_an_opt_in() {
+    let to_tree: ToTree = Arc::new(|_, _| Ok(ast::Node::Span(Box::default())));
+    let from_tree: FromTree = Arc::new(|node, _| {
+        if !matches!(node, ast::Node::Span(_)) {
+            return Ok(None);
+        }
+        let mut mark = PmNode::new("textStyle");
+        mark.attrs = Some([("color".into(), json!("red"))].into());
+        Ok(Some(mark))
+    });
+    let mut options = ProseMirrorOptions::default();
+    options
+        .mapping
+        .marks
+        .push(("textStyle".into(), Callback::new(to_tree, from_tree).into()));
+    let tree = api::parse("[x]{.text-style color=red}\n", &ParseOptions::default()).expect("parse");
+    let doc: Value =
+        serde_json::from_str(&to_prosemirror(&tree, &options).expect("load").json()).expect("JSON");
+    let metadata = &doc["content"][0]["content"][0]["marks"][0]["attrs"]["carve"];
+    assert!(metadata["$id"].is_number());
+    assert_eq!(metadata["$depth"], 0);
 }
 
 #[test]

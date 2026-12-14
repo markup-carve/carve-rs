@@ -355,10 +355,10 @@ pub(super) fn table_sections(sections: &[Node], rows_of: Vec<Vec<Node>>) -> Vec<
 /// A mark's identity: the loaded node it came from, or for a mark the editor
 /// added, its type and attributes.
 pub(super) fn mark_key(mark: &Node) -> String {
-    let attrs = mark.get("attrs").and_then(Value::as_object);
+    let attrs = mark.get("attrs").and_then(|value| value.as_object());
     let id = attrs
         .and_then(|attrs| attrs.get("carve"))
-        .and_then(Value::as_object)
+        .and_then(|value| value.as_object())
         .and_then(|carve| carve.get("$id"));
     match id {
         Some(Value::Null) | None => format!("{}:{}", type_of(mark), Value::Object(attrs_of(mark))),
@@ -381,10 +381,6 @@ pub(super) fn mark_key(mark: &Node) -> String {
     }
 }
 
-fn mark_depth(mark: &Node) -> Option<&Value> {
-    mark.get("attrs")?.get("carve")?.get("$depth")
-}
-
 /// The marks of `leaf` not open yet, in the order they open: the longest run
 /// first, then the loaded depth.
 pub(super) fn fresh(
@@ -403,7 +399,14 @@ pub(super) fn fresh(
         if opened.contains(key) {
             continue;
         }
-        let recorded = mark_depth(mark).and_then(Value::as_f64);
+        let recorded = match mark
+            .get("attrs")
+            .and_then(|value| value.get("carve"))
+            .and_then(|value| value.get("$depth"))
+        {
+            Some(value) => value.as_f64(),
+            None => None,
+        };
         let depth = match recorded {
             Some(depth) if depth.fract() == 0.0 => depth,
             _ if mapping.mark(&type_of(mark)).is_some() => {
@@ -412,7 +415,9 @@ pub(super) fn fresh(
                         .iter()
                         .zip(&leaf.keys)
                         .filter(|(_, key)| !opened.contains(key))
-                        .filter_map(|(mark, _)| mark_depth(mark).and_then(Value::as_u64))
+                        .filter_map(|(mark, _)| {
+                            mark.get("attrs")?.get("carve")?.get("$depth")?.as_u64()
+                        })
                         .filter_map(|depth| usize::try_from(depth).ok())
                         .collect()
                 });

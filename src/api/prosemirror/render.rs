@@ -217,12 +217,18 @@ impl Renderer {
     /// Host marks use the same instance and stack metadata as kit marks.
     fn host_mark_metadata(&mut self, mut mark: Node, depth: usize) -> Node {
         self.id += 1;
-        let mut attrs = kit::attrs_of(&mark);
-        let mut carve = carve_of(&mark);
-        carve.insert("$id".into(), Value::from(self.id));
-        carve.insert("$depth".into(), Value::from(depth));
-        attrs.insert("carve".into(), Value::Object(carve));
-        mark.insert("attrs".into(), Value::Object(attrs));
+        let mut attrs = match mark.remove("attrs") {
+            Some(Value::Object(attrs)) => attrs,
+            _ => Map::new(),
+        };
+        let mut carve = match attrs.remove("carve") {
+            Some(Value::Object(carve)) => carve,
+            _ => Map::new(),
+        };
+        carve.insert("$id".into(), self.id.into());
+        carve.insert("$depth".into(), depth.into());
+        attrs.insert("carve".into(), carve.into());
+        mark.insert("attrs".into(), attrs.into());
         mark
     }
 
