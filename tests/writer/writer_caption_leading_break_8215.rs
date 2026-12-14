@@ -68,19 +68,13 @@ fn caption_text_variants_round_trip() {
         assert_eq!(plain_losses, 0, "baseline variant {i}");
         assert_eq!(broken, plain, "variant {i}");
         assert_eq!(losses, 1, "variant {i}");
-        let parsed = api::parse(
-            plain.as_str(),
-            &ParseOptions {
-                positions: false,
-                ..ParseOptions::default()
-            },
-        )
-        .expect("valid caption test tree");
-        let actual: Value = serde_json::from_str(&api::encode_tree_with(
-            &parsed,
-            EncodeOptions { positions: false },
-        ))
-        .expect("valid caption test tree");
+        let mut parse_options = ParseOptions::default();
+        parse_options.positions = false;
+        let parsed = api::parse(plain.as_str(), &parse_options).expect("valid caption test tree");
+        let mut encode_options = EncodeOptions::default();
+        encode_options.positions = false;
+        let actual: Value = serde_json::from_str(&api::encode_tree_with(&parsed, encode_options))
+            .expect("valid caption test tree");
         assert_eq!(actual, tree(vec![text]), "round trip variant {i}");
     }
 }
