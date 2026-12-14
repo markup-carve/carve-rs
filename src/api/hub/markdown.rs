@@ -123,11 +123,11 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     // Uncalled notes are only in the tree that leaves them in place.
     let fence_start = sink.fence_meta_lines.len();
     super::fence_meta::record(noted.unwrap_or(root), sink);
-    if let Some(repair) = &repaired {
-        if let Some(lines) = sink.fence_meta_lines.get_mut(fence_start..) {
-            for line in lines {
-                *line = repair.original_line(line.saturating_sub(base)) + base;
-            }
+    if let Some(repair) = &repaired
+        && let Some(lines) = sink.fence_meta_lines.get_mut(fence_start..)
+    {
+        for line in lines {
+            *line = repair.original_line(line.saturating_sub(base)) + base;
         }
     }
     let destinations = Destinations::new(&sink.marker).held(root, read);
