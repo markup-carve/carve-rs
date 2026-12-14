@@ -274,3 +274,27 @@ fn shifted_code_slot_is_not_reused_for_an_unrelated_run_8216() {
         .collect();
     assert!(!losses.contains(&"field-unspellable /children/1/children/0/value".to_string()));
 }
+
+#[test]
+fn text_between_empty_code_runs_keeps_its_value_6602() {
+    let json = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"code","value":"","attrs":{"classes":["a"]}},{"type":"code","value":""},{"type":"text","value":"x0"},{"type":"code","value":"{.a}"}]}]}"#;
+    let tree = api::decode_tree(json, &api::TreeReadOptions::default()).expect("tree");
+    let result = Carve::new()
+        .write_with_diagnostics(&tree, &WriteOptions::default())
+        .expect("write");
+    let mut losses: Vec<_> = result
+        .diagnostics
+        .iter()
+        .map(|entry| format!("{} {}", entry.code, entry.path.as_deref().unwrap_or("")))
+        .collect();
+    losses.sort();
+    assert_eq!(result.source, "``{.a}``x0`{.a}`\n");
+    assert_eq!(
+        losses,
+        [
+            "field-unspellable /children/0/children/0/attrs",
+            "field-unspellable /children/0/children/0/value",
+            "structure-unspellable /children/0/children/1",
+        ]
+    );
+}
