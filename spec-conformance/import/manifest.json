@@ -13,6 +13,8 @@
       ],
       "expectedFails": {
         "js": [
+          "ticket-carve-7609-paragraph",
+          "ticket-carve-7609-existing-class",
           "ticket-carve-7876-strong-closer",
           "ticket-carve-7876-emphasis-strong",
           "ticket-carve-7876-emphasis-strong-lines",
@@ -20,10 +22,14 @@
           "ticket-carve-7876-tag-brace-lines",
           "ticket-carve-7876-content-brace",
           "ticket-carve-7876-strong-slash",
-          "ticket-carve-7876-brace-strong"
+          "ticket-carve-7876-brace-strong",
+          "ticket-carve-8233-link-normal",
+          "ticket-carve-8233-nested-italic",
+          "ticket-carve-8233-normal-style"
         ],
         "php": [
-          "test-html-018a86c3a7",
+          "ticket-carve-7609-paragraph",
+          "ticket-carve-7609-existing-class",
           "test-html-027800ddc6",
           "test-html-053e004a45",
           "test-html-0a8c4cdbd9",
@@ -64,20 +70,76 @@
           "ticket-carve-7876-content-brace",
           "ticket-carve-7876-strong-slash",
           "ticket-carve-7876-brace-strong",
-          "ticket-carve-php-6396"
+          "ticket-carve-php-6396",
+          "ticket-carve-6273-word",
+          "ticket-carve-6273-word-heading",
+          "ticket-carve-6273-word-letter",
+          "ticket-carve-6273-word-gap",
+          "ticket-carve-6273-word-comment",
+          "ticket-carve-6273-word-roman",
+          "ticket-carve-6273-word-bookmark",
+          "ticket-carve-6273-word-raw-comment",
+          "ticket-carve-6273-word-parenthesized",
+          "ticket-carve-6273-word-delimiter",
+          "ticket-carve-6273-word-alpha-overflow",
+          "ticket-carve-6273-word-level-root",
+          "ticket-carve-6273-word-compound-marker",
+          "ticket-carve-6273-word-css-semicolon",
+          "ticket-carve-6273-word-later-roman",
+          "ticket-carve-6273-google-docs-duplicate-weight",
+          "ticket-carve-6273-word-nested-roman",
+          "ticket-carve-6273-google-docs-nested-normal",
+          "ticket-carve-6273-word-alphabetic-i",
+          "ticket-carve-6273-google-docs-normal-italic",
+          "ticket-carve-6273-google-docs",
+          "ticket-carve-8233-link-normal",
+          "ticket-carve-8233-nested-italic",
+          "ticket-carve-8233-normal-style"
         ],
         "rs": [
-          "test-html-018a86c3a7",
+          "ticket-carve-7609-paragraph",
+          "ticket-carve-7609-existing-class",
           "ticket-carve-7872",
           "ticket-carve-7872-words",
           "ticket-carve-7876-strong-closer",
           "ticket-carve-7876-strong-slash",
           "ticket-carve-7876-brace-strong",
           "ticket-carve-8177",
-          "ticket-carve-8177-repeated-key"
+          "ticket-carve-8177-repeated-key",
+          "ticket-carve-6273-word",
+          "ticket-carve-6273-word-heading",
+          "ticket-carve-6273-word-letter",
+          "ticket-carve-6273-word-gap",
+          "ticket-carve-6273-word-comment",
+          "ticket-carve-6273-word-roman",
+          "ticket-carve-6273-word-bookmark",
+          "ticket-carve-6273-word-raw-comment",
+          "ticket-carve-6273-word-parenthesized",
+          "ticket-carve-6273-word-delimiter",
+          "ticket-carve-6273-word-alpha-overflow",
+          "ticket-carve-6273-word-level-root",
+          "ticket-carve-6273-word-compound-marker",
+          "ticket-carve-6273-word-css-semicolon",
+          "ticket-carve-6273-word-later-roman",
+          "ticket-carve-6273-google-docs-duplicate-weight",
+          "ticket-carve-6273-word-nested-roman",
+          "ticket-carve-6273-google-docs-nested-normal",
+          "ticket-carve-6273-word-alphabetic-i",
+          "ticket-carve-6273-google-docs-normal-italic",
+          "ticket-carve-6273-google-docs",
+          "ticket-carve-8233-link-normal",
+          "ticket-carve-8233-nested-italic",
+          "ticket-carve-8233-normal-style"
         ]
       },
       "causes": [
+        {
+          "id": "alignment-classes-7609",
+          "summary": "Opt-in HTML alignment classes (carve#7609)",
+          "cases": ["ticket-carve-7609-paragraph", "ticket-carve-7609-existing-class"],
+          "tickets": ["markup-carve/carve#7609"],
+          "fails": {"js": 2, "php": 2, "rs": 2}
+        },
         {
           "id": "html-adapters",
           "summary": "Cases harvested from import/test/adapters.test.ts",
@@ -717,8 +779,60 @@
           ],
           "fails": {
             "js": 0,
-            "php": 1,
-            "rs": 1
+            "php": 0,
+            "rs": 0
+          }
+        },
+        {
+          "id": "html-paste-6273",
+          "summary": "Word list and Google Docs formatting carriers",
+          "cases": [
+            "ticket-carve-6273-word",
+            "ticket-carve-6273-word-heading",
+            "ticket-carve-6273-word-letter",
+            "ticket-carve-6273-word-gap",
+            "ticket-carve-6273-word-comment",
+            "ticket-carve-6273-word-roman",
+            "ticket-carve-6273-word-bookmark",
+            "ticket-carve-6273-word-raw-comment",
+            "ticket-carve-6273-word-parenthesized",
+            "ticket-carve-6273-word-delimiter",
+            "ticket-carve-6273-word-alpha-overflow",
+            "ticket-carve-6273-word-level-root",
+            "ticket-carve-6273-word-compound-marker",
+            "ticket-carve-6273-word-css-semicolon",
+            "ticket-carve-6273-word-later-roman",
+          "ticket-carve-6273-google-docs-duplicate-weight",
+          "ticket-carve-6273-word-nested-roman",
+          "ticket-carve-6273-google-docs-nested-normal",
+          "ticket-carve-6273-word-alphabetic-i",
+          "ticket-carve-6273-google-docs-normal-italic",
+          "ticket-carve-6273-google-docs"
+          ],
+          "tickets": [
+            "markup-carve/carve#6273"
+          ],
+          "fails": {
+            "js": 0,
+            "php": 21,
+            "rs": 21
+          }
+        },
+        {
+          "id": "google-docs-effective-styles-8233",
+          "summary": "Google Docs inherited font weight and font style across wrappers",
+          "cases": [
+            "ticket-carve-8233-link-normal",
+            "ticket-carve-8233-nested-italic",
+            "ticket-carve-8233-normal-style"
+          ],
+          "tickets": [
+            "markup-carve/carve#8233"
+          ],
+          "fails": {
+            "js": 3,
+            "php": 3,
+            "rs": 3
           }
         }
       ],
@@ -770,6 +884,7 @@
       "from": "djot",
       "outsideSpec": true,
       "options": [
+        "alignmentClasses",
         "allowLosses",
         "constructs",
         "maxLosses",
@@ -2373,17 +2488,13 @@
           "ticket-carve-rs-5348"
         ],
         "rs": [
-          "test-gfm-150963ae40",
           "test-gfm-2db1294593",
           "test-gfm-3bc5e6a15c",
           "test-gfm-48429be288",
           "test-gfm-5882aeeb6c",
           "test-gfm-a33ffae3bf",
-          "test-gfm-b3b3811d5e",
           "test-gfm-c2ea74687d",
           "test-gfm-c5325d1c32",
-          "test-gfm-d254599206",
-          "test-gfm-d2d2c96def",
           "test-gfm-d7b936bd7b",
           "test-gfm-ebb381e9fc",
           "test-gfm-edfd8d8f05",
@@ -3475,7 +3586,7 @@
           "fails": {
             "js": 0,
             "php": 15,
-            "rs": 6
+            "rs": 2
           }
         },
         {
@@ -3502,14 +3613,17 @@
             "ticket-carve-js-6094-lazy-table",
             "ticket-carve-js-6131",
             "ticket-carve-rs-5346",
-            "ticket-carve-rs-5348"
+            "ticket-carve-rs-5348",
+            "ticket-carve-rs-5976",
+            "ticket-carve-rs-5976-accent"
           ],
           "tickets": [
             "markup-carve/carve#7444",
             "markup-carve/carve-js#6094",
             "markup-carve/carve-js#6131",
             "markup-carve/carve-rs#5346",
-            "markup-carve/carve-rs#5348"
+            "markup-carve/carve-rs#5348",
+            "markup-carve/carve-rs#5976"
           ],
           "fails": {
             "js": 0,

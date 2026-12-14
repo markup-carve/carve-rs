@@ -1,6 +1,8 @@
 //! Shared 0.2 HTML import fixtures, with a stale-failure ratchet.
 use crate::holds::Gate;
-use carve::api::{self, Abbreviations, ImportAdapter, ImportFormat, ImportOptions};
+use carve::api::{
+    self, Abbreviations, AlignmentClasses, ImportAdapter, ImportFormat, ImportOptions,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use std::borrow::Cow;
@@ -75,6 +77,8 @@ struct FixtureOptions {
     #[serde(default)]
     labels: std::collections::BTreeMap<String, String>,
     #[serde(default)]
+    alignment_classes: FixtureAlignmentClasses,
+    #[serde(default)]
     allow_losses: Vec<String>,
     #[serde(default)]
     strict_losses: bool,
@@ -91,6 +95,14 @@ struct FixtureOptions {
     highlight: Option<bool>,
     superscript: Option<bool>,
     preserve_heading_ids: Option<Vec<String>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FixtureAlignmentClasses {
+    left: Option<String>,
+    center: Option<String>,
+    right: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -149,6 +161,11 @@ fn options(fixture: &FixtureOptions) -> Result<ImportOptions, api::Error> {
     let mut options = ImportOptions::default();
     options.raw_html = fixture.raw_html;
     options.list_table = fixture.list_table;
+    options.alignment_classes = AlignmentClasses {
+        left: fixture.alignment_classes.left.clone(),
+        center: fixture.alignment_classes.center.clone(),
+        right: fixture.alignment_classes.right.clone(),
+    };
     if !fixture.labels.is_empty() {
         let mut labels = carve::api::Labels::default();
         for (key, text) in &fixture.labels {
@@ -322,10 +339,6 @@ fn shared_html_import_cases() {
 const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
     ("ticket-carve-7508", "carve#7508"),
     ("ticket-carve-js-6556", "carve#7508"),
-    ("test-gfm-150963ae40", "carve-rs#5976"),
-    ("test-gfm-b3b3811d5e", "carve-rs#5976"),
-    ("test-gfm-d254599206", "carve-rs#5976"),
-    ("test-gfm-d2d2c96def", "carve-rs#5976"),
     ("test-gfm-c5325d1c32", "carve#7444"),
     ("test-gfm-5882aeeb6c", "carve#7444"),
     ("ticket-carve-7444-taken", "carve#7444"),
@@ -385,7 +398,107 @@ const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
     ),
     ("ticket-carve-8177", "carve#8177"),
     ("ticket-carve-8177-repeated-key", "carve#8177"),
-    ("test-html-018a86c3a7", "carve#8195 rs expected-fail entry"),
+    (
+        "ticket-carve-7609-paragraph",
+        "carve-rs#5969 ahead of this pin",
+    ),
+    (
+        "ticket-carve-7609-existing-class",
+        "carve-rs#5969 ahead of this pin",
+    ),
+    (
+        "ticket-carve-6273-google-docs",
+        "carve-rs#5970 ahead of this pin",
+    ),
+    (
+        "ticket-carve-6273-google-docs-duplicate-weight",
+        "carve-rs#5970 ahead of this pin",
+    ),
+    (
+        "ticket-carve-6273-google-docs-nested-normal",
+        "carve-rs#5970 ahead of this pin",
+    ),
+    (
+        "ticket-carve-6273-google-docs-normal-italic",
+        "carve-rs#5970 ahead of this pin",
+    ),
+    ("ticket-carve-6273-word", "carve-rs#5970 ahead of this pin"),
+    (
+        "ticket-carve-6273-word-alpha-overflow",
+        "carve-rs#5970 ahead of this pin",
+    ),
+    (
+        "ticket-carve-6273-word-alphabetic-i",
+        "carve-rs#5970 ahead of this pin",
+    ),
+    (
+        "ticket-carve-6273-word-bookmark",
+        "carve-rs#5970 ahead of this pin",
+    ),
+    (
+        "ticket-carve-6273-word-comment",
+        "carve-rs#5970 ahead of this pin",
+    ),
+    (
+        "ticket-carve-6273-word-compound-marker",
+        "carve-rs#5970 ahead of this pin",
+    ),
+    (
+        "ticket-carve-6273-word-css-semicolon",
+        "carve-rs#5970 ahead of this pin",
+    ),
+    (
+        "ticket-carve-6273-word-delimiter",
+        "carve-rs#5970 ahead of this pin",
+    ),
+    (
+        "ticket-carve-6273-word-gap",
+        "carve-rs#5970 ahead of this pin",
+    ),
+    (
+        "ticket-carve-6273-word-heading",
+        "carve-rs#5970 ahead of this pin",
+    ),
+    (
+        "ticket-carve-6273-word-later-roman",
+        "carve-rs#5970 ahead of this pin",
+    ),
+    (
+        "ticket-carve-6273-word-letter",
+        "carve-rs#5970 ahead of this pin",
+    ),
+    (
+        "ticket-carve-6273-word-level-root",
+        "carve-rs#5970 ahead of this pin",
+    ),
+    (
+        "ticket-carve-6273-word-nested-roman",
+        "carve-rs#5970 ahead of this pin",
+    ),
+    (
+        "ticket-carve-6273-word-parenthesized",
+        "carve-rs#5970 ahead of this pin",
+    ),
+    (
+        "ticket-carve-6273-word-raw-comment",
+        "carve-rs#5970 ahead of this pin",
+    ),
+    (
+        "ticket-carve-6273-word-roman",
+        "carve-rs#5970 ahead of this pin",
+    ),
+    (
+        "ticket-carve-8233-link-normal",
+        "carve-rs#5973 ahead of this pin",
+    ),
+    (
+        "ticket-carve-8233-nested-italic",
+        "carve-rs#5973 ahead of this pin",
+    ),
+    (
+        "ticket-carve-8233-normal-style",
+        "carve-rs#5973 ahead of this pin",
+    ),
 ];
 
 fn run_shared_import_cases() {
