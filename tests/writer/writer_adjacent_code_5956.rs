@@ -132,38 +132,36 @@ fn generated_text_and_hard_break_runs_keep_original_paths() {
         let result = Carve::new()
             .write_with_diagnostics(&tree, &WriteOptions::default())
             .expect("write");
-        let losses: Vec<_> = result
+        let mut losses: Vec<_> = result
             .diagnostics
             .iter()
             .map(|entry| format!("{} {}", entry.code, entry.path.as_deref().unwrap_or("")))
             .collect();
-        assert!(
-            losses.contains(&"field-unspellable /children/0/children/0/value".to_owned()),
-            "seed {seed}"
-        );
+        let mut expected = vec!["field-unspellable /children/0/children/0/value".to_owned()];
         if seed % 2 == 0 {
             for at in 1..nodes.len() {
-                assert!(
-                    losses.contains(&format!("structure-unspellable /children/0/children/{at}")),
-                    "seed {seed}"
-                );
+                expected.push(format!("structure-unspellable /children/0/children/{at}"));
             }
         } else {
-            assert!(
-                losses.contains(&format!(
-                    "structure-unspellable /children/0/children/{}",
-                    left - 1
-                )),
-                "seed {seed}"
-            );
-            assert!(
-                losses.contains(&format!(
-                    "field-unspellable /children/0/children/{}/value",
-                    left + 1
-                )),
-                "seed {seed}"
-            );
+            expected.push("field-unspellable /children/0/children/0/attrs".to_owned());
+            expected.push(format!(
+                "field-unspellable /children/0/children/{}/attrs",
+                left + 1
+            ));
+            expected.push(format!(
+                "field-unspellable /children/0/children/{}/value",
+                left + 1
+            ));
+            for at in 1..left {
+                expected.push(format!("structure-unspellable /children/0/children/{at}"));
+            }
+            for at in left + 2..nodes.len() {
+                expected.push(format!("structure-unspellable /children/0/children/{at}"));
+            }
         }
+        losses.sort();
+        expected.sort();
+        assert_eq!(losses, expected, "seed {seed}");
     }
 }
 

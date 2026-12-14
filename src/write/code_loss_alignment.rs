@@ -208,15 +208,17 @@ fn reconcile_absorbed_text(
         .iter()
         .filter(|node| kind(**node) == NodeKind::Code)
         .collect();
+    let [read_code] = read_codes.as_slice() else {
+        return false;
+    };
     if codes.len() < 2
         || texts.is_empty()
-        || read_codes.len() != 1
         || original
             .iter()
             .any(|node| !matches!(kind(*node), NodeKind::Code | NodeKind::Text))
         || codes.iter().any(|(_, node)| !text(**node).is_empty())
-        || read_codes[0].get("attrs").is_some()
-        || text(*read_codes[0])
+        || read_code.get("attrs").is_some()
+        || text(**read_code)
             != texts
                 .iter()
                 .map(|(_, node)| text(**node))
@@ -380,7 +382,9 @@ fn report_matched_code_fields(
     added: &mut Vec<Entry>,
     report_gained_attrs: bool,
 ) {
-    let (at, original) = supplied[target];
+    let Some(&(at, original)) = supplied.get(target) else {
+        return;
+    };
     if report_gained_attrs && original.get("attrs").is_none() && actual.get("attrs").is_some() {
         add_loss(base, at, original, None, added);
     }
