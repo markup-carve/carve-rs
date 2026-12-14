@@ -119,7 +119,7 @@ fn escaped(text: &str, at: usize) -> bool {
     super::reread::backslashes_before(text.as_bytes(), at) % 2 == 1
 }
 
-/// The byte ranges of the link and image destinations of `text` (carve-js
+/// The byte ranges of the parts of `text` that look like a destination (carve-js
 /// `linkDestinationSpans`).
 fn destination_spans(text: &str) -> Vec<Range> {
     let bytes = text.as_bytes();
@@ -185,13 +185,16 @@ fn code_spans(text: &str) -> Vec<(usize, usize)> {
     spans
 }
 
-/// The blocks of a first read that say where a definition or a call can stand.
+/// The parts of a first read that say where a definition or a call can stand.
+#[derive(Default)]
 struct Layout {
     definitions: Vec<Range>,
     cells: Vec<Range>,
     /// Code and raw HTML blocks.
-    verbatim: Vec<Range>,
-    tags: Vec<Range>,
+    blocks: Vec<Range>,
+    /// Code spans and tags.
+    spans: Vec<Range>,
+    destinations: Vec<Range>,
 }
 
 impl Layout {
@@ -199,23 +202,44 @@ impl Layout {
         let arena = comrak::Arena::new();
         let root = comrak::parse_document(&arena, input, options);
         let starts = line_starts(input);
-        let (mut cells, mut verbatim, mut tags) = (Vec::new(), Vec::new(), Vec::new());
+        let mut found = Self::default();
         for node in root.descendants() {
-            let found = match node.data.borrow().value {
-                NodeValue::TableCell => &mut cells,
-                NodeValue::CodeBlock(_) | NodeValue::HtmlBlock(_) => &mut verbatim,
-                NodeValue::HtmlInline(_) => &mut tags,
-                _ => continue,
+            let Some(range) = byte_range(node, &starts, input.len()) else {
+                continue;
             };
-            found.extend(byte_range(node, &starts, input.len()));
+            match node.data.borrow().value {
+                NodeValue::TableCell => found.cells.push(range),
+                NodeValue::CodeBlock(_) | NodeValue::HtmlBlock(_) => found.blocks.push(range),
+                NodeValue::Code(_) | NodeValue::HtmlInline(_) => found.spans.push(range),
+                NodeValue::Link(_) | NodeValue::Image(_) => {
+                    let text_end = node
+                        .last_child()
+                        .and_then(|child| byte_range(child, &starts, input.len()))
+                        .map_or(range.0, |(_, end)| end);
+                    found
+                        .destinations
+                        .extend(destination(input, range, text_end));
+                }
+                _ => {}
+            }
         }
-        Self {
-            definitions: super::notes::authored_definition_labels(input, root),
-            cells,
-            verbatim,
-            tags,
-        }
+        // An image comes before the links of its text, which end first.
+        found.destinations.sort_unstable();
+        found.definitions = super::notes::authored_definition_labels(input, root);
+        found
+            .definitions
+            .retain(|&(start, _)| !inside(&found.spans, start));
+        found
     }
+}
+
+/// Where the link or image at `range` spells its destination; a reference has none.
+fn destination(input: &str, (start, end): Range, text_end: usize) -> Option<Range> {
+    if input.get(start..end)?.starts_with('<') {
+        return Some((start, end));
+    }
+    let open = text_end + input.get(text_end..end)?.find("](")?;
+    Some((open, end))
 }
 
 fn byte_range<'a>(node: &'a AstNode<'a>, starts: &[usize], len: usize) -> Option<Range> {
@@ -357,6 +381,7 @@ pub(super) fn rewrite(
         let spans = code_spans(content);
         for raw in pattern.captures_iter(content).filter_map(|c| c.get(1)) {
             if !inside(&spans, raw.start())
+                && !escaped(content, raw.start() - "[^".len())
                 && let Some(key) = labels.call(raw.as_str())
             {
                 edits.push(((start + raw.start(), start + raw.end()), key));
@@ -388,12 +413,13 @@ fn outside_calls(labels: &Labels<'_>, layout: &Layout, edits: &mut Vec<(Range, S
     };
     let input = labels.input;
     let text_only = [
-        &code_spans(input),
-        &destination_spans(input),
         &layout.cells,
-        &layout.verbatim,
-        &layout.tags,
+        &layout.blocks,
+        &layout.spans,
+        &layout.destinations,
     ];
+    // A placeholder for a label with a space would make such a part a destination.
+    let spaced = destination_spans(input);
     let definitions: HashSet<Range> = labels.definitions.iter().copied().collect();
     for raw in pattern.captures_iter(input).filter_map(|c| c.get(1)) {
         let range = (raw.start(), raw.end());
@@ -401,8 +427,9 @@ fn outside_calls(labels: &Labels<'_>, layout: &Layout, edits: &mut Vec<(Range, S
             continue;
         };
         let opener = range.0 - "[^".len();
-        let held =
-            definitions.contains(&range) || text_only.iter().any(|ranges| inside(ranges, opener));
+        let held = definitions.contains(&range)
+            || text_only.iter().any(|ranges| inside(ranges, opener))
+            || raw.as_str().contains([' ', '\t']) && inside(&spaced, opener);
         if !held && !escaped(input, opener) {
             edits.push((range, key.clone()));
         }

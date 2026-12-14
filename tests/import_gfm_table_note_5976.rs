@@ -82,6 +82,29 @@ fn an_indented_paragraph_line_is_no_definition() -> Outcome {
 }
 
 #[test]
+fn a_definition_line_inside_a_code_span_stays_code() -> Outcome {
+    let input = "`start\n[^a b|c]: literal\nend`\n\n[^a b|c]: Real.\n\n| T[^a b\\|c] |\n|---|\n";
+    let expected = "`start [^a b|c]: literal end`\n\n|= T[^a%20b%7Cc] |\n\n[^a%20b%7Cc]: Real.\n";
+    assert_eq!(gfm(input)?, expected);
+    Ok(())
+}
+
+#[test]
+fn a_call_in_a_link_that_is_none_follows() -> Outcome {
+    let input = "[x](bad url [^a|b]) [y](u[^a|b])\n\n[^a|b]: Note.\n\n| T[^a\\|b] |\n|---|\n";
+    let expected = "[x](bad url [^a%7Cb]) [y](u[^a|b])\n\n|= T[^a%7Cb] |\n\n[^a%7Cb]: Note.\n";
+    assert_eq!(gfm(input)?, expected);
+    Ok(())
+}
+
+#[test]
+fn an_escaped_opener_in_a_cell_is_no_call() -> Outcome {
+    let input = "[^a|b]: Note.\n\n| T\\[^a\\|b] |\n|---|\n";
+    assert_eq!(gfm(input)?, "|= T\\[^a\\|b] |\n\n[^a|b]: Note.\n");
+    Ok(())
+}
+
+#[test]
 fn a_call_is_assessed_under_its_imported_label() -> Outcome {
     let input = "[x](javascript:1)\n\n[^l b|b]: Note.\n\n| T[^l b\\|b] |\n|---|\n";
     let options = ImportOptions::new(ImportFormat::Gfm);
