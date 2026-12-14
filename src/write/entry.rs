@@ -448,6 +448,7 @@ pub(super) fn write_tree_once<'t>(
     lost |= report_marker_fields(&mut w, supplied, settings, facts);
     joined_code_losses::suppress_carrier_losses(&mut w, supplied);
     let entries = located(supplied, &w, settings.text_at);
+    let entries = super::code_loss_alignment::reconcile(supplied, &source, entries);
     Written {
         source,
         lost: if flat.is_some() {
