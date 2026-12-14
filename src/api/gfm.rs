@@ -8,11 +8,13 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 mod cell_keys;
 mod lines;
+mod note_labels;
 mod reference_labels;
 
 use cell_keys::CellKeys;
 use lines::LineSets;
 pub(super) use lines::definition_labels;
+use note_labels::{order_notes_by_source, restore_note_labels};
 use reference_labels::reference_fold;
 
 type MediaQueues = HashMap<(String, String, String), VecDeque<usize>>;
@@ -688,7 +690,7 @@ pub(super) fn source_content(mut line: &str) -> &str {
     line.trim_end()
 }
 
-pub(super) use super::note_label::source_note_label as note_label;
+pub(super) use super::note_label::{source_note_label as note_label, spaced_note_label};
 
 /// An ATX heading or a code fence opener, the block starts that end a paragraph.
 fn interrupts_paragraph(text: &str) -> bool {
@@ -1282,8 +1284,8 @@ pub(super) fn restore(
         }
         children.push(value);
     }
-    restore_note_labels(children, evidence);
     order_notes_by_source(children, evidence);
+    restore_note_labels(children, evidence);
 }
 
 /// A label as GFM matches it: whitespace folded, case folded.
@@ -1303,117 +1305,6 @@ pub(super) fn case_fold(label: &str) -> String {
     } else {
         caseless::default_case_fold_str(label)
     }
-}
-
-/// The HTML note section lists notes by first reference; the top-level
-/// definitions go back into the source order of their first definition (carve#7142).
-fn order_notes_by_source(children: &mut [Value], evidence: &Evidence) {
-    let slots: Vec<usize> = children
-        .iter()
-        .enumerate()
-        .filter(|(_, child)| child["type"] == "footnote")
-        .map(|(at, _)| at)
-        .collect();
-    if slots.len() < 2 {
-        return;
-    }
-    let mut ranks: HashMap<String, usize> = HashMap::new();
-    for (index, key) in evidence.notes.iter().enumerate() {
-        ranks.entry(label_key(key)).or_insert(index);
-    }
-    let rank = |node: &Value| {
-        let key = percent_decode(node["key"].as_str().unwrap_or(""));
-        ranks
-            .get(&label_key(&key))
-            .copied()
-            .unwrap_or(evidence.notes.len())
-    };
-    let mut notes: Vec<Value> = slots
-        .iter()
-        .map(|&at| children.get_mut(at).map(Value::take).unwrap_or_default())
-        .collect();
-    notes.sort_by_key(rank);
-    for (at, note) in slots.into_iter().zip(notes) {
-        if let Some(slot) = children.get_mut(at) {
-            *slot = note;
-        }
-    }
-}
-
-/// Each note and reference takes its first definition's label as written,
-/// whitespace folded (carve#7172, C2-I-079); the HTML id percent-encodes it.
-fn restore_note_labels(children: &mut [Value], evidence: &Evidence) {
-    if evidence.notes.is_empty() {
-        return;
-    }
-    let mut labels: HashMap<String, String> = HashMap::new();
-    for key in &evidence.notes {
-        let folded = key
-            .split([' ', '\t', '\n', '\r'])
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
-        labels.entry(comrak_key(key)).or_insert(folded);
-    }
-    // A table cell keeps an encoded bare `|`, which would split the cell; a
-    // label that escapes it stays as written (carve#7255).
-    labels.retain(|_, label| {
-        !label.contains('|') || label.contains("\\|") || !in_table_cell(children, label)
-    });
-    if labels.is_empty() {
-        return;
-    }
-    let mut pending: Vec<&mut Value> = children.iter_mut().collect();
-    while let Some(node) = pending.pop() {
-        if node.is_object()
-            && matches!(node["type"].as_str(), Some("footnote" | "footnote_ref"))
-            && let Some(key) = node["key"].as_str()
-            && let Some(label) = labels.get(&comrak_key(&percent_decode(key)))
-        {
-            node.set("key", label.clone());
-        }
-        match node {
-            Value::Array(items) => pending.extend(items.iter_mut()),
-            Value::Object(map) => pending.extend(
-                map.values_mut()
-                    .filter(|value| value.is_array() || value.is_object()),
-            ),
-            _ => {}
-        }
-    }
-}
-
-/// The key comrak gives a note label: Unicode whitespace folded, unlike GFM's label match.
-fn comrak_key(label: &str) -> String {
-    case_fold(
-        &label
-            .split(char::is_whitespace)
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" "),
-    )
-}
-
-fn in_table_cell(children: &[Value], label: &str) -> bool {
-    let folded = label_key(label);
-    let mut pending: Vec<(&Value, bool)> = children.iter().map(|child| (child, false)).collect();
-    while let Some((node, in_table)) = pending.pop() {
-        let in_table = in_table || node["type"] == "table";
-        if in_table
-            && node["type"] == "footnote_ref"
-            && node["key"]
-                .as_str()
-                .is_some_and(|key| label_key(&percent_decode(key)) == folded)
-        {
-            return true;
-        }
-        match node {
-            Value::Array(items) => pending.extend(items.iter().map(|item| (item, in_table))),
-            Value::Object(map) => pending.extend(map.values().map(|value| (value, in_table))),
-            _ => {}
-        }
-    }
-    false
 }
 
 /// Comrak renders a footnote only after a call; an unused note is imported from a

@@ -151,8 +151,11 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
         );
     }
     super::fence_options::restore(root);
-    let out = reread.cell_note_carriers(&format_read(root, &options, gfm)?);
-    let out = destinations.restore(&out);
+    sink.cell_notes = std::mem::take(&mut reread.cell_notes);
+    for assessed in &mut sink.assessments {
+        assessed.read_back(|key| sink.cell_notes.label(key));
+    }
+    let out = destinations.restore(&format_read(root, &options, gfm)?);
     let out = repair
         .as_ref()
         .and_then(|r| r.restore_text(&out))

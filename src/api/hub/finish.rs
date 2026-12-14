@@ -107,6 +107,7 @@ fn finish_note_keys(tree: &mut Value, sink: &Sink, note_scopes: &[Option<String>
         notes.restore(tree, note_scopes, &sink.djot_numbers);
     }
     if let Some(children) = tree.get_mut("children").and_then(Value::as_array_mut) {
+        sink.cell_notes.restore(children);
         note_keys::respell(children);
     }
 }
