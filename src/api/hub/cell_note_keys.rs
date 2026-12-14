@@ -135,8 +135,15 @@ fn cell_ranges(
             continue;
         }
         let decoded = crate::api::gfm::label_key(&raw.as_str().replace("\\|", "|"));
-        // comrak already pairs a definition that spells the pipe bare.
-        if defs.iter().any(|d| key_of(d) == decoded) {
+        // A bare-pipe definition normally pairs without a rewrite. Protect
+        // it when another definition spells the pipe as percent-encoded text:
+        // their HTML ids otherwise collapse to the same key.
+        if let Some(&bare) = defs.iter().find(|d| key_of(d) == decoded) {
+            let encoded = crate::api::gfm::label_key(&decoded.replace('|', "%7C"));
+            if defs.iter().any(|d| key_of(d) == encoded) {
+                ranges.push((start + raw.start(), start + raw.end()));
+                ranges.push(bare);
+            }
             continue;
         }
         let fold = crate::api::gfm::label_key(raw.as_str());
@@ -156,12 +163,13 @@ fn swapped(input: &str, ranges: &[(usize, usize)], key: char) -> String {
             continue;
         }
         out.push_str(input.get(from..start).unwrap_or_default());
-        out.push_str(
-            &input
-                .get(start..end)
-                .unwrap_or_default()
-                .replace("\\|", &key.to_string()),
-        );
+        let label = input.get(start..end).unwrap_or_default();
+        let changed = if label.contains("\\|") {
+            label.replace("\\|", &key.to_string())
+        } else {
+            label.replace('|', &key.to_string())
+        };
+        out.push_str(&changed);
         from = end;
     }
     out.push_str(input.get(from..).unwrap_or_default());
