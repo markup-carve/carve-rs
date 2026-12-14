@@ -136,7 +136,8 @@ struct Scanner<'r, 'e, 'a> {
 const MAX_PASSES: usize = 8;
 
 fn note_group_read(pass: &PassNotes, capped_image: bool) -> bool {
-    capped_image && (!pass.caret_closed.is_empty() || !pass.closed.is_empty())
+    !pass.read.is_empty()
+        && (!capped_image || !pass.caret_closed.is_empty() || !pass.closed.is_empty())
 }
 
 fn note_modes(pass: &PassNotes, capped_image: bool) -> (bool, bool) {
