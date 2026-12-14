@@ -259,3 +259,18 @@ fn earlier_empty_block_does_not_shift_longer_code_losses_8216() {
         Some((8, 10))
     );
 }
+
+#[test]
+fn shifted_code_slot_is_not_reused_for_an_unrelated_run_8216() {
+    let json = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":""}]},{"type":"paragraph","children":[{"type":"code","value":""},{"type":"code","value":""}]},{"type":"paragraph","children":[{"type":"code","value":"","attrs":{"classes":["c"]}},{"type":"code","value":"","attrs":{"classes":["c"]}}]}]}"#;
+    let tree = api::decode_tree(json, &api::TreeReadOptions::default()).expect("tree");
+    let result = Carve::new()
+        .write_with_diagnostics(&tree, &WriteOptions::default())
+        .expect("write");
+    let losses: Vec<_> = result
+        .diagnostics
+        .iter()
+        .map(|entry| format!("{} {}", entry.code, entry.path.as_deref().unwrap_or("")))
+        .collect();
+    assert!(!losses.contains(&"field-unspellable /children/1/children/0/value".to_string()));
+}

@@ -1,7 +1,7 @@
 //! Attribute losses and missing boundaries in a supplied run of empty code.
 
 use super::node::{for_each_slot, kind, pointer, span, text, trees_equal};
-use super::{in_document_order, loss_entry, parse_plain, Entry, V};
+use super::{Entry, V, in_document_order, loss_entry, parse_plain};
 use crate::api::ByteRange;
 use crate::ast::NodeKind;
 use crate::view::Arr;
@@ -108,7 +108,8 @@ fn reconcile_slot(
     {
         return;
     }
-    let read_slot = if stable_readback_slot(doc, read, base) {
+    let stable = stable_readback_slot(doc, read, base);
+    let read_slot = if stable {
         pointer(read, base).and_then(V::as_array)
     } else {
         unique_code_slot(read)
@@ -116,6 +117,9 @@ fn reconcile_slot(
     let Some(read_slot) = read_slot else {
         return;
     };
+    if !stable && !related_code_slot(&supplied, read_slot) {
+        return;
+    }
     let actual: Vec<_> = read_slot
         .iter()
         .filter(|node| kind(*node) == NodeKind::Code)
@@ -136,6 +140,19 @@ fn reconcile_slot(
             ));
         }
     }
+}
+
+fn related_code_slot(supplied: &[(usize, V<'_>)], actual: Arr<'_>) -> bool {
+    actual
+        .iter()
+        .filter(|node| kind(*node) == NodeKind::Code)
+        .any(|node| {
+            supplied.iter().any(|(_, original)| {
+                let value = text(*original);
+                (!value.is_empty() && value == text(node))
+                    || (original.get("attrs").is_some() && text(node).contains('{'))
+            })
+        })
 }
 
 fn unique_code_slot(read: V<'_>) -> Option<Arr<'_>> {
