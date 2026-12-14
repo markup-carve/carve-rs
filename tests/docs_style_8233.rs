@@ -32,9 +32,33 @@ fn exact_style_transitions() {
             "<table><tr><td><span style=\"font-weight:700\">A</span></td></tr></table>",
             "| *A* |\n",
         ),
+        ("<strong id=\"x\">A</strong>", "*A*{#x}\n"),
+        (
+            "<span style=\"font:italic 16px Arial;font-style:normal\">A</span>",
+            "[A]{style=\"font: italic 16px Arial; font-style: normal\"}\n",
+        ),
     ];
     for (input, expected) in cases {
         assert_eq!(docs(input), expected, "{input}");
+    }
+}
+
+#[test]
+fn social_carriers_keep_their_semantic_child() {
+    for html in [
+        "<span class=\"mention\"><strong>@bob</strong></span>",
+        "<span class=\"tag\"><strong>#wow</strong></span>",
+    ] {
+        let generic =
+            import_document(html, &ImportOptions::default()).expect("generic HTML import");
+        let mut options = ImportOptions::default();
+        options.adapter = ImportAdapter::GoogleDocs;
+        let google_docs = import_document(html, &options).expect("Google Docs HTML import");
+        assert_eq!(
+            generic.tree.document(),
+            google_docs.tree.document(),
+            "{html}"
+        );
     }
 }
 

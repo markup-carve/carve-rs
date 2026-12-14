@@ -9,8 +9,13 @@ use html5ever::LocalName;
 struct DocsStyle {
     bold: bool,
     italic: bool,
-    unmapped_weight: bool,
-    unmapped_style: bool,
+    unmapped: UnmappedStyle,
+}
+
+#[derive(Clone, Copy, Default)]
+struct UnmappedStyle {
+    weight: bool,
+    style: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -39,10 +44,9 @@ impl DocsRun {
 }
 
 fn set_name(dom: &mut Dom, id: Id, name: &str) {
-    if let Some(node) = dom.nodes.get_mut(id) {
-        if let Kind::Element { name: tag, .. } = &mut node.kind {
-            *tag = LocalName::from(name);
-        }
+    if let Some(Kind::Element { name: tag, .. }) = dom.nodes.get_mut(id).map(|node| &mut node.kind)
+    {
+        *tag = LocalName::from(name);
     }
 }
 
@@ -65,8 +69,8 @@ fn kept_style(dom: &mut Dom, id: Id, consume_weight: bool, consume_style: bool) 
             let kept: Vec<_> = declarations(value)
                 .into_iter()
                 .filter(|(name, _)| {
-                    !(name == "font-weight" && consume_weight)
-                        && !(name == "font-style" && consume_style)
+                    !(name == "font-weight" && consume_weight
+                        || name == "font-style" && consume_style)
                 })
                 .collect();
             if kept.is_empty() {
@@ -81,10 +85,10 @@ fn kept_style(dom: &mut Dom, id: Id, consume_weight: bool, consume_style: bool) 
 
 fn unmapped(inherited: DocsStyle, weight: &str, font_style: &str, shorthand: bool) -> (bool, bool) {
     (
-        inherited.unmapped_weight
+        inherited.unmapped.weight
             || shorthand
             || !weight.is_empty() && !is_bold(weight) && !is_normal(weight),
-        inherited.unmapped_style
+        inherited.unmapped.style
             || shorthand
             || !font_style.is_empty() && font_style != "italic" && font_style != "normal",
     )
@@ -122,8 +126,10 @@ fn span_style(
     DocsStyle {
         bold,
         italic,
-        unmapped_weight,
-        unmapped_style,
+        unmapped: UnmappedStyle {
+            weight: unmapped_weight,
+            style: unmapped_style,
+        },
     }
 }
 
@@ -139,8 +145,10 @@ fn docs_style(dom: &mut Dom, id: Id, inherited: DocsStyle) -> DocsStyle {
         return span_style(dom, id, inherited, &weight, &font_style, shorthand);
     }
     DocsStyle {
-        unmapped_weight: inherited.unmapped_weight || !weight.is_empty() || shorthand,
-        unmapped_style: inherited.unmapped_style || !font_style.is_empty() || shorthand,
+        unmapped: UnmappedStyle {
+            weight: inherited.unmapped.weight || !weight.is_empty() || shorthand,
+            style: inherited.unmapped.style || !font_style.is_empty() || shorthand,
+        },
         ..inherited
     }
 }
