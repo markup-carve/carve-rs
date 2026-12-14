@@ -124,14 +124,13 @@ pub(super) fn depth_rescue<'t>(
     bulk: &SavedGroup<'t>,
     losses: usize,
 ) -> bool {
-    let saved = SavedGroup::new(w, group);
-    bulk.clone().restore(w, losses, group);
     let runs = brackets::capped(group);
     let openers = cap_openers::needed(group);
     if runs.is_empty() && openers.is_empty() {
-        saved.restore(w, losses, group);
         return false;
     }
+    let saved = SavedGroup::new(w, group);
+    bulk.clone().restore(w, losses, group);
     for (node, at) in runs {
         w.add_escape(node, at);
     }

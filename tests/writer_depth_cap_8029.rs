@@ -46,3 +46,14 @@ fn text_openers_before_spans_do_not_exhaust_the_cap() {
         &c[c.len().saturating_sub(100)..]
     );
 }
+
+#[test]
+fn bare_underscore_and_equals_do_not_consume_depth() {
+    let output = write(201, "=x _y {*z} ");
+    assert!(
+        output.ends_with("[r]{}=x _y \\{\\*z} [r]{}=x _y {*z}\n"),
+        "{}",
+        &output[output.len().saturating_sub(100)..]
+    );
+    assert!(!output.contains("\\_") && !output.contains("\\="));
+}

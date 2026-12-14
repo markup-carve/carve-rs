@@ -17,7 +17,9 @@ fn in_text<'t>(node: N<'t>, open: &mut Vec<Opener<'t>>) {
     let mut at = 0;
     while at < bytes.len() {
         let next = bytes.get(at + 1).copied();
-        if bytes[at] == b'{' && next.is_some_and(|b| matches!(b, b'*' | b'_' | b'=' | b'/')) {
+        if bytes.get(at) == Some(&b'{')
+            && next.is_some_and(|b| matches!(b, b'*' | b'_' | b'=' | b'/'))
+        {
             open.push(Opener {
                 node,
                 at,
@@ -25,7 +27,8 @@ fn in_text<'t>(node: N<'t>, open: &mut Vec<Opener<'t>>) {
             });
             at += 2;
         } else {
-            if matches!(bytes[at], b'*' | b'_' | b'=' | b'/') && (at == 0 || bytes[at - 1] != b'\\')
+            if bytes.get(at).is_some_and(|b| matches!(b, b'*' | b'/'))
+                && (at == 0 || bytes.get(at - 1) != Some(&b'\\'))
             {
                 open.push(Opener {
                     node,
@@ -41,7 +44,7 @@ fn in_text<'t>(node: N<'t>, open: &mut Vec<Opener<'t>>) {
 /// C2-I-118: before each authored span, free the most recent text openers
 /// until its own opener is below the cap. A braced mark also needs its bare
 /// mark escaped when the brace is escaped.
-pub(super) fn needed<'t>(group: Arr<'t>) -> Vec<(N<'t>, usize)> {
+pub(super) fn needed(group: Arr<'_>) -> Vec<(N<'_>, usize)> {
     let mut escaped = Vec::new();
     for block in group {
         if kind(block) != NodeKind::Paragraph {
