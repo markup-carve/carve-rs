@@ -1,6 +1,5 @@
 //! C2-M-121: opt-in classes for an effective HTML text alignment.
 use crate::api::Error;
-use serde_json::Value;
 
 /// Caller-supplied classes for HTML text alignment (C2-M-121).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -37,22 +36,19 @@ impl AlignmentClasses {
         Ok(())
     }
 
-    pub(crate) fn from_json(value: &Value) -> Result<Self, Error> {
-        let map = value
-            .as_object()
-            .ok_or_else(|| Error::option("alignmentClasses", "not a map"))?;
+    pub(crate) fn from_pairs(entries: Vec<(String, String)>) -> Result<Self, Error> {
         let mut out = Self::default();
-        for (alignment, value) in map {
-            let name = value
-                .as_str()
-                .filter(|name| valid_name(name))
-                .ok_or_else(|| {
-                    Error::option("alignmentClasses", format!("invalid entry {alignment}"))
-                })?;
+        for (alignment, name) in entries {
+            if !valid_name(&name) {
+                return Err(Error::option(
+                    "alignmentClasses",
+                    format!("invalid entry {alignment}"),
+                ));
+            }
             match alignment.as_str() {
-                "left" => out.left = Some(name.to_string()),
-                "center" => out.center = Some(name.to_string()),
-                "right" => out.right = Some(name.to_string()),
+                "left" => out.left = Some(name),
+                "center" => out.center = Some(name),
+                "right" => out.right = Some(name),
                 _ => {
                     return Err(Error::option(
                         "alignmentClasses",
