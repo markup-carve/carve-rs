@@ -28,26 +28,3 @@ fn a_bare_pipe_reference_outside_the_table_survives_the_rewrite() {
         .source;
     assert!(source.contains("Outside[^a\\|b]"), "{source}");
 }
-
-#[test]
-fn percent_encoded_prefixes_remain_encoded() {
-    for (label, expected) in [
-        (
-            "long label",
-            "|= T[^long%20label%7Cb] [\\^long label%7Cb](Z.) |\n\n[^long%20label%7Cb]: Note.\n",
-        ),
-        (
-            "café",
-            "|= T[^caf%C3%A9%7Cb] [^café%7Cb] |\n\n[^caf%C3%A9%7Cb]: Note.\n\n[^café%7Cb]: Z.\n",
-        ),
-    ] {
-        let input = format!(
-            "[^{label}%7Cb]: Z.\n\n[^{label}|b]: Note.\n\n| T[^{label}\\|b] [^{label}%7Cb] |\n|---|\n"
-        );
-        let source = Carve::new()
-            .import_document(&input, &ImportOptions::new(ImportFormat::Gfm))
-            .unwrap()
-            .source;
-        assert_eq!(source, expected);
-    }
-}

@@ -241,7 +241,7 @@ pub(super) fn span(starts: &[usize], pos: Sourcepos, len: usize) -> Option<(usiz
     (start < end).then_some((start, end.min(len)))
 }
 
-fn backslashes_before(bytes: &[u8], at: usize) -> usize {
+pub(super) fn backslashes_before(bytes: &[u8], at: usize) -> usize {
     bytes
         .get(..at)
         .map_or(0, |b| b.iter().rev().take_while(|&&c| c == b'\\').count())

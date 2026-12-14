@@ -14,63 +14,10 @@ pub(super) struct Reread<'a> {
     keys: reread::Keys,
     pipe: Option<char>,
     bracket: Option<char>,
-    cell_notes: bool,
-    encoded_cell_labels: std::collections::HashSet<String>,
-    literal_cell_labels: std::collections::HashMap<String, String>,
-    pub(super) prefixes_changed: bool,
+    pub(super) cell_notes: cell_note_keys::Placeholders,
 }
 
 impl Reread<'_> {
-    /// Keep a pipe that was escaped in a GFM table label distinct from the
-    /// percent-encoded spelling when the HTML bridge reads the note back.
-    pub(super) fn cell_note_carriers(&self, html: &str) -> String {
-        if !self.cell_notes {
-            return html.to_owned();
-        }
-        let mut out = String::with_capacity(html.len());
-        let mut rest = html;
-        while let Some(at) = rest.find("<li id=\"fn-") {
-            out.push_str(&rest[..at]);
-            let tail = &rest[at..];
-            let Some(end) = tail
-                .find('"')
-                .and_then(|first| tail[first + 1..].find('"').map(|e| first + 1 + e))
-            else {
-                out.push_str(tail);
-                return out;
-            };
-            let tag = &tail[..=end];
-            out.push_str(tag);
-            if let Some(id) = tag
-                .strip_prefix("<li id=\"fn-")
-                .and_then(|s| s.strip_suffix('"'))
-            {
-                let key = if id.contains("%5C%7C") {
-                    let decoded = crate::api::gfm::percent_decode(id);
-                    Some(
-                        if self
-                            .encoded_cell_labels
-                            .contains(&crate::api::gfm::label_key(&decoded))
-                        {
-                            decoded.replace("\\|", "%7C")
-                        } else {
-                            decoded
-                        },
-                    )
-                } else {
-                    self.literal_cell_labels.get(id).cloned()
-                };
-                if let Some(key) = key {
-                    out.push_str(" data-carve-footnote-label=\"");
-                    out.push_str(&super::escape(&key));
-                    out.push('"');
-                }
-            }
-            rest = &tail[end + 1..];
-        }
-        out.push_str(rest);
-        out
-    }
     /// `text` of the rewritten input with every key read back, for evidence
     /// scanned from the source rather than the tree.
     pub(super) fn read_back(&self, text: &str) -> Option<String> {
@@ -113,19 +60,12 @@ pub(super) fn read_document<'a>(
     marker: &str,
     gfm: bool,
 ) -> Reread<'a> {
-    let prefixes = gfm
-        .then(|| cell_note_keys::encode_prefixes(input))
-        .flatten();
-    let prefixes_changed = prefixes.is_some();
-    let input = prefixes.as_deref().unwrap_or(input);
     let brackets = gfm.then(|| escaped_note_brackets::rewrite(input)).flatten();
     let input = brackets.as_ref().map_or(input, |(text, _)| text.as_str());
     let cell_notes = gfm
-        .then(|| cell_note_keys::rewrite(input, options))
+        .then(|| cell_note_keys::rewrite(input, options, brackets.as_ref().map(|&(_, key)| key)))
         .flatten();
-    let input = cell_notes
-        .as_ref()
-        .map_or(input, |(text, _, _, _)| text.as_str());
+    let input = cell_notes.as_ref().map_or(input, |(text, _)| text.as_str());
     let isolate = options
         .extension
         .autolink
@@ -192,21 +132,13 @@ pub(super) fn read_document<'a>(
         .or(tilde)
         .or(same_note)
         .or_else(|| pipes.map(|(text, _)| text))
-        .or_else(|| brackets.as_ref().map(|(text, _)| text.clone()))
-        .or(prefixes);
+        .or_else(|| cell_notes.as_ref().map(|(text, _)| text.clone()))
+        .or_else(|| brackets.as_ref().map(|(text, _)| text.clone()));
     if let Some((_, key)) = isolate {
         reread::isolate::settle(root, key);
         text = text.map(|text| reread::isolate::restored(&text, key));
     }
-    let has_cell_notes = cell_notes.is_some();
-    let mut encoded_cell_labels = std::collections::HashSet::new();
-    let mut literal_cell_labels = std::collections::HashMap::new();
-    if let Some((_, key, labels, literals)) = cell_notes {
-        encoded_cell_labels = labels;
-        literal_cell_labels = literals;
-        cell_note_keys::settle(root, key);
-        text = text.map(|text| text.replace(key, "\\|"));
-    }
+    let cell_notes = cell_notes.map(|(_, held)| held).unwrap_or_default();
     let bracket = brackets.as_ref().map(|(_, key)| *key);
     if let Some(key) = bracket {
         escaped_note_brackets::settle(root, key);
@@ -218,10 +150,7 @@ pub(super) fn read_document<'a>(
         keys,
         pipe,
         bracket,
-        cell_notes: has_cell_notes,
-        encoded_cell_labels,
-        literal_cell_labels,
-        prefixes_changed,
+        cell_notes,
     }
 }
 
@@ -401,6 +330,49 @@ pub(super) fn note_definition_labels<'a>(
             _ => {}
         }
     }
+    definition_labels_off(read, &text, super::super::gfm::note_label)
+}
+
+/// The same for the labels that a placeholder makes readable: comrak takes a
+/// label with a space for no note, so such a line can also stand in a
+/// paragraph outside a list (carve-js `outsideListParagraphs`).
+pub(super) fn authored_definition_labels<'a>(
+    read: &str,
+    root: &'a comrak::nodes::AstNode<'a>,
+) -> Vec<(usize, usize)> {
+    use comrak::nodes::NodeValue;
+    let mut text = std::collections::HashSet::new();
+    for node in root.descendants() {
+        let data = node.data.borrow();
+        let pos = data.sourcepos;
+        match data.value {
+            NodeValue::CodeBlock(_) | NodeValue::HtmlBlock(_) | NodeValue::TableRow(_) => {
+                text.extend(pos.start.line..=pos.end.line);
+            }
+            NodeValue::Paragraph
+                if node
+                    .ancestors()
+                    .any(|n| matches!(n.data.borrow().value, NodeValue::List(_))) =>
+            {
+                text.extend(pos.start.line..=pos.end.line);
+            }
+            _ => {}
+        }
+    }
+    for node in root.descendants() {
+        if matches!(node.data.borrow().value, NodeValue::FootnoteDefinition(_)) {
+            text.remove(&node.data.borrow().sourcepos.start.line);
+        }
+    }
+    definition_labels_off(read, &text, super::super::gfm::spaced_note_label)
+}
+
+/// The labels of the definitions on the lines of `read` outside `text`.
+fn definition_labels_off(
+    read: &str,
+    text: &std::collections::HashSet<usize>,
+    label_of: impl Fn(&str) -> Option<&str>,
+) -> Vec<(usize, usize)> {
     let base = read.as_ptr() as usize;
     let mut labels = Vec::new();
     for (at, line) in read.lines().enumerate() {
@@ -415,7 +387,7 @@ pub(super) fn note_definition_labels<'a>(
                 .or_else(|| super::super::gfm::list_marker(content))
             {
                 content = after.trim_start();
-            } else if let Some(label) = super::super::gfm::note_label(content) {
+            } else if let Some(label) = label_of(content) {
                 let start = label.as_ptr() as usize - base;
                 labels.push((start, start + label.len()));
                 content = content[label.len() + "[^]:".len()..].trim_start();

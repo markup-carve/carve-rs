@@ -157,6 +157,8 @@ pub(crate) struct Sink {
     gfm: bool,
     references: super::gfm::Evidence,
     abbreviations: Vec<abbreviations::Evidence>,
+    /// The notes that an escaped pipe of a GFM cell calls (carve-rs#5976).
+    cell_notes: cell_note_keys::Placeholders,
     djot_positions: Vec<(String, usize)>,
     /// carve#7166: the definitions of the Djot input that carry attributes.
     pub(super) djot_notes: djot_notes::Notes,
