@@ -27,6 +27,7 @@ mod gfm_import_empty_note_7106;
 mod gfm_import_heading_ids_7116;
 mod gfm_import_heading_ids_7174;
 mod gfm_import_regressions_5318;
+mod gfm_indented_setext_5935;
 mod gfm_label_case_fold_5339;
 mod gfm_list_tight_5288;
 mod gfm_multiline_title_positions_5100;

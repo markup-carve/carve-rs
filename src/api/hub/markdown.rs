@@ -88,6 +88,9 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     let root = reread.root;
     let read = reread.text.as_deref().unwrap_or(input);
     definition_items::restore(root, read);
+    if gfm {
+        restore_indented_underlines(&arena, root, read);
+    }
     let noted = collect_evidence(
         EvidenceRead {
             arena: &arena,
@@ -132,6 +135,50 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
         .and_then(|r| r.restore_text(&out))
         .unwrap_or(out);
     Ok(mark_tight(&out, &tight))
+}
+
+/// A setext underline indented as code is paragraph text in GFM, even when
+/// comrak joined it to the preceding paragraph as a heading.
+fn restore_indented_underlines<'a>(
+    arena: &'a comrak::Arena<'a>,
+    root: comrak::nodes::Node<'a>,
+    read: &str,
+) {
+    use comrak::nodes::NodeValue;
+    let lines: Vec<_> = read.lines().collect();
+    for node in root.descendants() {
+        let data = node.data.borrow();
+        let NodeValue::Heading(heading) = &data.value else {
+            continue;
+        };
+        if !heading.setext {
+            continue;
+        }
+        let Some(line) = lines.get(data.sourcepos.end.line.saturating_sub(1)) else {
+            continue;
+        };
+        let width = line
+            .bytes()
+            .take_while(|&byte| matches!(byte, b' ' | b'\t'))
+            .fold(0usize, |col, byte| {
+                if byte == b'\t' {
+                    col + 4 - col % 4
+                } else {
+                    col + 1
+                }
+            });
+        if width < 4 {
+            continue;
+        }
+        let text = line.trim();
+        if !text.bytes().all(|byte| matches!(byte, b'-' | b'=')) {
+            continue;
+        }
+        drop(data);
+        node.data.borrow_mut().value = NodeValue::Paragraph;
+        node.append(arena.alloc(NodeValue::SoftBreak.into()));
+        node.append(arena.alloc(NodeValue::Text(text.to_owned().into()).into()));
+    }
 }
 
 fn frontmatter_lines(whole: &str, body: &str) -> usize {

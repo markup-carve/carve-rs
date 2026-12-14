@@ -438,33 +438,29 @@ fn title_html(title: &str, notes: &TitleNotes<'_>, links: &HashMap<String, Title
             continue;
         }
         let prefix = &title[copied..open];
-        html.push_str(&title_fragment(prefix, links));
+        html.push_str(&title_fragment(prefix, notes.read));
         append_title_reference(&mut html, defined, link, label);
         copied = close + 1;
     }
     let tail = &title[copied..];
-    html.push_str(&title_fragment(tail, links));
+    html.push_str(&title_fragment(tail, notes.read));
     html
 }
 
 /// Parse ordinary Markdown in a directive title with the document's reference definitions.
-fn title_fragment(text: &str, links: &HashMap<String, TitleLink>) -> String {
-    if !text.contains(['[', '`', '&', '*', '_', '~']) {
+fn title_fragment(text: &str, read: &str) -> String {
+    if !text.contains(['[', '`', '&', '*', '_', '~', '\\']) {
         return super::escape(text);
     }
-    let mut source = text.to_owned();
-    for (key, link) in links {
-        source.push_str("\n\n[");
-        source.push_str(key);
-        source.push_str("]: <");
-        source.push_str(&link.href);
-        source.push('>');
-    }
+    let trimmed = text.trim_end_matches([' ', '\t']);
+    let source = format!("{trimmed}\n\n{read}");
     let rendered = comrak::markdown_to_html(&source, &comrak::Options::default());
-    rendered
+    let mut html = rendered
         .strip_prefix("<p>")
         .and_then(|body| body.split_once("</p>"))
-        .map_or_else(|| super::escape(text), |(body, _)| body.to_owned())
+        .map_or_else(|| super::escape(trimmed), |(body, _)| body.to_owned());
+    html.push_str(&super::escape(&text[trimmed.len()..]));
+    html
 }
 
 fn unescaped_close(text: &str) -> Option<usize> {

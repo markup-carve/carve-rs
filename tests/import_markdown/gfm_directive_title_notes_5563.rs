@@ -119,7 +119,7 @@ fn an_invalid_title_opens_nothing_and_title_code_keeps_its_calls() {
         ),
         (
             ":::note[Head `[^A]`]\nB\n:::\n\n[^A]: x\n",
-            "::: note \"Head \\`\\[^A]`\"\nB\n:::\n\n[^A]: x\n",
+            "::: note \"Head `[^A]`\"\nB\n:::\n\n[^A]: x\n",
         ),
     ] {
         let imported = Carve::new()
