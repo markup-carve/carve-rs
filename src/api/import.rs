@@ -53,6 +53,7 @@ struct RunExtras<'a> {
     /// The text the caller imports.
     source: &'a str,
     labels: Option<&'a crate::labels::Labels>,
+    alignment_classes: Option<&'a crate::import::AlignmentClasses>,
     carrier: Option<(&'a str, &'a mut super::hub::Sink)>,
 }
 
@@ -74,6 +75,7 @@ pub(crate) fn import_document_edited(
             from: super::ImportFormat::Html,
             source: html,
             labels: None,
+            alignment_classes: None,
             carrier: None,
         },
     )?;
@@ -138,7 +140,10 @@ fn run(
             adapter.runs_note_pass(),
             list_table,
             edges,
-            extras.labels,
+            crate::import::BuildOptions {
+                labels: extras.labels,
+                alignment_classes: extras.alignment_classes,
+            },
         )
         .map_err(refused)
     };
@@ -165,7 +170,11 @@ fn check_call(
     if let Some(labels) = &opts.labels {
         labels.check()?;
     }
-    opts.check_budget_format(format)
+    opts.check_budget_format(format)?;
+    if format != super::ImportFormat::Html && !opts.alignment_classes.is_empty() {
+        return Err(Error::option("alignmentClasses", "HTML only"));
+    }
+    Ok(())
 }
 
 /// `importDocument` (C2-M-001) on `Carve::default()`.
@@ -230,6 +239,7 @@ impl super::Carve {
         budget: ImportBudget,
     ) -> Result<Imported, Error> {
         super::options::check_loss_codes(&limits.allow_losses)?;
+        opts.alignment_classes.validate()?;
         let imported = run(
             html,
             opts.raw_html,
@@ -241,6 +251,7 @@ impl super::Carve {
                 from: super::ImportFormat::Html,
                 source: html,
                 labels: opts.labels.as_ref(),
+                alignment_classes: Some(&opts.alignment_classes),
                 carrier: None,
             },
         )?;
@@ -298,6 +309,7 @@ impl super::Carve {
                 from: format,
                 source: input,
                 labels: None,
+                alignment_classes: None,
                 carrier: prepares_dom(format, input, &sink).then_some((input, &mut sink)),
             },
         )?;

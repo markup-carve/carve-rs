@@ -109,6 +109,7 @@ pub use host::StandardOptions;
 mod host_parse;
 mod host_render;
 mod tree;
+pub use crate::import::AlignmentClasses;
 #[cfg(feature = "fs")]
 pub use crate::include::fs;
 pub use crate::include::{

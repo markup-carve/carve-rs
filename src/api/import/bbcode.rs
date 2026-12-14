@@ -723,6 +723,7 @@ pub(super) fn import(
             from: ImportFormat::Bbcode,
             source: &normalized,
             labels: None,
+            alignment_classes: None,
             carrier: None,
         },
     )?;

@@ -82,6 +82,8 @@ pub struct HtmlImportOptions {
     pub adapter: ImportAdapter,
     /// Import block-valued tables as list tables.
     pub list_table: bool,
+    /// Maps effective HTML text alignment to a class name.
+    pub alignment_classes: crate::import::AlignmentClasses,
     /// Labels used to render the HTML.
     pub labels: Option<Labels>,
     /// Maximum HTML node count.
@@ -96,6 +98,7 @@ impl From<&HtmlImportOptions> for ImportOptions {
         flat.raw_html = options.raw_html;
         flat.adapter = options.adapter;
         flat.list_table = options.list_table;
+        flat.alignment_classes = options.alignment_classes.clone();
         flat.labels.clone_from(&options.labels);
         flat.max_nodes = options.max_nodes;
         flat.max_depth = options.max_depth;

@@ -2,6 +2,8 @@
 //! record of what the tree does not hold (C2-M-001, C2-M-080).
 
 mod adapter;
+mod alignment_classes;
+pub use alignment_classes::AlignmentClasses;
 mod align;
 mod alt;
 pub(crate) mod attrs;
@@ -55,6 +57,7 @@ pub(crate) struct Cx {
     raw_html: bool,
     /// C2-M-112: tables whose cells hold blocks become list tables.
     list_table: bool,
+    alignment_classes: AlignmentClasses,
     /// Markdown and GFM through the hub: a block's edges keep U+000C (carve#7076).
     /// A source format through the hub: an empty term holds an empty line comment (carve#7156).
     edges: Edges,
@@ -193,6 +196,7 @@ impl Cx {
             dom,
             raw_html,
             list_table: false,
+            alignment_classes: AlignmentClasses::default(),
             edges: Edges::Html,
             diagnostics: Vec::new(),
             root_lang: None,
@@ -338,7 +342,10 @@ pub(crate) fn import_html(
         note_pass,
         false,
         Edges::Html,
-        None,
+        BuildOptions {
+            labels: None,
+            alignment_classes: None,
+        },
     )
 }
 
@@ -526,6 +533,12 @@ fn label(labels: Option<&crate::labels::Labels>, key: &str) -> String {
         .to_string()
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct BuildOptions<'a> {
+    pub labels: Option<&'a crate::labels::Labels>,
+    pub alignment_classes: Option<&'a AlignmentClasses>,
+}
+
 pub(crate) fn build(
     input: &str,
     parsed: ParseResult,
@@ -533,8 +546,12 @@ pub(crate) fn build(
     note_pass: bool,
     list_table: bool,
     edges: Edges,
-    labels: Option<&crate::labels::Labels>,
+    options: BuildOptions<'_>,
 ) -> Result<Imported, Refused> {
+    let BuildOptions {
+        labels,
+        alignment_classes,
+    } = options;
     let ParseResult {
         mut dom,
         full,
@@ -549,6 +566,7 @@ pub(crate) fn build(
     cx.group_labels = ["tabsGroup", "codeGroup"].map(|key| label(labels, key));
     cx.labels = labels.cloned().unwrap_or_default();
     cx.list_table = list_table;
+    cx.alignment_classes = alignment_classes.cloned().unwrap_or_default();
     cx.edges = edges;
     cx.spare_nodes = spare_nodes;
     cx.copy_budget = copy_budget;
