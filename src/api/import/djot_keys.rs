@@ -64,7 +64,7 @@ pub(super) fn missing(tree: &ImportedValue, source: &str, existing: &[Entry]) ->
             code: "field-unspellable".into(),
             severity: "warning".into(),
             channel: "render-loss".into(),
-            message: "Carve source cannot spell the field key of a link node here".into(),
+            message: "Carve source cannot spell field key of a link node here".into(),
             path: Some(path),
             range: None,
             file: None,

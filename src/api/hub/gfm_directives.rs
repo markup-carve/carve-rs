@@ -7,7 +7,7 @@ use super::super::gfm::TitleLink;
 
 /// Keep an invalid title opener as Markdown text even when another line enables directives.
 pub(super) fn escape_invalid_titles(input: &str) -> Option<String> {
-    if !input.contains(":::") || !input.contains('\\') {
+    if !input.contains(":::") {
         return None;
     }
     let candidates: Vec<_> = input.lines().map(invalid_title_offset).collect();
@@ -56,7 +56,28 @@ fn invalid_title_offset(line: &str) -> Option<usize> {
     let info = content.strip_prefix(":::")?.trim_start_matches(':');
     let head = info.split_once('{').map_or(info, |(head, _)| head);
     let (name, _) = head.split_once('[')?;
-    (valid_name(name.trim()) && escape_breaks_title(head)).then_some(line.len() - content.len())
+    (valid_name(name.trim()) && (escape_breaks_title(head) || !balanced_title(head)))
+        .then_some(line.len() - content.len())
+}
+
+fn balanced_title(head: &str) -> bool {
+    let Some((_, title)) = head.split_once('[') else {
+        return true;
+    };
+    let mut depth = 0usize;
+    let bytes = title.as_bytes();
+    for (at, &byte) in bytes.iter().enumerate() {
+        if backslashes_before(bytes, at) % 2 == 1 {
+            continue;
+        }
+        match byte {
+            b'[' => depth += 1,
+            b']' if depth == 0 => return title[at + 1..].trim().is_empty(),
+            b']' => depth -= 1,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// An escaped bracket does not nest, so the title can close before comrak's bracket count says.
@@ -129,7 +150,7 @@ fn named_opener(line: &str) -> bool {
         .split_once(['{', '['])
         .map_or(info, |(name, _)| name)
         .trim_end_matches([' ', '\t']);
-    valid_name(name) && opening_tag(info, &TitleNotes::disabled(), &HashMap::new(), false).is_some()
+    valid_name(name) && opening_tag(info, &TitleNotes::disabled(), &HashMap::new()).is_some()
 }
 
 fn content_line(mut line: &str) -> &str {
@@ -250,6 +271,7 @@ struct TitleNotes<'a> {
     read: &'a str,
     known: HashMap<String, &'a str>,
     scanned: std::cell::OnceCell<HashMap<String, &'a str>>,
+    references: std::cell::OnceCell<String>,
     enabled: bool,
 }
 
@@ -270,6 +292,7 @@ impl<'a> TitleNotes<'a> {
             read,
             known,
             scanned: std::cell::OnceCell::new(),
+            references: std::cell::OnceCell::new(),
             enabled: notes.is_some(),
         }
     }
@@ -290,6 +313,24 @@ impl<'a> TitleNotes<'a> {
                     .get(folded)
             })
             .copied()
+    }
+
+    fn reference_source(&self) -> &str {
+        self.references.get_or_init(|| {
+            if !self.read.contains("]:") {
+                return String::new();
+            }
+            let literal = literal_block_lines(self.read);
+            self.read
+                .lines()
+                .enumerate()
+                .filter(|(at, _)| !literal.get(*at).copied().unwrap_or_default())
+                .map(|(_, line)| line)
+                .map(content_line)
+                .filter(|line| line.starts_with('[') && line.contains("]:"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
     }
 }
 
@@ -329,14 +370,13 @@ fn directive_opening(
         .filter(|line| line.starts_with(":::"))
         .map(|line| line.trim_start_matches(':'))
         .filter(|raw| raw.contains('\\'));
-    opening_tag(raw.unwrap_or(&directive.info), notes, links, raw.is_some())
+    opening_tag(raw.unwrap_or(&directive.info), notes, links)
 }
 
 fn opening_tag(
     info: &str,
     notes: &TitleNotes<'_>,
     links: &HashMap<String, TitleLink>,
-    raw_info: bool,
 ) -> Option<(String, &'static str)> {
     let (name, attrs) = match info.split_once('{') {
         Some((name, attrs)) => (name.trim(), attrs.strip_suffix('}')?),
@@ -374,24 +414,15 @@ fn opening_tag(
     }
     html.push('>');
     if let Some(title) = title {
-        html.push_str(if admonition {
-            "<p class=\"admonition-title\">"
-        } else {
-            "<p class=\"div-label\">"
-        });
-        html.push_str(&title_html(title, notes, links, raw_info));
+        html.push_str("<p class=\"admonition-title\">");
+        html.push_str(&title_html(title, notes, links));
         html.push_str("</p>");
     }
     Some((html, if admonition { "</aside>" } else { "</div>" }))
 }
 
 /// A GFM note called in a directive title uses the same HTML carrier as a note called in its body.
-fn title_html(
-    title: &str,
-    notes: &TitleNotes<'_>,
-    links: &HashMap<String, TitleLink>,
-    raw_info: bool,
-) -> String {
+fn title_html(title: &str, notes: &TitleNotes<'_>, links: &HashMap<String, TitleLink>) -> String {
     let mut html = String::new();
     let mut copied = 0;
     let mut search = 0;
@@ -427,22 +458,30 @@ fn title_html(
             continue;
         }
         let prefix = &title[copied..open];
-        let prefix = if raw_info {
-            super::super::gfm::unescape(prefix)
-        } else {
-            prefix.to_owned()
-        };
-        html.push_str(&super::escape(&prefix));
+        html.push_str(&title_fragment(prefix, notes.reference_source()));
         append_title_reference(&mut html, defined, link, label);
         copied = close + 1;
     }
     let tail = &title[copied..];
-    let tail = if raw_info {
-        super::super::gfm::unescape(tail)
-    } else {
-        tail.to_owned()
-    };
-    html.push_str(&super::escape(&tail));
+    html.push_str(&title_fragment(tail, notes.reference_source()));
+    html
+}
+
+/// Parse ordinary Markdown in a directive title with the document's reference definitions.
+fn title_fragment(text: &str, read: &str) -> String {
+    if !text.contains(['[', '`', '&', '*', '_', '~', '\\']) {
+        return super::escape(text);
+    }
+    let trimmed = text.trim_end_matches([' ', '\t']);
+    let source = format!("x {trimmed}\n\n{read}");
+    let mut options = comrak::Options::default();
+    options.render.r#unsafe = true;
+    let rendered = comrak::markdown_to_html(&source, &options);
+    let mut html = rendered
+        .strip_prefix("<p>x ")
+        .and_then(|body| body.split_once("</p>"))
+        .map_or_else(|| super::escape(trimmed), |(body, _)| body.to_owned());
+    html.push_str(&super::escape(&text[trimmed.len()..]));
     html
 }
 

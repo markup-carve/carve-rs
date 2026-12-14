@@ -1268,7 +1268,6 @@ pub(super) fn restore(
     }
     spell_references(children, &media);
     restore_unused_notes(children, evidence, reading, losses);
-    order_notes_by_source(children, evidence);
     let policy = crate::options::UrlPolicy::default();
     for definition in &evidence.definitions {
         if definition.inline || !crate::html::url::allowed(&definition.href, &policy) {
@@ -1284,6 +1283,7 @@ pub(super) fn restore(
         children.push(value);
     }
     restore_note_labels(children, evidence);
+    order_notes_by_source(children, evidence);
 }
 
 /// A label as GFM matches it: whitespace folded, case folded.
