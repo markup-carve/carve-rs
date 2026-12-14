@@ -11,6 +11,10 @@ which the published crate does not carry.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-14
+
+carve-rs 0.2.2 adds document paste adapters, import alignment options and tree editing tools while improving import, export and writer fidelity.
+
 ### Improvements
 
 - `carve merge --keep-layout` retains the layout of ours, and tree builders from C2-T-082 are available (#5939, #5942).
