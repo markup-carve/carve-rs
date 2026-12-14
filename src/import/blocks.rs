@@ -1925,18 +1925,14 @@ impl Cx {
         if rest == Some(None) {
             omit.push("style");
         }
-        let mut mapped = self.attrs(id, &omit, false);
-        // C2-M-040: the declarations left keep the style's place among the keys.
+        // C2-M-040: the declarations left stand in the style's place among the attributes.
+        let mut list = self.dom.attrs(id).to_vec();
         if let Some(Some(r)) = rest
-            && let Some(slot) = mapped
-                .attrs
-                .key_values
-                .iter_mut()
-                .find(|(k, _)| k == "style")
+            && let Some(slot) = list.iter_mut().find(|(k, _)| k == "style")
         {
             r.clone_into(&mut slot.1);
         }
-        mapped.apply(&mut m);
+        self.attrs_of_list(id, list, &omit, false).apply(&mut m);
         Value::Object(m)
     }
 

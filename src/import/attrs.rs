@@ -416,6 +416,18 @@ impl Cx {
     /// names and the names C2-M-052 drops. With `align_styled`, an exact
     /// alignment declaration is the key `align` (C2-M-075).
     pub(crate) fn attrs(&mut self, id: Id, omit: &[&str], align_styled: bool) -> Mapped {
+        let list = self.dom.attrs(id).to_vec();
+        self.attrs_of_list(id, list, omit, align_styled)
+    }
+
+    /// `attrs` over `list` in place of the element's own attributes.
+    pub(crate) fn attrs_of_list(
+        &mut self,
+        id: Id,
+        list: Vec<(String, String)>,
+        omit: &[&str],
+        align_styled: bool,
+    ) -> Mapped {
         let tag = self.dom.tag_name(id);
         let eligible = tag.as_str() == "p"
             || tag.as_str() == "div"
@@ -427,7 +439,6 @@ impl Cx {
             })
             .flatten();
         let styled = align_styled && align_style(self.dom.attr(id, "style")).is_some();
-        let list = self.dom.attrs(id).to_vec();
         let mut entries = Vec::new();
         for (name, value) in list {
             if is_carrier(&name) && !reads_carrier(&tag, &name, || self.heading_level(id).is_some())

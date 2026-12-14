@@ -122,3 +122,21 @@ fn the_markdown_export_keeps_a_markdown_it_alignment() {
         .output;
     assert_eq!(markdown, "| b |\n| ---: |\n| 1 |\n");
 }
+
+#[test]
+fn a_line_break_is_normalized_only_where_the_kept_style_holds_it() {
+    assert_eq!(
+        imported("<table><tr><td style=\"text-align:right; color:\nred\">a</td></tr></table>"),
+        (
+            "{aligns=right}\n|{style=\"color: red\"} a |\n".to_owned(),
+            vec!["import-whitespace-normalized".to_owned()]
+        )
+    );
+    assert_eq!(
+        imported("<table><tr><td style=\"text-align:\nright; color:red\">a</td></tr></table>"),
+        (
+            "{aligns=right}\n|{style=color:red} a |\n".to_owned(),
+            Vec::new()
+        )
+    );
+}
