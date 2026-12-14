@@ -6,7 +6,7 @@ use super::super::state::Writer;
 use super::super::{
     GroupReads, Round, SavedGroup, blocks, compare_group, escape_kinds, reset_lines,
 };
-use super::{brackets, capped, may_parse};
+use super::{brackets, cap_openers, capped, may_parse};
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use crate::write::node::kind;
@@ -125,12 +125,16 @@ pub(super) fn depth_rescue<'t>(
     losses: usize,
 ) -> bool {
     let runs = brackets::capped(group);
-    if runs.is_empty() {
+    let openers = cap_openers::needed(group);
+    if runs.is_empty() && openers.is_empty() {
         return false;
     }
     let saved = SavedGroup::new(w, group);
     bulk.clone().restore(w, losses, group);
     for (node, at) in runs {
+        w.add_escape(node, at);
+    }
+    for (node, at) in openers {
         w.add_escape(node, at);
     }
     reset_lines(w);
