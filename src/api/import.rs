@@ -137,7 +137,7 @@ fn run(
             html,
             parsed,
             raw_html,
-            adapter.runs_note_pass(),
+            adapter,
             list_table,
             edges,
             crate::import::BuildOptions {

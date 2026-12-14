@@ -33,3 +33,7 @@ mod reference_lang_key_8177;
 
 mod shared_fixture_refusal_losses;
 mod shared_fixtures;
+
+mod paste_adapters_6273;
+
+mod paste_spec_6273;

@@ -27,7 +27,7 @@ pub(in crate::api) fn import_notes(
         &html,
         parsed,
         true,
-        false,
+        crate::api::ImportAdapter::Generic,
         false,
         crate::import::Edges::Markdown,
         crate::import::BuildOptions {
