@@ -1,7 +1,7 @@
 //! Attribute losses and missing boundaries in a supplied run of empty code.
 
 use super::node::{for_each_slot, kind, pointer, span, text, trees_equal};
-use super::{Entry, V, in_document_order, loss_entry, parse_plain};
+use super::{in_document_order, loss_entry, parse_plain, Entry, V};
 use crate::api::ByteRange;
 use crate::ast::NodeKind;
 use crate::view::Arr;
@@ -166,15 +166,13 @@ fn stable_readback_slot(doc: V<'_>, read: V<'_>, base: &str) -> bool {
         if let Ok(at) = step.parse::<usize>() {
             let original = pointer(doc, &path).and_then(V::as_array);
             let actual = pointer(read, &path).and_then(V::as_array);
-            if original.as_ref().map(|items| items.len())
-                != actual.as_ref().map(|items| items.len())
-            {
+            if original.map(Arr::len) != actual.map(Arr::len) {
                 return false;
             }
             path.push('/');
             path.push_str(step);
             if pointer(doc, &path).map(kind) != pointer(read, &path).map(kind)
-                || at >= original.map_or(0, |items| items.len())
+                || at >= original.map_or(0, Arr::len)
             {
                 return false;
             }
@@ -206,16 +204,19 @@ fn reconcile_segment(
             })
             .map(|(at, _)| at);
         let target = exact.unwrap_or(cursor);
-        for &(at, original) in &supplied[cursor..target] {
+        for &(at, original) in supplied.iter().skip(cursor).take(target - cursor) {
             add_loss(base, at, original, None, added);
         }
-        let (at, original) = supplied[target];
+        let Some(&(at, original)) = supplied.get(target) else {
+            break;
+        };
         if original.get("attrs").is_some()
             && (!attrs_equal(original, *node)
                 || (text(original).is_empty()
                     && text(original) != text(*node)
-                    && supplied[target + 1..]
+                    && supplied
                         .iter()
+                        .skip(target + 1)
                         .any(|(_, later)| later.get("attrs").is_some())))
         {
             add_loss(base, at, original, Some("attrs"), added);
@@ -225,7 +226,7 @@ fn reconcile_segment(
         }
         cursor = target + 1;
     }
-    for &(at, original) in &supplied[cursor..] {
+    for &(at, original) in supplied.iter().skip(cursor) {
         add_loss(base, at, original, None, added);
     }
 }
