@@ -399,7 +399,7 @@ pub(super) fn fresh(
                 }
                 let depth = next;
                 used.insert(depth);
-                depth as f64
+                u32::try_from(depth).map(f64::from).unwrap_or(f64::INFINITY)
             }
             _ => f64::INFINITY,
         };
