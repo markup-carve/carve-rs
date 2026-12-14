@@ -157,10 +157,10 @@ fn code_segments<'a>(nodes: &[V<'a>]) -> Vec<Vec<(usize, V<'a>)>> {
     for (at, node) in nodes.iter().enumerate() {
         if kind(*node) == NodeKind::Text && !text(*node).is_empty() {
             segments.push(Vec::new());
-        } else if kind(*node) == NodeKind::Code {
-            if let Some(current) = segments.last_mut() {
-                current.push((at, *node));
-            }
+        } else if kind(*node) == NodeKind::Code
+            && let Some(current) = segments.last_mut()
+        {
+            current.push((at, *node));
         }
     }
     segments
@@ -184,13 +184,13 @@ fn reconcile_code_runs(
     base: &str,
     added: &mut Vec<Entry>,
 ) {
-    if supplied.len() == 1 {
+    if let [segment] = supplied {
         let read: Vec<_> = actual
             .iter()
             .filter(|node| kind(**node) == NodeKind::Code)
             .copied()
             .collect();
-        reconcile_segment(&supplied[0], &read, base, added);
+        reconcile_segment(segment, &read, base, added);
         return;
     }
     for (original, read) in supplied.iter().zip(code_segments(actual)) {
