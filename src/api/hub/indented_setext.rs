@@ -74,10 +74,9 @@ pub(super) fn rewrite(input: &str) -> Option<Rewritten> {
         return None;
     }
     let lines: Vec<_> = input.split_inclusive('\n').collect();
-    if !lines
-        .windows(2)
-        .any(|pair| thematic_hyphens(pair[0]) && indent(pair[1]) >= 4)
-    {
+    if !lines.windows(2).any(
+        |pair| matches!(pair, [first, second] if thematic_hyphens(first) && indent(second) >= 4),
+    ) {
         return None;
     }
     let literal = literal_lines(input);
