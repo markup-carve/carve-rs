@@ -19,6 +19,8 @@ pub(super) use rescues::{DeferredKindRescue, deferred_kind_rescue};
 mod backticks;
 #[path = "stage_b_brackets.rs"]
 mod brackets;
+#[path = "stage_b_cap_openers.rs"]
+mod cap_openers;
 #[path = "stage_b_capped.rs"]
 mod capped;
 #[path = "stage_b_choices.rs"]
