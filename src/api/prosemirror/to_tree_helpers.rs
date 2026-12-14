@@ -2,6 +2,7 @@
 
 use super::Error;
 use super::IgnoredAttribute;
+use super::Mapping;
 use super::kit::{
     self, array, attrs_of, carve_of, clean, str_of, tree_fields, type_of, typed, with,
 };
@@ -9,7 +10,7 @@ use super::legacy::{self, Spelled};
 use super::to_tree::Saver;
 use super::to_tree::invalid;
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Node = Map<String, Value>;
 type Result<T> = std::result::Result<T, Error>;
@@ -356,17 +357,32 @@ pub(super) fn table_sections(sections: &[Node], rows_of: Vec<Vec<Node>>) -> Vec<
 pub(super) fn mark_key(mark: &Node) -> String {
     match carve_of(mark).get("$id") {
         Some(Value::Null) | None => format!("{}:{}", type_of(mark), Value::Object(attrs_of(mark))),
-        Some(Value::String(s)) => format!("#{s}"),
-        Some(Value::Number(n)) => format!("#{n}"),
-        Some(Value::Bool(b)) => format!("#{}", if *b { "1" } else { "" }),
-        Some(other) => format!("#{{\"id\":{other}}}"),
+        Some(id) => {
+            let mut owned = attrs_of(mark);
+            owned.remove("carve");
+            format!("#{id}:{}:{}", type_of(mark), Value::Object(owned))
+        }
     }
 }
 
 /// The marks of `leaf` not open yet, in the order they open: the longest run
 /// first, then the loaded depth.
-pub(super) fn fresh(leaf: &Leaf, opened: &[String], run: &BTreeMap<String, usize>) -> Vec<Fresh> {
+pub(super) fn fresh(
+    leaf: &Leaf,
+    opened: &[String],
+    run: &BTreeMap<String, usize>,
+    mapping: &Mapping,
+) -> Vec<Fresh> {
     let mut out: Vec<(Fresh, f64)> = Vec::new();
+    let mut used: BTreeSet<usize> = leaf
+        .marks
+        .iter()
+        .zip(&leaf.keys)
+        .filter(|(_, key)| !opened.contains(key))
+        .filter_map(|(mark, _)| carve_of(mark).get("$depth").and_then(Value::as_u64))
+        .filter_map(|depth| usize::try_from(depth).ok())
+        .collect();
+    let mut next = opened.len();
     for (order, mark) in leaf.marks.iter().enumerate() {
         let Some(key) = leaf.keys.get(order) else {
             continue;
@@ -374,10 +390,19 @@ pub(super) fn fresh(leaf: &Leaf, opened: &[String], run: &BTreeMap<String, usize
         if opened.contains(key) {
             continue;
         }
-        let depth = carve_of(mark)
-            .get("$depth")
-            .and_then(Value::as_f64)
-            .unwrap_or(f64::INFINITY);
+        let recorded = carve_of(mark).get("$depth").and_then(Value::as_f64);
+        let depth = match recorded {
+            Some(depth) if depth.fract() == 0.0 => depth,
+            _ if mapping.mark(&type_of(mark)).is_some() => {
+                while used.contains(&next) {
+                    next += 1;
+                }
+                let depth = next;
+                used.insert(depth);
+                depth as f64
+            }
+            _ => f64::INFINITY,
+        };
         out.push((
             Fresh {
                 order,

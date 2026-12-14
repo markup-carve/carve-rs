@@ -624,7 +624,7 @@ impl Saver {
             stack.truncate(keep);
             let opened: Vec<String> = stack.iter().map(|(k, _)| k.clone()).collect();
             let run = runs.get(index).cloned().unwrap_or_default();
-            for entry in fresh(leaf, &opened, &run) {
+            for entry in fresh(leaf, &opened, &run, &mapping) {
                 let id = built.len();
                 let mark = leaf.marks.get(entry.order).cloned().unwrap_or_default();
                 let pointer = leaf

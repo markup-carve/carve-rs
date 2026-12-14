@@ -441,10 +441,13 @@ fn a_mapping_entry_declares_a_host_node_and_mark() {
         "Dear []{.placeholder name=first}, [red]{.text-style color=#f00}\n"
     );
     let loaded = render_with(&parse(&source), &options).expect("render");
-    assert_eq!(
-        pm_value(&loaded.doc)["content"][0]["content"],
-        content.clone()
-    );
+    let loaded_content = &pm_value(&loaded.doc)["content"][0]["content"];
+    assert_eq!(loaded_content[0], content[0]);
+    assert_eq!(loaded_content[1], content[1]);
+    assert_eq!(loaded_content[2], content[2]);
+    assert_eq!(loaded_content[3]["marks"][0]["attrs"]["color"], "#f00");
+    assert_eq!(loaded_content[3]["marks"][0]["attrs"]["carve"]["$depth"], 0);
+    assert!(loaded_content[3]["marks"][0]["attrs"]["carve"]["$id"].is_number());
 }
 
 #[test]
