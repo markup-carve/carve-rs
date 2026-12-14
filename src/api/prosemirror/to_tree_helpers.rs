@@ -372,19 +372,24 @@ fn effective_depths(marks: &[Node]) -> Vec<f64> {
     let mut following = vec![None; depths.len()];
     let mut right = None;
     for at in (0..depths.len()).rev() {
-        following[at] = right;
-        if depths[at].is_some() {
-            right = depths[at];
+        if let Some(slot) = following.get_mut(at) {
+            *slot = right;
+        }
+        if let Some(depth) = depths.get(at).copied().flatten() {
+            right = Some(depth);
         }
     }
     let mut left = None;
     for at in 0..depths.len() {
-        if let Some(depth) = depths[at] {
+        let Some(slot) = depths.get_mut(at) else {
+            continue;
+        };
+        if let Some(depth) = *slot {
             left = Some(depth);
             continue;
         }
-        let next = following[at];
-        depths[at] = Some(match (left, next) {
+        let next = following.get(at).copied().flatten();
+        *slot = Some(match (left, next) {
             (Some(l), Some(r)) if r - l > 1.0 => (l + r) / 2.0,
             (Some(l), Some(r)) => l.max(r) + 0.5,
             (Some(l), None) => l + 0.5,
@@ -419,7 +424,13 @@ pub(super) fn fresh(leaf: &Leaf, opened: &[String], run: &BTreeMap<String, usize
         let ra = run.get(&a.key).copied().unwrap_or(0);
         let rb = run.get(&b.key).copied().unwrap_or(0);
         rb.cmp(&ra)
-            .then(depths[a.order].total_cmp(&depths[b.order]))
+            .then(
+                depths
+                    .get(a.order)
+                    .copied()
+                    .unwrap_or_default()
+                    .total_cmp(&depths.get(b.order).copied().unwrap_or_default()),
+            )
             .then(a.order.cmp(&b.order))
     });
     out
