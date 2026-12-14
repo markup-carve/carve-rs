@@ -20,13 +20,19 @@ fn indented_hyphen_lines_do_not_make_setext_headings() {
             .import_document(input, &ImportOptions::new(ImportFormat::Gfm))
             .unwrap();
         assert_eq!(result.source, expected, "{input:?}");
-        if input.ends_with("\t===\n") {
-            assert!(
-                !result
-                    .diagnostics
-                    .iter()
-                    .any(|entry| entry.code == "markdown-setext-heading")
-            );
-        }
+        let headings: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter(|entry| entry.code == "markdown-setext-heading")
+            .map(|entry| entry.assessment.as_ref().unwrap().source_line)
+            .collect();
+        assert_eq!(
+            headings,
+            if input.ends_with("foo\n===\n") {
+                vec![5]
+            } else {
+                vec![]
+            }
+        );
     }
 }
