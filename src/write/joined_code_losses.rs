@@ -75,6 +75,27 @@ fn report_empty_value_losses(w: &mut Writer<'_>, nodes: &[V<'_>]) {
                 at: None,
             });
         }
+        // The following attribute suffix belongs to the later code node.
+        // Even when it has the same spelling, it cannot preserve the first
+        // node's attributes after that node's empty value absorbs its suffix.
+        if has(*second, "attrs")
+            && !w
+                .sp
+                .losses
+                .iter()
+                .any(|loss| loss.node == Some(id(*first)) && loss.step.as_deref() == Some("/attrs"))
+        {
+            w.sp.losses.push(Loss {
+                code: "field-unspellable",
+                message: format!(
+                    "Carve source cannot spell field attrs of a {} node here",
+                    ty(*first)
+                ),
+                node: Some(id(*first)),
+                step: Some("/attrs".into()),
+                at: None,
+            });
+        }
     }
 }
 

@@ -149,6 +149,15 @@ fn attributed_code_sets_a_new_join_boundary() {
 fn attributed_empty_code_loss_8210() {
     for (children, source, expected) in [
         (
+            r#"{"type":"code","value":"","attrs":{"classes":["c"]}},{"type":"code","value":"","attrs":{"classes":["c"]}}"#,
+            "``{.c}``{.c}\n",
+            vec![
+                "field-unspellable /children/0/children/0/value",
+                "field-unspellable /children/0/children/0/attrs",
+                "structure-unspellable /children/0/children/1",
+            ],
+        ),
+        (
             r#"{"type":"code","value":"a","attrs":{"classes":["c"]}},{"type":"code","value":""},{"type":"code","value":""}"#,
             "`a`{.c}``\n",
             vec![
