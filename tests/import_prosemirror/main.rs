@@ -1,3 +1,4 @@
+mod host_mark_metadata_8186;
 // Integration tests grouped by area to share one Cargo test executable.
 mod prosemirror_api_5628;
 mod prosemirror_bridge;

@@ -1,6 +1,4 @@
-//! A tree to ProseMirror JSON. A node the editor content model cannot hold
-//! becomes an atom that carries it whole, so the way back gives the same
-//! tree for any document.
+//! A tree to ProseMirror JSON, carrying unrepresentable nodes as atoms.
 
 use std::sync::Arc;
 
@@ -184,7 +182,7 @@ impl Renderer {
     }
 
     /// The host mark an inline container loads as, or `None`.
-    fn load_mapped_mark(&mut self, node: &Node) -> Result<Option<Node>> {
+    fn load_mapped_mark(&mut self, node: &Node, depth: usize) -> Result<Option<Node>> {
         let mapping = Arc::clone(&self.mapping);
         for (name, entry) in &mapping.marks {
             match entry {
@@ -195,7 +193,7 @@ impl Renderer {
                         position: Placement::Inline,
                     };
                     if let Some(mark) = from_tree(&ast_from_map(node)?, &mut ctx)? {
-                        return Ok(Some(pm_to_map(&mark)?));
+                        return Ok(Some(self.host_mark_metadata(pm_to_map(&mark)?, depth)?));
                     }
                 }
                 MappingEntry::Declared(entry) => {
@@ -207,11 +205,37 @@ impl Renderer {
                     if !attrs.is_empty() {
                         mark.insert("attrs".into(), Value::Object(attrs));
                     }
-                    return Ok(Some(mark));
+                    return Ok(Some(self.host_mark_metadata(mark, depth)?));
                 }
             }
         }
         Ok(None)
+    }
+    /// Host marks use the same instance and stack metadata as kit marks.
+    fn host_mark_metadata(&mut self, mut mark: Node, depth: usize) -> Result<Node> {
+        self.id += 1;
+        let mut attrs = match mark.remove("attrs") {
+            Some(Value::Object(attrs)) => attrs,
+            _ => Map::new(),
+        };
+        let mut carve = match attrs.remove("carve").filter(|value| !value.is_null()) {
+            Some(Value::Object(carve)) => carve,
+            Some(_) => {
+                let ty = type_of(&mark);
+                return Err(Error::prosemirror_document(
+                    "",
+                    format!(
+                        "the mark \"{ty}\" cannot use a scalar \"carve\" attribute: it is reserved for source metadata"
+                    ),
+                ));
+            }
+            None => Map::new(),
+        };
+        carve.insert("$id".into(), self.id.into());
+        carve.insert("$depth".into(), depth.into());
+        attrs.insert("carve".into(), carve.into());
+        mark.insert("attrs".into(), attrs.into());
+        Ok(mark)
     }
 
     /// A block with its caption: the tree keeps the caption as a field of
@@ -553,7 +577,7 @@ impl Renderer {
             let host_mark = if inner.is_empty() {
                 None
             } else {
-                self.load_mapped_mark(child)?
+                self.load_mapped_mark(child, marks.len())?
             };
             if let Some(host_mark) = host_mark {
                 let host_name = type_of(&host_mark);
