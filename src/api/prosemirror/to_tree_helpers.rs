@@ -366,7 +366,7 @@ pub(super) fn mark_key(mark: &Node) -> String {
 /// The marks of `leaf` not open yet, in the order they open: the longest run
 /// first, then the loaded depth.
 pub(super) fn fresh(leaf: &Leaf, opened: &[String], run: &BTreeMap<String, usize>) -> Vec<Fresh> {
-    let mut out: Vec<(Fresh, f64)> = Vec::new();
+    let mut out: Vec<(Fresh, Option<f64>)> = Vec::new();
     for (order, mark) in leaf.marks.iter().enumerate() {
         let Some(key) = leaf.keys.get(order) else {
             continue;
@@ -374,10 +374,7 @@ pub(super) fn fresh(leaf: &Leaf, opened: &[String], run: &BTreeMap<String, usize
         if opened.contains(key) {
             continue;
         }
-        let depth = carve_of(mark)
-            .get("$depth")
-            .and_then(Value::as_f64)
-            .unwrap_or(f64::INFINITY);
+        let depth = carve_of(mark).get("$depth").and_then(Value::as_f64);
         out.push((
             Fresh {
                 order,
@@ -390,7 +387,10 @@ pub(super) fn fresh(leaf: &Leaf, opened: &[String], run: &BTreeMap<String, usize
         let ra = run.get(&a.key).copied().unwrap_or(0);
         let rb = run.get(&b.key).copied().unwrap_or(0);
         rb.cmp(&ra)
-            .then(da.total_cmp(db))
+            .then_with(|| match (da, db) {
+                (Some(a), Some(b)) => a.total_cmp(b),
+                _ => std::cmp::Ordering::Equal,
+            })
             .then(a.order.cmp(&b.order))
     });
     out.into_iter().map(|(f, _)| f).collect()

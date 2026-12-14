@@ -448,6 +448,40 @@ fn a_mapping_entry_declares_a_host_node_and_mark() {
 }
 
 #[test]
+fn a_host_mark_without_depth_stays_outside_after_loading() {
+    let mapping = Mapping::from_json(&json!({
+        "marks": {"textStyle": {"as": "span", "class": "text-style", "attributes": ["color"]}}
+    }))
+    .expect("mapping");
+    let mut options = ProseMirrorOptions::default();
+    options.mapping = mapping;
+    let source = "note [*marked*]{.text-style color=#c00} end\n";
+    let loaded = render_with(&parse(source), &options).expect("render");
+    assert_eq!(
+        save_source(&pm_value(&loaded.doc), &options).expect("save"),
+        source
+    );
+    for variant in 0..1000 {
+        let marks = if variant % 2 == 0 {
+            json!([{"type": "textStyle", "attrs": {"color": "#c00"}}, {"type": "bold"}])
+        } else {
+            json!([{"type": "bold"}, {"type": "textStyle", "attrs": {"color": "#c00"}}])
+        };
+        let doc = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
+            {"type": "text", "text": format!("before{variant} ")},
+            {"type": "text", "text": format!("mark{variant}"), "marks": marks},
+            {"type": "text", "text": format!(" after{variant}")}
+        ]}]});
+        let first = save_source(&doc, &options).expect("first save");
+        let loaded = render_with(&parse(&first), &options).expect("load");
+        assert_eq!(
+            save_source(&pm_value(&loaded.doc), &options).expect("second save"),
+            first
+        );
+    }
+}
+
+#[test]
 fn a_malformed_mapping_entry_is_refused() {
     for mapping in [
         json!({"nodes": {"x": {"as": "p", "class": "x"}}}),
