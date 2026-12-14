@@ -1,22 +1,67 @@
 //! Keep generated labels in deleted fragments at their original document positions.
-use super::{Diff, Error, Tree, Value};
+use super::{Diff, Error, Tree};
+use crate::view::JsonTree;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
 /// Document-order admonition identities before fragment rendering resets them.
-pub(super) fn admonition_ranks(root: &Value) -> HashMap<usize, usize> {
+pub(super) fn admonition_ranks<T: JsonTree>(root: &T) -> HashMap<usize, usize> {
     let mut ranks = HashMap::new();
+    let mut rank = 0;
+    let placing = has_note_call(root);
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
-        if node["type"] == "admonition" {
-            let rank = ranks.len() + 1;
-            ranks.insert(std::ptr::from_ref(node) as usize, rank);
+        if node.field("title").and_then(T::items).is_some() {
+            if node.field("type").and_then(T::string) == Some("admonition") && !authored_name(node)
+            {
+                rank += 1;
+                ranks.insert(std::ptr::from_ref(node) as usize, rank);
+            } else if placing
+                && node.field("type").and_then(T::string) == Some("directive")
+                && node.field("kind").and_then(T::string) == Some("footnotes")
+            {
+                rank += 1;
+            }
         }
-        if let Some(children) = node["children"].as_array() {
+        if let Some(children) = node.field("children").and_then(T::items) {
             pending.extend(children.iter().rev());
         }
     }
     ranks
+}
+
+fn authored_name<T: JsonTree>(node: &T) -> bool {
+    node.field("attrs")
+        .and_then(|attrs| attrs.field("keyValues"))
+        .and_then(T::items)
+        .is_some_and(|entries| {
+            entries.iter().any(|entry| {
+                entry
+                    .items()
+                    .and_then(|pair| pair.first())
+                    .and_then(T::string)
+                    .is_some_and(|key| {
+                        key.eq_ignore_ascii_case("aria-label")
+                            || key.eq_ignore_ascii_case("aria-labelledby")
+                    })
+            })
+        })
+}
+
+fn has_note_call<T: JsonTree>(root: &T) -> bool {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if matches!(
+            node.field("type").and_then(T::string),
+            Some("footnote_ref" | "inline_footnote")
+        ) {
+            return true;
+        }
+        if let Some(children) = node.field("children").and_then(T::items) {
+            pending.extend(children);
+        }
+    }
+    false
 }
 
 pub(super) fn reconcile_if_needed(
@@ -31,11 +76,10 @@ pub(super) fn reconcile_if_needed(
     Ok(reconcile(&html, &old_html))
 }
 
-static LABEL: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r#"\saria-labelledby=(?:"([^"]*)"|'([^']*)')"#).expect("fixed label regex")
-});
-static TAG: LazyLock<regex::Regex> =
-    LazyLock::new(|| regex::Regex::new(r"</?[A-Za-z]").expect("fixed HTML tag regex"));
+static LABEL: LazyLock<Option<regex::Regex>> =
+    LazyLock::new(|| regex::Regex::new(r#"\saria-labelledby=(?:"([^"]*)"|'([^']*)')"#).ok());
+static TAG: LazyLock<Option<regex::Regex>> =
+    LazyLock::new(|| regex::Regex::new(r"</?[A-Za-z]").ok());
 
 fn tag_end(html: &str, start: usize) -> Option<usize> {
     let mut quote = None;
@@ -83,10 +127,13 @@ pub(super) fn map_live_tags(html: &str, mut visit: impl FnMut(&str) -> String) -
 }
 
 fn map_old_tags(html: &str, mut visit: impl FnMut(&str) -> String) -> String {
+    let Some(tag_pattern) = TAG.as_ref() else {
+        return html.to_string();
+    };
     let mut out = String::new();
     let mut last = 0;
     let mut inserted = Vec::new();
-    for found in TAG.find_iter(html) {
+    for found in tag_pattern.find_iter(html) {
         if found.start() < last {
             continue;
         }
@@ -116,7 +163,10 @@ fn map_old_tags(html: &str, mut visit: impl FnMut(&str) -> String) -> String {
 /// The old-side labels are in the same order as the before render. A profile
 /// that removes a label changes the count, in which case the fragment is kept.
 pub(super) fn reconcile(html: &str, canonical: &str) -> String {
-    let expected: Vec<String> = LABEL
+    let Some(label_pattern) = LABEL.as_ref() else {
+        return html.to_string();
+    };
+    let expected: Vec<String> = label_pattern
         .captures_iter(canonical)
         .map(|caps| {
             caps.get(1)
@@ -127,7 +177,7 @@ pub(super) fn reconcile(html: &str, canonical: &str) -> String {
         .collect();
     let mut actual = 0;
     map_old_tags(html, |tag| {
-        actual += LABEL.captures_iter(tag).count();
+        actual += label_pattern.captures_iter(tag).count();
         tag.to_string()
     });
     if actual != expected.len() {
@@ -135,7 +185,7 @@ pub(super) fn reconcile(html: &str, canonical: &str) -> String {
     }
     let mut at = 0;
     map_old_tags(html, |tag| {
-        LABEL
+        label_pattern
             .replace_all(tag, |caps: &regex::Captures<'_>| {
                 let quote = if caps.get(1).is_some() { '"' } else { '\'' };
                 let value = &expected[at];

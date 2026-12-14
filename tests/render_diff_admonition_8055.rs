@@ -45,3 +45,25 @@ fn surviving_admonition_with_shifted_id_is_replaced() {
     assert!(html.contains("<del class=\"carve-diff\">\n  <aside class=\"admonition note\" aria-labelledby=\"adm-2\">"), "{html}");
     assert!(html.contains("<ins class=\"carve-diff\">\n  <aside class=\"admonition note\" aria-labelledby=\"adm-1\">"), "{html}");
 }
+
+#[test]
+fn admonitions_without_generated_names_do_not_shift_later_ids() {
+    for prefix in [
+        "::: note\nA.\n:::\n\n",
+        "{aria-labelledby=manual}\n::: note \"A\"\nA.\n:::\n\n",
+    ] {
+        let before = api::parse(
+            &format!("{prefix}::: note \"B\"\nB.\n:::\n"),
+            &ParseOptions::default(),
+        )
+        .unwrap();
+        let after = api::parse("::: note \"B\"\nB.\n:::\n", &ParseOptions::default()).unwrap();
+        let html = api::render_diff(&before, &after, &RenderOptions::default()).unwrap();
+        assert_eq!(
+            html.matches("<ins class=\"carve-diff\">").count(),
+            0,
+            "{html}"
+        );
+        assert!(html.contains("aria-labelledby=\"adm-1\""), "{html}");
+    }
+}

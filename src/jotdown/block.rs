@@ -808,7 +808,14 @@ impl<'s> TreeParser<'s> {
                 {
                     whitespace.min(attribute_indent.unwrap_or(outer_width))
                 }
-                Kind::ListItem { ty: Task(..), .. } => whitespace.min(outer_width),
+                Kind::ListItem { ty: Task(..), .. }
+                    if matches!(IdentifiedBlock::new(src).kind, Kind::Heading { .. }) =>
+                {
+                    whitespace.min(outer_width)
+                }
+                Kind::ListItem { ty: Task(..), indent, .. } => {
+                    whitespace.min(indent.saturating_add(2))
+                }
                 Kind::ListItem { .. }
                     if whitespace <= outer_width
                         && matches!(IdentifiedBlock::new(src).kind, Kind::Atom(Attributes)) =>
