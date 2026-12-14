@@ -7,7 +7,7 @@ use super::super::gfm::TitleLink;
 
 /// Keep an invalid title opener as Markdown text even when another line enables directives.
 pub(super) fn escape_invalid_titles(input: &str) -> Option<String> {
-    if !input.contains(":::") || !input.contains('\\') {
+    if !input.contains(":::") {
         return None;
     }
     let candidates: Vec<_> = input.lines().map(invalid_title_offset).collect();
@@ -56,7 +56,28 @@ fn invalid_title_offset(line: &str) -> Option<usize> {
     let info = content.strip_prefix(":::")?.trim_start_matches(':');
     let head = info.split_once('{').map_or(info, |(head, _)| head);
     let (name, _) = head.split_once('[')?;
-    (valid_name(name.trim()) && escape_breaks_title(head)).then_some(line.len() - content.len())
+    (valid_name(name.trim()) && (escape_breaks_title(head) || !balanced_title(head)))
+        .then_some(line.len() - content.len())
+}
+
+fn balanced_title(head: &str) -> bool {
+    let Some((_, title)) = head.split_once('[') else {
+        return true;
+    };
+    let mut depth = 0usize;
+    let bytes = title.as_bytes();
+    for (at, &byte) in bytes.iter().enumerate() {
+        if backslashes_before(bytes, at) % 2 == 1 {
+            continue;
+        }
+        match byte {
+            b'[' => depth += 1,
+            b']' if depth == 0 => return title[at + 1..].trim().is_empty(),
+            b']' => depth -= 1,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// An escaped bracket does not nest, so the title can close before comrak's bracket count says.
@@ -374,11 +395,7 @@ fn opening_tag(
     }
     html.push('>');
     if let Some(title) = title {
-        html.push_str(if admonition {
-            "<p class=\"admonition-title\">"
-        } else {
-            "<p class=\"div-label\">"
-        });
+        html.push_str("<p class=\"admonition-title\">");
         html.push_str(&title_html(title, notes, links, raw_info));
         html.push_str("</p>");
     }

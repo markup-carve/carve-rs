@@ -67,6 +67,7 @@ mod djot_import_word_attributes_7055;
 mod djot_indented_attribute_5330;
 mod djot_invalid_div_5147;
 mod djot_invalid_raw_format_5148;
+mod djot_key_message_5960;
 mod djot_lazy_after_attributes_7398;
 mod djot_lazy_quoted_fence_5737;
 mod djot_list_column_7836_7816;
