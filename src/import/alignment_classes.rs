@@ -121,25 +121,23 @@ fn declarations(style: &str) -> Vec<Declaration> {
     style
         .split(';')
         .filter_map(|part| {
-            let text = part.trim_matches(|c: char| c.is_ascii_whitespace());
+            let text = part.trim_matches(css_space);
             if text.is_empty() {
                 return None;
             }
             let (name, raw) = text.split_once(':').unwrap_or(("", ""));
-            let raw = raw.trim_matches(|c: char| c.is_ascii_whitespace());
+            let raw = raw.trim_matches(css_space);
             let lower = raw.to_ascii_lowercase();
-            let mark = lower.rfind('!').filter(|&at| {
-                lower[at + 1..].trim_matches(|c: char| c.is_ascii_whitespace()) == "important"
-            });
+            let mark = lower
+                .rfind('!')
+                .filter(|&at| lower[at + 1..].trim_matches(css_space) == "important");
             let value = raw
                 .get(..mark.unwrap_or(raw.len()))
                 .unwrap_or(raw)
-                .trim_matches(|c: char| c.is_ascii_whitespace())
+                .trim_matches(css_space)
                 .to_ascii_lowercase();
             Some(Declaration {
-                name: name
-                    .trim_matches(|c: char| c.is_ascii_whitespace())
-                    .to_ascii_lowercase(),
+                name: name.trim_matches(css_space).to_ascii_lowercase(),
                 value,
                 important: mark.is_some(),
                 text: text.to_string(),
@@ -153,4 +151,8 @@ fn valid_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn css_space(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\x0c' | '\r' | ' ')
 }
