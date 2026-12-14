@@ -135,6 +135,17 @@ struct Scanner<'r, 'e, 'a> {
 /// the notes in which a caret pair opens nothing (C2-I-089).
 const MAX_PASSES: usize = 8;
 
+fn note_group_read(pass: &PassNotes, capped_image: bool) -> bool {
+    capped_image && (!pass.caret_closed.is_empty() || !pass.closed.is_empty())
+}
+
+fn note_modes(pass: &PassNotes, capped_image: bool) -> (bool, bool) {
+    let group = note_group_read(pass, capped_image);
+    let ordered = group
+        || capped_image && pass.caret_unclosed.len() + pass.unclosed.len() == MAX_PASSES / 2;
+    (group, ordered)
+}
+
 /// Runs the scan over one content. A `%%` inside an open image is alt source
 /// only when that image forms, so a scan that met one runs again with the
 /// images that formed, until that set stops narrowing (C2-I-024, C2-I-074).
@@ -154,9 +165,8 @@ pub fn scan<'a>(
         scan_pass(c, env, toks, bufs, known, None, &notes);
     // An ordered retry may take one pass per note plus an image pass. Keep
     // the bulk reading when that cannot settle within the pass bound.
-    let ordered = capped_image
-        && pass.caret_unclosed.len() + pass.unclosed.len() == MAX_PASSES / 2;
-    let mut notes_moved = notes.narrow(pass, ordered);
+    let (group, ordered) = note_modes(&pass, capped_image);
+    let mut notes_moved = notes.narrow(pass, ordered, group, !pct);
     if !pct && !notes_moved {
         return out;
     }
@@ -184,7 +194,7 @@ pub fn scan<'a>(
             && pass.failed.len() > 1
             && pass.closed.is_empty()
             && pass.caret_closed.is_empty();
-        notes_moved = notes.narrow(pass, ordered);
+        notes_moved = notes.narrow(pass, ordered, group, !images_moved);
         if failed_batch {
             notes.release_inner_retries();
         }
@@ -899,6 +909,9 @@ impl<'a> Scanner<'_, '_, 'a> {
     /// C2-I-089: `^[`; a tie-break opener is text, both characters.
     fn note_open(&mut self, i: usize) -> bool {
         if self.caret_demoted(i) {
+            if self.notes.candidates.contains_key(&i) {
+                self.pass_notes.swallowed.push(i);
+            }
             return false;
         }
         if let Some(&end) = self.notes.tie.get(&i) {
@@ -966,10 +979,7 @@ impl<'a> Scanner<'_, '_, 'a> {
         let delim_base = self.open_delims.len();
         let probes = (kind == BKind::Plain && self.demoting_open > 0)
             .then(|| v0.wrapping_sub(1))
-            .filter(|&at| {
-                self.at(at) == Some(b'^')
-                    && (self.notes.demote.contains_key(&at) || self.notes.closed.contains_key(&at))
-            });
+            .filter(|&at| self.at(at) == Some(b'^') && self.notes.probes(at));
         if self.own.on {
             self.own.open();
             // Only swallowed notes stand between it and the demoting note,
@@ -997,7 +1007,10 @@ impl<'a> Scanner<'_, '_, 'a> {
             return true;
         }
         let tok = self.push(v0, v1, K::Pending);
-        let demotes = kind == BKind::Footnote && self.notes.demote.contains_key(&v0);
+        let demotes = kind == BKind::Footnote && self.notes.demotes(v0);
+        if kind == BKind::Footnote {
+            self.pass_notes.read.insert(v0, None);
+        }
         if demotes && self.demoting_open == 0 {
             self.own.start(open, self.env.depth_cap);
         }
@@ -1042,6 +1055,7 @@ impl<'a> Scanner<'_, '_, 'a> {
         }
         let consumed = match top.kind.clone() {
             BKind::Footnote => {
+                self.pass_notes.read.insert(top.start, Some(i + 1));
                 if self.carets > top.carets {
                     self.pass_notes.caret_closed.push((top.start, i + 1));
                 } else {
