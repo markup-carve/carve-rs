@@ -113,9 +113,14 @@ impl Diagnostic {
         file: Option<&str>,
     ) -> Self {
         let values: Vec<(&str, &str)> = f.values.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let line_start = src.text().get(..f.start).and_then(|before| before.rfind('\n')).map_or(0, |at| at + 1);
+        let opener = src.text().get(line_start..f.start).unwrap_or("");
+        let suffix = src.text().get(f.start..f.end).unwrap_or("");
+        let message = if f.code == "fence-title-syntax" && opener.contains("```")
+            && crate::fence_line_options::LineOptions::parse(suffix.trim()).is_some() { 7 } else { f.message };
         Self::nth(
             f.code,
-            f.message,
+            message,
             &values,
             file,
             Some(src.pos(f.start, f.end)),
