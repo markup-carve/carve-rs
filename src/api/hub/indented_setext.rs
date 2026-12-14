@@ -45,11 +45,33 @@ fn thematic_hyphens(line: &str) -> bool {
     text.len() >= 3 && text.bytes().all(|byte| byte == b'-')
 }
 
+fn literal_lines(input: &str) -> Vec<bool> {
+    use comrak::nodes::NodeValue;
+    let arena = comrak::Arena::new();
+    let root = comrak::parse_document(&arena, input, &comrak::Options::default());
+    let mut literal = vec![false; input.lines().count()];
+    for node in root.descendants() {
+        let data = node.data.borrow();
+        if matches!(
+            data.value,
+            NodeValue::CodeBlock(_) | NodeValue::HtmlBlock(_)
+        ) {
+            for line in data.sourcepos.start.line..=data.sourcepos.end.line {
+                if let Some(slot) = literal.get_mut(line.saturating_sub(1)) {
+                    *slot = true;
+                }
+            }
+        }
+    }
+    literal
+}
+
 pub(super) fn rewrite(input: &str) -> Option<Rewritten> {
     if !input.contains("]:") || !input.contains("---") {
         return None;
     }
     let lines: Vec<_> = input.split_inclusive('\n').collect();
+    let literal = literal_lines(input);
     let mut output = String::with_capacity(input.len());
     let mut mapped = Vec::with_capacity(lines.len());
     let mut definition = false;
@@ -66,8 +88,12 @@ pub(super) fn rewrite(input: &str) -> Option<Rewritten> {
         }
         output.push_str(line);
         mapped.push(index + 1);
-        definition |= line.contains("]:");
-        if definition && thematic_hyphens(line) && indent(next) >= 4 {
+        definition |= !literal.get(index).copied().unwrap_or_default() && line.contains("]:");
+        if definition
+            && !literal.get(index).copied().unwrap_or_default()
+            && thematic_hyphens(line)
+            && indent(next) >= 4
+        {
             output.push_str(quote_content(next).0);
             output.push('\n');
             mapped.push(index + 1);

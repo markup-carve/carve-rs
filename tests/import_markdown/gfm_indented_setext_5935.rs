@@ -55,3 +55,12 @@ fn quoted_indented_runs_keep_their_container_and_boundaries() {
         assert_eq!(result.source, expected);
     }
 }
+
+#[test]
+fn literal_fences_do_not_receive_parser_boundaries() {
+    let input = "```\n[x]: /u\n---\n    ---\nfoo\n===\n```\n";
+    let result = Carve::new()
+        .import_document(input, &ImportOptions::new(ImportFormat::Gfm))
+        .unwrap();
+    assert_eq!(result.source, input);
+}
