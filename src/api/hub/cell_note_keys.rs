@@ -5,7 +5,7 @@
 
 use comrak::nodes::{AstNode, NodeValue};
 use regex::Regex;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 /// Two UTF-8 bytes each, the length of `\|`; the first one the input lacks.
@@ -15,6 +15,54 @@ static CELL_NOTE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"\[\^([^\]\n]*\\\|[^\]\n]*)\]").ok());
 static BARE_NOTE: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"\[\^([^\]\n]*\|[^\]\n]*)\]").ok());
+static PREFIX_NOTE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"\[\^([^\]\n]*?)(\\?\|[^\]\n]*)\](:?)").ok());
+
+/// Comrak rejects some GFM labels before the table reader can pair them.
+/// Spell non-ASCII and whitespace prefix scalars as encoded label bytes in
+/// definitions and escaped-pipe references, retaining a literal encoded key.
+pub(super) fn encode_prefixes(input: &str) -> Option<String> {
+    let pattern = PREFIX_NOTE.as_ref()?;
+    let mut out = String::with_capacity(input.len());
+    let mut from = 0;
+    let mut changed = false;
+    for found in pattern.captures_iter(input) {
+        let (Some(whole), Some(prefix), Some(pipe), Some(colon)) =
+            (found.get(0), found.get(1), found.get(2), found.get(3))
+        else {
+            continue;
+        };
+        if !pipe.as_str().starts_with("\\|") && colon.as_str() != ":" {
+            continue;
+        }
+        if !prefix
+            .as_str()
+            .chars()
+            .any(|ch| !ch.is_ascii() || ch.is_whitespace())
+        {
+            continue;
+        }
+        out.push_str(input.get(from..whole.start()).unwrap_or_default());
+        out.push_str("[^");
+        for ch in prefix.as_str().chars() {
+            if !ch.is_ascii() || ch.is_whitespace() {
+                super::destinations::percent_encode(&mut out, ch);
+            } else {
+                out.push(ch);
+            }
+        }
+        out.push_str(pipe.as_str());
+        out.push(']');
+        out.push_str(colon.as_str());
+        from = whole.end();
+        changed = true;
+    }
+    if !changed {
+        return None;
+    }
+    out.push_str(input.get(from..).unwrap_or_default());
+    Some(out)
+}
 
 /// Byte ranges of the input.
 type Ranges = Vec<(usize, usize)>;
@@ -96,7 +144,7 @@ fn read(input: &str, options: &comrak::Options<'_>) -> (Ranges, Ranges) {
 pub(super) fn rewrite(
     input: &str,
     options: &comrak::Options<'_>,
-) -> Option<(String, char, HashSet<String>)> {
+) -> Option<(String, char, HashSet<String>, HashMap<String, String>)> {
     if !options.extension.footnotes || !input.contains("[^") || !input.contains("\\|") {
         return None;
     }
@@ -110,8 +158,27 @@ pub(super) fn rewrite(
             let prefix = label.split_once("\\|")?.0;
             (prefix
                 .chars()
-                .any(|ch| !ch.is_ascii() || ch.is_whitespace()))
+                .any(|ch| !ch.is_ascii() || ch.is_whitespace())
+                || prefix.contains('%'))
             .then(|| crate::api::gfm::label_key(label))
+        })
+        .collect();
+    let literal_labels = defs
+        .iter()
+        .filter_map(|&(start, end)| {
+            let label = input.get(start..end)?;
+            if label.contains("\\|") || !label.contains('%') || label.is_ascii() {
+                return None;
+            }
+            let mut id = String::new();
+            for ch in label.chars() {
+                if ch.is_ascii() {
+                    id.push(ch);
+                } else {
+                    super::destinations::percent_encode(&mut id, ch);
+                }
+            }
+            Some((id, label.to_owned()))
         })
         .collect();
     let mut ranges = Vec::new();
@@ -126,7 +193,12 @@ pub(super) fn rewrite(
     add_bare_references(input, &defs, &mut ranges);
     ranges.sort_unstable();
     ranges.dedup();
-    Some((swapped(input, &ranges, key), key, encoded_labels))
+    Some((
+        swapped(input, &ranges, key),
+        key,
+        encoded_labels,
+        literal_labels,
+    ))
 }
 
 fn add_bare_references(input: &str, defs: &Ranges, ranges: &mut Ranges) {
@@ -186,7 +258,15 @@ fn cell_ranges(
         // their HTML ids otherwise collapse to the same key.
         if let Some(&bare) = defs.iter().find(|d| key_of(d) == decoded) {
             let encoded = crate::api::gfm::label_key(&decoded.replace('|', "%7C"));
-            if defs.iter().any(|d| key_of(d) == encoded) {
+            let alternate = decoded.split_once('|').map(|(prefix, suffix)| {
+                crate::api::gfm::label_key(&format!(
+                    "{}%7C{suffix}",
+                    crate::api::gfm::percent_decode(prefix)
+                ))
+            });
+            if defs.iter().any(|d| {
+                key_of(d) == encoded || alternate.as_ref().is_some_and(|key| key_of(d) == *key)
+            }) {
                 ranges.push((start + raw.start(), start + raw.end()));
                 ranges.push(bare);
             }

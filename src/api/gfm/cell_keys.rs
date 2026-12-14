@@ -40,8 +40,10 @@ impl<'s> CellKeys<'s> {
     /// That key, or next to it a key that decodes to a pipe, which a cell can
     /// only spell escaped (carve-js `withTableMedia`).
     pub(super) fn inline(&self, raw: &str) -> bool {
-        self.escaped_key(raw)
+        (raw.starts_with("[^") && raw.to_ascii_lowercase().contains("%7c"))
+            || self.escaped_key(raw)
             || self.escaped
-                && authored_reference(raw).is_some_and(|(key, _)| decoded(key).contains('|'))
+                && authored_reference(raw)
+                    .is_some_and(|(key, _)| super::percent_decode(&decoded(key)).contains('|'))
     }
 }

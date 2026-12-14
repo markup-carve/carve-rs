@@ -99,7 +99,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
             arena: &arena,
             root,
             read,
-            input,
+            input: if reread.prefixes_changed { read } else { input },
             options: &options,
             gfm,
             reread: &reread,

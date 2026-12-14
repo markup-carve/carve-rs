@@ -16,13 +16,15 @@ pub(super) struct Reread<'a> {
     bracket: Option<char>,
     cell_notes: bool,
     encoded_cell_labels: std::collections::HashSet<String>,
+    literal_cell_labels: std::collections::HashMap<String, String>,
+    pub(super) prefixes_changed: bool,
 }
 
 impl Reread<'_> {
     /// Keep a pipe that was escaped in a GFM table label distinct from the
     /// percent-encoded spelling when the HTML bridge reads the note back.
     pub(super) fn cell_note_carriers(&self, html: &str) -> String {
-        if !self.cell_notes || !html.contains("%5C%7C") {
+        if !self.cell_notes {
             return html.to_owned();
         }
         let mut out = String::with_capacity(html.len());
@@ -42,20 +44,27 @@ impl Reread<'_> {
             if let Some(id) = tag
                 .strip_prefix("<li id=\"fn-")
                 .and_then(|s| s.strip_suffix('"'))
-                && id.contains("%5C%7C")
             {
-                let decoded = crate::api::gfm::percent_decode(id);
-                let key = if self
-                    .encoded_cell_labels
-                    .contains(&crate::api::gfm::label_key(&decoded))
-                {
-                    id.replace("%5C%7C", "%7C")
+                let key = if id.contains("%5C%7C") {
+                    let decoded = crate::api::gfm::percent_decode(id);
+                    Some(
+                        if self
+                            .encoded_cell_labels
+                            .contains(&crate::api::gfm::label_key(&decoded))
+                        {
+                            decoded.replace("\\|", "%7C")
+                        } else {
+                            decoded
+                        },
+                    )
                 } else {
-                    decoded
+                    self.literal_cell_labels.get(id).cloned()
                 };
-                out.push_str(" data-carve-footnote-label=\"");
-                out.push_str(&super::escape(&key));
-                out.push('"');
+                if let Some(key) = key {
+                    out.push_str(" data-carve-footnote-label=\"");
+                    out.push_str(&super::escape(&key));
+                    out.push('"');
+                }
             }
             rest = &tail[end + 1..];
         }
@@ -104,6 +113,11 @@ pub(super) fn read_document<'a>(
     marker: &str,
     gfm: bool,
 ) -> Reread<'a> {
+    let prefixes = gfm
+        .then(|| cell_note_keys::encode_prefixes(input))
+        .flatten();
+    let prefixes_changed = prefixes.is_some();
+    let input = prefixes.as_deref().unwrap_or(input);
     let brackets = gfm.then(|| escaped_note_brackets::rewrite(input)).flatten();
     let input = brackets.as_ref().map_or(input, |(text, _)| text.as_str());
     let cell_notes = gfm
@@ -111,7 +125,7 @@ pub(super) fn read_document<'a>(
         .flatten();
     let input = cell_notes
         .as_ref()
-        .map_or(input, |(text, _, _)| text.as_str());
+        .map_or(input, |(text, _, _, _)| text.as_str());
     let isolate = options
         .extension
         .autolink
@@ -178,15 +192,18 @@ pub(super) fn read_document<'a>(
         .or(tilde)
         .or(same_note)
         .or_else(|| pipes.map(|(text, _)| text))
-        .or_else(|| brackets.as_ref().map(|(text, _)| text.clone()));
+        .or_else(|| brackets.as_ref().map(|(text, _)| text.clone()))
+        .or(prefixes);
     if let Some((_, key)) = isolate {
         reread::isolate::settle(root, key);
         text = text.map(|text| reread::isolate::restored(&text, key));
     }
     let has_cell_notes = cell_notes.is_some();
     let mut encoded_cell_labels = std::collections::HashSet::new();
-    if let Some((_, key, labels)) = cell_notes {
+    let mut literal_cell_labels = std::collections::HashMap::new();
+    if let Some((_, key, labels, literals)) = cell_notes {
         encoded_cell_labels = labels;
+        literal_cell_labels = literals;
         cell_note_keys::settle(root, key);
         text = text.map(|text| text.replace(key, "\\|"));
     }
@@ -203,6 +220,8 @@ pub(super) fn read_document<'a>(
         bracket,
         cell_notes: has_cell_notes,
         encoded_cell_labels,
+        literal_cell_labels,
+        prefixes_changed,
     }
 }
 
