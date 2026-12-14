@@ -71,6 +71,12 @@ pub(super) fn rewrite(input: &str) -> Option<Rewritten> {
         return None;
     }
     let lines: Vec<_> = input.split_inclusive('\n').collect();
+    if !lines
+        .windows(2)
+        .any(|pair| thematic_hyphens(pair[0]) && indent(pair[1]) >= 4)
+    {
+        return None;
+    }
     let literal = literal_lines(input);
     let mut output = String::with_capacity(input.len());
     let mut mapped = Vec::with_capacity(lines.len());
