@@ -61,3 +61,19 @@ fn css_importance_and_special_div_paths() {
         "align-center"
     );
 }
+
+#[test]
+fn default_line_block_style_is_unchanged() {
+    let html =
+        "<div class='line-block' data-carve-line-block style='text-align: left;'><p>x</p></div>";
+    let default = json!({"call":"importDocument","from":"html","source":html});
+    let response: Value = serde_json::from_str(&api::json::call(&default.to_string())).unwrap();
+    let empty_map = imported(html, json!({}));
+    assert_eq!(empty_map["ok"]["source"], response["ok"]["source"]);
+    assert!(
+        response["ok"]["source"]
+            .as_str()
+            .unwrap()
+            .contains("style=")
+    );
+}

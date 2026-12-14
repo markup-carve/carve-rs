@@ -996,9 +996,12 @@ impl Cx {
         self.line_ends = LineEnds::Keep;
         let mut m = node(NodeKind::LineBlock);
         m.insert("children".into(), Value::Array(lines));
-        self.attrs(id, &[], true)
-            .without_classes(&["line-block"])
-            .apply(&mut m);
+        let attrs = if self.alignment_classes.is_empty() {
+            self.plain_attrs(id)
+        } else {
+            self.attrs(id, &[], true)
+        };
+        attrs.without_classes(&["line-block"]).apply(&mut m);
         Value::Object(m)
     }
 
