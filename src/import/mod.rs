@@ -3,6 +3,7 @@
 
 mod adapter;
 mod alignment_classes;
+mod paste;
 pub use alignment_classes::AlignmentClasses;
 mod align;
 mod alt;
@@ -339,7 +340,11 @@ pub(crate) fn import_html(
         input,
         parse_html(input)?,
         raw_html,
-        note_pass,
+        if note_pass {
+            crate::api::ImportAdapter::Word
+        } else {
+            crate::api::ImportAdapter::Generic
+        },
         false,
         Edges::Html,
         BuildOptions {
@@ -543,7 +548,7 @@ pub(crate) fn build(
     input: &str,
     parsed: ParseResult,
     raw_html: bool,
-    note_pass: bool,
+    adapter: crate::api::ImportAdapter,
     list_table: bool,
     edges: Edges,
     options: BuildOptions<'_>,
@@ -559,7 +564,8 @@ pub(crate) fn build(
         copy_budget,
         ..
     } = parsed;
-    if note_pass {
+    paste::normalize(&mut dom, adapter, raw_html);
+    if adapter.runs_note_pass() {
         adapter::note_pass(&mut dom);
     }
     let mut cx = Cx::new(dom, raw_html);
