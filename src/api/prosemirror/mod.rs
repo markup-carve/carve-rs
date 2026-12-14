@@ -289,6 +289,7 @@ impl Mapping {
             for (name, entry) in entries {
                 match entry {
                     MappingEntry::Declared(d) => {
+                        reject_reserved_mark_attr(kind, name, &d.attributes)?;
                         if (kind == "marks" && d.position != Placement::Inline)
                             || d.class.is_empty()
                             || d.attributes
@@ -332,6 +333,19 @@ fn entry_error(kind: &str, name: &str) -> Error {
 fn mapping_error(kind: &str, name: &str, message: impl Into<String>) -> Error {
     let name = name.replace('~', "~0").replace('/', "~1");
     Error::prosemirror_mapping(format!("/{kind}/{name}"), message)
+}
+
+fn reject_reserved_mark_attr(kind: &str, name: &str, attributes: &[String]) -> Result<(), Error> {
+    if kind == "marks" && attributes.iter().any(|attribute| attribute == "carve") {
+        return Err(mapping_error(
+            kind,
+            name,
+            format!(
+                "mapping: the mark \"{name}\" cannot keep the attribute \"carve\": it is reserved for source metadata"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn declared_entry(kind: &str, name: &str, entry: &Value) -> Result<MappingEntry, Error> {
@@ -383,6 +397,7 @@ fn declared_entry(kind: &str, name: &str, entry: &Value) -> Result<MappingEntry,
             Some(ignored_attributes),
             Some(content),
         ) if !class.is_empty() && !attributes.iter().any(|a| ignored_attributes.contains(a)) => {
+            reject_reserved_mark_attr(kind, name, &attributes)?;
             Ok(MappingEntry::Declared(Declared {
                 position,
                 class: class.to_string(),

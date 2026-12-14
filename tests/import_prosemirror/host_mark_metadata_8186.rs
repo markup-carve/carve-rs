@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use carve::api::ast;
 use carve::api::prosemirror::{
-    Callback, FromTree, Mapping, PmNode, ProseMirrorOptions, ToTree, from_prosemirror,
-    to_prosemirror,
+    Callback, Declared, FromTree, Mapping, Placement, PmNode, ProseMirrorOptions, ToTree,
+    from_prosemirror, to_prosemirror,
 };
 use carve::api::{self, EncodeOptions, ParseOptions, WriteOptions};
 use serde_json::{Value, json};
@@ -139,6 +139,103 @@ fn callback_host_marks_receive_metadata_without_an_opt_in() {
 }
 
 #[test]
+fn a_mark_mapping_cannot_claim_the_reserved_carve_attribute() {
+    let json_mapping = json!({"marks": {"textStyle": {
+        "as": "span", "class": "text-style", "attributes": ["carve"]
+    }}});
+    let error = Mapping::from_json(&json_mapping).expect_err("reserved metadata attribute");
+    assert!(
+        error
+            .to_string()
+            .contains("attribute \"carve\": it is reserved for source metadata")
+    );
+
+    let mut entry = Declared::new(Placement::Inline, "text-style");
+    entry.attributes.push("carve".into());
+    let mut mapping = Mapping::default();
+    mapping.marks.push(("textStyle".into(), entry.into()));
+    assert!(mapping.check().is_err());
+}
+
+#[test]
+fn callback_mark_cannot_replace_scalar_carve_attribute() {
+    let to_tree: ToTree = Arc::new(|_, _| Ok(ast::Node::Span(Box::default())));
+    let from_tree: FromTree = Arc::new(|node, _| {
+        if !matches!(node, ast::Node::Span(_)) {
+            return Ok(None);
+        }
+        let mut mark = PmNode::new("textStyle");
+        mark.attrs = Some([("carve".into(), json!("foo"))].into());
+        Ok(Some(mark))
+    });
+    let mut options = ProseMirrorOptions::default();
+    options
+        .mapping
+        .marks
+        .push(("textStyle".into(), Callback::new(to_tree, from_tree).into()));
+    let tree = api::parse("[x]{.text-style}\n", &ParseOptions::default()).expect("parse");
+    let error = to_prosemirror(&tree, &options).expect_err("scalar carve must be rejected");
+    assert!(
+        error
+            .to_string()
+            .contains("the mark \"textStyle\" cannot use a scalar \"carve\" attribute")
+    );
+}
+
+#[test]
+fn loaded_mark_identity_uses_only_saved_editor_attributes() {
+    let mut options = options();
+    if let carve::api::prosemirror::MappingEntry::Declared(entry) = &mut options.mapping.marks[0].1
+    {
+        entry.ignored_attributes.push("displayColor".into());
+    }
+    let host = json!({"type":"doc","content":[{"type":"paragraph","content":[
+        {"type":"text","text":"a","marks":[{"type":"textStyle","attrs":{
+            "color":"red","displayColor":"red","carve":{"$id":1,"$depth":0}}}]},
+        {"type":"text","text":"b","marks":[{"type":"textStyle","attrs":{
+            "color":"red","displayColor":"blue","carve":{"$id":1,"$depth":0}}}]}
+    ]}]});
+    assert_eq!(source(&host, &options), "[ab]{.text-style color=red}\n");
+
+    let link = json!({"type":"doc","content":[{"type":"paragraph","content":[
+        {"type":"text","text":"a","marks":[{"type":"link","attrs":{
+            "href":"https://a.example","target":"_blank","carve":{"$id":1,"$depth":0}}}]},
+        {"type":"text","text":"b","marks":[{"type":"link","attrs":{
+            "href":"https://a.example","target":"_self","rel":"noreferrer",
+            "carve":{"$id":1,"$depth":0}}}]}
+    ]}]});
+    assert_eq!(source(&link, &options), "[ab](https://a.example)\n");
+
+    let normalized = json!({"type":"doc","content":[{"type":"paragraph","content":[
+        {"type":"text","text":"a","marks":[{"type":"textStyle","attrs":{
+            "color":1,"carve":{"$id":1,"$depth":0}}}]},
+        {"type":"text","text":"b","marks":[{"type":"textStyle","attrs":{
+            "color":"1","displayColor":null,"carve":{"$id":1,"$depth":0}}}]}
+    ]}]});
+    assert_eq!(source(&normalized, &options), "[ab]{.text-style color=1}\n");
+}
+
+#[test]
+fn callback_ignored_attributes_do_not_split_a_loaded_span() {
+    let to_tree: ToTree = Arc::new(|_, _| Ok(ast::Node::Span(Box::default())));
+    let from_tree: FromTree = Arc::new(|_, _| Ok(None));
+    let mut callback = Callback::new(to_tree, from_tree);
+    callback.ignored_attributes.push("displayColor".into());
+    let mut options = ProseMirrorOptions::default();
+    options
+        .mapping
+        .marks
+        .push(("textStyle".into(), callback.into()));
+    let doc = json!({"type":"doc","content":[{"type":"paragraph","content":[
+        {"type":"text","text":"a","marks":[{"type":"textStyle","attrs":{
+            "displayColor":"red","carve":{"$id":1,"$depth":0}}}]},
+        {"type":"text","text":"b","marks":[{"type":"textStyle","attrs":{
+            "displayColor":"blue","carve":{"$id":1,"$depth":0}}}]}
+    ]}]});
+    assert_eq!(source(&doc, &options), "[ab]{}\n");
+}
+
+#[test]
 fn legacy_host_depth_and_partial_edits_follow_the_ruled_contract() {
     let options = options();
     let old = json!({"type":"doc","content":[{"type":"paragraph","content":[
@@ -148,6 +245,16 @@ fn legacy_host_depth_and_partial_edits_follow_the_ruled_contract() {
         ]}
     ]}]});
     assert_eq!(source(&old, &options), "[*x*]{.text-style color=red}\n");
+    let float_depth = json!({"type":"doc","content":[{"type":"paragraph","content":[
+        {"type":"text","text":"x","marks":[
+            {"type":"textStyle","attrs":{"color":"red"}},
+            {"type":"bold","attrs":{"carve":{"$id":1,"$depth":0.0}}}
+        ]}
+    ]}]});
+    assert_eq!(
+        source(&float_depth, &options),
+        "*[x]{.text-style color=red}*\n"
+    );
     let edited = json!({"type":"doc","content":[{"type":"paragraph","content":[
         {"type":"text","text":"a","marks":[{"type":"link","attrs":{
             "href":"https://a.example","carve":{"$id":1,"$depth":0}}}]},

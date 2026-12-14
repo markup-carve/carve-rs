@@ -669,7 +669,10 @@ impl Saver {
                     marks.push(mark);
                 }
             }
-            let keys = marks.iter().map(mark_key).collect();
+            let keys = marks
+                .iter()
+                .map(|mark| mark_key(mark, &self.mapping))
+                .collect();
             leaves.push(Leaf {
                 pm: pm.clone(),
                 pointer,

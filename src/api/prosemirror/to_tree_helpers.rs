@@ -3,6 +3,7 @@
 use super::Error;
 use super::IgnoredAttribute;
 use super::Mapping;
+use super::MappingEntry;
 use super::kit::{
     self, array, attrs_of, carve_of, clean, str_of, tree_fields, type_of, typed, with,
 };
@@ -354,7 +355,7 @@ pub(super) fn table_sections(sections: &[Node], rows_of: Vec<Vec<Node>>) -> Vec<
 
 /// A mark's identity: the loaded node it came from, or for a mark the editor
 /// added, its type and attributes.
-pub(super) fn mark_key(mark: &Node) -> String {
+pub(super) fn mark_key(mark: &Node, mapping: &Mapping) -> String {
     let attrs = mark.get("attrs").and_then(|value| value.as_object());
     let id = attrs
         .and_then(|attrs| attrs.get("carve"))
@@ -362,22 +363,107 @@ pub(super) fn mark_key(mark: &Node) -> String {
         .and_then(|carve| carve.get("$id"));
     match id {
         Some(Value::Null) | None => format!("{}:{}", type_of(mark), Value::Object(attrs_of(mark))),
-        Some(id) => {
-            let ty = type_of(mark);
-            let mut owned = attrs
-                .into_iter()
-                .flat_map(|attrs| attrs.iter())
-                .filter(|(name, _)| name.as_str() != "carve");
-            match (owned.next(), owned.next()) {
-                (None, _) => format!("#{id}:{ty}"),
-                (Some((name, value)), None) => format!("#{id}:{ty}:{name}:{value}"),
-                (Some(first), Some(second)) => {
-                    let mut rest = vec![first, second];
-                    rest.extend(owned);
-                    format!("#{id}:{ty}:{rest:?}")
+        Some(id) => loaded_mark_key(&type_of(mark), id, attrs, mapping),
+    }
+}
+
+fn append_key_attr(key: &mut String, name: &str, value: &str) {
+    use std::fmt::Write;
+    let _ = write!(key, ":{}:{name}:{}:{value}", name.len(), value.len());
+}
+
+fn loaded_mark_key(
+    ty: &str,
+    id: &impl std::fmt::Display,
+    attrs: Option<&Node>,
+    mapping: &Mapping,
+) -> String {
+    let mut key = format!("#{id}:{ty}");
+    let Some(attrs) = attrs else { return key };
+    match mapping.mark(ty) {
+        Some(MappingEntry::Declared(declared)) => {
+            for name in &declared.attributes {
+                if let Some(value) = attrs.get(name).filter(|value| !value.is_null()) {
+                    append_key_attr(&mut key, name, &kit::attribute_text(value));
                 }
             }
         }
+        Some(MappingEntry::Callback(callback)) => {
+            for (name, value) in attrs {
+                if name != "carve"
+                    && !callback.ignored_attributes.contains(name)
+                    && !value.is_null()
+                {
+                    append_key_attr(&mut key, name, &value.to_string());
+                }
+            }
+        }
+        None => {
+            if let Some((_, owned)) = kit::by_name(kit::MARKS, ty) {
+                for name in owned {
+                    if let Some(value) = attrs.get(*name).filter(|value| !value.is_null()) {
+                        append_key_attr(&mut key, name, &kit::attribute_text(value));
+                    }
+                }
+            }
+        }
+    }
+    key
+}
+
+struct OpeningDepths<'a> {
+    leaf: &'a Leaf,
+    opened: &'a [String],
+    used: Option<Vec<f64>>,
+    next: usize,
+}
+
+impl<'a> OpeningDepths<'a> {
+    fn new(leaf: &'a Leaf, opened: &'a [String]) -> Self {
+        Self {
+            leaf,
+            opened,
+            used: None,
+            next: opened.len(),
+        }
+    }
+
+    fn recorded(mark: &Node) -> Option<f64> {
+        let value = mark.get("attrs")?.get("carve")?.get("$depth")?;
+        value.as_f64().filter(|depth| depth.fract() == 0.0)
+    }
+
+    fn depth(&mut self, mark: &Node, mapping: &Mapping) -> f64 {
+        if let Some(depth) = Self::recorded(mark) {
+            return depth;
+        }
+        if mapping.mark(&type_of(mark)).is_none() {
+            return f64::INFINITY;
+        }
+        self.host()
+    }
+
+    fn host(&mut self) -> f64 {
+        let leaf = self.leaf;
+        let opened = self.opened;
+        let occupied = self.used.get_or_insert_with(|| {
+            leaf.marks
+                .iter()
+                .zip(&leaf.keys)
+                .filter(|(_, key)| !opened.contains(key))
+                .filter_map(|(mark, _)| Self::recorded(mark))
+                .collect()
+        });
+        while occupied.contains(
+            &u32::try_from(self.next)
+                .map(f64::from)
+                .unwrap_or(f64::INFINITY),
+        ) {
+            self.next += 1;
+        }
+        let depth = self.next;
+        self.next += 1;
+        u32::try_from(depth).map(f64::from).unwrap_or(f64::INFINITY)
     }
 }
 
@@ -390,8 +476,7 @@ pub(super) fn fresh(
     mapping: &Mapping,
 ) -> Vec<Fresh> {
     let mut out: Vec<(Fresh, f64)> = Vec::new();
-    let mut used: Option<Vec<usize>> = None;
-    let mut next = opened.len();
+    let mut depths = OpeningDepths::new(leaf, opened);
     for (order, mark) in leaf.marks.iter().enumerate() {
         let Some(key) = leaf.keys.get(order) else {
             continue;
@@ -399,43 +484,12 @@ pub(super) fn fresh(
         if opened.contains(key) {
             continue;
         }
-        let recorded = match mark
-            .get("attrs")
-            .and_then(|value| value.get("carve"))
-            .and_then(|value| value.get("$depth"))
-        {
-            Some(value) => value.as_f64(),
-            None => None,
-        };
-        let depth = match recorded {
-            Some(depth) if depth.fract() == 0.0 => depth,
-            _ if mapping.mark(&type_of(mark)).is_some() => {
-                let occupied = used.get_or_insert_with(|| {
-                    leaf.marks
-                        .iter()
-                        .zip(&leaf.keys)
-                        .filter(|(_, key)| !opened.contains(key))
-                        .filter_map(|(mark, _)| {
-                            mark.get("attrs")?.get("carve")?.get("$depth")?.as_u64()
-                        })
-                        .filter_map(|depth| usize::try_from(depth).ok())
-                        .collect()
-                });
-                while occupied.contains(&next) {
-                    next += 1;
-                }
-                let depth = next;
-                next += 1;
-                u32::try_from(depth).map(f64::from).unwrap_or(f64::INFINITY)
-            }
-            _ => f64::INFINITY,
-        };
         out.push((
             Fresh {
                 order,
                 key: key.clone(),
             },
-            depth,
+            depths.depth(mark, mapping),
         ));
     }
     out.sort_by(|(a, da), (b, db)| {

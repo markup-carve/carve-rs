@@ -1,6 +1,4 @@
-//! A tree to ProseMirror JSON. A node the editor content model cannot hold
-//! becomes an atom that carries it whole, so the way back gives the same
-//! tree for any document.
+//! A tree to ProseMirror JSON, carrying unrepresentable nodes as atoms.
 
 use std::sync::Arc;
 
@@ -195,7 +193,7 @@ impl Renderer {
                         position: Placement::Inline,
                     };
                     if let Some(mark) = from_tree(&ast_from_map(node)?, &mut ctx)? {
-                        return Ok(Some(self.host_mark_metadata(pm_to_map(&mark)?, depth)));
+                        return Ok(Some(self.host_mark_metadata(pm_to_map(&mark)?, depth)?));
                     }
                 }
                 MappingEntry::Declared(entry) => {
@@ -207,15 +205,14 @@ impl Renderer {
                     if !attrs.is_empty() {
                         mark.insert("attrs".into(), Value::Object(attrs));
                     }
-                    return Ok(Some(self.host_mark_metadata(mark, depth)));
+                    return Ok(Some(self.host_mark_metadata(mark, depth)?));
                 }
             }
         }
         Ok(None)
     }
-
     /// Host marks use the same instance and stack metadata as kit marks.
-    fn host_mark_metadata(&mut self, mut mark: Node, depth: usize) -> Node {
+    fn host_mark_metadata(&mut self, mut mark: Node, depth: usize) -> Result<Node> {
         self.id += 1;
         let mut attrs = match mark.remove("attrs") {
             Some(Value::Object(attrs)) => attrs,
@@ -223,13 +220,22 @@ impl Renderer {
         };
         let mut carve = match attrs.remove("carve") {
             Some(Value::Object(carve)) => carve,
-            _ => Map::new(),
+            Some(_) => {
+                let ty = type_of(&mark);
+                return Err(Error::prosemirror_document(
+                    "",
+                    format!(
+                        "the mark \"{ty}\" cannot use a scalar \"carve\" attribute: it is reserved for source metadata"
+                    ),
+                ));
+            }
+            None => Map::new(),
         };
         carve.insert("$id".into(), self.id.into());
         carve.insert("$depth".into(), depth.into());
         attrs.insert("carve".into(), carve.into());
         mark.insert("attrs".into(), attrs.into());
-        mark
+        Ok(mark)
     }
 
     /// A block with its caption: the tree keeps the caption as a field of
