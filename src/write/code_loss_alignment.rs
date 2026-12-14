@@ -263,7 +263,7 @@ fn reconcile_code_runs(original: &[V<'_>], actual: &[V<'_>], base: &str, added: 
             .filter(|node| kind(**node) == NodeKind::Code)
             .copied()
             .collect();
-        reconcile_segment(segment, &read, base, added);
+        reconcile_segment(segment, &read, base, added, split_breaks);
         return;
     }
     let has_text = original
@@ -274,7 +274,7 @@ fn reconcile_code_runs(original: &[V<'_>], actual: &[V<'_>], base: &str, added: 
         .zip(code_segments(actual, split_breaks, has_text))
     {
         let codes: Vec<_> = read.into_iter().map(|(_, node)| node).collect();
-        reconcile_segment(original, &codes, base, added);
+        reconcile_segment(original, &codes, base, added, split_breaks);
     }
 }
 
@@ -329,6 +329,7 @@ fn reconcile_segment(
     actual: &[V<'_>],
     base: &str,
     added: &mut Vec<Entry>,
+    report_gained_attrs: bool,
 ) {
     let mut cursor = 0;
     for node in actual {
@@ -363,7 +364,7 @@ fn reconcile_segment(
         for &(at, original) in supplied.iter().skip(cursor).take(target - cursor) {
             add_loss(base, at, original, None, added);
         }
-        report_matched_code_fields(supplied, target, *node, base, added);
+        report_matched_code_fields(supplied, target, *node, base, added, report_gained_attrs);
         cursor = target + 1;
     }
     for &(at, original) in supplied.iter().skip(cursor) {
@@ -377,9 +378,10 @@ fn report_matched_code_fields(
     actual: V<'_>,
     base: &str,
     added: &mut Vec<Entry>,
+    report_gained_attrs: bool,
 ) {
     let (at, original) = supplied[target];
-    if original.get("attrs").is_none() && actual.get("attrs").is_some() {
+    if report_gained_attrs && original.get("attrs").is_none() && actual.get("attrs").is_some() {
         add_loss(base, at, original, None, added);
     }
     let later_attrs = supplied
