@@ -1,7 +1,8 @@
 //! Attribute losses and missing boundaries in a supplied run of empty code.
 
-use super::node::{for_each_slot, kind, pointer, text, trees_equal};
+use super::node::{for_each_slot, kind, pointer, span, text, trees_equal};
 use super::{Entry, V, in_document_order, loss_entry, parse_plain};
+use crate::api::ByteRange;
 use crate::ast::NodeKind;
 use crate::view::Arr;
 use std::collections::HashSet;
@@ -25,7 +26,7 @@ pub(super) fn reconcile(doc: V<'_>, source: &str, entries: Vec<Entry>) -> Vec<En
         for_each_slot(parent, false, &mut |slot, step, single| {
             let base = format!("{path}/{step}");
             if !single {
-                reconcile_slot(read, slot, &base, &mut replaced, &mut added);
+                reconcile_slot(doc, read, slot, &base, &mut replaced, &mut added);
             }
             for (at, node) in slot.iter().enumerate() {
                 let child = if single {
@@ -80,6 +81,7 @@ pub(super) fn reconcile(doc: V<'_>, source: &str, entries: Vec<Entry>) -> Vec<En
 }
 
 fn reconcile_slot(
+    doc: V<'_>,
     read: V<'_>,
     slot: Arr<'_>,
     base: &str,
@@ -106,15 +108,18 @@ fn reconcile_slot(
     {
         return;
     }
-    let actual: Vec<_> = pointer(read, base)
-        .and_then(V::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter(|node| kind(*node) == NodeKind::Code)
-                .collect()
-        })
-        .unwrap_or_default();
+    let read_slot = if stable_readback_slot(doc, read, base) {
+        pointer(read, base).and_then(V::as_array)
+    } else {
+        unique_code_slot(read)
+    };
+    let Some(read_slot) = read_slot else {
+        return;
+    };
+    let actual: Vec<_> = read_slot
+        .iter()
+        .filter(|node| kind(*node) == NodeKind::Code)
+        .collect();
     reconcile_segment(&supplied, &actual, base, added);
     for &(at, _) in &supplied {
         replaced.insert(format!("{base}/{at}"));
@@ -127,10 +132,58 @@ fn reconcile_slot(
                 "structure-unspellable",
                 "Carve source cannot spell a text node here".into(),
                 path,
-                None,
+                node_range(*node),
             ));
         }
     }
+}
+
+fn unique_code_slot(read: V<'_>) -> Option<Arr<'_>> {
+    let mut pending = vec![read];
+    let mut found = None;
+    while let Some(node) = pending.pop() {
+        let mut duplicate = false;
+        for_each_slot(node, false, &mut |slot, _, single| {
+            if !single && slot.iter().any(|child| kind(child) == NodeKind::Code) {
+                if found.is_some() {
+                    duplicate = true;
+                } else {
+                    found = Some(slot);
+                }
+            }
+            pending.extend(slot.iter());
+        });
+        if duplicate {
+            return None;
+        }
+    }
+    found
+}
+
+fn stable_readback_slot(doc: V<'_>, read: V<'_>, base: &str) -> bool {
+    let mut path = String::new();
+    for step in base.trim_start_matches('/').split('/') {
+        if let Ok(at) = step.parse::<usize>() {
+            let original = pointer(doc, &path).and_then(V::as_array);
+            let actual = pointer(read, &path).and_then(V::as_array);
+            if original.as_ref().map(|items| items.len())
+                != actual.as_ref().map(|items| items.len())
+            {
+                return false;
+            }
+            path.push('/');
+            path.push_str(step);
+            if pointer(doc, &path).map(kind) != pointer(read, &path).map(kind)
+                || at >= original.map_or(0, |items| items.len())
+            {
+                return false;
+            }
+        } else {
+            path.push('/');
+            path.push_str(step);
+        }
+    }
+    pointer(read, base).and_then(V::as_array).is_some()
 }
 
 fn reconcile_segment(
@@ -153,8 +206,8 @@ fn reconcile_segment(
             })
             .map(|(at, _)| at);
         let target = exact.unwrap_or(cursor);
-        for &(at, _) in &supplied[cursor..target] {
-            add_loss(base, at, None, added);
+        for &(at, original) in &supplied[cursor..target] {
+            add_loss(base, at, original, None, added);
         }
         let (at, original) = supplied[target];
         if original.get("attrs").is_some()
@@ -165,15 +218,15 @@ fn reconcile_segment(
                         .iter()
                         .any(|(_, later)| later.get("attrs").is_some())))
         {
-            add_loss(base, at, Some("attrs"), added);
+            add_loss(base, at, original, Some("attrs"), added);
         }
         if text(original) != text(*node) {
-            add_loss(base, at, Some("value"), added);
+            add_loss(base, at, original, Some("value"), added);
         }
         cursor = target + 1;
     }
-    for &(at, _) in &supplied[cursor..] {
-        add_loss(base, at, None, added);
+    for &(at, original) in &supplied[cursor..] {
+        add_loss(base, at, original, None, added);
     }
 }
 
@@ -184,7 +237,14 @@ fn attrs_equal(first: V<'_>, second: V<'_>) -> bool {
     )
 }
 
-fn add_loss(base: &str, at: usize, field: Option<&str>, entries: &mut Vec<Entry>) {
+fn node_range(node: V<'_>) -> Option<ByteRange> {
+    span(node).map(|(start_offset, end_offset)| ByteRange {
+        start_offset,
+        end_offset,
+    })
+}
+
+fn add_loss(base: &str, at: usize, node: V<'_>, field: Option<&str>, entries: &mut Vec<Entry>) {
     let path = format!("{base}/{at}");
     let (code, message, path) = match field {
         Some(field) => (
@@ -198,5 +258,5 @@ fn add_loss(base: &str, at: usize, field: Option<&str>, entries: &mut Vec<Entry>
             path,
         ),
     };
-    entries.push(loss_entry(code, message, path, None));
+    entries.push(loss_entry(code, message, path, node_range(node)));
 }
