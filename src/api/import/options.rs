@@ -169,6 +169,8 @@ pub struct ImportOptions {
     pub adapter: ImportAdapter,
     /// Imports a table whose cells hold blocks as a list table (C2-M-112). HTML only.
     pub list_table: bool,
+    /// Optional HTML text-alignment classes (C2-M-121).
+    pub alignment_classes: crate::import::AlignmentClasses,
     /// Reads dollar math with the 0.1 rules (carve#7155). Markdown and GFM only.
     pub math: bool,
     /// The `labels` map the HTML was rendered with (C2-M-101): a tabs or
@@ -199,6 +201,7 @@ impl Default for ImportOptions {
             strict_losses: false,
             adapter: ImportAdapter::default(),
             list_table: false,
+            alignment_classes: crate::import::AlignmentClasses::default(),
             math: false,
             labels: None,
             allow_losses: Vec::new(),
@@ -246,7 +249,14 @@ impl ImportOptions {
             return Err(Error::option("from", "required"));
         }
         if out.from == ImportFormat::Bbcode {
-            for name in ["rawHtml", "adapter", "listTable", "labels", "math"] {
+            for name in [
+                "rawHtml",
+                "adapter",
+                "listTable",
+                "labels",
+                "math",
+                "alignmentClasses",
+            ] {
                 if map.contains_key(name) {
                     return Err(Error::option(name, "HTML or Markdown only"));
                 }
@@ -276,6 +286,9 @@ impl ImportOptions {
                 }
             }
             "labels" => self.labels = Some(labels_from_json(value)?),
+            "alignmentClasses" => {
+                self.alignment_classes = crate::import::AlignmentClasses::from_json(value)?
+            }
             "allowLosses" => self.allow_losses = super::super::options::loss_codes(value)?,
             "maxLosses" | "maxNodes" | "maxDepth" => self.read_count(name, value)?,
             "adapter" => {
@@ -311,6 +324,9 @@ impl ImportOptions {
         }
         if format == ImportFormat::Html {
             return Ok(());
+        }
+        if !self.alignment_classes.is_empty() {
+            return Err(Error::option("alignmentClasses", "HTML only"));
         }
         if self.max_nodes.is_some() {
             return Err(Error::option("maxNodes", "HTML only"));

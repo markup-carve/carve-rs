@@ -53,6 +53,7 @@ struct RunExtras<'a> {
     /// The text the caller imports.
     source: &'a str,
     labels: Option<&'a crate::labels::Labels>,
+    alignment_classes: Option<&'a crate::import::AlignmentClasses>,
     carrier: Option<(&'a str, &'a mut super::hub::Sink)>,
 }
 
@@ -74,6 +75,7 @@ pub(crate) fn import_document_edited(
             from: super::ImportFormat::Html,
             source: html,
             labels: None,
+            alignment_classes: None,
             carrier: None,
         },
     )?;
@@ -139,6 +141,7 @@ fn run(
             list_table,
             edges,
             extras.labels,
+            extras.alignment_classes,
         )
         .map_err(refused)
     };
@@ -230,6 +233,7 @@ impl super::Carve {
         budget: ImportBudget,
     ) -> Result<Imported, Error> {
         super::options::check_loss_codes(&limits.allow_losses)?;
+        opts.alignment_classes.validate()?;
         let imported = run(
             html,
             opts.raw_html,
@@ -241,6 +245,7 @@ impl super::Carve {
                 from: super::ImportFormat::Html,
                 source: html,
                 labels: opts.labels.as_ref(),
+                alignment_classes: Some(&opts.alignment_classes),
                 carrier: None,
             },
         )?;
@@ -273,6 +278,9 @@ impl super::Carve {
         if format == super::ImportFormat::Html {
             return self.import_html(input, opts, limits, opts.budget());
         }
+        if !opts.alignment_classes.is_empty() {
+            return Err(Error::option("alignmentClasses", "HTML only"));
+        }
         if opts.list_table {
             return Err(Error::option("listTable", "HTML only"));
         }
@@ -298,6 +306,7 @@ impl super::Carve {
                 from: format,
                 source: input,
                 labels: None,
+                alignment_classes: None,
                 carrier: prepares_dom(format, input, &sink).then_some((input, &mut sink)),
             },
         )?;

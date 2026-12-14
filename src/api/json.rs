@@ -526,6 +526,14 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
         .get("source")
         .and_then(Value::as_str)
         .ok_or_else(|| Error::option("source", "importDocument takes the input as source text"))?;
+    if format != super::ImportFormat::Html
+        && req
+            .get("options")
+            .and_then(|v| v.get("alignmentClasses"))
+            .is_some()
+    {
+        return Err(Error::option("alignmentClasses", "HTML only"));
+    }
     if opts.max_nodes.is_some() && format != super::ImportFormat::Html {
         return Err(Error::option("maxNodes", "HTML only"));
     }
@@ -538,6 +546,7 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
         strict_losses: opts.options.strict_losses,
         adapter: opts.adapter,
         list_table: opts.list_table,
+        alignment_classes: opts.alignment_classes.clone(),
         math: opts.math,
         labels: (format == super::ImportFormat::Html).then(|| opts.options.labels.clone()),
         allow_losses: opts.options.allow_losses.clone(),

@@ -409,10 +409,19 @@ impl Cx {
     /// names and the names C2-M-052 drops. With `align_styled`, an exact
     /// alignment declaration is the key `align` (C2-M-075).
     pub(crate) fn attrs(&mut self, id: Id, omit: &[&str], align_styled: bool) -> Mapped {
+        let tag = self.dom.tag_name(id);
+        let eligible = tag.as_str() == "p"
+            || tag.as_str() == "div"
+            || matches!(tag.as_str(), "h1" | "h2" | "h3" | "h4" | "h5" | "h6");
+        let mapped = (align_styled && eligible)
+            .then(|| {
+                self.alignment_classes
+                    .mapped(self.dom.attr(id, "style"), self.dom.attr(id, "align"))
+            })
+            .flatten();
         let styled = align_styled && align_style(self.dom.attr(id, "style")).is_some();
         let list = self.dom.attrs(id).to_vec();
         let mut entries = Vec::new();
-        let tag = self.dom.tag_name(id);
         for (name, value) in list {
             if is_carrier(&name) && !reads_carrier(&tag, &name, || self.heading_level(id).is_some())
             {
@@ -426,12 +435,30 @@ impl Cx {
             if !is_authored(&name, &value, omit) {
                 continue;
             }
+            if mapped.is_some() && name == "align" {
+                if mapped.as_ref().is_some_and(|m| m.from_style) {
+                    self.report(
+                        id,
+                        Code::AttributeDropped,
+                        "An align attribute beside a text-align declaration dropped",
+                    );
+                }
+                continue;
+            }
             if styled && name == "align" {
                 self.report(
                     id,
                     Code::AttributeDropped,
                     "An align attribute beside a text-align declaration dropped",
                 );
+                continue;
+            }
+            if name == "style"
+                && let Some(mapping) = mapped.as_ref().filter(|m| m.from_style)
+            {
+                if let Some(rest) = mapping.rest_style.as_ref().filter(|rest| !rest.is_empty()) {
+                    entries.push((name, self.one_line(id, "style", rest.clone())));
+                }
                 continue;
             }
             let align = if name == "style" && align_styled {
@@ -448,8 +475,12 @@ impl Cx {
                 }
             }
         }
+        let mut attrs = attrs_of(entries);
+        if let Some(mapping) = mapped {
+            attrs.classes.push(mapping.class_name);
+        }
         Mapped {
-            attrs: attrs_of(entries),
+            attrs,
             lang: self
                 .dom
                 .attr(id, "lang")

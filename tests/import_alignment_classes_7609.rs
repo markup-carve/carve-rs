@@ -1,0 +1,39 @@
+use carve::api::{self, AlignmentClasses, HtmlImportOptions};
+use serde_json::{Value, json};
+
+fn imported(html: &str, classes: Value) -> Value {
+    let request = json!({"call":"importDocument","from":"html","source":html,"options":{"alignmentClasses":classes}});
+    serde_json::from_str(&api::json::call(&request.to_string())).expect("JSON response")
+}
+
+#[test]
+fn alignment_classes_map_css_and_align() {
+    let classes = json!({"left":"align-left","center":"align-center","right":"align-right"});
+    let result = imported(
+        "<p class='old' style='color:red; text-align:right'>x</p>",
+        classes.clone(),
+    );
+    assert_eq!(result["source"], "{.old .align-right style=color:red}\nx\n");
+    let result = imported("<h2 class='old' align='center'>x</h2>", classes);
+    assert_eq!(result["source"], "## {.old .align-center} x\n");
+}
+
+#[test]
+fn option_is_html_only_and_validated() {
+    let invalid = imported("<p>x</p>", json!({"right":"has space"}));
+    assert_eq!(invalid["error"]["option"], "alignmentClasses");
+    let req = json!({"call":"importDocument","from":"gfm","source":"x","options":{"alignmentClasses":{"right":"r"}}});
+    let result: Value = serde_json::from_str(&api::json::call(&req.to_string())).unwrap();
+    assert_eq!(result["error"]["option"], "alignmentClasses");
+}
+
+#[test]
+fn typed_option_maps_alignment() {
+    let mut options = HtmlImportOptions::default();
+    options.alignment_classes = AlignmentClasses {
+        right: Some("align-right".into()),
+        ..Default::default()
+    };
+    let result = api::import_document("<p style='text-align:right'>x</p>", &options).unwrap();
+    assert_eq!(result.source, "{.align-right}\nx\n");
+}
