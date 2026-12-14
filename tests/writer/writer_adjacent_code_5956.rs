@@ -144,3 +144,65 @@ fn attributed_code_sets_a_new_join_boundary() {
         assert_eq!(paths, expected, "{children}");
     }
 }
+
+#[test]
+fn attributed_empty_code_loss_8210() {
+    for (children, source, expected) in [
+        (
+            r#"{"type":"code","value":"","attrs":{"classes":["c"]}},{"type":"code","value":"a","attrs":{"classes":["c"]}}"#,
+            "``{.c}`a`{.c}\n",
+            vec!["structure-unspellable /children/0/children/0"],
+        ),
+        (
+            r#"{"type":"code","value":"","attrs":{"classes":["c"]}},{"type":"code","value":"","attrs":{"classes":["c"]}}"#,
+            "``{.c}``{.c}\n",
+            vec![
+                "field-unspellable /children/0/children/0/value",
+                "field-unspellable /children/0/children/0/attrs",
+                "structure-unspellable /children/0/children/1",
+            ],
+        ),
+        (
+            r#"{"type":"code","value":"a","attrs":{"classes":["c"]}},{"type":"code","value":""},{"type":"code","value":""}"#,
+            "`a`{.c}``\n",
+            vec![
+                "structure-unspellable /children/0/children/1",
+                "structure-unspellable /children/0/children/2",
+            ],
+        ),
+        (
+            r#"{"type":"code","value":"","attrs":{"classes":["c"]}},{"type":"code","value":""}"#,
+            "``{.c}``\n",
+            vec![
+                "field-unspellable /children/0/children/0/attrs",
+                "field-unspellable /children/0/children/0/value",
+                "structure-unspellable /children/0/children/1",
+            ],
+        ),
+        (
+            r#"{"type":"code","value":"","attrs":{"classes":["c"]}},{"type":"code","value":""},{"type":"code","value":""}"#,
+            "``{.c}``\n",
+            vec![
+                "field-unspellable /children/0/children/0/attrs",
+                "field-unspellable /children/0/children/0/value",
+                "structure-unspellable /children/0/children/1",
+                "structure-unspellable /children/0/children/2",
+            ],
+        ),
+    ] {
+        let json = format!(
+            r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":[{children}]}}]}}"#
+        );
+        let tree = api::decode_tree(&json, &api::TreeReadOptions::default()).expect("tree");
+        let result = Carve::new()
+            .write_with_diagnostics(&tree, &WriteOptions::default())
+            .expect("write");
+        let actual: Vec<_> = result
+            .diagnostics
+            .iter()
+            .map(|entry| format!("{} {}", entry.code, entry.path.as_deref().unwrap_or("")))
+            .collect();
+        assert_eq!(result.source, source);
+        assert_eq!(actual, expected);
+    }
+}
