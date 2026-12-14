@@ -129,3 +129,4 @@
 5932: changelog-only catch-up for merges after #5929; no separate release change to list.
 5931: recovers the retry cost of #5926 in this unreleased window; #5926 covers the output, and no release shipped the slower path.
 5957: changelog-only catch-up for merges after 0.2.1; no separate release change to list.
+5984: release-prep bookkeeping for 0.2.2; its version, metadata and changelog changes are the release itself, not a separate consumer change.
