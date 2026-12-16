@@ -506,9 +506,7 @@ pub(crate) fn locate_losses(
             }
             StandIn::Node(node) => {
                 loss.pos = node.pos().copied();
-                if matches!(loss.origin, crate::html::DestinationOrigin::Direct(_)) {
-                    loss.origin = crate::html::DestinationOrigin::from_node(Some(node));
-                }
+                loss.origin.relocate(node);
                 loss.file = file_of(node);
             }
         }

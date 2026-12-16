@@ -1242,9 +1242,8 @@ impl Reserved<'_, '_> {
             self.losses.push("destination-denied");
             self.destinations.push(DestinationLoss {
                 image: false,
-                origin: DestinationOrigin::Attribute,
+                origin: DestinationOrigin::Attribute(value.to_owned()),
                 pos: node.pos().copied(),
-                value: value.to_string(),
                 file: self.file_of(node),
                 site: Some((site, format!("/attrs/keyValues/{index}/1"))),
                 path: None,
