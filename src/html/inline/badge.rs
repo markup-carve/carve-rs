@@ -40,15 +40,7 @@ impl<'a> Renderer<'_, 'a> {
         };
         let tag = match url {
             Some(full) => {
-                let href = self
-                    .destination(
-                        &full,
-                        node.pos().copied(),
-                        false,
-                        self.file_of(node.pos()),
-                        Some(node),
-                    )
-                    .into_owned();
+                let href = self.destination(&full, node).into_owned();
                 el.structural.push(("href", Some(href.into())));
                 self.rel(&mut el);
                 "a"
