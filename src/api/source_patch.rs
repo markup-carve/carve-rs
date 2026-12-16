@@ -7,6 +7,7 @@ use super::{
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+mod rows;
 mod wire;
 pub(crate) use wire::read_source_patch;
 
@@ -443,7 +444,24 @@ pub fn create_source_patch(
             diagnostics: Vec::new(),
         });
     }
-    let Some(edits) = root_edits(snapshot, &written)? else {
+    expanded_patch(snapshot, target, &written)
+}
+
+fn expanded_patch(
+    snapshot: &SourceSnapshot,
+    target: &Tree,
+    written: &str,
+) -> Result<SourcePatchResult, Error> {
+    let reparsed = super::parse(Input::Text(written), &ParseOptions::default())?;
+    if let Some(edits) = rows::edits(snapshot, written, &reparsed)
+        && let Some(patch) = verified_patch(snapshot, target, edits)?
+    {
+        return Ok(SourcePatchResult::Ready {
+            patch,
+            diagnostics: Vec::new(),
+        });
+    }
+    let Some(edits) = root_edits(snapshot, written, &reparsed) else {
         return Ok(unresolved(
             "unsafe-island",
             "a changed node has no safe source island",
@@ -619,50 +637,60 @@ fn same_node_without_position(a: &crate::ast::owned::Node, b: &crate::ast::owned
     a == b
 }
 
-fn root_edits(snapshot: &SourceSnapshot, written: &str) -> Result<Option<Vec<SourceEdit>>, Error> {
-    let reparsed = super::parse(Input::Text(written), &ParseOptions::default())?;
+fn root_edits(
+    snapshot: &SourceSnapshot,
+    written: &str,
+    reparsed: &Tree,
+) -> Option<Vec<SourceEdit>> {
     let old = &snapshot.parsed.tree.document().children;
     let new = &reparsed.document().children;
     if old.len() != new.len() {
         let Ok(original) = Carve::default().write(&snapshot.parsed.tree, &WriteOptions::default())
         else {
-            return Ok(None);
+            return None;
         };
         if !canonical_or_empty_source(&snapshot.source, original.as_bytes()) {
-            return Ok(None);
+            return None;
         }
         let edits = line_edits(&snapshot.source, written.as_bytes());
         if replaces_whole_nonempty_source(&edits, snapshot.source.len()) {
-            return Ok(None);
+            return None;
         }
-        return Ok(Some(edits));
+        return Some(edits);
     }
     let mut edits = Vec::new();
     for (old, new) in old.iter().zip(new.iter()) {
         if same_node_without_position(old, new) {
             continue;
         }
-        let (Some(a), Some(b)) = (old.pos(), new.pos()) else {
-            return Ok(None);
-        };
-        let (start, end) = (a.start(), a.end());
-        let (next_start, next_end) = (b.start(), b.end());
-        let Some(before) = snapshot.source.get(start..end) else {
-            return Ok(None);
-        };
-        let Some(after) = written.as_bytes().get(next_start..next_end) else {
-            return Ok(None);
-        };
-        if !utf8_boundary(&snapshot.source, start) || !utf8_boundary(&snapshot.source, end) {
-            return Ok(None);
-        }
-        for mut edit in line_edits(before, after) {
-            edit.start_offset += start;
-            edit.end_offset += start;
-            edits.push(edit);
-        }
+        edits.extend(block_edits(&snapshot.source, written.as_bytes(), old, new)?);
     }
-    Ok(Some(edits))
+    Some(edits)
+}
+
+fn block_edits(
+    source: &[u8],
+    written: &[u8],
+    old: &crate::ast::owned::Node,
+    new: &crate::ast::owned::Node,
+) -> Option<Vec<SourceEdit>> {
+    let mut edits = Vec::new();
+    let (Some(a), Some(b)) = (old.pos(), new.pos()) else {
+        return None;
+    };
+    let (start, end) = (a.start(), a.end());
+    let (next_start, next_end) = (b.start(), b.end());
+    let before = source.get(start..end)?;
+    let after = written.get(next_start..next_end)?;
+    if !utf8_boundary(source, start) || !utf8_boundary(source, end) {
+        return None;
+    }
+    for mut edit in line_edits(before, after) {
+        edit.start_offset += start;
+        edit.end_offset += start;
+        edits.push(edit);
+    }
+    Some(edits)
 }
 
 fn replaces_whole_nonempty_source(edits: &[SourceEdit], source_len: usize) -> bool {
