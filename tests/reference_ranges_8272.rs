@@ -39,3 +39,21 @@ fn repeated_uses_point_to_the_first_definition_as_authored() {
         assert_eq!(ranges, [Some(range), Some(range)]);
     }
 }
+
+#[test]
+fn snippet_uses_and_bare_carriage_returns_keep_the_definition_span() {
+    for (source, dest) in [
+        ("{$v}: [y][r]\n\nx {{ $v }}\n\n[r]: file:x\n", "file:x"),
+        ("[a][r]\n\n[r]: file:a\rb\r\n", "file:a\rb"),
+        ("[a][r]\n\n[r]: file:x\r", "file:x\r"),
+    ] {
+        let start = source.find(dest).expect("spelling");
+        let result = render_with_diagnostics(source, &RenderOptions::default()).expect("render");
+        let entry = result
+            .diagnostics
+            .iter()
+            .find(|d| d.code.as_str() == "destination-denied")
+            .expect("loss");
+        assert_eq!(entry.range, Some(ByteRange::new(start, start + dest.len())));
+    }
+}

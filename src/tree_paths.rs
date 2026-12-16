@@ -494,6 +494,10 @@ pub(crate) fn locate_losses(
             continue;
         };
         loss.path = Some(format!("{}{field}", located.path));
+        // A snippet copy changes the path of a use, never its definition.
+        if loss.is_definition() {
+            continue;
+        }
         match located.stand_in {
             StandIn::Itself => {}
             StandIn::Use { pos, ref file } => {

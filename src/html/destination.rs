@@ -6,9 +6,9 @@ use crate::source::Source;
 use std::borrow::Cow;
 
 pub(super) enum Origin {
-    Inline,
+    Inline(String),
     Definition,
-    Attribute,
+    Attribute(String),
 }
 
 impl<'a> Renderer<'_, 'a> {
@@ -46,7 +46,7 @@ impl<'a> Renderer<'_, 'a> {
         });
         let (origin, pos, file) = match definition {
             Some(def) => (Origin::Definition, def.pos, def.file.map(str::to_owned)),
-            None => (Origin::Inline, pos, file),
+            None => (Origin::Inline(dest.to_owned()), pos, file),
         };
         let field = if image { "/src" } else { "/href" };
         self.losses.push("destination-denied");
@@ -54,7 +54,6 @@ impl<'a> Renderer<'_, 'a> {
             image,
             origin,
             pos,
-            value: dest.to_owned(),
             file,
             site: node.map(|n| (crate::resolve::order::addr(n), field.to_owned())),
             path: None,
@@ -63,38 +62,46 @@ impl<'a> Renderer<'_, 'a> {
 }
 
 impl DestinationLoss {
+    pub(crate) fn is_definition(&self) -> bool {
+        matches!(self.origin, Origin::Definition)
+    }
+
     pub(crate) fn position(&self, source: &Source<'_>) -> Option<Pos> {
         let node = self.pos?;
         let view = source.render_view();
         let start = view.decoded_offset(node.start());
         let raw = view.slice(node)?;
-        let (at, len) = match self.origin {
-            Origin::Attribute => (raw.rfind(&self.value)?, self.value.len()),
-            Origin::Inline => (self.inline_offset(raw)?, self.value.len()),
+        let (at, len) = match &self.origin {
+            Origin::Attribute(value) => (raw.rfind(value)?, value.len()),
+            Origin::Inline(value) => (Self::inline_offset(raw, value)?, value.len()),
             Origin::Definition => definition_span(raw)?,
         };
         Some(source.pos(start + at, start + at + len))
     }
 
-    fn inline_offset(&self, raw: &str) -> Option<usize> {
+    fn inline_offset(raw: &str, value: &str) -> Option<usize> {
         if let Some(mark) = raw.rfind("](") {
             let from = mark + 2;
             let to = from + raw.get(from..)?.find(')')?;
-            Some(from + raw.get(from..to)?.find(&self.value)?)
+            Some(from + raw.get(from..to)?.find(value)?)
         } else {
-            raw.find(&self.value)
+            raw.find(value)
         }
     }
 }
 
-/// Skip any attribute lines and measure the authored spelling before unescaping.
+/// Skip attribute lines and measure the authored spelling before unescaping.
 fn definition_span(raw: &str) -> Option<(usize, usize)> {
     let mut offset = 0;
     for line in raw.split_inclusive('\n') {
         if let Some((_, after)) = crate::block::shapes::def_label(line, false) {
-            let rest = line.get(after..)?.trim_start_matches(' ');
-            let len = rest.find([' ', '\t', '\r', '\n']).unwrap_or(rest.len());
-            return Some((offset + line.len() - rest.len(), len));
+            let text = line
+                .strip_suffix("\r\n")
+                .or_else(|| line.strip_suffix('\n'))
+                .unwrap_or(line);
+            let rest = text.get(after..)?.trim_start_matches(' ');
+            let len = rest.find([' ', '\t']).unwrap_or(rest.len());
+            return Some((offset + text.len() - rest.len(), len));
         }
         offset += line.len();
     }
