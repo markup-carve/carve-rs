@@ -15,27 +15,17 @@ impl<'a> Renderer<'_, 'a> {
     pub(super) fn destination<'d>(
         &mut self,
         dest: &'d str,
-        pos: Option<Pos>,
-        image: bool,
-        file: Option<String>,
         node: Option<&Node<'a>>,
     ) -> Cow<'d, str> {
         if url::allowed(dest, &self.opts.url_policy) {
             Cow::Borrowed(dest)
         } else {
-            self.record_denied(dest, pos, image, file, node);
+            self.record_denied(dest, node);
             Cow::Borrowed("")
         }
     }
 
-    pub(super) fn record_denied(
-        &mut self,
-        dest: &str,
-        pos: Option<Pos>,
-        image: bool,
-        file: Option<String>,
-        node: Option<&Node<'a>>,
-    ) {
+    pub(super) fn record_denied(&mut self, dest: &str, node: Option<&Node<'a>>) {
         let definition = node.and_then(|n| {
             let key = match n {
                 Node::Link(link) => link.key?,
@@ -46,8 +36,16 @@ impl<'a> Renderer<'_, 'a> {
         });
         let (origin, pos, file) = match definition {
             Some(def) => (Origin::Definition, def.pos, def.file.map(str::to_owned)),
-            None => (Origin::Inline(dest.to_owned()), pos, file),
+            None => {
+                let pos = node.and_then(Node::pos);
+                (
+                    Origin::Inline(dest.to_owned()),
+                    pos.copied(),
+                    self.file_of(pos),
+                )
+            }
         };
+        let image = matches!(node, Some(Node::Image(_)));
         let field = if image { "/src" } else { "/href" };
         self.losses.push("destination-denied");
         self.destination_losses.push(DestinationLoss {

@@ -1,6 +1,6 @@
 //! C2-W-138: a reference use has a tree path and its definition has the destination.
 
-use carve::api::{ByteRange, RenderOptions, render_with_diagnostics};
+use carve::api::{ByteRange, DiagnosticCode, RecordCode, RenderOptions, render_with_diagnostics};
 use carve::options::Profile;
 
 #[test]
@@ -14,7 +14,10 @@ fn the_diagnostic_path_stays_at_the_use() {
         let [entry] = &*result.diagnostics else {
             panic!("expected exactly one loss for {source:?}");
         };
-        assert_eq!(entry.code.as_str(), "destination-denied");
+        assert_eq!(
+            entry.code,
+            RecordCode::Known(DiagnosticCode::DestinationDenied)
+        );
         assert_eq!(entry.path.as_deref(), Some(path));
         assert_eq!(entry.range, Some(ByteRange::new(start, start + 6)));
     }
@@ -33,7 +36,7 @@ fn repeated_uses_point_to_the_first_definition_as_authored() {
         let ranges: Vec<_> = result
             .diagnostics
             .iter()
-            .filter(|entry| entry.code.as_str() == "destination-denied")
+            .filter(|entry| entry.code == RecordCode::Known(DiagnosticCode::DestinationDenied))
             .map(|entry| entry.range)
             .collect();
         assert_eq!(ranges, [Some(range), Some(range)]);
@@ -52,8 +55,29 @@ fn snippet_uses_and_bare_carriage_returns_keep_the_definition_span() {
         let entry = result
             .diagnostics
             .iter()
-            .find(|d| d.code.as_str() == "destination-denied")
+            .find(|d| d.code == RecordCode::Known(DiagnosticCode::DestinationDenied))
             .expect("loss");
         assert_eq!(entry.range, Some(ByteRange::new(start, start + dest.len())));
+    }
+}
+
+#[test]
+fn included_destination_offsets_are_local_to_the_included_file() {
+    use carve::api::{DiagnosticCode, IncludeAnswer, Includes, RecordCode, Request};
+    use std::sync::Arc;
+
+    let resolver =
+        Arc::new(|_: &Request<'_>| Ok(IncludeAnswer::new("[a][r]\n\n[r]: file:€\n", "c.crv")));
+    let mut options = RenderOptions::default();
+    options.includes = Some(Includes::new(resolver));
+    for source in [b"{{ c.crv }}\n\n\xff".as_slice(), b"{{ c.crv }}\n"] {
+        let result = render_with_diagnostics(source, &options).expect("render");
+        let entry = result
+            .diagnostics
+            .iter()
+            .find(|d| d.code == RecordCode::Known(DiagnosticCode::DestinationDenied))
+            .expect("loss");
+        assert_eq!(entry.file.as_deref(), Some("c.crv"));
+        assert_eq!(entry.range, Some(ByteRange::new(13, 21)));
     }
 }

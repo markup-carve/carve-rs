@@ -316,7 +316,12 @@ impl Input<'_> {
                 (r + (at - t)).min(next)
             })
         };
-        for range in entries.iter_mut().filter_map(|e| e.range.as_mut()) {
+        // A named entry has offsets in its own file, not the caller's bytes.
+        for range in entries
+            .iter_mut()
+            .filter(|entry| entry.file.is_none())
+            .filter_map(|entry| entry.range.as_mut())
+        {
             range.start_offset = map(range.start_offset);
             range.end_offset = map(range.end_offset);
         }
