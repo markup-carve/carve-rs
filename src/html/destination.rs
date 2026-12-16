@@ -80,10 +80,7 @@ impl DestinationLoss {
                 return Some(source.pos(base + span.start, base + span.end));
             }
             DestinationOrigin::Image(brackets) => {
-                let (offset, _) = raw.match_indices(']').nth(brackets)?;
-                let span = crate::inline::destination_span(raw.get(offset..)?, &self.value)?;
-                let base = start + offset;
-                return Some(source.pos(base + span.start, base + span.end));
+                return self.image_position(source, raw, start, brackets);
             }
             DestinationOrigin::Attribute => raw.rfind(&self.value),
             DestinationOrigin::Definition => {
@@ -94,6 +91,19 @@ impl DestinationLoss {
             DestinationOrigin::Other => raw.find(&self.value),
         }?;
         Some(source.pos(start + at, start + at + self.value.len()))
+    }
+
+    fn image_position(
+        &self,
+        source: &Source<'_>,
+        raw: &str,
+        start: usize,
+        brackets: usize,
+    ) -> Option<Pos> {
+        let (offset, _) = raw.match_indices(']').nth(brackets)?;
+        let span = crate::inline::destination_span(raw.get(offset..)?, &self.value)?;
+        let base = start + offset;
+        Some(source.pos(base + span.start, base + span.end))
     }
 }
 
