@@ -30,18 +30,14 @@ pub(crate) fn direct_link_tail_end(text: &str, at: usize) -> Option<usize> {
 }
 /// C2-W-138 uses the source spelling, including escapes consumed by C2-I-013.
 pub(crate) fn destination_span(text: &str, value: &str) -> Option<std::ops::Range<usize>> {
-    let (scheme, _) = value.split_once(':')?;
-    let marker = format!("]({scheme}:");
+    let at = text.find("](")?;
     let mut decoded = String::new();
-    for (at, _) in text.match_indices(&marker) {
-        let start = at + 2;
-        for cell in [false, true] {
-            decoded.clear();
-            if let Some((end, _)) = atoms::link_destination(text, at + 1, cell, &mut decoded)
-                && decoded == value
-            {
-                return Some(start..end);
-            }
+    for cell in [false, true] {
+        decoded.clear();
+        if let Some((end, _)) = atoms::link_destination(text, at + 1, cell, &mut decoded)
+            && decoded == value
+        {
+            return Some(at + 2..end);
         }
     }
     None

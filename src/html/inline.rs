@@ -394,7 +394,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             self.losses.push("destination-denied");
             self.destination_losses.push(super::DestinationLoss {
                 image,
-                attribute: false,
+                origin: super::DestinationOrigin::from_node(node),
                 pos,
                 value: dest.to_string(),
                 file,
@@ -454,7 +454,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             self.losses.push("destination-denied");
             self.destination_losses.push(super::DestinationLoss {
                 image: false,
-                attribute: false,
+                origin: super::DestinationOrigin::from_node(Some(n)),
                 pos: l.pos,
                 value: href.to_string(),
                 file: self.file_of(l.pos.as_ref()),
@@ -573,7 +573,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             self.losses.push("destination-denied");
             self.destination_losses.push(super::DestinationLoss {
                 image: false,
-                attribute: false,
+                origin: super::DestinationOrigin::Other,
                 pos: a.pos,
                 value: a.href.to_string(),
                 file: self.file_of(a.pos.as_ref()),

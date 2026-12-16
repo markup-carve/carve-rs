@@ -1410,7 +1410,7 @@ fn render_loss_position(
         .or_else(|| {
             record
                 .destination
-                .and_then(|d| destination_loss_position(loss_source, d))
+                .and_then(|d| d.position(loss_source))
         })
         .or_else(|| record.destination.and_then(|d| d.pos))
         .or_else(|| {
@@ -1426,27 +1426,6 @@ fn render_loss_position(
                 .then(|| loss_position(code, source, opts, parse_diags))
                 .flatten()
         })
-}
-
-fn destination_loss_position(
-    source: &source::Source<'_>,
-    loss: &html::DestinationLoss,
-) -> Option<ast::Pos> {
-    let node = loss.pos?;
-    let view = source.render_view();
-    let raw = view.slice(node)?;
-    let start = view.decoded_offset(node.start());
-    if !loss.attribute
-        && let Some(span) = crate::inline::destination_span(raw, &loss.value)
-    {
-        return Some(source.pos(start + span.start, start + span.end));
-    }
-    let at = if loss.attribute {
-        raw.rfind(&loss.value)
-    } else {
-        raw.find(&loss.value)
-    }?;
-    Some(source.pos(start + at, start + at + loss.value.len()))
 }
 
 /// A carrier search cursor: the file, range and slot address of the node.
