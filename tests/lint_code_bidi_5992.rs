@@ -41,3 +41,16 @@ fn title_and_non_payload_controls_are_excluded() {
         assert!(controls(source).is_empty());
     }
 }
+
+#[test]
+fn the_body_ends_before_comments_and_captions() {
+    for source in [
+        "```\nx\n```\n%% \u{202e}\n^ caption\n",
+        "```\nx\n```\n^ [a](url \"\u{2066}\")\n",
+    ] {
+        assert!(controls(source).is_empty());
+    }
+    let source = "```\nx\n```\n^ caption \u{2066}\n";
+    let at = source.find('\u{2066}').expect("caption");
+    assert_eq!(controls(source), [ByteRange::new(at, at + 3)]);
+}

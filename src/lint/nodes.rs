@@ -429,22 +429,35 @@ fn bare_urls(source: &str) -> Vec<(usize, usize)> {
         .collect()
 }
 
+/// The block position can extend through a caption. Each line in the parsed
+/// value accounts for one source line, regardless of prefixes or CRLF.
+fn bidi_bounds(item: &Item<'_>, source: &str) -> Option<(usize, usize)> {
+    let (from, to) = item.bounds?;
+    if item.node.ty() != "code_block" {
+        return Some((from, to));
+    }
+    let quotes = parent_kinds(item)
+        .filter(|kind| *kind == "block_quote")
+        .count();
+    let opener = data_model::opener_start(source, from, quotes);
+    let start = opener + source.get(opener..to)?.find('\n')? + 1;
+    let lines = item.node.at("value").as_str()?.lines().count();
+    let len = source
+        .get(start..to)?
+        .split_inclusive('\n')
+        .take(lines)
+        .map(str::len)
+        .sum::<usize>();
+    Some((start, start + len))
+}
+
 fn bidi(item: &Item<'_>, sink: &mut Sink<'_>) {
     if parent_kinds(item).any(|kind| kind == "code_block") && item.path().contains("/title/") {
         return;
     }
-    let Some((mut from, to)) = item.bounds else {
+    let Some((from, to)) = bidi_bounds(item, sink.source) else {
         return;
     };
-    if item.node.ty() == "code_block" {
-        // C2-H-172 covers the payload, not the attribute lines or fence title.
-        let quotes = parent_kinds(item).filter(|kind| *kind == "block_quote").count();
-        let opener = data_model::opener_start(sink.source, from, quotes);
-        let Some(end) = sink.source.get(opener..to).and_then(|text| text.find('\n')) else {
-            return;
-        };
-        from = opener + end + 1;
-    }
     let raw = sink.source.get(from..to).unwrap_or("");
     for (at, ch) in raw.char_indices() {
         if matches!(ch as u32, 0x202a..=0x202e | 0x2066..=0x2069) {
