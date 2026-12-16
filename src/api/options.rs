@@ -2,9 +2,12 @@
 //! boundary and the bindings pass them, and the lint options (C2-W-109).
 
 use super::{DiagnosticCode, Error, FormatOptions, LintOptions, RenderOptions, WriteOptions};
-use crate::options::{HeadingIds, Mode, Profile, Social, SoftBreak, UrlPolicy};
+use crate::options::{HeadingIds, Mode, Profile, Social, SoftBreak};
 use serde_json::{Map, Value};
 use std::sync::OnceLock;
+
+mod policy;
+pub(crate) use policy::url_policy;
 
 /// The stages of `read_by` in `data/options.json` that each call runs.
 pub(crate) fn stages(call: &str) -> Option<&'static [&'static str]> {
@@ -627,33 +630,6 @@ fn check_template(template: &str) -> Result<(), String> {
         rest = after;
     }
     Ok(())
-}
-
-pub(crate) fn url_policy(v: &Value) -> Result<UrlPolicy, Error> {
-    let map = object("urlPolicy", v)?;
-    match (map.get("deny"), map.get("allow"), map.len()) {
-        (Some(list), None, 1) => Ok(UrlPolicy::Deny(policy_list("/deny", list)?)),
-        (None, Some(list), 1) => Ok(UrlPolicy::Allow(policy_list("/allow", list)?)),
-        _ => Err(Error::option(
-            "urlPolicy",
-            "the value is an object of exactly one of deny or allow",
-        )),
-    }
-}
-
-/// A scheme list of `urlPolicy`, refused at its member (`/urlPolicy/deny`).
-fn policy_list(at: &str, v: &Value) -> Result<Vec<String>, Error> {
-    let Some(items) = v.as_array() else {
-        return Err(Error::option_at("urlPolicy", at, "the value is not a list"));
-    };
-    items
-        .iter()
-        .map(|item| {
-            item.as_str()
-                .map(str::to_string)
-                .ok_or_else(|| Error::option_at("urlPolicy", at, "an item is not a string"))
-        })
-        .collect()
 }
 
 /// `includes` in JSON: `null`, or `{"root": DIR}` with optional `file` (the
