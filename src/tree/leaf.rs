@@ -172,7 +172,7 @@ impl<'a> Builder<'_, 'a> {
             }));
         }
         if let Some(sep) = delimited::separator(info.language.as_deref(), attrs.as_ref()) {
-            return self.delimited_table(value, sep, attrs, lang, pos);
+            return self.delimited_table(value, sep, attrs, lang, pos, info.info_start);
         }
         let title = info.title.map(|(s, e)| {
             let raw = self.src.slice(s, e);

@@ -190,6 +190,20 @@ pub(super) fn table<'a>(
     (a.nodes(&mut groups), ncols, plan.is_some())
 }
 
+/// C2-W-138: a quote in the stripped value has the same suffix as in the
+/// physical line, even when each line has a different container prefix.
+pub(super) fn source_offset(
+    source: &crate::source::Source<'_>,
+    info_start: usize,
+    value: &str,
+    quote: usize,
+) -> usize {
+    let (before, after) = value.split_at(quote);
+    let line = source.line_of(info_start) + 1 + before.matches('\n').count();
+    let suffix = after.find('\n').unwrap_or(after.len());
+    source.line_range(line).1.saturating_sub(suffix)
+}
+
 #[cfg(test)]
 mod tests {
     use super::records;
