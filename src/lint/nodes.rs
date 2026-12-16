@@ -92,12 +92,6 @@ impl Sink<'_> {
     fn bare_urls(&self) -> &[(usize, usize)] {
         self.bare_urls.get_or_init(|| bare_urls(self.source))
     }
-
-    fn raw<'a>(&'a self, item: &Item<'_>) -> &'a str {
-        item.bounds
-            .and_then(|(a, b)| self.source.get(a..b))
-            .unwrap_or("")
-    }
 }
 
 fn bounds(node: V<'_>) -> Option<(usize, usize)> {
@@ -147,7 +141,7 @@ pub(super) fn needs_hand_node(kind: &str, raw: &str) -> bool {
     match kind {
         "text" => !raw.is_ascii() || raw.bytes().any(|byte| matches!(byte, b'{' | b'#' | b'@')),
         "code" => !raw.is_ascii() || raw.bytes().any(|byte| matches!(byte, b'#' | b'@')),
-        "math" => !raw.is_ascii(),
+        "math" | "code_block" => !raw.is_ascii(),
         "strike" => raw.contains("~>"),
         "link" => {
             // Both hand-only link labels, "here" and "read more", contain an r.
@@ -215,7 +209,7 @@ fn check_block_node(item: &Item<'_>, sink: &mut Sink<'_>) {
             platform_tokens(item, sink);
             bidi(item, sink);
         }
-        "math" => bidi(item, sink),
+        "math" | "code_block" => bidi(item, sink),
         _ => {}
     }
 }
@@ -436,15 +430,22 @@ fn bare_urls(source: &str) -> Vec<(usize, usize)> {
 }
 
 fn bidi(item: &Item<'_>, sink: &mut Sink<'_>) {
-    if item.node.ty() == "code_block"
-        || parent_kinds(item).any(|kind| kind == "code_block") && item.path().contains("/title/")
-    {
+    if parent_kinds(item).any(|kind| kind == "code_block") && item.path().contains("/title/") {
         return;
     }
-    let Some((from, _)) = item.bounds else {
+    let Some((mut from, to)) = item.bounds else {
         return;
     };
-    let raw = sink.raw(item).to_string();
+    if item.node.ty() == "code_block" {
+        // C2-H-172 covers the payload, not the attribute lines or fence title.
+        let quotes = parent_kinds(item).filter(|kind| *kind == "block_quote").count();
+        let opener = data_model::opener_start(sink.source, from, quotes);
+        let Some(end) = sink.source.get(opener..to).and_then(|text| text.find('\n')) else {
+            return;
+        };
+        from = opener + end + 1;
+    }
+    let raw = sink.source.get(from..to).unwrap_or("");
     for (at, ch) in raw.char_indices() {
         if matches!(ch as u32, 0x202a..=0x202e | 0x2066..=0x2069) {
             let code = format!("{:04X}", ch as u32);
