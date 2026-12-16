@@ -2210,26 +2210,24 @@ fn escape_glued_backtick(w: &mut Writer<'_>, node: V<'_>, before: Option<V<'_>>)
     }
 }
 
-/// A strong `*[x]:` that starts its block's first line would read as an abbreviation definition; on a later line
-/// it continues the paragraph and stays bare, as in carve-js.
+/// At block start only, protect a strong span that would open a definition (C2-B-084).
 fn escape_definition_like_strong(w: &mut Writer<'_>, node: V<'_>, block_start: bool) {
-    if !block_start || ty(node) != "strong" || w.lead.as_deref() != Some("") {
+    if !block_start || kind(node) != NodeKind::Strong || w.lead.as_deref() != Some("") {
         return;
     }
     let kids = children(node);
     let Some(first) = kids
         .first()
-        .filter(|first| kids.len() == 1 && ty(*first) == "text")
+        .filter(|first| kids.len() == 1 && kind(*first) == NodeKind::Text)
     else {
         return;
     };
-    let value = text(first);
-    if value.starts_with('[')
-        && value.find(']').is_some_and(|end| {
-            value
-                .get(end + 1..)
-                .is_some_and(|tail| tail.starts_with(':'))
-        })
+    // C2-B-084: the closing star provides expansion text, never the separator.
+    if let Some((key, _)) = text(first)
+        .strip_prefix('[')
+        .and_then(|s| s.split_once("]: "))
+        && !key.is_empty()
+        && key.bytes().all(|b| b.is_ascii_alphanumeric())
     {
         w.add_escape(first, 0);
     }

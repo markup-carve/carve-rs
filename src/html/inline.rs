@@ -1054,7 +1054,7 @@ fn has_comment(nodes: &[Node], depth: usize) -> bool {
 
 /// Marks the comments of each comment-only line of a leaf, at any nesting
 /// depth, with the break behind the line, or before it at the end (C2-H-069).
-fn hide_comment_lines(nodes: &[Node], hidden: &mut AddrSet<usize>) {
+pub(super) fn hide_comment_lines(nodes: &[Node], hidden: &mut AddrSet<usize>) {
     if !has_comment(nodes, 0) {
         return;
     }

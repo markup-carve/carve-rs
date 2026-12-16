@@ -112,7 +112,7 @@ impl Parser<'_> {
         if !may_open(&k) {
             let m = k.col - walk.qbase;
             return shapes::list_marker(&k)
-                .is_some_and(|marker| self.marker_interrupts(&self.frame(walk, m), m, &marker));
+                .is_some_and(|marker| self.marker_interrupts(walk, m, &marker));
         }
         if self.fence_interrupts(&k, walk.matched)
             || shapes::table_row_shape(&k).is_some()
@@ -125,7 +125,7 @@ impl Parser<'_> {
             return self.caption_interrupts(walk);
         }
         if let Some(marker) = shapes::list_marker(&k) {
-            return self.marker_interrupts(&self.frame(walk, m), m, &marker);
+            return self.marker_interrupts(walk, m, &marker);
         }
         if let Some((term, _, _)) = shapes::desc_mark(&k) {
             let f = self.frame(walk, m);
@@ -142,24 +142,22 @@ impl Parser<'_> {
         walk.qbase == 0 && k.col == 0 && is_definition(k.rest()) && self.frame(walk, m).footnote
     }
 
-    fn marker_interrupts(&self, f: &Frame, column: usize, marker: &ListMarker) -> bool {
+    fn marker_interrupts(&self, walk: &Walk<'_>, column: usize, marker: &ListMarker) -> bool {
+        let f = self.frame(walk, column);
         // C2-B-234: a term ends on a heading's interrupters; only a line
         // without a quote's mark keeps a marker past the list's column.
         if f.lazy
-            && matches!(
-                self.leaf,
-                Some(OpenLeaf {
-                    leaf: Leaf::Term { .. },
-                    ..
-                })
-            )
+            && matches!(self.leaf.as_ref().map(|l| &l.leaf), Some(Leaf::Term { .. }))
             && f.desc_lists().any(|owner| column >= owner)
         {
             return false;
         }
-        // C2-B-190: a nested marker that cannot open is paragraph text.
-        let can_replace = f.lists().any(|owner| column <= owner);
-        (can_replace || self.room(2)) && list_interrupts(f, column, marker)
+        // C2-B-190, C2-B-228: count before closing unmatched containers.
+        let sibling = matches!(
+            self.stack.get(walk.matched).map(|c| &c.kind),
+            Some(Kind::Item { .. })
+        );
+        self.room(if sibling { 1 } else { 2 }) && list_interrupts(&f, column, marker)
     }
 
     /// Interrupter (d) and Exception C2-B-018.

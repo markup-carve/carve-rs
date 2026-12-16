@@ -1,6 +1,8 @@
 //! Block elements (C2-H-005 to C2-H-071, C2-H-133, C2-H-142, C2-H-154 to
 //! C2-H-158).
 
+mod image_run;
+
 use super::Renderer;
 use super::attrs::El;
 use super::esc;
@@ -371,14 +373,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         {
             return false;
         }
-        !(p.children.iter().any(|c| matches!(c, Node::Image(_)))
-            && p.children.iter().all(|c| match c {
-                Node::Image(i) => i.src.is_some() || i.key.is_none(),
-                Node::Comment(_) | Node::SoftBreak(_) => true,
-                Node::Text(t) => t.value.trim_matches([' ', '\t', '\n']).is_empty(),
-                _ => false,
-            })
-            && self.profile_allows_type("image", false))
+        !self.is_image_run(p.children)
     }
 
     fn lead_bare(&self, first: &Node, next: Option<&Node>, tight: bool) -> bool {
