@@ -9,6 +9,8 @@ mod code_block_callback;
 mod host_node;
 pub(crate) use host_node::NodeOrigin;
 mod derived;
+mod destination;
+pub(crate) use destination::{DestinationLoss, DestinationOrigin};
 pub mod esc;
 pub(crate) mod ext_output;
 pub(crate) use ext_output::{ExtensionHook, Hooked};
@@ -220,17 +222,6 @@ pub(crate) fn render_mapped_source(
         details.extend(&mut r);
     }
     (r.out, r.losses)
-}
-
-pub(crate) struct DestinationLoss {
-    pub image: bool,
-    pub attribute: bool,
-    pub pos: Option<crate::ast::Pos>,
-    pub value: String,
-    pub file: Option<String>,
-    pub site: Option<(usize, String)>,
-    /// The tree path of `site` (C2-A-173), set once the render is done.
-    pub path: Option<String>,
 }
 
 pub(crate) struct RawLoss {
@@ -1256,7 +1247,7 @@ impl Reserved<'_, '_> {
             self.losses.push("destination-denied");
             self.destinations.push(DestinationLoss {
                 image: false,
-                attribute: true,
+                origin: DestinationOrigin::Attribute,
                 pos: node.pos().copied(),
                 value: value.to_string(),
                 file: self.file_of(node),

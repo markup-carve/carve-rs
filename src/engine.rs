@@ -1410,7 +1410,7 @@ fn render_loss_position(
         .or_else(|| {
             record
                 .destination
-                .and_then(|d| destination_loss_position(loss_source, d))
+                .and_then(|d| d.position(loss_source))
         })
         .or_else(|| record.destination.and_then(|d| d.pos))
         .or_else(|| {
@@ -1426,26 +1426,6 @@ fn render_loss_position(
                 .then(|| loss_position(code, source, opts, parse_diags))
                 .flatten()
         })
-}
-
-fn destination_loss_position(
-    source: &source::Source<'_>,
-    loss: &html::DestinationLoss,
-) -> Option<ast::Pos> {
-    let node = loss.pos?;
-    let start = usize::try_from(node.start_offset).ok()?;
-    let end = usize::try_from(node.end_offset).ok()?;
-    let raw = source.text().get(start..end)?;
-    let at = if loss.attribute {
-        raw.rfind(&loss.value)?
-    } else if let Some(mark) = raw.rfind("](") {
-        let from = mark + 2;
-        let to = from + raw.get(from..)?.find(')')?;
-        from + raw.get(from..to)?.find(&loss.value)?
-    } else {
-        raw.find(&loss.value)?
-    } + start;
-    Some(source.pos(at, at + loss.value.len()))
 }
 
 /// A carrier search cursor: the file, range and slot address of the node.
