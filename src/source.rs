@@ -102,13 +102,20 @@ impl<'a> Source<'a> {
     #[must_use]
     pub fn new(input: &'a str) -> Self {
         if !input.contains('\0') {
-            return Self::from_parts(Cow::Borrowed(input), Vec::new());
+            return Self::original_text(input);
         }
         let mut text = String::with_capacity(input.len() + 16);
         let mut replacements = Vec::new();
         let mut extra = 0;
         append_valid(input, &mut text, &mut replacements, &mut extra);
         Self::from_parts(Cow::Owned(text), replacements)
+    }
+
+    /// Index offsets already measured in the original UTF-8 text. Lint reads
+    /// raw slices at parser-provided offsets, so expanding NUL here would
+    /// move later line starts and translate diagnostic ranges a second time.
+    pub(crate) fn original_text(input: &'a str) -> Self {
+        Self::from_parts(Cow::Borrowed(input), Vec::new())
     }
 
     /// C2-B-218: decode maximal ill-formed UTF-8 subparts to one U+FFFD each.
