@@ -1,5 +1,7 @@
 //! Inline elements (C2-H-069, C2-H-072 to C2-H-101, C2-H-139 to C2-H-142).
 
+mod badge;
+
 use super::Renderer;
 use super::attrs::El;
 use super::block::attr_str;
@@ -159,6 +161,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                     dir: m.dir,
                 };
                 self.badge(
+                    n,
                     &b,
                     if m.label.is_some() { "" } else { "@" },
                     m.label.unwrap_or(m.target),
@@ -173,7 +176,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                     lang: t.lang,
                     dir: t.dir,
                 };
-                self.badge(&b, "#", t.name, out);
+                self.badge(n, &b, "#", t.name, out);
             }
             Node::Symbol(s) => {
                 let mut inner = String::new();
