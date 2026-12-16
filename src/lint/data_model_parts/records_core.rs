@@ -404,7 +404,7 @@ impl<'a> Records<'a> {
             F::Leaf => Val::Str(Cow::Borrowed(line.leaf_kind)),
             F::LeafId => Val::Id(line.leaf),
             F::LeafFirst => Val::Bool(leaf.is_some_and(|range| range.start_line == index + 1)),
-            F::LeafStart => Val::num(leaf.map_or(0, |range| range.start)),
+            F::LeafStart => leaf.map_or(Val::Null, |range| Val::num(range.start)),
             F::Ancestors => Val::Ancestors(line.leaf),
             F::QuotePrefix => {
                 Val::Bool(text_at(self.source, line.start, line.body_start).contains('>'))
