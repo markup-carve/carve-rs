@@ -375,7 +375,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             && p.children.iter().all(|c| match c {
                 Node::Image(i) => i.src.is_some() || i.key.is_none(),
                 Node::Comment(_) | Node::SoftBreak(_) => true,
-                Node::Text(t) => t.value.trim_matches([' ', '\t', '\n']).is_empty(),
+                Node::Text(t) => t.value.trim_ascii().is_empty(),
                 _ => false,
             })
             && self.profile_allows_type("image", false))
