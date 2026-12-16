@@ -48,3 +48,24 @@ fn apparent_tails_in_a_long_code_label() {
         label.len() + 1
     );
 }
+
+#[test]
+fn expanded_link_labels_keep_their_authored_ranges() {
+    for (input, start) in [
+        ("{$v}: [![x](file:z)](file:z)\n\n{{ $v }}", 21),
+        ("{$v}: bar\n\n[![a](foo){{ $v }}](file:x)", 31),
+        ("{$v}: bar\n\n[![a](file:x){{ $v }}](file:x)", 34),
+    ] {
+        let result = render_with_diagnostics(input, &RenderOptions::default());
+        let pos = result.diagnostics[0].pos.expect("outer range");
+        assert_eq!(pos.start()..pos.end(), start..start + 6, "{input}");
+    }
+}
+
+#[test]
+fn a_reference_does_not_target_the_image_label() {
+    let input = "[![file:x](u)][r]\n\n[r]: file:x";
+    let result = render_with_diagnostics(input, &RenderOptions::default());
+    let pos = result.diagnostics[0].pos.expect("range");
+    assert_ne!(pos.start()..pos.end(), 3..9);
+}
