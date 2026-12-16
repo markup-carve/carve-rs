@@ -268,11 +268,9 @@ fn block_opener_text<'a>(source: &'a str, opener: usize, kind: &str, opener_rule
     if !opener_rule && !matches!(kind, "directive" | "list") {
         return "";
     }
-    let end = source
-        .get(opener..)
-        .and_then(|s| s.find('\n'))
-        .map_or(source.len(), |n| opener + n);
-    trim_end(text_at(source, opener, end))
+    // C2-B-010: lines strips a paired CRLF and preserves a lone CR.
+    let line = source.get(opener..).and_then(|text| text.lines().next());
+    trim_end(line.unwrap_or_default())
 }
 
 /// Whether a holder of this type is a block quote, and whether it holds inline nodes.
