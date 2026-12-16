@@ -81,3 +81,23 @@ fn included_destination_offsets_are_local_to_the_included_file() {
         assert_eq!(entry.range, Some(ByteRange::new(13, 21)));
     }
 }
+
+#[test]
+fn the_include_chain_uses_the_original_bytes_of_the_caller() {
+    use carve::api::{IncludeAnswer, IncludedBy, Includes, Request};
+    use std::sync::Arc;
+
+    let resolver =
+        Arc::new(|_: &Request<'_>| Ok(IncludeAnswer::new("[a][r]\n\n[r]: file:€\n", "c.crv")));
+    let mut options = RenderOptions::default();
+    options.includes = Some(Includes::new(resolver));
+    let result = render_with_diagnostics(b"\xff\n\n{{ c.crv }}\n", &options).expect("render");
+    let [entry] = &*result.diagnostics else {
+        panic!("expected exactly one loss");
+    };
+    assert_eq!(entry.range, Some(ByteRange::new(13, 21)));
+    assert_eq!(
+        entry.included_by,
+        [IncludedBy::new(None, ByteRange::new(3, 14))]
+    );
+}
