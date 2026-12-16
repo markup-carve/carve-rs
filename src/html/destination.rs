@@ -26,7 +26,7 @@ impl DestinationOrigin {
     pub(crate) fn from_node(node: Option<&Node<'_>>) -> Self {
         match node {
             Some(Node::Link(link)) if link.ref_form.is_none() => {
-                Self::Direct(Self::label_end(&link.children))
+                Self::Direct(Self::label_end(link.children))
             }
             Some(Node::Image(image)) if image.ref_form.is_none() => {
                 // C2-I-074 keeps every closing bracket when it decodes image alt text.
