@@ -286,7 +286,12 @@ pub fn link_tail(t: &str, i: usize, cell: bool) -> Option<Tail> {
     })
 }
 
-fn link_destination(t: &str, i: usize, cell: bool, dest: &mut String) -> Option<(usize, bool)> {
+pub(super) fn link_destination(
+    t: &str,
+    i: usize,
+    cell: bool,
+    dest: &mut String,
+) -> Option<(usize, bool)> {
     let b = t.as_bytes();
     let mut depth = 0usize;
     let mut j = i + 1;

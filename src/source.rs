@@ -19,7 +19,7 @@ impl<'a> SourceView<'a> {
         }
     }
 
-    fn decoded_offset(self, original: usize) -> usize {
+    pub(crate) fn decoded_offset(self, original: usize) -> usize {
         let before = self
             .replacements
             .partition_point(|&(end, extra)| end.saturating_sub(extra) <= original);
