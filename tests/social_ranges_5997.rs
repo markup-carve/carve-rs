@@ -1,6 +1,9 @@
 //! C2-W-138: a generated social URL belongs to the mention or tag.
 
-use carve::api::{ByteRange, RenderOptions, Social, UrlPolicy, render_with_diagnostics};
+use carve::api::{
+    ByteRange, DiagnosticCode, RecordCode, RenderOptions, Social, UrlPolicy,
+    render_with_diagnostics,
+};
 
 #[test]
 fn social_losses_use_the_badge_range_and_path() {
@@ -19,7 +22,10 @@ fn social_losses_use_the_badge_range_and_path() {
         let [entry] = &*result.diagnostics else {
             panic!("expected one loss for {source:?}");
         };
-        assert_eq!(entry.code.as_str(), "destination-denied");
+        assert_eq!(
+            entry.code,
+            RecordCode::Known(DiagnosticCode::DestinationDenied)
+        );
         assert_eq!(entry.range, Some(ByteRange::new(start, end)));
         assert_eq!(entry.path.as_deref(), Some(path));
     }

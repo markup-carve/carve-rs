@@ -1245,7 +1245,7 @@ impl Reserved<'_, '_> {
                 origin: DestinationOrigin::Attribute(value.to_owned()),
                 pos: node.pos().copied(),
                 file: self.file_of(node),
-                site: Some((site, format!("/attrs/keyValues/{index}/1"))),
+                site: Some((site, DestinationField::Attribute(index))),
                 path: None,
             });
         }

@@ -2,7 +2,7 @@
 
 mod badge;
 
-use super::Renderer;
+use super::{DestinationField, Renderer};
 use super::attrs::El;
 use super::block::attr_str;
 use super::{esc, url};
