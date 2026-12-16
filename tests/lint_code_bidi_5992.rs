@@ -1,13 +1,13 @@
 //! C2-H-172: lint controls in code payloads, excluding attribute text.
 
-use carve::api::{ByteRange, LintOptions, lint};
+use carve::api::{ByteRange, DiagnosticCode, LintOptions, RecordCode, lint};
 
 fn controls(source: &str) -> Vec<ByteRange> {
     lint(source, &LintOptions::default())
         .expect("lint")
         .diagnostics
         .into_iter()
-        .filter(|entry| entry.code.as_str() == "bidi-control-in-source")
+        .filter(|entry| entry.code == RecordCode::Known(DiagnosticCode::BidiControlInSource))
         .filter_map(|entry| entry.range)
         .collect()
 }

@@ -433,15 +433,17 @@ fn bare_urls(source: &str) -> Vec<(usize, usize)> {
 /// value accounts for one source line, regardless of prefixes or CRLF.
 fn bidi_bounds(item: &Item<'_>, source: &str) -> Option<(usize, usize)> {
     let (from, to) = item.bounds?;
-    if item.node.ty() != "code_block" {
-        return Some((from, to));
-    }
+    let value = match item.node {
+        V::Node(crate::ast::Node::CodeBlock(block)) => block.value,
+        V::Json(_) if item.node.ty() == "code_block" => item.node.at("value").as_str()?,
+        _ => return Some((from, to)),
+    };
     let quotes = parent_kinds(item)
         .filter(|kind| *kind == "block_quote")
         .count();
     let opener = data_model::opener_start(source, from, quotes);
     let start = opener + source.get(opener..to)?.find('\n')? + 1;
-    let lines = item.node.at("value").as_str()?.lines().count();
+    let lines = value.lines().count();
     let len = source
         .get(start..to)?
         .split_inclusive('\n')
