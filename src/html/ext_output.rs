@@ -226,7 +226,7 @@ impl Renderer<'_, '_> {
             self.losses.push("destination-denied");
             self.destination_losses.push(DestinationLoss {
                 image: false,
-                origin: super::DestinationOrigin::Attribute,
+                origin: super::Origin::Attribute,
                 pos: n.pos().copied(),
                 value,
                 file: self.file_of(n.pos()),

@@ -2,7 +2,7 @@
 //! each file, the file that includes it, and the file of each reference, so a
 //! reference looks in its own file first and then outward.
 
-use crate::ast::{Attrs, Document, Node};
+use crate::ast::{Attrs, Document, LinkReferenceDefinition, Node, Pos};
 use crate::diagnostic::IncludeSite;
 use crate::hash::AddrMap;
 use std::collections::HashMap;
@@ -40,6 +40,21 @@ pub(crate) struct LinkDefinition<'a> {
     pub tooltip: Option<&'a str>,
     pub attrs: Option<&'a Attrs<'a>>,
     pub lang: Option<&'a str>,
+    pub pos: Option<Pos>,
+    pub file: Option<&'a str>,
+}
+
+impl<'a> LinkDefinition<'a> {
+    pub(crate) fn new(def: &LinkReferenceDefinition<'a>, file: Option<&'a str>) -> Self {
+        Self {
+            href: def.href,
+            tooltip: def.tooltip,
+            attrs: def.attrs,
+            lang: def.lang,
+            pos: def.pos,
+            file,
+        }
+    }
 }
 
 /// A snippet copy whose include the walk has not reached: the copy, the include and the depth.
@@ -101,12 +116,7 @@ impl<'a> Files<'a> {
         for c in top {
             match c {
                 Node::LinkReferenceDefinition(d) => {
-                    file.links.entry(d.key).or_insert(LinkDefinition {
-                        href: d.href,
-                        tooltip: d.tooltip,
-                        attrs: d.attrs,
-                        lang: d.lang,
-                    });
+                    file.links.entry(d.key).or_insert_with(|| LinkDefinition::new(d, id));
                 }
                 Node::AbbreviationDef(d) => {
                     file.abbrs.entry(d.key).or_insert(d.expansion);

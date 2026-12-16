@@ -1,56 +1,64 @@
-use crate::{
-    ast::{Node, Pos},
-    source::Source,
-};
+//! C2-W-138: the use supplies the path, the authored destination supplies the range.
 
-pub(crate) struct DestinationLoss {
-    pub image: bool,
-    pub origin: DestinationOrigin,
-    pub pos: Option<crate::ast::Pos>,
-    pub value: String,
-    pub file: Option<String>,
-    pub site: Option<(usize, String)>,
-    /// The tree path of `site` (C2-A-173), set once the render is done.
-    pub path: Option<String>,
-}
+use super::{DestinationLoss, Renderer, url};
+use crate::ast::{Node, Pos};
+use crate::source::Source;
+use std::borrow::Cow;
 
-pub(crate) enum DestinationOrigin {
+pub(super) enum Origin {
+    Inline,
+    Definition,
     Attribute,
-    Direct(Option<usize>),
-    Image(usize),
-    Reference,
-    Other,
 }
 
-impl DestinationOrigin {
-    pub(crate) fn from_node(node: Option<&Node<'_>>) -> Self {
-        match node {
-            Some(Node::Link(link)) if link.ref_form.is_none() => {
-                Self::Direct(Self::label_end(link.children))
-            }
-            Some(Node::Image(image)) if image.ref_form.is_none() => {
-                // C2-I-074 keeps every closing bracket when it decodes image alt text.
-                Self::Image(image.alt.unwrap_or_default().matches(']').count())
-            }
-            Some(Node::Link(_) | Node::Image(_)) => Self::Reference,
-            _ => Self::Other,
+impl<'a> Renderer<'_, 'a> {
+    pub(super) fn destination<'d>(
+        &mut self,
+        dest: &'d str,
+        pos: Option<Pos>,
+        image: bool,
+        file: Option<String>,
+        node: Option<&Node<'a>>,
+    ) -> Cow<'d, str> {
+        if url::allowed(dest, &self.opts.url_policy) {
+            Cow::Borrowed(dest)
+        } else {
+            self.record_denied(dest, pos, image, file, node);
+            Cow::Borrowed("")
         }
     }
 
-    fn label_end(children: &[Node<'_>]) -> Option<usize> {
-        let last = children.last()?;
-        if let Some(pos) = last.pos() {
-            return Some(pos.end());
-        }
-        // Expanded snippet text has no position. Use the site it replaced.
-        crate::snippet::expand::with_side(|side| {
-            let origins = side?.kept.get(children)?;
-            match origins.get(children.len() - 1)? {
-                crate::snippet::origin::Origin::Used { site, .. } => site.pos.map(|p| p.end()),
-                _ => None,
-            }
-        })
-        .or_else(|| children.iter().rev().find_map(Node::pos).map(Pos::end))
+    pub(super) fn record_denied(
+        &mut self,
+        dest: &str,
+        pos: Option<Pos>,
+        image: bool,
+        file: Option<String>,
+        node: Option<&Node<'a>>,
+    ) {
+        let definition = node.and_then(|n| {
+            let key = match n {
+                Node::Link(link) => link.key?,
+                Node::Image(image) => image.key?,
+                _ => return None,
+            };
+            self.link_definition(n, key)
+        });
+        let (origin, pos, file) = match definition {
+            Some(def) => (Origin::Definition, def.pos, def.file.map(str::to_owned)),
+            None => (Origin::Inline, pos, file),
+        };
+        let field = if image { "/src" } else { "/href" };
+        self.losses.push("destination-denied");
+        self.destination_losses.push(DestinationLoss {
+            image,
+            origin,
+            pos,
+            value: dest.to_owned(),
+            file,
+            site: node.map(|n| (crate::resolve::order::addr(n), field.to_owned())),
+            path: None,
+        });
     }
 }
 
@@ -58,28 +66,37 @@ impl DestinationLoss {
     pub(crate) fn position(&self, source: &Source<'_>) -> Option<Pos> {
         let node = self.pos?;
         let view = source.render_view();
-        let raw = view.slice(node)?;
         let start = view.decoded_offset(node.start());
-        let at = match self.origin {
-            DestinationOrigin::Direct(label_end) => {
-                // A nested image can have the same decoded URL as its enclosing link.
-                let base = label_end
-                    .filter(|end| (node.start()..node.end()).contains(end))
-                    .map_or(start, |end| view.decoded_offset(end));
-                let tail = raw.get(base.checked_sub(start)?..)?;
-                let span = crate::inline::destination_span(tail, &self.value)?;
-                return Some(source.pos(base + span.start, base + span.end));
-            }
-            DestinationOrigin::Image(brackets) => {
-                let (offset, _) = raw.match_indices(']').nth(brackets)?;
-                let span = crate::inline::destination_span(raw.get(offset..)?, &self.value)?;
-                let base = start + offset;
-                return Some(source.pos(base + span.start, base + span.end));
-            }
-            DestinationOrigin::Attribute => raw.rfind(&self.value),
-            DestinationOrigin::Reference => return None,
-            DestinationOrigin::Other => raw.find(&self.value),
-        }?;
-        Some(source.pos(start + at, start + at + self.value.len()))
+        let raw = view.slice(node)?;
+        let (at, len) = match self.origin {
+            Origin::Attribute => (raw.rfind(&self.value)?, self.value.len()),
+            Origin::Inline => (self.inline_offset(raw)?, self.value.len()),
+            Origin::Definition => definition_span(raw)?,
+        };
+        Some(source.pos(start + at, start + at + len))
     }
+
+    fn inline_offset(&self, raw: &str) -> Option<usize> {
+        if let Some(mark) = raw.rfind("](") {
+            let from = mark + 2;
+            let to = from + raw.get(from..)?.find(')')?;
+            Some(from + raw.get(from..to)?.find(&self.value)?)
+        } else {
+            raw.find(&self.value)
+        }
+    }
+}
+
+/// Skip any attribute lines and measure the authored spelling before unescaping.
+fn definition_span(raw: &str) -> Option<(usize, usize)> {
+    let mut offset = 0;
+    for line in raw.split_inclusive('\n') {
+        if let Some((_, after)) = crate::block::shapes::def_label(line, false) {
+            let rest = line.get(after..)?.trim_start_matches(' ');
+            let len = rest.find([' ', '\t', '\r', '\n']).unwrap_or(rest.len());
+            return Some((offset + line.len() - rest.len(), len));
+        }
+        offset += line.len();
+    }
+    None
 }

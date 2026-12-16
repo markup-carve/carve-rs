@@ -1,0 +1,41 @@
+//! C2-W-138: a reference use has a tree path and its definition has the destination.
+
+use carve::api::{ByteRange, RenderOptions, render_with_diagnostics};
+use carve::options::Profile;
+
+#[test]
+fn the_diagnostic_path_stays_at_the_use() {
+    for (source, start, path) in [
+        ("[a][r]\n\n[r]: file:x\n", 13, "/children/0/children/0/href"),
+        ("![a][r]\n\n[r]: file:x\n", 14, "/children/0/children/0/src"),
+        ("[r]: file:x\n\n[a][r]\n", 5, "/children/1/children/0/href"),
+    ] {
+        let result = render_with_diagnostics(source, &RenderOptions::default()).expect("render");
+        let [entry] = &*result.diagnostics else {
+            panic!("expected exactly one loss for {source:?}");
+        };
+        assert_eq!(entry.code.as_str(), "destination-denied");
+        assert_eq!(entry.path.as_deref(), Some(path));
+        assert_eq!(entry.range, Some(ByteRange::new(start, start + 6)));
+    }
+}
+
+#[test]
+fn repeated_uses_point_to_the_first_definition_as_authored() {
+    let source = "é\0\r\n\r\n{.link}\r\n[file:x]: file:a\\(x\\) \"file:x\"\r\n\r\n[a][file:x] [b][file:x]\r\n\r\n[file:x]: file:y\r\n";
+    let dest = "file:a\\(x\\)";
+    let at = source.find(dest).expect("definition");
+    let range = ByteRange::new(at, at + dest.len());
+    for profile in [Profile::default(), Profile::Comment] {
+        let mut opts = RenderOptions::default();
+        opts.profile = profile;
+        let result = render_with_diagnostics(source, &opts).expect("render");
+        let ranges: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter(|entry| entry.code.as_str() == "destination-denied")
+            .map(|entry| entry.range)
+            .collect();
+        assert_eq!(ranges, [Some(range), Some(range)]);
+    }
+}

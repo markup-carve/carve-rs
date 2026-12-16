@@ -10,7 +10,7 @@ mod host_node;
 pub(crate) use host_node::NodeOrigin;
 mod derived;
 mod destination;
-pub(crate) use destination::{DestinationLoss, DestinationOrigin};
+use destination::Origin;
 pub mod esc;
 pub(crate) mod ext_output;
 pub(crate) use ext_output::{ExtensionHook, Hooked};
@@ -222,6 +222,17 @@ pub(crate) fn render_mapped_source(
         details.extend(&mut r);
     }
     (r.out, r.losses)
+}
+
+pub(crate) struct DestinationLoss {
+    pub image: bool,
+    origin: Origin,
+    pub pos: Option<crate::ast::Pos>,
+    pub value: String,
+    pub file: Option<String>,
+    pub site: Option<(usize, String)>,
+    /// The tree path of `site` (C2-A-173), set once the render is done.
+    pub path: Option<String>,
 }
 
 pub(crate) struct RawLoss {
@@ -651,12 +662,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
         self.links
             .get(key)
-            .map(|d| crate::resolve::files::LinkDefinition {
-                href: d.href,
-                tooltip: d.tooltip,
-                attrs: d.attrs,
-                lang: d.lang,
-            })
+            .map(|d| crate::resolve::files::LinkDefinition::new(d, None))
     }
 
     /// C2-H-215: the carriers of the expanded snippet use `n` stands for, under `roundtrip`.
@@ -1247,7 +1253,7 @@ impl Reserved<'_, '_> {
             self.losses.push("destination-denied");
             self.destinations.push(DestinationLoss {
                 image: false,
-                origin: DestinationOrigin::Attribute,
+                origin: Origin::Attribute,
                 pos: node.pos().copied(),
                 value: value.to_string(),
                 file: self.file_of(node),
