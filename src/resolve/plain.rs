@@ -240,6 +240,13 @@ fn leaf_text(
                 out.push_str(&n.to_string());
             }
         }
+        // C2-H-165 retains these leaves inside a degraded block, unlike heading text.
+        Node::RawInline(raw) if degraded.is_some() => out.push_str(raw.value),
+        Node::Symbol(s) if degraded.is_some() => {
+            out.push(':');
+            out.push_str(s.name);
+            out.push(':');
+        }
         Node::Symbol(s) => {
             if let Symbols::Written(map) = symbols {
                 symbol_text(map, s.name, out);
