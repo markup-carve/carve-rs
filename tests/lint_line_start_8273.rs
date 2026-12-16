@@ -1,13 +1,13 @@
 //! C2-B-165: the first line starts behind its byte-order mark.
 
-use carve::api::{ByteRange, LintOptions, lint};
+use carve::api::{ByteRange, DiagnosticCode, LintOptions, RecordCode, lint};
 
 fn closer_ranges(source: &str) -> Vec<ByteRange> {
     lint(source, &LintOptions::default())
         .expect("lint")
         .diagnostics
         .into_iter()
-        .filter(|entry| entry.code.as_str() == "fence-closer-indented")
+        .filter(|entry| entry.code == RecordCode::Known(DiagnosticCode::FenceCloserIndented))
         .filter_map(|entry| entry.range)
         .collect()
 }
