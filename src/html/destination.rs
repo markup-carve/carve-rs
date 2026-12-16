@@ -34,16 +34,15 @@ impl<'a> Renderer<'_, 'a> {
             };
             self.link_definition(n, key)
         });
-        let (origin, pos, file) = match definition {
-            Some(def) => (Origin::Definition, def.pos, def.file.map(str::to_owned)),
-            None => {
-                let pos = node.and_then(Node::pos);
-                (
-                    Origin::Inline(dest.to_owned()),
-                    pos.copied(),
-                    self.file_of(pos),
-                )
-            }
+        let (origin, pos, file) = if let Some(def) = definition {
+            (Origin::Definition, def.pos, def.file.map(str::to_owned))
+        } else {
+            let pos = node.and_then(Node::pos);
+            (
+                Origin::Inline(dest.to_owned()),
+                pos.copied(),
+                self.file_of(pos),
+            )
         };
         let image = matches!(node, Some(Node::Image(_)));
         let field = if image { "/src" } else { "/href" };
