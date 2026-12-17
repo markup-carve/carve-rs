@@ -20,6 +20,7 @@ pub(super) struct Exp<'c, 'a> {
     /// C2-N-065: the bytes of the texts the cap accepted.
     spent: usize,
     pub diags: &'c mut Vec<Diagnostic>,
+    owners: crate::parse_paths::Owners,
     shifts: bool,
     sources: HashMap<&'a str, &'a str>,
 }
@@ -78,6 +79,7 @@ pub(crate) fn expand<'a>(
         arena,
         spent: 0,
         diags,
+        owners: crate::parse_paths::Owners::default(),
         shifts: false,
         sources: HashMap::new(),
     };
@@ -89,6 +91,7 @@ pub(crate) fn expand<'a>(
         chain: Vec::new(),
     };
     walk(doc.children, &mut exp, &frame);
+    exp.owners.attach(doc, exp.diags);
     if exp.shifts {
         shift::apply(doc.children, exp.diags);
     }
@@ -204,6 +207,7 @@ fn expand_one<'a>(node: &mut ast::Include<'a>, exp: &mut Exp<'_, 'a>, frame: &Fr
     }
     exp.shifts |= option(node, "shift").is_some();
     let Selected { children, scope } = selected;
+    exp.owners.collect(children, exp.diags, reached);
     let mut around = frame.around.clone();
     around.push(id);
     if let Some(scope) = scope {
