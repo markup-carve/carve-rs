@@ -500,6 +500,9 @@ pub(super) fn match_node<'t>(
         at.j += 1;
         return true;
     }
+    if repair_dash_run(w, c, es, as_, at, owner) {
+        return true;
+    }
     if reads_neighbor(w, c, e, es, at.i, a) {
         return false;
     }
@@ -528,4 +531,85 @@ fn is_bracketed(e: N<'_>) -> bool {
 fn extent_differs<'t>(w: &mut Writer<'t>, c: &Check<'t>, e: N<'t>, a: V<'_>) -> bool {
     let own = write_inlines(w, &[e], c.flags);
     span(a).is_some_and(|(start, end)| !own.contains('\n') && end - start != own.len())
+}
+
+fn dash_width(node: V<'_>) -> Option<usize> {
+    if kind(node) != NodeKind::SmartPunctuation || has(node, "attrs") {
+        return None;
+    }
+    match s(node, "source")? {
+        "--" => Some(2),
+        "---" => Some(3),
+        _ => None,
+    }
+}
+
+#[derive(Default)]
+struct DashRun {
+    count: usize,
+    width: usize,
+}
+
+impl DashRun {
+    fn read<'a>(nodes: impl Iterator<Item = V<'a>>) -> Self {
+        nodes
+            .map_while(dash_width)
+            .fold(Self::default(), |mut run, width| {
+                run.count += 1;
+                run.width += width;
+                run
+            })
+    }
+}
+
+/// C2-W-125 case four. A text hyphen can regroup the entire run into more or fewer dashes.
+fn repair_dash_run<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    parsed: Arr<'_>,
+    at: &mut Cursor,
+    owner: N<'t>,
+) -> bool {
+    if !at.starts_dash_run(es, parsed) {
+        return false;
+    }
+    let tree = DashRun::read(es.iter().skip(at.i).copied());
+    let Some(tail) = text_at(es, at.i + tree.count) else {
+        return false;
+    };
+    if !text(tail).starts_with('-') {
+        return false;
+    }
+    let actual = DashRun::read((at.j..parsed.len()).filter_map(|j| parsed.get(j)));
+    if actual.width != tree.width + 1 || !escape_at(w, c, tail, 0) {
+        return false;
+    }
+    at.j += actual.count;
+    if tree.count > 1
+        && actual.count <= tree.count
+        && at.j == parsed.len()
+        && matches!(kind(owner), NodeKind::Emphasis | NodeKind::Strong)
+        && super::has_other_form(w, c, owner)
+    {
+        super::change_form(c, owner);
+    }
+    at.i += tree.count;
+    if text(tail).len() == 1 {
+        at.i += 1;
+    } else {
+        at.vi = 1;
+    }
+    true
+}
+
+impl Cursor {
+    fn starts_dash_run(&self, es: &[N<'_>], parsed: Arr<'_>) -> bool {
+        if es.get(self.i).copied().and_then(dash_width).is_none() {
+            return false;
+        }
+        let previous = self.i.checked_sub(1).and_then(|i| es.get(i)).copied();
+        let other = self.j.checked_sub(1).and_then(|j| parsed.get(j));
+        previous.and_then(dash_width).is_none() || other.and_then(dash_width).is_none()
+    }
 }

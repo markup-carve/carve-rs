@@ -21,6 +21,7 @@ pub(crate) fn abbreviation_hits(
     )
 }
 mod atoms;
+pub(crate) use atoms::sigil_name;
 
 /// End of a parsed direct-link tail for source-aware lint facts.
 pub(crate) fn direct_link_tail_end(text: &str, at: usize) -> Option<usize> {
