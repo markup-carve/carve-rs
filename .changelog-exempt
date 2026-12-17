@@ -131,3 +131,4 @@
 5957: changelog-only catch-up for merges after 0.2.1; no separate release change to list.
 5984: release-prep bookkeeping for 0.2.2; its version, metadata and changelog changes are the release itself, not a separate consumer change.
 5985: spec pin to the published carve 0.2.2 tag; regenerated spec data, no consumer-visible change.
+6026: release-prep bookkeeping for 0.2.3; its version, metadata and changelog changes are the release itself, not a separate consumer change.
