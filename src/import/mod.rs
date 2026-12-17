@@ -16,6 +16,7 @@ pub(crate) mod dom;
 mod figure_repair;
 mod forms;
 mod inline;
+pub(crate) use inline::spelled_url;
 mod keys;
 mod line_ends;
 mod list_table;

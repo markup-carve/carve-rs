@@ -606,12 +606,27 @@ pub(super) fn text(pm: &Node) -> Node {
     node
 }
 
+/// C2-I-067: a destination holds no whitespace, so it is spelled as an import spells it (C2-M-050). A lone CR is
+/// no line ending (C2-B-010): a parsed destination can hold one and keeps it.
+pub(super) fn destination(url: &str) -> Value {
+    Value::String(if url.contains([' ', '\t', '\n']) {
+        crate::import::spelled_url(url)
+    } else {
+        url.to_string()
+    })
+}
+
 pub(super) fn image(pm: &Node) -> Node {
     let attrs = attrs_of(pm);
     let mut node = with(typed("image"), tree_fields(&carve_of(pm)));
     for (attr, key) in [("src", "src"), ("alt", "alt"), ("title", "tooltip")] {
         if let Some(Value::String(s)) = attrs.get(attr) {
-            node.insert(key.into(), Value::String(s.clone()));
+            let value = if key == "src" {
+                destination(s)
+            } else {
+                Value::String(s.clone())
+            };
+            node.insert(key.into(), value);
         }
     }
     // An editor image with no alt text is what `![](src)` parses to; the tree
