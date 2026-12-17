@@ -709,6 +709,17 @@ fn descend_json<'t, J: JsonTree>(node: &'t J, segments: &[&str]) -> Option<Optio
     Some(None)
 }
 
+pub(super) fn dash_width(node: V<'_>) -> Option<usize> {
+    if kind(node) != NodeKind::SmartPunctuation || has(node, "attrs") {
+        return None;
+    }
+    match s(node, "source")? {
+        "--" => Some(2),
+        "---" => Some(3),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::trees_equal;

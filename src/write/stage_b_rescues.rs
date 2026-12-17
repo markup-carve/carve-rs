@@ -1,7 +1,7 @@
 //! The C2-W-088 rescue candidates after the reported-openers-only fallback: quote-aware, depth-cap and kind.
 
 use super::super::check::{Check, later_closers};
-use super::super::node::{N, id, text};
+use super::super::node::{N, dash_width, for_each_slot, id, text};
 use super::super::state::Writer;
 use super::super::{
     GroupReads, Round, SavedGroup, blocks, compare_group, escape_kinds, reset_lines,
@@ -196,6 +196,23 @@ impl<'t> RescueSeed<'t> {
             }
         }
         seed
+    }
+
+    /// Regrouping can hide later C2-W-125 case four boundaries from the comparison.
+    pub(super) fn collect_dash_repairs(&mut self, group: Arr<'t>) {
+        let mut pending: Vec<_> = group.iter().collect();
+        while let Some(node) = pending.pop() {
+            for_each_slot(node, false, &mut |slot, _, _| {
+                let mut after_dash = false;
+                for child in slot {
+                    if after_dash && kind(child) == NodeKind::Text && text(child).starts_with('-') {
+                        self.repairs.push((child, 0));
+                    }
+                    after_dash = dash_width(child).is_some();
+                    pending.push(child);
+                }
+            });
+        }
     }
 
     fn is_empty(&self) -> bool {
