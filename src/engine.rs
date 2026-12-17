@@ -573,7 +573,7 @@ pub(crate) fn prepare<'a>(
     arena: &'a Arena,
     diags: &mut Vec<diagnostic::Diagnostic>,
 ) -> Result<(ast::Document<'a>, bool, Option<resolve::files::Files<'a>>), RenderError> {
-    prepare_with(input, opts, arena, diags, &mut |_| {})
+    prepare_with(input, opts, arena, Some(diags), &mut |_| {})
 }
 
 #[cfg(test)]
@@ -587,7 +587,7 @@ pub(crate) fn prepare_with<'a>(
     input: &'a str,
     opts: &RenderOptions,
     arena: &'a Arena,
-    diags: &mut Vec<diagnostic::Diagnostic>,
+    diags: Option<&mut Vec<diagnostic::Diagnostic>>,
     before_resolve: &mut dyn FnMut(&mut ast::Document<'a>),
 ) -> Result<(ast::Document<'a>, bool, Option<resolve::files::Files<'a>>), RenderError> {
     prepare_expanding(input, opts, arena, diags, before_resolve, None)
@@ -606,7 +606,7 @@ pub(crate) fn prepare_expanding<'a>(
     input: &'a str,
     opts: &RenderOptions,
     arena: &'a Arena,
-    diags: &mut Vec<diagnostic::Diagnostic>,
+    diags: Option<&mut Vec<diagnostic::Diagnostic>>,
     before_resolve: &mut dyn FnMut(&mut ast::Document<'a>),
     snippets: Option<SnippetRun<'_>>,
 ) -> Result<(ast::Document<'a>, bool, Option<resolve::files::Files<'a>>), RenderError> {
@@ -627,7 +627,7 @@ fn prepare_expanding_source<'a>(
     input_len: usize,
     opts: &RenderOptions,
     arena: &'a Arena,
-    diags: &mut Vec<diagnostic::Diagnostic>,
+    mut diags: Option<&mut Vec<diagnostic::Diagnostic>>,
     before_resolve: &mut dyn FnMut(&mut ast::Document<'a>),
     snippets: Option<SnippetRun<'_>>,
 ) -> Result<(ast::Document<'a>, bool, Option<resolve::files::Files<'a>>), RenderError> {
@@ -635,36 +635,24 @@ fn prepare_expanding_source<'a>(
     PREPARE_COUNT.with(|count| count.set(count.get() + 1));
     check_source_length(input_len)?;
     let out = block::scan(src);
-    let first = diags.len();
-    diags.extend(
-        out.findings
-            .iter()
-            .map(|f| diagnostic::Diagnostic::from_finding(f, src, None)),
-    );
     let (mut doc, scope) = tree::build_scoped(src, arena, out.events, None);
-    duplicate_definitions(&doc, src, None, diags);
-    diags.extend(
-        scope
-            .findings
-            .iter()
-            .map(|f| diagnostic::Diagnostic::from_finding(f, src, None)),
-    );
-    let mut owners = parse_paths::Owners::default();
-    owners.collect(doc.children, diags, first);
-    owners.attach(&doc, diags);
+    if let Some(entries) = diags.as_deref_mut() {
+        parse_paths::findings(&doc, src, &out.findings, &scope.findings, entries);
+    }
     let expanded = opts.includes.is_some();
     // Includes and snippet uses both open with `{{`.
     let braces = src.text().contains("{{");
     let mut included_sources = std::collections::HashMap::new();
-    if let Some(cfg) = &opts.includes {
-        if braces {
-            included_sources = include::expand(&mut doc, &scope, cfg, opts, arena, diags);
+    if braces {
+        if let Some(cfg) = &opts.includes {
+            included_sources =
+                include::expand(&mut doc, &scope, cfg, opts, arena, diags.as_deref_mut());
+            if let Some(entries) = diags.as_deref_mut() {
+                cross_file_snippet_duplicates(&doc, src, &included_sources, entries);
+            }
+        } else if let Some(entries) = diags.as_deref_mut() {
+            include::no_resolver(doc.children, entries);
         }
-    } else if braces {
-        include::no_resolver(doc.children, diags);
-    }
-    if expanded && braces {
-        cross_file_snippet_duplicates(&doc, src, &included_sources, diags);
     }
     if let Some((found, guard, paths)) = snippets
         && braces
@@ -682,25 +670,8 @@ fn prepare_expanding_source<'a>(
     before_resolve(&mut doc);
     let mut dups = Vec::new();
     let ordered = resolve::resolve_files(&mut doc, opts, arena, files.as_ref(), &mut dups);
-    let id_paths = parse_paths::id_paths(&doc, &dups);
-    for (id, pos, at, key) in dups {
-        let file = files.as_ref().and_then(|f| f.file_at(at));
-        let pos = if let Some(name) = file {
-            files
-                .as_ref()
-                .and_then(|f| f.sources().find(|(id, _)| *id == name))
-                .and_then(|(_, text)| key_range(&source::Source::new(text), &id, pos, key))
-                .or(pos)
-        } else {
-            key_range(src, &id, pos, key).or(pos)
-        };
-        let mut diagnostic =
-            diagnostic::Diagnostic::new("duplicate-id", &[("explicit", &id)], file, pos);
-        diagnostic.path = id_paths.get(&at).cloned();
-        if file.is_some() {
-            diagnostic.included_by = files.as_ref().map(|f| f.chain_at(at)).unwrap_or_default();
-        }
-        diags.push(diagnostic);
+    if let Some(entries) = diags {
+        parse_paths::duplicate_ids(&doc, src, files.as_ref(), dups, entries);
     }
     if expanded {
         doc.stages = Some(&resolve::STAGES_EXPANDED);
@@ -928,6 +899,45 @@ impl RenderDetails {
         }
     }
 
+    fn render_files<'a>(
+        &mut self,
+        doc: &mut ast::Document<'a>,
+        arena: &'a Arena,
+        opts: &RenderOptions,
+        src: &source::Source<'_>,
+        mut files: resolve::files::Files<'a>,
+    ) -> (String, Vec<&'static str>) {
+        self.included_sources.extend(
+            files
+                .sources()
+                .map(|(id, text)| (id.to_string(), text.to_string())),
+        );
+        let extra = if opts.roundtrip {
+            include::roundtrip_losses(doc.children)
+        } else {
+            Vec::new()
+        };
+        let flattened = matches!(
+            opts.profile,
+            options::Profile::Full | options::Profile::Article
+        );
+        if flattened {
+            files.flat = include::flatten(doc, arena);
+        }
+        let (out, mut losses) = html::render_files(
+            doc,
+            arena,
+            opts,
+            src.render_view(),
+            &files,
+            Some(&mut self.losses),
+        );
+        self.locate_losses(doc.children, Some(&files));
+        self.record_chains(&files);
+        losses.extend(extra);
+        (out, losses)
+    }
+
     fn record_chains(&mut self, files: &resolve::files::Files<'_>) {
         let l = &self.losses;
         let places = l
@@ -1056,7 +1066,7 @@ fn render_parts_source(
         input_len,
         opts,
         arena,
-        diags,
+        (!details.unread).then_some(&mut *diags),
         &mut |doc| {
             heading_shift::apply(doc.children, opts.heading_shift);
         },
@@ -1069,38 +1079,12 @@ fn render_parts_source(
             return Err(error);
         }
     };
-    diags.extend(snippet_diagnostics(&doc, &found));
+    if !details.unread {
+        diags.extend(snippet_diagnostics(&doc, &found));
+    }
     include::unexpanded(doc.children, None, &mut details.places);
-    if let Some(mut files) = files {
-        details.included_sources.extend(
-            files
-                .sources()
-                .map(|(id, text)| (id.to_string(), text.to_string())),
-        );
-        let extra = if opts.roundtrip {
-            include::roundtrip_losses(doc.children)
-        } else {
-            Vec::new()
-        };
-        let flattened = matches!(
-            opts.profile,
-            options::Profile::Full | options::Profile::Article
-        );
-        if flattened {
-            files.flat = include::flatten(&mut doc, arena);
-        }
-        let (out, mut losses) = html::render_files(
-            &doc,
-            arena,
-            opts,
-            src.render_view(),
-            &files,
-            Some(&mut details.losses),
-        );
-        details.locate_losses(doc.children, Some(&files));
-        details.record_chains(&files);
-        losses.extend(extra);
-        return Ok((out, losses));
+    if let Some(files) = files {
+        return Ok(details.render_files(&mut doc, arena, opts, src, files));
     }
     let (out, losses) = if src.has_replacements() {
         html::render_mapped_source(
@@ -1563,14 +1547,14 @@ pub fn tree_json(input: &str, opts: &RenderOptions) -> String {
 pub(crate) fn tree_parts_with_sources(
     input: &str,
     opts: &RenderOptions,
-    diags: &mut Vec<diagnostic::Diagnostic>,
+    diags: Option<&mut Vec<diagnostic::Diagnostic>>,
 ) -> Option<(
     Option<String>,
     ast::owned::Document,
     std::collections::HashMap<String, String>,
 )> {
     let arena = Arena::for_input(input);
-    let (doc, _, files) = prepare(input, opts, &arena, diags).ok()?;
+    let (doc, _, files) = prepare_with(input, opts, &arena, diags, &mut |_| {}).ok()?;
     let kept = Kept::of(input, &doc, files.as_ref(), Vec::new())?;
     Some((kept.json, kept.document, kept.sources))
 }
@@ -1580,7 +1564,7 @@ pub(crate) fn tree_parts_with_sources(
 pub(crate) fn tree_parts_with_sources_bytes(
     input: &[u8],
     opts: &RenderOptions,
-    diags: &mut Vec<diagnostic::Diagnostic>,
+    diags: Option<&mut Vec<diagnostic::Diagnostic>>,
 ) -> Option<(
     Option<String>,
     ast::owned::Document,

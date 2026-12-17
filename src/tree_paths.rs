@@ -243,6 +243,11 @@ pub(crate) fn node_paths_by<'a>(
         .collect()
 }
 
+#[cfg(test)]
+thread_local! {
+    static PATH_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Where each of the `targets` nodes stands in the authored tree of the running
 /// render; `flat` holds the origins of the lists an include flattening built.
 pub(crate) fn locate<'n, 'a>(
@@ -254,6 +259,8 @@ pub(crate) fn locate<'n, 'a>(
     if targets.is_empty() {
         return HashMap::new();
     }
+    #[cfg(test)]
+    PATH_WALKS.with(|count| count.set(count.get() + 1));
     crate::snippet::expand::with_side(|side| {
         let kept = side.map(|side| &side.kept).filter(|kept| !kept.is_empty());
         let mut walk = Walk::new(kept);
@@ -556,4 +563,71 @@ pub(crate) fn render_paths(
         .chain(records.derived)
         .collect();
     node_paths(nodes, &targets, files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PATH_WALKS;
+    use crate::api::{self, IncludeAnswer, Includes, RenderOptions};
+    use std::sync::Arc;
+
+    #[test]
+    fn tree_and_html_only_calls_skip_diagnostic_path_walks() -> Result<(), api::Error> {
+        let opts = RenderOptions {
+            includes: Some(Includes::new(Arc::new(|request| {
+                Ok(IncludeAnswer::new(
+                    b"```\nx\n".to_vec(),
+                    request.path.to_string(),
+                ))
+            }))),
+            ..RenderOptions::default()
+        };
+        let source = "{#x}\na\n\n{#x}\nb\n\n{{ part.crv }}\n\n- ```\n  y\n";
+        let parse = opts.parse_options();
+        PATH_WALKS.set(0);
+        let tree = api::parse(source, &parse)?;
+        let html = api::render(source, &opts)?;
+        assert_eq!(PATH_WALKS.get(), 0);
+
+        let parsed = api::parse_with_diagnostics(source, &parse)?;
+        let rendered = api::render_with_diagnostics(source, &opts)?;
+        assert!(PATH_WALKS.get() > 0);
+        assert_eq!(api::encode_tree(&tree), api::encode_tree(&parsed.tree));
+        assert_eq!(html, rendered.html);
+        for entries in [parsed.diagnostics, rendered.diagnostics] {
+            for path in [
+                "/children/1",
+                "/children/2/children/0",
+                "/children/3/children/0/children/0",
+            ] {
+                assert!(
+                    entries.iter().any(|d| d.path.as_deref() == Some(path)),
+                    "{entries:?}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn host_claims_are_independent_of_parse_path_collection() -> Result<(), api::Error> {
+        let mut host = api::Carve::new();
+        host.enable_standard(api::StandardExtension::Details, true)?;
+        let source = "::: details \"Title\"\nbody\n:::\n\n```\nx\n";
+        let opts = RenderOptions::default();
+        let parse = opts.parse_options();
+        PATH_WALKS.set(0);
+        let tree = host.parse(source, &parse)?;
+        let html = host.render(source, &opts)?;
+        assert_eq!(PATH_WALKS.get(), 0);
+        let parsed = host.parse_with_diagnostics(source, &parse)?;
+        assert_eq!(api::encode_tree(&tree), api::encode_tree(&parsed.tree));
+        assert_eq!(html, host.render_with_diagnostics(source, &opts)?.html);
+        assert!(html.contains("<details"));
+        assert_eq!(
+            parsed.diagnostics.first().and_then(|d| d.path.as_deref()),
+            Some("/children/1")
+        );
+        Ok(())
+    }
 }
