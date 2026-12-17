@@ -11,7 +11,7 @@ pub(super) fn caret_lines<'t>(node: N<'t>, found: &mut Vec<N<'t>>, in_caption: b
         NodeKind::Paragraph => scan_lines(children(node), !in_caption, found, in_caption),
         // Headings and terms start behind a marker. Only their continuation lines are eligible.
         NodeKind::Heading | NodeKind::DefinitionTerm => {
-            scan_lines(children(node), false, found, in_caption)
+            scan_lines(children(node), false, found, in_caption);
         }
         NodeKind::Line => test_line_start(children(node), 0, found, in_caption),
         _ => {}
