@@ -445,7 +445,7 @@ fn loaded_mark_key(
                         continue;
                     };
                     let mut text = kit::attribute_text(value);
-                    if *name == "href" {
+                    if *name == "href" && value.is_string() {
                         let carve = attrs.get("carve");
                         let reference = carve.is_some_and(|carve| carve.get("key").is_some());
                         text = destination(&text, reference);
