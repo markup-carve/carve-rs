@@ -154,8 +154,8 @@ impl Parser<'_> {
         }
         // C2-B-190, C2-B-228: count before closing unmatched containers.
         let sibling = matches!(
-            self.stack.get(walk.matched).map(|c| &c.kind),
-            Some(Kind::Item { .. })
+            self.stack[walk.matched - 1].kind,
+            Kind::List { kind, .. } if shapes::marker_matches(kind, marker.kind)
         );
         self.room(if sibling { 1 } else { 2 }) && list_interrupts(&f, column, marker)
     }
