@@ -69,11 +69,10 @@ impl Renderer {
                 node.insert("attrs".into(), Value::Object(attrs));
             }
         }
+        super::endings::note(&mut content, &self.mapping);
         let mut doc = typed("doc");
-        doc.insert(
-            "attrs".into(),
-            attrs1("carve", carve_attr(fields(tree, &["children"]))),
-        );
+        let meta = fields(tree, &["children"]);
+        doc.insert("attrs".into(), attrs1("carve", carve_attr(meta)));
         doc.insert("content".into(), array(content));
         Ok((Value::Object(doc), self.blanked))
     }

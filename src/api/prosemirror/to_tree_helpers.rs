@@ -115,7 +115,9 @@ pub(super) fn is_placeholder(pm: &Node) -> bool {
     if type_of(pm) != "paragraph" || !content(pm).is_empty() {
         return false;
     }
-    carve_of(pm).keys().all(|k| k == "$index")
+    carve_of(pm)
+        .keys()
+        .all(|k| matches!(k.as_str(), "$index" | "$literalCr"))
 }
 
 /// Whether `pm` holds anything but placeholders.

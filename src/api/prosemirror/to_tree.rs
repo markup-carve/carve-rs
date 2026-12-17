@@ -12,17 +12,16 @@ use super::legacy::Spelled;
 use super::node::{ast_from_map, ast_to_map, pm_from_map, pm_to_map};
 use super::pointer::{PointerOrigins, ast_children_with_paths_mut};
 use super::to_tree_helpers::{
-    Leaf, POINTER, READ, RUN, Row, assemble, body_after, cell_content, code_block, content,
-    covered, filled, find, fresh, image, is_placeholder, leading_head, leaf_node, mapped_attrs,
-    mark_key, marker, place, section_type, source_block, spanned, table_sections, tag,
-    task_checked, with_roles,
+    POINTER, READ, RUN, Row, assemble, body_after, cell_content, code_block, content, covered,
+    filled, find, fresh, image, is_placeholder, leading_head, leaf_node, mapped_attrs, marker,
+    place, section_type, source_block, spanned, table_sections, tag, task_checked, with_roles,
 };
 use super::{
     Callback, Context, Error, IgnoredAttribute, Mapping, MappingEntry, Placement,
     ProseMirrorOptions, sealed,
 };
 
-type Node = Map<String, Value>;
+pub(super) type Node = Map<String, Value>;
 type Result<T> = std::result::Result<T, Error>;
 
 pub(super) struct Saved {
@@ -34,7 +33,8 @@ pub(super) struct Saved {
 }
 
 pub(super) struct Saver {
-    mapping: Arc<Mapping>,
+    pub(super) mapping: Arc<Mapping>,
+    pub(super) cell: bool,
     pointers: BTreeMap<String, String>,
     pub(super) ignored: Vec<IgnoredAttribute>,
     pub(super) defined: HashSet<String>,
@@ -53,6 +53,7 @@ impl Saver {
             ignored: Vec::new(),
             defined: HashSet::new(),
             spelled: Spelled::default(),
+            cell: false,
         }
     }
 
@@ -65,7 +66,8 @@ impl Saver {
         };
         let mut children = Vec::new();
         let mut origins = Vec::new();
-        for (at, pm) in content(doc).iter().enumerate() {
+        let blocks = super::endings::blocks(doc, &self.mapping);
+        for (at, pm) in blocks.iter().enumerate() {
             if is_placeholder(pm) {
                 continue;
             }
@@ -211,6 +213,7 @@ impl Saver {
             "carveBlock" => {
                 let mut carve = carve;
                 carve.remove("$index");
+                carve.remove("$literalCr");
                 kit::map(Some(&clean(&Value::Object(carve))))
             }
             "codeBlock" => code_block(pm),
@@ -532,7 +535,9 @@ impl Saver {
             for (at, pm_cell) in row.cells.iter().enumerate() {
                 covered(&below, &mut column, &mut cells, bare);
                 let cell_pointer = row.cell_pointers.get(at).cloned().unwrap_or_default();
+                let outer = std::mem::replace(&mut self.cell, true);
                 let cell = self.cell(pm_cell, &cell_pointer)?;
+                self.cell = outer;
                 let (colspan, rowspan) = spanned(cell, pm_cell, left, bare, &mut cells);
                 if rowspan > 1 {
                     for offset in 0..colspan {
@@ -666,37 +671,6 @@ impl Saver {
                 .push(id);
         }
         Ok(assemble(&built, &kids, None))
-    }
-
-    /// Each inline node with its pointer and the marks that wrap it.
-    fn leaves(&self, content: &[Node], base: &str, offset: usize) -> Vec<Leaf> {
-        let mut leaves = Vec::with_capacity(content.len());
-        for (at, pm) in content.iter().enumerate() {
-            let pointer = format!("{base}/content/{}", at + offset);
-            if Spelled::is_nameless(pm) && self.mapping.node(&type_of(pm)).is_none() {
-                continue;
-            }
-            let mut marks = Vec::new();
-            let mut mark_pointers = Vec::new();
-            for (index, mark) in kit::nodes(pm.get("marks")).into_iter().enumerate() {
-                if type_of(&mark) != "code" {
-                    mark_pointers.push(format!("{pointer}/marks/{index}"));
-                    marks.push(mark);
-                }
-            }
-            let keys = marks
-                .iter()
-                .map(|mark| mark_key(mark, &self.mapping))
-                .collect();
-            leaves.push(Leaf {
-                pm: pm.clone(),
-                pointer,
-                marks,
-                mark_pointers,
-                keys,
-            });
-        }
-        leaves
     }
 
     fn mark_node(&mut self, mark: &Node, pointer: &str) -> Result<Node> {
