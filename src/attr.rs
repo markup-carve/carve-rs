@@ -189,12 +189,24 @@ pub fn parse_glued(s: &str, at: usize) -> Option<(AttrBlock, usize)> {
     if block.empty {
         return Some((block, end));
     }
+    let first_end = end;
     while let Some((next, e)) = parse_block(s, end) {
         if next.empty {
             break;
         }
-        block.merge(next);
+        // Preserve source order and fold the keys once for the whole run.
+        if next.lang.is_some() {
+            block.lang = next.lang;
+        }
+        if next.attrs.id.is_some() {
+            block.attrs.id = next.attrs.id;
+        }
+        block.attrs.classes.extend(next.attrs.classes);
+        block.attrs.key_values.extend(next.attrs.key_values);
         end = e;
+    }
+    if end != first_end {
+        crate::ast::owned::merge_keys_ordered(&mut block.attrs.key_values);
     }
     Some((block, end))
 }

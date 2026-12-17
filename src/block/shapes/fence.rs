@@ -177,3 +177,41 @@ pub fn div_opener(c: &Cursor<'_>) -> Option<(usize, DivInfo)> {
     }
     Some((n, info))
 }
+
+impl FenceInfo {
+    pub(crate) fn table(head: &str) -> Self {
+        fence_info(head.trim_start_matches('`'), 0)
+    }
+
+    pub(crate) fn table_format(&self) -> &'static str {
+        if self.language.as_deref() == Some("tsv") {
+            "tsv"
+        } else {
+            "csv"
+        }
+    }
+
+    /// C2-L-057: whether the attribute lines give `header-rows` a valid count (C2-B-210).
+    pub(crate) fn declares_header_rows(&self, text: &str) -> bool {
+        if let Some(value) = self.attrs.as_ref().and_then(|a| a.attrs.get("header-rows")) {
+            return !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit());
+        }
+        if !text.contains("header-rows") {
+            return false;
+        }
+        let mut block = crate::attr::AttrBlock::default();
+        for line in text.lines() {
+            if let Some((parsed, _)) = line
+                .find('{')
+                .filter(|&at| line.get(..at).is_some_and(|p| !p.contains("%%")))
+                .and_then(|at| crate::attr::parse_glued(line, at))
+            {
+                block.merge(parsed);
+            }
+        }
+        block
+            .attrs
+            .get("header-rows")
+            .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+    }
+}

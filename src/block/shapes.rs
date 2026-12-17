@@ -385,7 +385,8 @@ pub use fence::{FenceInfo, code_fence_opener};
 
 fn skip_glued(s: &str, at: usize, base: usize, range: &mut Option<(usize, usize)>) -> usize {
     if s.as_bytes().get(at) == Some(&b'{')
-        && let Some((_, end)) = parse_glued(s, at)
+        && let Some((attrs, end)) = parse_glued(s, at)
+        && !attrs.empty
     {
         *range = Some((base + at, base + end));
         return end;
