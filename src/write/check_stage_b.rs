@@ -10,7 +10,7 @@ use super::{
 };
 use crate::ast::NodeKind;
 use crate::view::V;
-use crate::write::node::kind;
+use crate::write::node::{has, kind};
 use std::collections::{HashMap, HashSet};
 
 pub(super) fn repair<'t>(
@@ -38,6 +38,7 @@ pub(super) fn repair<'t>(
         || repair.dash_before_hyphen()
         || repair.closer_or_bracket()
         || repair.text_lengthens_node()
+        || repair.name_absorbs_closer()
         || repair.early_note_closer()
         || repair.attribute_key()
         || repair.brace_across_breaks()
@@ -407,6 +408,42 @@ impl<'t> Repair<'_, 't> {
                 | NodeKind::Autolink
                 | NodeKind::InlineFootnote
         ) && escape_after(self.w, self.check, self.nodes, self.index)
+    }
+
+    /// C2-W-125 case six also applies when the name swallowed its parent's closer.
+    fn name_absorbs_closer(&mut self) -> bool {
+        let Some(mark) = closing_mark(kind(self.node)) else {
+            return false;
+        };
+        let content = children(self.node);
+        let Some(start) = content.len().checked_sub(2) else {
+            return false;
+        };
+        let (Some(name), Some(tail)) = (content.get(start), content.get(start + 1)) else {
+            return false;
+        };
+        let field = match kind(name) {
+            NodeKind::Tag => "name",
+            NodeKind::Mention => "target",
+            _ => return false,
+        };
+        if has(name, "attrs") || kind(tail) != NodeKind::Text {
+            return false;
+        }
+        let suffix = text(tail);
+        // C2-W-099 already breaks a text run at the second hyphen.
+        if suffix.is_empty()
+            || suffix.contains("--")
+            || !suffix.bytes().all(|b| matches!(b, b'.' | b'-'))
+        {
+            return false;
+        }
+        let Some(value) = s(name, field) else {
+            return false;
+        };
+        let bare = format!("{value}{suffix}{}", char::from(mark));
+        crate::inline::sigil_name(&bare, 0) == Some(bare.len())
+            && escape_at(self.w, self.check, tail, suffix.len() - 1)
     }
 
     fn early_note_closer(&mut self) -> bool {
