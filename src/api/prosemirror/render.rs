@@ -62,13 +62,14 @@ impl Renderer {
                 {
                     continue;
                 }
-                let mut carve = super::endings::metadata(node, &self.mapping);
+                let mut carve = carve_of(node);
                 carve.insert("$index".into(), Value::from(index));
                 let mut attrs = kit::attrs_of(node);
                 attrs.insert("carve".into(), Value::Object(carve));
                 node.insert("attrs".into(), Value::Object(attrs));
             }
         }
+        super::endings::note(&mut content, &self.mapping);
         let mut doc = typed("doc");
         let meta = fields(tree, &["children"]);
         doc.insert("attrs".into(), attrs1("carve", carve_attr(meta)));

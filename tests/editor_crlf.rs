@@ -90,3 +90,30 @@ fn removing_a_split_cr_still_validates_its_marks() {
         .expect_err("unknown mark");
     assert!(err.to_string().contains("unknownMark"));
 }
+
+#[test]
+fn split_doubled_cr_keeps_the_first_cr() {
+    let doc = r#"{"type":"doc","content":[{"type":"codeBlock","content":[{"type":"text","text":"a\r"},{"type":"text","text":"\r\nb"}]}]}"#;
+    let saved = from_prosemirror(&Carve::new(), doc, &ProseMirrorOptions::default()).expect("save");
+    assert!(encode_tree(&saved.tree).contains(r"a\r\nb"));
+}
+
+#[test]
+fn cleared_literal_paragraph_is_a_placeholder() {
+    let doc = r#"{"type":"doc","content":[{"type":"paragraph","attrs":{"carve":{"$literalCr":true,"$index":0}}},{"type":"paragraph","content":[{"type":"text","text":"a\r\nb"}]}]}"#;
+    assert_eq!(save(doc), "a\nb\n");
+}
+
+#[test]
+fn replacing_a_loaded_code_span_does_not_protect_new_prose() {
+    let doc = r#"{"type":"doc","content":[{"type":"paragraph","attrs":{"carve":{"$literalCr":true}},"content":[{"type":"text","text":"foo\r\nbar"}]}]}"#;
+    assert_eq!(save(doc), "foo\nbar\n");
+}
+
+#[test]
+fn dropped_edge_feeds_still_validate_marks() {
+    let doc = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"a"},{"type":"text","text":"\n","marks":[{"type":"unknownMark"}]}]}]}"#;
+    let err = from_prosemirror(&Carve::new(), doc, &ProseMirrorOptions::default())
+        .expect_err("unknown mark");
+    assert!(err.to_string().contains("unknownMark"));
+}
