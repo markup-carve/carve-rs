@@ -184,12 +184,37 @@ fn lost_definition(w: &Writer<'_>, doc: N<'_>) -> bool {
         })
 }
 
-fn collect_resolved_links<'t>(w: &mut Writer<'t>, doc: N<'t>) {
-    let mut nodes = Vec::new();
-    node::descendants(doc, &mut nodes);
-    w.keyed_link_hrefs.extend(nodes.into_iter().filter(|n| {
-        kind(*n) == NodeKind::Link && s(*n, "key").is_some() && s(*n, "href").is_some()
-    }));
+fn keyed_links<'t>(doc: N<'t>, mut visit: impl FnMut(N<'t>)) {
+    let mut pending = vec![doc];
+    while let Some(node) = pending.pop() {
+        if kind(node) == NodeKind::Link && s(node, "key").is_some() {
+            visit(node);
+        }
+        node::for_each_slot(node, false, &mut |slot, _, _| {
+            pending.extend(slot.iter().rev());
+        });
+    }
+}
+
+/// Parsed links already have their resolved targets. Only a change to the
+/// winning definition can invalidate that result here (C2-B-085).
+fn report_definition_changes(w: &mut Writer<'_>, doc: N<'_>, source: &str) {
+    let Some(written) = super::parse_plain(source) else {
+        return;
+    };
+    let after = first_definitions(V::Json(&written));
+    let mut changed = first_definitions(doc);
+    changed.retain(|key, href| after.get(key) != Some(href));
+    if changed.is_empty() {
+        return;
+    }
+    keyed_links(doc, |link| {
+        if let (Some(key), Some(href)) = (s(link, "key"), s(link, "href"))
+            && changed.get(&fold_label(key)).is_some_and(|old| old == href)
+        {
+            lose_href(w, link);
+        }
+    });
 }
 
 /// Report each href that the source resolves differently, after the final write.
@@ -200,8 +225,11 @@ pub(super) fn report<'t>(
     external_keys: Option<&HashSet<String>>,
 ) {
     let lost_definition = lost_definition(w, doc);
-    if !w.track_reference_hrefs && lost_definition {
-        collect_resolved_links(w, doc);
+    if !w.track_reference_hrefs {
+        if lost_definition {
+            report_definition_changes(w, doc, source);
+        }
+        return;
     }
     if w.keyed_link_hrefs.is_empty() {
         return;
@@ -236,15 +264,9 @@ pub(super) fn report<'t>(
     {
         return;
     }
-    let mut pending = vec![doc];
-    while let Some(node) = pending.pop() {
-        if kind(node) == NodeKind::Link
-            && href_lost(node, &first, &headings, external_keys, arena.as_ref())
-        {
-            lose_href(w, node);
+    keyed_links(doc, |link| {
+        if href_lost(link, &first, &headings, external_keys, arena.as_ref()) {
+            lose_href(w, link);
         }
-        node::for_each_slot(node, false, &mut |slot, _, _| {
-            pending.extend(slot.iter().rev());
-        });
-    }
+    });
 }
