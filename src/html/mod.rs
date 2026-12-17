@@ -651,12 +651,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
         self.links
             .get(key)
-            .map(|d| crate::resolve::files::LinkDefinition {
-                href: d.href,
-                tooltip: d.tooltip,
-                attrs: d.attrs,
-                lang: d.lang,
-            })
+            .map(|d| crate::resolve::files::LinkDefinition::new(d, None))
     }
 
     /// C2-H-215: the carriers of the expanded snippet use `n` stands for, under `roundtrip`.
@@ -1247,9 +1242,8 @@ impl Reserved<'_, '_> {
             self.losses.push("destination-denied");
             self.destinations.push(DestinationLoss {
                 image: false,
-                origin: DestinationOrigin::Attribute,
+                origin: DestinationOrigin::Attribute(value.to_owned()),
                 pos: node.pos().copied(),
-                value: value.to_string(),
                 file: self.file_of(node),
                 site: Some((site, format!("/attrs/keyValues/{index}/1"))),
                 path: None,

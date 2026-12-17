@@ -379,37 +379,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
     }
 
-    /// A destination through the URL policy (C2-H-082, C2-H-160).
-    fn destination<'d>(
-        &mut self,
-        dest: &'d str,
-        pos: Option<ast::Pos>,
-        image: bool,
-        file: Option<String>,
-        node: Option<&Node<'a>>,
-    ) -> Cow<'d, str> {
-        if url::allowed(dest, &self.opts.url_policy) {
-            Cow::Borrowed(dest)
-        } else {
-            self.losses.push("destination-denied");
-            self.destination_losses.push(super::DestinationLoss {
-                image,
-                origin: super::DestinationOrigin::from_node(node),
-                pos,
-                value: dest.to_string(),
-                file,
-                site: node.map(|n| {
-                    (
-                        crate::resolve::order::addr(n),
-                        if image { "/src" } else { "/href" }.to_string(),
-                    )
-                }),
-                path: None,
-            });
-            Cow::Borrowed("")
-        }
-    }
-
     /// C2-H-079, C2-H-081, C2-H-083, C2-H-085, C2-H-088, C2-H-141.
     fn link(&mut self, n: &'r Node<'a>, l: &'r ast::Link<'a>, out: &mut String) {
         // C2-H-215: a link that carries the carriers of its use but writes no `<a>` puts them on a span.
@@ -451,16 +420,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             return self.anchor(n, l, "", out);
         };
         if self.opts.profile == Profile::Comment && !url::allowed(href, &self.opts.url_policy) {
-            self.losses.push("destination-denied");
-            self.destination_losses.push(super::DestinationLoss {
-                image: false,
-                origin: super::DestinationOrigin::from_node(Some(n)),
-                pos: l.pos,
-                value: href.to_string(),
-                file: self.file_of(l.pos.as_ref()),
-                site: Some((crate::resolve::order::addr(n), "/href".to_string())),
-                path: None,
-            });
+            self.record_denied(href, Some(n));
             esc::text(
                 &crate::resolve::plain::text_of_degraded_block(&*l.children, true, &self.charged_xref_labels()),
                 out,
@@ -515,10 +475,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let merged = merged.as_ref().map(Merged::attrs);
         let mut el = El::new(merged.as_ref(), l.lang.or(def.and_then(|d| d.lang))).with_dir(l.dir);
         el.element = Some("a");
-        let file = self.file_of(l.pos.as_ref());
         el.structural.push((
             "href",
-            Some(self.destination(href, l.pos, false, file, Some(n))),
+            Some(self.destination(href, Some(n))),
         ));
         if let Some(t) = l.tooltip.or(def.and_then(|d| d.tooltip)) {
             el.structural.push(("title", Some(t.into())));
@@ -570,16 +529,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     fn autolink_html(&mut self, n: &'r Node<'a>, a: &ast::Autolink, out: &mut String) {
         let text = a.text.unwrap_or(a.href);
         if self.opts.profile == Profile::Comment && !url::allowed(a.href, &self.opts.url_policy) {
-            self.losses.push("destination-denied");
-            self.destination_losses.push(super::DestinationLoss {
-                image: false,
-                origin: super::DestinationOrigin::Other,
-                pos: a.pos,
-                value: a.href.to_string(),
-                file: self.file_of(a.pos.as_ref()),
-                site: Some((crate::resolve::order::addr(n), "/href".to_string())),
-                path: None,
-            });
+            self.record_denied(a.href, Some(n));
             esc::text(text, out);
             return;
         }
@@ -590,10 +540,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let mut el = El::new(a.attrs, a.lang).with_dir(a.dir);
         el.element = Some("a");
         el.snippet = self.snippet_tail(n);
-        let file = self.file_of(a.pos.as_ref());
         el.structural.push((
             "href",
-            Some(self.destination(a.href, a.pos, false, file, Some(n))),
+            Some(self.destination(a.href, Some(n))),
         ));
         self.rel(&mut el);
         if self.opts.roundtrip {
@@ -640,10 +589,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let lang = i.lang.or(paragraph_lang).or(def.and_then(|d| d.lang));
         let mut el = El::new(merged.as_ref(), lang).with_dir(i.dir);
         el.element = Some("img");
-        let file = self.file_of(i.pos.as_ref());
         el.structural.push((
             "src",
-            Some(self.destination(src, i.pos, true, file, Some(n))),
+            Some(self.destination(src, Some(n))),
         ));
         if known {
             el.structural.push(("alt", Some(alt.into())));
@@ -734,10 +682,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
         let mut el = El::new(x.attrs, x.lang).with_dir(x.dir);
         el.element = Some("a");
-        let file = self.file_of(x.pos.as_ref());
         el.structural.push((
             "href",
-            Some(self.destination(href, x.pos, false, file, Some(n))),
+            Some(self.destination(href, Some(n))),
         ));
         if self.opts.roundtrip {
             el.carriers.push(("data-carve-xref", None));
@@ -890,7 +837,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let tag = match url {
             Some(full) => {
                 let href = self
-                    .destination(&full, None, false, None, None)
+                    .destination(&full, None)
                     .into_owned();
                 el.structural.push(("href", Some(href.into())));
                 self.rel(&mut el);

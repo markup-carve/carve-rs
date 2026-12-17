@@ -316,9 +316,20 @@ impl Input<'_> {
                 (r + (at - t)).min(next)
             })
         };
-        for range in entries.iter_mut().filter_map(|e| e.range.as_mut()) {
+        let remap = |range: &mut ByteRange| {
             range.start_offset = map(range.start_offset);
             range.end_offset = map(range.end_offset);
+        };
+        // Only unnamed ranges refer to the caller's bytes.
+        for entry in entries {
+            if let Some(range) = entry.range.as_mut().filter(|_| entry.file.is_none()) {
+                remap(range);
+            }
+            for site in &mut entry.included_by {
+                if site.file.is_none() {
+                    remap(&mut site.range);
+                }
+            }
         }
     }
 }

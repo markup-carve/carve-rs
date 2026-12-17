@@ -1262,7 +1262,8 @@ fn loss_diagnostics(
     let mut destination_losses = details.losses.destinations.iter();
     let mut carrier_losses = details.losses.carriers.iter();
     let mut profile_losses = details.losses.profiles.iter();
-    let mut carrier_cursors = std::collections::HashMap::new();
+    let mut locations = LossLocations::default();
+    let mut sources = std::collections::HashMap::new();
     let included_sources = &details.included_sources;
     let loss_diags: Vec<_> = losses
         .iter()
@@ -1310,11 +1311,12 @@ fn loss_diagnostics(
                     .or_else(|| profile.and_then(|p| p.file.clone()))
                     .or_else(|| shift.and_then(|s| s.1.clone()))
             });
-            let included_source = file
+            let loss_source = file
                 .as_deref()
-                .and_then(|id| included_sources.get(id))
-                .map(|text| source::Source::new(text));
-            let loss_source = included_source.as_ref().unwrap_or(&source);
+                .and_then(|id| included_sources.get_key_value(id))
+                .map_or(&source, |(id, text)| {
+                    sources.entry(id).or_insert_with(|| source::Source::new(text))
+                });
             let record = LossPosition {
                 raw,
                 derived,
@@ -1331,7 +1333,7 @@ fn loss_diagnostics(
                 opts,
                 parse_diags,
                 &record,
-                &mut carrier_cursors,
+                &mut locations,
             );
             let pos = shift.map_or(pos, |s| s.0);
             let (variant, mut values) =
@@ -1399,7 +1401,7 @@ fn render_loss_position(
     opts: &RenderOptions,
     parse_diags: &[diagnostic::Diagnostic],
     record: &LossPosition<'_>,
-    carrier_cursors: &mut std::collections::HashMap<CursorKey, usize>,
+    locations: &mut LossLocations,
 ) -> Option<ast::Pos> {
     record
         .derived
@@ -1407,16 +1409,12 @@ fn render_loss_position(
         .or_else(|| record.raw.and_then(|r| r.pos))
         .or(record.include_pos)
         .or_else(|| record.profile.and_then(|p| p.pos))
-        .or_else(|| {
-            record
-                .destination
-                .and_then(|d| d.position(loss_source))
-        })
+        .or_else(|| record.destination.and_then(|d| locations.destination(d, loss_source)))
         .or_else(|| record.destination.and_then(|d| d.pos))
         .or_else(|| {
             record
                 .carrier
-                .and_then(|c| carrier_loss_position(loss_source, c, carrier_cursors))
+                .and_then(|c| carrier_loss_position(loss_source, c, &mut locations.carriers))
         })
         .or_else(|| record.carrier.and_then(|c| c.pos))
         .or_else(|| {
@@ -1426,6 +1424,22 @@ fn render_loss_position(
                 .then(|| loss_position(code, source, opts, parse_diags))
                 .flatten()
         })
+}
+
+#[derive(Default)]
+struct LossLocations {
+    carriers: std::collections::HashMap<CursorKey, usize>,
+    definitions: std::collections::HashMap<(Option<String>, u32), Option<ast::Pos>>,
+}
+
+impl LossLocations {
+    fn destination(&mut self, loss: &html::DestinationLoss, source: &source::Source<'_>) -> Option<ast::Pos> {
+        if !loss.is_definition() {
+            return loss.position(source);
+        }
+        let key = (loss.file.clone(), loss.pos?.start_offset);
+        *self.definitions.entry(key).or_insert_with(|| loss.position(source))
+    }
 }
 
 /// A carrier search cursor: the file, range and slot address of the node.

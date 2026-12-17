@@ -780,7 +780,7 @@ pub struct LinkDef {
 
 /// The label of `[label]:` or `[^label]:` at the start of `r`, with the
 /// offset behind the colon. The label holds no unescaped bracket (C2-B-082).
-fn def_label(r: &str, caret: bool) -> Option<(&str, usize)> {
+pub(crate) fn def_label(r: &str, caret: bool) -> Option<(&str, usize)> {
     let open = if caret { "[^" } else { "[" };
     if !r.starts_with(open) {
         return None;

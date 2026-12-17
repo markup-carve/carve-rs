@@ -2,7 +2,7 @@
 //! each file, the file that includes it, and the file of each reference, so a
 //! reference looks in its own file first and then outward.
 
-use crate::ast::{Attrs, Document, Node};
+use crate::ast::{Attrs, Document, LinkReferenceDefinition, Node, Pos};
 use crate::diagnostic::IncludeSite;
 use crate::hash::AddrMap;
 use std::collections::HashMap;
@@ -40,6 +40,21 @@ pub(crate) struct LinkDefinition<'a> {
     pub tooltip: Option<&'a str>,
     pub attrs: Option<&'a Attrs<'a>>,
     pub lang: Option<&'a str>,
+    pub pos: Option<Pos>,
+    pub file: Option<&'a str>,
+}
+
+impl<'a> LinkDefinition<'a> {
+    pub(crate) fn new(def: &LinkReferenceDefinition<'a>, file: Option<&'a str>) -> Self {
+        Self {
+            href: def.href,
+            tooltip: def.tooltip,
+            attrs: def.attrs,
+            lang: def.lang,
+            pos: def.pos,
+            file,
+        }
+    }
 }
 
 /// A snippet copy whose include the walk has not reached: the copy, the include and the depth.
@@ -58,6 +73,8 @@ pub struct Files<'a> {
     sources: HashMap<&'a str, &'a str>,
     /// C2-N-087: each position of an included file and the file that reached it, in document order.
     reaches: Vec<(&'a str, usize, usize, usize)>,
+    /// The first definition node at each included destination (C2-N-087).
+    first_definitions: HashMap<(&'a str, usize), Pos>,
     /// The file of each expanded include, by [`Node::payload_addr`].
     includes: AddrMap<usize, usize>,
     /// Where the items of each list the include flattening built stand in the tree (C2-A-173).
@@ -101,12 +118,9 @@ impl<'a> Files<'a> {
         for c in top {
             match c {
                 Node::LinkReferenceDefinition(d) => {
-                    file.links.entry(d.key).or_insert(LinkDefinition {
-                        href: d.href,
-                        tooltip: d.tooltip,
-                        attrs: d.attrs,
-                        lang: d.lang,
-                    });
+                    // A shadowed definition can win in a different line selection.
+                    let definition = self.definition(d, id);
+                    file.links.entry(d.key).or_insert(definition);
                 }
                 Node::AbbreviationDef(d) => {
                     file.abbrs.entry(d.key).or_insert(d.expansion);
@@ -122,6 +136,27 @@ impl<'a> Files<'a> {
         for c in top {
             self.walk(c, at, 1, later);
         }
+    }
+
+    fn definition(
+        &mut self,
+        node: &LinkReferenceDefinition<'a>,
+        id: Option<&'a str>,
+    ) -> LinkDefinition<'a> {
+        let mut def = LinkDefinition::new(node, id);
+        // Line selections can omit a title or attributes without moving the URL.
+        if let Some((file, pos)) = id.zip(def.pos) {
+            let at = self
+                .sources
+                .get(file)
+                .and_then(|text| text.get(pos.start()..pos.end()))
+                .and_then(definition_span);
+            if let Some(span) = at {
+                let key = (file, pos.start() + span.start);
+                def.pos = Some(*self.first_definitions.entry(key).or_insert(pos));
+            }
+        }
+        def
     }
 
     fn walk<'r>(
@@ -305,4 +340,23 @@ impl<'a> Files<'a> {
     pub fn note(&self, n: &Node<'_>, key: &str) -> Option<usize> {
         self.chain(n, |f| f.notes.get(key).copied())
     }
+}
+
+/// Skip attribute lines and measure the authored spelling before unescaping.
+pub(crate) fn definition_span(raw: &str) -> Option<std::ops::Range<usize>> {
+    let mut offset = 0;
+    for line in raw.split_inclusive('\n') {
+        if let Some((_, after)) = crate::block::shapes::def_label(line, false) {
+            let text = line
+                .strip_suffix("\r\n")
+                .or_else(|| line.strip_suffix('\n'))
+                .unwrap_or(line);
+            let rest = text.get(after..)?.trim_start_matches(' ');
+            let len = rest.find([' ', '\t']).unwrap_or(rest.len());
+            let start = offset + text.len() - rest.len();
+            return Some(start..start + len);
+        }
+        offset += line.len();
+    }
+    None
 }

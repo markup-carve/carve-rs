@@ -1,13 +1,16 @@
+//! C2-W-138: a use supplies the path and its winning definition supplies the span.
+
+use super::{Renderer, url};
 use crate::{
     ast::{Node, Pos},
     source::Source,
 };
+use std::borrow::Cow;
 
 pub(crate) struct DestinationLoss {
     pub image: bool,
     pub origin: DestinationOrigin,
     pub pos: Option<crate::ast::Pos>,
-    pub value: String,
     pub file: Option<String>,
     pub site: Option<(usize, String)>,
     /// The tree path of `site` (C2-A-173), set once the render is done.
@@ -15,25 +18,42 @@ pub(crate) struct DestinationLoss {
 }
 
 pub(crate) enum DestinationOrigin {
-    Attribute,
-    Direct(Option<usize>),
-    Image(usize),
+    Attribute(String),
+    Direct {
+        label_end: Option<usize>,
+        value: String,
+    },
+    Image {
+        brackets: usize,
+        value: String,
+    },
     Reference,
-    Other,
+    Definition,
+    Other(String),
 }
 
 impl DestinationOrigin {
-    pub(crate) fn from_node(node: Option<&Node<'_>>) -> Self {
+    fn from_node(node: Option<&Node<'_>>, value: &str) -> Self {
         match node {
-            Some(Node::Link(link)) if link.ref_form.is_none() => {
-                Self::Direct(Self::label_end(link.children))
-            }
+            Some(Node::Link(link)) if link.ref_form.is_none() => Self::Direct {
+                label_end: Self::label_end(link.children),
+                value: value.to_owned(),
+            },
             Some(Node::Image(image)) if image.ref_form.is_none() => {
                 // C2-I-074 keeps every closing bracket when it decodes image alt text.
-                Self::Image(image.alt.unwrap_or_default().matches(']').count())
+                Self::Image {
+                    brackets: image.alt.unwrap_or_default().matches(']').count(),
+                    value: value.to_owned(),
+                }
             }
             Some(Node::Link(_) | Node::Image(_)) => Self::Reference,
-            _ => Self::Other,
+            _ => Self::Other(value.to_owned()),
+        }
+    }
+
+    pub(crate) fn relocate(&mut self, node: &Node<'_>) {
+        if let Self::Direct { value, .. } = self {
+            *self = Self::from_node(Some(node), value);
         }
     }
 
@@ -55,31 +75,94 @@ impl DestinationOrigin {
 }
 
 impl DestinationLoss {
+    pub(crate) fn is_definition(&self) -> bool {
+        matches!(self.origin, DestinationOrigin::Definition)
+    }
+
     pub(crate) fn position(&self, source: &Source<'_>) -> Option<Pos> {
         let node = self.pos?;
         let view = source.render_view();
         let raw = view.slice(node)?;
         let start = view.decoded_offset(node.start());
-        let at = match self.origin {
-            DestinationOrigin::Direct(label_end) => {
+        let span = match &self.origin {
+            DestinationOrigin::Direct { label_end, value } => {
                 // A nested image can have the same decoded URL as its enclosing link.
                 let base = label_end
                     .filter(|end| (node.start()..node.end()).contains(end))
                     .map_or(start, |end| view.decoded_offset(end));
                 let tail = raw.get(base.checked_sub(start)?..)?;
-                let span = crate::inline::destination_span(tail, &self.value)?;
+                let span = crate::inline::destination_span(tail, value)?;
                 return Some(source.pos(base + span.start, base + span.end));
             }
-            DestinationOrigin::Image(brackets) => {
-                let (offset, _) = raw.match_indices(']').nth(brackets)?;
-                let span = crate::inline::destination_span(raw.get(offset..)?, &self.value)?;
-                let base = start + offset;
-                return Some(source.pos(base + span.start, base + span.end));
+            DestinationOrigin::Image { brackets, value } => image_span(raw, *brackets, value)?,
+            DestinationOrigin::Attribute(value) => {
+                let at = raw.rfind(value)?;
+                at..at + value.len()
             }
-            DestinationOrigin::Attribute => raw.rfind(&self.value),
+            DestinationOrigin::Definition => crate::resolve::files::definition_span(raw)?,
             DestinationOrigin::Reference => return None,
-            DestinationOrigin::Other => raw.find(&self.value),
-        }?;
-        Some(source.pos(start + at, start + at + self.value.len()))
+            DestinationOrigin::Other(value) => {
+                let at = raw.find(value)?;
+                at..at + value.len()
+            }
+        };
+        Some(source.pos(start + span.start, start + span.end))
+    }
+}
+
+fn image_span(raw: &str, brackets: usize, value: &str) -> Option<std::ops::Range<usize>> {
+    let (offset, _) = raw.match_indices(']').nth(brackets)?;
+    let span = crate::inline::destination_span(raw.get(offset..)?, value)?;
+    Some(offset + span.start..offset + span.end)
+}
+
+impl<'a> Renderer<'_, 'a> {
+    pub(super) fn destination<'d>(
+        &mut self,
+        dest: &'d str,
+        node: Option<&Node<'a>>,
+    ) -> Cow<'d, str> {
+        if url::allowed(dest, &self.opts.url_policy) {
+            Cow::Borrowed(dest)
+        } else {
+            self.record_denied(dest, node);
+            Cow::Borrowed("")
+        }
+    }
+
+    pub(super) fn record_denied(&mut self, dest: &str, node: Option<&Node<'a>>) {
+        let definition = node.and_then(|n| {
+            let key = match n {
+                Node::Link(link) => link.key?,
+                Node::Image(image) => image.key?,
+                _ => return None,
+            };
+            self.link_definition(n, key)
+        });
+        let (origin, pos, file) = if let Some(def) = definition {
+            (
+                DestinationOrigin::Definition,
+                def.pos,
+                def.file.map(str::to_owned),
+            )
+        } else {
+            let pos = node.and_then(Node::pos);
+            (
+                DestinationOrigin::from_node(node, dest),
+                pos.copied(),
+                self.file_of(pos),
+            )
+        };
+        let image = matches!(node, Some(Node::Image(_)));
+        let field = if image { "/src" } else { "/href" };
+        self.losses.push("destination-denied");
+        self.destination_losses.push(DestinationLoss {
+            image,
+            origin,
+            pos,
+            file,
+            site: node.map(|n| (crate::resolve::order::addr(n), field.to_owned())),
+            path: None,
+        });
     }
 }

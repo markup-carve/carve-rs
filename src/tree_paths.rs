@@ -494,6 +494,10 @@ pub(crate) fn locate_losses(
             continue;
         };
         loss.path = Some(format!("{}{field}", located.path));
+        // A snippet copy changes the path of a use, never its definition.
+        if loss.is_definition() {
+            continue;
+        }
         match located.stand_in {
             StandIn::Itself => {}
             StandIn::Use { pos, ref file } => {
@@ -502,9 +506,7 @@ pub(crate) fn locate_losses(
             }
             StandIn::Node(node) => {
                 loss.pos = node.pos().copied();
-                if matches!(loss.origin, crate::html::DestinationOrigin::Direct(_)) {
-                    loss.origin = crate::html::DestinationOrigin::from_node(Some(node));
-                }
+                loss.origin.relocate(node);
                 loss.file = file_of(node);
             }
         }
