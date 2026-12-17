@@ -155,6 +155,8 @@ impl ParseOptions {
 pub struct RenderOptions {
     /// Whether a tree parsed on the way keeps positions; [`ParseOptions`] sets it.
     pub(crate) positions: bool,
+    /// Whether the consumer reads the tree paths of parse findings (C2-T-020).
+    pub(crate) parse_paths: crate::parse_paths::Mode,
     /// `headingIds` (C2-H-131).
     pub heading_ids: HeadingIds,
     /// `mode` (C2-H-122).
@@ -374,6 +376,7 @@ impl RenderOptions {
     /// Render settings unused by parsing stay empty until rendering is requested.
     fn parse_defaults() -> Self {
         Self {
+            parse_paths: crate::parse_paths::Mode::Keep,
             positions: true,
             heading_ids: HeadingIds::default(),
             mode: Mode::default(),

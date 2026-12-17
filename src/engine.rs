@@ -629,7 +629,7 @@ fn prepare_expanding_source<'a>(
     let out = block::scan(src);
     let (mut doc, scope) = tree::build_scoped(src, arena, out.events, None);
     if let Some(entries) = diags.as_deref_mut() {
-        parse_paths::findings(&doc, src, &out.findings, &scope.findings, entries);
+        parse_paths::findings(&doc, src, &out.findings, &scope.findings, entries, opts.parse_paths);
     }
     let expanded = opts.includes.is_some();
     // Includes and snippet uses both open with `{{`.
@@ -663,7 +663,7 @@ fn prepare_expanding_source<'a>(
     let mut dups = Vec::new();
     let ordered = resolve::resolve_files(&mut doc, opts, arena, files.as_ref(), &mut dups);
     if let Some(entries) = diags {
-        parse_paths::duplicate_ids(&doc, src, files.as_ref(), dups, entries);
+        parse_paths::duplicate_ids(&doc, src, files.as_ref(), dups, entries, opts.parse_paths);
     }
     if expanded {
         doc.stages = Some(&resolve::STAGES_EXPANDED);

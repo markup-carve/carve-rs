@@ -200,6 +200,55 @@ fn migrate_file(path: &str, bytes: &[u8]) -> Result<i32, i32> {
     Ok(0)
 }
 
+fn render_record_options(opts: &RenderOptions) -> RenderOptions {
+    let mut full_losses = opts.clone();
+    // C2-T-025, C2-T-051: strict status needs parse findings, but only losses are printed.
+    full_losses.parse_paths = crate::parse_paths::Mode::Skip;
+    full_losses.max_losses = usize::MAX;
+    full_losses.strict_losses = false;
+    // Export-only codes (C2-T-027) are no render option; the export reads them from `opts`.
+    full_losses
+        .allow_losses
+        .retain(|code| !crate::export::EXPORT_LOSS_CODES.contains(code));
+    full_losses
+}
+
+#[test]
+fn cli_render_skips_only_parse_paths() -> Result<(), api::Error> {
+    use std::sync::Arc;
+
+    let mut opts = RenderOptions::default();
+    opts.includes = Some(api::Includes::new(Arc::new(|request| {
+        Ok(api::IncludeAnswer::new(
+            b"- ```\n  x\n".to_vec(),
+            request.path.to_string(),
+        ))
+    })));
+    for source in [
+        "::::\n",
+        "*[A]: b\n*[A]: c\nA A\n",
+        "{#x}\na\n\n{#x}\nb\n",
+        "{{ part.crv }}\n",
+        "::: note\n[x](javascript:bad)\n",
+    ] {
+        let mut full = api::render_with_diagnostics(source, &opts)?;
+        let cli = api::render_with_diagnostics(source, &render_record_options(&opts))?;
+        assert_eq!(cli.html, full.html);
+        assert_eq!(cli.suppressed_diagnostics, full.suppressed_diagnostics);
+        let mut parsed = 0;
+        for entry in &mut full.diagnostics {
+            assert!(entry.path.is_some(), "{source} {entry:?}");
+            if entry.channel == api::DiagnosticChannel::Parse {
+                parsed += 1;
+                entry.path = None;
+            }
+        }
+        assert!(parsed > 0, "{source}");
+        assert_eq!(cli.diagnostics, full.diagnostics, "{source}");
+    }
+    Ok(())
+}
+
 fn render_file(
     args: &Args,
     path: &str,
@@ -210,13 +259,7 @@ fn render_file(
     include_reports: &mut Vec<Value>,
 ) -> Result<i32, i32> {
     let host = &standard.host;
-    let mut full_losses = opts.clone();
-    full_losses.max_losses = usize::MAX;
-    full_losses.strict_losses = false;
-    // Export-only codes (C2-T-027) are no render option; the export reads them from `opts`.
-    full_losses
-        .allow_losses
-        .retain(|code| !crate::export::EXPORT_LOSS_CODES.contains(code));
+    let full_losses = render_record_options(opts);
     let (rendered, tree) = render_input(args, path, bytes, standard, &full_losses)?;
     let parsed_tree = tree_if_needed(args, bytes, host, opts, tree.as_ref())?;
     let resolved_tree = tree.as_ref().or(parsed_tree.as_ref().map(|p| &p.tree));
