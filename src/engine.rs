@@ -7,7 +7,7 @@ use crate::{
 };
 
 pub use crate::arena::Arena;
-use crate::tree_paths::{node_paths, node_paths_by};
+use crate::tree_paths::node_paths_by;
 
 mod lint_pass;
 pub(crate) mod parse_paths;
@@ -392,18 +392,7 @@ fn tree_loss_diagnostics(
     let (extension_nodes, destination_losses) = (&records.extension_nodes, &records.destinations);
     let shift = opts.heading_shift.to_string();
     let budget = records.derived_budget.map(|b| b.to_string());
-    let targets: std::collections::HashSet<usize> = extension_nodes
-        .iter()
-        .map(|(target, _)| *target)
-        .chain(
-            destination_losses
-                .iter()
-                .filter_map(|loss| loss.site.as_ref().map(|(target, _)| *target)),
-        )
-        .chain(records.carriers.iter().filter_map(|loss| loss.site))
-        .chain(derived)
-        .collect();
-    let paths = node_paths(doc.children, &targets, files);
+    let paths = crate::tree_paths::render_paths(doc.children, records, files);
     let node_path = |target: usize| paths.get(&target).cloned();
     let mut extensions = extension_nodes.iter();
     let mut destinations = destination_losses.iter();
@@ -471,6 +460,7 @@ fn tree_loss_diagnostics(
                             node_path(*target).map(|path| format!("{path}{field}"))
                         })
                 }
+                "profile-construct-degraded" => profile.and_then(|loss| node_path(loss.site)),
                 "derived-text-budget" => derived.and_then(node_path),
                 "carrier-attribute-dropped" => carrier.and_then(|loss| loss.site).and_then(node_path),
                 _ => None,
@@ -1286,7 +1276,8 @@ fn loss_diagnostics(
                 diagnostic::Diagnostic::nth(c, variant, &values, file.as_deref(), pos);
             diagnostic.path = destination
                 .and_then(|d| d.path.clone())
-                .or_else(|| carrier.and_then(|c| c.path.clone()));
+                .or_else(|| carrier.and_then(|c| c.path.clone()))
+                .or_else(|| profile.and_then(|p| p.path.clone()));
             let at = record.recorded().or_else(|| shift.and_then(|s| s.0));
             diagnostic.included_by = details.chain(file.as_deref(), at);
             finish_loss(diagnostic, opts)
