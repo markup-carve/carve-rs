@@ -5,6 +5,7 @@ fn ranges(source: &str, code: &str) -> Vec<(u32, u32)> {
     let options = {
         let mut value = LintOptions::default();
         value.upgrade = true;
+        value.rules.insert(code.into(), carve::api::RuleSetting::On);
         value
     };
     lint(source, &options)

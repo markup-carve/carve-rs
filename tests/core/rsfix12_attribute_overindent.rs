@@ -1,11 +1,18 @@
 use carve::lint::{LintOptions, lint};
 
 fn spans(source: &str) -> Vec<(u32, u32)> {
-    lint(source, &LintOptions::default())
-        .into_iter()
-        .filter(|finding| finding.code == "list-item-block-overindented")
-        .filter_map(|finding| finding.pos.map(|p| (p.start_offset, p.end_offset)))
-        .collect()
+    lint(source, &{
+        let mut value = LintOptions::default();
+        value.rules.insert(
+            "list-item-block-overindented".into(),
+            carve::api::RuleSetting::On,
+        );
+        value
+    })
+    .into_iter()
+    .filter(|finding| finding.code == "list-item-block-overindented")
+    .filter_map(|finding| finding.pos.map(|p| (p.start_offset, p.end_offset)))
+    .collect()
 }
 
 #[test]

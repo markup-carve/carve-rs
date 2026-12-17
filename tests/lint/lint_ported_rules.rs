@@ -1,10 +1,20 @@
 //! Rules the 0.1 lint pass used to supply, now read off the 0.2 tree.
 
 fn codes(input: &str) -> Vec<&'static str> {
-    carve::lint::lint(input, &carve::lint::LintOptions::default())
-        .into_iter()
-        .map(|finding| finding.code)
-        .collect()
+    carve::lint::lint(input, &{
+        let mut value = carve::lint::LintOptions::default();
+        value
+            .rules
+            .insert("table-column-arity".into(), carve::api::RuleSetting::On);
+        value.rules.insert(
+            "figure-group-single-panel".into(),
+            carve::api::RuleSetting::On,
+        );
+        value
+    })
+    .into_iter()
+    .map(|finding| finding.code)
+    .collect()
 }
 
 #[test]

@@ -4,6 +4,7 @@ fn spans(source: &str, rule: &str) -> Vec<(u32, u32)> {
     lint(source, &{
         let mut value = LintOptions::default();
         value.upgrade = true;
+        value.rules.insert(rule.into(), carve::api::RuleSetting::On);
         value
     })
     .into_iter()

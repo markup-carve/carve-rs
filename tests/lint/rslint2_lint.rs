@@ -120,7 +120,7 @@ fn term_lint_ranges_follow_term_text() {
 #[test]
 fn link_and_caption_hints_use_the_matched_line() {
     assert_eq!(
-        first_position("[a] (b)\n", "link-gap-before-destination"),
+        first_position("[a] (/b)\n", "link-gap-before-destination"),
         (1, 1)
     );
     assert!(

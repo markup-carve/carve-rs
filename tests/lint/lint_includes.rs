@@ -204,7 +204,7 @@ fn c2_n_087_a_section_finding_names_its_block_under_the_include() {
 fn c2_n_087_per_column_findings_with_one_range_are_all_kept() {
     let findings = lint(
         "{{ a.crv }}\n",
-        &options("{aligns=left,right}\n|={<} a |={>} b |\n"),
+        &options("{aligns=right,left}\n|={<} a |={>} b |\n"),
     );
     let columns: Vec<_> = findings
         .iter()

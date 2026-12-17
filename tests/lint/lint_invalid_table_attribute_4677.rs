@@ -1,14 +1,20 @@
 //! An invalid table attribute key leaves the other keys' findings standing (C2-B-211, C2-B-212, C2-B-227).
 
 fn findings(input: &str) -> Vec<(&'static str, u32, u32)> {
-    let mut found: Vec<_> = carve::lint::lint(input, &carve::lint::LintOptions::default())
-        .into_iter()
-        .filter(|finding| finding.code.starts_with("table-"))
-        .map(|finding| {
-            let pos = finding.pos.expect("range");
-            (finding.code, pos.start_offset, pos.end_offset)
-        })
-        .collect();
+    let mut found: Vec<_> = carve::lint::lint(input, &{
+        let mut value = carve::lint::LintOptions::default();
+        value
+            .rules
+            .insert("table-column-arity".into(), carve::api::RuleSetting::On);
+        value
+    })
+    .into_iter()
+    .filter(|finding| finding.code.starts_with("table-"))
+    .map(|finding| {
+        let pos = finding.pos.expect("range");
+        (finding.code, pos.start_offset, pos.end_offset)
+    })
+    .collect();
     found.sort_unstable();
     found
 }
@@ -63,14 +69,14 @@ fn arity_beside_an_invalid_key() {
 #[test]
 fn overlap_beside_an_invalid_key() {
     assert_eq!(
-        findings("{aligns=x valigns=top}\n|={?^} a |\n"),
+        findings("{aligns=x valigns=bottom}\n|={?^} a |\n"),
         [
             ("table-attribute-invalid", 1, 9),
             ("table-column-overlap", 10, 17)
         ]
     );
     assert_eq!(
-        findings("{header-rows=x aligns=left,right}\n|={<} a |={>} b |\n"),
+        findings("{header-rows=x aligns=right,left}\n|={<} a |={>} b |\n"),
         [
             ("table-attribute-invalid", 1, 14),
             ("table-column-overlap", 15, 21),

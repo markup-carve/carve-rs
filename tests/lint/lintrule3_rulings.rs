@@ -2,20 +2,28 @@
 use carve::lint::{LintOptions, lint};
 
 fn ranges(source: &str, code: &str) -> Vec<(u32, u32)> {
-    lint(source, &LintOptions::default())
-        .iter()
-        .filter(|finding| finding.code == code)
-        .filter_map(|finding| finding.pos)
-        .map(|pos| (pos.start_offset, pos.end_offset))
-        .collect()
+    lint(source, &{
+        let mut value = LintOptions::default();
+        value.rules.insert(code.into(), carve::api::RuleSetting::On);
+        value
+    })
+    .iter()
+    .filter(|finding| finding.code == code)
+    .filter_map(|finding| finding.pos)
+    .map(|pos| (pos.start_offset, pos.end_offset))
+    .collect()
 }
 
 fn message(source: &str, code: &str) -> String {
-    lint(source, &LintOptions::default())
-        .into_iter()
-        .find(|finding| finding.code == code)
-        .map(|finding| finding.message)
-        .unwrap_or_default()
+    lint(source, &{
+        let mut value = LintOptions::default();
+        value.rules.insert(code.into(), carve::api::RuleSetting::On);
+        value
+    })
+    .into_iter()
+    .find(|finding| finding.code == code)
+    .map(|finding| finding.message)
+    .unwrap_or_default()
 }
 
 #[test]

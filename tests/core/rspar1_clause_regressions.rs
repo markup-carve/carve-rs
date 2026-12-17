@@ -4,10 +4,14 @@ use carve::lint::{LintOptions, lint};
 use std::sync::Arc;
 
 fn findings(source: &str, code: &str) -> Vec<carve::diagnostic::Diagnostic> {
-    lint(source, &LintOptions::default())
-        .into_iter()
-        .filter(|finding| finding.code == code)
-        .collect()
+    lint(source, &{
+        let mut value = LintOptions::default();
+        value.rules.insert(code.into(), carve::api::RuleSetting::On);
+        value
+    })
+    .into_iter()
+    .filter(|finding| finding.code == code)
+    .collect()
 }
 
 #[test]

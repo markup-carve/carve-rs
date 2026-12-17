@@ -463,6 +463,8 @@ impl<'a> Records<'a> {
             F::Start => Val::num(inline.start),
             F::End => Val::num(inline.end),
             F::Text => Val::Str(Cow::Borrowed(inline.text)),
+            F::TemplateText => Val::Str(self.template_text(inline)),
+            F::GlobSlash => Val::Bool(self.glob_slash(inline)),
             F::Leaf => Val::Str(Cow::Borrowed(inline.leaf)),
             F::Parent => Val::Str(Cow::Borrowed(inline.parent)),
             F::RawRef if inline.kind != "text_run" => self.raw_ref(inline.range),

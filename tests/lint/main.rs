@@ -57,3 +57,4 @@ mod rslint4_parity;
 mod rslintdata2_paragraph_markers;
 mod rsrul2_lint_options;
 mod semantic_names_7781;
+mod style_profile;

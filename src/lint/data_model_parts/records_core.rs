@@ -76,6 +76,8 @@ impl<'a> Records<'a> {
             line_nodes: OnceCell::new(),
             bracket_ends: OnceCell::new(),
             attribute_masks: OnceCell::new(),
+            template_masks: OnceCell::new(),
+            glob_slashes: OnceCell::new(),
             lookup_kinds: [OnceCell::new(), OnceCell::new()],
             formats: RefCell::new(Vec::new()),
             columns: RefCell::new(Vec::new()),

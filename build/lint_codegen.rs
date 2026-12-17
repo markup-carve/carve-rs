@@ -109,7 +109,7 @@ impl Compiler<'_> {
                     _ => "Loose",
                 };
                 let base = match args[0]["f"].as_str() {
-                    Some("text" | "attribute_scan_text") => {
+                    Some("text" | "attribute_scan_text" | "template_text") => {
                         self.expr(&serde_json::json!({"f":"start"}), &lets)
                     }
                     Some("body") => self.expr(&serde_json::json!({"f":"body_start"}), &lets),

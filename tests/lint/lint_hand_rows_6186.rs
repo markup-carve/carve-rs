@@ -5,6 +5,7 @@ fn found(input: &str, code: &str) -> Vec<(u32, String)> {
     let options = {
         let mut value = carve::lint::LintOptions::default();
         value.upgrade = true;
+        value.rules.insert(code.into(), carve::api::RuleSetting::On);
         value
     };
     carve::lint::lint(input, &options)
