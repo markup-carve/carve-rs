@@ -15,8 +15,10 @@ pub(super) struct Line {
 pub(super) fn lines(source: &str, ranges: &[Range<'_>]) -> Vec<Line> {
     let mut starts = Vec::new();
     let mut raws = Vec::new();
-    let mut start = 0;
-    for piece in source.split_inclusive('\n') {
+    // C2-B-165: line 1 starts after the initial mark, in original byte coordinates.
+    let text = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let mut start = source.len() - text.len();
+    for piece in text.split_inclusive('\n') {
         starts.push(start);
         let raw = piece
             .strip_suffix('\n')
@@ -41,7 +43,7 @@ pub(super) fn lines(source: &str, ranges: &[Range<'_>]) -> Vec<Line> {
                 .map(|at| at - start),
         });
     }
-    if source.ends_with('\n') || source.is_empty() {
+    if text.ends_with('\n') || text.is_empty() {
         out.push(Line {
             text: String::new(),
             escaped: None,
