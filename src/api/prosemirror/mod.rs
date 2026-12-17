@@ -30,6 +30,7 @@ mod pointer;
 mod references;
 mod render;
 mod render_helpers;
+mod roles;
 mod to_tree;
 mod to_tree_helpers;
 
