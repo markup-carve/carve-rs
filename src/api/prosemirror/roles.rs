@@ -107,15 +107,13 @@ fn with_role(node: &mut Node, unchanged: bool) {
     if !comments(rest) {
         return;
     }
-    let (role, key) = match only.get("type").and_then(Value::as_str) {
+    let Some(atom) = only.as_object() else { return };
+    let (role, key) = match kit::text(atom, "type") {
         Some("image") => ("image", "alt"),
-        Some("math") if only.get("display") == Some(&Value::Bool(true)) => ("math", "value"),
+        Some("math") if kit::flag(atom, "display") == Some(true) => ("math", "value"),
         _ => return,
     };
-    let wraps = only
-        .get(key)
-        .and_then(Value::as_str)
-        .is_some_and(|s| s.contains('\n'));
+    let wraps = kit::text(atom, key).is_some_and(|s| s.contains('\n'));
     // Blank siblings are outside the media even when the edit removes its role.
     children.retain(|c| !blank(c));
     if !wraps || unchanged || captioned {
