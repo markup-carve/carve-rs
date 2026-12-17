@@ -393,7 +393,16 @@ pub(super) fn mark_key(mark: &Node, mapping: &Mapping) -> String {
         .and_then(|value| value.as_object())
         .and_then(|carve| carve.get("$id"));
     match id {
-        Some(Value::Null) | None => format!("{}:{}", type_of(mark), Value::Object(attrs_of(mark))),
+        Some(Value::Null) | None => {
+            let mut attrs = attrs_of(mark);
+            if mapping.mark(&type_of(mark)).is_none()
+                && let Some(Value::String(href)) = attrs.get("href")
+            {
+                let href = destination(href, &carve_of(mark));
+                attrs.insert("href".into(), href);
+            }
+            format!("{}:{}", type_of(mark), Value::Object(attrs))
+        }
         Some(id) => loaded_mark_key(&type_of(mark), id, attrs, mapping),
     }
 }
@@ -432,9 +441,16 @@ fn loaded_mark_key(
         None => {
             if let Some((_, owned)) = kit::by_name(kit::MARKS, ty) {
                 for name in owned {
-                    if let Some(value) = attrs.get(*name).filter(|value| !value.is_null()) {
-                        append_key_attr(&mut key, name, &kit::attribute_text(value));
-                    }
+                    let Some(value) = attrs.get(*name).filter(|value| !value.is_null()) else {
+                        continue;
+                    };
+                    let value = match value {
+                        Value::String(href) if *name == "href" => {
+                            destination(href, &kit::map(attrs.get("carve")))
+                        }
+                        value => value.clone(),
+                    };
+                    append_key_attr(&mut key, name, &kit::attribute_text(&value));
                 }
             }
         }

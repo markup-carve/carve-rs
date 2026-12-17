@@ -237,7 +237,7 @@ The `codeBlockRenderer` render option is `RenderOptions::code_block_renderer`: a
 
 ## ProseMirror / Tiptap bridge
 
-`carve::api::prosemirror` converts a 0.2 tree to a ProseMirror document and back, in the schema of the carve-grammars Tiptap kit (`tiptap/tree.js`). It ports the carve-php bridge function for function: for the same tree both engines write the same ProseMirror document (as JSON values; this crate writes object keys in sorted order) and save the same source.
+`carve::api::prosemirror` converts a 0.2 tree to a ProseMirror document and back, in the schema of the carve-grammars Tiptap kit (`tiptap/tree.js`). It ports the carve-php bridge function for function: for the same tree both engines write the same ProseMirror document (as JSON values; this crate writes object keys in sorted order) and save the same source. A destination holds no whitespace: a save removes spaces, tabs and line feeds at the edges of a link's `href` and an image's `src` and percent-encodes them elsewhere.
 
 ```rust
 use carve::api::{Carve, ParseOptions, WriteOptions};

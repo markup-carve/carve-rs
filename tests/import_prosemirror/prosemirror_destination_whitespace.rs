@@ -55,3 +55,25 @@ fn a_parsed_address_is_saved_as_loaded() {
         assert_eq!(written, source);
     }
 }
+
+#[test]
+fn two_spellings_of_one_address_are_one_link() {
+    let carve = Carve::new();
+    let options = ProseMirrorOptions::default();
+    let tree = carve
+        .parse("[ab](my%20page)\n", &ParseOptions::default())
+        .expect("parse");
+    let loaded = to_prosemirror(&tree, &options).expect("load");
+    let mut doc = serde_json::to_value(&loaded.doc).expect("JSON");
+    let mut first = doc["content"][0]["content"][0].clone();
+    let mut second = first.clone();
+    first["text"] = json!("a");
+    second["text"] = json!("b");
+    second["marks"][0]["attrs"]["href"] = json!("my page");
+    doc["content"][0]["content"] = json!([first, second]);
+    let import = from_prosemirror(&carve, &doc, &options).expect("save");
+    let written = carve
+        .write(&import.tree, &WriteOptions::default())
+        .expect("write");
+    assert_eq!(written, "[ab](my%20page)\n");
+}
