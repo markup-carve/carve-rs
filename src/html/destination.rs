@@ -5,14 +5,32 @@ use crate::{
     ast::{Node, Pos},
     source::Source,
 };
-use std::borrow::Cow;
+use std::{borrow::Cow, fmt};
+
+pub(crate) enum DestinationField {
+    WholeNode,
+    Href,
+    Src,
+    Attribute(usize),
+}
+
+impl fmt::Display for DestinationField {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::WholeNode => Ok(()),
+            Self::Href => out.write_str("/href"),
+            Self::Src => out.write_str("/src"),
+            Self::Attribute(index) => write!(out, "/attrs/keyValues/{index}/1"),
+        }
+    }
+}
 
 pub(crate) struct DestinationLoss {
     pub image: bool,
     pub origin: DestinationOrigin,
     pub pos: Option<crate::ast::Pos>,
     pub file: Option<String>,
-    pub site: Option<(usize, String)>,
+    pub site: Option<(usize, DestinationField)>,
     /// The tree path of `site` (C2-A-173), set once the render is done.
     pub path: Option<String>,
 }
@@ -29,31 +47,33 @@ pub(crate) enum DestinationOrigin {
     },
     Reference,
     Definition,
+    Generated,
     Other(String),
 }
 
 impl DestinationOrigin {
-    fn from_node(node: Option<&Node<'_>>, value: &str) -> Self {
+    fn from_node(node: &Node<'_>, value: &str) -> Self {
         match node {
-            Some(Node::Link(link)) if link.ref_form.is_none() => Self::Direct {
+            Node::Link(link) if link.ref_form.is_none() => Self::Direct {
                 label_end: Self::label_end(link.children),
                 value: value.to_owned(),
             },
-            Some(Node::Image(image)) if image.ref_form.is_none() => {
+            Node::Image(image) if image.ref_form.is_none() => {
                 // C2-I-074 keeps every closing bracket when it decodes image alt text.
                 Self::Image {
                     brackets: image.alt.unwrap_or_default().matches(']').count(),
                     value: value.to_owned(),
                 }
             }
-            Some(Node::Link(_) | Node::Image(_)) => Self::Reference,
+            Node::Link(_) | Node::Image(_) => Self::Reference,
+            Node::Mention(_) | Node::Tag(_) => Self::Generated,
             _ => Self::Other(value.to_owned()),
         }
     }
 
     pub(crate) fn relocate(&mut self, node: &Node<'_>) {
         if let Self::Direct { value, .. } = self {
-            *self = Self::from_node(Some(node), value);
+            *self = Self::from_node(node, value);
         }
     }
 
@@ -75,6 +95,10 @@ impl DestinationOrigin {
 }
 
 impl DestinationLoss {
+    pub(crate) fn whole_node(&self) -> bool {
+        matches!(self.origin, DestinationOrigin::Generated)
+    }
+
     pub(crate) fn is_definition(&self) -> bool {
         matches!(self.origin, DestinationOrigin::Definition)
     }
@@ -100,7 +124,7 @@ impl DestinationLoss {
                 at..at + value.len()
             }
             DestinationOrigin::Definition => crate::resolve::files::definition_span(raw)?,
-            DestinationOrigin::Reference => return None,
+            DestinationOrigin::Generated | DestinationOrigin::Reference => return None,
             DestinationOrigin::Other(value) => {
                 let at = raw.find(value)?;
                 at..at + value.len()
@@ -117,11 +141,7 @@ fn image_span(raw: &str, brackets: usize, value: &str) -> Option<std::ops::Range
 }
 
 impl<'a> Renderer<'_, 'a> {
-    pub(super) fn destination<'d>(
-        &mut self,
-        dest: &'d str,
-        node: Option<&Node<'a>>,
-    ) -> Cow<'d, str> {
+    pub(super) fn destination<'d>(&mut self, dest: &'d str, node: &Node<'a>) -> Cow<'d, str> {
         if url::allowed(dest, &self.opts.url_policy) {
             Cow::Borrowed(dest)
         } else {
@@ -130,15 +150,13 @@ impl<'a> Renderer<'_, 'a> {
         }
     }
 
-    pub(super) fn record_denied(&mut self, dest: &str, node: Option<&Node<'a>>) {
-        let definition = node.and_then(|n| {
-            let key = match n {
-                Node::Link(link) => link.key?,
-                Node::Image(image) => image.key?,
-                _ => return None,
-            };
-            self.link_definition(n, key)
-        });
+    pub(super) fn record_denied(&mut self, dest: &str, node: &Node<'a>) {
+        let key = match node {
+            Node::Link(link) => link.key,
+            Node::Image(image) => image.key,
+            _ => None,
+        };
+        let definition = key.and_then(|k| self.link_definition(node, k));
         let (origin, pos, file) = if let Some(def) = definition {
             (
                 DestinationOrigin::Definition,
@@ -146,22 +164,25 @@ impl<'a> Renderer<'_, 'a> {
                 def.file.map(str::to_owned),
             )
         } else {
-            let pos = node.and_then(Node::pos);
             (
                 DestinationOrigin::from_node(node, dest),
-                pos.copied(),
-                self.file_of(pos),
+                node.pos().copied(),
+                self.file_of(node.pos()),
             )
         };
-        let image = matches!(node, Some(Node::Image(_)));
-        let field = if image { "/src" } else { "/href" };
+        let image = matches!(node, Node::Image(_));
+        let field = match origin {
+            DestinationOrigin::Generated => DestinationField::WholeNode,
+            _ if image => DestinationField::Src,
+            _ => DestinationField::Href,
+        };
         self.losses.push("destination-denied");
         self.destination_losses.push(DestinationLoss {
             image,
             origin,
             pos,
             file,
-            site: node.map(|n| (crate::resolve::order::addr(n), field.to_owned())),
+            site: Some((crate::resolve::order::addr(node), field)),
             path: None,
         });
     }

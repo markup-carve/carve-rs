@@ -1242,6 +1242,7 @@ fn loss_diagnostics(
             });
             let loss_source = file
                 .as_deref()
+                .filter(|_| !destination.is_some_and(html::DestinationLoss::whole_node))
                 .and_then(|id| included_sources.get_key_value(id))
                 .map_or(&source, |(id, text)| {
                     sources.entry(id).or_insert_with(|| source::Source::new(text))
@@ -1364,6 +1365,9 @@ struct LossLocations {
 
 impl LossLocations {
     fn destination(&mut self, loss: &html::DestinationLoss, source: &source::Source<'_>) -> Option<ast::Pos> {
+        if loss.whole_node() {
+            return loss.pos;
+        }
         if !loss.is_definition() {
             return loss.position(source);
         }
