@@ -9,8 +9,8 @@ use crate::write::node::kind;
 pub(super) fn caret_lines<'t>(node: N<'t>, found: &mut Vec<N<'t>>) {
     match kind(node) {
         NodeKind::Paragraph => scan_lines(children(node), true, found),
-        // A term's first line starts behind its marker; its later lines read like paragraph text (C2-B-069).
-        NodeKind::DefinitionTerm => scan_lines(children(node), false, found),
+        // Headings and terms start behind a marker. Only their continuation lines are eligible.
+        NodeKind::Heading | NodeKind::DefinitionTerm => scan_lines(children(node), false, found),
         NodeKind::Line => test_line_start(children(node), 0, found),
         _ => {}
     }

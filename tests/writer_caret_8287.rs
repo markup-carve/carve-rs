@@ -21,3 +21,15 @@ fn attached_caption_continuation_keeps_its_caret() {
         .expect("format");
     assert_eq!(out, source);
 }
+
+#[test]
+fn heading_continuation_counts_the_written_backslash() {
+    let source = "::: \\\n= a\n  ^ \\\n:::\n";
+    let expected = "::: \\\n= a\n  \\^ \\\n:::\n";
+    for input in [source, expected] {
+        let out = Carve::new()
+            .format(input, &FormatOptions::default())
+            .expect("format");
+        assert_eq!(out, expected);
+    }
+}
