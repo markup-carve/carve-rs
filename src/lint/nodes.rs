@@ -92,12 +92,6 @@ impl Sink<'_> {
     fn bare_urls(&self) -> &[(usize, usize)] {
         self.bare_urls.get_or_init(|| bare_urls(self.source))
     }
-
-    fn raw<'a>(&'a self, item: &Item<'_>) -> &'a str {
-        item.bounds
-            .and_then(|(a, b)| self.source.get(a..b))
-            .unwrap_or("")
-    }
 }
 
 fn bounds(node: V<'_>) -> Option<(usize, usize)> {
@@ -147,7 +141,7 @@ pub(super) fn needs_hand_node(kind: &str, raw: &str) -> bool {
     match kind {
         "text" => !raw.is_ascii() || raw.bytes().any(|byte| matches!(byte, b'{' | b'#' | b'@')),
         "code" => !raw.is_ascii() || raw.bytes().any(|byte| matches!(byte, b'#' | b'@')),
-        "math" => !raw.is_ascii(),
+        "math" | "code_block" => !raw.is_ascii(),
         "strike" => raw.contains("~>"),
         "link" => {
             // Both hand-only link labels, "here" and "read more", contain an r.
@@ -215,7 +209,7 @@ fn check_block_node(item: &Item<'_>, sink: &mut Sink<'_>) {
             platform_tokens(item, sink);
             bidi(item, sink);
         }
-        "math" => bidi(item, sink),
+        "math" | "code_block" => bidi(item, sink),
         _ => {}
     }
 }
@@ -435,16 +429,36 @@ fn bare_urls(source: &str) -> Vec<(usize, usize)> {
         .collect()
 }
 
+/// The block position can extend through a caption. Each line in the parsed
+/// value accounts for one source line, regardless of prefixes or CRLF.
+fn bidi_bounds(item: &Item<'_>, source: &str) -> Option<(usize, usize)> {
+    let (from, to) = item.bounds?;
+    let V::Node(crate::ast::Node::CodeBlock(block)) = item.node else {
+        return Some((from, to));
+    };
+    let quotes = parent_kinds(item)
+        .filter(|kind| *kind == "block_quote")
+        .count();
+    let opener = data_model::opener_start(source, from, quotes);
+    let start = opener + source.get(opener..to)?.find('\n')? + 1;
+    let lines = block.value.lines().count();
+    let len = source
+        .get(start..to)?
+        .split_inclusive('\n')
+        .take(lines)
+        .map(str::len)
+        .sum::<usize>();
+    Some((start, start + len))
+}
+
 fn bidi(item: &Item<'_>, sink: &mut Sink<'_>) {
-    if item.node.ty() == "code_block"
-        || parent_kinds(item).any(|kind| kind == "code_block") && item.path().contains("/title/")
-    {
+    if parent_kinds(item).any(|kind| kind == "code_block") && item.path().contains("/title/") {
         return;
     }
-    let Some((from, _)) = item.bounds else {
+    let Some((from, to)) = bidi_bounds(item, sink.source) else {
         return;
     };
-    let raw = sink.raw(item).to_string();
+    let raw = sink.source.get(from..to).unwrap_or("");
     for (at, ch) in raw.char_indices() {
         if matches!(ch as u32, 0x202a..=0x202e | 0x2066..=0x2069) {
             let code = format!("{:04X}", ch as u32);

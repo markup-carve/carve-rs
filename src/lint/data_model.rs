@@ -230,7 +230,7 @@ fn column_of(source: &Source<'_>, at: usize, quotes: usize) -> usize {
 }
 
 /// Past the attribute lines of a block and the comment-only lines between them and the opener (C2-B-137).
-fn opener_start(source: &str, mut at: usize, marks: usize) -> usize {
+pub(super) fn opener_start(source: &str, mut at: usize, marks: usize) -> usize {
     let comment = |s: &str| s.starts_with("%%") && !s.starts_with("%%%");
     while source
         .get(at..)
