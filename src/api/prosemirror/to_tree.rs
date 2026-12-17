@@ -13,9 +13,9 @@ use super::node::{ast_from_map, ast_to_map, pm_from_map, pm_to_map};
 use super::pointer::{PointerOrigins, ast_children_with_paths_mut};
 use super::to_tree_helpers::{
     Leaf, POINTER, READ, RUN, Row, assemble, body_after, cell_content, code_block, content,
-    covered, filled, find, fresh, image, is_placeholder, leading_head, leaf_node, mapped_attrs,
-    mark_key, marker, place, section_type, source_block, spanned, table_sections, tag,
-    task_checked, with_roles,
+    covered, destination, filled, find, fresh, image, is_placeholder, leading_head, leaf_node,
+    mapped_attrs, mark_key, marker, place, section_type, source_block, spanned, table_sections,
+    tag, task_checked, with_roles,
 };
 use super::{
     Callback, Context, Error, IgnoredAttribute, Mapping, MappingEntry, Placement,
@@ -706,10 +706,13 @@ impl Saver {
         let attrs = attrs_of(mark);
         for key in owned {
             if kit::isset(&attrs, key) {
-                node.insert(
-                    (*key).into(),
-                    attrs.get(*key).cloned().unwrap_or(Value::Null),
-                );
+                let mut value = attrs.get(*key).cloned().unwrap_or(Value::Null);
+                if *key == "href"
+                    && let Some(url) = value.as_str()
+                {
+                    value = destination(url, node.contains_key("key")).into();
+                }
+                node.insert((*key).into(), value);
             }
         }
         node.insert("children".into(), Value::Array(Vec::new()));

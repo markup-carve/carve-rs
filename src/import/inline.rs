@@ -2286,7 +2286,7 @@ pub(crate) fn link_forms(dom: &super::dom::Dom, id: Id) -> Vec<&'static str> {
 const URL_SPACE: [char; 4] = ['\t', '\n', '\r', ' '];
 
 /// C2-M-050: whitespace is removed at the edges of a destination and percent-encoded elsewhere.
-pub(super) fn spelled_url(url: &str) -> String {
+pub(crate) fn spelled_url(url: &str) -> String {
     let url = url.trim_matches(URL_SPACE);
     if !url.contains(URL_SPACE) {
         return url.to_string();

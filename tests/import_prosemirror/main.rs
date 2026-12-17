@@ -3,6 +3,7 @@ mod host_mark_metadata_8186;
 mod prosemirror_api_5628;
 mod prosemirror_bridge;
 mod prosemirror_depth_5775;
+mod prosemirror_destination_whitespace;
 mod prosemirror_legacy_editor_nodes;
 mod source_blocks;
 mod typed_bridge_8042;

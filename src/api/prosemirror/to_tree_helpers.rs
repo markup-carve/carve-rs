@@ -393,7 +393,16 @@ pub(super) fn mark_key(mark: &Node, mapping: &Mapping) -> String {
         .and_then(|value| value.as_object())
         .and_then(|carve| carve.get("$id"));
     match id {
-        Some(Value::Null) | None => format!("{}:{}", type_of(mark), Value::Object(attrs_of(mark))),
+        Some(Value::Null) | None => {
+            let mut attrs = attrs_of(mark);
+            if mapping.mark(&type_of(mark)).is_none()
+                && let Some(url) = attrs.get("href").and_then(|href| href.as_str())
+            {
+                let url = destination(url, carve_of(mark).contains_key("key"));
+                attrs.insert("href".into(), url.into());
+            }
+            format!("{}:{}", type_of(mark), Value::Object(attrs))
+        }
         Some(id) => loaded_mark_key(&type_of(mark), id, attrs, mapping),
     }
 }
@@ -432,9 +441,16 @@ fn loaded_mark_key(
         None => {
             if let Some((_, owned)) = kit::by_name(kit::MARKS, ty) {
                 for name in owned {
-                    if let Some(value) = attrs.get(*name).filter(|value| !value.is_null()) {
-                        append_key_attr(&mut key, name, &kit::attribute_text(value));
+                    let Some(value) = attrs.get(*name).filter(|value| !value.is_null()) else {
+                        continue;
+                    };
+                    let mut text = kit::attribute_text(value);
+                    if *name == "href" && value.is_string() {
+                        let carve = attrs.get("carve");
+                        let reference = carve.is_some_and(|carve| carve.get("key").is_some());
+                        text = destination(&text, reference);
                     }
+                    append_key_attr(&mut key, name, &text);
                 }
             }
         }
@@ -606,12 +622,28 @@ pub(super) fn text(pm: &Node) -> Node {
     node
 }
 
+/// C2-I-067: a destination holds no whitespace, so it is spelled as an import spells it (C2-M-050). A lone CR is
+/// no line ending (C2-B-010): a parsed destination can hold one and keeps it.
+/// A reference keeps the address it resolved to, as a heading id can hold a space.
+pub(super) fn destination(url: &str, reference: bool) -> String {
+    if !reference && url.contains([' ', '\t', '\n']) {
+        crate::import::spelled_url(url)
+    } else {
+        url.to_string()
+    }
+}
+
 pub(super) fn image(pm: &Node) -> Node {
     let attrs = attrs_of(pm);
     let mut node = with(typed("image"), tree_fields(&carve_of(pm)));
     for (attr, key) in [("src", "src"), ("alt", "alt"), ("title", "tooltip")] {
         if let Some(Value::String(s)) = attrs.get(attr) {
-            node.insert(key.into(), Value::String(s.clone()));
+            let text = if key == "src" {
+                destination(s, node.contains_key("key"))
+            } else {
+                s.clone()
+            };
+            node.insert(key.into(), Value::String(text));
         }
     }
     // An editor image with no alt text is what `![](src)` parses to; the tree

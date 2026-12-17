@@ -11,6 +11,10 @@ which the published crate does not carry.
 
 ## [Unreleased]
 
+### Fixes
+
+- `from_prosemirror` gives a writable tree for a link or image whose address holds a space, a tab or a line feed. The whitespace is removed at the edges and percent-encoded elsewhere, as the HTML import does. `write` used to refuse the tree.
+
 ### Added
 
 - HTML round trips now preserve frontmatter blocks, including their formats, attributes and values.
