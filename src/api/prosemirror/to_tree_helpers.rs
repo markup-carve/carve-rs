@@ -667,6 +667,8 @@ pub(super) fn with_roles(node: &mut Value) {
 /// but blank text and comment lines, reads as an image or math paragraph.
 pub(super) fn with_role(node: &mut Node) {
     node.remove("role");
+    // A caption needs the role, whatever form the comments have.
+    let captioned = node.contains_key("caption");
     let Some(Value::Array(children)) = node.get_mut("children") else {
         return;
     };
@@ -685,7 +687,7 @@ pub(super) fn with_role(node: &mut Node) {
             [soft, comment] => {
                 field(soft, "type", "soft_break")
                     && field(comment, "type", "comment")
-                    && field(comment, "form", "line")
+                    && (captioned || field(comment, "form", "line"))
             }
             _ => false,
         })

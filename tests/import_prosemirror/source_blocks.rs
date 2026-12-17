@@ -183,6 +183,15 @@ fn an_image_with_a_braced_comment_behind_it_is_a_plain_paragraph() {
     let loaded =
         json!({"type": "paragraph", "attrs": {"carve": carve}, "content": paragraph["content"]});
     assert_eq!(convert(&doc(&json!([loaded]))), "![a](a.png)\n{% c %}\n");
+
+    // A caption needs the role.
+    let caption =
+        json!({"type": "carveCaption", "content": [{"type": "paragraph", "content": text("C")}]});
+    let figure = doc(&json!([{"type": "carveCaptioned", "content": [loaded, caption]}]));
+    let saved = from_prosemirror(&Carve::new(), &figure, &ProseMirrorOptions::default());
+    let saved: Value =
+        serde_json::from_str(&encode_tree(&saved.expect("save").tree)).expect("json");
+    assert_eq!(saved["children"][0]["role"], "image");
 }
 
 #[test]
