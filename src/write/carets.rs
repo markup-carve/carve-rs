@@ -1,6 +1,6 @@
 //! C2-W-146, C2-W-092: a caret and a space that start a line of paragraph, term or line block text stay
 //! text that `unattached-caption` reports, so the caret takes a backslash.
-use super::node::{N, children, id, is_break, text};
+use super::node::{N, children, id, text};
 use crate::ast::NodeKind;
 use crate::view::Arr;
 use crate::write::node::kind;
@@ -55,8 +55,11 @@ fn test_line_start<'t>(nodes: Arr<'t>, at: usize, found: &mut Vec<N<'t>>) {
         return;
     };
     let rest = rest.trim_start_matches([' ', '\t']);
-    let behind = nodes.get(at + 1);
-    if !rest.is_empty() || (behind.is_some() && !is_break(behind)) {
+    // A hard break writes a backslash before the newline.
+    let behind = nodes
+        .get(at + 1)
+        .is_some_and(|n| kind(n) != NodeKind::SoftBreak);
+    if !rest.is_empty() || behind {
         found.push(node);
     }
 }
