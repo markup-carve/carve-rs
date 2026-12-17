@@ -293,7 +293,7 @@ fn lint_core<'a>(
     tree: Option<V<'a>>,
     arena: &'a crate::Arena,
 ) -> Vec<Diagnostic> {
-    let parsed = Source::new(source);
+    let parsed = Source::original_text(source);
     let walk::Walk {
         ranges,
         items,

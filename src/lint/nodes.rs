@@ -173,7 +173,7 @@ fn scan_tree(
     items.sort_by_cached_key(|item| item.bounds.map_or(0, |(start, _)| start));
     let mut sink = Sink {
         source,
-        positions: Source::new(source),
+        positions: Source::original_text(source),
         options,
         output,
         replacing: Vec::new(),
