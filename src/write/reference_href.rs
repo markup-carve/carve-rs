@@ -176,6 +176,22 @@ fn href_lost(
     Some(href) != target
 }
 
+// A parsed link starts resolved. Check it again only when a definition was lost.
+fn lost_definition(w: &Writer<'_>, doc: N<'_>) -> bool {
+    !w.sp.lost.is_empty()
+        && children(doc).iter().any(|child| {
+            kind(child) == NodeKind::LinkReferenceDefinition && w.sp.lost.contains(&id(child))
+        })
+}
+
+fn collect_resolved_links<'t>(w: &mut Writer<'t>, doc: N<'t>) {
+    let mut nodes = Vec::new();
+    node::descendants(doc, &mut nodes);
+    w.keyed_link_hrefs.extend(nodes.into_iter().filter(|n| {
+        kind(*n) == NodeKind::Link && s(*n, "key").is_some() && s(*n, "href").is_some()
+    }));
+}
+
 /// Report each href that the source resolves differently, after the final write.
 pub(super) fn report<'t>(
     w: &mut Writer<'t>,
@@ -183,12 +199,13 @@ pub(super) fn report<'t>(
     source: &str,
     external_keys: Option<&HashSet<String>>,
 ) {
+    let lost_definition = lost_definition(w, doc);
+    if !w.track_reference_hrefs && lost_definition {
+        collect_resolved_links(w, doc);
+    }
     if w.keyed_link_hrefs.is_empty() {
         return;
     }
-    let lost_definition = children(doc).iter().any(|child| {
-        kind(child) == NodeKind::LinkReferenceDefinition && w.sp.lost.contains(&id(child))
-    });
     let written = lost_definition
         .then(|| super::parse_plain(source))
         .flatten();

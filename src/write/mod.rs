@@ -16,6 +16,7 @@ mod controls;
 mod counter;
 mod extension;
 mod facts;
+pub(crate) mod format_fields;
 pub(crate) use facts::locate_wraps;
 mod code_loss_alignment;
 mod flatten;
@@ -166,7 +167,13 @@ pub(crate) fn format_view<'t>(
             settings.fallback_source = Some(src.to_string());
         }
     }
-    write_trimmed(doc, pool, &settings, src.map(str::len), None)
+    let (output, mut entries) = write_trimmed(doc, pool, &settings, src.map(str::len), None);
+    if !entries.is_empty()
+        && let Some(source) = settings.source.as_deref().or(src)
+    {
+        format_fields::locate(doc, source.as_bytes(), &mut entries);
+    }
+    (output, entries)
 }
 
 /// The nodes the writer makes while it writes a tree (C2-W-089 stand-ins).
