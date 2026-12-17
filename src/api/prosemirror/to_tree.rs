@@ -14,7 +14,8 @@ use super::pointer::{PointerOrigins, ast_children_with_paths_mut};
 use super::to_tree_helpers::{
     Leaf, POINTER, READ, RUN, Row, assemble, body_after, cell_content, code_block, content,
     covered, filled, find, fresh, image, is_placeholder, leading_head, leaf_node, mapped_attrs,
-    mark_key, marker, place, section_type, spanned, table_sections, tag, task_checked, text_of,
+    mark_key, marker, place, section_type, source_block, spanned, table_sections, tag,
+    task_checked,
 };
 use super::{
     Callback, Context, Error, IgnoredAttribute, Mapping, MappingEntry, Placement,
@@ -175,16 +176,14 @@ impl Saver {
     fn block_of(&mut self, pm: &Node, pointer: &str) -> Result<Option<Node>> {
         let ty = type_of(pm);
         let carve = carve_of(pm);
-        if kit::by_name(kit::TEXTBLOCKS, &ty).is_some() {
+        if ty == kit::MEDIA || kit::by_name(kit::TEXTBLOCKS, &ty).is_some() {
             return self.textblock(pm, pointer).map(Some);
         }
         if kit::by_name(kit::CONTAINERS, &ty).is_some() {
             return self.container(pm, pointer).map(Some);
         }
         if let Some((code, _)) = kit::CODE_BLOCKS.iter().find(|(_, n)| *n == ty) {
-            let mut node = with(typed(code), tree_fields(&carve));
-            kit::or_insert(&mut node, "value", Value::String(text_of(pm)));
-            return Ok(Some(node));
+            return Ok(Some(source_block(pm, code)));
         }
         self.other_block(pm, &ty, carve, pointer)
     }
@@ -324,9 +323,9 @@ impl Saver {
     }
 
     fn textblock(&mut self, pm: &Node, pointer: &str) -> Result<Node> {
-        let Some((tree, owned)) = kit::by_name(kit::TEXTBLOCKS, &type_of(pm)) else {
-            return Ok(typed("paragraph"));
-        };
+        // `carveMedia` is the one textblock outside the table, since a paragraph renders as `paragraph`.
+        let (tree, owned) =
+            kit::by_name(kit::TEXTBLOCKS, &type_of(pm)).unwrap_or(("paragraph", &[]));
         let carve = carve_of(pm);
         let ty = carve
             .get("$type")

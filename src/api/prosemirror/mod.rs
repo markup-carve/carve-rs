@@ -707,6 +707,7 @@ fn kit_names() -> Vec<KitName> {
         out.push(name(pm, tree));
     }
     for (pm, tree) in [
+        (kit::MEDIA, "paragraph"),
         ("codeBlock", "code_block"),
         ("horizontalRule", "thematic_break"),
         ("bulletList", "list"),

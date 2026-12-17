@@ -29,6 +29,9 @@ pub(super) const READ: &[(&str, &[&str])] = &[
     ("link", &["href"]),
     ("carveAdmonition", &["kind"]),
     ("carveMath", &["value", "display"]),
+    ("carveComment", &["value"]),
+    ("carveRawBlock", &["value"]),
+    ("carveFrontmatter", &["value"]),
     ("carveFootnoteRef", &["key"]),
     ("mention", &["mentionSuggestionChar"]),
     ("carveMention", &["mentionSuggestionChar"]),
@@ -125,6 +128,42 @@ pub(super) fn filled(pm: &Node) -> bool {
 
 pub(super) fn text_of(pm: &Node) -> String {
     content(pm).iter().map(|c| str_of(c.get("text"))).collect()
+}
+
+/// The text of a comment, raw block or frontmatter: its `value` attribute, or its content in JSON that keeps the
+/// text editable in place.
+fn source_of(pm: &Node) -> String {
+    match attrs_of(pm).get("value") {
+        Some(Value::String(value)) => value.clone(),
+        _ => text_of(pm),
+    }
+}
+
+/// A comment, raw block or frontmatter as it can be written after an edit: raw blocks and frontmatter end with a line
+/// feed, and a comment of more than one line is a block comment.
+pub(super) fn source_block(pm: &Node, ty: &str) -> Node {
+    let carve = carve_of(pm);
+    let mut node = with(typed(ty), tree_fields(&carve));
+    let mut value = source_of(pm);
+    if ty != "comment" {
+        if !value.is_empty()
+            && !value.ends_with('\n')
+            && carve.get("$newline") != Some(&Value::Bool(false))
+        {
+            value.push('\n');
+        }
+    } else if carve.get("$loose") != Some(&Value::Bool(true)) {
+        if value.contains('\n') {
+            node.insert("form".into(), Value::String("block".into()));
+        } else {
+            kit::or_insert(&mut node, "form", Value::String("line".into()));
+            if node.get("form").and_then(Value::as_str) == Some("line") {
+                value.truncate(value.trim_end_matches([' ', '\t']).len());
+            }
+        }
+    }
+    node.insert("value".into(), Value::String(value));
+    node
 }
 
 pub(super) fn code_block(pm: &Node) -> Node {
@@ -633,7 +672,7 @@ pub(super) fn with_roles(node: &mut Value) {
 }
 
 /// A paragraph that holds one image or one display math, and no other node
-/// but blank text, reads as an image or math paragraph.
+/// but blank text and comment lines, reads as an image or math paragraph.
 pub(super) fn with_role(node: &mut Node) {
     node.remove("role");
     let Some(Value::Array(children)) = node.get_mut("children") else {
@@ -647,8 +686,20 @@ pub(super) fn with_role(node: &mut Node) {
                 .is_some_and(|v| v.trim_matches([' ', '\t']).is_empty())
     };
     let kept: Vec<&Value> = children.iter().filter(|c| !blank(c)).collect();
+    // A figure's image or formula may have comment lines behind it, each after a soft break.
+    let comments = |rest: &[&Value]| {
+        rest.chunks(2).all(|pair| {
+            let is = |at: usize, ty: &str| {
+                pair.get(at)
+                    .and_then(|c| c.get("type"))
+                    .and_then(Value::as_str)
+                    == Some(ty)
+            };
+            is(0, "soft_break") && is(1, "comment")
+        })
+    };
     let role = match kept.as_slice() {
-        [only] => match only.get("type").and_then(Value::as_str) {
+        [only, rest @ ..] if comments(rest) => match only.get("type").and_then(Value::as_str) {
             Some("image") => Some("image"),
             Some("math") if only.get("display") == Some(&Value::Bool(true)) => Some("math"),
             _ => None,

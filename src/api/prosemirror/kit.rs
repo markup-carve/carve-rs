@@ -48,6 +48,9 @@ pub(super) const TEXTBLOCKS: &[(&str, &str, &[&str])] = &[
     ("citation_definition", "carveCitationDefinition", &[]),
 ];
 
+/// The paragraph of a figure that holds its image or display formula.
+pub(super) const MEDIA: &str = "carveMedia";
+
 /// Blocks whose `value` is their editable text.
 pub(super) const CODE_BLOCKS: &[(&str, &str)] = &[
     ("comment", "carveComment"),
