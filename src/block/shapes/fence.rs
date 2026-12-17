@@ -60,7 +60,10 @@ fn fence_info(info: &str, base: usize) -> FenceInfo {
         if n > 0 && b.get(i + 1).is_some_and(u8::is_ascii_alphabetic) {
             fi.raw = info.get(i + 1..i + 1 + n).map(String::from);
             let end = skip_glued(info, i + 1 + n, base, &mut fi.glued);
-            fi.further = further_start(info, end, base);
+            // C2-B-122: a glued raw attribute is reported only by C2-B-105.
+            if fi.glued.is_none() {
+                fi.further = further_start(info, end, base);
+            }
             return fi;
         }
     }
