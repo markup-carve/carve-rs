@@ -59,3 +59,17 @@ fn losing_a_shadowed_destination_keeps_the_first_target() {
         .collect();
     assert_eq!(paths, ["/children/2/href"]);
 }
+
+#[test]
+fn an_unrelated_heading_reference_keeps_its_resolved_target() {
+    let source = "= ![Hello](pic)\n\n[go][Hello]\n\n[k]: u\r";
+    let result = Carve::new()
+        .format_with_diagnostics(source, &FormatOptions::default())
+        .expect("format");
+    let paths: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter_map(|d| d.path.as_deref())
+        .collect();
+    assert_eq!(paths, ["/children/2/href"]);
+}
