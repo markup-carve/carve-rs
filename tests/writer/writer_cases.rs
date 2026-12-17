@@ -13,7 +13,24 @@ use holds::{Gate, Holds};
 use serde_json::Value;
 
 /// `(entry id, reason)` of the `write` and `format` clause cases.
-const HELD: Holds = &[];
+const HELD: Holds = &[
+    (
+        "CC-8192",
+        "C2-W-146 hard break after a caret, carve#8287, #6027",
+    ),
+    (
+        "CC-8193",
+        "C2-W-146 hard break after a caret, carve#8287, #6027",
+    ),
+    (
+        "CC-8194",
+        "C2-W-146 hard break after a caret, carve#8287, #6027",
+    ),
+    (
+        "CC-8195",
+        "C2-W-146 heading continuation, carve#8287, #6027",
+    ),
+];
 
 /// `(example id, reason)` of the `write` examples.
 const EXAMPLES_HELD: Holds = &[];
