@@ -76,7 +76,53 @@ impl Owners {
     }
 }
 
-pub(super) fn id_paths(
+/// Keep the scanner, definition and tree findings in their original order.
+pub(super) fn findings(
+    doc: &Document<'_>,
+    src: &source::Source<'_>,
+    blocks: &[block::Finding],
+    tree: &[block::Finding],
+    entries: &mut Vec<Diagnostic>,
+) {
+    let first = entries.len();
+    let diagnostic = |f: &block::Finding| Diagnostic::from_finding(f, src, None);
+    entries.extend(blocks.iter().map(diagnostic));
+    duplicate_definitions(doc, src, None, entries);
+    entries.extend(tree.iter().map(diagnostic));
+    let mut owners = Owners::default();
+    owners.collect(doc.children, entries, first);
+    owners.attach(doc, entries);
+}
+
+pub(super) fn duplicate_ids(
+    doc: &Document<'_>,
+    src: &source::Source<'_>,
+    files: Option<&crate::resolve::files::Files<'_>>,
+    dups: Vec<crate::resolve::Duplicate>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let id_paths = id_paths(doc, &dups);
+    for (id, pos, at, key) in dups {
+        let file = files.and_then(|f| f.file_at(at));
+        let pos = if let Some(name) = file {
+            files
+                .and_then(|f| f.sources().find(|(id, _)| *id == name))
+                .and_then(|(_, text)| super::key_range(&source::Source::new(text), &id, pos, key))
+                .or(pos)
+        } else {
+            super::key_range(src, &id, pos, key).or(pos)
+        };
+        let mut diagnostic =
+            diagnostic::Diagnostic::new("duplicate-id", &[("explicit", &id)], file, pos);
+        diagnostic.path = id_paths.get(&at).cloned();
+        if file.is_some() {
+            diagnostic.included_by = files.map(|f| f.chain_at(at)).unwrap_or_default();
+        }
+        diags.push(diagnostic);
+    }
+}
+
+fn id_paths(
     doc: &Document<'_>,
     duplicates: &[crate::resolve::Duplicate],
 ) -> std::collections::HashMap<usize, String> {

@@ -72,17 +72,17 @@ pub(crate) fn deep_json(text: &str) -> serde_json::Result<Value> {
 /// [`Error::Input`] for a source longer than its profile accepts.
 pub fn parse<'a>(input: impl Into<Input<'a>>, opts: &ParseOptions) -> Result<Tree, Error> {
     let opts = &opts.render_options();
-    Ok(parse_collecting(input.into(), opts, &mut Vec::new())?
+    Ok(parse_collecting(input.into(), opts, None)?
         .0
         .with_positions(opts.positions))
 }
 
-/// [`parse`], adding the parse diagnostics to `diags` where the tree came
-/// from the same pass; the flag says whether it did.
+/// Parse with an optional diagnostic record. The flag says whether this pass
+/// can supply the record, so only callers requesting it need a fallback.
 pub(super) fn parse_collecting(
     input: Input<'_>,
     opts: &RenderOptions,
-    diags: &mut Vec<crate::diagnostic::Diagnostic>,
+    diags: Option<&mut Vec<crate::diagnostic::Diagnostic>>,
 ) -> Result<(Tree, bool), Error> {
     check_length(input.len(), opts)?;
     let top = opts.includes.as_ref().and_then(|i| i.file.clone());
@@ -144,7 +144,7 @@ pub(super) fn parse_with_diagnostics_full<'a>(
 ) -> Result<ParseResult, Error> {
     let input = input.into();
     let mut found = Vec::new();
-    let (tree, collected) = parse_collecting(input, opts, &mut found)?;
+    let (tree, collected) = parse_collecting(input, opts, Some(&mut found))?;
     if !collected {
         found = crate::parse_diagnostics(&input.text(), opts);
     }

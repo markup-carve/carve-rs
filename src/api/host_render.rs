@@ -176,12 +176,16 @@ impl Carve {
         {
             return rendered;
         }
-        let parsed = self.parse_claiming(input, opts)?;
         let source = match input {
             Input::Text(text) => Some(text),
             Input::Bytes(bytes) => std::str::from_utf8(bytes).ok(),
         };
-        let mut rendered = self.render_pipeline(parsed.tree, opts, refuse_loss, source)?;
+        if refuse_loss {
+            let tree = self.parse_tree_claiming(input, opts)?;
+            return self.render_pipeline(tree, opts, true, source);
+        }
+        let parsed = self.parse_claiming(input, opts)?;
+        let mut rendered = self.render_pipeline(parsed.tree, opts, false, source)?;
         let mut diagnostics = parsed.diagnostics;
         diagnostics.append(&mut rendered.diagnostics);
         rendered.diagnostics = diagnostics;
@@ -257,7 +261,7 @@ impl Carve {
             text,
             opts,
             &arena,
-            &mut found,
+            (!refuse_loss).then_some(&mut found),
             &mut |doc| {
                 if early_claims {
                     claimed = self.claim_arena(doc, &arena, text);

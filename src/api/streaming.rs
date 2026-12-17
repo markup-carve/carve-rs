@@ -124,7 +124,7 @@ impl StreamingSession {
             super::parse_collecting(
                 super::Input::Bytes(self.source.as_slice()),
                 &self.options,
-                &mut Vec::new(),
+                None,
             )?
             .0
         } else {

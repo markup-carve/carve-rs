@@ -20,9 +20,30 @@ pub(super) struct Exp<'c, 'a> {
     /// C2-N-065: the bytes of the texts the cap accepted.
     spent: usize,
     pub diags: &'c mut Vec<Diagnostic>,
-    owners: crate::parse_paths::Owners,
+    owners: Option<crate::parse_paths::Owners>,
     shifts: bool,
     sources: HashMap<&'a str, &'a str>,
+}
+
+impl Exp<'_, '_> {
+    /// Each reach supplies the chain and owners of its own findings (C2-N-087).
+    fn locate_findings(
+        &mut self,
+        children: &[Node<'_>],
+        reached: usize,
+        id: &str,
+        chain: &[IncludeSite],
+    ) {
+        let Some(owners) = &mut self.owners else {
+            return;
+        };
+        for d in self.diags.iter_mut().skip(reached) {
+            if d.file.as_deref() == Some(id) && d.included_by.is_empty() {
+                chain.clone_into(&mut d.included_by);
+            }
+        }
+        owners.collect(children, self.diags, reached);
+    }
 }
 
 /// The file whose includes are expanded.
@@ -71,15 +92,16 @@ pub(crate) fn expand<'a>(
     cfg: &Includes,
     opts: &RenderOptions,
     arena: &'a Arena,
-    diags: &mut Vec<Diagnostic>,
+    diags: Option<&mut Vec<Diagnostic>>,
 ) -> HashMap<&'a str, &'a str> {
+    let mut discarded = Vec::new();
     let mut exp = Exp {
         cfg,
         opts,
         arena,
         spent: 0,
-        diags,
-        owners: crate::parse_paths::Owners::default(),
+        owners: diags.is_some().then(crate::parse_paths::Owners::default),
+        diags: diags.unwrap_or(&mut discarded),
         shifts: false,
         sources: HashMap::new(),
     };
@@ -91,7 +113,9 @@ pub(crate) fn expand<'a>(
         chain: Vec::new(),
     };
     walk(doc.children, &mut exp, &frame);
-    exp.owners.attach(doc, exp.diags);
+    if let Some(owners) = exp.owners {
+        owners.attach(doc, exp.diags);
+    }
     if exp.shifts {
         shift::apply(doc.children, exp.diags);
     }
@@ -199,15 +223,9 @@ fn expand_one<'a>(node: &mut ast::Include<'a>, exp: &mut Exp<'_, 'a>, frame: &Fr
         Ok(s) => s,
         Err(f) => return fail(exp, node, frame, &f),
     };
-    // The entries of this reach carry its own chain (C2-N-087).
-    for d in exp.diags.iter_mut().skip(reached) {
-        if d.file.as_deref() == Some(id) && d.included_by.is_empty() {
-            d.included_by.clone_from(&chain);
-        }
-    }
     exp.shifts |= option(node, "shift").is_some();
     let Selected { children, scope } = selected;
-    exp.owners.collect(children, exp.diags, reached);
+    exp.locate_findings(children, reached, id, &chain);
     let mut around = frame.around.clone();
     around.push(id);
     if let Some(scope) = scope {

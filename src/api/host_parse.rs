@@ -22,7 +22,21 @@ impl Carve {
         input: impl Into<Input<'a>>,
         opts: &ParseOptions,
     ) -> Result<Tree, Error> {
-        Ok(self.parse_with_diagnostics(input, opts)?.tree)
+        let opts = &opts.render_options();
+        Ok(self
+            .parse_tree_claiming(input.into(), opts)?
+            .with_positions(opts.positions))
+    }
+
+    /// Keep positions through extension claims even when the caller drops them.
+    pub(super) fn parse_tree_claiming(
+        &self,
+        input: Input<'_>,
+        opts: &RenderOptions,
+    ) -> Result<Tree, Error> {
+        let (mut tree, _) = super::parse_collecting(input, opts, None)?;
+        self.claim_parsed(input, opts, &mut tree, &mut Vec::new())?;
+        Ok(tree)
     }
 
     /// `parseWithDiagnostics` with the matchers of the enabled standard
@@ -50,21 +64,31 @@ impl Carve {
     ) -> Result<ParseResult, Error> {
         let input = input.into();
         let mut parsed = parse_with_diagnostics_full(input, opts)?;
-        if !self.may_claim(&parsed.tree) {
-            return Ok(parsed);
+        self.claim_parsed(input, opts, &mut parsed.tree, &mut parsed.diagnostics)?;
+        Ok(parsed)
+    }
+
+    fn claim_parsed(
+        &self,
+        input: Input<'_>,
+        opts: &RenderOptions,
+        tree: &mut Tree,
+        diagnostics: &mut Vec<Entry>,
+    ) -> Result<(), Error> {
+        if !self.may_claim(tree) {
+            return Ok(());
         }
-        let opener =
-            |file: Option<&str>, at: usize| claim_opener(&parsed.tree.sources, input, file, at);
-        if self.standard.is_empty() && parsed.tree.sources.is_empty() {
-            let claimed = parsed.tree.document.with_mut(|document| {
+        let opener = |file: Option<&str>, at: usize| claim_opener(&tree.sources, input, file, at);
+        if self.standard.is_empty() && tree.sources.is_empty() {
+            let claimed = tree.document.with_mut(|document| {
                 self.matchers
                     .apply_owned(document, &opener, &|name| self.extensions.declaration(name))
             })?;
-            re_resolve_claimed(&mut parsed.tree, opts)?;
-            parsed.diagnostics.extend(claimed);
-            return Ok(parsed);
+            re_resolve_claimed(tree, opts)?;
+            diagnostics.extend(claimed);
+            return Ok(());
         }
-        let mut value = parsed.tree.value()?;
+        let mut value = tree.value()?;
         // C2-X-005: outer nodes first, so a tabs div is claimed before its content, and one in a div that a
         // matcher names is claimed after that div.
         let left = std::cell::Cell::new(false);
@@ -86,29 +110,14 @@ impl Carve {
             failed = self.claim_standard_tabs(&mut value, &opener, &|_| false);
         }
         failed.extend(self.claim_standard(&mut value));
-        let top = parsed.tree.top.take();
+        let top = tree.top.take();
         // The standard claims are engine code and each host claim was read
         // back on its own (C2-X-031), so the rest of the tree needs no checks.
-        parsed.tree = Tree::trusted(value, top)?;
-        re_resolve_claimed(&mut parsed.tree, opts)?;
-        parsed.diagnostics.extend(claimed);
-        for name in failed {
-            parsed.diagnostics.push(Entry {
-                code: "extension-transform-failed".into(),
-                severity: "warning".into(),
-                channel: "render-loss".into(),
-                message: format!(
-                    "The extension {name} could not write its claim source; the core node was retained"
-                ),
-                path: None,
-                range: None,
-                file: None,
-                foreign_type: None,
-                assessment: None,
-                included_by: Vec::new(),
-            });
-        }
-        Ok(parsed)
+        *tree = Tree::trusted(value, top)?;
+        re_resolve_claimed(tree, opts)?;
+        diagnostics.extend(claimed);
+        diagnostics.extend(failed.into_iter().map(failed_claim));
+        Ok(())
     }
 
     /// Whether no matcher of the host can claim a node of any tree.
@@ -316,5 +325,22 @@ pub(super) fn claimable(
             c.syntax.as_ref().is_some_and(|s| fence(s.as_str()))
         }
         _ => false,
+    }
+}
+
+fn failed_claim(name: &str) -> Entry {
+    Entry {
+        code: "extension-transform-failed".into(),
+        severity: "warning".into(),
+        channel: "render-loss".into(),
+        message: format!(
+            "The extension {name} could not write its claim source; the core node was retained"
+        ),
+        path: None,
+        range: None,
+        file: None,
+        foreign_type: None,
+        assessment: None,
+        included_by: Vec::new(),
     }
 }
