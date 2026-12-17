@@ -434,6 +434,11 @@ pub(super) fn escape_opener<'t>(
     {
         return;
     }
+    // A probe may already have escaped the bracket. The sigil does not
+    // independently open a construct in that case (C2-W-090).
+    if c.rowless_trials.contains(&(id(e), shifted)) {
+        return;
+    }
     if escape_at(w, c, e, shifted) {
         let opener = b.get(shifted).copied();
         if (opener == Some(b'[') && is_chain_opener(a))

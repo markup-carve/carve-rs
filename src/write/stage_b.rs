@@ -260,7 +260,7 @@ impl<'t> StageB<'_, 't, '_> {
             .copied()
             .filter(|(node, at)| verified.closers.contains(&(id(*node), *at)))
             .collect();
-        if !freed.is_empty() {
+        if !freed.is_empty() && self.exposes_closers(&freed) {
             for (node, at) in freed {
                 self.w.add_escape(node, at);
             }
@@ -278,6 +278,20 @@ impl<'t> StageB<'_, 't, '_> {
             brackets::drop_behind_except_backticks(&mut verified);
         }
         self.fallback(bare, &verified, choices, original, losses);
+    }
+
+    /// C2-W-088: a closer exposed by escaping a potential opener earlier in
+    /// its text belongs to the bulk candidate. A sibling's independent
+    /// repair belongs to the reported-openers-only fallback.
+    fn exposes_closers(&self, freed: &[(N<'_>, usize)]) -> bool {
+        let mut first = HashMap::new();
+        for &(node, at) in &self.w.reported_openers {
+            let start = first.entry(node).or_insert(at);
+            *start = (*start).min(at);
+        }
+        freed
+            .iter()
+            .all(|(node, at)| first.get(&id(*node)).is_some_and(|start| start < at))
     }
 
     fn early_candidate(&mut self, bare: &Check<'t>) -> bool {

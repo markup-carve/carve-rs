@@ -11,6 +11,14 @@ impl<'t> StageB<'_, 't, '_> {
         if !bare.constructs.is_empty() {
             brackets::drop_behind_except_backticks(bare);
             let holders: HashSet<_> = bare.constructs.iter().map(|(node, _)| id(*node)).collect();
+            // A probe escape confirmed by the whole bare parse is a reported
+            // opener, not a speculative repair (C2-W-088).
+            if !bare.trials.is_empty() {
+                let confirmed: HashSet<_> =
+                    bare.unheld.iter().map(|(n, at)| (id(*n), *at)).collect();
+                bare.trials
+                    .retain(|(n, at)| !confirmed.contains(&(id(*n), *at)));
+            }
             for (node, at) in bare.before_node.clone() {
                 if holders.contains(&id(node)) {
                     bare.drop_escapes(id(node), at);
