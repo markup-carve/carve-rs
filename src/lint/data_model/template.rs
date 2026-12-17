@@ -1,5 +1,5 @@
 //! Lint evidence shared across inline siblings in a paragraph.
-use super::{InlineRec, Records, Val};
+use super::{InlineRec, Records, text_at};
 use crate::lint::data_attrs::{block_extent, forget_value_runs};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -35,6 +35,15 @@ fn slot_end(text: &str, at: usize) -> Option<usize> {
     (text.as_bytes().get(end) == Some(&b'}')).then_some(end + 1)
 }
 
+// A fresh unquoted opener starts a new candidate. Avoid rereading a shared malformed suffix.
+fn attribute_end(text: &str, at: usize) -> Option<usize> {
+    let next = text[at + 1..].bytes().find(|b| matches!(b, b'{' | b'}' | b'"' | 39))?;
+    if next == b'{' {
+        return None;
+    }
+    block_extent(text, at, text.len())
+}
+
 impl Group {
     fn scan(&mut self, inline: &InlineRec<'_>, masks: &mut Masks) {
         let run = inline.range;
@@ -59,23 +68,29 @@ impl Group {
                     at += 2;
                 }
                 [b'{', ..] => {
-                    let slot = slot_end(text, at);
-                    let Some(end) = slot.or_else(|| block_extent(text, at, text.len())) else {
-                        at += 1;
-                        continue;
-                    };
-                    let glued = last == Some(at);
-                    if let Some(prev) = self.slots.last_mut().filter(|_| glued) {
-                        prev.glued = true;
-                    }
-                    let bare = inline.leaf == "paragraph" && slot.is_some();
-                    self.slots.push(Slot { run, at, bare, glued });
-                    last = Some(end);
-                    at = end;
+                    last = self.candidate(inline, at, last);
+                    at += 1;
                 }
                 _ => at += 1,
             }
         }
+    }
+
+    fn candidate(&mut self, inline: &InlineRec<'_>, at: usize, last: Option<usize>) -> Option<usize> {
+        let run = inline.range;
+        if last.is_some_and(|end| at < end) {
+            self.slots.push(Slot { run, at, bare: false, glued: false });
+            return last;
+        }
+        let slot = slot_end(inline.text, at);
+        let end = slot.or_else(|| attribute_end(inline.text, at));
+        let glued = last == Some(at) && end.is_some();
+        if let Some(prev) = self.slots.last_mut().filter(|_| glued) {
+            prev.glued = true;
+        }
+        let bare = inline.leaf == "paragraph" && slot.is_some();
+        self.slots.push(Slot { run, at, bare, glued });
+        end
     }
 
     fn finish(self, masks: &mut Masks) {
@@ -127,7 +142,7 @@ impl<'a> Records<'a> {
         for (index, range) in self.ranges.iter().enumerate() {
             let at = index as u32;
             let visible = match range.kind {
-                "text" => matches!(self.node_key(&self.tree_node(at), "value"), Val::Str(text) if visible_slash(&text)),
+                "text" => visible_slash(text_at(self.source, range.start, range.end)),
                 "emphasis" => self.source.as_bytes().get(range.start) == Some(&b'/'),
                 _ => false,
             };
@@ -146,8 +161,13 @@ impl<'a> Records<'a> {
     }
 }
 
+fn escaped(before: &str) -> bool {
+    before.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 1
+}
+
 fn visible_slash(text: &str) -> bool {
     text.match_indices('/').any(|(at, _)| {
-        !text[..at].ends_with('{') && !text[at + 1..].starts_with('}')
+        let before = &text[..at];
+        !escaped(before) && !text[at + 1..].starts_with('}') && before.strip_suffix('{').is_none_or(escaped)
     })
 }

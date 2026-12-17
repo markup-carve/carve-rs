@@ -28,6 +28,8 @@ fn template_openings_and_protected_delimiters() {
         ("A {{ *bold* {.cl} }}.", 0),
         ("Use {title=\"{x}\"} and {only} here.", 2),
         ("Page {page} of {pages}{{suffix}}.", 0),
+        (r#"Use {{ {title="See {.red} here"} }}"#, 0),
+        (r"*.js src/\}*", 1),
         ("Page {_page} of {total}", 0),
         ("= Hello {{ x *and {.test}* }}", 0),
         ("*.NET {/oops*", 0),
@@ -42,6 +44,12 @@ fn template_openings_and_protected_delimiters() {
             .count();
         assert_eq!(found, count, "{source}");
     }
+    let offsets: Vec<_> = lint("Use {href={{url}}} here.", &LintOptions::default())
+        .into_iter()
+        .filter(|d| d.code == "unattached-inline-attribute")
+        .filter_map(|d| d.pos.map(|p| p.start_offset))
+        .collect();
+    assert_eq!(offsets, [4]);
     let ranges: Vec<_> = lint("Hi {.x}{.y}{{name}}", &LintOptions::default())
         .into_iter()
         .filter(|d| d.code == "unattached-inline-attribute")
