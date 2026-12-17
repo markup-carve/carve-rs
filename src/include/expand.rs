@@ -42,7 +42,9 @@ impl Exp<'_, '_> {
                 chain.clone_into(&mut d.included_by);
             }
         }
-        owners.collect(children, self.diags, reached);
+        if self.opts.parse_paths == crate::parse_paths::Mode::Keep {
+            owners.collect(children, self.diags, reached);
+        }
     }
 }
 
@@ -539,7 +541,8 @@ pub(super) fn parse_file<'a>(
     if let Some((diags, file)) = report {
         let found = out.findings.iter().chain(&inner.findings);
         diags.extend(found.map(|f| Diagnostic::from_finding(f, &src, Some(file))));
-        crate::duplicate_definitions(&doc, &src, Some(file), diags);
+        // The selected children get their paths in the expanded document.
+        crate::duplicate_definitions(&doc, &src, Some(file), diags, crate::parse_paths::Mode::Skip);
     }
     (doc, inner)
 }

@@ -7,6 +7,13 @@ use crate::tree_paths::node_paths;
 use crate::{block, diagnostic, source};
 use std::collections::HashSet;
 
+/// Parse paths are independent of render-loss paths and diagnostic ranges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Keep,
+    Skip,
+}
+
 struct Site {
     start: u32,
     end: u32,
@@ -83,12 +90,16 @@ pub(super) fn findings(
     blocks: &[block::Finding],
     tree: &[block::Finding],
     entries: &mut Vec<Diagnostic>,
+    paths: Mode,
 ) {
     let first = entries.len();
     let diagnostic = |f: &block::Finding| Diagnostic::from_finding(f, src, None);
     entries.extend(blocks.iter().map(diagnostic));
-    duplicate_definitions(doc, src, None, entries);
+    duplicate_definitions(doc, src, None, entries, paths);
     entries.extend(tree.iter().map(diagnostic));
+    if paths == Mode::Skip {
+        return;
+    }
     let mut owners = Owners::default();
     owners.collect(doc.children, entries, first);
     owners.attach(doc, entries);
@@ -100,8 +111,9 @@ pub(super) fn duplicate_ids(
     files: Option<&crate::resolve::files::Files<'_>>,
     dups: Vec<crate::resolve::Duplicate>,
     diags: &mut Vec<Diagnostic>,
+    paths: Mode,
 ) {
-    let id_paths = id_paths(doc, &dups);
+    let id_paths = (paths == Mode::Keep).then(|| id_paths(doc, &dups));
     for (id, pos, at, key) in dups {
         let file = files.and_then(|f| f.file_at(at));
         let pos = if let Some(name) = file {
@@ -114,7 +126,7 @@ pub(super) fn duplicate_ids(
         };
         let mut diagnostic =
             diagnostic::Diagnostic::new("duplicate-id", &[("explicit", &id)], file, pos);
-        diagnostic.path = id_paths.get(&at).cloned();
+        diagnostic.path = id_paths.as_ref().and_then(|map| map.get(&at)).cloned();
         if file.is_some() {
             diagnostic.included_by = files.map(|f| f.chain_at(at)).unwrap_or_default();
         }
@@ -138,6 +150,7 @@ pub(crate) fn duplicate_definitions(
     src: &source::Source<'_>,
     file: Option<&str>,
     diags: &mut Vec<diagnostic::Diagnostic>,
+    paths: Mode,
 ) {
     let mut links = std::collections::HashSet::new();
     let mut abbreviations = std::collections::HashSet::new();
@@ -158,7 +171,7 @@ pub(crate) fn duplicate_definitions(
                     file,
                     pos,
                 );
-                diagnostic.path = file.is_none().then(|| format!("/children/{index}"));
+                diagnostic.path = (paths == Mode::Keep).then(|| format!("/children/{index}"));
                 diags.push(diagnostic);
             }
             continue;
@@ -185,7 +198,7 @@ pub(crate) fn duplicate_definitions(
             _ => Vec::new(),
         };
         let mut diagnostic = diagnostic::Diagnostic::new(code, &values, file, pos);
-        diagnostic.path = file.is_none().then(|| format!("/children/{index}"));
+        diagnostic.path = (paths == Mode::Keep).then(|| format!("/children/{index}"));
         diags.push(diagnostic);
     }
 }
