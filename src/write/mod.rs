@@ -16,7 +16,7 @@ mod controls;
 mod counter;
 mod extension;
 mod facts;
-mod format_fields;
+pub(crate) mod format_fields;
 pub(crate) use facts::locate_wraps;
 mod code_loss_alignment;
 mod flatten;
@@ -171,7 +171,7 @@ pub(crate) fn format_view<'t>(
     if !entries.is_empty()
         && let Some(source) = settings.source.as_deref().or(src)
     {
-        format_fields::locate(doc, source, &mut entries);
+        format_fields::locate(doc, source.as_bytes(), &mut entries);
     }
     (output, entries)
 }

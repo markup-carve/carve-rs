@@ -186,7 +186,10 @@ impl Carve {
         // byte input with malformed UTF-8 do not index the replaced text.
         let text = input.text();
         let src = (valid && !opts.normalize).then_some(text.as_ref());
-        let (output, written) = crate::write::format_tree(&doc, src, &settings);
+        let (output, mut written) = crate::write::format_tree(&doc, src, &settings);
+        if !valid && let Input::Bytes(bytes) = input {
+            crate::write::format_fields::locate(crate::view::V::Json(&doc), bytes, &mut written);
+        }
         Ok(written_with(parsed.diagnostics, output, written))
     }
 

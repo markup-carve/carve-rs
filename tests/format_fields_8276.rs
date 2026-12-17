@@ -86,3 +86,36 @@ fn comment_openers_padding_and_nested_prefixes() {
         assert_eq!(loss.range, Some(ByteRange::new(start, end)), "{source:?}");
     }
 }
+
+#[test]
+fn verbatim_fields_use_the_matching_closer() {
+    for (source, start, end) in [
+        ("`a\r\r\nx``y`", 1, 9),
+        ("!`a\r\r\nx`", 2, 7),
+        ("$`a\r\r\nx`", 2, 7),
+        ("`a\r\r\nx`{=html}", 1, 6),
+        ("---\nx\r\r\n---", 4, 6),
+        ("{% abc\r\r\n %}", 3, 9),
+    ] {
+        let result = Carve::new()
+            .format_with_diagnostics(source, &FormatOptions::default())
+            .expect("format");
+        let loss = result.diagnostics.last().expect("field loss");
+        assert_eq!(loss.range, Some(ByteRange::new(start, end)), "{source:?}");
+    }
+}
+
+#[test]
+fn original_bytes_survive_decoding_and_trimming() {
+    for (source, start, end) in [
+        (b"[k]: \xff\r".as_slice(), 5, 7),
+        (b"\xff\n\n[k]: u\r".as_slice(), 8, 10),
+        (b"`a\r  \nb`".as_slice(), 1, 7),
+    ] {
+        let result = Carve::new()
+            .format_with_diagnostics(source, &FormatOptions::default())
+            .expect("format");
+        let loss = result.diagnostics.last().expect("field loss");
+        assert_eq!(loss.range, Some(ByteRange::new(start, end)), "{source:?}");
+    }
+}
