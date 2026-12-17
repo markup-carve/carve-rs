@@ -133,3 +133,30 @@ fn different_line_selections_reach_the_same_destination() {
         }
     }
 }
+
+#[test]
+fn the_first_reach_can_be_shadowed_in_its_own_scope() {
+    use carve::api::{IncludeAnswer, IncludedBy, Includes, Request};
+    use std::sync::Arc;
+
+    let resolver = Arc::new(|_: &Request<'_>| {
+        Ok(IncludeAnswer::new(
+            "[r]: /safe\n\n[a][r]\n\n[r]: file:x\n  \"T\"\n",
+            "c.crv",
+        ))
+    });
+    let mut options = RenderOptions::default();
+    options.includes = Some(Includes::new(resolver));
+    let source = "{{ c.crv }}\n\n{{ c.crv @lines:3-5 }}\n";
+    let result = render_with_diagnostics(source, &options).expect("render");
+    let entry = result
+        .diagnostics
+        .iter()
+        .find(|entry| entry.code == RecordCode::Known(DiagnosticCode::DestinationDenied))
+        .expect("denied destination in the second selection");
+    assert_eq!(entry.range, Some(ByteRange::new(25, 31)));
+    assert_eq!(
+        entry.included_by,
+        [IncludedBy::new(None, ByteRange::new(0, 11))]
+    );
+}

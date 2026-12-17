@@ -118,9 +118,9 @@ impl<'a> Files<'a> {
         for c in top {
             match c {
                 Node::LinkReferenceDefinition(d) => {
-                    file.links
-                        .entry(d.key)
-                        .or_insert_with(|| self.definition(d, id));
+                    // A shadowed definition can win in a different line selection.
+                    let definition = self.definition(d, id);
+                    file.links.entry(d.key).or_insert(definition);
                 }
                 Node::AbbreviationDef(d) => {
                     file.abbrs.entry(d.key).or_insert(d.expansion);
