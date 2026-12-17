@@ -127,24 +127,18 @@ pub(super) fn text_of(pm: &Node) -> String {
     content(pm).iter().map(|c| str_of(c.get("text"))).collect()
 }
 
-/// The text of a comment, raw block or frontmatter: its `value` attribute, or its content in JSON that keeps the
-/// text editable in place.
-fn source_of(pm: &Node) -> String {
-    if let Some(value) = kit::text(&attrs_of(pm), "value") {
-        value.to_string()
-    } else if content(pm).is_empty() {
-        str_of(carve_of(pm).get("value"))
-    } else {
-        text_of(pm)
-    }
-}
-
 /// A comment, raw block or frontmatter as it can be written after an edit: raw blocks and frontmatter end with a line
 /// feed, and a comment of more than one line is a block comment.
 pub(super) fn source_block(pm: &Node, ty: &str) -> Node {
     let carve = carve_of(pm);
     let mut node = with(typed(ty), tree_fields(&carve));
-    let mut value = source_of(pm);
+    // The text is the `value` attribute, or the content in JSON that keeps it editable in place.
+    let attrs = attrs_of(pm);
+    let mut value = match kit::text(&attrs, "value") {
+        Some(value) => value.to_string(),
+        None if content(pm).is_empty() && node.contains_key("value") => return node,
+        None => text_of(pm),
+    };
     if ty != "comment" {
         let cut = value.is_empty() || value.ends_with('\n');
         if !cut && kit::flag(&carve, "$newline") != Some(false) {
@@ -672,7 +666,7 @@ pub(super) fn with_roles(node: &mut Value) {
 /// A paragraph that holds one image or one display math, and no other node
 /// but blank text and comment lines, reads as an image or math paragraph.
 pub(super) fn with_role(node: &mut Node) {
-    node.remove("role");
+    let loaded = node.remove("role");
     let Some(Value::Array(children)) = node.get_mut("children") else {
         return;
     };
@@ -684,14 +678,18 @@ pub(super) fn with_role(node: &mut Node) {
                 .is_some_and(|v| v.trim_matches([' ', '\t']).is_empty())
     };
     let kept: Vec<&Value> = children.iter().filter(|c| !blank(c)).collect();
-    // A figure's image or formula may have comment lines behind it, each after a soft break.
+    // A figure's image or formula may have comment lines behind it, each after a soft break. A role the tree already
+    // has stays beside a comment of any form.
+    let keeps = kept
+        .first()
+        .is_some_and(|n| loaded.is_some() && n.get("type") == loaded.as_ref());
     let field = |node: &Value, key: &str, value: &str| node.get(key).is_some_and(|v| v == value);
     let comments = |rest: &[&Value]| {
         rest.chunks(2).all(|pair| match pair {
             [soft, comment] => {
                 field(soft, "type", "soft_break")
                     && field(comment, "type", "comment")
-                    && field(comment, "form", "line")
+                    && (keeps || field(comment, "form", "line"))
             }
             _ => false,
         })

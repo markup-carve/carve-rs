@@ -15,7 +15,7 @@ use super::to_tree_helpers::{
     Leaf, POINTER, READ, RUN, Row, assemble, body_after, cell_content, code_block, content,
     covered, filled, find, fresh, image, is_placeholder, leading_head, leaf_node, mapped_attrs,
     mark_key, marker, place, section_type, source_block, spanned, table_sections, tag,
-    task_checked,
+    task_checked, with_roles,
 };
 use super::{
     Callback, Context, Error, IgnoredAttribute, Mapping, MappingEntry, Placement,
@@ -86,6 +86,9 @@ impl Saver {
         tree.insert(POINTER.into(), Value::String(String::new()));
         self.pointers.clear();
         let mut tree = Value::Object(tree);
+        // A loaded role stays in `carve` after an edit; the content decides it. Before the pointers, since it drops
+        // blank text.
+        with_roles(&mut tree);
         self.strip(&mut tree, "");
         self.ignored.clear();
         self.collect_ignored(doc, "");

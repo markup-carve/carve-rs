@@ -59,6 +59,25 @@ fn the_text_of_a_source_block_is_read_from_either_place() {
 }
 
 #[test]
+fn positions_count_the_blank_text_before_an_image() {
+    let content = json!([
+        {"type": "text", "text": " "},
+        {"type": "image", "attrs": {"src": "a.png", "alt": "a"}},
+        {"type": "carveSoftBreak"},
+        {"type": "carveInline", "attrs": {"carve": {"type": "comment", "form": "line", "value": "c"}}},
+    ]);
+    let paragraph = doc(&json!([{"type": "paragraph", "content": content}]));
+    let saved = from_prosemirror(&Carve::new(), &paragraph, &ProseMirrorOptions::default());
+    let saved = saved.expect("save");
+    for (tree, editor) in [(0, 1), (1, 2), (2, 3)] {
+        assert_eq!(
+            saved.pointer_for(&format!("/children/0/children/{tree}")),
+            Some(format!("/content/0/content/{editor}").as_str())
+        );
+    }
+}
+
+#[test]
 fn a_value_kept_with_the_tree_fields_is_read_last() {
     let comment = |attrs: Value| doc(&json!([{"type": "carveComment", "attrs": attrs}]));
     let carve = json!({"form": "line", "value": "kept"});
@@ -67,6 +86,8 @@ fn a_value_kept_with_the_tree_fields_is_read_last() {
         convert(&comment(json!({"value": "", "carve": carve}))),
         "%%\n"
     );
+    let wrong = comment(json!({"carve": {"form": "line", "value": 123}}));
+    assert!(from_prosemirror(&Carve::new(), &wrong, &ProseMirrorOptions::default()).is_err());
 }
 
 #[test]
@@ -131,7 +152,7 @@ fn an_edited_source_block_can_be_written() {
 }
 
 #[test]
-fn a_loaded_source_block_keeps_its_value() {
+fn a_loaded_block_keeps_its_tree() {
     let carve = Carve::new();
     for block in [
         json!({"type": "comment", "form": "line", "value": "a  "}),
@@ -139,6 +160,11 @@ fn a_loaded_source_block_keeps_its_value() {
         json!({"type": "comment", "form": "braced", "value": "a\nb"}),
         json!({"type": "raw_block", "format": "html", "value": "<b>"}),
         json!({"type": "frontmatter", "format": "yaml", "value": "a: b"}),
+        json!({"type": "paragraph", "role": "image", "children": [
+            {"type": "image", "src": "a.png", "alt": "a"},
+            {"type": "soft_break"},
+            {"type": "comment", "form": "braced", "value": "c"},
+        ]}),
     ] {
         let tree = json!({"type": "document", "astVersion": "3.0", "children": [block]});
         let tree = decode_tree(&tree.to_string(), &TreeReadOptions::default()).expect("tree");
