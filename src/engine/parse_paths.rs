@@ -1,0 +1,149 @@
+//! C2-T-020. The block scanner knows byte ranges before nodes have tree slots.
+
+use crate::ast::{self, Document, Node};
+use crate::diagnostic::Diagnostic;
+use crate::resolve::order::addr;
+use crate::tree_paths::node_paths;
+use crate::{block, diagnostic, source};
+use std::collections::HashSet;
+
+struct Site {
+    start: u32,
+    end: u32,
+    entry: usize,
+    owner: Option<usize>,
+}
+
+/// Visit parents first so a nested block can replace its container as owner.
+/// A title warning can cover just a suffix of the opener.
+fn locate(node: &Node<'_>, sites: &mut [Site]) {
+    if let Some(pos) = node.pos() {
+        let first = sites.partition_point(|site| site.start < pos.start_offset);
+        let last = sites.partition_point(|site| site.start <= pos.end_offset);
+        for site in &mut sites[first..last] {
+            if site.end <= pos.end_offset {
+                site.owner = Some(addr(node));
+            }
+        }
+    }
+    node.for_each_child(&mut |child| locate(child, sites));
+}
+
+pub(crate) fn attach(doc: &Document<'_>, entries: &mut [Diagnostic]) {
+    if entries.is_empty() {
+        return;
+    }
+    let mut sites: Vec<_> = entries
+        .iter()
+        .enumerate()
+        .filter_map(|(entry, diagnostic)| {
+            let pos = diagnostic.pos?;
+            diagnostic.path.is_none().then_some(Site {
+                start: pos.start_offset,
+                end: pos.end_offset,
+                entry,
+                owner: None,
+            })
+        })
+        .collect();
+    if sites.is_empty() {
+        return;
+    }
+    sites.sort_unstable_by_key(|site| site.start);
+    for node in doc.children.iter() {
+        locate(node, &mut sites);
+    }
+    let targets: HashSet<_> = sites.iter().filter_map(|site| site.owner).collect();
+    let paths = node_paths(doc.children, &targets, None);
+    for site in sites {
+        entries[site.entry].path = site.owner.and_then(|owner| paths.get(&owner).cloned());
+    }
+}
+
+pub(super) fn id_paths(
+    doc: &Document<'_>,
+    duplicates: &[crate::resolve::Duplicate],
+) -> std::collections::HashMap<usize, String> {
+    let targets = duplicates.iter().map(|duplicate| duplicate.2).collect();
+    crate::tree_paths::node_paths_by(doc.children, &targets, |node| {
+        node.pos().map_or(0, |pos| std::ptr::from_ref(pos).addr())
+    })
+}
+
+/// C2-B-083, C2-B-085: only the first definition of each label wins.
+pub(crate) fn duplicate_definitions(
+    doc: &ast::Document<'_>,
+    src: &source::Source<'_>,
+    file: Option<&str>,
+    diags: &mut Vec<diagnostic::Diagnostic>,
+) {
+    let mut links = std::collections::HashSet::new();
+    let mut abbreviations = std::collections::HashSet::new();
+    let mut footnotes = std::collections::HashSet::new();
+    let mut snippets = std::collections::HashSet::new();
+    for (index, node) in doc.children.iter().enumerate() {
+        // C2-N-090: a later definition of a snippet name reports at its `$` and name.
+        if let ast::Node::SnippetDefinition(x) = node {
+            if !snippets.insert(x.name) {
+                let pos = x.pos.and_then(|p| {
+                    let marker = format!("{{${}", x.name);
+                    let at = p.start() + src.text().get(p.start()..)?.find(&marker)?;
+                    Some(src.pos(at + 1, at + 2 + x.name.len()))
+                });
+                let mut diagnostic = diagnostic::Diagnostic::new(
+                    "duplicate-snippet",
+                    &[("name", x.name)],
+                    file,
+                    pos,
+                );
+                diagnostic.path = Some(format!("/children/{index}"));
+                diags.push(diagnostic);
+            }
+            continue;
+        }
+        let code = match node {
+            ast::Node::LinkReferenceDefinition(x)
+                if !links.insert(crate::chars::fold_label(x.key)) =>
+            {
+                "duplicate-link-reference-definition"
+            }
+            ast::Node::AbbreviationDef(x)
+                if !abbreviations.insert(crate::chars::fold_label(x.key)) =>
+            {
+                "duplicate-abbreviation-definition"
+            }
+            ast::Node::Footnote(x) if !footnotes.insert(crate::chars::fold_label(x.key)) => {
+                "duplicate-footnote-definition"
+            }
+            _ => continue,
+        };
+        let pos = definition_range(node, src, code);
+        let values = match node {
+            ast::Node::Footnote(x) => vec![("label", x.key)],
+            _ => Vec::new(),
+        };
+        let mut diagnostic = diagnostic::Diagnostic::new(code, &values, file, pos);
+        diagnostic.path = Some(format!("/children/{index}"));
+        diags.push(diagnostic);
+    }
+}
+
+fn definition_range(node: &Node<'_>, src: &source::Source<'_>, code: &str) -> Option<ast::Pos> {
+    node.pos().copied().map(|p| {
+        if code == "duplicate-footnote-definition" {
+            let (start, end) = src.line_range(p.start_line.saturating_sub(1) as usize);
+            let marker_end = src
+                .text()
+                .get(start..end)
+                .and_then(|line| {
+                    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+                    block::shapes::footnote_marker_len(&line[indent..])
+                        .map(|marker| start + indent + marker)
+                })
+                .unwrap_or(end);
+            src.pos(p.start(), marker_end)
+        } else {
+            p
+        }
+    })
+}

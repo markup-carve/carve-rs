@@ -515,8 +515,10 @@ pub(super) fn parse_file<'a>(
     let out = crate::block::scan_with_frontmatter(&src, allow_frontmatter);
     let (doc, inner) = crate::tree::build_scoped(&src, arena, out.events, Some(scope));
     if let Some((diags, file)) = report {
+        let first = diags.len();
         let found = out.findings.iter().chain(&inner.findings);
         diags.extend(found.map(|f| Diagnostic::from_finding(f, &src, Some(file))));
+        crate::parse_paths::attach(&doc, &mut diags[first..]);
         crate::duplicate_definitions(&doc, &src, Some(file), diags);
     }
     (doc, inner)
