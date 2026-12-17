@@ -101,3 +101,35 @@ fn the_include_chain_uses_the_original_bytes_of_the_caller() {
         [IncludedBy::new(None, ByteRange::new(3, 14))]
     );
 }
+
+#[test]
+fn different_line_selections_reach_the_same_destination() {
+    use carve::api::{IncludeAnswer, IncludedBy, Includes, Request};
+    use std::sync::Arc;
+
+    let resolver = Arc::new(|_: &Request<'_>| {
+        Ok(IncludeAnswer::new(
+            "[a][r]\n\n[r]: file:x\n  \"T\"\n",
+            "c.crv",
+        ))
+    });
+    let mut options = RenderOptions::default();
+    options.includes = Some(Includes::new(resolver));
+    for (first, count) in [("{{ c.crv @lines:1-3 }}", 2), ("{{ c.crv @lines:3-3 }}", 1)] {
+        let source = format!("{first}\n\n{{{{ c.crv }}}}\n");
+        let result = render_with_diagnostics(source.as_str(), &options).expect("render");
+        let entries: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter(|entry| entry.code == RecordCode::Known(DiagnosticCode::DestinationDenied))
+            .collect();
+        assert_eq!(entries.len(), count);
+        for entry in entries {
+            assert_eq!(entry.range, Some(ByteRange::new(13, 19)));
+            assert_eq!(
+                entry.included_by,
+                [IncludedBy::new(None, ByteRange::new(0, first.len()))]
+            );
+        }
+    }
+}

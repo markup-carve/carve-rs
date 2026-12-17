@@ -99,7 +99,7 @@ impl DestinationLoss {
                 let at = raw.rfind(value)?;
                 at..at + value.len()
             }
-            DestinationOrigin::Definition => definition_span(raw)?,
+            DestinationOrigin::Definition => crate::resolve::files::definition_span(raw)?,
             DestinationOrigin::Reference => return None,
             DestinationOrigin::Other(value) => {
                 let at = raw.find(value)?;
@@ -165,23 +165,4 @@ impl<'a> Renderer<'_, 'a> {
             path: None,
         });
     }
-}
-
-/// Skip attribute lines and measure the authored spelling before unescaping.
-fn definition_span(raw: &str) -> Option<std::ops::Range<usize>> {
-    let mut offset = 0;
-    for line in raw.split_inclusive('\n') {
-        if let Some((_, after)) = crate::block::shapes::def_label(line, false) {
-            let text = line
-                .strip_suffix("\r\n")
-                .or_else(|| line.strip_suffix('\n'))
-                .unwrap_or(line);
-            let rest = text.get(after..)?.trim_start_matches(' ');
-            let len = rest.find([' ', '\t']).unwrap_or(rest.len());
-            let start = offset + text.len() - rest.len();
-            return Some(start..start + len);
-        }
-        offset += line.len();
-    }
-    None
 }
