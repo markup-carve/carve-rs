@@ -31,6 +31,15 @@ fn scan_lines<'t>(nodes: Arr<'t>, line_start: bool, found: &mut Vec<N<'t>>, in_c
                     start = false;
                 }
             }
+            // A collapsed or shortcut reference reads its key from the label spelling.
+            NodeKind::Link | NodeKind::Image
+                if matches!(
+                    super::node::s(node, "refForm"),
+                    Some("collapsed" | "shortcut")
+                ) =>
+            {
+                start = false;
+            }
             // Any other node writes a mark or a body first; a break inside it starts a line of the same paragraph.
             _ => {
                 scan_lines(children(node), false, found, in_caption);

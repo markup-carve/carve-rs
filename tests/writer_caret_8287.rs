@@ -33,3 +33,17 @@ fn heading_continuation_counts_the_written_backslash() {
         assert_eq!(out, expected);
     }
 }
+
+#[test]
+fn heading_label_keeps_its_key_without_rolling_back_other_escapes() {
+    let source = "::: \\\n= [a\n  ^ x][]\n\n^ hello\n:::\n";
+    let expected = source.replace("^ hello", "\\^ hello");
+    let host = Carve::new();
+    for input in [source, &expected] {
+        assert_eq!(
+            host.format(input, &FormatOptions::default())
+                .expect("format"),
+            expected
+        );
+    }
+}
