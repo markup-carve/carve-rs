@@ -52901,15 +52901,13 @@
     "C2-W-106"
    ],
    "why": "C2-W-106: Every code is an entry of one catalog, `data/lint-rules.json`.",
-   "summary": "a strong span starts with a comment-shaped delimiter",
+   "summary": "a strong opener alone does not suggest a comment",
    "kind": "lint",
    "input": "*/a*\n",
    "options": {},
    "expected": {
-    "diagnostics": [
-     {
-      "code": "comment-shaped-emphasis"
-     }
+    "notReported": [
+     "comment-shaped-emphasis"
     ]
    },
    "from": []
@@ -137660,7 +137658,7 @@
   "C2-W-016",
   "C2-W-117"
  ],
- "why": "C2-W-016: A lone CR as the last character of a line is refused the same way: the writer ends every line with LF, and a CR directly before an LF is part of the line ending and no content (C2-B-010), so `a` and a CR at the end of the input has no canonical spelling. C2-W-117: the writer writes the nearest form it can spell, or leaves the node or field out, and reports the loss: `field-unspellable` for a field, `structure-unspellable` for a node.",
+ "why": "C2-W-016: A lone CR as the last character of a line is refused the same way: the writer ends every line with LF, and a CR directly before an LF is part of the line ending and no content (C2-B-010). A space between the two would keep the CR of a text value, but the writer writes no space at the end of a line (C2-W-022), so `a` and a CR at the end of the input has no canonical spelling. C2-W-117: the writer writes the nearest form it can spell, or leaves the node or field out, and reports the loss: `field-unspellable` for a field, `structure-unspellable` for a node.",
  "summary": "a terminal carriage return in a pipe-shaped comment is lost on the comment value (carve#8202)",
  "kind": "format",
  "input": "| %%\r",
@@ -139321,6 +139319,1389 @@
   ],
   "diagnosticsComplete": true
  }
-}
+},
+ {
+  "id": "CC-8163",
+  "clauses": [
+   "C2-W-085",
+   "C2-W-040"
+  ],
+  "why": "C2-W-085: The spacing of a fence opener (C2-W-040) and the padding of a table cell (C2-W-062) have no sidecar fact and are written in their canonical form too. C2-W-040: The opener of a code fence is the run, glued to the language word",
+  "summary": "the writer glues a spaced language word to its fence with a sidecar (carve#8258)",
+  "kind": "write",
+  "tree": {
+   "type": "document",
+   "astVersion": "3.0",
+   "children": [
+    {
+     "type": "code_block",
+     "value": "x = 1\n",
+     "syntax": "python"
+    }
+   ],
+   "stages": [
+    "referenceResolution",
+    "tableAlignment"
+   ]
+  },
+  "layout": {
+   "version": 2,
+   "encoding": "utf-8",
+   "source": "``` python\nx = 1\n```\n",
+   "lineEndings": "lf",
+   "bom": false,
+   "nodes": [
+    {
+     "path": "/children/0",
+     "startOffset": 0,
+     "endOffset": 20,
+     "openerRaw": "```",
+     "closerRaw": "```",
+     "blankLinesBefore": 0,
+     "blankLinesAfter": 0
+    }
+   ]
+  },
+  "options": {},
+  "expected": {
+   "carve": "```python\nx = 1\n```\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+ {
+  "id": "CC-8164",
+  "clauses": [
+   "C2-W-085",
+   "C2-W-062"
+  ],
+  "why": "C2-W-085: The spacing of a fence opener (C2-W-040) and the padding of a table cell (C2-W-062) have no sidecar fact and are written in their canonical form too. C2-W-062: A cell is written as its prefix glued to the opening pipe, one space, its content and one space before the next pipe.",
+  "summary": "the writer pads a cell after its attribute block with a sidecar (carve#8258)",
+  "kind": "write",
+  "tree": {
+   "type": "document",
+   "astVersion": "3.0",
+   "children": [
+    {
+     "type": "table",
+     "columns": [
+      {
+       "type": "table_column"
+      },
+      {
+       "type": "table_column"
+      }
+     ],
+     "children": [
+      {
+       "type": "table_body",
+       "children": [
+        {
+         "type": "table_row",
+         "children": [
+          {
+           "type": "table_cell",
+           "header": false,
+           "children": [
+            {
+             "type": "cell_paragraph",
+             "children": [
+              {
+               "type": "text",
+               "value": "A"
+              }
+             ]
+            }
+           ],
+           "attrs": {
+            "classes": [
+             "x"
+            ]
+           }
+          },
+          {
+           "type": "table_cell",
+           "header": false,
+           "children": [
+            {
+             "type": "cell_paragraph",
+             "children": [
+              {
+               "type": "text",
+               "value": "B"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        },
+        {
+         "type": "table_row",
+         "children": [
+          {
+           "type": "table_cell",
+           "header": false,
+           "children": [
+            {
+             "type": "cell_paragraph",
+             "children": [
+              {
+               "type": "text",
+               "value": "c"
+              }
+             ]
+            }
+           ]
+          },
+          {
+           "type": "table_cell",
+           "header": false,
+           "children": [
+            {
+             "type": "cell_paragraph",
+             "children": [
+              {
+               "type": "text",
+               "value": "d"
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "stages": [
+    "referenceResolution",
+    "tableAlignment"
+   ]
+  },
+  "layout": {
+   "version": 2,
+   "encoding": "utf-8",
+   "source": "|{.x}A | B |\n| c | d |\n",
+   "lineEndings": "lf",
+   "bom": false,
+   "nodes": [
+    {
+     "path": "/children/0",
+     "startOffset": 0,
+     "endOffset": 22,
+     "sourceFormat": "pipe",
+     "blankLinesBefore": 0,
+     "blankLinesAfter": 0
+    }
+   ]
+  },
+  "options": {},
+  "expected": {
+   "carve": "|{.x} A | B |\n| c | d |\n",
+   "diagnostics": [],
+   "diagnosticsComplete": true
+  },
+  "from": []
+ },
+  {
+   "id": "CC-8165",
+   "clauses": [
+    "C2-B-010",
+    "C2-B-157",
+    "C2-W-016",
+    "C2-W-117",
+    "C2-W-158"
+   ],
+   "why": "C2-W-016: A lone CR as the last character of a line is refused the same way: the writer ends every line with LF, and a CR directly before an LF is part of the line ending and no content (C2-B-010). A space between the two would keep the CR of a text value, but the writer writes no space at the end of a line (C2-W-022), so `a` and a CR at the end of the input has no canonical spelling. C2-B-157: the paragraph is promoted when it closes as exactly one block image line (C2-B-197).",
+   "summary": "a final CR after an image loses both the paragraph role and the text value (carve#8261)",
+   "kind": "format",
+   "input": "![]()\r",
+   "options": {},
+   "expected": {
+    "carve": "![]()\r\n",
+    "diagnostics": [
+     {
+      "code": "field-unspellable",
+      "path": "/children/0",
+      "channel": "render-loss",
+      "severity": "warning"
+     },
+     {
+      "code": "field-unspellable",
+      "path": "/children/0/children/1/value",
+      "channel": "render-loss",
+      "severity": "warning"
+     }
+    ],
+    "diagnosticsComplete": true,
+    "diagnosticsOrdered": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8166",
+   "clauses": [
+    "C2-B-084",
+    "C2-W-088"
+   ],
+   "why": "C2-B-084: An abbreviation definition starts with one line: `*[label]:` with a label of one or more ASCII letters and digits, a space, and a plain-text expansion that is not empty.",
+   "summary": "an empty bracket pair in strong text cannot open an abbreviation definition (carve#8262)",
+   "kind": "format",
+   "input": "*[]:*\n",
+   "options": {},
+   "expected": {
+    "carve": "*[]:*\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8167",
+   "clauses": [
+    "C2-H-018",
+    "C2-H-034",
+    "C2-M-013",
+    "C2-M-016"
+   ],
+   "why": "C2-H-018: A paragraph otherwise written bare by C2-H-034 or C2-H-040 keeps its `<p>` if its bare content would be a run of only `<img>` elements, whitespace and comments (Exception C2-M-013), or if a following bare block image of the same item would join its run (C2-M-012).",
+   "summary": "a lone CR is HTML whitespace after two images in a tight item (carve#8263)",
+   "kind": "render",
+   "input": "- ![]()![]()\r",
+   "options": {},
+   "expected": {
+    "html": "<ul>\n  <li><p><img src=\"\" alt=\"\"><img src=\"\" alt=\"\">\r</p></li>\n</ul>"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8168",
+   "clauses": [
+    "C2-B-190",
+    "C2-B-228"
+   ],
+   "why": "C2-B-190: while 200 are open an opener of one more is text. C2-B-228: A line that is no interrupter stays a lazy line of the paragraph at any column (C2-B-012).",
+   "summary": "a sibling marker at the block depth limit stays in the open task paragraph (carve#8264)",
+   "kind": "parse",
+   "input": "- [ ] > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > x{=  k='x}'  \"}\n- [ ] \n",
+   "options": {},
+   "expected": {"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"type":"text","value":"> > > x{=  k="},{"glyph":"‘","kind":"left_single_quote","source":"'","type":"smart_punctuation"},{"type":"text","value":"x}"},{"glyph":"’","kind":"right_single_quote","source":"'","type":"smart_punctuation"},{"type":"text","value":"  "},{"glyph":"“","kind":"left_double_quote","source":"\"","type":"smart_punctuation"},{"type":"text","value":"}"},{"type":"soft_break"},{"type":"text","value":"- [ ]"}],"type":"paragraph"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"task":{"mark":" "},"type":"list_item"}],"marker":{"char":"-","kind":"bullet"},"spacing":"tight","type":"list"}]},
+   "from": []
+  },
+  {
+   "id": "CC-8174",
+   "clauses": [
+    "C2-B-122",
+    "C2-B-218",
+    "C2-W-138"
+   ],
+   "why": "C2-B-218: Offsets count the bytes of the source as it stands. C2-W-138: Where that construct is a part of a node, such as an attribute, an option, a destination, a delimiter or a quote, the range is that part and not the node.",
+   "summary": "a NUL in an incomplete fence title leaves the warning end before the line feed",
+   "kind": "lint",
+   "input": "::: note \"a\u0000b\\\nnext\"\ny\n:::\n",
+   "options": {},
+   "expected": {
+    "diagnostics": [
+     {
+      "code": "fence-title-syntax",
+      "line": 1,
+      "column": 10,
+      "endLine": 1,
+      "endColumn": 15,
+      "channel": "parse",
+      "severity": "warning"
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8177",
+   "clauses": [
+    "C2-A-216",
+    "C2-H-082",
+    "C2-W-138"
+   ],
+   "why": "C2-W-138: An entry on a supplied tree has the path alone (C2-W-103); where its construct is a field, the path names the field, as `/children/1/href`.",
+   "summary": "a denied autolink names its href (carve-js#6627)",
+   "kind": "render",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "autolink",
+        "href": "javascript:b"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "html": "<p><a href=\"\">javascript:b</a></p>",
+    "diagnostics": [
+     {
+      "code": "destination-denied",
+      "path": "/children/0/children/0/href",
+      "channel": "render-loss",
+      "severity": "error"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8178",
+   "clauses": [
+    "C2-W-011",
+    "C2-W-138"
+   ],
+   "why": "C2-W-138: Where that construct is a part of a node, such as an attribute, an option, a destination, a delimiter or a quote, the range is that part and not the node.",
+   "summary": "a lost final CR in a definition highlights the destination (carve#8276)",
+   "kind": "format",
+   "input": "[k]: u\r",
+   "options": {},
+   "expected": {
+    "carve": "[k]: u\r\n",
+    "diagnostics": [
+     {
+      "code": "field-unspellable",
+      "path": "/children/0/href",
+      "line": 1,
+      "column": 6,
+      "endLine": 1,
+      "endColumn": 8,
+      "channel": "render-loss",
+      "severity": "warning"
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8175",
+   "clauses": [
+    "C2-W-125"
+   ],
+   "why": "C2-W-125: Six: where a text character directly behind a node would lengthen that node, it gets the backslash, as a backtick behind a code span and a name character behind a mention or a tag",
+   "summary": "an escaped hyphen keeps the closing underscore out of a tag (carve-js#6620)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "underline",
+        "children": [
+         {
+          "type": "tag",
+          "name": "t"
+         },
+         {
+          "type": "text",
+          "value": "-"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "{_#t\\-_}\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8176",
+   "clauses": [
+    "C2-W-125"
+   ],
+   "why": "C2-W-125: Four: where a hyphen run starts with a dash of the tree and ends in text, the first hyphen behind the dash gets it",
+   "summary": "a text hyphen after four en dashes stays separate inside emphasis (carve-js#6620)",
+   "kind": "write",
+   "tree": {
+    "type": "document",
+    "astVersion": "3.0",
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "emphasis",
+        "children": [
+         {
+          "type": "tag",
+          "name": "tag"
+         },
+         {
+          "type": "text",
+          "value": " "
+         },
+         {
+          "type": "smart_punctuation",
+          "kind": "en_dash",
+          "glyph": "–",
+          "source": "--"
+         },
+         {
+          "type": "smart_punctuation",
+          "kind": "en_dash",
+          "glyph": "–",
+          "source": "--"
+         },
+         {
+          "type": "smart_punctuation",
+          "kind": "en_dash",
+          "glyph": "–",
+          "source": "--"
+         },
+         {
+          "type": "smart_punctuation",
+          "kind": "en_dash",
+          "glyph": "–",
+          "source": "--"
+         },
+         {
+          "type": "text",
+          "value": "-"
+         }
+        ]
+       },
+       {
+        "type": "text",
+        "value": " q"
+       }
+      ]
+     }
+    ]
+   },
+   "options": {},
+   "expected": {
+    "carve": "{/#tag --------\\-/} q\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8169",
+   "clauses": [
+    "C2-B-083",
+    "C2-W-138"
+   ],
+   "why": "C2-B-083: The destination and the title are those of an inline link tail C2-W-138: Where that construct is a part of a node, such as an attribute, an option, a destination, a delimiter or a quote, the range is that part and not the node.",
+   "summary": "a denied link points to its later definition (carve#8272)",
+   "kind": "render",
+   "input": "[a][r]\n\n[r]: file:x",
+   "options": {},
+   "expected": {
+    "diagnostics": [
+     {
+      "code": "destination-denied",
+      "line": 3,
+      "column": 6,
+      "channel": "render-loss",
+      "severity": "error"
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8170",
+   "clauses": [
+    "C2-B-083",
+    "C2-W-138"
+   ],
+   "why": "C2-B-083: The destination and the title are those of an inline link tail C2-W-138: Where that construct is a part of a node, such as an attribute, an option, a destination, a delimiter or a quote, the range is that part and not the node.",
+   "summary": "a denied image points to its later definition (carve#8272)",
+   "kind": "render",
+   "input": "![a][r]\n\n[r]: file:x",
+   "options": {},
+   "expected": {
+    "diagnostics": [
+     {
+      "code": "destination-denied",
+      "line": 3,
+      "column": 6,
+      "channel": "render-loss",
+      "severity": "error"
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8171",
+   "clauses": [
+    "C2-B-083",
+    "C2-W-138"
+   ],
+   "why": "C2-B-083: The destination and the title are those of an inline link tail C2-W-138: Where that construct is a part of a node, such as an attribute, an option, a destination, a delimiter or a quote, the range is that part and not the node.",
+   "summary": "a denied link points to its earlier definition (carve#8272)",
+   "kind": "render",
+   "input": "[r]: file:x\n\n[a][r]",
+   "options": {},
+   "expected": {
+    "diagnostics": [
+     {
+      "code": "destination-denied",
+      "line": 1,
+      "column": 6,
+      "channel": "render-loss",
+      "severity": "error"
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8172",
+   "clauses": [
+    "C2-B-165",
+    "C2-W-106"
+   ],
+   "why": "C2-B-165: A byte-order mark at the start of the source is not content: it is skipped before line 1 is read, whatever line 1 holds",
+   "summary": "a leading byte order mark leaves the fence columns aligned (carve#8273)",
+   "kind": "lint",
+   "input": "﻿```\nabc\n```\n",
+   "options": {},
+   "expected": {
+    "notReported": [
+     "fence-closer-indented"
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8173",
+   "clauses": [
+    "C2-H-159",
+    "C2-H-161",
+    "C2-W-138"
+   ],
+   "why": "C2-H-159: each token of an authored attribute of the list `url_list_attributes` (C2-H-161) C2-W-138: Where that construct is a part of a node, such as an attribute, an option, a destination, a delimiter or a quote, the range is that part and not the node.",
+   "summary": "a denied ping destination points to its token (carve#8274)",
+   "kind": "render",
+   "input": "[a](u){ping=\"ftp:x\"}",
+   "options": {
+    "urlPolicy": {
+     "allow": [
+      "https"
+     ]
+    }
+   },
+   "expected": {
+    "diagnostics": [
+     {
+      "code": "destination-denied",
+      "line": 1,
+      "column": 14,
+      "channel": "render-loss",
+      "severity": "error"
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8179",
+   "clauses": [
+    "C2-B-049",
+    "C2-B-050",
+    "C2-B-190",
+    "C2-B-228"
+   ],
+   "why": "C2-B-050: A list marker at an open list's column that does not match closes that list and opens a new one. C2-B-190: when both do not fit, the whole marker is text and neither opens.",
+   "summary": "a different bullet stays in the paragraph when only one container slot remains (carve#8268)",
+   "kind": "parse",
+   "input": "- > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > > x\n* y",
+   "options": {},
+   "expected": {"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"children":[{"type":"text","value":"x"},{"type":"soft_break"},{"type":"text","value":"* y"}],"type":"paragraph"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"block_quote"}],"type":"list_item"}],"marker":{"char":"-","kind":"bullet"},"spacing":"tight","type":"list"}]},
+   "from": []
+  },
+  {
+   "id": "CC-8180",
+   "clauses": [
+    "C2-H-226",
+    "C2-W-052"
+   ],
+   "why": "C2-H-226: With `roundtrip` on, each `frontmatter` child of the document writes one `<template data-carve-frontmatter>` at its place, inside the current heading section when sections are on.",
+   "summary": "leading frontmatter before the body (carve#7369)",
+   "kind": "render",
+   "input": "---\ntitle: Doc\n---\n\nBody.\n",
+   "options": {
+    "roundtrip": true
+   },
+   "expected": {
+    "html": "<template data-carve-frontmatter>---\ntitle: Doc\n---</template>\n<p>Body.</p>",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8181",
+   "clauses": [
+    "C2-H-227",
+    "C2-H-187"
+   ],
+   "why": "C2-H-227: When the document holds at least one block and every block is `frontmatter`, the importer inserts those nodes in order at the template's place, with their `format`, `value`, `attrs` and `lang` and without `pos` (C2-A-159).",
+   "summary": "read back leading frontmatter before the body (carve#7369)",
+   "kind": "import",
+   "html": "<template data-carve-frontmatter>---\ntitle: Doc\n---</template>\n<p>Body.</p>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "frontmatter",
+      "format": "yaml",
+      "value": "title: Doc\n"
+     },
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "text",
+        "value": "Body."
+       }
+      ]
+     }
+    ],
+    "carve": "---\ntitle: Doc\n---\n\nBody.\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8182",
+   "clauses": [
+    "C2-H-226",
+    "C2-W-052"
+   ],
+   "why": "C2-H-226: With `roundtrip` on, each `frontmatter` child of the document writes one `<template data-carve-frontmatter>` at its place, inside the current heading section when sections are on.",
+   "summary": "TOML with a lookup id and attributes",
+   "kind": "render",
+   "input": "{#meta .local :en k=v}\n---toml\nx = 1\n---\n",
+   "options": {
+    "roundtrip": true
+   },
+   "expected": {
+    "html": "<template data-carve-frontmatter>{#meta .local :en k=v}\n---toml\nx = 1\n---</template>",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8183",
+   "clauses": [
+    "C2-H-227",
+    "C2-H-187"
+   ],
+   "why": "C2-H-227: When the document holds at least one block and every block is `frontmatter`, the importer inserts those nodes in order at the template's place, with their `format`, `value`, `attrs` and `lang` and without `pos` (C2-A-159).",
+   "summary": "read back TOML with a lookup id and attributes",
+   "kind": "import",
+   "html": "<template data-carve-frontmatter>{#meta .local :en k=v}\n---toml\nx = 1\n---</template>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "frontmatter",
+      "format": "toml",
+      "value": "x = 1\n",
+      "attrs": {
+       "id": "meta",
+       "classes": [
+        "local"
+       ],
+       "keyValues": [
+        [
+         "k",
+         "v"
+        ]
+       ]
+      },
+      "lang": "en"
+     }
+    ],
+    "carve": "{#meta .local :en k=v}\n---toml\nx = 1\n---\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8184",
+   "clauses": [
+    "C2-H-226",
+    "C2-W-052"
+   ],
+   "why": "C2-H-226: With `roundtrip` on, each `frontmatter` child of the document writes one `<template data-carve-frontmatter>` at its place, inside the current heading section when sections are on.",
+   "summary": "adjacent metadata blocks in a heading section with escaped template text",
+   "kind": "render",
+   "input": "= Chapter\n\n---yaml\nk: v\n---\n\n---json\n{\"title\":\"< & </template>\"}\n---\n\nAfter\n",
+   "options": {
+    "roundtrip": true
+   },
+   "expected": {
+    "html": "<section data-carve-generated-id id=\"Chapter\">\n  <h1>Chapter</h1>\n  <template data-carve-frontmatter>---yaml\nk: v\n---</template>\n  <template data-carve-frontmatter>---json\n{\"title\":\"&lt; &amp; &lt;/template&gt;\"}\n---</template>\n  <p>After</p>\n</section>",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8185",
+   "clauses": [
+    "C2-H-227",
+    "C2-H-187"
+   ],
+   "why": "C2-H-227: When the document holds at least one block and every block is `frontmatter`, the importer inserts those nodes in order at the template's place, with their `format`, `value`, `attrs` and `lang` and without `pos` (C2-A-159).",
+   "summary": "read back adjacent metadata blocks in a heading section with escaped template text",
+   "kind": "import",
+   "html": "<section data-carve-generated-id id=\"Chapter\">\n  <h1>Chapter</h1>\n  <template data-carve-frontmatter>---yaml\nk: v\n---</template>\n  <template data-carve-frontmatter>---json\n{\"title\":\"&lt; &amp; &lt;/template&gt;\"}\n---</template>\n  <p>After</p>\n</section>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "heading",
+      "level": 1,
+      "children": [
+       {
+        "type": "text",
+        "value": "Chapter"
+       }
+      ]
+     },
+     {
+      "type": "frontmatter",
+      "format": "yaml",
+      "value": "k: v\n"
+     },
+     {
+      "type": "frontmatter",
+      "format": "json",
+      "value": "{\"title\":\"< & </template>\"}\n"
+     },
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "text",
+        "value": "After"
+       }
+      ]
+     }
+    ],
+    "carve": "= Chapter\n\n---yaml\nk: v\n---\n\n---json\n{\"title\":\"< & </template>\"}\n---\n\nAfter\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8186",
+   "clauses": [
+    "C2-H-227",
+    "C2-H-187"
+   ],
+   "why": "C2-H-227: When the document holds at least one block and every block is `frontmatter`, the importer inserts those nodes in order at the template's place, with their `format`, `value`, `attrs` and `lang` and without `pos` (C2-A-159).",
+   "summary": "two frontmatter nodes from one template between paragraphs",
+   "kind": "import",
+   "html": "<p>A</p><template data-carve-frontmatter>{#meta .local :en k=v}\n---toml\nx = 1\n---\n\n---yaml\nk: v\n---</template><p>B</p>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "text",
+        "value": "A"
+       }
+      ]
+     },
+     {
+      "type": "frontmatter",
+      "format": "toml",
+      "value": "x = 1\n",
+      "attrs": {
+       "id": "meta",
+       "classes": [
+        "local"
+       ],
+       "keyValues": [
+        [
+         "k",
+         "v"
+        ]
+       ]
+      },
+      "lang": "en"
+     },
+     {
+      "type": "frontmatter",
+      "format": "yaml",
+      "value": "k: v\n"
+     },
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "text",
+        "value": "B"
+       }
+      ]
+     }
+    ],
+    "carve": "A\n\n{#meta .local :en k=v}\n---toml\nx = 1\n---\n\n---yaml\nk: v\n---\n\nB\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8187",
+   "clauses": [
+    "C2-H-070"
+   ],
+   "why": "C2-H-070: Every frontmatter node, leading or later and whether keyed or unkeyed, renders nothing.",
+   "summary": "ordinary HTML omits both leading and later metadata",
+   "kind": "render",
+   "input": "---\ntitle: Doc\n---\n\nBody.\n\n{#meta .local :en k=v}\n---toml\nx = 1\n---\n",
+   "options": {},
+   "expected": {
+    "html": "<p>Body.</p>"
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8188",
+   "clauses": [
+    "C2-H-227",
+    "C2-M-009"
+   ],
+   "why": "C2-M-009: A carrier that `html.md` ignores is reported with `import-carrier-ignored`, with the element as the locator.",
+   "summary": "ignore frontmatter carrier with empty template",
+   "kind": "import",
+   "html": "<template data-carve-frontmatter></template>",
+   "options": {},
+   "expected": {
+    "diagnostics": [
+     {
+      "code": "import-carrier-ignored",
+      "channel": "render-loss",
+      "severity": "warning",
+      "line": 1,
+      "column": 1
+     }
+    ],
+    "children": []
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8189",
+   "clauses": [
+    "C2-H-227",
+    "C2-M-009"
+   ],
+   "why": "C2-M-009: A carrier that `html.md` ignores is reported with `import-carrier-ignored`, with the element as the locator.",
+   "summary": "ignore frontmatter carrier with mixed blocks",
+   "kind": "import",
+   "html": "<template data-carve-frontmatter>---\ntitle: Doc\n---\n\nBody.</template>",
+   "options": {},
+   "expected": {
+    "diagnostics": [
+     {
+      "code": "import-carrier-ignored",
+      "channel": "render-loss",
+      "severity": "warning",
+      "line": 1,
+      "column": 1
+     }
+    ],
+    "children": []
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8190",
+   "clauses": [
+    "C2-H-227",
+    "C2-M-009"
+   ],
+   "why": "C2-M-009: A carrier that `html.md` ignores is reported with `import-carrier-ignored`, with the element as the locator.",
+   "summary": "ignore frontmatter carrier with markup in the value",
+   "kind": "import",
+   "html": "<template data-carve-frontmatter>---\ntitle: <b>Doc</b>\n---</template>",
+   "options": {},
+   "expected": {
+    "diagnostics": [
+     {
+      "code": "import-carrier-ignored",
+      "channel": "render-loss",
+      "severity": "warning",
+      "line": 1,
+      "column": 1
+     }
+    ],
+    "children": []
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8191",
+   "clauses": [
+    "C2-H-227",
+    "C2-M-009"
+   ],
+   "why": "C2-M-009: A carrier that `html.md` ignores is reported with `import-carrier-ignored`, with the element as the locator.",
+   "summary": "ignore frontmatter carrier inside a quote",
+   "kind": "import",
+   "html": "<blockquote><template data-carve-frontmatter>---\ntitle: Doc\n---</template></blockquote>",
+   "options": {},
+   "expected": {
+    "diagnostics": [
+     {
+      "code": "import-carrier-ignored",
+      "channel": "render-loss",
+      "severity": "warning",
+      "line": 1,
+      "column": 13
+     }
+    ],
+    "children": [
+     {
+      "type": "block_quote",
+      "children": []
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8192",
+   "clauses": [
+    "C2-W-146"
+   ],
+   "why": "C2-W-146: where `unattached-caption` reports a line whose caret is text the procedure wrote, the caret takes a backslash, and both tests run again.",
+   "summary": "a hard break alone after a text caret counts as content with a final newline (#8287)",
+   "kind": "format",
+   "input": "^ \\\n",
+   "options": {},
+   "expected": {
+    "carve": "\\^ \\\n",
+    "diagnosticsComplete": true,
+    "diagnostics": []
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8193",
+   "clauses": [
+    "C2-W-146"
+   ],
+   "why": "C2-W-146: where `unattached-caption` reports a line whose caret is text the procedure wrote, the caret takes a backslash, and both tests run again.",
+   "summary": "a hard break alone after a text caret counts as content at end of input (#8287)",
+   "kind": "format",
+   "input": "^ \\",
+   "options": {},
+   "expected": {
+    "carve": "\\^ \\\n",
+    "diagnosticsComplete": true,
+    "diagnostics": []
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8194",
+   "clauses": [
+    "C2-W-146"
+   ],
+   "why": "C2-W-146: where `unattached-caption` reports a line whose caret is text the procedure wrote, the caret takes a backslash, and both tests run again.",
+   "summary": "a hard break alone after a text caret counts as content before another line (#8287)",
+   "kind": "format",
+   "input": "^ \\\nb\n",
+   "options": {},
+   "expected": {
+    "carve": "\\^ \\\nb\n",
+    "diagnosticsComplete": true,
+    "diagnostics": []
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8195",
+   "clauses": [
+    "C2-W-146"
+   ],
+   "why": "C2-W-146: where `unattached-caption` reports a line whose caret is text the procedure wrote, the caret takes a backslash, and both tests run again.",
+   "summary": "a heading continuation in a hard-break div counts the written backslash as content (#8287)",
+   "kind": "format",
+   "input": "::: \\\n= a\n  ^ \\\n:::\n",
+   "options": {},
+   "expected": {
+    "carve": "::: \\\n= a\n  \\^ \\\n:::\n",
+    "diagnosticsComplete": true,
+    "diagnostics": []
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8196",
+   "clauses": [
+    "C2-W-146"
+   ],
+   "why": "C2-W-146: where `unattached-caption` reports a line whose caret is text the procedure wrote, the caret takes a backslash, and both tests run again.",
+   "summary": "a continuation inside an attached caption is outside unattached-caption (#8287)",
+   "kind": "format",
+   "input": "![x](u)\n^ abc\n  ^ \\\n",
+   "options": {},
+   "expected": {
+    "carve": "![x](u)\n^ abc\n  ^ \\\n",
+    "diagnosticsComplete": true,
+    "diagnostics": []
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8197",
+   "clauses": [
+    "C2-H-002",
+    "C2-H-195",
+    "C2-H-226"
+   ],
+   "why": "C2-H-002: No other entity is produced.",
+   "summary": "keep a carriage return between letters in frontmatter (carve#8286)",
+   "kind": "render",
+   "input": "---\nkey: a\rb\n---\n",
+   "options": {
+    "roundtrip": true
+   },
+   "expected": {
+    "html": "<template data-carve-frontmatter>---\nkey: a\rb\n---</template>",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8198",
+   "clauses": [
+    "C2-M-003",
+    "C2-H-195",
+    "C2-H-227"
+   ],
+   "why": "C2-M-003: The importer reads the tree the parser builds, not the input text.",
+   "summary": "read a line feed in the frontmatter value (carve#8286)",
+   "kind": "import",
+   "html": "<template data-carve-frontmatter>---\nkey: a\rb\n---</template>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "frontmatter",
+      "format": "yaml",
+      "value": "key: a\nb\n"
+     }
+    ],
+    "carve": "---\nkey: a\nb\n---\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8199",
+   "clauses": [
+    "C2-H-002",
+    "C2-H-195",
+    "C2-H-226"
+   ],
+   "why": "C2-H-002: No other entity is produced.",
+   "summary": "keep carriage returns around a delimiter in frontmatter (carve#8286)",
+   "kind": "render",
+   "input": "---\nkey: a\r---\rb\n---\n",
+   "options": {
+    "roundtrip": true
+   },
+   "expected": {
+    "html": "<template data-carve-frontmatter>---\nkey: a\r---\rb\n---</template>",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8200",
+   "clauses": [
+    "C2-M-003",
+    "C2-H-195",
+    "C2-H-227",
+    "C2-M-009",
+    "C2-M-066"
+   ],
+   "why": "C2-M-003: The importer reads the tree the parser builds, not the input text.",
+   "summary": "reject the mixed document after a new closing delimiter (carve#8286)",
+   "kind": "import",
+   "html": "<template data-carve-frontmatter>---\nkey: a\r---\rb\n---</template>",
+   "options": {},
+   "expected": {
+    "children": [],
+    "carve": "\n",
+    "diagnostics": [
+     {
+      "code": "import-carrier-ignored",
+      "channel": "render-loss",
+      "severity": "warning",
+      "line": 1,
+      "column": 1
+     },
+     {
+      "code": "import-element-dropped",
+      "channel": "render-loss",
+      "severity": "warning",
+      "line": 1,
+      "column": 1
+     }
+    ],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8201",
+   "clauses": [
+    "C2-H-002",
+    "C2-H-195",
+    "C2-H-226"
+   ],
+   "why": "C2-H-002: No other entity is produced.",
+   "summary": "keep carriage returns around a second typed opener (carve#8286)",
+   "kind": "render",
+   "input": "---\nkey: a\r---\r\r---yaml\rb\n---\n",
+   "options": {
+    "roundtrip": true
+   },
+   "expected": {
+    "html": "<template data-carve-frontmatter>---\nkey: a\r---\r\r---yaml\rb\n---</template>",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8202",
+   "clauses": [
+    "C2-M-003",
+    "C2-H-195",
+    "C2-H-227"
+   ],
+   "why": "C2-M-003: The importer reads the tree the parser builds, not the input text.",
+   "summary": "read two frontmatter blocks after line normalization (carve#8286)",
+   "kind": "import",
+   "html": "<template data-carve-frontmatter>---\nkey: a\r---\r\r---yaml\rb\n---</template>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "frontmatter",
+      "format": "yaml",
+      "value": "key: a\n"
+     },
+     {
+      "type": "frontmatter",
+      "format": "yaml",
+      "value": "b\n"
+     }
+    ],
+    "carve": "---\nkey: a\n---\n\n---yaml\nb\n---\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8203",
+   "clauses": [
+    "C2-H-003",
+    "C2-H-195"
+   ],
+   "why": "C2-H-003: An attribute value stands in double quotes, and `&`, `<`, `>`, `\"` and `'` in it are written as `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&apos;`.",
+   "summary": "keep a carriage return inside a link destination (carve#8286)",
+   "kind": "render",
+   "input": "[x](/u\rb)\n",
+   "options": {
+    "roundtrip": true
+   },
+   "expected": {
+    "html": "<p><a href=\"/u\rb\">x</a></p>",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8204",
+   "clauses": [
+    "C2-M-003",
+    "C2-H-195",
+    "C2-M-050"
+   ],
+   "why": "C2-M-003: The importer reads the tree the parser builds, not the input text.",
+   "summary": "percent-encode the line feed inside the destination (carve#8286)",
+   "kind": "import",
+   "html": "<p><a href=\"/u\rb\">x</a></p>",
+   "options": {},
+   "expected": {
+    "children": [
+     {
+      "type": "paragraph",
+      "children": [
+       {
+        "type": "link",
+        "children": [
+         {
+          "type": "text",
+          "value": "x"
+         }
+        ],
+        "href": "/u%0Ab"
+       }
+      ]
+     }
+    ],
+    "carve": "[x](/u%0Ab)\n",
+    "diagnostics": [],
+    "diagnosticsComplete": true
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8210",
+   "clauses": [
+    "C2-W-106"
+   ],
+   "why": "C2-W-106: Every code is an entry of one catalog, `data/lint-rules.json`.",
+   "summary": "strong with only a comment-shaped end",
+   "kind": "lint",
+   "input": "*a /b/*\n",
+   "options": {},
+   "expected": {
+    "notReported": [
+     "comment-shaped-emphasis"
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8211",
+   "clauses": [
+    "C2-W-106"
+   ],
+   "why": "C2-W-106: Every code is an entry of one catalog, `data/lint-rules.json`.",
+   "summary": "emphasis with only a comment-shaped end",
+   "kind": "lint",
+   "input": "/c *d*/\n",
+   "options": {},
+   "expected": {
+    "notReported": [
+     "comment-shaped-emphasis"
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8212",
+   "clauses": [
+    "C2-W-106"
+   ],
+   "why": "C2-W-106: Every code is an entry of one catalog, `data/lint-rules.json`.",
+   "summary": "both emphasis boundaries match",
+   "kind": "lint",
+   "input": "/*both*/\n",
+   "options": {},
+   "expected": {
+    "diagnostics": [
+     {
+      "code": "comment-shaped-emphasis"
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8213",
+   "clauses": [
+    "C2-W-106"
+   ],
+   "why": "C2-W-106: Every code is an entry of one catalog, `data/lint-rules.json`.",
+   "summary": "both strong boundaries match",
+   "kind": "lint",
+   "input": "*/both/*\n",
+   "options": {},
+   "expected": {
+    "diagnostics": [
+     {
+      "code": "comment-shaped-emphasis"
+     }
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8214",
+   "clauses": [
+    "C2-W-106"
+   ],
+   "why": "C2-W-106: Every code is an entry of one catalog, `data/lint-rules.json`.",
+   "summary": "emphasis with only a comment-shaped start",
+   "kind": "lint",
+   "input": "/*a/\n",
+   "options": {},
+   "expected": {
+    "notReported": [
+     "comment-shaped-emphasis"
+    ]
+   },
+   "from": []
+  },
+  {
+   "id": "CC-8215",
+   "clauses": [
+    "C2-W-106"
+   ],
+   "why": "C2-W-106: Every code is an entry of one catalog, `data/lint-rules.json`.",
+   "summary": "matching ends on separate spans do not combine",
+   "kind": "lint",
+   "input": "*/a* /c *d*/\n",
+   "options": {},
+   "expected": {
+    "notReported": [
+     "comment-shaped-emphasis"
+    ]
+   },
+   "from": []
+  }
 ]
 }
