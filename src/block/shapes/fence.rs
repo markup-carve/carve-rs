@@ -194,7 +194,7 @@ impl FenceInfo {
     /// C2-L-057: whether the attribute lines give `header-rows` a valid count (C2-B-210).
     pub(crate) fn declares_header_rows(&self, text: &str) -> bool {
         if let Some(value) = self.attrs.as_ref().and_then(|a| a.attrs.get("header-rows")) {
-            return !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit());
+            return value.bytes().all(|b| b.is_ascii_digit());
         }
         if !text.contains("header-rows") {
             return false;
@@ -212,6 +212,6 @@ impl FenceInfo {
         block
             .attrs
             .get("header-rows")
-            .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+            .is_some_and(|v| v.bytes().all(|b| b.is_ascii_digit()))
     }
 }

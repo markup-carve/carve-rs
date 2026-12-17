@@ -103,3 +103,12 @@ fn table_facts_use_only_the_language_and_the_merged_header_count() {
         );
     }
 }
+
+#[test]
+fn empty_header_count_is_an_explicit_one() {
+    let source = "```csv {table header-rows}\na,b\nc,d\n```";
+    let formatted = Carve::new()
+        .format(source, &FormatOptions::default())
+        .expect("table");
+    assert!(formatted.contains("header-rows=1"), "{formatted}");
+}
