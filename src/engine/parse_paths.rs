@@ -20,7 +20,7 @@ fn locate(node: &Node<'_>, sites: &mut [Site]) {
     if let Some(pos) = node.pos() {
         let first = sites.partition_point(|site| site.start < pos.start_offset);
         let last = sites.partition_point(|site| site.start <= pos.end_offset);
-        for site in &mut sites[first..last] {
+        for site in sites.get_mut(first..last).unwrap_or_default() {
             if site.end <= pos.end_offset {
                 site.owner = Some(addr(node));
             }
@@ -29,34 +29,50 @@ fn locate(node: &Node<'_>, sites: &mut [Site]) {
     node.for_each_child(&mut |child| locate(child, sites));
 }
 
-pub(crate) fn attach(doc: &Document<'_>, entries: &mut [Diagnostic]) {
-    if entries.is_empty() {
-        return;
-    }
-    let mut sites: Vec<_> = entries
-        .iter()
-        .enumerate()
-        .filter_map(|(entry, diagnostic)| {
-            let pos = diagnostic.pos?;
-            diagnostic.path.is_none().then_some(Site {
-                start: pos.start_offset,
-                end: pos.end_offset,
-                entry,
-                owner: None,
+/// Keep slot addresses until the selected children of every include are in place.
+#[derive(Default)]
+pub(crate) struct Owners(Vec<Site>);
+
+impl Owners {
+    pub(crate) fn collect(&mut self, nodes: &[Node<'_>], entries: &[Diagnostic], first: usize) {
+        if first >= entries.len() {
+            return;
+        }
+        let mut sites: Vec<_> = entries
+            .iter()
+            .enumerate()
+            .skip(first)
+            .filter_map(|(entry, diagnostic)| {
+                let pos = diagnostic.pos?;
+                diagnostic.path.is_none().then_some(Site {
+                    start: pos.start_offset,
+                    end: pos.end_offset,
+                    entry,
+                    owner: None,
+                })
             })
-        })
-        .collect();
-    if sites.is_empty() {
-        return;
+            .collect();
+        if sites.is_empty() {
+            return;
+        }
+        sites.sort_unstable_by_key(|site| site.start);
+        for node in nodes {
+            locate(node, &mut sites);
+        }
+        self.0.extend(sites);
     }
-    sites.sort_unstable_by_key(|site| site.start);
-    for node in doc.children.iter() {
-        locate(node, &mut sites);
-    }
-    let targets: HashSet<_> = sites.iter().filter_map(|site| site.owner).collect();
-    let paths = node_paths(doc.children, &targets, None);
-    for site in sites {
-        entries[site.entry].path = site.owner.and_then(|owner| paths.get(&owner).cloned());
+
+    pub(crate) fn attach(self, doc: &Document<'_>, entries: &mut [Diagnostic]) {
+        if self.0.is_empty() {
+            return;
+        }
+        let targets: HashSet<_> = self.0.iter().filter_map(|site| site.owner).collect();
+        let paths = node_paths(doc.children, &targets, None);
+        for site in self.0 {
+            if let Some(entry) = entries.get_mut(site.entry) {
+                entry.path = site.owner.and_then(|owner| paths.get(&owner).cloned());
+            }
+        }
     }
 }
 
@@ -96,7 +112,7 @@ pub(crate) fn duplicate_definitions(
                     file,
                     pos,
                 );
-                diagnostic.path = Some(format!("/children/{index}"));
+                diagnostic.path = file.is_none().then(|| format!("/children/{index}"));
                 diags.push(diagnostic);
             }
             continue;
@@ -123,7 +139,7 @@ pub(crate) fn duplicate_definitions(
             _ => Vec::new(),
         };
         let mut diagnostic = diagnostic::Diagnostic::new(code, &values, file, pos);
-        diagnostic.path = Some(format!("/children/{index}"));
+        diagnostic.path = file.is_none().then(|| format!("/children/{index}"));
         diags.push(diagnostic);
     }
 }

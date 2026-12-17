@@ -659,7 +659,9 @@ fn prepare_expanding_source<'a>(
             .iter()
             .map(|f| diagnostic::Diagnostic::from_finding(f, src, None)),
     );
-    parse_paths::attach(&doc, &mut diags[first..]);
+    let mut owners = parse_paths::Owners::default();
+    owners.collect(doc.children, diags, first);
+    owners.attach(&doc, diags);
     let expanded = opts.includes.is_some();
     // Includes and snippet uses both open with `{{`.
     let braces = src.text().contains("{{");
@@ -990,7 +992,7 @@ pub(crate) fn render_parts(
         if let Ok((_, losses)) = &result
             && (!possible_snippet
                 || (losses.is_empty()
-                    && !trial_diags.iter().any(|d| d.channel == "render-loss")))
+                    && !trial_diags.iter().any(|d| d.channel == "render-loss" || d.code == "duplicate-id")))
         {
             diags.extend(trial_diags);
             *details = trial_details;
