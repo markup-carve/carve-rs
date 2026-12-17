@@ -1024,27 +1024,7 @@ fn label_char(
     Some((at + 1, ki + if escape { 2 } else { 1 }))
 }
 
-fn image_node(w: &mut Writer<'_>, node: V<'_>, flags: u32) -> String {
-    if !has(node, "alt") && !super::node::flag(node, "decorative") {
-        w.unknown_alts.insert(id(node));
-    }
-    if !has(node, "src") && !has(node, "key") {
-        w.unknown_srcs.insert(id(node));
-    }
-    if let Some(raw) = raw_reference(w, node, flags) {
-        w.raw_refs.push(raw.clone());
-        return format!("!{raw}");
-    }
-    let pipes = flags & IN_CELL != 0;
-    lose_broken_title(w, node);
-    let alt = image_alt(w, node);
-    let alt = collapsed_alt(w, node, alt);
-    let alt = if pipes { escape_pipes(&alt) } else { alt };
-    format!(
-        "![{alt}]{}",
-        target(node, s(node, "src").unwrap_or(""), flags)
-    )
-}
+mod image;
 
 fn collapsed_alt(w: &mut Writer<'_>, node: V<'_>, alt: String) -> String {
     let Some(key) = s(node, "key") else {
@@ -1511,7 +1491,7 @@ fn own_markup<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String>
 fn own_links<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
     Some(match kind(node) {
         NodeKind::Link => link_node(w, node, flags),
-        NodeKind::Image => image_node(w, node, flags),
+        NodeKind::Image => image::image_node(w, node, flags),
         NodeKind::InlineFootnote => format!(
             "^[{}]",
             write_inlines(w, &refs(children(node)), flags | IN_NOTE)
