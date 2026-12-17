@@ -551,14 +551,17 @@ struct DashRun {
 }
 
 impl DashRun {
-    fn read<'a>(nodes: impl Iterator<Item = V<'a>>) -> Self {
-        nodes
-            .map_while(dash_width)
-            .fold(Self::default(), |mut run, width| {
-                run.count += 1;
-                run.width += width;
-                run
-            })
+    fn read<'a>(nodes: impl Iterator<Item = V<'a>>, max_width: usize) -> Self {
+        let mut run = Self::default();
+        for width in nodes.map_while(dash_width) {
+            run.count += 1;
+            run.width += width;
+            // Several tree runs can share one parsed run. Never rescan its entire suffix.
+            if run.width > max_width {
+                break;
+            }
+        }
+        run
     }
 }
 
@@ -574,14 +577,17 @@ fn repair_dash_run<'t>(
     if !at.starts_dash_run(es, parsed) {
         return false;
     }
-    let tree = DashRun::read(es.iter().skip(at.i).copied());
+    let tree = DashRun::read(es.iter().skip(at.i).copied(), usize::MAX);
     let Some(tail) = text_at(es, at.i + tree.count) else {
         return false;
     };
     if !text(tail).starts_with('-') {
         return false;
     }
-    let actual = DashRun::read((at.j..parsed.len()).filter_map(|j| parsed.get(j)));
+    let actual = DashRun::read(
+        (at.j..parsed.len()).filter_map(|j| parsed.get(j)),
+        tree.width + 1,
+    );
     if actual.width != tree.width + 1 || !escape_at(w, c, tail, 0) {
         return false;
     }
