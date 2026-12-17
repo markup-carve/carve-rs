@@ -7,9 +7,10 @@ use crate::{
 };
 
 pub use crate::arena::Arena;
-use crate::tree_paths::{node_paths, node_paths_by};
+use crate::tree_paths::node_paths_by;
 
 mod lint_pass;
+pub(crate) mod parse_paths;
 pub(crate) use lint_pass::{
     Keep, Kept, with_expanded_tree, with_expanded_tree_keeping, with_lint_tree,
     with_lint_tree_keeping,
@@ -391,18 +392,7 @@ fn tree_loss_diagnostics(
     let (extension_nodes, destination_losses) = (&records.extension_nodes, &records.destinations);
     let shift = opts.heading_shift.to_string();
     let budget = records.derived_budget.map(|b| b.to_string());
-    let targets: std::collections::HashSet<usize> = extension_nodes
-        .iter()
-        .map(|(target, _)| *target)
-        .chain(
-            destination_losses
-                .iter()
-                .filter_map(|loss| loss.site.as_ref().map(|(target, _)| *target)),
-        )
-        .chain(records.carriers.iter().filter_map(|loss| loss.site))
-        .chain(derived)
-        .collect();
-    let paths = node_paths(doc.children, &targets, files);
+    let paths = crate::tree_paths::render_paths(doc.children, records, files);
     let node_path = |target: usize| paths.get(&target).cloned();
     let mut extensions = extension_nodes.iter();
     let mut destinations = destination_losses.iter();
@@ -470,6 +460,7 @@ fn tree_loss_diagnostics(
                             node_path(*target).map(|path| format!("{path}{field}"))
                         })
                 }
+                "profile-construct-degraded" => profile.and_then(|loss| node_path(loss.site)),
                 "derived-text-budget" => derived.and_then(node_path),
                 "carrier-attribute-dropped" => carrier.and_then(|loss| loss.site).and_then(node_path),
                 _ => None,
@@ -644,6 +635,7 @@ fn prepare_expanding_source<'a>(
     PREPARE_COUNT.with(|count| count.set(count.get() + 1));
     check_source_length(input_len)?;
     let out = block::scan(src);
+    let first = diags.len();
     diags.extend(
         out.findings
             .iter()
@@ -657,6 +649,9 @@ fn prepare_expanding_source<'a>(
             .iter()
             .map(|f| diagnostic::Diagnostic::from_finding(f, src, None)),
     );
+    let mut owners = parse_paths::Owners::default();
+    owners.collect(doc.children, diags, first);
+    owners.attach(&doc, diags);
     let expanded = opts.includes.is_some();
     // Includes and snippet uses both open with `{{`.
     let braces = src.text().contains("{{");
@@ -687,6 +682,7 @@ fn prepare_expanding_source<'a>(
     before_resolve(&mut doc);
     let mut dups = Vec::new();
     let ordered = resolve::resolve_files(&mut doc, opts, arena, files.as_ref(), &mut dups);
+    let id_paths = parse_paths::id_paths(&doc, &dups);
     for (id, pos, at, key) in dups {
         let file = files.as_ref().and_then(|f| f.file_at(at));
         let pos = if let Some(name) = file {
@@ -700,6 +696,7 @@ fn prepare_expanding_source<'a>(
         };
         let mut diagnostic =
             diagnostic::Diagnostic::new("duplicate-id", &[("explicit", &id)], file, pos);
+        diagnostic.path = id_paths.get(&at).cloned();
         if file.is_some() {
             diagnostic.included_by = files.as_ref().map(|f| f.chain_at(at)).unwrap_or_default();
         }
@@ -764,75 +761,7 @@ pub(crate) fn tree_value_and_diagnostics(
     (value, diagnostics)
 }
 
-/// C2-B-083, C2-B-085: only the first definition of each label wins.
-pub(crate) fn duplicate_definitions(
-    doc: &ast::Document<'_>,
-    src: &source::Source<'_>,
-    file: Option<&str>,
-    diags: &mut Vec<diagnostic::Diagnostic>,
-) {
-    let mut links = std::collections::HashSet::new();
-    let mut abbreviations = std::collections::HashSet::new();
-    let mut footnotes = std::collections::HashSet::new();
-    let mut snippets = std::collections::HashSet::new();
-    for node in doc.children.iter() {
-        // C2-N-090: a later definition of a snippet name reports at its `$` and name.
-        if let ast::Node::SnippetDefinition(x) = node {
-            if !snippets.insert(x.name) {
-                let pos = x.pos.and_then(|p| {
-                    let marker = format!("{{${}", x.name);
-                    let at = p.start() + src.text().get(p.start()..)?.find(&marker)?;
-                    Some(src.pos(at + 1, at + 2 + x.name.len()))
-                });
-                diags.push(diagnostic::Diagnostic::new(
-                    "duplicate-snippet",
-                    &[("name", x.name)],
-                    file,
-                    pos,
-                ));
-            }
-            continue;
-        }
-        let code = match node {
-            ast::Node::LinkReferenceDefinition(x)
-                if !links.insert(crate::chars::fold_label(x.key)) =>
-            {
-                "duplicate-link-reference-definition"
-            }
-            ast::Node::AbbreviationDef(x)
-                if !abbreviations.insert(crate::chars::fold_label(x.key)) =>
-            {
-                "duplicate-abbreviation-definition"
-            }
-            ast::Node::Footnote(x) if !footnotes.insert(crate::chars::fold_label(x.key)) => {
-                "duplicate-footnote-definition"
-            }
-            _ => continue,
-        };
-        let pos = node.pos().copied().map(|p| {
-            if code == "duplicate-footnote-definition" {
-                let (start, end) = src.line_range(p.start_line.saturating_sub(1) as usize);
-                let marker_end = src
-                    .text()
-                    .get(start..end)
-                    .and_then(|line| {
-                        let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
-                        block::shapes::footnote_marker_len(&line[indent..])
-                            .map(|marker| start + indent + marker)
-                    })
-                    .unwrap_or(end);
-                src.pos(p.start(), marker_end)
-            } else {
-                p
-            }
-        });
-        let values = match node {
-            ast::Node::Footnote(x) => vec![("label", x.key)],
-            _ => Vec::new(),
-        };
-        diags.push(diagnostic::Diagnostic::new(code, &values, file, pos));
-    }
-}
+pub(crate) use parse_paths::duplicate_definitions;
 
 /// C2-N-090: a definition that loses to one of another file of the expansion;
 /// a later one of the same file is reported by [`duplicate_definitions`].
@@ -1053,7 +982,7 @@ pub(crate) fn render_parts(
         if let Ok((_, losses)) = &result
             && (!possible_snippet
                 || (losses.is_empty()
-                    && !trial_diags.iter().any(|d| d.channel == "render-loss")))
+                    && !trial_diags.iter().any(|d| d.channel == "render-loss" || d.code == "duplicate-id")))
         {
             diags.extend(trial_diags);
             *details = trial_details;
@@ -1348,7 +1277,8 @@ fn loss_diagnostics(
                 diagnostic::Diagnostic::nth(c, variant, &values, file.as_deref(), pos);
             diagnostic.path = destination
                 .and_then(|d| d.path.clone())
-                .or_else(|| carrier.and_then(|c| c.path.clone()));
+                .or_else(|| carrier.and_then(|c| c.path.clone()))
+                .or_else(|| profile.and_then(|p| p.path.clone()));
             let at = record.recorded().or_else(|| shift.and_then(|s| s.0));
             diagnostic.included_by = details.chain(file.as_deref(), at);
             finish_loss(diagnostic, opts)

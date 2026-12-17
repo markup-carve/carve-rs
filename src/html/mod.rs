@@ -241,12 +241,7 @@ pub(crate) struct CarrierLoss {
     pub path: Option<String>,
 }
 
-pub(crate) struct ProfileLoss {
-    pub pos: Option<crate::ast::Pos>,
-    pub construct: &'static str,
-    pub nesting: bool,
-    pub file: Option<String>,
-}
+pub(crate) use profile::ProfileLoss;
 
 #[derive(Default)]
 pub(crate) struct LossDetails {
