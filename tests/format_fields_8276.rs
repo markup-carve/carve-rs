@@ -69,3 +69,20 @@ fn syntax_around_the_field_is_outside_the_range() {
         assert_eq!(loss.range, Some(ByteRange::new(start, end)), "{source:?}");
     }
 }
+
+#[test]
+fn comment_openers_padding_and_nested_prefixes() {
+    for (source, start, end) in [
+        ("%%% hi\r", 4, 7),
+        ("%%% hi\r\r\n%%%", 4, 7),
+        ("> `a\r\r\n> >`", 3, 10),
+        ("%% hi\r ", 3, 6),
+        ("{title=\"\r*[X]: z\"}\n*[A]: x\r", 25, 27),
+    ] {
+        let result = Carve::new()
+            .format_with_diagnostics(source, &FormatOptions::default())
+            .expect("format");
+        let loss = result.diagnostics.last().expect("field loss");
+        assert_eq!(loss.range, Some(ByteRange::new(start, end)), "{source:?}");
+    }
+}

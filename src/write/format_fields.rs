@@ -61,6 +61,11 @@ fn field_range(node: V<'_>, field: &str, source: &str) -> Option<ByteRange> {
     };
     let fenced = matches!(kind(node), NodeKind::CodeBlock | NodeKind::RawBlock)
         || s(node, "form") == Some("block");
+    let raw = if kind(node) == NodeKind::Comment && s(node, "form") == Some("line") {
+        raw.trim_end_matches([' ', '\t'])
+    } else {
+        raw
+    };
     content(raw, value, start, fenced)
 }
 
@@ -99,38 +104,70 @@ fn expansion(raw: &str, base: usize) -> Option<ByteRange> {
     None
 }
 
+fn body_start(text: &str) -> Option<usize> {
+    let mut offset = 0;
+    for physical in text.split_inclusive('\n') {
+        let line = physical.lines().next()?;
+        let opener = line.trim_start_matches([' ', '>', '\t']);
+        if opener.starts_with("%%%") {
+            let tail = opener
+                .trim_start_matches('%')
+                .trim_start_matches([' ', '\t']);
+            if !tail.is_empty() {
+                return Some(offset + line.len() - tail.len());
+            }
+        }
+        offset += physical.len();
+        if opener.starts_with("```") || opener.starts_with("%%%") {
+            return Some(offset);
+        }
+    }
+    None
+}
+
+fn inline_end(raw: &str, line: &str, last: &str) -> Option<usize> {
+    let n = raw.bytes().take_while(|&b| b == b'`').count();
+    let closer = if n == 0 { "%}" } else { raw.get(..n)? };
+    let (body, _) = line.split_once(closer)?;
+    if body.ends_with(last) {
+        return Some(body.len());
+    }
+    let body = body.strip_suffix(' ')?;
+    body.ends_with(last).then_some(body.len())
+}
+
 fn content(raw: &str, value: &str, base: usize, fenced: bool) -> Option<ByteRange> {
     if value.is_empty() {
         return None;
     }
     let source = crate::source::Source::new(raw);
-    let mut physical = source.text().split_inclusive('\n').scan(0, |offset, raw| {
-        let start = *offset;
-        *offset += raw.len();
-        Some((start, raw.lines().next().unwrap_or("")))
-    });
-    if fenced {
-        physical.find(|(_, line)| {
-            let opener = line.trim_start_matches([' ', '>', '\t']);
-            opener.starts_with("```") || opener.starts_with("%%%")
-        })?;
-    }
-    let mut parts = value.split('\n');
-    let first = parts.next()?;
-    let (offset, line) = physical.next()?;
-    let start = offset + line.strip_suffix(first)?.len();
-    let mut end = start + first.len();
-    for part in parts {
-        let (offset, line) = physical.next()?;
-        let at = if fenced {
-            line.strip_suffix(part)?.len()
-        } else {
-            line.find(part)?
-        };
-        end = offset + at + part.len();
-    }
+    let (start, end) = content_offsets(source.text(), value, fenced)?;
     Some(ByteRange::new(
         base + source.original_offset(start),
         base + source.original_offset(end),
     ))
+}
+
+fn content_offsets(raw: &str, value: &str, fenced: bool) -> Option<(usize, usize)> {
+    let mut offset = if fenced { body_start(raw)? } else { 0 };
+    let mut physical = raw.get(offset..)?.split_inclusive('\n');
+    let mut parts = value.split('\n');
+    let first = parts.next()?;
+    let mut current = physical.next()?;
+    let start = offset + current.lines().next()?.strip_suffix(first)?.len();
+    let mut end = start + first.len();
+    let mut parts = parts.peekable();
+    while let Some(part) = parts.next() {
+        offset += current.len();
+        current = physical.next()?;
+        let line = current.lines().next()?;
+        end = offset
+            + if fenced || parts.peek().is_some() {
+                line.strip_suffix(part)?;
+                line.len()
+            } else {
+                inline_end(raw, line, part)?
+            };
+    }
+    Some((start, end))
 }
