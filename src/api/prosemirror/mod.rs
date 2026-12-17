@@ -21,6 +21,7 @@
 #![allow(clippy::doc_markdown)]
 
 mod depth;
+mod endings;
 mod kit;
 mod legacy;
 mod marks;
