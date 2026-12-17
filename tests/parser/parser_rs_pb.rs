@@ -70,7 +70,7 @@ fn c2_b_122_other_further_words_keep_their_messages() {
     assert_eq!(title_message("``` js [l] \"t\""), generic("``` js [l]"));
     assert_eq!(title_message("``` =html x"), generic("``` =html"));
     assert_eq!(title_message("```=html x"), generic("``` =html"));
-    assert_eq!(title_message("```js {.a}"), generic("``` js"));
+    assert!(lint("```js {.a}\ncode\n```\n", &LintOptions::default()).is_empty());
     assert_eq!(title_message("``` js“t”"), generic("``` js"));
     assert_eq!(
         title_message("``` \tx"),
