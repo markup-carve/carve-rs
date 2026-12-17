@@ -2,6 +2,7 @@
 
 use super::Renderer;
 use crate::ast::{AbbreviationDef, Attrs, Node};
+use crate::snippet::origin::Origin;
 
 impl Renderer<'_, '_> {
     /// Returns the number of blocks consumed at this document position.
@@ -14,21 +15,45 @@ impl Renderer<'_, '_> {
         match first {
             Node::AbbreviationDef(_) => Some(self.abbreviation_run(nodes, depth)),
             Node::SnippetDefinition(_) => Some(self.snippet_run(nodes, depth)),
-            Node::Frontmatter(_)
-                if self.body_depth.is_none()
-                    && !self.files.is_some_and(|files| files.included(first)) =>
-            {
-                self.frontmatter_template(first, index, depth);
+            Node::Frontmatter(_) if self.body_depth.is_none() => {
+                let authored = self.frontmatter_index(index, first)?;
+                self.frontmatter_template(first, authored, depth);
                 Some(1)
             }
             _ => None,
         }
     }
 
+    /// Flattened includes retain origins even when the supplied tree has no positions.
+    fn frontmatter_index(&self, index: usize, node: &Node) -> Option<usize> {
+        let list = &*self.doc.children;
+        let origin = self
+            .files
+            .and_then(|files| files.flat.get(list)?.get(index))
+            .or_else(|| crate::snippet::expand::with_side(|side| side?.kept.get(list)?.get(index)));
+        match origin {
+            Some(Origin::Authored(at)) => Some(at),
+            Some(_) => None,
+            None if self.files.is_some_and(|files| files.included(node)) => None,
+            None => Some(index),
+        }
+    }
+
     /// The writer sees one block. Only the original leading YAML may keep its bare opener.
     fn frontmatter_template(&mut self, block: &Node, index: usize, depth: usize) {
         let spelling = self.speller.template_blocks(&[block]);
-        self.losses.extend(spelling.losses);
+        for mut loss in spelling.losses {
+            if let Some(suffix) = loss
+                .path
+                .as_deref()
+                .and_then(|path| path.strip_prefix("/children/0"))
+            {
+                loss.path = Some(format!("/children/{index}{suffix}"));
+            }
+            let at = self.losses.len();
+            self.losses.push(loss.code);
+            self.spelling_losses.push((at, loss));
+        }
         let source = spelling
             .source
             .strip_suffix('\n')
@@ -164,7 +189,8 @@ impl Renderer<'_, '_> {
             })
         });
         let spelling = self.speller.template_blocks(&run);
-        self.losses.extend(spelling.losses);
+        self.losses
+            .extend(spelling.losses.into_iter().map(|loss| loss.code));
         let text = escape_template(
             spelling
                 .source

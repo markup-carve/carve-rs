@@ -27,7 +27,7 @@ pub(crate) use inline::bare_or_quoted;
 use crate::ast::{Document, LinkReferenceDefinition, Node, XrefDisplay};
 use crate::hash::{AddrMap, AddrSet};
 use crate::options::RenderOptions;
-use crate::render_service::CanonicalSpeller;
+use crate::render_service::{CanonicalSpeller, SpellingLoss};
 use crate::resolve::order::{Order, addr, caption_of, is_panel, mark_of};
 use crate::resolve::{label_key, plain, slug};
 use crate::source::SourceView;
@@ -77,6 +77,7 @@ pub(crate) struct TreeParts {
     pub profiles: Vec<ProfileLoss>,
     pub raws: Vec<RawLoss>,
     pub carriers: Vec<CarrierLoss>,
+    pub spellings: Vec<(usize, SpellingLoss)>,
 }
 
 pub(crate) fn render_tree_parts<'a>(
@@ -131,6 +132,7 @@ pub(crate) fn render_body_parts<'a>(
         profiles: r.profile_losses,
         raws: r.raw_losses,
         carriers: r.carrier_losses,
+        spellings: r.spelling_losses,
     }
 }
 
@@ -352,6 +354,7 @@ pub(crate) struct Renderer<'r, 'a> {
     destination_losses: Vec<DestinationLoss>,
     raw_losses: Vec<RawLoss>,
     carrier_losses: Vec<CarrierLoss>,
+    spelling_losses: Vec<(usize, SpellingLoss)>,
     profile_losses: Vec<ProfileLoss>,
     shift_loss: Option<(Option<crate::ast::Pos>, Option<String>)>,
     /// Comments of comment-only lines and the break each takes (C2-H-069).
@@ -525,6 +528,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             destination_losses: Vec::new(),
             raw_losses: Vec::new(),
             carrier_losses: Vec::new(),
+            spelling_losses: Vec::new(),
             profile_losses: Vec::new(),
             shift_loss: None,
             hidden: AddrSet::default(),

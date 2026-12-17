@@ -97,3 +97,59 @@ fn rejected_templates_stay_inline_and_raw_elements_report_misplaced_carriers() {
         );
     }
 }
+
+#[test]
+fn unused_carriers_do_not_discard_valid_metadata() {
+    let source = format!(
+        "<template data-carve-frontmatter data-carve-generated-id data-carve-raw>{YAML}</template>"
+    );
+    let result = read(&source, false);
+    assert_eq!(result.source, format!("{YAML}\n"));
+    assert_eq!(result.diagnostics.len(), 2);
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|d| d.code.as_str() == "import-carrier-ignored")
+    );
+}
+
+fn supplied(json: &str) -> carve::api::RenderResult {
+    let tree =
+        carve::api::decode_tree(json, &carve::api::TreeReadOptions::default()).expect("read tree");
+    let mut options = RenderOptions::default();
+    options.roundtrip = true;
+    carve::api::render_tree_with_diagnostics(&tree, &options).expect("render tree")
+}
+
+#[test]
+fn positionless_includes_do_not_contribute_document_metadata() {
+    let rendered = supplied(
+        r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"include","path":"child.crv","file":"child.crv","children":[
+            {"type":"frontmatter","format":"yaml","value":"title: Child\n"},
+            {"type":"paragraph","children":[{"type":"text","value":"Visible"}]},
+            {"type":"frontmatter","format":"toml","value":"child=1\n"}]},
+        {"type":"frontmatter","format":"yaml","value":"own\n"}]}"#,
+    );
+    assert_eq!(
+        rendered.html,
+        format!("<p>Visible</p>\n{}", wrap("---yaml\nown\n---"))
+    );
+}
+
+#[test]
+fn supplied_value_loss_names_the_authored_field() {
+    let rendered = supplied(
+        r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[{"type":"text","value":"Before"}]},
+        {"type":"frontmatter","format":"yaml","value":"missing newline"}]}"#,
+    );
+    let loss = rendered
+        .diagnostics
+        .iter()
+        .find(|d| d.code.as_str() == "field-unspellable")
+        .expect("value loss");
+    assert_eq!(loss.path.as_deref(), Some("/children/1/value"));
+    assert!(loss.message.contains("value"), "{}", loss.message);
+}

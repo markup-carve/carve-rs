@@ -196,7 +196,7 @@ impl Cx {
                 && self
                     .templates
                     .get(&n)
-                    .is_some_and(|blocks| !blocks.is_empty());
+                    .is_some_and(super::template::Template::accepted);
             if !template && (self.is_phrasing(n) || self.dom.is(n, "img") || self.dom.is_comment(n))
             {
                 run.push(n);

@@ -44,6 +44,19 @@ fn template_blocks(text: &str, kind: NodeKind) -> Option<Vec<Value>> {
     (!out.is_empty()).then_some(out)
 }
 
+#[derive(Clone)]
+pub(super) enum Template {
+    Accepted(Vec<Value>),
+    Ignored,
+    RawFallback,
+}
+
+impl Template {
+    pub(super) fn accepted(&self) -> bool {
+        matches!(self, Self::Accepted(_))
+    }
+}
+
 const CARRIERS: [(&str, NodeKind); 3] = [
     ("data-carve-abbreviations", NodeKind::AbbreviationDef),
     ("data-carve-frontmatter", NodeKind::Frontmatter),
@@ -60,10 +73,30 @@ fn collect_template(cx: &mut Cx, id: Id) {
         for (name, _) in names.into_iter().flatten() {
             cx.ignored_carrier(id, name, "the template has conflicting carriers");
         }
-        cx.templates.insert(id, Vec::new());
+        let rejected = if cx.dom.has(id, "data-carve-frontmatter") {
+            Template::RawFallback
+        } else {
+            Template::Ignored
+        };
+        cx.templates.insert(id, rejected);
         return;
     }
-    let found = read(cx, id, name, kind).unwrap_or_default();
+    if kind == NodeKind::Frontmatter {
+        for (attr, _) in cx.dom.attrs(id).to_vec() {
+            if attr != name && super::attrs::is_carrier(&attr) {
+                cx.ignored_carrier(id, &attr, "not read on a frontmatter template");
+            }
+        }
+    }
+    let Some(found) = read(cx, id, name, kind) else {
+        let rejected = if kind == NodeKind::Frontmatter {
+            Template::RawFallback
+        } else {
+            Template::Ignored
+        };
+        cx.templates.insert(id, rejected);
+        return;
+    };
     if kind == NodeKind::AbbreviationDef {
         for definition in &found {
             let key = definition["key"].as_str().unwrap_or("").to_string();
@@ -72,7 +105,7 @@ fn collect_template(cx: &mut Cx, id: Id) {
                 .or_insert_with(|| definition.clone());
         }
     }
-    cx.templates.insert(id, found);
+    cx.templates.insert(id, Template::Accepted(found));
 }
 
 fn read(cx: &mut Cx, id: Id, carrier: &str, kind: NodeKind) -> Option<Vec<Value>> {
@@ -137,11 +170,11 @@ impl Cx {
 
     /// Rejected frontmatter falls through to the ordinary raw HTML policy.
     pub(super) fn document_template(&self, id: Id) -> Option<Vec<Value>> {
-        let found = self.templates.get(&id)?;
-        if found.is_empty() && self.dom.has(id, "data-carve-frontmatter") {
-            return None;
+        match self.templates.get(&id)? {
+            Template::Accepted(blocks) => Some(blocks.clone()),
+            Template::Ignored => Some(Vec::new()),
+            Template::RawFallback => None,
         }
-        Some(found.clone())
     }
 
     fn misplaced_template(&mut self, id: Id) {
