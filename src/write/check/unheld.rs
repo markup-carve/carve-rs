@@ -163,7 +163,9 @@ pub(super) fn report_unheld<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
         pending.extend(children(node).iter().collect::<Vec<_>>().into_iter().rev());
         if let Some((x, offset)) = unheld_opener(&map, &lines, &content, node, 0)
             && !reads_into_closer(x.owner, x.node, offset)
-            && (escape_at(w, c, x.node, offset) || c.bare_rows.contains(&(id(x.node), offset)))
+            && (escape_at(w, c, x.node, offset)
+                || c.bare_rows.contains(&(id(x.node), offset))
+                || c.rowless_trials.remove(&(id(x.node), offset)))
         {
             // C2-W-088: another case backslash does not cancel a reported kind.
             c.closers.remove(&(id(x.node), offset));
