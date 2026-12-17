@@ -5,14 +5,32 @@ use crate::{
     ast::{Node, Pos},
     source::Source,
 };
-use std::borrow::Cow;
+use std::{borrow::Cow, fmt};
+
+pub(crate) enum DestinationField {
+    WholeNode,
+    Href,
+    Src,
+    Attribute(usize),
+}
+
+impl fmt::Display for DestinationField {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::WholeNode => Ok(()),
+            Self::Href => out.write_str("/href"),
+            Self::Src => out.write_str("/src"),
+            Self::Attribute(index) => write!(out, "/attrs/keyValues/{index}/1"),
+        }
+    }
+}
 
 pub(crate) struct DestinationLoss {
     pub image: bool,
     pub origin: DestinationOrigin,
     pub pos: Option<crate::ast::Pos>,
     pub file: Option<String>,
-    pub site: Option<(usize, String)>,
+    pub site: Option<(usize, DestinationField)>,
     /// The tree path of `site` (C2-A-173), set once the render is done.
     pub path: Option<String>,
 }
@@ -154,9 +172,9 @@ impl<'a> Renderer<'_, 'a> {
         };
         let image = matches!(node, Node::Image(_));
         let field = match origin {
-            DestinationOrigin::Generated => "",
-            _ if image => "/src",
-            _ => "/href",
+            DestinationOrigin::Generated => DestinationField::WholeNode,
+            _ if image => DestinationField::Src,
+            _ => DestinationField::Href,
         };
         self.losses.push("destination-denied");
         self.destination_losses.push(DestinationLoss {
@@ -164,7 +182,7 @@ impl<'a> Renderer<'_, 'a> {
             origin,
             pos,
             file,
-            site: Some((crate::resolve::order::addr(node), field.to_owned())),
+            site: Some((crate::resolve::order::addr(node), field)),
             path: None,
         });
     }
