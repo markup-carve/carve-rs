@@ -36,10 +36,14 @@ fn whitespace_in_a_destination_is_trimmed_and_encoded() {
 }
 
 #[test]
-fn a_parsed_destination_with_a_lone_cr_is_saved_as_loaded() {
+fn a_parsed_address_is_saved_as_loaded() {
     let carve = Carve::new();
     let options = ProseMirrorOptions::default();
-    for source in ["[t](/a\rb)\n", "[t][r]\n\n[r]: /a\rb\n"] {
+    for source in [
+        "[t](/a\rb)\n",
+        "[t][r]\n\n[r]: /a\rb\n",
+        "{id=\"a b\"}\n= Head\n\n[Head][] and [t][Head]\n",
+    ] {
         let tree = carve
             .parse(source, &ParseOptions::default())
             .expect("parse");

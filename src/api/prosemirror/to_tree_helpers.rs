@@ -608,12 +608,15 @@ pub(super) fn text(pm: &Node) -> Node {
 
 /// C2-I-067: a destination holds no whitespace, so it is spelled as an import spells it (C2-M-050). A lone CR is
 /// no line ending (C2-B-010): a parsed destination can hold one and keeps it.
-pub(super) fn destination(url: &str) -> Value {
-    Value::String(if url.contains([' ', '\t', '\n']) {
-        crate::import::spelled_url(url)
-    } else {
-        url.to_string()
-    })
+/// A reference keeps the address it resolved to, as a heading id can hold a space.
+pub(super) fn destination(url: &str, node: &Node) -> Value {
+    Value::String(
+        if !node.contains_key("key") && url.contains([' ', '\t', '\n']) {
+            crate::import::spelled_url(url)
+        } else {
+            url.to_string()
+        },
+    )
 }
 
 pub(super) fn image(pm: &Node) -> Node {
@@ -622,7 +625,7 @@ pub(super) fn image(pm: &Node) -> Node {
     for (attr, key) in [("src", "src"), ("alt", "alt"), ("title", "tooltip")] {
         if let Some(Value::String(s)) = attrs.get(attr) {
             let value = if key == "src" {
-                destination(s)
+                destination(s, &node)
             } else {
                 Value::String(s.clone())
             };

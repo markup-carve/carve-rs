@@ -707,7 +707,7 @@ impl Saver {
         for key in owned {
             if kit::isset(&attrs, key) {
                 let value = match attrs.get(*key) {
-                    Some(Value::String(href)) if *key == "href" => destination(href),
+                    Some(Value::String(href)) if *key == "href" => destination(href, &node),
                     value => value.cloned().unwrap_or(Value::Null),
                 };
                 node.insert((*key).into(), value);
