@@ -637,7 +637,11 @@ pub(super) fn destination(url: &str, reference: bool) -> String {
 
 pub(super) fn image(pm: &Node) -> Node {
     let attrs = attrs_of(pm);
-    let mut node = with(typed("image"), tree_fields(&carve_of(pm)));
+    let carve = carve_of(pm);
+    let mut node = with(typed("image"), tree_fields(&carve));
+    if let Some(original) = carve.get("$originalAlt") {
+        node.insert("$originalAlt".into(), original.clone());
+    }
     for (attr, key) in [("src", "src"), ("alt", "alt"), ("title", "tooltip")] {
         if let Some(Value::String(s)) = attrs.get(attr) {
             let text = if key == "src" {

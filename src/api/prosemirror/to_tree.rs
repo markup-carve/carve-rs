@@ -349,6 +349,9 @@ impl Saver {
         let mut node = Map::new();
         node.insert("type".into(), ty);
         let mut node = with(node, tree_fields(&carve));
+        if let Some(original) = carve.get("$originalMedia") {
+            node.insert("$originalMedia".into(), original.clone());
+        }
         let attrs = attrs_of(pm);
         for key in owned {
             if kit::isset(&attrs, key) {

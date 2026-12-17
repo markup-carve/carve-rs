@@ -31,3 +31,29 @@ fn multiline_edits_follow_the_container() {
         assert_eq!(source, format!("{expected}\n"));
     }
 }
+
+#[test]
+fn media_edits_keep_escaped_spaces_and_drop_blank_siblings() {
+    let carve = Carve::new();
+    let options = ProseMirrorOptions::default();
+    let doc = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":" "},{"type":"image","attrs":{"src":"/u","alt":"a\\ \nb"}}]}]}"#;
+    let saved = from_prosemirror(&carve, doc, &options).expect("save");
+    let source = carve
+        .write(&saved.tree, &WriteOptions::default())
+        .expect("write");
+    assert_eq!(source, "![a\\ \nb](/u)\n");
+}
+
+#[test]
+fn captioned_math_still_has_the_role_its_caption_requires() {
+    let carve = Carve::new();
+    let options = ProseMirrorOptions::default();
+    let tree = carve
+        .parse("$$`aLFb`\n^ C", &ParseOptions::default())
+        .expect("parse");
+    let doc = to_prosemirror(&tree, &options)
+        .expect("load")
+        .json()
+        .replace("LF", r"\n");
+    from_prosemirror(&carve, &doc, &options).expect("valid captioned tree");
+}

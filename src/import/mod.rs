@@ -7,6 +7,7 @@ mod paste;
 pub use alignment_classes::AlignmentClasses;
 mod align;
 mod alt;
+pub(crate) use alt::line_end as alt_line_end;
 pub(crate) mod attrs;
 mod blocks;
 mod cell_breaks;
