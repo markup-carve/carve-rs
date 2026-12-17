@@ -176,20 +176,16 @@ fn href_lost(
     Some(href) != target
 }
 
-// A parsed link starts resolved. Check it again only when a definition was lost.
-fn lost_definition(w: &Writer<'_>, doc: N<'_>) -> bool {
-    !w.sp.lost.is_empty()
-        && children(doc).iter().any(|child| {
-            kind(child) == NodeKind::LinkReferenceDefinition && w.sp.lost.contains(&id(child))
-        })
-}
-
-fn collect_resolved_links<'t>(w: &mut Writer<'t>, doc: N<'t>) {
-    let mut nodes = Vec::new();
-    node::descendants(doc, &mut nodes);
-    w.keyed_link_hrefs.extend(nodes.into_iter().filter(|n| {
-        kind(*n) == NodeKind::Link && s(*n, "key").is_some() && s(*n, "href").is_some()
-    }));
+fn keyed_links<'t>(doc: N<'t>, mut visit: impl FnMut(N<'t>)) {
+    let mut pending = vec![doc];
+    while let Some(node) = pending.pop() {
+        if kind(node) == NodeKind::Link && s(node, "key").is_some() {
+            visit(node);
+        }
+        node::for_each_slot(node, false, &mut |slot, _, _| {
+            pending.extend(slot.iter().rev());
+        });
+    }
 }
 
 /// Report each href that the source resolves differently, after the final write.
@@ -199,9 +195,15 @@ pub(super) fn report<'t>(
     source: &str,
     external_keys: Option<&HashSet<String>>,
 ) {
-    let lost_definition = lost_definition(w, doc);
+    if w.keyed_link_hrefs.is_empty() && w.sp.lost.is_empty() {
+        return;
+    }
+    let lost_definition = children(doc).iter().any(|child| {
+        kind(child) == NodeKind::LinkReferenceDefinition && w.sp.lost.contains(&id(child))
+    });
     if !w.track_reference_hrefs && lost_definition {
-        collect_resolved_links(w, doc);
+        // A parsed link can become stale when its definition changes during writing.
+        keyed_links(doc, |link| w.keyed_link_hrefs.push(link));
     }
     if w.keyed_link_hrefs.is_empty() {
         return;
@@ -236,15 +238,9 @@ pub(super) fn report<'t>(
     {
         return;
     }
-    let mut pending = vec![doc];
-    while let Some(node) = pending.pop() {
-        if kind(node) == NodeKind::Link
-            && href_lost(node, &first, &headings, external_keys, arena.as_ref())
-        {
-            lose_href(w, node);
+    keyed_links(doc, |link| {
+        if href_lost(link, &first, &headings, external_keys, arena.as_ref()) {
+            lose_href(w, link);
         }
-        node::for_each_slot(node, false, &mut |slot, _, _| {
-            pending.extend(slot.iter().rev());
-        });
-    }
+    });
 }
