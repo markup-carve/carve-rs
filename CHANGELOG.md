@@ -11,18 +11,6 @@ which the published crate does not carry.
 
 ## [Unreleased]
 
-### Fixes
-
-- `from_prosemirror` gives a writable tree for a link or image whose address holds a space, a tab or a line feed. The whitespace is removed at the edges and percent-encoded elsewhere, as the HTML import does. `write` used to refuse the tree.
-
-### Added
-
-- HTML round trips now preserve frontmatter blocks, including their formats, attributes and values.
-
-### Fixes
-
-- Lint reports `comment-shaped-emphasis` only when both ends of the same span look like a comment.
-
 ## [0.2.3] - 2026-12-17
 
 carve-rs 0.2.3 reads the editor JSON of the coming Tiptap kit and points diagnostics at the exact place in the source.
@@ -40,6 +28,19 @@ carve-rs 0.2.3 reads the editor JSON of the coming Tiptap kit and points diagnos
 - Raw values and symbols stay in the text when a render profile reduces a quote to text (#5999).
 - Lint reports bidirectional controls in fenced code and an unclosed strong opener before a thematic break. Its positions are right behind a byte-order mark, a NUL and CRLF line ends (#5998, #6000, #6009, #6010, #6011).
 - Parse, render and formatter diagnostics point at the exact place in the source, also for links that resolve through a definition, social links and tables in a quote (#6001, #6003, #6013, #6014, #6015, #6016, #6017, #6018). Plain parse and render calls skip that work (#6024).
+- Editor saves encode whitespace in link and image addresses, retain destinations after heading or definition deletion and handle Windows line endings (#6032, #6033, #6035).
+- Standalone images keep multiline alt text, even when a line resembles a table or thematic break (#6037, #6043).
+- The writer preserves literal carets before hard breaks and escapes brackets that could start unintended footnotes (#6027, #6031).
+- Lint flags comment-shaped emphasis only when literal stars appear at both ends of the same span (#6034, #6038).
+- Attributes attached directly to a raw fence produce only one diagnostic (#6040).
+
+### Improvements
+
+- HTML round trips preserve frontmatter formats, attributes and values (#6025).
+- Div and code fence openers accept attributes and merge them with preceding attributes (#6041).
+- Style checks are opt-in, and six lint checks now use context to reduce false positives (#6042).
+- CLI rendering skips work for unused diagnostic paths (#6036).
+- Dependency updates include comrak 1.4.0, memchr 2.8.4 and serde 1.0.230 (#6028, #6029, #6030).
 
 ## [0.2.2] - 2026-12-14
 
