@@ -3,7 +3,9 @@
 use super::super::attrs::{BlockParts, brace_block};
 use super::super::inline::IN_CELL;
 use super::super::inline::{spelled_end, write_inlines};
-use super::super::node::{N, for_each_slot, has, id, result_fields, s, same_type, span, text};
+use super::super::node::{
+    N, dash_width, for_each_slot, has, id, result_fields, s, same_type, span, text,
+};
 use super::super::state::Writer;
 use super::{
     Check, Cursor, SPAN_TYPES, after_text_node, compare_inline, construct_start, differing_field,
@@ -531,17 +533,6 @@ fn is_bracketed(e: N<'_>) -> bool {
 fn extent_differs<'t>(w: &mut Writer<'t>, c: &Check<'t>, e: N<'t>, a: V<'_>) -> bool {
     let own = write_inlines(w, &[e], c.flags);
     span(a).is_some_and(|(start, end)| !own.contains('\n') && end - start != own.len())
-}
-
-fn dash_width(node: V<'_>) -> Option<usize> {
-    if kind(node) != NodeKind::SmartPunctuation || has(node, "attrs") {
-        return None;
-    }
-    match s(node, "source")? {
-        "--" => Some(2),
-        "---" => Some(3),
-        _ => None,
-    }
 }
 
 #[derive(Default)]

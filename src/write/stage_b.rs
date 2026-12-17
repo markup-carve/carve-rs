@@ -356,8 +356,9 @@ impl<'t> StageB<'_, 't, '_> {
         }
         let collapsed = collapsed_reference_texts(self.group);
         let repairs = self.verified_repairs(verified, &collapsed);
-        let seed = RescueSeed::new([bare, verified, &fallback], &choices.reported, repairs);
+        let mut seed = RescueSeed::new([bare, verified, &fallback], &choices.reported, repairs);
         let at = (self.doc, self.group, self.first);
+        seed.collect_dash_repairs(self.group);
         if kind_rescue_now_or_later(self.w, at, &mut self.round, bulk, seed) {
             return;
         }
