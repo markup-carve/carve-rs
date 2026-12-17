@@ -41,7 +41,7 @@ pub(super) fn join_alt_lines(image: &mut Value) -> bool {
 }
 
 /// C2-I-002, as the parser's line end: trailing spaces and tabs go, except a space behind an odd run of backslashes.
-fn line_end(line: &str) -> &str {
+pub(crate) fn line_end(line: &str) -> &str {
     let kept = line.trim_end_matches([' ', '\t']);
     if !line[kept.len()..].starts_with(' ') {
         return kept;

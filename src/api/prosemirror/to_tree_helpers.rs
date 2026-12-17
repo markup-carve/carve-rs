@@ -637,7 +637,11 @@ pub(super) fn destination(url: &str, reference: bool) -> String {
 
 pub(super) fn image(pm: &Node) -> Node {
     let attrs = attrs_of(pm);
-    let mut node = with(typed("image"), tree_fields(&carve_of(pm)));
+    let carve = carve_of(pm);
+    let mut node = with(typed("image"), tree_fields(&carve));
+    if let Some(original) = carve.get("$originalAlt") {
+        node.insert("$originalAlt".into(), original.clone());
+    }
     for (attr, key) in [("src", "src"), ("alt", "alt"), ("title", "tooltip")] {
         if let Some(Value::String(s)) = attrs.get(attr) {
             let text = if key == "src" {
@@ -677,67 +681,6 @@ pub(super) fn mapped_attrs(class: &str, attributes: &[String], attrs: &Node) -> 
         out.insert("keyValues".into(), Value::Array(key_values));
     }
     out
-}
-
-/// The tree with the role on every paragraph that its content gives on
-/// read-back (C2-B-157, C2-B-158). The saved tree leaves `role` as the kit
-/// does; the source must not lose it.
-pub(super) fn with_roles(node: &mut Value) {
-    match node {
-        Value::Object(map) => {
-            for value in map.values_mut() {
-                with_roles(value);
-            }
-            if kit::text(map, "type") == Some("paragraph") {
-                with_role(map);
-            }
-        }
-        Value::Array(items) => items.iter_mut().for_each(with_roles),
-        _ => {}
-    }
-}
-
-/// A paragraph that holds one image or one display math, and no other node
-/// but blank text and comment lines, reads as an image or math paragraph.
-pub(super) fn with_role(node: &mut Node) {
-    node.remove("role");
-    let Some(Value::Array(children)) = node.get_mut("children") else {
-        return;
-    };
-    let blank = |child: &Value| {
-        child.get("type").and_then(Value::as_str) == Some("text")
-            && child
-                .get("value")
-                .and_then(Value::as_str)
-                .is_some_and(|v| v.trim_matches([' ', '\t']).is_empty())
-    };
-    let kept: Vec<&Value> = children.iter().filter(|c| !blank(c)).collect();
-    // A figure's image or formula may have comment lines behind it, each after a soft break.
-    let field = |node: &Value, key: &str, value: &str| node.get(key).is_some_and(|v| v == value);
-    let comments = |rest: &[&Value]| {
-        rest.chunks(2).all(|pair| match pair {
-            [soft, comment] => {
-                field(soft, "type", "soft_break")
-                    && field(comment, "type", "comment")
-                    && field(comment, "form", "line")
-            }
-            _ => false,
-        })
-    };
-    let role = match kept.as_slice() {
-        [only, rest @ ..] if comments(rest) => match only.get("type").and_then(Value::as_str) {
-            Some("image") => Some("image"),
-            Some("math") if only.get("display") == Some(&Value::Bool(true)) => Some("math"),
-            _ => None,
-        },
-        _ => None,
-    };
-    if let Some(role) = role {
-        // The blank text around the one image or math is not part of the
-        // role paragraph's source.
-        children.retain(|c| !blank(c));
-        node.insert("role".into(), role.into());
-    }
 }
 
 impl Saver {

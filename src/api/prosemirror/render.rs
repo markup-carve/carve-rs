@@ -270,6 +270,7 @@ impl Renderer {
             kit::or_insert(&mut carve, &k, v);
         }
         let children = list(node.get("children"));
+        super::roles::note_media(node, &mut carve);
         // A loaded empty paragraph is content; only one the editor made is a placeholder.
         if children.is_empty() && carve.is_empty() {
             carve.insert("$empty".into(), Value::Bool(true));
@@ -736,10 +737,7 @@ impl Renderer {
                 node.get("src").cloned().unwrap_or(Value::Null)
             },
         );
-        attrs.insert(
-            "alt".into(),
-            node.get("alt").cloned().unwrap_or(Value::Null),
-        );
+        attrs.insert("alt".into(), node.get("alt").cloned().unwrap_or_default());
         attrs.insert(
             "title".into(),
             node.get("tooltip").cloned().unwrap_or(Value::Null),
@@ -749,7 +747,10 @@ impl Renderer {
         } else {
             &["src", "alt", "tooltip"]
         };
-        attrs.insert("carve".into(), carve_attr(fields(node, omit)));
+        attrs.insert(
+            "carve".into(),
+            carve_attr(super::roles::image_fields(node, omit)),
+        );
         let mut pm = typed("image");
         pm.insert("attrs".into(), Value::Object(attrs));
         pm

@@ -14,7 +14,7 @@ use super::pointer::{PointerOrigins, ast_children_with_paths_mut};
 use super::to_tree_helpers::{
     POINTER, READ, RUN, Row, assemble, body_after, cell_content, code_block, content, covered,
     filled, find, fresh, image, is_placeholder, leading_head, leaf_node, mapped_attrs, marker,
-    place, section_type, source_block, spanned, table_sections, tag, task_checked, with_roles,
+    place, section_type, source_block, spanned, table_sections, tag, task_checked,
 };
 use super::{
     Callback, Context, Error, IgnoredAttribute, Mapping, MappingEntry, Placement,
@@ -93,7 +93,7 @@ impl Saver {
         let mut tree = Value::Object(tree);
         // A loaded role stays in `carve` after an edit; the content decides it. Before the pointers, since it drops
         // blank text.
-        with_roles(&mut tree);
+        super::roles::Lines::Paragraph.visit(&mut tree);
         self.strip(&mut tree, "");
         self.ignored.clear();
         self.collect_ignored(doc, "");
@@ -349,6 +349,9 @@ impl Saver {
         let mut node = Map::new();
         node.insert("type".into(), ty);
         let mut node = with(node, tree_fields(&carve));
+        if let Some(original) = carve.get("$originalMedia") {
+            node.insert("$originalMedia".into(), original.clone());
+        }
         let attrs = attrs_of(pm);
         for key in owned {
             if kit::isset(&attrs, key) {
