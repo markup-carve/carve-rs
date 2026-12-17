@@ -139,6 +139,10 @@ impl Saver {
                 .filter(|key| !c.ignored_attributes.contains(*key))
                 .cloned()
                 .collect(),
+            None if kit::CODE_BLOCKS.iter().any(|(_, name)| *name == ty) => {
+                let text = kit::text(attrs, "value").map(|_| "value".to_string());
+                text.into_iter().collect()
+            }
             None => {
                 let mut read: Vec<String> = READ
                     .iter()
@@ -211,7 +215,7 @@ impl Saver {
             // A block image, as Tiptap's Image extension makes by default, is an image paragraph (C2-A-136, C2-H-020).
             "image" => {
                 let mut node = typed("paragraph");
-                node.insert("role".into(), Value::String("image".into()));
+                node.insert("role".into(), "image".into());
                 node.insert("children".into(), array(vec![tag(image(pm), pointer)]));
                 node
             }

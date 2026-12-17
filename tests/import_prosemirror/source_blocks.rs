@@ -59,9 +59,45 @@ fn the_text_of_a_source_block_is_read_from_either_place() {
 }
 
 #[test]
+fn a_value_kept_with_the_tree_fields_is_read_last() {
+    let comment = |attrs: Value| doc(&json!([{"type": "carveComment", "attrs": attrs}]));
+    let carve = json!({"form": "line", "value": "kept"});
+    assert_eq!(convert(&comment(json!({"carve": carve}))), "%% kept\n");
+    assert_eq!(
+        convert(&comment(json!({"value": "", "carve": carve}))),
+        "%%\n"
+    );
+}
+
+#[test]
+fn a_value_that_is_no_string_is_reported() {
+    let comment = json!({"type": "carveComment", "attrs": {"value": 123}, "content": text("note")});
+    let carve = Carve::new();
+    let saved = from_prosemirror(
+        &carve,
+        &doc(&json!([comment])),
+        &ProseMirrorOptions::default(),
+    )
+    .expect("save");
+    assert_eq!(
+        carve
+            .write(&saved.tree, &WriteOptions::default())
+            .expect("write"),
+        "%% note\n"
+    );
+    let ignored: Vec<_> = saved
+        .ignored
+        .iter()
+        .map(|i| (i.path.as_str(), i.attribute.as_str(), &i.value))
+        .collect();
+    assert_eq!(ignored, [("/content/0", "value", &json!(123))]);
+}
+
+#[test]
 fn an_edited_source_block_can_be_written() {
     for (ty, carve, value, source) in [
         ("carveComment", Value::Null, "new", "%% new\n"),
+        ("carveComment", json!({"form": null}), "new", "%% new\n"),
         ("carveComment", Value::Null, "a\nb", "%%%\na\nb\n%%%\n"),
         ("carveComment", json!({"form": "line"}), "a  ", "%% a\n"),
         (
@@ -112,6 +148,16 @@ fn a_loaded_source_block_keeps_its_value() {
         let saved: Value = serde_json::from_str(&encode_tree(&saved.tree)).expect("json");
         assert_eq!(saved["children"], json!([block]));
     }
+}
+
+#[test]
+fn an_image_with_a_braced_comment_behind_it_is_a_plain_paragraph() {
+    let paragraph = json!({"type": "paragraph", "content": [
+        {"type": "image", "attrs": {"src": "a.png", "alt": "a", "title": null}},
+        {"type": "carveSoftBreak"},
+        {"type": "carveInline", "attrs": {"carve": {"type": "comment", "form": "braced", "value": "c"}}},
+    ]});
+    assert_eq!(convert(&doc(&json!([paragraph]))), "![a](a.png)\n{% c %}\n");
 }
 
 #[test]

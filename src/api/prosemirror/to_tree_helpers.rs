@@ -29,9 +29,6 @@ pub(super) const READ: &[(&str, &[&str])] = &[
     ("link", &["href"]),
     ("carveAdmonition", &["kind"]),
     ("carveMath", &["value", "display"]),
-    ("carveComment", &["value"]),
-    ("carveRawBlock", &["value"]),
-    ("carveFrontmatter", &["value"]),
     ("carveFootnoteRef", &["key"]),
     ("mention", &["mentionSuggestionChar"]),
     ("carveMention", &["mentionSuggestionChar"]),
@@ -133,9 +130,12 @@ pub(super) fn text_of(pm: &Node) -> String {
 /// The text of a comment, raw block or frontmatter: its `value` attribute, or its content in JSON that keeps the
 /// text editable in place.
 fn source_of(pm: &Node) -> String {
-    match attrs_of(pm).get("value") {
-        Some(Value::String(value)) => value.clone(),
-        _ => text_of(pm),
+    if let Some(value) = kit::text(&attrs_of(pm), "value") {
+        value.to_string()
+    } else if content(pm).is_empty() {
+        str_of(carve_of(pm).get("value"))
+    } else {
+        text_of(pm)
     }
 }
 
@@ -146,23 +146,21 @@ pub(super) fn source_block(pm: &Node, ty: &str) -> Node {
     let mut node = with(typed(ty), tree_fields(&carve));
     let mut value = source_of(pm);
     if ty != "comment" {
-        if !value.is_empty()
-            && !value.ends_with('\n')
-            && carve.get("$newline") != Some(&Value::Bool(false))
-        {
+        let cut = value.is_empty() || value.ends_with('\n');
+        if !cut && kit::flag(&carve, "$newline") != Some(false) {
             value.push('\n');
         }
-    } else if carve.get("$loose") != Some(&Value::Bool(true)) {
+    } else if kit::flag(&carve, "$loose") != Some(true) {
         if value.contains('\n') {
-            node.insert("form".into(), Value::String("block".into()));
-        } else {
-            kit::or_insert(&mut node, "form", Value::String("line".into()));
-            if node.get("form").and_then(Value::as_str) == Some("line") {
-                value.truncate(value.trim_end_matches([' ', '\t']).len());
-            }
+            node.insert("form".into(), "block".into());
+        } else if !kit::isset(&node, "form") {
+            node.insert("form".into(), "line".into());
+        }
+        if kit::text(&node, "form") == Some("line") {
+            value.truncate(value.trim_end_matches([' ', '\t']).len());
         }
     }
-    node.insert("value".into(), Value::String(value));
+    node.insert("value".into(), value.into());
     node
 }
 
@@ -170,9 +168,9 @@ pub(super) fn code_block(pm: &Node) -> Node {
     let carve = carve_of(pm);
     let mut node = with(typed("code_block"), tree_fields(&carve));
     let text = text_of(pm);
-    let keep = carve.get("$newline") == Some(&Value::Bool(false)) || text.ends_with('\n');
+    let keep = kit::flag(&carve, "$newline") == Some(false) || text.ends_with('\n');
     let value = if keep { text } else { format!("{text}\n") };
-    node.insert("value".into(), Value::String(value));
+    node.insert("value".into(), value.into());
     if let Some(Value::String(language)) = attrs_of(pm).get("language")
         && !language.is_empty()
     {
@@ -662,7 +660,7 @@ pub(super) fn with_roles(node: &mut Value) {
             for value in map.values_mut() {
                 with_roles(value);
             }
-            if map.get("type").and_then(Value::as_str) == Some("paragraph") {
+            if kit::text(map, "type") == Some("paragraph") {
                 with_role(map);
             }
         }
@@ -687,15 +685,15 @@ pub(super) fn with_role(node: &mut Node) {
     };
     let kept: Vec<&Value> = children.iter().filter(|c| !blank(c)).collect();
     // A figure's image or formula may have comment lines behind it, each after a soft break.
+    let field = |node: &Value, key: &str, value: &str| node.get(key).is_some_and(|v| v == value);
     let comments = |rest: &[&Value]| {
-        rest.chunks(2).all(|pair| {
-            let is = |at: usize, ty: &str| {
-                pair.get(at)
-                    .and_then(|c| c.get("type"))
-                    .and_then(Value::as_str)
-                    == Some(ty)
-            };
-            is(0, "soft_break") && is(1, "comment")
+        rest.chunks(2).all(|pair| match pair {
+            [soft, comment] => {
+                field(soft, "type", "soft_break")
+                    && field(comment, "type", "comment")
+                    && field(comment, "form", "line")
+            }
+            _ => false,
         })
     };
     let role = match kept.as_slice() {
@@ -710,7 +708,7 @@ pub(super) fn with_role(node: &mut Node) {
         // The blank text around the one image or math is not part of the
         // role paragraph's source.
         children.retain(|c| !blank(c));
-        node.insert("role".into(), Value::String(role.into()));
+        node.insert("role".into(), role.into());
     }
 }
 

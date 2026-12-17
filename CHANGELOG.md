@@ -13,8 +13,8 @@ which the published crate does not carry.
 
 ### Fixes
 
-- `from_prosemirror` reads the text of comments, raw blocks and frontmatter from the node's `value` attribute as well, and a figure's image line as `carveMedia`. A coming version of the Tiptap kit saves them that way; without this the text was dropped and the figure refused.
-- `from_prosemirror` gives writable trees for edited comments, raw blocks and frontmatter: a new comment gets a form, a comment with a second line becomes a block comment, and a missing line feed at the end is added. A figure with comment lines behind its image converts instead of failing.
+- `from_prosemirror` reads the text of comments, raw blocks and frontmatter from the node's `value` attribute as well, and a figure's image line as `carveMedia`. A coming version of the Tiptap kit saves them that way; without this the text was dropped and the figure refused (#6022).
+- `from_prosemirror` gives writable trees for edited comments, raw blocks and frontmatter: a new comment gets a form, a comment with a second line becomes a block comment, and a missing line feed at the end is added. A figure with comment lines behind its image converts instead of failing (#6022).
 
 ## [0.2.2] - 2026-12-14
 

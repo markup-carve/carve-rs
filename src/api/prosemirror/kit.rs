@@ -237,6 +237,16 @@ pub(super) fn typed(ty: &str) -> Map<String, Value> {
     m
 }
 
+/// The field `key` when it is a string.
+pub(super) fn text<'a>(node: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    node.get(key).and_then(Value::as_str)
+}
+
+/// The field `key` when it is a boolean.
+pub(super) fn flag(node: &Map<String, Value>, key: &str) -> Option<bool> {
+    node.get(key).and_then(Value::as_bool)
+}
+
 /// Sets `key` only when it is not there yet, as PHP's array union.
 pub(super) fn or_insert(node: &mut Map<String, Value>, key: &str, value: Value) {
     if !node.contains_key(key) {
