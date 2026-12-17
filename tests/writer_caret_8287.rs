@@ -12,3 +12,12 @@ fn hard_break_counts_as_content_after_a_text_caret() {
         }
     }
 }
+
+#[test]
+fn attached_caption_continuation_keeps_its_caret() {
+    let source = "![x](u)\n^ abc\n  ^ \\\n";
+    let out = Carve::new()
+        .format(source, &FormatOptions::default())
+        .expect("format");
+    assert_eq!(out, source);
+}

@@ -1,6 +1,6 @@
 //! C2-W-146, C2-W-092: a caret and a space that start a line of paragraph, term or line block text stay
 //! text that `unattached-caption` reports, so the caret takes a backslash.
-use super::node::{N, children, id, text};
+use super::node::{N, children, text};
 use crate::ast::NodeKind;
 use crate::view::Arr;
 use crate::write::node::kind;
@@ -14,15 +14,6 @@ pub(super) fn caret_lines<'t>(node: N<'t>, found: &mut Vec<N<'t>>) {
         NodeKind::Line => test_line_start(children(node), 0, found),
         _ => {}
     }
-}
-
-/// Whether `caret` is the first text of `caption`, which stands behind the caption's own mark and so starts no line.
-pub(super) fn starts_caption<'t>(caption: N<'t>, caret: Option<&N<'t>>) -> bool {
-    let first = children(caption).first().and_then(|paragraph| {
-        let mut content = children(paragraph).iter();
-        content.find(|n| kind(*n) != NodeKind::Text || !text(*n).is_empty())
-    });
-    first.is_some_and(|first| caret.is_some_and(|caret| id(*caret) == id(first)))
 }
 
 fn scan_lines<'t>(nodes: Arr<'t>, line_start: bool, found: &mut Vec<N<'t>>) {

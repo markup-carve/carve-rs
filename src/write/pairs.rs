@@ -169,8 +169,9 @@ fn walk<'t>(
             walk(w, child, run, found, carets);
         }
     });
-    if kind(node) == NodeKind::Caption && super::carets::starts_caption(node, carets.get(lines)) {
-        carets.remove(lines);
+    // Lint excludes the whole caption, but other pair rules still apply inside it.
+    if kind(node) == NodeKind::Caption {
+        carets.truncate(lines);
     }
 }
 
