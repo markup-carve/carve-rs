@@ -1,6 +1,6 @@
 //! ProseMirror JSON to a tree.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
@@ -13,9 +13,9 @@ use super::node::{ast_from_map, ast_to_map, pm_from_map, pm_to_map};
 use super::pointer::{PointerOrigins, ast_children_with_paths_mut};
 use super::to_tree_helpers::{
     Leaf, POINTER, READ, RUN, Row, assemble, body_after, cell_content, code_block, content,
-    covered, destination, filled, find, fresh, image, is_placeholder, leading_head, leaf_node,
-    mapped_attrs, mark_key, marker, place, section_type, source_block, spanned, table_sections,
-    tag, task_checked, with_roles,
+    covered, filled, find, fresh, image, is_placeholder, leading_head, leaf_node, mapped_attrs,
+    mark_key, marker, place, section_type, source_block, spanned, table_sections, tag,
+    task_checked, with_roles,
 };
 use super::{
     Callback, Context, Error, IgnoredAttribute, Mapping, MappingEntry, Placement,
@@ -30,12 +30,14 @@ pub(super) struct Saved {
     pub(super) origins: Vec<Option<usize>>,
     pub(super) pointers: BTreeMap<String, String>,
     pub(super) ignored: Vec<IgnoredAttribute>,
+    pub(super) defined: HashSet<String>,
 }
 
 pub(super) struct Saver {
     mapping: Arc<Mapping>,
     pointers: BTreeMap<String, String>,
     pub(super) ignored: Vec<IgnoredAttribute>,
+    pub(super) defined: HashSet<String>,
     spelled: Spelled,
 }
 
@@ -49,6 +51,7 @@ impl Saver {
             mapping: Arc::new(options.mapping.clone()),
             pointers: BTreeMap::new(),
             ignored: Vec::new(),
+            defined: HashSet::new(),
             spelled: Spelled::default(),
         }
     }
@@ -97,6 +100,7 @@ impl Saver {
             origins,
             pointers: self.pointers,
             ignored: self.ignored,
+            defined: self.defined,
         })
     }
 
@@ -647,10 +651,15 @@ impl Saver {
                 stack.push((entry.key, id));
             }
             let id = built.len();
-            let node = match mapping.node(&type_of(&leaf.pm)) {
+            let mut node = match mapping.node(&type_of(&leaf.pm)) {
                 Some(host) => self.save_mapped(&leaf.pm, host, Placement::Inline, &leaf.pointer)?,
                 None => leaf_node(&leaf.pm, &leaf.pointer, &mut self.spelled)?,
             };
+            if node.remove("$defined") == Some(true.into())
+                && let Some(key) = node.get("key").and_then(|v| v.as_str())
+            {
+                self.defined.insert(key.to_owned());
+            }
             built.push(tag(node, &leaf.pointer));
             kids.entry(stack.last().map(|(_, id)| *id))
                 .or_default()
@@ -696,27 +705,7 @@ impl Saver {
         if let Some(host) = mapping.mark(&ty) {
             return self.save_mapped_mark(mark, host, pointer);
         }
-        let Some((tree, owned)) = kit::by_name(kit::MARKS, &ty) else {
-            return Err(invalid(
-                pointer,
-                format!("ProseMirrorToCarve: no Carve node for the ProseMirror mark \"{ty}\""),
-            ));
-        };
-        let mut node = with(typed(tree), tree_fields(&carve_of(mark)));
-        let attrs = attrs_of(mark);
-        for key in owned {
-            if kit::isset(&attrs, key) {
-                let mut value = attrs.get(*key).cloned().unwrap_or(Value::Null);
-                if *key == "href"
-                    && let Some(url) = value.as_str()
-                {
-                    value = destination(url, node.contains_key("key")).into();
-                }
-                node.insert((*key).into(), value);
-            }
-        }
-        node.insert("children".into(), Value::Array(Vec::new()));
-        Ok(node)
+        self.saved_mark(mark, pointer)
     }
 
     fn save_mapped_mark(
