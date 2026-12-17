@@ -9,6 +9,7 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 
 mod inline_scan;
+mod template;
 
 pub(super) type GuardedKey = (usize, LookupKey, Vec<LookupKey>);
 pub(super) type GuardedMatches = Vec<(usize, u32)>;
@@ -514,6 +515,8 @@ pub(super) struct Records<'a> {
     line_nodes: OnceCell<Vec<Option<u32>>>,
     bracket_ends: OnceCell<Vec<Vec<usize>>>,
     attribute_masks: OnceCell<Vec<Vec<(usize, usize)>>>,
+    template_masks: OnceCell<HashMap<u32, Vec<usize>>>,
+    glob_slashes: OnceCell<std::collections::HashSet<u32>>,
     /// The block and inline records by kind, read once for every lookup site.
     lookup_kinds: [OnceCell<LookupKinds>; 2],
     /// The source format of each table read so far, by range.

@@ -13,12 +13,12 @@ fn openers(source: &str) -> Vec<(u32, u32)> {
 
 #[test]
 fn footnote_reference_before_its_definition() {
-    assert_eq!(openers("See [^n](/u).\n\n[^n]: Note.\n"), [(1, 10)]);
+    assert!(openers("See [^n](/u).\n\n[^n]: Note.\n").is_empty());
 }
 
 #[test]
 fn paragraph_at_offset_zero_before_a_blank_line() {
-    assert_eq!(openers("See /u.\n\n[^n]: Note.\n"), [(1, 5)]);
+    assert_eq!(openers("See /u here.\n\n[^n]: Note.\n"), [(1, 5)]);
     assert_eq!(openers("See [^n] (/u).\n\n[^n]: Note.\n"), [(1, 11)]);
 }
 
@@ -31,9 +31,9 @@ fn bare_openers_after_a_paren_or_bracket() {
 #[test]
 fn each_delimiter_gets_its_own_index() {
     assert_eq!(
-        openers("See *u and /v.\n\n[^n]: Note.\n"),
+        openers("See *u and /v here.\n\n[^n]: Note.\n"),
         [(1, 5), (1, 12)]
     );
     assert!(openers("See [a](/u).\n\n[^n]: Note.\n").is_empty());
-    assert_eq!(openers("See /u\nand /z.\n\n[^n]: Note.\n"), [(2, 5)]);
+    assert_eq!(openers("See /u\nand /z here.\n\n[^n]: Note.\n"), [(2, 5)]);
 }

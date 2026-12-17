@@ -1,9 +1,17 @@
 //! C2-B-165: the first line starts behind its byte-order mark.
 
-use carve::api::{ByteRange, DiagnosticCode, LintOptions, RecordCode, lint};
+use carve::api::{ByteRange, DiagnosticCode, LintOptions, RecordCode, RuleSetting, lint};
+
+fn closer_options() -> LintOptions {
+    let mut options = LintOptions::default();
+    options
+        .rules
+        .insert("fence-closer-indented".into(), RuleSetting::On);
+    options
+}
 
 fn closer_ranges(source: &str) -> Vec<ByteRange> {
-    lint(source, &LintOptions::default())
+    lint(source, &closer_options())
         .expect("lint")
         .diagnostics
         .into_iter()
@@ -20,7 +28,7 @@ fn aligned_fences_have_the_same_column() {
         "\u{feff}",
     ] {
         assert!(
-            lint(source, &LintOptions::default())
+            lint(source, &closer_options())
                 .expect("lint")
                 .diagnostics
                 .is_empty()

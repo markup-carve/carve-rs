@@ -6,6 +6,9 @@ fn upgrade() -> LintOptions {
         let mut value = LintOptions::default();
         value.upgrade = true;
         value
+            .rules
+            .insert("fence-closer-indented".into(), carve::api::RuleSetting::On);
+        value
     }
 }
 

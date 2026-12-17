@@ -8,16 +8,20 @@ const RULE: &str = "block-opener-overindented";
 const SUFFIX: &str = "and it still opens a thematic break, measured from its own line. Remove the indentation to make the structure explicit, or escape the opener to keep the line as text.";
 
 fn warnings(source: &str) -> Vec<(u32, String)> {
-    lint(source, &LintOptions::default())
-        .into_iter()
-        .filter(|finding| finding.code == RULE)
-        .map(|finding| {
-            (
-                finding.pos.map_or(u32::MAX, |pos| pos.start_offset),
-                finding.message.clone(),
-            )
-        })
-        .collect()
+    lint(source, &{
+        let mut value = LintOptions::default();
+        value.rules.insert(RULE.into(), carve::api::RuleSetting::On);
+        value
+    })
+    .into_iter()
+    .filter(|finding| finding.code == RULE)
+    .map(|finding| {
+        (
+            finding.pos.map_or(u32::MAX, |pos| pos.start_offset),
+            finding.message.clone(),
+        )
+    })
+    .collect()
 }
 
 #[test]

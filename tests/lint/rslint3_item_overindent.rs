@@ -1,10 +1,21 @@
 use carve::lint::{LintOptions, lint};
 
 fn count(source: &str) -> usize {
-    lint(source, &LintOptions::default())
-        .iter()
-        .filter(|finding| finding.code == "list-item-block-overindented")
-        .count()
+    lint(source, &{
+        let mut value = LintOptions::default();
+        value.rules.insert(
+            "list-item-block-overindented".into(),
+            carve::api::RuleSetting::On,
+        );
+        value.rules.insert(
+            "block-opener-overindented".into(),
+            carve::api::RuleSetting::On,
+        );
+        value
+    })
+    .iter()
+    .filter(|finding| finding.code == "list-item-block-overindented")
+    .count()
 }
 
 #[test]
@@ -21,7 +32,18 @@ fn later_item_block_openers_past_the_content_column_are_reported() {
 #[test]
 fn opener_inside_div_in_item_uses_item_content_column() {
     let source = "1. ::::\n    >\n";
-    let findings = lint(source, &LintOptions::default());
+    let findings = lint(source, &{
+        let mut value = LintOptions::default();
+        value.rules.insert(
+            "list-item-block-overindented".into(),
+            carve::api::RuleSetting::On,
+        );
+        value.rules.insert(
+            "block-opener-overindented".into(),
+            carve::api::RuleSetting::On,
+        );
+        value
+    });
     let item: Vec<_> = findings
         .iter()
         .filter(|finding| finding.code == "list-item-block-overindented")

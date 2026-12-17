@@ -349,25 +349,32 @@ fn group_rows(node: V<'_>, group: &str) -> usize {
         .sum()
 }
 
-/// C2-B-213: the columns where `aligns` or `valigns` and a mark of the first head row set one axis.
+/// Retain the last explicit mark on each axis at the starting column of each head cell.
 fn overlaps(node: V<'_>) -> (String, String) {
+    let Some(columns) = node.get("columns").and_then(V::as_array) else {
+        return (String::new(), String::new());
+    };
+    let mut marks = vec![(None, None); columns.len()];
+    for row in children(node)
+        .filter(|child| child.ty().as_str() == Some("table_head"))
+        .flat_map(children)
+    {
+        for (cell, (h, v)) in children(row).zip(&mut marks) {
+            if cell.get("span").is_some_and(|s| !matches!(s, V::Null)) {
+                continue;
+            }
+            *h = cell.get("align").and_then(V::as_str).or(*h);
+            *v = cell.get("valign").and_then(V::as_str).or(*v);
+        }
+    }
     let mut align = Vec::new();
     let mut valign = Vec::new();
-    let first = children(node)
-        .find(|child| child.ty().as_str() == Some("table_head"))
-        .and_then(|head| children(head).find(|row| row.ty().as_str() == Some("table_row")));
-    if let (Some(first), Some(columns)) = (first, node.get("columns").and_then(V::as_array)) {
-        let cells = first.get("children").and_then(V::as_array);
-        let has = |value: V<'_>, key: &str| value.get(key).is_some_and(|v| !matches!(v, V::Null));
-        for (at, column) in columns.iter().enumerate() {
-            let Some(cell) = cells.and_then(|cells| cells.get(at)) else {
-                continue;
-            };
-            if has(column, "align") && has(cell, "align") {
-                align.push((at + 1).to_string());
-            } else if has(column, "valign") && has(cell, "valign") {
-                valign.push((at + 1).to_string());
-            }
+    for (at, (column, (h, v))) in columns.iter().zip(marks).enumerate() {
+        let conflicts = |key, mark| column.get(key).and_then(V::as_str).zip(mark).is_some_and(|(a, b)| a != b);
+        if conflicts("align", h) {
+            align.push((at + 1).to_string());
+        } else if conflicts("valign", v) {
+            valign.push((at + 1).to_string());
         }
     }
     (align.join(" "), valign.join(" "))

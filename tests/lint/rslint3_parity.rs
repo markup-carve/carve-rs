@@ -1,9 +1,16 @@
 use carve::lint::{LintOptions, lint};
 
 fn has_overindented_opener(source: &str) -> bool {
-    lint(source, &LintOptions::default())
-        .iter()
-        .any(|finding| finding.code == "block-opener-overindented")
+    lint(source, &{
+        let mut value = LintOptions::default();
+        value.rules.insert(
+            "block-opener-overindented".into(),
+            carve::api::RuleSetting::On,
+        );
+        value
+    })
+    .iter()
+    .any(|finding| finding.code == "block-opener-overindented")
 }
 
 #[test]
