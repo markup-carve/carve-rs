@@ -919,10 +919,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
         } else {
             let mut i = 0;
             while let Some(c) = doc.children.get(i) {
-                if self.opts.roundtrip && matches!(c, Node::AbbreviationDef(_)) {
-                    i += self.abbreviation_run(doc.children.get(i..).unwrap_or(&[]), depth);
-                } else if self.opts.roundtrip && matches!(c, Node::SnippetDefinition(_)) {
-                    i += self.snippet_run(doc.children.get(i..).unwrap_or(&[]), depth);
+                if let Some(run) = self.template_run(i, depth) {
+                    i += run;
                 } else {
                     self.block(c, depth);
                     i += 1;
@@ -939,12 +937,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let mut stack: Vec<i64> = Vec::new();
         let mut i = 0;
         while let Some(c) = children.get(i) {
-            if self.opts.roundtrip && matches!(c, Node::AbbreviationDef(_)) {
-                i += self.abbreviation_run(children.get(i..).unwrap_or(&[]), stack.len());
-                continue;
-            }
-            if self.opts.roundtrip && matches!(c, Node::SnippetDefinition(_)) {
-                i += self.snippet_run(children.get(i..).unwrap_or(&[]), stack.len());
+            if let Some(run) = self.template_run(i, stack.len()) {
+                i += run;
                 continue;
             }
             if let Node::Heading(h) = c
@@ -1200,7 +1194,7 @@ impl Reserved<'_, '_> {
         }
         if let Some(attrs) = node
             .attrs()
-            .filter(|_| !matches!(node, Node::AbbreviationDef(_)))
+            .filter(|_| !matches!(node, Node::AbbreviationDef(_) | Node::Frontmatter(_)))
         {
             for (index, (key, value)) in attrs.key_values.iter().enumerate() {
                 self.key_value(node, index, key, value);

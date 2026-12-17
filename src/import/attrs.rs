@@ -139,6 +139,7 @@ pub(crate) const CARRIERS: &[&str] = &[
     "data-carve-inline-footnote",
     "data-carve-raw",
     "data-carve-abbreviations",
+    "data-carve-frontmatter",
     "data-carve-label",
     "data-carve-tight",
     "data-carve-loose",
@@ -179,7 +180,9 @@ fn reads_carrier(tag: &str, name: &str, heading: impl FnOnce() -> bool) -> bool 
         "data-carve-footnote-label" => &["a", "li"],
         "data-carve-inline-footnote" => &["li"],
         "data-carve-raw" | "data-carve-caption-number" => &["span"],
-        "data-carve-abbreviations" | "data-carve-snippets" => &["template"],
+        "data-carve-abbreviations" | "data-carve-frontmatter" | "data-carve-snippets" => {
+            &["template"]
+        }
         "data-carve-label" => &["pre"],
         "data-carve-div" | "data-carve-line-block" => &["div"],
         _ => return true,

@@ -11,6 +11,10 @@ which the published crate does not carry.
 
 ## [Unreleased]
 
+### Added
+
+- HTML round trips now preserve frontmatter blocks, including their formats, attributes and values.
+
 ## [0.2.3] - 2026-12-17
 
 carve-rs 0.2.3 reads the editor JSON of the coming Tiptap kit and points diagnostics at the exact place in the source.

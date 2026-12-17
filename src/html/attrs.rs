@@ -6,8 +6,8 @@ use crate::ast::Attrs;
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
-/// The 25 names a roundtrip render reserves (C2-H-115, gap HTML-001).
-pub const RESERVED: [&str; 25] = [
+/// The names a roundtrip render reserves (C2-H-115, gap HTML-001).
+pub const RESERVED: [&str; 26] = [
     "data-marker",
     "data-carve-explicit-id",
     "data-carve-generated-id",
@@ -20,6 +20,7 @@ pub const RESERVED: [&str; 25] = [
     "data-carve-inline-footnote",
     "data-carve-raw",
     "data-carve-abbreviations",
+    "data-carve-frontmatter",
     "data-carve-label",
     "data-carve-tight",
     "data-carve-loose",

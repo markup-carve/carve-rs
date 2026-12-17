@@ -1,9 +1,48 @@
-//! Roundtrip abbreviation templates (C2-H-178 to C2-H-181).
+//! Roundtrip document templates (C2-H-178, C2-H-216 and C2-H-226).
 
 use super::Renderer;
 use crate::ast::{AbbreviationDef, Attrs, Node};
 
 impl Renderer<'_, '_> {
+    /// Returns the number of blocks consumed at this document position.
+    pub(super) fn template_run(&mut self, index: usize, depth: usize) -> Option<usize> {
+        if !self.opts.roundtrip {
+            return None;
+        }
+        let nodes = self.doc.children.get(index..)?;
+        let first = nodes.first()?;
+        match first {
+            Node::AbbreviationDef(_) => Some(self.abbreviation_run(nodes, depth)),
+            Node::SnippetDefinition(_) => Some(self.snippet_run(nodes, depth)),
+            Node::Frontmatter(_)
+                if self.body_depth.is_none()
+                    && !self.files.is_some_and(|files| files.included(first)) =>
+            {
+                self.frontmatter_template(first, index, depth);
+                Some(1)
+            }
+            _ => None,
+        }
+    }
+
+    /// The writer sees one block. Only the original leading YAML may keep its bare opener.
+    fn frontmatter_template(&mut self, block: &Node, index: usize, depth: usize) {
+        let spelling = self.speller.template_blocks(&[block]);
+        self.losses.extend(spelling.losses);
+        let source = spelling
+            .source
+            .strip_suffix('\n')
+            .unwrap_or(&spelling.source);
+        let text = match source.strip_prefix("---\n") {
+            Some(rest) if index != 0 => format!("---yaml\n{}", escape_template(rest)),
+            _ => escape_template(source),
+        };
+        self.line(
+            depth,
+            &format!("<template data-carve-frontmatter>{text}</template>"),
+        );
+    }
+
     /// Writes a maximal run and returns its length.
     pub(super) fn abbreviation_run(&mut self, nodes: &[Node], depth: usize) -> usize {
         let mut source = String::new();
@@ -101,6 +140,8 @@ fn escape_template(source: &str) -> String {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
+            '\u{a0}' => out.push_str("&nbsp;"),
+            c if super::esc::rejected(c) => out.push('\u{fffd}'),
             _ => out.push(c),
         }
     }
@@ -122,7 +163,7 @@ impl Renderer<'_, '_> {
                     .any(|n| s.included_defs.contains(&n.payload_addr()))
             })
         });
-        let spelling = self.speller.snippets(&run);
+        let spelling = self.speller.template_blocks(&run);
         self.losses.extend(spelling.losses);
         let text = escape_template(
             spelling

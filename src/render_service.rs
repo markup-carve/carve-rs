@@ -2,7 +2,7 @@
 
 use crate::ast::Node;
 
-/// The writer's spelling and its losses for a run of snippet definitions.
+/// The writer's spelling and its losses for a template of document blocks.
 pub(crate) struct CanonicalSpelling {
     pub source: String,
     pub losses: Vec<&'static str>,
@@ -10,5 +10,5 @@ pub(crate) struct CanonicalSpelling {
 
 /// A canonical-spelling capability supplied by the library composition root.
 pub(crate) trait CanonicalSpeller {
-    fn snippets(&self, nodes: &[&Node<'_>]) -> CanonicalSpelling;
+    fn template_blocks(&self, nodes: &[&Node<'_>]) -> CanonicalSpelling;
 }

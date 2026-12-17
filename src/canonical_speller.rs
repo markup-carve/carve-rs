@@ -6,7 +6,7 @@ use crate::render_service::{CanonicalSpeller, CanonicalSpelling};
 pub(crate) struct Standard;
 
 impl CanonicalSpeller for Standard {
-    fn snippets(&self, nodes: &[&Node<'_>]) -> CanonicalSpelling {
+    fn template_blocks(&self, nodes: &[&Node<'_>]) -> CanonicalSpelling {
         let mut children: Vec<serde_json::Value> = nodes
             .iter()
             .filter_map(|node| serde_json::to_value(node).ok())

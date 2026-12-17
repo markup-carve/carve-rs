@@ -30,7 +30,7 @@ pub(super) fn write_document<'t>(w: &mut Writer<'t>, doc: N<'t>) -> String {
     w.leading_frontmatter = nodes
         .iter()
         .next()
-        .filter(|n| kind(*n) == NodeKind::Frontmatter && !has(*n, "attrs"))
+        .filter(|n| kind(*n) == NodeKind::Frontmatter && !has(*n, "attrs") && !has(*n, "lang"))
         .map(id);
     w.top_blocks = nodes.iter().map(id).collect();
     (w.below_list, w.indented) = blocks::below_list(w, nodes);
