@@ -666,7 +666,7 @@ pub(super) fn with_roles(node: &mut Value) {
 /// A paragraph that holds one image or one display math, and no other node
 /// but blank text and comment lines, reads as an image or math paragraph.
 pub(super) fn with_role(node: &mut Node) {
-    let loaded = node.remove("role");
+    node.remove("role");
     let Some(Value::Array(children)) = node.get_mut("children") else {
         return;
     };
@@ -678,18 +678,14 @@ pub(super) fn with_role(node: &mut Node) {
                 .is_some_and(|v| v.trim_matches([' ', '\t']).is_empty())
     };
     let kept: Vec<&Value> = children.iter().filter(|c| !blank(c)).collect();
-    // A figure's image or formula may have comment lines behind it, each after a soft break. A role the tree already
-    // has stays beside a comment of any form.
-    let keeps = kept
-        .first()
-        .is_some_and(|n| loaded.is_some() && n.get("type") == loaded.as_ref());
+    // A figure's image or formula may have comment lines behind it, each after a soft break.
     let field = |node: &Value, key: &str, value: &str| node.get(key).is_some_and(|v| v == value);
     let comments = |rest: &[&Value]| {
         rest.chunks(2).all(|pair| match pair {
             [soft, comment] => {
                 field(soft, "type", "soft_break")
                     && field(comment, "type", "comment")
-                    && (keeps || field(comment, "form", "line"))
+                    && field(comment, "form", "line")
             }
             _ => false,
         })

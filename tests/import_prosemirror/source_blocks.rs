@@ -152,7 +152,7 @@ fn an_edited_source_block_can_be_written() {
 }
 
 #[test]
-fn a_loaded_block_keeps_its_tree() {
+fn a_loaded_source_block_keeps_its_value() {
     let carve = Carve::new();
     for block in [
         json!({"type": "comment", "form": "line", "value": "a  "}),
@@ -160,11 +160,6 @@ fn a_loaded_block_keeps_its_tree() {
         json!({"type": "comment", "form": "braced", "value": "a\nb"}),
         json!({"type": "raw_block", "format": "html", "value": "<b>"}),
         json!({"type": "frontmatter", "format": "yaml", "value": "a: b"}),
-        json!({"type": "paragraph", "role": "image", "children": [
-            {"type": "image", "src": "a.png", "alt": "a"},
-            {"type": "soft_break"},
-            {"type": "comment", "form": "braced", "value": "c"},
-        ]}),
     ] {
         let tree = json!({"type": "document", "astVersion": "3.0", "children": [block]});
         let tree = decode_tree(&tree.to_string(), &TreeReadOptions::default()).expect("tree");
@@ -184,6 +179,10 @@ fn an_image_with_a_braced_comment_behind_it_is_a_plain_paragraph() {
         {"type": "carveInline", "attrs": {"carve": {"type": "comment", "form": "braced", "value": "c"}}},
     ]});
     assert_eq!(convert(&doc(&json!([paragraph]))), "![a](a.png)\n{% c %}\n");
+    let carve = json!({"role": "image"});
+    let loaded =
+        json!({"type": "paragraph", "attrs": {"carve": carve}, "content": paragraph["content"]});
+    assert_eq!(convert(&doc(&json!([loaded]))), "![a](a.png)\n{% c %}\n");
 }
 
 #[test]
