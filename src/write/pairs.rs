@@ -155,9 +155,10 @@ fn walk<'t>(
     run: &mut Run<'t>,
     found: &mut Vec<(N<'t>, usize)>,
     carets: &mut Vec<N<'t>>,
+    in_caption: bool,
 ) {
-    let lines = carets.len();
-    super::carets::caret_lines(node, carets);
+    let in_caption = in_caption || kind(node) == NodeKind::Caption;
+    super::carets::caret_lines(node, carets, in_caption);
     if is_inline_parent(node) {
         check_content(w, children(node), run, found);
     }
@@ -166,12 +167,9 @@ fn walk<'t>(
     }
     for_each_slot(node, true, &mut |kids, _, _| {
         for child in kids {
-            walk(w, child, run, found, carets);
+            walk(w, child, run, found, carets, in_caption);
         }
     });
-    if kind(node) == NodeKind::Caption && super::carets::starts_caption(node, carets.get(lines)) {
-        carets.remove(lines);
-    }
 }
 
 /// Whether a text node below `value` holds a byte of [`is_asked_byte`]; a JSON tree without one asks for no escape.
@@ -187,7 +185,7 @@ pub(super) fn asked<'t>(w: &Writer<'t>, group: Arr<'t>) -> Vec<(N<'t>, usize)> {
     let mut run = Run::default();
     let mut carets = Vec::new();
     for node in group {
-        walk(w, node, &mut run, &mut found, &mut carets);
+        walk(w, node, &mut run, &mut found, &mut carets, false);
     }
     found.extend(carets.into_iter().map(|node| (node, 0)));
     found.retain(|(node, at)| w.escapes_of(node).binary_search(at).is_err());

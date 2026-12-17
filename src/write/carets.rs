@@ -1,53 +1,55 @@
 //! C2-W-146, C2-W-092: a caret and a space that start a line of paragraph, term or line block text stay
 //! text that `unattached-caption` reports, so the caret takes a backslash.
-use super::node::{N, children, id, is_break, text};
+use super::node::{N, children, text};
 use crate::ast::NodeKind;
 use crate::view::Arr;
 use crate::write::node::kind;
 
 /// Push the text node of `node`'s own lines whose first byte is such a caret; the caller walks the slots below.
-pub(super) fn caret_lines<'t>(node: N<'t>, found: &mut Vec<N<'t>>) {
+pub(super) fn caret_lines<'t>(node: N<'t>, found: &mut Vec<N<'t>>, in_caption: bool) {
     match kind(node) {
-        NodeKind::Paragraph => scan_lines(children(node), true, found),
-        // A term's first line starts behind its marker; its later lines read like paragraph text (C2-B-069).
-        NodeKind::DefinitionTerm => scan_lines(children(node), false, found),
-        NodeKind::Line => test_line_start(children(node), 0, found),
+        NodeKind::Paragraph => scan_lines(children(node), !in_caption, found, in_caption),
+        // Headings and terms start behind a marker. Only their continuation lines are eligible.
+        NodeKind::Heading | NodeKind::DefinitionTerm => {
+            scan_lines(children(node), false, found, in_caption);
+        }
+        NodeKind::Line => test_line_start(children(node), 0, found, in_caption),
         _ => {}
     }
 }
 
-/// Whether `caret` is the first text of `caption`, which stands behind the caption's own mark and so starts no line.
-pub(super) fn starts_caption<'t>(caption: N<'t>, caret: Option<&N<'t>>) -> bool {
-    let first = children(caption).first().and_then(|paragraph| {
-        let mut content = children(paragraph).iter();
-        content.find(|n| kind(*n) != NodeKind::Text || !text(*n).is_empty())
-    });
-    first.is_some_and(|first| caret.is_some_and(|caret| id(*caret) == id(first)))
-}
-
-fn scan_lines<'t>(nodes: Arr<'t>, line_start: bool, found: &mut Vec<N<'t>>) {
+fn scan_lines<'t>(nodes: Arr<'t>, line_start: bool, found: &mut Vec<N<'t>>, in_caption: bool) {
     let mut start = line_start;
     for (at, node) in nodes.iter().enumerate() {
         match kind(node) {
             NodeKind::SoftBreak | NodeKind::HardBreak => start = true,
             NodeKind::Text => {
                 if start {
-                    test_line_start(nodes, at, found);
+                    test_line_start(nodes, at, found, in_caption);
                 }
                 if !text(node).is_empty() {
                     start = false;
                 }
             }
+            // A collapsed or shortcut reference reads its key from the label spelling.
+            NodeKind::Link | NodeKind::Image
+                if matches!(
+                    super::node::s(node, "refForm"),
+                    Some("collapsed" | "shortcut")
+                ) =>
+            {
+                start = false;
+            }
             // Any other node writes a mark or a body first; a break inside it starts a line of the same paragraph.
             _ => {
-                scan_lines(children(node), false, found);
+                scan_lines(children(node), false, found, in_caption);
                 start = false;
             }
         }
     }
 }
 
-fn test_line_start<'t>(nodes: Arr<'t>, at: usize, found: &mut Vec<N<'t>>) {
+fn test_line_start<'t>(nodes: Arr<'t>, at: usize, found: &mut Vec<N<'t>>, in_caption: bool) {
     let Some(node) = nodes.get(at).filter(|n| kind(*n) == NodeKind::Text) else {
         return;
     };
@@ -55,8 +57,11 @@ fn test_line_start<'t>(nodes: Arr<'t>, at: usize, found: &mut Vec<N<'t>>) {
         return;
     };
     let rest = rest.trim_start_matches([' ', '\t']);
-    let behind = nodes.get(at + 1);
-    if !rest.is_empty() || (behind.is_some() && !is_break(behind)) {
+    // Only outside captions does the hard-break backslash count for lint.
+    let behind = nodes.get(at + 1).is_some_and(|n| {
+        kind(n) != NodeKind::SoftBreak && !(in_caption && kind(n) == NodeKind::HardBreak)
+    });
+    if !rest.is_empty() || behind {
         found.push(node);
     }
 }
