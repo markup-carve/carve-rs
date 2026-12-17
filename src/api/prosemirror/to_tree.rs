@@ -706,10 +706,12 @@ impl Saver {
         let attrs = attrs_of(mark);
         for key in owned {
             if kit::isset(&attrs, key) {
-                let value = match attrs.get(*key) {
-                    Some(Value::String(href)) if *key == "href" => destination(href, &node),
-                    value => value.cloned().unwrap_or(Value::Null),
-                };
+                let mut value = attrs.get(*key).cloned().unwrap_or(Value::Null);
+                if *key == "href"
+                    && let Some(url) = value.as_str()
+                {
+                    value = destination(url, node.contains_key("key")).into();
+                }
                 node.insert((*key).into(), value);
             }
         }

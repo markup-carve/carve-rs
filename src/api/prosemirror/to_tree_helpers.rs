@@ -396,10 +396,10 @@ pub(super) fn mark_key(mark: &Node, mapping: &Mapping) -> String {
         Some(Value::Null) | None => {
             let mut attrs = attrs_of(mark);
             if mapping.mark(&type_of(mark)).is_none()
-                && let Some(Value::String(href)) = attrs.get("href")
+                && let Some(url) = attrs.get("href").and_then(|href| href.as_str())
             {
-                let href = destination(href, &carve_of(mark));
-                attrs.insert("href".into(), href);
+                let url = destination(url, carve_of(mark).contains_key("key"));
+                attrs.insert("href".into(), url.into());
             }
             format!("{}:{}", type_of(mark), Value::Object(attrs))
         }
@@ -444,13 +444,13 @@ fn loaded_mark_key(
                     let Some(value) = attrs.get(*name).filter(|value| !value.is_null()) else {
                         continue;
                     };
-                    let value = match value {
-                        Value::String(href) if *name == "href" => {
-                            destination(href, &kit::map(attrs.get("carve")))
-                        }
-                        value => value.clone(),
-                    };
-                    append_key_attr(&mut key, name, &kit::attribute_text(&value));
+                    let mut text = kit::attribute_text(value);
+                    if *name == "href" {
+                        let carve = attrs.get("carve");
+                        let reference = carve.is_some_and(|carve| carve.get("key").is_some());
+                        text = destination(&text, reference);
+                    }
+                    append_key_attr(&mut key, name, &text);
                 }
             }
         }
@@ -625,14 +625,12 @@ pub(super) fn text(pm: &Node) -> Node {
 /// C2-I-067: a destination holds no whitespace, so it is spelled as an import spells it (C2-M-050). A lone CR is
 /// no line ending (C2-B-010): a parsed destination can hold one and keeps it.
 /// A reference keeps the address it resolved to, as a heading id can hold a space.
-pub(super) fn destination(url: &str, node: &Node) -> Value {
-    Value::String(
-        if !node.contains_key("key") && url.contains([' ', '\t', '\n']) {
-            crate::import::spelled_url(url)
-        } else {
-            url.to_string()
-        },
-    )
+pub(super) fn destination(url: &str, reference: bool) -> String {
+    if !reference && url.contains([' ', '\t', '\n']) {
+        crate::import::spelled_url(url)
+    } else {
+        url.to_string()
+    }
 }
 
 pub(super) fn image(pm: &Node) -> Node {
@@ -640,12 +638,12 @@ pub(super) fn image(pm: &Node) -> Node {
     let mut node = with(typed("image"), tree_fields(&carve_of(pm)));
     for (attr, key) in [("src", "src"), ("alt", "alt"), ("title", "tooltip")] {
         if let Some(Value::String(s)) = attrs.get(attr) {
-            let value = if key == "src" {
-                destination(s, &node)
+            let text = if key == "src" {
+                destination(s, node.contains_key("key"))
             } else {
-                Value::String(s.clone())
+                s.clone()
             };
-            node.insert(key.into(), value);
+            node.insert(key.into(), Value::String(text));
         }
     }
     // An editor image with no alt text is what `![](src)` parses to; the tree
