@@ -636,19 +636,6 @@ impl Cx {
         self.dom.outer_html(id, &attrs::is_carrier)
     }
 
-    /// C2-M-066: with `rawHtml` off, raw content is dropped and reported.
-    pub(crate) fn keeps_raw(&mut self, id: Id) -> bool {
-        if self.raw_html {
-            return true;
-        }
-        self.report(
-            id,
-            Code::ElementDropped,
-            "Raw content dropped with rawHtml off",
-        );
-        false
-    }
-
     /// C2-M-057: an element of the treatment `drop` is reported, but `rp`.
     pub(crate) fn drop_element(&mut self, id: Id) {
         if !self.dom.is(id, "rp") {

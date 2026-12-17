@@ -1,12 +1,12 @@
 //! The standard canonical spelling service for roundtrip rendering.
 
 use crate::ast::Node;
-use crate::render_service::{CanonicalSpeller, CanonicalSpelling};
+use crate::render_service::{CanonicalSpeller, CanonicalSpelling, SpellingLoss};
 
 pub(crate) struct Standard;
 
 impl CanonicalSpeller for Standard {
-    fn snippets(&self, nodes: &[&Node<'_>]) -> CanonicalSpelling {
+    fn template_blocks(&self, nodes: &[&Node<'_>]) -> CanonicalSpelling {
         let mut children: Vec<serde_json::Value> = nodes
             .iter()
             .filter_map(|node| serde_json::to_value(node).ok())
@@ -16,12 +16,16 @@ impl CanonicalSpeller for Standard {
             serde_json::json!({"type": "document", "astVersion": "3.0", "children": children});
         let (source, entries) = crate::write::write_value(&doc, &crate::write::Settings::default());
         let losses = entries
-            .iter()
+            .into_iter()
             .filter_map(|entry| {
                 crate::tables::MESSAGES
                     .iter()
                     .find(|(code, ..)| entry.code == *code)
-                    .map(|(code, ..)| *code)
+                    .map(|(code, ..)| SpellingLoss {
+                        code,
+                        message: entry.message,
+                        path: entry.path,
+                    })
             })
             .collect();
         CanonicalSpelling { source, losses }

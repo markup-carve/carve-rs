@@ -76,7 +76,7 @@ pub(crate) struct Cx {
     ref_attrs: ref_attrs::RefAttrs,
     /// The attribute values whose line breaks are reported.
     joined_values: HashSet<(Id, String)>,
-    templates: HashMap<Id, Vec<Value>>,
+    templates: HashMap<Id, template::Template>,
     /// C2-H-217: the ordinals of the accepted snippet carriers.
     snippet_ordinals: HashSet<String>,
     /// Carrier elements accepted by a reader-order pass over this document.

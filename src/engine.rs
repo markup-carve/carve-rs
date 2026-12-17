@@ -11,6 +11,7 @@ use crate::tree_paths::node_paths_by;
 
 mod lint_pass;
 pub(crate) mod parse_paths;
+mod tree_losses;
 pub(crate) use lint_pass::{
     Keep, Kept, with_expanded_tree, with_expanded_tree_keeping, with_lint_tree,
     with_lint_tree_keeping,
@@ -195,17 +196,10 @@ pub fn render_tree_with_diagnostics(
     let _snippets = expand_tree(&mut doc, opts, &arena, &mut expanded);
     let files = resolve::fragment::resolve_for_render(&mut doc, opts, &arena);
     let mut parts = html::render_tree_parts(&doc, &arena, opts, files.as_ref(), None, None, None);
-    let losses = unallowed(std::mem::take(&mut parts.losses), opts);
+    let losses = tree_losses::collect(&doc, &mut parts, files.as_ref(), opts, None);
     let lost = !losses.is_empty();
     let mut diagnostics = expanded;
-    diagnostics.extend(tree_loss_diagnostics(
-        &doc,
-        losses,
-        &parts,
-        files.as_ref(),
-        opts,
-        None,
-    ));
+    diagnostics.extend(losses);
     let html = parts.html;
     if opts.strict_losses {
         for diagnostic in &mut diagnostics {
@@ -336,9 +330,7 @@ pub(crate) fn render_arena_hooked<'a>(
         shift_override.cloned(),
         source,
     );
-    let losses = unallowed(std::mem::take(&mut parts.losses), opts);
-    let mut diagnostics =
-        tree_loss_diagnostics(doc, losses, &parts, files, opts, shift_override);
+    let mut diagnostics = tree_losses::collect(doc, &mut parts, files, opts, shift_override);
     let html = parts.html;
     if opts.strict_losses {
         for diagnostic in &mut diagnostics {

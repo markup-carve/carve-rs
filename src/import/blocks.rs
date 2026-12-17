@@ -191,7 +191,14 @@ impl Cx {
         let mut out = Vec::new();
         let mut run: Vec<Id> = Vec::new();
         for &n in nodes {
-            if self.is_phrasing(n) || self.dom.is(n, "img") || self.dom.is_comment(n) {
+            let template = reader == Reader::DocumentChild
+                && self.dom.is(n, "template")
+                && self
+                    .templates
+                    .get(&n)
+                    .is_some_and(super::template::Template::accepted);
+            if !template && (self.is_phrasing(n) || self.dom.is(n, "img") || self.dom.is_comment(n))
+            {
                 run.push(n);
             } else {
                 self.flush(&run, host, reader, &mut out);
@@ -213,7 +220,7 @@ impl Cx {
             return self.block(id);
         }
         if self.dom.is(id, "template")
-            && let Some(t) = self.abbreviation_template(id)
+            && let Some(t) = self.document_template(id)
         {
             return t;
         }
@@ -341,13 +348,6 @@ impl Cx {
     }
 
     fn raw_element(&mut self, id: Id) -> Vec<Value> {
-        if self.dom.has(id, "data-carve-abbreviations") {
-            self.ignored_carrier(
-                id,
-                "data-carve-abbreviations",
-                "a template is read only at the top level of the flow",
-            );
-        }
         if self.keeps_raw(id) {
             vec![self.raw_block(id)]
         } else {
@@ -647,7 +647,7 @@ impl Cx {
     }
 
     /// The heading a section opens at, its level and index, so it reads back as the heading and its blocks.
-    fn section_heading(&self, id: Id) -> Option<(Id, u64, usize)> {
+    pub(super) fn section_heading(&self, id: Id) -> Option<(Id, u64, usize)> {
         let kids = self.dom.children(id);
         let first = self.dom.elements(id).first().copied()?;
         let level = self.heading_level(first)?;

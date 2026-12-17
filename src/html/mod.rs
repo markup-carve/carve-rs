@@ -27,7 +27,7 @@ pub(crate) use inline::bare_or_quoted;
 use crate::ast::{Document, LinkReferenceDefinition, Node, XrefDisplay};
 use crate::hash::{AddrMap, AddrSet};
 use crate::options::RenderOptions;
-use crate::render_service::CanonicalSpeller;
+use crate::render_service::{CanonicalSpeller, SpellingLoss};
 use crate::resolve::order::{Order, addr, caption_of, is_panel, mark_of};
 use crate::resolve::{label_key, plain, slug};
 use crate::source::SourceView;
@@ -77,6 +77,7 @@ pub(crate) struct TreeParts {
     pub profiles: Vec<ProfileLoss>,
     pub raws: Vec<RawLoss>,
     pub carriers: Vec<CarrierLoss>,
+    pub spellings: Vec<(usize, SpellingLoss)>,
 }
 
 pub(crate) fn render_tree_parts<'a>(
@@ -131,6 +132,7 @@ pub(crate) fn render_body_parts<'a>(
         profiles: r.profile_losses,
         raws: r.raw_losses,
         carriers: r.carrier_losses,
+        spellings: r.spelling_losses,
     }
 }
 
@@ -352,6 +354,7 @@ pub(crate) struct Renderer<'r, 'a> {
     destination_losses: Vec<DestinationLoss>,
     raw_losses: Vec<RawLoss>,
     carrier_losses: Vec<CarrierLoss>,
+    spelling_losses: Vec<(usize, SpellingLoss)>,
     profile_losses: Vec<ProfileLoss>,
     shift_loss: Option<(Option<crate::ast::Pos>, Option<String>)>,
     /// Comments of comment-only lines and the break each takes (C2-H-069).
@@ -525,6 +528,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             destination_losses: Vec::new(),
             raw_losses: Vec::new(),
             carrier_losses: Vec::new(),
+            spelling_losses: Vec::new(),
             profile_losses: Vec::new(),
             shift_loss: None,
             hidden: AddrSet::default(),
@@ -919,10 +923,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
         } else {
             let mut i = 0;
             while let Some(c) = doc.children.get(i) {
-                if self.opts.roundtrip && matches!(c, Node::AbbreviationDef(_)) {
-                    i += self.abbreviation_run(doc.children.get(i..).unwrap_or(&[]), depth);
-                } else if self.opts.roundtrip && matches!(c, Node::SnippetDefinition(_)) {
-                    i += self.snippet_run(doc.children.get(i..).unwrap_or(&[]), depth);
+                if let Some(run) = self.template_run(i, depth) {
+                    i += run;
                 } else {
                     self.block(c, depth);
                     i += 1;
@@ -939,12 +941,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let mut stack: Vec<i64> = Vec::new();
         let mut i = 0;
         while let Some(c) = children.get(i) {
-            if self.opts.roundtrip && matches!(c, Node::AbbreviationDef(_)) {
-                i += self.abbreviation_run(children.get(i..).unwrap_or(&[]), stack.len());
-                continue;
-            }
-            if self.opts.roundtrip && matches!(c, Node::SnippetDefinition(_)) {
-                i += self.snippet_run(children.get(i..).unwrap_or(&[]), stack.len());
+            if let Some(run) = self.template_run(i, stack.len()) {
+                i += run;
                 continue;
             }
             if let Node::Heading(h) = c
@@ -1200,7 +1198,7 @@ impl Reserved<'_, '_> {
         }
         if let Some(attrs) = node
             .attrs()
-            .filter(|_| !matches!(node, Node::AbbreviationDef(_)))
+            .filter(|_| !matches!(node, Node::AbbreviationDef(_) | Node::Frontmatter(_)))
         {
             for (index, (key, value)) in attrs.key_values.iter().enumerate() {
                 self.key_value(node, index, key, value);

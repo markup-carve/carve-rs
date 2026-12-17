@@ -3,6 +3,7 @@ mod cli_stdin;
 // Integration tests grouped by area to share one Cargo test executable.
 #[path = "../support/common.rs"]
 mod common;
+mod frontmatter_7369;
 #[path = "../support/holds.rs"]
 mod holds;
 mod html_cdata_span_5865;

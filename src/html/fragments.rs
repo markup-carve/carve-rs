@@ -1,7 +1,7 @@
 //! Root-block HTML fragments for streaming change detection.
 
 use super::{ExtensionHook, Renderer};
-use crate::ast::{Document, Node};
+use crate::ast::Document;
 use crate::options::RenderOptions;
 
 /// Each root block's HTML with the complete document's references, notes and
@@ -19,14 +19,10 @@ pub(crate) fn render_block_fragments<'r>(
     while let Some(child) = doc.children.get(index) {
         r.out.clear();
         r.started = false;
-        let run = if opts.roundtrip && matches!(child, Node::AbbreviationDef(_)) {
-            r.abbreviation_run(doc.children.get(index..).unwrap_or_default(), 0)
-        } else if opts.roundtrip && matches!(child, Node::SnippetDefinition(_)) {
-            r.snippet_run(doc.children.get(index..).unwrap_or_default(), 0)
-        } else {
+        let run = r.template_run(index, 0).unwrap_or_else(|| {
             r.block(child, 0);
             1
-        };
+        });
         if let Some(fragment) = fragments.get_mut(index) {
             fragment.clone_from(&r.out);
         }

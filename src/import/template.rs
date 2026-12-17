@@ -1,10 +1,11 @@
-//! C2-H-114: the abbreviation template of a `roundtrip` render holds the Carve
-//! source of a run of definitions.
+//! C2-H-187, C2-H-217 and C2-H-227. Read the text of document templates as Carve blocks.
 
-use super::Cx;
 use super::dom::Id;
+use super::inline::ty;
 use super::notes::is_footnote_section;
 use super::value::Value;
+use super::{Code, Cx};
+use crate::ast::NodeKind;
 
 fn without_pos(v: &mut Value) {
     match v {
@@ -18,8 +19,8 @@ fn without_pos(v: &mut Value) {
     }
 }
 
-/// The definitions of `ty` a template text holds, or `None` where it holds anything else.
-fn definitions(text: &str, ty: &str) -> Option<Vec<Value>> {
+/// The blocks of the requested kind a template text holds, or `None` where it holds anything else.
+fn template_blocks(text: &str, kind: NodeKind) -> Option<Vec<Value>> {
     let tree: Value = serde_json::from_str::<serde_json::Value>(&crate::tree_json(
         text,
         &crate::RenderOptions::default(),
@@ -33,7 +34,7 @@ fn definitions(text: &str, ty: &str) -> Option<Vec<Value>> {
         .into_iter()
         .flatten()
     {
-        if child["type"] != ty {
+        if NodeKind::from_name(ty(child)) != kind {
             return None;
         }
         let mut child = child.clone();
@@ -43,18 +44,71 @@ fn definitions(text: &str, ty: &str) -> Option<Vec<Value>> {
     (!out.is_empty()).then_some(out)
 }
 
-/// The carrier a template holds: the abbreviation or, C2-H-216, the snippet template.
-fn carrier_of(cx: &Cx, id: Id) -> Option<&'static str> {
-    if cx.dom.has(id, "data-carve-abbreviations") {
-        Some("data-carve-abbreviations")
-    } else if cx.dom.has(id, "data-carve-snippets") {
-        Some("data-carve-snippets")
-    } else {
-        None
+#[derive(Clone)]
+pub(super) enum Template {
+    Accepted(Vec<Value>),
+    Ignored,
+    RawFallback,
+}
+
+impl Template {
+    pub(super) fn accepted(&self) -> bool {
+        matches!(self, Self::Accepted(_))
     }
 }
 
-fn read(cx: &mut Cx, id: Id, carrier: &str) -> Option<Vec<Value>> {
+const CARRIERS: [(&str, NodeKind); 3] = [
+    ("data-carve-abbreviations", NodeKind::AbbreviationDef),
+    ("data-carve-frontmatter", NodeKind::Frontmatter),
+    ("data-carve-snippets", NodeKind::SnippetDefinition),
+];
+
+fn collect_template(cx: &mut Cx, id: Id) {
+    let names = CARRIERS.map(|(name, kind)| cx.dom.has(id, name).then_some((name, kind)));
+    let mut carriers = names.into_iter().flatten();
+    let Some((name, kind)) = carriers.next() else {
+        return;
+    };
+    if carriers.next().is_some() {
+        for (name, _) in names.into_iter().flatten() {
+            cx.ignored_carrier(id, name, "the template has conflicting carriers");
+        }
+        let rejected = if cx.dom.has(id, "data-carve-frontmatter") {
+            Template::RawFallback
+        } else {
+            Template::Ignored
+        };
+        cx.templates.insert(id, rejected);
+        return;
+    }
+    if kind == NodeKind::Frontmatter {
+        for (attr, _) in cx.dom.attrs(id).to_vec() {
+            if attr != name && super::attrs::is_carrier(&attr) {
+                cx.ignored_carrier(id, &attr, "not read on a frontmatter template");
+            }
+        }
+    }
+    let Some(found) = read(cx, id, name, kind) else {
+        let rejected = if kind == NodeKind::Frontmatter {
+            Template::RawFallback
+        } else {
+            Template::Ignored
+        };
+        cx.templates.insert(id, rejected);
+        return;
+    };
+    if kind == NodeKind::AbbreviationDef {
+        for definition in &found {
+            let key = definition["key"].as_str().unwrap_or("").to_string();
+            cx.abbreviations
+                .entry(key)
+                .or_insert_with(|| definition.clone());
+        }
+    }
+    cx.templates.insert(id, Template::Accepted(found));
+}
+
+fn read(cx: &mut Cx, id: Id, carrier: &str, kind: NodeKind) -> Option<Vec<Value>> {
     let nodes: Vec<Id> = cx
         .dom
         .node(id)
@@ -66,15 +120,14 @@ fn read(cx: &mut Cx, id: Id, carrier: &str) -> Option<Vec<Value>> {
         return None;
     }
     let text: String = nodes.iter().map(|&n| cx.dom.text(n)).collect();
-    let ty = if carrier == "data-carve-snippets" {
-        "snippet_definition"
-    } else {
-        "abbreviation_def"
-    };
-    let found = definitions(&text, ty);
+    let found = template_blocks(&text, kind);
     if found.is_none() {
-        cx.ignored_carrier(id, carrier, "the template holds more than definitions");
-    } else if carrier == "data-carve-snippets" {
+        cx.ignored_carrier(
+            id,
+            carrier,
+            "the template does not hold only the required blocks",
+        );
+    } else if kind == NodeKind::SnippetDefinition {
         cx.snippet_scope(id);
     }
     found
@@ -88,22 +141,12 @@ pub(crate) fn collect(cx: &mut Cx, nodes: &[Id]) {
         if !cx.dom.is_element(n) {
             continue;
         }
-        let carrier = cx
-            .dom
-            .is(n, "template")
-            .then(|| carrier_of(cx, n))
-            .flatten();
-        if let Some(carrier) = carrier {
-            let found = read(cx, n, carrier).unwrap_or_default();
-            for definition in found.iter().filter(|d| d["type"] == "abbreviation_def") {
-                let key = definition["key"].as_str().unwrap_or("").to_string();
-                cx.abbreviations
-                    .entry(key)
-                    .or_insert_with(|| definition.clone());
-            }
-            cx.templates.insert(n, found);
-        } else if matches!(cx.dom.tag(n), Some("section" | "html" | "body"))
-            && !is_footnote_section(&cx.dom, n)
+        if cx.dom.is(n, "template") && cx.dom.is_html(n) {
+            collect_template(cx, n);
+        } else if matches!(cx.dom.tag(n), Some("html" | "body"))
+            || (cx.dom.is(n, "section")
+                && !is_footnote_section(&cx.dom, n)
+                && cx.section_heading(n).is_some())
         {
             pending.extend(cx.dom.children(n).iter().rev());
         }
@@ -111,18 +154,40 @@ pub(crate) fn collect(cx: &mut Cx, nodes: &[Id]) {
 }
 
 impl Cx {
-    /// The definitions at the place of the template, or `None` for any other.
-    pub(crate) fn abbreviation_template(&mut self, id: Id) -> Option<Vec<Value>> {
-        if let Some(found) = self.templates.get(&id) {
-            return Some(found.clone());
+    /// C2-M-066: with `rawHtml` off, raw content is dropped and reported.
+    pub(crate) fn keeps_raw(&mut self, id: Id) -> bool {
+        self.misplaced_template(id);
+        if self.raw_html {
+            return true;
         }
-        if let Some(carrier) = carrier_of(self, id) {
-            self.ignored_carrier(
-                id,
-                carrier,
-                "a render writes a template only in the flow of the document",
-            );
+        self.report(
+            id,
+            Code::ElementDropped,
+            "Raw content dropped with rawHtml off",
+        );
+        false
+    }
+
+    /// Rejected frontmatter falls through to the ordinary raw HTML policy.
+    pub(super) fn document_template(&self, id: Id) -> Option<Vec<Value>> {
+        match self.templates.get(&id)? {
+            Template::Accepted(blocks) => Some(blocks.clone()),
+            Template::Ignored => Some(Vec::new()),
+            Template::RawFallback => None,
         }
-        None
+    }
+
+    fn misplaced_template(&mut self, id: Id) {
+        if self.dom.is_element(id) && !self.templates.contains_key(&id) {
+            for (name, _) in CARRIERS {
+                if self.dom.has(id, name) {
+                    self.ignored_carrier(
+                        id,
+                        name,
+                        "a template is read only at the top level of the flow",
+                    );
+                }
+            }
+        }
     }
 }
