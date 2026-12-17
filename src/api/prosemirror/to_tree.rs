@@ -14,7 +14,8 @@ use super::pointer::{PointerOrigins, ast_children_with_paths_mut};
 use super::to_tree_helpers::{
     Leaf, POINTER, READ, RUN, Row, assemble, body_after, cell_content, code_block, content,
     covered, filled, find, fresh, image, is_placeholder, leading_head, leaf_node, mapped_attrs,
-    mark_key, marker, place, section_type, spanned, table_sections, tag, task_checked, text_of,
+    mark_key, marker, place, section_type, source_block, spanned, table_sections, tag,
+    task_checked, with_roles,
 };
 use super::{
     Callback, Context, Error, IgnoredAttribute, Mapping, MappingEntry, Placement,
@@ -85,6 +86,9 @@ impl Saver {
         tree.insert(POINTER.into(), Value::String(String::new()));
         self.pointers.clear();
         let mut tree = Value::Object(tree);
+        // A loaded role stays in `carve` after an edit; the content decides it. Before the pointers, since it drops
+        // blank text.
+        with_roles(&mut tree);
         self.strip(&mut tree, "");
         self.ignored.clear();
         self.collect_ignored(doc, "");
@@ -138,6 +142,10 @@ impl Saver {
                 .filter(|key| !c.ignored_attributes.contains(*key))
                 .cloned()
                 .collect(),
+            None if kit::CODE_BLOCKS.iter().any(|(_, name)| *name == ty) => {
+                let text = kit::text(attrs, "value").map(|_| "value".to_string());
+                text.into_iter().collect()
+            }
             None => {
                 let mut read: Vec<String> = READ
                     .iter()
@@ -175,16 +183,14 @@ impl Saver {
     fn block_of(&mut self, pm: &Node, pointer: &str) -> Result<Option<Node>> {
         let ty = type_of(pm);
         let carve = carve_of(pm);
-        if kit::by_name(kit::TEXTBLOCKS, &ty).is_some() {
+        if ty == kit::MEDIA || kit::by_name(kit::TEXTBLOCKS, &ty).is_some() {
             return self.textblock(pm, pointer).map(Some);
         }
         if kit::by_name(kit::CONTAINERS, &ty).is_some() {
             return self.container(pm, pointer).map(Some);
         }
         if let Some((code, _)) = kit::CODE_BLOCKS.iter().find(|(_, n)| *n == ty) {
-            let mut node = with(typed(code), tree_fields(&carve));
-            kit::or_insert(&mut node, "value", Value::String(text_of(pm)));
-            return Ok(Some(node));
+            return Ok(Some(source_block(pm, code)));
         }
         self.other_block(pm, &ty, carve, pointer)
     }
@@ -212,7 +218,7 @@ impl Saver {
             // A block image, as Tiptap's Image extension makes by default, is an image paragraph (C2-A-136, C2-H-020).
             "image" => {
                 let mut node = typed("paragraph");
-                node.insert("role".into(), Value::String("image".into()));
+                node.insert("role".into(), "image".into());
                 node.insert("children".into(), array(vec![tag(image(pm), pointer)]));
                 node
             }
@@ -324,9 +330,9 @@ impl Saver {
     }
 
     fn textblock(&mut self, pm: &Node, pointer: &str) -> Result<Node> {
-        let Some((tree, owned)) = kit::by_name(kit::TEXTBLOCKS, &type_of(pm)) else {
-            return Ok(typed("paragraph"));
-        };
+        // `carveMedia` is the one textblock outside the table, since a paragraph renders as `paragraph`.
+        let (tree, owned) =
+            kit::by_name(kit::TEXTBLOCKS, &type_of(pm)).unwrap_or(("paragraph", &[]));
         let carve = carve_of(pm);
         let ty = carve
             .get("$type")

@@ -56,11 +56,21 @@ pub(super) fn with_marks(mut pm: Node, marks: &[Node]) -> Node {
 
 pub(super) fn code_like(node: &Node, name: &str) -> Node {
     let value = str_of(node.get("value"));
+    let mut carve = fields(node, &["value"]);
+    // What saving would change on an edited block stays as it is on a loaded one.
+    if name != "carveComment" && !value.is_empty() && !value.ends_with('\n') {
+        carve.insert("$newline".into(), false.into());
+    }
+    let loose = match kit::text(&carve, "form") {
+        Some("line") => value.contains('\n') || value.ends_with([' ', '\t']),
+        Some("braced") => value.contains('\n'),
+        _ => false,
+    };
+    if loose {
+        carve.insert("$loose".into(), true.into());
+    }
     let mut pm = typed(name);
-    pm.insert(
-        "attrs".into(),
-        attrs1("carve", carve_attr(fields(node, &["value"]))),
-    );
+    pm.insert("attrs".into(), attrs1("carve", carve_attr(carve)));
     if !value.is_empty() {
         let mut text = typed("text");
         text.insert("text".into(), Value::String(value));

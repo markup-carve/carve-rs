@@ -596,9 +596,7 @@ pub fn from_prosemirror<'a>(
     options: &ProseMirrorOptions,
 ) -> Result<ProseMirrorImport, Error> {
     options.mapping.check()?;
-    let mut saved = with_document(doc.into(), |doc| to_tree::Saver::new(options).save(doc))?;
-    // A loaded role stays in `carve` after an edit; the content decides it.
-    to_tree_helpers::with_roles(&mut saved.tree);
+    let saved = with_document(doc.into(), |doc| to_tree::Saver::new(options).save(doc))?;
     let bytes = json_len(&saved.tree);
     let tree = Tree::read_value_with(saved.tree, bytes, &carve.extensions.declarations())?;
     Ok(ProseMirrorImport {
@@ -707,6 +705,7 @@ fn kit_names() -> Vec<KitName> {
         out.push(name(pm, tree));
     }
     for (pm, tree) in [
+        (kit::MEDIA, "paragraph"),
         ("codeBlock", "code_block"),
         ("horizontalRule", "thematic_break"),
         ("bulletList", "list"),

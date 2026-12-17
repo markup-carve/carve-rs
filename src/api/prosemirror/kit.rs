@@ -48,6 +48,9 @@ pub(super) const TEXTBLOCKS: &[(&str, &str, &[&str])] = &[
     ("citation_definition", "carveCitationDefinition", &[]),
 ];
 
+/// The paragraph of a figure that holds its image or display formula.
+pub(super) const MEDIA: &str = "carveMedia";
+
 /// Blocks whose `value` is their editable text.
 pub(super) const CODE_BLOCKS: &[(&str, &str)] = &[
     ("comment", "carveComment"),
@@ -232,6 +235,16 @@ pub(super) fn typed(ty: &str) -> Map<String, Value> {
     let mut m = Map::new();
     m.insert("type".into(), Value::String(ty.into()));
     m
+}
+
+/// The field `key` when it is a string.
+pub(super) fn text<'a>(node: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
+    node.get(key).and_then(Value::as_str)
+}
+
+/// The field `key` when it is a boolean.
+pub(super) fn flag(node: &Map<String, Value>, key: &str) -> Option<bool> {
+    node.get(key).and_then(Value::as_bool)
 }
 
 /// Sets `key` only when it is not there yet, as PHP's array union.
