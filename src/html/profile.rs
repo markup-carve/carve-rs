@@ -6,6 +6,15 @@ use super::esc;
 use crate::ast::Node;
 use crate::tables::ProfileRow;
 
+pub(crate) struct ProfileLoss {
+    pub site: usize,
+    pub path: Option<String>,
+    pub pos: Option<crate::ast::Pos>,
+    pub construct: &'static str,
+    pub nesting: bool,
+    pub file: Option<String>,
+}
+
 impl<'r, 'a> Renderer<'r, 'a> {
     pub(super) fn profile_loss(&mut self, n: &Node, block: bool) {
         // C2-H-163: a captioned leaf the profile refuses is reported as its
@@ -20,7 +29,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
             n.type_name()
         };
         self.losses.push("profile-construct-degraded");
-        self.profile_losses.push(super::ProfileLoss {
+        self.profile_losses.push(ProfileLoss {
+            site: crate::resolve::order::addr(n),
+            path: None,
             pos: n.pos().copied(),
             construct,
             nesting: self.profile_allows_type(construct, block) && self.exceeds_bound(n),
