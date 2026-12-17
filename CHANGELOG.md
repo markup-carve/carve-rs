@@ -11,10 +11,23 @@ which the published crate does not carry.
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-17
+
+carve-rs 0.2.3 reads the editor JSON of the coming Tiptap kit and points diagnostics at the exact place in the source.
+
 ### Fixes
 
 - `from_prosemirror` reads the text of comments, raw blocks and frontmatter from the node's `value` attribute as well, and a figure's image line as `carveMedia`. A coming version of the Tiptap kit saves them that way; without this the text was dropped and the figure refused (#6022).
 - `from_prosemirror` gives writable trees for edited comments, raw blocks and frontmatter: a new comment gets a form, a comment with a second line becomes a block comment, and a missing line feed at the end is added. A figure with comment lines behind its image converts instead of failing (#6022).
+- An edit in one cell of a pipe table leaves the spelling of the other rows alone in a source patch (#5988).
+- The writer keeps an underline that ends in a tag or mention and literal hyphens between dashes (#6019, #6020).
+- The writer no longer escapes a strong span that only looks like an abbreviation, and images in a tight list item keep their paragraph when a lone carriage return follows (#5989).
+- A list item at the nesting limit is read by its marker, so a different bullet no longer counts as a sibling (#5989, #6021).
+- The formatter keeps the line wraps of table cells in a footnote (#6004).
+- An empty URL policy in JSON options applies the default deny list. It used to be refused as an invalid option (#6007).
+- Raw values and symbols stay in the text when a render profile reduces a quote to text (#5999).
+- Lint reports bidirectional controls in fenced code and an unclosed strong opener before a thematic break. Its positions are right behind a byte-order mark, a NUL and CRLF line ends (#5998, #6000, #6009, #6010, #6011).
+- Parse, render and formatter diagnostics point at the exact place in the source, also for links that resolve through a definition, social links and tables in a quote (#6001, #6003, #6013, #6014, #6015, #6016, #6017, #6018). Plain parse and render calls skip that work (#6024).
 
 ## [0.2.2] - 2026-12-14
 
