@@ -68,8 +68,9 @@ pub(crate) fn table_source_format(source: &str, start: usize, end: usize) -> &'s
 
 fn source_format(source: &str, open: Option<usize>) -> &'static str {
     match open.filter(|&at| source[at..].starts_with("```")) {
-        Some(open) if source[open..line_end(source, open)].contains("tsv") => "tsv",
-        Some(_) => "csv",
+        Some(at) => {
+            crate::block::shapes::FenceInfo::table(&source[at..line_end(source, at)]).table_format()
+        }
         None => "pipe",
     }
 }
@@ -630,20 +631,16 @@ impl Walk<'_> {
         let source = self.source;
         let open = opener(source, start, end);
         if let Some(open) = open.filter(|&at| source[at..].starts_with("```"))
-            && source[start..open].contains("header-rows=")
+            && crate::block::shapes::FenceInfo::table(&source[open..line_end(source, open)])
+                .declares_header_rows(&source[start..open])
         {
-            let head = node
-                .get("children")
-                .and_then(Value::as_array)
+            let groups = node.get("children").and_then(Value::as_array);
+            let head = groups
                 .into_iter()
                 .flatten()
                 .filter(|group| group.get("type").and_then(Value::as_str) == Some("table_head"))
-                .map(|group| {
-                    group
-                        .get("children")
-                        .and_then(Value::as_array)
-                        .map_or(0, Vec::len)
-                })
+                .filter_map(|group| group.get("children").and_then(Value::as_array))
+                .map(Vec::len)
                 .sum::<usize>();
             entry.insert("headerRows".into(), head.into());
         }

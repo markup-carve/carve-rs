@@ -7,10 +7,10 @@ fn tree(src: &str) -> serde_json::Value {
 }
 
 #[test]
-fn c2_b_105_admonition_glued_attrs_are_reported_and_dropped() {
+fn c2_b_254_admonition_glued_attrs_are_attached() {
     assert_eq!(
         render("::: note{.x}\nn\n:::", &RenderOptions::default()),
-        "<aside class=\"admonition note\" aria-label=\"Note\">\n  <p>n</p>\n</aside>"
+        "<aside class=\"admonition note x\" aria-label=\"Note\">\n  <p>n</p>\n</aside>"
     );
 }
 

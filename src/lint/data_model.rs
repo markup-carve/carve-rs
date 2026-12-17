@@ -270,7 +270,16 @@ fn block_opener_text<'a>(source: &'a str, opener: usize, kind: &str, opener_rule
     }
     // C2-B-010: lines strips a paired CRLF and preserves a lone CR.
     let line = source.get(opener..).and_then(|text| text.lines().next());
-    trim_end(line.unwrap_or_default())
+    let text = trim_end(line.unwrap_or_default());
+    // Placement rules read the same metadata as with an attribute line above.
+    if text.starts_with(":::")
+        && let Some((_, info)) =
+            crate::block::shapes::div_opener(&crate::block::line::Cursor::new(text, 0))
+        && let Some(start) = info.attrs_start
+    {
+        return trim_end(text.get(..start).unwrap_or(text));
+    }
+    text
 }
 
 /// Whether a holder of this type is a block quote, and whether it holds inline nodes.

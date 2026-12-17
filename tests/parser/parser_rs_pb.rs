@@ -36,7 +36,7 @@ fn c2_b_122_unquoted_title_after_a_code_fence_language() {
         assert_eq!(
             title_message(opener),
             format!(
-                "Text after \"{lang}\" must be a quoted title or a [label]; it is not read as a title. Write {write}."
+                "Text after \"{lang}\" must be a quoted title, a [label] or attributes that end the line; it is not read as a title. Write {write}."
             ),
             "{opener:?}"
         );
@@ -70,7 +70,7 @@ fn c2_b_122_other_further_words_keep_their_messages() {
     assert_eq!(title_message("``` js [l] \"t\""), generic("``` js [l]"));
     assert_eq!(title_message("``` =html x"), generic("``` =html"));
     assert_eq!(title_message("```=html x"), generic("``` =html"));
-    assert_eq!(title_message("```js {.a}"), generic("``` js"));
+    assert!(lint("```js {.a}\ncode\n```\n", &LintOptions::default()).is_empty());
     assert_eq!(title_message("``` js“t”"), generic("``` js"));
     assert_eq!(
         title_message("``` \tx"),
@@ -82,7 +82,7 @@ fn c2_b_122_other_further_words_keep_their_messages() {
     );
     assert_eq!(
         title_message("``` js x\ty"),
-        "Text after \"js\" must be a quoted title or a [label]; it is not read as a title. Write ``` js \"x\ty\"."
+        "Text after \"js\" must be a quoted title, a [label] or attributes that end the line; it is not read as a title. Write ``` js \"x\ty\"."
     );
 }
 

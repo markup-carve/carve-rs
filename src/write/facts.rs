@@ -344,16 +344,9 @@ fn table_facts(
         rows(node, src, opener_at(node, src, quotes), path, out);
         return;
     }
-    let word = head.trim_start_matches('`');
-    facts.source_format = Some(
-        if word.starts_with("tsv") {
-            "tsv"
-        } else {
-            "csv"
-        }
-        .into(),
-    );
-    if declares_header_rows(attribute_text(node, src, quotes)) {
+    let info = crate::block::shapes::FenceInfo::table(head);
+    facts.source_format = Some(info.table_format().into());
+    if info.declares_header_rows(attribute_text(node, src, quotes)) {
         let count = children(node)
             .iter()
             .filter(|g| kind(g) == NodeKind::TableHead)
@@ -366,27 +359,6 @@ fn table_facts(
             .sum::<usize>();
         facts.header_rows = i64::try_from(count).ok();
     }
-}
-
-/// C2-L-057: whether the attribute lines give `header-rows` a valid count (C2-B-210).
-fn declares_header_rows(text: &str) -> bool {
-    if !text.contains("header-rows") {
-        return false;
-    }
-    let mut block = crate::attr::AttrBlock::default();
-    for line in text.lines() {
-        if let Some((parsed, _)) = line
-            .find('{')
-            .filter(|&at| line.get(..at).is_some_and(|p| !p.contains("%%")))
-            .and_then(|at| crate::attr::parse_block(line, at))
-        {
-            block.merge(parsed);
-        }
-    }
-    block
-        .attrs
-        .get("header-rows")
-        .is_some_and(|v| v.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// The cell fragments of a row line or a continuation line: the text between unescaped pipes.

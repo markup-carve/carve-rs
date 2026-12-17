@@ -501,7 +501,29 @@ fn line_parts(source: &str, node: &Node<'_, '_>, out: &mut Vec<Part>) -> usize {
             let text = slice(source, line_start, line_end);
             line_start + super::data_model::quoted_start_pub(text, node.quotes)
         };
+        let line = slice(source, from, line_end);
+        if line.starts_with("%%") && !line.starts_with("%%%") {
+            continue;
+        }
         if byte(b, from) != b'{' {
+            let cursor = crate::block::line::Cursor::new(slice(source, from, line_end), from);
+            let start = match byte(b, from) {
+                b':' if matches!(
+                    node.kind,
+                    "div" | "figure_group" | "admonition" | "directive"
+                ) =>
+                {
+                    crate::block::shapes::div_opener(&cursor).and_then(|(_, info)| info.attrs_start)
+                }
+                b'`' if matches!(node.kind, "table" | "code_block") => {
+                    crate::block::shapes::code_fence_opener(&cursor)
+                        .and_then(|(_, info)| info.attrs_start)
+                }
+                _ => None,
+            };
+            if let Some(at) = start {
+                read_run(source, at, line_end, false, out);
+            }
             return from;
         }
         let end = trimmed_end(b, from, line_end);
