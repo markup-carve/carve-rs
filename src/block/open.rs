@@ -623,18 +623,13 @@ impl Parser<'_> {
 
     fn open_fence(&mut self, k: &Cursor<'_>, m: usize, e: usize) -> bool {
         let start = k.offset();
-        if let Some((len, info)) = shapes::code_fence_opener(k) {
-            let bare_glued = info.glued.is_some() && info.language.is_none() && info.raw.is_none();
+        if let Some((len, mut info)) = shapes::code_fence_opener(k) {
             if let Some((begin, end)) = info.glued {
-                if bare_glued {
-                    self.further_words(start, begin, e, false, Some(&info));
-                } else {
-                    self.fence_opener_fallback(start, begin, end);
-                }
-            }
-            if let Some(begin) = info.further.filter(|_| !bare_glued) {
+                self.fence_opener_fallback(start, begin, end);
+            } else if let Some(begin) = info.further {
                 self.further_words(start, begin, e, false, Some(&info));
             }
+            let attrs = info.attrs.take();
             self.set_leaf(
                 Leaf::Code {
                     len,
@@ -645,7 +640,7 @@ impl Parser<'_> {
                 },
                 start,
                 e,
-                None,
+                attrs,
             );
             return true;
         }
@@ -683,9 +678,6 @@ impl Parser<'_> {
             return false;
         };
         let start = k.offset();
-        if let Some((begin, end)) = info.glued {
-            self.fence_opener_fallback(start, begin, end);
-        }
         if let Some(begin) = info.further {
             self.further_words(start, begin, e, info.is_anonymous(), None);
         }

@@ -1,6 +1,8 @@
 //! Code fence opening run and its source-backed info string.
 
-use super::{Cursor, fence_run, further_start, skip_glued, title_and_label};
+use super::{
+    AttrBlock, Cursor, fence_run, further_start, parse_glued, skip_glued, title_and_label,
+};
 
 /// The parts of a code fence info string (C2-B-117).
 #[derive(Debug, Clone, Default)]
@@ -13,6 +15,8 @@ pub struct FenceInfo {
     pub label: Option<String>,
     /// C2-B-122: further words after the opener's parts, which it does not read.
     pub further: Option<usize>,
+    pub attrs: Option<AttrBlock>,
+    pub attrs_start: Option<usize>,
     pub glued: Option<(usize, usize)>,
 }
 
@@ -74,13 +78,102 @@ fn fence_info(info: &str, base: usize) -> FenceInfo {
         fi.language = info.get(i..i + n).map(String::from);
         i += n;
     }
-    // C2-B-105: a brace block after the language is further words (C2-B-122).
-    i = skip_glued(info, i, base, &mut fi.glued);
     let end = title_and_label(info, i, base, n == 0, &mut fi.title, &mut fi.label);
+    if let Some((attrs, start)) = terminal_attrs(info, end, base) {
+        fi.attrs = Some(attrs);
+        fi.attrs_start = Some(start);
+        return fi;
+    }
     fi.further = if info.starts_with('\t') {
         Some(base)
     } else {
         further_start(info, end, base)
     };
     fi
+}
+
+/// C2-B-254: only spaces separate parts. Tabs may follow the complete run.
+pub(super) fn terminal_attrs(text: &str, at: usize, base: usize) -> Option<(AttrBlock, usize)> {
+    let tail = text.get(at..)?.trim_start_matches(' ');
+    if !tail.starts_with('{') {
+        return None;
+    }
+    let (attrs, end) = parse_glued(tail, 0).filter(|(attrs, _)| !attrs.empty)?;
+    crate::chars::is_blank_line(tail.get(end..)?).then_some((attrs, base + text.len() - tail.len()))
+}
+
+/// What a div opener holds (C2-B-119).
+#[derive(Debug, Clone, Default)]
+pub struct DivInfo {
+    pub name: Option<String>,
+    pub sigil: Option<char>,
+    pub title: Option<(usize, usize)>,
+    pub label: Option<String>,
+    pub attrs: Option<AttrBlock>,
+    /// C2-B-122: further words after the opener's parts.
+    pub further: Option<usize>,
+    pub attrs_start: Option<usize>,
+}
+
+impl DivInfo {
+    /// A div opener with no name and no sigil (C2-B-119).
+    #[must_use]
+    pub fn is_anonymous(&self) -> bool {
+        self.name.is_none() && self.sigil.is_none()
+    }
+}
+
+/// A div opener or a bare colon run (C2-B-119, C2-B-125, C2-B-196).
+#[must_use]
+pub fn div_opener(c: &Cursor<'_>) -> Option<(usize, DivInfo)> {
+    let n = fence_run(c, b':');
+    if n < 3 {
+        return None;
+    }
+    let rest = c.rest().get(n..)?;
+    let base = c.offset() + n;
+    let mut info = DivInfo::default();
+    if crate::chars::is_blank_line(rest) {
+        return Some((n, info));
+    }
+    let b = rest.as_bytes();
+    let sp = b.iter().take_while(|&&x| x == b' ').count();
+    let i = sp;
+    if sp == 0
+        && !b
+            .first()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+    {
+        return None;
+    }
+    let name_len = b.get(i..).map_or(0, |r| {
+        r.iter()
+            .take_while(|&&x| x.is_ascii_alphanumeric() || x == b'_' || x == b'-')
+            .count()
+    });
+    let end = if name_len > 0 {
+        info.name = rest.get(i..i + name_len).map(String::from);
+        title_and_label(
+            rest,
+            i + name_len,
+            base,
+            false,
+            &mut info.title,
+            &mut info.label,
+        )
+    } else if let Some(&s @ (b'>' | b'\\' | b'|')) = b.get(i) {
+        info.sigil = Some(char::from(s));
+        i + 1
+    } else {
+        title_and_label(rest, 0, base, false, &mut info.title, &mut info.label)
+    };
+    if info.sigil.is_none()
+        && let Some((attrs, start)) = terminal_attrs(rest, end, base)
+    {
+        info.attrs = Some(attrs);
+        info.attrs_start = Some(start);
+    } else {
+        info.further = further_start(rest, end, base);
+    }
+    Some((n, info))
 }

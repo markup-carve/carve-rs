@@ -211,10 +211,10 @@ fn c2_h_166_kept_list_omits_comment_line_break() {
 }
 
 #[test]
-fn c2_b_105_a_brace_block_glued_to_a_fence_language_is_no_attribute() {
+fn c2_b_254_a_brace_block_glued_to_a_fence_language_is_applied() {
     assert_eq!(
         html("```py{.x}\nc\n```"),
-        "<pre><code class=\"language-py\">c\n</code></pre>"
+        "<pre class=\"x\"><code class=\"language-py\">c\n</code></pre>"
     );
 }
 

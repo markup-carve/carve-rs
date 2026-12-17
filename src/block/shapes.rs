@@ -465,72 +465,7 @@ pub fn bare_run(c: &Cursor<'_>, ch: u8) -> usize {
     }
 }
 
-/// What a div opener holds (C2-B-119).
-#[derive(Debug, Clone, Default)]
-pub struct DivInfo {
-    pub name: Option<String>,
-    pub sigil: Option<char>,
-    pub title: Option<(usize, usize)>,
-    pub label: Option<String>,
-    pub attrs: Option<AttrBlock>,
-    /// C2-B-122: further words after the opener's parts.
-    pub further: Option<usize>,
-    pub glued: Option<(usize, usize)>,
-}
-
-impl DivInfo {
-    /// A div opener with no name and no sigil (C2-B-119).
-    #[must_use]
-    pub fn is_anonymous(&self) -> bool {
-        self.name.is_none() && self.sigil.is_none()
-    }
-}
-
-/// A div opener or a bare colon run (C2-B-119, C2-B-125, C2-B-196).
-#[must_use]
-pub fn div_opener(c: &Cursor<'_>) -> Option<(usize, DivInfo)> {
-    let n = fence_run(c, b':');
-    if n < 3 {
-        return None;
-    }
-    let rest = c.rest().get(n..)?;
-    let base = c.offset() + n;
-    let mut info = DivInfo::default();
-    if crate::chars::is_blank_line(rest) {
-        return Some((n, info));
-    }
-    let b = rest.as_bytes();
-    let sp = b.iter().take_while(|&&x| x == b' ').count();
-    let i = sp;
-    if sp == 0
-        && !b
-            .first()
-            .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
-    {
-        return None;
-    }
-    let name_len = b.get(i..).map_or(0, |r| {
-        r.iter()
-            .take_while(|&&x| x.is_ascii_alphanumeric() || x == b'_' || x == b'-')
-            .count()
-    });
-    let end = if name_len > 0 {
-        info.name = rest.get(i..i + name_len).map(String::from);
-        after_div_name(rest, i + name_len, base, &mut info)
-    } else if let Some(&s @ (b'>' | b'\\' | b'|')) = b.get(i) {
-        info.sigil = Some(char::from(s));
-        i + 1
-    } else {
-        title_and_label(rest, 0, base, false, &mut info.title, &mut info.label)
-    };
-    info.further = further_start(rest, end, base);
-    Some((n, info))
-}
-
-fn after_div_name(rest: &str, i: usize, base: usize, info: &mut DivInfo) -> usize {
-    let j = skip_glued(rest, i, base, &mut info.glued);
-    title_and_label(rest, j, base, false, &mut info.title, &mut info.label)
-}
+pub use fence::{DivInfo, div_opener};
 
 /// A table row (C2-B-166, C2-B-167): its separators, row attribute and
 /// the start of a trailing line comment.

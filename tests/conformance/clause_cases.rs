@@ -3,11 +3,11 @@ use carve::options::{Profile, RenderOptions};
 use serde_json::{Value, json};
 
 #[test]
-fn c2_b_105_glued_div_attribute_is_not_applied() {
+fn c2_b_254_glued_div_attribute_is_applied() {
     let input = "::: word{k=v}\ntext\n:::";
     assert_eq!(
         carve::render(input, &RenderOptions::default()),
-        "<div class=\"word\">\n  <p>text</p>\n</div>"
+        "<div class=\"word\" k=\"v\">\n  <p>text</p>\n</div>"
     );
 }
 

@@ -23,11 +23,7 @@ fn raw_formats_use_the_further_words_catalog_message() {
 
 #[test]
 fn a_bare_fence_attribute_uses_the_further_words_message() {
-    for (opener, end) in [
-        ("```{.a}", 7),
-        ("```{.a} extra", 13),
-        ("```{.a} \"title\"", 15),
-    ] {
+    for (opener, end) in [("```{.a} extra", 13), ("```{.a} \"title\"", 15)] {
         let source = format!("{opener}\nx\n```\n");
         let findings: Vec<_> = lint(&source, &LintOptions::default())
             .into_iter()
@@ -44,27 +40,26 @@ fn a_bare_fence_attribute_uses_the_further_words_message() {
 }
 
 #[test]
-fn a_glued_attribute_after_a_parsed_word_fills_the_fallback_catalog_message() {
-    for (opener, expected) in [
-        (
-            "```js{.a}",
-            "A code or raw fence carries no inline attributes, so \"{.a}\" after its language or format is not attached. The block opens without them. Put \"{.a}\" on its own line directly above \"```js\".",
-        ),
-        (
-            "```=html{.a}",
-            "A code or raw fence carries no inline attributes, so \"{.a}\" after its language or format is not attached. The block opens without them. Put \"{.a}\" on its own line directly above \"```=html\".",
-        ),
-        (
-            "::: note{.a}",
-            "A div carries no inline attributes, so \"{.a}\" after its name is not attached. The block opens without them. Put \"{.a}\" on its own line directly above \"::: note\".",
-        ),
-    ] {
-        let source = format!("{opener}\nx\n```\n");
-        let findings: Vec<_> = lint(&source, &LintOptions::default())
-            .into_iter()
-            .filter(|d| d.code == "fence-opener-fallback")
+fn only_raw_formats_report_glued_attributes() {
+    for opener in ["```js{.a}", "::: note{.a}", "```{.a}"] {
+        let source = format!("{opener}\nx\n{}\n", &opener[..3]);
+        assert!(
+            lint(&source, &LintOptions::default()).is_empty(),
+            "{opener}"
+        );
+    }
+    for tail in ["", " y"] {
+        let source = format!("```=html{{.a}}{tail}\nx\n```\n");
+        let findings = lint(&source, &LintOptions::default());
+        let parse: Vec<_> = findings
+            .iter()
+            .filter(|d| d.code.starts_with("fence-"))
             .collect();
-        assert_eq!(findings.len(), 1, "{opener:?}: {findings:?}");
-        assert_eq!(findings[0].message, expected, "{opener:?}");
+        assert_eq!(parse.len(), 1);
+        assert_eq!(parse[0].code, "fence-opener-fallback");
+        assert_eq!(
+            parse[0].message,
+            r#"A raw fence opener takes no attributes, so "{.a}" after its format is not attached. The block opens without them. Put "{.a}" on its own line directly above "```=html"."#
+        );
     }
 }

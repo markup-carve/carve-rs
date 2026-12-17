@@ -216,7 +216,7 @@ impl<'a> Records<'a> {
                     bytes.get(range.end - 1) == Some(&b'}')
                 } else {
                     matches!(range.kind, "list_item" | "table_cell")
-                        || bytes.get(range.start) == Some(&b'{')
+                        || matches!(bytes.get(range.start), Some(b'{' | b':' | b'`'))
                 }
             })
             .map(|(at, (range, value))| super::data_attrs::Node {
