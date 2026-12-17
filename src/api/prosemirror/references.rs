@@ -1,12 +1,12 @@
 //! Reconcile loaded destinations with the edited document before the writer checks them.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::PmNode;
 use crate::api::Tree;
 use crate::ast::{
     Node as View,
-    owned::{Node, Str},
+    owned::{Link, Node, Str},
 };
 
 pub(super) fn fragment_definitions(tree: &Tree) -> HashSet<&str> {
@@ -26,8 +26,14 @@ pub(super) fn mark_definitions(node: &mut PmNode, keys: &HashSet<&str>) {
     if keys.is_empty() {
         return;
     }
-    for mark in node.marks.iter_mut().flatten() {
-        if let Some(fields) = mark.attrs.as_mut().and_then(|a| a.get_mut("carve"))
+    let marks = node
+        .marks
+        .iter_mut()
+        .flatten()
+        .filter_map(|mark| mark.attrs.as_mut());
+    for attrs in marks.chain(node.attrs.iter_mut()) {
+        if let Some(fields) = attrs.get_mut("carve")
+            && fields.get("refForm").is_some()
             && fields
                 .get("key")
                 .and_then(|v| v.as_str())
@@ -52,6 +58,8 @@ fn has_reference(node: &Node) -> bool {
 
 #[derive(Default)]
 struct Targets {
+    definitions: HashSet<Str>,
+    strings: HashMap<(usize, usize), Str>,
     headings: VecDeque<Option<Str>>,
     links: VecDeque<(Option<Str>, Option<Str>)>,
     removed: HashSet<String>,
@@ -64,61 +72,75 @@ impl Targets {
         match node {
             View::Heading(h) => self.headings.push_back(h.generated_id.map(Into::into)),
             View::Link(l) if l.key.is_some() => {
-                self.links
-                    .push_back((l.href.map(Into::into), l.tooltip.map(Into::into)));
+                let href = l.href.map(|text| self.shared(text));
+                let tooltip = l.tooltip.map(|text| self.shared(text));
+                self.links.push_back((href, tooltip));
             }
             _ => {}
         }
         node.for_each_child(&mut |child| self.collect(child));
     }
 
+    // The resolved view lives for this entire pass. Repeated references
+    // borrow the same definition fields, even when those fields are long.
+    fn shared(&mut self, text: &str) -> Str {
+        self.strings
+            .entry((text.as_ptr().addr(), text.len()))
+            .or_insert_with(|| text.into())
+            .clone()
+    }
+
+    fn link(&mut self, link: &mut Link) {
+        let Some((href, tooltip)) = self.links.pop_front() else {
+            return;
+        };
+        let (Some(key), Some(old)) = (&link.key, &link.href) else {
+            return;
+        };
+        let follows = if self.definitions.contains(key) {
+            href.as_ref() == Some(old)
+        } else {
+            old.starts_with('#') && !self.removed.contains(key.as_str())
+        };
+        if follows && href.is_some() {
+            link.href = href;
+            link.tooltip = tooltip;
+            return;
+        }
+        link.href = Some(
+            old.replace(' ', "%20")
+                .replace('\t', "%09")
+                .replace('\n', "%0A")
+                .into(),
+        );
+        link.key = None;
+        link.namespace = None;
+        link.ref_form = None;
+    }
+
     fn apply(&mut self, node: &mut Node) {
         match node {
             Node::Heading(h) => h.generated_id = self.headings.pop_front().flatten(),
-            Node::Link(l) if l.key.is_some() => {
-                if let Some((href, tooltip)) = self.links.pop_front()
-                    && let Some(old) = &l.href
-                {
-                    if href.is_some()
-                        && !l
-                            .key
-                            .as_deref()
-                            .is_some_and(|key| self.removed.contains(key))
-                    {
-                        l.href = href;
-                        l.tooltip = tooltip;
-                    } else {
-                        l.href = Some(
-                            old.replace(' ', "%20")
-                                .replace('\t', "%09")
-                                .replace('\n', "%0A")
-                                .into(),
-                        );
-                        l.key = None;
-                        l.namespace = None;
-                        l.ref_form = None;
-                    }
-                }
-            }
+            Node::Link(l) if l.key.is_some() => self.link(l),
             _ => {}
         }
         node.for_each_child_mut(&mut |child| self.apply(child));
     }
 }
 
-pub(super) fn refresh(tree: &mut Tree, mut defined: HashSet<String>) {
+pub(super) fn refresh(tree: &mut Tree, defined: HashSet<String>) {
     if !tree.document().children.iter().any(has_reference) {
         return;
-    }
-    for node in &tree.document().children {
-        if let Node::LinkReferenceDefinition(d) = node {
-            defined.remove(d.key.as_str());
-        }
     }
     let mut targets = Targets {
         removed: defined,
         ..Targets::default()
     };
+    for node in &tree.document().children {
+        if let Node::LinkReferenceDefinition(d) = node {
+            targets.definitions.insert(d.key.clone());
+        }
+    }
     let arena = crate::Arena::new();
     let mut view = tree.document().in_arena(&arena);
     let _ = crate::resolve_tree_unflattened(&mut view, &crate::RenderOptions::default(), &arena);

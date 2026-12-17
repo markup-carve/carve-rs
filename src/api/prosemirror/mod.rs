@@ -596,15 +596,18 @@ pub fn from_prosemirror<'a>(
     options: &ProseMirrorOptions,
 ) -> Result<ProseMirrorImport, Error> {
     options.mapping.check()?;
-    let saved = with_document(doc.into(), |doc| to_tree::Saver::new(options).save(doc))?;
-    let bytes = json_len(&saved.tree);
-    let mut tree = Tree::read_value_with(saved.tree, bytes, &carve.extensions.declarations())?;
-    references::refresh(&mut tree, saved.defined);
-    Ok(ProseMirrorImport {
-        tree,
-        origins: saved.origins,
-        pointers: saved.pointers,
-        ignored: saved.ignored,
+    let declarations = carve.extensions.declarations();
+    with_document(doc.into(), |doc| {
+        let saved = to_tree::Saver::new(options).save(doc)?;
+        let bytes = json_len(&saved.tree);
+        let mut tree = Tree::read_value_with(saved.tree, bytes, &declarations)?;
+        references::refresh(&mut tree, saved.defined);
+        Ok(ProseMirrorImport {
+            tree,
+            origins: saved.origins,
+            pointers: saved.pointers,
+            ignored: saved.ignored,
+        })
     })
 }
 

@@ -46,14 +46,21 @@ impl super::to_tree::Saver {
                 node.insert((*key).into(), value);
             }
         }
-        if let Some(key) = node.get("key").and_then(|v| v.as_str())
-            && (fields.get("$defined") == Some(&true.into())
-                || node
-                    .get("href")
-                    .and_then(|v| v.as_str())
-                    .is_some_and(|url| !url.starts_with('#')))
-        {
-            self.defined.insert(key.to_owned());
+        if let Some(key) = node.get("key").and_then(|v| v.as_str()) {
+            if fields.get("$defined") == Some(&true.into()) {
+                self.defined.insert(key.to_owned());
+            }
+            if let Some(address) = fields.get("$address")
+                && let Some(href) = node.get("href").and_then(|v| v.as_str())
+                && !href.is_empty()
+                && address != href
+            {
+                let url = destination(href, false);
+                node.insert("href".into(), url.into());
+                for field in ["key", "namespace", "refForm"] {
+                    node.remove(field);
+                }
+            }
         }
         node.insert("children".into(), Value::Array(Vec::new()));
         Ok(node)

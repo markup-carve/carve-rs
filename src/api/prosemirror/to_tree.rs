@@ -651,10 +651,15 @@ impl Saver {
                 stack.push((entry.key, id));
             }
             let id = built.len();
-            let node = match mapping.node(&type_of(&leaf.pm)) {
+            let mut node = match mapping.node(&type_of(&leaf.pm)) {
                 Some(host) => self.save_mapped(&leaf.pm, host, Placement::Inline, &leaf.pointer)?,
                 None => leaf_node(&leaf.pm, &leaf.pointer, &mut self.spelled)?,
             };
+            if node.remove("$defined") == Some(true.into())
+                && let Some(key) = node.get("key").and_then(|v| v.as_str())
+            {
+                self.defined.insert(key.to_owned());
+            }
             built.push(tag(node, &leaf.pointer));
             kids.entry(stack.last().map(|(_, id)| *id))
                 .or_default()
