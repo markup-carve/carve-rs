@@ -20,6 +20,7 @@ struct CodeRepair {
     file: Option<String>,
     force_flatten: bool,
     structural_loss: bool,
+    has_comment: bool,
 }
 
 impl CodeRepair {
@@ -140,6 +141,7 @@ impl<F: Fn(&str, &str) -> Option<String>> RepairCollector<'_, F> {
                 path: path.to_string(),
                 readback_path,
                 kept: vec![false; lines.len() - 1],
+                has_comment: lines.iter().skip(1).any(|line| comment_line(line)),
                 lines,
                 loss,
                 range: code
@@ -241,8 +243,8 @@ const INITIAL_RESTORE_GROUPS: usize = 32;
 
 // C2-W-016: a comment-only continuation always interrupts a code span.
 // Keep it out of the batch so it cannot invalidate unrelated safe breaks.
-fn likely_continuation(line: &str) -> bool {
-    !line.trim_start_matches([' ', '\t']).starts_with("%%") && !looks_like_ordered_marker(line)
+fn comment_line(line: &str) -> bool {
+    line.trim_start_matches([' ', '\t']).starts_with("%%")
 }
 
 fn looks_like_ordered_marker(line: &str) -> bool {
@@ -258,6 +260,7 @@ fn looks_like_ordered_marker(line: &str) -> bool {
 
 fn one_structural_marker(repair: &CodeRepair) -> bool {
     repair.structural_loss
+        && !repair.has_comment
         && repair
             .lines
             .iter()
@@ -376,12 +379,19 @@ impl<F: Fn(&Tree) -> Result<WriterResult, Error>> CodeRestorer<'_, F> {
             }
             let mut start = None;
             for at in 0..repair.kept.len() {
-                let skipped = padded_backtick_before_marker(repair, at);
+                let skipped = padded_backtick_before_marker(repair, at)
+                    || repair
+                        .lines
+                        .get(at + 1)
+                        .is_some_and(|line| comment_line(line));
                 let likely = repair
                     .lines
                     .get(at + 1)
-                    .is_some_and(|line| likely_continuation(line));
-                if !skipped && likely == likely_safe {
+                    .is_some_and(|line| !looks_like_ordered_marker(line));
+                if !skipped
+                    && !repair.kept.get(at).copied().unwrap_or(false)
+                    && likely == likely_safe
+                {
                     start.get_or_insert(at);
                 } else if let Some(begin) = start.take() {
                     groups.push_back((index, begin, at));
@@ -402,10 +412,9 @@ impl<F: Fn(&Tree) -> Result<WriterResult, Error>> CodeRestorer<'_, F> {
             }
             let mut changed = false;
             for at in 0..repair.kept.len() {
-                if repair
-                    .lines
-                    .get(at + 1)
-                    .is_some_and(|line| likely_continuation(line))
+                if repair.lines.get(at + 1).is_some_and(|line| {
+                    !comment_line(line) && (repair.has_comment || !looks_like_ordered_marker(line))
+                }) && !padded_backtick_before_marker(repair, at)
                     && let Some(flag) = repair.kept.get_mut(at)
                 {
                     *flag = true;
@@ -471,7 +480,7 @@ impl<F: Fn(&Tree) -> Result<WriterResult, Error>> CodeRestorer<'_, F> {
             .iter()
             .map(|repair| repair.kept.len())
             .sum::<usize>();
-        if breaks <= MAX_RESTORE_PROBES {
+        if breaks <= MAX_RESTORE_PROBES && !self.repairs.iter().any(|repair| repair.has_comment) {
             let batch = breaks.div_ceil(INITIAL_RESTORE_GROUPS).max(1);
             let mut pending = self.groups(batch);
             while let Some((index, start, end)) = pending.pop_back() {
@@ -487,17 +496,18 @@ impl<F: Fn(&Tree) -> Result<WriterResult, Error>> CodeRestorer<'_, F> {
     }
 
     fn finish(mut self, tree: &Tree) -> WriterResult {
+        let mut reported: HashSet<String> = self
+            .current
+            .diagnostics
+            .iter()
+            .filter_map(|entry| entry.path.clone())
+            .collect();
         for repair in self.repairs.drain(..) {
             if repair.value() == repair.original() {
                 continue;
             }
             let path = format!("{}/value", repair.path);
-            if self
-                .current
-                .diagnostics
-                .iter()
-                .any(|entry| entry.path.as_deref() == Some(path.as_str()))
-            {
+            if !reported.insert(path.clone()) {
                 continue;
             }
             let mut loss = repair.loss;

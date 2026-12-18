@@ -726,6 +726,9 @@ pub(crate) fn finish<'a>(
     tree: V<'a>,
     count: &dyn Fn(&str) -> usize,
 ) -> Vec<Entry> {
+    if assessed.is_empty() {
+        return Vec::new();
+    }
     let quick =
         diagnostics.is_empty() && assessed.iter().all(|a| direct(a.kind) && !a.synthetic_lost);
     if !quick {

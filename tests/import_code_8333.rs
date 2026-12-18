@@ -42,3 +42,23 @@ fn djot_uses_the_same_code_repair_before_assessment() -> Result<(), Box<dyn std:
     );
     Ok(())
 }
+
+#[test]
+fn comment_breaks_leave_readable_ordered_markers_intact() -> Result<(), Box<dyn std::error::Error>>
+{
+    let html = "<p><code>a\n1. y\n%% bad</code></p>".repeat(70);
+    let imported = import_document(&html, HtmlImportOptions::default())?;
+    assert_eq!(imported.source.matches("`a\n1. y %% bad`").count(), 70);
+    assert_eq!(imported.diagnostics.len(), 70);
+    Ok(())
+}
+
+#[test]
+fn comment_runs_leave_a_readable_prefix_intact() -> Result<(), Box<dyn std::error::Error>> {
+    for count in [43, 64, 128] {
+        let html = format!("<p><code>a\nsafe{}</code></p>", "\n%% bad".repeat(count));
+        let imported = import_document(&html, HtmlImportOptions::default())?;
+        assert!(imported.source.starts_with("`a\nsafe %% bad"));
+    }
+    Ok(())
+}
