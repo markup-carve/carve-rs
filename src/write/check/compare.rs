@@ -540,19 +540,28 @@ fn locate_stanza_losses(c: &mut Check<'_>, owner: N<'_>, start: usize) {
     if kind(owner) != NodeKind::Line {
         return;
     }
-    for at in start..c.losses.len() {
-        let (node, field) = &c.losses[at];
+    let mut additional = Vec::new();
+    for (node, field) in c.losses.iter_mut().skip(start) {
         if field.is_some() || children(*node).is_empty() {
             continue;
         }
-        let mut nested = Vec::new();
-        descendants(*node, &mut nested);
-        let mut spans = nested.into_iter().filter(|n| {
-            matches!(kind(*n), NodeKind::Math | NodeKind::Code) && text(*n).contains('\n')
-        });
-        if let Some(first) = spans.next() {
-            c.losses[at] = (first, None);
-            c.losses.extend(spans.map(|n| (n, None)));
+        let mut spans = Vec::new();
+        interrupted_spans(*node, &mut spans);
+        if let Some((&first, rest)) = spans.split_first() {
+            *node = first;
+            additional.extend(rest.iter().map(|&n| (n, None)));
+        }
+    }
+    c.losses.extend(additional);
+}
+
+// Only inline children are part of the line, not metadata or image descriptions.
+fn interrupted_spans<'t>(parent: N<'t>, spans: &mut Vec<N<'t>>) {
+    for child in children(parent) {
+        if matches!(kind(child), NodeKind::Math | NodeKind::Code) && text(child).contains('\n') {
+            spans.push(child);
+        } else if !children(child).is_empty() {
+            interrupted_spans(child, spans);
         }
     }
 }
