@@ -216,3 +216,97 @@ fn shared_edits_across_rewrapping_do_not_duplicate_text() {
     );
     assert_eq!(repo.read(), "hello\nworld!");
 }
+
+#[test]
+fn competing_replacements() {
+    let r = Repo::new();
+    for (base, ours, theirs) in [
+        ("one\ntwo\n", "one\n", "one\nred *bold*\n"),
+        ("one\ntwo\n", "one\nred *bold*\n", "one\n"),
+        (
+            "one *x* two\nthree\n",
+            "one *x* [two](a)\nthree\n",
+            "one\n*three*\n",
+        ),
+        (
+            "one *x* two\nthree\n",
+            "one\n*three*\n",
+            "one *x* [two](a)\nthree\n",
+        ),
+        ("one two\n", "one\nred\n", "one\nblue\n"),
+        ("one\ntwo\n", "one\n[two](a)\n", "one\n[two](b)\n"),
+        ("one two\n", "one red\n", "one\n[two](b)\n"),
+        ("> one\n> two\n", "> one\n> *red*\n", "> one\n> /blue/\n"),
+    ] {
+        r.save("base", base);
+        r.save(FILE, ours);
+        r.save("other", theirs);
+        r.run(CLI, &["git", "merge", "base", FILE, "other"], 1);
+        assert_eq!(r.read(), ours);
+        r.run(
+            CLI,
+            &["git", "merge", "--markers", "base", FILE, "other"],
+            1,
+        );
+        assert_eq!(
+            r.read(),
+            format!("<<<<<<< ours\n{ours}=======\n{theirs}>>>>>>> theirs\n")
+        );
+    }
+}
+
+#[test]
+fn independent_edits() {
+    let r = Repo::new();
+    for (base, ours, theirs, expected) in [
+        (
+            "a\nb *x y*\n",
+            "A\nb *x\ny*\n",
+            "a\nB *x [y](url)*\n",
+            "A\nB *x [y](url)*\n",
+        ),
+        (
+            "a\nb *x\ny*\n",
+            "A\nb *x y*\n",
+            "a\nB *x\n[y](url)*\n",
+            "A\nB *x\n[y](url)*\n",
+        ),
+        (
+            "a\nb\nc\n\none two\n",
+            "A\nb\nc\n\none\ntwo\n",
+            "a\nb\nC\n\none three\n",
+            "A\nb\nC\n\none three\n",
+        ),
+        ("a\nb\nc\n", "A\nb\nc\n", "a\nb\n", "A\nb\n"),
+        ("a\nb\n", "a\n", "A\nb\n", "A\n"),
+        ("a\nb\n", "ab\n", "a\nB\n", "aB\n"),
+        (
+            "a\nb *x* c d\n",
+            "A b *x* c\nd\n",
+            "a\nb *x* c d more\n",
+            "A b *x* c d more\n",
+        ),
+        (
+            "a\nb *x\ny*\n",
+            "A\nb *X\ny*\n",
+            "a\nB *x\nY*\n",
+            "A\nB *X\nY*\n",
+        ),
+        (
+            "one\ntwo\n",
+            "ONE\ntwo\n",
+            "one\n[two](b)\n",
+            "ONE\n[two](b)\n",
+        ),
+    ] {
+        r.save("base", base);
+        r.save(FILE, ours);
+        r.save("other", theirs);
+        r.run(
+            CLI,
+            &["git", "merge", "--markers", "base", FILE, "other"],
+            0,
+        );
+        assert_eq!(r.read(), expected);
+    }
+}
