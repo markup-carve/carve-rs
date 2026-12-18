@@ -1,12 +1,14 @@
 use super::Value;
 
-pub(super) fn plain_inline(nodes: &[Value]) -> Option<String> {
+use crate::{ast::NodeKind, view::JsonTree};
+
+pub(super) fn plain_inline<T: JsonTree>(nodes: &[T]) -> Option<String> {
     let mut text = String::new();
     for node in nodes {
-        let fields = node.as_object()?;
-        match fields.get("type")?.as_str()? {
-            "text" if fields.len() == 2 => text.push_str(fields.get("value")?.as_str()?),
-            "soft_break" if fields.len() == 1 => text.push('\n'),
+        let fields = node.entries()?.count();
+        match super::anchors::kind(node) {
+            NodeKind::Text if fields == 2 => text.push_str(node.field("value")?.string()?),
+            NodeKind::SoftBreak if fields == 1 => text.push('\n'),
             _ => return None,
         }
     }

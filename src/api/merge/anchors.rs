@@ -2,14 +2,13 @@
 //! not by path, since matching can move the enclosing block. Both immutable
 //! documents outlive the index and no pointer is dereferenced.
 use super::{MergeConflict, Merger, SequencePlan, Value, matcher::SiblingLists};
-use crate::ast::NodeKind;
+use crate::{ast::NodeKind, view::JsonTree};
 use std::collections::HashMap;
 
-#[derive(Default)]
-pub(super) struct Anchors<'a> {
-    originals: HashMap<usize, &'a [Value]>,
-    children: HashMap<usize, &'a Value>,
-    decisions: HashMap<[usize; 3], Decision<Value>>,
+pub(super) struct Anchors<'a, T> {
+    originals: HashMap<usize, &'a [T]>,
+    children: HashMap<usize, &'a T>,
+    decisions: HashMap<[usize; 3], Decision<T>>,
 }
 
 enum Decision<T> {
@@ -49,64 +48,63 @@ fn key<T>(items: &[T]) -> usize {
     items.as_ptr().addr()
 }
 
-fn kind(node: &Value) -> NodeKind {
-    NodeKind::from_name(node.get("type").and_then(Value::as_str).unwrap_or_default())
+pub(super) fn kind<T: JsonTree>(node: &T) -> NodeKind {
+    NodeKind::from_name(node.field("type").and_then(T::string).unwrap_or_default())
 }
 
-fn container(node: &Value) -> bool {
+fn container<T: JsonTree>(node: &T) -> bool {
     !matches!(kind(node), NodeKind::Text | NodeKind::SoftBreak)
 }
 
-impl<'a> Anchors<'a> {
-    pub(super) fn new(trees: [&'a Value; 3], originals: &'a [Value; 3]) -> Self {
-        let mut index = Self::default();
+impl<'a, T: JsonTree> Anchors<'a, T> {
+    pub(super) fn new(trees: [&'a T; 3], originals: &'a [T; 3]) -> Self {
+        let mut index = Self {
+            originals: HashMap::new(),
+            children: HashMap::new(),
+            decisions: HashMap::new(),
+        };
         for (tree, original) in trees.into_iter().zip(originals) {
             index.visit(tree, original);
         }
         index
     }
 
-    fn visit(&mut self, tree: &'a Value, original: &'a Value) {
-        match (tree, original) {
-            (Value::Object(a), Value::Object(b)) => {
-                for (field, child) in a {
-                    if let Some(other) = b.get(field) {
-                        self.visit(child, other);
-                    }
+    fn visit(&mut self, tree: &'a T, original: &'a T) {
+        if let Some(fields) = tree.entries() {
+            for (field, child) in fields {
+                if let Some(other) = original.field(field) {
+                    self.visit(child, other);
                 }
             }
-            (Value::Array(a), Value::Array(b)) => {
-                let wrapped =
-                    a.len() != b.len() && b.iter().any(|n| kind(n) == NodeKind::SoftBreak);
+        } else if let (Some(a), Some(b)) = (tree.items(), original.items()) {
+            let wrapped = a.len() != b.len() && b.iter().any(|n| kind(n) == NodeKind::SoftBreak);
+            if wrapped {
+                self.originals.insert(key(a), b);
+            }
+            // Folding consumes only text and soft breaks.
+            for (left, right) in a
+                .iter()
+                .filter(|&node| container(node))
+                .zip(b.iter().filter(|&node| container(node)))
+            {
                 if wrapped {
-                    self.originals.insert(key(a), b);
+                    self.children.insert(std::ptr::from_ref(right).addr(), left);
                 }
-                // Folding consumes only text and soft breaks.
-                for (left, right) in a
-                    .iter()
-                    .filter(|node| container(node))
-                    .zip(b.iter().filter(|node| container(node)))
-                {
-                    if wrapped {
-                        self.children.insert(std::ptr::from_ref(right).addr(), left);
-                    }
-                    self.visit(left, right);
-                }
+                self.visit(left, right);
             }
-            _ => {}
         }
     }
 
     // A retry unfolds only its own level. Restore each child's folded
     // subtree before equality checks or recursion into its own sequences.
-    pub(super) fn child(&self, node: &'a Value) -> &'a Value {
+    pub(super) fn child(&self, node: &'a T) -> &'a T {
         self.children
             .get(&std::ptr::from_ref(node).addr())
             .copied()
             .unwrap_or(node)
     }
 
-    fn original(&self, lists: SiblingLists<'a>) -> Option<SiblingLists<'a>> {
+    fn original(&self, lists: [&'a [T]; 3]) -> Option<[&'a [T]; 3]> {
         let [base, ours, theirs] = lists;
         let lookup = |list| self.originals.get(&key(list)).copied();
         Some([
@@ -120,19 +118,17 @@ impl<'a> Anchors<'a> {
 impl Merger<'_> {
     pub(super) fn sequence(&mut self, lists: SiblingLists<'_>, path: &str) -> Value {
         let Some(index) = &self.anchors else {
-            let [base, ours, theirs] = lists;
-            return self.array(base, ours, theirs, path);
+            return self.array(lists, path);
         };
-        let [base, ours, theirs] = lists;
         let Some(original) = index.original(lists) else {
-            return self.array(base, ours, theirs, path);
+            return self.array(lists, path);
         };
         let id = lists.map(key);
         if let Some(prior) = index.decisions.get(&id) {
             return Value::Array(prior.replay(&mut self.conflicts, path));
         }
         let start = self.conflicts.len();
-        let folded = self.array(base, ours, theirs, path);
+        let folded = self.array(lists, path);
         let result = if self.conflicts.len() == start {
             folded
         } else {
@@ -157,9 +153,11 @@ impl Merger<'_> {
         let left = bridge(base, ours);
         let right = bridge(base, theirs);
         let result = self.array(
-            base,
-            left.as_deref().unwrap_or(ours),
-            right.as_deref().unwrap_or(theirs),
+            [
+                base,
+                left.as_deref().unwrap_or(ours),
+                right.as_deref().unwrap_or(theirs),
+            ],
             path,
         );
         if self.conflicts.len() != prior {
@@ -184,7 +182,7 @@ impl Merger<'_> {
 }
 
 // Removing the breaks without adding spaces preserves each text anchor.
-fn bridge(base: &[Value], side: &[Value]) -> Option<Vec<Value>> {
+fn bridge<T: JsonTree + Clone>(base: &[T], side: &[T]) -> Option<Vec<T>> {
     let [joined] = side else { return None };
     let text = super::plain_inline(base)?;
     if !text.contains('\n')
@@ -195,7 +193,7 @@ fn bridge(base: &[Value], side: &[Value]) -> Option<Vec<Value>> {
     }
     Some(
         base.iter()
-            .filter(|n| kind(n) == NodeKind::Text)
+            .filter(|&n| kind(n) == NodeKind::Text)
             .cloned()
             .collect(),
     )

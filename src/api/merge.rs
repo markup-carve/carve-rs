@@ -9,8 +9,8 @@ mod inline;
 use inline::{inline_nodes, merge_inline_text, plain_inline};
 mod matcher;
 use matcher::{
-    ambiguous_duplicates, cross_gap_collision, displaced_gaps, duplicate_identity, insertion_gaps,
-    mapping, monotone, moved_members, sequence,
+    SiblingLists, ambiguous_duplicates, cross_gap_collision, displaced_gaps, duplicate_identity,
+    insertion_gaps, mapping, monotone, moved_members, sequence,
 };
 
 /// A structural reason that prevents a safe automatic merge.
@@ -355,7 +355,7 @@ fn surviving_node_path(base: &Value, side: &Value, base_path: &str) -> Option<St
 
 #[derive(Default)]
 struct Merger<'a> {
-    anchors: Option<anchors::Anchors<'a>>,
+    anchors: Option<anchors::Anchors<'a, Value>>,
     conflicts: Vec<MergeConflict>,
 }
 
@@ -403,7 +403,7 @@ impl Merger<'_> {
             (Value::Object(b), Value::Object(o), Value::Object(t))
                 if b.get("type") == o.get("type") && b.get("type") == t.get("type") =>
             {
-                Some(self.object(b, o, t, path))
+                Some(self.object([b, o, t], path))
             }
             (Value::Array(b), Value::Array(o), Value::Array(t)) => {
                 Some(self.sequence([b, o, t], path))
@@ -417,9 +417,7 @@ impl Merger<'_> {
 
     fn object(
         &mut self,
-        base: &serde_json::Map<String, Value>,
-        ours: &serde_json::Map<String, Value>,
-        theirs: &serde_json::Map<String, Value>,
+        [base, ours, theirs]: [&serde_json::Map<String, Value>; 3],
         path: &str,
     ) -> Value {
         let keys: BTreeSet<_> = base
@@ -441,7 +439,7 @@ impl Merger<'_> {
         Value::Object(merged)
     }
 
-    fn array(&mut self, base: &[Value], ours: &[Value], theirs: &[Value], path: &str) -> Value {
+    fn array(&mut self, [base, ours, theirs]: SiblingLists<'_>, path: &str) -> Value {
         if self.anchors.is_none()
             && (base.len() != ours.len() || base.len() != theirs.len())
             && let (Some(base), Some(ours), Some(theirs)) =
@@ -453,7 +451,7 @@ impl Merger<'_> {
             self.conflict(path, MergeConflictReason::ConcurrentSequenceEdit, None);
             return Value::Array(Vec::new());
         }
-        let plan = SequencePlan::new(base, ours, theirs);
+        let plan = SequencePlan::new([base, ours, theirs]);
         if let Some((gaps, reason)) = plan.conflict(self.anchors.is_some()) {
             for gap in gaps {
                 let at = gap.map_or_else(|| path.to_string(), |gap| format!("{path}/{gap}"));
@@ -486,7 +484,7 @@ struct SequencePlan<'a> {
 }
 
 impl<'a> SequencePlan<'a> {
-    fn new(base: &'a [Value], ours: &'a [Value], theirs: &'a [Value]) -> Self {
+    fn new([base, ours, theirs]: SiblingLists<'a>) -> Self {
         let ours_matching = mapping(base, ours);
         let theirs_matching = mapping(base, theirs);
         let ambiguous_match = ours_matching.ambiguous_at.or(theirs_matching.ambiguous_at);
@@ -673,8 +671,16 @@ impl<'a> SequencePlan<'a> {
     }
 
     fn add_gap(&self, result: &mut Vec<Value>, gap: usize, merger: &mut Merger, path: &str) {
-        let ours: &[Value] = self.ours_gaps.get(gap).map_or(&[], Vec::as_slice);
-        let theirs: &[Value] = self.theirs_gaps.get(gap).map_or(&[], Vec::as_slice);
+        let ours = self
+            .ours_gaps
+            .get(gap)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let theirs = self
+            .theirs_gaps
+            .get(gap)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
         if ours == theirs {
             result.extend_from_slice(ours);
             return;
