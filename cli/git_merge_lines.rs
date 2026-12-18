@@ -29,6 +29,19 @@ fn both_orders() {
             Some("= New title"),
         ),
         ("one\ntwo", "one", "one\nred *bold*", None),
+        ("a\nb", "A\\\nb", "a\\\nB", Some("A\\\nB")),
+        (
+            "a\nb *x\ny* c d",
+            "A\nb *x\ny* c\nd",
+            "a\nB *x Y* c d",
+            Some("A\nB *x Y* c d"),
+        ),
+        (
+            "one\ntwo",
+            "one [two](a)",
+            "one [two](a) and more",
+            Some("one [two](a) and more"),
+        ),
         (
             "see one\ntwo",
             "see [one](a)\ntwo",
@@ -100,6 +113,24 @@ fn seeded_triples() {
 fn deleted_siblings_are_not_additions() {
     for (base, left, right) in [
         ("one\ntwo", "one *new*", "one *new*\nTWO"),
+        ("one\ntwo", "one *new*", "one *new* TWO"),
+        ("one\ntwo", "one", "one red *bold*"),
+        ("one\ntwo", "one", "one red"),
+        (
+            "one two three",
+            "[one](a) [three](b)",
+            "[one](a) *two* [three](b)",
+        ),
+        (
+            "one two three",
+            "one [two](a)",
+            "one [two](a) three and more",
+        ),
+        (
+            "one two *x* hello",
+            "one [two](a) *x* hi[more](url)",
+            "one [two](a) *x* hello[more](url)",
+        ),
         (
             "= Title\n\nBody",
             "= New title",

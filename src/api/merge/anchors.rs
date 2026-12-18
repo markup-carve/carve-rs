@@ -106,6 +106,28 @@ impl<'a, T: JsonTree> Anchors<'a, T> {
             .unwrap_or(node)
     }
 
+    // Alignment changes only plain runs. Rebind the temporary copies of
+    // containers to their original folded children for the duration of a retry.
+    fn bind(&mut self, source: &[T], aligned: Option<&[T]>, bound: &mut Vec<usize>) {
+        let Some(items) = aligned else { return };
+        let containers = |node: &&T| container(*node);
+        for (original, copy) in source
+            .iter()
+            .filter(containers)
+            .zip(items.iter().filter(containers))
+        {
+            if let Some(child) = self
+                .children
+                .get(&std::ptr::from_ref(original).addr())
+                .copied()
+            {
+                let address = std::ptr::from_ref(copy).addr();
+                self.children.insert(address, child);
+                bound.push(address);
+            }
+        }
+    }
+
     pub(super) fn wrapped(&self, list: &[T]) -> bool {
         self.originals.contains_key(&key(list))
     }
@@ -155,10 +177,21 @@ impl Merger<'_> {
         path: &str,
         start: usize,
     ) -> Option<Value> {
+        if !ours
+            .iter()
+            .chain(theirs)
+            .any(|node| matches!(kind(node), NodeKind::SoftBreak | NodeKind::HardBreak))
+        {
+            return None;
+        }
         let prior = self.conflicts.len();
         let runs = LineRuns::new(base);
         let left = bridge(base, ours).or_else(|| runs.align(ours));
         let right = bridge(base, theirs).or_else(|| runs.align(theirs));
+        let mut bound = Vec::new();
+        let index = self.anchors.as_mut()?;
+        index.bind(ours, left.as_deref(), &mut bound);
+        index.bind(theirs, right.as_deref(), &mut bound);
         let result = self.array(
             [
                 base,
@@ -167,6 +200,10 @@ impl Merger<'_> {
             ],
             path,
         );
+        let index = self.anchors.as_mut()?;
+        for address in bound {
+            index.children.remove(&address);
+        }
         if self.conflicts.len() != prior {
             // Keep the driver's precise line diagnostic when unfolding a
             // scalar conflict exposes a deletion against an edited line.
@@ -279,7 +316,7 @@ pub(super) fn common_deletion<T: JsonTree + PartialEq>(
     exact: &super::matcher::Matching,
     other: &mut super::matcher::Matching,
 ) {
-    if other.ambiguous_at.is_none() || exact.ambiguous_at.is_some() {
+    if other.ambiguous_at.is_empty() || !exact.ambiguous_at.is_empty() {
         return;
     }
     let mut counts = HashMap::new();
@@ -305,13 +342,45 @@ pub(super) fn common_deletion<T: JsonTree + PartialEq>(
     }
     if next == kept.len() {
         other.map.clone_from(&exact.map);
-        other.ambiguous_at = None;
+        other.ambiguous_at.clear();
     }
+}
+
+// A folded replacement must account for the complete base run.
+fn visible_text<T: JsonTree>(items: &[T]) -> String {
+    let mut text = String::new();
+    for item in items {
+        match kind(item) {
+            NodeKind::Text => {
+                text.push_str(item.field("value").and_then(T::string).unwrap_or_default());
+            }
+            NodeKind::SoftBreak => text.push(' '),
+            _ => {
+                if let Some(children) = item.field("children").and_then(T::items) {
+                    text.push_str(&visible_text(children));
+                }
+            }
+        }
+    }
+    text
 }
 
 fn possible_deletion<T: JsonTree>(node: &T, text: &str, wrapped: bool) -> bool {
     (wrapped && kind(node) == NodeKind::SoftBreak)
         || word(node).is_some_and(|s| !s.trim().is_empty() && text.contains(s.trim()))
+}
+
+fn covers_run(text: &str, visible: &str, wrapped: bool) -> bool {
+    if visible == text {
+        return true;
+    }
+    // A subsequence of the original words may have lost an interior word,
+    // even when the longer side wrapped that word in markup.
+    let mut words = text.split_whitespace();
+    !wrapped
+        && !visible
+            .split_whitespace()
+            .all(|word| words.any(|w| w == word))
 }
 
 impl SequencePlan<'_> {
@@ -331,6 +400,9 @@ impl SequencePlan<'_> {
             return false;
         };
         if self.ours_map.get(at + 1) == Some(&None) || self.theirs_map.get(at + 1) == Some(&None) {
+            return false;
+        }
+        if !covers_run(text, &visible_text(short), self.wrapped) {
             return false;
         }
         // A surviving piece of the base may be a deletion on the shorter side.

@@ -485,7 +485,7 @@ struct SequencePlan<'a> {
     theirs_moved: Vec<bool>,
     order: Vec<usize>,
     incompatible_moves: bool,
-    ambiguous_match: Option<usize>,
+    ambiguous_matches: Vec<usize>,
 }
 
 impl<'a> SequencePlan<'a> {
@@ -496,7 +496,8 @@ impl<'a> SequencePlan<'a> {
             anchors::common_deletion(base, ours, theirs, &ours_matching, &mut theirs_matching);
             anchors::common_deletion(base, theirs, ours, &theirs_matching, &mut ours_matching);
         }
-        let ambiguous_match = ours_matching.ambiguous_at.or(theirs_matching.ambiguous_at);
+        let mut ambiguous_matches = ours_matching.ambiguous_at;
+        ambiguous_matches.extend(theirs_matching.ambiguous_at);
         let ours_map = ours_matching.map;
         let theirs_map = theirs_matching.map;
         let ours_gaps = insertion_gaps(ours, &ours_map, base.len());
@@ -528,7 +529,7 @@ impl<'a> SequencePlan<'a> {
             theirs_moved,
             order,
             incompatible_moves,
-            ambiguous_match,
+            ambiguous_matches,
         }
     }
 
@@ -544,8 +545,11 @@ impl<'a> SequencePlan<'a> {
         if structural && let Some((index, reason)) = self.overlap() {
             return Some((vec![Some(index)], reason));
         }
-        if let Some(index) = self.ambiguous_match
-            && !(structural && self.shared_replacement(index))
+        if let Some(index) = self
+            .ambiguous_matches
+            .iter()
+            .copied()
+            .find(|&at| !structural || !self.shared_replacement(at))
         {
             return Some((
                 vec![Some(index)],

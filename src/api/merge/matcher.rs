@@ -59,7 +59,7 @@ pub(super) fn mapping(base: &[Value], side: &[Value]) -> Matching {
     let mut matcher = Matcher {
         matched: vec![None; base.len()],
         used: vec![false; side.len()],
-        ambiguous_at: None,
+        ambiguous_at: Vec::new(),
     };
     let by_id: HashMap<_, _> = side
         .iter()
@@ -94,13 +94,13 @@ pub(super) fn mapping(base: &[Value], side: &[Value]) -> Matching {
 
 pub(super) struct Matching {
     pub(super) map: Vec<Option<usize>>,
-    pub(super) ambiguous_at: Option<usize>,
+    pub(super) ambiguous_at: Vec<usize>,
 }
 
 struct Matcher {
     matched: Vec<Option<usize>>,
     used: Vec<bool>,
-    ambiguous_at: Option<usize>,
+    ambiguous_at: Vec<usize>,
 }
 
 impl Matcher {
@@ -137,7 +137,7 @@ impl Matcher {
                     self.pair(base_start + offset, side_start + offset);
                 }
             } else if base_end > base_start && side_end > side_start {
-                self.ambiguous_at.get_or_insert(base_start);
+                self.ambiguous_at.push(base_start);
             }
             base_start = base_end + 1;
             side_start = side_end + 1;
