@@ -341,10 +341,7 @@ impl super::Carve {
         )
     }
 
-    fn write_import(
-        &self,
-        imported: &mut Built,
-    ) -> Result<(super::WriterResult, crate::write::JsonFacts, Option<Tree>), Error> {
+    fn write_import(&self, imported: &mut Built) -> (super::WriterResult, crate::write::JsonFacts) {
         // The importer already owns the checked JSON value. The writer reads it
         // directly; the public tree builds its wire form only when requested.
         let settings = crate::write::Settings {
@@ -360,71 +357,94 @@ impl super::Carve {
         let facts = imported
             .facts
             .unwrap_or_else(|| crate::write::JsonFacts::of_imported(&imported.tree));
-        let (output, diagnostics) = crate::write::write_imported(&imported.tree, &settings, facts);
-        let mut written = super::WriterResult {
+        let (output, writer_losses) =
+            crate::write::write_imported(&imported.tree, &settings, facts);
+        let written = super::WriterResult {
             output,
-            diagnostics,
+            diagnostics: writer_losses,
         };
-        // C2-W-016: the import fast path shares the supplied-tree writer's
-        // read-back repair. Keep the imported values intact for assessments.
-        let mut decoded = None;
-        if !written.diagnostics.is_empty() && facts.has_code() {
-            let tree = decode_import(imported.tree.clone(), imported.from)?;
-            let mut options = super::WriteOptions::default();
-            if self.standard.tabs {
-                options
-                    .extensions
-                    .push(super::StandardExtension::Tabs.into());
+        (written, facts)
+    }
+
+    fn import_result(
+        &self,
+        mut imported: Built,
+        assessed: Vec<super::hub::assess::Assessed>,
+        djot: bool,
+    ) -> Result<Imported, Error> {
+        let (mut written, facts) = self.write_import(&mut imported);
+        let mut diagnostics = imported.diagnostics;
+        // Destination and key assessments need the compact tree. HTML and
+        // BBCode can move it directly into the public tree before code repair.
+        let mut entries = Vec::new();
+        if djot || !assessed.is_empty() {
+            diagnostics.append(&mut written.diagnostics);
+            if djot {
+                let key_losses = djot_keys::missing(&imported.tree, &written.output, &diagnostics);
+                diagnostics.extend(key_losses);
             }
-            written = super::CarveWriter::repair_code(&tree, &options, written);
-            decoded = Some(tree);
+            if !assessed.is_empty() {
+                let counts = |kind: &str| facts.nodes(kind).unwrap_or(0);
+                entries =
+                    super::hub::assess::finish(assessed, &diagnostics, &imported.tree, &counts);
+            }
         }
-        Ok((written, facts, decoded))
+        let tree = decode_import(imported.tree, imported.from)?;
+        if !written.diagnostics.is_empty() && facts.has_code() {
+            written = self.repair_imported_code(&tree, written);
+        }
+        diagnostics.extend(written.diagnostics);
+        entries.append(&mut diagnostics);
+        Ok(Imported {
+            tree,
+            source: written.output,
+            diagnostics: entries,
+            suppressed_diagnostics: 0,
+        })
+    }
+
+    fn repair_imported_code(
+        &self,
+        tree: &Tree,
+        written: super::WriterResult,
+    ) -> super::WriterResult {
+        let mut options = super::WriteOptions::default();
+        if self.standard.tabs {
+            options
+                .extensions
+                .push(super::StandardExtension::Tabs.into());
+        }
+        super::CarveWriter::repair_code(tree, &options, written)
     }
 
     fn finish_import(
         &self,
-        mut imported: Built,
+        imported: Built,
         opts: &ImportOptions,
         limits: &LossOptions,
         assessed: Vec<super::hub::assess::Assessed>,
         djot: bool,
     ) -> Result<Imported, Error> {
-        let (written, facts, decoded) = self.write_import(&mut imported)?;
-        let source = written.output;
-        let allowed = |e: &Entry| {
-            e.channel == "render-loss"
-                && limits
+        let from = imported.from;
+        let Imported {
+            tree,
+            source,
+            mut diagnostics,
+            ..
+        } = self.import_result(imported, assessed, djot)?;
+        // An allowed loss still lowers the fidelity of its construct (carve#7059).
+        diagnostics.retain(|e| {
+            e.channel != "render-loss"
+                || !limits
                     .allow_losses
                     .iter()
                     .any(|code| code.as_str() == e.code.as_str())
-        };
-        let mut diagnostics = imported.diagnostics;
-        diagnostics.extend(written.diagnostics);
-        if djot {
-            let key_losses = djot_keys::missing(&imported.tree, &source, &diagnostics);
-            diagnostics.extend(key_losses);
-        }
-        // carve#7059: the construct assessments come first, the losses after them. An allowed
-        // loss still lowers the fidelity of its construct, as in carve-js.
-        let mut entries = if assessed.is_empty() {
-            Vec::new()
-        } else {
-            let counts = |kind: &str| facts.nodes(kind).unwrap_or(0);
-            super::hub::assess::finish(assessed, &diagnostics, &imported.tree, &counts)
-        };
-        diagnostics.retain(|e| !allowed(e));
-        entries.append(&mut diagnostics);
-        let mut diagnostics = entries;
-        let tree = match decoded {
-            Some(tree) => tree,
-            None => decode_import(imported.tree, imported.from)?,
-        };
+        });
         // C2-M-082, C2-T-079: only an HTML or BBCode import refuses; the other formats mark each loss an error, as
         // carve-js does.
         if opts.strict_losses {
             if matches!(
-                imported.from,
+                from,
                 super::ImportFormat::Html | super::ImportFormat::Bbcode
             ) {
                 let lost = losses(&diagnostics);

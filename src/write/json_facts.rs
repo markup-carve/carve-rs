@@ -162,7 +162,9 @@ impl JsonFacts {
     }
 
     pub(crate) fn has_code(&self) -> bool {
-        counted_at(NodeKind::Code).is_some_and(|at| self.nodes[at] != 0)
+        counted_at(NodeKind::Code)
+            .and_then(|at| self.nodes.get(at))
+            .is_some_and(|&n| n != 0)
     }
 
     /// The checks on one object, its type returned. Only the keys its type needs are looked up: each key
