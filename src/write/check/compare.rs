@@ -3,7 +3,7 @@
 use super::super::inline::{IN_CELL, write_inlines};
 use super::super::node::{
     N, caption, children, descendants, has, id, is_break, is_inline_parent, pos_field, same_type,
-    text, title,
+    text, title, written_inlines,
 };
 use super::super::state::Writer;
 use super::{
@@ -542,7 +542,7 @@ fn locate_stanza_losses(c: &mut Check<'_>, owner: N<'_>, start: usize) {
     }
     let mut additional = Vec::new();
     for (node, field) in c.losses.iter_mut().skip(start) {
-        if field.is_some() || children(*node).is_empty() {
+        if field.is_some() {
             continue;
         }
         let mut spans = Vec::new();
@@ -557,10 +557,14 @@ fn locate_stanza_losses(c: &mut Check<'_>, owner: N<'_>, start: usize) {
 
 // Only inline children are part of the line, not metadata or image descriptions.
 fn interrupted_spans<'t>(parent: N<'t>, spans: &mut Vec<N<'t>>) {
-    for child in children(parent) {
-        if matches!(kind(child), NodeKind::Math | NodeKind::Code) && text(child).contains('\n') {
+    for child in written_inlines(parent) {
+        if matches!(
+            kind(child),
+            NodeKind::Math | NodeKind::Code | NodeKind::RawInline | NodeKind::LiteralInline
+        ) && text(child).contains('\n')
+        {
             spans.push(child);
-        } else if !children(child).is_empty() {
+        } else if kind(child) == NodeKind::Ruby || !children(child).is_empty() {
             interrupted_spans(child, spans);
         }
     }
