@@ -327,3 +327,7 @@ fn write_merged(ours: &Path, our_tree: &Tree, tree: &Tree) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "git_merge_lines.rs"]
+mod merge_lines;

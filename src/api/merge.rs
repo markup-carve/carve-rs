@@ -451,7 +451,11 @@ impl Merger<'_> {
             self.conflict(path, MergeConflictReason::ConcurrentSequenceEdit, None);
             return Value::Array(Vec::new());
         }
-        let plan = SequencePlan::new([base, ours, theirs]);
+        let wrapped = self
+            .anchors
+            .as_ref()
+            .is_some_and(|index| index.wrapped(base));
+        let plan = SequencePlan::new([base, ours, theirs], wrapped, self.anchors.is_some());
         if let Some((gaps, reason)) = plan.conflict(self.anchors.is_some()) {
             for gap in gaps {
                 let at = gap.map_or_else(|| path.to_string(), |gap| format!("{path}/{gap}"));
@@ -469,6 +473,7 @@ impl Merger<'_> {
 }
 
 struct SequencePlan<'a> {
+    wrapped: bool,
     base: &'a [Value],
     ours: &'a [Value],
     theirs: &'a [Value],
@@ -480,14 +485,19 @@ struct SequencePlan<'a> {
     theirs_moved: Vec<bool>,
     order: Vec<usize>,
     incompatible_moves: bool,
-    ambiguous_match: Option<usize>,
+    ambiguous_matches: Vec<usize>,
 }
 
 impl<'a> SequencePlan<'a> {
-    fn new([base, ours, theirs]: SiblingLists<'a>) -> Self {
-        let ours_matching = mapping(base, ours);
-        let theirs_matching = mapping(base, theirs);
-        let ambiguous_match = ours_matching.ambiguous_at.or(theirs_matching.ambiguous_at);
+    fn new([base, ours, theirs]: SiblingLists<'a>, wrapped: bool, git: bool) -> Self {
+        let mut ours_matching = mapping(base, ours);
+        let mut theirs_matching = mapping(base, theirs);
+        if git && ours.len() == theirs.len() && ours.len() < base.len() {
+            anchors::common_deletion(base, ours, theirs, &ours_matching, &mut theirs_matching);
+            anchors::common_deletion(base, theirs, ours, &theirs_matching, &mut ours_matching);
+        }
+        let mut ambiguous_matches = ours_matching.ambiguous_at;
+        ambiguous_matches.extend(theirs_matching.ambiguous_at);
         let ours_map = ours_matching.map;
         let theirs_map = theirs_matching.map;
         let ours_gaps = insertion_gaps(ours, &ours_map, base.len());
@@ -507,6 +517,7 @@ impl<'a> SequencePlan<'a> {
             (0..base.len()).collect()
         };
         Self {
+            wrapped,
             base,
             ours,
             theirs,
@@ -518,7 +529,7 @@ impl<'a> SequencePlan<'a> {
             theirs_moved,
             order,
             incompatible_moves,
-            ambiguous_match,
+            ambiguous_matches,
         }
     }
 
@@ -531,10 +542,15 @@ impl<'a> SequencePlan<'a> {
         if structural && let Some(index) = self.deleted_changed_index() {
             return Some((vec![Some(index)], MergeConflictReason::DeleteEdit));
         }
-        if structural && let Some(index) = self.overlap() {
-            return Some((vec![Some(index)], MergeConflictReason::BothChanged));
+        if structural && let Some((index, reason)) = self.overlap() {
+            return Some((vec![Some(index)], reason));
         }
-        if let Some(index) = self.ambiguous_match {
+        if let Some(index) = self
+            .ambiguous_matches
+            .iter()
+            .copied()
+            .find(|&at| !structural || !self.shared_replacement(at))
+        {
             return Some((
                 vec![Some(index)],
                 MergeConflictReason::ConcurrentSequenceEdit,
@@ -543,7 +559,7 @@ impl<'a> SequencePlan<'a> {
         if let Some(gap) = self.unconsumed_gap() {
             return Some((vec![Some(gap)], MergeConflictReason::ConcurrentSequenceEdit));
         }
-        if let Some(index) = self.ambiguous_deleted_span() {
+        if let Some(index) = self.ambiguous_deleted_span(structural) {
             return Some((
                 vec![Some(index)],
                 MergeConflictReason::ConcurrentSequenceEdit,
@@ -587,10 +603,13 @@ impl<'a> SequencePlan<'a> {
         })
     }
 
-    fn ambiguous_deleted_span(&self) -> Option<usize> {
+    fn ambiguous_deleted_span(&self, structural: bool) -> Option<usize> {
         (0..self.base.len()).find(|&index| {
             if self.ours_map.get(index) != Some(&None) || self.theirs_map.get(index) != Some(&None)
             {
+                return false;
+            }
+            if structural && self.shared_replacement(index) {
                 return false;
             }
             [index, index + 1].into_iter().any(|gap| {
@@ -681,8 +700,12 @@ impl<'a> SequencePlan<'a> {
             .get(gap)
             .map(Vec::as_slice)
             .unwrap_or_default();
-        if ours == theirs {
-            result.extend_from_slice(ours);
+        if ours == theirs || (merger.anchors.is_some() && self.shared_replacement(gap)) {
+            result.extend_from_slice(if ours.len() >= theirs.len() {
+                ours
+            } else {
+                theirs
+            });
             return;
         }
         let theirs_by_id: HashMap<_, _> = theirs
