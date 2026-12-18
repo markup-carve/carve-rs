@@ -504,6 +504,7 @@ pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
     // A content that ended early in another block keeps nothing of this one from being compared.
     c.cut = false;
     if is_inline_parent(e) {
+        let prior_losses = c.losses.len();
         let outer_node = c.stop_node.take();
         let outer_code = c.inline_context.unheld_code;
         let stage_b = c.procedure == RepairProcedure::StageB && is_leaf_block(e);
@@ -521,6 +522,7 @@ pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
         if stage_b || w.report_behind && w.kind_escapes && is_leaf_block(e) {
             report_unheld(w, c, e, a);
         }
+        locate_stanza_losses(c, e, prior_losses);
         c.inline_context.unheld_code = outer_code;
         c.stop_node = outer_node.or(c.stop_node);
     } else {
@@ -530,6 +532,29 @@ pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
     c.span_marks = marks;
     c.flags = flags;
     true
+}
+
+/// C2-A-069 and C2-W-124: an inline span cannot cross a stanza line.
+/// Keep independent losses and replace only a missing wrapper around such spans.
+fn locate_stanza_losses(c: &mut Check<'_>, owner: N<'_>, start: usize) {
+    if kind(owner) != NodeKind::Line {
+        return;
+    }
+    for at in start..c.losses.len() {
+        let (node, field) = &c.losses[at];
+        if field.is_some() || children(*node).is_empty() {
+            continue;
+        }
+        let mut nested = Vec::new();
+        descendants(*node, &mut nested);
+        let mut spans = nested.into_iter().filter(|n| {
+            matches!(kind(*n), NodeKind::Math | NodeKind::Code) && text(*n).contains('\n')
+        });
+        if let Some(first) = spans.next() {
+            c.losses[at] = (first, None);
+            c.losses.extend(spans.map(|n| (n, None)));
+        }
+    }
 }
 
 fn code_spans(n: V<'_>) -> usize {
