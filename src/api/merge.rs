@@ -4,6 +4,9 @@ use super::{Error, Tree, TreeReadOptions, Value};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
 
+mod anchors;
+mod inline;
+use inline::{inline_nodes, merge_inline_text, plain_inline};
 mod matcher;
 use matcher::{
     ambiguous_duplicates, cross_gap_collision, displaced_gaps, duplicate_identity, insertion_gaps,
@@ -90,14 +93,23 @@ pub fn merge_tree(
     theirs: &Tree,
     read: &TreeReadOptions<'_>,
 ) -> Result<MergeResult, Error> {
-    merge_with_policy(base, ours, theirs, read, false)
+    merge_with_policy(base, ours, theirs, read, None)
 }
 
 // Git compares structural line anchors after folding prose. Character-level
 // splicing across a changed break can apply the same insertion twice.
 #[cfg(feature = "fs")]
-pub(crate) fn git_merge(base: &Tree, ours: &Tree, theirs: &Tree) -> Result<MergeResult, Error> {
-    merge_with_policy(base, ours, theirs, &TreeReadOptions::default(), true)
+pub(crate) fn git_merge(
+    [base, ours, theirs]: [&Tree; 3],
+    originals: [&Tree; 3],
+) -> Result<MergeResult, Error> {
+    merge_with_policy(
+        base,
+        ours,
+        theirs,
+        &TreeReadOptions::default(),
+        Some(originals),
+    )
 }
 
 fn merge_with_policy(
@@ -105,16 +117,17 @@ fn merge_with_policy(
     ours: &Tree,
     theirs: &Tree,
     read: &TreeReadOptions<'_>,
-    structural: bool,
+    originals: Option<[&Tree; 3]>,
 ) -> Result<MergeResult, Error> {
     for tree in [base, ours, theirs] {
         super::validate_tree(tree, read)?;
     }
-    let (base, ours, theirs) = (semantic(base)?, semantic(ours)?, semantic(theirs)?);
-    let mut merger = Merger {
-        structural,
-        ..Merger::default()
-    };
+    let [base, ours, theirs] = semantic_trees([base, ours, theirs])?;
+    let original = originals.map(semantic_trees).transpose()?;
+    let mut merger = Merger::default();
+    if let Some(trees) = &original {
+        merger.anchors = Some(anchors::Anchors::new([&base, &ours, &theirs], trees));
+    }
     let result = merger.value(Some(&base), Some(&ours), Some(&theirs), "");
     if !merger.conflicts.is_empty() {
         for conflict in &mut merger.conflicts {
@@ -156,6 +169,10 @@ fn tree_error_path(error: &crate::reader::TreeError) -> String {
 #[cfg(feature = "fs")]
 pub(crate) fn git_document(tree: &Tree) -> Result<Tree, Error> {
     super::decode_tree(&semantic(tree)?.to_string(), &TreeReadOptions::default())
+}
+
+fn semantic_trees([base, ours, theirs]: [&Tree; 3]) -> Result<[Value; 3], Error> {
+    Ok([semantic(base)?, semantic(ours)?, semantic(theirs)?])
 }
 
 fn semantic(tree: &Tree) -> Result<Value, Error> {
@@ -337,12 +354,12 @@ fn surviving_node_path(base: &Value, side: &Value, base_path: &str) -> Option<St
 }
 
 #[derive(Default)]
-struct Merger {
-    structural: bool,
+struct Merger<'a> {
+    anchors: Option<anchors::Anchors<'a>>,
     conflicts: Vec<MergeConflict>,
 }
 
-impl Merger {
+impl Merger<'_> {
     fn conflict(&mut self, path: &str, reason: MergeConflictReason, base: Option<&Value>) {
         self.conflicts.push(MergeConflict {
             path: path.into(),
@@ -384,7 +401,9 @@ impl Merger {
             {
                 Some(self.object(b, o, t, path))
             }
-            (Value::Array(b), Value::Array(o), Value::Array(t)) => Some(self.array(b, o, t, path)),
+            (Value::Array(b), Value::Array(o), Value::Array(t)) => {
+                Some(self.sequence([b, o, t], path))
+            }
             _ => {
                 self.conflict(path, MergeConflictReason::BothChanged, Some(base));
                 None
@@ -419,7 +438,7 @@ impl Merger {
     }
 
     fn array(&mut self, base: &[Value], ours: &[Value], theirs: &[Value], path: &str) -> Value {
-        if !self.structural
+        if self.anchors.is_none()
             && (base.len() != ours.len() || base.len() != theirs.len())
             && let (Some(base), Some(ours), Some(theirs)) =
                 (plain_inline(base), plain_inline(ours), plain_inline(theirs))
@@ -431,7 +450,7 @@ impl Merger {
             return Value::Array(Vec::new());
         }
         let plan = SequencePlan::new(base, ours, theirs);
-        if let Some((gaps, reason)) = plan.conflict(self.structural) {
+        if let Some((gaps, reason)) = plan.conflict(self.anchors.is_some()) {
             for gap in gaps {
                 let at = gap.map_or_else(|| path.to_string(), |gap| format!("{path}/{gap}"));
                 let base_node = if reason == MergeConflictReason::DeleteEdit {
@@ -510,7 +529,10 @@ impl<'a> SequencePlan<'a> {
         if structural && let Some(index) = self.deleted_changed_index() {
             return Some((vec![Some(index)], MergeConflictReason::DeleteEdit));
         }
-        if let Some(index) = self.ambiguous_match {
+        if structural && let Some(index) = self.overlap() {
+            return Some((vec![Some(index)], MergeConflictReason::BothChanged));
+        }
+        if !structural && let Some(index) = self.ambiguous_match {
             return Some((
                 vec![Some(index)],
                 MergeConflictReason::ConcurrentSequenceEdit,
@@ -519,7 +541,7 @@ impl<'a> SequencePlan<'a> {
         if let Some(gap) = self.unconsumed_gap() {
             return Some((vec![Some(gap)], MergeConflictReason::ConcurrentSequenceEdit));
         }
-        if let Some(index) = self.ambiguous_deleted_span() {
+        if !structural && let Some(index) = self.ambiguous_deleted_span() {
             return Some((
                 vec![Some(index)],
                 MergeConflictReason::ConcurrentSequenceEdit,
@@ -696,88 +718,6 @@ impl<'a> SequencePlan<'a> {
         result.extend(ours.iter().skip(our_start).cloned());
         result.extend(theirs.iter().skip(their_start).cloned());
     }
-}
-
-fn plain_inline(nodes: &[Value]) -> Option<String> {
-    let mut text = String::new();
-    for node in nodes {
-        let fields = node.as_object()?;
-        match fields.get("type")?.as_str()? {
-            "text" if fields.len() == 2 => text.push_str(fields.get("value")?.as_str()?),
-            "soft_break" if fields.len() == 1 => text.push('\n'),
-            _ => return None,
-        }
-    }
-    Some(text)
-}
-
-struct TextChange {
-    start: usize,
-    end: usize,
-    replacement: Vec<char>,
-}
-
-fn text_change(base: &[char], side: &[char]) -> TextChange {
-    let start = base.iter().zip(side).take_while(|(a, b)| a == b).count();
-    let tail = base
-        .get(start..)
-        .unwrap_or_default()
-        .iter()
-        .rev()
-        .zip(side.get(start..).unwrap_or_default().iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count();
-    TextChange {
-        start,
-        end: base.len() - tail,
-        replacement: side
-            .get(start..side.len() - tail)
-            .unwrap_or_default()
-            .to_vec(),
-    }
-}
-
-fn merge_inline_text(base: &str, ours: &str, theirs: &str) -> Option<String> {
-    let base: Vec<_> = base.chars().collect();
-    let ours: Vec<_> = ours.chars().collect();
-    let theirs: Vec<_> = theirs.chars().collect();
-    let first = text_change(&base, &ours);
-    let second = text_change(&base, &theirs);
-    let mut merged = base;
-    if first.start == second.start
-        && first.end == second.end
-        && first.replacement == second.replacement
-    {
-        merged.splice(first.start..first.end, first.replacement);
-    } else if first.start == first.end && second.start == second.end && first.start == second.start
-    {
-        merged.splice(
-            first.start..first.end,
-            first.replacement.into_iter().chain(second.replacement),
-        );
-    } else if first.end <= second.start {
-        merged.splice(second.start..second.end, second.replacement);
-        merged.splice(first.start..first.end, first.replacement);
-    } else if second.end <= first.start {
-        merged.splice(first.start..first.end, first.replacement);
-        merged.splice(second.start..second.end, second.replacement);
-    } else {
-        return None;
-    }
-    Some(merged.into_iter().collect())
-}
-
-fn inline_nodes(text: &str) -> Value {
-    let mut nodes = Vec::new();
-    for (index, part) in text.split('\n').enumerate() {
-        if index > 0 {
-            nodes.push(serde_json::json!({"type":"soft_break"}));
-        }
-        if !part.is_empty() {
-            nodes.push(serde_json::json!({"type":"text", "value":part}));
-        }
-    }
-    Value::Array(nodes)
 }
 
 #[cfg(test)]

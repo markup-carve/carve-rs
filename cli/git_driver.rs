@@ -1,5 +1,5 @@
 //! Git passes opaque positional arguments, including paths that look like flags.
-use crate::api::{self, MergeConflictReason, MergeResult, PatchOperation, Tree};
+use crate::api::{self, MergeResult, PatchOperation, Tree};
 use crate::ast::owned::{Children, Node, SlotMut, Text};
 use std::fs;
 use std::io::Write;
@@ -310,15 +310,7 @@ fn merge(base: &str, ours: &Path, theirs: &str, name: &str, markers: bool) -> Re
 fn merge_sources(base: &str, current: &str, other: &str) -> Result<(Tree, MergeResult)> {
     let (a, b, c) = (parse(base)?, parse(current)?, parse(other)?);
     let our_tree = document(&b)?;
-    let mut result = api::git_merge(&document(&a)?, &our_tree, &document(&c)?)?;
-    // A folded paragraph may hide the anchors of independent line edits.
-    if result
-        .conflicts()
-        .iter()
-        .any(|e| e.reason == MergeConflictReason::BothChanged)
-    {
-        result = api::git_merge(&a, &b, &c)?;
-    }
+    let result = api::git_merge([&document(&a)?, &our_tree, &document(&c)?], [&a, &b, &c])?;
     Ok((our_tree, result))
 }
 
