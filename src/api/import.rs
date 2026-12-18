@@ -374,26 +374,42 @@ impl super::Carve {
     ) -> Result<Imported, Error> {
         let (mut written, facts) = self.write_import(&mut imported);
         let mut diagnostics = imported.diagnostics;
-        // Destination and key assessments need the compact tree. HTML and
-        // BBCode can move it directly into the public tree before code repair.
-        let mut entries = Vec::new();
-        if djot || !assessed.is_empty() {
-            diagnostics.append(&mut written.diagnostics);
-            if djot {
-                let key_losses = djot_keys::missing(&imported.tree, &written.output, &diagnostics);
-                diagnostics.extend(key_losses);
-            }
-            if !assessed.is_empty() {
-                let counts = |kind: &str| facts.nodes(kind).unwrap_or(0);
-                entries =
-                    super::hub::assess::finish(assessed, &diagnostics, &imported.tree, &counts);
-            }
-        }
-        let tree = decode_import(imported.tree, imported.from)?;
-        if !written.diagnostics.is_empty() && facts.has_code() {
+        let keys = djot.then(|| djot_keys::collapsed_keys(&imported.tree));
+        let counts = |kind: &str| facts.nodes(kind).unwrap_or(0);
+        let repair = !written.diagnostics.is_empty() && facts.has_code();
+        // Assess the final losses. Only a repair needs the decoded document
+        // before assessments, so clean imports keep their compact view.
+        let (tree, mut entries) = if repair {
+            let tree = decode_import(imported.tree, imported.from)?;
             written = self.repair_imported_code(&tree, written);
+            diagnostics.extend(written.diagnostics);
+            let entries = if assessed.is_empty() {
+                Vec::new()
+            } else {
+                let arena = crate::Arena::new();
+                let doc = tree.document().in_arena(&arena);
+                super::hub::assess::finish(
+                    assessed,
+                    &diagnostics,
+                    crate::view::V::Doc(&doc),
+                    &counts,
+                )
+            };
+            (tree, entries)
+        } else {
+            diagnostics.extend(written.diagnostics);
+            let entries = super::hub::assess::finish(
+                assessed,
+                &diagnostics,
+                crate::view::V::Imp(&imported.tree),
+                &counts,
+            );
+            (decode_import(imported.tree, imported.from)?, entries)
+        };
+        if let Some(keys) = keys {
+            let losses = djot_keys::missing(keys, &written.output, &diagnostics);
+            diagnostics.extend(losses);
         }
-        diagnostics.extend(written.diagnostics);
         entries.append(&mut diagnostics);
         Ok(Imported {
             tree,

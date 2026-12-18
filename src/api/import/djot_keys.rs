@@ -5,7 +5,7 @@ use crate::api::Entry;
 use crate::import::value::Value as ImportedValue;
 use serde_json::Value;
 
-fn collapsed_keys(tree: &ImportedValue) -> Vec<(String, String)> {
+pub(super) fn collapsed_keys(tree: &ImportedValue) -> Vec<(String, String)> {
     let mut found = Vec::new();
     let mut pending = vec![(tree, String::new())];
     while let Some((node, path)) = pending.pop() {
@@ -37,8 +37,7 @@ fn collapsed_keys(tree: &ImportedValue) -> Vec<(String, String)> {
     found
 }
 
-pub(super) fn missing(tree: &ImportedValue, source: &str, existing: &[Entry]) -> Vec<Entry> {
-    let keys = collapsed_keys(tree);
+pub(super) fn missing(keys: Vec<(String, String)>, source: &str, existing: &[Entry]) -> Vec<Entry> {
     if keys.is_empty() {
         return Vec::new();
     }

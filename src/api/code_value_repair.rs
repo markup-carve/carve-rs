@@ -86,6 +86,7 @@ struct RepairCollector<'a, F> {
     mismatch: F,
     found: Vec<CodeRepair>,
     table_cells: Vec<String>,
+    line: Option<String>,
 }
 
 impl<F: Fn(&str, &str) -> Option<String>> RepairCollector<'_, F> {
@@ -100,6 +101,19 @@ impl<F: Fn(&str, &str) -> Option<String>> RepairCollector<'_, F> {
     }
 
     fn on_node(&mut self, node: &Node, path: &str) {
+        // A stanza line is a structural boundary. Joining its lines would
+        // disguise a lost span as a field change (C2-W-124).
+        if matches!(node, Node::Line(_)) {
+            self.line = Some(format!("{path}/"));
+        } else if self
+            .line
+            .as_ref()
+            .is_some_and(|prefix| path.starts_with(prefix))
+        {
+            return;
+        } else {
+            self.line = None;
+        }
         self.table_cells.retain(|prefix| path.starts_with(prefix));
         if matches!(node, Node::TableCell(_)) {
             self.table_cells.push(format!("{path}/"));
@@ -174,6 +188,7 @@ fn repairs(
                 mismatch,
                 found: Vec::new(),
                 table_cells: Vec::new(),
+                line: None,
             };
             for_each_owned_node(tree.document(), &mut |node, path| {
                 collector.on_node(node, path);
@@ -223,6 +238,12 @@ fn reads_code(result: &WriterResult, repairs: &[CodeRepair], readback: &CodeRead
 /// A bounded number of full-tree checks keeps a long supplied value linear.
 const MAX_RESTORE_PROBES: usize = 64;
 const INITIAL_RESTORE_GROUPS: usize = 32;
+
+// C2-W-016: a comment-only continuation always interrupts a code span.
+// Keep it out of the batch so it cannot invalidate unrelated safe breaks.
+fn likely_continuation(line: &str) -> bool {
+    !line.trim_start_matches([' ', '\t']).starts_with("%%") && !looks_like_ordered_marker(line)
+}
 
 fn looks_like_ordered_marker(line: &str) -> bool {
     let bytes = line.trim_start_matches([' ', '\t']).as_bytes();
@@ -359,7 +380,7 @@ impl<F: Fn(&Tree) -> Result<WriterResult, Error>> CodeRestorer<'_, F> {
                 let likely = repair
                     .lines
                     .get(at + 1)
-                    .is_some_and(|line| !looks_like_ordered_marker(line));
+                    .is_some_and(|line| likely_continuation(line));
                 if !skipped && likely == likely_safe {
                     start.get_or_insert(at);
                 } else if let Some(begin) = start.take() {
@@ -384,7 +405,7 @@ impl<F: Fn(&Tree) -> Result<WriterResult, Error>> CodeRestorer<'_, F> {
                 if repair
                     .lines
                     .get(at + 1)
-                    .is_some_and(|line| !looks_like_ordered_marker(line))
+                    .is_some_and(|line| likely_continuation(line))
                     && let Some(flag) = repair.kept.get_mut(at)
                 {
                     *flag = true;
@@ -458,8 +479,10 @@ impl<F: Fn(&Tree) -> Result<WriterResult, Error>> CodeRestorer<'_, F> {
             }
             return;
         }
-        // Likely continuations get the bounded probes before marker-like lines.
-        self.visit_groups(self.groups_for(true, false));
+        // Try all likely continuations together before spending bounded probes.
+        if !self.try_likely_batch() {
+            self.visit_groups(self.groups_for(true, false));
+        }
         self.visit_groups(self.groups_for(false, false));
     }
 

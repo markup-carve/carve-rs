@@ -18,3 +18,27 @@ fn comment_line_in_code() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+
+#[test]
+fn comment_breaks_do_not_consume_the_restore_budget() -> Result<(), Box<dyn std::error::Error>> {
+    let html = "<p><code>first\nsafe\n%% bad</code></p>".repeat(70);
+    let imported = import_document(&html, HtmlImportOptions::default())?;
+    assert_eq!(imported.source.matches("`first\nsafe %% bad`").count(), 70);
+    Ok(())
+}
+
+#[test]
+fn djot_uses_the_same_code_repair_before_assessment() -> Result<(), Box<dyn std::error::Error>> {
+    let imported = import_document(
+        "`\n%% not a comment\n`",
+        carve::api::DjotImportOptions::default(),
+    )?;
+    assert_eq!(imported.source, "` %% not a comment\n`\n");
+    assert!(
+        imported
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "field-unspellable")
+    );
+    Ok(())
+}
