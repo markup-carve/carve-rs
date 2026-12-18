@@ -341,14 +341,10 @@ impl super::Carve {
         )
     }
 
-    fn finish_import(
+    fn write_import(
         &self,
-        mut imported: Built,
-        opts: &ImportOptions,
-        limits: &LossOptions,
-        assessed: Vec<super::hub::assess::Assessed>,
-        djot: bool,
-    ) -> Result<Imported, Error> {
+        imported: &mut Built,
+    ) -> Result<(super::WriterResult, crate::write::JsonFacts, Option<Tree>), Error> {
         // The importer already owns the checked JSON value. The writer reads it
         // directly; the public tree builds its wire form only when requested.
         let settings = crate::write::Settings {
@@ -364,8 +360,38 @@ impl super::Carve {
         let facts = imported
             .facts
             .unwrap_or_else(|| crate::write::JsonFacts::of_imported(&imported.tree));
-        let (source, writer_diagnostics) =
-            crate::write::write_imported(&imported.tree, &settings, facts);
+        let (output, diagnostics) = crate::write::write_imported(&imported.tree, &settings, facts);
+        let mut written = super::WriterResult {
+            output,
+            diagnostics,
+        };
+        // C2-W-016: the import fast path shares the supplied-tree writer's
+        // read-back repair. Keep the imported values intact for assessments.
+        let mut decoded = None;
+        if !written.diagnostics.is_empty() && facts.has_code() {
+            let tree = decode_import(imported.tree.clone(), imported.from)?;
+            let mut options = super::WriteOptions::default();
+            if self.standard.tabs {
+                options
+                    .extensions
+                    .push(super::StandardExtension::Tabs.into());
+            }
+            written = super::CarveWriter::repair_code(&tree, &options, written);
+            decoded = Some(tree);
+        }
+        Ok((written, facts, decoded))
+    }
+
+    fn finish_import(
+        &self,
+        mut imported: Built,
+        opts: &ImportOptions,
+        limits: &LossOptions,
+        assessed: Vec<super::hub::assess::Assessed>,
+        djot: bool,
+    ) -> Result<Imported, Error> {
+        let (written, facts, decoded) = self.write_import(&mut imported)?;
+        let source = written.output;
         let allowed = |e: &Entry| {
             e.channel == "render-loss"
                 && limits
@@ -374,7 +400,7 @@ impl super::Carve {
                     .any(|code| code.as_str() == e.code.as_str())
         };
         let mut diagnostics = imported.diagnostics;
-        diagnostics.extend(writer_diagnostics);
+        diagnostics.extend(written.diagnostics);
         if djot {
             let key_losses = djot_keys::missing(&imported.tree, &source, &diagnostics);
             diagnostics.extend(key_losses);
@@ -390,13 +416,10 @@ impl super::Carve {
         diagnostics.retain(|e| !allowed(e));
         entries.append(&mut diagnostics);
         let mut diagnostics = entries;
-        let tree = Tree::trusted_imported_value(imported.tree).map_err(|e| {
-            Error::import_input(
-                imported.from,
-                ImportInputReason::InvalidInput,
-                format!("the imported tree cannot be decoded: {e}"),
-            )
-        })?;
+        let tree = match decoded {
+            Some(tree) => tree,
+            None => decode_import(imported.tree, imported.from)?,
+        };
         // C2-M-082, C2-T-079: only an HTML or BBCode import refuses; the other formats mark each loss an error, as
         // carve-js does.
         if opts.strict_losses {
@@ -433,6 +456,19 @@ impl super::Carve {
             suppressed_diagnostics,
         })
     }
+}
+
+fn decode_import(
+    value: crate::import::value::Value,
+    from: super::ImportFormat,
+) -> Result<Tree, Error> {
+    Tree::trusted_imported_value(value).map_err(|e| {
+        Error::import_input(
+            from,
+            ImportInputReason::InvalidInput,
+            format!("the imported tree cannot be decoded: {e}"),
+        )
+    })
 }
 
 /// An import's tree and record before the write.

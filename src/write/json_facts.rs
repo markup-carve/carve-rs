@@ -161,6 +161,10 @@ impl JsonFacts {
         self.nodes.get(at).map(|&n| n as usize)
     }
 
+    pub(crate) fn has_code(&self) -> bool {
+        counted_at(NodeKind::Code).is_some_and(|at| self.nodes[at] != 0)
+    }
+
     /// The checks on one object, its type returned. Only the keys its type needs are looked up: each key
     /// compared is a read of its own allocation.
     pub(super) fn read<'v>(&mut self, node: V<'v>) -> &'v str {
