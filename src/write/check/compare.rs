@@ -3,7 +3,7 @@
 use super::super::inline::{IN_CELL, write_inlines};
 use super::super::node::{
     N, caption, children, descendants, has, id, is_break, is_inline_parent, pos_field, same_type,
-    text, title,
+    text, title, written_inlines,
 };
 use super::super::state::Writer;
 use super::{
@@ -504,6 +504,7 @@ pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
     // A content that ended early in another block keeps nothing of this one from being compared.
     c.cut = false;
     if is_inline_parent(e) {
+        let prior_losses = c.losses.len();
         let outer_node = c.stop_node.take();
         let outer_code = c.inline_context.unheld_code;
         let stage_b = c.procedure == RepairProcedure::StageB && is_leaf_block(e);
@@ -521,6 +522,7 @@ pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
         if stage_b || w.report_behind && w.kind_escapes && is_leaf_block(e) {
             report_unheld(w, c, e, a);
         }
+        locate_stanza_losses(c, e, prior_losses);
         c.inline_context.unheld_code = outer_code;
         c.stop_node = outer_node.or(c.stop_node);
     } else {
@@ -530,6 +532,42 @@ pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
     c.span_marks = marks;
     c.flags = flags;
     true
+}
+
+/// C2-A-069 and C2-W-124: an inline span cannot cross a stanza line.
+/// Keep independent losses and replace only a missing wrapper around such spans.
+fn locate_stanza_losses(c: &mut Check<'_>, owner: N<'_>, start: usize) {
+    if kind(owner) != NodeKind::Line {
+        return;
+    }
+    let mut additional = Vec::new();
+    for (node, field) in c.losses.iter_mut().skip(start) {
+        if field.is_some() {
+            continue;
+        }
+        let mut spans = Vec::new();
+        interrupted_spans(*node, &mut spans);
+        if let Some((&first, rest)) = spans.split_first() {
+            *node = first;
+            additional.extend(rest.iter().map(|&n| (n, None)));
+        }
+    }
+    c.losses.extend(additional);
+}
+
+// Only inline children are part of the line, not metadata or image descriptions.
+fn interrupted_spans<'t>(parent: N<'t>, spans: &mut Vec<N<'t>>) {
+    for child in written_inlines(parent) {
+        if matches!(
+            kind(child),
+            NodeKind::Math | NodeKind::Code | NodeKind::RawInline | NodeKind::LiteralInline
+        ) && text(child).contains('\n')
+        {
+            spans.push(child);
+        } else if kind(child) == NodeKind::Ruby || !children(child).is_empty() {
+            interrupted_spans(child, spans);
+        }
+    }
 }
 
 fn code_spans(n: V<'_>) -> usize {
