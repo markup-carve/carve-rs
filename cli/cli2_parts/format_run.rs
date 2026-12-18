@@ -519,7 +519,6 @@ fn top_level_help() -> &'static str {
         "  fix          Apply lint fixes\n",
         "  flatten      Expand includes\n",
         "  merge        Merge three Carve documents\n",
-        "  git          Run a Git diff or merge driver\n",
         "  region       Report a named region's lines\n",
         "  call         Call the JSON API\n\n",
         "Use carve COMMAND --help for command flags.\n",

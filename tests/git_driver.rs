@@ -9,13 +9,23 @@ const FILE: &str = "chapter one.crv";
 const CLI: &str = env!("CARGO_BIN_EXE_carve");
 struct Repo(PathBuf);
 
+impl Drop for Repo {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 impl Repo {
     fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let path = std::env::temp_dir().join(format!(
-            "carve git {} {}",
+            "carve git {} {} {:?}",
             std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
+            NEXT.fetch_add(1, Ordering::Relaxed),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
         ));
         fs::create_dir(&path).unwrap();
         let repo = Self(path);
@@ -34,7 +44,15 @@ impl Repo {
         repo
     }
     fn run(&self, program: &str, args: &[&str], code: i32) -> Output {
-        let out = Command::new(program)
+        let mut command = Command::new(program);
+        for (key, _) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("GIT_") {
+                command.env_remove(key);
+            }
+        }
+        let out = command
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", self.0.join("empty-config"))
             .args(args)
             .current_dir(&self.0)
             .output()
@@ -183,4 +201,18 @@ fn git_rename() {
         r.git(&["diff", "--cached", "-M"])
             .contains("-> \"new name.crv\"")
     );
+}
+
+#[test]
+fn shared_edits_across_rewrapping_do_not_duplicate_text() {
+    let repo = Repo::new();
+    repo.save("base", "hello\nworld");
+    repo.save(FILE, "hello\nworld!");
+    repo.save("other", "Hi world!");
+    let result = repo.run(CLI, &["git", "merge", "base", FILE, "other"], 1);
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("delete-edit at \"/children/0/children/2\"")
+    );
+    assert_eq!(repo.read(), "hello\nworld!");
 }

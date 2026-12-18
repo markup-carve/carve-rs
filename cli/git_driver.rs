@@ -5,7 +5,43 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+type Result<T> = std::result::Result<T, DriverError>;
+
+enum DriverError {
+    Read(std::path::PathBuf, std::io::Error),
+    Io(std::io::Error),
+    Tree(Box<api::Error>),
+    Json(serde_json::Error),
+    Invalid(&'static str),
+}
+
+impl std::fmt::Display for DriverError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Read(path, err) => write!(f, "{}: {err}", path.display()),
+            Self::Io(err) => err.fmt(f),
+            Self::Tree(err) => err.fmt(f),
+            Self::Json(err) => err.fmt(f),
+            Self::Invalid(message) => f.write_str(message),
+        }
+    }
+}
+impl From<std::io::Error> for DriverError {
+    fn from(err: std::io::Error) -> Self {
+        Self::Io(err)
+    }
+}
+impl From<api::Error> for DriverError {
+    fn from(err: api::Error) -> Self {
+        Self::Tree(Box::new(err))
+    }
+}
+impl From<serde_json::Error> for DriverError {
+    fn from(err: serde_json::Error) -> Self {
+        Self::Json(err)
+    }
+}
+
 const USAGE: &str = "Usage: carve git diff PATH OLD_FILE OLD_HEX OLD_MODE NEW_FILE NEW_HEX NEW_MODE
        carve git merge [--markers] BASE OURS THEIRS [PATH]";
 
@@ -19,16 +55,13 @@ pub(super) fn run(args: &[String]) -> i32 {
             println!("carve-rs {}", api::VERSION);
             return 0;
         }
-        [cmd, files @ ..] if cmd == "diff" && matches!(files.len(), 1 | 7 | 9) => diff(files),
-        [cmd, files @ ..] if cmd == "merge" => {
-            let markers = files.first().is_some_and(|s| s == "--markers");
-            let files = &files[usize::from(markers)..];
-            if !matches!(files.len(), 3 | 4) {
-                eprintln!("{USAGE}");
-                return 2;
-            }
-            merge(files, markers)
+        [cmd, name] if cmd == "diff" => {
+            println!("Unmerged path {}", quoted(name));
+            return 0;
         }
+        [cmd, name, old, _, _, new, _, _] if cmd == "diff" => diff(name, old, new, None),
+        [cmd, name, old, _, _, new, _, _, to, _] if cmd == "diff" => diff(name, old, new, Some(to)),
+        [cmd, files @ ..] if cmd == "merge" => merge_request(files),
         _ => {
             eprintln!("{USAGE}");
             return 2;
@@ -90,7 +123,7 @@ fn document(tree: &Tree) -> Result<Tree> {
     let mut root = Node::Document(Box::new(api::git_document(tree)?.into_document()));
     fold(&mut root);
     let Node::Document(doc) = root else {
-        return Err("missing document".into());
+        return Err(DriverError::Invalid("missing document"));
     };
     Ok(Tree::from_owned(*doc, None)?)
 }
@@ -161,23 +194,19 @@ fn side(path: &str) -> Result<Tree> {
     let source = if path == "/dev/null" {
         String::new()
     } else {
-        fs::read_to_string(path)?
+        read(Path::new(path))?
     };
     document(&parse(&source)?)
 }
 
-fn diff(files: &[String]) -> Result<i32> {
-    let mut name = quoted(&files[0]);
+fn diff(path: &str, old: &str, new: &str, rename: Option<&str>) -> Result<i32> {
+    let mut name = quoted(path);
     let mut stdout = std::io::stdout().lock();
-    if files.len() == 1 {
-        writeln!(stdout, "Unmerged path {name}")?;
-        return Ok(0);
-    }
-    if let Some(new) = files.get(7) {
+    if let Some(new_name) = rename {
         name.push_str(" -> ");
-        name.push_str(&quoted(new));
+        name.push_str(&quoted(new_name));
     }
-    let patch = api::diff_tree(&side(&files[1])?, &side(&files[4])?)?;
+    let patch = api::diff_tree(&side(old)?, &side(new)?)?;
     if !patch.operations().is_empty() {
         writeln!(stdout, "diff --carve {name}")?;
         for op in patch.operations() {
@@ -197,15 +226,23 @@ fn replace(path: &Path, source: &str) -> Result<()> {
         options.mode(0o600);
     }
     let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)?
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
         .as_nanos();
     let temp = path.with_file_name(format!(".carve-{}-{nonce}", std::process::id()));
     let mut file = options.open(&temp)?;
-    file.write_all(source.as_bytes())?;
-    file.set_permissions(permissions)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(temp, path)?;
+    let result = (move || -> std::io::Result<()> {
+        file.write_all(source.as_bytes())?;
+        file.set_permissions(permissions)?;
+        file.sync_all()?;
+        drop(file);
+        Ok(())
+    })()
+    .and_then(|()| fs::rename(&temp, path));
+    if let Err(error) = result {
+        let _ = fs::remove_file(temp);
+        return Err(error.into());
+    }
     Ok(())
 }
 
@@ -216,15 +253,33 @@ fn block(mut source: String) -> String {
     source
 }
 
-fn merge(files: &[String], markers: bool) -> Result<i32> {
-    let ours = Path::new(&files[1]);
-    let base = fs::read_to_string(&files[0])?;
-    let current = fs::read_to_string(ours)?;
-    let other = fs::read_to_string(&files[2])?;
+fn merge_request(files: &[String]) -> Result<i32> {
+    let (markers, paths) = match files {
+        [flag, rest @ ..] if flag == "--markers" => (true, rest),
+        _ => (false, files),
+    };
+    match paths {
+        [base, ours, theirs] => merge(base, Path::new(ours), theirs, ours, markers),
+        [base, ours, theirs, name] => merge(base, Path::new(ours), theirs, name, markers),
+        _ => {
+            eprintln!("{USAGE}");
+            Ok(2)
+        }
+    }
+}
+
+fn read(path: &Path) -> Result<String> {
+    fs::read_to_string(path).map_err(|error| DriverError::Read(path.to_owned(), error))
+}
+
+fn merge(base: &str, ours: &Path, theirs: &str, name: &str, markers: bool) -> Result<i32> {
+    let base = read(Path::new(base))?;
+    let current = read(ours)?;
+    let other = read(Path::new(theirs))?;
     let (our_tree, result) = merge_sources(&base, &current, &other)?;
     match result {
         MergeResult::Conflicted(conflicts) => {
-            let name = quoted(files.get(3).unwrap_or(&files[1]));
+            let name = quoted(name);
             for conflict in conflicts {
                 let reason = serde_json::to_string(&conflict.reason)?;
                 eprintln!(
@@ -254,16 +309,15 @@ fn merge(files: &[String], markers: bool) -> Result<i32> {
 
 fn merge_sources(base: &str, current: &str, other: &str) -> Result<(Tree, MergeResult)> {
     let (a, b, c) = (parse(base)?, parse(current)?, parse(other)?);
-    let read = api::TreeReadOptions::default();
     let our_tree = document(&b)?;
-    let mut result = api::merge_tree(&document(&a)?, &our_tree, &document(&c)?, &read)?;
+    let mut result = api::git_merge(&document(&a)?, &our_tree, &document(&c)?)?;
     // A folded paragraph may hide the anchors of independent line edits.
     if result
         .conflicts()
         .iter()
         .any(|e| e.reason == MergeConflictReason::BothChanged)
     {
-        result = api::merge_tree(&a, &b, &c, &read)?;
+        result = api::git_merge(&a, &b, &c)?;
     }
     Ok((our_tree, result))
 }
@@ -273,7 +327,9 @@ fn write_merged(ours: &Path, our_tree: &Tree, tree: &Tree) -> Result<()> {
     if api::encode_tree(our_tree) != expected {
         let source = api::Carve::default().write(tree, &api::WriteOptions::default())?;
         if api::encode_tree(&document(&parse(&source)?)?) != expected {
-            return Err("merged source changed meaning on readback".into());
+            return Err(DriverError::Invalid(
+                "merged source changed meaning on readback",
+            ));
         }
         replace(ours, &source)?;
     }
