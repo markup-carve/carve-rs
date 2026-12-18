@@ -133,6 +133,11 @@ fn tree_error_path(error: &crate::reader::TreeError) -> String {
     error.path.clone()
 }
 
+#[cfg(feature = "fs")]
+pub(crate) fn git_document(tree: &Tree) -> Result<Tree, Error> {
+    super::decode_tree(&semantic(tree)?.to_string(), &TreeReadOptions::default())
+}
+
 fn semantic(tree: &Tree) -> Result<Value, Error> {
     let mut value = tree.value()?;
     walk_nodes(&mut value, |map| {
