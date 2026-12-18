@@ -8,6 +8,8 @@ use std::process::ExitCode;
 
 #[path = "../cli/cli2.rs"]
 mod cli2;
+#[path = "../cli/git_driver.rs"]
+mod git_driver;
 #[path = "../cli/migrate_directory.rs"]
 pub(crate) mod migrate_directory;
 
@@ -22,6 +24,7 @@ pub(crate) fn run(arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
         checked.push(argument);
     }
     let status = match checked.first().map(String::as_str) {
+        Some("git") => git_driver::run(&checked[1..]),
         Some("region") => cli2::region_command(&checked[1..]),
         Some("call") => call_command(&checked[1..]),
         _ => cli2::run(&checked),

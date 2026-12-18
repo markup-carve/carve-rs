@@ -58,6 +58,8 @@ pub mod json;
 mod json_payload;
 pub(crate) mod layout;
 mod merge;
+#[cfg(feature = "fs")]
+pub(crate) use merge::{git_document, git_merge};
 mod migrate;
 mod node_type;
 mod note_label;

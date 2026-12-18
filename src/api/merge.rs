@@ -90,11 +90,31 @@ pub fn merge_tree(
     theirs: &Tree,
     read: &TreeReadOptions<'_>,
 ) -> Result<MergeResult, Error> {
+    merge_with_policy(base, ours, theirs, read, false)
+}
+
+// Git compares structural line anchors after folding prose. Character-level
+// splicing across a changed break can apply the same insertion twice.
+#[cfg(feature = "fs")]
+pub(crate) fn git_merge(base: &Tree, ours: &Tree, theirs: &Tree) -> Result<MergeResult, Error> {
+    merge_with_policy(base, ours, theirs, &TreeReadOptions::default(), true)
+}
+
+fn merge_with_policy(
+    base: &Tree,
+    ours: &Tree,
+    theirs: &Tree,
+    read: &TreeReadOptions<'_>,
+    structural: bool,
+) -> Result<MergeResult, Error> {
     for tree in [base, ours, theirs] {
         super::validate_tree(tree, read)?;
     }
     let (base, ours, theirs) = (semantic(base)?, semantic(ours)?, semantic(theirs)?);
-    let mut merger = Merger::default();
+    let mut merger = Merger {
+        structural,
+        ..Merger::default()
+    };
     let result = merger.value(Some(&base), Some(&ours), Some(&theirs), "");
     if !merger.conflicts.is_empty() {
         for conflict in &mut merger.conflicts {
@@ -131,6 +151,11 @@ pub fn merge_tree(
 
 fn tree_error_path(error: &crate::reader::TreeError) -> String {
     error.path.clone()
+}
+
+#[cfg(feature = "fs")]
+pub(crate) fn git_document(tree: &Tree) -> Result<Tree, Error> {
+    super::decode_tree(&semantic(tree)?.to_string(), &TreeReadOptions::default())
 }
 
 fn semantic(tree: &Tree) -> Result<Value, Error> {
@@ -313,6 +338,7 @@ fn surviving_node_path(base: &Value, side: &Value, base_path: &str) -> Option<St
 
 #[derive(Default)]
 struct Merger {
+    structural: bool,
     conflicts: Vec<MergeConflict>,
 }
 
@@ -393,7 +419,8 @@ impl Merger {
     }
 
     fn array(&mut self, base: &[Value], ours: &[Value], theirs: &[Value], path: &str) -> Value {
-        if (base.len() != ours.len() || base.len() != theirs.len())
+        if !self.structural
+            && (base.len() != ours.len() || base.len() != theirs.len())
             && let (Some(base), Some(ours), Some(theirs)) =
                 (plain_inline(base), plain_inline(ours), plain_inline(theirs))
         {
@@ -404,7 +431,7 @@ impl Merger {
             return Value::Array(Vec::new());
         }
         let plan = SequencePlan::new(base, ours, theirs);
-        if let Some((gaps, reason)) = plan.conflict() {
+        if let Some((gaps, reason)) = plan.conflict(self.structural) {
             for gap in gaps {
                 let at = gap.map_or_else(|| path.to_string(), |gap| format!("{path}/{gap}"));
                 let base_node = if reason == MergeConflictReason::DeleteEdit {
@@ -474,9 +501,14 @@ impl<'a> SequencePlan<'a> {
         }
     }
 
-    fn conflict(&self) -> Option<(Vec<Option<usize>>, MergeConflictReason)> {
+    fn conflict(&self, structural: bool) -> Option<(Vec<Option<usize>>, MergeConflictReason)> {
         if ambiguous_duplicates([self.base, self.ours, self.theirs]) {
             return Some((vec![None], MergeConflictReason::ConcurrentSequenceEdit));
+        }
+        // An unmatched run can still contain an identifiable deletion of an
+        // edited line. Git reports that base pointer before the broader gap.
+        if structural && let Some(index) = self.deleted_changed_index() {
+            return Some((vec![Some(index)], MergeConflictReason::DeleteEdit));
         }
         if let Some(index) = self.ambiguous_match {
             return Some((
