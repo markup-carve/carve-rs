@@ -961,7 +961,7 @@ fn line_block<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
                 .count();
             let content = kids.slice(0, kids.len() - lazy).unwrap_or_else(Arr::empty);
             let written = line_content(w, &refs(content), flags | BARE_BREAKS);
-            emit(w, prefix, &written);
+            emit_lines(w, prefix, "", &written);
             for at in kids.len() - lazy..kids.len() {
                 if let Some(comment) = kids.get(at) {
                     lazy_comment(w, comment, prefix);
