@@ -1,4 +1,4 @@
-use carve::api::{HtmlImportOptions, import_document};
+use carve::api::{DiagnosticCode, HtmlImportOptions, RecordCode, import_document};
 
 #[test]
 fn stanza_continuations_keep_their_container() -> Result<(), Box<dyn std::error::Error>> {
@@ -24,7 +24,10 @@ fn stanza_continuations_keep_their_container() -> Result<(), Box<dyn std::error:
         let [loss] = result.diagnostics.as_slice() else {
             return Err("expected one stanza loss".into());
         };
-        assert_eq!(loss.code, "structure-unspellable");
+        assert_eq!(
+            loss.code,
+            RecordCode::Known(DiagnosticCode::StructureUnspellable)
+        );
         assert_eq!(loss.path.as_deref(), Some(path));
     }
     Ok(())
