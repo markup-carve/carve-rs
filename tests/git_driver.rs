@@ -221,6 +221,8 @@ fn shared_edits_across_rewrapping_do_not_duplicate_text() {
 fn competing_replacements() {
     let r = Repo::new();
     for (base, ours, theirs) in [
+        ("one\ntwo\n", "one\n", "one\nred *bold*\n"),
+        ("one\ntwo\n", "one\nred *bold*\n", "one\n"),
         (
             "one *x* two\nthree\n",
             "one *x* [two](a)\nthree\n",

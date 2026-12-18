@@ -532,7 +532,7 @@ impl<'a> SequencePlan<'a> {
         if structural && let Some(index) = self.overlap() {
             return Some((vec![Some(index)], MergeConflictReason::BothChanged));
         }
-        if !structural && let Some(index) = self.ambiguous_match {
+        if let Some(index) = self.ambiguous_match {
             return Some((
                 vec![Some(index)],
                 MergeConflictReason::ConcurrentSequenceEdit,
@@ -541,7 +541,7 @@ impl<'a> SequencePlan<'a> {
         if let Some(gap) = self.unconsumed_gap() {
             return Some((vec![Some(gap)], MergeConflictReason::ConcurrentSequenceEdit));
         }
-        if !structural && let Some(index) = self.ambiguous_deleted_span() {
+        if let Some(index) = self.ambiguous_deleted_span() {
             return Some((
                 vec![Some(index)],
                 MergeConflictReason::ConcurrentSequenceEdit,
