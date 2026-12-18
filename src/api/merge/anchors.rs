@@ -106,6 +106,10 @@ impl<'a, T: JsonTree> Anchors<'a, T> {
             .unwrap_or(node)
     }
 
+    pub(super) fn wrapped(&self, list: &[T]) -> bool {
+        self.originals.contains_key(&key(list))
+    }
+
     fn original(&self, lists: [&'a [T]; 3]) -> Option<[&'a [T]; 3]> {
         let [base, ours, theirs] = lists;
         let lookup = |list| self.originals.get(&key(list)).copied();
@@ -265,7 +269,82 @@ impl<'a, T: JsonTree + Clone + PartialEq> LineRuns<'a, T> {
     }
 }
 
+// If one revision only deleted siblings, its exact survivors can anchor
+// the same deletion beside edits on the other side. Require a unique kind
+// for every edited survivor and preserve all preexisting matches.
+pub(super) fn common_deletion<T: JsonTree + PartialEq>(
+    base: &[T],
+    kept: &[T],
+    edited: &[T],
+    exact: &super::matcher::Matching,
+    other: &mut super::matcher::Matching,
+) {
+    if other.ambiguous_at.is_none() || exact.ambiguous_at.is_some() {
+        return;
+    }
+    let mut counts = HashMap::new();
+    for node in base {
+        *counts.entry(kind(node)).or_insert(0_usize) += 1;
+    }
+    let mut next = 0;
+    for (at, (anchor, prior)) in exact.map.iter().zip(&other.map).enumerate() {
+        if prior.is_some() && prior != anchor {
+            return;
+        }
+        let Some(index) = anchor else { continue };
+        let (Some(node), Some(change)) = (base.get(at), edited.get(*index)) else {
+            return;
+        };
+        if *index != next || kept.get(*index) != Some(node) || kind(node) != kind(change) {
+            return;
+        }
+        if node != change && counts.get(&kind(node)) != Some(&1) {
+            return;
+        }
+        next += 1;
+    }
+    if next == kept.len() {
+        other.map.clone_from(&exact.map);
+        other.ambiguous_at = None;
+    }
+}
+
+fn possible_deletion<T: JsonTree>(node: &T, text: &str, wrapped: bool) -> bool {
+    (wrapped && kind(node) == NodeKind::SoftBreak)
+        || word(node).is_some_and(|s| !s.trim().is_empty() && text.contains(s.trim()))
+}
+
 impl SequencePlan<'_> {
+    // A one-sided insertion can occur anywhere in the shared replacement.
+    pub(super) fn shared_replacement(&self, at: usize) -> bool {
+        if self.ours_map.get(at) != Some(&None) || self.theirs_map.get(at) != Some(&None) {
+            return false;
+        }
+        let (Some(a), Some(b)) = (self.ours_gaps.get(at), self.theirs_gaps.get(at)) else {
+            return false;
+        };
+        let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+        if short.is_empty() || short == long {
+            return !short.is_empty();
+        }
+        let Some(text) = self.base.get(at).and_then(word) else {
+            return false;
+        };
+        if self.ours_map.get(at + 1) == Some(&None) || self.theirs_map.get(at + 1) == Some(&None) {
+            return false;
+        }
+        // A surviving piece of the base may be a deletion on the shorter side.
+        let mut matched = 0;
+        for node in long {
+            if short.get(matched) == Some(node) {
+                matched += 1;
+            } else if possible_deletion(node, text, self.wrapped) {
+                return false;
+            }
+        }
+        matched == short.len()
+    }
+
     // An insertion before deleted siblings replaces them until the next match.
     pub(super) fn overlap(&self) -> Option<(usize, MergeConflictReason)> {
         let mut left = None;
@@ -285,7 +364,7 @@ impl SequencePlan<'_> {
                 return Some((at, MergeConflictReason::DeleteEdit));
             }
             if let (Some(a), Some(b)) = (left, right)
-                && (a != b || (a == at && self.ours_gaps.get(a) != self.theirs_gaps.get(b)))
+                && (a != b || (a == at && !self.shared_replacement(a)))
             {
                 return Some((at, MergeConflictReason::BothChanged));
             }
