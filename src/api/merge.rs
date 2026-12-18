@@ -377,6 +377,10 @@ impl Merger<'_> {
         theirs: Option<&Value>,
         path: &str,
     ) -> Option<Value> {
+        let [base, ours, theirs] = match &self.anchors {
+            Some(index) => [base, ours, theirs].map(|node| node.map(|child| index.child(child))),
+            None => [base, ours, theirs],
+        };
         if ours == theirs {
             return ours.cloned();
         }

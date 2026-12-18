@@ -1,15 +1,48 @@
 //! Git keeps the original siblings of each folded sequence. Index by allocation,
 //! not by path, since matching can move the enclosing block. Both immutable
 //! documents outlive the index and no pointer is dereferenced.
-use super::{Merger, SequencePlan, Value, matcher::SiblingLists};
+use super::{MergeConflict, Merger, SequencePlan, Value, matcher::SiblingLists};
 use crate::ast::NodeKind;
 use std::collections::HashMap;
 
 #[derive(Default)]
 pub(super) struct Anchors<'a> {
     originals: HashMap<usize, &'a [Value]>,
-    folded: HashMap<usize, &'a [Value]>,
-    decisions: HashMap<[usize; 3], Option<Value>>,
+    children: HashMap<usize, &'a Value>,
+    decisions: HashMap<[usize; 3], Decision<Value>>,
+}
+
+enum Decision<T> {
+    Merged(Vec<T>),
+    Conflicted(Vec<MergeConflict>),
+}
+
+impl<T: Clone> Decision<T> {
+    fn record(items: &[T], conflicts: &[MergeConflict], path: &str) -> Self {
+        if conflicts.is_empty() {
+            return Self::Merged(items.to_vec());
+        }
+        let mut relative = conflicts.to_vec();
+        for conflict in &mut relative {
+            if let Some(suffix) = conflict.path.strip_prefix(path) {
+                conflict.path = suffix.to_owned();
+            }
+        }
+        Self::Conflicted(relative)
+    }
+
+    fn replay(&self, conflicts: &mut Vec<MergeConflict>, path: &str) -> Vec<T> {
+        match self {
+            Self::Merged(items) => items.clone(),
+            Self::Conflicted(relative) => {
+                conflicts.extend(relative.iter().cloned().map(|mut conflict| {
+                    conflict.path.insert_str(0, path);
+                    conflict
+                }));
+                Vec::new()
+            }
+        }
+    }
 }
 
 fn key<T>(items: &[T]) -> usize {
@@ -43,9 +76,10 @@ impl<'a> Anchors<'a> {
                 }
             }
             (Value::Array(a), Value::Array(b)) => {
-                if a.len() != b.len() && b.iter().any(|n| kind(n) == NodeKind::SoftBreak) {
+                let wrapped =
+                    a.len() != b.len() && b.iter().any(|n| kind(n) == NodeKind::SoftBreak);
+                if wrapped {
                     self.originals.insert(key(a), b);
-                    self.folded.insert(key(b), a);
                 }
                 // Folding consumes only text and soft breaks.
                 for (left, right) in a
@@ -53,11 +87,23 @@ impl<'a> Anchors<'a> {
                     .filter(|node| container(node))
                     .zip(b.iter().filter(|node| container(node)))
                 {
+                    if wrapped {
+                        self.children.insert(std::ptr::from_ref(right).addr(), left);
+                    }
                     self.visit(left, right);
                 }
             }
             _ => {}
         }
+    }
+
+    // A retry unfolds only its own level. Restore each child's folded
+    // subtree before equality checks or recursion into its own sequences.
+    pub(super) fn child(&self, node: &'a Value) -> &'a Value {
+        self.children
+            .get(&std::ptr::from_ref(node).addr())
+            .copied()
+            .unwrap_or(node)
     }
 
     fn original(&self, lists: SiblingLists<'a>) -> Option<SiblingLists<'a>> {
@@ -77,22 +123,13 @@ impl Merger<'_> {
             let [base, ours, theirs] = lists;
             return self.array(base, ours, theirs, path);
         };
-        let lists = lists.map(|list| index.folded.get(&key(list)).copied().unwrap_or(list));
         let [base, ours, theirs] = lists;
         let Some(original) = index.original(lists) else {
             return self.array(base, ours, theirs, path);
         };
         let id = lists.map(key);
         if let Some(prior) = index.decisions.get(&id) {
-            if let Some(result) = prior {
-                return result.clone();
-            }
-            self.conflict(
-                path,
-                super::MergeConflictReason::ConcurrentSequenceEdit,
-                None,
-            );
-            return Value::Array(Vec::new());
+            return Value::Array(prior.replay(&mut self.conflicts, path));
         }
         let start = self.conflicts.len();
         let folded = self.array(base, ours, theirs, path);
@@ -101,10 +138,11 @@ impl Merger<'_> {
         } else {
             self.retry(original, path, start).unwrap_or(folded)
         };
-        if let Some(index) = &mut self.anchors {
+        if let (Some(index), Value::Array(items)) = (&mut self.anchors, &result) {
+            let conflicts = self.conflicts.get(start..).unwrap_or_default();
             index
                 .decisions
-                .insert(id, (self.conflicts.len() == start).then(|| result.clone()));
+                .insert(id, Decision::record(items, conflicts, path));
         }
         result
     }

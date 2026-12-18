@@ -260,6 +260,18 @@ fn independent_edits() {
     let r = Repo::new();
     for (base, ours, theirs, expected) in [
         (
+            "a\nb *x y*\n",
+            "A\nb *x\ny*\n",
+            "a\nB *x [y](url)*\n",
+            "A\nB *x [y](url)*\n",
+        ),
+        (
+            "a\nb *x\ny*\n",
+            "A\nb *x y*\n",
+            "a\nB *x\n[y](url)*\n",
+            "A\nB *x\n[y](url)*\n",
+        ),
+        (
             "a\nb\nc\n\none two\n",
             "A\nb\nc\n\none\ntwo\n",
             "a\nb\nC\n\none three\n",
