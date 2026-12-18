@@ -7,7 +7,7 @@
 use super::enclosing::enclosing;
 use crate::api::record::{Assessment, Entry};
 use crate::api::{DiagnosticCode, RecordCode};
-use crate::import::value::Value;
+use crate::view::V;
 use comrak::nodes::{AstNode, NodeValue};
 use std::collections::{HashMap, HashSet};
 
@@ -493,48 +493,40 @@ const WRITER_LOSSES: [&str; 3] = [
     "field-unspellable",
 ];
 
-fn node_type_at_path<'v>(tree: &'v Value, path: &str) -> Option<&'v str> {
+fn node_type_at_path<'v>(tree: V<'v>, path: &str) -> Option<&'v str> {
     let mut value = tree;
     let mut kind = None;
     for segment in path.split('/').skip(1) {
-        if let Some(t) = value.get("type").and_then(Value::as_str) {
-            kind = Some(t);
-        }
+        kind = value.get("type").and_then(V::as_str).or(kind);
         let segment = segment.replace("~1", "/").replace("~0", "~");
-        let next = match value {
-            Value::Array(items) => segment.parse::<usize>().ok().and_then(|i| items.get(i)),
-            Value::Object(map) => map.get(&segment),
-            _ => None,
+        let next = match value.as_array() {
+            Some(items) => segment.parse::<usize>().ok().and_then(|i| items.get(i)),
+            None => value.get(&segment),
         };
         let Some(next) = next else { break };
         value = next;
     }
-    if let Some(t) = value.get("type").and_then(Value::as_str) {
-        kind = Some(t);
-    }
-    kind.filter(|&t| t != "document")
+    value
+        .get("type")
+        .and_then(V::as_str)
+        .or(kind)
+        .filter(|&t| t != "document")
 }
 
-const fn nested(value: &Value) -> bool {
-    matches!(value, Value::Array(_) | Value::Object(_))
-}
-
-fn each_node<'v>(tree: &'v Value, mut f: impl FnMut(&'v Value)) {
+fn each_node<'v>(tree: V<'v>, mut f: impl FnMut(V<'v>)) {
     let mut pending = vec![tree];
     while let Some(value) = pending.pop() {
-        match value {
-            Value::Array(items) => pending.extend(items.iter().filter(|v| nested(v))),
-            Value::Object(map) => {
-                if map.get("type").is_some_and(Value::is_string) {
-                    f(value);
-                }
-                pending.extend(
-                    map.iter()
-                        .filter(|(k, v)| k.as_str() != "data" && nested(v))
-                        .map(|(_, v)| v),
-                );
+        if let Some(items) = value.as_array() {
+            pending.extend(items.iter());
+        } else if value.is_object() {
+            if value.get("type").and_then(V::as_str).is_some() {
+                f(value);
             }
-            _ => {}
+            value.each(&mut |key, child| {
+                if key != "data" && (child.is_object() || child.as_array().is_some()) {
+                    pending.push(child);
+                }
+            });
         }
     }
 }
@@ -590,17 +582,17 @@ fn destination_key(node: &str, url: &str) -> (String, String) {
     (node.to_owned(), decoded(url))
 }
 
-fn tree_destinations(tree: &Value) -> HashMap<(String, String), usize> {
+fn tree_destinations(tree: V<'_>) -> HashMap<(String, String), usize> {
     let mut counts = HashMap::new();
     each_node(tree, |node| {
-        let kind = node.get("type").and_then(Value::as_str).unwrap_or("");
+        let kind = node.get("type").and_then(V::as_str).unwrap_or("");
         let field = match kind {
             "link" | "autolink" => "href",
             "image" => "src",
             "footnote_ref" => "key",
             _ => return,
         };
-        if let Some(url) = node.get(field).and_then(Value::as_str) {
+        if let Some(url) = node.get(field).and_then(V::as_str) {
             let node = if kind == "autolink" { "link" } else { kind };
             *counts.entry(destination_key(node, url)).or_insert(0) += 1;
         }
@@ -609,7 +601,7 @@ fn tree_destinations(tree: &Value) -> HashMap<(String, String), usize> {
 }
 
 /// The assessments whose own destination the tree still holds as often as the input wrote it.
-fn verified_destinations(assessed: &[Assessed], tree: &Value) -> HashSet<usize> {
+fn verified_destinations(assessed: &[Assessed], tree: V<'_>) -> HashSet<usize> {
     let mut expected: HashMap<(String, String), usize> = HashMap::new();
     let keyed: Vec<Option<(String, String)>> = assessed
         .iter()
@@ -646,7 +638,7 @@ struct Context<'d> {
 fn context<'d>(
     assessed: &[Assessed],
     diagnostics: &'d [Entry],
-    tree: &'d Value,
+    tree: V<'d>,
     count: &dyn Fn(&str) -> usize,
 ) -> Context<'d> {
     let foreign = |e: &'d Entry| e.foreign_type.as_deref();
@@ -728,12 +720,15 @@ fn finish_one(index: usize, entry: &mut Assessed, cx: &Context<'_>) {
 
 /// The finished assessments as diagnostics entries, given the import's other entries, its tree,
 /// and the tree's count of each node type (read in the writer's walk of it).
-pub(crate) fn finish(
+pub(crate) fn finish<'a>(
     mut assessed: Vec<Assessed>,
-    diagnostics: &[Entry],
-    tree: &Value,
+    diagnostics: &'a [Entry],
+    tree: V<'a>,
     count: &dyn Fn(&str) -> usize,
 ) -> Vec<Entry> {
+    if assessed.is_empty() {
+        return Vec::new();
+    }
     let quick =
         diagnostics.is_empty() && assessed.iter().all(|a| direct(a.kind) && !a.synthetic_lost);
     if !quick {

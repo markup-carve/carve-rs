@@ -341,14 +341,7 @@ impl super::Carve {
         )
     }
 
-    fn finish_import(
-        &self,
-        mut imported: Built,
-        opts: &ImportOptions,
-        limits: &LossOptions,
-        assessed: Vec<super::hub::assess::Assessed>,
-        djot: bool,
-    ) -> Result<Imported, Error> {
+    fn write_import(&self, imported: &mut Built) -> (super::WriterResult, crate::write::JsonFacts) {
         // The importer already owns the checked JSON value. The writer reads it
         // directly; the public tree builds its wire form only when requested.
         let settings = crate::write::Settings {
@@ -364,44 +357,110 @@ impl super::Carve {
         let facts = imported
             .facts
             .unwrap_or_else(|| crate::write::JsonFacts::of_imported(&imported.tree));
-        let (source, writer_diagnostics) =
+        let (output, writer_losses) =
             crate::write::write_imported(&imported.tree, &settings, facts);
-        let allowed = |e: &Entry| {
-            e.channel == "render-loss"
-                && limits
+        let written = super::WriterResult {
+            output,
+            diagnostics: writer_losses,
+        };
+        (written, facts)
+    }
+
+    fn import_result(
+        &self,
+        mut imported: Built,
+        assessed: Vec<super::hub::assess::Assessed>,
+        djot: bool,
+    ) -> Result<Imported, Error> {
+        let (mut written, facts) = self.write_import(&mut imported);
+        let mut diagnostics = imported.diagnostics;
+        let keys = djot.then(|| djot_keys::collapsed_keys(&imported.tree));
+        let counts = |kind: &str| facts.nodes(kind).unwrap_or(0);
+        let repair = !written.diagnostics.is_empty() && facts.has_code();
+        // Assess the final losses. Only a repair needs the decoded document
+        // before assessments, so clean imports keep their compact view.
+        let (tree, mut entries) = if repair {
+            let tree = decode_import(imported.tree, imported.from)?;
+            written = self.repair_imported_code(&tree, written);
+            diagnostics.extend(written.diagnostics);
+            let entries = if assessed.is_empty() {
+                Vec::new()
+            } else {
+                let arena = crate::Arena::new();
+                let doc = tree.document().in_arena(&arena);
+                super::hub::assess::finish(
+                    assessed,
+                    &diagnostics,
+                    crate::view::V::Doc(&doc),
+                    &counts,
+                )
+            };
+            (tree, entries)
+        } else {
+            diagnostics.extend(written.diagnostics);
+            let entries = super::hub::assess::finish(
+                assessed,
+                &diagnostics,
+                crate::view::V::Imp(&imported.tree),
+                &counts,
+            );
+            (decode_import(imported.tree, imported.from)?, entries)
+        };
+        if let Some(keys) = keys {
+            let losses = djot_keys::missing(keys, &written.output, &diagnostics);
+            diagnostics.extend(losses);
+        }
+        entries.append(&mut diagnostics);
+        Ok(Imported {
+            tree,
+            source: written.output,
+            diagnostics: entries,
+            suppressed_diagnostics: 0,
+        })
+    }
+
+    fn repair_imported_code(
+        &self,
+        tree: &Tree,
+        written: super::WriterResult,
+    ) -> super::WriterResult {
+        let mut options = super::WriteOptions::default();
+        if self.standard.tabs {
+            options
+                .extensions
+                .push(super::StandardExtension::Tabs.into());
+        }
+        super::CarveWriter::repair_code(tree, &options, written)
+    }
+
+    fn finish_import(
+        &self,
+        imported: Built,
+        opts: &ImportOptions,
+        limits: &LossOptions,
+        assessed: Vec<super::hub::assess::Assessed>,
+        djot: bool,
+    ) -> Result<Imported, Error> {
+        let from = imported.from;
+        let Imported {
+            tree,
+            source,
+            mut diagnostics,
+            ..
+        } = self.import_result(imported, assessed, djot)?;
+        // An allowed loss still lowers the fidelity of its construct (carve#7059).
+        diagnostics.retain(|e| {
+            e.channel != "render-loss"
+                || !limits
                     .allow_losses
                     .iter()
                     .any(|code| code.as_str() == e.code.as_str())
-        };
-        let mut diagnostics = imported.diagnostics;
-        diagnostics.extend(writer_diagnostics);
-        if djot {
-            let key_losses = djot_keys::missing(&imported.tree, &source, &diagnostics);
-            diagnostics.extend(key_losses);
-        }
-        // carve#7059: the construct assessments come first, the losses after them. An allowed
-        // loss still lowers the fidelity of its construct, as in carve-js.
-        let mut entries = if assessed.is_empty() {
-            Vec::new()
-        } else {
-            let counts = |kind: &str| facts.nodes(kind).unwrap_or(0);
-            super::hub::assess::finish(assessed, &diagnostics, &imported.tree, &counts)
-        };
-        diagnostics.retain(|e| !allowed(e));
-        entries.append(&mut diagnostics);
-        let mut diagnostics = entries;
-        let tree = Tree::trusted_imported_value(imported.tree).map_err(|e| {
-            Error::import_input(
-                imported.from,
-                ImportInputReason::InvalidInput,
-                format!("the imported tree cannot be decoded: {e}"),
-            )
-        })?;
+        });
         // C2-M-082, C2-T-079: only an HTML or BBCode import refuses; the other formats mark each loss an error, as
         // carve-js does.
         if opts.strict_losses {
             if matches!(
-                imported.from,
+                from,
                 super::ImportFormat::Html | super::ImportFormat::Bbcode
             ) {
                 let lost = losses(&diagnostics);
@@ -433,6 +492,19 @@ impl super::Carve {
             suppressed_diagnostics,
         })
     }
+}
+
+fn decode_import(
+    value: crate::import::value::Value,
+    from: super::ImportFormat,
+) -> Result<Tree, Error> {
+    Tree::trusted_imported_value(value).map_err(|e| {
+        Error::import_input(
+            from,
+            ImportInputReason::InvalidInput,
+            format!("the imported tree cannot be decoded: {e}"),
+        )
+    })
 }
 
 /// An import's tree and record before the write.

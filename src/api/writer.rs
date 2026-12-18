@@ -278,8 +278,18 @@ impl Writer for CarveWriter {
 
     fn write(&self, tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error> {
         let first = Self::write_base(tree, opts)?;
+        Ok(Self::repair_code(tree, opts, first))
+    }
+}
+
+impl CarveWriter {
+    pub(super) fn repair_code(
+        tree: &Tree,
+        opts: &WriteOptions,
+        first: WriterResult,
+    ) -> WriterResult {
         if first.diagnostics.is_empty() {
-            return Ok(first);
+            return first;
         }
         let scope = crate::write::SourceScope::new(
             tree.document()
@@ -291,7 +301,7 @@ impl Writer for CarveWriter {
             scope,
             opts.extensions.iter().map(ToString::to_string).collect(),
         );
-        Ok(code_value_repair::repair(
+        code_value_repair::repair(
             tree,
             first,
             &readback,
@@ -299,11 +309,9 @@ impl Writer for CarveWriter {
                 || opts.layout.is_some()
                 || !opts.extensions.is_empty(),
             |candidate| Self::write_base(candidate, opts),
-        ))
+        )
     }
-}
 
-impl CarveWriter {
     fn write_base(tree: &Tree, opts: &WriteOptions) -> Result<WriterResult, Error> {
         check_extensions(&opts.extensions)?;
         let settings = crate::write::Settings {

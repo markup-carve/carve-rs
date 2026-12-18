@@ -564,10 +564,6 @@ impl Value {
         }
     }
 
-    pub(crate) const fn is_string(&self) -> bool {
-        matches!(self, Self::String(_))
-    }
-
     /// Sets `key` of an object, as `value[key] = new` on a `serde_json` object.
     pub(crate) fn set(&mut self, key: &str, new: impl Into<Self>) {
         if let Self::Object(map) = self {
