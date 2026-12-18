@@ -531,8 +531,8 @@ impl<'a> SequencePlan<'a> {
         if structural && let Some(index) = self.deleted_changed_index() {
             return Some((vec![Some(index)], MergeConflictReason::DeleteEdit));
         }
-        if structural && let Some(index) = self.overlap() {
-            return Some((vec![Some(index)], MergeConflictReason::BothChanged));
+        if structural && let Some((index, reason)) = self.overlap() {
+            return Some((vec![Some(index)], reason));
         }
         if let Some(index) = self.ambiguous_match {
             return Some((

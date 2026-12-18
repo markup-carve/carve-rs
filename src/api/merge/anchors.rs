@@ -1,7 +1,9 @@
 //! Git keeps the original siblings of each folded sequence. Index by allocation,
 //! not by path, since matching can move the enclosing block. Both immutable
 //! documents outlive the index and no pointer is dereferenced.
-use super::{MergeConflict, Merger, SequencePlan, Value, matcher::SiblingLists};
+use super::{
+    MergeConflict, MergeConflictReason, Merger, SequencePlan, Value, matcher::SiblingLists,
+};
 use crate::{ast::NodeKind, view::JsonTree};
 use std::collections::HashMap;
 
@@ -150,8 +152,9 @@ impl Merger<'_> {
         start: usize,
     ) -> Option<Value> {
         let prior = self.conflicts.len();
-        let left = bridge(base, ours);
-        let right = bridge(base, theirs);
+        let runs = LineRuns::new(base);
+        let left = bridge(base, ours).or_else(|| runs.align(ours));
+        let right = bridge(base, theirs).or_else(|| runs.align(theirs));
         let result = self.array(
             [
                 base,
@@ -199,9 +202,72 @@ fn bridge<T: JsonTree + Clone>(base: &[T], side: &[T]) -> Option<Vec<T>> {
     )
 }
 
+// A plain run ends at markup or at a break without text on both sides.
+fn word<T: JsonTree>(item: &T) -> Option<&str> {
+    if kind(item) != NodeKind::Text || item.entries()?.count() != 2 {
+        return None;
+    }
+    item.field("value")?.string()
+}
+
+fn segments<T: JsonTree>(mut items: &[T]) -> impl Iterator<Item = (Option<String>, &[T])> {
+    std::iter::from_fn(move || {
+        let mut text = word(items.first()?).map(str::to_owned);
+        let mut len = 1;
+        if let Some(value) = &mut text {
+            while let Some(br) = items.get(len)
+                && kind(br) == NodeKind::SoftBreak
+                && br.entries()?.count() == 1
+                && let Some(next) = items.get(len + 1).and_then(word)
+            {
+                value.push(' ');
+                value.push_str(next);
+                len += 2;
+            }
+        }
+        let (run, rest) = items.split_at(len);
+        items = rest;
+        Some((text, run))
+    })
+}
+
+struct LineRuns<'a, T>(HashMap<String, Option<&'a [T]>>);
+
+impl<'a, T: JsonTree + Clone + PartialEq> LineRuns<'a, T> {
+    fn new(base: &'a [T]) -> Self {
+        let mut runs = HashMap::new();
+        for (text, run) in segments(base) {
+            if let Some(key) = text {
+                runs.entry(key)
+                    .and_modify(|prior| *prior = None)
+                    .or_insert(Some(run));
+            }
+        }
+        Self(runs)
+    }
+
+    fn align(&self, side: &[T]) -> Option<Vec<T>> {
+        let mut output = None;
+        let mut offset = 0;
+        for (text, run) in segments(side) {
+            let aligned = text
+                .and_then(|key| self.0.get(&key).copied().flatten())
+                .unwrap_or(run);
+            if aligned != run && output.is_none() {
+                output = Some(side.get(..offset)?.to_vec());
+            }
+            if let Some(items) = &mut output {
+                items.extend_from_slice(aligned);
+            }
+            offset += run.len();
+        }
+        output
+    }
+}
+
 impl SequencePlan<'_> {
     // An insertion before deleted siblings replaces them until the next match.
-    pub(super) fn overlap(&self) -> Option<usize> {
+    pub(super) fn overlap(&self) -> Option<(usize, MergeConflictReason)> {
         let mut left = None;
         let mut right = None;
         for (at, (ours, theirs)) in self.ours_map.iter().zip(&self.theirs_map).enumerate() {
@@ -215,10 +281,13 @@ impl SequencePlan<'_> {
             } else if self.theirs_gaps.get(at).is_some_and(|gap| !gap.is_empty()) {
                 right = Some(at);
             }
+            if ours.is_none() && theirs.is_none() && left.is_some() != right.is_some() {
+                return Some((at, MergeConflictReason::DeleteEdit));
+            }
             if let (Some(a), Some(b)) = (left, right)
                 && (a != b || (a == at && self.ours_gaps.get(a) != self.theirs_gaps.get(b)))
             {
-                return Some(at);
+                return Some((at, MergeConflictReason::BothChanged));
             }
         }
         None
