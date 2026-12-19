@@ -169,7 +169,7 @@ pub fn spelled_end(
     (rest == 0 && value.is_char_boundary(at)).then_some(at)
 }
 
-fn text_node(w: &Writer<'_>, node: V<'_>, flags: u32) -> String {
+fn text_into(w: &Writer<'_>, node: V<'_>, flags: u32, out: &mut String) {
     let value = text(node);
     let points = if flags & IN_CELL == 0 {
         None
@@ -181,9 +181,9 @@ fn text_node(w: &Writer<'_>, node: V<'_>, flags: u32) -> String {
         && !value.contains('\\')
         && (flags & IN_CELL == 0 || !value.contains(ch::PIPE))
     {
-        return value.to_string();
+        out.push_str(value);
+        return;
     }
-    let mut out = String::new();
     let mut from = 0;
     for &point in points.into_iter().flatten() {
         // C2-L-021: the joining space before the fragment is the line break of the continuation row.
@@ -199,7 +199,6 @@ fn text_node(w: &Writer<'_>, node: V<'_>, flags: u32) -> String {
         from = point;
     }
     out.push_str(&escaped(w, node, value, from, value.len(), flags));
-    out
 }
 
 /// C2-I-023, C2-I-024: a line comment that starts or ends the content of a span.
@@ -986,7 +985,9 @@ fn label_char(
     Some((at + 1, ki + if escape { 2 } else { 1 }))
 }
 
+mod backslash;
 mod image;
+use backslash::TrailingBackslash;
 
 fn collapsed_alt(w: &mut Writer<'_>, node: V<'_>, alt: String) -> String {
     let Some(key) = s(node, "key") else {
@@ -1404,7 +1405,6 @@ fn inline_extension<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
 
 fn own<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
     Some(match kind(node) {
-        NodeKind::Text => text_node(w, node, flags),
         NodeKind::SoftBreak => "\n".into(),
         NodeKind::HardBreak => if flags & BARE_BREAKS != 0 {
             "\n"
@@ -1646,6 +1646,16 @@ fn write_inline_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut 
 fn write_node_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut String) {
     #[cfg(test)]
     super::INLINE_WRITES.with(|c| c.set(c.get() + 1));
+    // Plain parsed text has no attribute suffix. Append it without constructing
+    // a separate part or looking up its host fields through the generic view.
+    if let V::Node(crate::ast::Node::Text(t)) = node
+        && t.attrs.is_none()
+        && t.lang.is_none()
+        && t.dir.is_none()
+    {
+        text_into(w, node, flags, out);
+        return;
+    }
     let spelled = own_into(w, node, flags & !AT_PAIRED_END, out);
     if !spelled {
         out.push_str(&children_only(w, node, flags));
@@ -1653,6 +1663,10 @@ fn write_node_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut St
     if !spelled || matches!(kind(node), NodeKind::Ruby | NodeKind::CitationGroup) {
         return;
     }
+    append_inline_attributes(w, node, flags, out);
+}
+
+fn append_inline_attributes<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut String) {
     let no_attrs = match node {
         V::Node(n) => n.attrs().is_none(),
         _ => attrs(node).is_none(),
@@ -1680,13 +1694,7 @@ fn write_node_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut St
         }
     }
     // C2-W-076: the attribute block is glued to its host. C2-I-040: a span takes the block with no part.
-    let block = brace_block(
-        node,
-        &BlockParts {
-            pipes: flags & IN_CELL != 0,
-            ..BlockParts::default()
-        },
-    );
+    let block = inline_attributes(node, flags);
     if kind(node) == NodeKind::Span && block.is_empty() {
         out.push_str("{}");
     } else {
@@ -1694,9 +1702,23 @@ fn write_node_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut St
     }
 }
 
+fn inline_attributes(node: N<'_>, flags: u32) -> String {
+    brace_block(
+        node,
+        &BlockParts {
+            pipes: flags & IN_CELL != 0,
+            ..BlockParts::default()
+        },
+    )
+}
+
 /// Delimited nodes write directly to the buffer. Other nodes use their own spelling.
 fn own_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut String) -> bool {
     match kind(node) {
+        NodeKind::Text => {
+            text_into(w, node, flags, out);
+            return true;
+        }
         NodeKind::Emphasis => {
             return paired_into(w, node, flags, (ch::EMPHASIS, 1, IN_EMPHASIS), out);
         }
@@ -2028,37 +2050,6 @@ fn braced_by(after: Option<V<'_>>, mark: char) -> bool {
     })
 }
 
-/// C2-W-097: a backslash that ends a text is written as two where what follows
-/// it is ASCII punctuation, a space or the end of a line.
-fn double_last_backslash<'t>(
-    w: &mut Writer<'t>,
-    node: N<'t>,
-    nodes: &[N<'t>],
-    next: usize,
-    flags: u32,
-) {
-    let value = text(node);
-    if !value.ends_with('\\') {
-        return;
-    }
-    let last = value.len() - 1;
-    if w.escapes_of(node).last() == Some(&last) {
-        return;
-    }
-    if let Some(&after) = nodes.get(next)
-        && !matches!(kind(after), NodeKind::SoftBreak | NodeKind::HardBreak)
-    {
-        let end = part_end(w, nodes, next);
-        let mut spelled = String::new();
-        write_part_into(w, nodes, (next, end), flags, &mut spelled);
-        let first = spelled.bytes().next();
-        if first.is_some_and(|c| c != b' ' && !c.is_ascii_punctuation()) {
-            return;
-        }
-    }
-    w.sp.escapes.entry(id(node)).or_default().push(last);
-}
-
 /// C2-W-125 case nine: a braced opener whose content of one plain text reads as the key of a valid attribute block takes
 /// the backslash on the `=` behind the key characters, as the rounds would place it.
 fn escape_braced_key(w: &mut Writer<'_>, node: V<'_>) {
@@ -2135,11 +2126,10 @@ fn place_escapes<'t>(
     flags: u32,
     after_bang: bool,
     block_start: bool,
-) {
-    let Some(&node) = nodes.get(at) else { return };
+) -> Option<TrailingBackslash> {
+    let &node = nodes.get(at)?;
     escape_definition_like_strong(w, node, block_start);
     if kind(node) == NodeKind::Text {
-        double_last_backslash(w, node, nodes, end, flags);
         escape_glued_backtick(
             w,
             node,
@@ -2165,12 +2155,14 @@ fn place_escapes<'t>(
             end == nodes.len(),
             flags,
         );
+        return TrailingBackslash::pending(w, node, nodes.get(end).copied(), flags);
     }
     escape_braced_key(w, node);
     // Behind an unescaped `!` the bracket reads as span text whatever the caret starts.
     if kind(node) == NodeKind::Span && !after_bang {
         escape_leading_caret(w, children(node), flags);
     }
+    None
 }
 
 /// C2-I-036: the atoms that are no host of an attribute block.
@@ -2215,9 +2207,11 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
     let base = out.len();
     let mut line_start = true;
     let mut last: Option<char> = None;
+    let mut pending: Option<TrailingBackslash> = None;
     let mut at = 0;
     while at < nodes.len() {
         let Some(&node) = nodes.get(at) else { break };
+        let boundary = out.len();
         // C2-I-023: a line comment starts at the start of a line or after whitespace.
         if kind(node) == NodeKind::Comment && s(node, "form") != Some("braced") && !line_start {
             out.push(' ');
@@ -2235,7 +2229,7 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
                 .get(base..out.len().saturating_sub(1))
                 .is_some_and(|o| o.ends_with('\\'));
         let block_start = out.is_empty() && flags & INLINE_CONTAINERS == 0;
-        place_escapes(w, nodes, at, end, flags, after_bang, block_start);
+        let trailing = place_escapes(w, nodes, at, end, flags, after_bang, block_start);
         let start = out.len();
         inline_part_into(w, nodes, (at, end), flags, (line_start, last), out);
         after_line_end(out, start, flags, last);
@@ -2244,6 +2238,10 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
             last = Some(c);
         }
         line_start = last == Some('\n') || (line_start && part.is_empty());
+        if let Some(slash) = pending {
+            slash.finish(w, flags, out, boundary, start);
+        }
+        pending = trailing;
         at = end;
     }
 }
