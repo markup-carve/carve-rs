@@ -30,7 +30,7 @@ pub fn escape_at<'t>(w: &Writer<'t>, c: &mut Check<'t>, node: N<'t>, at: usize) 
         return false;
     }
     // C2-A-175: text written for a lost node takes only the escapes of the bracket it stands in.
-    if w.lost_content.contains(&id(node)) && !matches!(b.get(at), Some(b'[' | b']')) {
+    if w.lost_content.contains(&id(node)) && !b.get(at).is_some_and(|&b| grammar::is_bracket(b)) {
         return false;
     }
     c.add_escape(node, at);
@@ -196,12 +196,10 @@ pub(super) fn lose_value<'t>(c: &mut Check<'t>, e: N<'t>, at: usize) {
     c.losses.push((e, Some("value".into())));
 }
 
-pub(super) const JOINING: &[u8] = b"\\!^$`";
-
 pub(in crate::write) const fn closing_mark(k: NodeKind) -> Option<u8> {
     match k {
         NodeKind::Span | NodeKind::Link | NodeKind::InlineFootnote | NodeKind::InlineExtension => {
-            Some(b']')
+            Some(byte::RBRACKET)
         }
         _ => grammar::delimiter(k),
     }
@@ -228,8 +226,8 @@ pub(super) fn escape_end_before<'t>(
     let Some(t) = t else { return false };
     let value = text(t);
     if let Some(&last) = value.as_bytes().last() {
-        let joins = !closer || matches!(last, b'\\' | b'`');
-        if JOINING.contains(&last) && joins && escape_at(w, c, t, value.len() - 1) {
+        let joins = !closer || matches!(last, byte::ESCAPE | byte::TICK);
+        if grammar::joins(last) && joins && escape_at(w, c, t, value.len() - 1) {
             return true;
         }
     }
@@ -243,10 +241,10 @@ pub(super) fn escape_in_content<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>)
     if !has(e, "children") {
         return false;
     }
-    if c.procedure == RepairProcedure::StageB && m == b']' {
+    if c.procedure == RepairProcedure::StageB && m == byte::RBRACKET {
         let mut asked = false;
         for (node, at, _) in scan_lone_brackets(w, c, e) {
-            if text(node).as_bytes().get(at) == Some(&b']') {
+            if text(node).as_bytes().get(at) == Some(&byte::RBRACKET) {
                 asked |= escape_at(w, c, node, at);
             }
         }
@@ -255,7 +253,8 @@ pub(super) fn escape_in_content<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>)
         }
     }
     let kids = refs(children(e));
-    escape_closer(w, c, &kids, 0, 0, m) || (m == b']' && escape_mark(w, c, &kids, 0, 0, b'['))
+    escape_closer(w, c, &kids, 0, 0, m)
+        || (m == byte::RBRACKET && escape_mark(w, c, &kids, 0, 0, byte::LBRACKET))
 }
 
 pub(super) fn joins_next(es: &[N<'_>], i: usize) -> bool {
@@ -264,7 +263,7 @@ pub(super) fn joins_next(es: &[N<'_>], i: usize) -> bool {
         .and_then(|p| es.get(p))
         .and_then(|n| last_text(Some(*n)))
         .map_or("", text);
-    value.as_bytes().last().is_some_and(|b| JOINING.contains(b))
+    value.as_bytes().last().is_some_and(|&b| grammar::joins(b))
 }
 
 pub(super) fn escape_owner_mark<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>) -> bool {
@@ -275,7 +274,8 @@ pub(super) fn escape_owner_mark<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>)
         return false;
     }
     let kids = refs(children(e));
-    escape_closer(w, c, &kids, 0, 0, m) || (m == b']' && escape_mark(w, c, &kids, 0, 0, b'['))
+    escape_closer(w, c, &kids, 0, 0, m)
+        || (m == byte::RBRACKET && escape_mark(w, c, &kids, 0, 0, byte::LBRACKET))
 }
 
 pub(super) fn escape_before<'t>(
@@ -306,7 +306,9 @@ pub(super) fn escape_before_extension<'t>(
     i: usize,
 ) -> bool {
     let Some(&e) = es.get(i) else { return false };
-    if kind(e) != NodeKind::InlineExtension || !write_inlines(w, &[e], c.flags).starts_with(':') {
+    if kind(e) != NodeKind::InlineExtension
+        || !write_inlines(w, &[e], c.flags).starts_with(ch::EXTENSION)
+    {
         return false;
     }
     let mut at = i;
@@ -324,11 +326,7 @@ pub(super) fn escape_before_extension<'t>(
     else {
         return false;
     };
-    text(t).ends_with(':') && escape_at(w, c, t, text(t).len() - 1)
-}
-
-pub(super) fn is_extension_name_char(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
+    text(t).ends_with(ch::EXTENSION) && escape_at(w, c, t, text(t).len() - 1)
 }
 
 pub(super) fn escape_name_sigil<'t>(
@@ -339,27 +337,34 @@ pub(super) fn escape_name_sigil<'t>(
 ) -> bool {
     let Some(t) = t else { return false };
     let flags = c.flags;
-    if !write_inlines(w, &[e], flags).starts_with('[') {
+    if !write_inlines(w, &[e], flags).starts_with(ch::EXTENSION_BRACKET) {
         return false;
     }
     let b = text(t).as_bytes();
-    if matches!(b.last(), Some(b'-' | b'_')) {
+    if b.last()
+        .is_some_and(|&b| grammar::EXTENSION_NOT_LAST.has(b))
+    {
         return false;
     }
     let mut start = b.len();
-    while start > 0 && b.get(start - 1).is_some_and(|&x| is_extension_name_char(x)) {
+    while start > 0
+        && b.get(start - 1)
+            .is_some_and(|&x| grammar::EXTENSION_REST.has(x))
+    {
         start -= 1;
     }
     while start < b.len()
         && b.get(start)
-            .is_some_and(|&x| x == b'-' || x.is_ascii_digit())
+            .is_some_and(|&x| !grammar::EXTENSION_START.has(x))
     {
         start += 1;
     }
     start < b.len()
         && start > 0
-        && b.get(start - 1) == Some(&b':')
-        && (start < 2 || b.get(start - 2) != Some(&b':'))
+        && b.get(start - 1) == Some(&byte::EXTENSION)
+        && (start < 2
+            || b.get(start - 2)
+                .is_none_or(|&b| !grammar::EXTENSION_EXCLUDED_BEFORE.has(b)))
         && escape_at(w, c, t, start - 1)
 }
 
@@ -370,7 +375,7 @@ pub(super) fn escape_content_start<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'
     let Some(first) = children(e).first() else {
         return false;
     };
-    m != b']'
+    m != byte::RBRACKET
         && kind(first) == NodeKind::Text
         && text(first).as_bytes().first() == Some(&m)
         && escape_at(w, c, first, 0)

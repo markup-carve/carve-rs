@@ -5,7 +5,7 @@ use crate::api::{ByteRange, Entry};
 use crate::ast::NodeKind;
 use crate::block::shapes::{abbr_def, link_def};
 use crate::view::V;
-use crate::write::grammar;
+use crate::write::grammar::{self, byte, ch};
 use std::collections::HashMap;
 
 pub(crate) fn locate(doc: V<'_>, source: &[u8], entries: &mut [Entry]) {
@@ -142,14 +142,14 @@ fn body_start(text: &str) -> Option<usize> {
 }
 
 fn inline_end(raw: &str, line: &str, last: &str) -> Option<usize> {
-    let opener = raw.trim_start_matches(['!', '$']);
-    let n = opener.bytes().take_while(|&b| b == b'`').count();
+    let opener = raw.trim_start_matches([ch::LITERAL, ch::MATH]);
+    let n = opener.bytes().take_while(|&b| b == byte::TICK).count();
     let body = if n == 0 {
         line.split_once(grammar::COMMENT_CLOSE)?.0
     } else {
         line.get(..closing_run(line, n)?)?
     };
-    let body = if n == 0 || last.ends_with('`') {
+    let body = if n == 0 || last.ends_with(ch::TICK) {
         body.strip_suffix(' ').unwrap_or(body)
     } else {
         body
@@ -159,9 +159,9 @@ fn inline_end(raw: &str, line: &str, last: &str) -> Option<usize> {
 
 fn closing_run(line: &str, length: usize) -> Option<usize> {
     let mut rest = line;
-    while let Some(at) = rest.find('`') {
+    while let Some(at) = rest.find(ch::TICK) {
         let run = rest.get(at..)?;
-        rest = run.trim_start_matches('`');
+        rest = run.trim_start_matches(ch::TICK);
         if run.len() - rest.len() == length {
             return Some(line.len() - run.len());
         }

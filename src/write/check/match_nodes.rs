@@ -9,13 +9,13 @@ use super::super::node::{
 use super::super::state::Writer;
 use super::{
     Check, Cursor, SPAN_TYPES, after_text_node, compare_inline, construct_start, differing_field,
-    ended_early, escape_at, escape_opener, is_compared, is_escaped, is_extension_name_char, mark,
-    match_characters, opener_shift, parse_ends_in_text, reads_into_closer, repair_comment_closer,
-    repairs_inside, respell, same_value, text_at,
+    ended_early, escape_at, escape_opener, is_compared, is_escaped, mark, match_characters,
+    opener_shift, parse_ends_in_text, reads_into_closer, repair_comment_closer, repairs_inside,
+    respell, same_value, text_at,
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
-use crate::write::grammar::ch;
+use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 
 /// Whether the text `a` holds the spelling of `e` from `offset` on: `e` did not form, and the content around it did
@@ -354,7 +354,7 @@ pub(super) fn record_capped<'t>(
     }
     at += shift;
     let marked = c.marks.get(&id(e)).and_then(|m| m.get(&at)) == Some(&true);
-    if b.get(at) == Some(&b'[') && marked {
+    if b.get(at) == Some(&byte::LBRACKET) && marked {
         c.capped.push((e, at, end.unwrap_or(b.len())));
     }
 }
@@ -362,7 +362,7 @@ pub(super) fn record_capped<'t>(
 /// C2-I-118: a bracket construct the tree does not hold may open on the last bracket a capped reader pushed and run
 /// past its text, so its opener is recorded with the end of the text (carve-rs#5816).
 pub(super) fn record_unheld_capped<'t>(c: &mut Check<'t>, e: N<'t>, opener: usize) {
-    if text(e).as_bytes().get(opener) == Some(&b'[') {
+    if text(e).as_bytes().get(opener) == Some(&byte::LBRACKET) {
         c.capped.push((e, opener, text(e).len()));
     }
 }
@@ -377,32 +377,42 @@ pub(super) fn reads_on(node: V<'_>, next: V<'_>) -> bool {
         return false;
     }
     if matches!(kind(node), NodeKind::Link | NodeKind::Image) {
-        return s(node, "refForm") == Some("shortcut") && text(next).starts_with(['(', '[']);
+        return s(node, "refForm") == Some("shortcut")
+            && text(next).starts_with([ch::LPAREN, ch::LBRACKET]);
     }
     if matches!(kind(node), NodeKind::Mention | NodeKind::Tag) {
         return continues_name(text(next));
     }
-    SPAN_TYPES.contains(&kind(node)) && text(next).starts_with('`')
+    SPAN_TYPES.contains(&kind(node)) && text(next).starts_with(ch::TICK)
 }
 
 /// C2-I-092: a name character, a dot, a word character or a mark behind a name makes it longer or unformed.
 fn continues_name(value: &str) -> bool {
-    value
-        .chars()
-        .next()
-        .is_some_and(|c| matches!(c, '_' | '-' | '.') || crate::chars::is_word_or_mark(c))
+    value.chars().next().is_some_and(|c| {
+        if c.is_ascii() {
+            grammar::SIGIL_CONTINUATION.has(c as u8)
+        } else {
+            crate::chars::is_word_or_mark(c)
+        }
+    })
 }
 
 pub(super) fn move_sigil_escape<'t>(w: &Writer<'t>, c: &mut Check<'t>, next: N<'t>) -> bool {
     let b = text(next).as_bytes();
-    if b.first() != Some(&b':') || !is_escaped(w, c, next, 0) {
+    if b.first() != Some(&byte::EXTENSION) || !is_escaped(w, c, next, 0) {
         return false;
     }
     let mut bracket = 1;
-    while b.get(bracket).is_some_and(|&x| is_extension_name_char(x)) {
+    while b
+        .get(bracket)
+        .is_some_and(|&x| grammar::EXTENSION_REST.has(x))
+    {
         bracket += 1;
     }
-    if bracket == 1 || b.get(bracket) != Some(&b'[') || is_escaped(w, c, next, bracket) {
+    if bracket == 1
+        || b.get(bracket) != Some(&byte::EXTENSION_BRACKET)
+        || is_escaped(w, c, next, bracket)
+    {
         return false;
     }
     c.retracted.push((next, 0));

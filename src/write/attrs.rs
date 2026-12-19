@@ -5,7 +5,7 @@ use super::node::{attrs, children, classes, key_values, marker, marker_start, s,
 use super::state::Writer;
 use crate::ast::NodeKind;
 use crate::view::V;
-use crate::write::grammar;
+use crate::write::grammar::{self, ch};
 use crate::write::node::kind;
 
 /// C2-I-030: a name is one or more ASCII letters, digits, `_` and `-`.
@@ -43,7 +43,7 @@ pub fn quoted_ticks(value: &str, pipes: bool, ticks: bool) -> String {
         if c == '"'
             || (c == '\\' && next.is_ascii_punctuation())
             || (pipes && c == '|')
-            || (ticks && c == '`')
+            || (ticks && c == ch::TICK)
         {
             out.push('\\');
         }

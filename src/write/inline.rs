@@ -445,7 +445,7 @@ pub fn code_span(value: &str) -> String {
     let mut taken = std::collections::HashSet::new();
     let mut run = 0usize;
     for b in value.bytes().chain(std::iter::once(0)) {
-        if b == b'`' {
+        if b == byte::TICK {
             run += 1;
         } else {
             if run > 0 {
@@ -459,15 +459,15 @@ pub fn code_span(value: &str) -> String {
         length += 1;
     }
     let mut out = String::with_capacity(value.len() + 2 * length + 2);
-    out.extend(std::iter::repeat_n('`', length));
-    if value.starts_with('`') {
+    out.extend(std::iter::repeat_n(ch::TICK, length));
+    if value.starts_with(ch::TICK) {
         out.push(' ');
     }
     out.push_str(value);
-    if value.ends_with('`') {
+    if value.ends_with(ch::TICK) {
         out.push(' ');
     }
-    out.extend(std::iter::repeat_n('`', length));
+    out.extend(std::iter::repeat_n(ch::TICK, length));
     out
 }
 
@@ -499,16 +499,16 @@ fn destination(value: &str, pipes: bool) -> String {
     let mut unmatched = std::collections::HashSet::new();
     let mut open = Vec::new();
     for (at, &b) in bytes.iter().enumerate() {
-        if b == b'(' {
+        if b == byte::LPAREN {
             open.push(at);
-        } else if b == b')' && open.pop().is_none() {
+        } else if b == byte::RPAREN && open.pop().is_none() {
             unmatched.insert(at);
         }
     }
     unmatched.extend(open);
     let mut out = String::with_capacity(value.len());
     for (at, c) in value.char_indices() {
-        let next = bytes.get(at + 1).copied().unwrap_or(b')');
+        let next = bytes.get(at + 1).copied().unwrap_or(byte::RPAREN);
         if unmatched.contains(&at)
             || (c == '\\' && (b"()\\".contains(&next) || (pipes && next == b'|')))
             || (pipes && c == '|')
@@ -545,7 +545,7 @@ fn reference_label(node: V<'_>, key: &str, pipes: bool) -> String {
         key.to_string()
     };
     // C2-I-078: a label that starts with a caret or an at-sign is no reference label.
-    if key.starts_with('^') || key.starts_with('@') {
+    if key.starts_with(ch::CARET) || key.starts_with('@') {
         format!("[ {}]", label_text(&label))
     } else {
         format!("[{}]", label_text(&label))
@@ -641,7 +641,7 @@ fn trim_line_ends(raw: &str) -> String {
 /// C2-I-079: a collapsed or shortcut reference whose key, its content, starts with a caret.
 pub fn key_is_content(node: V<'_>) -> bool {
     matches!(s(node, "refForm"), Some("collapsed" | "shortcut"))
-        && s(node, "key").is_some_and(|k| k.starts_with('^'))
+        && s(node, "key").is_some_and(|k| k.starts_with(ch::CARET))
 }
 
 /// Whether the text of the link `node` is a caret that reads as no footnote key bare: the caret alone or before a
@@ -652,7 +652,7 @@ pub fn leading_caret(node: V<'_>) -> bool {
     kids.first().is_some_and(|f| {
         kind(f) == NodeKind::Text
             && text(f)
-                .strip_prefix('^')
+                .strip_prefix(ch::CARET)
                 .is_some_and(|rest| match rest.chars().next() {
                     None => kids.len() == 1,
                     Some(c) => c.is_whitespace(),
@@ -667,7 +667,7 @@ fn escape_leading_caret(w: &mut Writer<'_>, kids: Arr<'_>, flags: u32) {
     }
     if let Some(first) = kids.first()
         && kind(first) == NodeKind::Text
-        && text(first).starts_with('^')
+        && text(first).starts_with(ch::CARET)
         && w.escapes_of(first).first() != Some(&0)
     {
         w.add_escape(first, 0);
@@ -739,10 +739,10 @@ fn scan_link_brackets<'t>(
         match kind(node) {
             NodeKind::Text => {
                 for (at, ch) in text(node).bytes().enumerate() {
-                    if ch == b'[' {
+                    if ch == byte::LBRACKET {
                         scan.open.push(BracketPlace::Text(node, at));
                         scan.size += 1;
-                    } else if ch == b']' {
+                    } else if ch == byte::RBRACKET {
                         if scan.size > 0 {
                             pop_brackets(scan, 1);
                         } else {
@@ -812,8 +812,8 @@ fn link_node<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
     }
     let content = write_inlines(w, &refs(children(node)), flags | IN_BRACKET);
     let mut out = collapsed_content(w, node, content, flags);
-    out.insert(0, '[');
-    out.push(']');
+    out.insert(0, ch::LBRACKET);
+    out.push(ch::RBRACKET);
     out.push_str(&target(node, s(node, "href").unwrap_or(""), flags));
     out
 }
@@ -1015,7 +1015,7 @@ fn collapsed_alt(w: &mut Writer<'_>, node: V<'_>, alt: String) -> String {
 fn atom_end(text: &str, at: usize) -> Option<usize> {
     let alt = text.as_bytes();
     let ch = alt.get(at).copied();
-    if ch == Some(b'<') {
+    if ch == Some(byte::ANGLE) {
         return Some(match crate::inline::angle(text, at) {
             Some(
                 crate::inline::Angle::Xref { end, .. } | crate::inline::Angle::Autolink { end, .. },
@@ -1032,29 +1032,10 @@ fn atom_end(text: &str, at: usize) -> Option<usize> {
             .position(|w| w.first() == Some(&mark) && w.get(1) == Some(&byte::RBRACE))
             .map(|p| at + 2 + p + 2);
     }
-    if ch != Some(b'`') || (at > 0 && alt.get(at - 1) == Some(&b'`')) {
+    if ch != Some(byte::TICK) || (at > 0 && alt.get(at - 1) == Some(&byte::TICK)) {
         return Some(0);
     }
-    let mut size = 1;
-    while alt.get(at + size) == Some(&b'`') {
-        size += 1;
-    }
-    let mut next = at + size;
-    while next < alt.len() {
-        if alt.get(next) != Some(&b'`') {
-            next += 1;
-            continue;
-        }
-        let mut length = 1;
-        while alt.get(next + length) == Some(&b'`') {
-            length += 1;
-        }
-        if length == size {
-            return Some(next + size);
-        }
-        next += length;
-    }
-    None
+    grammar::code_span_end(alt, at).ok()
 }
 
 fn raw_atoms(text: &str, lone: &mut AddrSet<usize>) -> Vec<bool> {
@@ -1073,7 +1054,7 @@ fn raw_atoms(text: &str, lone: &mut AddrSet<usize>) -> Vec<bool> {
             }
             None => {
                 lone.insert(at);
-                while alt.get(at) == Some(&b'`') && alt.get(at + 1) == Some(&b'`') {
+                while alt.get(at) == Some(&byte::TICK) && alt.get(at + 1) == Some(&byte::TICK) {
                     at += 1;
                     lone.insert(at);
                 }
@@ -1092,10 +1073,11 @@ fn unpartnered(alt: &[u8], raw: &[bool], lone: &mut AddrSet<usize>, swap: bool) 
     let mut at = 0;
     while let Some(&ch) = alt.get(at) {
         if raw.get(at) == Some(&true) {
-        } else if ch == b'[' {
+        } else if ch == byte::LBRACKET {
             open.push(at);
-        } else if ch != b']' {
-        } else if at >= 2 && alt.get(at - 1) == Some(&b'^') && open.last() == Some(&(at - 2)) {
+        } else if ch != byte::RBRACKET {
+        } else if at >= 2 && alt.get(at - 1) == Some(&byte::CARET) && open.last() == Some(&(at - 2))
+        {
             lone.insert(at);
         } else if let Some(opener) = open.pop() {
             at = close_bracket(alt, opener, at, &mut notes, raw);
@@ -1117,9 +1099,9 @@ fn tail_end(alt: &[u8], at: usize) -> Option<usize> {
         if is_label_space(c) {
             break;
         }
-        if c == b'(' {
+        if c == byte::LPAREN {
             level += 1;
-        } else if c == b')' {
+        } else if c == byte::RPAREN {
             if level == 0 {
                 return Some(p + 1);
             }
@@ -1148,7 +1130,7 @@ fn title_tail_end(alt: &[u8], at: usize) -> Option<usize> {
     while alt.get(q) == Some(&b' ') {
         q += 1;
     }
-    (alt.get(q) == Some(&b')')).then_some(q + 1)
+    (alt.get(q) == Some(&byte::RPAREN)).then_some(q + 1)
 }
 
 /// Closes the pair `opener` at `at` and returns the offset the scan goes on from: a link tail glued to it is an atom.
@@ -1159,11 +1141,11 @@ fn close_bracket(
     notes: &mut Vec<usize>,
     raw: &[bool],
 ) -> usize {
-    if alt.get(opener + 1) == Some(&b'^') {
+    if alt.get(opener + 1) == Some(&byte::CARET) {
         notes.push(at);
         return at;
     }
-    if alt.get(at + 1) != Some(&b'(') || raw.get(at + 1) == Some(&true) {
+    if alt.get(at + 1) != Some(&byte::LPAREN) || raw.get(at + 1) == Some(&true) {
         return at;
     }
     tail_end(alt, at + 1).map_or(at, |end| end - 1)
@@ -1195,7 +1177,7 @@ fn alt_source(alt: &str, form: AltForm, escape_markers: bool) -> String {
             bytes
                 .iter()
                 .enumerate()
-                .filter(|&(at, &c)| raw.get(at) != Some(&true) && (c == b'[' || c == b']'))
+                .filter(|&(at, &c)| raw.get(at) != Some(&true) && grammar::is_bracket(c))
                 .map(|(at, _)| at),
         ),
         AltForm::Bare => {}
@@ -1277,8 +1259,9 @@ fn image_alt(w: &mut Writer<'_>, node: V<'_>) -> String {
 /// Whether `alt` holds a bracket beside a form that changes how brackets pair: a caret (C2-I-087, C2-I-089), a tail or
 /// label glued to a closing bracket (C2-I-066, C2-I-072), or the opener of an atom (C2-I-005).
 fn may_misread(alt: &str) -> bool {
-    alt.contains(['[', ']'])
-        && (alt.contains(['^', '(', '<', '`', ch::LBRACE]) || alt.contains("]["))
+    alt.contains([ch::LBRACKET, ch::RBRACKET])
+        && (alt.contains([ch::CARET, ch::LPAREN, ch::ANGLE, ch::TICK, ch::LBRACE])
+            || alt.contains("]["))
 }
 
 /// Whether `![spelled]` with `tail` reads as one image whose alt is `alt` (C2-I-074).
@@ -1928,7 +1911,7 @@ fn cannot_pair(part: &str, mark: Option<char>, before: Option<char>, next: Optio
     else {
         return false;
     };
-    if before.is_some_and(|b| "\\!^$`{".contains(b)) {
+    if before.is_some_and(|c| c == ch::LBRACE || (c.is_ascii() && grammar::joins(c as u8))) {
         return false;
     }
     let after = next
@@ -1986,7 +1969,9 @@ fn brace_before_comment_closer(
 
 fn span_closing_bracket(w: &mut Writer<'_>, node: V<'_>, before: Option<V<'_>>) {
     let Some(before) = before else { return };
-    if !matches!(kind(before), NodeKind::Strong | NodeKind::Emphasis) || !text(node).contains(']') {
+    if !matches!(kind(before), NodeKind::Strong | NodeKind::Emphasis)
+        || !text(node).contains(ch::RBRACKET)
+    {
         return;
     }
     let opens = children(before).iter().any(|c| {
@@ -1994,15 +1979,15 @@ fn span_closing_bracket(w: &mut Writer<'_>, node: V<'_>, before: Option<V<'_>>) 
             return false;
         }
         let v = text(c);
-        v.strip_prefix("^[").is_some_and(|rest| {
-            rest.find('[')
-                .is_some_and(|open| rest.get(..open).is_some_and(|r| !r.contains(']')))
+        v.strip_prefix(grammar::INLINE_NOTE).is_some_and(|rest| {
+            rest.find(ch::LBRACKET)
+                .is_some_and(|open| rest.get(..open).is_some_and(|r| !r.contains(ch::RBRACKET)))
         })
     });
     if !opens {
         return;
     }
-    if let Some(closing) = text(node).find(']')
+    if let Some(closing) = text(node).find(ch::RBRACKET)
         && !w.escapes_of(node).contains(&closing)
     {
         w.add_escape(node, closing);
@@ -2117,7 +2102,7 @@ fn escape_braced_key(w: &mut Writer<'_>, node: V<'_>) {
 /// C2-W-125 case six: a backtick of text glued behind a span lengthens its closing run.
 fn escape_glued_backtick(w: &mut Writer<'_>, node: V<'_>, before: Option<V<'_>>) {
     let Some(before) = before else { return };
-    if !text(node).starts_with('`')
+    if !text(node).starts_with(ch::TICK)
         || has(before, "attrs")
         || !matches!(
             kind(before),
@@ -2145,7 +2130,7 @@ fn escape_definition_like_strong(w: &mut Writer<'_>, node: V<'_>, block_start: b
     };
     // C2-B-084: the closing star provides expansion text, never the separator.
     if let Some((key, _)) = text(first)
-        .strip_prefix('[')
+        .strip_prefix(ch::LBRACKET)
         .and_then(|s| s.split_once("]: "))
         && !key.is_empty()
         && key.bytes().all(|b| b.is_ascii_alphanumeric())
@@ -2257,7 +2242,7 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
             last = Some('\n');
         }
         let end = part_end(w, nodes, at);
-        let after_bang = last == Some('!')
+        let after_bang = last == Some(ch::LITERAL)
             && !out
                 .get(base..out.len().saturating_sub(1))
                 .is_some_and(|o| o.ends_with('\\'));

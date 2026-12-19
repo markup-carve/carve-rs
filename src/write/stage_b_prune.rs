@@ -5,6 +5,7 @@ use super::super::node::{N, id, kind, text};
 use super::super::{SavedGroup, group_source};
 use super::StageB;
 use crate::ast::NodeKind;
+use crate::write::grammar::byte;
 
 impl<'t> StageB<'_, 't, '_> {
     pub(super) fn prune_dollar_escapes(&mut self) {
@@ -58,7 +59,7 @@ impl<'t> StageB<'_, 't, '_> {
                         .escapes_of(node)
                         .iter()
                         .copied()
-                        .filter(|&at| text(node).as_bytes().get(at) == Some(&b'$'))
+                        .filter(|&at| text(node).as_bytes().get(at) == Some(&byte::MATH))
                         .map(|at| (node, at)),
                 );
             }

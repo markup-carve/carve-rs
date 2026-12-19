@@ -12,7 +12,7 @@ use super::{
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
-use crate::write::grammar::{self, byte};
+use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 
 pub(super) fn take_attempt<'t>(w: &mut Writer<'t>, n: usize) -> Attempt<'t> {
@@ -64,7 +64,7 @@ pub(super) fn table_note<'t>(w: &mut Writer<'t>, c: &Check<'t>, es: &[N<'t>], i:
     let unclosed = kind(e) == NodeKind::InlineFootnote
         && scan_lone_brackets(w, c, e)
             .iter()
-            .any(|&(n, at, _)| text(n).as_bytes().get(at) == Some(&b'['));
+            .any(|&(n, at, _)| text(n).as_bytes().get(at) == Some(&byte::LBRACKET));
     if unclosed {
         w.table_notes.insert(id(e));
     }
@@ -179,7 +179,7 @@ pub(super) fn escape_text_note<'t>(w: &Writer<'t>, c: &mut Check<'t>, before: &[
         }
         let b = text(t).as_bytes();
         for at in 0..b.len().saturating_sub(1) {
-            if b.get(at..at + 2) == Some(b"^[")
+            if b.get(at..at + 2) == Some(grammar::INLINE_NOTE.as_bytes())
                 && !is_escaped(w, c, t, at)
                 && !is_escaped(w, c, t, at + 1)
             {
@@ -199,7 +199,7 @@ pub(super) fn escape_key_caret<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>) 
     }
     children(e).first().is_some_and(|f| {
         kind(f) == NodeKind::Text
-            && text(f).starts_with('^')
+            && text(f).starts_with(ch::CARET)
             && !is_escaped(w, c, f, 0)
             && escape_at(w, c, f, 0)
     })
@@ -238,7 +238,8 @@ pub(super) fn escape_lone_bracket<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t
     {
         return false;
     }
-    !lone_brackets(w, c, e).is_empty() || escape_mark(w, c, &refs(children(e)), 0, 0, b'[')
+    !lone_brackets(w, c, e).is_empty()
+        || escape_mark(w, c, &refs(children(e)), 0, 0, byte::LBRACKET)
 }
 
 /// C2-W-125 case five: escapes each bracket of the content of `e` without a partner there, the `[` that
@@ -269,16 +270,16 @@ pub(super) fn scan_lone_brackets<'t>(
     while let Some((n, nested)) = content.pop() {
         if kind(n) == NodeKind::Text {
             for (at, &b) in text(n).as_bytes().iter().enumerate() {
-                if (b != b'[' && b != b']') || is_escaped(w, c, n, at) {
+                if !grammar::is_bracket(b) || is_escaped(w, c, n, at) {
                     continue;
                 }
-                if b == b'[' {
+                if b == byte::LBRACKET {
                     open.push((n, at, nested));
                 } else if open.pop().is_none() {
                     lone.push((n, at, nested));
                 }
             }
-        } else if closing_mark(kind(n)) != Some(b']') {
+        } else if closing_mark(kind(n)) != Some(byte::RBRACKET) {
             if kind(n) == NodeKind::Ruby {
                 content.extend(written_inlines(n).into_iter().rev().map(|k| (k, true)));
             } else {
@@ -345,7 +346,8 @@ pub(super) fn scan_text_note_closers<'t>(
 
 /// C2-W-075: a reference written as it was authored keeps its caret as spelled, so only a bare one takes case eight.
 pub(super) fn bare_authored_caret(w: &Writer<'_>, link: V<'_>) -> bool {
-    w.recorded_raw(link).is_none_or(|raw| raw.starts_with("[^"))
+    w.recorded_raw(link)
+        .is_none_or(|raw| raw.starts_with(grammar::NOTE_REF))
 }
 
 /// Walks one text node of `scan_text_note_closers`: `depth` counts the brackets of an open `^[`, and each `]` at
@@ -354,15 +356,15 @@ pub(super) fn scan_note_text<'t>(k: N<'t>, depth: &mut usize, closers: &mut Vec<
     let b = text(k).as_bytes();
     let mut at = 0;
     while at < b.len() {
-        if *depth == 0 && b.get(at..at + 2) == Some(b"^[") {
+        if *depth == 0 && b.get(at..at + 2) == Some(grammar::INLINE_NOTE.as_bytes()) {
             *depth = 1;
             closers.clear();
             at += 1;
-        } else if *depth > 0 && b.get(at) == Some(&b'[') {
+        } else if *depth > 0 && b.get(at) == Some(&byte::LBRACKET) {
             *depth += 1;
-        } else if *depth == 1 && b.get(at) == Some(&b']') {
+        } else if *depth == 1 && b.get(at) == Some(&byte::RBRACKET) {
             closers.push((k, at));
-        } else if *depth > 1 && b.get(at) == Some(&b']') {
+        } else if *depth > 1 && b.get(at) == Some(&byte::RBRACKET) {
             *depth -= 1;
         }
         at += 1;

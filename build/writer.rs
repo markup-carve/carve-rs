@@ -8,6 +8,10 @@ pub(super) fn generate(dir: &Path) -> String {
     grammar.delimiters(dir);
     grammar.braces(dir);
     grammar.attributes(dir);
+    grammar.atoms(dir);
+    grammar.brackets(dir);
+    grammar.prefixes(dir);
+    grammar.sigils(dir);
     grammar.finish()
 }
 
@@ -155,6 +159,140 @@ impl Grammar {
         let first = arr(include, "sequence").first().expect("include opener");
         assert_eq!(first["part"], "literal");
         self.literal("INCLUDE_OPEN", s(first, "text"));
+    }
+
+    fn atoms(&mut self, dir: &Path) {
+        let data = load(dir, "inline-atoms.json");
+        let atom = |name: &str| {
+            arr(&data, "atoms")
+                .iter()
+                .find(|r| r["name"] == name)
+                .expect("inline atom")
+        };
+        let code = atom("code_span");
+        assert_eq!(code["closer"], "run_of_opener_length");
+        self.character("TICK", s(code, "opener_run"));
+        self.character("ANGLE", s(atom("autolink"), "opener"));
+        self.character("LPAREN", s(atom("link_tail"), "opener"));
+        self.character("RPAREN", s(atom("link_tail"), "closer"));
+        self.byte("ESCAPE", s(atom("backslash_escape"), "opener"));
+        self.character("MATH", s(atom("math_inline"), "prefix"));
+        let literal = char::from(ascii(s(atom("literal_text_span"), "prefix")));
+        let _ = writeln!(self.chars, "pub const LITERAL: char = {literal:?};");
+    }
+
+    fn brackets(&mut self, dir: &Path) {
+        let data = load(dir, "inline-brackets.json");
+        let role = |name: &str| {
+            arr(&data, "brackets")
+                .iter()
+                .find(|r| r["name"] == name)
+                .expect("bracket role")
+        };
+        let open = s(role("plain_pair"), "opener");
+        for name in [
+            "full_reference",
+            "collapsed_reference",
+            "image",
+            "inline_link",
+        ] {
+            assert_eq!(s(role(name), "opener"), open);
+        }
+        let note = role("footnote_reference");
+        let reference = s(note, "opener");
+        let inline = s(role("inline_footnote"), "opener");
+        let caret = inline.strip_suffix(open).expect("inline note prefix");
+        assert_eq!(reference.strip_prefix(open), Some(caret));
+        self.character("LBRACKET", open);
+        self.character("RBRACKET", s(note, "closer"));
+        self.character("CARET", caret);
+        self.byte("IMAGE", s(role("image"), "prefix"));
+        self.literal("INLINE_NOTE", inline);
+        self.literal("NOTE_REF", reference);
+    }
+
+    /// The table resolves prefixes and escape positions, including the two
+    /// possible lengths of the math sigil. A glued prefix can join a sibling.
+    fn prefixes(&mut self, dir: &Path) {
+        let table = load(
+            &dir.join("../spec-conformance"),
+            "writer-escape-tables.json",
+        );
+        let mut joining = Vec::new();
+        let mut brackets = Vec::new();
+        for kind in arr(&table, "opener_kinds") {
+            let group = s(kind, "name");
+            if !matches!(group, "bracket_opener" | "inline_atom_prefix") {
+                continue;
+            }
+            for row in arr(kind, "predicates") {
+                let Some(glued) = row.get("when_glued_target_is_tree_node") else {
+                    continue;
+                };
+                let sigil = s(glued, "escape_target");
+                joining.push(sigil.to_owned());
+                if group == "bracket_opener" {
+                    brackets.push(sigil.to_owned());
+                }
+                let name = s(row, "parser_row").to_ascii_uppercase();
+                let offset = row["escape_offset"].as_u64().expect("escape offset");
+                let _ = writeln!(self.code, "pub const {name}_OFFSET: usize = {offset};");
+            }
+        }
+        self.class("BRACKET_SIGILS", brackets.into_iter());
+        self.class("GLUED_SIGILS", joining.into_iter());
+    }
+
+    fn sigils(&mut self, dir: &Path) {
+        let data = load(dir, "inline-sigils.json");
+        let sigil = |name: &str| {
+            arr(&data, "sigils")
+                .iter()
+                .find(|r| r["name"] == name)
+                .expect("inline sigil")
+        };
+        let extension = sigil("inline_extension");
+        self.character("EXTENSION_BRACKET", s(extension, "glued_after"));
+        self.character("EXTENSION", s(extension, "sigil"));
+        self.class(
+            "EXTENSION_EXCLUDED_BEFORE",
+            arr(extension, "not_after")
+                .iter()
+                .map(|v| v.as_str().expect("excluded neighbor").to_owned()),
+        );
+        let shape = &extension["name_shape"];
+        for (field, name) in [
+            ("first", "EXTENSION_START"),
+            ("rest", "EXTENSION_REST"),
+            ("not_last", "EXTENSION_NOT_LAST"),
+        ] {
+            self.class(
+                name,
+                arr(shape, field)
+                    .iter()
+                    .map(|v| v.as_str().expect("extension name character").to_owned()),
+            );
+        }
+        let mention = sigil("mention");
+        let tag = sigil("tag");
+        assert_eq!(mention["name_shape"], tag["name_shape"]);
+        for row in [mention, tag] {
+            assert_eq!(row["run_not_followed_by"], "unicode_letter_number_or_mark");
+        }
+        let name = &mention["name_shape"];
+        self.class(
+            "SIGIL_CONTINUATION",
+            arr(name, "chars")
+                .iter()
+                .map(|v| v.as_str().expect("name character").to_owned())
+                .chain(std::iter::once(s(name, "joiner").to_owned())),
+        );
+        self.class(
+            "SIGIL_NOT_LAST",
+            arr(name, "not_last")
+                .iter()
+                .map(|v| v.as_str().expect("name ending").to_owned()),
+        );
     }
 
     fn attributes(&mut self, dir: &Path) {

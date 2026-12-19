@@ -5,6 +5,7 @@ use super::inline::{escape_offsets, write_inlines};
 use super::node::{N, children, is_inline_parent, s, text};
 use super::state::{Writer, emit, lose};
 use crate::ast::NodeKind;
+use crate::write::grammar::{self, byte};
 use crate::write::node::kind;
 use serde_json::Value;
 
@@ -49,7 +50,7 @@ fn escape_label_backticks<'t>(w: &mut Writer<'t>, nodes: &[N<'t>]) {
         let value = text(node).as_bytes();
         let start = value
             .iter()
-            .rposition(|&byte| byte != b'`')
+            .rposition(|&byte| byte != byte::TICK)
             .map_or(0, |last| last + 1);
         for offset in start..value.len() {
             w.add_escape(node, offset);
@@ -66,7 +67,7 @@ fn escape_text_brackets<'t>(w: &mut Writer<'t>, nodes: &[N<'t>]) {
     for &node in nodes {
         if kind(node) == NodeKind::Text {
             for (at, b) in text(node).bytes().enumerate() {
-                if b == b'[' || b == b']' {
+                if grammar::is_bracket(b) {
                     w.add_escape(node, at);
                 }
             }
@@ -95,8 +96,8 @@ impl<'t> Brackets<'t> {
         while let Some(&c) = b.get(at) {
             match c {
                 b'\\' => at += 1,
-                b'[' => self.open.push((None, at)),
-                b']' => self.close((None, at)),
+                byte::LBRACKET => self.open.push((None, at)),
+                byte::RBRACKET => self.close((None, at)),
                 _ => {}
             }
             at += 1;
@@ -156,10 +157,10 @@ fn visit<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, brackets: &mut Bra
 fn text_brackets<'t>(w: &Writer<'t>, node: N<'t>, flags: u32, brackets: &mut Brackets<'t>) {
     let escaped = escape_offsets(w, node, flags);
     for (at, b) in text(node).bytes().enumerate() {
-        if (b != b'[' && b != b']') || escaped.contains(&at) {
+        if !grammar::is_bracket(b) || escaped.contains(&at) {
             continue;
         }
-        if b == b'[' {
+        if b == byte::LBRACKET {
             brackets.open.push((Some(node), at));
         } else {
             brackets.close((Some(node), at));

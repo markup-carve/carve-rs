@@ -5,6 +5,7 @@ use super::node::{N, children, has, is_break, s, text};
 use super::state::Writer;
 use crate::ast::NodeKind;
 use crate::hash::AddrSet;
+use crate::write::grammar::{byte, ch};
 use crate::write::node::kind;
 
 /// The bare spelling of a block's inline content, as the backtick runs of the parse see it.
@@ -35,7 +36,7 @@ impl<'t> Bare<'t> {
             let next = rest.next();
             if kind(node) == NodeKind::Text {
                 self.add_text(node, before);
-                if text(node).ends_with('`')
+                if text(node).ends_with(ch::TICK)
                     && next.is_some_and(|n| matches!(kind(n), NodeKind::Code | NodeKind::RawInline))
                 {
                     self.glued = true;
@@ -62,7 +63,7 @@ impl<'t> Bare<'t> {
     }
 
     fn add_text(&mut self, node: N<'t>, before: Option<N<'t>>) {
-        if text(node).starts_with('`')
+        if text(node).starts_with(ch::TICK)
             && before.is_some_and(|b| {
                 matches!(
                     kind(b),
@@ -92,12 +93,12 @@ impl<'t> Bare<'t> {
         let mut runs: Vec<(usize, usize)> = Vec::new();
         let mut at = 0;
         while at < b.len() {
-            if b.get(at) != Some(&b'`') {
+            if b.get(at) != Some(&byte::TICK) {
                 at += 1;
                 continue;
             }
             let start = at;
-            while b.get(at + 1) == Some(&b'`') {
+            while b.get(at + 1) == Some(&byte::TICK) {
                 at += 1;
             }
             let escaped = start > 0
@@ -138,11 +139,11 @@ fn glued_anywhere<'t>(nodes: impl Iterator<Item = N<'t>> + Clone) -> bool {
     for node in nodes {
         if kind(node) == NodeKind::Text {
             let value = text(node);
-            if value.starts_with('`') && before.is_some_and(|b| code_like(b).is_some()) {
+            if value.starts_with(ch::TICK) && before.is_some_and(|b| code_like(b).is_some()) {
                 return true;
             }
         } else if code_like(node).is_some() {
-            if before.is_some_and(|b| kind(b) == NodeKind::Text && text(b).ends_with('`')) {
+            if before.is_some_and(|b| kind(b) == NodeKind::Text && text(b).ends_with(ch::TICK)) {
                 return true;
             }
         } else if glued_anywhere(children(node).iter()) {
@@ -194,13 +195,13 @@ pub fn escape_backtick_kind<'t>(w: &mut Writer<'t>, nodes: &[N<'t>]) {
 fn escape_backticks_in_leaf<'t>(w: &mut Writer<'t>, node: N<'t>, glued_leaf: bool) {
     let value = text(node).as_bytes();
     let glued_run_start = if glued_leaf {
-        value.len() - value.iter().rev().take_while(|&&b| b == b'`').count()
+        value.len() - value.iter().rev().take_while(|&&b| b == byte::TICK).count()
     } else {
         value.len()
     };
     for (at, &b) in value.iter().enumerate() {
-        if b == b'`'
-            && (at >= glued_run_start || at == 0 || value.get(at - 1) != Some(&b'`'))
+        if b == byte::TICK
+            && (at >= glued_run_start || at == 0 || value.get(at - 1) != Some(&byte::TICK))
             && !w.escapes_of(node).contains(&at)
         {
             w.add_escape(node, at);

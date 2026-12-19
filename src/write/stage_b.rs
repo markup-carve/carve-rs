@@ -9,7 +9,7 @@ use super::{
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
-use crate::write::grammar::byte;
+use crate::write::grammar::{byte, ch};
 use crate::write::node::kind;
 use rescues::{RescueSeed, depth_rescue, kind_rescue_now_or_later, quote_rescue};
 use std::collections::{HashMap, HashSet};
@@ -423,7 +423,7 @@ impl<'t> StageB<'_, 't, '_> {
             for at in authored_backticks(self.w, *node) {
                 self.w.add_escape(*node, at);
             }
-            for (at, _) in source.match_indices('`') {
+            for (at, _) in source.match_indices(ch::TICK) {
                 if source
                     .as_bytes()
                     .get(at.wrapping_sub(1))
@@ -503,8 +503,8 @@ fn move_case_eight_openers(check: &mut Check<'_>, case_eight: bool) {
         .iter()
         .filter_map(|(node, at)| {
             let value = text(*node).as_bytes();
-            (value.get(*at) == Some(&b'[')
-                && at.checked_sub(1).and_then(|p| value.get(p)) == Some(&b'^'))
+            (value.get(*at) == Some(&byte::LBRACKET)
+                && at.checked_sub(1).and_then(|p| value.get(p)) == Some(&byte::CARET))
             .then_some((id(*node), *at))
         })
         .collect();
