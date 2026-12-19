@@ -70,6 +70,11 @@ const FLAGS: &[(&str, &str)] = &[
 // Position names for algorithms that require writer state. A new
 // policy needs a corresponding implementation before the pin can move.
 const POLICIES: &[(&str, &str)] = &[
+    ("/spelling/snippet_sigil", "$"),
+    ("/spelling/heading_mark", "="),
+    ("/spelling/email_label_separator", "."),
+    ("/spelling/qualified_name_separator", "."),
+    ("/probes/include_option/stored_quote", "output_quote"),
     ("/spelling/output_quote", "\""),
     ("/probes/line/open_container_check", "last_child"),
     ("/ownership/glued_target_on_tree", "escape_prefix"),
@@ -152,6 +157,13 @@ const POLICIES: &[(&str, &str)] = &[
     ("/recovery/extension/core_readback", "canonical_content"),
 ];
 const PROCEDURES: &[(&str, &[&str])] = &[
+    ("/spelling/snippet_name_first", &["0-9", "A-Z", "_", "a-z"]),
+    ("/spelling/snippet_name_rest_extra", &["-"]),
+    ("/probes/include_option/quote_if_first", &["\"", "'"]),
+    (
+        "/probes/include_option/quote_if_contains",
+        &["\t", " ", "@", "}"],
+    ),
     (
         "/rescue/attribute_brace_order",
         &[
@@ -177,6 +189,24 @@ const PROCEDURES: &[(&str, &[&str])] = &[
     ("/recovery/reference/match", &["content", "key", "refForm"]),
 ];
 
+/// The writer escapes every byte of a matched mark. Its boundaries must
+/// therefore be character boundaries, including inside a doubled mark.
+struct PairMark<'a>(&'a str);
+
+impl<'a> PairMark<'a> {
+    fn new(mark: &'a str) -> Self {
+        match mark.as_bytes() {
+            [first] if first.is_ascii_punctuation() => Self(mark),
+            [a, b] if a == b && a.is_ascii_punctuation() => Self(mark),
+            _ => panic!("unsupported pair mark {mark:?}"),
+        }
+    }
+
+    fn first(&self) -> String {
+        self.0[..1].to_owned()
+    }
+}
+
 impl Grammar {
     pub(super) fn positions(&mut self, dir: &Path) {
         let catalog = load(
@@ -198,6 +228,9 @@ impl Grammar {
         assert_eq!(field("/ownership/closer_chain/skip_nested_owners"), true);
         assert_eq!(field("/rescue/apparent_value/keep_inner_escapes"), true);
         assert_eq!(field("/probes/brace/empty_pair_run"), 2);
+        // Keep the shared include policy pinned. The Rust serializer handles
+        // empty option values separately, before the bare value probe.
+        assert_eq!(field("/probes/include_option/quote_empty"), true);
         assert_eq!(field("/probes/line/also_if_captioned"), true);
         assert_eq!(field("/probes/line/unfenced_quote_takes_comment"), true);
         let list = |path: &str| {
@@ -435,15 +468,15 @@ impl Grammar {
         let mut marks = Vec::new();
         for id in ids {
             let args = arr(&rule(id)["each"], "pairs");
-            let mark = args[1].as_str().expect("pair mark");
+            let mark = PairMark::new(args[1].as_str().expect("pair mark"));
             assert_eq!(args[0]["f"], "text", "unsupported pair source for {id}");
             Self::check_pair_mode(
                 id,
-                mark,
+                mark.0,
                 args.get(2).map(|v| v.as_str().expect("pair mode")),
             );
-            marks.push(mark.get(..1).expect("ASCII pair mark").to_owned());
-            pairs.push((mark, id));
+            marks.push(mark.first());
+            pairs.push((mark.0, id));
         }
         self.class("PAIR_MARKS", marks.into_iter());
         let _ = writeln!(
