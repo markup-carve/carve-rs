@@ -129,6 +129,7 @@ struct Arms {
     children: String,
     children_mut: String,
     children_slot: String,
+    other_slots: String,
     walk: String,
     walk_mut: String,
     lists: String,
@@ -296,7 +297,7 @@ fn emit_slots(out: &mut String, a: &Arms, fam: Fam) {
     );
     emit_has_json(out, a);
     if fam == Fam::Arena {
-        slot_codegen::emit_arena_slots(out, &a.children_slot, &a.addr, &a.lists);
+        slot_codegen::emit_arena_slots(out, &a.children_slot, &a.addr, &a.lists, &a.other_slots);
     } else {
         slot_codegen::emit_owned_slots(out, &a.lists);
     }
@@ -400,6 +401,29 @@ fn slot_arms(a: &mut Arms, ty: &str, def: &Value, fam: Fam) {
     }
 }
 
+/// A walk can follow children directly when no additional node slot is
+/// present. Dotted paths such as extension slots need the full visitor.
+fn other_slots_arm(a: &mut Arms, ty: &str, order: &[String], required: &BTreeSet<String>) {
+    let mut checks = Vec::new();
+    for path in order {
+        if path == "children" || path.starts_with("metadata.") {
+            continue;
+        }
+        if path.contains('.') || required.contains(path) {
+            let _ = writeln!(a.other_slots, "        Self::{ty}(_) => true,");
+            return;
+        }
+        checks.push(format!("n.{}.is_some()", rust_ident(path)));
+    }
+    if !checks.is_empty() {
+        let _ = writeln!(
+            a.other_slots,
+            "        Self::{ty}(n) => {},",
+            checks.join(" || ")
+        );
+    }
+}
+
 /// Accessors for the common fields and the walk over node-bearing slots, in the
 /// order of node-slots.json (C2-A-025).
 fn write_slots(out: &mut String, defs: &Map<String, Value>, slots: &Value, fam: Fam) {
@@ -425,6 +449,7 @@ fn write_slots(out: &mut String, defs: &Map<String, Value>, slots: &Value, fam: 
             .filter_map(|v| v.as_str().map(String::from))
             .collect();
         let required = string_set(def.get("required"));
+        other_slots_arm(&mut a, &ty, &order, &required);
         let (body, body_mut, lists) = walk_bodies(&order, &props, &required, fam);
         let _ = writeln!(
             a.addr,

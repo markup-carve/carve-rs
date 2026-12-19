@@ -377,6 +377,8 @@ pub(crate) struct Renderer<'r, 'a> {
     body_depth: Option<usize>,
     /// Spare node lists, reused across list items.
     node_lists: Vec<Vec<&'r Node<'a>>>,
+    /// Reused between leaves, empty outside an inline walk.
+    inline_steps: Vec<inline::Step<'r, 'a>>,
 }
 
 /// The escaped link text of each resolved cross-reference target, with the title and full forms
@@ -551,6 +553,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             shift_override: None,
             body_depth: None,
             node_lists: Vec::new(),
+            inline_steps: Vec::new(),
         };
         // C2-N-094: the snippet copies drew on the budget first; the renderer goes on from what they left.
         if let Some(b) = crate::snippet::expand::with_side(|side| side.and_then(|s| s.budget)) {

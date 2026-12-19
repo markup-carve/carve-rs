@@ -8,7 +8,8 @@ mod walk;
 pub(super) use lines::hide_comment_lines;
 use links::attr_text;
 pub(crate) use links::bare_or_quoted;
-use walk::{Step, Work};
+pub(super) use walk::Step;
+use walk::Work;
 
 use super::Renderer;
 use super::attrs::El;

@@ -180,7 +180,7 @@ pub(crate) fn copy_cost(node: &Value) -> usize {
 pub(super) fn decode(value: Value) -> Option<owned::Node> {
     let mut pending = vec![value].into_iter();
     let mut parents = Vec::new();
-    let mut done = Vec::new();
+    let mut done = owned::Children::new();
     loop {
         if let Some(mut item) = pending.next() {
             let children = item
@@ -194,10 +194,10 @@ pub(super) fn decode(value: Value) -> Option<owned::Node> {
             } else {
                 parents.push((pending, done, node));
                 pending = children.into_iter();
-                done = Vec::new();
+                done = owned::Children::new();
             }
         } else if let Some((rest, mut siblings, mut node)) = parents.pop() {
-            *node.children_mut()? = done.into_iter().collect();
+            *node.children_mut()? = done;
             siblings.push(node);
             pending = rest;
             done = siblings;

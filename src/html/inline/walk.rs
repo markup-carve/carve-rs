@@ -2,7 +2,7 @@
 //! several independently parsed inline trees on one path (C2-N-091).
 use super::{Node, Renderer, ast, links};
 
-pub(super) enum Step<'r, 'a> {
+pub(in crate::html) enum Step<'r, 'a> {
     Nodes(&'r [Node<'a>]),
     Close(&'static str),
     Literal(&'static str),
@@ -41,7 +41,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     pub(in crate::html) fn inlines(&mut self, nodes: &'r [Node<'a>], out: &mut String) {
         let mut work = Work {
             rest: nodes,
-            pending: Vec::new(),
+            pending: std::mem::take(&mut self.inline_steps),
         };
         loop {
             while let Some((node, rest)) = work.rest.split_first() {
@@ -80,5 +80,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 }
             }
         }
+        self.inline_steps = work.pending;
     }
 }

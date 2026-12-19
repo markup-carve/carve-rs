@@ -51,6 +51,14 @@ impl<'r, 'a, C: Copy> Slots<'r, 'a, C> {
 
     /// Only numbering follows the renderer's title-first order within slots.
     pub(super) fn descend_ordered(&mut self, n: &'r Node<'a>, ctx: C) {
+        if !n.has_other_slots() {
+            if let Some(children) = n.children()
+                && !matches!(children, [Node::Text(t)] if t.attrs.is_none())
+            {
+                self.push(children, ctx);
+            }
+            return;
+        }
         if !matches!(n, Node::BlockExtension(e) if matches!(e.name, "carve.details" | "carve.spoilerBlock" | "carve.tab"))
         {
             self.descend(n, ctx);
@@ -116,6 +124,15 @@ pub(super) fn visit_mut<'a>(nodes: &mut [Node<'a>], mut visit: impl FnMut(&mut N
         while let Some((n, tail)) = rest.split_first_mut() {
             rest = tail;
             if !visit(n) {
+                continue;
+            }
+            if !n.has_other_slots() {
+                if let Some(children) = n.children_mut() {
+                    if !rest.is_empty() {
+                        walk.pending.push(rest);
+                    }
+                    rest = children;
+                }
                 continue;
             }
             let start = walk.pending.len();

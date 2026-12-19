@@ -18,10 +18,24 @@ pub fn for_each_slot_mut<'s>(&'s mut self, f: &mut dyn FnMut(crate::ast::owned::
 }
 
 /// The accessors only the arena family has: setting and rebuilding slots in place.
-pub(super) fn emit_arena_slots(out: &mut String, children_slot: &str, addr: &str, lists: &str) {
+pub(super) fn emit_arena_slots(
+    out: &mut String,
+    children_slot: &str,
+    addr: &str,
+    lists: &str,
+    other_slots: &str,
+) {
     let _ = write!(
         out,
         "
+/// Whether a walk needs slots beyond children, apart from opaque metadata.
+#[must_use]
+pub(crate) fn has_other_slots(&self) -> bool {{
+    match self {{
+{other_slots}        _ => false,
+    }}
+}}
+
 /// Sets the primary `children` slot; false when the type has none.
 pub fn set_children(&mut self, kids: &'a mut [Node<'a>]) -> bool {{
     match self {{

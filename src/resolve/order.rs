@@ -183,7 +183,7 @@ impl<'r, 'a> Order<'r, 'a> {
         while let Some((n, ctx)) = walk.next() {
             // The block renderer still bounds recursive containers. Inline
             // wrappers below a rendered leaf consume no block depth.
-            if ctx.block_depth > super::WALK_CAP && !matches!(n, Node::Paragraph(_)) {
+            if usize::from(ctx.block_depth) > super::WALK_CAP && !matches!(n, Node::Paragraph(_)) {
                 continue;
             }
             self.gather(n, ctx.note);
@@ -327,7 +327,7 @@ struct Ctx {
     in_marked_figure: bool,
     note: usize,
     region: Region,
-    block_depth: usize,
+    block_depth: u16,
 }
 
 /// True when the caption of a figure, figure group or table holds a mark.
