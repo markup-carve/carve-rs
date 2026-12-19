@@ -450,7 +450,13 @@ fn escape_reading_brace<'t>(w: &Writer<'t>, c: &mut Check<'t>, owner: N<'t>) -> 
     // C2-I-049: a trailing text delimiter joins the bare closer into a run.
     // Repair that delimiter directly. The brace did not consume the closer.
     let at = match closing_mark(kind(owner)) {
-        Some(mark @ (b'/' | b'*')) if b.get(at + 1..) == Some(&[mark]) => at + 1,
+        Some(mark @ (b'/' | b'*'))
+            if b.get(at + 1..) == Some(&[mark])
+                && w.form(owner) == 0
+                && !w.braced_anyway.contains(&id(owner)) =>
+        {
+            at + 1
+        }
         _ => at,
     };
     if !escape_at(w, c, t, at) {
