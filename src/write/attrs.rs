@@ -5,14 +5,12 @@ use super::node::{attrs, children, classes, key_values, marker, marker_start, s,
 use super::state::Writer;
 use crate::ast::NodeKind;
 use crate::view::V;
+use crate::write::grammar;
 use crate::write::node::kind;
 
 /// C2-I-030: a name is one or more ASCII letters, digits, `_` and `-`.
 pub fn is_name(text: &str) -> bool {
-    !text.is_empty()
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    !text.is_empty() && text.bytes().all(|b| grammar::NAME.has(b))
 }
 
 /// C2-I-030: a key is an ASCII letter or `_`, then name characters.
@@ -21,12 +19,12 @@ pub fn is_key(text: &str) -> bool {
         && text
             .bytes()
             .next()
-            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+            .is_some_and(|b| grammar::KEY_START.has(b))
 }
 
 /// C2-I-032: an unquoted value has no space, tab, quote, backslash, pipe or closing brace.
 fn is_unquoted(value: &str) -> bool {
-    !value.is_empty() && !value.chars().any(|c| " \t\"'\\|}".contains(c))
+    !value.is_empty() && grammar::UNQUOTED_EXCLUDED.find(value.as_bytes()).is_none()
 }
 
 /// `value` in double quotes (C2-I-033): a quote takes a backslash, and so does

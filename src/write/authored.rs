@@ -7,6 +7,7 @@ use super::state::Writer;
 use super::{GroupReads, blocks, group_source, node, reads_as, reset_lines, scope, written_text};
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
+use crate::write::grammar;
 use crate::write::node::kind;
 use std::collections::HashSet;
 
@@ -362,7 +363,7 @@ fn normalize_authored_content(
     leaf: N<'_>,
     host: &AuthoredHost<'_>,
 ) -> String {
-    if !text.contains("{%") || !text.contains('\n') {
+    if !text.contains(grammar::COMMENT_OPEN) || !text.contains('\n') {
         return trim_line_edges(text);
     }
     let continuation = braced_comment_continuation_lines(kids);

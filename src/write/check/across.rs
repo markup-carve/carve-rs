@@ -13,6 +13,7 @@ use super::{
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
+use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 
 /// Each `]` of a bracketed content with the `[` of that content it closes.
@@ -108,19 +109,7 @@ pub(super) fn escape_content_construct<'t>(
 pub(super) const MAX_ACROSS: usize = 16;
 
 pub(super) fn is_paired_mark(n: V<'_>) -> bool {
-    matches!(
-        kind(n),
-        NodeKind::Emphasis
-            | NodeKind::Strong
-            | NodeKind::Underline
-            | NodeKind::Strike
-            | NodeKind::Highlight
-            | NodeKind::Superscript
-            | NodeKind::Subscript
-            | NodeKind::Insert
-            | NodeKind::Delete
-            | NodeKind::Link
-    ) && has(n, "children")
+    (grammar::delimiter(kind(n)).is_some() || kind(n) == NodeKind::Link) && has(n, "children")
 }
 
 /// The terminal link of a nested chain has no markup that can expose another label opener.
@@ -145,7 +134,7 @@ pub(super) fn text_can_cross(
             continue;
         }
         match b {
-            b'`' | b'<' | b'{' | b'$' | b':' => return true,
+            b'`' | b'<' | byte::LBRACE | b'$' | b':' => return true,
             b'[' => *brackets += 1,
             b']' if *brackets > 0 => *brackets -= 1,
             _ => {}
@@ -188,7 +177,7 @@ pub(super) fn can_cross_link_closer(w: &Writer<'_>, kids: Arr<'_>, flags: u32) -
 }
 
 pub(super) fn opens_across(value: &str) -> bool {
-    value.contains(['[', '`', '<', '{', '$', ':'])
+    value.contains(['[', '`', '<', ch::LBRACE, '$', ':'])
 }
 
 pub(super) fn escape_across_closer<'t>(

@@ -14,6 +14,7 @@ use super::{
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
+use crate::write::grammar::ch;
 use crate::write::node::kind;
 use std::collections::HashMap;
 
@@ -294,7 +295,9 @@ impl Starts {
             let brace_text = children(block)
                 .first()
                 .filter(|n| {
-                    !has(block, "attrs") && kind(*n) == NodeKind::Text && text(*n).starts_with('{')
+                    !has(block, "attrs")
+                        && kind(*n) == NodeKind::Text
+                        && text(*n).starts_with(ch::LBRACE)
                 })
                 .map(|n| text(n).to_owned());
             self.paragraph_lines.insert(
@@ -314,7 +317,7 @@ impl Starts {
         for n in children(paragraph) {
             if line_start
                 && kind(n) == NodeKind::Text
-                && text(n).starts_with('{')
+                && text(n).starts_with(ch::LBRACE)
                 && let Some(line) = super::super::node::pos_field(n, "startLine")
             {
                 self.brace_lines.insert(line - offset);
@@ -627,7 +630,8 @@ impl OpenerLines<'_> {
 
     /// C2-W-088: a line-start brace that the parse still reads as text reports no kind.
     fn held_brace(&self, c: &mut Check<'_>, node: Option<N<'_>>) {
-        if let Some(node) = node.filter(|n| kind(*n) == NodeKind::Text && text(*n).starts_with('{'))
+        if let Some(node) =
+            node.filter(|n| kind(*n) == NodeKind::Text && text(*n).starts_with(ch::LBRACE))
             && self.starts.brace_lines.contains(&self.line)
         {
             c.text_braces.insert((id(node), 0));

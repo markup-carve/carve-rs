@@ -3,13 +3,14 @@
 //! content places the lines.
 
 use super::attrs::{BlockParts, brace_block, plain_block, quoted_ticks};
-use super::node::{N, attrs, children, has, id, s, text, ty, written_inlines};
+use super::node::{N, attrs, children, has, id, s, text, written_inlines};
 use super::state::{Writer, lose, trim_end};
 use crate::ast::NodeKind;
 use crate::block::line::Cursor;
 use crate::block::shapes::{MarkerKind, div_opener, list_marker};
 use crate::hash::AddrSet;
 use crate::view::{Arr, V};
+use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 
 /// The content stands in a table cell: a pipe in text takes a backslash (C2-W-098).
@@ -49,11 +50,11 @@ fn in_quoted_brace(value: &[u8], at: usize, c: &mut BraceQuote) -> bool {
             if code == c.quote {
                 c.quote = 0;
             }
-        } else if code == b'{' {
+        } else if code == byte::LBRACE {
             c.brace = true;
-        } else if code == b'}' {
+        } else if code == byte::RBRACE {
             c.brace = false;
-        } else if c.brace && (code == b'"' || code == b'\'') {
+        } else if c.brace && grammar::QUOTES.has(code) {
             c.quote = code;
         }
         c.at += 1;
@@ -229,7 +230,7 @@ pub fn kinds_below(w: &mut Writer<'_>, node: V<'_>) -> u8 {
 }
 
 pub fn braced_pair(w: &mut Writer<'_>, node: V<'_>, flags: u32, bit: u8, inside: u32) -> bool {
-    let mark = if bit == 2 { '*' } else { '/' };
+    let mark = if bit == 2 { ch::STRONG } else { ch::EMPHASIS };
     let anyway = flags & inside != 0
         || kinds_below(w, node) & bit != 0
         || edge_comment(node)
@@ -253,8 +254,8 @@ fn parent_mark_at_edge(node: V<'_>, flags: u32, mark: char) -> bool {
         return false;
     }
     let parent = match mark {
-        '/' if flags & IN_STRONG != 0 => '*',
-        '*' if flags & IN_EMPHASIS != 0 => '/',
+        ch::EMPHASIS if flags & IN_STRONG != 0 => ch::STRONG,
+        ch::STRONG if flags & IN_EMPHASIS != 0 => ch::EMPHASIS,
         _ => return false,
     };
     let edge = |n: Option<V<'_>>, at_end: bool| {
@@ -311,7 +312,11 @@ fn nested_combined_run(node: V<'_>, mark: char) -> bool {
                 matches!(kind(next), NodeKind::Emphasis | NodeKind::Strong)
                     && children(next).iter().any(|child| {
                         kind(child) == NodeKind::Text
-                            && text(child).contains(if mark == '*' { '/' } else { '*' })
+                            && text(child).contains(if mark == ch::STRONG {
+                                ch::EMPHASIS
+                            } else {
+                                ch::STRONG
+                            })
                     })
             })
     })
@@ -359,14 +364,14 @@ fn holds_pairing_mark(nodes: Arr<'_>, mark: char) -> bool {
             if ch == mark
                 && let Some(before) = previous
                 && before != mark
-                && before != '{'
+                && before != ch::LBRACE
             {
                 if let Some(after) = following {
                     if mark_inside_text_pairs(before, after, mark) {
                         return true;
                     }
                 } else if !crate::chars::is_flank_space(before)
-                    && next.is_some_and(|n| text(n).starts_with('}'))
+                    && next.is_some_and(|n| text(n).starts_with(ch::RBRACE))
                 {
                     return true;
                 }
@@ -379,8 +384,8 @@ fn holds_pairing_mark(nodes: Arr<'_>, mark: char) -> bool {
 
 fn mark_inside_text_pairs(before: char, after: char, mark: char) -> bool {
     (crate::chars::is_word(before) && crate::chars::is_word(after))
-        || (!crate::chars::is_word(before) && !crate::chars::is_flank_space(after) && after != mark)
-        || (after == '}' && !crate::chars::is_flank_space(before))
+        || (grammar::can_open(Some(before), Some(after)) && after != mark)
+        || (after == ch::RBRACE && !crate::chars::is_flank_space(before))
 }
 
 /// C2-W-069 with C2-I-047, C2-I-048 and C2-I-050 (carve#6482): a bare mark does not open before whitespace or a
@@ -415,53 +420,12 @@ fn edge_mark(node: V<'_>, mark: char) -> bool {
         || c.last().is_some_and(|n| {
             kind(n) == NodeKind::Text
                 && text(n).ends_with(mark)
-                && !text(n).trim_end_matches(mark).ends_with('{')
+                && !text(n).trim_end_matches(mark).ends_with(ch::LBRACE)
         })
 }
 
 pub fn refs(nodes: Arr<'_>) -> Vec<V<'_>> {
     nodes.iter().collect()
-}
-
-/// C2-W-116: a node that needs content and has none is left out.
-fn content_of<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
-    let c = children(node);
-    if c.is_empty() {
-        lose(w, node, None);
-        return None;
-    }
-    Some(write_inlines(w, &refs(c), flags))
-}
-
-fn paired<'t>(
-    w: &mut Writer<'t>,
-    node: N<'t>,
-    flags: u32,
-    mark: char,
-    bit: u8,
-    inside: u32,
-) -> String {
-    let Some(content) = content_of(w, node, flags | inside | AT_PAIRED_END) else {
-        return String::new();
-    };
-    if braced_pair(w, node, flags, bit, inside) {
-        enclosed(&['{', mark], &content, &[mark, '}'])
-    } else {
-        enclosed(&[mark], &content, &[mark])
-    }
-}
-
-fn enclosed(open: &[char], content: &str, close: &[char]) -> String {
-    let mut out = String::with_capacity(content.len() + 4 * (open.len() + close.len()));
-    out.extend(open);
-    out.push_str(content);
-    out.extend(close);
-    out
-}
-
-fn braced<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, open: char, close: char) -> String {
-    content_of(w, node, flags)
-        .map_or_else(String::new, |c| enclosed(&['{', open], &c, &[close, '}']))
 }
 
 /// C2-W-059: a braced comment, written `{%%}` when its value is empty. C2-W-022: a value that starts with a line break
@@ -1059,12 +1023,13 @@ fn atom_end(text: &str, at: usize) -> Option<usize> {
             None => 0,
         });
     }
-    if ch == Some(b'{') && matches!(alt.get(at + 1), Some(b'#' | b'%')) {
-        let mark = alt.get(at + 1).copied().unwrap_or(b'#');
+    if ch == Some(byte::LBRACE)
+        && let Some(&mark) = alt.get(at + 1).filter(|&&m| grammar::COMMENT_MARKS.has(m))
+    {
         let tail = alt.get(at + 2..).unwrap_or(&[]);
         return tail
             .windows(2)
-            .position(|w| w.first() == Some(&mark) && w.get(1) == Some(&b'}'))
+            .position(|w| w.first() == Some(&mark) && w.get(1) == Some(&byte::RBRACE))
             .map(|p| at + 2 + p + 2);
     }
     if ch != Some(b'`') || (at > 0 && alt.get(at - 1) == Some(&b'`')) {
@@ -1312,7 +1277,8 @@ fn image_alt(w: &mut Writer<'_>, node: V<'_>) -> String {
 /// Whether `alt` holds a bracket beside a form that changes how brackets pair: a caret (C2-I-087, C2-I-089), a tail or
 /// label glued to a closing bracket (C2-I-066, C2-I-072), or the opener of an atom (C2-I-005).
 fn may_misread(alt: &str) -> bool {
-    alt.contains(['[', ']']) && (alt.contains(['^', '(', '<', '`', '{']) || alt.contains("]["))
+    alt.contains(['[', ']'])
+        && (alt.contains(['^', '(', '<', '`', ch::LBRACE]) || alt.contains("]["))
 }
 
 /// Whether `![spelled]` with `tail` reads as one image whose alt is `alt` (C2-I-074).
@@ -1467,21 +1433,6 @@ fn own<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
             "\\\n"
         }
         .into(),
-        NodeKind::Emphasis => paired(w, node, flags, '/', 1, IN_EMPHASIS),
-        NodeKind::Strong => paired(w, node, flags, '*', 2, IN_STRONG),
-        NodeKind::Underline => braced(w, node, flags, '_', '_'),
-        NodeKind::Strike => braced(w, node, flags, '~', '~'),
-        _ => return own_markup(w, node, flags),
-    })
-}
-
-fn own_markup<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
-    Some(match kind(node) {
-        NodeKind::Highlight => braced(w, node, flags, '=', '='),
-        NodeKind::Superscript => braced(w, node, flags, '^', '^'),
-        NodeKind::Subscript => braced(w, node, flags, ',', ','),
-        NodeKind::Insert => braced(w, node, flags, '+', '+'),
-        NodeKind::Delete => braced(w, node, flags, '-', '-'),
         NodeKind::CriticComment => format!("{{#{}#}}", cell_value(w, node, text(node), flags)),
         NodeKind::Span => format!("[{}]", write_inlines(w, &refs(children(node)), flags)),
         _ => return own_links(w, node, flags),
@@ -1764,36 +1715,32 @@ fn write_node_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut St
     }
 }
 
-/// [`own`] written onto `out`; false, with nothing written, where `own` gives `None`.
+/// Delimited nodes write directly to the buffer. Other nodes use their own spelling.
 fn own_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut String) -> bool {
-    let (open, close) = match kind(node) {
-        NodeKind::Underline => ('_', '_'),
-        NodeKind::Strike => ('~', '~'),
-        NodeKind::Highlight => ('=', '='),
-        NodeKind::Superscript => ('^', '^'),
-        NodeKind::Subscript => (',', ','),
-        NodeKind::Insert => ('+', '+'),
-        NodeKind::Delete => ('-', '-'),
-        NodeKind::Emphasis => return paired_into(w, node, flags, ('/', 1, IN_EMPHASIS), out),
-        NodeKind::Strong => return paired_into(w, node, flags, ('*', 2, IN_STRONG), out),
-        _ => {
-            let Some(part) = own(w, node, flags) else {
-                return false;
-            };
-            out.push_str(&part);
-            return true;
+    match kind(node) {
+        NodeKind::Emphasis => {
+            return paired_into(w, node, flags, (ch::EMPHASIS, 1, IN_EMPHASIS), out);
         }
+        NodeKind::Strong => return paired_into(w, node, flags, (ch::STRONG, 2, IN_STRONG), out),
+        _ => {}
+    }
+    let Some(mark) = grammar::delimiter(kind(node)).map(char::from) else {
+        let Some(part) = own(w, node, flags) else {
+            return false;
+        };
+        out.push_str(&part);
+        return true;
     };
     let c = children(node);
     if c.is_empty() {
         lose(w, node, None);
         return true;
     }
-    out.push('{');
-    out.push(open);
+    out.push(ch::LBRACE);
+    out.push(mark);
     write_kids_into(w, c, flags, out);
-    out.push(close);
-    out.push('}');
+    out.push(mark);
+    out.push(ch::RBRACE);
     true
 }
 
@@ -1805,7 +1752,7 @@ fn write_kids_into<'t>(w: &mut Writer<'t>, kids: Arr<'t>, flags: u32, out: &mut 
     w.kid_lists.push(list);
 }
 
-/// [`paired`] written onto `out`: the opener goes in once the content is written.
+/// The bare or braced opener goes in once the content is written.
 fn paired_into<'t>(
     w: &mut Writer<'t>,
     node: N<'t>,
@@ -1822,9 +1769,9 @@ fn paired_into<'t>(
     write_kids_into(w, c, flags | inside | AT_PAIRED_END, out);
     if braced_pair(w, node, flags, bit, inside) {
         out.insert(start, mark);
-        out.insert(start, '{');
+        out.insert(start, ch::LBRACE);
         out.push(mark);
-        out.push('}');
+        out.push(ch::RBRACE);
     } else {
         out.insert(start, mark);
         out.push(mark);
@@ -1921,11 +1868,7 @@ fn glued_part_into<'t>(
     let Some(&node) = nodes.get(at) else {
         return;
     };
-    let mark = match kind(node) {
-        NodeKind::Emphasis => Some('/'),
-        NodeKind::Strong => Some('*'),
-        _ => None,
-    };
+    let mark = grammar::bare_mark(kind(node));
     if let Some(m) = mark {
         mark_form(w, node, m, nodes.get(end).copied(), before);
     }
@@ -1988,14 +1931,11 @@ fn cannot_pair(part: &str, mark: Option<char>, before: Option<char>, next: Optio
     if before.is_some_and(|b| "\\!^$`{".contains(b)) {
         return false;
     }
-    let space = |c: Option<char>| c.is_none_or(crate::chars::is_flank_space);
     let after = next
         .filter(|n| kind(*n) == NodeKind::Text)
         .and_then(|n| text(n).chars().next());
-    before.is_some_and(crate::chars::is_word)
-        || space(content.chars().next())
-        || space(content.chars().last())
-        || after.is_some_and(crate::chars::is_word)
+    !grammar::can_open(before, content.chars().next())
+        || !grammar::can_close(content.chars().next_back(), after)
 }
 
 /// C2-I-102: in a hard-break block a line ending alone at the start of a line is a blank line.
@@ -2014,9 +1954,9 @@ fn unclosed_braces(value: &str) -> Vec<usize> {
             at += 2;
             continue;
         }
-        if c == b'{' && b"*/-=".contains(&n) {
+        if c == byte::LBRACE && b"*/-=".contains(&n) {
             open.push((n, at));
-        } else if n == b'}' && open.last().is_some_and(|o| o.0 == c) {
+        } else if n == byte::RBRACE && open.last().is_some_and(|o| o.0 == c) {
             open.pop();
         }
         at += 1;
@@ -2080,16 +2020,17 @@ fn brace_beside_pair(
     flags: u32,
 ) {
     let value = text(node);
-    if !value.ends_with('{') {
+    if !value.ends_with(ch::LBRACE) {
         return;
     }
-    let paired_next = match next.map(ty) {
-        Some("strong") => {
-            next.is_some_and(|n| !braced_pair(w, n, flags, 2, IN_STRONG)) && !braced_by(after, '*')
+    let paired_next = match next.map(kind) {
+        Some(NodeKind::Strong) => {
+            next.is_some_and(|n| !braced_pair(w, n, flags, 2, IN_STRONG))
+                && !braced_by(after, ch::STRONG)
         }
-        Some("emphasis") => {
+        Some(NodeKind::Emphasis) => {
             next.is_some_and(|n| !braced_pair(w, n, flags, 1, IN_EMPHASIS))
-                && !braced_by(after, '/')
+                && !braced_by(after, ch::EMPHASIS)
         }
         _ => false,
     };
@@ -2161,7 +2102,7 @@ fn escape_braced_key(w: &mut Writer<'_>, node: V<'_>) {
         return;
     };
     let inert = |x: &u8| x.is_ascii_alphanumeric() || b"-=. ".contains(x);
-    if b.get(at) != Some(&b'=')
+    if b.get(at) != Some(&byte::ASSIGN)
         || !b.iter().all(inert)
         || value.contains("--")
         || !w.escapes_of(first).is_empty()

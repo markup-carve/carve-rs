@@ -5,6 +5,7 @@ use super::{attrs, smart};
 use crate::ast::NodeKind;
 use crate::pair_marks::{RULES, pairs};
 use crate::view::Arr;
+use crate::write::grammar::ch;
 use crate::write::node::kind;
 
 type Place<'t> = Option<(N<'t>, usize)>;
@@ -93,7 +94,7 @@ fn pair_boundary(node: N<'_>) -> (Option<char>, Option<char>) {
             Some(if attrs::plain_block(node).is_empty() {
                 '>'
             } else {
-                '}'
+                ch::RBRACE
             }),
         ),
         NodeKind::Xref => (Some('<'), Some('>')),
@@ -107,7 +108,7 @@ fn pair_boundary(node: N<'_>) -> (Option<char>, Option<char>) {
             if attrs::plain_block(node).is_empty() {
                 s(node, "raw").and_then(|raw| raw.chars().next_back())
             } else {
-                Some('}')
+                Some(ch::RBRACE)
             },
         ),
         _ => (None, None),

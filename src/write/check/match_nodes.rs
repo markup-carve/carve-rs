@@ -15,6 +15,7 @@ use super::{
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
+use crate::write::grammar::ch;
 use crate::write::node::kind;
 
 /// Whether the text `a` holds the spelling of `e` from `offset` on: `e` did not form, and the content around it did
@@ -431,7 +432,7 @@ pub(super) fn reads_neighbor<'t>(
             Some(v) => !same_value(v, a.get("attrs")),
             None => a.get("attrs").is_some(),
         };
-        if differ && text(n).starts_with('{') {
+        if differ && text(n).starts_with(ch::LBRACE) {
             return escape_at(w, c, n, 0);
         }
         if reads_on(e, n) && differing_field(w, c, e, a).is_some() {

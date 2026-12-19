@@ -12,6 +12,7 @@ use super::{
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
+use crate::write::grammar::{self, byte};
 use crate::write::node::kind;
 
 pub(super) fn take_attempt<'t>(w: &mut Writer<'t>, n: usize) -> Attempt<'t> {
@@ -94,12 +95,12 @@ pub(super) fn respell_iterative<'t>(
             let new = c.escapes.get(before..).unwrap_or(&[]);
             let braces: Vec<usize> = new
                 .iter()
-                .filter(|&&(n, at)| text(n).as_bytes().get(at) == Some(&b'{'))
+                .filter(|&&(n, at)| text(n).as_bytes().get(at) == Some(&byte::LBRACE))
                 .map(|&(n, _)| id(n))
                 .collect();
             for &(n, at) in &attempt.escapes {
                 if braces.contains(&id(n))
-                    && text(n).as_bytes().get(at) != Some(&b'{')
+                    && text(n).as_bytes().get(at) != Some(&byte::LBRACE)
                     && is_escaped(w, c, n, at)
                 {
                     c.ousted.push((n, at));
@@ -212,12 +213,16 @@ pub(super) fn escape_content_opener<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<
     let mut found = false;
     for child in children(e) {
         // A run made entirely of openers follows the ordinary repair and budget rule.
-        if kind(child) != NodeKind::Text || text(child).bytes().all(|b| b == b'{' || b == b'^') {
+        if kind(child) != NodeKind::Text
+            || text(child)
+                .bytes()
+                .all(|b| grammar::SUPERSCRIPT_OPEN.as_bytes().contains(&b))
+        {
             continue;
         }
         let b = text(child).as_bytes();
         for at in 0..b.len().saturating_sub(1) {
-            if b.get(at..at + 2) == Some(b"{^") {
+            if b.get(at..at + 2) == Some(grammar::SUPERSCRIPT_OPEN.as_bytes()) {
                 found |= escape_at(w, c, child, at);
             }
         }

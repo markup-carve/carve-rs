@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 mod lint_codegen;
 #[path = "build/slot_codegen.rs"]
 mod slot_codegen;
+#[path = "build/writer.rs"]
+mod writer;
 
 /// The repository's own tests reach the engine modules (`engine_modules!` in
 /// src/lib.rs). The published package holds no `tests/`, so a downstream build
@@ -35,6 +37,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=build/lint_codegen.rs");
     println!("cargo:rerun-if-changed=build/slot_codegen.rs");
+    println!("cargo:rerun-if-changed=build/writer.rs");
     for file in [
         "build/names.rs",
         "build/api_enums.rs",
@@ -56,6 +59,7 @@ fn main() {
     write(&out.join("ast_conv_gen.rs"), &conv);
     write(&out.join("ast_view_gen.rs"), &view);
     write(&out.join("tables_gen.rs"), &gen_tables(&dir));
+    write(&out.join("writer_gen.rs"), &writer::generate(&dir));
     write(&out.join("package_info_gen.rs"), &gen_package_info(&dir));
     write(
         &out.join("node_type_gen.rs"),

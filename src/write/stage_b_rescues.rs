@@ -9,6 +9,7 @@ use super::super::{
 use super::{brackets, cap_openers, capped, may_parse};
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
+use crate::write::grammar::{byte, ch};
 use crate::write::node::kind;
 
 pub(super) fn quote_rescue<'t>(
@@ -69,7 +70,7 @@ impl<'t> QuotedOpeners<'t> {
 
     fn scan_text(&mut self, node: N<'t>) {
         let value = text(node);
-        for (brace, _) in value.match_indices('{') {
+        for (brace, _) in value.match_indices(ch::LBRACE) {
             if let Some((quote, runs_into_brace)) = quote_before_value_brace(value, brace) {
                 self.found = true;
                 if runs_into_brace {
@@ -88,7 +89,7 @@ fn quote_before_value_brace(value: &str, brace: usize) -> Option<(usize, bool)> 
     let key_end = key_start
         + b.get(key_start..)?
             .iter()
-            .take_while(|c| !matches!(c, b' ' | b'\t' | b'=' | b'{' | b'"'))
+            .take_while(|c| !matches!(**c, b' ' | b'\t' | b'=' | byte::LBRACE | b'"'))
             .count();
     if !super::super::attrs::is_key(value.get(key_start..key_end)?) {
         return None;
@@ -110,9 +111,9 @@ fn quote_before_value_brace(value: &str, brace: usize) -> Option<(usize, bool)> 
         + 1
         + b.get(quote + 1..)?
             .iter()
-            .take_while(|c| !matches!(c, b'"' | b'{'))
+            .take_while(|c| !matches!(**c, b'"' | byte::LBRACE))
             .count();
-    Some((quote, b.get(end) == Some(&b'{')))
+    Some((quote, b.get(end) == Some(&byte::LBRACE)))
 }
 
 pub(super) fn depth_rescue<'t>(

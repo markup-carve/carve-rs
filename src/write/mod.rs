@@ -38,6 +38,7 @@ mod authored;
 mod coalesce;
 mod compare;
 mod entry;
+mod grammar;
 mod groups;
 mod json_facts;
 mod located;

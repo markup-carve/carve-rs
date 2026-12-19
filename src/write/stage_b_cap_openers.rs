@@ -3,6 +3,7 @@
 use super::super::node::{N, children, text};
 use crate::ast::NodeKind;
 use crate::view::Arr;
+use crate::write::grammar::{self, byte};
 use crate::write::node::kind;
 
 #[derive(Clone, Copy)]
@@ -17,17 +18,17 @@ fn in_text<'t>(node: N<'t>, open: &mut Vec<Opener<'t>>) {
     let mut at = 0;
     while at < bytes.len() {
         let next = bytes.get(at + 1).copied();
-        if bytes.get(at) == Some(&b'{')
+        if bytes.get(at) == Some(&byte::LBRACE)
             && next.is_some_and(|b| matches!(b, b'*' | b'_' | b'=' | b'/'))
         {
             open.push(Opener {
                 node,
                 at,
-                bare_after_brace: next.filter(|b| matches!(b, b'*' | b'/')).map(|_| at + 1),
+                bare_after_brace: next.filter(|b| grammar::BARE.has(*b)).map(|_| at + 1),
             });
             at += 2;
         } else {
-            if bytes.get(at).is_some_and(|b| matches!(b, b'*' | b'/'))
+            if bytes.get(at).is_some_and(|b| grammar::BARE.has(*b))
                 && (at == 0 || bytes.get(at - 1) != Some(&b'\\'))
             {
                 open.push(Opener {
