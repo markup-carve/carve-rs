@@ -2,14 +2,15 @@
 //! sidecar (C2-L-009), or read from the source of a `format` call by the
 //! positions of its parse.
 
-use super::node::{N, attrs, caption, children, classes, id, int, list, marker, s, span, text};
+use super::node::{
+    N, attrs, caption, children, classes, id, int, kind, list, marker, s, span, text,
+};
 use super::state::{Facts, Wrap, Writer};
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
 use crate::inline::{Label, label};
 use crate::view::{Arr, V};
 use crate::write::grammar::{self, byte, ch};
-use crate::write::node::kind;
 use std::collections::BTreeMap;
 
 #[path = "facts_prefix.rs"]
@@ -256,14 +257,15 @@ fn node_facts(
         NodeKind::List => {
             let ordered = marker(node).and_then(|m| s(m, "kind")) == Some("ordered");
             let (start, _) = children(node).first().and_then(span).filter(|_| ordered)?;
-            facts.bare = Some(src.as_bytes().get(start) == Some(&b'.'));
+            facts.bare = Some(src.as_bytes().get(start) == Some(&byte::DOT));
         }
         NodeKind::BlockQuote => {
-            facts.fenced = Some(opener(node, src, quote_depth).is_some_and(|o| o.starts_with(':')));
+            let line = opener(node, src, quote_depth);
+            facts.fenced = Some(line.is_some_and(|o| o.starts_with(ch::DIV)));
         }
         NodeKind::Div if classes(node).contains(&super::blocks::HARD_BREAKS_CLASS) => {
             facts.hard_break_opener = opener(node, src, quote_depth).map(|o| {
-                o.trim_start_matches(':')
+                o.trim_start_matches(ch::DIV)
                     .trim_start_matches([' ', '\t'])
                     .starts_with('\\')
             });
@@ -293,7 +295,7 @@ fn opener_at(node: V<'_>, src: &str, quotes: usize) -> Option<usize> {
     loop {
         let rest = src.get(at..)?;
         let attribute = rest.starts_with(ch::LBRACE) && !rest.starts_with(grammar::INCLUDE_OPEN);
-        if !attribute && !rest.starts_with("%%") {
+        if !attribute && !rest.starts_with(grammar::LINE_COMMENT) {
             return (at < end.max(start + 1)).then_some(at);
         }
         at += rest.find('\n')? + 1;
@@ -302,7 +304,7 @@ fn opener_at(node: V<'_>, src: &str, quotes: usize) -> Option<usize> {
         }
         for _ in 0..quotes {
             at = skip(at);
-            if src.as_bytes().get(at) != Some(&b'>') {
+            if src.as_bytes().get(at) != Some(&byte::QUOTE) {
                 break;
             }
             at += 1;
@@ -339,7 +341,7 @@ fn table_facts(
     let Some(head) = opener(node, src, quotes) else {
         return;
     };
-    if head.starts_with('|') {
+    if head.starts_with(ch::PIPE) {
         facts.source_format = Some("pipe".into());
         rows(node, src, opener_at(node, src, quotes), path, out);
         return;
@@ -373,7 +375,7 @@ fn fragments(line: &str) -> Vec<&str> {
             Some(&byte::TICK) => {
                 at = grammar::code_span_end(b, at).unwrap_or_else(|end| end);
             }
-            Some(b'|') => {
+            Some(&byte::PIPE) => {
                 out.push(line.get(start..at).unwrap_or(""));
                 start = at + 1;
                 at += 1;
@@ -420,18 +422,14 @@ fn content_fragment(fragment: &str, header: bool, attributed: bool) -> &str {
 /// A table's later lines can start in another column than its first row.
 fn table_source_line(line: &str, column: usize, first: bool) -> &str {
     if first {
-        let anchored = line.get(column..).unwrap_or("");
-        return if anchored.starts_with('|') {
-            anchored.trim_end_matches('\r')
-        } else {
-            ""
-        };
+        let row = line.get(column..).filter(|s| s.starts_with(ch::PIPE));
+        return row.unwrap_or("").trim_end_matches('\r');
     }
     // The original column can now be an interior cell separator (C2-L-042).
-    let at = line.find(['|', '+']);
+    let at = line.find([ch::PIPE, ch::CONTINUATION]);
     let Some(at) = at else { return "" };
     let prefix = line.get(..at).unwrap_or("");
-    if prefix.contains("%%") || prefix.contains(ch::LBRACE) {
+    if prefix.contains(grammar::LINE_COMMENT) || prefix.contains(ch::LBRACE) {
         return "";
     }
     line.get(at..).unwrap_or("").trim_end_matches('\r')
@@ -457,9 +455,9 @@ fn rows(table: V<'_>, src: &str, first_row: Option<usize>, path: &str, out: &mut
     let mut lines: Vec<(&str, Vec<&str>)> = Vec::new();
     for line in body.split('\n') {
         let l = table_source_line(line, column, lines.is_empty());
-        if l.starts_with('|') {
+        if l.starts_with(ch::PIPE) {
             lines.push((l, Vec::new()));
-        } else if l.starts_with('+')
+        } else if l.starts_with(ch::CONTINUATION)
             && let Some(last) = lines.last_mut()
         {
             last.1.push(l);

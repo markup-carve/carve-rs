@@ -274,12 +274,8 @@ pub(super) fn comparison_behind_quote(
             )
     }) && matches!(neighbor, Some(b'/' | b'-'))
         && kind(parsed) == NodeKind::SmartPunctuation
-        && matches!(
-            s(parsed, "kind"),
-            Some("not_equal" | "less_than_or_equal" | "greater_than_or_equal")
-        )
-        && b.get(at).is_some_and(|x| b"!<>".contains(x))
-        && b.get(at + 1) == Some(&b'=')
+        && s(parsed, "kind").is_some_and(grammar::comparison_kind)
+        && grammar::comparison(b, at)
 }
 
 pub(super) fn skip_construct<'t>(
@@ -583,7 +579,7 @@ fn repair_dash_run<'t>(
     let Some(tail) = text_at(es, at.i + tree.count) else {
         return false;
     };
-    if !text(tail).starts_with('-') {
+    if !text(tail).starts_with(ch::HYPHEN) {
         return false;
     }
     let actual = DashRun::read(

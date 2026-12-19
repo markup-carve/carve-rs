@@ -2,6 +2,7 @@
 use super::super::state::Writer;
 use crate::ast::Node as AstNode;
 use crate::view::{Arr, V};
+use crate::write::grammar::ch;
 
 /// A plain pipe table whose emitted rows are their own read-back certificate.
 /// The restricted alphabet cannot start a block or inline construct, and the
@@ -78,7 +79,7 @@ fn plain_row(row: &crate::ast::TableRow<'_>, ncols: usize, written: &str) -> boo
     if !plain_meta!(row) || row.children.len() != ncols {
         return false;
     }
-    let Some(mut rest) = written.strip_prefix('|') else {
+    let Some(mut rest) = written.strip_prefix(ch::PIPE) else {
         return false;
     };
     for node in row.children.iter() {
@@ -142,5 +143,5 @@ fn consume_plain_cell<'a>(written: &'a str, value: &str, header: bool) -> Option
     } else {
         rest.strip_prefix(' ')?
     };
-    rest.strip_prefix('|')
+    rest.strip_prefix(ch::PIPE)
 }

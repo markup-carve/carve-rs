@@ -345,10 +345,9 @@ impl<'t> Repair<'_, 't> {
     }
 
     fn dash_before_hyphen(&mut self) -> bool {
-        kind(self.node) == NodeKind::SmartPunctuation
-            && s(self.node, "source")
-                .is_some_and(|source| !source.is_empty() && source.bytes().all(|byte| byte == b'-'))
-            && text_at(self.nodes, self.index + 1).is_some_and(|next| text(next).starts_with('-'))
+        grammar::is_dash(self.node)
+            && text_at(self.nodes, self.index + 1)
+                .is_some_and(|next| text(next).starts_with(ch::HYPHEN))
             && escape_after(self.w, self.check, self.nodes, self.index)
     }
 
@@ -434,7 +433,7 @@ impl<'t> Repair<'_, 't> {
         let suffix = text(tail);
         // C2-W-099 already breaks a text run at the second hyphen.
         if suffix.is_empty()
-            || suffix.contains("--")
+            || suffix.contains(grammar::HYPHEN_RUN)
             || !suffix.bytes().all(|b| grammar::SIGIL_NOT_LAST.has(b))
         {
             return false;

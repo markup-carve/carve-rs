@@ -3,7 +3,7 @@
 //! run of text, as the parser reads them.
 
 use super::blocks::uses_hard_break_opener;
-use super::node::{N, children, has, id, is_break, is_inline_parent, outer_text, s, text};
+use super::node::{N, children, has, id, is_break, is_inline_parent, outer_text, text};
 use super::state::Writer;
 use crate::ast::NodeKind;
 use crate::hash::AddrMap;
@@ -47,9 +47,9 @@ impl Run<'_> {
     /// A lone hyphen at an edge of the run that goes on into a dash node beside it (C2-I-111).
     fn beside_dash(&self, at: usize) -> bool {
         let b = self.text.as_bytes();
-        if b.get(at) != Some(&b'-')
-            || before(b, at, 1) == Some(b'-')
-            || b.get(at + 1) == Some(&b'-')
+        if b.get(at) != Some(&byte::HYPHEN)
+            || before(b, at, 1) == Some(byte::HYPHEN)
+            || b.get(at + 1) == Some(&byte::HYPHEN)
         {
             return false;
         }
@@ -153,12 +153,12 @@ impl<'t> KindBlocks<'t> {
         if ch == byte::LBRACE {
             return Some(brace_key(run, at));
         }
-        if ch == b'-'
-            && (before(b, at, 1) == Some(b'-')
+        if ch == byte::HYPHEN
+            && (before(b, at, 1) == Some(byte::HYPHEN)
                 || (at == 0 && run.after_dash)
                 || run.beside_dash(at))
         {
-            return Some("--".into());
+            return Some(grammar::HYPHEN_RUN.into());
         }
         Some(char::from(ch).to_string())
     }
@@ -241,7 +241,7 @@ fn collect<'t>(
 ) {
     let mut prev: Option<N<'t>> = None;
     for node in nodes {
-        let after_dash = prev.is_some_and(is_dash);
+        let after_dash = prev.is_some_and(grammar::is_dash);
         prev = Some(node);
         if kind(node) == NodeKind::Text {
             match runs.last_mut().filter(|_| *joined) {
@@ -275,7 +275,7 @@ fn collect<'t>(
             } else {
                 at
             };
-            run.before_dash = is_dash(node);
+            run.before_dash = grammar::is_dash(node);
             run.follow = opening_char(node);
         }
         *joined = false;
@@ -310,15 +310,10 @@ fn closing_char(node: N<'_>) -> Option<char> {
     }
 }
 
-fn is_dash(node: N<'_>) -> bool {
-    kind(node) == NodeKind::SmartPunctuation
-        && s(node, "source").is_some_and(|src| !src.is_empty() && src.bytes().all(|b| b == b'-'))
-}
-
 /// The shape of a line opener: its first character, or `0` and the delimiter
 /// for an ordered marker.
 fn line_shape(value: &str) -> String {
-    let end = alphanumeric_prefix(value);
+    let end = grammar::alphanumeric_prefix(value);
     if end > 0 {
         return format!(
             "0{}",
@@ -349,15 +344,11 @@ fn before(b: &[u8], at: usize, k: usize) -> Option<u8> {
     at.checked_sub(k).and_then(|i| b.get(i)).copied()
 }
 
-fn alphanumeric_prefix(value: &str) -> usize {
-    value.bytes().take_while(u8::is_ascii_alphanumeric).count()
-}
-
 fn run_offsets(key: &str, run: &Run<'_>) -> Vec<usize> {
     if key.starts_with('L') {
         return line_offsets(key, run);
     }
-    if key == "--" {
+    if key == grammar::HYPHEN_RUN {
         return dash_offsets(run);
     }
     mark_offsets(key, run)
@@ -385,20 +376,11 @@ fn line_marker_offsets(key: &str, value: &str) -> Vec<usize> {
         return Vec::new();
     }
     if key.starts_with("L0") {
-        let at = alphanumeric_prefix(value);
-        return value
-            .as_bytes()
-            .get(at)
-            .filter(|&&b| {
-                crate::tables::WRITER_ORDERED_DELIMITERS
-                    .as_bytes()
-                    .contains(&b)
-            })
-            .map_or_else(Vec::new, |_| vec![at]);
+        return grammar::ordered_offset(value).into_iter().collect();
     }
     // The failed parse already reported this line kind. A sibling line need
     // only start with its marker; it need not open a block on its own.
-    vec![usize::from(value.starts_with("--"))]
+    vec![grammar::hyphen_shift(value)]
 }
 
 fn dash_offsets(run: &Run<'_>) -> Vec<usize> {
@@ -406,10 +388,8 @@ fn dash_offsets(run: &Run<'_>) -> Vec<usize> {
     // C2-W-088: a single hyphen is no potential opener of this kind, unless a dash node beside it extends it.
     (0..b.len())
         .filter(|&at| {
-            (b.get(at) == Some(&b'-')
-                && before(b, at, 1) == Some(b'-')
-                && before(b, at, 2) != Some(b'-'))
-                || (at == 0 && run.after_dash && b.get(at) == Some(&b'-'))
+            grammar::hyphen_target(b, at)
+                || (at == 0 && run.after_dash && b.get(at) == Some(&byte::HYPHEN))
                 || run.beside_dash(at)
         })
         .collect()

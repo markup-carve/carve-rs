@@ -1,5 +1,6 @@
 //! Compile parser character classes and node spellings for writer probes.
 use super::{arr, camel, load, s};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -12,6 +13,10 @@ pub(super) fn generate(dir: &Path) -> String {
     grammar.brackets(dir);
     grammar.prefixes(dir);
     grammar.sigils(dir);
+    grammar.fences(dir);
+    grammar.lines(dir);
+    grammar.ordered(dir);
+    grammar.hyphens(dir);
     grammar.finish()
 }
 
@@ -172,7 +177,13 @@ impl Grammar {
         let code = atom("code_span");
         assert_eq!(code["closer"], "run_of_opener_length");
         self.character("TICK", s(code, "opener_run"));
-        self.character("ANGLE", s(atom("autolink"), "opener"));
+        let angle = atom("autolink");
+        let xref = atom("cross_reference");
+        assert!(s(xref, "opener").starts_with(s(angle, "opener")));
+        assert_eq!(xref["closer"], angle["closer"]);
+        self.character("ANGLE", s(angle, "opener"));
+        let end = char::from(ascii(s(angle, "closer")));
+        let _ = writeln!(self.chars, "pub const ANGLE_END: char = {end:?};");
         self.character("LPAREN", s(atom("link_tail"), "opener"));
         self.byte("RPAREN", s(atom("link_tail"), "closer"));
         self.byte("ESCAPE", s(atom("backslash_escape"), "opener"));
@@ -297,6 +308,203 @@ impl Grammar {
         );
     }
 
+    fn fences(&mut self, dir: &Path) {
+        let data = load(dir, "line-shapes.json");
+        let run = |name: &str| {
+            let shape = arr(&data, "shapes")
+                .iter()
+                .find(|r| r["name"] == name)
+                .expect("fence shape");
+            let first = arr(shape, "sequence").first().expect("fence run");
+            assert_eq!(first["part"], "run");
+            assert_eq!(first["same"], true);
+            let [mark] = arr(first, "chars") else {
+                panic!("expected a single fence mark")
+            };
+            let mark = mark.as_str().expect("fence mark");
+            let min = usize::try_from(first["min"].as_u64().expect("minimum fence length"))
+                .expect("fence length");
+            assert!(min > 0);
+            (ascii(mark), mark.repeat(min))
+        };
+        for (name, opener, closer) in [
+            ("CODE_FENCE", "code_fence_opener", "code_fence_closer"),
+            (
+                "COMMENT_FENCE",
+                "comment_block_opener",
+                "comment_block_closer",
+            ),
+            ("DIV_FENCE", "div_opener", "div_bare_run"),
+        ] {
+            let (mark, prefix) = run(opener);
+            assert_eq!(run(closer), (mark, prefix.clone()), "fence ends must agree");
+            let _ = writeln!(
+                self.code,
+                "pub const {name}: Fence = Fence {{ mark: {mark}, prefix: {prefix:?} }};"
+            );
+        }
+        let div = char::from(run("div_opener").0);
+        let _ = writeln!(self.chars, "pub const DIV: char = {div:?};");
+        let label = arr(&data, "refs")
+            .iter()
+            .find(|r| r["name"] == "bracket_label")
+            .expect("fence label");
+        let closer = char::from(ascii(s(label, "closer")));
+        let _ = writeln!(self.chars, "pub const LABEL_END: char = {closer:?};");
+    }
+
+    fn lines(&mut self, dir: &Path) {
+        let data = load(dir, "line-shapes.json");
+        let shape = |name: &str| {
+            arr(&data, "shapes")
+                .iter()
+                .find(|r| r["name"] == name)
+                .expect("line shape")
+        };
+        let literal = |name: &str, at: usize| {
+            let part = arr(shape(name), "sequence").get(at).expect("line literal");
+            assert_eq!(part["part"], "literal");
+            let text = s(part, "text");
+            assert!(!text.is_empty(), "missing marker for {name}");
+            text
+        };
+        let front = literal("frontmatter_opener", 0);
+        assert_eq!(front, literal("frontmatter_closer", 0));
+        assert_eq!(front, literal("typed_metadata_opener", 0));
+        self.literal("FRONTMATTER", front);
+        self.literal("LINE_COMMENT", literal("comment_only", 0));
+        self.character("QUOTE", literal("quote", 0));
+        self.byte("DESCRIPTION", literal("description", 0));
+        self.literal("TERM_CONTEXT", &format!("{} x\n", literal("term", 0)));
+        let table = load(dir, "table-marks.json");
+        let pipe = s(&table["cell_split"], "separator");
+        assert_eq!(pipe, literal("table_row", 0));
+        assert_eq!(pipe, literal("table_row", 2));
+        assert_eq!(pipe, literal("continuation_row", 2));
+        self.character("PIPE", pipe);
+        let plus = char::from(ascii(literal("continuation_row", 0)));
+        let _ = writeln!(self.chars, "pub const CONTINUATION: char = {plus:?};");
+        let caption = literal("caption", 0);
+        self.byte("CAPTION", caption);
+        for (name, key, at, prefix) in [
+            ("caption", "CAPTION_START", 1, caption),
+            (
+                "abbreviation_definition",
+                "ABBR_SEPARATOR",
+                3,
+                literal("abbreviation_definition", 2),
+            ),
+        ] {
+            let gap = &shape(name)["sequence"][at];
+            assert_eq!(gap["part"], "space");
+            let n = usize::try_from(gap["min"].as_u64().expect("marker gap")).expect("marker gap");
+            self.literal(key, &format!("{prefix}{}", " ".repeat(n)));
+        }
+    }
+
+    fn ordered(&mut self, dir: &Path) {
+        let styles = load(dir, "ordered-styles.json");
+        let dot = arr(&styles, "delimiters")
+            .iter()
+            .find(|r| r["name"] == "dot")
+            .expect("dot delimiter");
+        let dot = s(dot, "char");
+        let paren = arr(&styles, "delimiters")
+            .iter()
+            .find(|r| r["name"] == "paren")
+            .expect("parenthesis delimiter");
+        let paren = s(paren, "char");
+        self.literal("DOT", dot);
+        self.character("DOT", dot);
+        self.ordered_gaps(dir, dot, paren);
+    }
+
+    fn ordered_gaps(&mut self, dir: &Path, dot: &str, paren: &str) {
+        let data = load(dir, "line-shapes.json");
+        let ordered = arr(&data, "shapes")
+            .iter()
+            .find(|r| r["name"] == "ordered")
+            .expect("ordered line");
+        let options = arr(&ordered["sequence"][0], "options");
+        let mut gaps = BTreeMap::new();
+        for option in options {
+            let parts = option.as_array().expect("ordered sequence");
+            let [marker @ .., attrs, gap] = parts.as_slice() else {
+                panic!("incomplete ordered marker")
+            };
+            assert_eq!(attrs["part"], "optional");
+            assert_eq!(attrs["sequence"][0]["ref"], "brace_blocks");
+            assert_eq!(gap["part"], "space");
+            let n = usize::try_from(gap["min"].as_u64().expect("marker gap")).expect("marker gap");
+            let form = match marker {
+                [only] if only["part"] == "literal" && only["text"] == dot => {
+                    OrderedMarker::BareDot
+                }
+                [digits, delim] if digits["part"] == "run" && delim["part"] == "run" => {
+                    assert_eq!(arr(digits, "chars"), ["0-9"]);
+                    let chars = arr(delim, "chars");
+                    assert_eq!(chars.len(), 2);
+                    let actual: BTreeSet<_> = chars
+                        .iter()
+                        .map(|c| c.as_str().expect("decimal delimiter"))
+                        .collect();
+                    assert_eq!(actual, BTreeSet::from([dot, paren]));
+                    OrderedMarker::Decimal
+                }
+                [name, delim] if name["part"] == "ref" && delim["part"] == "literal" => {
+                    OrderedMarker::letter(s(name, "ref"), s(delim, "text"), dot, paren)
+                }
+                _ => panic!("unsupported ordered marker {option}"),
+            };
+            assert!(gaps.insert(form, n).is_none(), "duplicate ordered marker");
+        }
+        self.emit_gaps(gaps);
+    }
+
+    fn emit_gaps(&mut self, mut gaps: BTreeMap<OrderedMarker, usize>) {
+        assert_eq!(gaps.len(), 5, "incomplete ordered grammar");
+        let upper = gaps
+            .remove(&OrderedMarker::UpperDot)
+            .expect("upper dot gap");
+        let normal = *gaps.get(&OrderedMarker::Decimal).expect("decimal gap");
+        assert!(
+            gaps.values().all(|&gap| gap == normal),
+            "distinct marker gaps need separate dispatch"
+        );
+        self.literal("UPPER_GAP", &" ".repeat(upper));
+        self.literal("MARKER_GAP", &" ".repeat(normal));
+    }
+
+    fn hyphens(&mut self, dir: &Path) {
+        let table = load(
+            &dir.join("../spec-conformance"),
+            "writer-escape-tables.json",
+        );
+        let kind = arr(&table, "opener_kinds")
+            .iter()
+            .find(|r| r["name"] == "hyphen_run")
+            .expect("hyphen run");
+        let [row] = arr(kind, "predicates") else {
+            panic!("expected one hyphen run predicate")
+        };
+        let smart = load(dir, "smart-punctuation.json");
+        let mark = s(row, "escape_target");
+        let prefix = s(row, "opener");
+        let offset = row["escape_offset"].as_u64().expect("hyphen escape offset");
+        assert_eq!(row["value"], smart["hyphen_run"]["min"]);
+        assert_eq!(row["value"], prefix.len());
+        assert_eq!(prefix, mark.repeat(prefix.len()));
+        // The neighboring-node repair joins one hyphen across a boundary.
+        assert_eq!(prefix.len(), 2);
+        assert_eq!(
+            offset,
+            u64::try_from(prefix.len() - 1).expect("last hyphen")
+        );
+        self.character("HYPHEN", mark);
+        self.literal("HYPHEN_RUN", prefix);
+        let _ = writeln!(self.code, "pub const HYPHEN_OFFSET: usize = {offset};");
+    }
+
     fn attributes(&mut self, dir: &Path) {
         let data = load(dir, "attribute-block.json");
         self.character("LBRACE", s(&data["block"], "opener"));
@@ -328,6 +536,26 @@ impl Grammar {
                 ),
                 _ => {}
             }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum OrderedMarker {
+    BareDot,
+    Decimal,
+    LetterParen,
+    UpperDot,
+    LowerDot,
+}
+
+impl OrderedMarker {
+    fn letter(name: &str, delimiter: &str, dot: &str, paren: &str) -> Self {
+        match name {
+            "letter_or_roman_number" if delimiter == paren => Self::LetterParen,
+            "letter_or_roman_number_uppercase" if delimiter == dot => Self::UpperDot,
+            "letter_or_roman_number_lowercase" if delimiter == dot => Self::LowerDot,
+            _ => panic!("unsupported ordered marker {name} with {delimiter}"),
         }
     }
 }

@@ -5,7 +5,7 @@ use super::{attrs, smart};
 use crate::ast::NodeKind;
 use crate::pair_marks::{RULES, pairs};
 use crate::view::Arr;
-use crate::write::grammar::ch;
+use crate::write::grammar::{byte, ch};
 use crate::write::node::kind;
 
 type Place<'t> = Option<(N<'t>, usize)>;
@@ -77,7 +77,7 @@ pub(super) fn is_mark_byte(b: u8) -> bool {
 
 /// Whether a byte can start a run that one of the rules of C2-W-146 tests, the caret of `unattached-caption` too.
 pub(super) fn is_asked_byte(b: u8) -> bool {
-    is_mark_byte(b) || b == b'^'
+    is_mark_byte(b) || b == byte::CAPTION
 }
 
 #[derive(Default)]
@@ -92,13 +92,14 @@ fn pair_boundary(node: N<'_>) -> (Option<char>, Option<char>) {
         NodeKind::Autolink => (
             Some(ch::ANGLE),
             Some(if attrs::plain_block(node).is_empty() {
-                '>'
+                ch::ANGLE_END
             } else {
                 ch::RBRACE
             }),
         ),
-        NodeKind::Xref => (Some(ch::ANGLE), Some('>')),
-        NodeKind::Image | NodeKind::LiteralInline => (Some(ch::LITERAL), None),
+        NodeKind::Xref => (Some(ch::ANGLE), Some(ch::ANGLE_END)),
+        NodeKind::Image => (Some(char::from(byte::IMAGE)), None),
+        NodeKind::LiteralInline => (Some(ch::LITERAL), None),
         NodeKind::SmartPunctuation => (
             smart::source(node).chars().next(),
             smart::source(node).chars().next_back(),

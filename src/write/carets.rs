@@ -3,6 +3,7 @@
 use super::node::{N, children, text};
 use crate::ast::NodeKind;
 use crate::view::Arr;
+use crate::write::grammar;
 use crate::write::node::kind;
 
 /// Push the text node of `node`'s own lines whose first byte is such a caret; the caller walks the slots below.
@@ -53,7 +54,7 @@ fn test_line_start<'t>(nodes: Arr<'t>, at: usize, found: &mut Vec<N<'t>>, in_cap
     let Some(node) = nodes.get(at).filter(|n| kind(*n) == NodeKind::Text) else {
         return;
     };
-    let Some(rest) = text(node).strip_prefix("^ ") else {
+    let Some(rest) = text(node).strip_prefix(grammar::CAPTION_START) else {
         return;
     };
     let rest = rest.trim_start_matches([' ', '\t']);

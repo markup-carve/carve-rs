@@ -8,6 +8,7 @@ use super::state::Writer;
 use crate::ast::NodeKind;
 use crate::hash::AddrSet;
 use crate::view::V;
+use crate::write::grammar::ch;
 
 const KEYWORD: &str = "carve-lint-disable-next-line";
 const CONTROL: &str = "%% carve-lint-disable-next-line";
@@ -181,7 +182,7 @@ fn is_blank(line: &str) -> bool {
     line.strip_suffix('\r')
         .unwrap_or(line)
         .chars()
-        .all(|c| matches!(c, ' ' | '\t' | '>'))
+        .all(|c| matches!(c, ' ' | '\t' | ch::QUOTE))
 }
 
 /// C2-B-215: the keyword starts the comment, and the comment ends or a space or a comma follows it.
@@ -195,7 +196,7 @@ fn quote_marks(line: &str) -> &str {
     let mut end = 0;
     for (i, c) in line.char_indices() {
         match c {
-            '>' => end = i + 1,
+            ch::QUOTE => end = i + 1,
             ' ' | '\t' => {}
             _ => break,
         }

@@ -3,8 +3,8 @@
 //! `prefix`, the prefix of its containers.
 
 use super::attrs::{
-    BlockParts, ListMarkers, brace_block, is_name, list_markers, longest_bare_run,
-    ordered_style_pair, plain_block, quoted, same_list_kind,
+    BlockParts, ListMarkers, brace_block, is_name, list_markers, ordered_style_pair, plain_block,
+    quoted, same_list_kind,
 };
 use super::backtick_kind::escape_backtick_kind;
 use super::inline::{
@@ -20,10 +20,10 @@ use super::table::{table_attribute, write_table};
 use crate::ast::NodeKind;
 use crate::syntax::{div_kind, is_fence_word};
 use crate::view::{Arr, V};
+use crate::write::grammar::{self, ch};
 use crate::write::node::kind;
 use serde_json::Value;
 
-const MIN_RUN: usize = 3;
 const MAX_HEADING_LEVEL: i64 = 6;
 /// C2-W-028: the blank lines that keep two lists of one kind apart.
 const LIST_BOUNDARY_BLANKS: usize = 3;
@@ -67,7 +67,10 @@ fn extension_run(node: V<'_>) -> usize {
         .filter(|source| s(*source, "form") == Some("div"))
         .and_then(super::extension::source_spelling)
         .map_or(0, |spelling| {
-            spelling.bytes().take_while(|&b| b == b':').count()
+            spelling
+                .bytes()
+                .take_while(|&b| b == grammar::DIV_FENCE.mark)
+                .count()
         })
 }
 
@@ -83,8 +86,8 @@ fn runs_below(w: &mut Writer<'_>, node: V<'_>) -> usize {
             runs_below(w, c) + usize::from(has_colon_run(w, c))
         });
     }
-    if longest > 0 && longest < MIN_RUN {
-        longest = MIN_RUN;
+    if longest > 0 && longest < grammar::DIV_FENCE.prefix.len() {
+        longest = grammar::DIV_FENCE.prefix.len();
     }
     w.colon_runs.insert(id(node), longest);
     longest
@@ -92,7 +95,7 @@ fn runs_below(w: &mut Writer<'_>, node: V<'_>) -> usize {
 
 /// C2-W-039: the shortest colon run of at least three that is longer than the run of every div inside.
 fn colon_run(w: &mut Writer<'_>, node: V<'_>) -> String {
-    ":".repeat(MIN_RUN.max(runs_below(w, node) + 1))
+    grammar::DIV_FENCE.run(runs_below(w, node) + 1)
 }
 
 fn is_left_open(w: &Writer<'_>, node: V<'_>) -> bool {
@@ -129,7 +132,7 @@ fn opener_tail(w: &mut Writer<'_>, node: V<'_>, title: Option<&str>, spelled: &s
     let Some(label) = s(node, "groupLabel") else {
         return out;
     };
-    if label.contains(']') || label.contains('\n') {
+    if label.contains(ch::LABEL_END) || label.contains('\n') {
         lose(w, node, Some("groupLabel"));
     } else {
         out.push_str(" [");
@@ -161,7 +164,7 @@ fn code_title(w: &mut Writer<'_>, node: V<'_>) -> Option<String> {
         lose(w, node, Some("title"));
     }
     let t = super::node::plain_text(title);
-    if t.contains('`') {
+    if t.as_bytes().contains(&grammar::CODE_FENCE.mark) {
         lose(w, node, Some("title"));
         return None;
     }
@@ -194,7 +197,7 @@ fn body_prefix(w: &Writer<'_>, prefix: &str, lines: &[&str]) -> String {
 fn code_block(w: &mut Writer<'_>, node: V<'_>, prefix: &str) {
     attribute_line(w, node, prefix, &BlockParts::default());
     let lines = value_lines(w, node);
-    let run = "`".repeat(MIN_RUN.max(longest_bare_run(lines.iter().copied(), b'`') + 1));
+    let run = grammar::CODE_FENCE.around(lines.iter().copied());
     let mut info = fence_info(w, node);
     if kind(node) == NodeKind::CodeBlock {
         let title = code_title(w, node);
@@ -235,7 +238,7 @@ fn comment(w: &mut Writer<'_>, node: V<'_>, prefix: &str) {
     } else {
         value.split('\n').collect()
     };
-    let run = "%".repeat(MIN_RUN.max(longest_bare_run(lines.iter().copied(), b'%') + 1));
+    let run = grammar::COMMENT_FENCE.around(lines.iter().copied());
     let inner = body_prefix(w, prefix, &lines);
     emit(w, prefix, &run);
     for line in lines {
@@ -256,15 +259,15 @@ fn frontmatter(w: &mut Writer<'_>, node: V<'_>, prefix: &str) {
         w,
         prefix,
         &if format == "yaml" && leading {
-            "---".to_string()
+            grammar::FRONTMATTER.to_string()
         } else {
-            format!("---{format}")
+            format!("{}{format}", grammar::FRONTMATTER)
         },
     );
     for line in value_lines(w, node) {
         emit(w, prefix, line);
     }
-    emit(w, prefix, "---");
+    emit(w, prefix, grammar::FRONTMATTER);
 }
 
 fn text_leaf<'t>(
@@ -561,7 +564,7 @@ fn link_definition(w: &mut Writer<'_>, node: V<'_>, prefix: &str) {
     };
     let key = s(node, "key").unwrap_or("");
     // C2-I-078: a label that starts with a caret opens a footnote definition; the space folds away.
-    let lead = if key.starts_with('^') { " " } else { "" };
+    let lead = if key.starts_with(ch::CARET) { " " } else { "" };
     let label = label_text(key);
     emit(w, prefix, &format!("[{lead}{label}]:{gap}{href}{title}"));
 }
@@ -603,16 +606,6 @@ fn footnote<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
     body(w, node, prefix, flags, &mark, width, false);
 }
 
-/// C2-W-025, C2-B-040: an uppercase marker with a dot takes two spaces.
-fn marker_gap(marker: &str) -> &'static str {
-    let first = marker.bytes().next().unwrap_or(b'-');
-    if marker.len() >= 2 && marker.ends_with('.') && first.is_ascii_uppercase() {
-        "  "
-    } else {
-        " "
-    }
-}
-
 fn list_item<'t>(
     w: &mut Writer<'t>,
     node: N<'t>,
@@ -622,11 +615,11 @@ fn list_item<'t>(
     tight: bool,
 ) {
     let head = format!("{marker}{}", plain_block(node));
-    let gap = marker_gap(marker);
+    let gap = grammar::marker_gap(marker);
     let task = task(node)
         .and_then(task_mark)
         .map_or(String::new(), |m| format!("[{m}] "));
-    w.bare_dot_head = (marker == ".").then(|| format!("{head}{gap}"));
+    w.bare_dot_head = (marker == grammar::DOT).then(|| format!("{head}{gap}"));
     body(
         w,
         node,
@@ -874,7 +867,7 @@ fn write_caption<'t>(w: &mut Writer<'t>, node: Option<N<'t>>, prefix: &str, flag
     if let Some(part) = w.caption_parts.get_mut(&id(block)) {
         part.text.clone_from(&text);
     }
-    w.lead = Some(w.lead.take().unwrap_or_else(|| prefix.to_string()) + "^ ");
+    w.lead = Some(w.lead.take().unwrap_or_else(|| prefix.to_string()) + grammar::CAPTION_START);
     emit_lines(w, prefix, "  ", &text);
 }
 
@@ -1478,13 +1471,12 @@ fn takes_lazy_line(w: &Writer<'_>, node: V<'_>) -> bool {
 /// Whether the first line of a paragraph, an em dash node with a format name behind it, reads as a typed opener.
 fn starts_typed_opener(node: V<'_>) -> bool {
     let kids = children(node);
-    if !kids
-        .first()
-        .is_some_and(|k| kind(k) == NodeKind::SmartPunctuation && s(k, "source") == Some("---"))
-    {
+    if !kids.first().is_some_and(|k| {
+        kind(k) == NodeKind::SmartPunctuation && s(k, "source") == Some(grammar::FRONTMATTER)
+    }) {
         return false;
     }
-    let mut line = String::from("---");
+    let mut line = String::from(grammar::FRONTMATTER);
     for k in kids.iter().skip(1) {
         match kind(k) {
             NodeKind::SoftBreak | NodeKind::HardBreak => break,
