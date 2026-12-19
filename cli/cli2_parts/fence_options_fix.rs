@@ -17,20 +17,22 @@ impl Fences {
 
     fn visit(&mut self, node: &Node) {
         if let Node::CodeBlock(code) = node
-            && let (Some(pos), Some(attrs)) = (&code.pos, code.attrs.as_deref())
+            && let Some(pos) = &code.pos
             && pos.file.is_none()
         {
-            self.0.insert(
-                pos.start_offset as usize,
-                (pos.end_offset as usize, attrs.clone()),
-            );
+            let mut attrs = code.attrs.as_deref().cloned().unwrap_or_default();
+            for (key, _) in &mut attrs.key_values {
+                key.make_ascii_lowercase();
+            }
+            self.0
+                .insert(pos.start_offset as usize, (pos.end_offset as usize, attrs));
         }
         node.for_each_child(&mut |child| self.visit(child));
     }
 
-    fn attached(&self, line_start: usize) -> Option<&Attrs> {
-        let (_, (end, attrs)) = self.0.range(..line_start).next_back()?;
-        (*end > line_start).then_some(attrs)
+    fn containing(&self, offset: usize) -> Option<(usize, &Attrs)> {
+        let (start, (end, attrs)) = self.0.range(..=offset).next_back()?;
+        (*end > offset).then_some((*start, attrs))
     }
 }
 
@@ -50,16 +52,16 @@ pub(super) fn candidate(
     let prior_start = source.get(..prior_end)?.rfind('\n').map_or(0, |at| at + 1);
     let prior = source.get(prior_start..prior_end)?.trim_end_matches('\r');
     let prior_end = prior_start + prior.len();
-    let attrs = fences.attached(line_start);
-    let parts = options.attributes(attrs.unwrap_or(&Attrs::default()));
+    // A delimited table also has a fence, but is not a code block.
+    let (block_start, attrs) = fences.containing(start)?;
+    let parts = options.attributes(attrs);
     if parts.is_empty() {
         return Some(((suffix_start, end), String::new()));
     }
-    if attrs.is_some() {
-        let at = prior.rfind('}')?;
-        let merged = format!("{} {}{}", &prior[..at], parts.join(" "), &prior[at..]);
-        let break_text = source.get(prior_end..line_start)?;
-        return Some(((prior_start, end), format!("{merged}{break_text}{opener}")));
+    if block_start < line_start {
+        let close = attribute_close(source, block_start, line_start)?;
+        let tail = source.get(close..suffix_start)?;
+        return Some(((close, end), format!(" {}{tail}", parts.join(" "))));
     }
     AttributeInsertion {
         source,
@@ -72,6 +74,20 @@ pub(super) fn candidate(
         parts,
     }
     .build()
+}
+
+// Comment-only lines can intervene, and the comment itself may contain braces.
+fn attribute_close(source: &str, start: usize, end: usize) -> Option<usize> {
+    let mut at = end;
+    for line in source.get(start..end)?.split_inclusive('\n').rev() {
+        at -= line.len();
+        if let Some((prefix, _)) = line.split_once('{')
+            && !prefix.contains("%%")
+        {
+            return Some(at + line.rfind('}')?);
+        }
+    }
+    None
 }
 
 struct AttributeInsertion<'a> {
