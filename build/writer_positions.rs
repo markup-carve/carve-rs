@@ -467,9 +467,18 @@ impl Grammar {
         let mut pairs = Vec::new();
         let mut marks = Vec::new();
         for id in ids {
-            let args = arr(&rule(id)["each"], "pairs");
+            let row = rule(id);
+            let args = arr(&row["each"], "pairs");
             let mark = PairMark::new(args[1].as_str().expect("pair mark"));
+            assert_eq!(row["over"], "inline", "unsupported pair scope for {id}");
             assert_eq!(args[0]["f"], "text", "unsupported pair source for {id}");
+            // The writer prefilter and the lint trigger must select the
+            // same text and the same complete mark, including doubled marks.
+            assert_eq!(
+                arr(&row["when"], "contains"),
+                &args[..2],
+                "different lint trigger and scan for {id}"
+            );
             Self::check_pair_mode(
                 id,
                 mark.0,
