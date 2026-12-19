@@ -1,8 +1,44 @@
 //! The bounded C2-T-049 fixer for foreign code fence line options.
+use crate::ast::owned::{Attrs, Document, Node};
 use crate::fence_line_options::LineOptions;
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+pub(super) struct Fences(BTreeMap<usize, (usize, Attrs)>);
+
+impl Fences {
+    pub(super) fn collect(document: &Document) -> Self {
+        let mut fences = Self::default();
+        for node in &document.children {
+            fences.visit(node);
+        }
+        fences
+    }
+
+    fn visit(&mut self, node: &Node) {
+        if let Node::CodeBlock(code) = node
+            && let Some(pos) = &code.pos
+            && pos.file.is_none()
+        {
+            let mut attrs = code.attrs.as_deref().cloned().unwrap_or_default();
+            for (key, _) in &mut attrs.key_values {
+                key.make_ascii_lowercase();
+            }
+            self.0
+                .insert(pos.start_offset as usize, (pos.end_offset as usize, attrs));
+        }
+        node.for_each_child(&mut |child| self.visit(child));
+    }
+
+    fn containing(&self, offset: usize) -> Option<(usize, &Attrs)> {
+        let (start, (end, attrs)) = self.0.range(..=offset).next_back()?;
+        (*end > offset).then_some((*start, attrs))
+    }
+}
 
 pub(super) fn candidate(
     source: &str,
+    fences: &Fences,
     start: usize,
     end: usize,
 ) -> Option<((usize, usize), String)> {
@@ -15,17 +51,17 @@ pub(super) fn candidate(
     let prior_end = line_start.saturating_sub(1);
     let prior_start = source.get(..prior_end)?.rfind('\n').map_or(0, |at| at + 1);
     let prior = source.get(prior_start..prior_end)?.trim_end_matches('\r');
-    let attrs = prior_attributes(source, prior_start, prior, prefix);
-    let empty = crate::ast::owned::Attrs::default();
-    let parts = options.attributes(attrs.as_ref().map_or(&empty, |block| &block.attrs));
+    let prior_end = prior_start + prior.len();
+    // A delimited table also has a fence, but is not a code block.
+    let (block_start, attrs) = fences.containing(start)?;
+    let parts = options.attributes(attrs);
     if parts.is_empty() {
         return Some(((suffix_start, end), String::new()));
     }
-    if attrs.is_some() {
-        let at = prior.rfind('}')?;
-        let merged = format!("{} {}{}", &prior[..at], parts.join(" "), &prior[at..]);
-        let break_text = source.get(prior_end..line_start)?;
-        return Some(((prior_start, end), format!("{merged}{break_text}{opener}")));
+    if block_start < line_start {
+        let close = attribute_close(source, block_start, line_start)?;
+        let tail = source.get(close..suffix_start)?;
+        return Some(((close, end), format!(" {}{tail}", parts.join(" "))));
     }
     AttributeInsertion {
         source,
@@ -38,6 +74,20 @@ pub(super) fn candidate(
         parts,
     }
     .build()
+}
+
+// Comment-only lines can intervene, and the comment itself may contain braces.
+fn attribute_close(source: &str, start: usize, end: usize) -> Option<usize> {
+    let mut at = end;
+    for line in source.get(start..end)?.split_inclusive('\n').rev() {
+        at -= line.len();
+        if let Some((prefix, _)) = line.split_once('{')
+            && !prefix.contains("%%")
+        {
+            return Some(at + line.rfind('}')?);
+        }
+    }
+    None
 }
 
 struct AttributeInsertion<'a> {
@@ -123,27 +173,6 @@ fn suffix_start(source: &str, line_start: usize, mut start: usize) -> usize {
     start
 }
 
-fn prior_attributes(
-    source: &str,
-    start: usize,
-    prior: &str,
-    prefix: &str,
-) -> Option<crate::attr::AttrBlock> {
-    let brace = prior.find('{')?;
-    let prior_prefix = prior.get(..brace)?;
-    let attached =
-        prior_prefix == prefix || list_continuation(prior_prefix).as_deref() == Some(prefix);
-    let before = source.get(..start)?.trim_end_matches(['\r', '\n']);
-    let preceding = before.rsplit('\n').next().unwrap_or_default();
-    if !attached
-        || (prior_prefix == prefix
-            && (list_continuation(prefix).is_some() || !preceding.trim().is_empty()))
-    {
-        return None;
-    }
-    crate::block::shapes::attribute_line(&crate::block::line::Cursor::new(prior.get(brace..)?, 0))
-}
-
 fn line_break(source: &str, end: usize) -> &'static str {
     let tail = source.get(end..).unwrap_or_default();
     if tail
@@ -165,7 +194,7 @@ fn list_continuation(prefix: &str) -> Option<String> {
         if bytes[at] == b'>' && bytes.get(at + 1) == Some(&b' ') {
             out.push_str("> ");
             at += 2;
-        } else if b"-+*".contains(&bytes[at]) && bytes.get(at + 1) == Some(&b' ') {
+        } else if b"-+*.".contains(&bytes[at]) && bytes.get(at + 1) == Some(&b' ') {
             out.push_str("  ");
             changed = true;
             at += 2;

@@ -223,9 +223,9 @@ fn collect_fix_candidates(
     source: &str,
     options: &LintOptions,
 ) -> Result<CollectedFixes, i32> {
-    let entries = api::lint(source.as_bytes(), options)
-        .map_err(api_fail)?
-        .diagnostics;
+    let prepared = api::prepare_lint(source.as_bytes(), options).map_err(api_fail)?;
+    let entries = prepared.lint().diagnostics;
+    let fences = std::cell::OnceCell::new();
     let mut candidates = FixCandidates::new();
     let mut order = Vec::new();
     let mut headings = BTreeSet::new();
@@ -245,7 +245,8 @@ fn collect_fix_candidates(
             continue;
         }
         if entry.code == "fence-title-syntax" {
-            if let Some((range, replacement)) = fence_options_fix::candidate(source, range.start_offset, range.end_offset) {
+            let blocks = fences.get_or_init(|| fence_options_fix::Fences::collect(prepared.document().document()));
+            if let Some((range, replacement)) = fence_options_fix::candidate(source, blocks, range.start_offset, range.end_offset) {
                 candidates.entry(range).or_default().push((entry.code.to_string(), replacement));
                 if !order.iter().any(|code| code == entry.code.as_str()) { order.push(entry.code.to_string()); }
             }
