@@ -264,7 +264,7 @@ fn emit_slots(out: &mut String, a: &Arms, fam: Fam) {
 
     /// Visits every node held in a node-bearing slot, in node-slots.json order.
     // generated from the schema
-    pub fn for_each_child(&self, f: &mut dyn FnMut(&{node})) {{
+    pub fn for_each_child<'s>(&'s self, f: &mut dyn FnMut(&'s {node})) {{
         match self {{
 {}            _ => {{}}
         }}
@@ -432,13 +432,13 @@ fn write_slots(out: &mut String, defs: &Map<String, Value>, slots: &Value, fam: 
         );
         if !lists.is_empty() {
             let (head, slot) = if fam == Fam::Arena {
-                (format!("impl<'a> {ty}<'a>"), "crate::ast::SlotMut<'_, 'a>")
+                (format!("impl<'a> {ty}<'a>"), "crate::ast::SlotMut<'s, 'a>")
             } else {
-                (format!("impl {ty}"), "crate::ast::owned::SlotMut<'_>")
+                (format!("impl {ty}"), "crate::ast::owned::SlotMut<'s>")
             };
             let _ = writeln!(
                 out,
-                "{head} {{\n    fn visit_slots_mut_generated(&mut self, f: &mut dyn FnMut({slot})) {{\n        let n = self;\n{lists}    }}\n}}"
+                "{head} {{\n    fn visit_slots_mut_generated<'s>(&'s mut self, f: &mut dyn FnMut({slot})) {{\n        let n = self;\n{lists}    }}\n}}"
             );
             let _ = writeln!(
                 a.lists,
@@ -454,7 +454,7 @@ fn write_slots(out: &mut String, defs: &Map<String, Value>, slots: &Value, fam: 
             let node = sigs(fam).node;
             let _ = writeln!(
                 out,
-                "{head} {{\n    fn visit_children_generated(&self, f: &mut dyn FnMut(&{node})) {{\n        let n = self;\n{body}    }}\n\n    fn visit_children_mut_generated(&mut self, f: &mut dyn FnMut(&mut {node})) {{\n        let n = self;\n{body_mut}    }}\n}}"
+                "{head} {{\n    fn visit_children_generated<'s>(&'s self, f: &mut dyn FnMut(&'s {node})) {{\n        let n = self;\n{body}    }}\n\n    fn visit_children_mut_generated(&mut self, f: &mut dyn FnMut(&mut {node})) {{\n        let n = self;\n{body_mut}    }}\n}}"
             );
             let _ = writeln!(
                 a.walk,

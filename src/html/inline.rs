@@ -1,20 +1,49 @@
 //! Inline elements (C2-H-069, C2-H-072 to C2-H-101, C2-H-139 to C2-H-142).
 
 mod badge;
+mod lines;
+mod links;
+mod walk;
+
+pub(super) use lines::hide_comment_lines;
+use links::attr_text;
+pub(crate) use links::bare_or_quoted;
+use walk::{Step, Work};
 
 use super::Renderer;
 use super::attrs::El;
 use super::block::attr_str;
 use super::{esc, url};
-use crate::ast::{self, Attrs, ImageRefForm, LinkRefForm, Node};
-use crate::hash::AddrSet;
-use crate::options::Profile;
+use crate::ast::{self, Attrs, Node};
+
 use crate::resolve::order::addr;
 #[cfg(test)]
 use crate::social::encode_social_name;
-use crate::tables::PROFILES;
+
 use std::borrow::Cow;
 use std::fmt::Write as _;
+
+type SemanticTag = (&'static str, Option<&'static str>, String);
+
+fn span_citation(s: &ast::Span, found: &mut Vec<SemanticTag>) -> Option<String> {
+    // A valued citation supplies the outer quote's source, while a bare
+    // citation keeps its inner element meaning (C2-X-066).
+    let valued_cite = found.last().is_some_and(|(key, _, _)| *key == "q")
+        && s.attrs.as_ref().is_some_and(|attrs| {
+            attrs
+                .key_values
+                .iter()
+                .any(|(key, value)| *key == "cite" && !value.is_empty())
+        });
+    if valued_cite {
+        found
+            .iter()
+            .position(|(key, _, _)| *key == "cite")
+            .map(|at| found.remove(at).2)
+    } else {
+        None
+    }
+}
 
 fn wrapper_tag(n: &Node) -> Option<&'static str> {
     Some(match n {
@@ -77,12 +106,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
         self.inlines(nodes, out);
     }
 
-    pub(super) fn inlines(&mut self, nodes: &'r [Node<'a>], out: &mut String) {
-        for n in nodes {
-            self.inline(n, out);
-        }
-    }
-
     /// A quote that carries the glyph of its kind takes that of a registered `smartQuotes`.
     fn quote_glyph<'s>(&'s self, s: &'s ast::SmartPunctuation<'_>) -> &'s str {
         crate::resolve::plain::quote_glyph(
@@ -95,7 +118,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         )
     }
 
-    fn inline(&mut self, n: &'r Node<'a>, out: &mut String) {
+    fn inline(&mut self, n: &'r Node<'a>, out: &mut String, work: &mut Work<'r, 'a>) {
         if !self.hidden.is_empty() && self.hidden.contains(&addr(n)) {
             if matches!(n, Node::Comment(_)) && !self.profile_allows(n, false) {
                 self.profile_loss(n, false);
@@ -106,51 +129,29 @@ impl<'r, 'a> Renderer<'r, 'a> {
             self.degrade_inline(n, out);
             return;
         }
-        if self.level > crate::resolve::WALK_CAP {
-            return;
-        }
-        self.level += 1;
-        self.inline_inner(n, out);
-        self.level -= 1;
+        self.inline_inner(n, out, work);
     }
 
-    fn inline_inner(&mut self, n: &'r Node<'a>, out: &mut String) {
+    fn inline_inner(&mut self, n: &'r Node<'a>, out: &mut String, work: &mut Work<'r, 'a>) {
         if self.simple_inline(n, out) {
             return;
         }
         match n {
-            Node::Link(l) => self.link(n, l, out),
+            Node::Link(l) => self.link(n, l, out, work),
             Node::Autolink(a) => self.autolink(n, a, out),
             Node::Image(i) => self.image(n, i, None, None, out),
             Node::FootnoteRef(_) | Node::InlineFootnote(_) => self.note_mark(n, out),
             Node::Xref(x) => self.xref(n, x, out),
-            Node::Span(s) => self.span(s, out),
+            Node::Span(s) => self.span(s, out, work),
             Node::Math(m) => self.math(m, out),
-            _ => self.inline_inner_other(n, out),
+            _ => self.inline_inner_other(n, out, work),
         }
     }
 
     #[inline]
-    fn inline_inner_other(&mut self, n: &'r Node<'a>, out: &mut String) {
+    fn inline_inner_other(&mut self, n: &'r Node<'a>, out: &mut String, work: &mut Work<'r, 'a>) {
         match n {
-            Node::Abbreviation(a) => match (
-                self.files
-                    .and_then(|files| files.abbr(n, a.key))
-                    .or_else(|| self.abbreviation_definitions.get(a.key).copied())
-                    .or(a.expansion),
-                self.in_abbr,
-            ) {
-                (Some(e), 0) if self.charge_derived(e.len(), n) => {
-                    let mut el = El::new(a.attrs, a.lang).with_dir(a.dir);
-                    el.structural.push(("title", Some((*e).into())));
-                    out.push_str("<abbr");
-                    el.write_into(self.filter(), out);
-                    out.push('>');
-                    esc::text(a.key, out);
-                    out.push_str("</abbr>");
-                }
-                _ => esc::text(a.key, out),
-            },
+            Node::Abbreviation(a) => self.abbreviation(n, a, out),
             // Gap HTML-018: a label is the visible text, written without the at-sign.
             Node::Mention(m) => {
                 let b = Badge {
@@ -187,26 +188,49 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 self.wrap_span(s.attrs, s.lang, s.dir, &inner, out);
             }
             Node::RawInline(r) => self.raw_inline(r, out),
-            Node::InlineExtension(e) => self.inline_extension(n, e, out),
-            Node::Ruby(r) => {
-                let _ = write!(
-                    out,
-                    "<ruby{}>",
-                    El::new(r.attrs, r.lang)
-                        .with_dir(r.dir)
-                        .write(self.filter())
-                );
-                for p in r.pairs.iter() {
-                    if let Node::RubyPair(p) = p {
-                        self.inlines(p.base, out);
-                        out.push_str("<rp>(</rp><rt>");
-                        self.inlines(p.annotation, out);
-                        out.push_str("</rt><rp>)</rp>");
-                    }
-                }
-                out.push_str("</ruby>");
+            Node::InlineExtension(e) => self.inline_extension(n, e, out, work),
+            Node::Ruby(r) => self.ruby(r, out, work),
+            _ => self.wrapper(n, out, work),
+        }
+    }
+
+    fn abbreviation(&mut self, n: &Node<'a>, a: &ast::Abbreviation<'a>, out: &mut String) {
+        match (
+            self.files
+                .and_then(|files| files.abbr(n, a.key))
+                .or_else(|| self.abbreviation_definitions.get(a.key).copied())
+                .or(a.expansion),
+            self.in_abbr,
+        ) {
+            (Some(e), 0) if self.charge_derived(e.len(), n) => {
+                let mut el = El::new(a.attrs, a.lang).with_dir(a.dir);
+                el.structural.push(("title", Some((*e).into())));
+                out.push_str("<abbr");
+                el.write_into(self.filter(), out);
+                out.push('>');
+                esc::text(a.key, out);
+                out.push_str("</abbr>");
             }
-            _ => self.wrapper(n, out),
+            _ => esc::text(a.key, out),
+        }
+    }
+
+    fn ruby(&self, r: &'r ast::Ruby<'a>, out: &mut String, work: &mut Work<'r, 'a>) {
+        let _ = write!(
+            out,
+            "<ruby{}>",
+            El::new(r.attrs, r.lang)
+                .with_dir(r.dir)
+                .write(self.filter())
+        );
+        work.push(Step::Close("ruby"));
+        for pair in r.pairs.iter().rev() {
+            if let Node::RubyPair(p) = pair {
+                work.push(Step::Literal("</rt><rp>)</rp>"));
+                work.children(p.annotation);
+                work.push(Step::Literal("<rp>(</rp><rt>"));
+                work.children(p.base);
+            }
         }
     }
 
@@ -268,7 +292,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 
     /// Elements that wrap their children (C2-H-072).
-    fn wrapper(&mut self, n: &'r Node<'a>, out: &mut String) {
+    fn wrapper(&mut self, n: &'r Node<'a>, out: &mut String, work: &mut Work<'r, 'a>) {
         let Some(tag) = wrapper_tag(n) else {
             match n {
                 Node::Code(c) => {
@@ -295,7 +319,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 }
                 _ => {
                     if let Some(c) = n.children() {
-                        self.inlines(c, out);
+                        work.children(c);
                     }
                 }
             }
@@ -305,12 +329,10 @@ impl<'r, 'a> Renderer<'r, 'a> {
         out.push_str(tag);
         self.wrapper_attrs(n, out);
         out.push('>');
+        work.push(Step::Close(tag));
         if let Some(c) = n.children() {
-            self.inlines(c, out);
+            work.children(c);
         }
-        out.push_str("</");
-        out.push_str(tag);
-        out.push('>');
     }
 
     /// The attributes of a wrapper element; nothing for a bare one.
@@ -351,280 +373,25 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
     }
 
-    /// The rel words of the profile (C2-H-167).
-    fn rel(&self, el: &mut El<'_>) {
-        let profile: &[&str] = PROFILES
-            .iter()
-            .find(|p| p.name == self.opts.profile.as_str())
-            .map_or(&[], |p| p.link_rel);
-        let authored = el
-            .attrs
-            .and_then(|a| {
-                a.key_values
-                    .iter()
-                    .find(|(k, _)| k.eq_ignore_ascii_case("rel"))
-            })
-            .map(|(k, v)| url::filter_value(k, v));
-        let mut words: Vec<String> = authored
-            .iter()
-            .flat_map(|v| v.split_ascii_whitespace().map(str::to_string))
-            .collect();
-        for w in profile {
-            if !words.iter().any(|x| x == w) {
-                words.push((*w).to_string());
-            }
-        }
-        if authored.is_some() || !words.is_empty() {
-            el.skip_keys = &["rel"];
-        }
-        if !words.is_empty() {
-            el.structural.push(("rel", Some(words.join(" ").into())));
-        }
-    }
-
-    /// C2-H-079, C2-H-081, C2-H-083, C2-H-085, C2-H-088, C2-H-141.
-    fn link(&mut self, n: &'r Node<'a>, l: &'r ast::Link<'a>, out: &mut String) {
-        // C2-H-215: a link that carries the carriers of its use but writes no `<a>` puts them on a span.
-        let Some(tail) = self.snippet_tail(n) else {
-            return self.link_html(n, l, out);
-        };
-        let mut html = String::new();
-        self.link_html(n, l, &mut html);
-        if html.starts_with("<a ") {
-            out.push_str(&html);
-        } else {
-            let _ = write!(out, "<span{tail}>{html}</span>");
-        }
-    }
-
-    fn link_html(&mut self, n: &'r Node<'a>, l: &'r ast::Link<'a>, out: &mut String) {
-        if self.frozen_unresolved_link(l, out) {
-            return;
-        }
-        let href = l.href.filter(|href| {
-            l.key
-                .is_none_or(|key| self.link_definition(n, key).is_some())
-                || !self.hidden_heading(href)
-        });
-        // C2-H-085 before C2-H-081: an unresolved reference writes its ordinary text, inside link text too.
-        if let (None, Some(key)) = (href, &l.key) {
-            out.push('[');
-            self.inlines(&*l.children, out);
-            out.push(']');
-            push_label(out, l.ref_form.map(ref_suffix), key);
-            out.push_str(&attr_text(l.attrs, l.lang));
-            return;
-        }
-        if self.in_link > 0 {
-            self.inlines(&*l.children, out);
-            return;
-        }
-        let Some(href) = href else {
-            return self.anchor(n, l, "", out);
-        };
-        if self.opts.profile == Profile::Comment && !url::allowed(href, &self.opts.url_policy) {
-            self.record_denied(href, n);
-            esc::text(
-                &crate::resolve::plain::text_of_degraded_block(&*l.children, true, &self.charged_xref_labels()),
-                out,
-            );
-            self.report_derived();
-            return;
-        }
-        self.anchor(n, l, href, out);
-    }
-
-    /// C2-H-177: a profile may hide a heading after an extension froze its use as a direct link.
-    fn frozen_unresolved_link(&mut self, l: &'r ast::Link<'a>, out: &mut String) -> bool {
-        let Some(href) = l.href else { return false };
-        if !self.hidden_heading(href) {
-            return false;
-        }
-        let Some(marker) = l.data.and_then(|data| data.as_object()).and_then(|data| {
-            data.values()
-                .filter_map(|v| v.as_str())
-                .find(|v| v.starts_with("heading-reference\0") || v.starts_with("heading-xref\0"))
-        }) else {
-            return false;
-        };
-        if let Some(key) = marker.strip_prefix("heading-xref\0") {
-            esc::text(&format!("</#{key}>"), out);
-        } else if let Some(rest) = marker.strip_prefix("heading-reference\0") {
-            let Some((form, key)) = rest.split_at_checked(1) else {
-                return false;
-            };
-            out.push('[');
-            self.inlines(&*l.children, out);
-            out.push(']');
-            push_label(
-                out,
-                Some(if form == "c" {
-                    1
-                } else if form == "s" {
-                    2
-                } else {
-                    0
-                }),
-                key,
-            );
-            out.push_str(&attr_text(l.attrs, l.lang));
-        }
-        true
-    }
-
-    fn anchor(&mut self, n: &'r Node<'a>, l: &'r ast::Link<'a>, href: &str, out: &mut String) {
-        let def = l.key.and_then(|k| self.link_definition(n, k));
-        let merged = merge_def(def.and_then(|d| d.attrs), l.attrs);
-        let merged = merged.as_ref().map(Merged::attrs);
-        let mut el = El::new(merged.as_ref(), l.lang.or(def.and_then(|d| d.lang))).with_dir(l.dir);
-        el.element = Some("a");
-        el.structural.push((
-            "href",
-            Some(self.destination(href, n)),
-        ));
-        if let Some(t) = l.tooltip.or(def.and_then(|d| d.tooltip)) {
-            el.structural.push(("title", Some(t.into())));
-        }
-        self.rel(&mut el);
-        if let (true, Some(key)) = (self.opts.roundtrip, &l.key) {
-            el.carriers.push(("data-carve-ref", Some((*key).into())));
-            match l.ref_form {
-                Some(LinkRefForm::Collapsed) => {
-                    el.carriers.push(("data-carve-ref-collapsed", None));
-                }
-                Some(LinkRefForm::Shortcut) => el.carriers.push(("data-carve-ref-shortcut", None)),
-                _ => {}
-            }
-            push_definition_attrs(&mut el, def.as_ref());
-        }
-        el.snippet = self.snippet_tail(n);
-        out.push_str("<a");
-        el.write_into(self.filter(), out);
-        out.push('>');
-        self.in_link += 1;
-        let outer = self.snippets;
-        if outer.is_some() {
-            self.snippets = Some(self.snippet_mark(n));
-        }
-        self.inlines(&*l.children, out);
-        self.snippets = outer;
-        self.in_link -= 1;
-        out.push_str("</a>");
-        if self.in_link == 0 {
-            out.push_str(&std::mem::take(&mut self.pending));
-        }
-    }
-
-    fn autolink(&mut self, n: &'r Node<'a>, a: &ast::Autolink, out: &mut String) {
-        // C2-H-215: an autolink that carries the carriers of its use but writes no `<a>` puts them on a span.
-        let Some(tail) = self.snippet_tail(n) else {
-            return self.autolink_html(n, a, out);
-        };
-        let mut html = String::new();
-        self.autolink_html(n, a, &mut html);
-        if html.starts_with("<a ") {
-            out.push_str(&html);
-        } else {
-            let _ = write!(out, "<span{tail}>{html}</span>");
-        }
-    }
-
-    fn autolink_html(&mut self, n: &'r Node<'a>, a: &ast::Autolink, out: &mut String) {
-        let text = a.text.unwrap_or(a.href);
-        if self.opts.profile == Profile::Comment && !url::allowed(a.href, &self.opts.url_policy) {
-            self.record_denied(a.href, n);
-            esc::text(text, out);
-            return;
-        }
-        if self.in_link > 0 {
-            esc::text(text, out);
-            return;
-        }
-        let mut el = El::new(a.attrs, a.lang).with_dir(a.dir);
-        el.element = Some("a");
-        el.snippet = self.snippet_tail(n);
-        el.structural.push((
-            "href",
-            Some(self.destination(a.href, n)),
-        ));
-        self.rel(&mut el);
-        if self.opts.roundtrip {
-            el.carriers.push(("data-carve-autolink", None));
-        }
-        out.push_str("<a");
-        el.write_into(self.filter(), out);
-        out.push('>');
-        esc::text(text, out);
-        out.push_str("</a>");
-    }
-
-    /// C2-H-080, C2-H-084, C2-H-085.
-    pub(super) fn image(
-        &mut self,
-        n: &'r Node<'a>,
-        i: &'r ast::Image<'a>,
-        paragraph_attrs: Option<&Attrs<'a>>,
-        paragraph_lang: Option<&'a str>,
-        out: &mut String,
-    ) {
-        if let Some(d) = &i.long_description {
-            self.long_desc.push(d);
-        }
-        // C2-H-080: an unknown alt (neither `alt` nor `decorative`) writes no `alt` attribute.
-        let known = i.alt.is_some() || i.decorative == Some(true);
-        let alt = if i.decorative == Some(true) {
-            ""
-        } else {
-            i.alt.unwrap_or("")
-        };
-        let Some(src) = i.src.or(i.key.is_none().then_some("")) else {
-            out.push_str("![");
-            esc::text(alt, out);
-            out.push(']');
-            push_label(out, i.ref_form.map(image_suffix), i.key.unwrap_or(""));
-            out.push_str(&attr_text(i.attrs, i.lang));
-            return;
-        };
-        let def = i.key.and_then(|k| self.link_definition(n, k));
-        let merged = merge_image_attrs(def.and_then(|d| d.attrs), paragraph_attrs, i.attrs);
-        let merged = merged.as_ref().map(Merged::attrs);
-        // C2-H-141: the definition's language, as its attributes, under the image's and the paragraph's.
-        let lang = i.lang.or(paragraph_lang).or(def.and_then(|d| d.lang));
-        let mut el = El::new(merged.as_ref(), lang).with_dir(i.dir);
-        el.element = Some("img");
-        el.structural.push((
-            "src",
-            Some(self.destination(src, n)),
-        ));
-        if known {
-            el.structural.push(("alt", Some(alt.into())));
-        }
-        if let Some(t) = i.tooltip.or(def.and_then(|d| d.tooltip)) {
-            el.structural.push(("title", Some(t.into())));
-        }
-        if let (true, Some(key)) = (self.opts.roundtrip, &i.key) {
-            el.carriers.push(("data-carve-ref", Some((*key).into())));
-            match i.ref_form {
-                Some(ImageRefForm::Collapsed) => {
-                    el.carriers.push(("data-carve-ref-collapsed", None));
-                }
-                Some(ImageRefForm::Shortcut) => el.carriers.push(("data-carve-ref-shortcut", None)),
-                _ => {}
-            }
-            push_definition_attrs(&mut el, def.as_ref());
-        }
-        out.push_str("<img");
-        el.write_into(self.filter(), out);
-        out.push('>');
-    }
-
     /// C2-H-086, C2-H-088.
     fn note_mark(&mut self, n: &'r Node<'a>, out: &mut String) {
-        let Some(num) = self.order.number.get(&addr(n)).copied().or_else(|| match n {
-            Node::FootnoteRef(r) => r.number.and_then(|n| usize::try_from(n).ok()).filter(|n| *n > 0),
-            Node::InlineFootnote(r) => r.number.and_then(|n| usize::try_from(n).ok()).filter(|n| *n > 0),
-            _ => None,
-        }) else {
+        let Some(num) = self
+            .order
+            .number
+            .get(&addr(n))
+            .copied()
+            .or_else(|| match n {
+                Node::FootnoteRef(r) => r
+                    .number
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|n| *n > 0),
+                Node::InlineFootnote(r) => r
+                    .number
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|n| *n > 0),
+                _ => None,
+            })
+        else {
             if let Node::FootnoteRef(r) = n {
                 esc::text(&format!("[^{}]", r.key), out);
                 out.push_str(&attr_text(r.attrs, r.lang));
@@ -685,10 +452,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
         let mut el = El::new(x.attrs, x.lang).with_dir(x.dir);
         el.element = Some("a");
-        el.structural.push((
-            "href",
-            Some(self.destination(href, n)),
-        ));
+        el.structural
+            .push(("href", Some(self.destination(href, n))));
         if self.opts.roundtrip {
             el.carriers.push(("data-carve-xref", None));
         }
@@ -715,32 +480,16 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 
     /// C2-H-075, C2-H-099, C2-H-175.
-    fn span(&mut self, s: &'r ast::Span<'a>, out: &mut String) {
+    fn span(&mut self, s: &'r ast::Span<'a>, out: &mut String, work: &mut Work<'r, 'a>) {
         let keys = self
             .hook
             .and_then(super::ExtensionHook::semantic_keys)
             .unwrap_or(CORE_SEMANTIC_KEYS);
-        let mut found: Vec<(&'static str, Option<&'static str>, String)> = keys
+        let mut found: Vec<SemanticTag> = keys
             .iter()
             .filter_map(|&(key, target)| span_value(s, key, true).map(|v| (key, target, v)))
             .collect();
-        // A valued citation supplies the outer quote's source, while a bare
-        // citation keeps its inner element meaning (C2-X-066).
-        let valued_cite = found.last().is_some_and(|(key, _, _)| *key == "q")
-            && s.attrs.as_ref().is_some_and(|attrs| {
-                attrs
-                    .key_values
-                    .iter()
-                    .any(|(key, value)| *key == "cite" && !value.is_empty())
-            });
-        let citation = if valued_cite {
-            found
-                .iter()
-                .position(|(key, _, _)| *key == "cite")
-                .map(|at| found.remove(at).2)
-        } else {
-            None
-        };
+        let citation = span_citation(s, &mut found);
         let mut el = El::new(s.attrs, s.lang).with_dir(s.dir);
         el.skip_semantic_keys = keys;
         el.snippet = self.snippet_tail_of(s);
@@ -751,8 +500,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
             out.push_str("<span");
             el.write_into(self.filter(), out);
             out.push('>');
-            self.inlines(&*s.children, out);
-            out.push_str("</span>");
+            work.push(Step::Close("span"));
+            work.children(s.children);
             return;
         };
         // Gap HTML-010: emptiness is tested before the value filter, as the oracle does.
@@ -774,16 +523,14 @@ impl<'r, 'a> Renderer<'r, 'a> {
             }
             out.push('>');
         }
-        let abbr_layer = usize::from(found.first().is_some_and(|f| f.0 == "abbr"));
-        self.in_abbr += abbr_layer;
-        self.inlines(&*s.children, out);
-        self.in_abbr -= abbr_layer;
-        for (tag, _, _) in inner {
-            out.push_str("</");
-            out.push_str(tag);
-            out.push('>');
+        for (tag, _, _) in found.iter().rev() {
+            work.push(Step::Close(tag));
         }
-        let _ = write!(out, "</{outer}>");
+        if found.first().is_some_and(|f| f.0 == "abbr") {
+            self.in_abbr += 1;
+            work.push(Step::LeaveAbbr);
+        }
+        work.children(s.children);
     }
 
     /// C2-H-072, C2-H-151, C2-H-168.
@@ -844,6 +591,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         n: &'r Node<'a>,
         e: &'r ast::InlineExtension<'a>,
         out: &mut String,
+        work: &mut Work<'r, 'a>,
     ) {
         if e.name.contains('.') {
             match self.hooked(n, false, Some(out), 0) {
@@ -860,10 +608,12 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 let el = El::new(e.attrs, e.lang).with_dir(e.dir);
                 let _ = write!(out, "<span{}>", el.write(self.filter()));
             }
-            self.in_fallback_of(n, |r| r.inlines(e.fallback.as_deref().unwrap_or(&[]), out));
             if wrapped {
-                out.push_str("</span>");
+                work.push(Step::Close("span"));
             }
+            work.push(Step::Fallback(self.fallback_file));
+            self.enter_fallback(n);
+            work.children(e.fallback.as_deref().unwrap_or_default());
             return;
         }
         let mut el = El::new(e.attrs, e.lang).with_dir(e.dir);
@@ -871,8 +621,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
         out.push_str("<span");
         el.write_into(self.filter(), out);
         out.push('>');
-        self.inlines(&*e.children, out);
-        out.push_str("</span>");
+        work.push(Step::Close("span"));
+        work.children(e.children);
     }
 }
 
@@ -894,270 +644,6 @@ fn lang_of<'a>(n: &Node<'a>) -> Option<&'a str> {
     }
 }
 
-/// One inline node of a leaf in source order, for the line test of C2-H-069.
-enum Item<'n, 'a> {
-    Break(&'n Node<'a>),
-    /// A comment, or text of spaces and tabs.
-    Quiet(&'n Node<'a>, bool),
-    /// Other content, or the edge of a node with children.
-    Loud,
-}
-
-fn flatten<'n, 'a>(nodes: &'n [Node<'a>], depth: usize, out: &mut Vec<Item<'n, 'a>>) {
-    for n in nodes {
-        match n {
-            Node::SoftBreak(_) | Node::HardBreak(_) => out.push(Item::Break(n)),
-            Node::Comment(_) => out.push(Item::Quiet(n, true)),
-            Node::Text(t) if t.value.trim_matches([' ', '\t']).is_empty() => {
-                out.push(Item::Quiet(n, false));
-            }
-            _ => match n.children() {
-                Some(kids) if depth < crate::resolve::WALK_CAP => {
-                    out.push(Item::Loud);
-                    flatten(kids, depth + 1, out);
-                    out.push(Item::Loud);
-                }
-                _ => out.push(Item::Loud),
-            },
-        }
-    }
-}
-
-/// True when `flatten` would meet a comment: only then can a line be hidden.
-fn has_comment(nodes: &[Node], depth: usize) -> bool {
-    nodes.iter().any(|n| match n {
-        Node::Comment(_) => true,
-        _ => {
-            depth < crate::resolve::WALK_CAP
-                && n.children().is_some_and(|k| has_comment(k, depth + 1))
-        }
-    })
-}
-
-/// Marks the comments of each comment-only line of a leaf, at any nesting
-/// depth, with the break behind the line, or before it at the end (C2-H-069).
-pub(super) fn hide_comment_lines(nodes: &[Node], hidden: &mut AddrSet<usize>) {
-    if !has_comment(nodes, 0) {
-        return;
-    }
-    let mut items = Vec::new();
-    flatten(nodes, 0, &mut items);
-    if !items.iter().any(|item| matches!(item, Item::Break(_))) {
-        return;
-    }
-    let mut prev_break: Option<&Node> = None;
-    let mut line: Vec<(&Node, bool)> = Vec::new();
-    let (mut comment, mut quiet) = (false, true);
-    let mut it = items.iter().peekable();
-    while let Some(item) = it.next() {
-        match item {
-            Item::Quiet(n, c) => {
-                line.push((n, *c));
-                comment |= *c;
-            }
-            Item::Loud => quiet = false,
-            Item::Break(_) => {}
-        }
-        let at_end = it.peek().is_none();
-        let brk = if let Item::Break(b) = item {
-            Some(*b)
-        } else {
-            None
-        };
-        if brk.is_none() && !at_end {
-            continue;
-        }
-        if comment && quiet {
-            hidden.extend(line.iter().filter(|(_, c)| *c).map(|(n, _)| addr(n)));
-            if let Some(b) = brk.or(prev_break) {
-                hidden.insert(addr(b));
-            }
-        }
-        prev_break = brk;
-        line.clear();
-        (comment, quiet) = (false, true);
-    }
-}
-
-fn ref_suffix(f: LinkRefForm) -> u8 {
-    match f {
-        LinkRefForm::Full => 0,
-        LinkRefForm::Collapsed => 1,
-        LinkRefForm::Shortcut => 2,
-    }
-}
-
-fn image_suffix(f: ImageRefForm) -> u8 {
-    match f {
-        ImageRefForm::Full => 0,
-        ImageRefForm::Collapsed => 1,
-        ImageRefForm::Shortcut => 2,
-    }
-}
-
-/// `[key]` for the full form, `[]` for the collapsed one (C2-H-085).
-fn push_label(out: &mut String, form: Option<u8>, key: &str) {
-    match form {
-        Some(0) => esc::text(&format!("[{key}]"), out),
-        Some(1) => out.push_str("[]"),
-        _ => {}
-    }
-}
-
-/// The attribute block of an unresolved reference as text (C2-H-139).
-fn attr_text(attrs: Option<&Attrs>, lang: Option<&str>) -> String {
-    esc::text_str(&block_text(attrs, lang))
-}
-
-/// C2-H-224: what the definition merged into a reference, so an import can give it back.
-fn push_definition_attrs(el: &mut El<'_>, def: Option<&crate::resolve::files::LinkDefinition<'_>>) {
-    let text = def.map_or_else(String::new, |d| block_text(d.attrs, d.lang));
-    if !text.is_empty() {
-        el.carriers.push(("data-carve-ref-attrs", Some(text.into())));
-    }
-}
-
-/// C2-H-139: an attribute block as text, in the fixed order, unescaped.
-fn block_text(attrs: Option<&Attrs>, lang: Option<&str>) -> String {
-    let mut out = String::new();
-    let part = |out: &mut String, sigil: &str, text: &str| {
-        out.push(if out.is_empty() { '{' } else { ' ' });
-        out.push_str(sigil);
-        out.push_str(text);
-    };
-    if let Some(a) = attrs {
-        if let Some(id) = &a.id {
-            part(&mut out, "#", id);
-        }
-        for c in a.classes {
-            part(&mut out, ".", c);
-        }
-    }
-    if let Some(l) = lang {
-        part(&mut out, ":", l);
-    }
-    for (k, v) in attrs.map_or(&[][..], |a| a.key_values) {
-        part(&mut out, "", k);
-        if !v.is_empty() {
-            out.push('=');
-            push_bare_or_quoted(v, &mut out);
-        }
-    }
-    if !out.is_empty() {
-        out.push('}');
-    }
-    out
-}
-
-pub(crate) fn bare_or_quoted(v: &str) -> String {
-    let mut out = String::with_capacity(v.len());
-    push_bare_or_quoted(v, &mut out);
-    out
-}
-
-fn push_bare_or_quoted(v: &str, out: &mut String) {
-    // Match the model's whitespace trigger: ECMAScript \s includes FEFF but excludes NEL.
-    if !v.chars().any(|c| {
-        (c.is_whitespace() && c != '\u{0085}')
-            || matches!(c, '\u{feff}' | '"' | '\'' | '\\' | '|' | '}')
-    }) {
-        out.push_str(v);
-        return;
-    }
-    out.push('"');
-    for c in v.chars() {
-        if matches!(c, '\\' | '"') {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out.push('"');
-}
-
-#[cfg(test)]
-mod attribute_text_tests {
-    use super::bare_or_quoted;
-
-    #[test]
-    fn c2_h_139_uses_the_model_whitespace_set() {
-        assert_eq!(bare_or_quoted("a\u{feff}b"), "\"a\u{feff}b\"");
-        assert_eq!(bare_or_quoted("a\u{0085}b"), "a\u{0085}b");
-    }
-}
-
-/// The attributes of a reference merged with its definition's.
-struct Merged<'a> {
-    id: Option<&'a str>,
-    classes: Vec<&'a str>,
-    key_values: Vec<(&'a str, &'a str)>,
-}
-
-impl Merged<'_> {
-    fn attrs(&self) -> Attrs<'_> {
-        Attrs {
-            id: self.id,
-            classes: &self.classes,
-            key_values: &self.key_values,
-        }
-    }
-}
-
-/// C2-H-141: the definition's attributes, then the reference's.
-fn merge_def<'a>(def: Option<&Attrs<'a>>, own: Option<&Attrs<'a>>) -> Option<Merged<'a>> {
-    match (def, own) {
-        (None, None) => None,
-        // Gap HTML-011: the definition's keys that the reference does not
-        // replace come first, then the reference's keys, as the oracle does.
-        (Some(d), o) => {
-            let own = o.copied().unwrap_or_default();
-            let mut key_values: Vec<(&str, &str)> = d
-                .key_values
-                .iter()
-                .filter(|(k, _)| own.get(k).is_none())
-                .copied()
-                .collect();
-            key_values.extend(own.key_values);
-            let classes = d.classes.iter().chain(own.classes).copied().collect();
-            Some(Merged {
-                id: own.id.or(d.id),
-                classes,
-                key_values,
-            })
-        }
-        (None, Some(o)) => Some(Merged {
-            id: o.id,
-            classes: o.classes.to_vec(),
-            key_values: o.key_values.to_vec(),
-        }),
-    }
-}
-
-fn merge_image_attrs<'a>(
-    definition: Option<&Attrs<'a>>,
-    paragraph: Option<&Attrs<'a>>,
-    image: Option<&Attrs<'a>>,
-) -> Option<Merged<'a>> {
-    let mut merged = Merged {
-        id: None,
-        classes: Vec::new(),
-        key_values: Vec::new(),
-    };
-    let mut any = false;
-    for attrs in [definition, paragraph, image].into_iter().flatten() {
-        any = true;
-        merged.id = attrs.id.or(merged.id);
-        merged.classes.extend(attrs.classes);
-        // Gap HTML-011, as `merge_def`: a replaced key moves to where the later attributes write it.
-        for &(key, value) in attrs.key_values {
-            merged
-                .key_values
-                .retain(|(old, _)| !old.eq_ignore_ascii_case(key));
-            merged.key_values.push((key, value));
-        }
-    }
-    any.then_some(merged)
-}
-
 /// A mention or a tag as C2-H-100 writes it.
 struct Badge<'n> {
     class: &'static str,
@@ -1173,6 +659,17 @@ const fn soft_break(mode: crate::options::SoftBreak) -> &'static str {
         crate::options::SoftBreak::Newline => "\n",
         crate::options::SoftBreak::Space => " ",
         crate::options::SoftBreak::Br => "<br>\n",
+    }
+}
+
+#[cfg(test)]
+mod attribute_text_tests {
+    use super::bare_or_quoted;
+
+    #[test]
+    fn c2_h_139_uses_the_model_whitespace_set() {
+        assert_eq!(bare_or_quoted("a\u{feff}b"), "\"a\u{feff}b\"");
+        assert_eq!(bare_or_quoted("a\u{0085}b"), "a\u{0085}b");
     }
 }
 

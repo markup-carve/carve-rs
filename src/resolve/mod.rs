@@ -12,6 +12,8 @@ pub mod plain;
 pub mod slug;
 pub mod table;
 pub(crate) mod view;
+pub(crate) mod walk;
+pub(crate) use walk::every_node;
 
 use crate::Arena;
 use crate::ast::{Document, Node, TableColumnResolvedAlign};
@@ -68,9 +70,11 @@ pub fn resolve<'a>(doc: &mut Document<'a>, opts: &RenderOptions, arena: &'a Aren
 pub fn clear_results(doc: &mut Document<'_>) {
     let _view = view::scope();
     doc.stages = None;
-    for node in doc.children.iter_mut() {
-        clear_node(node, 1);
-    }
+    walk::visit_mut(doc.children, |node| {
+        clear_inline_result(node);
+        clear_block_result(node);
+        true
+    });
 }
 
 /// The generated heading ids a tree holds, in document order.
@@ -106,18 +110,6 @@ fn visit_headings<'a>(
         f(h);
     }
     node.for_each_child_mut(&mut |child| visit_headings(child, depth + 1, f));
-}
-
-fn clear_node(node: &mut Node<'_>, depth: usize) {
-    if depth > WALK_CAP {
-        return;
-    }
-    clear_inline_result(node);
-    clear_block_result(node);
-    node.for_each_child_mut(&mut |child| clear_node(child, depth + 1));
-    if matches!(node, Node::BlockExtension(_) | Node::InlineExtension(_)) {
-        view::for_each_slot_node_mut(node, &mut |child| clear_node(child, depth + 1));
-    }
 }
 
 fn clear_inline_result(node: &mut Node<'_>) {
@@ -178,6 +170,11 @@ pub(crate) fn resolve_files<'a>(
     dups: &mut Vec<Duplicate>,
 ) -> bool {
     let _view = view::scope();
+    // A result-free tree has neither results to apply nor abbreviations to charge.
+    if files.is_none() && result_free(doc.children, 1) {
+        doc.stages = Some(&STAGES);
+        return false;
+    }
     let (results, ordered) = compute(doc, opts, arena, files, dups);
     // C2-I-098: resolution may refill a copy the inline pass omitted. Keep
     // the resolved tree within one parse-wide budget in document order.
@@ -186,9 +183,9 @@ pub(crate) fn resolve_files<'a>(
             .unwrap_or(0)
             .saturating_mul(crate::tables::DERIVED_TEXT_FACTOR),
     );
-    for c in doc.children.iter_mut() {
-        apply(c, &results, &mut abbreviation_remaining, 1);
-    }
+    walk::visit_mut(doc.children, |node| {
+        apply(node, &results, &mut abbreviation_remaining)
+    });
     doc.stages = Some(&STAGES);
     ordered
 }
@@ -200,9 +197,6 @@ fn compute<'a>(
     files: Option<&files::Files<'a>>,
     dups: &mut Vec<Duplicate>,
 ) -> (AddrMap<usize, Res<'a>>, bool) {
-    if files.is_none() && result_free(doc.children, 1) {
-        return (AddrMap::default(), false);
-    }
     let mut order = Order::build_collecting(doc, files);
     let ordered = !order.notes.is_empty()
         || order.visits.iter().any(|v| match v.node {
@@ -287,31 +281,6 @@ fn bare_leaf(n: &Node<'_>) -> bool {
 
 fn to_i64(n: usize) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
-}
-
-/// The nodes of the tree the order-free results read (an authored id,
-/// references, tables), in document order.
-pub(crate) fn every_node<'r, 'a>(nodes: &'r [Node<'a>], out: &mut Vec<&'r Node<'a>>, depth: usize) {
-    if depth > crate::resolve::WALK_CAP {
-        return;
-    }
-    for n in nodes {
-        if gathered(n) {
-            out.push(n);
-        }
-        let columns: &[Node<'a>] = match n {
-            Node::Table(t) => &*t.columns,
-            _ => &[],
-        };
-        for c in order::slots(n).chain(columns) {
-            every_node(std::slice::from_ref(c), out, depth + 1);
-        }
-        if matches!(n, Node::BlockExtension(_) | Node::InlineExtension(_)) {
-            for slot in view::rendered_slots(n) {
-                every_node(slot.nodes, out, depth + 1);
-            }
-        }
-    }
 }
 
 /// A node `every_node` gathers.
@@ -691,7 +660,8 @@ impl<'a> Index<'a, '_> {
 
     fn heading_target(&self, key: &str, arena: &'a Arena) -> Option<&'a str> {
         // The key is parsed as inline content only to look it up, so without a heading nothing is read.
-        let any = !self.heading_by_text.is_empty() || self.facts.as_ref().is_some_and(|f| f.has_headings());
+        let any = !self.heading_by_text.is_empty()
+            || self.facts.as_ref().is_some_and(|f| f.has_headings());
         if !any {
             return None;
         }
@@ -703,7 +673,11 @@ impl<'a> Index<'a, '_> {
         if plain_key.is_empty() {
             return None;
         }
-        if let Some(id) = self.facts.as_ref().and_then(|f| f.heading(plain_key.as_ref())) {
+        if let Some(id) = self
+            .facts
+            .as_ref()
+            .and_then(|f| f.heading(plain_key.as_ref()))
+        {
             return Some(arena.str(id));
         }
         self.heading_by_text
@@ -736,10 +710,7 @@ pub(crate) fn heading_key_plain(key: &str, arena: &Arena) -> String {
 
 /// Writes each result and bounds abbreviation expansions in one walk: a node's
 /// expansion is final once its own result is set, so document order holds.
-fn apply<'a>(n: &mut Node<'a>, res: &AddrMap<usize, Res<'a>>, remaining: &mut usize, depth: usize) {
-    if depth > crate::resolve::WALK_CAP {
-        return;
-    }
+fn apply<'a>(n: &mut Node<'a>, res: &AddrMap<usize, Res<'a>>, remaining: &mut usize) -> bool {
     // These leaves never take a result or hold an abbreviation expansion.
     if matches!(
         n,
@@ -749,7 +720,7 @@ fn apply<'a>(n: &mut Node<'a>, res: &AddrMap<usize, Res<'a>>, remaining: &mut us
             | Node::NonBreakingSpace(_)
             | Node::SmartPunctuation(_)
     ) {
-        return;
+        return false;
     }
     if !res.is_empty()
         && takes_result(n)
@@ -766,10 +737,7 @@ fn apply<'a>(n: &mut Node<'a>, res: &AddrMap<usize, Res<'a>>, remaining: &mut us
             abbr.expansion = None;
         }
     }
-    n.for_each_child_mut(&mut |c| apply(c, res, remaining, depth + 1));
-    if matches!(n, Node::BlockExtension(_) | Node::InlineExtension(_)) {
-        view::for_each_slot_node_mut(n, &mut |c| apply(c, res, remaining, depth + 1));
-    }
+    true
 }
 
 /// The node types `set` writes.

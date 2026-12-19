@@ -57,8 +57,8 @@ impl<'a> LinkDefinition<'a> {
     }
 }
 
-/// A snippet copy whose include the walk has not reached: the copy, the include and the depth.
-type Later<'r, 'a> = (&'r Node<'a>, usize, usize);
+/// A snippet copy whose include the walk has not reached: the copy and the include.
+type Later<'r, 'a> = (&'r Node<'a>, usize);
 
 /// File 0 is the top-level document.
 #[derive(Default)]
@@ -94,9 +94,9 @@ impl<'a> Files<'a> {
         let mut later = Vec::new();
         f.add(&*doc.children, None, None, None, &mut later);
         // C2-N-092: a snippet copy that stands before the include of its definition.
-        while let Some((n, include, depth)) = later.pop() {
+        while let Some((n, include)) = later.pop() {
             let file = f.includes.get(&include).copied().unwrap_or(0);
-            f.walk_in(n, file, depth, &mut Vec::new());
+            f.walk(std::slice::from_ref(n), file, &mut Vec::new(), true);
         }
         f
     }
@@ -133,9 +133,7 @@ impl<'a> Files<'a> {
         }
         let at = self.list.len();
         self.list.push(file);
-        for c in top {
-            self.walk(c, at, 1, later);
-        }
+        self.walk(top, at, later, false);
     }
 
     fn definition(
@@ -161,35 +159,33 @@ impl<'a> Files<'a> {
 
     fn walk<'r>(
         &mut self,
-        n: &'r Node<'a>,
+        nodes: &'r [Node<'a>],
         file: usize,
-        depth: usize,
         later: &mut Vec<Later<'r, 'a>>,
+        mut deferred_root: bool,
     ) {
-        if depth > super::WALK_CAP {
-            return;
-        }
-        // C2-N-092: a snippet copy resolves against the file of its definition.
-        if let Some(include) = crate::snippet::expand::copy_scope(n) {
-            if include == 0 {
-                return self.walk_in(n, 0, depth, later);
+        let mut walk = super::walk::Slots::new(nodes, file);
+        while let Some((n, mut file)) = walk.next() {
+            // C2-N-092: each copy resolves against its definition's file.
+            if !deferred_root && let Some(include) = crate::snippet::expand::copy_scope(n) {
+                if include == 0 {
+                    file = 0;
+                } else if let Some(&at) = self.includes.get(&include) {
+                    file = at;
+                } else {
+                    later.push((n, include));
+                    continue;
+                }
             }
-            if let Some(&at) = self.includes.get(&include) {
-                return self.walk_in(n, at, depth, later);
+            deferred_root = false;
+            self.record(n, file, later);
+            if !matches!(n, Node::Include(_)) {
+                walk.descend(n, file);
             }
-            later.push((n, include, depth));
-            return;
         }
-        self.walk_in(n, file, depth, later);
     }
 
-    fn walk_in<'r>(
-        &mut self,
-        n: &'r Node<'a>,
-        file: usize,
-        depth: usize,
-        later: &mut Vec<Later<'r, 'a>>,
-    ) {
+    fn record<'r>(&mut self, n: &'r Node<'a>, file: usize, later: &mut Vec<Later<'r, 'a>>) {
         let id = self.list.get(file).and_then(|f| f.id);
         if let Some((id, p)) = id.zip(n.pos()) {
             self.reaches.push((id, p.start(), p.end(), file));
@@ -223,14 +219,6 @@ impl<'a> Files<'a> {
             Node::FootnoteRef(_) | Node::Link(_) | Node::Image(_) | Node::Abbreviation(_)
         ) {
             self.of.insert(inner(n), file);
-        }
-        for c in super::order::slots(n) {
-            self.walk(c, file, depth + 1, later);
-        }
-        if matches!(n, Node::BlockExtension(_) | Node::InlineExtension(_)) {
-            for c in super::view::rendered_slots(n).iter().flat_map(|s| &*s.nodes) {
-                self.walk(c, file, depth + 1, later);
-            }
         }
     }
 

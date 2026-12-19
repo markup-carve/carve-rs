@@ -8,7 +8,7 @@ pub(super) fn emit_owned_slots(out: &mut String, lists: &str) {
         "
 /// Visits every node-bearing slot, a list, a single node or a JSON field holding nodes, mutable.
 // generated from the schema
-pub fn for_each_slot_mut(&mut self, f: &mut dyn FnMut(crate::ast::owned::SlotMut<'_>)) {{
+pub fn for_each_slot_mut<'s>(&'s mut self, f: &mut dyn FnMut(crate::ast::owned::SlotMut<'s>)) {{
     match self {{
 {lists}            _ => {{}}
     }}
@@ -39,7 +39,7 @@ pub fn payload_addr(&self) -> usize {{
 
 /// Visits every node-bearing slot, a list or a single node, mutable.
 // generated from the schema
-pub fn for_each_slot_mut(&mut self, f: &mut dyn FnMut(crate::ast::SlotMut<'_, 'a>)) {{
+pub fn for_each_slot_mut<'s>(&'s mut self, f: &mut dyn FnMut(crate::ast::SlotMut<'s, 'a>)) {{
     match self {{
 {lists}            _ => {{}}
     }}

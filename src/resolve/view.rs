@@ -127,24 +127,6 @@ pub(crate) fn rendered_slots<'r, 'a>(n: &'r Node<'a>) -> &'r [ExtensionSlot<'a>]
     slots
 }
 
-/// Calls `f` on each node in the slots of `n` when resolution visits its
-/// rendered view; `for_each_child_mut` reaches its children already.
-pub(crate) fn for_each_slot_node_mut<'a>(n: &mut Node<'a>, f: &mut dyn FnMut(&mut Node<'a>)) {
-    if rendered_slots(n).is_empty() {
-        return;
-    }
-    let slots = match n {
-        Node::BlockExtension(x) => x.slots.as_deref_mut(),
-        Node::InlineExtension(x) => x.slots.as_deref_mut(),
-        _ => None,
-    };
-    for slot in slots.into_iter().flatten() {
-        for c in slot.nodes.iter_mut() {
-            f(c);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Renderers, rendered, rendered_slots, scope, with_renderers};
