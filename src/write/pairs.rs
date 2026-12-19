@@ -3,9 +3,9 @@ use super::node::{N, children, for_each_slot, id, is_inline_parent, outer_text, 
 use super::state::Writer;
 use super::{attrs, smart};
 use crate::ast::NodeKind;
-use crate::pair_marks::pairs;
+use crate::pair_marks::{PairRule, scan};
 use crate::view::Arr;
-use crate::write::grammar::{PAIR_MARKS, PAIR_RULES};
+use crate::write::grammar::PAIR_MARKS;
 use crate::write::grammar::{byte, ch};
 use crate::write::node::kind;
 
@@ -57,12 +57,12 @@ fn check<'t>(
         }
         &edged
     };
-    for &(mark, id) in PAIR_RULES {
-        for (start, end) in pairs(source, mark, id) {
+    for rule in PairRule::ALL {
+        for (start, end) in scan(source, rule) {
             if start < shift || end > shift + run_source.len() {
                 continue;
             }
-            for at in start - shift..start - shift + mark.len() {
+            for at in start - shift..start - shift + rule.mark.len() {
                 if let Some(Some((node, offset))) = run.places.get(at) {
                     found.push((*node, *offset));
                 }
@@ -71,7 +71,7 @@ fn check<'t>(
     }
 }
 
-/// Whether a byte can start one of the marks of [`PAIR_RULES`]; a run without one holds no pair.
+/// Whether a byte can start one of the marks of [`PairRule::ALL`]; a run without one holds no pair.
 pub(super) fn is_mark_byte(b: u8) -> bool {
     PAIR_MARKS.has(b)
 }

@@ -27,6 +27,7 @@ pub(super) fn generate(dir: &Path) -> String {
 /// Characters are needed both in byte scans and at Unicode text boundaries.
 #[derive(Default)]
 struct Grammar {
+    braced: BTreeMap<String, String>,
     code: String,
     bytes: String,
     chars: String,
@@ -85,6 +86,7 @@ impl Grammar {
             let mark = s(row, "mark");
             let byte = ascii(mark);
             if s(row, "form") == "braced" {
+                self.braced.insert(node.to_owned(), mark.to_owned());
                 assert_eq!(s(row, "opener"), format!("{{{mark}"));
                 assert_eq!(s(row, "closer"), format!("{mark}}}"));
                 let _ = writeln!(marks, "NodeKind::{variant} => Some({byte}),");

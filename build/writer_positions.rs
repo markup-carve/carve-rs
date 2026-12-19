@@ -202,6 +202,33 @@ impl<'a> PairMark<'a> {
         }
     }
 
+    /// Bind each scanner to its delimiter family. The model supplies the
+    /// mark, the mode and the ordering, including the two doubled marks.
+    fn emit(&self, grammar: &Grammar, id: &str, mode: Option<&str>, out: &mut String) {
+        let (node, expected) = match id {
+            "deprecated-bare-highlight" => ("highlight", Some("highlight")),
+            "deprecated-bare-strike" => ("strike", Some("strict")),
+            "deprecated-bare-underline" => ("underline", Some("strict")),
+            "markdown-strikethrough-double-tilde" => ("strike", None),
+            "markdown-strong-double-star" => ("strong", None),
+            _ => panic!("unsupported pair rule {id}"),
+        };
+        assert_eq!(mode, expected, "unsupported pair mode for {id}");
+        let unit = grammar.braced.get(node).expect("braced pair delimiter");
+        let mark = self.0;
+        assert_eq!(
+            mark,
+            unit.repeat(if mode.is_some() { 1 } else { 2 }),
+            "wrong mark for {id}"
+        );
+        let variant = camel(mode.unwrap_or("loose"));
+        let exclude = (node == "strong").then(|| char::from(ascii(unit)));
+        let _ = writeln!(
+            out,
+            "Self {{ mark: {mark:?}, mode: crate::pair_marks::Mode::{variant}, exclude_inner_mark: {exclude:?}, #[cfg(test)] id: {id:?} }},"
+        );
+    }
+
     fn first(&self) -> String {
         self.0[..1].to_owned()
     }
@@ -267,9 +294,8 @@ impl Grammar {
             self.class(name, list(path).map(str::to_owned));
         }
         self.ast_positions(dir, &list);
-        self.brace_marks(dir, "CAP_MARKS", list("/probes/brace/at_depth_cap"));
+        self.brace_marks("CAP_MARKS", list("/probes/brace/at_depth_cap"));
         self.brace_marks(
-            dir,
             "COMMENT_RESCUE",
             list("/probes/brace/unclosed_before_comment"),
         );
@@ -358,18 +384,16 @@ impl Grammar {
         );
     }
 
-    fn brace_marks<'a>(&mut self, dir: &Path, name: &str, nodes: impl Iterator<Item = &'a str>) {
-        let data = load(dir, "inline-delimiters.json");
-        self.class(
-            name,
-            nodes.map(|node| {
-                let row = arr(&data, "delimiters")
-                    .iter()
-                    .find(|r| r["form"] == "braced" && r["node"] == node)
-                    .unwrap_or_else(|| panic!("no braced delimiter for {node}"));
-                s(row, "mark").to_owned()
-            }),
-        );
+    fn brace_marks<'a>(&mut self, name: &str, nodes: impl Iterator<Item = &'a str>) {
+        let marks = nodes
+            .map(|node| {
+                self.braced
+                    .get(node)
+                    .unwrap_or_else(|| panic!("no braced delimiter for {node}"))
+                    .clone()
+            })
+            .collect::<Vec<_>>();
+        self.class(name, marks.into_iter());
     }
 
     fn partial_key<'a>(&mut self, dir: &Path, extra: impl Iterator<Item = &'a str>) {
@@ -439,6 +463,22 @@ impl Grammar {
         );
     }
 
+    fn pair_ids<'a>(dir: &Path, ids: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+        let schema = load(dir, "schemas/writer-repairs.schema.json");
+        let lint = &schema["properties"]["positions"]["properties"]["lint"]["properties"];
+        let ids = ids.collect::<Vec<_>>();
+        assert_eq!(
+            arr(&lint["pair_rules"], "const"),
+            ids.as_slice(),
+            "pair inventory"
+        );
+        assert_eq!(
+            ids.iter().collect::<std::collections::BTreeSet<_>>().len(),
+            5
+        );
+        ids
+    }
+
     fn lint_pairs<'a>(&mut self, dir: &Path, ids: impl Iterator<Item = &'a str>, caption: &str) {
         let catalog = load(dir, "lint-rules.json");
         let model = load(dir, "lint-model.json");
@@ -464,11 +504,16 @@ impl Grammar {
             })
             .expect("caption body prefix");
         self.literal("LINT_CAPTION_START", body_start);
-        let mut pairs = Vec::new();
+        let mut pairs = String::new();
         let mut marks = Vec::new();
-        for id in ids {
+        for id in Self::pair_ids(dir, ids) {
             let row = rule(id);
             let args = arr(&row["each"], "pairs");
+            assert_eq!(
+                arr(row, "types"),
+                ["text_run"],
+                "unsupported pair subject for {id}"
+            );
             let mark = PairMark::new(args[1].as_str().expect("pair mark"));
             assert_eq!(row["over"], "inline", "unsupported pair scope for {id}");
             assert_eq!(args[0]["f"], "text", "unsupported pair source for {id}");
@@ -479,30 +524,15 @@ impl Grammar {
                 &args[..2],
                 "different lint trigger and scan for {id}"
             );
-            Self::check_pair_mode(
-                id,
-                mark.0,
-                args.get(2).map(|v| v.as_str().expect("pair mode")),
-            );
+            let mode = args.get(2).map(|v| v.as_str().expect("pair mode"));
+            mark.emit(self, id, mode, &mut pairs);
             marks.push(mark.first());
-            pairs.push((mark.0, id));
         }
         self.class("PAIR_MARKS", marks.into_iter());
         let _ = writeln!(
             self.code,
-            "pub const PAIR_RULES: &[(&str,&str)] = &{pairs:?};"
+            "impl crate::pair_marks::PairRule {{ pub(crate) const ALL: [Self; 5] = [{pairs}]; }}"
         );
-    }
-
-    /// The writer scanner uses the rule family and mark for these modes.
-    /// A lint change that needs different boundaries must update it too.
-    fn check_pair_mode(id: &str, mark: &str, mode: Option<&str>) {
-        let expected = match (id.starts_with("deprecated-bare-"), mark) {
-            (true, "=") => Some("highlight"),
-            (true, _) => Some("strict"),
-            (false, _) => None,
-        };
-        assert_eq!(mode, expected, "unsupported pair mode for {id}");
     }
 
     // A different order requires a different traversal. The generator

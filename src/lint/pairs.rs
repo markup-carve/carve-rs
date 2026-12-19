@@ -4,12 +4,7 @@ use regex::Regex;
 use std::sync::OnceLock;
 use crate::pair_marks::eligible_highlight;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Mode {
-    Loose,
-    Strict,
-    Highlight,
-}
+pub(super) use crate::pair_marks::Mode;
 
 type Edges = (Option<char>, Option<char>);
 

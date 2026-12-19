@@ -1,6 +1,23 @@
 //! The five bare-pair lint readings shared with the canonical writer.
 use unicode_normalization::char::is_combining_mark;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Loose,
+    Strict,
+    Highlight,
+}
+
+/// A scan selected by the writer policy and resolved against the lint model.
+#[derive(Clone, Copy)]
+pub(crate) struct PairRule {
+    pub(crate) mark: &'static str,
+    pub(crate) mode: Mode,
+    pub(crate) exclude_inner_mark: Option<char>,
+    #[cfg(test)]
+    pub(crate) id: &'static str,
+}
+
 fn next(text: &str, at: usize) -> Option<char> {
     text.get(at..)?.chars().next()
 }
@@ -17,8 +34,8 @@ pub(crate) fn escaped(text: &str, at: usize) -> bool {
         % 2
         == 1
 }
-fn joined(text: &str, mark: &str, id: &str, at: usize) -> bool {
-    id.starts_with("deprecated-bare-")
+fn joined(text: &str, mark: &str, mode: Mode, at: usize) -> bool {
+    mode != Mode::Loose
         && next(text, at + mark.len()).is_some_and(|ch| {
             is_combining_mark(ch)
                 || ch == '\u{200d}'
@@ -44,17 +61,17 @@ fn operator_neighbor(ch: Option<char>) -> bool {
 pub(crate) fn eligible_highlight(text: &str, at: usize) -> bool {
     !operator_neighbor(before(text, at)) && !operator_neighbor(next(text, at + 1))
 }
-fn can_open(text: &str, mark: &str, id: &str, at: usize) -> bool {
-    if !id.starts_with("deprecated-bare-") {
+fn can_open(text: &str, mark: &str, mode: Mode, at: usize) -> bool {
+    if mode == Mode::Loose {
         return true;
     }
-    if joined(text, mark, id, at)
+    if joined(text, mark, mode, at)
         || escaped(text, at)
-        || (mark == "=" && !eligible_highlight(text, at))
+        || (mode == Mode::Highlight && !eligible_highlight(text, at))
     {
         return false;
     }
-    if id.starts_with("deprecated-bare-") && before(text, at) == mark.chars().next() {
+    if before(text, at) == mark.chars().next() {
         return false;
     }
     let Some(after) = next(text, at + mark.len()) else {
@@ -65,7 +82,8 @@ fn can_open(text: &str, mark: &str, id: &str, at: usize) -> bool {
     }
     mark.len() == 2 || !before(text, at).is_some_and(char::is_alphanumeric)
 }
-fn valid(text: &str, mark: &str, start: usize, end: usize) -> bool {
+fn valid(text: &str, rule: PairRule, start: usize, end: usize) -> bool {
+    let mark = rule.mark;
     let Some(inside) = text.get(start + mark.len()..end) else {
         return false;
     };
@@ -77,7 +95,7 @@ fn valid(text: &str, mark: &str, start: usize, end: usize) -> bool {
         || last.is_some_and(edge_space)
         || first == mark.chars().next()
         || last == mark.chars().next()
-        || (mark == "**" && inside.contains('*'))
+        || rule.exclude_inner_mark.is_some_and(|c| inside.contains(c))
     {
         return false;
     }
@@ -86,7 +104,8 @@ fn valid(text: &str, mark: &str, start: usize, end: usize) -> bool {
             && !next(text, end + mark.len()).is_some_and(char::is_alphanumeric))
 }
 /// Source byte ranges of bare pairs. The closer search ignores joined, escaped and space-prefixed candidates.
-pub(crate) fn pairs(text: &str, mark: &str, id: &str) -> Vec<(usize, usize)> {
+pub(crate) fn scan(text: &str, rule: PairRule) -> Vec<(usize, usize)> {
+    let PairRule { mark, mode, .. } = rule;
     let mut ranges = Vec::new();
     let mut at = 0;
     while let Some(start) = text
@@ -94,7 +113,7 @@ pub(crate) fn pairs(text: &str, mark: &str, id: &str) -> Vec<(usize, usize)> {
         .and_then(|tail| tail.find(mark))
         .map(|p| p + at)
     {
-        if !can_open(text, mark, id, start) {
+        if !can_open(text, mark, mode, start) {
             at = start + mark.len();
             continue;
         }
@@ -110,20 +129,30 @@ pub(crate) fn pairs(text: &str, mark: &str, id: &str) -> Vec<(usize, usize)> {
             };
             if before(text, candidate).is_some_and(closer_space)
                 || escaped(text, candidate)
-                || joined(text, mark, id, candidate)
-                || (mark == "=" && !eligible_highlight(text, candidate))
+                || joined(text, mark, mode, candidate)
+                || (mode == Mode::Highlight && !eligible_highlight(text, candidate))
             {
                 search = candidate + mark.len();
                 continue;
             }
             break candidate;
         };
-        if valid(text, mark, start, end) {
+        if valid(text, rule, start, end) {
             ranges.push((start, end + mark.len()));
         }
         at = end + mark.len();
     }
     ranges
+}
+
+/// Resolve named examples through the same generated rules the writer uses.
+#[cfg(test)]
+fn pairs(text: &str, mark: &str, id: &str) -> Vec<(usize, usize)> {
+    let Some(rule) = PairRule::ALL.into_iter().find(|r| r.id == id) else {
+        panic!("no generated writer rule for {id}");
+    };
+    assert_eq!(rule.mark, mark);
+    scan(text, rule)
 }
 
 #[cfg(test)]
