@@ -169,7 +169,7 @@ pub fn spelled_end(
     (rest == 0 && value.is_char_boundary(at)).then_some(at)
 }
 
-fn text_node(w: &Writer<'_>, node: V<'_>, flags: u32) -> String {
+fn text_into(w: &Writer<'_>, node: V<'_>, flags: u32, out: &mut String) {
     let value = text(node);
     let points = if flags & IN_CELL == 0 {
         None
@@ -181,9 +181,9 @@ fn text_node(w: &Writer<'_>, node: V<'_>, flags: u32) -> String {
         && !value.contains('\\')
         && (flags & IN_CELL == 0 || !value.contains(ch::PIPE))
     {
-        return value.to_string();
+        out.push_str(value);
+        return;
     }
-    let mut out = String::new();
     let mut from = 0;
     for &point in points.into_iter().flatten() {
         // C2-L-021: the joining space before the fragment is the line break of the continuation row.
@@ -199,7 +199,6 @@ fn text_node(w: &Writer<'_>, node: V<'_>, flags: u32) -> String {
         from = point;
     }
     out.push_str(&escaped(w, node, value, from, value.len(), flags));
-    out
 }
 
 /// C2-I-023, C2-I-024: a line comment that starts or ends the content of a span.
@@ -1406,7 +1405,6 @@ fn inline_extension<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
 
 fn own<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
     Some(match kind(node) {
-        NodeKind::Text => text_node(w, node, flags),
         NodeKind::SoftBreak => "\n".into(),
         NodeKind::HardBreak => if flags & BARE_BREAKS != 0 {
             "\n"
@@ -1648,6 +1646,16 @@ fn write_inline_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut 
 fn write_node_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut String) {
     #[cfg(test)]
     super::INLINE_WRITES.with(|c| c.set(c.get() + 1));
+    // Plain parsed text has no attribute suffix. Append it without constructing
+    // a separate part or looking up its host fields through the generic view.
+    if let V::Node(crate::ast::Node::Text(t)) = node
+        && t.attrs.is_none()
+        && t.lang.is_none()
+        && t.dir.is_none()
+    {
+        text_into(w, node, flags, out);
+        return;
+    }
     let spelled = own_into(w, node, flags & !AT_PAIRED_END, out);
     if !spelled {
         out.push_str(&children_only(w, node, flags));
@@ -1655,6 +1663,10 @@ fn write_node_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut St
     if !spelled || matches!(kind(node), NodeKind::Ruby | NodeKind::CitationGroup) {
         return;
     }
+    append_inline_attributes(w, node, flags, out);
+}
+
+fn append_inline_attributes<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut String) {
     let no_attrs = match node {
         V::Node(n) => n.attrs().is_none(),
         _ => attrs(node).is_none(),
@@ -1703,6 +1715,10 @@ fn inline_attributes(node: N<'_>, flags: u32) -> String {
 /// Delimited nodes write directly to the buffer. Other nodes use their own spelling.
 fn own_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut String) -> bool {
     match kind(node) {
+        NodeKind::Text => {
+            text_into(w, node, flags, out);
+            return true;
+        }
         NodeKind::Emphasis => {
             return paired_into(w, node, flags, (ch::EMPHASIS, 1, IN_EMPHASIS), out);
         }
