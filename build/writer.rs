@@ -91,7 +91,19 @@ impl Grammar {
             );
             let _ = writeln!(bare, "NodeKind::{variant} => Some({:?}),", char::from(byte));
             // All bare marks currently share one pair of flank tests.
-            let rules = (&row["can_open"], &row["can_close"], &row["fails_when"]);
+            let failures = arr(row, "fails_when");
+            assert!(
+                matches!(failures, [only] if only == "own_mark_between_two_word_characters_inside"),
+                "unsupported bare delimiter failure rule"
+            );
+            let read = |key| {
+                let rule = &row[key];
+                Flanks {
+                    before: Condition::parse(s(rule, "before")),
+                    after: Condition::parse(s(rule, "after")),
+                }
+            };
+            let rules = (read("can_open"), read("can_close"));
             if let Some(previous) = flanks.replace(rules) {
                 assert_eq!(
                     previous, rules,
@@ -103,44 +115,46 @@ impl Grammar {
             pub const fn delimiter(kind: NodeKind) -> Option<u8> {{ match kind {{ {marks} _ => None }} }}
             pub const fn bare_mark(kind: NodeKind) -> Option<char> {{ match kind {{ {bare} _ => None }} }}");
         self.class("BARE", bare_marks.into_iter());
-        let (open, close, fails) = flanks.expect("missing bare delimiters");
-        assert_eq!(fails[0], "own_mark_between_two_word_characters_inside");
-        for (name, rule) in [("can_open", open), ("can_close", close)] {
-            let left = flank("before", s(rule, "before"));
-            let right = flank("after", s(rule, "after"));
-            let _ = writeln!(
-                self.code,
-                "pub fn {name}(before: Option<char>, after: Option<char>) -> bool {{ {left} && {right} }}"
-            );
-        }
+        let (open, close) = flanks.expect("missing bare delimiters");
+        self.flank_test("can_open", open);
+        self.flank_test("can_close", close);
+    }
+
+    fn flank_test(&mut self, name: &str, rule: Flanks) {
+        let left = rule.before.test("before");
+        let right = rule.after.test("after");
+        let _ = writeln!(
+            self.code,
+            "pub fn {name}(before: Option<char>, after: Option<char>) -> bool {{ {left} && {right} }}"
+        );
     }
 
     fn braces(&mut self, dir: &Path) {
         let braces = load(dir, "inline-braces.json");
-        let comments = arr(&braces, "order")
-            .iter()
-            .filter(|r| r.get("closer").is_some());
         let mut marks = Vec::new();
-        for row in comments {
+        for role in [Comment::Braced, Comment::Editorial] {
+            let row = arr(&braces, "order")
+                .iter()
+                .find(|r| r["name"] == role.name())
+                .expect("comment role");
             let opener = s(row, "opener");
             let mark = opener.strip_prefix('{').expect("comment brace");
             assert_eq!(s(row, "closer"), format!("{mark}}}"));
             marks.push(mark.to_owned());
-            if row["name"] == "braced_comment" {
+            if matches!(role, Comment::Braced) {
                 self.literal("COMMENT_OPEN", opener);
                 self.literal("COMMENT_CLOSE", s(row, "closer"));
             }
         }
         self.class("COMMENT_MARKS", marks.into_iter());
-        let contexts = load(dir, "escape-contexts.json");
-        let include = arr(&contexts, "contexts")
+        let lines = load(dir, "line-shapes.json");
+        let include = arr(&lines, "shapes")
             .iter()
-            .find(|r| r["name"] == "include_braces")
-            .expect("include braces");
-        self.literal(
-            "INCLUDE_OPEN",
-            include["triggers"][0].as_str().expect("include opener"),
-        );
+            .find(|r| r["name"] == "include")
+            .expect("include shape");
+        let first = arr(include, "sequence").first().expect("include opener");
+        assert_eq!(first["part"], "literal");
+        self.literal("INCLUDE_OPEN", s(first, "text"));
     }
 
     fn attributes(&mut self, dir: &Path) {
@@ -185,10 +199,48 @@ fn ascii(value: &str) -> u8 {
     }
 }
 
-fn flank(side: &str, rule: &str) -> String {
-    match rule {
-        "not_word_character" => format!("!{side}.is_some_and(crate::chars::is_word)"),
-        "not_whitespace" => format!("{side}.is_some_and(|c| !crate::chars::is_flank_space(c))"),
-        _ => panic!("unsupported delimiter flank {rule:?}"),
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Flanks {
+    before: Condition,
+    after: Condition,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Condition {
+    NotWord,
+    NotWhitespace,
+}
+
+impl Condition {
+    fn parse(rule: &str) -> Self {
+        match rule {
+            "not_word_character" => Self::NotWord,
+            "not_whitespace" => Self::NotWhitespace,
+            _ => panic!("unsupported delimiter flank {rule:?}"),
+        }
+    }
+
+    fn test(self, side: &str) -> String {
+        match self {
+            Self::NotWord => format!("!{side}.is_some_and(crate::chars::is_word)"),
+            Self::NotWhitespace => {
+                format!("{side}.is_some_and(|c| !crate::chars::is_flank_space(c))")
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Comment {
+    Braced,
+    Editorial,
+}
+
+impl Comment {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Braced => "braced_comment",
+            Self::Editorial => "editorial_comment",
+        }
     }
 }
