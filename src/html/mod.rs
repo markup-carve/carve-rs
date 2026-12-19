@@ -504,20 +504,36 @@ impl<'r, 'a> Renderer<'r, 'a> {
                     .or_insert(def.expansion);
             }
         }
+        let mut r = Self::initial(doc, opts, files, speller);
+        r.profile = profile;
+        r.order = order;
+        r.abbreviation_definitions = abbreviation_definitions;
+        r.hidden_heading_ids = hidden_heading_ids;
+        r.inherit_budget();
+        r.index();
+        r
+    }
+
+    fn initial(
+        doc: &'r Document<'a>,
+        opts: &'r RenderOptions,
+        files: Option<&'r crate::resolve::files::Files<'a>>,
+        speller: &'r dyn CanonicalSpeller,
+    ) -> Self {
         let derived_budget = derived_budget(doc);
-        let mut r = Renderer {
+        Self {
             opts,
             speller,
             doc,
             src: None,
             files,
             out: String::with_capacity(out_estimate(doc)),
-            order,
+            order: Order::default(),
             mark_ids: AddrMap::default(),
             note_ids: Vec::new(),
             links: HashMap::new(),
-            abbreviation_definitions,
-            hidden_heading_ids,
+            abbreviation_definitions: HashMap::new(),
+            hidden_heading_ids: HashSet::new(),
             xref_text: HashMap::new(),
             xref_forms: HashMap::new(),
             derived: DerivedBudget::new(derived_budget),
@@ -546,7 +562,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             profile_losses: Vec::new(),
             shift_loss: None,
             hidden: AddrSet::default(),
-            profile,
+            profile: None,
             hook: None,
             arena: None,
             fallback_file: None,
@@ -554,19 +570,20 @@ impl<'r, 'a> Renderer<'r, 'a> {
             body_depth: None,
             node_lists: Vec::new(),
             inline_steps: Vec::new(),
-        };
+        }
+    }
+
+    fn inherit_budget(&mut self) {
         // C2-N-094: the snippet copies drew on the budget first; the renderer goes on from what they left.
         if let Some(b) = crate::snippet::expand::with_side(|side| side.and_then(|s| s.budget)) {
-            r.derived.remaining.set(b.left);
-            r.derived.exhausted.set(b.reported);
-            r.derived_budget = b.bytes;
-            r.snippets = opts.roundtrip.then_some(None);
+            self.derived.remaining.set(b.left);
+            self.derived.exhausted.set(b.reported);
+            self.derived_budget = b.bytes;
+            self.snippets = self.opts.roundtrip.then_some(None);
         } else if let Some(lowered) = crate::snippet::expand::test_derived_bytes() {
-            r.derived.remaining.set(lowered);
-            r.derived_budget = lowered;
+            self.derived.remaining.set(lowered);
+            self.derived_budget = lowered;
         }
-        r.index();
-        r
     }
 
     /// C2-X-050: `Some(true)` when a host renderer wrote the node, `Some(false)`

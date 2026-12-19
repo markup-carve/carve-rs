@@ -130,6 +130,7 @@ struct Arms {
     children_mut: String,
     children_slot: String,
     other_slots: String,
+    required_slots: Vec<String>,
     walk: String,
     walk_mut: String,
     lists: String,
@@ -410,7 +411,7 @@ fn other_slots_arm(a: &mut Arms, ty: &str, order: &[String], required: &BTreeSet
             continue;
         }
         if path.contains('.') || required.contains(path) {
-            let _ = writeln!(a.other_slots, "        Self::{ty}(_) => true,");
+            a.required_slots.push(format!("Self::{ty}(_)"));
             return;
         }
         checks.push(format!("n.{}.is_some()", rust_ident(path)));
@@ -490,6 +491,13 @@ fn write_slots(out: &mut String, defs: &Map<String, Value>, slots: &Value, fam: 
                 "            Self::{ty}(n) => n.visit_children_mut_generated(f),"
             );
         }
+    }
+    if !a.required_slots.is_empty() {
+        let _ = writeln!(
+            a.other_slots,
+            "        {} => true,",
+            a.required_slots.join(" | ")
+        );
     }
     emit_slots(out, &a, fam);
 }

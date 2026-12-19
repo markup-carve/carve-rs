@@ -114,12 +114,21 @@ impl<'a> Pass<'a, '_> {
             wraps,
             include,
             outer_file,
-            origin: self.settings.origins.then(|| RenderOrigin {
-                kind: OriginKind::Snippet,
-                name: u.name.to_string(),
-                use_position: pos.as_ref().map(Pos::owned),
-                parent: parent.cloned().map(Box::new),
-            }),
+            origin: self.copy_origin(u.name, pos, parent),
+        })
+    }
+
+    fn copy_origin(
+        &self,
+        name: &str,
+        pos: Option<Pos>,
+        parent: Option<&RenderOrigin>,
+    ) -> Option<RenderOrigin> {
+        self.settings.origins.then(|| RenderOrigin {
+            kind: OriginKind::Snippet,
+            name: name.to_string(),
+            use_position: pos.as_ref().map(Pos::owned),
+            parent: parent.cloned().map(Box::new),
         })
     }
 
