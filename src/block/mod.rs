@@ -397,12 +397,6 @@ impl<'a> Parser<'a> {
             self.blank_line(&walk, s, e);
             return;
         }
-        if self.metadata_block(&walk, text, s, e, blank_above) {
-            return;
-        }
-        if walk.matched > self.stack.len() {
-            walk = self.line_walk(cur, false);
-        }
         self.quotes_own_line(walk.matched, e);
         let had_opaque = matches!(
             self.leaf.as_ref().map(|l| &l.leaf),
@@ -412,6 +406,12 @@ impl<'a> Parser<'a> {
             // C2-B-052, C2-B-062: blank lines in an opaque body are its content.
             self.blank_run = 0;
             return;
+        }
+        if self.metadata_block(&walk, text, s, e, blank_above) {
+            return;
+        }
+        if walk.matched > self.stack.len() {
+            walk = self.line_walk(cur, false);
         }
         if self.region_marker(&walk) {
             return;
@@ -638,8 +638,8 @@ impl<'a> Parser<'a> {
                 )
             })
         };
-        // An open leaf above means no separation: the line continues it or
-        // closes the lists as any column-0 line does (C2-B-232).
+        // After opaque_line releases held blanks (C2-B-113), a remaining leaf
+        // still prevents separation (C2-B-232).
         if self.leaf.is_some() {
             return false;
         }
