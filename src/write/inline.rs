@@ -1682,18 +1682,22 @@ fn write_node_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut St
         }
     }
     // C2-W-076: the attribute block is glued to its host. C2-I-040: a span takes the block with no part.
-    let block = brace_block(
-        node,
-        &BlockParts {
-            pipes: flags & IN_CELL != 0,
-            ..BlockParts::default()
-        },
-    );
+    let block = inline_attributes(node, flags);
     if kind(node) == NodeKind::Span && block.is_empty() {
         out.push_str("{}");
     } else {
         out.push_str(&block);
     }
+}
+
+fn inline_attributes(node: N<'_>, flags: u32) -> String {
+    brace_block(
+        node,
+        &BlockParts {
+            pipes: flags & IN_CELL != 0,
+            ..BlockParts::default()
+        },
+    )
 }
 
 /// Delimited nodes write directly to the buffer. Other nodes use their own spelling.
@@ -2135,7 +2139,7 @@ fn place_escapes<'t>(
             end == nodes.len(),
             flags,
         );
-        return TrailingBackslash::pending(w, node, nodes.get(end).copied());
+        return TrailingBackslash::pending(w, node, nodes.get(end).copied(), flags);
     }
     escape_braced_key(w, node);
     // Behind an unescaped `!` the bracket reads as span text whatever the caret starts.

@@ -7,21 +7,32 @@ use crate::write::node::is_break;
 pub(super) struct TrailingBackslash {
     node: usize,
     offset: usize,
+    suffix: usize,
 }
 
 impl TrailingBackslash {
-    pub(super) fn pending(w: &mut Writer<'_>, node: N<'_>, next: Option<N<'_>>) -> Option<Self> {
+    pub(super) fn pending(
+        w: &mut Writer<'_>,
+        node: N<'_>,
+        next: Option<N<'_>>,
+        flags: u32,
+    ) -> Option<Self> {
         let offset = text(node).strip_suffix('\\')?.len();
         if w.escapes_of(node).last() == Some(&offset) {
             return None;
         }
-        let slash = Self {
+        let mut slash = Self {
             node: id(node),
             offset,
+            suffix: 0,
         };
         if next.is_none() || is_break(next) {
             slash.record(w);
             return None;
+        }
+        // C2-W-076: the escape belongs to the text value before its attribute block.
+        if super::attrs(node).is_some() || super::s(node, "lang").is_some() {
+            slash.suffix = super::inline_attributes(node, flags).len();
         }
         Some(slash)
     }
@@ -47,13 +58,13 @@ impl TrailingBackslash {
             return;
         }
         self.record(w);
-        out.insert(boundary, '\\');
+        out.insert(boundary - self.suffix, '\\');
         if let Some(saved) = w
             .inline_spellings
             .as_mut()
             .and_then(|m| m.get_mut(&(self.node, flags)))
         {
-            saved.push('\\');
+            saved.insert(saved.len() - self.suffix, '\\');
         }
     }
 }
@@ -63,6 +74,27 @@ mod tests {
     use crate::api::{Carve, TreeReadOptions, WriteOptions, decode_tree};
     use crate::view::V;
     use crate::write::{INLINE_WRITES, Pool, inline::write_inline, node::children, state::Writer};
+
+    #[test]
+    fn backslash_precedes_text_attributes() -> Result<(), Box<dyn std::error::Error>> {
+        let json = r#"{"type":"document","astVersion":"3.0","children":[
+            {"type":"paragraph","children":[{"type":"span","children":[
+                {"type":"text","value":"a\\","attrs":{"classes":["x"]}},
+                {"type":"text","value":"[a]{}"}
+            ]}]}
+        ]}"#;
+        let tree = decode_tree(json, &TreeReadOptions::default())?;
+        let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+        assert_eq!(result.source, "[a\\\\{.x}\\[a\\]{}]{}\n");
+        assert_eq!(result.diagnostics.len(), 1);
+        let loss = result.diagnostics.first().ok_or("missing loss")?;
+        assert_eq!(loss.code, "field-unspellable");
+        assert_eq!(
+            loss.path.as_deref(),
+            Some("/children/0/children/0/children/1/value")
+        );
+        Ok(())
+    }
 
     #[test]
     fn nested_backslashes_preserve_the_loss_without_rewriting_each_subtree()
