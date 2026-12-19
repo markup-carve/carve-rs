@@ -68,6 +68,25 @@ const FLAGS: &[(&str, &str)] = &[
 // Position names for algorithms that require writer state. A new
 // policy needs a corresponding implementation before the pin can move.
 const POLICIES: &[(&str, &str)] = &[
+    ("/ownership/glued_target_on_tree", "escape_prefix"),
+    ("/ownership/run_owner", "unescaped_first_unit_of_run"),
+    ("/rescue/quote_before_run", "bracket_else_second_unit"),
+    ("/probes/use", "optional_candidate_filters_only"),
+    ("/probes/brace/exclude_after_code", "raw_inline"),
+    ("/probes/edge/defer_in_group_after_name", "_"),
+    ("/probes/edge/pair_substitute/edge", "="),
+    ("/probes/edge/pair_substitute/stand_in", "!"),
+    ("/probes/edge/reuse_authored_ticks", "emphasis"),
+    (
+        "/probes/edge/keep_lengthening_tick_if",
+        "reported_tick_opener",
+    ),
+    (
+        "/probes/edge/drop_lengthening_escape_if",
+        "reported_inside_owner",
+    ),
+    ("/probes/edge/delete_requires", "only_braced_openers_inside"),
+    ("/certificates/use", "optional_candidate_filters_only"),
     ("/ownership/transparent_neighbor", "braced_comment"),
     (
         "/ownership/line_target",
@@ -129,6 +148,14 @@ const POLICIES: &[(&str, &str)] = &[
     ("/recovery/extension/core_readback", "canonical_content"),
 ];
 const PROCEDURES: &[(&str, &[&str])] = &[
+    (
+        "/rescue/attribute_brace_order",
+        &[
+            "glued_before_node",
+            "last_inside_before_own_attributes",
+            "nearest_before_node",
+        ],
+    ),
     (
         "/ownership/reference_restore",
         &[
@@ -200,9 +227,7 @@ impl Grammar {
         for &(name, path) in CLASSES {
             self.class(name, list(path).map(str::to_owned));
         }
-        for &(name, path) in NODE_TESTS {
-            self.node_test(name, list(path));
-        }
+        self.ast_positions(dir, &list);
         self.brace_marks(dir, "CAP_MARKS", list("/probes/brace/at_depth_cap"));
         self.brace_marks(
             dir,
@@ -215,9 +240,39 @@ impl Grammar {
         self.crossing(dir, "CROSSING", list("/probes/bracket/crossing_openers"));
         self.crossing(dir, "ALT_OPENERS", list("/probes/bracket/alt_with_bracket"));
         self.lint_pairs(dir, list("/lint/pair_rules"), caption);
-        self.reference_forms(list("/ownership/key_from_content"));
         self.forest_exclusions(list("/certificates/bracket_forest/excluded_keys"));
         self.title_suffixes(list("/recovery/extension/plain_title_word_suffix"));
+    }
+
+    /// Validate wire names before camel casing. Punctuation differences
+    /// that disappear from a Rust identifier are significant in the AST.
+    fn ast_positions<'a, I: Iterator<Item = &'a str>>(
+        &mut self,
+        dir: &Path,
+        list: impl Fn(&str) -> I,
+    ) {
+        let schema = load(dir, "ast-schema.json");
+        let defs = &schema["$defs"];
+        for &(name, path) in NODE_TESTS {
+            for node in list(path) {
+                assert_eq!(
+                    defs[node]["properties"]["type"]["const"], node,
+                    "invalid AST node {node} at {path}"
+                );
+            }
+            self.node_test(name, list(path));
+        }
+        let forms = "/ownership/key_from_content";
+        for node in ["link", "image"] {
+            let allowed = arr(&defs[node]["properties"]["refForm"], "enum");
+            for form in list(forms) {
+                assert!(
+                    allowed.iter().any(|entry| entry == form),
+                    "invalid reference form {form} for {node}"
+                );
+            }
+        }
+        self.reference_forms(list(forms));
     }
 
     fn title_suffixes<'a>(&mut self, entries: impl Iterator<Item = &'a str>) {
