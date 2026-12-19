@@ -117,6 +117,8 @@ pub(crate) struct Cx {
     copy_budget: line_ends::CopyBudget,
     /// A budget ran out while the tree was built.
     refused: Option<Refused>,
+    /// C2-A-195: the caller's input format, which the document's `carve.source` records.
+    source_format: crate::api::ImportFormat,
 }
 
 /// Which edge whitespace a block of the input drops, and whether the HTML
@@ -234,6 +236,7 @@ impl Cx {
             spare_nodes: None,
             copy_budget: line_ends::CopyBudget::of(0),
             refused: None,
+            source_format: crate::api::ImportFormat::Html,
         }
     }
 
@@ -354,6 +357,7 @@ pub(crate) fn import_html(
         BuildOptions {
             labels: None,
             alignment_classes: None,
+            from: crate::api::ImportFormat::Html,
         },
     )
 }
@@ -546,6 +550,7 @@ fn label(labels: Option<&crate::labels::Labels>, key: &str) -> String {
 pub(crate) struct BuildOptions<'a> {
     pub labels: Option<&'a crate::labels::Labels>,
     pub alignment_classes: Option<&'a AlignmentClasses>,
+    pub from: crate::api::ImportFormat,
 }
 
 pub(crate) fn build(
@@ -560,6 +565,7 @@ pub(crate) fn build(
     let BuildOptions {
         labels,
         alignment_classes,
+        from,
     } = options;
     let ParseResult {
         mut dom,
@@ -578,6 +584,7 @@ pub(crate) fn build(
     cx.list_table = list_table;
     cx.alignment_classes = alignment_classes.cloned().unwrap_or_default();
     cx.edges = edges;
+    cx.source_format = from;
     cx.spare_nodes = spare_nodes;
     cx.copy_budget = copy_budget;
     if !full {
@@ -694,7 +701,7 @@ fn document_of(cx: &Cx, children: Vec<Value>) -> Value {
     doc.insert(
         "data".into(),
         obj! { "carve.source" => obj! {
-            "format" => "html",
+            "format" => cx.source_format.name(),
             "locator" => obj! { "part" => "input" },
             "importer" => obj! { "name" => "carve-import", "version" => "0.0.0" },
         }},

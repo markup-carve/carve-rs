@@ -20,6 +20,7 @@ mod extension_factories_5626;
 #[path = "../support/holds.rs"]
 mod holds;
 mod import_entry_5629;
+mod import_source_format_6054;
 mod include_region_7844;
 mod incremental_error_kinds;
 mod node_decode_routes_5520;

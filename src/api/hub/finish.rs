@@ -33,6 +33,7 @@ pub(in crate::api) fn import_notes(
         crate::import::BuildOptions {
             labels: None,
             alignment_classes: None,
+            from: ImportFormat::Gfm,
         },
     )
     .ok()?;

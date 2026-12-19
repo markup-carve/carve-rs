@@ -143,6 +143,7 @@ fn run(
             crate::import::BuildOptions {
                 labels: extras.labels,
                 alignment_classes: extras.alignment_classes,
+                from,
             },
         )
         .map_err(refused)
