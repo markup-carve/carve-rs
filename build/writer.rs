@@ -280,9 +280,11 @@ impl Grammar {
             assert_eq!(row["run_not_followed_by"], "unicode_letter_number_or_mark");
         }
         let name = &mention["name_shape"];
+        let chars = arr(name, "chars");
+        assert!(!chars.is_empty(), "missing sigil name characters");
         self.class(
             "SIGIL_CONTINUATION",
-            arr(name, "chars")
+            chars
                 .iter()
                 .map(|v| v.as_str().expect("name character").to_owned())
                 .chain(std::iter::once(s(name, "joiner").to_owned())),
