@@ -7,7 +7,7 @@ use std::path::Path;
 #[path = "writer_positions.rs"]
 mod positions;
 
-pub(super) fn generate(dir: &Path) -> String {
+pub(super) fn generate(dir: &Path) -> [String; 2] {
     let mut grammar = Grammar::default();
     grammar.delimiters(dir);
     grammar.braces(dir);
@@ -21,12 +21,15 @@ pub(super) fn generate(dir: &Path) -> String {
     grammar.ordered(dir);
     grammar.hyphens(dir);
     grammar.positions(dir);
-    grammar.finish()
+    let pairs = std::mem::take(&mut grammar.pairs);
+    [grammar.finish(), pairs]
 }
 
 /// Characters are needed both in byte scans and at Unicode text boundaries.
 #[derive(Default)]
 struct Grammar {
+    pairs: String,
+    caption_start: String,
     braced: BTreeMap<String, String>,
     code: String,
     bytes: String,
@@ -406,7 +409,11 @@ impl Grammar {
             let gap = &shape(name)["sequence"][at];
             assert_eq!(gap["part"], "space");
             let n = usize::try_from(gap["min"].as_u64().expect("marker gap")).expect("marker gap");
-            self.literal(key, &format!("{prefix}{}", " ".repeat(n)));
+            let spelling = format!("{prefix}{}", " ".repeat(n));
+            self.literal(key, &spelling);
+            if name == "caption" {
+                self.caption_start = spelling;
+            }
         }
     }
 

@@ -269,7 +269,7 @@ mod tests {
                 PAIR_MARKS.has(b),
                 crate::pair_marks::PairRule::ALL
                     .iter()
-                    .any(|rule| rule.mark.as_bytes().first() == Some(&b))
+                    .any(|rule| rule.mark().as_bytes().first() == Some(&b))
             );
         }
         assert_eq!(LINT_CAPTION_START, CAPTION_START);
@@ -311,15 +311,5 @@ mod tests {
         assert!(ends_code_run(NodeKind::Math) && !starts_code_run(NodeKind::Math));
         assert!(caption_first(NodeKind::Line) && !caption_first(NodeKind::Heading));
         assert!(caption_continuation(NodeKind::DefinitionTerm));
-    }
-    #[test]
-    fn writer_pair_modes_cover_single_and_doubled_marks() {
-        use crate::pair_marks::{Mode, PairRule};
-        let rules = PairRule::ALL.map(|r| (r.mark, r.mode, r.exclude_inner_mark));
-        assert!(rules.contains(&("=", Mode::Highlight, None)));
-        assert!(rules.contains(&("~", Mode::Strict, None)));
-        assert!(rules.contains(&("_", Mode::Strict, None)));
-        assert!(rules.contains(&("~~", Mode::Loose, None)));
-        assert!(rules.contains(&("**", Mode::Loose, Some('*'))));
     }
 }

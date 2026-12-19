@@ -62,7 +62,7 @@ fn check<'t>(
             if start < shift || end > shift + run_source.len() {
                 continue;
             }
-            for at in start - shift..start - shift + rule.mark.len() {
+            for at in start - shift..start - shift + rule.mark().len() {
                 if let Some(Some((node, offset))) = run.places.get(at) {
                     found.push((*node, *offset));
                 }

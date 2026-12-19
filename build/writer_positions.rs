@@ -225,7 +225,7 @@ impl<'a> PairMark<'a> {
         let exclude = (node == "strong").then(|| char::from(ascii(unit)));
         let _ = writeln!(
             out,
-            "Self {{ mark: {mark:?}, mode: crate::pair_marks::Mode::{variant}, exclude_inner_mark: {exclude:?}, #[cfg(test)] id: {id:?} }},"
+            "Self {{ mark: {mark:?}, mode: Mode::{variant}, exclude_inner_mark: {exclude:?}, #[cfg(test)] id: {id:?} }},"
         );
     }
 
@@ -463,9 +463,10 @@ impl Grammar {
         );
     }
 
-    fn pair_ids<'a>(dir: &Path, ids: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
+    fn pair_ids<'a>(dir: &Path, ids: impl Iterator<Item = &'a str>, caption: &str) -> Vec<&'a str> {
         let schema = load(dir, "schemas/writer-repairs.schema.json");
         let lint = &schema["properties"]["positions"]["properties"]["lint"]["properties"];
+        assert_eq!(lint["caption_rule"]["const"], caption, "caption rule");
         let ids = ids.collect::<Vec<_>>();
         assert_eq!(
             arr(&lint["pair_rules"], "const"),
@@ -503,10 +504,11 @@ impl Grammar {
                 (field["f"] == "body").then(|| prefix.as_str()).flatten()
             })
             .expect("caption body prefix");
+        assert_eq!(body_start, self.caption_start, "caption spelling");
         self.literal("LINT_CAPTION_START", body_start);
         let mut pairs = String::new();
         let mut marks = Vec::new();
-        for id in Self::pair_ids(dir, ids) {
+        for id in Self::pair_ids(dir, ids, caption) {
             let row = rule(id);
             let args = arr(&row["each"], "pairs");
             assert_eq!(
@@ -530,8 +532,8 @@ impl Grammar {
         }
         self.class("PAIR_MARKS", marks.into_iter());
         let _ = writeln!(
-            self.code,
-            "impl crate::pair_marks::PairRule {{ pub(crate) const ALL: [Self; 5] = [{pairs}]; }}"
+            self.pairs,
+            "impl PairRule {{ pub(crate) const ALL: [Self; 5] = [{pairs}]; }}"
         );
     }
 

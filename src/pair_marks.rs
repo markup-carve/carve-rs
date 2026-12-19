@@ -11,11 +11,19 @@ pub(crate) enum Mode {
 /// A scan selected by the writer policy and resolved against the lint model.
 #[derive(Clone, Copy)]
 pub(crate) struct PairRule {
-    pub(crate) mark: &'static str,
-    pub(crate) mode: Mode,
-    pub(crate) exclude_inner_mark: Option<char>,
+    mark: &'static str,
+    mode: Mode,
+    exclude_inner_mark: Option<char>,
     #[cfg(test)]
-    pub(crate) id: &'static str,
+    id: &'static str,
+}
+
+include!(concat!(env!("OUT_DIR"), "/writer_pairs_gen.rs"));
+
+impl PairRule {
+    pub(crate) const fn mark(self) -> &'static str {
+        self.mark
+    }
 }
 
 fn next(text: &str, at: usize) -> Option<char> {
@@ -148,11 +156,20 @@ pub(crate) fn scan(text: &str, rule: PairRule) -> Vec<(usize, usize)> {
 /// Resolve named examples through the same generated rules the writer uses.
 #[cfg(test)]
 fn pairs(text: &str, mark: &str, id: &str) -> Vec<(usize, usize)> {
-    let Some(rule) = PairRule::ALL.into_iter().find(|r| r.id == id) else {
-        panic!("no generated writer rule for {id}");
-    };
-    assert_eq!(rule.mark, mark);
-    scan(text, rule)
+    let rule = PairRule::ALL.into_iter().find(|r| r.id == id);
+    assert_eq!(rule.map(PairRule::mark), Some(mark));
+    rule.map_or_else(Vec::new, |r| scan(text, r))
+}
+
+#[cfg(test)]
+#[test]
+fn writer_pair_modes_cover_single_and_doubled_marks() {
+    let rules = PairRule::ALL.map(|r| (r.mark, r.mode, r.exclude_inner_mark));
+    assert!(rules.contains(&("=", Mode::Highlight, None)));
+    assert!(rules.contains(&("~", Mode::Strict, None)));
+    assert!(rules.contains(&("_", Mode::Strict, None)));
+    assert!(rules.contains(&("~~", Mode::Loose, None)));
+    assert!(rules.contains(&("**", Mode::Loose, Some('*'))));
 }
 
 #[cfg(test)]
