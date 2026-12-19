@@ -36,11 +36,11 @@ pub fn quoted(value: &str, pipes: bool) -> String {
 /// [`quoted`], with every backtick escaped when `ticks` is set (C2-B-169, carve#7051).
 pub fn quoted_ticks(value: &str, pipes: bool, ticks: bool) -> String {
     let mut out = String::with_capacity(value.len() + 2);
-    out.push('"');
+    out.push(ch::OUTPUT_QUOTE);
     let mut it = value.chars().peekable();
     while let Some(c) = it.next() {
-        let next = it.peek().copied().unwrap_or('"');
-        if c == '"'
+        let next = it.peek().copied().unwrap_or(ch::OUTPUT_QUOTE);
+        if c == ch::OUTPUT_QUOTE
             || (c == '\\' && next.is_ascii_punctuation())
             || (pipes && c == ch::PIPE)
             || (ticks && c == ch::TICK)
@@ -49,7 +49,7 @@ pub fn quoted_ticks(value: &str, pipes: bool, ticks: bool) -> String {
         }
         out.push(c);
     }
-    out.push('"');
+    out.push(ch::OUTPUT_QUOTE);
     out
 }
 

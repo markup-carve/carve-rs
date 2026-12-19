@@ -3,6 +3,32 @@ use crate::ast::{NodeKind, SmartPunctuationKind};
 
 include!(concat!(env!("OUT_DIR"), "/writer_gen.rs"));
 
+pub fn label_padding(key: &str, before: &crate::chars::ByteSet) -> &'static str {
+    if key.bytes().next().is_some_and(|b| before.has(b)) {
+        " "
+    } else {
+        ""
+    }
+}
+
+pub fn after_quote(value: &str) -> &str {
+    let count = value
+        .bytes()
+        .take(QUOTE_BLANKS)
+        .take_while(|b| matches!(b, b' ' | b'\t'))
+        .count();
+    &value[count..]
+}
+
+pub fn content_label(node: super::node::N<'_>) -> bool {
+    super::node::s(node, "refForm").is_some_and(key_from_content)
+}
+
+pub fn trailing_code_run(node: super::node::N<'_>) -> bool {
+    ends_code_run(super::node::kind(node))
+        && (!CODE_END_NEEDS_NO_ATTRS || !super::node::has(node, "attrs"))
+}
+
 pub fn is_braced_mark(mark: u8) -> bool {
     crate::tables::BRACED_MARKS.as_bytes().contains(&mark)
 }
@@ -12,6 +38,15 @@ pub fn comment_mark(key: &str) -> Option<u8> {
         &[byte::LBRACE, mark] if COMMENT_MARKS.has(mark) => Some(mark),
         _ => None,
     }
+}
+
+/// Links handle lone brackets in the label writer.
+pub fn non_link_barrier(kind: NodeKind) -> bool {
+    bracket_barrier(kind) && kind != NodeKind::Link
+}
+
+pub fn bracket_construct(kind: NodeKind) -> bool {
+    bracket_barrier(kind) || matches!(kind, NodeKind::FootnoteRef | NodeKind::Image)
 }
 
 pub fn is_bracket(b: u8) -> bool {
@@ -73,7 +108,7 @@ impl Fence {
 
 /// A potential ordered marker is deliberately broader than a valid list item.
 pub fn alphanumeric_prefix(value: &str) -> usize {
-    value.bytes().take_while(u8::is_ascii_alphanumeric).count()
+    value.bytes().take_while(|&b| ORDERED_PREFIX.has(b)).count()
 }
 
 pub fn ordered_offset(value: &str) -> Option<usize> {
@@ -83,6 +118,12 @@ pub fn ordered_offset(value: &str) -> Option<usize> {
         .as_bytes()
         .contains(mark)
         .then_some(end)
+}
+
+/// C2-W-090: a shifted opener can land on tree markup. Fall back to
+/// the text prefix, with a separate offset for a following tree dash.
+pub fn prefix_offset(node: super::node::N<'_>) -> usize {
+    if is_dash(node) { TREE_DASH_OFFSET } else { 0 }
 }
 
 pub fn is_dash(node: super::node::N<'_>) -> bool {
@@ -214,5 +255,61 @@ mod tests {
         for pair in ["==", "=>", "<-", "!", ""] {
             assert!(!comparison(pair.as_bytes(), 0));
         }
+    }
+
+    #[test]
+    fn probe_sets_keep_distinct_contexts() {
+        for b in 0..=u8::MAX {
+            assert_eq!(CAP_MARKS.has(b), b"*/_=".contains(&b));
+            assert_eq!(COMMENT_RESCUE.has(b), b"*/-=".contains(&b));
+            assert_eq!(CROSSING.has(b), b"[`<{$:".contains(&b));
+            assert_eq!(ALT_OPENERS.has(b), b"^(<`{".contains(&b));
+            assert_eq!(PROBE_KEY.has(b), NAME.has(b) || matches!(b, b':' | b'.'));
+            assert_eq!(
+                PAIR_MARKS.has(b),
+                crate::pair_marks::PairRule::ALL
+                    .iter()
+                    .any(|rule| rule.mark().as_bytes().first() == Some(&b))
+            );
+        }
+        assert_eq!(LINT_CAPTION_START, CAPTION_START);
+        assert_eq!(ordered_offset("2A9. text"), Some(3));
+        assert_eq!(ordered_offset("2Ä9. text"), None);
+    }
+
+    #[test]
+    fn partial_attributes_and_fragment_order() {
+        assert!(class_or_id_next('λ') && class_or_id_next('.'));
+        assert!(!class_or_id_next('{') && !class_or_id_next('}') && !class_or_id_next('\u{2003}'));
+        assert!(fragment_key(0, 0, 9) < fragment_key(0, 1, 1));
+        assert!(fragment_key(0, 1, 2) < fragment_key(1, 0, 1));
+        assert!(fragment_key(0, 1, 1) < fragment_key(0, 1, 2));
+    }
+
+    #[test]
+    fn padding_and_recovery_depend_on_role() {
+        assert_eq!(label_padding("@key", &DEFINITION_PADDING), "");
+        assert_eq!(label_padding("@key", &REFERENCE_PADDING), " ");
+        for role in [&REFERENCE_PADDING, &DEFINITION_PADDING] {
+            assert_eq!(label_padding("^key", role), " ");
+            assert_eq!(label_padding("a^key", role), "");
+        }
+        assert_eq!(after_quote("  x"), " x");
+        assert_eq!(after_quote("\t x"), " x");
+        assert_eq!(after_quote("λ"), "λ");
+        assert!(key_from_content("shortcut") && key_from_content("collapsed"));
+        assert!(!key_from_content("full"));
+    }
+
+    #[test]
+    fn bracket_and_code_edges_are_directional() {
+        assert!(chain_opener(NodeKind::Image) && !bracket_barrier(NodeKind::Image));
+        assert!(
+            bracket_barrier(NodeKind::InlineExtension) && !chain_opener(NodeKind::InlineExtension)
+        );
+        assert!(starts_code_run(NodeKind::RawInline) && !ends_code_run(NodeKind::RawInline));
+        assert!(ends_code_run(NodeKind::Math) && !starts_code_run(NodeKind::Math));
+        assert!(caption_first(NodeKind::Line) && !caption_first(NodeKind::Heading));
+        assert!(caption_continuation(NodeKind::DefinitionTerm));
     }
 }

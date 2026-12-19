@@ -239,7 +239,7 @@ impl<'t> Repair<'_, 't> {
         let value = text(first).as_bytes();
         let equals = value.iter().position(|byte| !crate::attr::name_char(*byte));
         let Some(equals) = equals else { return false };
-        if value.get(equals..equals + 2) != Some(b"={") {
+        if value.get(equals..equals + 2) != Some(&[byte::ASSIGN, byte::LBRACE]) {
             return false;
         }
         let written = write_inlines(
@@ -266,7 +266,7 @@ impl<'t> Repair<'_, 't> {
         value.rfind(ch::LBRACE).is_some_and(|brace| {
             value
                 .get(brace + 1..)
-                .is_some_and(|tail| tail.contains('='))
+                .is_some_and(|tail| tail.as_bytes().contains(&byte::ASSIGN))
                 && escape_at(self.w, self.check, last, brace)
         })
     }
@@ -375,10 +375,7 @@ impl<'t> Repair<'_, 't> {
     }
 
     fn unclosed_brackets(&mut self) -> bool {
-        if !matches!(
-            kind(self.node),
-            NodeKind::Link | NodeKind::Span | NodeKind::InlineFootnote | NodeKind::InlineExtension
-        ) {
+        if !grammar::bracket_barrier(kind(self.node)) {
             return false;
         }
         let mut asked = false;
@@ -550,7 +547,7 @@ fn tick_runs<'t>(w: &Writer<'t>, c: &Check<'t>, es: &[N<'t>]) -> Vec<TickRun<'t>
         };
         let before_code = es
             .get(sibling + 1)
-            .is_some_and(|&n| matches!(kind(n), NodeKind::Code | NodeKind::RawInline));
+            .is_some_and(|&n| grammar::starts_code_run(kind(n)));
         for t in texts {
             let b = text(t).as_bytes();
             let mut at = 0;
@@ -582,17 +579,9 @@ pub(super) fn opens_first_bracket(e: N<'_>, a: V<'_>) -> bool {
         kind(first) == NodeKind::Text && text(first).starts_with(ch::LBRACKET)
     });
     starts
-        && children(a).first().is_some_and(|first| {
-            matches!(
-                kind(first),
-                NodeKind::FootnoteRef
-                    | NodeKind::InlineFootnote
-                    | NodeKind::Link
-                    | NodeKind::Span
-                    | NodeKind::Image
-                    | NodeKind::InlineExtension
-            )
-        })
+        && children(a)
+            .first()
+            .is_some_and(|first| grammar::bracket_construct(kind(first)))
 }
 
 /// A brace that starts a braced opener or an attribute block, so it can read on past the closer behind it.
@@ -608,14 +597,14 @@ fn brace_opens(value: &str, at: usize) -> bool {
         return value[at + 2..]
             .chars()
             .next()
-            .is_some_and(|c| !c.is_whitespace() && c != ch::LBRACE && c != ch::RBRACE);
+            .is_some_and(grammar::class_or_id_next);
     }
     if !grammar::KEY_START.has(next) {
         return false;
     }
     let key = rest
         .iter()
-        .position(|&b| !(b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'.' | b'-')))
+        .position(|&b| !grammar::PROBE_KEY.has(b))
         .unwrap_or(rest.len());
     rest.get(key) == Some(&byte::ASSIGN)
 }

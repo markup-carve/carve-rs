@@ -483,8 +483,5 @@ pub(super) fn reads_into_closer(owner: V<'_>, n: V<'_>, at: usize) -> bool {
 
 /// A note or extension that a lone bracket of its content keeps from forming reads as text.
 pub(super) fn reads_as_text(w: &Writer<'_>, c: &Check<'_>, node: V<'_>) -> bool {
-    matches!(
-        kind(node),
-        NodeKind::Span | NodeKind::InlineFootnote | NodeKind::InlineExtension
-    ) && has_lone_bracket(w, c, node)
+    grammar::non_link_barrier(kind(node)) && has_lone_bracket(w, c, node)
 }

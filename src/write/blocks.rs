@@ -564,7 +564,7 @@ fn link_definition(w: &mut Writer<'_>, node: V<'_>, prefix: &str) {
     };
     let key = s(node, "key").unwrap_or("");
     // C2-I-078: a label that starts with a caret opens a footnote definition; the space folds away.
-    let lead = if key.starts_with(ch::CARET) { " " } else { "" };
+    let lead = grammar::label_padding(key, &grammar::DEFINITION_PADDING);
     let label = label_text(key);
     emit(w, prefix, &format!("[{lead}{label}]:{gap}{href}{title}"));
 }
@@ -1212,33 +1212,17 @@ fn container_block<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32
     }
 }
 
-const LAZY_CONTAINERS: &[NodeKind] = &[
-    NodeKind::List,
-    NodeKind::ListItem,
-    NodeKind::BlockQuote,
-    NodeKind::DefinitionList,
-    NodeKind::DefinitionDescription,
-    NodeKind::Footnote,
-];
-const OPEN_CONTAINERS: &[NodeKind] = &[
-    NodeKind::List,
-    NodeKind::ListItem,
-    NodeKind::DefinitionList,
-    NodeKind::DefinitionDescription,
-    NodeKind::Footnote,
-];
+fn lazy_container(kind: NodeKind) -> bool {
+    kind == NodeKind::BlockQuote || grammar::open_unfenced(kind)
+}
 
 /// Whether a comment-only line directly below `node` would be read into it.
 fn takes_line_below(w: &Writer<'_>, node: V<'_>) -> bool {
     let t = kind(node);
-    if matches!(
-        t,
-        NodeKind::Paragraph | NodeKind::Heading | NodeKind::DefinitionTerm | NodeKind::Table
-    ) || has_caption(node)
-    {
+    if grammar::comment_below(t) || has_caption(node) {
         return true;
     }
-    if !LAZY_CONTAINERS.contains(&t) || is_fenced(w, node) {
+    if !lazy_container(t) || is_fenced(w, node) {
         return false;
     }
     if t == NodeKind::BlockQuote {
@@ -1250,7 +1234,7 @@ fn takes_line_below(w: &Writer<'_>, node: V<'_>) -> bool {
 }
 
 fn is_open_container(w: &Writer<'_>, node: V<'_>) -> bool {
-    OPEN_CONTAINERS.contains(&kind(node)) && !is_fenced(w, node)
+    grammar::open_unfenced(kind(node)) && !is_fenced(w, node)
 }
 
 /// The fence that ends the open container `node`, with the colon containers between them in `colons`. A colon
@@ -1432,7 +1416,7 @@ fn leaves_no_direct_line(w: &Writer<'_>, node: V<'_>) -> bool {
 /// C2-B-137: whether a blank line stands before or among the comment lines `node` ends with, at any depth.
 fn blank_among_end_comments(w: &Writer<'_>, node: V<'_>) -> bool {
     let mut at = node;
-    while LAZY_CONTAINERS.contains(&kind(at)) && !has_colon_run(w, at) {
+    while lazy_container(kind(at)) && !has_colon_run(w, at) {
         let kids = children(at);
         let Some(last) = kids.iter().rev().find(|k| !is_comment_line(Some(*k))) else {
             return false;

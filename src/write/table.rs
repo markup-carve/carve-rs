@@ -2,6 +2,7 @@
 //! a pipe table, with the continuation rows the sidecar records, or a delimited table.
 
 use super::attrs::{BlockParts, brace_block, plain_block};
+use super::grammar::fragment_key;
 use super::inline::{IN_CELL, TICKED_CELL, line_comment_text, refs, write_inlines};
 use super::node::{N, children, has, id, int, kind, list, s, text, width};
 use super::state::{Writer, emit, lose, lose_key};
@@ -431,8 +432,7 @@ fn fragment_places(
             || line > below
             || col < 0
             || col >= columns
-            || col < last_col
-            || (col == last_col && line <= last_line)
+            || fragment_key(0, col, line) <= fragment_key(0, last_col, last_line)
         {
             return None;
         }

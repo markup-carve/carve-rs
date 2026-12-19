@@ -568,10 +568,7 @@ fn collapsed_reference_texts(group: Arr<'_>) -> HashSet<usize> {
         }
         let label = inside
             || matches!(kind(node), NodeKind::Link | NodeKind::Image)
-                && matches!(
-                    super::node::s(node, "refForm"),
-                    Some("collapsed" | "shortcut")
-                );
+                && grammar::content_label(node);
         super::node::for_each_slot(node, false, &mut |slot, _, _| {
             pending.extend(slot.iter().map(|child| (child, label)));
         });
@@ -649,10 +646,7 @@ fn repair_bracket_content<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<
         .collect();
     let mut pending: Vec<_> = group.iter().collect();
     while let Some(node) = pending.pop() {
-        if matches!(
-            kind(node),
-            NodeKind::Link | NodeKind::Span | NodeKind::InlineFootnote | NodeKind::InlineExtension
-        ) {
+        if grammar::bracket_barrier(kind(node)) {
             let repairs = super::check::lone_brackets(w, check, node);
             for (text, at, _) in repairs {
                 if !reported.contains(&(id(text), at)) {

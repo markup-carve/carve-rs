@@ -36,7 +36,7 @@ mod stage_b_table;
 mod unheld;
 pub use across::{Partners, escape_partner_closers, partner_closers};
 use across::{
-    SPAN_TYPES, escape_across_closer, escape_content_construct, escape_content_line, escape_opener,
+    escape_across_closer, escape_content_construct, escape_content_line, escape_opener,
     opener_shift, run_offset,
 };
 #[cfg(test)]

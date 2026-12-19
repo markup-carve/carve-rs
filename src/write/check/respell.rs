@@ -4,7 +4,7 @@
 use super::super::inline::{
     AT_PAIRED_END, IN_BRACKET, IN_EMPHASIS, IN_NOTE, IN_STRONG, key_is_content,
 };
-use super::super::node::{N, children, has, id, is_break, s, text, written_inlines};
+use super::super::node::{N, children, has, id, is_break, text, written_inlines};
 use super::super::state::{Attempt, Writer};
 use super::{
     CONTENT_OPENER_STEP, Check, RESPELL_STEPS, RepairProcedure, closing_mark, escape_at,
@@ -231,11 +231,7 @@ pub(super) fn escape_content_opener<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<
 }
 
 pub(super) fn escape_lone_bracket<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>) -> bool {
-    if !matches!(
-        kind(e),
-        NodeKind::Span | NodeKind::InlineFootnote | NodeKind::InlineExtension
-    ) || !has(e, "children")
-    {
+    if !grammar::non_link_barrier(kind(e)) || !has(e, "children") {
         return false;
     }
     !lone_brackets(w, c, e).is_empty()
@@ -330,9 +326,7 @@ pub(super) fn scan_text_note_closers<'t>(
             scan_note_text(k, &mut depth, &mut closers);
         } else if kind(k) == NodeKind::Link && holds_caret_pair(k) && !closers.is_empty() {
             found.append(&mut closers);
-            if !matches!(s(k, "refForm"), Some("collapsed" | "shortcut"))
-                && bare_authored_caret(w, k)
-            {
+            if !grammar::content_label(k) && bare_authored_caret(w, k) {
                 links.push(k);
             }
             depth = 0;

@@ -4,7 +4,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
-pub(super) fn generate(dir: &Path) -> String {
+#[path = "writer_positions.rs"]
+mod positions;
+
+pub(super) fn generate(dir: &Path) -> [String; 2] {
     let mut grammar = Grammar::default();
     grammar.delimiters(dir);
     grammar.braces(dir);
@@ -17,12 +20,17 @@ pub(super) fn generate(dir: &Path) -> String {
     grammar.lines(dir);
     grammar.ordered(dir);
     grammar.hyphens(dir);
-    grammar.finish()
+    grammar.positions(dir);
+    let pairs = std::mem::take(&mut grammar.pairs);
+    [grammar.finish(), pairs]
 }
 
 /// Characters are needed both in byte scans and at Unicode text boundaries.
 #[derive(Default)]
 struct Grammar {
+    pairs: String,
+    caption_start: String,
+    braced: BTreeMap<String, String>,
     code: String,
     bytes: String,
     chars: String,
@@ -81,6 +89,7 @@ impl Grammar {
             let mark = s(row, "mark");
             let byte = ascii(mark);
             if s(row, "form") == "braced" {
+                self.braced.insert(node.to_owned(), mark.to_owned());
                 assert_eq!(s(row, "opener"), format!("{{{mark}"));
                 assert_eq!(s(row, "closer"), format!("{mark}}}"));
                 let _ = writeln!(marks, "NodeKind::{variant} => Some({byte}),");
@@ -214,6 +223,8 @@ impl Grammar {
         let inline = s(role("inline_footnote"), "opener");
         let caret = inline.strip_suffix(open).expect("inline note prefix");
         assert_eq!(reference.strip_prefix(open), Some(caret));
+        self.literal("ADJACENT_BRACKETS", &format!("{}{open}", s(note, "closer")));
+        self.literal("FOREST_LEAF", &format!("{open} "));
         self.character("LBRACKET", open);
         self.character("RBRACKET", s(note, "closer"));
         self.character("CARET", caret);
@@ -398,7 +409,11 @@ impl Grammar {
             let gap = &shape(name)["sequence"][at];
             assert_eq!(gap["part"], "space");
             let n = usize::try_from(gap["min"].as_u64().expect("marker gap")).expect("marker gap");
-            self.literal(key, &format!("{prefix}{}", " ".repeat(n)));
+            let spelling = format!("{prefix}{}", " ".repeat(n));
+            self.literal(key, &spelling);
+            if name == "caption" {
+                self.caption_start = spelling;
+            }
         }
     }
 
@@ -499,6 +514,11 @@ impl Grammar {
         assert_eq!(
             offset,
             u64::try_from(prefix.len() - 1).expect("last hyphen")
+        );
+        let attributes = load(dir, "attribute-block.json");
+        self.literal(
+            "BRACED_DASH",
+            &format!("{}{mark}", s(&attributes["block"], "opener")),
         );
         self.character("HYPHEN", mark);
         self.literal("HYPHEN_RUN", prefix);

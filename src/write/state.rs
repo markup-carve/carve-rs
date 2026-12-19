@@ -25,7 +25,7 @@ pub fn content_order(wraps: &[Wrap]) -> std::borrow::Cow<'_, [Wrap]> {
         return std::borrow::Cow::Borrowed(wraps);
     }
     let mut sorted = wraps.to_vec();
-    sorted.sort_by_key(|w| (w.row.unwrap_or(0), w.col.unwrap_or(0), w.line));
+    sorted.sort_by_key(|w| grammar::fragment_key(w.row.unwrap_or(0), w.col.unwrap_or(0), w.line));
     std::borrow::Cow::Owned(sorted)
 }
 

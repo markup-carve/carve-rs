@@ -20,7 +20,7 @@ pub(super) fn quote_rescue<'t>(
     round: &mut Round<'_>,
     fallback: &Check<'t>,
 ) -> bool {
-    if !w.lines.iter().any(|line| line.contains('"')) {
+    if !w.lines.iter().any(|line| line.contains(ch::OUTPUT_QUOTE)) {
         return false;
     }
     let quotes = QuotedOpeners::scan(group);
@@ -89,7 +89,12 @@ fn quote_before_value_brace(value: &str, brace: usize) -> Option<(usize, bool)> 
     let key_end = key_start
         + b.get(key_start..)?
             .iter()
-            .take_while(|c| !matches!(**c, b' ' | b'\t' | b'=' | byte::LBRACE | b'"'))
+            .take_while(|c| {
+                !matches!(
+                    **c,
+                    b' ' | b'\t' | byte::ASSIGN | byte::LBRACE | byte::OUTPUT_QUOTE
+                )
+            })
             .count();
     if !super::super::attrs::is_key(value.get(key_start..key_end)?) {
         return None;
@@ -100,18 +105,18 @@ fn quote_before_value_brace(value: &str, brace: usize) -> Option<(usize, bool)> 
         })
     };
     let at = blanks(key_end);
-    if b.get(at) != Some(&b'=') {
+    if b.get(at) != Some(&byte::ASSIGN) {
         return None;
     }
     let quote = blanks(at + 1);
-    if b.get(quote) != Some(&b'"') {
+    if b.get(quote) != Some(&byte::OUTPUT_QUOTE) {
         return None;
     }
     let end = quote
         + 1
         + b.get(quote + 1..)?
             .iter()
-            .take_while(|c| !matches!(**c, b'"' | byte::LBRACE))
+            .take_while(|c| !matches!(**c, byte::OUTPUT_QUOTE | byte::LBRACE))
             .count();
     Some((quote, b.get(end) == Some(&byte::LBRACE)))
 }

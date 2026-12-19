@@ -21,7 +21,7 @@ pub(super) fn has_opener_shape(nodes: &[V<'_>], from: usize) -> bool {
         None => false,
         // A pipe needs another pipe to close a row (C2-B-166); one pipe opens no block.
         Some(&byte::PIPE) => v.get(1..).is_some_and(|rest| rest.contains(ch::PIPE)),
-        Some(b) => !b.is_ascii_alphanumeric() || opener_offsets(v).len() > 1,
+        Some(b) => !grammar::ORDERED_PREFIX.has(*b) || opener_offsets(v).len() > 1,
     }
 }
 
@@ -48,7 +48,7 @@ pub(super) fn nested_opener(value: &str, at: usize) -> usize {
     }
     at + b.get(at..).map_or(0, |rest| {
         rest.iter()
-            .take_while(|c| c.is_ascii_alphanumeric())
+            .take_while(|&&c| grammar::ORDERED_PREFIX.has(c))
             .count()
     })
 }

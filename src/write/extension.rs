@@ -99,7 +99,7 @@ fn is_canonical_text(text: &str, scope: &SourceScope) -> bool {
 fn is_plain_title(title: &str) -> bool {
     let mut words = title
         .split(' ')
-        .map(|word| word.strip_suffix([',', '.', ':', '?', '!']).unwrap_or(word));
+        .map(|word| word.strip_suffix(grammar::TITLE_SUFFIXES).unwrap_or(word));
     words.all(|word| !word.is_empty() && word.chars().all(char::is_alphanumeric))
 }
 

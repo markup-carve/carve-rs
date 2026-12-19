@@ -38,6 +38,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build/lint_codegen.rs");
     println!("cargo:rerun-if-changed=build/slot_codegen.rs");
     println!("cargo:rerun-if-changed=build/writer.rs");
+    println!("cargo:rerun-if-changed=build/writer_positions.rs");
     for file in [
         "build/names.rs",
         "build/api_enums.rs",
@@ -59,7 +60,9 @@ fn main() {
     write(&out.join("ast_conv_gen.rs"), &conv);
     write(&out.join("ast_view_gen.rs"), &view);
     write(&out.join("tables_gen.rs"), &gen_tables(&dir));
-    write(&out.join("writer_gen.rs"), &writer::generate(&dir));
+    let [writer, pairs] = writer::generate(&dir);
+    write(&out.join("writer_gen.rs"), &writer);
+    write(&out.join("writer_pairs_gen.rs"), &pairs);
     write(&out.join("package_info_gen.rs"), &gen_package_info(&dir));
     write(
         &out.join("node_type_gen.rs"),

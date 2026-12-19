@@ -18,9 +18,7 @@ fn in_text<'t>(node: N<'t>, open: &mut Vec<Opener<'t>>) {
     let mut at = 0;
     while at < bytes.len() {
         let next = bytes.get(at + 1).copied();
-        if bytes.get(at) == Some(&byte::LBRACE)
-            && next.is_some_and(|b| matches!(b, b'*' | b'_' | b'=' | b'/'))
-        {
+        if bytes.get(at) == Some(&byte::LBRACE) && next.is_some_and(|b| grammar::CAP_MARKS.has(b)) {
             open.push(Opener {
                 node,
                 at,

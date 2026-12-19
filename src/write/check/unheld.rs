@@ -202,7 +202,13 @@ pub(super) fn unheld_opener<'m, 't>(
         Some((x, value_offset(map, content, k, at)?))
     };
     let shift = opener_shift(node);
-    owner_of(at + shift).or_else(|| (shift > 0).then(|| owner_of(at)).flatten())
+    owner_of(at + shift).or_else(|| {
+        // C2-W-090: the shifted target may belong to a tree dash.
+        if shift == 0 {
+            return None;
+        }
+        owner_of(at + grammar::prefix_offset(node))
+    })
 }
 
 /// The blocks of a parse by the line they start on, from the first line of the group.
@@ -441,7 +447,7 @@ pub(super) fn escape_nested_openers<'t>(
             continue;
         }
         let mut at = start;
-        if b.get(at).is_some_and(u8::is_ascii_alphanumeric) {
+        if b.get(at).is_some_and(|&b| grammar::ORDERED_PREFIX.has(b)) {
             while b.get(at).is_some_and(|x| !x.is_ascii_punctuation()) {
                 at += 1;
             }

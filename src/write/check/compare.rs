@@ -15,7 +15,7 @@ use super::{
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
-use crate::write::grammar::{byte, ch};
+use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 
 /// C2-A-175: a lost ruby or small caps, which the writer writes as its content.
@@ -222,10 +222,8 @@ pub(super) fn compare_inline<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>
 
 /// A bracketed node whose content does not read back repairs its lone brackets before its content is compared.
 pub(super) fn takes_lone_brackets(w: &Writer<'_>, c: &Check<'_>, e: N<'_>, a: V<'_>) -> bool {
-    matches!(
-        kind(e),
-        NodeKind::Span | NodeKind::InlineFootnote | NodeKind::InlineExtension
-    ) && !super::super::node::trees_equal(e, a)
+    grammar::non_link_barrier(kind(e))
+        && !super::super::node::trees_equal(e, a)
         && !reads_extra_bracket_construct(w, c, e, a)
 }
 
@@ -241,25 +239,15 @@ pub(super) fn reads_extra_bracket_construct(
         let mut pending: Vec<V<'_>> = children(node).iter().collect();
         let mut total = 0;
         while let Some(n) = pending.pop() {
-            if matches!(
-                kind(n),
-                NodeKind::FootnoteRef
-                    | NodeKind::InlineFootnote
-                    | NodeKind::Link
-                    | NodeKind::Span
-                    | NodeKind::Image
-                    | NodeKind::InlineExtension
-            ) {
+            if grammar::bracket_construct(kind(n)) {
                 total += 1;
             }
             pending.extend(children(n).iter());
         }
         total
     }
-    matches!(
-        kind(e),
-        NodeKind::Span | NodeKind::InlineFootnote | NodeKind::InlineExtension
-    ) && count(a) > count(e)
+    grammar::non_link_barrier(kind(e))
+        && count(a) > count(e)
         && scan_lone_brackets(w, c, e)
             .iter()
             .all(|&(n, at, nested)| !nested && text(n).as_bytes().get(at) == Some(&byte::LBRACKET))
