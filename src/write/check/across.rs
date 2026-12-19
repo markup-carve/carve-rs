@@ -337,7 +337,8 @@ pub(super) fn opener_byte(a: V<'_>) -> Option<u8> {
 pub(super) fn is_chain_opener(a: V<'_>) -> bool {
     // Footnote references always participate. Escaping a keyed link or
     // image changes the label, so the next bracket may no longer open it.
-    kind(a) == NodeKind::FootnoteRef || (grammar::chain_opener(kind(a)) && !has(a, "key"))
+    let host = kind(a);
+    host == NodeKind::FootnoteRef || (grammar::chain_opener(host) && !has(a, "key"))
 }
 
 pub(super) fn holds_closer(node: V<'_>) -> bool {

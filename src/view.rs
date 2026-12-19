@@ -604,6 +604,7 @@ impl<'a> Arr<'a> {
         self.len() == 0
     }
 
+    #[inline]
     pub(crate) fn get(self, at: usize) -> Option<V<'a>> {
         match self {
             Self::Nodes(items) => items.get(at).map(V::Node),
@@ -690,6 +691,7 @@ pub(crate) struct ArrIter<'a> {
 impl<'a> Iterator for ArrIter<'a> {
     type Item = V<'a>;
 
+    #[inline]
     fn next(&mut self) -> Option<V<'a>> {
         if self.front >= self.back {
             return None;

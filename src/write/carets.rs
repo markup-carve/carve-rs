@@ -7,6 +7,7 @@ use crate::write::grammar;
 use crate::write::node::kind;
 
 /// Push the text node of `node`'s own lines whose first byte is such a caret; the caller walks the slots below.
+#[inline]
 pub(super) fn caret_lines<'t>(node: N<'t>, found: &mut Vec<N<'t>>, in_caption: bool) {
     let host = kind(node);
     if grammar::caption_first(host) {
