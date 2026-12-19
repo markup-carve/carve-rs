@@ -33,9 +33,13 @@ carve-rs 0.2.3 reads the editor JSON of the coming Tiptap kit and points diagnos
 - The writer preserves literal carets before hard breaks and escapes brackets that could start unintended footnotes (#6027, #6031).
 - Lint flags comment-shaped emphasis only when literal stars appear at both ends of the same span (#6034, #6038).
 - Attributes attached directly to a raw fence produce only one diagnostic (#6040).
+- HTML import keeps code spans whose line breaks would not read back, writing them on one line instead of dropping the code (#6049).
+- HTML import writes stanzas inside quotes and list items with the quote or item prefix on every line, and reports a span interrupted inside emphasis or strong at the span itself (#6050, #6051).
 
 ### Improvements
 
+- `carve git diff` and `carve git merge` are opt-in Git drivers: diffs list tree changes and ignore rewrapped prose, and merges combine independent edits and retry a conflict on the lines it touches. Configure them as the README describes (#6045, #6046).
+- Git merges conflict when one side deletes text the other side replaces, and accept a replacement that extends the other side's same change (#6047).
 - HTML round trips preserve frontmatter formats, attributes and values (#6025).
 - Div and code fence openers accept attributes and merge them with preceding attributes (#6041).
 - Style checks are opt-in, and six lint checks now use context to reduce false positives (#6042).
