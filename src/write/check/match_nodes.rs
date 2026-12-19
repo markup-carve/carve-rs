@@ -361,17 +361,15 @@ pub(super) fn record_unheld_capped<'t>(c: &mut Check<'t>, e: N<'t>, opener: usiz
 /// `[` of the text up to the end of the construct are placed at once, returned in the order the rounds would place
 /// them; the rounds' end trims them back (`trim_capped_runs`).
 pub(super) fn reads_on(node: V<'_>, next: V<'_>) -> bool {
-    if has(node, "attrs") {
-        return false;
+    match kind(node) {
+        NodeKind::Link | NodeKind::Image => {
+            !has(node, "attrs")
+                && s(node, "refForm") == Some("shortcut")
+                && text(next).starts_with([ch::LPAREN, ch::LBRACKET])
+        }
+        NodeKind::Mention | NodeKind::Tag => !has(node, "attrs") && continues_name(text(next)),
+        _ => grammar::trailing_code_run(node) && text(next).starts_with(ch::TICK),
     }
-    if matches!(kind(node), NodeKind::Link | NodeKind::Image) {
-        return s(node, "refForm") == Some("shortcut")
-            && text(next).starts_with([ch::LPAREN, ch::LBRACKET]);
-    }
-    if matches!(kind(node), NodeKind::Mention | NodeKind::Tag) {
-        return continues_name(text(next));
-    }
-    grammar::ends_code_run(kind(node)) && text(next).starts_with(ch::TICK)
 }
 
 /// C2-I-092: a name character, a dot, a word character or a mark behind a name makes it longer or unformed.

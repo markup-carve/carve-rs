@@ -25,6 +25,8 @@ const NODE_TESTS: &[(&str, &str)] = &[
         "/ownership/code_run_edges/starts_with_run",
     ),
     ("ends_code_run", "/ownership/code_run_edges/ends_with_run"),
+    ("open_unfenced", "/probes/line/open_unfenced"),
+    ("comment_below", "/probes/line/comment_below"),
     ("chain_opener", "/probes/bracket/chain_openers"),
     ("bracket_barrier", "/probes/bracket/nested_barriers"),
     ("caption_first", "/lint/caption_scan/first_line"),
@@ -68,6 +70,8 @@ const FLAGS: &[(&str, &str)] = &[
 // Position names for algorithms that require writer state. A new
 // policy needs a corresponding implementation before the pin can move.
 const POLICIES: &[(&str, &str)] = &[
+    ("/spelling/output_quote", "\""),
+    ("/probes/line/open_container_check", "last_child"),
     ("/ownership/glued_target_on_tree", "escape_prefix"),
     ("/ownership/run_owner", "unescaped_first_unit_of_run"),
     ("/rescue/quote_before_run", "bracket_else_second_unit"),
@@ -194,6 +198,8 @@ impl Grammar {
         assert_eq!(field("/ownership/closer_chain/skip_nested_owners"), true);
         assert_eq!(field("/rescue/apparent_value/keep_inner_escapes"), true);
         assert_eq!(field("/probes/brace/empty_pair_run"), 2);
+        assert_eq!(field("/probes/line/also_if_captioned"), true);
+        assert_eq!(field("/probes/line/unfenced_quote_takes_comment"), true);
         let list = |path: &str| {
             let entries = field(path)
                 .as_array()
@@ -339,9 +345,9 @@ impl Grammar {
             .iter()
             .find(|r| r["name"] == "key")
             .expect("key shape");
-        let rest = arr(&key["shape"], "rest")
-            .iter()
-            .map(|r| r.as_str().expect("key range"));
+        let ranges = arr(&key["shape"], "rest");
+        assert!(!ranges.is_empty(), "missing key rest class");
+        let rest = ranges.iter().map(|r| r.as_str().expect("key range"));
         self.class(
             "PROBE_KEY",
             rest.map(str::to_owned).chain(extra.map(str::to_owned)),
@@ -428,7 +434,14 @@ impl Grammar {
         let mut pairs = Vec::new();
         let mut marks = Vec::new();
         for id in ids {
-            let mark = rule(id)["each"]["pairs"][1].as_str().expect("pair mark");
+            let args = arr(&rule(id)["each"], "pairs");
+            let mark = args[1].as_str().expect("pair mark");
+            assert_eq!(args[0]["f"], "text", "unsupported pair source for {id}");
+            Self::check_pair_mode(
+                id,
+                mark,
+                args.get(2).map(|v| v.as_str().expect("pair mode")),
+            );
             marks.push(mark.get(..1).expect("ASCII pair mark").to_owned());
             pairs.push((mark, id));
         }
@@ -437,6 +450,17 @@ impl Grammar {
             self.code,
             "pub const PAIR_RULES: &[(&str,&str)] = &{pairs:?};"
         );
+    }
+
+    /// The writer scanner uses the rule family and mark for these modes.
+    /// A lint change that needs different boundaries must update it too.
+    fn check_pair_mode(id: &str, mark: &str, mode: Option<&str>) {
+        let expected = match (id.starts_with("deprecated-bare-"), mark) {
+            (true, "=") => Some("highlight"),
+            (true, _) => Some("strict"),
+            (false, _) => None,
+        };
+        assert_eq!(mode, expected, "unsupported pair mode for {id}");
     }
 
     // A different order requires a different traversal. The generator
