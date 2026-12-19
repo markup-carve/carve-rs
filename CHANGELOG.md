@@ -11,6 +11,10 @@ which the published crate does not carry.
 
 ## [Unreleased]
 
+### Fixes
+
+- An imported document's `carve.source` names the format the caller imported (`markdown`, `gfm`, `djot`, `bbcode` or `html`). Every import used to record `html` (#6054).
+
 ## [0.2.3] - 2026-12-17
 
 carve-rs 0.2.3 reads the editor JSON of the coming Tiptap kit and points diagnostics at the exact place in the source.
