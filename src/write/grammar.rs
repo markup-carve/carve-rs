@@ -1,5 +1,5 @@
 //! Character and delimiter tests shared by the writer's spelling and repair passes.
-use crate::ast::NodeKind;
+use crate::ast::{NodeKind, SmartPunctuationKind};
 
 include!(concat!(env!("OUT_DIR"), "/writer_gen.rs"));
 
@@ -91,6 +91,14 @@ pub fn is_dash(node: super::node::N<'_>) -> bool {
             .is_some_and(|src| !src.is_empty() && src.bytes().all(|b| b == byte::HYPHEN))
 }
 
+pub fn comparison_kind(name: &str) -> bool {
+    use SmartPunctuationKind::{GreaterThanOrEqual, LessThanOrEqual, NotEqual};
+    matches!(
+        SmartPunctuationKind::from_name(name),
+        Some(NotEqual | LessThanOrEqual | GreaterThanOrEqual)
+    )
+}
+
 /// C2-W-125 compares the parsed kind and the source independently.
 pub fn comparison(bytes: &[u8], at: usize) -> bool {
     let Some(pair) = bytes.get(at..at + 2) else {
@@ -99,12 +107,7 @@ pub fn comparison(bytes: &[u8], at: usize) -> bool {
     crate::tables::SMART_RUNS
         .iter()
         .any(|&(source, replaced, kind, _)| {
-            replaced
-                && source.as_bytes() == pair
-                && matches!(
-                    kind,
-                    "not_equal" | "less_than_or_equal" | "greater_than_or_equal"
-                )
+            replaced && source.as_bytes() == pair && comparison_kind(kind)
         })
 }
 

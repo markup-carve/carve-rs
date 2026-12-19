@@ -274,10 +274,7 @@ pub(super) fn comparison_behind_quote(
             )
     }) && matches!(neighbor, Some(b'/' | b'-'))
         && kind(parsed) == NodeKind::SmartPunctuation
-        && matches!(
-            s(parsed, "kind"),
-            Some("not_equal" | "less_than_or_equal" | "greater_than_or_equal")
-        )
+        && s(parsed, "kind").is_some_and(grammar::comparison_kind)
         && grammar::comparison(b, at)
 }
 

@@ -1,5 +1,6 @@
 //! Compile parser character classes and node spellings for writer probes.
 use super::{arr, camel, load, s};
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -408,8 +409,17 @@ impl Grammar {
             .find(|r| r["name"] == "dot")
             .expect("dot delimiter");
         let dot = s(dot, "char");
+        let paren = arr(&styles, "delimiters")
+            .iter()
+            .find(|r| r["name"] == "paren")
+            .expect("parenthesis delimiter");
+        let paren = s(paren, "char");
         self.literal("DOT", dot);
         self.character("DOT", dot);
+        self.ordered_gaps(dir, dot, paren);
+    }
+
+    fn ordered_gaps(&mut self, dir: &Path, dot: &str, paren: &str) {
         let data = load(dir, "line-shapes.json");
         let ordered = arr(&data, "shapes")
             .iter()
@@ -418,19 +428,44 @@ impl Grammar {
         let options = arr(&ordered["sequence"][0], "options");
         let mut upper = None;
         let mut normal = None;
+        let mut seen = BTreeSet::new();
         for option in options {
             let parts = option.as_array().expect("ordered sequence");
-            let gap = parts.last().expect("ordered marker gap");
+            let [marker @ .., attrs, gap] = parts.as_slice() else {
+                panic!("incomplete ordered marker")
+            };
+            assert_eq!(attrs["part"], "optional");
+            assert_eq!(attrs["sequence"][0]["ref"], "brace_blocks");
             assert_eq!(gap["part"], "space");
             let n = usize::try_from(gap["min"].as_u64().expect("marker gap")).expect("marker gap");
-            let first = parts.first().expect("ordered marker");
-            if first["ref"] == "letter_or_roman_number_uppercase" {
-                assert_eq!(option[1]["text"], dot);
-                assert!(upper.replace(n).is_none());
+            let form = match marker {
+                [only] if only["part"] == "literal" && only["text"] == dot => {
+                    OrderedMarker::BareDot
+                }
+                [digits, delim] if digits["part"] == "run" && delim["part"] == "run" => {
+                    assert!(matches!(arr(digits, "chars"), [range] if range == "0-9"));
+                    let chars = arr(delim, "chars");
+                    assert_eq!(chars.len(), 2);
+                    let actual: BTreeSet<_> = chars
+                        .iter()
+                        .map(|c| c.as_str().expect("decimal delimiter"))
+                        .collect();
+                    assert_eq!(actual, BTreeSet::from([dot, paren]));
+                    OrderedMarker::Decimal
+                }
+                [name, delim] if name["part"] == "ref" && delim["part"] == "literal" => {
+                    OrderedMarker::letter(s(name, "ref"), s(delim, "text"), dot, paren)
+                }
+                _ => panic!("unsupported ordered marker {option}"),
+            };
+            assert!(seen.insert(form), "duplicate ordered marker");
+            if form == OrderedMarker::UpperDot {
+                upper = Some(n);
             } else if let Some(previous) = normal.replace(n) {
                 assert_eq!(previous, n, "distinct marker gaps need separate dispatch");
             }
         }
+        assert_eq!(seen.len(), 5, "incomplete ordered grammar");
         self.literal("UPPER_GAP", &" ".repeat(upper.expect("upper dot gap")));
         self.literal("MARKER_GAP", &" ".repeat(normal.expect("ordered gap")));
     }
@@ -496,6 +531,26 @@ impl Grammar {
                 ),
                 _ => {}
             }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum OrderedMarker {
+    BareDot,
+    Decimal,
+    LetterParen,
+    UpperDot,
+    LowerDot,
+}
+
+impl OrderedMarker {
+    fn letter(name: &str, delimiter: &str, dot: &str, paren: &str) -> Self {
+        match name {
+            "letter_or_roman_number" if delimiter == paren => Self::LetterParen,
+            "letter_or_roman_number_uppercase" if delimiter == dot => Self::UpperDot,
+            "letter_or_roman_number_lowercase" if delimiter == dot => Self::LowerDot,
+            _ => panic!("unsupported ordered marker {name} with {delimiter}"),
         }
     }
 }
