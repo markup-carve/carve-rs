@@ -90,15 +90,15 @@ struct Run<'t> {
 fn pair_boundary(node: N<'_>) -> (Option<char>, Option<char>) {
     match kind(node) {
         NodeKind::Autolink => (
-            Some('<'),
+            Some(ch::ANGLE),
             Some(if attrs::plain_block(node).is_empty() {
                 '>'
             } else {
                 ch::RBRACE
             }),
         ),
-        NodeKind::Xref => (Some('<'), Some('>')),
-        NodeKind::Image | NodeKind::LiteralInline => (Some('!'), None),
+        NodeKind::Xref => (Some(ch::ANGLE), Some('>')),
+        NodeKind::Image | NodeKind::LiteralInline => (Some(ch::LITERAL), None),
         NodeKind::SmartPunctuation => (
             smart::source(node).chars().next(),
             smart::source(node).chars().next_back(),

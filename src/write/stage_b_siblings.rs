@@ -5,6 +5,7 @@ use super::super::node::{N, id, span, text};
 use super::super::state::Writer;
 use crate::ast::NodeKind;
 use crate::view::Arr;
+use crate::write::grammar::ch;
 use crate::write::node::kind;
 use std::collections::{HashMap, HashSet};
 
@@ -81,9 +82,12 @@ pub(super) fn authored_backticks(w: &Writer<'_>, node: N<'_>) -> Vec<usize> {
     else {
         return Vec::new();
     };
-    let positions: Vec<_> = text(node).match_indices('`').map(|(at, _)| at).collect();
+    let positions: Vec<_> = text(node)
+        .match_indices(ch::TICK)
+        .map(|(at, _)| at)
+        .collect();
     let escaped: Vec<_> = raw
-        .match_indices('`')
+        .match_indices(ch::TICK)
         .map(|(at, _)| {
             raw.as_bytes()
                 .get(..at)

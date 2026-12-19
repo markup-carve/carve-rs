@@ -10,15 +10,15 @@ use super::{
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
-use crate::write::grammar::byte;
+use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 
 pub(super) fn brackets_before_comment(value: &str) -> Vec<usize> {
     let mut open = Vec::new();
     for (i, &b) in value.as_bytes().iter().enumerate() {
-        if b == b'[' {
+        if b == byte::LBRACKET {
             open.push(i);
-        } else if b == b']' {
+        } else if b == byte::RBRACKET {
             open.pop();
         }
     }
@@ -38,13 +38,13 @@ pub(super) fn repair_comment_closer<'t>(
         return;
     }
     let before = at.checked_sub(1).and_then(|p| es.get(p)).copied();
-    if !text(e).contains(']') && text(a).contains(']') {
+    if !text(e).contains(ch::RBRACKET) && text(a).contains(ch::RBRACKET) {
         if !repair_bracket_before_comment(w, c, before) {
             repair_brace_before_comment(w, c, es, at);
         }
         return;
     }
-    if !text(e).contains(']') || text(a).contains(']') {
+    if !text(e).contains(ch::RBRACKET) || text(a).contains(ch::RBRACKET) {
         return;
     }
     let Some(b) = before.filter(|b| kind(b) == NodeKind::Text) else {
@@ -69,13 +69,13 @@ pub(super) fn repair_bracket_before_comment<'t>(
     if !v.contains("[{*{*") {
         return false;
     }
-    if v.rfind('[')
+    if v.rfind(ch::LBRACKET)
         .and_then(|p| v.get(p..))
         .is_some_and(|r| r.contains("{*"))
     {
         return false;
     }
-    v.ends_with([']', '^']) && escape_at(w, c, b, v.len() - 1)
+    v.ends_with([ch::RBRACKET, ch::CARET]) && escape_at(w, c, b, v.len() - 1)
 }
 
 pub(super) fn repair_brace_before_comment<'t>(
@@ -349,10 +349,10 @@ pub(super) fn compare_inlines<'t>(
     let outer_lines = std::mem::replace(&mut c.parsed_lines, ParsedSpan::of(as_));
     c.inline_context.parsed = ParsedInlines::of(as_);
     c.inline_context.text_note_in_list = written.iter().any(|node| {
-        (kind(*node) == NodeKind::Text && text(*node).contains("^["))
+        (kind(*node) == NodeKind::Text && text(*node).contains(grammar::INLINE_NOTE))
             || (matches!(kind(*node), NodeKind::Link | NodeKind::Span)
                 && children(*node).first().is_some_and(|first| {
-                    kind(first) == NodeKind::Text && text(first).starts_with('^')
+                    kind(first) == NodeKind::Text && text(first).starts_with(ch::CARET)
                 }))
     });
     if !written.iter().any(|&n| has_no_spelling(w, n)) {

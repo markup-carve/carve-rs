@@ -6,6 +6,7 @@ use super::{Built, Check, escape_at};
 use crate::ast::NodeKind;
 use crate::hash::AddrSet;
 use crate::view::V;
+use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 use std::collections::HashSet;
 
@@ -86,7 +87,7 @@ pub(super) fn holds_caret_pair(node: V<'_>) -> bool {
     let leading = matches!(kind(node), NodeKind::Link | NodeKind::Span)
         && children(node)
             .first()
-            .is_some_and(|f| kind(f) == NodeKind::Text && text(f).starts_with('^'));
+            .is_some_and(|f| kind(f) == NodeKind::Text && text(f).starts_with(ch::CARET));
     leading
         || (kind(node) != NodeKind::InlineFootnote && children(node).iter().any(holds_caret_pair))
 }
@@ -126,16 +127,20 @@ pub fn drop_dependent_trials(c: &mut Check<'_>) {
 }
 
 pub(super) fn sigil_of(b: &[u8], at: usize) -> u8 {
-    match at.checked_sub(1).and_then(|p| b.get(p)) {
-        Some(&x @ (b'!' | b'^')) => x,
-        _ => 0,
-    }
+    at.checked_sub(1)
+        .and_then(|p| b.get(p))
+        .copied()
+        .filter(|&b| grammar::BRACKET_SIGILS.has(b))
+        .unwrap_or(0)
 }
 
 pub(super) fn bracket_run(b: &[u8], at: usize) -> (usize, usize) {
     let in_run = |k: usize| {
-        b.get(k) == Some(&b'[')
-            || (matches!(b.get(k), Some(b'!' | b'^')) && b.get(k + 1) == Some(&b'['))
+        b.get(k) == Some(&byte::LBRACKET)
+            || (b
+                .get(k)
+                .is_some_and(|&byte| grammar::BRACKET_SIGILS.has(byte))
+                && b.get(k + 1) == Some(&byte::LBRACKET))
     };
     let mut start = at;
     while start > 0 && in_run(start - 1) {
@@ -157,10 +162,10 @@ pub(super) fn escape_footnote_brackets<'t>(
 ) {
     let b = text(node).as_bytes();
     for k in at + 1..end {
-        if b.get(k) != Some(&b'[') {
+        if b.get(k) != Some(&byte::LBRACKET) {
             continue;
         }
-        if b.get(k + 1) != Some(&b'^') || k + 2 >= end {
+        if b.get(k + 1) != Some(&byte::CARET) || k + 2 >= end {
             return;
         }
         escape_at(w, c, node, k);
@@ -176,7 +181,7 @@ pub(super) fn escape_brackets<'t>(
 ) {
     let b = text(node).as_bytes();
     let (start, end) = bracket_run(b, at);
-    if !b.get(end..).is_some_and(|r| r.contains(&b']')) {
+    if !b.get(end..).is_some_and(|r| r.contains(&byte::RBRACKET)) {
         return;
     }
     if a.kind == NodeKind::FootnoteRef {
@@ -189,12 +194,13 @@ pub(super) fn escape_brackets<'t>(
         return;
     }
     let sigil = sigil_of(b, at);
-    let opens =
-        |k: usize| sigil_of(b, k) == sigil && (sigil == b'^' || b.get(k + 1) != Some(&b'^'));
+    let opens = |k: usize| {
+        sigil_of(b, k) == sigil && (sigil == byte::CARET || b.get(k + 1) != Some(&byte::CARET))
+    };
     let mut k = at;
     while k > start {
         k -= 1;
-        if b.get(k) != Some(&b'[') {
+        if b.get(k) != Some(&byte::LBRACKET) {
             continue;
         }
         if !opens(k) {
@@ -203,7 +209,7 @@ pub(super) fn escape_brackets<'t>(
         escape_at(w, c, node, k);
     }
     for k in at + 1..end {
-        if b.get(k) != Some(&b'[') {
+        if b.get(k) != Some(&byte::LBRACKET) {
             continue;
         }
         if !opens(k) {
@@ -224,11 +230,11 @@ pub(super) fn escape_following_runs<'t>(
     let mut starts = Vec::new();
     let mut start = b
         .get(from..)
-        .and_then(|r| r.iter().position(|&x| x == b'`'))
+        .and_then(|r| r.iter().position(|&x| x == byte::TICK))
         .map(|p| p + from);
     while let Some(st) = start {
         let mut end = st + 1;
-        while b.get(end) == Some(&b'`') {
+        while b.get(end) == Some(&byte::TICK) {
             end += 1;
         }
         if end - st != width {
@@ -237,7 +243,7 @@ pub(super) fn escape_following_runs<'t>(
         starts.push(st);
         start = b
             .get(end..)
-            .and_then(|r| r.iter().position(|&x| x == b'`'))
+            .and_then(|r| r.iter().position(|&x| x == byte::TICK))
             .map(|p| p + end);
     }
     for &st in starts.iter().take(starts.len().saturating_sub(1)) {
@@ -249,7 +255,7 @@ pub(super) fn last_bare_backtick(source: &str) -> Option<usize> {
     let mut slashes = 0;
     let mut last = None;
     for (at, &b) in source.as_bytes().iter().enumerate() {
-        if b == b'`' && slashes % 2 == 0 {
+        if b == byte::TICK && slashes % 2 == 0 {
             last = Some(at);
         }
         slashes = if b == b'\\' { slashes + 1 } else { 0 };
@@ -267,7 +273,7 @@ pub(super) fn escape_backticks<'t>(
 ) {
     let b = text(node).as_bytes();
     let mut run = at;
-    while b.get(run) == Some(&b'`') {
+    while b.get(run) == Some(&byte::TICK) {
         run += 1;
     }
     let Some(source) = c.source.clone() else {
@@ -280,16 +286,16 @@ pub(super) fn escape_backticks<'t>(
     let src = source.as_bytes();
     let Some(mut start) = src
         .get(pos.min(src.len())..)
-        .and_then(|r| r.iter().position(|&x| x == b'`'))
+        .and_then(|r| r.iter().position(|&x| x == byte::TICK))
         .map(|p| p + pos)
     else {
         return;
     };
     let end = start + run - at;
-    while start < end && src.get(start) == Some(&b'`') {
+    while start < end && src.get(start) == Some(&byte::TICK) {
         start += 1;
     }
-    if start != end || src.get(end) == Some(&b'`') {
+    if start != end || src.get(end) == Some(&byte::TICK) {
         return;
     }
     if last_bare.is_some_and(|l| l >= end) {
@@ -312,7 +318,7 @@ pub fn extend_chains<'t>(w: &Writer<'t>, c: &mut Check<'t>) {
         if !placed.contains(&(id(node), *at)) {
             continue;
         }
-        if text(node).as_bytes().get(*at) == Some(&b'`') {
+        if text(node).as_bytes().get(*at) == Some(&byte::TICK) {
             escape_backticks(w, c, *node, *at, a, last_bare);
         } else {
             escape_brackets(w, c, *node, *at, a);

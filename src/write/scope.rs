@@ -5,6 +5,7 @@ use super::node::{children, for_each_slot, has, s, text};
 use crate::ast::NodeKind;
 use crate::ast::{Node, owned};
 use crate::view::{V, json_any};
+use crate::write::grammar::ch;
 use crate::write::node::kind;
 use serde_json::Value;
 use std::cell::Cell;
@@ -121,7 +122,7 @@ impl SourceScope {
             && source
                 .split(|c: char| !c.is_ascii_alphanumeric())
                 .any(|word| !word.is_empty() && defines(&self.abbreviations, word));
-        self.narrowed(terms, source.contains('['))
+        self.narrowed(terms, source.contains(ch::LBRACKET))
     }
 
     fn narrowed(&self, terms: bool, keys: bool) -> Self {
@@ -156,7 +157,7 @@ fn view_reads(root: V<'_>) -> (bool, bool) {
     while let Some(node) = pending.pop() {
         match kind(node) {
             NodeKind::Abbreviation => terms = true,
-            NodeKind::Text => keys = keys || text(node).contains('['),
+            NodeKind::Text => keys = keys || text(node).contains(ch::LBRACKET),
             NodeKind::Link | NodeKind::Image => keys = keys || has(node, "key"),
             NodeKind::Document => pending.extend(children(node)),
             _ => {}
@@ -176,7 +177,7 @@ fn json_reads(root: &Value) -> (bool, bool) {
         root,
         &|(kind, bracket, key): &mut (&str, bool, bool), name, v| match name {
             "type" => *kind = v.as_str().unwrap_or(""),
-            "value" => *bracket = v.as_str().is_some_and(|text| text.contains('[')),
+            "value" => *bracket = v.as_str().is_some_and(|text| text.contains(ch::LBRACKET)),
             "key" => *key = true,
             _ => {}
         },

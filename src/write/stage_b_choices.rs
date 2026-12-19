@@ -100,7 +100,8 @@ impl<'t> StageB<'_, 't, '_> {
             .map(|(node, at)| (id(*node), *at))
             .collect();
         for (node, at) in &choices.direct {
-            let task_kind = bare.boxed.is_some() && text(*node).as_bytes().get(*at) == Some(&b'[');
+            let task_kind =
+                bare.boxed.is_some() && text(*node).as_bytes().get(*at) == Some(&byte::LBRACKET);
             if !kinds.contains(&(id(*node), *at))
                 && !task_kind
                 && !bare.line_escapes.contains(&(id(*node), *at))
@@ -126,7 +127,9 @@ impl<'t> StageB<'_, 't, '_> {
                     .filter(|(node, at)| !choices.rowless.contains(&(id(*node), *at))),
             )
         {
-            if collapsed.contains(&id(*node)) && text(*node).as_bytes().get(*at) == Some(&b'[') {
+            if collapsed.contains(&id(*node))
+                && text(*node).as_bytes().get(*at) == Some(&byte::LBRACKET)
+            {
                 continue;
             }
             if offsets.insert((id(*node), *at)) {

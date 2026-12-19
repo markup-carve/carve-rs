@@ -11,6 +11,7 @@ use super::{
 };
 use crate::ast::NodeKind;
 use crate::view::Arr;
+use crate::write::grammar::{byte, ch};
 use crate::write::node::kind;
 use std::collections::HashSet;
 
@@ -102,9 +103,9 @@ pub(super) fn openers_before<'t>(
                 continue;
             }
             match bytes.get(at) {
-                Some(b']') => depth += 1,
-                Some(b'[') if depth > 0 => depth -= 1,
-                Some(b'[') => openers.push((node, at)),
+                Some(&byte::RBRACKET) => depth += 1,
+                Some(&byte::LBRACKET) if depth > 0 => depth -= 1,
+                Some(&byte::LBRACKET) => openers.push((node, at)),
                 _ => {}
             }
         }
@@ -152,7 +153,7 @@ pub(super) fn advance_probe_chain<'t>(
     only: Bracket<'t>,
     remaining: usize,
 ) -> usize {
-    if text(only.0).as_bytes().get(only.1) != Some(&b'[') {
+    if text(only.0).as_bytes().get(only.1) != Some(&byte::LBRACKET) {
         *chains = ProbeChains::default();
         return 0;
     }
@@ -436,7 +437,7 @@ pub(super) fn probe_round_in<'t>(
     if w.kind_escapes {
         escape_probe_kinds(w, &mut probe, expected, &mut kinds.blocks);
         // Every bracketed node writes a `]`: without one there is no partner to escape.
-        if chunk.text().contains(']') {
+        if chunk.text().contains(ch::RBRACKET) {
             let partners = kinds
                 .partners
                 .get_or_insert_with(|| partner_closers(expected));

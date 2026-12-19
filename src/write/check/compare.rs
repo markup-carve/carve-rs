@@ -15,7 +15,7 @@ use super::{
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
-use crate::write::grammar::ch;
+use crate::write::grammar::{byte, ch};
 use crate::write::node::kind;
 
 /// C2-A-175: a lost ruby or small caps, which the writer writes as its content.
@@ -207,7 +207,7 @@ pub(super) fn compare_inline<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>
                 }
                 c.closers.insert((id(n), at));
                 // A `]` inside a mark ended the note inside that mark: a closer, it gives no kind (C2-W-088).
-                if nested && text(n).as_bytes().get(at) == Some(&b']') {
+                if nested && text(n).as_bytes().get(at) == Some(&byte::RBRACKET) {
                     c.trials.push((n, at));
                 }
             }
@@ -262,7 +262,7 @@ pub(super) fn reads_extra_bracket_construct(
     ) && count(a) > count(e)
         && scan_lone_brackets(w, c, e)
             .iter()
-            .all(|&(n, at, nested)| !nested && text(n).as_bytes().get(at) == Some(&b'['))
+            .all(|&(n, at, nested)| !nested && text(n).as_bytes().get(at) == Some(&byte::LBRACKET))
 }
 
 pub(super) fn block_mismatch<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>) {
@@ -466,7 +466,7 @@ pub(super) fn escape_task_box<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>, a
     let lead = children(e)
         .first()
         .and_then(|block| children(block).first())
-        .filter(|t| kind(*t) == NodeKind::Text && text(*t).starts_with('['));
+        .filter(|t| kind(*t) == NodeKind::Text && text(*t).starts_with(ch::LBRACKET));
     let Some(lead) = lead.filter(|t| escape_at(w, c, *t, 0)) else {
         return false;
     };

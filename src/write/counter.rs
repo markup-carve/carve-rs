@@ -128,7 +128,9 @@ fn missing_pair_events(w: &Writer<'_>, paragraph: V<'_>, read_paragraph: V<'_>) 
     };
     // The JS planner declines these spellings for a leading bracket or the
     // inline depth cap. No content-specific line text or count is tested.
-    if !w.lines.iter().any(|line| line.starts_with('[')) && wanted < crate::tables::INLINE_DEPTH {
+    if !w.lines.iter().any(|line| line.starts_with(ch::LBRACKET))
+        && wanted < crate::tables::INLINE_DEPTH
+    {
         return false;
     }
     let Some(got) = tree_pair_count(read_paragraph) else {

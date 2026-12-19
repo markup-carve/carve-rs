@@ -12,6 +12,7 @@ use crate::block::line::Cursor;
 use crate::block::shapes::div_opener;
 use crate::syntax::is_claimable_name;
 use crate::view::V;
+use crate::write::grammar::byte;
 use crate::write::node::kind;
 use serde_json::Value;
 use std::cell::RefCell;
@@ -75,7 +76,7 @@ pub fn source_spelling(source: V<'_>) -> Option<String> {
     if div && lines.is_empty() {
         lines.push("");
     }
-    let (mark, gap) = if div { (b':', " ") } else { (b'`', "") };
+    let (mark, gap) = if div { (b':', " ") } else { (byte::TICK, "") };
     let run = char::from(mark)
         .to_string()
         .repeat(MIN_RUN.max(longest_bare_run(lines.iter().copied(), mark) + 1));

@@ -54,7 +54,7 @@ impl LineCount {
 
 /// C2-A-175: ruby pair text takes the escapes of a bracket, not those of a paired mark.
 pub(super) fn mark_content(node: V<'_>, m: u8) -> Vec<V<'_>> {
-    if m == b'[' || m == b']' {
+    if m == byte::LBRACKET || m == byte::RBRACKET {
         written_inlines(node)
     } else {
         refs(children(node))
@@ -478,7 +478,7 @@ pub(super) fn reads_into_closer(owner: V<'_>, n: V<'_>, at: usize) -> bool {
     text(n).as_bytes().get(at) == Some(&byte::LBRACE)
         && at + 1 == text(n).len()
         && last_text(Some(owner)).is_some_and(|t| id(t) == id(n))
-        && closing_mark(kind(owner)).is_some_and(|m| m != b']')
+        && closing_mark(kind(owner)).is_some_and(|m| m != byte::RBRACKET)
 }
 
 /// A note or extension that a lone bracket of its content keeps from forming reads as text.

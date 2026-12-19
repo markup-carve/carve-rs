@@ -10,6 +10,7 @@ use super::{
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::V;
+use crate::write::grammar;
 use crate::write::node::kind;
 use std::fmt::Write as _;
 
@@ -61,7 +62,11 @@ impl Takes<'_> {
 }
 
 pub(super) fn in_caret_pair(b: &[u8], at: usize) -> bool {
-    let pair = |i: usize| matches!(b.get(i..i + 2), Some(b"^[" | b"[^"));
+    let pair = |i: usize| {
+        b.get(i..i + 2).is_some_and(|pair| {
+            pair == grammar::INLINE_NOTE.as_bytes() || pair == grammar::NOTE_REF.as_bytes()
+        })
+    };
     pair(at) || at.checked_sub(1).is_some_and(pair)
 }
 

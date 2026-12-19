@@ -259,7 +259,7 @@ fn kind_escapes<'t>(w: &Writer<'t>, c: &Check<'t>) -> Vec<(N<'t>, usize)> {
         .iter()
         .filter(|(n, at)| {
             let key = (id(n), *at);
-            (!trials.contains(&key) || text(*n).as_bytes().get(*at) == Some(&b'`'))
+            (!trials.contains(&key) || text(*n).as_bytes().get(*at) == Some(&byte::TICK))
                 && !c.own_escapes.contains(&key)
                 && !c.text_braces.contains(&key)
                 && (!c.closers.contains(&key) || {

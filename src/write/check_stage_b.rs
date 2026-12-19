@@ -384,7 +384,7 @@ impl<'t> Repair<'_, 't> {
         }
         let mut asked = false;
         for (node, at, _) in scan_lone_brackets(self.w, self.check, self.node) {
-            if text(node).as_bytes().get(at) == Some(&b'[')
+            if text(node).as_bytes().get(at) == Some(&byte::LBRACKET)
                 && escape_at(self.w, self.check, node, at)
             {
                 self.check.closers.insert((id(node), at));
@@ -435,7 +435,7 @@ impl<'t> Repair<'_, 't> {
         // C2-W-099 already breaks a text run at the second hyphen.
         if suffix.is_empty()
             || suffix.contains("--")
-            || !suffix.bytes().all(|b| matches!(b, b'.' | b'-'))
+            || !suffix.bytes().all(|b| grammar::SIGIL_NOT_LAST.has(b))
         {
             return false;
         }
@@ -489,7 +489,10 @@ pub(super) fn lose_code_across_closer<'t>(
     es: &[N<'t>],
     i: usize,
 ) -> bool {
-    let Some(&e) = es.get(i).filter(|&&e| closing_mark(kind(e)) == Some(b']')) else {
+    let Some(&e) = es
+        .get(i)
+        .filter(|&&e| closing_mark(kind(e)) == Some(byte::RBRACKET))
+    else {
         return false;
     };
     let Some(lost) = code_across_closer(w, c, es, i) else {
@@ -506,7 +509,7 @@ fn code_across_closer<'t>(
     es: &[N<'t>],
     i: usize,
 ) -> Option<Option<N<'t>>> {
-    let has_tick = |&t: &N<'t>| text(t).contains('`');
+    let has_tick = |&t: &N<'t>| text(t).contains(ch::TICK);
     if !es
         .get(i)
         .is_some_and(|&e| written_texts_below(e).iter().any(has_tick))
@@ -553,12 +556,12 @@ fn tick_runs<'t>(w: &Writer<'t>, c: &Check<'t>, es: &[N<'t>]) -> Vec<TickRun<'t>
             let b = text(t).as_bytes();
             let mut at = 0;
             while at < b.len() {
-                if b.get(at) != Some(&b'`') {
+                if b.get(at) != Some(&byte::TICK) {
                     at += 1;
                     continue;
                 }
                 let start = at;
-                while b.get(at) == Some(&b'`') {
+                while b.get(at) == Some(&byte::TICK) {
                     at += 1;
                 }
                 runs.push(TickRun {
@@ -576,9 +579,9 @@ fn tick_runs<'t>(w: &Writer<'t>, c: &Check<'t>, es: &[N<'t>]) -> Vec<TickRun<'t>
 
 /// Whether the parse of the bracketed `e` opens a bracket construct where the text of `e` starts with `[`.
 pub(super) fn opens_first_bracket(e: N<'_>, a: V<'_>) -> bool {
-    let starts = children(e)
-        .first()
-        .is_some_and(|first| kind(first) == NodeKind::Text && text(first).starts_with('['));
+    let starts = children(e).first().is_some_and(|first| {
+        kind(first) == NodeKind::Text && text(first).starts_with(ch::LBRACKET)
+    });
     starts
         && children(a).first().is_some_and(|first| {
             matches!(

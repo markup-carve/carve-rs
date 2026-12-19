@@ -14,7 +14,7 @@ use super::{
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
-use crate::write::grammar::ch;
+use crate::write::grammar::{byte, ch};
 use crate::write::node::kind;
 use std::collections::HashMap;
 
@@ -353,7 +353,7 @@ impl Starts {
                 .ok()
                 .and_then(|l| w.lines.get(l))
                 .and_then(|written| written.chars().nth(start.column))
-                != Some('[')
+                != Some(ch::LBRACKET)
     }
 }
 
@@ -506,7 +506,7 @@ pub(super) fn spell_on_line(n: N<'_>, out: &mut String) -> bool {
         }),
         t if t != NodeKind::Link
             && t != NodeKind::Span
-            && closing_mark(t).is_some_and(|m| m != b']') =>
+            && closing_mark(t).is_some_and(|m| m != byte::RBRACKET) =>
         {
             let Some(m) = closing_mark(t) else {
                 return false;
@@ -558,7 +558,7 @@ pub(super) fn span_text(n: N<'_>, out: &mut String) -> bool {
 pub(super) fn holds_tick(n: N<'_>) -> bool {
     let mut tick = false;
     n.each(&mut |_, v| {
-        tick = tick || v.as_str().is_some_and(|s| s.contains('`'));
+        tick = tick || v.as_str().is_some_and(|s| s.contains(ch::TICK));
     });
     tick || refs(children(n)).iter().any(|&c| holds_tick(c))
 }

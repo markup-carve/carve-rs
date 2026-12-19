@@ -5,7 +5,7 @@ use super::super::node::{N, children, id, text};
 use super::super::state::Writer;
 use crate::ast::NodeKind;
 use crate::view::Arr;
-use crate::write::grammar::byte;
+use crate::write::grammar::{byte, ch};
 use crate::write::node::kind;
 use std::collections::HashSet;
 
@@ -21,8 +21,8 @@ pub(super) fn drop_literal_carets<'t>(w: &Writer<'t>, check: &mut Check<'t>) {
             at.checked_sub(1)
                 .filter(|prev| {
                     value.get(*prev) == Some(&byte::LBRACE)
-                        && value.get(at) == Some(&b'^')
-                        && value.get(at + 1) != Some(&b'[')
+                        && value.get(at) == Some(&byte::CARET)
+                        && value.get(at + 1) != Some(&byte::LBRACKET)
                 })
                 .map(|prev| (node, at, prev))
         })
@@ -40,7 +40,7 @@ pub(super) fn drop_behind_except_backticks(check: &mut Check<'_>) {
     let tick_construct = check
         .constructs
         .iter()
-        .any(|(node, at)| text(*node).as_bytes().get(*at) == Some(&b'`'));
+        .any(|(node, at)| text(*node).as_bytes().get(*at) == Some(&byte::TICK));
     let reported_in: HashSet<usize> = check.constructs.iter().map(|(n, _)| id(*n)).collect();
     let braced_in: HashSet<usize> = check
         .constructs
@@ -56,7 +56,9 @@ pub(super) fn drop_behind_except_backticks(check: &mut Check<'_>) {
         .collect();
     for ((node, at), owner) in check.behind.clone() {
         let backtick = check.escapes.iter().any(|(entry, offset)| {
-            id(*entry) == node && *offset == at && text(*entry).as_bytes().get(at) == Some(&b'`')
+            id(*entry) == node
+                && *offset == at
+                && text(*entry).as_bytes().get(at) == Some(&byte::TICK)
         });
         // A kind reported elsewhere, such as a line kind on another line, leaves the node missing: its case-six
         // escape stays (carve-js#6456). Only a kind that opens inside the node repairs it in bulk (carve#7701).
@@ -90,7 +92,7 @@ pub(super) fn repaired_below(check: &Check<'_>, root: N<'_>) -> bool {
     let escaped: HashSet<_> = check
         .escapes
         .iter()
-        .filter(|(node, at)| text(*node).as_bytes().get(*at) == Some(&b'['))
+        .filter(|(node, at)| text(*node).as_bytes().get(*at) == Some(&byte::LBRACKET))
         .map(|(node, _)| id(*node))
         .collect();
     if escaped.is_empty() {
@@ -149,7 +151,10 @@ pub(super) fn reaches_cap(group: Arr<'_>) -> bool {
     let mut pending: Vec<_> = group.iter().collect();
     while let Some(node) = pending.pop() {
         if kind(node) == NodeKind::Text {
-            count += text(node).bytes().filter(|&byte| byte == b'[').count();
+            count += text(node)
+                .bytes()
+                .filter(|&byte| byte == byte::LBRACKET)
+                .count();
             if count >= crate::tables::INLINE_DEPTH {
                 return true;
             }
@@ -171,7 +176,9 @@ fn contains_bracket_mark(group: Arr<'_>) -> bool {
             && children(node)
                 .iter()
                 .all(|child| kind(child) == NodeKind::Text)
-            && children(node).iter().any(|child| text(child).contains('['))
+            && children(node)
+                .iter()
+                .any(|child| text(child).contains(ch::LBRACKET))
         {
             return true;
         }
@@ -203,7 +210,7 @@ pub(super) fn capped_bracket_leaves<'t>(
 ) -> Vec<Arr<'t>> {
     let targets: HashSet<_> = reported
         .iter()
-        .filter(|(node, at)| text(*node).as_bytes().get(*at) == Some(&b'['))
+        .filter(|(node, at)| text(*node).as_bytes().get(*at) == Some(&byte::LBRACKET))
         .map(|(node, _)| id(*node))
         .collect();
     if targets.is_empty() {
@@ -240,10 +247,10 @@ pub(super) fn escape_all_text_brackets<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
         for node in slot {
             if kind(node) == NodeKind::Text {
                 for (at, &byte) in text(node).as_bytes().iter().enumerate() {
-                    if byte == b'[' && (inside_mark || !previous_bracket) {
+                    if byte == byte::LBRACKET && (inside_mark || !previous_bracket) {
                         w.add_escape(node, at);
                     }
-                    previous_bracket = byte == b'[';
+                    previous_bracket = byte == byte::LBRACKET;
                 }
             } else {
                 previous_bracket = false;
@@ -265,7 +272,7 @@ pub(super) fn capped(group: Arr<'_>) -> Vec<(N<'_>, usize)> {
             let value = text(node).as_bytes();
             let mut run = 0;
             for (at, &byte) in value.iter().enumerate() {
-                run = if byte == b'[' { run + 1 } else { 0 };
+                run = if byte == byte::LBRACKET { run + 1 } else { 0 };
                 if run > 200 {
                     out.push((node, at));
                 }

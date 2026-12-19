@@ -12,6 +12,7 @@ use super::super::{Round, SavedGroup, blocks, compare_group, reset_lines};
 use super::may_parse;
 use super::rescues::add_requested;
 use crate::view::Arr;
+use crate::write::grammar::byte;
 
 /// The bare `[` of each capped run, the opener the round asked for first.
 struct Runs<'t> {
@@ -52,8 +53,9 @@ impl<'t> Runs<'t> {
                     .fold(recorded, usize::min);
                 let value = text(node).as_bytes();
                 let held = w.escapes_of(node);
-                let behind = (opener + 1..stop.min(value.len()))
-                    .filter(|&at| value.get(at) == Some(&b'[') && held.binary_search(&at).is_err());
+                let behind = (opener + 1..stop.min(value.len())).filter(|&at| {
+                    value.get(at) == Some(&byte::LBRACKET) && held.binary_search(&at).is_err()
+                });
                 (node, std::iter::once(opener).chain(behind).collect())
             })
             .collect();

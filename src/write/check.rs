@@ -12,7 +12,7 @@ use super::state::Writer;
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
-use crate::write::grammar;
+use crate::write::grammar::{self, ch};
 use crate::write::node::kind;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -51,8 +51,7 @@ use escape::{
     CONTENT_OPENER_STEP, RESPELL_STEPS, ends_line_with_cr, escape_after, escape_attribute_key,
     escape_before, escape_before_extension, escape_closer_before_brace, escape_end,
     escape_in_content, escape_line_start, escape_owner_mark, has_other_form, is_escaped,
-    is_extension_name_char, joins_next, lose_value, opener_offsets, past_blanks, respell_step,
-    text_at,
+    joins_next, lose_value, opener_offsets, past_blanks, respell_step, text_at,
 };
 pub(super) use escape::{closing_mark, last_text};
 use match_chars::{
@@ -439,7 +438,7 @@ impl<'t> Check<'t> {
         if self.procedure == RepairProcedure::StageB && has(node, "name") && has(node, "children") {
             return false;
         }
-        (text_at(es, i + 1).is_some_and(|next| text(next).starts_with(']'))
+        (text_at(es, i + 1).is_some_and(|next| text(next).starts_with(ch::RBRACKET))
             && escape_text_note(w, self, es.get(..i).unwrap_or(&[])))
             || (kind(node) != NodeKind::Span && escape_after(w, self, es, i))
     }

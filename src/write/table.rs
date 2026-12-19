@@ -3,13 +3,13 @@
 
 use super::attrs::{BlockParts, brace_block, longest_bare_run, plain_block};
 use super::inline::{IN_CELL, TICKED_CELL, line_comment_text, refs, write_inlines};
-use super::node::{N, children, has, id, int, list, s, text, width};
+use super::node::{N, children, has, id, int, kind, list, s, text, width};
 use super::state::{Writer, emit, lose, lose_key};
 use super::width_data::{GCB, INCB_CONSONANT, INCB_EXTEND, INCB_LINKER, PICT, WIDE};
 use crate::ast::NodeKind;
 use crate::block::table::separators;
 use crate::view::{Arr, V};
-use crate::write::node::kind;
+use crate::write::grammar::ch;
 
 const MIN_RUN: usize = 3;
 
@@ -562,11 +562,11 @@ fn row_lines(cells: &[WrittenCell], count: usize) -> Vec<Vec<String>> {
 fn splits_otherwise(cells: &[WrittenCell], count: usize) -> bool {
     let ticked = cells
         .iter()
-        .any(|c| c.first.contains('`') || c.extra.iter().any(|e| e.contains('`')));
+        .any(|c| c.first.contains(ch::TICK) || c.extra.iter().any(|e| e.contains(ch::TICK)));
     ticked
         && row_lines(cells, count).iter().any(|line| {
             let joined = ["|", &line.join("|"), "|"].concat();
-            joined.contains('`') && separators(&joined).len() != line.len() + 1
+            joined.contains(ch::TICK) && separators(&joined).len() != line.len() + 1
         })
 }
 

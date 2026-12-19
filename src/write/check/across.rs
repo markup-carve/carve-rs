@@ -27,7 +27,7 @@ pub fn partner_closers<'t>(nodes: &[N<'t>]) -> Partners<'t> {
         if kind(node) == NodeKind::Text {
             continue;
         }
-        if closing_mark(kind(node)) != Some(b']') {
+        if closing_mark(kind(node)) != Some(byte::RBRACKET) {
             let (title, caption) = outer_text(node);
             pending.extend(title.into_iter().flatten());
             pending.extend(caption);
@@ -38,13 +38,13 @@ pub fn partner_closers<'t>(nodes: &[N<'t>]) -> Partners<'t> {
         let mut content: Vec<N<'t>> = children(node).iter().collect();
         content.reverse();
         while let Some(n) = content.pop() {
-            if closing_mark(kind(n)) == Some(b']') {
+            if closing_mark(kind(n)) == Some(byte::RBRACKET) {
                 pending.push(n);
             } else if kind(n) == NodeKind::Text {
                 for (at, &b) in text(n).as_bytes().iter().enumerate() {
                     match b {
-                        b'[' => open.push((n, at)),
-                        b']' => {
+                        byte::LBRACKET => open.push((n, at)),
+                        byte::RBRACKET => {
                             if let Some(partner) = open.pop() {
                                 partners.push(((n, at), partner));
                             }
@@ -134,9 +134,9 @@ pub(super) fn text_can_cross(
             continue;
         }
         match b {
-            b'`' | b'<' | byte::LBRACE | b'$' | b':' => return true,
-            b'[' => *brackets += 1,
-            b']' if *brackets > 0 => *brackets -= 1,
+            byte::TICK | byte::ANGLE | byte::LBRACE | byte::MATH | byte::EXTENSION => return true,
+            byte::LBRACKET => *brackets += 1,
+            byte::RBRACKET if *brackets > 0 => *brackets -= 1,
             _ => {}
         }
     }
@@ -177,7 +177,14 @@ pub(super) fn can_cross_link_closer(w: &Writer<'_>, kids: Arr<'_>, flags: u32) -
 }
 
 pub(super) fn opens_across(value: &str) -> bool {
-    value.contains(['[', '`', '<', ch::LBRACE, '$', ':'])
+    value.contains([
+        ch::LBRACKET,
+        ch::TICK,
+        ch::ANGLE,
+        ch::LBRACE,
+        ch::MATH,
+        ch::EXTENSION,
+    ])
 }
 
 pub(super) fn escape_across_closer<'t>(
@@ -307,14 +314,11 @@ fn opens_behind<'t>(
 
 pub(super) fn opener_shift(a: V<'_>) -> usize {
     match kind(a) {
-        NodeKind::Image | NodeKind::LiteralInline | NodeKind::InlineFootnote => 1,
-        NodeKind::Math => {
-            if super::super::node::flag(a, "display") {
-                2
-            } else {
-                1
-            }
-        }
+        NodeKind::Image => grammar::IMAGE_OFFSET,
+        NodeKind::LiteralInline => grammar::LITERAL_TEXT_SPAN_OFFSET,
+        NodeKind::InlineFootnote => grammar::INLINE_FOOTNOTE_OFFSET,
+        NodeKind::Math if super::super::node::flag(a, "display") => grammar::MATH_DISPLAY_OFFSET,
+        NodeKind::Math => grammar::MATH_INLINE_OFFSET,
         NodeKind::SmartPunctuation => {
             let source = s(a, "source").unwrap_or("");
             if source.starts_with("{-") {
@@ -330,8 +334,8 @@ pub(super) fn opener_shift(a: V<'_>) -> usize {
 /// The first byte of the opener of `a`, where it is known.
 pub(super) fn opener_byte(a: V<'_>) -> Option<u8> {
     match kind(a) {
-        NodeKind::Image => Some(b'!'),
-        NodeKind::Math => Some(b'$'),
+        NodeKind::Image => Some(byte::IMAGE),
+        NodeKind::Math => Some(byte::MATH),
         NodeKind::SmartPunctuation => s(a, "source").and_then(|x| x.bytes().next()),
         _ => None,
     }
@@ -350,12 +354,12 @@ pub(super) fn is_chain_opener(a: V<'_>) -> bool {
 }
 
 pub(super) fn holds_closer(node: V<'_>) -> bool {
-    if kind(node) == NodeKind::Image && s(node, "alt").is_some_and(|a| a.contains(']')) {
+    if kind(node) == NodeKind::Image && s(node, "alt").is_some_and(|a| a.contains(ch::RBRACKET)) {
         return true;
     }
     children(node).iter().any(|c| {
         if kind(c) == NodeKind::Text {
-            text(c).contains(']')
+            text(c).contains(ch::RBRACKET)
         } else {
             holds_closer(c)
         }
@@ -430,8 +434,8 @@ pub(super) fn escape_opener<'t>(
     }
     if escape_at(w, c, e, shifted) {
         let opener = b.get(shifted).copied();
-        if (opener == Some(b'[') && is_chain_opener(a))
-            || (opener == Some(b'`') && SPAN_TYPES.contains(&kind(a)))
+        if (opener == Some(byte::LBRACKET) && is_chain_opener(a))
+            || (opener == Some(byte::TICK) && SPAN_TYPES.contains(&kind(a)))
         {
             c.chains.push((
                 e,
@@ -469,8 +473,8 @@ pub(super) fn escape_early_note_closer<'t>(
         b.get(start + 1).copied()
     };
     let later = es.get(i + 1..).unwrap_or(&[]);
-    if b.get(start) != Some(&b'^')
-        || bracket != Some(b'[')
+    if b.get(start) != Some(&byte::CARET)
+        || bracket != Some(byte::LBRACKET)
         || !later.iter().any(|n| holds_caret_pair(*n))
     {
         return false;
@@ -516,7 +520,7 @@ pub(super) fn later_note_closers<'t>(
         let b = text(t).as_bytes();
         let mut at = if k == i { from } else { 0 };
         while at + 1 < b.len() {
-            if b.get(at..at + 2) != Some(b"^[") {
+            if b.get(at..at + 2) != Some(grammar::INLINE_NOTE.as_bytes()) {
                 at += 1;
                 continue;
             }
@@ -549,10 +553,10 @@ pub(super) fn early_note_closer<'t>(
         let b = text(t).as_bytes();
         let start = if k == i { from } else { 0 };
         for (at, &ch) in b.iter().enumerate().skip(start) {
-            if !matches!(ch, b'[' | b']') || is_escaped(w, c, t, at) {
+            if !grammar::is_bracket(ch) || is_escaped(w, c, t, at) {
                 continue;
             }
-            if ch == b'[' {
+            if ch == byte::LBRACKET {
                 depth += 1;
             } else if depth == 0 {
                 return Some((t, at));

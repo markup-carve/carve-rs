@@ -370,27 +370,8 @@ fn fragments(line: &str) -> Vec<&str> {
     while at < b.len() {
         match b.get(at) {
             Some(b'\\') => at += 2,
-            Some(b'`') => {
-                let run = b
-                    .get(at..)
-                    .map_or(0, |r| r.iter().take_while(|&&x| x == b'`').count());
-                let mut k = at + run;
-                let mut closed = None;
-                while k < b.len() {
-                    if b.get(k) == Some(&b'`') {
-                        let n = b
-                            .get(k..)
-                            .map_or(0, |r| r.iter().take_while(|&&x| x == b'`').count());
-                        if n == run {
-                            closed = Some(k + n);
-                            break;
-                        }
-                        k += n;
-                    } else {
-                        k += 1;
-                    }
-                }
-                at = closed.unwrap_or(at + run);
+            Some(&byte::TICK) => {
+                at = grammar::code_span_end(b, at).unwrap_or_else(|end| end);
             }
             Some(b'|') => {
                 out.push(line.get(start..at).unwrap_or(""));

@@ -7,6 +7,7 @@ use crate::api::Entry;
 use crate::ast::NodeKind;
 use crate::shared_value::Value as Imp;
 use crate::view::{Arr, V};
+use crate::write::grammar::ch;
 
 /// The whole-tree checks the writer makes on a supplied JSON tree, read in one walk: each tree
 /// walk of a large import misses the cache throughout.
@@ -214,7 +215,7 @@ impl JsonFacts {
                     .and_then(Arr::first)
                     .and_then(|t| t.get("value"))
                     .and_then(V::as_str)
-                    .is_some_and(|t| t.starts_with('^'));
+                    .is_some_and(|t| t.starts_with(ch::CARET));
             }
             _ => {}
         }

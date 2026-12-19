@@ -296,8 +296,8 @@ fn collect<'t>(
 fn opening_char(node: N<'_>) -> Option<char> {
     match kind(node) {
         k if grammar::delimiter(k).is_some() && grammar::bare_mark(k).is_none() => Some(ch::LBRACE),
-        NodeKind::Span | NodeKind::Link | NodeKind::FootnoteRef => Some('['),
-        NodeKind::Code => Some('`'),
+        NodeKind::Span | NodeKind::Link | NodeKind::FootnoteRef => Some(ch::LBRACKET),
+        NodeKind::Code => Some(ch::TICK),
         _ => None,
     }
 }
@@ -305,7 +305,7 @@ fn opening_char(node: N<'_>) -> Option<char> {
 /// The first character of the closer of a node, the same in its bare and braced forms.
 fn closing_char(node: N<'_>) -> Option<char> {
     match kind(node) {
-        NodeKind::Span | NodeKind::Link | NodeKind::InlineFootnote => Some(']'),
+        NodeKind::Span | NodeKind::Link | NodeKind::InlineFootnote => Some(ch::RBRACKET),
         k => grammar::delimiter(k).map(char::from),
     }
 }
