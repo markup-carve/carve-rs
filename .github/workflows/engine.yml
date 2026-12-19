@@ -190,9 +190,8 @@ jobs:
           pin=$(cat spec-data/SOURCE_COMMIT)
           git -C carve-spec checkout --quiet "$pin"
           status=0
-          for f in spec-data/*.json; do
-            cmp "$f" "carve-spec/spec/0.2/data/$(basename "$f")" || status=1
-          done
+          # The writer also reads the repair schema under data/schemas.
+          diff -r --exclude=SOURCE_COMMIT spec-data carve-spec/spec/0.2/data || status=1
           # The conformance corpus and the tree fixtures are the gate of the engine.
           diff -r spec-conformance carve-spec/spec/0.2/conformance || status=1
           diff -r spec-trees carve-spec/spec/0.2/trees || status=1
