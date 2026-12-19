@@ -9,6 +9,7 @@ use super::{
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
+use crate::write::grammar::byte;
 use crate::write::node::kind;
 use rescues::{RescueSeed, depth_rescue, kind_rescue_now_or_later, quote_rescue};
 use std::collections::{HashMap, HashSet};
@@ -454,7 +455,9 @@ fn mark_reported_line_kinds(w: &Writer<'_>, check: &mut Check<'_>, group: Arr<'_
     }
     let blocks = super::kinds::KindBlocks::new(w, group);
     for (node, at) in &check.escapes {
-        if text(*node).as_bytes().get(*at) == Some(&b'{') && blocks.line_key(*node, *at).is_some() {
+        if text(*node).as_bytes().get(*at) == Some(&byte::LBRACE)
+            && blocks.line_key(*node, *at).is_some()
+        {
             let key = (id(*node), *at);
             check.line_escapes.insert(key);
             check.own_escapes.remove(&key);

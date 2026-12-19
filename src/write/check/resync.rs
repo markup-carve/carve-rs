@@ -10,6 +10,7 @@ use super::{
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
+use crate::write::grammar::byte;
 use crate::write::node::kind;
 
 pub(super) fn brackets_before_comment(value: &str) -> Vec<usize> {
@@ -93,7 +94,7 @@ pub(super) fn repair_brace_before_comment<'t>(
         }
         let b = text(n).as_bytes();
         for brace in (0..b.len().saturating_sub(1)).rev() {
-            if b.get(brace) == Some(&b'{')
+            if b.get(brace) == Some(&byte::LBRACE)
                 && b.get(brace + 1).is_some_and(|x| b"*/-=".contains(x))
                 && escape_at(w, c, n, brace)
             {

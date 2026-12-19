@@ -5,6 +5,7 @@ use super::super::node::{N, children, id, text};
 use super::super::state::Writer;
 use crate::ast::NodeKind;
 use crate::view::Arr;
+use crate::write::grammar::byte;
 use crate::write::node::kind;
 use std::collections::HashSet;
 
@@ -19,7 +20,7 @@ pub(super) fn drop_literal_carets<'t>(w: &Writer<'t>, check: &mut Check<'t>) {
             let value = text(node).as_bytes();
             at.checked_sub(1)
                 .filter(|prev| {
-                    value.get(*prev) == Some(&b'{')
+                    value.get(*prev) == Some(&byte::LBRACE)
                         && value.get(at) == Some(&b'^')
                         && value.get(at + 1) != Some(&b'[')
                 })
@@ -44,13 +45,13 @@ pub(super) fn drop_behind_except_backticks(check: &mut Check<'_>) {
     let braced_in: HashSet<usize> = check
         .constructs
         .iter()
-        .filter(|(node, at)| text(*node).as_bytes().get(*at) == Some(&b'{'))
+        .filter(|(node, at)| text(*node).as_bytes().get(*at) == Some(&byte::LBRACE))
         .map(|(node, _)| id(*node))
         .collect();
     let marked_in: HashSet<usize> = check
         .constructs
         .iter()
-        .filter(|(node, at)| text(*node).as_bytes().get(*at) != Some(&b'{'))
+        .filter(|(node, at)| text(*node).as_bytes().get(*at) != Some(&byte::LBRACE))
         .map(|(node, _)| id(*node))
         .collect();
     for ((node, at), owner) in check.behind.clone() {
@@ -118,7 +119,7 @@ pub(super) fn repair_nested_closers<'t>(w: &Writer<'t>, check: &mut Check<'t>, g
             let value = text(node).as_bytes();
             for mark in marks {
                 for (at, pair) in value.windows(2).enumerate() {
-                    if pair == [mark, b'}'] && escape_at(w, check, node, at) {
+                    if pair == [mark, byte::RBRACE] && escape_at(w, check, node, at) {
                         check.closers.insert((id(node), at));
                     }
                 }

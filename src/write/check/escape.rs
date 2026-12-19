@@ -12,6 +12,7 @@ use super::{
 };
 use crate::ast::NodeKind;
 use crate::view::V;
+use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 
 pub(super) fn is_escaped(w: &Writer<'_>, c: &Check<'_>, node: V<'_>, at: usize) -> bool {
@@ -198,21 +199,12 @@ pub(super) fn lose_value<'t>(c: &mut Check<'t>, e: N<'t>, at: usize) {
 pub(super) const JOINING: &[u8] = b"\\!^$`";
 
 pub(in crate::write) const fn closing_mark(k: NodeKind) -> Option<u8> {
-    Some(match k {
-        NodeKind::Emphasis => b'/',
-        NodeKind::Strong => b'*',
-        NodeKind::Underline => b'_',
-        NodeKind::Strike => b'~',
-        NodeKind::Highlight => b'=',
-        NodeKind::Superscript => b'^',
-        NodeKind::Subscript => b',',
-        NodeKind::Insert => b'+',
-        NodeKind::Delete => b'-',
+    match k {
         NodeKind::Span | NodeKind::Link | NodeKind::InlineFootnote | NodeKind::InlineExtension => {
-            b']'
+            Some(b']')
         }
-        _ => return None,
-    })
+        _ => grammar::delimiter(k),
+    }
 }
 
 pub(super) fn escape_end<'t>(
@@ -241,7 +233,7 @@ pub(super) fn escape_end_before<'t>(
             return true;
         }
     }
-    braces && escape_at_opt(w, c, t, value.rfind('{'))
+    braces && escape_at_opt(w, c, t, value.rfind(ch::LBRACE))
 }
 
 pub(super) fn escape_in_content<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>) -> bool {
@@ -405,9 +397,9 @@ pub(super) fn escape_footnote_brace<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<
         return false;
     }
     let b = text(first).as_bytes();
-    let brace = b
-        .windows(2)
-        .position(|p| p.first() == Some(&b'{') && matches!(p.get(1), Some(b'*' | b'/')));
+    let brace = b.windows(2).position(|p| {
+        p.first() == Some(&byte::LBRACE) && p.get(1).is_some_and(|&m| grammar::BARE.has(m))
+    });
     escape_at_opt(w, c, first, brace)
 }
 
@@ -447,10 +439,10 @@ pub(super) fn escape_closer_before_brace<'t>(
     let (Some(&e), Some(&next)) = (es.get(i), es.get(i + 1)) else {
         return false;
     };
-    if kind(next) != NodeKind::Text || !text(next).starts_with('}') {
+    if kind(next) != NodeKind::Text || !text(next).starts_with(ch::RBRACE) {
         return false;
     }
-    if !last_text(Some(e)).is_some_and(|t| text(t).contains('{')) {
+    if !last_text(Some(e)).is_some_and(|t| text(t).contains(ch::LBRACE)) {
         return false;
     }
     escape_in_content(w, c, e)
@@ -533,11 +525,11 @@ pub(super) fn escape_attribute_key<'t>(
     let Some(equals) = b.iter().position(|&x| !crate::attr::name_char(x)) else {
         return false;
     };
-    if b.get(equals) != Some(&b'=') {
+    if b.get(equals) != Some(&byte::ASSIGN) {
         return false;
     }
     let spelled = write_inlines(w, es, c.flags);
-    spelled.starts_with('{')
+    spelled.starts_with(ch::LBRACE)
         && crate::attr::parse_block(&spelled, 0).is_some()
         && escape_at(w, c, first, equals)
 }

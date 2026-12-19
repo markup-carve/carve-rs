@@ -12,6 +12,7 @@ use super::state::Writer;
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
+use crate::write::grammar;
 use crate::write::node::kind;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -423,7 +424,7 @@ impl<'t> Check<'t> {
             && i.checked_sub(1)
                 .and_then(|before| es.get(before))
                 .and_then(|before| last_text(Some(*before)))
-                .is_some_and(|before| text(before).ends_with("{{"))
+                .is_some_and(|before| text(before).ends_with(grammar::INCLUDE_OPEN))
         {
             return None;
         }

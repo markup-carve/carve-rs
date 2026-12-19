@@ -5,6 +5,7 @@ use super::{Entry, V, in_document_order, loss_entry, parse_plain};
 use crate::api::ByteRange;
 use crate::ast::NodeKind;
 use crate::view::Arr;
+use crate::write::grammar::ch;
 use std::collections::HashSet;
 
 pub(super) fn reconcile(doc: V<'_>, source: &str, entries: Vec<Entry>) -> Vec<Entry> {
@@ -150,7 +151,7 @@ fn related_code_slot(supplied: &[(usize, V<'_>)], actual: Arr<'_>) -> bool {
             supplied.iter().any(|(_, original)| {
                 let value = text(*original);
                 (!value.is_empty() && value == text(node))
-                    || (original.get("attrs").is_some() && text(node).contains('{'))
+                    || (original.get("attrs").is_some() && text(node).contains(ch::LBRACE))
             })
         })
 }
@@ -358,7 +359,7 @@ fn reconcile_segment(
                 .find(|(_, (_, candidate))| {
                     text(*candidate).is_empty()
                         && candidate.get("attrs").is_some()
-                        && text(*node).starts_with('{')
+                        && text(*node).starts_with(ch::LBRACE)
                 })
                 .map(|(at, _)| at)
         });

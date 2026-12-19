@@ -5,6 +5,7 @@ use crate::api::{ByteRange, Entry};
 use crate::ast::NodeKind;
 use crate::block::shapes::{abbr_def, link_def};
 use crate::view::V;
+use crate::write::grammar;
 use std::collections::HashMap;
 
 pub(crate) fn locate(doc: V<'_>, source: &[u8], entries: &mut [Entry]) {
@@ -144,7 +145,7 @@ fn inline_end(raw: &str, line: &str, last: &str) -> Option<usize> {
     let opener = raw.trim_start_matches(['!', '$']);
     let n = opener.bytes().take_while(|&b| b == b'`').count();
     let body = if n == 0 {
-        line.split_once("%}")?.0
+        line.split_once(grammar::COMMENT_CLOSE)?.0
     } else {
         line.get(..closing_run(line, n)?)?
     };

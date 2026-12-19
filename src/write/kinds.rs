@@ -8,6 +8,7 @@ use super::state::Writer;
 use crate::ast::NodeKind;
 use crate::hash::AddrMap;
 use crate::view::Arr;
+use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 
 /// What stands on either side of a run of text.
@@ -149,7 +150,7 @@ impl<'t> KindBlocks<'t> {
             return Some(format!("L{}", line_shape(run.text.get(line_start..)?)));
         }
         let ch = *b.get(at)?;
-        if ch == b'{' {
+        if ch == byte::LBRACE {
             return Some(brace_key(run, at));
         }
         if ch == b'-'
@@ -183,7 +184,7 @@ impl<'t> KindBlocks<'t> {
         {
             return None;
         }
-        if mark == b'{' && brace_key(run, offset) != "{" {
+        if mark == byte::LBRACE && brace_key(run, offset) != "{" {
             return None;
         }
         Some(format!("L{}", line_shape(run.text.get(offset..)?)))
@@ -199,7 +200,7 @@ impl<'t> KindBlocks<'t> {
         };
         start + at == 0
             && run.line_start()
-            && run.text.as_bytes().first() == Some(&b'{')
+            && run.text.as_bytes().first() == Some(&byte::LBRACE)
             && brace_key(run, 0) == "{"
     }
 
@@ -294,13 +295,7 @@ fn collect<'t>(
 /// The first character a node is written with, where its form does not change it.
 fn opening_char(node: N<'_>) -> Option<char> {
     match kind(node) {
-        NodeKind::Underline
-        | NodeKind::Strike
-        | NodeKind::Highlight
-        | NodeKind::Superscript
-        | NodeKind::Subscript
-        | NodeKind::Insert
-        | NodeKind::Delete => Some('{'),
+        k if grammar::delimiter(k).is_some() && grammar::bare_mark(k).is_none() => Some(ch::LBRACE),
         NodeKind::Span | NodeKind::Link | NodeKind::FootnoteRef => Some('['),
         NodeKind::Code => Some('`'),
         _ => None,
@@ -309,19 +304,10 @@ fn opening_char(node: N<'_>) -> Option<char> {
 
 /// The first character of the closer of a node, the same in its bare and braced forms.
 fn closing_char(node: N<'_>) -> Option<char> {
-    Some(match kind(node) {
-        NodeKind::Emphasis => '/',
-        NodeKind::Strong => '*',
-        NodeKind::Underline => '_',
-        NodeKind::Strike => '~',
-        NodeKind::Highlight => '=',
-        NodeKind::Superscript => '^',
-        NodeKind::Subscript => ',',
-        NodeKind::Insert => '+',
-        NodeKind::Delete => '-',
-        NodeKind::Span | NodeKind::Link | NodeKind::InlineFootnote => ']',
-        _ => return None,
-    })
+    match kind(node) {
+        NodeKind::Span | NodeKind::Link | NodeKind::InlineFootnote => Some(']'),
+        k => grammar::delimiter(k).map(char::from),
+    }
 }
 
 fn is_dash(node: N<'_>) -> bool {
@@ -350,19 +336,13 @@ fn line_shape(value: &str) -> String {
 /// brace that ends its text takes the mark behind it.
 fn brace_key(run: &Run<'_>, at: usize) -> String {
     let mark = match run.text.as_bytes().get(at + 1) {
-        Some(&m) if braced_mark(m) => Some(char::from(m)),
+        Some(&m) if grammar::is_braced_mark(m) || grammar::COMMENT_MARKS.has(m) => {
+            Some(char::from(m))
+        }
         Some(_) => None,
         None => run.follow,
     };
     mark.map_or_else(|| "{".into(), |mark| format!("{{{mark}"))
-}
-
-fn braced_mark(m: u8) -> bool {
-    m == b'#'
-        || m == b'%'
-        || crate::tables::WRITER_BRACED_CLOSER_MARKS
-            .as_bytes()
-            .contains(&m)
 }
 
 fn before(b: &[u8], at: usize, k: usize) -> Option<u8> {
@@ -464,9 +444,9 @@ fn mark_offsets(key: &str, run: &Run<'_>) -> Vec<usize> {
         {
             continue;
         }
-        let opens = if ch == b'/' || ch == b'*' {
-            can_open(run, at)
-        } else if ch == b'{' && mark.is_some() {
+        let opens = if grammar::BARE.has(ch) {
+            run.can_open(at, ch)
+        } else if ch == byte::LBRACE && mark.is_some() {
             // Every brace before the mark is a potential opener, one after a brace included.
             true
         } else {
@@ -481,29 +461,24 @@ fn mark_offsets(key: &str, run: &Run<'_>) -> Vec<usize> {
 
 /// C2-I-047, C2-I-049: a delimiter whose neighbors let it open, by the
 /// characters written around it.
-fn can_open(run: &Run<'_>, at: usize) -> bool {
-    let value = run.text.as_str();
-    let Some(&byte) = value.as_bytes().get(at) else {
-        return false;
-    };
-    let ch = char::from(byte);
-    let side = |edge: Edge| match edge {
-        Edge::Line => None,
-        Edge::Markup => Some('!'),
-        Edge::Backslash => Some('\\'),
-        Edge::Space => Some(' '),
-    };
-    let before = value
-        .get(..at)
-        .and_then(|r| r.chars().next_back())
-        .or_else(|| side(run.before));
-    let after = value
-        .get(at + 1..)
-        .and_then(|r| r.chars().next())
-        .or_else(|| side(run.after));
-    if before == Some(ch) || after == Some(ch) {
-        return false;
+impl Run<'_> {
+    fn can_open(&self, at: usize, byte: u8) -> bool {
+        let value = self.text.as_str();
+        let ch = char::from(byte);
+        let side = |edge: Edge| match edge {
+            Edge::Line => None,
+            Edge::Markup => Some('!'),
+            Edge::Backslash => Some('\\'),
+            Edge::Space => Some(' '),
+        };
+        let before = value
+            .get(..at)
+            .and_then(|r| r.chars().next_back())
+            .or_else(|| side(self.before));
+        let after = value
+            .get(at + 1..)
+            .and_then(|r| r.chars().next())
+            .or_else(|| side(self.after));
+        before != Some(ch) && after != Some(ch) && grammar::can_open(before, after)
     }
-    !before.is_some_and(crate::chars::is_word)
-        && after.is_some_and(|c| !matches!(c, ' ' | '\t' | '\n' | '\u{a0}'))
 }

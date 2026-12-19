@@ -12,6 +12,7 @@ use super::{
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
+use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 
 #[derive(Default)]
@@ -131,7 +132,9 @@ pub(super) fn closed_early<'t>(
 
 pub(super) fn is_brace_line(node: Option<V<'_>>) -> bool {
     node.is_some_and(|n| {
-        kind(n) == NodeKind::Text && text(n).starts_with('{') && text(n).ends_with('}')
+        kind(n) == NodeKind::Text
+            && text(n).starts_with(ch::LBRACE)
+            && text(n).ends_with(ch::RBRACE)
     })
 }
 
@@ -442,16 +445,17 @@ fn escape_reading_brace<'t>(w: &Writer<'t>, c: &mut Check<'t>, owner: N<'t>) -> 
         return false;
     };
     let b = text(t).as_bytes();
-    let brace = b.iter().rposition(|&x| x == b'{');
-    let Some(at) = brace.filter(|&at| b.get(at + 1).is_some_and(|m| b"*/_~=^,+-".contains(m)))
+    let brace = b.iter().rposition(|&x| x == byte::LBRACE);
+    let Some(at) = brace.filter(|&at| b.get(at + 1).is_some_and(|&m| grammar::is_braced_mark(m)))
     else {
         return false;
     };
     // C2-I-049: a trailing text delimiter joins the bare closer into a run.
     // Repair that delimiter directly. The brace did not consume the closer.
     let at = match closing_mark(kind(owner)) {
-        Some(mark @ (b'/' | b'*'))
-            if b.get(at + 1..) == Some(&[mark])
+        Some(mark)
+            if grammar::BARE.has(mark)
+                && b.get(at + 1..) == Some(&[mark])
                 && w.form(owner) == 0
                 && !w.braced_anyway.contains(&id(owner)) =>
         {
@@ -471,7 +475,7 @@ fn escape_reading_brace<'t>(w: &Writer<'t>, c: &mut Check<'t>, owner: N<'t>) -> 
 /// C2-W-125 case one, C2-W-088: the brace ending the content of `owner` reads with its closing mark as a braced
 /// opener, so `owner` reads on. That repairs the tree's own node and gives no kind.
 pub(super) fn reads_into_closer(owner: V<'_>, n: V<'_>, at: usize) -> bool {
-    text(n).as_bytes().get(at) == Some(&b'{')
+    text(n).as_bytes().get(at) == Some(&byte::LBRACE)
         && at + 1 == text(n).len()
         && last_text(Some(owner)).is_some_and(|t| id(t) == id(n))
         && closing_mark(kind(owner)).is_some_and(|m| m != b']')

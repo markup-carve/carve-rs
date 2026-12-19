@@ -8,6 +8,7 @@ use super::{Check, closing_mark, is_escaped};
 use crate::ast::NodeKind;
 use crate::view::Arr;
 use crate::view::V;
+use crate::write::grammar::{self, byte};
 use std::collections::{HashMap, HashSet};
 
 /// Behind an escaped braced closer `m}`, later direct text children of that node can end it early in turn.
@@ -44,8 +45,8 @@ impl<'c, 't, 'p> CloserWalk<'c, 't, 'p> {
         let mut starts: HashMap<(usize, u8), Vec<usize>> = HashMap::new();
         for &(node, at) in &failed.escapes {
             let bytes = text(node).as_bytes();
-            if let Some(&mark) = bytes.get(at).filter(|m| is_braced_mark(**m))
-                && bytes.get(at + 1) == Some(&b'}')
+            if let Some(&mark) = bytes.get(at).filter(|m| grammar::is_braced_mark(**m))
+                && bytes.get(at + 1) == Some(&byte::RBRACE)
             {
                 starts.entry((id(node), mark)).or_default().push(at);
             }
@@ -65,7 +66,7 @@ impl<'c, 't, 'p> CloserWalk<'c, 't, 'p> {
     fn owned(&mut self, group: Arr<'t>) {
         let mut pending: Vec<_> = group.iter().collect();
         while let Some(owner) = pending.pop() {
-            let mark = closing_mark(kind(owner)).filter(|&m| is_braced_mark(m));
+            let mark = closing_mark(kind(owner)).filter(|&m| grammar::is_braced_mark(m));
             let mut children = Vec::new();
             for_each_slot(owner, true, &mut |slot, _, _| children.extend(slot.iter()));
             let mut active = false;
@@ -105,10 +106,10 @@ impl<'c, 't, 'p> CloserWalk<'c, 't, 'p> {
                 continue;
             }
             let bytes = text(node).as_bytes();
-            let Some(&mark) = bytes.get(at).filter(|m| is_braced_mark(**m)) else {
+            let Some(&mark) = bytes.get(at).filter(|m| grammar::is_braced_mark(**m)) else {
                 continue;
             };
-            if bytes.get(at + 1) != Some(&b'}') {
+            if bytes.get(at + 1) != Some(&byte::RBRACE) {
                 continue;
             }
             let slot = *by_text.entry((id(node), mark)).or_insert_with(|| {
@@ -123,11 +124,6 @@ impl<'c, 't, 'p> CloserWalk<'c, 't, 'p> {
             chain.walk(&mut self.openers, &mut self.locator, &mut self.later, false);
         }
     }
-}
-
-/// The marks of the braced inline nodes, whose closer is `m}`.
-fn is_braced_mark(mark: u8) -> bool {
-    b"/*_~=^,+-".contains(&mark)
 }
 
 /// The chains of one mark in one text node: each from an escaped closer up to the first `{m` that opens a node.
@@ -188,14 +184,14 @@ impl<'c, 't> Chain<'c, 't> {
         let mut k = from;
         while k + 1 < b.len() {
             let pair = (b.get(k).copied(), b.get(k + 1).copied());
-            if pair == (Some(b'{'), Some(mark)) && !self.escaped(k) {
+            if pair == (Some(byte::LBRACE), Some(mark)) && !self.escaped(k) {
                 if self.opens(k, openers, locator) {
                     return k;
                 }
                 // C2-I-061: a closer glued to an opener that forms nothing is text.
-                let glued = b.get(k + 2) == Some(&mark) && b.get(k + 3) == Some(&b'}');
+                let glued = b.get(k + 2) == Some(&mark) && b.get(k + 3) == Some(&byte::RBRACE);
                 k += if glued && !self.escaped(k + 2) { 4 } else { 2 };
-            } else if pair == (Some(mark), Some(b'}')) {
+            } else if pair == (Some(mark), Some(byte::RBRACE)) {
                 if !self.escaped(k) {
                     later.push((self.node, k));
                 }
@@ -250,11 +246,11 @@ fn spell<'t>(
         while slashes.get(before).is_some_and(|&s| s <= k) {
             before += 1;
         }
-        if b.get(k) != Some(&b'{') || b.get(k + 1) != Some(&mark) {
+        if b.get(k) != Some(&byte::LBRACE) || b.get(k + 1) != Some(&mark) {
             continue;
         }
         let byte = start + k + before;
-        if source.get(byte) == Some(&b'{') && source.get(byte + 1) == Some(&mark) {
+        if source.get(byte) == Some(&byte::LBRACE) && source.get(byte + 1) == Some(&mark) {
             spelled.insert(k, byte);
         }
     }

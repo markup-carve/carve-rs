@@ -6,6 +6,7 @@ use crate::ast::NodeKind;
 use crate::chars::fold_label;
 use crate::options::HeadingIds;
 use crate::view::V;
+use crate::write::grammar::ch;
 use crate::write::node::kind;
 use std::collections::{HashMap, HashSet};
 use unicode_normalization::UnicodeNormalization;
@@ -29,7 +30,7 @@ fn first_definitions(doc: N<'_>) -> Targets {
 
 /// A simple source has no authored IDs or nested headings, so its current slugs suffice.
 fn simple_headings(doc: N<'_>, source: &str, w: &Writer<'_>) -> Option<Headings> {
-    if source.contains('{') || !w.sp.losses.is_empty() {
+    if source.contains(ch::LBRACE) || !w.sp.losses.is_empty() {
         return None;
     }
     let mut found = Headings::new();

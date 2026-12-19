@@ -9,6 +9,7 @@ use super::state::Writer;
 use super::{blocks, check, counter, extension, group_source, kinds, node};
 use crate::hash::AddrMap;
 use crate::view::{Arr, V};
+use crate::write::grammar::{self, byte, ch};
 use std::collections::HashSet;
 
 #[derive(Clone, Copy)]
@@ -298,7 +299,7 @@ pub(super) fn escape_kinds<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, group: Arr
             continue;
         }
         bracket_reported |= key == "[";
-        let star = key == "*" && !blocks.has_reference(block);
+        let star = key.starts_with(ch::STRONG) && key.len() == 1 && !blocks.has_reference(block);
         for (n, offset) in blocks.openers(block, &key) {
             w.reported_openers.insert((id(n), offset));
             if star {
@@ -317,11 +318,7 @@ pub(super) fn reported_comment_openers<'t>(
     reported
         .iter()
         .filter_map(|(node, at)| {
-            let mark = match blocks.key(*node, *at, false)?.as_str() {
-                "{#" => b'#',
-                "{%" => b'%',
-                _ => return None,
-            };
+            let mark = grammar::comment_mark(&blocks.key(*node, *at, false)?)?;
             Some((blocks.block_of(*node)?, mark))
         })
         .collect()
@@ -335,8 +332,8 @@ pub(super) fn reported_comment_closer(
 ) -> bool {
     let value = text(node).as_bytes();
     value.get(at).is_some_and(|&mark| {
-        matches!(mark, b'#' | b'%')
-            && value.get(at + 1) == Some(&b'}')
+        grammar::COMMENT_MARKS.has(mark)
+            && value.get(at + 1) == Some(&byte::RBRACE)
             && openers.contains(&(block, mark))
     })
 }

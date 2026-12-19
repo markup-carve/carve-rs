@@ -5,6 +5,7 @@ use super::{
     drop_case_eight_carets, escape_comment_text, escape_kinds, id, mark_reported_line_kinds,
     repair_before_siblings, repair_bracket_content, text,
 };
+use crate::write::grammar::{self, byte};
 
 impl<'t> StageB<'_, 't, '_> {
     pub(super) fn prepare(&mut self, bare: &mut Check<'t>) -> Choices<'t> {
@@ -48,7 +49,7 @@ impl<'t> StageB<'_, 't, '_> {
             .copied()
             .filter(|(node, at)| {
                 self.w.authored.is_none()
-                    && text(*node).as_bytes().get(*at) == Some(&b'{')
+                    && text(*node).as_bytes().get(*at) == Some(&byte::LBRACE)
                     && !before_kinds.contains(&(id(*node), *at))
             })
             .collect();
@@ -59,7 +60,10 @@ impl<'t> StageB<'_, 't, '_> {
             .map(|(node, at)| (id(*node), *at))
             .collect();
         choices.direct.retain(|(node, at)| {
-            !matches!(text(*node).as_bytes().get(*at).copied(), Some(b'#' | b'%'))
+            !text(*node)
+                .as_bytes()
+                .get(*at)
+                .is_some_and(|&m| grammar::COMMENT_MARKS.has(m))
                 || active.contains(&(id(*node), *at))
         });
         repair_bracket_content(self.w, bare, self.group);

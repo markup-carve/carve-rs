@@ -15,6 +15,7 @@ use super::{
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
+use crate::write::grammar::ch;
 use crate::write::node::kind;
 
 /// C2-A-175: a lost ruby or small caps, which the writer writes as its content.
@@ -434,7 +435,9 @@ fn escape_attribute_lines<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a
             return 0;
         };
         let written = write_inlines(w, nodes.get(start..at).unwrap_or_default(), c.flags);
-        if !text(first).starts_with('{') || !attribute_line(written.trim_end_matches([' ', '\t'])) {
+        if !text(first).starts_with(ch::LBRACE)
+            || !attribute_line(written.trim_end_matches([' ', '\t']))
+        {
             return 0;
         }
         if at == start + 1 && !reported {

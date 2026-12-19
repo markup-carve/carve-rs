@@ -8,6 +8,7 @@ use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
 use crate::inline::{Label, label};
 use crate::view::{Arr, V};
+use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 use std::collections::BTreeMap;
 
@@ -282,17 +283,16 @@ fn node_facts(
 /// `quotes` enclosing `>` quotes rather than from the column of the span's start.
 fn opener_at(node: V<'_>, src: &str, quotes: usize) -> Option<usize> {
     let (start, end) = span(node)?;
-    let b = src.as_bytes();
-    let skip = |mut at: usize, set: &[u8]| {
-        while b.get(at).is_some_and(|c| set.contains(c)) {
+    let skip = |mut at: usize| {
+        while matches!(src.as_bytes().get(at), Some(b' ' | b'\t')) {
             at += 1;
         }
         at
     };
-    let mut at = skip(start, b" \t");
+    let mut at = skip(start);
     loop {
         let rest = src.get(at..)?;
-        let attribute = rest.starts_with('{') && !rest.starts_with("{{");
+        let attribute = rest.starts_with(ch::LBRACE) && !rest.starts_with(grammar::INCLUDE_OPEN);
         if !attribute && !rest.starts_with("%%") {
             return (at < end.max(start + 1)).then_some(at);
         }
@@ -301,13 +301,13 @@ fn opener_at(node: V<'_>, src: &str, quotes: usize) -> Option<usize> {
             return None;
         }
         for _ in 0..quotes {
-            at = skip(at, b" \t");
-            if b.get(at) != Some(&b'>') {
+            at = skip(at);
+            if src.as_bytes().get(at) != Some(&b'>') {
                 break;
             }
             at += 1;
         }
-        at = skip(at, b" \t");
+        at = skip(at);
     }
 }
 
@@ -428,8 +428,8 @@ fn content_fragment(fragment: &str, header: bool, attributed: bool) -> &str {
     } else {
         fragment
     };
-    let t = if attributed && t.starts_with('{') {
-        t.find('}').and_then(|p| t.get(p + 1..)).unwrap_or(t)
+    let t = if attributed && t.starts_with(ch::LBRACE) {
+        t.split_once(ch::RBRACE).map_or(t, |(_, rest)| rest)
     } else {
         t
     };
@@ -450,7 +450,7 @@ fn table_source_line(line: &str, column: usize, first: bool) -> &str {
     let at = line.find(['|', '+']);
     let Some(at) = at else { return "" };
     let prefix = line.get(..at).unwrap_or("");
-    if prefix.contains("%%") || prefix.contains('{') {
+    if prefix.contains("%%") || prefix.contains(ch::LBRACE) {
         return "";
     }
     line.get(at..).unwrap_or("").trim_end_matches('\r')
@@ -718,7 +718,7 @@ fn option_spelling(node: V<'_>, src: &str, quotes: usize) -> Option<BTreeMap<Str
             _ => {
                 v + b.get(v..).map_or(0, |r| {
                     r.iter()
-                        .take_while(|x| !matches!(x, b'@' | b'}' | b' ' | b'\t'))
+                        .take_while(|x| !matches!(**x, b'@' | byte::RBRACE | b' ' | b'\t'))
                         .count()
                 })
             }

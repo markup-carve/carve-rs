@@ -4,6 +4,7 @@ use super::{GroupReads, Writer, children, node};
 use crate::ast::NodeKind;
 use crate::inline::{CounterPair, counter_pairs};
 use crate::view::{Arr, V};
+use crate::write::grammar::ch;
 
 #[cfg(test)]
 thread_local! {
@@ -105,7 +106,7 @@ fn simple_authored(source: &str) -> bool {
         && !source.ends_with("\n\n")
         // Braced inline forms have their own C2-W-069 canonical choice. A
         // readback alone cannot certify their authored spelling as canonical.
-        && !source.contains('{')
+        && !source.contains(ch::LBRACE)
         && !source.bytes().any(|b| matches!(b, b'\\' | b'\r' | b'\t'))
         && !source.as_bytes().windows(2).any(|pair| pair == b" \n")
 }

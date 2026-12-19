@@ -10,6 +10,7 @@ use super::{
 };
 use crate::ast::NodeKind;
 use crate::view::V;
+use crate::write::grammar::{self, byte, ch};
 use crate::write::node::{has, kind};
 use std::collections::{HashMap, HashSet};
 
@@ -61,8 +62,8 @@ impl<'t> Repair<'_, 't> {
             .and_then(|at| self.nodes.get(at))
             .and_then(|node| last_text(Some(*node)));
         let after = text_at(self.nodes, self.index + 1);
-        let reads_past =
-            after.is_some_and(|next| !text(next).starts_with('}') && reads_on(self.node, next));
+        let reads_past = after
+            .is_some_and(|next| !text(next).starts_with(ch::RBRACE) && reads_on(self.node, next));
         if !reads_past
             && (self.brace_in_text_run()
                 || (matches!(kind(self.node), NodeKind::Tag | NodeKind::Mention)
@@ -94,7 +95,7 @@ impl<'t> Repair<'_, 't> {
             .index
             .checked_sub(1)
             .and_then(|at| text_at(self.nodes, at))
-            .is_some_and(|before| text(before).ends_with('{'));
+            .is_some_and(|before| text(before).ends_with(ch::LBRACE));
         let across = kind(self.node) != NodeKind::Text && parsed.text_or_breaks();
         // Past another node, a brace this round already escaped reads on into this one too: one overlapping
         // stretch, which needs no row of its own across line breaks either (carve-js#6468).
@@ -116,7 +117,7 @@ impl<'t> Repair<'_, 't> {
             }
             if kind(node) != NodeKind::Text {
                 crossed = true;
-            } else if let Some(brace) = text(node).rfind('{') {
+            } else if let Some(brace) = text(node).rfind(ch::LBRACE) {
                 return crossed && is_escaped(self.w, self.check, node, brace);
             }
         }
@@ -136,7 +137,7 @@ impl<'t> Repair<'_, 't> {
                 crossed = true;
                 continue;
             }
-            let Some(brace) = text(node).rfind('{') else {
+            let Some(brace) = text(node).rfind(ch::LBRACE) else {
                 continue;
             };
             if crossed {
@@ -155,7 +156,7 @@ impl<'t> Repair<'_, 't> {
     /// Row one across the lines of the leaf block, before any later repair row places a backslash.
     fn brace_across_breaks(&mut self) -> bool {
         let reads_past = text_at(self.nodes, self.index + 1)
-            .is_some_and(|next| !text(next).starts_with('}') && reads_on(self.node, next));
+            .is_some_and(|next| !text(next).starts_with(ch::RBRACE) && reads_on(self.node, next));
         if reads_past
             || kind(self.node) == NodeKind::Text
             || !self.parsed_on_lines().text_or_breaks()
@@ -223,8 +224,8 @@ impl<'t> Repair<'_, 't> {
             return false;
         };
         let value = text(before);
-        value.ends_with('{')
-            && (self.parsed_on_lines().text_only() || value.ends_with("{{"))
+        value.ends_with(ch::LBRACE)
+            && (self.parsed_on_lines().text_only() || value.ends_with(grammar::INCLUDE_OPEN))
             && escape_at(self.w, self.check, before, value.len() - 1)
     }
 
@@ -246,7 +247,7 @@ impl<'t> Repair<'_, 't> {
             self.nodes.get(self.index..).unwrap_or_default(),
             self.check.flags,
         );
-        written.starts_with('{')
+        written.starts_with(ch::LBRACE)
             && crate::attr::parse_block(&written, 0).is_some()
             && escape_at(self.w, self.check, first, equals + 1)
     }
@@ -258,11 +259,11 @@ impl<'t> Repair<'_, 't> {
         let Some(last) = last_text(Some(self.node)) else {
             return false;
         };
-        if closing_mark(kind(self.node)).is_none() || !text(next).starts_with('}') {
+        if closing_mark(kind(self.node)).is_none() || !text(next).starts_with(ch::RBRACE) {
             return false;
         }
         let value = text(last);
-        value.rfind('{').is_some_and(|brace| {
+        value.rfind(ch::LBRACE).is_some_and(|brace| {
             value
                 .get(brace + 1..)
                 .is_some_and(|tail| tail.contains('='))
@@ -292,7 +293,7 @@ impl<'t> Repair<'_, 't> {
         let rescue = self.check.round == RoundKind::KindRescue;
         for node in texts_below(self.node).into_iter().rev() {
             let value = text(node);
-            for (at, _) in value.match_indices('{').rev() {
+            for (at, _) in value.match_indices(ch::LBRACE).rev() {
                 if (rescue || brace_opens(value, at)) && escape_at(self.w, self.check, node, at) {
                     if !rescue {
                         self.check.bare_rows.insert((id(node), at));
@@ -316,11 +317,11 @@ impl<'t> Repair<'_, 't> {
         let value = text(last).as_bytes();
         let closer = closing_mark(kind(node));
         for at in (0..value.len()).rev() {
-            if value.get(at) != Some(&b'{') {
+            if value.get(at) != Some(&byte::LBRACE) {
                 continue;
             }
             let next = value.get(at + 1).copied().or(closer);
-            if next.is_some_and(|byte| crate::tables::BRACED_MARKS.as_bytes().contains(&byte))
+            if next.is_some_and(grammar::is_braced_mark)
                 && !is_escaped(self.w, self.check, last, at)
             {
                 return escape_at(self.w, self.check, last, at);
@@ -598,23 +599,23 @@ fn brace_opens(value: &str, at: usize) -> bool {
     let Some(&next) = rest.first() else {
         return false;
     };
-    if crate::tables::BRACED_MARKS.as_bytes().contains(&next) {
+    if grammar::is_braced_mark(next) {
         return true;
     }
-    if next == b'.' || next == b'#' {
+    if matches!(next, byte::CLASS | byte::ID) {
         return value[at + 2..]
             .chars()
             .next()
-            .is_some_and(|c| !c.is_whitespace() && c != '{' && c != '}');
+            .is_some_and(|c| !c.is_whitespace() && c != ch::LBRACE && c != ch::RBRACE);
     }
-    if !(next.is_ascii_alphabetic() || next == b'_') {
+    if !grammar::KEY_START.has(next) {
         return false;
     }
     let key = rest
         .iter()
         .position(|&b| !(b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'.' | b'-')))
         .unwrap_or(rest.len());
-    rest.get(key) == Some(&b'=')
+    rest.get(key) == Some(&byte::ASSIGN)
 }
 
 /// The last text below each node of one walk, found once per chain of last children (carve-rs#5718: a lookup per
