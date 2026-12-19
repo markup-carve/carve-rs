@@ -174,7 +174,7 @@ impl Grammar {
         self.character("TICK", s(code, "opener_run"));
         self.character("ANGLE", s(atom("autolink"), "opener"));
         self.character("LPAREN", s(atom("link_tail"), "opener"));
-        self.character("RPAREN", s(atom("link_tail"), "closer"));
+        self.byte("RPAREN", s(atom("link_tail"), "closer"));
         self.byte("ESCAPE", s(atom("backslash_escape"), "opener"));
         self.character("MATH", s(atom("math_inline"), "prefix"));
         let literal = char::from(ascii(s(atom("literal_text_span"), "prefix")));
