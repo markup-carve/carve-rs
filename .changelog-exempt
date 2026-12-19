@@ -133,3 +133,4 @@
 5985: spec pin to the published carve 0.2.2 tag; regenerated spec data, no consumer-visible change.
 6026: release-prep bookkeeping for 0.2.3; its version, metadata and changelog changes are the release itself, not a separate consumer change.
 6044: changelog-only catch-up after #6026, with no separate consumer change.
+6052: changelog-only catch-up for the merges after #6044, with no separate consumer change.
