@@ -2,6 +2,7 @@
 //! uses in structural order. The second splices in their completed copies and
 //! never descends into them. Only the explicit stack spans multiple definitions.
 use super::{Carrier, Entry, Node, Origin, Pass, Pos, Value, ast, owned, wrapper_bytes};
+use crate::api::{OriginKind, RenderOrigin};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 #[derive(Default)]
@@ -21,6 +22,7 @@ struct Frame<'a> {
     wraps: bool,
     include: usize,
     outer_file: Option<String>,
+    origin: Option<RenderOrigin>,
 }
 
 impl<'a> Pass<'a, '_> {
@@ -29,14 +31,14 @@ impl<'a> Pass<'a, '_> {
             self.placed = done.origins;
             return done.nodes;
         }
-        let mut current = match self.begin(u) {
+        let mut current = match self.begin(u, None) {
             Ok(frame) => frame,
             Err(node) => return vec![node],
         };
         let mut parents = Vec::new();
         loop {
             if let Some(mut nested) = current.uses.next() {
-                match self.begin(&mut nested) {
+                match self.begin(&mut nested, current.origin.as_ref()) {
                     Ok(next) => parents.push(std::mem::replace(&mut current, next)),
                     Err(node) => current.completed.push_back(Placement {
                         nodes: vec![node],
@@ -57,7 +59,11 @@ impl<'a> Pass<'a, '_> {
         }
     }
 
-    fn begin(&mut self, u: &mut ast::SnippetUse<'a>) -> Result<Frame<'a>, Node<'a>> {
+    fn begin(
+        &mut self,
+        u: &mut ast::SnippetUse<'a>,
+        parent: Option<&RenderOrigin>,
+    ) -> Result<Frame<'a>, Node<'a>> {
         let pos = u.pos.take();
         let block = u.mode == ast::SnippetUseMode::Block;
         let index = self
@@ -86,9 +92,6 @@ impl<'a> Pass<'a, '_> {
         self.admitted += 1;
         self.stack.push(index);
         let outer_file = std::mem::replace(&mut self.file, file);
-        if self.settings.origins {
-            self.push_origin(u.name, pos);
-        }
         let mut nodes = self.arena.fill(nodes.into_iter());
         if self.keeps_origins() {
             self.side.kept.set_copy(nodes, def);
@@ -111,17 +114,13 @@ impl<'a> Pass<'a, '_> {
             wraps,
             include,
             outer_file,
+            origin: self.settings.origins.then(|| RenderOrigin {
+                kind: OriginKind::Snippet,
+                name: u.name.to_string(),
+                use_position: pos.as_ref().map(Pos::owned),
+                parent: parent.cloned().map(Box::new),
+            }),
         })
-    }
-
-    fn push_origin(&mut self, name: &str, pos: Option<Pos>) {
-        let mut origin = serde_json::json!({"kind":"snippet","name":name,"use":pos});
-        if let Some(parent) = self.origin.take()
-            && let Some(fields) = origin.as_object_mut()
-        {
-            fields.insert("parent".into(), parent);
-        }
-        self.origin = Some(origin);
     }
 
     pub(super) fn plan_node(&mut self, node: &mut Node<'a>) {
@@ -167,16 +166,13 @@ impl<'a> Pass<'a, '_> {
         for node in &placed {
             self.side.scope.insert(node.payload_addr(), frame.include);
         }
-        if let Some(mut origin) = self.origin.take() {
+        if let Some(origin) = frame.origin {
             for node in &placed {
                 self.side
                     .origins
                     .entry(node.payload_addr())
                     .or_insert_with(|| origin.clone());
             }
-            self.origin = origin
-                .as_object_mut()
-                .and_then(|fields| fields.remove("parent"));
         }
         placed
     }

@@ -60,7 +60,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         // C2-H-085 before C2-H-081: an unresolved reference writes its ordinary text, inside link text too.
         if let (None, Some(key)) = (href, &l.key) {
             out.push('[');
-            work.push(Step::Label(l, l.ref_form.map(ref_suffix), key));
+            work.push(Step::Label(l, l.ref_form, key));
             work.children(l.children);
             return;
         }
@@ -113,9 +113,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
             };
             out.push('[');
             let suffix = match form {
-                "c" => 1,
-                "s" => 2,
-                _ => 0,
+                "c" => LinkRefForm::Collapsed,
+                "s" => LinkRefForm::Shortcut,
+                _ => LinkRefForm::Full,
             };
             work.push(Step::Label(l, Some(suffix), key));
             work.children(l.children);
@@ -265,28 +265,20 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 }
 
-fn ref_suffix(f: LinkRefForm) -> u8 {
-    match f {
-        LinkRefForm::Full => 0,
-        LinkRefForm::Collapsed => 1,
-        LinkRefForm::Shortcut => 2,
-    }
-}
-
-fn image_suffix(f: ImageRefForm) -> u8 {
-    match f {
-        ImageRefForm::Full => 0,
-        ImageRefForm::Collapsed => 1,
-        ImageRefForm::Shortcut => 2,
+fn image_suffix(form: ImageRefForm) -> LinkRefForm {
+    match form {
+        ImageRefForm::Full => LinkRefForm::Full,
+        ImageRefForm::Collapsed => LinkRefForm::Collapsed,
+        ImageRefForm::Shortcut => LinkRefForm::Shortcut,
     }
 }
 
 /// `[key]` for the full form, `[]` for the collapsed one (C2-H-085).
-pub(super) fn push_label(out: &mut String, form: Option<u8>, key: &str) {
+pub(super) fn push_label(out: &mut String, form: Option<LinkRefForm>, key: &str) {
     match form {
-        Some(0) => esc::text(&format!("[{key}]"), out),
-        Some(1) => out.push_str("[]"),
-        _ => {}
+        Some(LinkRefForm::Full) => esc::text(&format!("[{key}]"), out),
+        Some(LinkRefForm::Collapsed) => out.push_str("[]"),
+        Some(LinkRefForm::Shortcut) | None => {}
     }
 }
 

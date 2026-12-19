@@ -48,7 +48,7 @@ pub(crate) struct Side {
     pub included_defs: crate::hash::AddrSet<usize>,
     pub budget: Option<Budget>,
     /// Provenance belongs only to a requested render view, never to the interchange tree.
-    pub origins: AddrMap<usize, Value>,
+    pub origins: AddrMap<usize, crate::api::RenderOrigin>,
     /// Where the items of each list the pass built stand in the authored tree (C2-A-173).
     pub kept: super::origin::Kept,
 }
@@ -230,7 +230,6 @@ struct Pass<'a, 'p> {
     findings: &'p mut Vec<Finding>,
     side: Side,
     file: Option<String>,
-    origin: Option<Value>,
     /// The origins of the nodes the last unwrapped copy placed.
     placed: Option<Vec<Origin>>,
 }
@@ -751,7 +750,6 @@ pub(crate) fn expand<'a>(
         findings,
         side: Side::default(),
         file: None,
-        origin: None,
         placed: None,
     };
     pass.walk_list(&mut doc.children);

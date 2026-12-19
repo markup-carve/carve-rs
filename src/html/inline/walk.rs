@@ -9,7 +9,7 @@ pub(super) enum Step<'r, 'a> {
     LeaveAbbr,
     Anchor(Option<Option<usize>>),
     Carrier(usize, String),
-    Label(&'r ast::Link<'a>, Option<u8>, &'r str),
+    Label(&'r ast::Link<'a>, Option<ast::LinkRefForm>, &'r str),
     Fallback(Option<&'r str>),
 }
 

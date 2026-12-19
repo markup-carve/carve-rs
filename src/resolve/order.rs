@@ -146,6 +146,7 @@ impl<'r, 'a> Order<'r, 'a> {
             in_marked_figure: false,
             note: 0,
             region: Region::Body,
+            block_depth: 0,
         };
         let mut walk = super::walk::Slots::new(&[], top);
         for c in doc.children.iter() {
@@ -180,6 +181,11 @@ impl<'r, 'a> Order<'r, 'a> {
 
     fn walk(&mut self, walk: &mut super::walk::Slots<'r, 'a, Ctx>, defs: &Defs<'r, 'a, '_>) {
         while let Some((n, ctx)) = walk.next() {
+            // The block renderer still bounds recursive containers. Inline
+            // wrappers below a rendered leaf consume no block depth.
+            if ctx.block_depth > super::WALK_CAP && !matches!(n, Node::Paragraph(_)) {
+                continue;
+            }
             self.gather(n, ctx.note);
             if ctx.region == Region::Columns || !self.visit(n, defs, ctx) {
                 continue;
@@ -210,6 +216,11 @@ impl<'r, 'a> Order<'r, 'a> {
                 Ctx {
                     panel: matches!(n, Node::FigureGroup(_)),
                     in_marked_figure: marked,
+                    block_depth: if crate::include::holds_blocks(n) {
+                        ctx.block_depth + 1
+                    } else {
+                        0
+                    },
                     region: if matches!(n, Node::SnippetDefinition(_)) {
                         Region::Definition
                     } else {
@@ -316,6 +327,7 @@ struct Ctx {
     in_marked_figure: bool,
     note: usize,
     region: Region,
+    block_depth: usize,
 }
 
 /// True when the caption of a figure, figure group or table holds a mark.

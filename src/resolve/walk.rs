@@ -155,3 +155,26 @@ pub(crate) fn every_node<'r, 'a>(
         walk.descend(n, ());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Node, order::Order};
+    use crate::resolve::WALK_CAP;
+
+    #[test]
+    fn a_block_skipped_by_the_renderer_cannot_number_a_note()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let arena = crate::Arena::new();
+        let mut doc = crate::parse_in("X^[deep]\n", &arena)?;
+        // Includes can put several files' block containers on a single path.
+        for _ in 0..WALK_CAP + 2 {
+            let quote = Node::BlockQuote(arena.alloc(crate::ast::BlockQuote {
+                children: doc.children,
+                ..Default::default()
+            }));
+            doc.children = arena.fill(std::iter::once(quote));
+        }
+        assert!(Order::build(&doc).notes.is_empty());
+        Ok(())
+    }
+}
