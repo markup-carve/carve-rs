@@ -95,7 +95,8 @@ pub(super) fn repair_brace_before_comment<'t>(
         let b = text(n).as_bytes();
         for brace in (0..b.len().saturating_sub(1)).rev() {
             if b.get(brace) == Some(&byte::LBRACE)
-                && b.get(brace + 1).is_some_and(|x| b"*/-=".contains(x))
+                && b.get(brace + 1)
+                    .is_some_and(|x| grammar::COMMENT_RESCUE.has(*x))
                 && escape_at(w, c, n, brace)
             {
                 return;

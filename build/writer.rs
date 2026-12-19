@@ -4,6 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
+#[path = "writer_positions.rs"]
+mod positions;
+
 pub(super) fn generate(dir: &Path) -> String {
     let mut grammar = Grammar::default();
     grammar.delimiters(dir);
@@ -17,6 +20,7 @@ pub(super) fn generate(dir: &Path) -> String {
     grammar.lines(dir);
     grammar.ordered(dir);
     grammar.hyphens(dir);
+    grammar.positions(dir);
     grammar.finish()
 }
 
@@ -214,6 +218,8 @@ impl Grammar {
         let inline = s(role("inline_footnote"), "opener");
         let caret = inline.strip_suffix(open).expect("inline note prefix");
         assert_eq!(reference.strip_prefix(open), Some(caret));
+        self.literal("ADJACENT_BRACKETS", &format!("{}{open}", s(note, "closer")));
+        self.literal("FOREST_LEAF", &format!("{open} "));
         self.character("LBRACKET", open);
         self.character("RBRACKET", s(note, "closer"));
         self.character("CARET", caret);
@@ -499,6 +505,11 @@ impl Grammar {
         assert_eq!(
             offset,
             u64::try_from(prefix.len() - 1).expect("last hyphen")
+        );
+        let attributes = load(dir, "attribute-block.json");
+        self.literal(
+            "BRACED_DASH",
+            &format!("{}{mark}", s(&attributes["block"], "opener")),
         );
         self.character("HYPHEN", mark);
         self.literal("HYPHEN_RUN", prefix);

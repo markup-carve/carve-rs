@@ -564,7 +564,7 @@ fn link_definition(w: &mut Writer<'_>, node: V<'_>, prefix: &str) {
     };
     let key = s(node, "key").unwrap_or("");
     // C2-I-078: a label that starts with a caret opens a footnote definition; the space folds away.
-    let lead = if key.starts_with(ch::CARET) { " " } else { "" };
+    let lead = grammar::label_padding(key, &grammar::DEFINITION_PADDING);
     let label = label_text(key);
     emit(w, prefix, &format!("[{lead}{label}]:{gap}{href}{title}"));
 }

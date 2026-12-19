@@ -43,7 +43,7 @@ fn escape_label_backticks<'t>(w: &mut Writer<'t>, nodes: &[N<'t>]) {
         if kind(node) != NodeKind::Text
             || !nodes
                 .get(at + 1)
-                .is_some_and(|next| matches!(kind(*next), NodeKind::Code | NodeKind::RawInline))
+                .is_some_and(|next| grammar::starts_code_run(kind(*next)))
         {
             continue;
         }

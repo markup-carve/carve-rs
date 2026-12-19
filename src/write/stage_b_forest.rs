@@ -3,6 +3,7 @@
 use crate::ast::NodeKind;
 use crate::ast::{Attrs, Node};
 use crate::view::{Arr, JsonTree, V};
+use crate::write::grammar;
 use crate::write::node::kind;
 use std::collections::HashSet;
 
@@ -68,7 +69,7 @@ fn imported_bracket_texts(group: Arr<'_>) -> Vec<V<'_>> {
             NodeKind::Text
                 if inside
                     && allowed_fields(node, &["type", "value", "pos"])
-                    && node.get("value").and_then(V::as_str) == Some("[ ") =>
+                    && node.get("value").and_then(V::as_str) == Some(grammar::FOREST_LEAF) =>
             {
                 texts.push(node);
             }
@@ -111,16 +112,7 @@ fn safe_imported_attrs(attrs: V<'_>) -> bool {
         ) else {
             return false;
         };
-        items.len() == 2
-            && super::super::attrs::is_key(key)
-            && key
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-            && !matches!(key, "id" | "class" | "lang" | "dir")
-            && keys.insert(key)
-            && value
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'\n'))
+        items.len() == 2 && safe_pair(key, value) && keys.insert(key)
     })
 }
 
@@ -145,7 +137,7 @@ fn plain_span(span: &crate::ast::Span<'_>) -> bool {
 }
 
 fn plain_text(value: &crate::ast::Text<'_>) -> bool {
-    value.value == "[ "
+    value.value == grammar::FOREST_LEAF
         && value.attrs.is_none()
         && value.data.is_none()
         && value.dir.is_none()
@@ -160,14 +152,14 @@ fn safe_attrs(attrs: &Attrs<'_>) -> bool {
     }
     let mut keys = HashSet::new();
     attrs.key_values.iter().all(|&(key, value)| {
-        super::super::attrs::is_key(key)
-            && key
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-            && !matches!(key, "id" | "class" | "lang" | "dir")
-            && keys.insert(key)
-            && value
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b' ')
+        // The typed fast path has always required single-line values.
+        !value.contains('\n') && safe_pair(key, value) && keys.insert(key)
     })
+}
+
+fn safe_pair(key: &str, value: &str) -> bool {
+    super::super::attrs::is_key(key)
+        && key.bytes().all(|b| grammar::FOREST_KEY.has(b))
+        && !grammar::excluded_forest_key(key)
+        && value.bytes().all(|b| grammar::FOREST_VALUE.has(b))
 }

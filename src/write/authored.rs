@@ -352,7 +352,7 @@ fn after_last_quote_marker(leading: &str, quotes: usize) -> &str {
         return leading;
     };
     let rest = &leading[at + 1..];
-    rest.strip_prefix([' ', '\t']).unwrap_or(rest)
+    grammar::after_quote(rest)
 }
 
 /// C2-W-022, C2-W-024, C2-W-059: `trim_line_edges`, except that a line inside a multiline braced comment drops only
@@ -559,7 +559,7 @@ fn without_quote_markers(line: &str, depth: usize) -> &str {
         let Some(after) = rest.trim_start_matches([' ', '\t']).strip_prefix(ch::QUOTE) else {
             break;
         };
-        rest = after.strip_prefix([' ', '\t']).unwrap_or(after);
+        rest = grammar::after_quote(after);
     }
     rest
 }

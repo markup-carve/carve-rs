@@ -134,9 +134,9 @@ pub(super) fn text_can_cross(
             continue;
         }
         match b {
-            byte::TICK | byte::ANGLE | byte::LBRACE | byte::MATH | byte::EXTENSION => return true,
             byte::LBRACKET => *brackets += 1,
             byte::RBRACKET if *brackets > 0 => *brackets -= 1,
+            _ if grammar::CROSSING.has(b) => return true,
             _ => {}
         }
     }
@@ -176,17 +176,6 @@ pub(super) fn can_cross_link_closer(w: &Writer<'_>, kids: Arr<'_>, flags: u32) -
     brackets != 0
 }
 
-pub(super) fn opens_across(value: &str) -> bool {
-    value.contains([
-        ch::LBRACKET,
-        ch::TICK,
-        ch::ANGLE,
-        ch::LBRACE,
-        ch::MATH,
-        ch::EXTENSION,
-    ])
-}
-
 pub(super) fn escape_across_closer<'t>(
     w: &mut Writer<'t>,
     c: &mut Check<'t>,
@@ -198,7 +187,9 @@ pub(super) fn escape_across_closer<'t>(
     let bracketed =
         matches!(kind(e), NodeKind::Span | NodeKind::InlineFootnote) && has(e, "children");
     if !(is_paired_mark(e) || bracketed)
-        || !written_texts_below(e).iter().any(|t| opens_across(text(t)))
+        || !written_texts_below(e)
+            .iter()
+            .any(|t| grammar::CROSSING.find(text(t).as_bytes()).is_some())
     {
         return false;
     }
@@ -321,8 +312,8 @@ pub(super) fn opener_shift(a: V<'_>) -> usize {
         NodeKind::Math => grammar::MATH_INLINE_OFFSET,
         NodeKind::SmartPunctuation => {
             let source = s(a, "source").unwrap_or("");
-            if source.starts_with("{-") {
-                2
+            if source.starts_with(grammar::BRACED_DASH) {
+                grammar::BRACED_DASH_OFFSET
             } else if source.starts_with(ch::HYPHEN) {
                 grammar::HYPHEN_OFFSET
             } else {
@@ -344,15 +335,9 @@ pub(super) fn opener_byte(a: V<'_>) -> Option<u8> {
 }
 
 pub(super) fn is_chain_opener(a: V<'_>) -> bool {
-    match kind(a) {
-        NodeKind::FootnoteRef => true,
-        // Escaping a reference opener changes its label, so another bracket
-        // in the same run need not open that reference (carve#6681).
-        NodeKind::Link | NodeKind::Image | NodeKind::Span | NodeKind::InlineFootnote => {
-            !has(a, "key")
-        }
-        _ => false,
-    }
+    // Footnote references always participate. Escaping a keyed link or
+    // image changes the label, so the next bracket may no longer open it.
+    kind(a) == NodeKind::FootnoteRef || (grammar::chain_opener(kind(a)) && !has(a, "key"))
 }
 
 pub(super) fn holds_closer(node: V<'_>) -> bool {
@@ -367,9 +352,6 @@ pub(super) fn holds_closer(node: V<'_>) -> bool {
         }
     })
 }
-
-pub(super) const SPAN_TYPES: &[NodeKind] =
-    &[NodeKind::Code, NodeKind::LiteralInline, NodeKind::Math];
 
 /// The text node and offset `at` bytes into the run of text nodes starting at `es[i]`.
 pub(super) fn run_offset<'t>(es: &[N<'t>], i: usize, mut at: usize) -> Option<(N<'t>, usize)> {
@@ -438,7 +420,7 @@ pub(super) fn escape_opener<'t>(
     if escape_at(w, c, e, shifted) {
         let opener = b.get(shifted).copied();
         if (opener == Some(byte::LBRACKET) && is_chain_opener(a))
-            || (opener == Some(byte::TICK) && SPAN_TYPES.contains(&kind(a)))
+            || (opener == Some(byte::TICK) && grammar::ends_code_run(kind(a)))
         {
             c.chains.push((
                 e,
@@ -450,7 +432,7 @@ pub(super) fn escape_opener<'t>(
                 },
             ));
         }
-    } else if !escape_at(w, c, e, start) {
+    } else if !escape_at(w, c, e, start + grammar::prefix_offset(a)) {
         lose_value(c, e, start);
     }
 }

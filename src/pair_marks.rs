@@ -125,13 +125,6 @@ pub(crate) fn pairs(text: &str, mark: &str, id: &str) -> Vec<(usize, usize)> {
     }
     ranges
 }
-pub(crate) const RULES: [(&str, &str); 5] = [
-    ("_", "deprecated-bare-underline"),
-    ("~", "deprecated-bare-strike"),
-    ("=", "deprecated-bare-highlight"),
-    ("~~", "markdown-strikethrough-double-tilde"),
-    ("**", "markdown-strong-double-star"),
-];
 
 #[cfg(test)]
 mod tests {

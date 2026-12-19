@@ -547,11 +547,8 @@ fn reference_label(node: V<'_>, key: &str, pipes: bool) -> String {
         key.to_string()
     };
     // C2-I-078: a label that starts with a caret or an at-sign is no reference label.
-    if key.starts_with(ch::CARET) || key.starts_with('@') {
-        format!("[ {}]", label_text(&label))
-    } else {
-        format!("[{}]", label_text(&label))
-    }
+    let lead = grammar::label_padding(key, &grammar::REFERENCE_PADDING);
+    format!("[{lead}{}]", label_text(&label))
 }
 
 /// C2-W-117: a title with a line break has no spelling; the tail writes its breaks as spaces.
@@ -642,8 +639,7 @@ fn trim_line_ends(raw: &str) -> String {
 
 /// C2-I-079: a collapsed or shortcut reference whose key, its content, starts with a caret.
 pub fn key_is_content(node: V<'_>) -> bool {
-    matches!(s(node, "refForm"), Some("collapsed" | "shortcut"))
-        && s(node, "key").is_some_and(|k| k.starts_with(ch::CARET))
+    grammar::content_label(node) && s(node, "key").is_some_and(|k| k.starts_with(ch::CARET))
 }
 
 /// Whether the text of the link `node` is a caret that reads as no footnote key bare: the caret alone or before a
@@ -1237,7 +1233,7 @@ fn alt_fence_line(alt: &str, start: usize, line: &str) -> bool {
 fn image_alt(w: &mut Writer<'_>, node: V<'_>) -> String {
     let alt = s(node, "alt").unwrap_or("");
     // C2-W-075: a collapsed or shortcut alt is checked against its key by `collapsed_alt`.
-    let keyed = matches!(s(node, "refForm"), Some("collapsed" | "shortcut"));
+    let keyed = grammar::content_label(node);
     // The folded alt itself is the key for these forms; an added escape changes lookup.
     let spelled = alt_source(alt, AltForm::Clause, !keyed);
     if keyed || !may_misread(alt) {
@@ -1260,8 +1256,8 @@ fn image_alt(w: &mut Writer<'_>, node: V<'_>) -> String {
 /// label glued to a closing bracket (C2-I-066, C2-I-072), or the opener of an atom (C2-I-005).
 fn may_misread(alt: &str) -> bool {
     alt.contains([ch::LBRACKET, ch::RBRACKET])
-        && (alt.contains([ch::CARET, ch::LPAREN, ch::ANGLE, ch::TICK, ch::LBRACE])
-            || alt.contains("]["))
+        && (grammar::ALT_OPENERS.find(alt.as_bytes()).is_some()
+            || alt.contains(grammar::ADJACENT_BRACKETS))
 }
 
 /// Whether `![spelled]` with `tail` reads as one image whose alt is `alt` (C2-I-074).
@@ -1937,7 +1933,7 @@ fn unclosed_braces(value: &str) -> Vec<usize> {
             at += 2;
             continue;
         }
-        if c == byte::LBRACE && b"*/-=".contains(&n) {
+        if c == byte::LBRACE && grammar::COMMENT_RESCUE.has(n) {
             open.push((n, at));
         } else if n == byte::RBRACE && open.last().is_some_and(|o| o.0 == c) {
             open.pop();
@@ -2100,13 +2096,7 @@ fn escape_braced_key(w: &mut Writer<'_>, node: V<'_>) {
 /// C2-W-125 case six: a backtick of text glued behind a span lengthens its closing run.
 fn escape_glued_backtick(w: &mut Writer<'_>, node: V<'_>, before: Option<V<'_>>) {
     let Some(before) = before else { return };
-    if !text(node).starts_with(ch::TICK)
-        || has(before, "attrs")
-        || !matches!(
-            kind(before),
-            NodeKind::Code | NodeKind::LiteralInline | NodeKind::Math
-        )
-    {
+    if !text(node).starts_with(ch::TICK) || !grammar::trailing_code_run(before) {
         return;
     }
     if w.escapes_of(node).first() != Some(&0) {

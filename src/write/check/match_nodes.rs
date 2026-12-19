@@ -8,10 +8,10 @@ use super::super::node::{
 };
 use super::super::state::Writer;
 use super::{
-    Check, Cursor, SPAN_TYPES, after_text_node, compare_inline, construct_start, differing_field,
-    ended_early, escape_at, escape_opener, is_compared, is_escaped, mark, match_characters,
-    opener_shift, parse_ends_in_text, reads_into_closer, repair_comment_closer, repairs_inside,
-    respell, same_value, text_at,
+    Check, Cursor, after_text_node, compare_inline, construct_start, differing_field, ended_early,
+    escape_at, escape_opener, is_compared, is_escaped, mark, match_characters, opener_shift,
+    parse_ends_in_text, reads_into_closer, repair_comment_closer, repairs_inside, respell,
+    same_value, text_at,
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -64,15 +64,7 @@ pub(super) fn match_text<'t>(
             .i
             .checked_sub(1)
             .and_then(|i| es.get(i))
-            .is_some_and(|prev| {
-                matches!(
-                    kind(*prev),
-                    NodeKind::InlineFootnote
-                        | NodeKind::InlineExtension
-                        | NodeKind::Span
-                        | NodeKind::Link
-                ) && repairs_inside(c, *prev)
-            })
+            .is_some_and(|prev| grammar::bracket_barrier(kind(*prev)) && repairs_inside(c, *prev))
     {
         return false;
     }
@@ -272,7 +264,7 @@ pub(super) fn comparison_behind_quote(
                 s(x, "kind"),
                 Some("right_single_quote" | "right_double_quote")
             )
-    }) && matches!(neighbor, Some(b'/' | b'-'))
+    }) && neighbor.is_some_and(|b| grammar::QUOTE_RETRY.has(b))
         && kind(parsed) == NodeKind::SmartPunctuation
         && s(parsed, "kind").is_some_and(grammar::comparison_kind)
         && grammar::comparison(b, at)
@@ -379,7 +371,7 @@ pub(super) fn reads_on(node: V<'_>, next: V<'_>) -> bool {
     if matches!(kind(node), NodeKind::Mention | NodeKind::Tag) {
         return continues_name(text(next));
     }
-    SPAN_TYPES.contains(&kind(node)) && text(next).starts_with(ch::TICK)
+    grammar::ends_code_run(kind(node)) && text(next).starts_with(ch::TICK)
 }
 
 /// C2-I-092: a name character, a dot, a word character or a mark behind a name makes it longer or unformed.
@@ -418,10 +410,7 @@ pub(super) fn move_sigil_escape<'t>(w: &Writer<'t>, c: &mut Check<'t>, next: N<'
 
 pub(super) fn escape_comparison<'t>(w: &Writer<'t>, c: &mut Check<'t>, next: N<'t>) -> bool {
     let b = text(next).as_bytes();
-    b.len() >= 2
-        && b.first().is_some_and(|x| b"!<>".contains(x))
-        && b.get(1) == Some(&b'=')
-        && escape_at(w, c, next, 1)
+    grammar::comparison(b, 0) && escape_at(w, c, next, 1)
 }
 
 pub(super) fn reads_neighbor<'t>(
@@ -520,20 +509,13 @@ pub(super) fn match_node<'t>(
     let asked = c.changes();
     compare_inline(w, c, e, a);
     // C2-W-125: a content that read on or ended early was repaired inside; behind it the parse is read again next round.
-    if c.changes() > asked && is_bracketed(e) && extent_differs(w, c, e, a) {
+    if c.changes() > asked && grammar::bracket_barrier(kind(e)) && extent_differs(w, c, e, a) {
         c.cut = true;
     }
     c.cut |= outer;
     at.i += 1;
     at.j += 1;
     true
-}
-
-fn is_bracketed(e: N<'_>) -> bool {
-    matches!(
-        kind(e),
-        NodeKind::Link | NodeKind::Span | NodeKind::InlineFootnote | NodeKind::InlineExtension
-    )
 }
 
 /// Whether the parse node `a` spans other bytes than the spelling of `e` it was read from, on one line.

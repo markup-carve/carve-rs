@@ -189,7 +189,9 @@ impl<'c, 't> Chain<'c, 't> {
                     return k;
                 }
                 // C2-I-061: a closer glued to an opener that forms nothing is text.
-                let glued = b.get(k + 2) == Some(&mark) && b.get(k + 3) == Some(&byte::RBRACE);
+                let glued = grammar::SKIP_EMPTY_PAIR
+                    && b.get(k + 2) == Some(&mark)
+                    && b.get(k + 3) == Some(&byte::RBRACE);
                 k += if glued && !self.escaped(k + 2) { 4 } else { 2 };
             } else if pair == (Some(mark), Some(byte::RBRACE)) {
                 if !self.escaped(k) {

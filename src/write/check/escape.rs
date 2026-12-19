@@ -190,9 +190,7 @@ pub(super) fn lose_value<'t>(c: &mut Check<'t>, e: N<'t>, at: usize) {
 
 pub(in crate::write) const fn closing_mark(k: NodeKind) -> Option<u8> {
     match k {
-        NodeKind::Span | NodeKind::Link | NodeKind::InlineFootnote | NodeKind::InlineExtension => {
-            Some(byte::RBRACKET)
-        }
+        k if grammar::bracket_barrier(k) => Some(byte::RBRACKET),
         _ => grammar::delimiter(k),
     }
 }

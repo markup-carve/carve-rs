@@ -1,11 +1,11 @@
 //! C2-W-088, C2-W-125 case six: the backtick kind of a block whose glued backtick lengthens a code span.
 
 use super::inline::code_span;
-use super::node::{N, children, has, is_break, s, text};
+use super::node::{N, children, is_break, s, text};
 use super::state::Writer;
 use crate::ast::NodeKind;
 use crate::hash::AddrSet;
-use crate::write::grammar::{byte, ch};
+use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 
 /// The bare spelling of a block's inline content, as the backtick runs of the parse see it.
@@ -37,7 +37,7 @@ impl<'t> Bare<'t> {
             if kind(node) == NodeKind::Text {
                 self.add_text(node, before);
                 if text(node).ends_with(ch::TICK)
-                    && next.is_some_and(|n| matches!(kind(n), NodeKind::Code | NodeKind::RawInline))
+                    && next.is_some_and(|n| grammar::starts_code_run(kind(n)))
                 {
                     self.glued = true;
                     self.glued_before = true;
@@ -63,14 +63,7 @@ impl<'t> Bare<'t> {
     }
 
     fn add_text(&mut self, node: N<'t>, before: Option<N<'t>>) {
-        if text(node).starts_with(ch::TICK)
-            && before.is_some_and(|b| {
-                matches!(
-                    kind(b),
-                    NodeKind::Code | NodeKind::LiteralInline | NodeKind::Math
-                ) && !has(b, "attrs")
-            })
-        {
+        if text(node).starts_with(ch::TICK) && before.is_some_and(grammar::trailing_code_run) {
             self.glued = true;
         }
         self.leaves.push(node);

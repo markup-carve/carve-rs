@@ -38,6 +38,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build/lint_codegen.rs");
     println!("cargo:rerun-if-changed=build/slot_codegen.rs");
     println!("cargo:rerun-if-changed=build/writer.rs");
+    println!("cargo:rerun-if-changed=build/writer_positions.rs");
     for file in [
         "build/names.rs",
         "build/api_enums.rs",
