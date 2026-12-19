@@ -1,6 +1,6 @@
 //! Compile parser character classes and node spellings for writer probes.
 use super::{arr, camel, load, s};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -426,9 +426,7 @@ impl Grammar {
             .find(|r| r["name"] == "ordered")
             .expect("ordered line");
         let options = arr(&ordered["sequence"][0], "options");
-        let mut upper = None;
-        let mut normal = None;
-        let mut seen = BTreeSet::new();
+        let mut gaps = BTreeMap::new();
         for option in options {
             let parts = option.as_array().expect("ordered sequence");
             let [marker @ .., attrs, gap] = parts.as_slice() else {
@@ -443,7 +441,7 @@ impl Grammar {
                     OrderedMarker::BareDot
                 }
                 [digits, delim] if digits["part"] == "run" && delim["part"] == "run" => {
-                    assert!(matches!(arr(digits, "chars"), [range] if range == "0-9"));
+                    assert_eq!(arr(digits, "chars"), ["0-9"]);
                     let chars = arr(delim, "chars");
                     assert_eq!(chars.len(), 2);
                     let actual: BTreeSet<_> = chars
@@ -458,16 +456,23 @@ impl Grammar {
                 }
                 _ => panic!("unsupported ordered marker {option}"),
             };
-            assert!(seen.insert(form), "duplicate ordered marker");
-            if form == OrderedMarker::UpperDot {
-                upper = Some(n);
-            } else if let Some(previous) = normal.replace(n) {
-                assert_eq!(previous, n, "distinct marker gaps need separate dispatch");
-            }
+            assert!(gaps.insert(form, n).is_none(), "duplicate ordered marker");
         }
-        assert_eq!(seen.len(), 5, "incomplete ordered grammar");
-        self.literal("UPPER_GAP", &" ".repeat(upper.expect("upper dot gap")));
-        self.literal("MARKER_GAP", &" ".repeat(normal.expect("ordered gap")));
+        self.emit_gaps(gaps);
+    }
+
+    fn emit_gaps(&mut self, mut gaps: BTreeMap<OrderedMarker, usize>) {
+        assert_eq!(gaps.len(), 5, "incomplete ordered grammar");
+        let upper = gaps
+            .remove(&OrderedMarker::UpperDot)
+            .expect("upper dot gap");
+        let normal = *gaps.get(&OrderedMarker::Decimal).expect("decimal gap");
+        assert!(
+            gaps.values().all(|&gap| gap == normal),
+            "distinct marker gaps need separate dispatch"
+        );
+        self.literal("UPPER_GAP", &" ".repeat(upper));
+        self.literal("MARKER_GAP", &" ".repeat(normal));
     }
 
     fn hyphens(&mut self, dir: &Path) {
