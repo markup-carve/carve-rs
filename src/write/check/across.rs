@@ -323,8 +323,10 @@ pub(super) fn opener_shift(a: V<'_>) -> usize {
             let source = s(a, "source").unwrap_or("");
             if source.starts_with("{-") {
                 2
+            } else if source.starts_with(ch::HYPHEN) {
+                grammar::HYPHEN_OFFSET
             } else {
-                usize::from(source.starts_with('-'))
+                0
             }
         }
         _ => 0,
@@ -392,11 +394,12 @@ pub(super) fn dash_run_start(
     start: usize,
     a: V<'_>,
 ) -> Option<usize> {
-    if kind(a) != NodeKind::SmartPunctuation || !s(a, "source").is_some_and(|x| x.starts_with('-'))
+    if kind(a) != NodeKind::SmartPunctuation
+        || !s(a, "source").is_some_and(|x| x.starts_with(ch::HYPHEN))
     {
         return Some(start);
     }
-    (!is_escaped(w, c, e, start + 1)).then_some(start)
+    (!is_escaped(w, c, e, start + grammar::HYPHEN_OFFSET)).then_some(start)
 }
 
 pub(super) fn escape_opener<'t>(

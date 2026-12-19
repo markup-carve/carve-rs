@@ -4,6 +4,7 @@
 use super::node::{N, id, ty};
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::V;
+use crate::write::grammar;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 
@@ -532,7 +533,7 @@ pub fn emit_lines(w: &mut Writer<'_>, prefix: &str, indent: &str, text: &str) {
                 emit(w, &inner, rest.get(..end).unwrap_or(""));
                 rest = rest.get(end + 1..).unwrap_or("");
                 // C2-W-059, C2-B-138: a comment-only line stands at the column of the leaf that holds it.
-                inner = if rest.starts_with("%%") {
+                inner = if rest.starts_with(grammar::LINE_COMMENT) {
                     prefix.to_string()
                 } else {
                     format!("{prefix}{indent}")

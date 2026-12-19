@@ -1,7 +1,7 @@
 //! Tables as Carve source (C2-W-061 to C2-W-068, C2-W-118, C2-W-119, C2-W-136):
 //! a pipe table, with the continuation rows the sidecar records, or a delimited table.
 
-use super::attrs::{BlockParts, brace_block, longest_bare_run, plain_block};
+use super::attrs::{BlockParts, brace_block, plain_block};
 use super::inline::{IN_CELL, TICKED_CELL, line_comment_text, refs, write_inlines};
 use super::node::{N, children, has, id, int, kind, list, s, text, width};
 use super::state::{Writer, emit, lose, lose_key};
@@ -9,9 +9,7 @@ use super::width_data::{GCB, INCB_CONSONANT, INCB_EXTEND, INCB_LINKER, PICT, WID
 use crate::ast::NodeKind;
 use crate::block::table::separators;
 use crate::view::{Arr, V};
-use crate::write::grammar::ch;
-
-const MIN_RUN: usize = 3;
+use crate::write::grammar::{self, ch};
 
 fn rows_of(table: V<'_>, group: NodeKind) -> Vec<V<'_>> {
     children(table)
@@ -984,7 +982,7 @@ fn delimited_table(w: &mut Writer<'_>, table: V<'_>, prefix: &str, format: &str)
     let body = delimited_body(table, separator);
     let joined = body.join("\n");
     let lines: Vec<&str> = joined.split('\n').collect();
-    let run = "`".repeat(MIN_RUN.max(longest_bare_run(lines.iter().copied(), b'`') + 1));
+    let run = grammar::CODE_FENCE.around(lines.iter().copied());
     emit(w, prefix, &format!("{run}{format}"));
     if !body.is_empty() {
         for line in lines {

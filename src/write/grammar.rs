@@ -45,6 +45,101 @@ pub fn code_span_end(bytes: &[u8], at: usize) -> Result<usize, usize> {
     Err(at + size)
 }
 
+/// A block fence must be longer than every bare run in its body (C2-W-038).
+#[derive(Clone, Copy)]
+pub struct Fence {
+    pub mark: u8,
+    pub prefix: &'static str,
+}
+
+impl Fence {
+    pub fn run(self, length: usize) -> String {
+        char::from(self.mark)
+            .to_string()
+            .repeat(self.prefix.len().max(length))
+    }
+
+    pub fn around<'a>(self, lines: impl IntoIterator<Item = &'a str>) -> String {
+        let mut longest = 0;
+        for line in lines {
+            let t = line.trim_matches([' ', '\t']);
+            if t.bytes().all(|b| b == self.mark) {
+                longest = longest.max(t.len());
+            }
+        }
+        self.run(longest + 1)
+    }
+}
+
+/// A potential ordered marker is deliberately broader than a valid list item.
+pub fn alphanumeric_prefix(value: &str) -> usize {
+    value.bytes().take_while(u8::is_ascii_alphanumeric).count()
+}
+
+pub fn ordered_offset(value: &str) -> Option<usize> {
+    let end = alphanumeric_prefix(value);
+    let mark = value.as_bytes().get(end)?;
+    crate::tables::WRITER_ORDERED_DELIMITERS
+        .as_bytes()
+        .contains(mark)
+        .then_some(end)
+}
+
+pub fn is_dash(node: super::node::N<'_>) -> bool {
+    super::node::kind(node) == NodeKind::SmartPunctuation
+        && super::node::s(node, "source")
+            .is_some_and(|src| !src.is_empty() && src.bytes().all(|b| b == byte::HYPHEN))
+}
+
+/// C2-W-125 compares the parsed kind and the source independently.
+pub fn comparison(bytes: &[u8], at: usize) -> bool {
+    let Some(pair) = bytes.get(at..at + 2) else {
+        return false;
+    };
+    crate::tables::SMART_RUNS
+        .iter()
+        .any(|&(source, replaced, kind, _)| {
+            replaced
+                && source.as_bytes() == pair
+                && matches!(
+                    kind,
+                    "not_equal" | "less_than_or_equal" | "greater_than_or_equal"
+                )
+        })
+}
+
+/// C2-W-025, C2-B-040: an uppercase marker with a dot takes two spaces.
+pub fn marker_gap(marker: &str) -> &'static str {
+    if marker.ends_with(DOT)
+        && marker
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_uppercase)
+    {
+        UPPER_GAP
+    } else {
+        MARKER_GAP
+    }
+}
+
+pub fn hyphen_shift(value: &str) -> usize {
+    if value.starts_with(HYPHEN_RUN) {
+        HYPHEN_OFFSET
+    } else {
+        0
+    }
+}
+
+pub fn hyphen_target(bytes: &[u8], at: usize) -> bool {
+    let Some(start) = at.checked_sub(HYPHEN_OFFSET) else {
+        return false;
+    };
+    bytes
+        .get(start..)
+        .is_some_and(|tail| tail.starts_with(HYPHEN_RUN.as_bytes()))
+        && (start == 0 || bytes.get(start - 1) != Some(&byte::HYPHEN))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,5 +191,25 @@ mod tests {
         assert_eq!(MATH_DISPLAY_OFFSET, 2);
         assert!(joins(byte::MATH));
         assert!(!BRACKET_SIGILS.has(byte::MATH));
+    }
+
+    #[test]
+    fn fence_run_ignores_non_bare_lines() {
+        for fence in [DIV_FENCE, CODE_FENCE, COMMENT_FENCE] {
+            let bare = fence.run(5);
+            let tagged = format!("{} title", fence.run(8));
+            assert_eq!(fence.around([tagged.as_str()]), fence.prefix);
+            assert_eq!(fence.around([format!(" \t{bare} ").as_str()]), fence.run(6));
+        }
+    }
+
+    #[test]
+    fn comparison_sources_are_only_the_three_inequalities() {
+        for pair in ["!=", "<=", ">="] {
+            assert!(comparison(pair.as_bytes(), 0));
+        }
+        for pair in ["==", "=>", "<-", "!", ""] {
+            assert!(!comparison(pair.as_bytes(), 0));
+        }
     }
 }

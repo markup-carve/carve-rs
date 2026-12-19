@@ -7,7 +7,7 @@ use super::state::Writer;
 use super::{GroupReads, blocks, group_source, node, reads_as, reset_lines, scope, written_text};
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
-use crate::write::grammar;
+use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 use std::collections::HashSet;
 
@@ -348,7 +348,7 @@ fn after_last_quote_marker(leading: &str, quotes: usize) -> &str {
     if quotes == 0 {
         return leading;
     }
-    let Some(at) = leading.rfind('>') else {
+    let Some(at) = leading.rfind(ch::QUOTE) else {
         return leading;
     };
     let rest = &leading[at + 1..];
@@ -548,14 +548,15 @@ impl LinePrefixes {
 fn quote_depth(source: &str, from: usize) -> usize {
     let head = source.as_bytes().get(..from).unwrap_or_default();
     let line = head.rsplit(|&b| b == b'\n').next().unwrap_or_default();
-    line.iter().fold(0, |n, &b| n + usize::from(b == b'>'))
+    line.iter()
+        .fold(0, |n, &b| n + usize::from(b == byte::QUOTE))
 }
 
 /// `line` without up to `depth` leading quote markers, each with the blanks before it and one blank after it.
 fn without_quote_markers(line: &str, depth: usize) -> &str {
     let mut rest = line;
     for _ in 0..depth {
-        let Some(after) = rest.trim_start_matches([' ', '\t']).strip_prefix('>') else {
+        let Some(after) = rest.trim_start_matches([' ', '\t']).strip_prefix(ch::QUOTE) else {
             break;
         };
         rest = after.strip_prefix([' ', '\t']).unwrap_or(after);

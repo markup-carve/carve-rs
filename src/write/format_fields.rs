@@ -124,17 +124,20 @@ fn body_start(text: &str) -> Option<usize> {
     let mut offset = 0;
     for physical in text.split_inclusive('\n') {
         let line = physical.lines().next()?;
-        let opener = line.trim_start_matches([' ', '>', '\t']);
-        if opener.starts_with("%%%") {
+        let opener = line.trim_start_matches([' ', ch::QUOTE, '\t']);
+        if opener.starts_with(grammar::COMMENT_FENCE.prefix) {
             let tail = opener
-                .trim_start_matches('%')
+                .trim_start_matches(char::from(grammar::COMMENT_FENCE.mark))
                 .trim_start_matches([' ', '\t']);
             if !tail.is_empty() {
                 return Some(offset + line.len() - tail.len());
             }
         }
         offset += physical.len();
-        if opener.starts_with("```") || opener.starts_with("%%%") || opener.starts_with("---") {
+        if opener.starts_with(grammar::CODE_FENCE.prefix)
+            || opener.starts_with(grammar::COMMENT_FENCE.prefix)
+            || opener.starts_with(grammar::FRONTMATTER)
+        {
             return Some(offset);
         }
     }

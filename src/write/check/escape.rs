@@ -56,19 +56,11 @@ pub(super) fn opener_offsets(value: &str) -> Vec<usize> {
         .count();
     let value = value.get(lead..).unwrap_or("");
     let mut offsets = Vec::new();
-    if value.starts_with("--") {
-        offsets.push(lead + 1);
+    if value.starts_with(grammar::HYPHEN_RUN) {
+        offsets.push(lead + grammar::HYPHEN_OFFSET);
     }
     offsets.push(lead);
-    let b = value.as_bytes();
-    let end = b.iter().take_while(|c| c.is_ascii_alphanumeric()).count();
-    if end > 0
-        && b.get(end).is_some_and(|c| {
-            crate::tables::WRITER_ORDERED_DELIMITERS
-                .as_bytes()
-                .contains(c)
-        })
-    {
+    if let Some(end) = grammar::ordered_offset(value).filter(|&end| end > 0) {
         offsets.push(lead + end);
     }
     offsets

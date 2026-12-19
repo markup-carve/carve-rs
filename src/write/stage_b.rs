@@ -9,7 +9,7 @@ use super::{
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
-use crate::write::grammar::{byte, ch};
+use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 use rescues::{RescueSeed, depth_rescue, kind_rescue_now_or_later, quote_rescue};
 use std::collections::{HashMap, HashSet};
@@ -540,8 +540,8 @@ fn escape_comment_text<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<'t>
     while let Some(node) = pending.pop() {
         if kind(node) == NodeKind::Text {
             let value = text(node).as_bytes();
-            for (at, pair) in value.windows(2).enumerate() {
-                if pair == b"%%"
+            for (at, pair) in value.windows(grammar::LINE_COMMENT.len()).enumerate() {
+                if pair == grammar::LINE_COMMENT.as_bytes()
                     && at
                         .checked_sub(1)
                         .and_then(|i| value.get(i))

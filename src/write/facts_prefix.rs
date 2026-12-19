@@ -3,6 +3,7 @@
 use super::opener_at;
 use crate::ast::NodeKind;
 use crate::view::V;
+use crate::write::grammar::ch;
 use crate::write::node::{kind, span};
 
 /// A container that a later line of a paragraph must carry to stand inside it. Its columns are
@@ -106,7 +107,7 @@ impl Columns {
                 Column::Quote => {
                     // A `>` before a non-blank is label text on a lazy line, not a quote marker.
                     if !t
-                        .strip_prefix('>')
+                        .strip_prefix(ch::QUOTE)
                         .is_some_and(|r| r.is_empty() || r.starts_with([' ', '\t']))
                     {
                         break;

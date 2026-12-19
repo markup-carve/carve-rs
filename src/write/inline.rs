@@ -88,7 +88,9 @@ fn quoted_pipe_already_escaped(value: &[u8], at: usize, c: &mut BraceQuote) -> b
 fn always_escaped(value: &[u8], at: usize, flags: u32, c: &mut BraceQuote) -> bool {
     let code = value.get(at).copied().unwrap_or(0);
     (code == b'\\' && doubles(value, at, c))
-        || (flags & IN_CELL != 0 && code == b'|' && !quoted_pipe_already_escaped(value, at, c))
+        || (flags & IN_CELL != 0
+            && code == byte::PIPE
+            && !quoted_pipe_already_escaped(value, at, c))
 }
 
 /// The index of the first entry of `offsets` that is not below `from`.
@@ -177,7 +179,7 @@ fn text_node(w: &Writer<'_>, node: V<'_>, flags: u32) -> String {
     if points.is_none()
         && !w.has_escapes(node)
         && !value.contains('\\')
-        && (flags & IN_CELL == 0 || !value.contains('|'))
+        && (flags & IN_CELL == 0 || !value.contains(ch::PIPE))
     {
         return value.to_string();
     }
@@ -510,8 +512,8 @@ fn destination(value: &str, pipes: bool) -> String {
     for (at, c) in value.char_indices() {
         let next = bytes.get(at + 1).copied().unwrap_or(byte::RPAREN);
         if unmatched.contains(&at)
-            || (c == '\\' && (b"()\\".contains(&next) || (pipes && next == b'|')))
-            || (pipes && c == '|')
+            || (c == '\\' && (b"()\\".contains(&next) || (pipes && next == byte::PIPE)))
+            || (pipes && c == ch::PIPE)
         {
             out.push('\\');
         }
@@ -521,7 +523,7 @@ fn destination(value: &str, pipes: bool) -> String {
 }
 
 fn escape_pipes(value: &str) -> String {
-    value.replace('|', "\\|")
+    value.replace(ch::PIPE, "\\|")
 }
 
 /// C2-I-076, C2-I-079: a backslash at the end of a label would take its closing bracket.
@@ -1208,9 +1210,7 @@ fn alt_list_markers(alt: &str, lone: &mut AddrSet<usize>) {
         {
             let delimiter = match marker.kind {
                 MarkerKind::Bullet(_) => 0,
-                MarkerKind::Ordered { .. } => {
-                    line.bytes().take_while(u8::is_ascii_alphanumeric).count()
-                }
+                MarkerKind::Ordered { .. } => grammar::alphanumeric_prefix(line),
             };
             lone.insert(start + delimiter);
         }
@@ -1219,10 +1219,10 @@ fn alt_list_markers(alt: &str, lone: &mut AddrSet<usize>) {
 }
 
 fn alt_fence_line(alt: &str, start: usize, line: &str) -> bool {
-    if line.starts_with("%%%") {
+    if line.starts_with(grammar::COMMENT_FENCE.prefix) {
         return true;
     }
-    if !line.starts_with(":::") {
+    if !line.starts_with(grammar::DIV_FENCE.prefix) {
         return false;
     }
     if start + line.len() == alt.len() {
@@ -1302,7 +1302,7 @@ pub fn line_comment_text(w: &mut Writer<'_>, node: V<'_>, value: &str) -> String
         lose(w, node, Some("value"));
     }
     if kept.is_empty() {
-        "%%".into()
+        grammar::LINE_COMMENT.into()
     } else {
         format!("%% {kept}")
     }
@@ -2066,13 +2066,11 @@ fn double_last_backslash<'t>(
 /// C2-W-125 case nine: a braced opener whose content of one plain text reads as the key of a valid attribute block takes
 /// the backslash on the `=` behind the key characters, as the rounds would place it.
 fn escape_braced_key(w: &mut Writer<'_>, node: V<'_>) {
-    if !w.seed_cases {
+    if !w.seed_cases || !matches!(kind(node), NodeKind::Underline | NodeKind::Delete) {
         return;
     }
-    let mark = match kind(node) {
-        NodeKind::Underline => '_',
-        NodeKind::Delete => '-',
-        _ => return,
+    let Some(mark) = grammar::delimiter(kind(node)).map(char::from) else {
+        return;
     };
     let kids = children(node);
     let Some(first) = kids
@@ -2089,7 +2087,7 @@ fn escape_braced_key(w: &mut Writer<'_>, node: V<'_>) {
     let inert = |x: &u8| x.is_ascii_alphanumeric() || b"-=. ".contains(x);
     if b.get(at) != Some(&byte::ASSIGN)
         || !b.iter().all(inert)
-        || value.contains("--")
+        || value.contains(grammar::HYPHEN_RUN)
         || !w.escapes_of(first).is_empty()
     {
         return;
@@ -2131,7 +2129,7 @@ fn escape_definition_like_strong(w: &mut Writer<'_>, node: V<'_>, block_start: b
     // C2-B-084: the closing star provides expansion text, never the separator.
     if let Some((key, _)) = text(first)
         .strip_prefix(ch::LBRACKET)
-        .and_then(|s| s.split_once("]: "))
+        .and_then(|s| s.split_once(grammar::ABBR_SEPARATOR))
         && !key.is_empty()
         && key.bytes().all(|b| b.is_ascii_alphanumeric())
     {

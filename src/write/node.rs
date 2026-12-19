@@ -713,11 +713,11 @@ pub(super) fn dash_width(node: V<'_>) -> Option<usize> {
     if kind(node) != NodeKind::SmartPunctuation || has(node, "attrs") {
         return None;
     }
-    match s(node, "source")? {
-        "--" => Some(2),
-        "---" => Some(3),
-        _ => None,
-    }
+    let source = s(node, "source")?;
+    crate::tables::SMART_DASHES
+        .iter()
+        .find(|(_, spelling, _)| *spelling == source)
+        .map(|(_, spelling, _)| spelling.len())
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@ use super::unheld::run_text;
 use super::{Check, opener_offsets, text_at};
 use crate::ast::NodeKind;
 use crate::view::V;
+use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 
 pub(super) fn has_opener_shape(nodes: &[V<'_>], from: usize) -> bool {
@@ -19,7 +20,7 @@ pub(super) fn has_opener_shape(nodes: &[V<'_>], from: usize) -> bool {
     match v.as_bytes().first() {
         None => false,
         // A pipe needs another pipe to close a row (C2-B-166); one pipe opens no block.
-        Some(b'|') => v.get(1..).is_some_and(|rest| rest.contains('|')),
+        Some(&byte::PIPE) => v.get(1..).is_some_and(|rest| rest.contains(ch::PIPE)),
         Some(b) => !b.is_ascii_alphanumeric() || opener_offsets(v).len() > 1,
     }
 }
@@ -40,8 +41,10 @@ pub(super) fn is_pending(c: &Check<'_>, nodes: &[V<'_>], from: usize) -> bool {
 /// ordered marker, the second hyphen of a hyphen run, else the first character.
 pub(super) fn nested_opener(value: &str, at: usize) -> usize {
     let b = value.as_bytes();
-    if b.get(at..at + 2) == Some(b"--") {
-        return at + 1;
+    if b.get(at..)
+        .is_some_and(|tail| tail.starts_with(grammar::HYPHEN_RUN.as_bytes()))
+    {
+        return at + grammar::HYPHEN_OFFSET;
     }
     at + b.get(at..).map_or(0, |rest| {
         rest.iter()

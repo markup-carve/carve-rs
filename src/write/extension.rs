@@ -2,7 +2,7 @@
 //! (C2-X-023, C2-X-026) and the claims the readback parse makes for the
 //! standard extensions a write enables (C2-X-005).
 
-use super::attrs::{longest_bare_run, quoted};
+use super::attrs::quoted;
 use super::node::{attrs, caption, children, classes, has, list, s, same_type, trees_equal};
 use super::state::Writer;
 use super::{Definition, SourceScope};
@@ -12,13 +12,11 @@ use crate::block::line::Cursor;
 use crate::block::shapes::div_opener;
 use crate::syntax::is_claimable_name;
 use crate::view::V;
-use crate::write::grammar::byte;
+use crate::write::grammar::{self, ch};
 use crate::write::node::kind;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::rc::Rc;
-
-const MIN_RUN: usize = 3;
 
 /// The children of a parsed JSON node.
 fn json_kids(v: &Value) -> &[Value] {
@@ -76,10 +74,12 @@ pub fn source_spelling(source: V<'_>) -> Option<String> {
     if div && lines.is_empty() {
         lines.push("");
     }
-    let (mark, gap) = if div { (b':', " ") } else { (byte::TICK, "") };
-    let run = char::from(mark)
-        .to_string()
-        .repeat(MIN_RUN.max(longest_bare_run(lines.iter().copied(), mark) + 1));
+    let (fence, gap) = if div {
+        (grammar::DIV_FENCE, " ")
+    } else {
+        (grammar::CODE_FENCE, "")
+    };
+    let run = fence.around(lines.iter().copied());
     let label = s(source, "groupLabel").map_or(String::new(), |l| format!(" [{l}]"));
     let mut out = format!("{run}{gap}{name}{title}{label}\n");
     for line in lines {
@@ -352,12 +352,14 @@ fn opener_name<'s>(node: &Value, source: &'s str) -> Option<&'s str> {
     let (start, end) = super::node::span(node)?;
     let text = source.get(start..end)?;
     for line in text.split('\n') {
-        let t = line.trim_start_matches([' ', '\t', '>']);
+        let t = line.trim_start_matches([' ', '\t', ch::QUOTE]);
         let t = t.trim_start_matches([' ', '\t']);
-        if !t.starts_with(":::") {
+        if !t.starts_with(grammar::DIV_FENCE.prefix) {
             continue;
         }
-        let rest = t.trim_start_matches(':').trim_start_matches([' ', '\t']);
+        let rest = t
+            .trim_start_matches(ch::DIV)
+            .trim_start_matches([' ', '\t']);
         let end = rest
             .bytes()
             .position(|b| !(b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
@@ -426,9 +428,16 @@ fn remaining_attrs(node: &Value) -> Option<Value> {
 /// C2-X-024, C2-X-026: the source record of the div `node`, its title and its body as the written `text` spells them.
 pub(crate) fn div_record(text: &str, node: V<'_>, name: &str) -> Option<Value> {
     let lines: Vec<&str> = text.split('\n').collect();
-    let open = lines.iter().position(|l| l.starts_with(":::"))?;
+    let open = lines
+        .iter()
+        .position(|l| l.starts_with(grammar::DIV_FENCE.prefix))?;
     let opener = lines.get(open)?;
-    let run = opener.get(..opener.bytes().take_while(|&b| b == b':').count())?;
+    let run = opener.get(
+        ..opener
+            .bytes()
+            .take_while(|&b| b == grammar::DIV_FENCE.mark)
+            .count(),
+    )?;
     let close = lines.iter().rposition(|l| *l == run)?;
     let mut body = lines.get(open + 1..close)?.join("\n");
     if !body.is_empty() {

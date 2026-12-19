@@ -14,7 +14,7 @@ use super::{
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
-use crate::write::grammar::{byte, ch};
+use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 use std::collections::HashMap;
 
@@ -424,8 +424,8 @@ pub(super) fn escape_nested_openers<'t>(
     }
     source.push('\n');
     // A description marker opens its block only behind a term, as in the document the bare parse read.
-    let context = if line.as_bytes().get(mark) == Some(&b':') {
-        ":: x\n"
+    let context = if line.as_bytes().get(mark) == Some(&byte::DESCRIPTION) {
+        grammar::TERM_CONTEXT
     } else {
         ""
     };
@@ -445,8 +445,11 @@ pub(super) fn escape_nested_openers<'t>(
             while b.get(at).is_some_and(|x| !x.is_ascii_punctuation()) {
                 at += 1;
             }
-        } else if line.get(at..).is_some_and(|r| r.starts_with("--")) {
-            at += 1;
+        } else if line
+            .get(at..)
+            .is_some_and(|r| r.starts_with(grammar::HYPHEN_RUN))
+        {
+            at += grammar::HYPHEN_OFFSET;
         }
         if let Some((n, k)) = run_offset(nodes, from, at)
             && escape_at(w, c, n, k)
@@ -667,9 +670,9 @@ impl OpenerLines<'_> {
                 .starts
                 .first_div_line
                 .is_some_and(|first| self.line >= first)
-                && nodes
-                    .get(at + 1)
-                    .is_some_and(|n| kind(*n) == NodeKind::Text && text(*n).starts_with(":::"));
+                && nodes.get(at + 1).is_some_and(|n| {
+                    kind(*n) == NodeKind::Text && text(*n).starts_with(grammar::DIV_FENCE.prefix)
+                });
             if (self.starts.lines.contains(&self.line)
                 || later_div_fence
                 || self.starts.opens_in_later_container(

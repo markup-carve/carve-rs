@@ -42,7 +42,7 @@ pub fn quoted_ticks(value: &str, pipes: bool, ticks: bool) -> String {
         let next = it.peek().copied().unwrap_or('"');
         if c == '"'
             || (c == '\\' && next.is_ascii_punctuation())
-            || (pipes && c == '|')
+            || (pipes && c == ch::PIPE)
             || (ticks && c == ch::TICK)
         {
             out.push('\\');
@@ -161,21 +161,6 @@ pub fn brace_block(node: V<'_>, extra: &BlockParts) -> String {
 
 pub fn plain_block(node: V<'_>) -> String {
     brace_block(node, &BlockParts::default())
-}
-
-/// C2-W-038: the longest bare run of `ch` on a line, allowing outer spaces and tabs.
-pub fn longest_bare_run<'a>(lines: impl IntoIterator<Item = &'a str>, ch: u8) -> usize {
-    let mut longest = 0;
-    for line in lines {
-        let t = line.trim_start_matches([' ', '\t']);
-        let run = t.bytes().take_while(|&b| b == ch).count();
-        if t.get(run..)
-            .is_some_and(|r| r.trim_matches([' ', '\t']).is_empty())
-        {
-            longest = longest.max(run);
-        }
-    }
-    longest
 }
 
 const MAX_DECIMAL: i64 = 999_999_999;
@@ -298,7 +283,7 @@ fn item_starts_dot_space(item: V<'_>) -> bool {
             if seen_dot {
                 return ch == ' ';
             }
-            if ch != '.' {
+            if ch != ch::DOT {
                 return false;
             }
             seen_dot = true;
@@ -320,7 +305,7 @@ pub fn list_markers(w: &Writer<'_>, node: V<'_>) -> ListMarkers {
         };
     }
     let style = s(marker, "style").unwrap_or("1");
-    let delimiter = s(marker, "delimiter").unwrap_or(".");
+    let delimiter = s(marker, "delimiter").unwrap_or(grammar::DOT);
     let start = marker_start(marker).unwrap_or(1);
     if style != "1" {
         return letter_markers(style, delimiter, start, count);
@@ -335,8 +320,9 @@ pub fn list_markers(w: &Writer<'_>, node: V<'_>) -> ListMarkers {
         .bare_dot_head
         .as_deref()
         .is_some_and(|h| w.lead.as_deref().is_some_and(|l| l.ends_with(h)));
-    let bare =
-        delimiter == "." && !behind_bare_dot && w.fact(node).and_then(|f| f.bare).unwrap_or(true);
+    let bare = delimiter == grammar::DOT
+        && !behind_bare_dot
+        && w.fact(node).and_then(|f| f.bare).unwrap_or(true);
     if !bare
         || super::node::children(node)
             .iter()
@@ -345,7 +331,7 @@ pub fn list_markers(w: &Writer<'_>, node: V<'_>) -> ListMarkers {
         return numbered(delimiter, start, count);
     }
     ListMarkers {
-        markers: vec![".".to_string(); count],
+        markers: vec![grammar::DOT.to_string(); count],
         start: (start != 1).then(|| start.to_string()),
     }
 }
@@ -356,7 +342,7 @@ fn marker_field<'a>(list: V<'a>, f: &str, default: &'a str) -> &'a str {
 
 fn same_ordered_kind(a: V<'_>, b: V<'_>) -> bool {
     let (first, second) = (marker_field(a, "style", "1"), marker_field(b, "style", "1"));
-    if marker_field(a, "delimiter", ".") != marker_field(b, "delimiter", ".") {
+    if marker_field(a, "delimiter", grammar::DOT) != marker_field(b, "delimiter", grammar::DOT) {
         return false;
     }
     let upper = |s: &str| s != s.to_lowercase();
@@ -382,7 +368,7 @@ pub fn ordered_style_pair(a: V<'_>, b: V<'_>) -> bool {
     let ordered = |l: V<'_>| kind(l) == NodeKind::List && marker_field(l, "kind", "") == "ordered";
     ordered(a)
         && ordered(b)
-        && marker_field(a, "delimiter", ".") == marker_field(b, "delimiter", ".")
+        && marker_field(a, "delimiter", grammar::DOT) == marker_field(b, "delimiter", grammar::DOT)
         && marker_field(a, "style", "1") != marker_field(b, "style", "1")
 }
 

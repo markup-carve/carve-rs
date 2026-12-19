@@ -12,6 +12,10 @@ pub(super) fn generate(dir: &Path) -> String {
     grammar.brackets(dir);
     grammar.prefixes(dir);
     grammar.sigils(dir);
+    grammar.fences(dir);
+    grammar.lines(dir);
+    grammar.ordered(dir);
+    grammar.hyphens(dir);
     grammar.finish()
 }
 
@@ -172,7 +176,13 @@ impl Grammar {
         let code = atom("code_span");
         assert_eq!(code["closer"], "run_of_opener_length");
         self.character("TICK", s(code, "opener_run"));
-        self.character("ANGLE", s(atom("autolink"), "opener"));
+        let angle = atom("autolink");
+        let xref = atom("cross_reference");
+        assert!(s(xref, "opener").starts_with(s(angle, "opener")));
+        assert_eq!(xref["closer"], angle["closer"]);
+        self.character("ANGLE", s(angle, "opener"));
+        let end = char::from(ascii(s(angle, "closer")));
+        let _ = writeln!(self.chars, "pub const ANGLE_END: char = {end:?};");
         self.character("LPAREN", s(atom("link_tail"), "opener"));
         self.byte("RPAREN", s(atom("link_tail"), "closer"));
         self.byte("ESCAPE", s(atom("backslash_escape"), "opener"));
@@ -295,6 +305,164 @@ impl Grammar {
                 .iter()
                 .map(|v| v.as_str().expect("name ending").to_owned()),
         );
+    }
+
+    fn fences(&mut self, dir: &Path) {
+        let data = load(dir, "line-shapes.json");
+        let run = |name: &str| {
+            let shape = arr(&data, "shapes")
+                .iter()
+                .find(|r| r["name"] == name)
+                .expect("fence shape");
+            let first = arr(shape, "sequence").first().expect("fence run");
+            assert_eq!(first["part"], "run");
+            assert_eq!(first["same"], true);
+            let [mark] = arr(first, "chars") else {
+                panic!("expected a single fence mark")
+            };
+            let mark = mark.as_str().expect("fence mark");
+            let min = usize::try_from(first["min"].as_u64().expect("minimum fence length"))
+                .expect("fence length");
+            assert!(min > 0);
+            (ascii(mark), mark.repeat(min))
+        };
+        for (name, opener, closer) in [
+            ("CODE_FENCE", "code_fence_opener", "code_fence_closer"),
+            (
+                "COMMENT_FENCE",
+                "comment_block_opener",
+                "comment_block_closer",
+            ),
+            ("DIV_FENCE", "div_opener", "div_bare_run"),
+        ] {
+            let (mark, prefix) = run(opener);
+            assert_eq!(run(closer), (mark, prefix.clone()), "fence ends must agree");
+            let _ = writeln!(
+                self.code,
+                "pub const {name}: Fence = Fence {{ mark: {mark}, prefix: {prefix:?} }};"
+            );
+        }
+        let div = char::from(run("div_opener").0);
+        let _ = writeln!(self.chars, "pub const DIV: char = {div:?};");
+        let label = arr(&data, "refs")
+            .iter()
+            .find(|r| r["name"] == "bracket_label")
+            .expect("fence label");
+        let closer = char::from(ascii(s(label, "closer")));
+        let _ = writeln!(self.chars, "pub const LABEL_END: char = {closer:?};");
+    }
+
+    fn lines(&mut self, dir: &Path) {
+        let data = load(dir, "line-shapes.json");
+        let shape = |name: &str| {
+            arr(&data, "shapes")
+                .iter()
+                .find(|r| r["name"] == name)
+                .expect("line shape")
+        };
+        let literal = |name: &str, at: usize| {
+            let part = arr(shape(name), "sequence").get(at).expect("line literal");
+            assert_eq!(part["part"], "literal");
+            let text = s(part, "text");
+            assert!(!text.is_empty(), "missing marker for {name}");
+            text
+        };
+        let front = literal("frontmatter_opener", 0);
+        assert_eq!(front, literal("frontmatter_closer", 0));
+        assert_eq!(front, literal("typed_metadata_opener", 0));
+        self.literal("FRONTMATTER", front);
+        self.literal("LINE_COMMENT", literal("comment_only", 0));
+        self.character("QUOTE", literal("quote", 0));
+        self.byte("DESCRIPTION", literal("description", 0));
+        self.literal("TERM_CONTEXT", &format!("{} x\n", literal("term", 0)));
+        let table = load(dir, "table-marks.json");
+        let pipe = s(&table["cell_split"], "separator");
+        assert_eq!(pipe, literal("table_row", 0));
+        assert_eq!(pipe, literal("table_row", 2));
+        assert_eq!(pipe, literal("continuation_row", 2));
+        self.character("PIPE", pipe);
+        let plus = char::from(ascii(literal("continuation_row", 0)));
+        let _ = writeln!(self.chars, "pub const CONTINUATION: char = {plus:?};");
+        let caption = literal("caption", 0);
+        self.byte("CAPTION", caption);
+        for (name, key, at, prefix) in [
+            ("caption", "CAPTION_START", 1, caption),
+            (
+                "abbreviation_definition",
+                "ABBR_SEPARATOR",
+                3,
+                literal("abbreviation_definition", 2),
+            ),
+        ] {
+            let gap = &shape(name)["sequence"][at];
+            assert_eq!(gap["part"], "space");
+            let n = usize::try_from(gap["min"].as_u64().expect("marker gap")).expect("marker gap");
+            self.literal(key, &format!("{prefix}{}", " ".repeat(n)));
+        }
+    }
+
+    fn ordered(&mut self, dir: &Path) {
+        let styles = load(dir, "ordered-styles.json");
+        let dot = arr(&styles, "delimiters")
+            .iter()
+            .find(|r| r["name"] == "dot")
+            .expect("dot delimiter");
+        let dot = s(dot, "char");
+        self.literal("DOT", dot);
+        self.character("DOT", dot);
+        let data = load(dir, "line-shapes.json");
+        let ordered = arr(&data, "shapes")
+            .iter()
+            .find(|r| r["name"] == "ordered")
+            .expect("ordered line");
+        let options = arr(&ordered["sequence"][0], "options");
+        let mut upper = None;
+        let mut normal = None;
+        for option in options {
+            let parts = option.as_array().expect("ordered sequence");
+            let gap = parts.last().expect("ordered marker gap");
+            assert_eq!(gap["part"], "space");
+            let n = usize::try_from(gap["min"].as_u64().expect("marker gap")).expect("marker gap");
+            let first = parts.first().expect("ordered marker");
+            if first["ref"] == "letter_or_roman_number_uppercase" {
+                assert_eq!(option[1]["text"], dot);
+                assert!(upper.replace(n).is_none());
+            } else if let Some(previous) = normal.replace(n) {
+                assert_eq!(previous, n, "distinct marker gaps need separate dispatch");
+            }
+        }
+        self.literal("UPPER_GAP", &" ".repeat(upper.expect("upper dot gap")));
+        self.literal("MARKER_GAP", &" ".repeat(normal.expect("ordered gap")));
+    }
+
+    fn hyphens(&mut self, dir: &Path) {
+        let table = load(
+            &dir.join("../spec-conformance"),
+            "writer-escape-tables.json",
+        );
+        let kind = arr(&table, "opener_kinds")
+            .iter()
+            .find(|r| r["name"] == "hyphen_run")
+            .expect("hyphen run");
+        let [row] = arr(kind, "predicates") else {
+            panic!("expected one hyphen run predicate")
+        };
+        let smart = load(dir, "smart-punctuation.json");
+        let mark = s(row, "escape_target");
+        let prefix = s(row, "opener");
+        let offset = row["escape_offset"].as_u64().expect("hyphen escape offset");
+        assert_eq!(row["value"], smart["hyphen_run"]["min"]);
+        assert_eq!(row["value"], prefix.len());
+        assert_eq!(prefix, mark.repeat(prefix.len()));
+        // The neighboring-node repair joins one hyphen across a boundary.
+        assert_eq!(prefix.len(), 2);
+        assert_eq!(
+            offset,
+            u64::try_from(prefix.len() - 1).expect("last hyphen")
+        );
+        self.character("HYPHEN", mark);
+        self.literal("HYPHEN_RUN", prefix);
+        let _ = writeln!(self.code, "pub const HYPHEN_OFFSET: usize = {offset};");
     }
 
     fn attributes(&mut self, dir: &Path) {

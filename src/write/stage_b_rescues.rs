@@ -206,7 +206,10 @@ impl<'t> RescueSeed<'t> {
             for_each_slot(node, false, &mut |slot, _, _| {
                 let mut after_dash = false;
                 for child in slot {
-                    if after_dash && kind(child) == NodeKind::Text && text(child).starts_with('-') {
+                    if after_dash
+                        && kind(child) == NodeKind::Text
+                        && text(child).starts_with(ch::HYPHEN)
+                    {
                         self.repairs.push((child, 0));
                     }
                     after_dash = dash_width(child).is_some();
