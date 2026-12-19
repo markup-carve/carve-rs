@@ -437,7 +437,7 @@ fn absorbed_text_field<'t>(
 
 /// C2-W-125 case one, tried before the closer of case five: the last bare `{` of the content of
 /// `owner` glued before a mark opens a braced construct that reads on past the end of `owner`.
-pub(super) fn escape_reading_brace<'t>(w: &Writer<'t>, c: &mut Check<'t>, owner: N<'t>) -> bool {
+fn escape_reading_brace<'t>(w: &Writer<'t>, c: &mut Check<'t>, owner: N<'t>) -> bool {
     let Some(t) = last_text(Some(owner)) else {
         return false;
     };
@@ -446,6 +446,12 @@ pub(super) fn escape_reading_brace<'t>(w: &Writer<'t>, c: &mut Check<'t>, owner:
     let Some(at) = brace.filter(|&at| b.get(at + 1).is_some_and(|m| b"*/_~=^,+-".contains(m)))
     else {
         return false;
+    };
+    // C2-I-049: a trailing text delimiter joins the bare closer into a run.
+    // Repair that delimiter directly. The brace did not consume the closer.
+    let at = match closing_mark(kind(owner)) {
+        Some(mark @ (b'/' | b'*')) if b.get(at + 1..) == Some(&[mark]) => at + 1,
+        _ => at,
     };
     if !escape_at(w, c, t, at) {
         return false;
