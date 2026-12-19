@@ -183,7 +183,9 @@ impl<'r, 'a> Order<'r, 'a> {
         while let Some((n, ctx)) = walk.next() {
             // The block renderer still bounds recursive containers. Inline
             // wrappers below a rendered leaf consume no block depth.
-            if usize::from(ctx.block_depth) > super::WALK_CAP && !matches!(n, Node::Paragraph(_)) {
+            if usize::from(ctx.block_depth) > super::WALK_CAP
+                && !matches!(n, Node::Paragraph(_) | Node::Include(_))
+            {
                 continue;
             }
             self.gather(n, ctx.note);
@@ -216,10 +218,11 @@ impl<'r, 'a> Order<'r, 'a> {
                 Ctx {
                     panel: matches!(n, Node::FigureGroup(_)),
                     in_marked_figure: marked,
-                    block_depth: if crate::include::holds_blocks(n) {
-                        ctx.block_depth + 1
-                    } else {
-                        0
+                    block_depth: match n {
+                        // An expanded include is transparent in flattened HTML.
+                        Node::Include(_) => ctx.block_depth,
+                        _ if crate::include::holds_blocks(n) => ctx.block_depth + 1,
+                        _ => 0,
                     },
                     region: if matches!(n, Node::SnippetDefinition(_)) {
                         Region::Definition

@@ -174,35 +174,125 @@ pub(crate) fn copy_cost(node: &Value) -> usize {
     NODE_COST * copy.count + copy.bytes
 }
 
-/// Decode each wrapper separately. Serde's internally tagged node visitor
-/// otherwise keeps a full deserializer stack per opener, even within a single
-/// legal definition. The child list is restored in source order on exit.
+/// The lengths of a node's child lists in schema order. The owned slot
+/// visitor follows the same order, including empty ruby and extension slots.
+#[derive(Default)]
+struct Lists(smallvec::SmallVec<[usize; 1]>);
+
+impl Lists {
+    /// Metadata and citation locators are opaque to the list visitor.
+    fn paths(kind: &str) -> Option<impl Iterator<Item = &'static str> + use<>> {
+        let rows = crate::api::render_view::slot_rows().get("nodes")?;
+        let paths = rows.get(kind)?.as_array()?;
+        Some(
+            paths
+                .iter()
+                .filter_map(|path| path.as_str())
+                .filter(|path| !path.contains('.') || path.ends_with(".*")),
+        )
+    }
+
+    fn restore(self, node: &mut owned::Node, children: owned::Children) -> Option<()> {
+        let mut lengths = self.0.into_iter();
+        let mut children = children.into_iter();
+        let mut complete = true;
+        node.for_each_slot_mut(&mut |slot| {
+            if let owned::SlotMut::List(list) = slot {
+                if let Some(len) = lengths.next() {
+                    *list = children.by_ref().take(len).collect();
+                    complete &= list.len() == len;
+                } else {
+                    complete = false;
+                }
+            }
+        });
+        (complete && lengths.next().is_none() && children.next().is_none()).then_some(())
+    }
+}
+
+/// Decode one shallow node at a time. A recursive deserializer can exhaust
+/// the thread stack even within the legal opener count of one definition.
 pub(super) fn decode(value: Value) -> Option<owned::Node> {
     let mut pending = vec![value].into_iter();
     let mut parents = Vec::new();
     let mut done = owned::Children::new();
     loop {
         if let Some(mut item) = pending.next() {
-            let children = item
-                .get_mut("children")
-                .and_then(Value::as_array_mut)
-                .map(std::mem::take)
-                .unwrap_or_default();
+            let paths = Lists::paths(item.get("type").and_then(|kind| kind.as_str())?)?;
+            let mut lists = Lists::default();
+            let mut children = Vec::new();
+            let mut detach = |list: &mut Vec<_>| {
+                lists.0.push(list.len());
+                if children.is_empty() {
+                    children = std::mem::take(list);
+                } else {
+                    children.append(list);
+                }
+            };
+            for path in paths {
+                if let Some(root) = path.strip_suffix(".*") {
+                    if let Some(slots) = item.get_mut(root).and_then(|v| v.as_object_mut()) {
+                        for slot in slots.values_mut() {
+                            detach(slot.as_array_mut()?);
+                        }
+                    }
+                } else if let Some(list) = item.get_mut(path).and_then(Value::as_array_mut) {
+                    detach(list);
+                }
+            }
             let node: owned::Node = owned::from_value(item).ok()?;
             if children.is_empty() {
                 done.push(node);
             } else {
-                parents.push((pending, done, node));
+                parents.push((pending, done, node, lists));
                 pending = children.into_iter();
                 done = owned::Children::new();
             }
-        } else if let Some((rest, mut siblings, mut node)) = parents.pop() {
-            *node.children_mut()? = done;
+        } else if let Some((rest, mut siblings, mut node, lists)) = parents.pop() {
+            lists.restore(&mut node, done)?;
             siblings.push(node);
             pending = rest;
             done = siblings;
         } else {
             return done.pop();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{decode, owned};
+    use owned::{Node, Ruby, RubyPair, Span, Text};
+
+    #[test]
+    fn ruby_lists_keep_their_order_across_empty_slots() -> Result<(), serde_json::Error> {
+        let text = |value: &str| {
+            Node::Text(Box::new(Text {
+                value: value.into(),
+                ..Default::default()
+            }))
+        };
+        let mut annotation = text("reading");
+        for _ in 0..150 {
+            annotation = Node::Span(Box::new(Span {
+                children: vec![annotation].into(),
+                ..Default::default()
+            }));
+        }
+        let first = Node::RubyPair(Box::new(RubyPair {
+            base: vec![text("first")].into(),
+            ..Default::default()
+        }));
+        let second = Node::RubyPair(Box::new(RubyPair {
+            base: vec![text("second")].into(),
+            annotation: vec![annotation].into(),
+            ..Default::default()
+        }));
+        let ruby = Node::Ruby(Box::new(Ruby {
+            pairs: vec![first, second].into(),
+            ..Default::default()
+        }));
+        assert_eq!(decode(owned::to_value(&ruby)?), Some(ruby));
+        Ok(())
     }
 }

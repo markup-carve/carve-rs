@@ -184,7 +184,14 @@ mod tests {
         let arena = crate::Arena::new();
         let mut doc = crate::parse_in("X^[deep]\n", &arena)?;
         // Includes can put several files' block containers on a single path.
-        for _ in 0..WALK_CAP + 2 {
+        for level in 0..WALK_CAP + 2 {
+            if level > 0 && level % 175 == 0 {
+                let include = Node::Include(arena.alloc(crate::ast::Include {
+                    children: Some(doc.children),
+                    ..Default::default()
+                }));
+                doc.children = arena.fill(std::iter::once(include));
+            }
             let quote = Node::BlockQuote(arena.alloc(crate::ast::BlockQuote {
                 children: doc.children,
                 ..Default::default()

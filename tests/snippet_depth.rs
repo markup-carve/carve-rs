@@ -87,3 +87,12 @@ fn restores_the_parent_after_a_deep_cyclic_branch() -> Result<(), api::Error> {
     assert_eq!(result.html, format!("<p>See {branch} and X</p>"));
     Ok(())
 }
+
+#[test]
+fn owned_visitors_keep_their_public_function_types() {
+    use api::ast::{Node, SlotMut};
+    type VisitChildren = fn(&Node, &mut dyn FnMut(&Node));
+    type VisitSlots = fn(&mut Node, &mut dyn FnMut(SlotMut<'_>));
+    let _: VisitChildren = Node::for_each_child;
+    let _: VisitSlots = Node::for_each_slot_mut;
+}

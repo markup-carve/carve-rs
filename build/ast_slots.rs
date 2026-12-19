@@ -187,6 +187,11 @@ fn emit_has_json(out: &mut String, a: &Arms) {
 fn emit_slots(out: &mut String, a: &Arms, fam: Fam) {
     let s = sigs(fam);
     let (head, node) = (s.head, s.node);
+    // Only the internal arena walker lends children to an explicit work stack.
+    let (lifetime, borrow) = match fam {
+        Fam::Owned => ("", "&"),
+        Fam::Arena => ("<'s>", "&'s "),
+    };
     let pos = match fam {
         Fam::Arena => "crate::ast::Pos",
         Fam::Owned => "crate::ast::owned::Pos",
@@ -266,7 +271,7 @@ fn emit_slots(out: &mut String, a: &Arms, fam: Fam) {
 
     /// Visits every node held in a node-bearing slot, in node-slots.json order.
     // generated from the schema
-    pub fn for_each_child<'s>(&'s self, f: &mut dyn FnMut(&'s {node})) {{
+    pub fn for_each_child{lifetime}({borrow}self, f: &mut dyn FnMut({borrow}{node})) {{
         match self {{
 {}            _ => {{}}
         }}
