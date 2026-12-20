@@ -1,13 +1,14 @@
 //! C2-N-073/074: resolve only the child copy, but report refusals on the
 //! positioned use in the including file. Never put parent positions on a child.
-use super::{AddrMap, Node, Pass, Pos, TreeKind, Value, ast};
+use super::{AddrMap, Node, Pass, Pos, SlotMut, TreeKind, ast};
+use crate::api::JsonPayload;
 use std::collections::HashMap;
 
 #[derive(Default)]
 pub(super) struct Mirrors<'a> {
     placements: AddrMap<usize, Vec<Node<'a>>>,
     parents: AddrMap<usize, usize>,
-    fields: HashMap<(usize, &'static str), (&'a Value, &'a Value)>,
+    fields: HashMap<(usize, &'static str), (JsonPayload, JsonPayload)>,
 }
 
 pub(super) struct Source {
@@ -110,25 +111,29 @@ impl<'a> Pass<'a, '_> {
         });
     }
 
-    pub(super) fn mirror_field(
-        &mut self,
-        addr: usize,
-        field: &mut Option<&'a Value>,
-        ty: &str,
-        root: &'static str,
-    ) {
+    pub(super) fn mirror_field(&mut self, addr: usize, slot: SlotMut<'_, 'a>, ty: &str) {
+        let SlotMut::Json(field, root) = slot else {
+            return;
+        };
         let Some(before) = *field else { return };
         if let Some((original, expanded)) = self.mirrors.fields.remove(&(addr, root))
-            && original == before
+            && original.as_value() == before
         {
-            *field = Some(expanded);
+            *field = Some(self.arena.alloc(expanded.into_value()));
             return;
         }
         self.walk_json_field(field, ty, root);
         if let Some(&parent) = self.mirrors.parents.get(&addr)
             && let Some(after) = *field
+            && before != after
         {
-            self.mirrors.fields.insert((parent, root), (before, after));
+            self.mirrors.fields.insert(
+                (parent, root),
+                (
+                    JsonPayload::from_value(before.clone()),
+                    JsonPayload::from_value(after.clone()),
+                ),
+            );
         }
     }
 }

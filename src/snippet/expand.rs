@@ -625,7 +625,7 @@ impl<'a> Pass<'a, '_> {
                 n.for_each_slot_mut(&mut |slot| match slot {
                     SlotMut::List(l) => self.walk_list(l),
                     SlotMut::One(c) => self.walk_node(c),
-                    SlotMut::Json(field, root) => self.mirror_field(addr, field, ty, root),
+                    SlotMut::Json(..) => self.mirror_field(addr, slot, ty),
                 });
             }
         }
