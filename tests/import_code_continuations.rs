@@ -35,3 +35,25 @@ fn joined_continuation_keeps_the_earlier_break() -> Result<(), Box<dyn std::erro
     assert_eq!(loss.path.as_deref(), Some("/children/0/children/0/value"));
     Ok(())
 }
+
+#[test]
+fn paragraph_split_does_not_shift_sibling_repairs() -> Result<(), Box<dyn std::error::Error>> {
+    let result = import_document(
+        "<p><code>a\n\nb</code></p><p><code>x\n%% bad\ny</code></p>",
+        HtmlImportOptions::default(),
+    )?;
+    assert_eq!(result.source, "`a\n\nb`\n\n`x %% bad\ny`\n");
+    assert_eq!(result.diagnostics.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn long_continuations_keep_the_safe_suffix() -> Result<(), Box<dyn std::error::Error>> {
+    let html = format!(
+        "<p><code>first{}\nend</code></p>",
+        "\nsafe\n indent".repeat(64)
+    );
+    let result = import_document(&html, HtmlImportOptions::default())?;
+    assert!(result.source.ends_with("\nend`\n"));
+    Ok(())
+}

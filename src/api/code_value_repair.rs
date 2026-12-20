@@ -10,6 +10,13 @@ use crate::write::{
 };
 use std::collections::{HashMap, HashSet};
 
+#[derive(PartialEq, Eq)]
+enum BreakPolicy {
+    Preserve,
+    Flatten,
+    Probe,
+}
+
 struct CodeRepair {
     path: String,
     readback_path: String,
@@ -18,7 +25,7 @@ struct CodeRepair {
     loss: Entry,
     range: Option<ByteRange>,
     file: Option<String>,
-    force_flatten: bool,
+    policy: BreakPolicy,
     structural_loss: bool,
     has_comment: bool,
 }
@@ -88,6 +95,7 @@ struct RepairCollector<'a, F> {
     found: Vec<CodeRepair>,
     table_cells: Vec<String>,
     line: Option<String>,
+    paragraph: Option<String>,
 }
 
 impl<F: Fn(&str, &str) -> Option<String>> RepairCollector<'_, F> {
@@ -101,7 +109,7 @@ impl<F: Fn(&str, &str) -> Option<String>> RepairCollector<'_, F> {
             .or_else(|| self.result.diagnostics.first())
     }
 
-    fn on_node(&mut self, node: &Node, path: &str) {
+    fn enter(&mut self, node: &Node, path: &str) -> bool {
         // A stanza line is a structural boundary. Joining its lines would
         // disguise a lost span as a field change (C2-W-124).
         if matches!(node, Node::Line(_)) {
@@ -111,31 +119,44 @@ impl<F: Fn(&str, &str) -> Option<String>> RepairCollector<'_, F> {
             .as_ref()
             .is_some_and(|prefix| path.starts_with(prefix))
         {
-            return;
+            return false;
         } else {
             self.line = None;
+        }
+        if matches!(node, Node::Paragraph(_)) {
+            self.paragraph = Some(format!("{path}/"));
         }
         self.table_cells.retain(|prefix| path.starts_with(prefix));
         if matches!(node, Node::TableCell(_)) {
             self.table_cells.push(format!("{path}/"));
         }
-        if let Node::Code(code) = node
+        true
+    }
+
+    fn break_policy(&self, path: &str, lines: &[String]) -> BreakPolicy {
+        if !self.table_cells.is_empty() {
+            return BreakPolicy::Flatten;
+        }
+        // An interior blank line splits a paragraph, losing the code node.
+        if self.paragraph.as_ref().is_some_and(|prefix| path.starts_with(prefix))
+            && lines.windows(3).any(|window| {
+                matches!(window, [_, middle, _] if middle.trim_matches([' ', '\t']).is_empty())
+            })
+        {
+            return BreakPolicy::Preserve;
+        }
+        BreakPolicy::Probe
+    }
+
+    fn on_node(&mut self, node: &Node, path: &str) {
+        if self.enter(node, path)
+            && let Node::Code(code) = node
             && code.value.contains('\n')
             && let Some(readback_path) = (self.mismatch)(path, &code.value)
             && let Some(mut loss) = self.loss_for(path).cloned()
         {
             let lines: Vec<String> = code.value.split('\n').map(str::to_string).collect();
-            // A blank interior line ends the paragraph. Preserve the source and
-            // the loss at the code node instead of inventing a field repair.
-            if self.table_cells.is_empty()
-                && lines
-                    .iter()
-                    .skip(1)
-                    .take(lines.len() - 2)
-                    .any(|line| line.trim_matches([' ', '\t']).is_empty())
-            {
-                return;
-            }
+            let policy = self.break_policy(path, &lines);
             let structural_loss =
                 loss.code == "structure-unspellable" && loss.path.as_deref() == Some(path);
             let value_path = format!("{path}/value");
@@ -163,7 +184,7 @@ impl<F: Fn(&str, &str) -> Option<String>> RepairCollector<'_, F> {
                     .pos
                     .as_ref()
                     .and_then(|pos| pos.file.as_ref().map(ToString::to_string)),
-                force_flatten: !self.table_cells.is_empty(),
+                policy,
                 structural_loss,
             });
         }
@@ -202,6 +223,7 @@ fn repairs(
                 found: Vec::new(),
                 table_cells: Vec::new(),
                 line: None,
+                paragraph: None,
             };
             for_each_owned_node(tree.document(), &mut |node, path| {
                 collector.on_node(node, path);
@@ -331,16 +353,17 @@ impl<F: Fn(&Tree) -> Result<WriterResult, Error>> CodeRestorer<'_, F> {
 
     // A joined continuation may open a block only when the following
     // break survives. Try keeping its earlier break first, without adding
-    // any probes to the bounded search.
+    // extra probes to the bounded search.
     fn precedes_join(&self, index: usize, start: usize, end: usize) -> bool {
         self.repairs.get(index).is_some_and(|repair| {
-            (start..end).any(|at| {
-                repair
-                    .lines
-                    .get(at + 2)
-                    .is_some_and(|line| line.starts_with([' ', '\t']))
-                    && at + 3 < repair.lines.len()
-            })
+            repair.kept.len() <= MAX_RESTORE_PROBES
+                && (start..end).any(|at| {
+                    repair
+                        .lines
+                        .get(at + 2)
+                        .is_some_and(|line| line.starts_with([' ', '\t']))
+                        && at + 3 < repair.lines.len()
+                })
         })
     }
 
@@ -378,7 +401,7 @@ impl<F: Fn(&Tree) -> Result<WriterResult, Error>> CodeRestorer<'_, F> {
             if self
                 .repairs
                 .get(index)
-                .is_some_and(|repair| repair.force_flatten)
+                .is_some_and(|repair| repair.policy == BreakPolicy::Flatten)
             {
                 continue;
             }
@@ -403,7 +426,7 @@ impl<F: Fn(&Tree) -> Result<WriterResult, Error>> CodeRestorer<'_, F> {
     ) -> std::collections::VecDeque<(usize, usize, usize)> {
         let mut groups = std::collections::VecDeque::new();
         for (index, repair) in self.repairs.iter().enumerate() {
-            if repair.force_flatten
+            if repair.policy == BreakPolicy::Flatten
                 || (!likely_safe && skip_structural && one_structural_marker(repair))
             {
                 continue;
@@ -438,7 +461,7 @@ impl<F: Fn(&Tree) -> Result<WriterResult, Error>> CodeRestorer<'_, F> {
     fn try_likely_batch(&mut self) -> bool {
         let mut changes = HashMap::new();
         for repair in &mut self.repairs {
-            if repair.force_flatten {
+            if repair.policy == BreakPolicy::Flatten {
                 continue;
             }
             let mut changed = false;
@@ -560,6 +583,46 @@ impl<F: Fn(&Tree) -> Result<WriterResult, Error>> CodeRestorer<'_, F> {
     }
 }
 
+struct RepairSelection {
+    kept: Vec<CodeRepair>,
+    originals: HashMap<String, String>,
+    preserved: HashMap<String, String>,
+}
+
+impl RepairSelection {
+    fn new(current: &WriterResult, repairs: Vec<CodeRepair>, readback: &CodeReadback) -> Self {
+        let flags = code_flags(current, &repairs, readback);
+        let mut kept = Vec::new();
+        let mut originals = HashMap::new();
+        let mut preserved = HashMap::new();
+        for (repair, valid) in repairs.into_iter().zip(flags) {
+            // Keep paragraph indices stable until all sibling probes finish.
+            if repair.policy == BreakPolicy::Preserve {
+                preserved.insert(repair.path.clone(), repair.original());
+            } else if valid {
+                kept.push(repair);
+            } else {
+                let original = repair.original();
+                originals.insert(repair.path, original);
+            }
+        }
+        Self {
+            kept,
+            originals,
+            preserved,
+        }
+    }
+}
+
+fn has_multiline_code(tree: &Tree) -> bool {
+    let mut has_multiline_code = false;
+    for_each_owned_node(tree.document(), &mut |node, _| {
+        has_multiline_code = matches!(node, Node::Code(code) if code.value.contains('\n'));
+        has_multiline_code
+    });
+    has_multiline_code
+}
+
 /// Retry only a reported code value. Keep each break that the complete tree reads back.
 pub(super) fn repair(
     tree: &Tree,
@@ -568,20 +631,15 @@ pub(super) fn repair(
     normalizes: bool,
     write: impl Fn(&Tree) -> Result<WriterResult, Error>,
 ) -> WriterResult {
-    if first.diagnostics.is_empty() {
-        return first;
-    }
-    let mut has_multiline_code = false;
-    for_each_owned_node(tree.document(), &mut |node, _| {
-        has_multiline_code = matches!(node, Node::Code(code) if code.value.contains('\n'));
-        has_multiline_code
-    });
-    if !has_multiline_code {
+    if first.diagnostics.is_empty() || !has_multiline_code(tree) {
         return first;
     }
     let paths = NormalizedPaths::of_tree(tree, normalizes);
     let repairs = repairs(tree, &first, readback, &paths);
-    if repairs.is_empty() {
+    if repairs
+        .iter()
+        .all(|repair| repair.policy == BreakPolicy::Preserve)
+    {
         return first;
     }
     let mut candidate = tree.clone_for_write_repair();
@@ -595,37 +653,33 @@ pub(super) fn repair(
     let Ok(current) = write(&candidate) else {
         return first;
     };
-    let flags = code_flags(&current, &repairs, readback);
-    let mut kept = Vec::new();
-    let mut originals = HashMap::new();
-    for (repair, valid) in repairs.into_iter().zip(flags) {
-        if valid {
-            kept.push(repair);
-        } else {
-            let original = repair.original();
-            originals.insert(repair.path, original);
-        }
-    }
-    if set_code_values(&mut candidate, &originals) != originals.len() {
-        return first;
-    }
-    if kept.is_empty() {
+    let selection = RepairSelection::new(&current, repairs, readback);
+    if selection.kept.is_empty()
+        || set_code_values(&mut candidate, &selection.originals) != selection.originals.len()
+    {
         return first;
     }
     let Ok(current) = write(&candidate) else {
         return first;
     };
-    if !reads_code(&current, &kept, readback) {
+    if !reads_code(&current, &selection.kept, readback) {
         return first;
     }
     let mut run = CodeRestorer {
         candidate,
-        repairs: kept,
+        repairs: selection.kept,
         current,
         write: &write,
         readback,
         probes: 0,
     };
     run.restore();
+    if !selection.preserved.is_empty() {
+        set_code_values(&mut run.candidate, &selection.preserved);
+        let Ok(result) = write(&run.candidate) else {
+            return first;
+        };
+        run.current = result;
+    }
     run.finish(tree)
 }
