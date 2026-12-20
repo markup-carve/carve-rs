@@ -352,7 +352,7 @@ impl<F: Fn(&Tree) -> Result<WriterResult, Error>> CodeRestorer<'_, F> {
         }
     }
 
-    fn groups(&self, batch: usize) -> std::collections::VecDeque<(usize, usize, usize)> {
+    fn groups_for_single(&self, batch: usize) -> std::collections::VecDeque<(usize, usize, usize)> {
         let mut groups = std::collections::VecDeque::new();
         for index in 0..self.repairs.len() {
             if self
@@ -369,7 +369,17 @@ impl<F: Fn(&Tree) -> Result<WriterResult, Error>> CodeRestorer<'_, F> {
             let mut start = 0;
             while start < len {
                 let end = (start + batch).min(len);
-                groups.push_back((index, start, end));
+                for at in start..end {
+                    if self.repairs.get(index).and_then(|r| r.kept.get(at)) == Some(&true) {
+                        if start < at {
+                            groups.push_back((index, start, at));
+                        }
+                        start = at + 1;
+                    }
+                }
+                if start < end {
+                    groups.push_back((index, start, end));
+                }
                 start = end;
             }
         }
@@ -478,7 +488,35 @@ impl<F: Fn(&Tree) -> Result<WriterResult, Error>> CodeRestorer<'_, F> {
         }
     }
 
+    // Joining an indented continuation can turn its preceding line into
+    // a block opener. Prefer keeping the break before the combined line
+    // when it competes with the following break.
+    fn prefer_joined_lines(&mut self) {
+        for index in 0..self.repairs.len() {
+            let Some(repair) = self.repairs.get(index) else {
+                continue;
+            };
+            if repair.force_flatten {
+                continue;
+            }
+            let starts: Vec<_> = repair
+                .lines
+                .windows(3)
+                .enumerate()
+                .filter_map(|(at, lines)| {
+                    let [line, next, _] = lines else { return None };
+                    (at > 0 && !line.starts_with([' ', '\t']) && next.starts_with([' ', '\t']))
+                        .then(|| at - 1)
+                })
+                .collect();
+            for at in starts {
+                self.try_group(index, at, at + 1);
+            }
+        }
+    }
+
     fn restore(&mut self) {
+        self.prefer_joined_lines();
         if self.repairs.len() > 1 {
             if !self.try_likely_batch() {
                 self.visit_groups(self.groups_for(true, false));
@@ -493,7 +531,7 @@ impl<F: Fn(&Tree) -> Result<WriterResult, Error>> CodeRestorer<'_, F> {
             .sum::<usize>();
         if breaks <= MAX_RESTORE_PROBES && !self.repairs.iter().any(|repair| repair.has_comment) {
             let batch = breaks.div_ceil(INITIAL_RESTORE_GROUPS).max(1);
-            let mut pending = self.groups(batch);
+            let mut pending = self.groups_for_single(batch);
             while let Some((index, start, end)) = pending.pop_back() {
                 self.try_group(index, start, end);
             }
