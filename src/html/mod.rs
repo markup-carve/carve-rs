@@ -10,11 +10,16 @@ mod host_node;
 pub(crate) use host_node::NodeOrigin;
 mod derived;
 mod destination;
+mod document;
 pub(crate) use destination::{DestinationLoss, DestinationOrigin};
 pub mod esc;
 pub(crate) mod ext_output;
 pub(crate) use ext_output::{ExtensionHook, Hooked};
+mod index;
 mod inline;
+mod reserved;
+pub(crate) use index::{document_target_texts, xref_targets_with_quotes};
+pub(crate) use reserved::carrier_attribute_regions;
 mod notes;
 pub(crate) mod profile;
 mod table;
@@ -28,12 +33,12 @@ use crate::ast::{Document, LinkReferenceDefinition, Node, XrefDisplay};
 use crate::hash::{AddrMap, AddrSet};
 use crate::options::RenderOptions;
 use crate::render_service::{CanonicalSpeller, SpellingLoss};
-use crate::resolve::order::{Order, addr, caption_of, is_panel, mark_of};
-use crate::resolve::{label_key, plain, slug};
+use crate::resolve::order::Order;
+
 use crate::source::SourceView;
 use attrs::{El, Filter};
 use derived::DerivedBudget;
-use std::collections::hash_map::Entry;
+
 use std::collections::{HashMap, HashSet};
 
 /// Renders a resolved tree (C2-H-001).
@@ -372,6 +377,8 @@ pub(crate) struct Renderer<'r, 'a> {
     body_depth: Option<usize>,
     /// Spare node lists, reused across list items.
     node_lists: Vec<Vec<&'r Node<'a>>>,
+    /// Reused between leaves, empty outside an inline walk.
+    inline_steps: Vec<inline::Step<'r, 'a>>,
 }
 
 /// The escaped link text of each resolved cross-reference target, with the title and full forms
@@ -407,7 +414,10 @@ impl crate::resolve::plain::XrefText for XrefLabels<'_> {
                 let files = self.files?;
                 files.file_of_pos(pos?).map(str::to_string)
             };
-            if self.budget.is_some_and(|budget| !budget.charge(text.len(), n, file_of)) {
+            if self
+                .budget
+                .is_some_and(|budget| !budget.charge(text.len(), n, file_of))
+            {
                 out.push_str(x.key);
             } else {
                 esc::unescape_text(text, out);
@@ -430,7 +440,11 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
     }
 
-    fn new(doc: &'r Document<'a>, opts: &'r RenderOptions, speller: &'r dyn CanonicalSpeller) -> Self {
+    fn new(
+        doc: &'r Document<'a>,
+        opts: &'r RenderOptions,
+        speller: &'r dyn CanonicalSpeller,
+    ) -> Self {
         Self::with_order(doc, opts, true, speller)
     }
 
@@ -490,20 +504,36 @@ impl<'r, 'a> Renderer<'r, 'a> {
                     .or_insert(def.expansion);
             }
         }
+        let mut r = Self::initial(doc, opts, files, speller);
+        r.profile = profile;
+        r.order = order;
+        r.abbreviation_definitions = abbreviation_definitions;
+        r.hidden_heading_ids = hidden_heading_ids;
+        r.inherit_budget();
+        r.index();
+        r
+    }
+
+    fn initial(
+        doc: &'r Document<'a>,
+        opts: &'r RenderOptions,
+        files: Option<&'r crate::resolve::files::Files<'a>>,
+        speller: &'r dyn CanonicalSpeller,
+    ) -> Self {
         let derived_budget = derived_budget(doc);
-        let mut r = Renderer {
+        Self {
             opts,
             speller,
             doc,
             src: None,
             files,
             out: String::with_capacity(out_estimate(doc)),
-            order,
+            order: Order::default(),
             mark_ids: AddrMap::default(),
             note_ids: Vec::new(),
             links: HashMap::new(),
-            abbreviation_definitions,
-            hidden_heading_ids,
+            abbreviation_definitions: HashMap::new(),
+            hidden_heading_ids: HashSet::new(),
             xref_text: HashMap::new(),
             xref_forms: HashMap::new(),
             derived: DerivedBudget::new(derived_budget),
@@ -532,26 +562,28 @@ impl<'r, 'a> Renderer<'r, 'a> {
             profile_losses: Vec::new(),
             shift_loss: None,
             hidden: AddrSet::default(),
-            profile,
+            profile: None,
             hook: None,
             arena: None,
             fallback_file: None,
             shift_override: None,
             body_depth: None,
             node_lists: Vec::new(),
-        };
+            inline_steps: Vec::new(),
+        }
+    }
+
+    fn inherit_budget(&mut self) {
         // C2-N-094: the snippet copies drew on the budget first; the renderer goes on from what they left.
         if let Some(b) = crate::snippet::expand::with_side(|side| side.and_then(|s| s.budget)) {
-            r.derived.remaining.set(b.left);
-            r.derived.exhausted.set(b.reported);
-            r.derived_budget = b.bytes;
-            r.snippets = opts.roundtrip.then_some(None);
+            self.derived.remaining.set(b.left);
+            self.derived.exhausted.set(b.reported);
+            self.derived_budget = b.bytes;
+            self.snippets = self.opts.roundtrip.then_some(None);
         } else if let Some(lowered) = crate::snippet::expand::test_derived_bytes() {
-            r.derived.remaining.set(lowered);
-            r.derived_budget = lowered;
+            self.derived.remaining.set(lowered);
+            self.derived_budget = lowered;
         }
-        r.index();
-        r
     }
 
     /// C2-X-050: `Some(true)` when a host renderer wrote the node, `Some(false)`
@@ -567,10 +599,17 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let _notes = (!self.note_ids.is_empty())
             .then(|| ext_output::EnclosingNotes::new(hook, &self.note_ids));
         let captioned = self.caption_inner == Some(crate::resolve::order::addr(n));
-        let rendered = match hook.render_node(n, &self.origin(), &self.mark_ids, block, depth, captioned) {
-            Some(rendered) => rendered?,
-            None => hook.render(&serde_json::to_value(n).ok()?, None, block, depth, captioned)?,
-        };
+        let rendered =
+            match hook.render_node(n, &self.origin(), &self.mark_ids, block, depth, captioned) {
+                Some(rendered) => rendered?,
+                None => hook.render(
+                    &serde_json::to_value(n).ok()?,
+                    None,
+                    block,
+                    depth,
+                    captioned,
+                )?,
+            };
         let Ok(hooked) = rendered else {
             return Some(false);
         };
@@ -601,14 +640,18 @@ impl<'r, 'a> Renderer<'r, 'a> {
     /// nodes it writes.
     fn in_fallback_of(&mut self, n: &Node<'_>, render: impl FnOnce(&mut Self)) {
         let saved = self.fallback_file;
+        self.enter_fallback(n);
+        render(self);
+        self.fallback_file = saved;
+    }
+
+    fn enter_fallback(&mut self, n: &Node<'_>) {
         if let Some(file) = self
             .files
             .and_then(|files| n.pos().and_then(|pos| files.file_of_pos(pos)))
         {
             self.fallback_file = Some(file);
         }
-        render(self);
-        self.fallback_file = saved;
     }
 
     fn file_of(&self, pos: Option<&crate::ast::Pos>) -> Option<String> {
@@ -696,171 +739,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
     }
 
-    fn index(&mut self) {
-        let doc = self.doc;
-        for c in doc.children.iter() {
-            if let Node::LinkReferenceDefinition(d) = c {
-                self.links.entry(d.key).or_insert(d);
-            }
-        }
-        // Gap HTML-015: a note whose marks the profile degrades is not written.
-        self.shown = self
-            .order
-            .notes
-            .iter()
-            .map(|n| {
-                self.profile_allows_type(
-                    if matches!(n.node, Node::Footnote(_)) {
-                        "footnote_ref"
-                    } else {
-                        "inline_footnote"
-                    },
-                    false,
-                )
-            })
-            .collect();
-        self.placing = if self.shown.contains(&true) {
-            doc.children.iter().find(|c| matches!(c, Node::Directive(d) if d.kind == crate::ast::DirectiveKind::Footnotes)).map(addr)
-        } else {
-            None
-        };
-        self.targets();
-        self.generated_ids();
-    }
-
-    /// The text of each cross-reference target (C2-H-096).
-    fn targets(&mut self) {
-        if !self
-            .order
-            .visits
-            .iter()
-            .any(|v| matches!(v.node, Node::Xref(_)))
-        {
-            return;
-        }
-        let quotes = self
-            .opts
-            .smart_typography
-            .then(|| self.hook.and_then(|h| h.quotes()))
-            .flatten();
-        for (id, text, title) in
-            target_texts(&self.order, self.opts, quotes, self.opts.smart_typography)
-        {
-            self.add_target(id, &text, title);
-        }
-        // A diff fragment's own targets come first, as a transform may have changed them.
-        if let Some(facts) = crate::resolve::fragment::current() {
-            self.fragment_targets(&facts);
-        }
-    }
-
-    /// C2-H-219: a diff fragment reads the targets its cross-references name from its whole tree.
-    fn fragment_targets(&mut self, facts: &crate::resolve::fragment::Facts) {
-        let ids: Vec<String> = self
-            .order
-            .visits
-            .iter()
-            .filter_map(|v| match v.node {
-                Node::Xref(x) => x.href.map(|href| href.strip_prefix('#').unwrap_or(href).to_string()),
-                _ => None,
-            })
-            .collect();
-        for id in ids {
-            if let Some((text, title)) = facts.target_text(&id) {
-                self.add_target(id, text, title.clone());
-            }
-        }
-    }
-
-    fn add_target(&mut self, id: String, text: &str, title: Option<String>) {
-        if self.opts.xref_display {
-            if let Entry::Vacant(slot) = self.xref_text.entry(id.clone()) {
-                if let Some(title) = title {
-                    let full = if title.is_empty() {
-                        text.to_string()
-                    } else {
-                        format!("{text}: {title}")
-                    };
-                    self.xref_forms
-                        .insert(id, (esc::text_str(&title), esc::text_str(&full)));
-                }
-                slot.insert(esc::text_str(text));
-            }
-        } else {
-            self.xref_text
-                .entry(id)
-                .or_insert_with(|| esc::text_str(text));
-        }
-    }
-
-    /// C2-H-156: `adm-N` for titled admonitions and the titled placing
-    /// directive, after every authored id and generated heading id.
-    fn generated_ids(&mut self) {
-        if self.order.notes.is_empty()
-            && !self.order.visits.iter().any(|visit| {
-                matches!(visit.node, Node::Admonition(a) if a.title.is_some())
-                    || matches!(visit.node, Node::Directive(d) if d.title.is_some())
-            })
-        {
-            return;
-        }
-        let mut taken = slug::Taken::default();
-        reserve_ids(self.doc.children, &mut taken, 0);
-        let collisions = !taken.is_empty();
-        self.admonition_ids(&mut taken, collisions);
-        self.note_ids(&mut taken, collisions);
-    }
-
-    fn admonition_ids(&mut self, taken: &mut slug::Taken, collisions: bool) {
-        let placing = self.placing;
-        let titled = |v: &crate::resolve::order::Visit<'_, '_>| match v.node {
-            Node::Admonition(a) => a.title.is_some() && !authored_name(a.attrs),
-            Node::Directive(d) => d.title.is_some() && placing == Some(addr(v.node)),
-            _ => false,
-        };
-        if !self.order.visits.iter().any(titled) {
-            return;
-        }
-        let mut n = 0usize;
-        for v in &self.order.visits {
-            if titled(v) {
-                n += 1;
-                let id = allocated_id(taken, format!("adm-{n}"), collisions);
-                self.adm_ids.insert(addr(v.node), id);
-            }
-        }
-    }
-
-    fn note_ids(&mut self, taken: &mut slug::Taken, collisions: bool) {
-        self.note_ids = vec![String::new(); self.order.notes.len()];
-        let mut counts = vec![0usize; self.order.notes.len()];
-        for visit in &self.order.visits {
-            let Some(num) = self.order.number.get(&addr(visit.node)).copied() else {
-                continue;
-            };
-            let Some(count) = counts.get_mut(num.saturating_sub(1)) else {
-                continue;
-            };
-            if *count == 0
-                && let Some(slot) = self.note_ids.get_mut(num - 1)
-            {
-                *slot = allocated_id(taken, format!("fn{num}"), collisions);
-            }
-            *count += 1;
-            let base = if *count == 1 {
-                format!("fnref{num}")
-            } else {
-                format!("fnref{num}-{count}")
-            };
-            let id = visit
-                .node
-                .attrs()
-                .and_then(|a| a.id)
-                .map_or_else(|| allocated_id(taken, base, collisions), str::to_string);
-            self.mark_ids.insert(addr(visit.node), id);
-        }
-    }
-
     /// Appends one line at `depth` (C2-H-005).
     fn line(&mut self, depth: usize, s: &str) {
         if self.started {
@@ -896,378 +774,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
     fn blank(&mut self) {
         self.out.push('\n');
     }
-
-    fn document(&mut self) {
-        self.document_with(true);
-    }
-
-    /// `key_values` false skips the reserved carrier walk: no node holds a key-value attribute.
-    fn document_with(&mut self, key_values: bool) {
-        let doc = self.doc;
-        self.report_shift();
-        if key_values {
-            let mut walk = Reserved {
-                losses: &mut self.losses,
-                destinations: &mut self.destination_losses,
-                carriers: &mut self.carrier_losses,
-                policy: &self.opts.url_policy,
-                files: self.files,
-            };
-            for node in doc.children.iter() {
-                walk.node(node, 1);
-            }
-        }
-        let depth = self.body_depth.unwrap_or(0);
-        if self.opts.sections && self.body_depth.is_none() {
-            self.sectioned(doc.children);
-        } else {
-            let mut i = 0;
-            while let Some(c) = doc.children.get(i) {
-                if let Some(run) = self.template_run(i, depth) {
-                    i += run;
-                } else {
-                    self.block(c, depth);
-                    i += 1;
-                }
-            }
-        }
-        if self.placing.is_none() && self.shown.contains(&true) {
-            self.footnote_section(depth, None);
-        }
-    }
-
-    /// C2-H-026 to C2-H-028: each top-level heading opens a section.
-    fn sectioned(&mut self, children: &'r [Node<'a>]) {
-        let mut stack: Vec<i64> = Vec::new();
-        let mut i = 0;
-        while let Some(c) = children.get(i) {
-            if let Some(run) = self.template_run(i, stack.len()) {
-                i += run;
-                continue;
-            }
-            if let Node::Heading(h) = c
-                && self.profile_allows(c, true)
-            {
-                while stack.last().is_some_and(|l| *l >= h.level) {
-                    stack.pop();
-                    self.line(stack.len(), "</section>");
-                }
-                let mut el = El {
-                    id: heading_id(c).map(std::borrow::Cow::Borrowed),
-                    ..El::default()
-                };
-                self.id_carriers(c, &mut el);
-                let f = self.filter();
-                self.line_with(stack.len(), |_, out| {
-                    out.push_str("<section");
-                    el.write_into(f, out);
-                    out.push('>');
-                    true
-                });
-                stack.push(h.level);
-                self.level += 1;
-                self.heading(c, stack.len(), false);
-                self.level -= 1;
-                i += 1;
-                continue;
-            }
-            self.block(c, stack.len());
-            i += 1;
-        }
-        while stack.pop().is_some() {
-            self.line(stack.len(), "</section>");
-        }
-    }
-
-    /// `data-carve-explicit-id` or `data-carve-generated-id` (C2-H-114).
-    fn id_carriers(&self, heading: &Node, el: &mut El<'_>) {
-        let Node::Heading(h) = heading else { return };
-        if !self.opts.roundtrip {
-            return;
-        }
-        if h.attrs.is_some_and(|a| a.id.is_some()) {
-            el.carriers.push(("data-carve-explicit-id", None));
-        } else if h.generated_id.is_some() {
-            el.carriers.push(("data-carve-generated-id", None));
-        }
-    }
-
-    /// C2-H-208: the rendered element level minus N, after the id carrier.
-    fn source_level(&self, heading: &Node, el: &mut El<'_>) {
-        let Node::Heading(h) = heading else { return };
-        let shift = i64::from(self.opts.heading_shift);
-        if self.opts.roundtrip && shift != 0 {
-            el.carriers.push((
-                "data-carve-source-level",
-                Some((h.level - shift).to_string().into()),
-            ));
-        }
-    }
-}
-
-/// The text of each cross-reference target of a resolved document, by id,
-/// unescaped (C2-H-095, C2-H-096); the first of an id wins.
-pub(crate) fn xref_targets_with_quotes(
-    doc: &Document<'_>,
-    opts: &RenderOptions,
-    quotes: Option<&crate::resolve::plain::QuoteGlyphs>,
-    smart: bool,
-) -> HashMap<String, String> {
-    let order = Order::build(doc);
-    let mut texts = HashMap::new();
-    for (id, text, _) in target_texts(&order, opts, quotes, smart) {
-        texts.entry(id).or_insert(text);
-    }
-    texts
-}
-
-/// The targets of a resolved document in order, before the first-wins rule.
-pub(crate) fn document_target_texts(
-    doc: &Document<'_>,
-    opts: &RenderOptions,
-    quotes: Option<&crate::resolve::plain::QuoteGlyphs>,
-) -> Vec<(String, String, Option<String>)> {
-    target_texts(&Order::build(doc), opts, quotes, opts.smart_typography)
-}
-
-/// The targets in document order, before the first-wins rule.
-fn target_texts(
-    order: &Order<'_, '_>,
-    opts: &RenderOptions,
-    quotes: Option<&crate::resolve::plain::QuoteGlyphs>,
-    smart: bool,
-) -> Vec<(String, String, Option<String>)> {
-    let mut out = Vec::new();
-    for v in &order.visits {
-        if let Node::FigureGroup(group) = v.node {
-            out.extend(panel_targets(group, opts, quotes, smart));
-        }
-        let (id, text, title) = match v.node {
-            Node::Heading(h) => match heading_id(v.node) {
-                Some(id) => (
-                    id.to_string(),
-                    plain::text_of_with_style(h.children, quotes, smart),
-                    None,
-                ),
-                None => continue,
-            },
-            n => {
-                let Some((Node::CaptionNumber(c), before)) = caption_of(n).and_then(mark_of) else {
-                    continue;
-                };
-                let (Some(num), Some(id)) = (c.n, n.attrs().and_then(|a| a.id)) else {
-                    continue;
-                };
-                let label = label_key(before, Some(&opts.symbols));
-                let text = if label.is_empty() {
-                    num.to_string()
-                } else {
-                    format!("{label} {num}")
-                };
-                let title = opts
-                    .xref_display
-                    .then(|| caption_of(n).map(|caption| caption_title(caption, quotes, smart)))
-                    .flatten();
-                (id.to_string(), text, title)
-            }
-        };
-        out.push((id, text, title));
-    }
-    out
-}
-
-fn panel_targets(
-    group: &crate::ast::FigureGroup<'_>,
-    opts: &RenderOptions,
-    quotes: Option<&plain::QuoteGlyphs>,
-    smart: bool,
-) -> Vec<(String, String, Option<String>)> {
-    let Some((Node::CaptionNumber(number), before)) = group.caption.as_deref().and_then(mark_of)
-    else {
-        return Vec::new();
-    };
-    let Some(number) = number.n else {
-        return Vec::new();
-    };
-    let label = label_key(before, Some(&opts.symbols));
-    group
-        .children
-        .iter()
-        .filter(|node| is_panel(node))
-        .enumerate()
-        .filter_map(|(index, panel)| {
-            let id = panel.attrs().and_then(|attrs| attrs.id)?;
-            let letter = panel_letter(index);
-            let text = if label.is_empty() {
-                format!("{number}{letter}")
-            } else {
-                format!("{label} {number}{letter}")
-            };
-            let title = opts.xref_display.then(|| {
-                caption_of(panel)
-                    .map_or_else(String::new, |caption| caption_title(caption, quotes, smart))
-            });
-            Some((id.to_string(), text, title))
-        })
-        .collect()
-}
-
-/// C2-H-096: remove the marked number and punctuation behind it, then read all caption blocks.
-fn caption_title(caption: &Node<'_>, quotes: Option<&plain::QuoteGlyphs>, smart: bool) -> String {
-    let Node::Caption(c) = caption else {
-        return String::new();
-    };
-    let mut parts = Vec::new();
-    let mut found_mark = false;
-    for block in c.children.iter() {
-        let children = match block {
-            Node::Paragraph(p) => Some(&*p.children),
-            Node::Heading(h) => Some(&*h.children),
-            _ => None,
-        };
-        if !found_mark
-            && let Some(children) = children
-            && let Some(at) = children
-                .iter()
-                .position(|n| matches!(n, Node::CaptionNumber(_)))
-        {
-            found_mark = true;
-            let tail = plain::text_of_with_style(
-                children.get(at + 1..).unwrap_or_default(),
-                quotes,
-                smart,
-            );
-            let trimmed =
-                tail.trim_start_matches(|c: char| c.is_whitespace() || ":;,.!?–—-".contains(c));
-            if !trimmed.is_empty() {
-                parts.push(trimmed.to_string());
-            }
-        } else {
-            caption_block_text(block, quotes, smart, &mut parts);
-        }
-    }
-    parts.join(" ")
-}
-
-fn caption_block_text(
-    node: &Node<'_>,
-    quotes: Option<&plain::QuoteGlyphs>,
-    smart: bool,
-    parts: &mut Vec<String>,
-) {
-    match node {
-        Node::Paragraph(p) => parts.push(plain::text_of_with_style(p.children, quotes, smart)),
-        Node::Heading(h) => parts.push(plain::text_of_with_style(h.children, quotes, smart)),
-        _ => {
-            if let Some(children) = node.children() {
-                for child in children {
-                    caption_block_text(child, quotes, smart, parts);
-                }
-            }
-        }
-    }
-}
-
-fn panel_letter(mut index: usize) -> String {
-    let mut letters = Vec::new();
-    loop {
-        let letter = u8::try_from(index % 26).unwrap_or(0);
-        letters.push(char::from(b'a' + letter));
-        if index < 26 {
-            break;
-        }
-        index = index / 26 - 1;
-    }
-    letters.into_iter().rev().collect()
-}
-
-/// C2-H-116: each authored reserved carrier is a render loss.
-struct Reserved<'w, 'f> {
-    losses: &'w mut Vec<&'static str>,
-    destinations: &'w mut Vec<DestinationLoss>,
-    carriers: &'w mut Vec<CarrierLoss>,
-    policy: &'w crate::options::UrlPolicy,
-    files: Option<&'w crate::resolve::files::Files<'f>>,
-}
-
-impl Reserved<'_, '_> {
-    fn node(&mut self, node: &Node<'_>, depth: usize) {
-        // A definition renders only through its copies, which report their own losses (C2-N-091).
-        if depth > crate::resolve::WALK_CAP || matches!(node, Node::SnippetDefinition(_)) {
-            return;
-        }
-        if let Some(attrs) = node
-            .attrs()
-            .filter(|_| !matches!(node, Node::AbbreviationDef(_) | Node::Frontmatter(_)))
-        {
-            for (index, (key, value)) in attrs.key_values.iter().enumerate() {
-                self.key_value(node, index, key, value);
-            }
-        }
-        node.for_each_child(&mut |child| self.node(child, depth + 1));
-    }
-
-    fn file_of(&self, node: &Node<'_>) -> Option<String> {
-        self.files
-            .and_then(|files| node.pos().and_then(|pos| files.file_of_pos(pos)))
-            .map(str::to_string)
-    }
-
-    fn key_value(&mut self, node: &Node<'_>, index: usize, key: &str, value: &str) {
-        let site = crate::resolve::order::addr(node);
-        if attrs::RESERVED
-            .iter()
-            .any(|name| name.eq_ignore_ascii_case(key))
-        {
-            self.losses.push("carrier-attribute-dropped");
-            self.carriers.push(CarrierLoss {
-                key: key.to_string(),
-                pos: node.pos().copied(),
-                regions: carrier_attribute_regions(node),
-                file: self.file_of(node),
-                site: Some(site),
-                path: None,
-            });
-        }
-        if !url::filter_value_in(key, value, None).is_empty()
-            && url::filter_value_in(key, value, Some(self.policy)).is_empty()
-        {
-            self.losses.push("destination-denied");
-            self.destinations.push(DestinationLoss {
-                image: false,
-                origin: DestinationOrigin::Attribute(value.to_owned()),
-                pos: node.pos().copied(),
-                file: self.file_of(node),
-                site: Some((site, destination::DestinationField::Attribute(index))),
-                path: None,
-            });
-        }
-    }
-}
-
-pub(crate) fn carrier_attribute_regions(node: &Node<'_>) -> Vec<(u32, u32)> {
-    let Some(span) = node.pos() else {
-        return Vec::new();
-    };
-    let mut children = Vec::new();
-    node.for_each_child(&mut |child| {
-        if let Some(pos) = child.pos() {
-            children.push(*pos);
-        }
-    });
-    children.sort_by_key(|pos| pos.start_offset);
-    let mut regions = Vec::new();
-    let mut cursor = span.start_offset;
-    for child in children {
-        if cursor < child.start_offset {
-            regions.push((cursor, child.start_offset));
-        }
-        cursor = cursor.max(child.end_offset);
-    }
-    if cursor < span.end_offset {
-        regions.push((cursor, span.end_offset));
-    }
-    regions
 }
 
 /// The id a heading carries: authored, else generated.
@@ -1283,41 +789,4 @@ fn authored_name(a: Option<&crate::ast::Attrs>) -> bool {
             k.eq_ignore_ascii_case("aria-label") || k.eq_ignore_ascii_case("aria-labelledby")
         })
     })
-}
-
-fn reserve_ids(nodes: &[Node], taken: &mut slug::Taken, depth: usize) {
-    if depth > crate::resolve::WALK_CAP {
-        return;
-    }
-    for n in nodes {
-        // An include writes no element of its own, so its id takes no name.
-        if let Some(id) = n.attrs().and_then(|a| a.id)
-            && !matches!(n, Node::Include(_))
-            && (id.starts_with("fn") || id.starts_with("adm-"))
-        {
-            taken.reserve(id);
-        }
-        if let Node::Heading(h) = n
-            && let Some(id) = &h.generated_id
-            && (id.starts_with("fn") || id.starts_with("adm-"))
-        {
-            taken.reserve(id);
-        }
-        for c in crate::resolve::order::slots(n) {
-            reserve_ids(std::slice::from_ref(c), taken, depth + 1);
-        }
-        if matches!(n, Node::BlockExtension(_) | Node::InlineExtension(_)) {
-            for slot in crate::resolve::view::rendered_slots(n) {
-                reserve_ids(slot.nodes, taken, depth + 1);
-            }
-        }
-    }
-}
-
-fn allocated_id(taken: &mut slug::Taken, base: String, collisions: bool) -> String {
-    if collisions {
-        taken.unique(&base)
-    } else {
-        base
-    }
 }

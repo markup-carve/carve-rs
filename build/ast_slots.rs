@@ -129,6 +129,9 @@ struct Arms {
     children: String,
     children_mut: String,
     children_slot: String,
+    other_slots: String,
+    required_slots: Vec<String>,
+    wire: BTreeMap<String, Vec<String>>,
     walk: String,
     walk_mut: String,
     lists: String,
@@ -185,6 +188,11 @@ fn emit_has_json(out: &mut String, a: &Arms) {
 fn emit_slots(out: &mut String, a: &Arms, fam: Fam) {
     let s = sigs(fam);
     let (head, node) = (s.head, s.node);
+    // Only the internal arena walker lends children to an explicit work stack.
+    let (lifetime, borrow) = match fam {
+        Fam::Owned => ("", "&"),
+        Fam::Arena => ("<'s>", "&'s "),
+    };
     let pos = match fam {
         Fam::Arena => "crate::ast::Pos",
         Fam::Owned => "crate::ast::owned::Pos",
@@ -264,7 +272,7 @@ fn emit_slots(out: &mut String, a: &Arms, fam: Fam) {
 
     /// Visits every node held in a node-bearing slot, in node-slots.json order.
     // generated from the schema
-    pub fn for_each_child(&self, f: &mut dyn FnMut(&{node})) {{
+    pub fn for_each_child{lifetime}({borrow}self, f: &mut dyn FnMut({borrow}{node})) {{
         match self {{
 {}            _ => {{}}
         }}
@@ -296,7 +304,7 @@ fn emit_slots(out: &mut String, a: &Arms, fam: Fam) {
     );
     emit_has_json(out, a);
     if fam == Fam::Arena {
-        slot_codegen::emit_arena_slots(out, &a.children_slot, &a.addr, &a.lists);
+        slot_codegen::emit_arena_slots(out, &a.children_slot, &a.addr, &a.lists, &a.other_slots);
     } else {
         slot_codegen::emit_owned_slots(out, &a.lists);
     }
@@ -400,6 +408,52 @@ fn slot_arms(a: &mut Arms, ty: &str, def: &Value, fam: Fam) {
     }
 }
 
+/// A walk can follow children directly when no additional node slot is
+/// present. Dotted paths such as extension slots need the full visitor.
+fn other_slots_arm(a: &mut Arms, ty: &str, order: &[String], required: &BTreeSet<String>) {
+    let mut checks = Vec::new();
+    for path in order {
+        if path == "children" || path.starts_with("metadata.") {
+            continue;
+        }
+        if path.contains('.') || required.contains(path) {
+            a.required_slots.push(format!("Self::{ty}(_)"));
+            return;
+        }
+        checks.push(format!("n.{}.is_some()", rust_ident(path)));
+    }
+    if !checks.is_empty() {
+        let _ = writeln!(
+            a.other_slots,
+            "        Self::{ty}(n) => {},",
+            checks.join(" || ")
+        );
+    }
+}
+
+/// The same typed fields as the owned visitor, before deserializing a node.
+/// Opaque metadata and locator subpaths have their own visitors.
+fn wire_slots(a: &mut Arms, ty: &str, order: &[String], props: &Map<String, Value>) {
+    let mut fields = Vec::new();
+    for path in order {
+        let root = path.strip_suffix(".*").unwrap_or(path);
+        let Some(p) = props.get(root) else { continue };
+        let slot = match field_kind(root, p) {
+            FieldKind::Nodes => "List",
+            FieldKind::NodeBox => "One",
+            FieldKind::Ext(Ext::Slots) => "Named",
+            _ => continue,
+        };
+        fields.push(format!("WireSlot::{slot}({root:?})"));
+    }
+    if !fields.is_empty() {
+        a.wire
+            .entry(fields.join(", "))
+            .or_default()
+            .push(format!("crate::api::NodeType::{ty}"));
+    }
+}
+
 /// Accessors for the common fields and the walk over node-bearing slots, in the
 /// order of node-slots.json (C2-A-025).
 fn write_slots(out: &mut String, defs: &Map<String, Value>, slots: &Value, fam: Fam) {
@@ -425,6 +479,11 @@ fn write_slots(out: &mut String, defs: &Map<String, Value>, slots: &Value, fam: 
             .filter_map(|v| v.as_str().map(String::from))
             .collect();
         let required = string_set(def.get("required"));
+        if fam == Fam::Owned {
+            wire_slots(&mut a, &ty, &order, &props);
+        } else {
+            other_slots_arm(&mut a, &ty, &order, &required);
+        }
         let (body, body_mut, lists) = walk_bodies(&order, &props, &required, fam);
         let _ = writeln!(
             a.addr,
@@ -432,13 +491,13 @@ fn write_slots(out: &mut String, defs: &Map<String, Value>, slots: &Value, fam: 
         );
         if !lists.is_empty() {
             let (head, slot) = if fam == Fam::Arena {
-                (format!("impl<'a> {ty}<'a>"), "crate::ast::SlotMut<'_, 'a>")
+                (format!("impl<'a> {ty}<'a>"), "crate::ast::SlotMut<'s, 'a>")
             } else {
-                (format!("impl {ty}"), "crate::ast::owned::SlotMut<'_>")
+                (format!("impl {ty}"), "crate::ast::owned::SlotMut<'s>")
             };
             let _ = writeln!(
                 out,
-                "{head} {{\n    fn visit_slots_mut_generated(&mut self, f: &mut dyn FnMut({slot})) {{\n        let n = self;\n{lists}    }}\n}}"
+                "{head} {{\n    fn visit_slots_mut_generated<'s>(&'s mut self, f: &mut dyn FnMut({slot})) {{\n        let n = self;\n{lists}    }}\n}}"
             );
             let _ = writeln!(
                 a.lists,
@@ -454,7 +513,7 @@ fn write_slots(out: &mut String, defs: &Map<String, Value>, slots: &Value, fam: 
             let node = sigs(fam).node;
             let _ = writeln!(
                 out,
-                "{head} {{\n    fn visit_children_generated(&self, f: &mut dyn FnMut(&{node})) {{\n        let n = self;\n{body}    }}\n\n    fn visit_children_mut_generated(&mut self, f: &mut dyn FnMut(&mut {node})) {{\n        let n = self;\n{body_mut}    }}\n}}"
+                "{head} {{\n    fn visit_children_generated<'s>(&'s self, f: &mut dyn FnMut(&'s {node})) {{\n        let n = self;\n{body}    }}\n\n    fn visit_children_mut_generated(&mut self, f: &mut dyn FnMut(&mut {node})) {{\n        let n = self;\n{body_mut}    }}\n}}"
             );
             let _ = writeln!(
                 a.walk,
@@ -465,6 +524,16 @@ fn write_slots(out: &mut String, defs: &Map<String, Value>, slots: &Value, fam: 
                 "            Self::{ty}(n) => n.visit_children_mut_generated(f),"
             );
         }
+    }
+    if !a.required_slots.is_empty() {
+        let _ = writeln!(
+            a.other_slots,
+            "        {} => true,",
+            a.required_slots.join(" | ")
+        );
+    }
+    if fam == Fam::Owned {
+        slot_codegen::emit_wire_slots(out, &a.wire);
     }
     emit_slots(out, &a, fam);
 }

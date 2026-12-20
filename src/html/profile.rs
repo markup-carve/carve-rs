@@ -53,7 +53,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                     return false;
                 }
                 let mut text = String::new();
-                self.degrade_cx().inline_plain(node, &mut text, 0);
+                self.degrade_cx().inline_plain(node, &mut text);
                 text.is_empty()
             })
     }
@@ -246,7 +246,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             }
         }
         let mut s = String::new();
-        self.written_cx().inline_plain(n, &mut s, 0);
+        self.written_cx().inline_plain(n, &mut s);
         self.report_derived();
         esc::text(&s, out);
     }
@@ -345,37 +345,35 @@ impl Degrade<'_> {
 
     /// The degraded text of an inline node (C2-H-165), unescaped. Smart punctuation is its source with smart
     /// typography off (C2-H-078, C2-H-143).
-    fn inline_plain(self, n: &Node, out: &mut String, depth: usize) {
-        if depth > crate::resolve::WALK_CAP {
-            return;
-        }
-        if inline_plain_leaf(n, out, self.smart) {
-            return;
-        }
-        match n {
-            Node::Xref(x) => crate::resolve::plain::xref_text(n, x, &self.xrefs, out),
-            Node::Symbol(s) => {
-                out.push(':');
-                out.push_str(s.name);
-                out.push(':');
+    fn inline_plain(self, node: &Node, out: &mut String) {
+        let mut pending = vec![node];
+        while let Some(n) = pending.pop() {
+            if inline_plain_leaf(n, out, self.smart) {
+                continue;
             }
-            Node::Mention(m) => {
-                out.push('@');
-                out.push_str(m.target);
-            }
-            Node::Tag(t) => {
-                out.push('#');
-                out.push_str(t.name);
-            }
-            Node::Abbreviation(a) => out.push_str(a.key),
-            Node::CriticComment(_) => {}
-            Node::CitationGroup(c) => out.push_str(c.raw),
-            Node::CaptionNumber(c) => {
-                out.push_str(&c.n.map_or_else(|| "#".to_string(), |n| n.to_string()));
-            }
-            other => {
-                for c in other.children().into_iter().flatten() {
-                    self.inline_plain(c, out, depth + 1);
+            match n {
+                Node::Xref(x) => crate::resolve::plain::xref_text(n, x, &self.xrefs, out),
+                Node::Symbol(s) => {
+                    out.push(':');
+                    out.push_str(s.name);
+                    out.push(':');
+                }
+                Node::Mention(m) => {
+                    out.push('@');
+                    out.push_str(m.target);
+                }
+                Node::Tag(t) => {
+                    out.push('#');
+                    out.push_str(t.name);
+                }
+                Node::Abbreviation(a) => out.push_str(a.key),
+                Node::CriticComment(_) => {}
+                Node::CitationGroup(c) => out.push_str(c.raw),
+                Node::CaptionNumber(c) => {
+                    out.push_str(&c.n.map_or_else(|| "#".to_string(), |n| n.to_string()));
+                }
+                other => {
+                    pending.extend(other.children().unwrap_or_default().iter().rev());
                 }
             }
         }
@@ -408,12 +406,7 @@ fn degraded_html(n: &Node, out: &mut Vec<String>, depth: usize, cx: Degrade<'_>)
 }
 
 /// The plain-text paragraphs a degraded block gives.
-fn degraded_paragraphs(
-    n: &Node,
-    out: &mut Vec<Para>,
-    depth: usize,
-    cx: Degrade<'_>,
-) {
+fn degraded_paragraphs(n: &Node, out: &mut Vec<Para>, depth: usize, cx: Degrade<'_>) {
     if depth > crate::resolve::WALK_CAP {
         return;
     }
@@ -425,12 +418,7 @@ fn degraded_paragraphs(
     }
 }
 
-fn degraded_body(
-    n: &Node,
-    out: &mut Vec<Para>,
-    depth: usize,
-    cx: Degrade<'_>,
-) {
+fn degraded_body(n: &Node, out: &mut Vec<Para>, depth: usize, cx: Degrade<'_>) {
     if let Some(text) = degraded_simple_text(n, cx) {
         out.push(vec![text]);
         return;
@@ -481,12 +469,7 @@ fn degraded_body(
     out.push(vec![text]);
 }
 
-fn degraded_extension(
-    n: &Node,
-    out: &mut Vec<Para>,
-    depth: usize,
-    cx: Degrade<'_>,
-) {
+fn degraded_extension(n: &Node, out: &mut Vec<Para>, depth: usize, cx: Degrade<'_>) {
     if let Node::BlockExtension(ext) = n
         && crate::resolve::order::captioned_fence(n).is_some()
     {
@@ -506,12 +489,7 @@ fn degraded_extension(
     }
 }
 
-fn degraded_figure(
-    n: &Node,
-    out: &mut Vec<Para>,
-    depth: usize,
-    cx: Degrade<'_>,
-) {
+fn degraded_figure(n: &Node, out: &mut Vec<Para>, depth: usize, cx: Degrade<'_>) {
     n.children()
         .into_iter()
         .flatten()
@@ -595,7 +573,11 @@ fn block_text(children: &[Node], cx: Degrade<'_>) -> String {
     for c in children {
         degraded_paragraphs(c, &mut paras, 1, cx);
     }
-    let lines: Vec<String> = paras.into_iter().flatten().filter(|l| !l.is_empty()).collect();
+    let lines: Vec<String> = paras
+        .into_iter()
+        .flatten()
+        .filter(|l| !l.is_empty())
+        .collect();
     lines.join(" ")
 }
 

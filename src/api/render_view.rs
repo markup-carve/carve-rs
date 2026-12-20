@@ -190,15 +190,18 @@ impl Carve {
                         let mut index = 0;
                         walk_node(V::Doc(&doc), &mut index, &mut |node, index| {
                             let origin = match node {
-                                V::Node(node) => side.origins.get(&node.payload_addr()),
-                                V::Json(value) => value.get("origin"),
+                                V::Node(node) => side.origins.get(&node.payload_addr()).cloned(),
+                                V::Json(value) => value
+                                    .get("origin")
+                                    .cloned()
+                                    .map(serde_json::from_value)
+                                    .transpose()
+                                    .map_err(|error| {
+                                        Error::option("renderView", error.to_string())
+                                    })?,
                                 _ => None,
                             };
                             if let Some(origin) = origin {
-                                let origin =
-                                    serde_json::from_value(origin.clone()).map_err(|error| {
-                                        Error::option("renderView", error.to_string())
-                                    })?;
                                 origins.insert(index, origin);
                             }
                             Ok::<(), Error>(())
@@ -220,8 +223,13 @@ pub(crate) fn slot_rows() -> &'static Value {
     })
 }
 
-pub(crate) fn stamp_node(node: &Node<'_>, value: &mut Value, origins: &AddrMap<usize, Value>) {
-    if let Some(origin) = origins.get(&node.payload_addr()).cloned()
+pub(crate) fn stamp_node(
+    node: &Node<'_>,
+    value: &mut Value,
+    origins: &AddrMap<usize, RenderOrigin>,
+) {
+    if let Some(origin) = origins.get(&node.payload_addr())
+        && let Ok(origin) = serde_json::to_value(origin)
         && let Some(fields) = value.as_object_mut()
     {
         fields.insert("origin".into(), origin);

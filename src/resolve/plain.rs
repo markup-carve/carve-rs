@@ -60,7 +60,7 @@ fn inline_text_styled(
     out: &mut String,
 ) {
     for n in nodes {
-        node_text(n, symbols, quotes, smart, out, 0, None);
+        node_text(n, symbols, quotes, smart, out, None);
     }
 }
 
@@ -121,9 +121,14 @@ pub trait XrefText {
 pub fn text_of_degraded_block(nodes: &[Node], smart: bool, xrefs: &dyn XrefText) -> String {
     let mut s = String::new();
     for n in nodes {
-        node_text(n, Symbols::Nothing, None, smart, &mut s, 0, Some(xrefs));
+        node_text(n, Symbols::Nothing, None, smart, &mut s, Some(xrefs));
     }
     s
+}
+
+enum TextStep<'r, 'a> {
+    List(&'r [Node<'a>]),
+    Punctuation(char),
 }
 
 fn node_text(
@@ -132,61 +137,55 @@ fn node_text(
     quotes: Option<&QuoteGlyphs>,
     smart: bool,
     out: &mut String,
-    depth: usize,
     degraded: Option<&dyn XrefText>,
 ) {
-    if depth > crate::resolve::WALK_CAP {
-        return;
-    }
-    if leaf_text(n, symbols, quotes, smart, out, degraded) {
-        return;
-    }
-    match n {
-        Node::Ruby(r) => {
-            for p in r.pairs.iter() {
-                if let Node::RubyPair(p) = p {
-                    children_text(p.base, symbols, quotes, smart, out, depth, degraded);
-                    out.push('(');
-                    children_text(
-                        p.annotation,
-                        symbols,
-                        quotes,
-                        smart,
-                        out,
-                        depth,
-                        degraded,
-                    );
-                    out.push(')');
+    let mut pending = Vec::new();
+    let mut rest = std::slice::from_ref(n);
+    loop {
+        while let Some((node, tail)) = rest.split_first() {
+            rest = tail;
+            if leaf_text(node, symbols, quotes, smart, out, degraded) {
+                continue;
+            }
+            match node {
+                Node::Ruby(r) => {
+                    pending.push(TextStep::List(tail));
+                    rest = &[];
+                    for pair in r.pairs.iter().rev() {
+                        if let Node::RubyPair(p) = pair {
+                            pending.push(TextStep::Punctuation(')'));
+                            pending.push(TextStep::List(p.annotation));
+                            pending.push(TextStep::Punctuation('('));
+                            pending.push(TextStep::List(p.base));
+                        }
+                    }
+                }
+                Node::InlineExtension(e) if e.name == "index" => {}
+                Node::Xref(x) => {
+                    if let Some(xrefs) = degraded {
+                        xref_text(node, x, xrefs, out);
+                    }
+                }
+                Node::FootnoteRef(_)
+                | Node::InlineFootnote(_)
+                | Node::RawInline(_)
+                | Node::CriticComment(_)
+                | Node::Comment(_)
+                | Node::CitationGroup(_) => {}
+                other => {
+                    if let Some(children) = other.children() {
+                        if !tail.is_empty() {
+                            pending.push(TextStep::List(tail));
+                        }
+                        rest = children;
+                    }
                 }
             }
         }
-        Node::InlineExtension(e) if e.name == "index" => {}
-        Node::InlineExtension(e) => {
-            children_text(
-                e.children,
-                symbols,
-                quotes,
-                smart,
-                out,
-                depth,
-                degraded,
-            );
-        }
-        Node::Xref(x) => {
-            if let Some(xrefs) = degraded {
-                xref_text(n, x, xrefs, out);
-            }
-        }
-        Node::FootnoteRef(_)
-        | Node::InlineFootnote(_)
-        | Node::RawInline(_)
-        | Node::CriticComment(_)
-        | Node::Comment(_)
-        | Node::CitationGroup(_) => {}
-        other => {
-            if let Some(c) = other.children() {
-                children_text(c, symbols, quotes, smart, out, depth, degraded);
-            }
+        match pending.pop() {
+            Some(TextStep::List(list)) => rest = list,
+            Some(TextStep::Punctuation(ch)) => out.push(ch),
+            None => break,
         }
     }
 }
@@ -199,20 +198,6 @@ pub fn xref_text(n: &Node, x: &crate::ast::Xref, xrefs: &dyn XrefText, out: &mut
         out.push_str("</#");
         out.push_str(x.key);
         out.push('>');
-    }
-}
-
-fn children_text(
-    nodes: &[Node],
-    symbols: Symbols<'_>,
-    quotes: Option<&QuoteGlyphs>,
-    smart: bool,
-    out: &mut String,
-    depth: usize,
-    degraded: Option<&dyn XrefText>,
-) {
-    for c in nodes {
-        node_text(c, symbols, quotes, smart, out, depth + 1, degraded);
     }
 }
 
