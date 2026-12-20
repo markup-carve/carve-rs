@@ -61,3 +61,31 @@ pub fn for_each_slot_mut<'s>(&'s mut self, f: &mut dyn FnMut(crate::ast::SlotMut
 "
     );
 }
+
+/// Match the wire fields to the owned visitor without inspecting JSON shapes.
+pub(super) fn emit_wire_slots(
+    out: &mut String,
+    groups: &std::collections::BTreeMap<String, Vec<String>>,
+) {
+    out.push_str(
+        "
+pub(crate) enum WireSlot {
+    List(&'static str),
+    One(&'static str),
+    Named(&'static str),
+}
+
+pub(crate) fn wire_slots(kind: crate::api::NodeType) -> &'static [WireSlot] {
+    match kind {
+",
+    );
+    for (fields, variants) in groups {
+        let _ = writeln!(out, "        {} => &[{fields}],", variants.join(" | "));
+    }
+    out.push_str(
+        "        _ => &[],
+    }
+}
+",
+    );
+}

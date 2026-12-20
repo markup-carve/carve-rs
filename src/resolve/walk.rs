@@ -178,27 +178,70 @@ mod tests {
     use super::{Node, order::Order};
     use crate::resolve::WALK_CAP;
 
+    fn quotes<'a>(
+        arena: &'a crate::Arena,
+        mut children: &'a mut [Node<'a>],
+        count: usize,
+    ) -> &'a mut [Node<'a>] {
+        // Includes can put several files' block containers on a single path.
+        for level in 0..count {
+            if level > 0 && level % 175 == 0 {
+                let include = Node::Include(arena.alloc(crate::ast::Include {
+                    children: Some(children),
+                    ..Default::default()
+                }));
+                children = arena.fill(std::iter::once(include));
+            }
+            let quote = Node::BlockQuote(arena.alloc(crate::ast::BlockQuote {
+                children,
+                ..Default::default()
+            }));
+            children = arena.fill(std::iter::once(quote));
+        }
+        children
+    }
+
     #[test]
     fn a_block_skipped_by_the_renderer_cannot_number_a_note()
     -> Result<(), Box<dyn std::error::Error>> {
         let arena = crate::Arena::new();
         let mut doc = crate::parse_in("X^[deep]\n", &arena)?;
-        // Includes can put several files' block containers on a single path.
-        for level in 0..WALK_CAP + 2 {
-            if level > 0 && level % 175 == 0 {
-                let include = Node::Include(arena.alloc(crate::ast::Include {
-                    children: Some(doc.children),
-                    ..Default::default()
-                }));
-                doc.children = arena.fill(std::iter::once(include));
-            }
-            let quote = Node::BlockQuote(arena.alloc(crate::ast::BlockQuote {
-                children: doc.children,
+        doc.children = quotes(&arena, doc.children, WALK_CAP + 2);
+        assert!(Order::build(&doc).notes.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn table_captions_keep_the_table_level_for_nested_blocks()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for (depth, expected) in [(WALK_CAP - 1, 1), (WALK_CAP, 0)] {
+            let arena = crate::Arena::new();
+            let mut doc = crate::parse_in("X^[deep]\n", &arena)?;
+            let caption = Node::Caption(arena.alloc(crate::ast::Caption {
+                children: quotes(&arena, doc.children, 1),
                 ..Default::default()
             }));
-            doc.children = arena.fill(std::iter::once(quote));
+            let table = Node::Table(arena.alloc(crate::ast::Table {
+                caption: Some(arena.alloc(caption)),
+                ..Default::default()
+            }));
+            doc.children = quotes(&arena, arena.fill(std::iter::once(table)), depth);
+            assert_eq!(Order::build(&doc).notes.len(), expected);
         }
-        assert!(Order::build(&doc).notes.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn note_bodies_start_at_level_one() -> Result<(), Box<dyn std::error::Error>> {
+        for (depth, expected) in [(WALK_CAP, 2), (WALK_CAP + 1, 1)] {
+            let arena = crate::Arena::new();
+            let doc = crate::parse_in("X[^a]\n\n[^a]: Z^[deep]\n", &arena)?;
+            let Some(Node::Footnote(note)) = doc.children.last_mut() else {
+                return Err(std::io::Error::other("expected footnote").into());
+            };
+            note.children = quotes(&arena, std::mem::take(&mut note.children), depth);
+            assert_eq!(Order::build(&doc).notes.len(), expected);
+        }
         Ok(())
     }
 }

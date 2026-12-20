@@ -131,6 +131,7 @@ struct Arms {
     children_slot: String,
     other_slots: String,
     required_slots: Vec<String>,
+    wire: BTreeMap<String, Vec<String>>,
     walk: String,
     walk_mut: String,
     lists: String,
@@ -430,6 +431,29 @@ fn other_slots_arm(a: &mut Arms, ty: &str, order: &[String], required: &BTreeSet
     }
 }
 
+/// The same typed fields as the owned visitor, before deserializing a node.
+/// Opaque metadata and locator subpaths have their own visitors.
+fn wire_slots(a: &mut Arms, ty: &str, order: &[String], props: &Map<String, Value>) {
+    let mut fields = Vec::new();
+    for path in order {
+        let root = path.strip_suffix(".*").unwrap_or(path);
+        let Some(p) = props.get(root) else { continue };
+        let slot = match field_kind(root, p) {
+            FieldKind::Nodes => "List",
+            FieldKind::NodeBox => "One",
+            FieldKind::Ext(Ext::Slots) => "Named",
+            _ => continue,
+        };
+        fields.push(format!("WireSlot::{slot}({root:?})"));
+    }
+    if !fields.is_empty() {
+        a.wire
+            .entry(fields.join(", "))
+            .or_default()
+            .push(format!("crate::api::NodeType::{ty}"));
+    }
+}
+
 /// Accessors for the common fields and the walk over node-bearing slots, in the
 /// order of node-slots.json (C2-A-025).
 fn write_slots(out: &mut String, defs: &Map<String, Value>, slots: &Value, fam: Fam) {
@@ -455,7 +479,11 @@ fn write_slots(out: &mut String, defs: &Map<String, Value>, slots: &Value, fam: 
             .filter_map(|v| v.as_str().map(String::from))
             .collect();
         let required = string_set(def.get("required"));
-        other_slots_arm(&mut a, &ty, &order, &required);
+        if fam == Fam::Owned {
+            wire_slots(&mut a, &ty, &order, &props);
+        } else {
+            other_slots_arm(&mut a, &ty, &order, &required);
+        }
         let (body, body_mut, lists) = walk_bodies(&order, &props, &required, fam);
         let _ = writeln!(
             a.addr,
@@ -503,6 +531,9 @@ fn write_slots(out: &mut String, defs: &Map<String, Value>, slots: &Value, fam: 
             "        {} => true,",
             a.required_slots.join(" | ")
         );
+    }
+    if fam == Fam::Owned {
+        slot_codegen::emit_wire_slots(out, &a.wire);
     }
     emit_slots(out, &a, fam);
 }

@@ -1,6 +1,7 @@
 //! Copy filtering and derived-text accounting (C2-N-092, C2-N-094).
 
 use super::{Map, NODE_COST, Value, owned};
+use crate::api::NodeType;
 
 fn opaque_bytes(v: &Value, keys: bool) -> usize {
     match v {
@@ -25,11 +26,11 @@ pub(super) struct Copy {
     pub(super) bytes: usize,
 }
 
-fn dropped(node: &Map<String, Value>, field: &str) -> bool {
+fn dropped(node: &Map<String, Value>, kind: Option<NodeType>, field: &str) -> bool {
     if field == "pos" || field == "segments" {
         return true;
     }
-    let Some(name) = node.get("type").and_then(Value::as_str) else {
+    let Some(name) = kind.map(NodeType::as_str) else {
         return false;
     };
     let Some((_, fields)) = crate::tables::NODE_RESULTS.iter().find(|(n, _)| *n == name) else {
@@ -54,10 +55,11 @@ impl Copy {
             return v.clone();
         };
         self.count += 1;
-        let keep_pos = m.get("type").and_then(Value::as_str) == Some("snippet_use");
+        let kind = m.get("type").and_then(|tag| tag.as_str()?.parse().ok());
+        let keep_pos = kind == Some(NodeType::SnippetUse);
         let mut out = Map::new();
         for (field, value) in m {
-            if (field == "pos" && keep_pos) || !dropped(m, field) {
+            if (field == "pos" && keep_pos) || !dropped(m, kind, field) {
                 if field == "pos" {
                     out.insert(field.clone(), value.clone());
                 } else if let Some(c) = self.field(field, value) {
@@ -174,30 +176,58 @@ pub(crate) fn copy_cost(node: &Value) -> usize {
     NODE_COST * copy.count + copy.bytes
 }
 
-/// The lengths of a node's child lists in schema order. The owned slot
-/// visitor follows the same order, including empty ruby and extension slots.
+/// Keep the owned visitor in step with the detached children, including
+/// empty lists and single nodes. Extension lists follow their wire order.
 #[derive(Default)]
-struct Lists(smallvec::SmallVec<[usize; 1]>);
+struct Slots {
+    lengths: smallvec::SmallVec<[usize; 1]>,
+}
 
-impl Lists {
-    /// Metadata and citation locators are opaque to the list visitor.
-    fn paths(kind: &str) -> Option<impl Iterator<Item = &'static str> + use<>> {
-        let rows = crate::api::render_view::slot_rows().get("nodes")?;
-        let paths = rows.get(kind)?.as_array()?;
-        Some(
-            paths
-                .iter()
-                .filter_map(|path| path.as_str())
-                .filter(|path| !path.contains('.') || path.ends_with(".*")),
-        )
+impl Slots {
+    fn detach(&mut self, item: &mut Value) -> Option<Vec<Value>> {
+        let kind = item.get("type")?.as_str()?.parse().ok()?;
+        let mut children = Vec::new();
+        let mut detach = |list: &mut Vec<_>| {
+            self.lengths.push(list.len());
+            if children.is_empty() {
+                children = std::mem::take(list);
+            } else {
+                children.append(list);
+            }
+        };
+        for field in owned::wire_slots(kind) {
+            use owned::WireSlot;
+            match field {
+                WireSlot::List(key) => {
+                    if let Some(list) = item.get_mut(*key).and_then(|v| v.as_array_mut()) {
+                        detach(list);
+                    }
+                }
+                WireSlot::Named(key) => {
+                    if let Some(named) = item.get_mut(*key).and_then(|v| v.as_object_mut()) {
+                        for nodes in named.values_mut() {
+                            detach(nodes.as_array_mut()?);
+                        }
+                    }
+                }
+                WireSlot::One(key) => {
+                    if let Some(child) = item.get_mut(*key).filter(|v| !v.is_null()) {
+                        // Keep the optional slot present for the owned visitor.
+                        let empty = owned::to_value(&owned::Node::Text(Box::default())).ok()?;
+                        detach(&mut vec![std::mem::replace(child, empty)]);
+                    }
+                }
+            }
+        }
+        Some(children)
     }
 
     fn restore(self, node: &mut owned::Node, children: owned::Children) -> Option<()> {
-        let mut lengths = self.0.into_iter();
+        let mut lengths = self.lengths.into_iter();
         let mut children = children.into_iter();
         let mut complete = true;
-        node.for_each_slot_mut(&mut |slot| {
-            if let owned::SlotMut::List(list) = slot {
+        node.for_each_slot_mut(&mut |slot| match slot {
+            owned::SlotMut::List(list) => {
                 if let Some(len) = lengths.next() {
                     *list = children.by_ref().take(len).collect();
                     complete &= list.len() == len;
@@ -205,6 +235,14 @@ impl Lists {
                     complete = false;
                 }
             }
+            owned::SlotMut::One(child) => {
+                if let (Some(1), Some(next)) = (lengths.next(), children.next()) {
+                    *child = next;
+                } else {
+                    complete = false;
+                }
+            }
+            _ => {}
         });
         (complete && lengths.next().is_none() && children.next().is_none()).then_some(())
     }
@@ -218,38 +256,18 @@ pub(super) fn decode(value: Value) -> Option<owned::Node> {
     let mut done = owned::Children::new();
     loop {
         if let Some(mut item) = pending.next() {
-            let paths = Lists::paths(item.get("type").and_then(|kind| kind.as_str())?)?;
-            let mut lists = Lists::default();
-            let mut children = Vec::new();
-            let mut detach = |list: &mut Vec<_>| {
-                lists.0.push(list.len());
-                if children.is_empty() {
-                    children = std::mem::take(list);
-                } else {
-                    children.append(list);
-                }
-            };
-            for path in paths {
-                if let Some(root) = path.strip_suffix(".*") {
-                    if let Some(slots) = item.get_mut(root).and_then(|v| v.as_object_mut()) {
-                        for slot in slots.values_mut() {
-                            detach(slot.as_array_mut()?);
-                        }
-                    }
-                } else if let Some(list) = item.get_mut(path).and_then(Value::as_array_mut) {
-                    detach(list);
-                }
-            }
+            let mut slots = Slots::default();
+            let children = slots.detach(&mut item)?;
             let node: owned::Node = owned::from_value(item).ok()?;
             if children.is_empty() {
                 done.push(node);
             } else {
-                parents.push((pending, done, node, lists));
+                parents.push((pending, done, node, slots));
                 pending = children.into_iter();
                 done = owned::Children::new();
             }
-        } else if let Some((rest, mut siblings, mut node, lists)) = parents.pop() {
-            lists.restore(&mut node, done)?;
+        } else if let Some((rest, mut siblings, mut node, slots)) = parents.pop() {
+            slots.restore(&mut node, done)?;
             siblings.push(node);
             pending = rest;
             done = siblings;
@@ -263,6 +281,39 @@ pub(super) fn decode(value: Value) -> Option<owned::Node> {
 mod tests {
     use super::{decode, owned};
     use owned::{Node, Ruby, RubyPair, Span, Text};
+
+    #[test]
+    fn caption_in_a_long_description_is_decoded_one_layer_at_a_time()
+    -> Result<(), serde_json::Error> {
+        let mut leaf = Node::Text(Box::new(Text {
+            value: "caption".into(),
+            ..Default::default()
+        }));
+        for _ in 0..150 {
+            leaf = Node::Span(Box::new(Span {
+                children: vec![leaf].into(),
+                ..Default::default()
+            }));
+        }
+        let paragraph = Node::Paragraph(Box::new(owned::Paragraph {
+            children: vec![leaf].into(),
+            ..Default::default()
+        }));
+        let caption = Node::Caption(Box::new(owned::Caption {
+            children: vec![paragraph].into(),
+            ..Default::default()
+        }));
+        let quote = Node::BlockQuote(Box::new(owned::BlockQuote {
+            caption: Some(Box::new(caption)),
+            ..Default::default()
+        }));
+        let image = Node::Image(Box::new(owned::Image {
+            long_description: Some(vec![quote].into()),
+            ..Default::default()
+        }));
+        assert_eq!(decode(owned::to_value(&image)?), Some(image));
+        Ok(())
+    }
 
     #[test]
     fn ruby_lists_keep_their_order_across_empty_slots() -> Result<(), serde_json::Error> {

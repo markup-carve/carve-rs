@@ -171,6 +171,7 @@ impl<'r, 'a> Order<'r, 'a> {
                 panel: false,
                 in_marked_figure: false,
                 note: i,
+                block_depth: 1,
                 ..top
             };
             walk.push(content, ctx);
@@ -181,13 +182,9 @@ impl<'r, 'a> Order<'r, 'a> {
 
     fn walk(&mut self, walk: &mut super::walk::Slots<'r, 'a, Ctx>, defs: &Defs<'r, 'a, '_>) {
         while let Some((n, ctx)) = walk.next() {
-            // The block renderer still bounds recursive containers. Inline
-            // wrappers below a rendered leaf consume no block depth.
-            if usize::from(ctx.block_depth) > super::WALK_CAP
-                && !matches!(n, Node::Paragraph(_) | Node::Include(_))
-            {
+            let Some(block_depth) = ctx.child_level(n) else {
                 continue;
-            }
+            };
             self.gather(n, ctx.note);
             if ctx.region == Region::Columns || !self.visit(n, defs, ctx) {
                 continue;
@@ -218,12 +215,7 @@ impl<'r, 'a> Order<'r, 'a> {
                 Ctx {
                     panel: matches!(n, Node::FigureGroup(_)),
                     in_marked_figure: marked,
-                    block_depth: match n {
-                        // An expanded include is transparent in flattened HTML.
-                        Node::Include(_) => ctx.block_depth,
-                        _ if crate::include::holds_blocks(n) => ctx.block_depth + 1,
-                        _ => 0,
-                    },
+                    block_depth,
                     region: if matches!(n, Node::SnippetDefinition(_)) {
                         Region::Definition
                     } else {
@@ -331,6 +323,37 @@ struct Ctx {
     note: usize,
     region: Region,
     block_depth: u16,
+}
+
+impl Ctx {
+    /// Follow the HTML block entry points. Captions, inline wrappers and
+    /// expanded includes preserve their surrounding level. A description is
+    /// emitted after its paragraph, at the paragraph's own level.
+    fn child_level(self, node: &Node<'_>) -> Option<u16> {
+        let level = self.block_depth;
+        match node {
+            Node::ListItem(_) | Node::DefinitionDescription(_) | Node::TableCell(_) => {
+                Some(level + 1)
+            }
+            _ if self.panel && is_panel(node) => Some(level + 1),
+            Node::BlockQuote(_) | Node::BlockExtension(_) | Node::CodeBlock(_)
+                if caption_of(node).is_some() =>
+            {
+                Some(level)
+            }
+            Node::Table(_)
+            | Node::Heading(_)
+            | Node::LineBlock(_)
+            | Node::CodeBlock(_)
+            | Node::LeafExtension(_) => self.bounded_level(),
+            _ if crate::include::holds_blocks(node) => self.bounded_level(),
+            _ => Some(level),
+        }
+    }
+
+    fn bounded_level(self) -> Option<u16> {
+        (usize::from(self.block_depth) <= super::WALK_CAP).then_some(self.block_depth + 1)
+    }
 }
 
 /// True when the caption of a figure, figure group or table holds a mark.
