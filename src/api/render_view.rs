@@ -177,7 +177,7 @@ impl Carve {
                 let settings = crate::snippet::expand::Settings {
                     roundtrip: false,
                     source_len,
-                    parsed: false,
+                    tree: crate::snippet::expand::TreeKind::OwnedView,
                     origins: true,
                     paths: crate::snippet::expand::PathMode::Skip,
                 };

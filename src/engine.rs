@@ -120,26 +120,8 @@ pub fn parse_resolved(input: &str, opts: &RenderOptions) -> Result<ast::owned::D
     Ok(parse_resolved_in(input, opts, &arena)?.owned_with(&crate::owned_str::Texts::of(input)))
 }
 
-/// C2-N-091: expands the snippet uses of a supplied tree in its render arena;
-/// each finding names the path of the text that stands in place of its use.
-pub(crate) fn expand_tree<'a>(
-    doc: &mut ast::Document<'a>,
-    opts: &RenderOptions,
-    arena: &'a Arena,
-    diags: &mut Vec<diagnostic::Diagnostic>,
-) -> Option<snippet::expand::Guard> {
-    let mut found = Vec::new();
-    let settings = snippet::expand::Settings {
-        roundtrip: opts.roundtrip,
-        source_len: usize::try_from(doc.src_byte_length.unwrap_or(0)).unwrap_or(0),
-        parsed: false,
-        origins: false,
-        paths: snippet::expand::PathMode::Keep,
-    };
-    let guard = snippet::expand::expand(doc, arena, settings, &mut found);
-    diags.extend(snippet_diagnostics(doc, &found));
-    guard
-}
+mod snippets;
+pub(crate) use snippets::expand_tree;
 
 /// The diagnostics of `found`, each with the path of the node in place of its use.
 pub(crate) fn snippet_diagnostics(
@@ -223,7 +205,7 @@ pub fn render_tree_with_diagnostics(
 pub(crate) fn expanded_owned(tree: &ast::owned::Document, opts: &RenderOptions) -> ast::owned::Document {
     let arena = Arena::new();
     let mut doc = tree.in_arena(&arena);
-    let _snippets = expand_tree(&mut doc, opts, &arena, &mut Vec::new());
+    let _snippets = snippets::expand_for(&mut doc, opts, &arena, &mut Vec::new(), snippet::expand::TreeKind::OwnedView);
     doc.owned_in(&arena)
 }
 
@@ -241,7 +223,7 @@ pub(crate) fn resolved_owned_expanded(
 ) {
     let arena = Arena::new();
     let mut doc = tree.in_arena(&arena);
-    let snippets = expand_tree(&mut doc, opts, &arena, diags);
+    let snippets = snippets::expand_for(&mut doc, opts, &arena, diags, snippet::expand::TreeKind::OwnedView);
     let marks = snippet::expand::definition_marks(doc.children);
     let _ = resolve_tree_unflattened(&mut doc, opts, &arena);
     let kept = if snippets.is_some() {
@@ -652,7 +634,7 @@ fn prepare_expanding_source<'a>(
         let settings = snippet::expand::Settings {
             roundtrip: opts.roundtrip,
             source_len: input_len,
-            parsed: true,
+            tree: snippet::expand::TreeKind::Parsed,
             origins: false,
             paths,
         };

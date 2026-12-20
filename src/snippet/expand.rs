@@ -4,6 +4,7 @@
 //! carriers, the note marks, the scope of each copy and the budget left) is
 //! kept by the address of each node's own struct while the render runs.
 
+mod caption;
 mod copying;
 mod transform;
 mod work;
@@ -199,13 +200,21 @@ pub(crate) struct Settings {
     pub roundtrip: bool,
     /// The source length the budget is drawn from (C2-N-094).
     pub source_len: usize,
-    /// The tree is as the parser built it in `arena`, includes expanded, so
-    /// the arena's fact stands for a walk of the tree.
-    pub parsed: bool,
+    pub tree: TreeKind,
     /// Only the public render-view call tracks admitted copy roots.
     pub origins: bool,
     /// Keep authored paths for findings on the render view.
     pub paths: PathMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TreeKind {
+    /// The parser recorded whether this arena contains uses.
+    Parsed,
+    /// Render a supplied tree without materializing another owned view.
+    Supplied,
+    /// Return the expanded tree, including fallback captions, to the caller.
+    OwnedView,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,6 +236,8 @@ struct Pass<'a, 'p> {
     planning: Option<Vec<ast::SnippetUse<'a>>>,
     ready: std::collections::VecDeque<work::Placement<'a>>,
     settings: Settings,
+    captions: AddrMap<usize, caption::Source>,
+    mirrors: caption::Mirrors<'a>,
     findings: &'p mut Vec<Finding>,
     side: Side,
     file: Option<String>,
@@ -265,29 +276,6 @@ fn spelled<'a>(arena: &'a Arena, name: &str, block: bool, pos: Option<Pos>) -> N
 }
 
 impl<'a> Pass<'a, '_> {
-    /// Writes a use as its source text and reports `code` at `pos`, the authored use.
-    fn refuse(
-        &mut self,
-        name: &str,
-        block: bool,
-        pos: Option<Pos>,
-        code: &'static str,
-        limit: Option<usize>,
-    ) -> Node<'a> {
-        // A copied use has no position of its own; its finding names the use the copy came from.
-        let own = if self.stack.is_empty() { pos } else { None };
-        let out = spelled(self.arena, name, block, own);
-        self.findings.push(Finding {
-            code,
-            name: name.to_string(),
-            pos,
-            file: self.file.clone(),
-            addr: out.payload_addr(),
-            limit,
-        });
-        out
-    }
-
     /// C2-N-093: the code of a use that is not expanded and its limit, or the index of its definition.
     fn refusal(&self, name: &str) -> Result<usize, (&'static str, Option<usize>)> {
         let &index = self.names.get(name).ok_or(("snippet-unresolved", None))?;
@@ -442,13 +430,23 @@ impl<'a> Pass<'a, '_> {
         code: &'static str,
         limit: Option<usize>,
     ) -> Node<'a> {
-        self.refuse(
+        let own = if self.stack.is_empty() { pos } else { None };
+        let out = spelled(
+            self.arena,
             u.name,
             u.mode == ast::SnippetUseMode::Block,
-            pos,
+            own,
+        );
+        let source = self.captions.get(&std::ptr::from_ref(u).addr());
+        self.findings.push(Finding {
             code,
+            name: u.name.to_string(),
+            pos: source.map_or(pos, |s| s.pos),
+            file: source.map_or(&self.file, |s| &s.file).clone(),
+            addr: source.map_or_else(|| out.payload_addr(), |s| s.addr),
             limit,
-        )
+        });
+        out
     }
 
     /// Expand node lists inside schema-declared JSON slots in the same pass.
@@ -550,7 +548,7 @@ impl<'a> Pass<'a, '_> {
                 .unwrap_or(Origin::Authored(i));
             if let Node::SnippetUse(u) = n {
                 let used = self.used_origin(own, u.pos);
-                let placed = self.expand_use(u);
+                let placed = self.place_use(u);
                 // A wrapper or a spelled use stands for the use; an unwrapped copy for its definition.
                 match self.placed.take() {
                     Some(from) if from.len() == placed.len() => origins.extend(from),
@@ -573,7 +571,7 @@ impl<'a> Pass<'a, '_> {
         let mut out = Vec::with_capacity(list.len());
         for n in list.iter_mut() {
             if let Node::SnippetUse(u) = n {
-                out.extend(self.expand_use(u));
+                out.extend(self.place_use(u));
             } else {
                 self.walk_node(n);
                 out.push(take(self.arena, n));
@@ -605,21 +603,29 @@ impl<'a> Pass<'a, '_> {
             Node::Include(i) => {
                 let file = i.file.map(str::to_string);
                 if let Some(children) = &mut i.children {
+                    if let Some(original) = i.caption.as_deref() {
+                        self.match_caption(original, children);
+                    }
                     let outer = std::mem::replace(&mut self.file, file);
                     self.walk_list(children);
                     self.file = outer;
-                }
-                if let Some(caption) = &mut i.caption {
+                    if let Some(original) = i.caption.as_deref_mut()
+                        && self.settings.tree == TreeKind::OwnedView
+                    {
+                        self.walk_node(original);
+                    }
+                } else if let Some(caption) = &mut i.caption {
                     self.walk_node(caption);
                 }
                 self.walk_json_field(&mut i.metadata, "include", "metadata");
             }
             _ => {
                 let ty = n.type_name();
+                let addr = n.payload_addr();
                 n.for_each_slot_mut(&mut |slot| match slot {
                     SlotMut::List(l) => self.walk_list(l),
                     SlotMut::One(c) => self.walk_node(c),
-                    SlotMut::Json(field, root) => self.walk_json_field(field, ty, root),
+                    SlotMut::Json(..) => self.mirror_field(addr, slot, ty),
                 });
             }
         }
@@ -710,7 +716,7 @@ pub(crate) fn expand<'a>(
     settings: Settings,
     findings: &mut Vec<Finding>,
 ) -> Option<Guard> {
-    let uses = if settings.parsed {
+    let uses = if settings.tree == TreeKind::Parsed {
         arena.has_snippet_use()
     } else {
         holds_use(doc.children)
@@ -744,6 +750,8 @@ pub(crate) fn expand<'a>(
             reported: false,
         },
         admitted: 0,
+        captions: AddrMap::default(),
+        mirrors: caption::Mirrors::default(),
         planning: None,
         ready: std::collections::VecDeque::new(),
         settings,
