@@ -125,6 +125,17 @@ impl<F: Fn(&str, &str) -> Option<String>> RepairCollector<'_, F> {
             && let Some(mut loss) = self.loss_for(path).cloned()
         {
             let lines: Vec<String> = code.value.split('\n').map(str::to_string).collect();
+            // A blank interior line ends the paragraph. Preserve the source and
+            // the loss at the code node instead of inventing a field repair.
+            if self.table_cells.is_empty()
+                && lines
+                    .iter()
+                    .skip(1)
+                    .take(lines.len() - 2)
+                    .any(|line| line.trim_matches([' ', '\t']).is_empty())
+            {
+                return;
+            }
             let structural_loss =
                 loss.code == "structure-unspellable" && loss.path.as_deref() == Some(path);
             let value_path = format!("{path}/value");
