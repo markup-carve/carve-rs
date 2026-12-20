@@ -14,7 +14,7 @@ which the published crate does not carry.
 ### Fixes
 
 - An imported document's `carve.source` names the format the caller imported (`markdown`, `gfm`, `djot`, `bbcode` or `html`). Every import used to record `html` (#6054, #6055).
-- HTML imports preserve blank code lines and prefer the earlier line break when code can continue in more than one place (#6068).
+- HTML imports report a blank line inside inline code as a lost structure, and keep the earlier line break when code can continue in more than one place, matching the other engines (#6068).
 - Fence repairs preserve stacked attributes. A lone dot stays inside its list item, and metadata-like text inside a fence stays literal (#6056, #6058).
 - The writer uses the same rules as the parser for delimiters, brackets, punctuation and line starts (#6059, #6061, #6062, #6063). It preserves trailing backslashes in nested text, resolves links against the whole document and keeps adjacent markup separate (#6064, #6067).
 - Deeply nested snippet copies render in full. A refused snippet in an include caption produces one diagnostic at the original caption (#6065, #6066).
