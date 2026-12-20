@@ -79,20 +79,36 @@ pub fn build_layered<'a>(
     outer_keys: Option<&HashSet<String>>,
     outer_abbreviations: &[(String, String)],
 ) -> (ast::Document<'a>, Scope) {
-    build_nested(src, arena, events, (outer_keys, outer_abbreviations), 0)
+    build_nested(
+        src,
+        arena,
+        events,
+        (LinkScope::Layered(outer_keys), outer_abbreviations),
+        0,
+    )
+}
+
+/// Normal parsing adds local definitions. A writer trial has the document's fixed keys (C2-W-088).
+pub(crate) enum LinkScope<'a> {
+    Layered(Option<&'a HashSet<String>>),
+    Fixed(&'a HashSet<String>),
 }
 
 /// `build_layered` of content read as if `open_above` constructs were open
 /// around each inline content, so it nests as far as it would in place (C2-I-118).
 #[allow(clippy::implicit_hasher)]
-pub fn build_nested<'a>(
+pub(crate) fn build_nested<'a>(
     src: &Source<'a>,
     arena: &'a Arena,
     events: Vec<Event>,
-    (outer_keys, outer_abbreviations): (Option<&HashSet<String>>, &[(String, String)]),
+    (links, outer_abbreviations): (LinkScope<'_>, &[(String, String)]),
     open_above: usize,
 ) -> (ast::Document<'a>, Scope) {
-    let (link_keys, abbreviations) = definitions(&events);
+    let (outer_keys, collect_links) = match links {
+        LinkScope::Layered(keys) => (keys, true),
+        LinkScope::Fixed(keys) => (Some(keys), false),
+    };
+    let (link_keys, abbreviations) = definitions(&events, collect_links);
     let mut b = Builder {
         src,
         arena,
@@ -133,7 +149,7 @@ pub fn build_nested<'a>(
 }
 
 /// The definition keys the inline pass needs (C2-I-125, C2-I-098).
-fn definitions(events: &[Event]) -> (HashSet<String>, Vec<(String, String)>) {
+fn definitions(events: &[Event], collect_links: bool) -> (HashSet<String>, Vec<(String, String)>) {
     let mut links = HashSet::new();
     let mut abbrs: Vec<(String, String)> = Vec::new();
     let mut seen: HashSet<&str> = HashSet::new();
@@ -142,7 +158,7 @@ fn definitions(events: &[Event]) -> (HashSet<String>, Vec<(String, String)>) {
             Event::Leaf {
                 kind: LeafKind::LinkDef { label, .. },
                 ..
-            } => {
+            } if collect_links => {
                 links.insert(fold_label(label));
             }
             Event::Leaf {

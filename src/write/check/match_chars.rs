@@ -392,6 +392,19 @@ fn read_on_past_text<'t>(
     if absorbed_text_field(c, es, read, at, owner, aligned) {
         return;
     }
+    // C2-W-069: a pair that swallowed later markup must try the braced
+    // form before a local repair of a repeated delimiter (C2-I-049).
+    if at.j + 1 < read.len()
+        && matches!(kind(owner), NodeKind::Emphasis | NodeKind::Strong)
+        && has_other_form(w, c, owner)
+        && let Some(mark) = closing_mark(kind(owner))
+        && let Some(last) = last_text(Some(owner))
+        && text(last).as_bytes().last() == Some(&mark)
+        && !super::is_escaped(w, c, last, text(last).len() - 1)
+    {
+        change_form(c, owner);
+        return;
+    }
     if !escape_reading_brace(w, c, owner)
         && !escape_in_content(w, c, owner)
         && !escape_end(w, c, last_text(Some(owner)), true)

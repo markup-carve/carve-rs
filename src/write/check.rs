@@ -131,11 +131,15 @@ impl Chunk {
         super::READ_CHARS.with(|count| count.set(count.get() + self.text.len()));
         let source = crate::source::Source::new(&self.text);
         let out = crate::block::scan(&source);
+        let links = keys.map_or(
+            crate::tree::LinkScope::Layered(None),
+            crate::tree::LinkScope::Fixed,
+        );
         let (doc, _) = crate::tree::build_nested(
             &source,
             &self.arena,
             out.events,
-            (keys, &w.abbreviations),
+            (links, &w.abbreviations),
             self.open_above,
         );
         if w.extensions.is_empty() {
