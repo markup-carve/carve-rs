@@ -200,13 +200,21 @@ pub(crate) struct Settings {
     pub roundtrip: bool,
     /// The source length the budget is drawn from (C2-N-094).
     pub source_len: usize,
-    /// The tree is as the parser built it in `arena`, includes expanded, so
-    /// the arena's fact stands for a walk of the tree.
-    pub parsed: bool,
+    pub tree: TreeKind,
     /// Only the public render-view call tracks admitted copy roots.
     pub origins: bool,
     /// Keep authored paths for findings on the render view.
     pub paths: PathMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TreeKind {
+    /// The parser recorded whether this arena contains uses.
+    Parsed,
+    /// Render a supplied tree without materializing another owned view.
+    Supplied,
+    /// Return the expanded tree, including fallback captions, to the caller.
+    OwnedView,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -229,7 +237,7 @@ struct Pass<'a, 'p> {
     ready: std::collections::VecDeque<work::Placement<'a>>,
     settings: Settings,
     captions: AddrMap<usize, caption::Source>,
-    fallback: AddrMap<usize, Vec<Node<'a>>>,
+    mirrors: caption::Mirrors<'a>,
     findings: &'p mut Vec<Finding>,
     side: Side,
     file: Option<String>,
@@ -602,9 +610,9 @@ impl<'a> Pass<'a, '_> {
                     self.walk_list(children);
                     self.file = outer;
                     if let Some(original) = i.caption.as_deref_mut()
-                        && !self.fallback.is_empty()
+                        && self.settings.tree == TreeKind::OwnedView
                     {
-                        self.restore_caption(original);
+                        self.walk_node(original);
                     }
                 } else if let Some(caption) = &mut i.caption {
                     self.walk_node(caption);
@@ -613,10 +621,11 @@ impl<'a> Pass<'a, '_> {
             }
             _ => {
                 let ty = n.type_name();
+                let addr = n.payload_addr();
                 n.for_each_slot_mut(&mut |slot| match slot {
                     SlotMut::List(l) => self.walk_list(l),
                     SlotMut::One(c) => self.walk_node(c),
-                    SlotMut::Json(field, root) => self.walk_json_field(field, ty, root),
+                    SlotMut::Json(field, root) => self.mirror_field(addr, field, ty, root),
                 });
             }
         }
@@ -707,7 +716,7 @@ pub(crate) fn expand<'a>(
     settings: Settings,
     findings: &mut Vec<Finding>,
 ) -> Option<Guard> {
-    let uses = if settings.parsed {
+    let uses = if settings.tree == TreeKind::Parsed {
         arena.has_snippet_use()
     } else {
         holds_use(doc.children)
@@ -742,7 +751,7 @@ pub(crate) fn expand<'a>(
         },
         admitted: 0,
         captions: AddrMap::default(),
-        fallback: AddrMap::default(),
+        mirrors: caption::Mirrors::default(),
         planning: None,
         ready: std::collections::VecDeque::new(),
         settings,

@@ -71,3 +71,63 @@ fn view_keeps_the_expanded_fallback_for_transforms() -> Result<(), api::Error> {
     assert_eq!(encoded.matches("\"value\":\"{{ $missing }}\"").count(), 2);
     Ok(())
 }
+
+#[test]
+fn supplied_tree_renders_a_deep_caption_without_copying_the_expanded_tree() -> Result<(), api::Error>
+{
+    use std::fmt::Write as _;
+    let mut source = String::new();
+    for i in 0..16 {
+        let next = format!("{{{{ $s{} }}}}", i + 1);
+        let body = if i == 15 { "X" } else { &next };
+        let _ = writeln!(
+            source,
+            "{{$s{i}}}: {}{body}{}",
+            "[".repeat(150),
+            "]{.x}".repeat(150)
+        );
+    }
+    source.push_str("\n{{ file.js @code:js }}\n^ {{ $s0 }}\n");
+    let opts = options();
+    let tree = api::parse(&source, &opts.parse_options())?;
+    let out = api::render_tree_with_diagnostics(&tree, &opts)?;
+    assert!(out.diagnostics.is_empty());
+    assert_eq!(out.html.matches("<span").count(), 2400);
+    Ok(())
+}
+
+#[test]
+fn claimed_fence_uses_the_authored_caption() -> Result<(), api::Error> {
+    let mut host = api::Carve::new();
+    host.register(api::extensions::mermaid(
+        api::extensions::PresetOptions::default(),
+    ))?;
+    let input = "{{ f.mermaid @code:mermaid }}\n^ {{ $missing }}\n";
+    let out = host.render_with_diagnostics(input, &options())?;
+    let missing: Vec<_> = out
+        .diagnostics
+        .iter()
+        .filter(|d| d.code == "snippet-unresolved")
+        .collect();
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].file, None);
+    assert_eq!(
+        missing[0].range.as_ref().map(|r| r.start_offset),
+        input.find("{{ $missing")
+    );
+    Ok(())
+}
+
+#[test]
+fn supplied_caption_refusal_keeps_its_authored_index() -> Result<(), api::Error> {
+    let input = "{$v}: *a* `b` c\n\n{{ file.js @code:js }}\n^ {{ $v }} and {{ $missing }}\n";
+    let opts = options();
+    let tree = api::parse(input, &opts.parse_options())?;
+    let out = api::render_tree_with_diagnostics(&tree, &opts)?;
+    assert_eq!(out.diagnostics.len(), 1);
+    assert_eq!(
+        out.diagnostics[0].path.as_deref(),
+        Some("/children/1/caption/children/0/children/2")
+    );
+    Ok(())
+}
