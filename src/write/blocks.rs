@@ -314,7 +314,7 @@ fn text_leaf<'t>(
     }
     if top && kind(node) == NodeKind::Paragraph && below != Some(Below::Direct) {
         let first = content.split('\n').next().unwrap_or("");
-        if crate::block::shapes::typed_frontmatter_opener(first) {
+        if crate::block::shapes::typed_frontmatter_opener(first.strip_suffix('\r').unwrap_or(first)) {
             content.insert(0, ' ');
         }
     }

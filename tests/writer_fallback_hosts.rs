@@ -152,3 +152,19 @@ fn keep_a_surviving_item_when_its_sibling_comment_moves() {
         "{report}"
     );
 }
+#[test]
+fn protect_a_typed_opener_before_a_lost_carriage_return() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"---x\r","options":{}}"####,
+    );
+    assert!(report.contains(r####""source":" ---x\r\n""####), "{report}");
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        1,
+        "{report}"
+    );
+    assert!(
+        report.contains(r#""path":"/children/0/children/1/value""#),
+        "{report}"
+    );
+}
