@@ -75,7 +75,7 @@ pub(super) fn joined_value_losses(
         let folded = form == BreakForm::JoinedCell;
         let (initial, nodes) = line_nodes(doc, parent, nodes, form);
         let mut position = initial;
-        let comments = std::cell::LazyCell::new(|| comment_blanks(nodes, &edges, initial, folded));
+        let blanks = std::cell::LazyCell::new(|| consumed_blanks(nodes, &edges, initial, folded));
         for (index, piece) in nodes.iter().enumerate() {
             let before = position;
             position = edges.advance(piece, position, initial, folded);
@@ -88,7 +88,7 @@ pub(super) fn joined_value_losses(
             let offset = joined.offsets.get(&path).copied().unwrap_or(0);
             let value = node::text(piece);
             let consumed = before.consumes(value)
-                || (form != BreakForm::LineBlock && comments.contains(&index))
+                || (form != BreakForm::LineBlock && blanks.contains(&index))
                 || value.contains('\n')
                 || lines.loses_cr(&path, offset, value, nodes.get(index + 1), form);
             if !consumed {
@@ -118,28 +118,30 @@ fn hard_break_openers(settings: &Settings) -> HashMap<&str, bool> {
         .collect()
 }
 
-// A line comment consumes the preceding blanks across joined pieces.
-fn comment_blanks(
+// A comment or exposed line end consumes preceding blanks across joined
+// pieces. The writer already normalizes a direct soft break (C2-W-151).
+fn consumed_blanks(
     nodes: crate::view::Arr<'_>,
     edges: &Boundaries,
     initial: Position,
     folded: bool,
 ) -> HashSet<usize> {
     let mut blanks = HashSet::new();
-    let mut before_comment = false;
+    let mut consumed = false;
     for index in (0..nodes.len()).rev() {
         let Some(n) = nodes.get(index) else { continue };
-        if before_comment
+        if consumed
             && kind(n) == NodeKind::Text
             && !super::inline::text_suffix(n)
             && node::text(n).ends_with([' ', '\t'])
         {
             blanks.insert(index);
         }
-        before_comment = match edges.comment_start(n, initial, folded) {
-            Start::Empty | Start::Blanks => before_comment,
+        consumed = match edges.comment_start(n, initial, folded) {
+            Start::Empty | Start::Blanks => consumed,
             Start::Comment => true,
-            _ => false,
+            Start::LineFeed => !folded && kind(n) != NodeKind::SoftBreak,
+            Start::Other => false,
         };
     }
     blanks

@@ -261,3 +261,27 @@ fn a_folded_break_inside_a_wrapper_precedes_the_comment() -> Result<(), Error> {
         ],
     )
 }
+
+#[test]
+fn an_exposed_break_consumes_padding_but_a_direct_break_normalizes_it() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"text","value":" a"},{"type":"text","value":" b "},TAIL
+        ]}
+    ]}"#;
+    let tail = r#"{"type":"soft_break"},{"type":"text","value":"z"}"#;
+    let wrapped = format!(r#"{{"type":"small_caps","children":[{tail}]}}"#);
+    check(
+        &wire.replace("TAIL", &wrapped),
+        " a b \nz\n",
+        &[
+            "/children/0/children/0/value",
+            "/children/0/children/1/value",
+        ],
+    )?;
+    check(
+        &wire.replace("TAIL", tail),
+        " a b\nz\n",
+        &["/children/0/children/0/value"],
+    )
+}
