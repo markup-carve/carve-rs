@@ -88,6 +88,11 @@ pub(super) fn take_authored_blocks<'t>(
     if w.sp.losses.len() == reported || w.authored.is_none() || w.lines.is_empty() {
         return;
     }
+    // An authored fallback cannot restore a title that the source
+    // writer must omit under C2-W-040, even when its old bytes parse.
+    if w.sp.losses.iter().skip(reported).any(|loss| loss.step.as_deref() == Some("/title")) {
+        return;
+    }
     let lost: HashSet<usize> =
         w.sp.losses
             .get(reported..)

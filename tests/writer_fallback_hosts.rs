@@ -101,3 +101,19 @@ fn report_an_omitted_title_only_at_its_field() {
     );
     assert!(report.contains(r#""path":"/children/0/title""#), "{report}");
 }
+#[test]
+fn keep_an_unspellable_title_out_of_nonempty_divs() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"::: \"\\ \"\na","options":{}}"####,
+    );
+    assert!(
+        report.contains(r####""source":":::\na\n:::\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        1,
+        "{report}"
+    );
+    assert!(report.contains(r#""path":"/children/0/title""#), "{report}");
+}
