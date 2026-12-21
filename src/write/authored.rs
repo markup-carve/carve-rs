@@ -252,9 +252,15 @@ pub(super) fn authored_leaves<'t>(group: Arr<'t>, lost: Option<&HashSet<usize>>)
     let mut pending: Vec<(N<'t>, bool)> = group.iter().rev().map(|n| (n, false)).collect();
     while let Some((n, below)) = pending.pop() {
         let inside = below || lost.is_none_or(|l| l.contains(&id(n)));
+        if node::title(n).is_some() && (inside || lost.is_some_and(|l| holds_lost(n, l))) {
+            found.push(n);
+        }
         if matches!(
             kind(n),
-            NodeKind::Paragraph
+            NodeKind::Line
+                | NodeKind::SnippetDefinition
+                | NodeKind::LeafExtension
+                | NodeKind::Paragraph
                 | NodeKind::Heading
                 | NodeKind::DefinitionTerm
                 | NodeKind::CellParagraph
@@ -288,7 +294,7 @@ pub(super) fn holds_lost(block: N<'_>, lost: &HashSet<usize>) -> bool {
 /// C2-W-016, C2-W-022, C2-W-079). `None` where it cannot be cut out, and where a lone CR would end a line.
 pub(super) fn authored_content(w: &Writer<'_>, leaf: N<'_>) -> Option<String> {
     let source = w.authored.as_deref()?;
-    let kids = children(leaf);
+    let kids = node::title(leaf).unwrap_or_else(|| children(leaf));
     let from = span(kids.first()?)?.0;
     let to = span(kids.last()?)?.1;
     if to < from {

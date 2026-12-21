@@ -504,6 +504,10 @@ fn snippet_definition<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: 
     w.lead = Some(w.lead.take().unwrap_or_else(|| prefix.to_string()) + &marker);
     let nodes = refs(children(node));
     escape_backtick_kind(w, &nodes);
+    if let Some(authored) = w.authored_leaves.get(&id(node)).cloned() {
+        emit(w, prefix, &authored);
+        return;
+    }
     let mut content = write_content(w, &nodes, flags);
     let terminal_break = children(node)
         .last()
@@ -730,6 +734,9 @@ fn block_quote<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
 
 fn title_tail<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
     let title = list(node, "title").map(|t| {
+        if let Some(authored) = w.authored_leaves.get(&id(node)) {
+            return authored.clone();
+        }
         let nodes = refs(t);
         escape_backtick_kind(w, &nodes);
         write_inlines(w, &nodes, flags)
@@ -944,7 +951,8 @@ fn line_block<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
             }
             let kids = children(line);
             let content = super::node::line_inlines(kids);
-            let written = line_content(w, &refs(content), flags | BARE_BREAKS);
+            let written = w.authored_leaves.get(&id(line)).cloned()
+                .unwrap_or_else(|| line_content(w, &refs(content), flags | BARE_BREAKS));
             emit_lines(w, prefix, "", &written);
             for at in content.len()..kids.len() {
                 if let Some(comment) = kids.get(at) {

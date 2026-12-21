@@ -696,7 +696,7 @@ fn configure_writer(
         w.caret_links = Some(false);
     }
     w.unmarked = facts.is_some_and(|f| !f.span_marks);
-    configure_extensions(&mut w, settings);
+    configure_extensions(w, settings);
     w.link_keys = match &settings.scope {
         Some(scope) => std::sync::Arc::clone(&scope.link_keys),
         None => std::sync::Arc::new(
