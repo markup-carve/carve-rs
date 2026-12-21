@@ -102,6 +102,7 @@ fn repair_attributes<'t>(w: &Writer<'t>, c: &mut Check<'t>, written: &[N<'t>]) {
                 if mark == ch::RBRACE
                     && let Some((first, offset)) = open.take()
                     && swallowed
+                    && single_attribute(&spelling)
                     && crate::attr::parse_block(&spelling, 0).is_some()
                     && (c.drop_escape(id(node), at) || !c.constructs.is_empty())
                 {
@@ -177,4 +178,13 @@ fn repair_pair<'t>(w: &Writer<'t>, c: &mut Check<'t>, pair: N<'t>, tail: N<'t>) 
     if (inside || outside) && !c.forms.iter().any(|n| id(*n) == id(pair)) {
         super::change_form(c, pair);
     }
+}
+
+/// A tag with a name tail (C2-W-125 row six), or a sequence of
+/// attribute parts, has its own independent repairs.
+fn single_attribute(spelling: &str) -> bool {
+    if let Some(tag) = spelling.strip_prefix("{#").and_then(|s| s.strip_suffix('}')) {
+        return !tag.contains([' ', '\t', '-', '_']);
+    }
+    spelling.contains("=\"") || spelling.contains("='")
 }
