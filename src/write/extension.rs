@@ -324,6 +324,14 @@ impl InlineProbe<'_> {
                 {
                     return None;
                 }
+                let canonical = crate::api::standard::inline_body(
+                    inline.as_object()?,
+                    self.name,
+                    &self.scope,
+                )?;
+                if canonical != self.body {
+                    return None;
+                }
                 inline.get("children").cloned()
             });
             cached

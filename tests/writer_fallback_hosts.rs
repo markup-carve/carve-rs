@@ -295,3 +295,17 @@ fn nested_tab_promotion_keeps_the_claim_source_and_its_wrapper() {
     );
     assert!(report.diagnostics.is_empty());
 }
+
+#[test]
+fn canonical_inline_content_is_checked_inside_the_brackets() {
+    let request = r#"{"call":"writeWithDiagnostics","tree":{"type":"document","astVersion":"3.0","extensions":[{"name":"custom.inline","version":"1","required":false,"slots":[]}],"children":[{"type":"paragraph","children":[{"type":"inline_extension","name":"custom.inline","version":"1","source":{"form":"inline","name":"custom","body":"> \\!"},"children":[],"fallback":[{"type":"text","value":"fallback"}]}]}]},"options":{"extensions":["carve.tabs"]}}"#;
+    for input in [request.to_owned(), request.replace(r#""carve.tabs""#, "")] {
+        let report = carve::api::json::call(&input);
+        assert!(report.contains(r#""output":"fallback\n""#), "{report}");
+        assert!(report.contains("structure-unspellable"), "{report}");
+        assert!(
+            report.contains(r#""path":"/children/0/children/0""#),
+            "{report}"
+        );
+    }
+}
