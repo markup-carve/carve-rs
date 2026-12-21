@@ -91,6 +91,7 @@ impl<'k> Keep<'k> {
 
 /// [`tree_value_and_diagnostics`] with the tree handed to `f` as a lint view of
 /// the parsed document instead of a `serde_json::Value` copy.
+#[cfg(any(test, feature = "fs"))]
 pub(crate) fn with_lint_tree<R>(
     input: &str,
     tree_opts: &RenderOptions,

@@ -13,9 +13,10 @@ mod lint_pass;
 pub(crate) mod parse_paths;
 mod tree_losses;
 use tree_losses::cap_losses;
+#[cfg(any(test, feature = "fs"))]
+pub(crate) use lint_pass::with_lint_tree;
 pub(crate) use lint_pass::{
-    Keep, Kept, with_expanded_tree, with_expanded_tree_keeping, with_lint_tree,
-    with_lint_tree_keeping,
+    Keep, Kept, with_expanded_tree, with_expanded_tree_keeping, with_lint_tree_keeping,
 };
 
 // 0.1 root paths the engine's tests still name; `api` holds them.
