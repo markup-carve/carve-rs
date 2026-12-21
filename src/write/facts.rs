@@ -619,7 +619,7 @@ fn alt_end(raw: &str, alt: &str) -> usize {
         {
             ch = escaped;
         }
-        left.next_if_eq(&ch);
+        left.next_if_eq(&if ch == '\0' { '\u{fffd}' } else { ch });
     }
     source.peek().map_or(raw.len(), |&(at, _)| at)
 }
