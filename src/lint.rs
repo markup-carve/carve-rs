@@ -412,7 +412,7 @@ fn prefer_slot_paths(out: &mut Vec<Diagnostic>, values: &[V<'_>], ranges: &[Rang
         {
             return false;
         }
-        entry.path.is_none() || seen.insert((entry.code, span))
+        entry.path.is_none() || seen.insert((entry.code, span, entry.message.clone()))
     });
 }
 
