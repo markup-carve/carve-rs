@@ -390,6 +390,7 @@ impl<'a> Parser<'a> {
             || self
                 .stack
                 .iter()
+                .take(w.matched)
                 .skip(h + 1)
                 .any(|c| matches!(c.kind, Kind::Div { .. }))
     }
