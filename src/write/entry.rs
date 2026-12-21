@@ -64,7 +64,7 @@ pub(super) fn joined_value_losses(
         // C2-A-040: leading whitespace belongs to the whole run. Once a
         // nonblank survives, blanks in later pieces are interior or C2-W-151
         // line-end blanks. A newline still changes its own supplied value.
-        let mut leading = line_holder(doc, parent);
+        let (mut leading, nodes) = line_nodes(doc, parent, nodes);
         let comments = std::cell::LazyCell::new(|| comment_blanks(nodes));
         let form = std::cell::LazyCell::new(|| break_form(doc, parent, &openers));
         for (index, piece) in nodes.iter().enumerate() {
@@ -127,14 +127,13 @@ fn comment_blanks(nodes: crate::view::Arr<'_>) -> HashSet<usize> {
 }
 
 fn comment_follows(node: V<'_>, following: bool) -> bool {
+    if let Some(items) = super::inline::transparent_children(node) {
+        return items
+            .iter()
+            .rev()
+            .fold(following, |state, child| comment_follows(child, state));
+    }
     match kind(node) {
-        NodeKind::SmallCaps => {
-            let items = children(node);
-            (0..items.len())
-                .rev()
-                .filter_map(|i| items.get(i))
-                .fold(following, |state, child| comment_follows(child, state))
-        }
         NodeKind::Text => {
             following
                 && !super::inline::text_suffix(node)
@@ -153,10 +152,12 @@ fn text_line_start(value: &str, leading: bool) -> bool {
 }
 
 fn starts_line_after(piece: V<'_>, leading: bool) -> bool {
-    match kind(piece) {
-        NodeKind::SmallCaps => children(piece)
+    if let Some(items) = super::inline::transparent_children(piece) {
+        return items
             .iter()
-            .fold(leading, |start, child| starts_line_after(child, start)),
+            .fold(leading, |start, child| starts_line_after(child, start));
+    }
+    match kind(piece) {
         NodeKind::Text => {
             text_line_start(node::text(piece), leading) && !super::inline::text_suffix(piece)
         }
@@ -165,11 +166,20 @@ fn starts_line_after(piece: V<'_>, leading: bool) -> bool {
     }
 }
 
-fn line_holder(doc: V<'_>, parent: &str) -> bool {
-    parent
+fn line_nodes<'a>(
+    doc: V<'_>,
+    parent: &str,
+    nodes: crate::view::Arr<'a>,
+) -> (bool, crate::view::Arr<'a>) {
+    let owner = parent
         .strip_suffix("/children")
-        .and_then(|path| node::pointer(doc, path))
-        .is_some_and(holds_line)
+        .and_then(|path| node::pointer(doc, path));
+    let inline = if owner.is_some_and(|n| kind(n) == NodeKind::Line) {
+        node::line_inlines(nodes)
+    } else {
+        nodes
+    };
+    (owner.is_some_and(holds_line), inline)
 }
 
 fn holds_line(owner: V<'_>) -> bool {
@@ -263,14 +273,18 @@ fn followed_by_lf(doc: V<'_>, owner: &str, at: usize, form: BreakForm) -> bool {
     let Some(parent) = node::pointer(doc, owner) else {
         return false;
     };
-    let siblings = children(parent);
+    let siblings = if kind(parent) == NodeKind::Line {
+        node::line_inlines(children(parent))
+    } else {
+        children(parent)
+    };
     for (offset, next) in siblings.from(at).into_iter().enumerate() {
         if super::inline::invisible_text(next) || super::inline::empty_pair(next) {
             continue;
         }
-        if kind(next) == NodeKind::SmallCaps {
+        if let Some(items) = super::inline::transparent_children(next) {
             // A new inline list escapes its initial hard break.
-            if let Some(first) = super::inline::first_visible(next) {
+            if let Some(first) = super::inline::first_content(items) {
                 return starts_with_lf(first);
             }
             continue;

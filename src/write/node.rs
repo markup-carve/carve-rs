@@ -16,6 +16,17 @@ pub use basic::{children, id, is, kind, same_type, ty, written_inlines};
 #[path = "node_access.rs"]
 mod access;
 pub use access::{list, s, text};
+
+/// C2-B-024: a line's trailing lazy comments are written on separate lines.
+pub(super) fn line_inlines(kids: Arr<'_>) -> Arr<'_> {
+    let lazy = kids
+        .iter()
+        .rev()
+        .take_while(|l| kind(l) == NodeKind::Comment && s(l, "form") == Some("line"))
+        .count();
+    kids.slice(0, kids.len() - lazy).unwrap_or_else(Arr::empty)
+}
+
 #[path = "node_fields.rs"]
 mod fields;
 #[path = "node_lists.rs"]

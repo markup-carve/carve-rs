@@ -25,6 +25,21 @@ pub(in crate::write) fn empty_pair(node: V<'_>) -> bool {
         && !text_suffix(node)
 }
 
+/// Children written in place without an opener or suffix.
+pub(in crate::write) fn transparent_children(node: V<'_>) -> Option<Arr<'_>> {
+    match kind(node) {
+        NodeKind::SmallCaps => Some(children(node)),
+        NodeKind::InlineExtension
+            if s(node, "name").is_some_and(|name| name.contains('.'))
+                && node.get("source").is_none()
+                && !text_suffix(node) =>
+        {
+            Some(crate::write::node::list(node, "fallback").unwrap_or_else(|| children(node)))
+        }
+        _ => None,
+    }
+}
+
 /// C2-A-175: small caps contribute their children without delimiters.
 /// An empty wrapper leaves its neighbor at the edge.
 fn edge(nodes: Arr<'_>, side: Side) -> Option<V<'_>> {
@@ -37,10 +52,10 @@ fn edge(nodes: Arr<'_>, side: Side) -> Option<V<'_>> {
         if invisible_text(node) || empty_pair(node) {
             continue;
         }
-        if kind(node) != NodeKind::SmallCaps {
+        let Some(items) = transparent_children(node) else {
             return Some(node);
-        }
-        if let Some(inner) = edge(children(node), side) {
+        };
+        if let Some(inner) = edge(items, side) {
             return Some(inner);
         }
     }

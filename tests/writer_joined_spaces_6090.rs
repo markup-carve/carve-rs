@@ -417,3 +417,23 @@ fn comment_blanks_continue_through_nested_small_caps() -> Result<(), Error> {
     );
     Ok(())
 }
+
+#[test]
+fn extension_fallback_and_lazy_comments_use_written_boundaries() -> Result<(), Error> {
+    let extension = r#"{"type":"document","astVersion":"3.0","extensions":[{"name":"ex.empty","version":"1","required":false,"slots":[]}],"children":[{"type":"paragraph","children":[{"type":"text","value":" a"},{"type":"text","value":" b "},{"type":"inline_extension","name":"ex.empty","version":"1","children":[],"fallback":[]},{"type":"comment","form":"line","value":"note"}]}]}"#;
+    let line = r#"{"type":"document","astVersion":"3.0","children":[{"type":"line_block","children":[{"type":"line","children":[{"type":"text","value":"a\r\nb"},{"type":"text","value":" c\r"},{"type":"comment","form":"line","value":"note"}]}]}]}"#;
+    for (wire, field) in [
+        (extension, "/children/0/children/1/value"),
+        (line, "/children/0/children/0/children/1/value"),
+    ] {
+        let tree = decode_tree(wire, &TreeReadOptions::default())?;
+        let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+        let paths: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter_map(|d| d.path.as_deref())
+            .collect();
+        assert!(paths.contains(&field), "{result:?}");
+    }
+    Ok(())
+}
