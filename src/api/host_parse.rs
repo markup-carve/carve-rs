@@ -68,6 +68,27 @@ impl Carve {
         Ok(parsed)
     }
 
+    /// Lint sees the same standard claims as parse, including the matchers
+    /// that require source records and cannot use the arena render shortcut.
+    pub(crate) fn claim_lint_tree<'a>(
+        input: &str,
+        opts: &RenderOptions,
+        extensions: &[super::LintExtension],
+        doc: &mut crate::ast::Document<'a>,
+        arena: &'a crate::Arena,
+    ) -> Result<(), Error> {
+        let mut host = Self::new();
+        for ext in extensions {
+            if let super::LintExtension::Standard(name) = ext {
+                host.enable_standard(*name, false)?;
+            }
+        }
+        let mut tree = Tree::from_owned(doc.owned_in(arena), None)?;
+        host.claim_parsed(input.into(), opts, &mut tree, &mut Vec::new())?;
+        *doc = tree.into_document().in_arena(arena);
+        Ok(())
+    }
+
     fn claim_parsed(
         &self,
         input: Input<'_>,

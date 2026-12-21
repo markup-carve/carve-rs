@@ -112,15 +112,7 @@ pub(crate) fn with_lint_tree_keeping<R>(
     let result = match prepared {
         Ok((mut doc, _, files)) => {
             if !extensions.is_empty() {
-                let mut host = crate::api::Carve::new();
-                for ext in extensions {
-                    if let crate::api::LintExtension::Standard(name) = ext {
-                        let _ = host.enable_standard(*name, false);
-                    }
-                }
-                if let Ok((_, true)) = host.claim_arena(&mut doc, &arena, input) {
-                    let _ = crate::resolve_tree_unflattened(&mut doc, opts, &arena);
-                }
+                let _ = crate::api::Carve::claim_lint_tree(input, opts, extensions, &mut doc, &arena);
             }
             if same && let Some(keep) = keep.as_mut() {
                 keep.store(input, &mut doc, files.as_ref(), &diagnostics);
