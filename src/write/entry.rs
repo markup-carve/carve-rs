@@ -61,8 +61,7 @@ pub(super) fn joined_value_losses(doc: V<'_>, joined: &Coalesced, losses: &[Entr
                 || leading && value.trim_matches([' ', '\t']).is_empty(),
                 |(_, suffix)| suffix.trim_matches([' ', '\t']).is_empty(),
             );
-            let lost_break = value.contains('\n')
-                || (value.ends_with('\r') && followed_by_lf(doc, parent, index + 1));
+            let lost_break = value.contains('\n') || loses_cr(doc, parent, index + 1, value);
             if !later || !(lost_prefix || lost_break) {
                 continue;
             }
@@ -77,24 +76,41 @@ pub(super) fn joined_value_losses(doc: V<'_>, joined: &Coalesced, losses: &[Entr
     additional
 }
 
-// Empty text writes no byte. A hard break and an enclosing inline
-// delimiter write a non-LF byte first and preserve the preceding CR.
-fn followed_by_lf(doc: V<'_>, parent: &str, mut at: usize) -> bool {
+// C2-W-151 removes line-end blanks before a soft break or the end of
+// the block. An embedded LF is literal, so only an adjacent CR joins it.
+fn loses_cr(doc: V<'_>, parent: &str, mut at: usize, value: &str) -> bool {
+    if !value.trim_end_matches([' ', '\t']).ends_with('\r') {
+        return false;
+    }
     let Some(nodes) = node::pointer(doc, parent).and_then(V::as_array) else {
         return false;
     };
+    let mut adjacent = value.ends_with('\r');
     while let Some(next) = nodes.get(at) {
-        match kind(next) {
-            NodeKind::Text if node::text(next).is_empty() => at += 1,
-            NodeKind::Text => return node::text(next).starts_with('\n'),
-            NodeKind::SoftBreak => return true,
-            _ => return false,
+        if kind(next) != NodeKind::Text {
+            return kind(next) == NodeKind::SoftBreak;
         }
+        let following = node::text(next);
+        if !following.trim_matches([' ', '\t']).is_empty() {
+            return adjacent && following.starts_with('\n');
+        }
+        adjacent &= following.is_empty();
+        at += 1;
     }
+    // A pipe cell ends at its separator. Inline pairs write a closer.
     parent
-        .rsplit_once('/')
-        .and_then(|(path, _)| node::pointer(doc, path))
-        .is_some_and(|owner| !super::inline::is_inline_node(kind(owner)))
+        .strip_suffix("/children")
+        .and_then(|path| node::pointer(doc, path))
+        .is_some_and(|owner| {
+            matches!(
+                kind(owner),
+                NodeKind::Paragraph
+                    | NodeKind::Heading
+                    | NodeKind::DefinitionTerm
+                    | NodeKind::Line
+                    | NodeKind::CitationDefinition
+            )
+        })
 }
 
 pub(super) fn append_new_losses(losses: &mut Vec<Entry>, additional: Vec<Entry>) {
