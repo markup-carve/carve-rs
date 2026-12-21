@@ -96,7 +96,7 @@ impl Carve {
         if host.claims_nothing() || !doc.children.iter().any(|node| lint_candidate(&host, node)) {
             return Ok(None);
         }
-        let mut tree = Tree::from_owned(doc.owned_in(arena), None)?;
+        let mut tree = Tree::lazy_view(doc.owned_in(arena), None);
         if let Some(files) = files {
             tree.sources = files
                 .sources()

@@ -384,6 +384,7 @@ impl JoinIndex {
             index: at,
             prev,
             joined: true,
+            synthetic: false,
         });
         self.siblings.insert((parent, at), made as usize);
         if let Some(next) = next.and_then(|after| positions.all.get_mut(after)) {

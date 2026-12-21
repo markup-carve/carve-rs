@@ -111,7 +111,7 @@ impl<'a> Records<'a> {
                 range.kind,
                 "div" | "directive" | "admonition" | "figure_group" | "line_block"
             );
-            if self.inline_held(range) {
+            if range.synthetic || self.inline_held(range) {
                 continue;
             }
             if (range.has_attrs || range.lifted_attrs)

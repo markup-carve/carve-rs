@@ -345,6 +345,7 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
                 index: entry.place.index.unwrap_or(0),
                 prev: None,
                 joined: false,
+                synthetic: matches!(value, V::Node(crate::ast::Node::Paragraph(p)) if p.pos.is_none()),
             });
             self.walk.values.push(value);
             if let (Some(slot), Some(at), Some(made)) = (

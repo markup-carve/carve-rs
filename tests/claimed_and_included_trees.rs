@@ -425,3 +425,44 @@ fn a_resolved_cross_reference_is_not_broken_in_its_inactive_copy() {
     );
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
 }
+
+#[test]
+fn fallback_title_does_not_supply_a_physical_paragraph_line() {
+    for name in ["details", "spoiler"] {
+        let ext = if name == "details" {
+            StandardExtension::Details
+        } else {
+            StandardExtension::Spoiler
+        };
+        for (title, body, expected) in [
+            ("Heading", "---", None),
+            (" *a", "---", Some("unclosed-inline-emphasis")),
+            ("Heading", "text\n---", Some("setext-heading-underline")),
+        ] {
+            let input = format!(":::{name} \"{title}\"\n{body}\n:::");
+            let result = lint_claim(&input, ext, None);
+            let codes: Vec<_> = result.diagnostics.iter().map(|d| d.code.as_str()).collect();
+            assert_eq!(codes, expected.into_iter().collect::<Vec<_>>(), "{input}");
+        }
+    }
+}
+
+#[test]
+fn unrelated_div_does_not_change_heading_resolution() {
+    use carve::api::{HeadingIds, LintExtension, LintOptions, lint};
+    let mut opts = LintOptions::default();
+    opts.extensions = vec![LintExtension::Standard(StandardExtension::Details)];
+    for suffix in ["", "\n\n:::other\nx\n:::", "\n\n:::details\nx\n:::"] {
+        let source = format!("# A\n\n</#a>{suffix}");
+        for (policy, broken) in [(HeadingIds::Lower, false), (HeadingIds::KeepCase, true)] {
+            opts.heading_ids = policy;
+            let report = lint(source.as_str(), &opts).expect("lint");
+            let count = report
+                .diagnostics
+                .iter()
+                .filter(|d| d.code.as_str() == "broken-crossref")
+                .count();
+            assert_eq!(count, usize::from(broken), "{source}");
+        }
+    }
+}

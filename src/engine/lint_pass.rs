@@ -117,7 +117,7 @@ pub(crate) fn with_lint_tree_keeping<R>(
     let result = match prepared {
         Ok((mut doc, _, files)) => {
             let mut claims = Vec::new();
-            doc = claim_lint(input, opts, extensions, &doc, files.as_ref(), &arena, (&mut diagnostics, &mut claims)).unwrap_or(doc);
+            doc = claim_lint(input, tree_opts, extensions, &doc, files.as_ref(), &arena, (&mut diagnostics, &mut claims)).unwrap_or(doc);
             if same && let Some(keep) = keep.as_mut() {
                 keep.store(input, &mut doc, files.as_ref(), &diagnostics, claims);
             }

@@ -200,15 +200,18 @@ pub(crate) fn lint_keeping(
     // The include walk reads the tree of the expansion that reports the parse findings, when
     // that is the tree a default render expands.
     let walk = includes && opts.heading_ids == crate::options::HeadingIds::default();
-    let same = !includes && opts.heading_ids == crate::options::HeadingIds::default();
+    let entry = crate::RenderOptions {
+        heading_ids: opts.heading_ids,
+        ..crate::RenderOptions::default()
+    };
     let declared = std::cell::OnceCell::new();
     let mut kept = kept;
     let expanded = opts.includes.is_some() && !includes;
     let (mut out, diagnostics) = crate::with_lint_tree_keeping(
         source,
-        &crate::RenderOptions::default(),
+        &entry,
         &parse,
-        same || walk,
+        !includes || walk,
         if walk {
             None
         } else {
@@ -526,6 +529,8 @@ struct Range<'a> {
     footnote_key: Option<&'a str>,
     /// A comment written as a block.
     form_block: bool,
+    /// A title wrapper borrows its inline span but occupies no physical line.
+    synthetic: bool,
     /// A paragraph whose only child is an image.
     image_line: bool,
     /// The holder whose `children` hold this node; `None` for the document's own children.
