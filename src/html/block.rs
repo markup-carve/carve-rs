@@ -202,13 +202,14 @@ impl<'r, 'a> Renderer<'r, 'a> {
             self.line(depth, &format!("<div{}>", el.write(self.filter())));
         }
         self.in_fallback_of(n, |r| {
-            for c in e.fallback.iter() {
-                r.block(c, depth + usize::from(wrapped));
+            if wrapped {
+                r.container_children("</div>", Vec::new(), e.fallback, depth);
+            } else {
+                for child in e.fallback.iter() {
+                    r.block(child, depth);
+                }
             }
         });
-        if wrapped {
-            self.line(depth, "</div>");
-        }
     }
 
     /// True when the element of `n` writes no attribute: `el` would be bare.
@@ -453,6 +454,16 @@ impl<'r, 'a> Renderer<'r, 'a> {
         depth: usize,
     ) {
         self.line(depth, open);
+        self.container_children(close, first, children, depth);
+    }
+
+    fn container_children(
+        &mut self,
+        close: &str,
+        first: Vec<String>,
+        children: &'r [Node<'a>],
+        depth: usize,
+    ) {
         let before = self.out.len();
         for f in first {
             self.line(depth + 1, &f);

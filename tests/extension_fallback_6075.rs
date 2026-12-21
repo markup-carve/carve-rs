@@ -12,3 +12,14 @@ fn degraded_tabs_keep_title_and_body_in_order() {
     );
     assert_eq!(output.matches("profile-construct-degraded").count(), 1);
 }
+
+#[test]
+fn empty_fallback_keeps_the_inner_blank_line() {
+    let output = call(
+        r##"{"call":"render","source":"{x}\n:::details","options":{"extensions":["carve.details"]}}"##,
+    );
+    assert!(
+        output.contains(r##""html":"<div x=\"\">\n\n</div>""##),
+        "{output}"
+    );
+}
