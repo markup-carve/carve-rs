@@ -329,6 +329,7 @@ fn group_names(hir: &regex_syntax::hir::Hir) -> Vec<(&'static str, usize)> {
 #[derive(Debug)]
 pub(super) struct Pattern {
     pub re: LazyRegex,
+    capture_start: CaptureStart,
     /// The names and capture indices of its named groups.
     pub groups: Vec<(&'static str, usize)>,
     /// For a pattern anchored at the start that cannot match the empty text: the bytes a match starts with.
@@ -651,6 +652,7 @@ pub(super) fn pattern(text: &str, flags: &str) -> Option<Pattern> {
         .build()
         .parse(text)
         .ok()?;
+    let capture_start = CaptureStart::compile(&hir);
     let groups = group_names(&hir);
     let re = LazyRegex::new(text.clone(), flags.contains('i'));
     let hir = Some(hir);
@@ -664,24 +666,7 @@ pub(super) fn pattern(text: &str, flags: &str) -> Option<Pattern> {
         .as_ref()
         .filter(|hir| anchored_last(hir, &mut end_set))
         .map(|_| end_set);
-    let edges = hir.as_ref().and_then(|hir| {
-        let mut edges = Box::<Edges>::default();
-        let all = match hir.kind() {
-            regex_syntax::hir::HirKind::Alternation(items) => {
-                items.iter().all(|item| edges.branch(item))
-            }
-            // One branch: worth it only for a literal longer than the first or last byte.
-            _ => {
-                edges.branch(hir)
-                    && edges
-                        .prefixes
-                        .iter()
-                        .chain(&edges.suffixes)
-                        .any(|lit| lit.len() > 1)
-            }
-        };
-        all.then_some(edges)
-    });
+    let edges = hir.as_ref().and_then(pattern_edges);
     let needs = hir.as_ref().and_then(needed_bytes).map(|bytes| {
         let mut set = Box::new([false; 256]);
         for byte in bytes {
@@ -695,6 +680,7 @@ pub(super) fn pattern(text: &str, flags: &str) -> Option<Pattern> {
         .and_then(branch_patterns);
     let whole = hir.as_ref().and_then(|hir| whole_group(hir, &groups));
     Some(Pattern {
+        capture_start,
         whole,
         strip_quotes: original == STRIP_QUOTES && flags.is_empty(),
         branches,

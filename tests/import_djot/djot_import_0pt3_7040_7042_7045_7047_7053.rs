@@ -82,7 +82,7 @@ fn a_note_label_needs_a_space_after_its_colon() {
 
 #[test]
 fn a_link_definition_line_holds_one_destination() {
-    assert_eq!(imported("[a]: /u y\n").0, "[a]: /u y\n");
+    assert_eq!(imported("[a]: /u y\n").0, "[a]: \\/u y\n");
 }
 
 #[test]

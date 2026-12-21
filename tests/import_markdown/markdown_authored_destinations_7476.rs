@@ -53,7 +53,7 @@ fn a_character_reference_needs_its_semicolon() {
 fn an_angle_autolink_carve_cannot_spell_is_a_link() {
     check(
         "<https://api.example.com/users/{id}>\n",
-        "[https://api.example.com/users/{id}](https://api.example.com/users/{id})\n",
+        "[https://api.example.com/users\\/{id}](https://api.example.com/users/{id})\n",
     );
     check("<a@b>\n", "[a@b](mailto:a@b)\n");
     check("<https://a.b/[x]ü>\n", "<https://a.b/[x]ü>\n");

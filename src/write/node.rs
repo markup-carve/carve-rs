@@ -585,6 +585,12 @@ pub fn source_newlines(n: V<'_>) -> usize {
 /// The plain text of inline nodes (C2-B-120).
 pub fn plain_text(nodes: Arr<'_>) -> String {
     let mut out = String::new();
+    plain_parts(nodes, &mut |_, part| out.push_str(part));
+    out
+}
+
+/// Visit the exact pieces used by C2-B-120 in their flattened order.
+pub(super) fn plain_parts<'t>(nodes: Arr<'t>, visit: &mut impl FnMut(V<'t>, &'t str)) {
     for n in nodes {
         match kind(n) {
             NodeKind::Text
@@ -593,14 +599,13 @@ pub fn plain_text(nodes: Arr<'_>) -> String {
             | NodeKind::Math
             | NodeKind::RawInline
             | NodeKind::SmartPunctuation => {
-                out.push_str(s(n, "value").or_else(|| s(n, "text")).unwrap_or(""));
+                visit(n, s(n, "value").or_else(|| s(n, "text")).unwrap_or(""));
             }
-            NodeKind::SoftBreak | NodeKind::HardBreak => out.push('\n'),
-            NodeKind::NonBreakingSpace => out.push('\u{a0}'),
-            _ => out.push_str(&plain_text(children(n))),
+            NodeKind::SoftBreak | NodeKind::HardBreak => visit(n, "\n"),
+            NodeKind::NonBreakingSpace => visit(n, "\u{a0}"),
+            _ => plain_parts(children(n), visit),
         }
     }
-    out
 }
 
 /// The JSON pointer of each wanted node in the document, by identity, and its rank in the document

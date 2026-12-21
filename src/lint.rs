@@ -17,7 +17,7 @@ mod fix_heading_ids;
 #[cfg(any(test, carve_internal, feature = "fs"))]
 #[doc(hidden)]
 pub use fix_heading_ids::apply as fix_heading_ids;
-mod data_rules;
+pub(crate) mod data_rules;
 mod data_runtime;
 mod entry_order;
 mod includes;

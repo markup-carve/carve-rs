@@ -3,7 +3,7 @@
 // (or a supplied tree without positions) does not change the escapes, and `fmt` is a fixed point (C2-W-003).
 use carve::api::{Carve, WriteOptions, decode_tree};
 
-const WRITTEN: &str = "| =a |\n\n| \\{~x}\n~}\ni\n";
+const WRITTEN: &str = "| =a |\n\n\\| \\{~x}\n~}\ni\n";
 
 #[test]
 fn a_paragraph_keeps_its_escapes_wherever_it_starts() {
@@ -26,7 +26,7 @@ fn a_paragraph_keeps_its_escapes_wherever_it_starts() {
         carve
             .format("| \\{~x}\n~}\ni\n", &carve::api::FormatOptions::default())
             .unwrap(),
-        "| \\{~x}\n~}\ni\n"
+        "\\| \\{~x}\n~}\ni\n"
     );
 }
 

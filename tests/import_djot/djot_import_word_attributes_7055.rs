@@ -43,7 +43,7 @@ fn a_word_attribute_takes_the_0_1_17_word() {
         ("[link x]y\\*{.c}](u)", "[link [x\\]y*]{.c}](u)\n"),
         ("[t]z{.c}", "\\[t][z]{.c}\n"),
         ("x|yz{.c}", "x|[yz]{.c}\n"),
-        ("<x>z{.c}", "<x>[z]{.c}\n"),
+        ("<x>z{.c}", "\\<x>[z]{.c}\n"),
         ("x>z{.c}", "x>[z]{.c}\n"),
         ("}az{.c}", "}[az]{.c}\n"),
         ("x]yz{.c}", "x][yz]{.c}\n"),

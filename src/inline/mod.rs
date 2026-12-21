@@ -75,7 +75,49 @@ pub(crate) fn counter_pairs(lines: &[String]) -> Option<Vec<CounterPair>> {
         return Some(Vec::new());
     }
     let source = lines.join("\n");
-    let src = Source::new(&source);
+    let mut pieces = Vec::with_capacity(lines.len());
+    let mut at = 0;
+    for line in lines {
+        pieces.push(Piece {
+            start: at,
+            end: at + line.len(),
+            join: Join::Line,
+        });
+        at += line.len() + 1;
+    }
+    with_resolved_tokens(&source, &pieces, collect_counter_pairs)
+}
+
+/// C2-I-061, C2-I-118: visit the actual mark offsets of braced pairs
+/// after accounting for the surrounding delimiters and depth cap.
+pub(crate) fn braced_pairs(source: &str, mut visit: impl FnMut(usize, usize)) {
+    let piece = Piece {
+        start: 0,
+        end: source.len(),
+        join: Join::Line,
+    };
+    let padding = source.len() - source.trim_start_matches([' ', '\t']).len();
+    with_resolved_tokens(source, &[piece], |toks| {
+        for tok in &toks {
+            if let token::K::Open {
+                sort: token::Sort::Braced,
+                close,
+                ..
+            } = tok.k
+                && let Some(end) = toks.get(close)
+            {
+                visit(padding + tok.v0 + 1, padding + end.v0);
+            }
+        }
+    });
+}
+
+fn with_resolved_tokens<R>(
+    source: &str,
+    pieces: &[Piece],
+    inspect: impl FnOnce(Vec<token::Tok<'_>>) -> R,
+) -> R {
+    let src = Source::new(source);
     let arena = Arena::new();
     let keys = HashSet::new();
     let env = Env {
@@ -94,18 +136,8 @@ pub(crate) fn counter_pairs(lines: &[String]) -> Option<Vec<CounterPair>> {
         abbreviation_remaining: None,
         depth_cap: crate::tables::INLINE_DEPTH,
     };
-    let mut pieces = Vec::with_capacity(lines.len());
-    let mut at = 0;
-    for line in lines {
-        pieces.push(Piece {
-            start: at,
-            end: at + line.len(),
-            join: Join::Line,
-        });
-        at += line.len() + 1;
-    }
     let mut scratch = Scratch::default();
-    let content = content::Content::new_in(&env, &pieces, &mut scratch);
+    let content = content::Content::new_in(&env, pieces, &mut scratch);
     let scan::Scanned { mut toks, comments } =
         scan::scan(&content, &env, Vec::new(), &mut scratch.scan, 0);
     let ctx = delim::Ctx {
@@ -114,6 +146,10 @@ pub(crate) fn counter_pairs(lines: &[String]) -> Option<Vec<CounterPair>> {
         cap: env.depth_cap,
     };
     delim::resolve(&mut toks, &ctx, &arena, &mut scratch.stacks, false);
+    inspect(toks)
+}
+
+fn collect_counter_pairs(mut toks: Vec<token::Tok<'_>>) -> Option<Vec<CounterPair>> {
     let mut stack: Vec<(&'static str, usize, Option<String>)> = Vec::new();
     let mut pairs = Vec::new();
     for event in events::Stream::new(&mut toks) {

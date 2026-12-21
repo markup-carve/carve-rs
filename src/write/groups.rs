@@ -1,13 +1,11 @@
 //! Blank-line groups of blocks: written, reread and repaired as one unit
 //! (C2-W-089).
 
-#[cfg(test)]
-use super::PAIR_SCANS;
 use super::node::{N, children, has, id};
 use super::state::{GroupCertificate, Writer};
 use super::{
-    GroupReads, MAX_KEPT_READ_CHARS, Reads, blocks, memo, node_ids, pairs, stage_b, state,
-    take_authored_blocks, take_verbatim_references,
+    GroupReads, MAX_KEPT_READ_CHARS, Reads, blocks, memo, stage_b, state, take_authored_blocks,
+    take_verbatim_references,
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -118,39 +116,20 @@ pub(super) fn write_group_rounds<'t>(
     reads: GroupReads<'_>,
 ) -> usize {
     let nodes = children(doc);
-    let mut at = repair_group(w, doc, from, first, reads);
-    let mut deferred = w.deferred_kind_rescue.take();
-    // C2-W-146: test the written text with the five pair rules and `unattached-caption`, and reparse each escape round.
-    for _ in 0..16 {
-        if w.group_certificate == GroupCertificate::PlainRows {
-            break;
-        }
-        #[cfg(test)]
-        PAIR_SCANS.with(|count| count.set(count.get() + 1));
-        let asked = pairs::asked(w, nodes.slice(from, at).unwrap_or_else(Arr::empty));
-        if asked.is_empty() {
-            break;
-        }
-        let saved_lines = w.lines.clone();
-        // Only the group's entries: a copy of the whole map made a document of many groups quadratic.
-        let saved_escapes = group_escapes(w, nodes.slice(from, at).unwrap_or_else(Arr::empty));
-        let saved_losses = w.sp.losses.len();
-        pairs::apply(w, &asked);
-        let next = repair_group(w, doc, from, first, reads);
-        if w.sp.losses.len() > saved_losses {
-            let group = nodes.slice(from, at.max(next)).unwrap_or_else(Arr::empty);
-            for n in &group_ids(w, group) {
-                w.sp.escapes.remove(n);
-            }
-            w.sp.escapes.extend(saved_escapes);
-            w.lines = saved_lines;
-            w.sp.losses.truncate(saved_losses);
-            break;
-        }
-        at = next;
-        deferred = w.deferred_kind_rescue.take();
-    }
+    let at = repair_group(w, doc, from, first, reads);
+    let deferred = w.deferred_kind_rescue.take();
     let group = nodes.slice(from, at).unwrap_or_else(Arr::empty);
+    // A refused verification already charged this group its diagnostic.
+    // The lint walk would retry the same uncacheable parse.
+    let refused =
+        w.sp.losses
+            .get(reported..)
+            .unwrap_or_default()
+            .iter()
+            .any(|loss| loss.code == crate::api::DiagnosticCode::WriterRefused.as_str());
+    if !refused && w.group_certificate != GroupCertificate::PlainRows {
+        super::lint_marks::finish(w, group, first, reads, w.sp.losses.len() > reported);
+    }
     take_verbatim_references(w, group, (first, reported), reads);
     take_authored_blocks(w, group, (first, reported), reads);
     if let Some(rescue) = deferred.filter(|_| w.sp.losses.len() > reported)
@@ -265,28 +244,4 @@ pub(super) fn repair_group<'t>(
     reads: GroupReads<'_>,
 ) -> usize {
     stage_b::repair_group(w, doc, from, first, reads)
-}
-
-pub(super) fn group_ids(w: &Writer<'_>, group: Arr<'_>) -> Vec<usize> {
-    let mut ids = Vec::new();
-    for node in group {
-        node_ids(node, &mut ids);
-    }
-    let stand_ins: Vec<usize> = ids
-        .iter()
-        .filter_map(|n| w.stand_ins.get(n))
-        .flat_map(|roles| roles.values().map(|n| id(*n)))
-        .collect();
-    ids.extend(stand_ins);
-    ids
-}
-
-pub(super) fn group_escapes(w: &Writer<'_>, group: Arr<'_>) -> Vec<(usize, Vec<usize>)> {
-    if w.sp.escapes.is_empty() {
-        return Vec::new();
-    }
-    group_ids(w, group)
-        .iter()
-        .filter_map(|n| w.sp.escapes.get(n).map(|e| (*n, e.clone())))
-        .collect()
 }

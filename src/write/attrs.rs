@@ -35,15 +35,20 @@ pub fn quoted(value: &str, pipes: bool) -> String {
 
 /// [`quoted`], with every backtick escaped when `ticks` is set (C2-B-169, carve#7051).
 pub fn quoted_ticks(value: &str, pipes: bool, ticks: bool) -> String {
+    quoted_marks(value, pipes, ticks, &[])
+}
+
+pub(super) fn quoted_marks(value: &str, pipes: bool, ticks: bool, marks: &[usize]) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push(ch::OUTPUT_QUOTE);
-    let mut it = value.chars().peekable();
-    while let Some(c) = it.next() {
-        let next = it.peek().copied().unwrap_or(ch::OUTPUT_QUOTE);
+    let mut it = value.char_indices().peekable();
+    while let Some((at, c)) = it.next() {
+        let next = it.peek().map_or(ch::OUTPUT_QUOTE, |&(_, b)| b);
         if c == ch::OUTPUT_QUOTE
             || (c == '\\' && next.is_ascii_punctuation())
             || (pipes && c == ch::PIPE)
             || (ticks && c == ch::TICK)
+            || marks.binary_search(&at).is_ok()
         {
             out.push('\\');
         }

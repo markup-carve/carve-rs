@@ -288,7 +288,7 @@ fn unknown_tags_are_transparent_around_known_tags() {
         ("[widget][b]x[/widget][/b]", "*x*\n", 1),
         ("[widget][quote]x[/quote][/widget]", "> x\n", 1),
         ("[widget][widget]x[/widget]", "x\n", 2),
-        ("a[/widget]b", "a[/widget]b\n", 0),
+        ("a[/widget]b", "a[\\/widget]b\n", 0),
         ("[widget][b]x", "[b]x\n", 1),
         ("[b][widget]x", "\\[b]\\[widget]x\n", 0),
     ] {
@@ -444,10 +444,13 @@ fn unclosed_structure_keeps_nested_delimiters_literal() {
         ("[list][*]a", "\\[list]\\[*]a\n"),
         (
             "[table][tr][td]x[/td][/tr]",
-            "\\[table]\\[tr]\\[td]x\\[/td]\\[/tr]\n",
+            "\\[table]\\[tr]\\[td]x\\[/td]\\[\\/tr]\n",
         ),
-        ("x[tr]y[/tr]", "x[tr]y[/tr]\n"),
-        ("[b][color=red]x[/color]", "\\[b]\\[color=red]x\\[/color]\n"),
+        ("x[tr]y[/tr]", "x[tr]y[\\/tr]\n"),
+        (
+            "[b][color=red]x[/color]",
+            "\\[b]\\[color=red]x\\[\\/color]\n",
+        ),
     ] {
         let imported = import(input);
         assert_eq!(imported.source, source, "{input}");

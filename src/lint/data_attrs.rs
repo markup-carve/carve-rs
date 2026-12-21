@@ -1,6 +1,8 @@
 //! Attribute records of the lint model (C2-W-148): each part of an attribute block that a node took,
 //! with the facts of its owner.
 
+pub(super) mod suffix;
+
 use crate::view::V;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -86,6 +88,9 @@ fn read_block(s: &str, at: usize, end: usize, out: &mut impl Parts) -> Option<us
         if byte(b, p) == b'}' {
             return (parts > 0).then_some(p + 1);
         }
+        if !out.begin_part(p) {
+            return None;
+        }
         let after = read_part(s, p, end, out)?;
         p = skip_spaces(b, after, end);
         if p == after && p < end && byte(b, p) != b'}' {
@@ -101,8 +106,55 @@ pub(super) fn block_extent(s: &str, at: usize, end: usize) -> Option<usize> {
     read_block(s, at, end, &mut Extent)
 }
 
+/// A left-to-right walk of disjoint blocks in one source. A previously
+/// visited part ahead of the cursor must belong to a failed attempt: a
+/// successful one advanced the cursor past all its parts. The grammar
+/// from this part onward is independent of the earlier keys.
+#[derive(Default)]
+pub(super) struct BlockScan {
+    visited: crate::hash::AddrSet<usize>,
+    nested_values: crate::hash::AddrMap<usize, usize>,
+}
+
+impl BlockScan {
+    pub(super) fn extent(&mut self, source: &str, at: usize) -> Option<usize> {
+        read_block(source, at, source.len(), self)
+    }
+}
+
+impl Parts for BlockScan {
+    fn take(&mut self, _: impl FnOnce() -> Part) {}
+
+    fn begin_part(&mut self, at: usize) -> bool {
+        self.visited.insert(at)
+    }
+
+    fn unquoted_end(&mut self, b: &[u8], from: usize) -> usize {
+        if let Some(&stop) = self.nested_values.get(&from) {
+            return stop;
+        }
+        let stop = value_stop(b, from);
+        // A later part can evict the last value run before we try a
+        // nested opener. Cache just the possible nested value starts.
+        for (i, &ch) in b.get(from..stop).unwrap_or_default().iter().enumerate() {
+            if ch == b'=' {
+                self.nested_values.insert(from + i + 1, stop);
+            }
+        }
+        stop
+    }
+}
+
 /// Where a reading puts the parts it takes.
 trait Parts {
+    fn begin_part(&mut self, _: usize) -> bool {
+        true
+    }
+
+    fn unquoted_end(&mut self, b: &[u8], from: usize) -> usize {
+        value_stop(b, from)
+    }
+
     fn take(&mut self, make: impl FnOnce() -> Part);
 }
 
@@ -219,7 +271,7 @@ fn read_value(s: &str, p: usize, equals: usize, end: usize, out: &mut impl Parts
         }
         return None;
     }
-    let after = value_stop(b, equals + 1).min(end);
+    let after = out.unquoted_end(b, equals + 1).min(end);
     let next = (after < end).then(|| byte(b, after));
     (after > equals + 1 && matches!(next, Some(b' ' | b'}'))).then(|| {
         out.take(|| {
@@ -709,4 +761,18 @@ mod tests {
         assert_eq!(cell_marks(b"{? .c}", 0), 0);
         assert_eq!(cell_marks(b"{^ .c}", 0), 0);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn failed_attribute_candidates_share_the_remaining_keys() {
+    let n = 256;
+    let input = format!("{}x{} y=z {{ok}}", "{a=".repeat(n), " b".repeat(n));
+    forget_value_runs();
+    let mut scan = BlockScan::default();
+    for at in (0..3 * n).step_by(3) {
+        assert_eq!(scan.extent(&input, at), None);
+    }
+    assert_eq!(scan.visited.len(), 2 * n + 2);
+    assert_eq!(scan.extent(&input, input.len() - 4), Some(input.len()));
 }

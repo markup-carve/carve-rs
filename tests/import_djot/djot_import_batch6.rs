@@ -56,7 +56,7 @@ fn table_rows_split_cells_like_djot() {
             "| a |\n\n\\| [b]{title=\"`x|y`\"} |\n",
         ),
         ("| a{title=\"`x\"} |\n", "| [a]{title=`x} |\n"),
-        ("| a{title=\"`x\"} b` |\n", "| [a]{title=`x} b` |`\n"),
+        ("| a{title=\"`x\"} b` |\n", "\\| [a]{title=`x} b` |`\n"),
         ("| `x|y` |\n", "| `x|y` |\n"),
     ]);
 }

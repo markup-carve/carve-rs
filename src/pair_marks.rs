@@ -21,6 +21,33 @@ pub(crate) struct PairRule {
 include!(concat!(env!("OUT_DIR"), "/writer_pairs_gen.rs"));
 
 impl PairRule {
+    pub(crate) fn is_highlight(self) -> bool {
+        self.mode == Self::HIGHLIGHT.mode
+    }
+
+    pub(crate) fn rescan(self, text: &str, ranges: &[(usize, usize)]) -> bool {
+        self.mark.len() == 1
+            && ((self.mode == Mode::Highlight && text.contains("=<"))
+                || (self.mode == Mode::Strict
+                    && Self::ALL.iter().any(|pair| {
+                        pair.mode == Mode::Loose
+                            && pair.mark.starts_with(self.mark)
+                            && text.contains(pair.mark)
+                            && !scan(text, *pair).is_empty()
+                    }))
+                || ranges
+                    .iter()
+                    .any(|&(_, end)| can_open(text, self.mark, self.mode, end - 1)))
+    }
+
+    pub(crate) fn doubled_transition(self, text: &str, ranges: &[(usize, usize)]) -> bool {
+        self.mode == Mode::Loose
+            && ranges
+                .first()
+                .and_then(|&(_, end)| text.get(end..))
+                .is_some_and(|tail| tail.contains(self.mark))
+    }
+
     pub(crate) const fn mark(self) -> &'static str {
         self.mark
     }
@@ -90,6 +117,64 @@ fn can_open(text: &str, mark: &str, mode: Mode, at: usize) -> bool {
     }
     mark.len() == 2 || !before(text, at).is_some_and(char::is_alphanumeric)
 }
+/// A consumed closer can end the search without reporting a pair.
+pub(crate) enum Close {
+    Skip,
+    Discard,
+    Report,
+}
+
+fn can_close(text: &str, rule: PairRule, at: usize) -> bool {
+    !before(text, at).is_some_and(closer_space)
+        && !escaped(text, at)
+        && !joined(text, rule.mark, rule.mode, at)
+        && (rule.mode != Mode::Highlight || eligible_highlight(text, at))
+}
+
+/// Facts for a maximal sequence of doubled delimiter bytes. An escape
+/// can shorten it only at its right edge, so its left context is fixed.
+pub(crate) struct DoubleEdges {
+    pub close: Close,
+    pub escaped: bool,
+    pub follows_space: bool,
+    pub excludes_mark: bool,
+}
+
+impl PairRule {
+    pub(crate) fn double_edges(self, text: &str, start: usize, end: usize) -> DoubleEdges {
+        let close = if !can_close(text, self, start) {
+            Close::Skip
+        } else if before(text, start).is_some_and(edge_space) {
+            Close::Discard
+        } else {
+            Close::Report
+        };
+        DoubleEdges {
+            close,
+            escaped: escaped(text, start),
+            follows_space: next(text, end).is_some_and(edge_space),
+            excludes_mark: self.exclude_inner_mark.is_some(),
+        }
+    }
+}
+
+/// Single-mark openers cannot precede another copy of the mark.
+/// The remaining validity conditions depend only on the closer.
+pub(crate) fn single_step(text: &str, rule: PairRule, at: usize) -> (bool, Close) {
+    let opens = can_open(text, rule.mark, rule.mode, at);
+    let close = if !can_close(text, rule, at) {
+        Close::Skip
+    } else if before(text, at) == rule.mark.chars().next()
+        || before(text, at).is_some_and(edge_space)
+        || next(text, at + rule.mark.len()).is_some_and(char::is_alphanumeric)
+    {
+        Close::Discard
+    } else {
+        Close::Report
+    };
+    (opens, close)
+}
+
 fn valid(text: &str, rule: PairRule, start: usize, end: usize) -> bool {
     let mark = rule.mark;
     let Some(inside) = text.get(start + mark.len()..end) else {
@@ -135,11 +220,7 @@ pub(crate) fn scan(text: &str, rule: PairRule) -> Vec<(usize, usize)> {
             else {
                 return ranges;
             };
-            if before(text, candidate).is_some_and(closer_space)
-                || escaped(text, candidate)
-                || joined(text, mark, mode, candidate)
-                || (mode == Mode::Highlight && !eligible_highlight(text, candidate))
-            {
+            if !can_close(text, rule, candidate) {
                 search = candidate + mark.len();
                 continue;
             }
@@ -151,6 +232,27 @@ pub(crate) fn scan(text: &str, rule: PairRule) -> Vec<(usize, usize)> {
         at = end + mark.len();
     }
     ranges
+}
+
+/// Other openers that become eligible in turn when the first one is
+/// escaped. No closer falls between them, so they all use the same end.
+/// A double star cannot enclose another star.
+pub(crate) fn shared_openers(
+    text: &str,
+    rule: PairRule,
+    start: usize,
+    end: usize,
+) -> impl Iterator<Item = usize> + '_ {
+    let mark = rule.mark;
+    let from = start + mark.len();
+    let close = end - mark.len();
+    text.get(from..close)
+        .filter(|_| rule.exclude_inner_mark.is_none())
+        .into_iter()
+        .flat_map(move |inside| inside.match_indices(mark))
+        .map(move |(offset, _)| from + offset)
+        .filter(move |&at| can_open(text, mark, rule.mode, at))
+        .take_while(move |&at| valid(text, rule, at, close))
 }
 
 /// Resolve named examples through the same generated rules the writer uses.
@@ -200,4 +302,13 @@ mod tests {
         }
         assert_eq!(pairs("x =h= c", "=", id), vec![(2, 5)]);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn generated_highlight_is_bound_to_the_highlight_mode() {
+    let rule = PairRule::HIGHLIGHT;
+    assert!(matches!(rule.mode, Mode::Highlight));
+    assert_eq!(rule.id, "deprecated-bare-highlight");
+    assert_eq!(scan("=x= !=y=", rule), vec![(0, 3)]);
 }

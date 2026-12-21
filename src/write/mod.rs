@@ -24,6 +24,7 @@ mod inline;
 mod joined_code_losses;
 mod kinds;
 mod leaf;
+mod lint_marks;
 mod markers;
 mod memo;
 pub(crate) mod node;
@@ -68,9 +69,7 @@ pub(crate) use located::in_document_order;
 use located::{located, loss_entry};
 #[cfg(test)]
 use repair::json_estimate;
-use repair::{
-    SavedGroup, group_node_ids, node_ids, refuse_repair, repair_budget, written_estimate,
-};
+use repair::{SavedGroup, group_node_ids, refuse_repair, repair_budget, written_estimate};
 
 pub(crate) use blocks::include_spelling;
 pub(crate) use extension::div_record;

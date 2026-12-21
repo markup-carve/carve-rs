@@ -305,6 +305,7 @@ impl Grammar {
         self.crossing(dir, "CROSSING", list("/probes/bracket/crossing_openers"));
         self.crossing(dir, "ALT_OPENERS", list("/probes/bracket/alt_with_bracket"));
         self.lint_pairs(dir, list("/lint/pair_rules"), caption);
+        self.lint_text(dir, list("/lint/text_start_rules"));
         self.forest_exclusions(list("/certificates/bracket_forest/excluded_keys"));
         self.title_suffixes(list("/recovery/extension/plain_title_word_suffix"));
     }
@@ -463,6 +464,60 @@ impl Grammar {
         );
     }
 
+    fn lint_text<'a>(&mut self, dir: &Path, ids: impl Iterator<Item = &'a str>) {
+        let schema = load(dir, "schemas/writer-repairs.schema.json");
+        let lint = &schema["properties"]["positions"]["properties"]["lint"]["properties"];
+        let ids = ids.collect::<Vec<_>>();
+        assert_eq!(
+            arr(&lint["text_start_rules"], "const"),
+            ids.as_slice(),
+            "text rule inventory"
+        );
+        assert_eq!(
+            ids.iter().collect::<std::collections::BTreeSet<_>>().len(),
+            5
+        );
+        let catalog = load(dir, "lint-rules.json");
+        let model = load(dir, "lint-model.json");
+        let mut variants = String::new();
+        let mut codes = String::new();
+        for id in ids {
+            arr(&catalog, "rules")
+                .iter()
+                .find(|r| r["id"] == id)
+                .unwrap_or_else(|| panic!("unknown lint rule {id}"));
+            let (index, rule) = arr(&model, "rules")
+                .iter()
+                .enumerate()
+                .find(|(_, r)| r["id"] == id)
+                .unwrap_or_else(|| panic!("no lint model for {id}"));
+            match id {
+                "bare-html-tag" | "block-marker-as-text" | "table-shaped-paragraph" => {
+                    assert_eq!(rule["over"], "line");
+                }
+                "emphasis-marker-before-attributes" | "unclosed-inline-emphasis" => {
+                    assert_eq!(rule["over"], "inline");
+                    assert!(arr(rule, "types").iter().any(|ty| ty == "text_run"));
+                }
+                _ => panic!("unsupported text start rule {id}"),
+            }
+            let variant = camel(id);
+            let _ = write!(variants, "{variant} = {index},");
+            let _ = write!(codes, "{id:?} => Some(Self::{variant}),");
+        }
+        let _ = writeln!(
+            self.pairs,
+            "#[derive(Clone, Copy, Eq, PartialEq)]
+             #[repr(usize)]
+             pub(crate) enum TextRule {{ {variants} }}
+             impl TextRule {{
+                pub(crate) fn from_code(code: &str) -> Option<Self> {{
+                    match code {{ {codes} _ => None }}
+                }}
+             }}"
+        );
+    }
+
     fn pair_ids<'a>(dir: &Path, ids: impl Iterator<Item = &'a str>, caption: &str) -> Vec<&'a str> {
         let schema = load(dir, "schemas/writer-repairs.schema.json");
         let lint = &schema["properties"]["positions"]["properties"]["lint"]["properties"];
@@ -507,6 +562,7 @@ impl Grammar {
         assert_eq!(body_start, self.caption_start, "caption spelling");
         self.literal("LINT_CAPTION_START", body_start);
         let mut pairs = String::new();
+        let mut highlight = None;
         let mut marks = Vec::new();
         for id in Self::pair_ids(dir, ids, caption) {
             let row = rule(id);
@@ -528,12 +584,19 @@ impl Grammar {
             );
             let mode = args.get(2).map(|v| v.as_str().expect("pair mode"));
             mark.emit(self, id, mode, &mut pairs);
+            if mode == Some("highlight") {
+                assert!(
+                    highlight.replace(marks.len()).is_none(),
+                    "multiple highlight rules"
+                );
+            }
             marks.push(mark.first());
         }
+        let highlight = highlight.expect("missing highlight rule");
         self.class("PAIR_MARKS", marks.into_iter());
         let _ = writeln!(
             self.pairs,
-            "impl PairRule {{ pub(crate) const ALL: [Self; 5] = [{pairs}]; }}"
+            "impl PairRule {{ pub(crate) const ALL: [Self; 5] = [{pairs}]; pub(crate) const HIGHLIGHT: Self = Self::ALL[{highlight}]; }}"
         );
     }
 

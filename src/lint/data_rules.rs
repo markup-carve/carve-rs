@@ -1,6 +1,6 @@
 //! Rule selection and reporting from the pinned 0.2 lint model, compiled once per process.
 #![allow(clippy::indexing_slicing, clippy::cast_possible_truncation)]
-
+pub(crate) mod writer;
 use super::data_model::{LineRec, Node, Records, Subject};
 use super::data_runtime::{
     EachProgram, Eval, Expr, F, Facts, PrefilterBody, Program, Val, held_literals, holds,
@@ -592,8 +592,8 @@ fn run_lines(records: &Records<'_>, cache: &mut Cache, out: &mut Vec<Diagnostic>
         let leaf = line.leaf_kind;
         let at = leaves
             .iter()
-            // A second address for the same leaf type only adds a bucket with the same rules.
-            .position(|known| std::ptr::eq(*known, leaf))
+            // JSON readbacks can allocate the same leaf name once per node.
+            .position(|known| *known == leaf)
             .unwrap_or_else(|| {
                 leaves.push(leaf);
                 leaves.len() - 1

@@ -51,7 +51,12 @@ fn generated_line_opener_families_read_back() {
         for (index, mark) in following.iter().enumerate() {
             let suffix = format!("a{i}x{index}");
             let paragraph = format!("\\:::\n{mark}{suffix}\n");
-            check(&paragraph, &paragraph);
+            let slash = if matches!(*mark, "*" | "{" | "|") {
+                "\\"
+            } else {
+                ""
+            };
+            check(&paragraph, &format!("\\:::\n{slash}{mark}{suffix}\n"));
         }
     }
 }

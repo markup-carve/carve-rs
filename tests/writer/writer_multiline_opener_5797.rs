@@ -11,7 +11,7 @@ fn a_multiline_inline_does_not_shift_later_opener_lines() {
 }
 
 #[test]
-fn generated_multiline_inlines_keep_later_brace_lines_bare() {
+fn generated_multiline_inlines_keep_escapes_only_for_warned_brace_lines() {
     let containers = [
         ("", ""),
         ("> ", "> "),
@@ -28,7 +28,11 @@ fn generated_multiline_inlines_keep_later_brace_lines_bare() {
         };
         let brace = if i % 2 == 0 { "\\{.c}" } else { "\\{.d} z" };
         let input = format!("{first}{inline}\n{rest}\\::: n\n{rest}{brace}\n");
-        let expected = input.replacen(brace, &brace[1..], 1);
+        let expected = if i % 2 == 0 {
+            input.replacen(brace, &brace[1..], 1)
+        } else {
+            input.clone()
+        };
         let actual = Carve::new()
             .format(&input, &FormatOptions::default())
             .expect("format");

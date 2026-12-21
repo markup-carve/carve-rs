@@ -62,11 +62,11 @@ fn claimed_brace_line_keeps_its_escape() {
 }
 
 #[test]
-fn unclaimed_brace_line_stays_bare() {
+fn unclaimed_brace_line_stays_bare_unless_it_warns() {
     assert_formats(&[
         ("x\n\\:::\n\\{.c}\n", "x\n\\:::\n{.c}\n"),
         ("> x\n> \\:::\n> \\{.c}\n", "> x\n> \\:::\n> {.c}\n"),
-        ("x\n\\:::\n\\{.c\n", "x\n\\:::\n{.c\n"),
+        ("x\n\\:::\n\\{.c\n", "x\n\\:::\n\\{.c\n"),
         ("x\n\\::: c\n\\:::\n\\{.c}\n", "x\n\\::: c\n\\:::\n{.c}\n"),
         ("> x\n> \\:::\n> [a]: /u\n", "> x\n> \\:::\n> [a]: /u\n"),
     ]);

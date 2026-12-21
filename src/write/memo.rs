@@ -468,6 +468,6 @@ mod tests {
     #[test]
     fn a_paragraph_with_other_attributes_runs_its_rounds() {
         let src = "a <b> [c]\n\n{.c}\na <b> [c]\n\na <b> [c]\n\n{#d}\na <b> [c]\n";
-        assert_eq!(format(src).0, src);
+        assert_eq!(format(src).0, src.replace("<b>", "\\<b>"));
     }
 }

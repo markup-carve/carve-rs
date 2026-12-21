@@ -30,7 +30,7 @@ fn imports_follow_the_source_format() {
         (
             ImportFormat::Djot,
             "{a=\" inline text\n",
-            "{a=“ inline text\n",
+            "\\{a=“ inline text\n",
         ),
         (ImportFormat::Djot, "> # Heading\n", "> = Heading\n"),
         (

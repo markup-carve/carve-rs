@@ -187,7 +187,7 @@ impl ScannedTables {
     }
 
     /// The first scanned table whose rows lie in the table node that spans `start..end`.
-    fn find(&self, start: usize, end: usize) -> Option<&TableData> {
+    pub(crate) fn find(&self, start: usize, end: usize) -> Option<&TableData> {
         let fits = |&(first, at): &(usize, usize)| {
             let data = &self.tables[at].1;
             (first >= start && first < end && data.rows.last().is_some_and(|r| r.end <= end))
@@ -987,7 +987,7 @@ fn cell_entry(
 }
 
 /// The kind (0 head, 1 body, 2 foot) and row count of each group of a table node.
-fn group_rows(groups: crate::view::Arr<'_>) -> Vec<(u8, usize)> {
+pub(crate) fn group_rows(groups: crate::view::Arr<'_>) -> Vec<(u8, usize)> {
     groups
         .iter()
         .filter_map(|group| {
