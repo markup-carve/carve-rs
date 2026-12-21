@@ -225,3 +225,18 @@ fn a_details_host_reads_back_tabs_as_core() {
         source
     );
 }
+
+#[test]
+fn an_anonymous_tab_child_stays_anonymous_in_a_nested_source() {
+    use carve::api::StandardExtension;
+    let mut host = Carve::new();
+    for ext in [StandardExtension::Spoiler, StandardExtension::Tabs] {
+        host.enable_standard(ext, false).expect("enable");
+    }
+    let input = "::::: spoiler\n:::: tabs\n{.tab}\n::: \"First\"\none\n:::\n::::\n:::::\n";
+    assert_eq!(
+        host.format(input, &FormatOptions::default())
+            .expect("format"),
+        input
+    );
+}

@@ -236,6 +236,6 @@ impl Carve {
 impl extensions::Matchers {
     pub(super) fn div_names(&self) -> impl Iterator<Item = &str> {
         self.names(extensions::Form::Div)
-            .chain(self.tabs.then_some("tabs"))
+            .chain(self.tabs.then_some(["tabs", "tab"]).into_iter().flatten())
     }
 }
