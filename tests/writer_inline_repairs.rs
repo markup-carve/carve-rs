@@ -52,3 +52,18 @@ fn keep_internal_delimiter_runs_before_smart_punctuation_bare() {
         "{report}"
     );
 }
+#[test]
+fn brace_a_pair_when_an_inner_mark_opens_after_code() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"*`a`\\*x*","options":{}}"####,
+    );
+    assert!(
+        report.contains(r####""source":"{*`a`*x*}\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}

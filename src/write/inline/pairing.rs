@@ -1,0 +1,147 @@
+//! Delimiter pairing within one inline context (C2-W-069).
+use super::{Arr, NodeKind, V, ch, children, grammar, kind, text};
+
+/// A punctuation boundary after a spelled inline can let the next
+/// text delimiter open a pair with the enclosing closer.
+fn starts_pair_after_inline(nodes: Arr<'_>, index: usize, mark: char) -> bool {
+    let Some(previous) = index.checked_sub(1).and_then(|i| nodes.get(i)) else {
+        return false;
+    };
+    let before = match kind(previous) {
+        NodeKind::Code => ch::TICK,
+        NodeKind::Emphasis => ch::EMPHASIS,
+        NodeKind::Strong => ch::STRONG,
+        _ => return false,
+    };
+    nodes
+        .get(index)
+        .and_then(|n| text(n).strip_prefix(mark))
+        .and_then(|rest| rest.chars().next())
+        .is_some_and(|after| after != mark && grammar::can_open(Some(before), Some(after)))
+}
+
+/// A delimiter in the text of any nested span, as a deletion, can pair with this pair's bare closer.
+pub(super) fn nested_pairing_mark(node: V<'_>, mark: char) -> bool {
+    let mut pending: Vec<V<'_>> = children(node)
+        .iter()
+        .filter(|child| kind(*child) != NodeKind::Text)
+        .collect();
+    while let Some(child) = pending.pop() {
+        if grammar::bracket_barrier(kind(child)) {
+            continue;
+        }
+        if kind(child) == NodeKind::Text && pairing_text(text(child), mark) {
+            return true;
+        }
+        pending.extend(children(child).iter());
+    }
+    false
+}
+
+/// A nested text mark pairs at either edge of its text, or behind a character that is no space and before one.
+fn pairing_text(value: &str, mark: char) -> bool {
+    value.char_indices().any(|(at, ch)| {
+        if ch != mark {
+            return false;
+        }
+        if at == 0 || at + ch.len_utf8() == value.len() {
+            return true;
+        }
+        let before = value[..at].chars().next_back();
+        let after = value[at + 1..].chars().next();
+        before.is_some_and(|c| !crate::chars::is_flank_space(c))
+            && after.is_some_and(crate::chars::is_flank_space)
+    })
+}
+
+/// A text mark beside a nested pair can join that pair's own delimiter run.
+pub(super) fn nested_combined_run(node: V<'_>, mark: char) -> bool {
+    let items = children(node);
+    items.iter().enumerate().any(|(at, item)| {
+        kind(item) == NodeKind::Text
+            && text(item).ends_with(mark)
+            && items.get(at + 1).is_some_and(|next| {
+                matches!(kind(next), NodeKind::Emphasis | NodeKind::Strong)
+                    && children(next).iter().any(|child| {
+                        kind(child) == NodeKind::Text
+                            && text(child).contains(if mark == ch::STRONG {
+                                ch::EMPHASIS
+                            } else {
+                                ch::STRONG
+                            })
+                    })
+            })
+    })
+}
+
+/// A single inner mark joins the combined token around it unless the outer pair is braced.
+pub(super) fn lone_nested_mark(node: V<'_>, mark: char) -> bool {
+    let outer = children(node);
+    let Some(child) = outer.first().filter(|_| outer.len() == 1) else {
+        return false;
+    };
+    if !matches!(kind(child), NodeKind::Emphasis | NodeKind::Strong) {
+        return false;
+    }
+    let inner = children(child);
+    inner.len() == 1
+        && inner
+            .first()
+            .is_some_and(|n| kind(n) == NodeKind::Text && text(n).as_bytes() == [mark as u8])
+}
+
+/// C2-W-069: the node's own mark needs a braced form only where a text child can pair with it.
+pub(super) fn braced_by_content(w: &mut super::Writer<'_>, node: V<'_>, mark: char) -> bool {
+    super::edges::needs_braces(w, node, mark) || holds_pairing_mark(children(node), mark)
+}
+
+fn holds_pairing_mark(nodes: Arr<'_>, mark: char) -> bool {
+    nodes.iter().enumerate().any(|(index, node)| {
+        if kind(node) != NodeKind::Text {
+            return false;
+        }
+        if starts_pair_after_inline(nodes, index, mark) {
+            return true;
+        }
+        // A mark split from the smart punctuation behind it can pair in the bare form.
+        if text(node)
+            .strip_suffix(mark)
+            .is_some_and(|prefix| !prefix.ends_with(mark))
+            && nodes
+                .get(index + 1)
+                .is_some_and(|n| kind(n) == NodeKind::SmartPunctuation)
+        {
+            return true;
+        }
+        let mut chars = text(node).chars().peekable();
+        let mut previous = None;
+        let next = nodes.get(index + 1).filter(|n| kind(*n) == NodeKind::Text);
+        while let Some(ch) = chars.next() {
+            let following = chars.peek().copied();
+            if ch == mark
+                && let Some(before) = previous
+                && before != mark
+                && before != ch::LBRACE
+            {
+                if let Some(after) = following {
+                    if mark_inside_text_pairs(before, after, mark) {
+                        return true;
+                    }
+                } else if !crate::chars::is_flank_space(before)
+                    && next.is_some_and(|n| text(n).starts_with(ch::RBRACE))
+                {
+                    return true;
+                }
+            }
+            previous = Some(ch);
+        }
+        false
+    })
+}
+
+fn mark_inside_text_pairs(before: char, after: char, mark: char) -> bool {
+    (crate::chars::is_word(before) && crate::chars::is_word(after))
+        || (grammar::can_open(Some(before), Some(after)) && after != mark)
+        || (after == ch::RBRACE && !crate::chars::is_flank_space(before))
+}
+
