@@ -50,17 +50,15 @@ pub(super) fn joined_value_losses(doc: V<'_>, joined: &Coalesced, losses: &[Entr
         // C2-A-040: leading whitespace belongs to the whole run. Once a
         // nonblank survives, blanks in later pieces are interior or C2-W-151
         // line-end blanks. A newline still changes its own supplied value.
-        let mut leading = true;
+        let mut leading = line_holder(doc, parent);
         for (index, piece) in nodes.iter().enumerate() {
+            if kind(piece) != NodeKind::Text {
+                leading = starts_line_after(piece, leading);
+                continue;
+            }
             let path = format!("{parent}/{index}");
             let later = joined.offsets.contains_key(&path);
             let value = node::text(piece);
-            if !later {
-                leading = index.checked_sub(1).map_or_else(
-                    || line_holder(doc, parent),
-                    |n| node::is_break(nodes.get(n)),
-                );
-            }
             let lost_prefix = leading && value.starts_with([' ', '\t']);
             leading = value.rsplit_once('\n').map_or_else(
                 || leading && value.trim_matches([' ', '\t']).is_empty(),
@@ -79,6 +77,16 @@ pub(super) fn joined_value_losses(doc: V<'_>, joined: &Coalesced, losses: &[Entr
         }
     }
     additional
+}
+
+fn starts_line_after(piece: V<'_>, leading: bool) -> bool {
+    if kind(piece) != NodeKind::SmallCaps {
+        return node::is_break(Some(piece));
+    }
+    super::inline::last_visible(piece).map_or(leading, |last| {
+        node::is_break(Some(last))
+            || (kind(last) == NodeKind::Text && node::text(last).ends_with('\n'))
+    })
 }
 
 fn line_holder(doc: V<'_>, parent: &str) -> bool {
@@ -107,35 +115,52 @@ fn loses_cr(doc: V<'_>, parent: &str, at: usize, value: &str) -> bool {
     let Some(owner) = parent.strip_suffix("/children") else {
         return false;
     };
-    if in_cell(doc, owner) {
-        return false;
+    match break_form(doc, owner) {
+        BreakForm::Cell => false,
+        form => followed_by_lf(doc, owner, at, value.ends_with('\r'), form),
     }
-    followed_by_lf(doc, owner, at, value.ends_with('\r'))
 }
 
-fn in_cell(doc: V<'_>, mut path: &str) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BreakForm {
+    Cell,
+    Bare,
+    Escaped,
+}
+
+fn break_form(doc: V<'_>, mut path: &str) -> BreakForm {
     while let Some(node) = node::pointer(doc, path) {
-        if kind(node) == NodeKind::CellParagraph {
-            return true;
+        match kind(node) {
+            NodeKind::CellParagraph => return BreakForm::Cell,
+            NodeKind::Line => return BreakForm::Bare,
+            NodeKind::Div
+                if node::classes(node).last() == Some(&super::blocks::HARD_BREAKS_CLASS)
+                    && !node::has(node, "title")
+                    && !node::has(node, "groupLabel") =>
+            {
+                return BreakForm::Bare;
+            }
+            _ => {}
         }
         let Some((parent, _)) = path.rsplit_once("/children/") else {
             break;
         };
         path = parent;
     }
-    false
+    BreakForm::Escaped
 }
 
-fn followed_by_lf(doc: V<'_>, owner: &str, at: usize, mut adjacent: bool) -> bool {
+fn followed_by_lf(doc: V<'_>, owner: &str, at: usize, mut adjacent: bool, form: BreakForm) -> bool {
     let Some(parent) = node::pointer(doc, owner) else {
         return false;
     };
-    for next in children(parent).iter().skip(at) {
+    for next in children(parent).from(at) {
         match kind(next) {
             NodeKind::SoftBreak => return true,
+            NodeKind::HardBreak => return adjacent && form == BreakForm::Bare,
             NodeKind::SmallCaps => {
                 if let Some(first) = super::inline::first_visible(next) {
-                    return adjacent && starts_with_lf(first);
+                    return adjacent && starts_with_lf(first, form);
                 }
                 if !adjacent {
                     return false;
@@ -155,23 +180,24 @@ fn followed_by_lf(doc: V<'_>, owner: &str, at: usize, mut adjacent: bool) -> boo
         }
     }
     if kind(parent) == NodeKind::SmallCaps {
-        return adjacent && after_wrapper(doc, owner);
+        return adjacent && after_wrapper(doc, owner, form);
     }
     line_holder(doc, &format!("{owner}/children"))
 }
 
-fn starts_with_lf(node: V<'_>) -> bool {
+fn starts_with_lf(node: V<'_>, form: BreakForm) -> bool {
     kind(node) == NodeKind::SoftBreak
+        || (kind(node) == NodeKind::HardBreak && form == BreakForm::Bare)
         || (kind(node) == NodeKind::Text && node::text(node).starts_with('\n'))
 }
 
-fn after_wrapper(doc: V<'_>, owner: &str) -> bool {
+fn after_wrapper(doc: V<'_>, owner: &str, form: BreakForm) -> bool {
     let Some((parent, index)) = owner.rsplit_once("/children/") else {
         return false;
     };
     index
         .parse::<usize>()
-        .is_ok_and(|at| followed_by_lf(doc, parent, at + 1, true))
+        .is_ok_and(|at| followed_by_lf(doc, parent, at + 1, true, form))
 }
 
 pub(super) fn append_new_losses(losses: &mut Vec<Entry>, additional: Vec<Entry>) {

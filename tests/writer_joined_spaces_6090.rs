@@ -167,3 +167,40 @@ fn a_new_run_after_code_is_still_on_the_same_line() -> Result<(), Error> {
     );
     Ok(())
 }
+
+#[test]
+fn the_end_of_a_transparent_wrapper_can_start_a_line() -> Result<(), Error> {
+    for content in [r#"{"type":"soft_break"}"#, r#"{"type":"text","value":""}"#] {
+        let wire = format!(
+            r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":[{{"type":"small_caps","children":[{content}]}},{{"type":"text","value":" "}},{{"type":"text","value":" b"}}]}}]}}"#
+        );
+        let tree = decode_tree(&wire, &TreeReadOptions::default())?;
+        let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+        let paths: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter_map(|d| d.path.as_deref())
+            .collect();
+        assert!(paths.contains(&"/children/0/children/1/value"), "{paths:?}");
+        assert!(paths.contains(&"/children/0/children/2/value"), "{paths:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_bare_hard_break_consumes_the_preceding_cr() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[{"type":"div","attrs":{"classes":["hardbreaks"]},"children":[{"type":"paragraph","children":[{"type":"text","value":" a"},{"type":"text","value":" b\r"},{"type":"hard_break"},{"type":"text","value":"z"}]}]}]}"#;
+    let tree = decode_tree(wire, &TreeReadOptions::default())?;
+    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    assert!(result.source.contains(" a b\r\nz"));
+    let paths: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter_map(|d| d.path.as_deref())
+        .collect();
+    assert!(
+        paths.contains(&"/children/0/children/0/children/1/value"),
+        "{paths:?}"
+    );
+    Ok(())
+}

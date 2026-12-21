@@ -34,10 +34,13 @@ pub(in crate::write) fn first_visible(node: V<'_>) -> Option<V<'_>> {
     edge(children(node), Side::Start)
 }
 
+pub(in crate::write) fn last_visible(node: V<'_>) -> Option<V<'_>> {
+    edge(children(node), Side::End)
+}
+
 /// C2-W-069 with C2-I-047, C2-I-048 and C2-I-050 (carve#6482): a bare mark does not open before whitespace or a
 /// joining character, nor close behind whitespace, so the form is braced before any repair round.
 pub(super) fn edge_space(node: V<'_>) -> bool {
-    let c = children(node);
     let opens = first_visible(node).is_some_and(|n| match kind(n) {
         NodeKind::Text => text(n)
             .chars()
@@ -47,7 +50,7 @@ pub(super) fn edge_space(node: V<'_>) -> bool {
         _ => false,
     });
     opens
-        || edge(c, Side::End).is_some_and(|n| match kind(n) {
+        || last_visible(node).is_some_and(|n| match kind(n) {
             NodeKind::Text => text(n)
                 .chars()
                 .next_back()
