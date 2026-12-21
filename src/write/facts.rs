@@ -2,9 +2,7 @@
 //! sidecar (C2-L-009), or read from the source of a `format` call by the
 //! positions of its parse.
 
-use super::node::{
-    N, attrs, caption, children, classes, id, int, kind, list, marker, s, span, text,
-};
+use super::node::{N, caption, children, classes, id, int, kind, list, marker, s, span, text};
 use super::state::{Facts, Wrap, Writer};
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
@@ -402,21 +400,21 @@ fn unescaped_len(fragment: &str) -> usize {
     len
 }
 
-/// The content of the first fragment of a cell on its row line: without its header mark and its brace block.
-/// A cell that is no header keeps a leading `=` as text (carve-rs#5185).
-/// A leading brace run is the cell's attribute block only where the cell has attributes; otherwise it is text.
-fn content_fragment(fragment: &str, header: bool, attributed: bool) -> &str {
-    let t = if header {
+/// Strip the same header and brace prefix as the row parser (C2-B-182).
+fn content_fragment(fragment: &str, header: bool) -> &str {
+    let text = if header {
         fragment.strip_prefix('=').unwrap_or(fragment)
     } else {
         fragment
     };
-    let t = if attributed && t.starts_with(ch::LBRACE) {
-        t.split_once(ch::RBRACE).map_or(t, |(_, rest)| rest)
+    let start = if text.starts_with(ch::LBRACE) {
+        crate::block::table::cell_brace(text, 0, text.len()).map_or(0, |(_, _, _, end)| end)
     } else {
-        t
+        0
     };
-    t.trim_matches([' ', '\t'])
+    text.get(start..)
+        .unwrap_or_default()
+        .trim_matches([' ', '\t'])
 }
 
 /// A table's later lines can start in another column than its first row.
@@ -517,11 +515,8 @@ fn row_facts(
             .filter(|&n| n > 1);
         // Each fragment with its continuation row and covered column.
         let header = super::node::flag(cell, "header");
-        let attributed = attrs(cell).is_some();
         let mut parts = vec![(
-            first
-                .get(c)
-                .map_or("", |f| content_fragment(f, header, attributed)),
+            first.get(c).map_or("", |f| content_fragment(f, header)),
             0,
             0,
         )];
