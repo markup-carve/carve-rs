@@ -21,6 +21,7 @@ use super::pairs::TextOffset;
 /// even where reading back coalesces adjacent text nodes.
 #[derive(Default)]
 struct Places<'t> {
+    inline_sources: std::collections::VecDeque<bool>,
     supplied: Vec<(N<'t>, TextOffset)>,
     written: Vec<Option<SourceOffset>>,
     title_marks: Vec<SourceOffset>,
@@ -40,15 +41,15 @@ impl<'t> Places<'t> {
             );
             return;
         }
-        pairs::written_slots(
-            node,
-            !fallbacks.is_empty() && fallbacks.contains(&id(node)),
-            |kids| {
-                for kid in kids {
-                    self.supplied(kid, fallbacks);
-                }
-            },
-        );
+        let fallback = !fallbacks.is_empty() && fallbacks.contains(&id(node));
+        if !fallback && pairs::fixed_inline(node) {
+            return;
+        }
+        pairs::written_slots(node, fallback, |kids| {
+            for kid in kids {
+                self.supplied(kid, fallbacks);
+            }
+        });
     }
 
     fn written(&mut self, node: N<'_>, source: &str, label: bool) {
@@ -71,25 +72,15 @@ impl<'t> Places<'t> {
             }
             return;
         }
+        if kind(node) == NodeKind::InlineExtension && self.inline_sources.pop_front() == Some(true)
+        {
+            return;
+        }
         if kind(node) == NodeKind::Table {
             self.table(node, source);
         }
-        // C2-B-120: the fence title is quoted plain text. Only the
-        // readback knows whether it has a position the lint scan can use.
         if kind(node) == NodeKind::CodeBlock {
-            for part in super::node::title(node).into_iter().flatten() {
-                if let Some((start, end)) = span(part)
-                    && let Some(raw) = source.get(start..end)
-                {
-                    for rule in crate::pair_marks::PairRule::ALL {
-                        for (at, _) in crate::pair_marks::scan(raw, rule) {
-                            self.title_marks.extend(
-                                (start + at..start + at + rule.mark().len()).map(SourceOffset),
-                            );
-                        }
-                    }
-                }
-            }
+            self.fence_title(node, source);
         }
         let label = label
             || (matches!(kind(node), NodeKind::Link | NodeKind::Image)
@@ -99,6 +90,23 @@ impl<'t> Places<'t> {
                 self.written(kid, source, label);
             }
         });
+    }
+
+    // C2-B-120: the fence title is quoted plain text. Only the
+    // readback knows whether it has a position the lint scan can use.
+    fn fence_title(&mut self, node: N<'_>, source: &str) {
+        for part in super::node::title(node).into_iter().flatten() {
+            if let Some((start, end)) = span(part)
+                && let Some(raw) = source.get(start..end)
+            {
+                for rule in crate::pair_marks::PairRule::ALL {
+                    for (at, _) in crate::pair_marks::scan(raw, rule) {
+                        self.title_marks
+                            .extend((start + at..start + at + rule.mark().len()).map(SourceOffset));
+                    }
+                }
+            }
+        }
     }
 
     // C2-A-158 omits positions for the text merged across cell pieces.
@@ -242,7 +250,10 @@ fn requests<'t>(
     if requests.possible {
         let source = group_source(w, first);
         reads.lint_tree(w, source, group, first, |source, parsed| {
-            let mut places = Places::default();
+            let mut places = Places {
+                inline_sources: std::mem::take(&mut requests.inline_sources),
+                ..Places::default()
+            };
             for n in children(parsed) {
                 places.written(n, source, false);
             }
@@ -256,8 +267,13 @@ fn requests<'t>(
             } else {
                 Schedule::new()
             };
-            let mut offsets =
+            let (mut offsets, complete) =
                 crate::lint::data_rules::writer::marks(source, parsed, &writable, batch, &pairs);
+            // Pair and text requests are simultaneous. An unprojected
+            // warning can reject a round containing a later pair.
+            if !complete {
+                requests.later.clear();
+            }
             offsets.extend(places.title_marks.drain(..).map(|at| (at, Round(1))));
             if !offsets.is_empty() {
                 if !project {

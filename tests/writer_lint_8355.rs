@@ -240,3 +240,36 @@ fn flattened_ruby_keeps_its_neighbors() {
     let ruby = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"foo"},{"type":"ruby","pairs":[{"type":"ruby_pair","base":[{"type":"text","value":"_x_"}],"annotation":[{"type":"text","value":"z"}]}]}]}]}"#;
     assert_eq!(write_tree(ruby), "foo_x_(z)\n");
 }
+
+#[test]
+fn stored_inline_sources_do_not_supply_writable_marks() {
+    let mut options = FormatOptions::default();
+    options.extensions.push("carve.wiki".parse().expect("wiki"));
+    let host = Carve::new();
+    for target in ["Page|Label", "Page|a/b", "Page|a_b_"] {
+        let input = format!("A :wiki[{target}] word <b>.\n");
+        let expected = input.replace("<b>", "\\<b>");
+        assert_eq!(host.format(&input, &options).expect("format"), expected);
+        assert_eq!(host.format(&expected, &options).expect("again"), expected);
+    }
+}
+
+#[test]
+fn interacting_text_and_pair_rules_share_the_last_successful_round() {
+    check(
+        r#"<z> =a =a =<a> =x= <b> {k="<i>"}"#,
+        "\\<z> \\=a \\=a \\=\\<a> =x= \\<b> {k=\"<i>\"}\n",
+    );
+    check(
+        r#"~{v}~{v} _a _b _c end_ <a><b> {k="<i>"}"#,
+        "\\~{v}\\~{v} \\_a \\_b _c end_ \\<a>\\<b> {k=\"<i>\"}\n",
+    );
+}
+
+#[test]
+fn shared_openers_before_a_late_closer_can_stay_batched() {
+    check(
+        &("=<a> ".repeat(80) + "x=<b>"),
+        &(r"\=\<a> ".repeat(80) + "x=\\<b>\n"),
+    );
+}

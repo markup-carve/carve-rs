@@ -26,7 +26,7 @@ fn line_marks(records: &Records<'_>, out: &mut Vec<Diagnostic>) {
                 );
             }
         };
-        if line.text.contains('<') {
+        if line.text.split_once('<').is_some_and(|(_, rest)| rest.contains('>')) {
             check(TextRule::BareHtmlTag);
         }
         if line.body().starts_with('|') {
@@ -56,7 +56,7 @@ fn inline_marks(records: &Records<'_>, out: &mut Vec<Diagnostic>) {
                 );
             }
         };
-        if record.text().contains('{') {
+        if record.text().as_bytes().windows(2).any(|p| matches!(p, [b'*' | b'/' | b'_' | b'~' | b'=', b'{'])) {
             check(TextRule::EmphasisMarkerBeforeAttributes);
         }
         if record.text().contains(['*', '/']) {
@@ -80,7 +80,7 @@ pub(crate) fn marks(
     writable: &HashSet<SourceOffset>,
     batch: bool,
     pairs: &Schedule,
-) -> Schedule {
+) -> (Schedule, bool) {
     let arena = crate::Arena::new();
     let parsed = Source::original_text(source);
     let Walk {
@@ -117,7 +117,7 @@ fn collect(
     model: &[lines::Line],
     nodes: &TreeNodes<'_, '_>,
     pairs: &Schedule,
-) -> Schedule {
+) -> (Schedule, bool) {
     let mut out = Vec::new();
     line_marks(records, &mut out);
     inline_marks(records, &mut out);
@@ -131,7 +131,8 @@ fn collect(
             marks.insert(SourceOffset(pos.start_offset as usize), Round(1));
         }
     }
-    if batch && (!out.is_empty() || !pairs.is_empty()) && out.iter().all(chain_rule) {
+    let complete = batch && out.iter().all(chain_rule);
+    if complete && (!out.is_empty() || !pairs.is_empty()) {
         let mut chains = Chains {
             marks: &mut marks,
             writable,
@@ -145,7 +146,7 @@ fn collect(
         }
         chains.attribute_lines(records, model, nodes, pairs);
     }
-    marks
+    (marks, complete)
 }
 
 fn chain_rule(d: &Diagnostic) -> bool {

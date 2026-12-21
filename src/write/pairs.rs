@@ -121,6 +121,7 @@ struct Run<'t> {
     possible: bool,
     lost_wrapper: bool,
     fallbacks: crate::hash::AddrSet<usize>,
+    inline_sources: std::collections::VecDeque<bool>,
     batch: bool,
     later: Vec<Scheduled<'t>>,
     highlights: Vec<HighlightRun<'t>>,
@@ -225,7 +226,12 @@ fn check_runs<'t>(
 // cannot open emphasis, and a colon needs a fence with a nonspace suffix.
 fn text_start(value: &str, at: usize, b: u8) -> bool {
     match b {
-        b'<' | b'{' | b'|' | b'~' => true,
+        b'<' => value
+            .as_bytes()
+            .get(at + 1)
+            .is_none_or(|b| b.is_ascii_alphabetic() || *b == b'/'),
+        b'~' => matches!(value.as_bytes().get(at + 1), None | Some(b'~' | b'{')),
+        b'{' | b'|' => true,
         b'/' | b'*' => delimiter_start(value, at),
         b':' => {
             if at > 0 && value.as_bytes().get(at - 1) == Some(&b':') {
@@ -282,12 +288,22 @@ pub(super) fn written_slots<'t>(node: N<'t>, fallback: bool, mut visit: impl FnM
     });
 }
 
-pub(super) fn uses_fallback(w: &Writer<'_>, node: N<'_>) -> bool {
+// A source-form inline extension writes its stored body verbatim. It
+// may have completely different punctuation than its rendered label.
+pub(super) fn fixed_inline(node: N<'_>) -> bool {
+    kind(node) == NodeKind::InlineExtension
+        && node.get("source").is_some()
+        && s(node, "name").is_some_and(|name| name.contains('.'))
+}
+
+fn uses_fallback(w: &Writer<'_>, node: N<'_>) -> bool {
     match kind(node) {
         NodeKind::InlineExtension | NodeKind::BlockExtension => {
             node.get("fallback").is_some()
                 && (w.sp.lost.contains(&id(node))
-                    || (children(node).is_empty() && node.get("slots").is_none()))
+                    || (kind(node) == NodeKind::BlockExtension
+                        && children(node).is_empty()
+                        && node.get("slots").is_none()))
         }
         _ => false,
     }
@@ -306,6 +322,14 @@ fn walk<'t>(
         run.possible = run.possible || possible_warning(w, node);
         return;
     }
+    let fallback = uses_fallback(w, node);
+    if host == NodeKind::InlineExtension && !fallback {
+        let fixed = fixed_inline(node);
+        run.inline_sources.push_back(fixed);
+        if fixed {
+            return;
+        }
+    }
     if host == NodeKind::CodeBlock && super::node::title(node).is_some() {
         run.possible = true;
     }
@@ -317,7 +341,6 @@ fn walk<'t>(
     if let Some(title) = outer_text(node).0 {
         check_content(w, title, run, found);
     }
-    let fallback = uses_fallback(w, node);
     if fallback {
         run.fallbacks.insert(id(node));
     }
@@ -349,6 +372,7 @@ pub(super) struct Requests<'t> {
     pub possible: bool,
     pub lost_wrapper: bool,
     pub fallbacks: crate::hash::AddrSet<usize>,
+    pub inline_sources: std::collections::VecDeque<bool>,
 }
 
 pub(super) fn requests<'t>(w: &mut Writer<'t>, group: Arr<'t>, batch: bool) -> Requests<'t> {
@@ -372,6 +396,7 @@ pub(super) fn requests<'t>(w: &mut Writer<'t>, group: Arr<'t>, batch: bool) -> R
         possible: run.possible,
         lost_wrapper: run.lost_wrapper,
         fallbacks: run.fallbacks,
+        inline_sources: run.inline_sources,
     }
 }
 
@@ -392,11 +417,10 @@ impl<'t> HighlightRun<'t> {
             .flatten()
     }
 
-    fn schedule(
+    fn projected(
         &self,
         rounds: &crate::hash::AddrMap<(usize, TextOffset), Round>,
-        later: &mut Vec<Scheduled<'t>>,
-    ) {
+    ) -> (String, crate::hash::AddrMap<usize, Round>) {
         let mut projected = String::new();
         let mut triggers = crate::hash::AddrMap::default();
         let mut from = 0;
@@ -412,10 +436,22 @@ impl<'t> HighlightRun<'t> {
             projected.push('\\');
             from = at + 1;
         }
+        if !triggers.is_empty() {
+            projected.push_str(self.source.get(from..).unwrap_or_default());
+        }
+        (projected, triggers)
+    }
+
+    fn schedule(
+        &self,
+        rounds: &crate::hash::AddrMap<(usize, TextOffset), Round>,
+        later: &mut Vec<Scheduled<'t>>,
+        limit: &mut Round,
+    ) {
+        let (projected, triggers) = self.projected(rounds);
         if triggers.is_empty() {
             return;
         }
-        projected.push_str(self.source.get(from..).unwrap_or_default());
         let Some(rule) = PairRule::ALL.into_iter().find(|r| r.mark() == "=") else {
             return;
         };
@@ -430,6 +466,16 @@ impl<'t> HighlightRun<'t> {
                 .into_iter()
                 .chain(triggers.get(&(end - 1)))
                 .max();
+            // An interior opener can displace an already scheduled one
+            // only after the pair is eligible. Earlier triggers are
+            // already part of the projected pair when its closer appears.
+            for inner in crate::pair_marks::shared_openers(&projected, rule, at, end) {
+                if let Some(&round) = triggers.get(&inner)
+                    && trigger.is_none_or(|&start| start < round)
+                {
+                    *limit = (*limit).min(round);
+                }
+            }
             if let Some(&round) = trigger
                 && let Some(&Some(closer)) = indices.get(&(end - 1))
             {
@@ -455,9 +501,11 @@ impl Requests<'_> {
             return;
         }
         let rounds = self.rounds();
+        let mut limit = Round(usize::MAX);
         for run in &self.highlights {
-            run.schedule(&rounds, &mut self.later);
+            run.schedule(&rounds, &mut self.later, &mut limit);
         }
+        self.later.retain(|request| request.round <= limit);
     }
 }
 
