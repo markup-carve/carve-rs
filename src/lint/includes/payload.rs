@@ -16,20 +16,22 @@ impl Payload {
         let V::Node(Node::Include(inc)) = node else {
             return Self::Document;
         };
-        let Some([child]) = inc.children.as_deref() else {
+        let Some(options) = inc
+            .options
+            .and_then(|opts| IncludeOptions::deserialize(opts).ok())
+        else {
             return Self::Document;
         };
-        match child {
-            Node::CodeBlock(_) if inc.options.is_some_and(|opts| opts.get("code").is_some()) => {
-                Self::Literal
-            }
-            Node::Table(table) => inc
-                .options
-                .and_then(|opts| IncludeOptions::deserialize(opts).ok())
-                .and_then(|opts| crate::include::Projection::of(table, opts))
-                .map_or(Self::Document, Self::Table),
-            _ => Self::Document,
+        if options.code.is_none() {
+            return Self::Document;
         }
+        // A matcher may have claimed the code block since expansion.
+        if let Some([Node::Table(table)]) = inc.children.as_deref()
+            && let Some(projection) = crate::include::Projection::of(table, options)
+        {
+            return Self::Table(projection);
+        }
+        Self::Literal
     }
 }
 

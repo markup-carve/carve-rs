@@ -691,3 +691,13 @@ fn keep_table_controls_in_footer_and_projected_quoted_header_column() {
         );
     }
 }
+
+#[test]
+fn a_claimed_code_include_is_still_literal() {
+    let report = lint_claim(
+        "{{ a @code:math }}",
+        StandardExtension::MathBlock,
+        Some("a{x}"),
+    );
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+}
