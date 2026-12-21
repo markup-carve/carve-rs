@@ -1,4 +1,20 @@
-fn with_file(request: &str, text: &'static str) -> String {
+use carve::api::{Carve, FormatOptions, ParseOptions, StandardExtension, Tree};
+use carve::ast::owned::{BlockExtension, Node};
+
+fn claimed(name: StandardExtension, source: &str) -> Tree {
+    let mut host = Carve::new();
+    host.enable_standard(name, false).expect("enable matcher");
+    host.parse(source, &ParseOptions::default()).expect("parse")
+}
+
+fn block(tree: &Tree) -> &BlockExtension {
+    let Some(Node::BlockExtension(ext)) = tree.document().children.first() else {
+        panic!("missing claimed block")
+    };
+    ext
+}
+
+fn files(text: &'static str) -> carve::include::Includes {
     use carve::include::{Cause, Includes, Request};
     let resolver = std::sync::Arc::new(move |request: &Request<'_>| {
         if request.path == "a" {
@@ -10,48 +26,65 @@ fn with_file(request: &str, text: &'static str) -> String {
             Err(Cause::NotFound)
         }
     });
-    carve::api::json::call_with_includes(request, Includes::new(resolver))
+    Includes::new(resolver)
+}
+
+fn with_file(request: &str, text: &'static str) -> String {
+    carve::api::json::call_with_includes(request, files(text))
 }
 
 #[test]
 fn clear_inactive_reference_copies() {
-    let report = carve::api::json::call(
-        r#"{"call":"parse","source":":::details\n[k]\n:::\n[k]: u","options":{"extensions":["carve.details"]}}"#,
-    );
-    assert_eq!(report.matches(r#""href":"u""#).count(), 2, "{report}");
-    assert!(
-        !report
-            .split_once("\"slots\":{")
-            .expect("body slot")
-            .1
-            .split_once("\"source\"")
-            .expect("extension source")
-            .0
-            .contains("\"href\""),
-        "{report}"
+    fn href(node: &Node) -> Option<&str> {
+        let Node::Paragraph(p) = node else {
+            panic!("expected a paragraph")
+        };
+        let Some(Node::Link(link)) = p.children.first() else {
+            panic!("expected a reference")
+        };
+        link.href.as_deref()
+    }
+    let tree = claimed(StandardExtension::Details, ":::details\n[k]\n:::\n[k]: u");
+    let ext = block(&tree);
+    assert_eq!(href(ext.fallback.first().expect("fallback")), Some("u"));
+    assert_eq!(
+        href(ext.slot("body").expect("body").first().expect("paragraph")),
+        None
     );
 }
+
 #[test]
 fn generate_a_heading_id_only_in_the_selected_view() {
-    let report = carve::api::json::call(
-        r#"{"call":"parse","source":":::details\n= a\n:::","options":{"extensions":["carve.details"]}}"#,
-    );
-    assert_eq!(report.matches("\"generatedId\"").count(), 1, "{report}");
-    assert!(
-        report
-            .split_once("\"slots\":{")
-            .expect("body slot")
-            .0
-            .contains("\"generatedId\""),
-        "{report}"
-    );
+    let tree = claimed(StandardExtension::Details, ":::details\n= a\n:::");
+    let ext = block(&tree);
+    let Some(Node::Heading(active)) = ext.fallback.first() else {
+        panic!("missing heading")
+    };
+    let Some(Node::Heading(inactive)) = ext.slot("body").expect("body").first() else {
+        panic!("missing heading")
+    };
+    assert_eq!(active.generated_id.as_deref(), Some("a"));
+    assert_eq!(inactive.generated_id, None);
 }
+
 #[test]
 fn preserve_the_language_field_of_a_code_include() {
-    let report = with_file(r#"{"call":"parse","source":"{:a}\n{{ a @code }}"}"#, "");
-    assert_eq!(report.matches(r#""lang":"a""#).count(), 2, "{report}");
-    assert!(!report.contains("keyValues"), "{report}");
+    let mut opts = ParseOptions::default();
+    opts.includes = Some(files(""));
+    let tree = Carve::new()
+        .parse("{:a}\n{{ a @code }}", &opts)
+        .expect("parse");
+    let Some(Node::Include(inc)) = tree.document().children.first() else {
+        panic!("missing include")
+    };
+    assert_eq!(inc.lang.as_deref(), Some("a"));
+    let Some(Node::CodeBlock(code)) = inc.children.as_ref().and_then(|nodes| nodes.first()) else {
+        panic!("missing code")
+    };
+    assert_eq!(code.lang.as_deref(), Some("a"));
+    assert!(code.attrs.is_none());
 }
+
 #[test]
 fn locate_a_failed_include_in_its_parent_tree() {
     let report = carve::api::json::call(r#"{"call":"parseWithDiagnostics","source":"{{ a }}"}"#);
@@ -83,20 +116,49 @@ fn nested_failure_has_its_complete_path() {
 
 #[test]
 fn language_moves_to_the_claimed_node() {
-    for (name, source) in [
-        ("mathBlock", "{:}\\n```math\\n```\\n^ x"),
-        ("wiki", ":wiki[x]{:}"),
-        ("details", "{:}\\n:::details\\n:::"),
+    let tree = claimed(StandardExtension::MathBlock, "{:}\n```math\n```\n^ x");
+    let math = block(&tree);
+    assert_eq!(math.lang.as_deref(), Some(""));
+    let Some(Node::CodeBlock(code)) = math.fallback.first() else {
+        panic!("missing code")
+    };
+    assert_eq!(code.lang, None);
+    let tree = claimed(StandardExtension::Details, "{:}\n:::details\n:::");
+    assert_eq!(block(&tree).lang.as_deref(), Some(""));
+    let tree = claimed(StandardExtension::Wiki, ":wiki[x]{:}");
+    let Some(Node::Paragraph(p)) = tree.document().children.first() else {
+        panic!("missing paragraph")
+    };
+    let Some(Node::InlineExtension(wiki)) = p.children.first() else {
+        panic!("missing wiki")
+    };
+    assert_eq!(wiki.name.as_str(), "carve.wiki");
+    assert_eq!(wiki.lang.as_deref(), Some(""));
+}
+
+#[test]
+fn language_survives_both_levels_of_tab_readback() {
+    let mut host = Carve::new();
+    host.enable_standard(StandardExtension::Tabs, false)
+        .expect("enable tabs");
+    for src in [
+        "{:en}\n:::: tabs\n::: tab \"One\"\nBody\n:::\n::::\n",
+        ":::: tabs\n{:en}\n::: tab \"One\"\nBody\n:::\n::::\n",
     ] {
-        let request = format!(
-            r#"{{"call":"parse","source":"{source}","options":{{"extensions":["carve.{name}"]}}}}"#
-        );
-        let report = carve::api::json::call(&request);
-        assert!(
-            report.contains(&format!(r#""name":"carve.{name}""#)),
-            "{report}"
-        );
-        assert_eq!(report.matches(r#""lang":"""#).count(), 1, "{report}");
-        assert!(!report.contains(r#""lang":"","syntax""#), "{report}");
+        let report = host
+            .format_with_diagnostics(src, &FormatOptions::default())
+            .expect("format");
+        assert_eq!(report.source, src);
+        assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
     }
+}
+
+#[test]
+fn included_sources_use_the_registered_matchers() {
+    let report = with_file(
+        r#"{"call":"lint","source":"{{ a }}","options":{"extensions":["carve.wiki"]}}"#,
+        ":wiki[{a}|x]",
+    );
+    assert!(!report.contains("unattached-inline-attribute"), "{report}");
+    assert!(report.contains("\"ok\""), "{report}");
 }

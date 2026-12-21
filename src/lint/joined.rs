@@ -87,7 +87,7 @@ fn layout_spans(
 type SpanKey = (usize, usize, Option<usize>);
 
 /// Whether the layout walk (`api::layout`) reaches the node at `path`: it descends only through
-/// the `title`, `children` and `caption` slots of typed nodes, and not into an include's children.
+/// core slots and claimed bodies, never into the children of an include.
 fn layout_reaches(tree: V<'_>, path: Option<&walk::PathNode<'_>>) -> bool {
     let mut segments = Vec::new();
     let mut at = path;
@@ -104,12 +104,7 @@ fn layout_reaches(tree: V<'_>, path: Option<&walk::PathNode<'_>>) -> bool {
         let walk::Segment::Key(slot) = segment else {
             return false;
         };
-        if !matches!(*slot, "title" | "children" | "caption")
-            || ty == "include" && *slot == "children"
-        {
-            return false;
-        }
-        let Some(value) = node.get(slot) else {
+        let Some(value) = layout_slot(node, crate::ast::NodeKind::from_name(ty), slot, &mut steps) else {
             return false;
         };
         node = if let Some(items) = value.as_array() {
@@ -127,6 +122,24 @@ fn layout_reaches(tree: V<'_>, path: Option<&walk::PathNode<'_>>) -> bool {
         };
     }
     node.ty().as_str().is_some()
+}
+
+/// A named slot adds its key between the slots object and the array.
+fn layout_slot<'a, 'p>(
+    node: V<'a>,
+    ty: crate::ast::NodeKind,
+    slot: &str,
+    steps: &mut impl Iterator<Item = &'p walk::Segment<'p>>,
+) -> Option<V<'a>> {
+    match slot {
+        "children" if ty == crate::ast::NodeKind::Include => None,
+        "children" | "title" | "caption" | "fallback" => node.get(slot),
+        "slots" => {
+            let walk::Segment::Key(name) = steps.next()? else { return None };
+            node.get(slot)?.get(name)
+        }
+        _ => None,
+    }
 }
 
 /// The offsets of the line breaks of a source.

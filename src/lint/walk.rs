@@ -242,7 +242,9 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
             return Place::default();
         }
         let title = key == "title" && list && own.is_some();
-        if key != "children" && !title {
+        let claimed = matches!(key, "slots" | "fallback")
+            && matches!(entry.value, V::Node(crate::ast::Node::BlockExtension(_)));
+        if key != "children" && !title && !claimed {
             return Place {
                 holder: entry.place.holder,
                 ..Place::default()
@@ -304,7 +306,15 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
     /// The range of a positioned node and the line comment candidates; the new range's index.
     fn record(&mut self, entry: &Entry<'t, 'a>, kind: Option<&'a str>) -> Option<u32> {
         let value = entry.value;
-        let kind = kind?;
+        // The layout of a claimed div still owns a colon fence and its body.
+        let kind = match value {
+            V::Node(crate::ast::Node::BlockExtension(ext))
+                if ext.source.is_some_and(|s| s.form == crate::ast::ExtensionForm::Div) =>
+            {
+                crate::ast::ExtensionForm::Div.as_str()
+            }
+            _ => kind?,
+        };
         let mut own = None;
         if let Some(pos) = Self::position(value) {
             let number = |key| pos_number(&pos, key);

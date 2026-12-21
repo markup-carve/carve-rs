@@ -30,3 +30,76 @@ fn locate_body_findings_in_the_claimed_slot() {
     );
     assert!(report.contains(r"/children/0/slots/body/0"), "{report}");
 }
+
+#[test]
+fn reference_resolution_comes_from_the_active_copy() {
+    let report = carve::api::json::call(
+        r#"{"call":"lint","source":":::details\n[x][]\n:::\n[x]: u","options":{"extensions":["carve.details"]}}"#,
+    );
+    assert!(report.contains(r#""diagnostics":[]"#), "{report}");
+}
+
+#[test]
+fn one_finding_per_source_construct_in_claimed_bodies() {
+    use carve::api::{LintExtension, LintOptions, StandardExtension};
+    for (name, src, path) in [
+        (
+            StandardExtension::Spoiler,
+            ":spoiler[[^x]]",
+            "/children/0/children/0/children/0",
+        ),
+        (
+            StandardExtension::Details,
+            "::::details\n:::details \" *a\"\n:::\n::::",
+            "/children/0/slots/body/0/fallback/0/children/0",
+        ),
+        (
+            StandardExtension::Details,
+            ":::details\n||\n+|x|\n:::",
+            "/children/0/slots/body/0/children/0/children/0",
+        ),
+    ] {
+        let mut opts = LintOptions::default();
+        opts.extensions = vec![LintExtension::Standard(name)];
+        let entries = carve::api::lint(src, &opts).expect("lint").diagnostics;
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        assert_eq!(entries.first().and_then(|d| d.path.as_deref()), Some(path));
+    }
+}
+
+#[test]
+fn claimed_blocks_keep_their_source_layout() {
+    use carve::api::{LintExtension, LintOptions, StandardExtension};
+    for (name, src, code) in [
+        (
+            StandardExtension::Details,
+            "::::details\n:::",
+            "colon-fence-length-mismatch",
+        ),
+        (
+            StandardExtension::Tabs,
+            ":::tabs\n::::tab \"a\"\n:::",
+            "colon-fence-length-mismatch",
+        ),
+        (
+            StandardExtension::Details,
+            ":::details\n[k]: u\n:::",
+            "definition-in-container",
+        ),
+        (
+            StandardExtension::MathBlock,
+            ":::figure\n```math\n```\n^ #\n:::",
+            "figure-group-panel-number",
+        ),
+    ] {
+        let mut opts = LintOptions::default();
+        opts.extensions = vec![LintExtension::Standard(name)];
+        let entries = carve::api::lint(src, &opts).expect("lint").diagnostics;
+        let lint: Vec<_> = entries
+            .iter()
+            .filter(|d| d.channel == carve::api::DiagnosticChannel::Lint)
+            .map(|d| d.code.as_str())
+            .collect();
+        assert_eq!(lint, [code], "{src:?} {entries:?}");
+    }
+}

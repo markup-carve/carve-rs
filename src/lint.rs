@@ -355,7 +355,7 @@ fn lint_core<'a>(
         ));
     }
     if !opts.extensions.is_empty() {
-        prefer_slot_paths(&mut out);
+        prefer_slot_paths(&mut out, &values);
     }
     plus::scan(&parsed, opts, &mut out);
     semantic_names::scan(source, &parsed, opts, &values, &mut out);
@@ -363,25 +363,51 @@ fn lint_core<'a>(
     controls::filter(source, out, &comments)
 }
 
-/// C2-W-157: a body copied into both a slot and its fallback describes
-/// one source construct. Keep the path into the named slot.
-fn prefer_slot_paths(out: &mut Vec<Diagnostic>) {
-    let key = |entry: &Diagnostic| {
-        entry
-            .pos
-            .map(|pos| (entry.code, pos.start_offset, pos.end_offset))
-    };
-    let slots: HashSet<_> = out
-        .iter()
-        .filter(|entry| entry.path.as_deref().is_some_and(|p| p.contains("/slots/")))
-        .filter_map(key)
-        .collect();
+/// C2-X-032: only the selected copy carries resolution results.
+fn resolved_reference(value: &V<'_>) -> Option<(u32, u32)> {
+    use crate::ast::Node;
+    let V::Node(node) = value else { return None };
+    match node {
+        Node::Link(link) if link.href.is_some() => {}
+        Node::Image(image) if image.src.is_some() => {}
+        Node::FootnoteRef(note) if note.number.is_some() => {}
+        _ => return None,
+    }
+    let pos = node.pos()?;
+    Some((pos.start_offset, pos.end_offset))
+}
+
+/// C2-W-157: findings in copied content belong to its source slot or
+/// children. A title that exists only in a fallback keeps that path.
+fn prefer_slot_paths(out: &mut Vec<Diagnostic>, values: &[V<'_>]) {
+    if out.is_empty() {
+        return;
+    }
+    let resolved: HashSet<_> = values.iter().filter_map(resolved_reference).collect();
+    let mut best = HashMap::new();
+    for (index, entry) in out.iter().enumerate() {
+        let (Some(pos), Some(path)) = (entry.pos, entry.path.as_deref()) else {
+            continue;
+        };
+        let depth = path.split('/').filter(|part| *part == "fallback").count();
+        let key = (entry.code, pos.start_offset, pos.end_offset);
+        let owner = best.entry(key).or_insert((depth, index));
+        if depth < owner.0 {
+            *owner = (depth, index);
+        }
+    }
+    let mut index = 0;
     out.retain(|entry| {
-        !entry
-            .path
-            .as_deref()
-            .is_some_and(|p| p.contains("/fallback/"))
-            || !key(entry).is_some_and(|k| slots.contains(&k))
+        let current = index;
+        index += 1;
+        let Some(pos) = entry.pos else { return true };
+        if matches!(entry.code, "unresolved-reference-link" | "unresolved-footnote")
+            && resolved.contains(&(pos.start_offset, pos.end_offset))
+        {
+            return false;
+        }
+        let key = (entry.code, pos.start_offset, pos.end_offset);
+        entry.path.is_none() || best.get(&key).is_none_or(|&(_, i)| i == current)
     });
 }
 
@@ -552,6 +578,10 @@ impl data_model::NodeTree for TreeNodes<'_, '_> {
             return Leaf::Absent;
         };
         let found = match step {
+            data_model::Step::Key("caption") => match value {
+                V::Node(node) => crate::resolve::order::caption_of(node).map(V::Node),
+                _ => value.get("caption"),
+            },
             data_model::Step::Key(key) => value.get(key),
             data_model::Step::Index(index) => value.as_array().and_then(|items| items.get(index)),
         };
