@@ -377,3 +377,15 @@ fn test_siblings_after_early_note_closers() {
         "{report}"
     );
 }
+
+#[test]
+fn test_a_literal_braced_opener_before_a_dash() {
+    let report =
+        carve::api::json::call(r####"{"call":"formatWithDiagnostics","source":"/{/--/"}"####);
+    assert!(report.contains(r####""source":"/{/--/\n""####), "{report}");
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}
