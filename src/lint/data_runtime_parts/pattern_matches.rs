@@ -15,6 +15,20 @@ fn whole_group(
 }
 
 impl Pattern {
+    /// Before the first angle the tag pattern can only consume [^<],
+    /// one character at a time. Start captures at that angle so a long
+    /// prefix (including masked code) never enters the capture engine.
+    pub fn capture_input<'a>(&self, text: &'a str) -> (usize, &'a str) {
+        if self.groups.as_slice() == [("tag", 1)]
+            && self.re.text.starts_with("^(?:[^<]|(?:<<)*")
+            && self.re.text.contains(")*?<*(?P<tag><")
+            && let Some(start) = text.find('<')
+        {
+            return (start, &text[start..]);
+        }
+        (0, text)
+    }
+
     /// Calls `found` with the named group spans of each match in `text`. A group that is the whole
     /// pattern takes the match span, so the capture engine does not run over long matches.
     pub fn each_match(&self, text: &str, mut found: impl FnMut(&[(&'static str, usize, usize)])) {

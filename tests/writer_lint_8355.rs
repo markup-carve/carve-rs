@@ -564,3 +564,44 @@ fn preceding_openers_keep_their_depth_and_their_closer() {
         &format!("\\<z> {{+. \\_a _b {{k=<b>{{_.{middle}{{__}} end_\n"),
     );
 }
+
+#[test]
+fn each_list_item_starts_with_an_empty_delimiter_stack() {
+    let first = format!("- p {}\n", "{+.".repeat(200));
+    check(
+        &format!("{first}- <z> _a _b {{k=<b>{{_.x_}}"),
+        &format!("{first}- \\<z> \\_a _b {{k=<b>{{_.x_}}\n"),
+    );
+}
+
+#[test]
+fn a_newly_visible_closer_uses_the_openers_left_in_its_round() {
+    check(
+        "<z> _a _b _c {_. end_ `-` _a _b {k=<b>{_.x+} end_ `-` {q=<c>x_}",
+        "\\<z> \\_a \\_b _c {_. end_ `-` \\_a \\_b {k=\\<b>{_.x+} end_ `-` {q=<c>x_}\n",
+    );
+}
+
+#[test]
+fn an_exposed_opener_can_close_beyond_its_attribute() {
+    check(
+        "<z> _a _b {k=<b>{_.x+} end_}",
+        "\\<z> \\_a _b {k=<b>{_.x+} end_}\n",
+    );
+}
+
+#[test]
+fn masked_and_multibyte_prefixes_keep_the_tag_offset() {
+    let code = format!("`{}`", "{a=λ".repeat(8192));
+    let input = format!("> {code} π <a> {code} <b>");
+    let expected = format!("> {code} π \\<a> {code} \\<b>\n");
+    check(&input, &expected);
+    let diagnostics = lint(&input, &LintOptions::default()).expect("tag lint");
+    let tag = diagnostics
+        .diagnostics
+        .iter()
+        .find(|d| d.code.as_str() == "bare-html-tag")
+        .expect("tag");
+    let at = input.find("<a>").expect("first tag");
+    assert_eq!(tag.range.expect("position").start_offset, at);
+}

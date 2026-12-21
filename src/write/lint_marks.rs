@@ -22,6 +22,7 @@ use super::pairs::TextOffset;
 #[derive(Default)]
 struct Places<'t> {
     aligned: bool,
+    contents: Vec<std::ops::Range<usize>>,
     spellings: std::collections::VecDeque<pairs::Spelling>,
     titles: std::collections::VecDeque<pairs::Spelling>,
     supplied: Vec<Option<(N<'t>, TextOffset)>>,
@@ -109,10 +110,24 @@ impl<'t> Places<'t> {
             || (matches!(kind(node), NodeKind::Link | NodeKind::Image)
                 && grammar::content_label(node));
         pairs::written_slots(node, false, |kids, _| {
+            self.record_content(node, kids);
             for kid in kids {
                 self.written(kid, source, label);
             }
         });
+    }
+
+    // A block slot starts a new inline scan. Inline descendants share
+    // that scan, including its bracket groups and depth limit.
+    fn record_content(&mut self, node: N<'_>, kids: Arr<'_>) {
+        if !super::inline::is_inline_node(kind(node))
+            && let Some(first) = kids.first()
+            && super::inline::is_inline_node(kind(first))
+            && let Some((start, _)) = span(first)
+            && let Some((_, end)) = kids.last().and_then(span)
+        {
+            self.contents.push(start..end);
+        }
     }
 
     fn stored_body(&mut self, node: N<'_>, source: &str, label: bool) -> bool {
@@ -290,7 +305,12 @@ impl<'t> Places<'t> {
             self.requests(source, &offsets, requests);
         }
         if complete {
-            requests.stop_at_interaction(source, &offsets, &pairs, &writable);
+            let checks = crate::lint::data_rules::writer::Interactions {
+                source,
+                offsets: &offsets,
+                pairs: &pairs,
+            };
+            requests.stop_at_interaction(&checks, &writable, &self.contents);
         }
     }
 
@@ -415,21 +435,16 @@ impl<'t> pairs::Requests<'t> {
         rounds
     }
 
-    // Any escape can invalidate a literal attribute and expose markup.
-    // A later escape at a delimiter could hide that failed round.
-    // Plain tags cannot become links, so independent ones can stay batched.
     fn stop_at_interaction(
         &mut self,
-        source: &str,
-        offsets: &Schedule,
-        pairs: &Schedule,
+        checks: &crate::lint::data_rules::writer::Interactions<'_>,
         writable: &crate::hash::AddrSet<SourceOffset>,
+        contents: &[std::ops::Range<usize>],
     ) {
-        use crate::lint::data_rules::writer::interaction_limit;
-        if self.later.is_empty() || !source.contains('{') {
-            return;
-        }
-        if let Some(limit) = interaction_limit(source, writable, offsets, pairs) {
+        if !self.later.is_empty()
+            && checks.source.contains('{')
+            && let Some(limit) = checks.limit(writable, contents)
+        {
             self.later.retain(|item| item.round <= limit);
         }
     }

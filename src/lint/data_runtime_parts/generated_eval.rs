@@ -364,6 +364,7 @@ impl<'a> Eval<'_, 'a> {
         if !pattern.may_match(haystack) {
             return Val::Bool(false);
         }
+        let (prefix, haystack) = pattern.capture_input(haystack);
         let found = pattern.re.is_match(haystack);
         if pattern.groups.is_empty() || !found {
             return Val::Bool(found);
@@ -374,7 +375,7 @@ impl<'a> Eval<'_, 'a> {
         self.spans.clear();
         for &(name, index) in &pattern.groups {
             if let Some(span) = found.get(index) {
-                self.spans.push((name, span.start(), span.end()));
+                self.spans.push((name, prefix + span.start(), prefix + span.end()));
             }
         }
         self.base = base.map_or(0, |path| self.number(&self.resolve(path)).max(0) as usize);

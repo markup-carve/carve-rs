@@ -572,8 +572,33 @@ pub(super) struct Requests<'t> {
     pub titles: std::collections::VecDeque<Spelling>,
 }
 
+// The parsed tree has no JSON preflight. Most groups contain no
+// request at all. Check their text once before constructing pair runs,
+// recording extension slots or looking up the escapes of each node.
+fn has_mark_text(group: Arr<'_>) -> bool {
+    let Arr::Nodes(nodes) = group else {
+        return true;
+    };
+    for node in nodes {
+        if let crate::ast::Node::Text(part) = node {
+            if marked_text(part.value) {
+                return true;
+            }
+            continue;
+        }
+        let mut hit = false;
+        for_each_slot(N::Node(node), false, &mut |kids, _, _| {
+            hit = hit || has_mark_text(kids);
+        });
+        if hit {
+            return true;
+        }
+    }
+    false
+}
+
 pub(super) fn requests<'t>(w: &mut Writer<'t>, group: Arr<'t>, batch: bool) -> Requests<'t> {
-    if w.no_mark_text {
+    if w.no_mark_text || !has_mark_text(group) {
         return Requests::default();
     }
     let mut found = Vec::new();
