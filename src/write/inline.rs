@@ -222,7 +222,7 @@ pub fn kinds_below(w: &mut Writer<'_>, node: V<'_>) -> u8 {
             NodeKind::Strong => kinds |= 2,
             _ => {}
         }
-        if has(c, "children") {
+        if !grammar::bracket_barrier(kind(c)) && has(c, "children") {
             kinds |= kinds_below(w, c);
         }
     }
@@ -280,6 +280,9 @@ fn nested_pairing_mark(node: V<'_>, mark: char) -> bool {
         .filter(|child| kind(*child) != NodeKind::Text)
         .collect();
     while let Some(child) = pending.pop() {
+        if grammar::bracket_barrier(kind(child)) {
+            continue;
+        }
         if kind(child) == NodeKind::Text && pairing_text(text(child), mark) {
             return true;
         }

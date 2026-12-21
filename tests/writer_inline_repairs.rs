@@ -28,3 +28,15 @@ fn keep_the_reported_sigil_kind_for_bulk_repairs() {
         "{report}"
     );
 }
+#[test]
+fn exclude_bracket_contents_from_outer_delimiter_pairing() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"/^[/]/","options":{}}"####,
+    );
+    assert!(report.contains(r####""source":"/^[/]/\n""####), "{report}");
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}
