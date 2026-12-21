@@ -684,3 +684,34 @@ fn an_intact_attribute_cannot_close_a_run_of_exposed_openers() {
         .replace("<b>", "\\<b>");
     check(&input, &expected);
 }
+
+#[test]
+fn a_comparison_before_the_run_opens_no_highlight() {
+    for glyph in [">=", "<=", "!="] {
+        check(
+            &format!("x {glyph}x =y= z\n"),
+            &format!("x {glyph}x \\=y= z\n"),
+        );
+        check(
+            &format!("<z> {glyph}x =y=<a> =b= z\n"),
+            &format!("\\<z> {glyph}x \\=y=\\<a> \\=b= z\n"),
+        );
+    }
+}
+
+#[test]
+fn long_tag_chains_escape_the_final_highlight() {
+    for count in [32, 40, 256] {
+        for (tail, written) in [
+            ("x =a=", "x \\=a="),
+            ("x =a= <b>", "x \\=a= \\<b>"),
+            ("x =a={.c}", "x =a\\={.c}"),
+            ("x =a= {.c}", "x \\=a= {.c}"),
+        ] {
+            check(
+                &format!("{}{tail}\n", "=<b> =x =y=<a> ".repeat(count)),
+                &format!("{}{written}\n", "\\=\\<b> \\=x \\=y=\\<a> ".repeat(count)),
+            );
+        }
+    }
+}

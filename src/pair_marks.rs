@@ -198,9 +198,14 @@ fn valid(text: &str, rule: PairRule, start: usize, end: usize) -> bool {
 }
 /// Source byte ranges of bare pairs. The closer search ignores joined, escaped and space-prefixed candidates.
 pub(crate) fn scan(text: &str, rule: PairRule) -> Vec<(usize, usize)> {
+    scan_from(text, rule, 0)
+}
+
+/// The text before `from` is left context only: no mark in it opens a pair.
+pub(crate) fn scan_from(text: &str, rule: PairRule, from: usize) -> Vec<(usize, usize)> {
     let PairRule { mark, mode, .. } = rule;
     let mut ranges = Vec::new();
-    let mut at = 0;
+    let mut at = from;
     while let Some(start) = text
         .get(at..)
         .and_then(|tail| tail.find(mark))

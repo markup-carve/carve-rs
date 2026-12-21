@@ -4,7 +4,7 @@ use super::state::Writer;
 use super::{attrs, smart};
 use crate::ast::{ExtensionForm, NodeKind};
 use crate::lint::data_rules::writer::Round;
-use crate::pair_marks::{PairRule, scan};
+use crate::pair_marks::{PairRule, scan_from};
 use crate::view::Arr;
 use crate::write::grammar::PAIR_MARKS;
 use crate::write::grammar::{byte, ch};
@@ -61,7 +61,7 @@ fn check<'t>(
     let source = edged.as_ref();
     let shift = before.map_or(0, char::len_utf8);
     for rule in PairRule::ALL {
-        let ranges = scan(source, rule);
+        let ranges = scan_from(source, rule, shift);
         let dynamic = run.batch && rule.rescan(source, &ranges);
         if dynamic {
             run.singles.push(SingleRun {
@@ -73,7 +73,7 @@ fn check<'t>(
         }
         let width = rule.mark().len();
         for &(start, end) in &ranges {
-            if start >= shift && end <= shift + run_source.len() {
+            if end <= shift + run_source.len() {
                 found.extend(run.marks(start - shift, width));
             }
         }
@@ -85,7 +85,7 @@ fn check<'t>(
             continue;
         }
         for (start, end) in ranges {
-            if start >= shift && end <= shift + run_source.len() {
+            if end <= shift + run_source.len() {
                 let closer = run.marks(end - shift - width, width).next();
                 for (i, at) in
                     crate::pair_marks::shared_openers(source, rule, start, end).enumerate()
