@@ -21,3 +21,8 @@ fn exclude_code_attributes_from_bidi_scanning() {
     let report = carve::api::json::call(r###"{"call":"lint","source":"`a`{k=\"\u202e\"}"}"###);
     assert!(report.contains(r##""diagnostics":[]"##), "{report}");
 }
+#[test]
+fn stop_quote_refusals_at_unmarked_blank_lines() {
+    let report = carve::api::json::call(r###"{"call":"lint","source":">\n\n+"}"###);
+    assert!(report.contains(r##""diagnostics":[]"##), "{report}");
+}
