@@ -78,6 +78,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
             key_values: &keys,
         };
         let line = self.caption_inner_line(n);
-        self.in_fallback_of(n, |r| r.code_block_with(core, depth, Some(&kept), line));
+        self.in_fallback_of(n, |r| {
+            r.code_block_with(core, depth, Some(&kept), line, None)
+        });
     }
 }

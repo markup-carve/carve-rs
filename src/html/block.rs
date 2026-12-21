@@ -2,6 +2,7 @@
 //! C2-H-158).
 
 mod captioned;
+mod extension;
 mod image_run;
 
 use super::Renderer;
@@ -76,6 +77,10 @@ fn has_attrs(attrs: Option<&Attrs<'_>>, lang: Option<&str>) -> bool {
 impl<'r, 'a> Renderer<'r, 'a> {
     /// Renders one block at `depth`.
     pub(super) fn block(&mut self, n: &'r Node<'a>, depth: usize) {
+        self.block_with_language(n, depth, None);
+    }
+
+    fn block_with_language(&mut self, n: &'r Node<'a>, depth: usize, language: Option<&str>) {
         // C2-H-178: an abbreviation definition is never degraded nor reported.
         if matches!(n, Node::AbbreviationDef(_)) {
             return;
@@ -111,7 +116,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
         self.level += 1;
         self.profile_depth += usize::from(super::profile::profile_container(n));
-        self.block_inner(n, depth);
+        self.block_inner(n, depth, language);
         self.profile_depth -= usize::from(super::profile::profile_container(n));
         self.level -= 1;
         self.long_descriptions(depth);
@@ -126,7 +131,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
     }
 
-    fn block_inner(&mut self, n: &'r Node<'a>, depth: usize) {
+    fn block_inner(&mut self, n: &'r Node<'a>, depth: usize, language: Option<&str>) {
         match n {
             Node::Paragraph(_) => {
                 self.line_with(depth, |r, out| r.paragraph_into(n, false, out));
@@ -137,7 +142,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             Node::BlockQuote(q) => self.quote(n, &*q.children, depth),
             Node::Div(_) | Node::Admonition(_) | Node::Directive(_) => self.div_like(n, depth),
             Node::LineBlock(_) => self.line_block(n, depth),
-            Node::CodeBlock(_) => self.code_block(n, depth),
+            Node::CodeBlock(_) => self.code_block_with(n, depth, None, None, language),
             Node::RawBlock(_) => self.raw_block(n, depth),
             _ => self.block_inner_other(n, depth),
         }
@@ -181,32 +186,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
             Node::BlockExtension(e) => self.extension_block(n, e, depth),
             _ => {}
         }
-    }
-
-    fn extension_block(&mut self, n: &'r Node<'a>, e: &'r ast::BlockExtension<'a>, depth: usize) {
-        match self.hooked(n, true, None, depth) {
-            Some(true) => return,
-            Some(false) => {}
-            None => {
-                self.losses.push("extension-fallback-rendered");
-                self.extension_loss_nodes
-                    .push((addr(n), e.name.to_string()));
-            }
-        }
-        let wrapped = e.attrs.is_some_and(|attrs| !attrs.is_empty());
-        if wrapped {
-            let el = self.el(e.attrs, e.lang, n);
-            self.line(depth, &format!("<div{}>", el.write(self.filter())));
-        }
-        self.in_fallback_of(n, |r| {
-            if wrapped {
-                r.container_children("</div>", Vec::new(), &*e.fallback, depth);
-            } else {
-                for child in e.fallback.iter() {
-                    r.block(child, depth);
-                }
-            }
-        });
     }
 
     /// True when the element of `n` writes no attribute: `el` would be bare.
@@ -994,16 +973,13 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 
     /// C2-H-047, C2-H-048.
-    pub(super) fn code_block(&mut self, n: &'r Node<'a>, depth: usize) {
-        self.code_block_with(n, depth, None, None);
-    }
-
     fn code_block_with(
         &mut self,
         n: &'r Node<'a>,
         depth: usize,
         inner: Option<&Attrs<'_>>,
         source_line: Option<u32>,
+        language: Option<&str>,
     ) {
         let Node::CodeBlock(c) = n else { return };
         let captioned = inner.is_some() || self.caption_inner == Some(addr(n));
@@ -1017,7 +993,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             key_values: &keys,
         };
         let kept = inner.or_else(|| (!kept.is_empty()).then_some(&kept));
-        let mut el = self.el(c.attrs, c.lang, n);
+        let mut el = self.el(c.attrs, c.lang.or(language), n);
         if self.opts.source_lines && source_line.is_some() {
             el.source_line = source_line;
         }
@@ -1124,7 +1100,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         } else if matches!(n, Node::Paragraph(_)) {
             self.line_with(depth + 1, |r, out| r.paragraph_into(n, false, out));
         } else {
-            self.block_inner(n, depth + 1);
+            self.block_inner(n, depth + 1, None);
         }
         self.caption_inner = None;
         self.caption(c, "figcaption", depth + 1);

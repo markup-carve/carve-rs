@@ -231,7 +231,16 @@ fn standard_other(name: &str) -> Option<Bundle> {
         "carve.codeGroup" => Some(code_group(CodeGroupOptions::default())),
         "carve.codeCallouts" => Some(code_callouts(CodeCalloutsOptions::default())),
         "carve.details" => Some(details(DetailsOptions::default())),
-        "carve.spoiler" | "carve.spoilerBlock" => Some(spoiler(SpoilerOptions::default())),
+        "carve.spoiler" | "carve.spoilerBlock" => {
+            // C2-X-064 registers both matchers. C2-H-123 selects a renderer by name.
+            let mut bundle = spoiler(SpoilerOptions::default());
+            for member in &mut bundle.extensions {
+                if member.declaration.name != name {
+                    member.renderers.clear();
+                }
+            }
+            Some(bundle)
+        }
         "carve.listTable" => Some(list_table(ListTableOptions::default())),
         "carve.colorSwatch" => Some(color_swatch(ColorSwatchOptions::default())),
         "carve.tabNormalize" => tab_normalize(TabNormalizeOptions::default()).ok(),

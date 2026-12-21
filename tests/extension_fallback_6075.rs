@@ -99,3 +99,25 @@ fn an_isolated_citation_may_have_a_plain_fallback_for_an_abbreviation() {
     );
     assert!(output.contains(r#""diagnostics":[]"#), "{output}");
 }
+
+#[test]
+fn unwrapped_fence_keeps_its_language_on_the_code_block() {
+    let output = call(
+        r#"{"call":"render","source":"{:fr}\n```math\na\n```","options":{"extensions":["carve.mathBlock"]}}"#,
+    );
+    assert!(
+        output.contains(
+            r#""html":"<pre lang=\"fr\"><code class=\"language-math\">a\n</code></pre>""#
+        ),
+        "{output}"
+    );
+}
+
+#[test]
+fn joint_spoiler_matchers_do_not_select_an_unrequested_renderer() {
+    let output = call(
+        r#"{"call":"renderWithDiagnostics","source":":::spoiler\nx\n:::","options":{"extensions":["carve.spoiler","carve.spoilerBlock"],"renderers":{"carve.spoiler":"standard"}}}"#,
+    );
+    assert!(output.contains(r#""html":"<p>x</p>""#), "{output}");
+    assert!(output.contains("extension-fallback-rendered"), "{output}");
+}
