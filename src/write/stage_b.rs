@@ -669,6 +669,14 @@ fn apply_candidate(w: &mut Writer<'_>, check: &Check<'_>) {
         }
     }
     for (node, at) in &check.escapes {
+        // C2-W-088: a speculative brace outside the repair rows belongs
+        // to kind rescue, after the authored block has had its turn.
+        if w.authored.is_some()
+            && check.rowless_trials.contains(&(id(*node), *at))
+            && text(*node).as_bytes().get(*at) == Some(&byte::LBRACE)
+        {
+            continue;
+        }
         w.add_escape(*node, *at);
     }
 }
