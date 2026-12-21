@@ -195,19 +195,40 @@ pub(crate) fn attributes<'a>(
     })
 }
 
-/// A valid suffix block continues to protect the same links after
-/// an escape to its left invalidates the enclosing unquoted value.
-pub(crate) fn protecting_start(attribute: &str, first_link: usize) -> usize {
-    let Some(at) = attribute.get(..first_link).and_then(|prefix| prefix.rfind('{')) else {
-        return 0;
-    };
-    if at != 0
-        && !crate::pair_marks::escaped(attribute, at)
-        && crate::lint::data_attrs::block_extent(attribute, at, attribute.len()) == Some(attribute.len())
-    {
-        return at;
+/// A later link can have a narrower protecting block than an earlier
+/// one. Walk the valid suffixes inside out, visiting each byte once.
+pub(crate) fn interaction(
+    attribute: &str,
+    start: usize,
+    offsets: &Schedule,
+    pairs: &Schedule,
+) -> Option<Round> {
+    if !attribute.contains('<') {
+        return None;
     }
-    0
+    let mut first = Round(usize::MAX);
+    let mut end = attribute.len();
+    let mut limit = None;
+    for from in crate::lint::data_attrs::suffix::starts(attribute).into_iter().rev() {
+        let mut last_link = Round(0);
+        for i in from..end {
+            let at = SourceOffset(start + i);
+            if let Some(&round) = offsets.get(&at) {
+                first = first.min(round);
+                if attribute.as_bytes().get(i) == Some(&b'<') && crate::inline::angle(attribute, i).is_some() {
+                    last_link = last_link.max(round);
+                }
+            }
+            if let Some(&round) = pairs.get(&at) {
+                first = first.min(round);
+            }
+        }
+        if first < last_link {
+            limit = Some(first);
+        }
+        end = from;
+    }
+    limit
 }
 
 // A masked tag can supply the closing angle of an unfinished tag to

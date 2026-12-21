@@ -1,6 +1,8 @@
 //! Attribute records of the lint model (C2-W-148): each part of an attribute block that a node took,
 //! with the facts of its owner.
 
+pub(super) mod suffix;
+
 use crate::view::V;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};

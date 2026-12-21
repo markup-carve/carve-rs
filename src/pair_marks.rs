@@ -126,6 +126,33 @@ fn can_close(text: &str, rule: PairRule, at: usize) -> bool {
         && (rule.mode != Mode::Highlight || eligible_highlight(text, at))
 }
 
+/// Facts for a maximal sequence of doubled delimiter bytes. An escape
+/// can shorten it only at its right edge, so its left context is fixed.
+pub(crate) struct DoubleEdges {
+    pub close: Close,
+    pub escaped: bool,
+    pub follows_space: bool,
+    pub excludes_mark: bool,
+}
+
+impl PairRule {
+    pub(crate) fn double_edges(self, text: &str, start: usize, end: usize) -> DoubleEdges {
+        let close = if !can_close(text, self, start) {
+            Close::Skip
+        } else if before(text, start).is_some_and(edge_space) {
+            Close::Discard
+        } else {
+            Close::Report
+        };
+        DoubleEdges {
+            close,
+            escaped: escaped(text, start),
+            follows_space: next(text, end).is_some_and(edge_space),
+            excludes_mark: self.exclude_inner_mark.is_some(),
+        }
+    }
+}
+
 /// Single-mark openers cannot precede another copy of the mark.
 /// The remaining validity conditions depend only on the closer.
 pub(crate) fn single_step(text: &str, rule: PairRule, at: usize) -> (bool, Close) {

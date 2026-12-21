@@ -414,3 +414,20 @@ fn stored_fence_ignores_the_inactive_fallback_body() {
         "- ```demo \"_\"\n  x\n  ```\n- \\<b>\n"
     );
 }
+
+#[test]
+fn stored_block_bodies_do_not_supply_writable_marks() {
+    let div = r#"{"type":"document","astVersion":"3.0","children":[{"type":"list","marker":{"kind":"bullet","char":"-"},"spacing":"tight","children":[{"type":"list_item","children":[{"type":"block_extension","name":"org.x.box","version":"1","children":[],"fallback":[{"type":"paragraph","children":[{"type":"text","value":"_"}]}],"source":{"form":"div","name":"demo","body":"a/b\n"}}]},{"type":"list_item","children":[{"type":"paragraph","children":[{"type":"text","value":"<b>"}]}]}]}],"extensions":[{"name":"org.x.box","version":"1","required":false,"slots":[]}]}"#;
+    assert_eq!(write_tree(div), "- ::: demo\n  a/b\n  :::\n- \\<b>\n");
+    let leaf = r#"{"type":"document","astVersion":"3.0","children":[{"type":"list","marker":{"kind":"bullet","char":"-"},"spacing":"tight","children":[{"type":"list_item","children":[{"type":"block_extension","name":"org.x.box","version":"1","children":[],"fallback":[{"type":"paragraph","children":[{"type":"text","value":"_"}]}],"source":{"form":"leaf","name":"demo","body":"a/b"}}]},{"type":"list_item","children":[{"type":"paragraph","children":[{"type":"text","value":"<b>"}]}]}]}],"extensions":[{"name":"org.x.box","version":"1","required":false,"slots":[]}]}"#;
+    assert_eq!(write_tree(leaf), "- ::demo[a/b]\n- \\<b>\n");
+}
+
+#[test]
+fn malformed_braces_do_not_hide_an_earlier_protecting_suffix() {
+    for nested in ["{9", "{9{9{9", "{z=x{9", "<x:y>{z=x{9"] {
+        let value = format!("{{k=<b>{{q=x{nested}<x:y>}} ");
+        let input = format!("p {}end\n", value.repeat(128));
+        check(&input, &input.replace('<', "\\<"));
+    }
+}

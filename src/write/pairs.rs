@@ -2,7 +2,7 @@
 use super::node::{N, children, for_each_slot, id, is_inline_parent, outer_text, s, text};
 use super::state::Writer;
 use super::{attrs, smart};
-use crate::ast::NodeKind;
+use crate::ast::{ExtensionForm, NodeKind};
 use crate::lint::data_rules::writer::Round;
 use crate::pair_marks::{PairRule, scan};
 use crate::view::Arr;
@@ -81,8 +81,7 @@ fn check<'t>(
             continue;
         }
         if rule.doubled_transition(source, &ranges) {
-            doubles::Doubled::new(source, shift, &run.places, rule)
-                .schedule(ranges, &mut run.later);
+            doubles::Doubled::new(source, rule).schedule(shift, &run.places, &mut run.later);
             continue;
         }
         for (start, end) in ranges {
@@ -128,7 +127,7 @@ pub(super) struct Scheduled<'t> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum InlineSpelling {
+pub(super) enum Spelling {
     Stored,
     Children,
 }
@@ -138,7 +137,7 @@ struct Run<'t> {
     possible: bool,
     lost_wrapper: bool,
     fallbacks: crate::hash::AddrSet<usize>,
-    inline_sources: std::collections::VecDeque<InlineSpelling>,
+    spellings: std::collections::VecDeque<Spelling>,
     writable_titles: std::collections::VecDeque<bool>,
     batch: bool,
     later: Vec<Scheduled<'t>>,
@@ -155,7 +154,7 @@ impl<'t> Run<'t> {
             NodeKind::BlockExtension if !fallback => {
                 let Some(source) = node
                     .get("source")
-                    .filter(|src| s(src, "form") == Some("fence"))
+                    .filter(|&src| source_form(src) == Some(ExtensionForm::Fence))
                 else {
                     return;
                 };
@@ -179,18 +178,16 @@ impl<'t> Run<'t> {
         if host == NodeKind::BlockExtension && w.sp.lost.contains(&id(node)) {
             self.lost_wrapper = true;
         }
-        if host == NodeKind::InlineExtension && !flattened(w, node) {
-            let fixed = fixed_inline(node);
-            self.inline_sources.push_back(if fixed {
-                InlineSpelling::Stored
-            } else {
-                InlineSpelling::Children
-            });
-            if fixed {
-                return true;
-            }
+        if !alignment_slot(node) || w.sp.lost.contains(&id(node)) {
+            return false;
         }
-        false
+        let fixed = fixed_inline(node) || host == NodeKind::BlockExtension;
+        self.spellings.push_back(if fixed {
+            Spelling::Stored
+        } else {
+            Spelling::Children
+        });
+        fixed && host == NodeKind::InlineExtension
     }
 
     fn marks(&self, at: usize, width: usize) -> impl Iterator<Item = (N<'t>, TextOffset)> + '_ {
@@ -351,6 +348,23 @@ fn possible_warning(w: &Writer<'_>, node: N<'_>) -> bool {
     })
 }
 
+pub(super) fn source_form(source: N<'_>) -> Option<ExtensionForm> {
+    ExtensionForm::from_name(s(source, "form")?)
+}
+
+// A stored block may read back as the extension or its core form.
+// Record ordinary core nodes too, so both traversals consume one slot.
+pub(super) fn alignment_slot(node: N<'_>) -> bool {
+    match kind(node) {
+        NodeKind::Div | NodeKind::LeafExtension | NodeKind::InlineExtension => true,
+        NodeKind::BlockExtension => matches!(
+            node.get("source").and_then(source_form),
+            Some(ExtensionForm::Div | ExtensionForm::Leaf)
+        ),
+        _ => false,
+    }
+}
+
 // C2-A-162 and C2-X-023: include results and the inactive alternative
 // of an extension do not contribute positions to the written source.
 pub(super) fn written_slots<'t>(node: N<'t>, fallback: bool, mut visit: impl FnMut(Arr<'t>)) {
@@ -358,7 +372,7 @@ pub(super) fn written_slots<'t>(node: N<'t>, fallback: bool, mut visit: impl FnM
     if !fallback
         && host == NodeKind::BlockExtension
         && let Some(source) = node.get("source")
-        && s(source, "form") == Some("fence")
+        && source_form(source) == Some(ExtensionForm::Fence)
     {
         fence_slots(node, source, visit);
         return;
@@ -366,6 +380,7 @@ pub(super) fn written_slots<'t>(node: N<'t>, fallback: bool, mut visit: impl FnM
     for_each_slot(node, true, &mut |kids, slot, _| {
         let written = match host {
             NodeKind::Include => slot != "children",
+            NodeKind::BlockExtension if !fallback && alignment_slot(node) => slot == "caption",
             NodeKind::InlineExtension | NodeKind::BlockExtension if slot != "caption" => {
                 (slot == "fallback") == fallback
             }
@@ -475,7 +490,7 @@ pub(super) struct Requests<'t> {
     pub possible: bool,
     pub lost_wrapper: bool,
     pub fallbacks: crate::hash::AddrSet<usize>,
-    pub inline_sources: std::collections::VecDeque<InlineSpelling>,
+    pub spellings: std::collections::VecDeque<Spelling>,
     pub writable_titles: std::collections::VecDeque<bool>,
 }
 
@@ -500,12 +515,13 @@ pub(super) fn requests<'t>(w: &mut Writer<'t>, group: Arr<'t>, batch: bool) -> R
         possible: run.possible,
         lost_wrapper: run.lost_wrapper,
         fallbacks: run.fallbacks,
-        inline_sources: run.inline_sources,
+        spellings: run.spellings,
         writable_titles: run.writable_titles,
     }
 }
 
 mod doubles;
+mod intervals;
 mod singles;
 use singles::SingleRun;
 

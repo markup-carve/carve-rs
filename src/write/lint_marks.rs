@@ -22,7 +22,7 @@ use super::pairs::TextOffset;
 #[derive(Default)]
 struct Places<'t> {
     aligned: bool,
-    inline_sources: std::collections::VecDeque<pairs::InlineSpelling>,
+    spellings: std::collections::VecDeque<pairs::Spelling>,
     writable_titles: std::collections::VecDeque<bool>,
     supplied: Vec<(N<'t>, TextOffset)>,
     written: Vec<Option<SourceOffset>>,
@@ -83,17 +83,8 @@ impl<'t> Places<'t> {
             }
             return;
         }
-        if kind(node) == NodeKind::InlineExtension {
-            match self.inline_sources.pop_front() {
-                Some(pairs::InlineSpelling::Children) => {}
-                Some(pairs::InlineSpelling::Stored) => return,
-                None => {
-                    // There is no supplied slot for this readback extension.
-                    // Keep the known prefix and stop positional alignment.
-                    self.aligned = false;
-                    return;
-                }
-            }
+        if pairs::alignment_slot(node) && self.stored_body(node, source, label) {
+            return;
         }
         if kind(node) == NodeKind::Table {
             self.table(node, source);
@@ -109,6 +100,20 @@ impl<'t> Places<'t> {
                 self.written(kid, source, label);
             }
         });
+    }
+
+    fn stored_body(&mut self, node: N<'_>, source: &str, label: bool) -> bool {
+        match self.spellings.pop_front() {
+            Some(pairs::Spelling::Children) => return false,
+            Some(pairs::Spelling::Stored) => {
+                if let Some(caption) = super::node::caption(node) {
+                    self.written(caption, source, label);
+                }
+            }
+            // Keep the known prefix at an unexpected readback slot.
+            None => self.aligned = false,
+        }
+        true
     }
 
     // A stored extension title without corresponding fallback text is
@@ -348,7 +353,7 @@ fn requests<'t>(
         let verified = reads.lint_tree(w, source, group, first, |source, parsed| {
             let mut places = Places {
                 aligned: true,
-                inline_sources: std::mem::take(&mut requests.inline_sources),
+                spellings: std::mem::take(&mut requests.spellings),
                 writable_titles: std::mem::take(&mut requests.writable_titles),
                 ..Places::default()
             };
@@ -402,30 +407,13 @@ impl<'t> pairs::Requests<'t> {
         if self.later.is_empty() || !source.contains('{') {
             return;
         }
-        let mut limit = Round(usize::MAX);
-        for (start, attribute) in crate::lint::data_rules::writer::attributes(source, writable) {
-            let mut links = attribute.match_indices('<').filter_map(|(i, _)| {
-                let round = offsets.get(&SourceOffset(start + i))?;
-                crate::inline::angle(attribute, i).map(|_| (i, *round))
-            });
-            let Some((at, round)) = links.next() else {
-                continue;
-            };
-            let link = links.fold(round, |last, (_, next)| last.max(next));
-            let from = crate::lint::data_rules::writer::protecting_start(attribute, at);
-            let first = (start + from..start + attribute.len())
-                .filter_map(|i| {
-                    let at = SourceOffset(i);
-                    offsets.get(&at).into_iter().chain(pairs.get(&at)).min()
-                })
-                .min();
-            if let Some(&first) = first
-                && first < link
-            {
-                limit = limit.min(first);
-            }
+        use crate::lint::data_rules::writer::{attributes, interaction};
+        if let Some(limit) = attributes(source, writable)
+            .filter_map(|(start, attribute)| interaction(attribute, start, offsets, pairs))
+            .min()
+        {
+            self.later.retain(|item| item.round <= limit);
         }
-        self.later.retain(|item| item.round <= limit);
     }
 
     // Once the shared closer is escaped, the remaining openers no longer
@@ -548,7 +536,7 @@ pub(super) fn extension_spelling(w: &Writer<'_>, node: N<'_>) -> Option<String> 
     use super::node::{list, plain_text, s, title};
     let source = node.get("source")?;
     let quoted = (|| {
-        if ExtensionForm::from_name(s(source, "form")?) != Some(ExtensionForm::Fence) {
+        if pairs::source_form(source) != Some(ExtensionForm::Fence) {
             return None;
         }
         let value = s(source, "title")?;

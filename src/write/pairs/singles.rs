@@ -16,26 +16,9 @@ pub(in crate::write) struct SingleRun<'t> {
     pub(super) places: Vec<Place<'t>>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Effect {
-    Empty,
-    Carry,
-    Open(usize),
-    Report,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Interval {
-    empty: Effect,
-    pending: Effect,
-}
+use super::intervals::{Effect, Interval, Scan};
 
 impl Interval {
-    const INACTIVE: Self = Self {
-        empty: Effect::Empty,
-        pending: Effect::Carry,
-    };
-
     fn delimiter(text: &str, rule: PairRule, at: usize, slot: usize) -> Self {
         let (opens, close) = single_step(text, rule, at);
         Self {
@@ -44,82 +27,13 @@ impl Interval {
             } else {
                 Effect::Empty
             },
+            blocked: Effect::Empty,
             pending: match close {
                 Close::Skip => Effect::Carry,
                 Close::Discard => Effect::Empty,
                 Close::Report => Effect::Report,
             },
         }
-    }
-
-    fn advance(self, incoming: Effect) -> Effect {
-        match incoming {
-            Effect::Report => Effect::Report,
-            Effect::Empty => self.empty,
-            _ if self.pending == Effect::Carry => incoming,
-            _ => self.pending,
-        }
-    }
-
-    fn then(self, right: Self) -> Self {
-        Self {
-            empty: right.advance(self.empty),
-            pending: right.advance(self.pending),
-        }
-    }
-}
-
-struct Scan {
-    base: usize,
-    intervals: Vec<Interval>,
-}
-
-impl Scan {
-    fn new(count: usize) -> Self {
-        let base = count.next_power_of_two();
-        Self {
-            base,
-            intervals: vec![Interval::INACTIVE; 2 * base],
-        }
-    }
-
-    fn at(&self, index: usize) -> Interval {
-        self.intervals
-            .get(index)
-            .copied()
-            .unwrap_or(Interval::INACTIVE)
-    }
-
-    fn set(&mut self, slot: usize, mut interval: Interval) {
-        let mut index = self.base + slot;
-        while let Some(old) = self.intervals.get_mut(index) {
-            if *old == interval {
-                break;
-            }
-            *old = interval;
-            if index == 1 {
-                break;
-            }
-            index /= 2;
-            interval = self.at(2 * index).then(self.at(2 * index + 1));
-        }
-    }
-
-    // Only descend into intervals containing a report. A consumed closer
-    // starts the following interval without a pending opener.
-    fn collect(&self, index: usize, incoming: Effect, pairs: &mut Vec<(usize, usize)>) -> Effect {
-        let effect = self.at(index).advance(incoming);
-        if effect != Effect::Report {
-            return effect;
-        }
-        if index >= self.base {
-            if let Effect::Open(slot) = incoming {
-                pairs.push((slot, index - self.base));
-            }
-            return Effect::Empty;
-        }
-        let left = self.collect(index * 2, incoming, pairs);
-        self.collect(index * 2 + 1, left, pairs)
     }
 }
 
