@@ -175,7 +175,9 @@ pub fn source_core_equivalent(w: &Writer<'_>, expected: V<'_>, actual: Option<V<
     match kind(expected) {
         // C2-X-023: the inline form reads back as the core inline extension of that name.
         NodeKind::InlineExtension => {
-            core_inline(w, expected).is_some_and(|core| trees_equal(&core, actual))
+            core_inline(w, expected, false).is_some_and(|core| trees_equal(&core, actual))
+                || (!w.abbreviations.is_empty()
+                    && core_inline(w, expected, true).is_some_and(|core| trees_equal(&core, actual)))
         }
         NodeKind::BlockExtension if reads_back_claimed(w, expected) => {
             trees_equal(expected, actual)
@@ -259,7 +261,7 @@ fn attributed_core_block(w: &Writer<'_>, node: V<'_>) -> Option<Value> {
 }
 
 /// The core node the inline source form of `node` reads back as, with the attributes and the body.
-fn core_inline(w: &Writer<'_>, node: V<'_>) -> Option<Value> {
+fn core_inline(w: &Writer<'_>, node: V<'_>, contextual: bool) -> Option<Value> {
     let source = node
         .get("source")
         .filter(|x| s(x, "form") == Some("inline"))?;
@@ -267,15 +269,24 @@ fn core_inline(w: &Writer<'_>, node: V<'_>) -> Option<Value> {
     // C2-X-023: read the bracketed inline, not a document made from its body.
     let name = s(source, "name")?;
     let spelling = format!(":{name}[{body}]");
-    let content = w.core_sources.read(&spelling, || {
-        let parsed = super::parse_in_scope(&spelling, &w.scope().of_text(body))?;
-        let [paragraph] = json_kids(&parsed) else { return None };
-        let [inline] = json_kids(paragraph) else { return None };
-        (kind(paragraph) == NodeKind::Paragraph
-            && kind(inline) == NodeKind::InlineExtension
-            && s(inline, "name") == Some(name))
-            .then(|| inline.get("children").cloned())?
-    })?;
+    let scope = w.scope().of_text(body);
+    let mut content = inline_content(w, &scope, &spelling, name)?;
+    // C2-I-099: adjacent words can prevent an abbreviation at either
+    // edge. Only accept a fallback the same source actually produces.
+    if contextual && !scope.abbreviations.is_empty()
+        && let Some(fallback) = node.get("fallback")
+        && !trees_equal(&*content, fallback)
+    {
+        for (left, right) in [("*x*", ""), ("", "x"), ("*x*", "x")] {
+            let surrounding = format!("{left}{spelling}{right}");
+            if let Some(read) = inline_content(w, &scope, &surrounding, name)
+                && trees_equal(&*read, fallback)
+            {
+                content = read;
+                break;
+            }
+        }
+    }
     let mut core = serde_json::Map::new();
     core.insert("type".into(), "inline_extension".into());
     core.insert("name".into(), name.into());
@@ -284,6 +295,28 @@ fn core_inline(w: &Writer<'_>, node: V<'_>) -> Option<Value> {
     }
     core.insert("children".into(), (*content).clone());
     Some(Value::Object(core))
+}
+
+fn inline_content(
+    w: &Writer<'_>,
+    scope: &SourceScope,
+    spelling: &str,
+    name: &str,
+) -> Option<Rc<Value>> {
+    w.core_sources.read(spelling, || {
+        let parsed = super::parse_in_scope(spelling, scope)?;
+        let [paragraph] = json_kids(&parsed) else { return None };
+        let kids = json_kids(paragraph);
+        let inline = kids.get(usize::from(spelling.starts_with('*')))?;
+        if kind(paragraph) != NodeKind::Paragraph
+            || kind(inline) != NodeKind::InlineExtension
+            || s(inline, "name") != Some(name)
+            || kids.len() != 1 + usize::from(spelling.starts_with('*')) + usize::from(spelling.ends_with('x'))
+        {
+            return None;
+        }
+        inline.get("children").cloned()
+    })
 }
 
 /// Whether the readback of `w` claims `node` (C2-X-005): it claims the enabled tabs, and no other extension.
@@ -296,7 +329,7 @@ fn reads_back_claimed(w: &Writer<'_>, node: V<'_>) -> bool {
 pub fn with_core_sources(w: &Writer<'_>, tree: V<'_>) -> Option<Value> {
     fn walk(w: &Writer<'_>, v: &mut Value, changed: &mut bool) {
         let core = match kind(&*v) {
-            NodeKind::InlineExtension => core_inline(w, V::Json(v)),
+            NodeKind::InlineExtension => core_inline(w, V::Json(v), true),
             NodeKind::BlockExtension if !reads_back_claimed(w, V::Json(v)) => {
                 attributed_core_block(w, V::Json(v))
             }

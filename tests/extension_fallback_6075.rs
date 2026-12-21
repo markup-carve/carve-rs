@@ -80,3 +80,14 @@ fn quote_marker_in_an_extension_stays_inline() {
         call(r##"{"call":"format","source":":term[>]","options":{"extensions":["carve.term"]}}"##);
     assert!(output.contains(r##""source":":term[>]\n""##), "{output}");
 }
+
+#[test]
+fn abbreviation_boundaries_survive_claimed_inline_readback() {
+    for request in [
+        r#"{"call":"formatWithDiagnostics","source":"*[A]: B\n*a*:term[A]","options":{"extensions":["carve.term"]}}"#,
+        r#"{"call":"formatWithDiagnostics","source":"*[a]: y\n:cite[a]x","options":{"extensions":["carve.cite"]}}"#,
+    ] {
+        let output = call(request);
+        assert!(output.contains(r#""diagnostics":[]"#), "{output}");
+    }
+}
