@@ -13,3 +13,18 @@ fn restore_authored_inline_hosts() {
         "{report}"
     );
 }
+#[test]
+fn preserve_table_formatting_when_a_caption_needs_recovery() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"|a|\n^ \\---->","options":{}}"####,
+    );
+    assert!(
+        report.contains(r####""source":"| a |\n^ \\---->\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}
