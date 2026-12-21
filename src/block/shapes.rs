@@ -585,11 +585,8 @@ pub fn leaf_extension(r: &str) -> Option<LeafLine> {
 
 /// C2-B-238: brackets that are escaped or inside a code span (C2-I-014, C2-I-017) do not count.
 fn leaf_label_end(b: &[u8], open: usize) -> Option<usize> {
-    let end = b
-        .iter()
-        .skip(open)
-        .position(|&c| c == b'\n' || c == b'\r')
-        .map_or(b.len(), |k| open + k);
+    // C2-B-010: the line reader has already consumed CRLF. A lone CR is content.
+    let end = memchr::memchr(b'\n', b).unwrap_or(b.len());
     let mut depth = 0usize;
     let mut runs: Option<BacktickRuns> = None;
     let mut at = open + 1;
