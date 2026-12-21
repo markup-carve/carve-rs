@@ -81,7 +81,7 @@ impl Context<'_> {
                     true,
                     None,
                     &self.options.extensions,
-                    |tree, arena| {
+                    |tree, arena, original| {
                         if matches!(payload, Payload::Section)
                             && let Some(view) = tree
                         {
@@ -89,7 +89,7 @@ impl Context<'_> {
                                 .insert(file.to_owned(), super::file_places(view));
                         }
                         let child_options = included_options(self.options, start, tree);
-                        lint_core(slice, &child_options, tree, arena)
+                        lint_core(slice, &child_options, tree, arena, original)
                     },
                 )
                 .0

@@ -98,7 +98,7 @@ pub(crate) fn with_lint_tree<R>(
     same: bool,
     f: impl for<'t> FnOnce(Option<view::V<'t>>, &'t Arena) -> R,
 ) -> (R, Vec<diagnostic::Diagnostic>) {
-    with_lint_tree_keeping(input, tree_opts, opts, same, None, &[], f)
+    with_lint_tree_keeping(input, tree_opts, opts, same, None, &[], |tree, arena, _| f(tree, arena))
 }
 
 /// Lint the entry tree and leave the pass of the returned diagnostics in `keep`.
@@ -109,24 +109,28 @@ pub(crate) fn with_lint_tree_keeping<R>(
     same: bool,
     mut keep: Option<Keep<'_>>,
     extensions: &[crate::api::LintExtension],
-    f: impl for<'t> FnOnce(Option<view::V<'t>>, &'t Arena) -> R,
+    f: impl for<'t> FnOnce(Option<view::V<'t>>, &'t Arena, Option<&'t ast::Document<'t>>) -> R,
 ) -> (R, Vec<diagnostic::Diagnostic>) {
     let arena = Arena::for_input(input);
     let mut diagnostics = Vec::new();
     let prepared = prepare(input, tree_opts, &arena, &mut diagnostics);
     let result = match prepared {
-        Ok((mut doc, _, files)) => {
+        Ok((doc, _, files)) => {
             let mut claims = Vec::new();
-            doc = claim_lint(input, tree_opts, extensions, &doc, files.as_ref(), &arena, (&mut diagnostics, &mut claims)).unwrap_or(doc);
+            let claimed = claim_lint(input, tree_opts, extensions, &doc, files.as_ref(), &arena, (&mut diagnostics, &mut claims));
+            let (mut doc, original) = match claimed {
+                Some(claimed) => (claimed, Some(&*arena.alloc(doc))),
+                None => (doc, None),
+            };
             if same && let Some(keep) = keep.as_mut() {
                 keep.store(input, &mut doc, files.as_ref(), &diagnostics, claims);
             }
             match files {
-                None => f(Some(view::V::Doc(arena.alloc(doc))), &arena),
-                Some(_) => f(Some(view::V::Json(arena.json(stamped_value(&doc)))), &arena),
+                None => f(Some(view::V::Doc(arena.alloc(doc))), &arena, original),
+                Some(_) => f(Some(view::V::Json(arena.json(stamped_value(&doc)))), &arena, original),
             }
         }
-        Err(_) => f(None, &arena),
+        Err(_) => f(None, &arena, None),
     };
     if !same {
         diagnostics = parse_diagnostics_keeping(input, opts, keep, extensions);

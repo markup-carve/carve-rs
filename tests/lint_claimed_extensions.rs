@@ -172,6 +172,26 @@ fn template_runs_share_their_authored_paragraph_across_copies() {
 }
 
 #[test]
+fn slot_only_references_use_the_core_targets() {
+    use carve::api::json::call;
+    for request in [
+        r#"{"call":"lint","source":":index[[x][k]]\n\n[k]: /url","options":{"extensions":["carve.indexTerm"]}}"#,
+        r#"{"call":"lint","source":"= A\n\n:index[</#A>]","options":{"extensions":["carve.indexTerm"]}}"#,
+    ] {
+        let report = call(request);
+        assert!(report.contains(r#""diagnostics":[]"#), "{report}");
+    }
+    let missing = call(
+        r#"{"call":"lint","source":":index[[x][k]]","options":{"extensions":["carve.indexTerm"]}}"#,
+    );
+    assert!(missing.contains("unresolved-reference-link"), "{missing}");
+    assert!(
+        missing.contains("/children/0/children/0/slots/term/0"),
+        "{missing}"
+    );
+}
+
+#[test]
 fn a_duplicate_id_keeps_its_owner_in_the_index_term() {
     let report = carve::api::json::call(
         r#"{"call":"renderWithDiagnostics","source":"{#i}\nx\n\n:index[[red]{#i}]","options":{"extensions":["carve.index"],"renderers":{"carve.index":"standard"}}}"#,

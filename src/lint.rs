@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 mod braced;
+mod claim_references;
 mod controls;
 mod copied_notes;
 mod data_attrs;
@@ -218,7 +219,7 @@ pub(crate) fn lint_keeping(
             crate::Keep::of_slot(&mut kept, expanded)
         },
         &opts.extensions,
-        |tree, arena| {
+        |tree, arena, original| {
             // The entry's declaration controls notices in the entry source.
             let opts = if !opts.upgrade && tree.is_some_and(declares_below_0_2) {
                 declared.get_or_init(|| LintOptions {
@@ -228,7 +229,7 @@ pub(crate) fn lint_keeping(
             } else {
                 opts
             };
-            let mut found = lint_core(source, opts, tree, arena);
+            let mut found = lint_core(source, opts, tree, arena, original);
             if !includes
                 && found.iter().any(|d| d.code == "unused-footnote-definition")
                 && let Some(V::Doc(doc)) = tree
@@ -302,6 +303,7 @@ fn lint_core<'a>(
     opts: &LintOptions,
     tree: Option<V<'a>>,
     arena: &'a crate::Arena,
+    original: Option<&'a crate::ast::Document<'a>>,
 ) -> Vec<Diagnostic> {
     let parsed = Source::original_text(source);
     let walk::Walk {
@@ -358,7 +360,7 @@ fn lint_core<'a>(
             opts,
         ));
         if !opts.extensions.is_empty() {
-            prefer_slot_paths(&mut out, &values, &positions.all);
+            prefer_slot_paths(&mut out, tree, original, &positions.all);
         }
     }
     plus::scan(&parsed, opts, &mut out);
@@ -367,38 +369,23 @@ fn lint_core<'a>(
     controls::filter(source, out, &comments)
 }
 
-/// C2-X-032: only the selected copy carries resolution results.
-fn resolved_reference(value: &V<'_>) -> Option<(u32, u32)> {
-    use crate::ast::Node;
-    let V::Node(node) = value else { return None };
-    match node {
-        Node::Link(link) if link.href.is_some() => {}
-        Node::Image(image) if image.src.is_some() => {}
-        Node::Xref(xref) if xref.href.is_some() => {}
-        Node::FootnoteRef(note) if note.number.is_some() => {}
-        _ => return None,
-    }
-    let pos = node.pos()?;
-    Some((pos.start_offset, pos.end_offset))
-}
-
 /// C2-W-157: findings in copied content belong to its source slot or
 /// children. A title that exists only in a fallback keeps that path.
-fn prefer_slot_paths(out: &mut Vec<Diagnostic>, values: &[V<'_>], ranges: &[Range<'_>]) {
+fn prefer_slot_paths(
+    out: &mut Vec<Diagnostic>,
+    tree: V<'_>,
+    original: Option<&crate::ast::Document<'_>>,
+    ranges: &[Range<'_>],
+) {
     if out.is_empty() {
         return;
     }
-    let resolved: HashSet<_> = values.iter().filter_map(resolved_reference).collect();
+    claim_references::filter(out, tree, original);
     prefer_authored_paths(out, ranges);
     let mut seen = HashSet::new();
     out.retain(|entry| {
         let Some(pos) = entry.pos else { return true };
         let span = (pos.start_offset, pos.end_offset);
-        if matches!(entry.code, "unresolved-reference-link" | "unresolved-footnote" | "broken-crossref")
-            && resolved.contains(&span)
-        {
-            return false;
-        }
         entry.path.is_none() || seen.insert((entry.code, span, entry.message.clone()))
     });
 }
