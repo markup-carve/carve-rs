@@ -1851,7 +1851,9 @@ fn glued_part_into<'t>(
     let Some(&node) = nodes.get(at) else {
         return;
     };
-    let mark = grammar::bare_mark(kind(node));
+    // paired_into emits no delimiter for an empty pair. Looking ahead
+    // from every such node would scan a run of empty siblings repeatedly.
+    let mark = grammar::bare_mark(kind(node)).filter(|_| !children(node).is_empty());
     let after = mark.and_then(|_| edges::following(w, nodes.get(end..).unwrap_or_default()));
     if let Some(m) = mark {
         mark_form(w, node, m, after, before);

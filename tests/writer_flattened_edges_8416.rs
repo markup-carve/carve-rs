@@ -175,3 +175,22 @@ fn a_flattened_word_after_a_suffix_requires_a_braced_pair() -> Result<(), Error>
     }
     Ok(())
 }
+
+#[test]
+fn empty_pairs_have_no_neighbors_to_check() -> Result<(), Error> {
+    let pair = r#"{"type":"strong","children":[]},{"type":"emphasis","children":[]}"#;
+    let input = format!(
+        r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":[{}]}}]}}"#,
+        [pair; 600].join(",")
+    );
+    let tree = decode_tree(&input, &TreeReadOptions::default())?;
+    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    assert_eq!(result.source, "\n");
+    assert_eq!(result.diagnostics.len(), 1200);
+    for (index, entry) in result.diagnostics.iter().enumerate() {
+        assert_eq!(entry.code, "structure-unspellable");
+        let path = format!("/children/0/children/{index}");
+        assert_eq!(entry.path.as_deref(), Some(path.as_str()));
+    }
+    Ok(())
+}
