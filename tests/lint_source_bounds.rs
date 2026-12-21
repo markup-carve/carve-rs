@@ -48,3 +48,15 @@ fn scan_block_openers_in_code_captions() {
         "{report}"
     );
 }
+#[test]
+fn retain_the_valid_attribute_after_a_byte_order_mark() {
+    let report = carve::api::json::call(r###"{"call":"lint","source":"{\ufeff}{a}"}"###);
+    assert!(
+        report.contains(r##"unattached-inline-attribute"##),
+        "{report}"
+    );
+    assert!(
+        report.contains(r##""endOffset":8,"startOffset":5"##),
+        "{report}"
+    );
+}
