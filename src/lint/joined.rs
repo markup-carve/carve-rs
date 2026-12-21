@@ -260,8 +260,10 @@ impl JoinIndex {
                 continue;
             };
             joined.push(cell);
-            if let Some(parent) = cell_holder {
-                positions.holders[parent as usize].range = Some(made);
+            if let Some(parent) = cell_holder
+                && let Some(entry) = positions.holders.get_mut(parent as usize)
+            {
+                entry.range = Some(made);
                 self.place_paragraph(positions, place, parent, cell, &span.fragments, joined);
             }
         }
@@ -281,10 +283,14 @@ impl JoinIndex {
         let Some(&holder) = self.unranged.get(&(parent, 0)) else {
             return;
         };
-        let Some(at) = positions.holders[parent as usize].range else {
+        let Some(range) = positions
+            .holders
+            .get(parent as usize)
+            .and_then(|entry| entry.range)
+            .and_then(|at| positions.all.get(at as usize))
+        else {
             return;
         };
-        let range = &positions.all[at as usize];
         let path = format!("{}/children/0", range.path.as_str());
         let span = (range.start, range.end);
         let paragraph = cell.at("children").item(0);
@@ -298,17 +304,20 @@ impl JoinIndex {
                 place.line_of,
             )
         {
-            positions.holders[holder as usize].range = Some(made);
+            let Some(entry) = positions.holders.get_mut(holder as usize) else {
+                return;
+            };
+            entry.range = Some(made);
             joined.push(paragraph);
             let ranges = crate::write::joined_text_ranges(place.source, fragments, paragraph);
             for (index, start, end) in ranges {
                 let Ok(child) = u32::try_from(index) else {
                     continue;
                 };
-                let path = format!(
-                    "{}/children/{index}",
-                    positions.all[made as usize].path.as_str()
-                );
+                let Some(range) = positions.all.get(made as usize) else {
+                    return;
+                };
+                let path = format!("{}/children/{index}", range.path.as_str());
                 if self
                     .place(
                         positions,
