@@ -281,6 +281,11 @@ pub(super) fn authored_leaves<'t>(group: Arr<'t>, lost: Option<&HashSet<usize>>)
         if node::title(n).is_some() && (inside || lost.is_some_and(|l| holds_lost(n, l))) {
             found.push(n);
         }
+        if kind(n) == NodeKind::SnippetDefinition
+            && children(n).last().is_some_and(|last| kind(last) == NodeKind::HardBreak)
+        {
+            continue;
+        }
         if matches!(
             kind(n),
             NodeKind::Line
