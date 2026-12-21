@@ -7,10 +7,9 @@
 //! `tree` (a tree as a JSON value) for calls that read a tree, and for
 //! `render` instead of a source; `json` (text) for `decodeTree`; `options`,
 //! an object of the options of `data/options.json`; `positions` (default
-//! true) for `parse` and `parseWithDiagnostics`; `target` for `write`
-//! (`carve`, `html`, or the exports `markdown`, `plain` and `ansi`, which
-//! also read `smartTypography`, `strictLosses` and `urlPolicy`);
-//! and `host` with the conformance harness's `documentTransforms` for the render calls.
+//! true) for parse calls. Both writer calls take the settings of their
+//! target (Carve source by default, HTML, Markdown, plain text or ANSI).
+//! Render calls also take the conformance harness’s `host.documentTransforms`.
 //!
 //! The response is `{"ok": RESULT}` or `{"error": {"name", "category",
 //! "status", "message"}}`, the error row of C2-T-040.
@@ -194,20 +193,18 @@ fn table_preservation_call(
     opts: &CallOptions,
 ) -> Result<Value, Error> {
     let (target, mut options) = table_preservation_options(req)?;
-    let mut configured = table_target_options(target, req)?;
-    configured
-        .options
-        .includes
-        .clone_from(&opts.options.includes);
-    let export = super::table_preservation::checked_export_options(
+    let mut export = super::table_preservation::checked_export_options(
         target,
-        &configured.options,
+        &opts.options,
         name == "assessTablePreservation",
     )?;
+    if req.pointer("/options/maxLosses").is_some() {
+        export.max_losses = opts.options.max_losses;
+    }
     let export_target = super::table_preservation::ExportTargetOptions::from_flat(target, &export);
-    let parse = configured.options.parse_options();
+    let parse = opts.options.parse_options();
     options.parse = Some(&parse);
-    options.html = (target == super::PreservationTarget::Html).then_some(&configured.options);
+    options.html = (target == super::PreservationTarget::Html).then_some(&opts.options);
     options.export = export_target.as_write_options();
     if name == "assessTablePreservation" {
         let tree = tree(req)?;
@@ -272,15 +269,7 @@ fn table_target_options(
         .ok_or_else(|| Error::option("options", "not an object"))?;
     map.remove("maxDiagnostics");
     map.remove("strictPreservation");
-    if target == super::PreservationTarget::Html {
-        super::options::from_json("render", Some(&filtered))
-    } else {
-        let export = (target.name())
-            .parse::<crate::export::Target>()
-            .ok()
-            .ok_or_else(|| Error::option("target", "unsupported export target"))?;
-        super::options::export_from_json("write", export, Some(&filtered))
-    }
+    super::options::writer_from_json("write", Some(target), Some(&filtered))
 }
 
 /// The host resolver of [`call_with_includes`] as the `includes` option of every stage.
@@ -324,8 +313,7 @@ fn helper_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Res
     }
 }
 
-/// The options of a request; a `write` to an export target also reads the
-/// export options of the render stage.
+/// Select the option reader before validating the request's settings.
 fn call_options(name: &str, req: &Value) -> Result<CallOptions, Error> {
     if matches!(
         name,
@@ -338,16 +326,15 @@ fn call_options(name: &str, req: &Value) -> Result<CallOptions, Error> {
             .ok_or_else(|| Error::option("target", "unsupported table target"))?;
         return table_target_options(target, req);
     }
-    let export = req
-        .get("target")
-        .and_then(Value::as_str)
-        .and_then(|s: &str| s.parse::<crate::export::Target>().ok())
-        .filter(|_| matches!(name, "write" | "writeWithDiagnostics"));
-    if let Some(target) = export {
-        super::options::export_from_json(name, target, req.get("options"))
-    } else {
-        super::options::from_json(name, req.get("options"))
+    if matches!(name, "write" | "writeWithDiagnostics") {
+        let target = match req.get("target") {
+            None => None,
+            Some(Value::String(name)) => super::PreservationTarget::from_name(name),
+            Some(_) => return Err(Error::option("target", "expected a writer name")),
+        };
+        return super::options::writer_from_json(name, target, req.get("options"));
     }
+    super::options::from_json(name, req.get("options"))
 }
 
 fn with_extensions(host: &Carve, opts: &CallOptions) -> Result<Carve, Error> {
@@ -567,11 +554,18 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
 fn write_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
     let tree = tree(req)?;
     let written: super::WriteResult = match req.get("target").and_then(Value::as_str) {
-        Some(target) if target == "html" => host
-            .write_to(target, &tree, &opts.options)?
-            .into_write_result(),
+        Some("html") => {
+            let rendered = host.render_tree_with_diagnostics(&tree, &opts.options)?;
+            super::WriteResult {
+                source: rendered.html,
+                diagnostics: rendered.diagnostics,
+            }
+        }
         Some(target) if target.parse::<crate::export::Target>().ok().is_some() => {
-            let export = crate::export::ExportOptions::from_render(&opts.options);
+            let mut export = crate::export::ExportOptions::from_render(&opts.options);
+            if req.pointer("/options/maxLosses").is_some() {
+                export.max_losses = opts.options.max_losses;
+            }
             host.write_export_flat(target, &tree, &export)?
                 .into_write_result()
         }

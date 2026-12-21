@@ -1,0 +1,98 @@
+//! JSON writer targets read the settings of their typed counterparts (#6088).
+use carve::api::json::call;
+use serde::Deserialize;
+
+const TREE: &str = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"a"},{"type":"soft_break"},{"type":"text","value":"b"}]}]}"#;
+
+fn write(name: &str, target: &str, options: &str) -> String {
+    call(&format!(
+        r#"{{"call":"{name}","target":"{target}","tree":{TREE},"options":{{{options}}}}}"#,
+    ))
+}
+
+#[derive(Deserialize)]
+struct Refusal {
+    error: Detail,
+}
+
+#[derive(Deserialize)]
+struct Detail {
+    name: String,
+    option: String,
+    reason: String,
+    status: u8,
+}
+
+#[test]
+fn html_writes_the_requested_break() {
+    for name in ["write", "writeWithDiagnostics"] {
+        let reply = write(name, "html", r#""softBreak":"br""#);
+        assert_eq!(
+            reply,
+            r#"{"ok":{"diagnostics":[],"output":"<p>a<br>\nb</p>"}}"#
+        );
+        let reply = write(name, "html", r#""softBreak":"space""#);
+        assert_eq!(reply, r#"{"ok":{"diagnostics":[],"output":"<p>a b</p>"}}"#);
+    }
+}
+
+#[test]
+fn only_the_source_formatter_reads_normalize() {
+    let source = r#"{"call":"format","source":"a","options":{"normalize":true}}"#;
+    assert_eq!(call(source), r#"{"ok":{"diagnostics":[],"source":"a\n"}}"#);
+    let request = format!(r#"{{"call":"write","tree":{TREE},"options":{{"normalize":false}}}}"#);
+    assert!(call(&request).contains("unread-option"));
+    assert!(write("write", "carve", r#""alignTables":true"#).contains("\"ok\""));
+}
+
+#[test]
+fn wrong_stage_and_unknown_settings_have_distinct_errors() -> Result<(), serde_json::Error> {
+    for name in ["write", "writeWithDiagnostics"] {
+        for target in ["html", "carve", "plain", "ansi", "markdown"] {
+            for option in ["normalize", "alignTables", "sections", "absent"] {
+                if (option == "alignTables" && target == "carve")
+                    || (option == "sections" && target == "html")
+                {
+                    continue;
+                }
+                let reply = write(name, target, &format!(r#""{option}":false"#));
+                let error = serde_json::from_str::<Refusal>(&reply)?.error;
+                assert_eq!(error.name, "CarveOptionError");
+                assert_eq!(error.option, option);
+                assert_eq!(error.status, 2);
+                let reason = if option == "absent" {
+                    "unknown-option"
+                } else {
+                    "unread-option"
+                };
+                assert_eq!(error.reason, reason, "{reply}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn export_loss_limit_and_table_options_reach_the_same_writer() {
+    let source = "::: x\\nbody\\n:::\\n";
+    let tree = r#"{"type":"document","astVersion":"3.0","children":[{"type":"div","attrs":{"classes":["x"]},"children":[{"type":"paragraph","children":[{"type":"text","value":"body"}]}]}]}"#;
+    for (name, input) in [
+        ("writeWithDiagnostics", format!(r#""tree":{tree}"#)),
+        (
+            "renderWithTablePreservation",
+            format!(r#""source":"{source}""#),
+        ),
+    ] {
+        for limit in [0, 1] {
+            let reply = call(&format!(
+                r#"{{"call":"{name}","target":"markdown",{input},"options":{{"maxLosses":{limit}}}}}"#,
+            ));
+            assert!(reply.contains(r#""output":"body\n""#), "{reply}");
+            assert_eq!(
+                reply.contains("markdown-container-flattened"),
+                limit == 1,
+                "{reply}"
+            );
+        }
+    }
+}

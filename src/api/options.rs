@@ -7,7 +7,9 @@ use serde_json::{Map, Value};
 use std::sync::OnceLock;
 
 mod policy;
+mod writer;
 pub(crate) use policy::url_policy;
+pub(crate) use writer::writer_from_json;
 
 /// The stages of `read_by` in `data/options.json` that each call runs.
 pub(crate) fn stages(call: &str) -> Option<&'static [&'static str]> {
@@ -141,31 +143,6 @@ pub(crate) fn from_json(call: &str, value: Option<&Value>) -> Result<CallOptions
         return Err(Error::option("call", format!("unknown call {call}")));
     };
     from_json_in(call, call_stages, value)
-}
-
-/// The options of a `write` call to an export target, which reads the
-/// render options `smartTypography`, `strictLosses` and `urlPolicy`, and the
-/// Markdown export `headingShift`; plain text and ANSI refuse it (C2-H-209).
-pub(crate) fn export_from_json(
-    call: &str,
-    target: crate::export::Target,
-    value: Option<&Value>,
-) -> Result<CallOptions, Error> {
-    if value.and_then(|v| v.get("idPrefix")).is_some() {
-        return Err(Error::unread_option(
-            "idPrefix",
-            format!("the {} export does not read it", target.as_str()),
-        ));
-    }
-    if target != crate::export::Target::Markdown
-        && value.and_then(|v| v.get("headingShift")).is_some()
-    {
-        return Err(Error::unread_option(
-            "headingShift",
-            format!("the {} export does not read it", target.as_str()),
-        ));
-    }
-    from_json_in(call, &["export-markdown", "format", "render"], value)
 }
 
 fn from_json_in(
