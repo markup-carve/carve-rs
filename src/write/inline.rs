@@ -222,7 +222,7 @@ pub fn kinds_below(w: &mut Writer<'_>, node: V<'_>) -> u8 {
             NodeKind::Strong => kinds |= 2,
             _ => {}
         }
-        if !grammar::bracket_barrier(kind(c)) && has(c, "children") {
+        if has(c, "children") {
             kinds |= kinds_below(w, c);
         }
     }
