@@ -145,7 +145,11 @@ assert_eq!(prepared.lint(), api::lint("Hello\n", &options)?);
 # Ok::<(), api::Error>(())
 ```
 
-`api::ParseOptions` holds the settings `parse` reads (`positions`, `heading_ids`, `includes`, `profile`). `api::RenderOptions` holds the render options of `data/options.json` (`heading_ids`, `mode`, `profile`, `raw_html`, `url_policy`, `labels`, `includes` and the rest); a render from source parses with `RenderOptions::parse_options()`. `labels` is a `Labels` struct with the fifteen core keys as fields and qualified extension keys such as `carve.spoilerBlock` in `extensions`; `Labels::set` refuses an unknown core key. `api::LintOptions` holds `rules` (a rule id to `RuleSetting::On` or `Off`), `platforms` (`Platform::Github`), `upgrade`, `heading_ids` and `includes`; `carve lint --heading-ids MODE` uses that same heading ID policy for fragment links. The migration notices, the five rules whose default in `data/lint-rules.json` is `upgrade` (`deprecated-indented-line-under-heading`, `comment-fence-closer-with-text`, `sigil-after-letter`, `blank-reference-label`, `tight-list-item-with-blank-line`), are off for a 0.2 document. They run when the line-1 frontmatter declares a version below 0.2 (`carve: 0.1` or `carve-version: 0.1.13`), or under `upgrade` (`carve lint --upgrade`); `rules` still turns each one on or off by id and wins over both (C2-W-156). The JSON `importDocument` call accepts `labels` for generated accessible names, such as `admonitionNote`; `HtmlImportOptions::labels` takes the same `Labels` for Rust callers. Pass the map the HTML was rendered with, and an HTML import drops a tabs or code-group name generated from `tabsGroup` or `codeGroup` instead of keeping it as an authored `aria-label`. A key left out keeps its English default; an unknown key is `Error::Option`. `api::FormatOptions` holds `align_tables`, `normalize`, `extensions`, `heading_ids` and `includes` for source formatting. `api::WriteOptions` holds `align_tables`, `extensions` and the layout sidecar (`Option<SourceLayout>`) for tree writing. HTML uses `RenderOptions`, and Markdown, plain-text and ANSI targets use `MarkdownExportOptions`, `PlainTextExportOptions` and `AnsiExportOptions` through `Carve::write_to`. Passing settings for a different target stage returns `Error::Option`.
+`api::ParseOptions` holds the settings `parse` reads (`positions`, `heading_ids`, `includes`, `profile`). `api::RenderOptions` holds the render options of `data/options.json` (`heading_ids`, `mode`, `profile`, `raw_html`, `url_policy`, `labels`, `includes` and the rest); a render from source parses with `RenderOptions::parse_options()`. `labels` is a `Labels` struct with the fifteen core keys as fields and qualified extension keys such as `carve.spoilerBlock` in `extensions`; `Labels::set` refuses an unknown core key.
+
+`api::LintOptions` holds `rules` (a rule id to `RuleSetting::On` or `Off`), `platforms` (`Platform::Github`), `upgrade`, `heading_ids` and `includes`; `carve lint --heading-ids MODE` uses that same heading ID policy for fragment links. Migration notices are rules with default `upgrade` in [the lint catalog](../spec-data/lint-rules.json), including `deprecated-bare-underline` and `sigil-after-letter`. They are off by default for a 0.2 document. They run when the line-1 frontmatter declares a version below 0.2 (`carve: 0.1` or `carve-version: 0.1.13`), or under `upgrade` (`carve lint --upgrade`); `rules` still turns each one on or off by id and wins over both (C2-W-156).
+
+The JSON `importDocument` call accepts `labels` for generated accessible names, such as `admonitionNote`; `HtmlImportOptions::labels` takes the same `Labels` for Rust callers. Pass the map the HTML was rendered with, and an HTML import drops a tabs or code-group name generated from `tabsGroup` or `codeGroup` instead of keeping it as an authored `aria-label`. A key left out keeps its English default; an unknown key is `Error::Option`. `api::FormatOptions` holds `align_tables`, `normalize`, `extensions`, `heading_ids` and `includes` for source formatting. `api::WriteOptions` holds `align_tables`, `extensions` and the layout sidecar (`Option<SourceLayout>`) for tree writing. HTML uses `RenderOptions`, and Markdown, plain-text and ANSI targets use `MarkdownExportOptions`, `PlainTextExportOptions` and `AnsiExportOptions` through `Carve::write_to`. Passing settings for a different target stage returns `Error::Option`.
 
 Markdown and GFM import leave every dollar literal by default. `MarkdownImportOptions::math` or `GfmImportOptions::markdown.math` (JSON option `math`, flag `carve import --math`) reads dollar math with the 0.1 rules: `$$x$$` is display math anywhere in a paragraph, `$x$` is inline math when its body neither starts nor ends with whitespace and no digit follows the closer, a bare number such as `$3.50$` stays text, and `` $`x`$ `` is inline math of the code content. HTML and Djot import refuse the option.
 
@@ -423,6 +427,8 @@ Hi
 
 The render options `soft_break` (`softBreak`: `newline`, `space` or `br`), `allow_losses` (`allowLosses`, the `DiagnosticCode`s of the render-loss channel left out of the record and of `strict_losses`) and `max_losses` (`maxLosses`, default 100; later losses are counted in `suppressed_diagnostics`) follow C2-H-203 to C2-H-205.
 
+In `api::RenderOptions`, `symbols` maps symbol names to replacement text and defaults to an empty map. Set `xref_display` (default `false`) to honor the requested cross-reference display form in HTML (C2-H-096).
+
 `heading_shift` (`headingShift`, a count from 0 to 5, flag `--heading-shift`) adds N to the level of every heading of the render, after includes and before the first registered transform, so extensions see the shifted levels and level options such as `TableOfContentsOptions` or `HeadingPermalinksOptions::levels` name them. A level above 6 is written as `<div role="heading" aria-level="N">` and reported once as `heading-shift-above-6`; under `roundtrip` each heading carries `data-carve-source-level`, which the HTML importer reads back. Ids, the tree and the formatter keep the authored levels (C2-H-208). The Markdown export reads it too and writes a level above 6 as 6 (`MarkdownExportOptions::heading_shift`); the plain-text and ANSI exports refuse it (C2-H-209). It replaces the 0.1 extension `heading_level_shift()`.
 
 ## Bindings and the JSON boundary
@@ -449,16 +455,17 @@ The response is `{"ok": RESULT}` or an error with the row of C2-T-040:
 
 `cargo install carve-lang` installs the `carve` command; with the `fs` feature the library runs the same command through `carve::run_command_line(arguments)`, which takes the arguments after the program name and returns the command's `ExitCode` without ending the process. A file argument of `-`, or none, reads standard input. `carve <command> --help` lists the flags of a command.
 
+See the [shared command flags](https://github.com/markup-carve/carve/blob/main/spec/0.2/tooling.md#command-flags) for the full flag list.
+
 | Command | Does |
 |---|---|
 | `carve render` (also with no command) | writes HTML, or with `--to markdown\|plain\|ansi` an export; `--from-ast` reads a JSON tree |
 | `carve fmt` | writes canonical Carve source; `--check`, `--diff`, `--write` |
-| `carve lint`, `carve fix` | the lint catalog; `fix` (or `lint --fix`) applies the fixes |
-
+| `carve lint`, `carve fix` | the lint catalog; `fix` (or `lint --fix`) applies the fixes. `lint --llms` groups findings across files by rule, with counts, clauses, a fix hint and up to eight locations per rule |
 | `carve diagnostics` | the parse diagnostics, and with `--includes` the include diagnostics; `--json` for JSON |
 | `carve ast` | the tree as JSON; `--envelope`, `--positions` |
-| `carve import --from html\|markdown\|gfm\|djot` | converts a document to Carve; `--directory` converts a Markdown folder. A loss source cannot spell is reported and the nearest source is written with status 0; the file fails only under `--strict-losses` (`render-loss`) or when the writer gave up on a block group (`writer-refused`, C2-T-034) |
-| `carve migrate-ast` | reads a 0.1 tree and writes a 2.0 tree |
+| `carve import --from html\|bbcode\|markdown\|gfm\|djot` | converts a document to Carve; `--directory` converts a Markdown folder. A loss source cannot spell is reported and the nearest source is written with status 0; the file fails only under `--strict-losses` (`render-loss`) or when the writer gave up on a block group (`writer-refused`, C2-T-034) |
+| `carve migrate-ast` | migrates stored 1.x or 2.x trees to 3.0 and preserves the envelope if present (C2-A-012, C2-T-036) |
 | `carve flatten` | writes the source with includes expanded |
 | `carve merge BASE OURS THEIRS` | three-way merge through `api::merge_tree`; canonical source, a JSON result with `--json`, or with `--keep-layout` OURS with the `create_source_patch` result applied, so its layout stays outside the changed blocks (one stderr line and canonical output when no safe patch exists) |
 | `carve region [--code] NAME [file]` | prints the lines of an include region as JSON; a region the file does not open is `carve[include-unresolved]` with status 1 |
@@ -508,7 +515,7 @@ The 0.1 engine is gone from this crate; the 0.2 `carve` command replaces the 0.1
 | `to_html_with_report`, `with_render_loss_report` | `api::render_with_diagnostics` |
 | `apply_profile_with_typography` | `RenderOptions::profile` and `RenderOptions::smart_typography` on `api::render` |
 | `to_json`, `try_to_json_with_options` | `api::parse` then `api::encode_tree` |
-| `from_json` | `api::decode_tree` (2.0 trees only) |
+| `from_json` | `api::decode_tree` accepts 3.0 trees. Run `carve migrate-ast` first for 1.x or 2.x input |
 | `expand_includes` | `ParseOptions::includes` on `api::parse`, `RenderOptions::includes` on `api::render` |
 | `select_include_region` | `api::include_region(text, name, &RegionOptions)` (field `code` for `@code` markers) returns an `api::Region` (`text`, `start`, `end`) or an `api::RegionError`; `carve region [--code] NAME [file]` prints the lines as JSON |
 | `lint_carve`, `lint_carve_with_options` | `api::lint` |
