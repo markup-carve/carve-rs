@@ -1,10 +1,10 @@
 #[test]
 fn restore_authored_inline_hosts() {
     let report = carve::api::json::call(
-        r####"{"call":"formatWithDiagnostics","source":"::: warning \"\\---->\"\nx\n:::","options":{}}"####,
+        r#"{"call":"formatWithDiagnostics","source":"::: warning \"\\---->\"\nx\n:::","options":{}}"#,
     );
     assert!(
-        report.contains(r####""source":"::: warning \"\\---->\"\nx\n:::\n""####),
+        report.contains(r#""source":"::: warning \"\\---->\"\nx\n:::\n""#),
         "{report}"
     );
     assert_eq!(
@@ -16,10 +16,10 @@ fn restore_authored_inline_hosts() {
 #[test]
 fn preserve_table_formatting_when_a_caption_needs_recovery() {
     let report = carve::api::json::call(
-        r####"{"call":"formatWithDiagnostics","source":"|a|\n^ \\---->","options":{}}"####,
+        r#"{"call":"formatWithDiagnostics","source":"|a|\n^ \\---->","options":{}}"#,
     );
     assert!(
-        report.contains(r####""source":"| a |\n^ \\---->\n""####),
+        report.contains(r#""source":"| a |\n^ \\---->\n""#),
         "{report}"
     );
     assert_eq!(
@@ -31,10 +31,10 @@ fn preserve_table_formatting_when_a_caption_needs_recovery() {
 #[test]
 fn restore_the_original_byte_in_an_attributed_image() {
     let report = carve::api::json::call(
-        r####"{"call":"formatWithDiagnostics","source":"![\u0000][]{.x}","options":{}}"####,
+        r#"{"call":"formatWithDiagnostics","source":"![\u0000][]{.x}","options":{}}"#,
     );
     assert!(
-        report.contains(r####""source":"![\u0000][]{.x}\n""####),
+        report.contains(r#""source":"![\u0000][]{.x}\n""#),
         "{report}"
     );
     assert_eq!(
@@ -46,10 +46,10 @@ fn restore_the_original_byte_in_an_attributed_image() {
 #[test]
 fn verify_references_after_the_required_leading_blank() {
     let report = carve::api::json::call(
-        r####"{"call":"formatWithDiagnostics","source":" ---\n[][\nx]","options":{}}"####,
+        r#"{"call":"formatWithDiagnostics","source":" ---\n[][\nx]","options":{}}"#,
     );
     assert!(
-        report.contains(r####""source":"\n---\n[][\nx]\n""####),
+        report.contains(r#""source":"\n---\n[][\nx]\n""#),
         "{report}"
     );
     assert_eq!(
@@ -61,12 +61,9 @@ fn verify_references_after_the_required_leading_blank() {
 #[test]
 fn read_retained_byte_order_marks_in_their_line_context() {
     let report = carve::api::json::call(
-        r####"{"call":"formatWithDiagnostics","source":"\n﻿\n+\nx","options":{}}"####,
+        r#"{"call":"formatWithDiagnostics","source":"\n﻿\n+\nx","options":{}}"#,
     );
-    assert!(
-        report.contains(r####""source":"\n﻿\n+\nx\n""####),
-        "{report}"
-    );
+    assert!(report.contains(r#""source":"\n﻿\n+\nx\n""#), "{report}");
     assert_eq!(
         report.matches(r#""channel":"render-loss""#).count(),
         0,
@@ -76,9 +73,9 @@ fn read_retained_byte_order_marks_in_their_line_context() {
 #[test]
 fn keep_bare_emphasis_after_a_retained_byte_order_mark() {
     let report = carve::api::json::call(
-        r####"{"call":"formatWithDiagnostics","source":"\n﻿*a*:","options":{}}"####,
+        r#"{"call":"formatWithDiagnostics","source":"\n﻿*a*:","options":{}}"#,
     );
-    assert!(report.contains(r####""source":"\n﻿*a*:\n""####), "{report}");
+    assert!(report.contains(r#""source":"\n﻿*a*:\n""#), "{report}");
     assert_eq!(
         report.matches(r#""channel":"render-loss""#).count(),
         0,
@@ -88,12 +85,9 @@ fn keep_bare_emphasis_after_a_retained_byte_order_mark() {
 #[test]
 fn report_an_omitted_title_only_at_its_field() {
     let report = carve::api::json::call(
-        r####"{"call":"formatWithDiagnostics","source":"::: \"\\ \"","options":{}}"####,
+        r#"{"call":"formatWithDiagnostics","source":"::: \"\\ \"","options":{}}"#,
     );
-    assert!(
-        report.contains(r####""source":":::\n\n:::\n""####),
-        "{report}"
-    );
+    assert!(report.contains(r#""source":":::\n\n:::\n""#), "{report}");
     assert_eq!(
         report.matches(r#""channel":"render-loss""#).count(),
         1,
@@ -104,12 +98,9 @@ fn report_an_omitted_title_only_at_its_field() {
 #[test]
 fn keep_an_unspellable_title_out_of_nonempty_divs() {
     let report = carve::api::json::call(
-        r####"{"call":"formatWithDiagnostics","source":"::: \"\\ \"\na","options":{}}"####,
+        r#"{"call":"formatWithDiagnostics","source":"::: \"\\ \"\na","options":{}}"#,
     );
-    assert!(
-        report.contains(r####""source":":::\na\n:::\n""####),
-        "{report}"
-    );
+    assert!(report.contains(r#""source":":::\na\n:::\n""#), "{report}");
     assert_eq!(
         report.matches(r#""channel":"render-loss""#).count(),
         1,
@@ -120,9 +111,9 @@ fn keep_an_unspellable_title_out_of_nonempty_divs() {
 #[test]
 fn omit_a_caption_with_no_spellable_content() {
     let report = carve::api::json::call(
-        r####"{"call":"formatWithDiagnostics","source":"![]()\n^ \r","options":{}}"####,
+        r#"{"call":"formatWithDiagnostics","source":"![]()\n^ \r","options":{}}"#,
     );
-    assert!(report.contains(r####""source":"![]()\n""####), "{report}");
+    assert!(report.contains(r#""source":"![]()\n""#), "{report}");
     assert_eq!(
         report.matches(r#""channel":"render-loss""#).count(),
         1,
@@ -136,10 +127,10 @@ fn omit_a_caption_with_no_spellable_content() {
 #[test]
 fn keep_a_surviving_item_when_its_sibling_comment_moves() {
     let report = carve::api::json::call(
-        r####"{"call":"formatWithDiagnostics","source":"- - ::: |\n%%","options":{}}"####,
+        r#"{"call":"formatWithDiagnostics","source":"- - ::: |\n%%","options":{}}"#,
     );
     assert!(
-        report.contains(r####""source":"- - ::: |\n    :::\n\n  %%\n""####),
+        report.contains(r#""source":"- - ::: |\n    :::\n\n  %%\n""#),
         "{report}"
     );
     assert_eq!(
@@ -155,9 +146,9 @@ fn keep_a_surviving_item_when_its_sibling_comment_moves() {
 #[test]
 fn protect_a_typed_opener_before_a_lost_carriage_return() {
     let report = carve::api::json::call(
-        r####"{"call":"formatWithDiagnostics","source":"---x\r","options":{}}"####,
+        r#"{"call":"formatWithDiagnostics","source":"---x\r","options":{}}"#,
     );
-    assert!(report.contains(r####""source":" ---x\r\n""####), "{report}");
+    assert!(report.contains(r#""source":" ---x\r\n""#), "{report}");
     assert_eq!(
         report.matches(r#""channel":"render-loss""#).count(),
         1,
@@ -171,9 +162,9 @@ fn protect_a_typed_opener_before_a_lost_carriage_return() {
 #[test]
 fn locate_every_text_field_lost_at_a_line_ending() {
     let report = carve::api::json::call(
-        r####"{"call":"formatWithDiagnostics","source":"\r\r\n\r","options":{}}"####,
+        r#"{"call":"formatWithDiagnostics","source":"\r\r\n\r","options":{}}"#,
     );
-    assert!(report.contains(r####""source":"\r\n\r\n""####), "{report}");
+    assert!(report.contains(r#""source":"\r\n\r\n""#), "{report}");
     assert_eq!(
         report.matches(r#""channel":"render-loss""#).count(),
         2,
@@ -191,10 +182,10 @@ fn locate_every_text_field_lost_at_a_line_ending() {
 #[test]
 fn keep_required_container_closers_on_lazy_source_recovery() {
     let report = carve::api::json::call(
-        r####"{"call":"formatWithDiagnostics","source":":::\n> - [\n- ][]","options":{}}"####,
+        r#"{"call":"formatWithDiagnostics","source":":::\n> - [\n- ][]","options":{}}"#,
     );
     assert!(
-        report.contains(r####""source":":::\n> - [\n- ][]\n:::\n""####),
+        report.contains(r#""source":":::\n> - [\n- ][]\n:::\n""#),
         "{report}"
     );
     assert_eq!(

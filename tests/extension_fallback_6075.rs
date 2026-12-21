@@ -16,10 +16,10 @@ fn degraded_tabs_keep_title_and_body_in_order() {
 #[test]
 fn empty_fallback_keeps_the_inner_blank_line() {
     let output = call(
-        r##"{"call":"render","source":"{x}\n:::details","options":{"extensions":["carve.details"]}}"##,
+        r#"{"call":"render","source":"{x}\n:::details","options":{"extensions":["carve.details"]}}"#,
     );
     assert!(
-        output.contains(r##""html":"<div x=\"\">\n\n</div>""##),
+        output.contains(r#""html":"<div x=\"\">\n\n</div>""#),
         "{output}"
     );
 }
@@ -27,42 +27,42 @@ fn empty_fallback_keeps_the_inner_blank_line() {
 #[test]
 fn fallback_fence_uses_core_figure_attributes() {
     let output = call(
-        r##"{"call":"render","source":"{alt}\n```img\n```\n^ x","options":{"extensions":["carve.imgFence.img"]}}"##,
+        r#"{"call":"render","source":"{alt}\n```img\n```\n^ x","options":{"extensions":["carve.imgFence.img"]}}"#,
     );
-    assert!(output.contains(r##""html":"<figure alt=\"\">\n  <pre><code class=\"language-img\"></code></pre>\n  <figcaption>x</figcaption>\n</figure>""##), "{output}");
+    assert!(output.contains(r#""html":"<figure alt=\"\">\n  <pre><code class=\"language-img\"></code></pre>\n  <figcaption>x</figcaption>\n</figure>""#), "{output}");
 }
 
 #[test]
 fn either_spoiler_name_registers_the_inline_matcher() {
     let output = call(
-        r##"{"call":"render","source":":spoiler[]","options":{"extensions":["carve.spoilerBlock"]}}"##,
+        r#"{"call":"render","source":":spoiler[]","options":{"extensions":["carve.spoilerBlock"]}}"#,
     );
-    assert!(output.contains(r##""html":"<p></p>""##), "{output}");
+    assert!(output.contains(r#""html":"<p></p>""#), "{output}");
 }
 
 #[test]
 fn either_spoiler_name_registers_the_block_matcher() {
     let output = call(
-        r##"{"call":"render","source":"::: spoiler\nx\n:::","options":{"extensions":["carve.spoiler"]}}"##,
+        r#"{"call":"render","source":"::: spoiler\nx\n:::","options":{"extensions":["carve.spoiler"]}}"#,
     );
-    assert!(output.contains(r##""html":"<p>x</p>""##), "{output}");
+    assert!(output.contains(r#""html":"<p>x</p>""#), "{output}");
 }
 
 #[test]
 fn a_tab_before_the_name_keeps_the_div_anonymous() {
     let output = call(
-        r##"{"call":"render","source":"::: \tdetails","options":{"extensions":["carve.details"]}}"##,
+        r#"{"call":"render","source":"::: \tdetails","options":{"extensions":["carve.details"]}}"#,
     );
-    assert!(output.contains(r##""html":"<div>\n\n</div>""##), "{output}");
+    assert!(output.contains(r#""html":"<div>\n\n</div>""#), "{output}");
 }
 
 #[test]
 fn formatter_does_not_promote_a_class_to_a_claimed_name() {
     let output = call(
-        r##"{"call":"format","source":"{.details}\n:::","options":{"extensions":["carve.details"]}}"##,
+        r#"{"call":"format","source":"{.details}\n:::","options":{"extensions":["carve.details"]}}"#,
     );
     assert!(
-        output.contains(r##""source":"{.details}\n:::\n\n:::\n""##),
+        output.contains(r#""source":"{.details}\n:::\n\n:::\n""#),
         "{output}"
     );
 }
@@ -70,15 +70,15 @@ fn formatter_does_not_promote_a_class_to_a_claimed_name() {
 #[test]
 fn bracketed_extension_content_stays_inline() {
     let output =
-        call(r##"{"call":"format","source":":term[ ]","options":{"extensions":["carve.term"]}}"##);
-    assert!(output.contains(r##""source":":term[ ]\n""##), "{output}");
+        call(r#"{"call":"format","source":":term[ ]","options":{"extensions":["carve.term"]}}"#);
+    assert!(output.contains(r#""source":":term[ ]\n""#), "{output}");
 }
 
 #[test]
 fn quote_marker_in_an_extension_stays_inline() {
     let output =
-        call(r##"{"call":"format","source":":term[>]","options":{"extensions":["carve.term"]}}"##);
-    assert!(output.contains(r##""source":":term[>]\n""##), "{output}");
+        call(r#"{"call":"format","source":":term[>]","options":{"extensions":["carve.term"]}}"#);
+    assert!(output.contains(r#""source":":term[>]\n""#), "{output}");
 }
 
 #[test]
