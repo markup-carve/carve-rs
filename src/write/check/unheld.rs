@@ -662,6 +662,19 @@ pub(super) fn holds_lost_break(w: &Writer<'_>, e: V<'_>) -> bool {
             .any(|n| (kind(n) == NodeKind::SoftBreak && w.is_lost(n)) || holds_lost_break(w, n))
 }
 
+/// A paragraph made solely of a CR joins the line ending (C2-W-016).
+/// Its successor still owns the next actual block.
+fn disappears_at_lf(node: V<'_>) -> bool {
+    if kind(node) != NodeKind::Paragraph {
+        return false;
+    }
+    let kids = children(node);
+    kids.len() == 1
+        && kids
+            .first()
+            .is_some_and(|n| kind(n) == NodeKind::Text && text(n) == "\r")
+}
+
 /// Compares the blocks `es` of `owner`, as they were written, with their parse `as_`.
 pub fn compare_blocks<'t>(
     w: &mut Writer<'t>,
@@ -671,7 +684,15 @@ pub fn compare_blocks<'t>(
     owner: N<'t>,
 ) {
     let before = c.changes();
-    for (at, (e, a)) in es.iter().zip(as_).enumerate() {
+    let mut at = 0;
+    let mut skipped = 0;
+    for e in es {
+        let Some(a) = as_.get(at) else { break };
+        if es.len() > as_.len() + skipped && disappears_at_lf(e) {
+            missing_block(w, c, e);
+            skipped += 1;
+            continue;
+        }
         if !compare_block(w, c, e, a) {
             if kind(a) != NodeKind::Paragraph {
                 repair_opened_line(w, c, &refs(children(e)), e, Some(a), None);
@@ -679,12 +700,16 @@ pub fn compare_blocks<'t>(
             return resume_leaf_line(w, c, e, as_, at);
         }
         resume_ended_leaf(w, c, e, as_, at);
+        at += 1;
     }
-    if es.len() == as_.len() || c.changes() > before || es.iter().any(|e| lost_or_split(w, e)) {
+    if es.len() == as_.len() + skipped
+        || c.changes() > before
+        || es.iter().any(|e| lost_or_split(w, e))
+    {
         return;
     }
     c.misaligned = true;
-    let missing = es.get(as_.len());
+    let missing = es.get(as_.len() + skipped);
     if let (true, Some(m)) = (kind(owner) == NodeKind::LineBlock, missing) {
         escape_line_start(w, c, &refs(children(m)), 0, m);
     } else if let (true, Some(m)) = (es.len() > as_.len(), missing) {

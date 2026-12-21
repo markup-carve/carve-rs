@@ -240,3 +240,11 @@ fn an_anonymous_tab_child_stays_anonymous_in_a_nested_source() {
         input
     );
 }
+
+#[test]
+fn compare_the_surviving_paragraph_after_a_cr_only_sibling() {
+    let first = "/children/0/children/0/children/0/value";
+    let second = "/children/0/children/1/children/0/value";
+    check("> \r\r\n>\n> z\r", "> \r\n>\n> z\r\n", &[first, second]);
+    check("> \r\r\n>\n> !hello", "> \r\n>\n> !hello\n", &[first]);
+}
