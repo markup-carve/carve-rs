@@ -121,3 +121,14 @@ fn joint_spoiler_matchers_do_not_select_an_unrequested_renderer() {
     assert!(output.contains(r#""html":"<p>x</p>""#), "{output}");
     assert!(output.contains("extension-fallback-rendered"), "{output}");
 }
+
+#[test]
+fn standard_renderers_prefer_the_claimed_language_part() {
+    let output = call(
+        r#"{"call":"render","source":":spoiler[x]{lang=de :fr}","options":{"extensions":["carve.spoiler"],"renderers":{"carve.spoiler":"standard"}}}"#,
+    );
+    assert!(
+        output.contains(r#""html":"<p><span class=\"spoiler\" lang=\"fr\">x</span></p>""#),
+        "{output}"
+    );
+}
