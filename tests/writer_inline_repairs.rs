@@ -214,3 +214,18 @@ fn restore_quotes_under_a_competing_pair() {
         "{report}"
     );
 }
+#[test]
+fn restore_an_atom_in_a_continued_cell() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"|#x|\n+\\{#a}|","options":{}}"####,
+    );
+    assert!(
+        report.contains(r####""source":"| #x |\n+ \\{#a} |\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}
