@@ -114,21 +114,35 @@ fn comment_blanks(nodes: crate::view::Arr<'_>) -> HashSet<usize> {
     let mut before_comment = false;
     for index in (0..nodes.len()).rev() {
         let Some(n) = nodes.get(index) else { continue };
-        if super::inline::empty_pair(n)
-            || (kind(n) == NodeKind::SmallCaps && super::inline::first_visible(n).is_none())
+        if before_comment
+            && kind(n) == NodeKind::Text
+            && !super::inline::text_suffix(n)
+            && node::text(n).ends_with([' ', '\t'])
         {
-            continue;
+            blanks.insert(index);
         }
-        if before_comment && kind(n) == NodeKind::Text && !super::inline::text_suffix(n) {
-            if node::text(n).ends_with([' ', '\t']) {
-                blanks.insert(index);
-            }
-            before_comment = node::text(n).trim_matches([' ', '\t']).is_empty();
-        } else {
-            before_comment = kind(n) == NodeKind::Comment && node::s(n, "form") == Some("line");
-        }
+        before_comment = comment_follows(n, before_comment);
     }
     blanks
+}
+
+fn comment_follows(node: V<'_>, following: bool) -> bool {
+    match kind(node) {
+        NodeKind::SmallCaps => {
+            let items = children(node);
+            (0..items.len())
+                .rev()
+                .filter_map(|i| items.get(i))
+                .fold(following, |state, child| comment_follows(child, state))
+        }
+        NodeKind::Text => {
+            following
+                && !super::inline::text_suffix(node)
+                && node::text(node).trim_matches([' ', '\t']).is_empty()
+        }
+        NodeKind::Comment => node::s(node, "form") == Some("line"),
+        _ => following && super::inline::empty_pair(node),
+    }
 }
 
 fn text_line_start(value: &str, leading: bool) -> bool {
