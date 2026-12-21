@@ -199,3 +199,18 @@ fn retain_the_tag_before_a_following_span() {
         "{report}"
     );
 }
+#[test]
+fn restore_quotes_under_a_competing_pair() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"*--{k=\"v\"\\}\\*","options":{}}"####,
+    );
+    assert!(
+        report.contains(r####""source":"\\*--\\{k=\"v\"}*\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}
