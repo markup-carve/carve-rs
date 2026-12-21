@@ -82,38 +82,49 @@ impl IncludePaths {
 
 /// A div claim moves its children into a named slot without changing
 /// their order. Preserve the suffix of paths into inline or table fields.
-fn remap_owner<N: Branch>(mut nodes: &[N], path: &mut String) {
+fn remap_owner<N: Branch>(nodes: &[N], path: &mut String) {
     use std::fmt::Write as _;
     let mut rest = path.as_str();
-    let mut field = "children";
+    let mut parent: Option<&N> = None;
     let mut mapped = String::new();
     while let Some(tail) = rest.strip_prefix("/children/") {
-        let index = tail.split('/').next().unwrap_or_default();
-        let Some(node) = index.parse().ok().and_then(|i: usize| nodes.get(i)) else { break };
+        let key = tail.split('/').next().unwrap_or_default();
+        let Ok(at) = key.parse::<usize>() else { break };
+        let next = match parent {
+            None => nodes.get(at).map(|node| ("children", at, node)),
+            Some(node) => node.child(at),
+        };
+        let Some((field, index, node)) = next else { break };
         let _ = write!(mapped, "/{field}/{index}");
-        rest = &tail[index.len()..];
-        (field, nodes) = node.body();
+        rest = &tail[key.len()..];
+        parent = Some(node);
     }
     mapped.push_str(rest);
     *path = mapped;
 }
 
 trait Branch: Sized {
-    fn body(&self) -> (&'static str, &[Self]);
+    fn child(&self, at: usize) -> Option<(&'static str, usize, &Self)>;
     fn site(&self) -> Option<Range<usize>>;
     fn descend(&self, paths: &mut IncludePaths, depth: usize);
 }
 
 impl Branch for Node<'_> {
-    fn body(&self) -> (&'static str, &[Self]) {
+    fn child(&self, at: usize) -> Option<(&'static str, usize, &Self)> {
         if let Self::BlockExtension(ext) = self {
-            for (name, field) in [("body", "slots/body"), ("tabs", "slots/tabs")] {
-                if let Some(nodes) = crate::ast::extension::slot(ext.slots.as_deref().unwrap_or_default(), name) {
-                    return (field, nodes);
+            let slot = |name| crate::ast::extension::slot(ext.slots.as_deref()?, name);
+            for (name, field) in [("body", "slots/body"), ("tabs", "slots/tabs"), ("rows", "slots/rows")] {
+                if let Some(nodes) = slot(name) {
+                    return Some((field, at, nodes.get(at)?));
                 }
             }
+            if let Some(panels) = slot("panels") {
+                let body = &*ext.fallback;
+                let index = body.get(..at)?.iter().filter(|n| !matches!(n, Self::Comment(_))).count();
+                return Some(("slots/panels", index, panels.get(index)?));
+            }
         }
-        ("children", self.children().unwrap_or_default())
+        Some(("children", at, self.children()?.get(at)?))
     }
 
     fn site(&self) -> Option<Range<usize>> {
@@ -136,15 +147,21 @@ impl Branch for Node<'_> {
 }
 
 impl Branch for owned::Node {
-    fn body(&self) -> (&'static str, &[Self]) {
+    fn child(&self, at: usize) -> Option<(&'static str, usize, &Self)> {
         if let Self::BlockExtension(ext) = self {
-            for (name, field) in [("body", "slots/body"), ("tabs", "slots/tabs")] {
-                if let Some(nodes) = ext.slot(name).map(owned::Children::as_slice) {
-                    return (field, nodes);
+            let slot = |name| ext.slot(name).map(owned::Children::as_slice);
+            for (name, field) in [("body", "slots/body"), ("tabs", "slots/tabs"), ("rows", "slots/rows")] {
+                if let Some(nodes) = slot(name) {
+                    return Some((field, at, nodes.get(at)?));
                 }
             }
+            if let Some(panels) = slot("panels") {
+                let body = ext.fallback.as_slice();
+                let index = body.get(..at)?.iter().filter(|n| !matches!(n, Self::Comment(_))).count();
+                return Some(("slots/panels", index, panels.get(index)?));
+            }
         }
-        ("children", self.children().map(owned::Children::as_slice).unwrap_or_default())
+        Some(("children", at, self.children()?.get(at)?))
     }
 
     fn site(&self) -> Option<Range<usize>> {

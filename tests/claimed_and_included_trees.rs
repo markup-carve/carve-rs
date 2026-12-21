@@ -264,11 +264,90 @@ fn expanded_lint_respects_claims_in_both_files() {
     );
 }
 
+fn lint_claim(
+    source: &str,
+    ext: StandardExtension,
+    included: Option<&'static str>,
+) -> carve::api::LintResult {
+    use carve::api::{LintExtension, LintOptions, lint};
+    let mut opts = LintOptions::default();
+    opts.extensions = vec![LintExtension::Standard(ext)];
+    opts.includes = included.map(files);
+    lint(source, &opts).expect("lint")
+}
+
 #[test]
 fn claimed_fence_warning_uses_the_body_slot() {
-    let report = carve::api::json::call(
-        r#"{"call":"lint","source":":::details\n```","options":{"extensions":["carve.details"]}}"#,
+    for (ext, source, path) in [
+        (
+            StandardExtension::Details,
+            ":::details\n```",
+            "/children/0/slots/body/0",
+        ),
+        (
+            StandardExtension::CodeGroup,
+            "::: code-group\n%% hi\n```rust\nx",
+            "/children/0/slots/panels/0",
+        ),
+    ] {
+        let report = lint_claim(source, ext, None);
+        let fence = report
+            .diagnostics
+            .iter()
+            .find(|d| d.code.as_str() == "unclosed-code-fence")
+            .expect("fence");
+        assert_eq!(fence.path.as_deref(), Some(path));
+    }
+}
+
+#[test]
+fn lint_expanded_files_in_the_authored_slot_and_resolve_once() {
+    for (ext, source, file, path) in [
+        (
+            StandardExtension::Details,
+            "{{ a #K }}",
+            "= K\n\n::: details\na{x}\n:::",
+            "/children/0/children/1/slots/body/0",
+        ),
+        (
+            StandardExtension::ListTable,
+            "::: list-table\n- - {{ a }}\n:::",
+            "a{x}",
+            "/children/0/slots/rows/0",
+        ),
+    ] {
+        let report = lint_claim(source, ext, Some(file));
+        let warning = report
+            .diagnostics
+            .iter()
+            .find(|d| d.code.as_str() == "unattached-inline-attribute")
+            .expect("attribute");
+        assert!(
+            warning.path.as_deref().is_some_and(|p| p.starts_with(path)),
+            "{warning:?}"
+        );
+    }
+    let report = lint_claim(
+        "[x]: u\n\n{{ a }}",
+        StandardExtension::Details,
+        Some(":::details\n[k][x]\n:::"),
     );
-    assert!(report.contains("unclosed-code-fence"), "{report}");
-    assert!(report.contains("/children/0/slots/body/0"), "{report}");
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+}
+
+#[test]
+fn different_columns_keep_their_own_overlap_warnings() {
+    let report = lint_claim(
+        "{aligns=right,left}\n|={<} a |={>} b |\n",
+        StandardExtension::Details,
+        None,
+    );
+    assert_eq!(
+        report
+            .diagnostics
+            .iter()
+            .filter(|d| d.code.as_str() == "table-column-overlap")
+            .count(),
+        2
+    );
 }

@@ -102,6 +102,8 @@ fn include_body(node: V<'_>) -> (&'static str, V<'_>) {
         ("slots/body", body)
     } else if let Some(tabs) = slots.get("tabs") {
         ("slots/tabs", tabs)
+    } else if let Some(rows) = slots.get("rows") {
+        ("slots/rows", rows)
     } else {
         ("children", node.at("children"))
     }
@@ -350,6 +352,12 @@ impl References {
             walk.record(node, ty, scope, in_snippet);
             let inner = walk.enter(node, ty, scope);
             let below_snippet = in_snippet || ty == "snippet_definition";
+            // Resolution visits one extension view. Its unselected copy has
+            // deliberately empty targets and is not an unresolved reference.
+            if let V::Node(n @ (crate::ast::Node::BlockExtension(_) | crate::ast::Node::InlineExtension(_))) = node {
+                pending.extend(crate::resolve::order::slots(n).map(|child| (V::Node(child), inner, below_snippet)));
+                continue;
+            }
             node.each(&mut |slot, value| {
                 if slot == "pos" || slot == "attrs" {
                     return;

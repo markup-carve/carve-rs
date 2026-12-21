@@ -51,7 +51,13 @@ pub(super) fn section_paths(node: V<'_>, places: &HashMap<String, String>) -> Ha
 fn place_key(node: V<'_>) -> Option<String> {
     let start = node.field("/pos/startOffset").as_u64()?;
     let end = node.field("/pos/endOffset").as_u64()?;
-    Some(format!("{}\0{start}\0{end}", node.ty().as_str()?))
+    // Section selection compares the claimed expansion with the core file.
+    let kind = if node.at("source").at("form").as_str() == Some("div") {
+        "div"
+    } else {
+        node.ty().as_str()?
+    };
+    Some(format!("{kind}\0{start}\0{end}"))
 }
 
 /// The path under the include of a finding at `path` in the file's own tree, by the longest selected block around it.
