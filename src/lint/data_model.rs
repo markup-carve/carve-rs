@@ -701,12 +701,14 @@ fn generated_admonition_ids(
         })
         .flatten();
     let mut ids = HashMap::new();
+    let mut owners = std::collections::HashSet::new();
     let mut n = 0;
     for (at, (range, value)) in ranges.iter().zip(values).enumerate() {
         let titled = value.get("title").is_some()
             && (range.kind == "admonition" && !super::nodes::has_authored_name(*value)
                 || range.kind == "directive" && placing == Some(at));
-        if titled {
+        // The claim and its fallback share a single authored heading.
+        if titled && owners.insert((range.start, range.end)) {
             n += 1;
             let base = format!("adm-{n}");
             ids.insert(

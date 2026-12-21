@@ -103,3 +103,30 @@ fn claimed_blocks_keep_their_source_layout() {
         assert_eq!(lint, [code], "{src:?} {entries:?}");
     }
 }
+
+#[test]
+fn alternate_heading_policy_keeps_wiki_claims() {
+    let report = carve::api::json::call(
+        r#"{"call":"lint","source":":wiki[[here](u)|x]","options":{"extensions":["carve.wiki"],"headingIds":"lower","rules":{"non-descriptive-link-text":"on"}}}"#,
+    );
+    assert!(report.contains(r#""diagnostics":[]"#), "{report}");
+}
+
+#[test]
+fn a_control_in_a_claimed_body_belongs_to_the_slot() {
+    let report = carve::api::json::call(
+        r#"{"call":"lint","source":":::details\na\u202eb\n:::","options":{"extensions":["carve.details"]}}"#,
+    );
+    assert!(
+        report.contains("/children/0/slots/body/0/children/0"),
+        "{report}"
+    );
+}
+
+#[test]
+fn a_copied_admonition_generates_only_one_id() {
+    let report = carve::api::json::call(
+        r#"{"call":"lint","source":":::: details\n::: warning \"Notice\"\nbody\n:::\n::::\n\n[link](#adm-2)","options":{"extensions":["carve.details"]}}"#,
+    );
+    assert!(report.contains("broken-fragment-link"), "{report}");
+}

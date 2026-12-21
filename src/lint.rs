@@ -293,6 +293,23 @@ fn finish_includes(
     }
 }
 
+/// A heading policy changes generated ids but not the extension claims.
+fn with_heading_tree<R>(
+    source: &str,
+    options: &LintOptions,
+    read: impl for<'t> FnOnce(Option<V<'t>>, &'t crate::Arena) -> R,
+) -> R {
+    let opts = crate::RenderOptions {
+        heading_ids: options.heading_ids,
+        ..crate::RenderOptions::default()
+    };
+    if options.extensions.is_empty() {
+        crate::with_lint_tree(source, &opts, &opts, true, read).0
+    } else {
+        crate::with_lint_tree_keeping(source, &opts, &opts, true, None, &options.extensions, read).0
+    }
+}
+
 fn lint_core<'a>(
     source: &str,
     opts: &LintOptions,
@@ -384,6 +401,23 @@ fn prefer_slot_paths(out: &mut Vec<Diagnostic>, values: &[V<'_>]) {
         return;
     }
     let resolved: HashSet<_> = values.iter().filter_map(resolved_reference).collect();
+    prefer_authored_paths(out);
+    let mut seen = HashSet::new();
+    out.retain(|entry| {
+        let Some(pos) = entry.pos else { return true };
+        let span = (pos.start_offset, pos.end_offset);
+        if matches!(entry.code, "unresolved-reference-link" | "unresolved-footnote")
+            && resolved.contains(&span)
+        {
+            return false;
+        }
+        entry.path.is_none() || seen.insert((entry.code, span))
+    });
+}
+
+/// Preserve the preferred path even when a later overlapping finding
+/// replaces the first. Keep indices stable for the overlap filter.
+fn prefer_authored_paths(out: &mut [Diagnostic]) {
     let mut best = HashMap::new();
     for (index, entry) in out.iter().enumerate() {
         let (Some(pos), Some(path)) = (entry.pos, entry.path.as_deref()) else {
@@ -396,19 +430,16 @@ fn prefer_slot_paths(out: &mut Vec<Diagnostic>, values: &[V<'_>]) {
             *owner = (depth, index);
         }
     }
-    let mut index = 0;
-    out.retain(|entry| {
-        let current = index;
-        index += 1;
-        let Some(pos) = entry.pos else { return true };
-        if matches!(entry.code, "unresolved-reference-link" | "unresolved-footnote")
-            && resolved.contains(&(pos.start_offset, pos.end_offset))
-        {
-            return false;
-        }
+    for i in 0..out.len() {
+        let Some(entry) = out.get(i) else { continue };
+        let Some(pos) = entry.pos else { continue };
         let key = (entry.code, pos.start_offset, pos.end_offset);
-        entry.path.is_none() || best.get(&key).is_none_or(|&(_, i)| i == current)
-    });
+        if entry.path.is_some() && let Some(&(_, at)) = best.get(&key)
+            && at != i && let Some(path) = out.get(at).and_then(|d| d.path.clone())
+            && let Some(item) = out.get_mut(i) {
+            item.path = Some(path);
+        }
+    }
 }
 
 /// Drops every finding that a later finding of the same code at `replacing`

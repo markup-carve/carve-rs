@@ -114,11 +114,7 @@ pub(super) fn scan(
         scan_tree(source, options, base_items, references, output);
         return;
     }
-    let opts = crate::RenderOptions {
-        heading_ids: options.heading_ids,
-        ..crate::RenderOptions::default()
-    };
-    let (scanned, _) = crate::with_lint_tree(source, &opts, &opts, true, |alternate, arena| {
+    let scanned = super::with_heading_tree(source, options, |alternate, arena| {
         alternate
             .map(|tree| {
                 scan_tree(
@@ -178,6 +174,9 @@ fn scan_tree(
     };
     for item in &items {
         check_node(item, &mut sink);
+    }
+    if !options.extensions.is_empty() {
+        super::prefer_authored_paths(sink.output);
     }
     drop_replaced(sink.output, &sink.replacing);
 }

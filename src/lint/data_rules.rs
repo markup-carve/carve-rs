@@ -330,12 +330,8 @@ pub(super) fn run<'a, 't: 'a>(
     }
     // The id records read the heading ids of the run's options; the tree here has the default ones.
     let generated = (options.heading_ids != crate::options::HeadingIds::default()).then(|| {
-        let opts = crate::RenderOptions {
-            heading_ids: options.heading_ids,
-            ..crate::RenderOptions::default()
-        };
         let mut ids = HashMap::new();
-        crate::with_lint_tree(source, &opts, &opts, true, |tree, _| {
+        super::with_heading_tree(source, options, |tree, _| {
             if let Some(tree) = tree {
                 super::data_model::heading_ids(tree, &mut ids);
             }
