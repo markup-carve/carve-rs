@@ -154,3 +154,18 @@ fn honor_balanced_brackets_in_unfinished_notes() {
         "{report}"
     );
 }
+#[test]
+fn prefer_authored_backticks_before_pair_rescue() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"``[][x]_a_\\`x`","options":{}}"####,
+    );
+    assert!(
+        report.contains(r####""source":"``[][x]_a_\\`x`\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}

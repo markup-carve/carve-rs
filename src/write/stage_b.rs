@@ -456,6 +456,11 @@ impl<'t> StageB<'_, 't, '_> {
             return false;
         }
         let asked = pairs::asked(self.w, self.group);
+        // A provisional kind repair must not preempt authored leaf
+        // recovery when the source already spells the literal ticks.
+        if asked.iter().any(|(node, _)| !authored_backticks(self.w, *node).is_empty()) {
+            return false;
+        }
         if asked.is_empty() {
             return false;
         }
