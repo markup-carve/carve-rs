@@ -73,11 +73,12 @@ pub(super) fn joined_value_losses(
         };
         let form = break_form(doc, parent, &openers, &edges);
         let folded = form == BreakForm::JoinedCell;
-        let (mut position, nodes) = line_nodes(doc, parent, nodes, form);
-        let comments = std::cell::LazyCell::new(|| comment_blanks(nodes, &edges, folded));
+        let (initial, nodes) = line_nodes(doc, parent, nodes, form);
+        let mut position = initial;
+        let comments = std::cell::LazyCell::new(|| comment_blanks(nodes, &edges, initial, folded));
         for (index, piece) in nodes.iter().enumerate() {
             let before = position;
-            position = edges.advance(piece, position, folded);
+            position = edges.advance(piece, position, initial, folded);
             if kind(piece) != NodeKind::Text {
                 continue;
             }
@@ -118,7 +119,12 @@ fn hard_break_openers(settings: &Settings) -> HashMap<&str, bool> {
 }
 
 // A line comment consumes the preceding blanks across joined pieces.
-fn comment_blanks(nodes: crate::view::Arr<'_>, edges: &Boundaries, folded: bool) -> HashSet<usize> {
+fn comment_blanks(
+    nodes: crate::view::Arr<'_>,
+    edges: &Boundaries,
+    initial: Position,
+    folded: bool,
+) -> HashSet<usize> {
     let mut blanks = HashSet::new();
     let mut before_comment = false;
     for index in (0..nodes.len()).rev() {
@@ -130,7 +136,7 @@ fn comment_blanks(nodes: crate::view::Arr<'_>, edges: &Boundaries, folded: bool)
         {
             blanks.insert(index);
         }
-        before_comment = match edges.comment_start(n, folded) {
+        before_comment = match edges.comment_start(n, initial, folded) {
             Start::Empty | Start::Blanks => before_comment,
             Start::Comment => true,
             _ => false,

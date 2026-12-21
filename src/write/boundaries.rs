@@ -35,14 +35,11 @@ impl Position {
         }
     }
 
-    fn after(self, edge: Boundary) -> Self {
+    fn after(self, edge: Boundary, initial: Self) -> Self {
         if self == Self::LineBlock {
             return self;
         }
-        if edge.comment == Comment::Open
-            || (edge.comment == Comment::AtStart && self == Self::Leading)
-            || (self == Self::Comment && !edge.has_lf)
-        {
+        if edge.comments(initial).open || (self == Self::Comment && !edge.has_lf) {
             return Self::Comment;
         }
         match edge.transition {
@@ -53,13 +50,13 @@ impl Position {
     }
 }
 
-/// A list can start behind a delimiter. Resolve an initial opener only
-/// when the containing line supplies its position (C2-I-023).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Comment {
-    None,
-    AtStart,
-    Open,
+/// A list may start on a fresh line or just after an inline delimiter.
+/// An initial comment can even change which atoms open on later lines.
+#[derive(Clone, Copy, Default)]
+struct Comments {
+    first: bool,
+    folded_first: bool,
+    open: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -75,35 +72,46 @@ pub(super) struct Boundary {
     transition: Transition,
     has_lf: bool,
     folds_to_blank: bool,
-    comment: Comment,
+    leading: Comments,
+    delimited: Comments,
 }
 
 impl Boundary {
     fn of(value: &str) -> Self {
+        Self::from_first(value, value.trim_start_matches([' ', '\t']))
+    }
+
+    fn from_first(value: &str, first: &str) -> Self {
         let start = if value.is_empty() {
             Start::Empty
         } else if value.starts_with('\n') {
             Start::LineFeed
+        } else if first.is_empty() {
+            Start::Blanks
         } else {
-            let first = value.trim_start_matches([' ', '\t']);
-            if first.is_empty() {
-                Start::Blanks
-            } else {
-                Start::Other
-            }
+            Start::Other
         };
-        let transition = match value.trim_end_matches([' ', '\t']).as_bytes().last() {
+        let transition = match first.trim_end_matches([' ', '\t']).as_bytes().last() {
             None => Transition::Preserve,
             Some(b'\n') => Transition::Leading,
             Some(_) => Transition::Interior,
         };
-        let has_lf = value.contains('\n');
+        let has_lf = first.contains('\n');
         Self {
             start,
             transition,
             has_lf,
-            folds_to_blank: has_lf && value.trim_matches([' ', '\t', '\n']).is_empty(),
-            comment: Comment::None,
+            folds_to_blank: has_lf && first.trim_start_matches([' ', '\t', '\n']).is_empty(),
+            leading: Comments::default(),
+            delimited: Comments::default(),
+        }
+    }
+
+    fn comments(self, initial: Position) -> Comments {
+        if initial == Position::Leading {
+            self.leading
+        } else {
+            self.delimited
         }
     }
 }
@@ -114,6 +122,7 @@ pub(super) struct Boundaries(pub(super) AddrMap<usize, Boundary>);
 struct Fragment {
     id: usize,
     first: usize,
+    folded_first: usize,
     last_line: usize,
     end: usize,
 }
@@ -129,16 +138,18 @@ impl Fragments {
         // boundary even when this attempt no longer emits a comment.
         if node::kind(n) != NodeKind::Text || percent {
             let id = node::id(n);
-            edges.0.insert(id, Boundary::of(part));
+            let first = part.trim_start_matches([' ', '\t']);
+            edges.0.insert(id, Boundary::from_first(part, first));
             if percent {
-                let first = part.trim_start_matches([' ', '\t']);
                 let last = part.rsplit_once('\n').map_or(part, |(_, tail)| tail);
                 // Only an opener at the first nonblank or on the final
                 // line can change a neighboring field.
-                if first.starts_with('%') || last.contains('%') {
+                let folded = first.trim_start_matches([' ', '\t', '\n']);
+                if folded.starts_with('%') || last.contains('%') {
                     self.0.push(Fragment {
                         id,
                         first: end - first.len(),
+                        folded_first: end - folded.len(),
                         last_line: end - last.len(),
                         end,
                     });
@@ -158,43 +169,39 @@ impl Fragments {
         if !source.contains(grammar::LINE_COMMENT) {
             return;
         }
-        let mut fragments = self.0.into_iter().peekable();
-        for marker in comment_openers(source) {
-            while fragments.peek().is_some_and(|part| part.end <= marker) {
-                fragments.next();
-            }
-            if let Some(part) = fragments.peek()
-                && let Some(edge) = edges.0.get_mut(&part.id)
-            {
-                part.mark(edge, marker);
+        let mut leading = crate::inline::line_comment_openers(source)
+            .into_iter()
+            .peekable();
+        // Substitute two ordinary bytes to keep the offsets in the delimited
+        // interpretation. Without an initial pair both scans are identical.
+        let mut delimited = source.strip_prefix(grammar::LINE_COMMENT).map(|rest| {
+            crate::inline::line_comment_openers(&format!("xx{rest}"))
+                .into_iter()
+                .peekable()
+        });
+        for part in self.0 {
+            if let Some(edge) = edges.0.get_mut(&part.id) {
+                edge.leading = part.take_comments(&mut leading);
+                edge.delimited = delimited
+                    .as_mut()
+                    .map_or(edge.leading, |m| part.take_comments(m));
             }
         }
     }
 }
 
-// A list behind a delimiter treats an initial %% as text. Retain the
-// conditional opener at zero and find later ones in that literal context.
-fn comment_openers(source: &str) -> Vec<usize> {
-    let Some(rest) = source.strip_prefix(grammar::LINE_COMMENT) else {
-        return crate::inline::line_comment_openers(source);
-    };
-    let mut markers = crate::inline::line_comment_openers(&format!("xx{rest}"));
-    markers.insert(0, 0);
-    markers
-}
-
 impl Fragment {
-    fn mark(&self, edge: &mut Boundary, marker: usize) {
-        if marker == self.first {
-            edge.start = Start::Comment;
+    fn take_comments(
+        &self,
+        markers: &mut std::iter::Peekable<impl Iterator<Item = usize>>,
+    ) -> Comments {
+        let mut comments = Comments::default();
+        while let Some(marker) = markers.next_if(|&offset| offset < self.end) {
+            comments.first |= marker == self.first;
+            comments.folded_first |= marker == self.folded_first;
+            comments.open |= marker >= self.last_line;
         }
-        if marker >= self.last_line {
-            edge.comment = if marker == 0 {
-                Comment::AtStart
-            } else {
-                Comment::Open
-            };
-        }
+        comments
     }
 }
 
@@ -258,18 +265,34 @@ impl Boundaries {
         Some(edge)
     }
 
-    pub(super) fn advance(&self, n: V<'_>, position: Position, folded: bool) -> Position {
+    pub(super) fn advance(
+        &self,
+        n: V<'_>,
+        position: Position,
+        initial: Position,
+        folded: bool,
+    ) -> Position {
         self.projected(n, folded)
-            .map_or(position, |edge| position.after(edge))
+            .map_or(position, |edge| position.after(edge, initial))
     }
 
-    pub(super) fn comment_start(&self, n: V<'_>, folded: bool) -> Start {
+    pub(super) fn comment_start(&self, n: V<'_>, initial: Position, folded: bool) -> Start {
         if folded
             && self
                 .projected(n, folded)
                 .is_some_and(|edge| edge.folds_to_blank)
         {
             return Start::Blanks;
+        }
+        if self.0.get(&node::id(n)).is_some_and(|edge| {
+            let comments = edge.comments(initial);
+            if folded {
+                comments.folded_first
+            } else {
+                comments.first
+            }
+        }) {
+            return Start::Comment;
         }
         self.start(n)
     }
@@ -278,15 +301,6 @@ impl Boundaries {
         if node::kind(n) == NodeKind::Text {
             return match Boundary::of(node::text(n)).start {
                 Start::Empty | Start::Blanks if inline::text_suffix(n) => Start::Other,
-                Start::Other
-                    if node::text(n)
-                        .trim_start_matches([' ', '\t'])
-                        .starts_with('%') =>
-                {
-                    self.0
-                        .get(&node::id(n))
-                        .map_or(Start::Other, |edge| edge.start)
-                }
                 start => start,
             };
         }

@@ -220,3 +220,44 @@ fn a_joined_cell_line_feed_is_padding_before_a_comment() -> Result<(), Error> {
         ],
     )
 }
+
+#[test]
+fn an_initial_heading_comment_prevents_an_opaque_atom_from_opening() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"heading","level":1,"children":[
+            {"type":"comment","form":"line","value":"`a\nb %% c`"},
+            {"type":"text","value":"x"},{"type":"text","value":" y"}
+        ]}
+    ]}"#;
+    check(
+        wire,
+        "= %% `a\n  b %% c`x y\n",
+        &[
+            "/children/0/children/0/value",
+            "/children/0/children/1/value",
+            "/children/0/children/2/value",
+        ],
+    )
+}
+
+#[test]
+fn a_folded_break_inside_a_wrapper_precedes_the_comment() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[{
+        "type":"table","columns":[{"type":"table_column"},{"type":"table_column"}],
+        "children":[{"type":"table_body","children":[{"type":"table_row","children":[
+            {"type":"table_cell","header":false,"children":[{"type":"cell_paragraph",
+                "children":[{"type":"text","value":" a"},{"type":"text","value":" b "},
+                    {"type":"small_caps","children":[{"type":"soft_break"},
+                        {"type":"comment","form":"line","value":"hi"}]}]}]},
+            {"type":"table_cell","header":false,"children":[{"type":"cell_paragraph",
+                "children":[{"type":"code","value":"c"}]}]}
+        ]}]}]}]}"#;
+    check(
+        wire,
+        "|  a b  %% hi | `c` |\n",
+        &[
+            "/children/0/children/0/children/0/children/0/children/0/children/0/value",
+            "/children/0/children/0/children/0/children/0/children/0/children/1/value",
+        ],
+    )
+}
