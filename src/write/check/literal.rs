@@ -39,12 +39,13 @@ pub(super) fn repair<'t>(
             }
         }
     }
-    let closer = c
-        .escapes
-        .iter()
-        .skip(start)
-        .any(|(n, at)| text(*n).as_bytes().get(*at) == Some(&byte::RBRACE));
-    if closer || !c.constructs.is_empty() {
+    let brace = c.escapes.iter().skip(start).any(|(n, at)| {
+        matches!(
+            text(*n).as_bytes().get(*at),
+            Some(&byte::LBRACE | &byte::RBRACE)
+        )
+    });
+    if brace || !c.constructs.is_empty() {
         repair_attributes(w, c, written);
     }
 }
@@ -105,9 +106,8 @@ fn repair_attributes<'t>(w: &Writer<'t>, c: &mut Check<'t>, written: &[N<'t>]) {
                     && let Some((first, offset)) = open.take()
                     && swallowed
                     && complete_attribute(&spelling, tag_end)
-                    && (c.drop_escape(id(node), at) || !c.constructs.is_empty())
                 {
-                    escape_at(w, c, first, offset);
+                    repair_opener(w, c, (first, offset), (node, at));
                 }
             }
         } else if open.is_some() && atom_part(node, &mut spelling) {
@@ -118,6 +118,20 @@ fn repair_attributes<'t>(w: &Writer<'t>, c: &mut Check<'t>, written: &[N<'t>]) {
         } else {
             open = None;
         }
+    }
+}
+
+/// A proven case-one opener is no longer a speculative brace, even if a
+/// trial first found the same byte. Retire the closer it replaces.
+fn repair_opener<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    (first, offset): (N<'t>, usize),
+    (last, at): (N<'t>, usize),
+) {
+    let trial = c.rowless_trials.remove(&(id(first), offset));
+    if c.drop_escape(id(last), at) || trial || !c.constructs.is_empty() {
+        escape_at(w, c, first, offset);
     }
 }
 

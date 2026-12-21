@@ -168,3 +168,13 @@ fn reject_pair_trials_that_only_move_a_closing_brace() {
     check("/{\\//}//[][x]/=k=", "/{\\//}//[][x]/=k=\n", &[]);
     check("/{\\//}/\\]", "/{\\//}/\\]\n", &[]);
 }
+
+#[test]
+fn keep_cell_padding_when_a_literal_attribute_swallows_quotes() {
+    for first in ["#x", "/x/", "@x", "--", "{_x_}"] {
+        let input = format!("|{first}|\n+\\{{k=\"v\"}}|");
+        let expected = format!("| {first} |\n+ \\{{k=\"v\"}} |\n");
+        check(&input, &expected, &[]);
+        check(&expected, &expected, &[]);
+    }
+}
