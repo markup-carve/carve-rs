@@ -92,3 +92,12 @@ fn a_wrapper_needs_no_direct_text_for_verification() -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[test]
+fn nested_highlight_keeps_only_the_reported_escape_cc_8382() -> Result<(), Error> {
+    check(
+        r#"{"type":"small_caps","children":[{"type":"text","value":"a"},{"type":"underline","children":[{"type":"text","value":"a"},{"type":"highlight","children":[{"type":"text","value":"/"},{"type":"underline","children":[{"type":"text","value":"/"},{"type":"code","value":"x"}]}]}]}]}"#,
+        "a{_a{=\\/{_/`x`_}=}_}\n",
+        &["/children/0/children/0"],
+    )
+}
