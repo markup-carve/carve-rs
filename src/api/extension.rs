@@ -560,7 +560,7 @@ pub(crate) struct Host<'a> {
     opts: &'a RenderOptions,
     failed: RefCell<Vec<String>>,
     /// Note targets inherited by a fragment rendered inside a callback.
-    note_ids: RefCell<Vec<String>>,
+    notes: RefCell<Option<crate::html::ext_output::SharedNotes>>,
     /// Read from the resolved view on the first control id the render takes.
     ids: RefCell<Option<super::standard::UsedIds>>,
     used_ids: &'a dyn Fn() -> super::standard::UsedIds,
@@ -586,7 +586,7 @@ impl<'a> Host<'a> {
             quotes: fields.quote_glyphs(),
             opts,
             failed: RefCell::new(Vec::new()),
-            note_ids: RefCell::new(Vec::new()),
+            notes: RefCell::new(None),
             ids: RefCell::new(None),
             used_ids,
             declared: declared.filter(|d| d.is_array()),

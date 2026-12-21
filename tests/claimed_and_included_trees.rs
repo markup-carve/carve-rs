@@ -693,6 +693,22 @@ fn keep_table_controls_in_footer_and_projected_quoted_header_column() {
 }
 
 #[test]
+fn preserve_local_notes_in_included_extension_views() {
+    for (name, renderer) in [
+        ("spoiler", "{}"),
+        ("spoilerBlock", r#"{"carve.spoilerBlock":"standard"}"#),
+    ] {
+        let request = format!(
+            r#"{{"call":"renderWithDiagnostics","source":"::: spoiler\n{{{{ a }}}}\n:::","options":{{"extensions":["carve.{name}"],"renderers":{renderer}}}}}"#
+        );
+        let report = with_file(&request, "x[^k]\n\n[^k]: inner");
+        assert!(report.contains("doc-noteref"), "{report}");
+        assert_eq!(report.matches("doc-endnotes").count(), 1, "{report}");
+        assert!(report.contains("inner<a"), "{report}");
+    }
+}
+
+#[test]
 fn a_claimed_code_include_is_still_literal() {
     let report = lint_claim(
         "{{ a @code:math }}",
@@ -726,4 +742,18 @@ fn follow_selected_blocks_after_leaving_their_group() {
             .expect("finding");
         assert_eq!(diagnostic.path.as_deref(), Some(path));
     }
+}
+
+#[test]
+fn keep_the_document_note_number_in_a_rendered_slot() {
+    let report = with_file(
+        r#"{"call":"renderWithDiagnostics","source":"top[^t]\n\n::: details\n{{ a }}\n:::\n\n[^t]: top note","options":{"extensions":["carve.details"],"renderers":{"carve.details":"standard"}}}"#,
+        "x[^k]\n\n[^k]: inner",
+    );
+    assert!(
+        report.contains(r##"id=\"fnref2\" href=\"#fn2\""##),
+        "{report}"
+    );
+    assert!(report.contains("<sup>2</sup>"), "{report}");
+    assert_eq!(report.matches("doc-endnotes").count(), 1, "{report}");
 }

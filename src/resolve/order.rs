@@ -80,6 +80,13 @@ fn all_defs<'r, 'a>(nodes: &'r [Node<'a>], out: &mut AddrMap<usize, &'r Node<'a>
                 .children
                 .iter()
                 .for_each(|c| all_defs(std::slice::from_ref(c), out)),
+            Node::BlockExtension(_) => {
+                // Use the same view as reference resolution and file lookup.
+                all_defs(main_list(n), out);
+                for slot in super::view::rendered_slots(n) {
+                    all_defs(slot.nodes, out);
+                }
+            }
             _ if crate::include::holds_blocks(n) => all_defs(n.children().unwrap_or_default(), out),
             _ => {}
         }
