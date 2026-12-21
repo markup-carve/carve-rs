@@ -1858,10 +1858,7 @@ fn glued_part_into<'t>(
     let after = mark.and_then(|_| edges::following(w, rest));
     if let Some(m) = mark {
         mark_form(w, node, m, after, before);
-    } else if matches!(
-        kind(node),
-        NodeKind::SmallCaps | NodeKind::Ruby | NodeKind::InlineExtension
-    ) {
+    } else if matches!(kind(node), NodeKind::SmallCaps | NodeKind::InlineExtension) {
         edges::flank_wrapper(w, node, before, rest);
     }
     let start = out.len();
