@@ -1,6 +1,6 @@
 //! Delimiter flanking depends on the children that reach the source.
 
-use super::{Arr, NodeKind, V, children, kind, text};
+use super::{Arr, NodeKind, V, children, has, kind, text};
 
 #[derive(Clone, Copy)]
 enum Side {
@@ -17,6 +17,9 @@ fn edge(nodes: Arr<'_>, side: Side) -> Option<V<'_>> {
             Side::End => nodes.len() - 1 - index,
         };
         let node = nodes.get(at)?;
+        if kind(node) == NodeKind::Text && text(node).is_empty() && !has(node, "attrs") {
+            continue;
+        }
         if kind(node) != NodeKind::SmallCaps {
             return Some(node);
         }

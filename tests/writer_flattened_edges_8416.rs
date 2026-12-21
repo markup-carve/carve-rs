@@ -42,3 +42,17 @@ fn nesting_exposes_a_leading_space_to_emphasis() -> Result<(), Error> {
         ],
     )
 }
+
+#[test]
+fn an_empty_text_inside_a_wrapper_emits_no_delimiter() -> Result<(), Error> {
+    check(
+        r#"{"type":"strong","children":[{"type":"small_caps","children":[{"type":"text","value":""}]},{"type":"text","value":" word"}]}"#,
+        "{* word*}\n",
+        &["/children/0/children/0/children/0"],
+    )?;
+    check(
+        r#"{"type":"strong","children":[{"type":"text","value":"word "},{"type":"small_caps","children":[{"type":"text","value":""}]}]}"#,
+        "{*word *}\n",
+        &["/children/0/children/0/children/1"],
+    )
+}
