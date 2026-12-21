@@ -431,3 +431,14 @@ fn malformed_braces_do_not_hide_an_earlier_protecting_suffix() {
         check(&input, &input.replace('<', "\\<"));
     }
 }
+
+#[test]
+fn a_later_pair_cannot_hide_braced_markup_from_a_failed_round() {
+    check("<z> _a _b {k=<b>{_.x_}", "\\<z> \\_a _b {k=<b>{_.x_}\n");
+}
+
+#[test]
+fn lint_repairs_keep_the_settled_adjacent_code_loss() {
+    let input = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"_x_ <b> "},{"type":"code","value":"a"},{"type":"code","value":"b"}]}]}"#;
+    assert_eq!(write_tree(input), "\\_x_ \\<b> `ab`\n");
+}

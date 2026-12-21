@@ -128,7 +128,7 @@ pub(super) fn write_group_rounds<'t>(
             .iter()
             .any(|loss| loss.code == crate::api::DiagnosticCode::WriterRefused.as_str());
     if !refused && w.group_certificate != GroupCertificate::PlainRows {
-        super::lint_marks::finish(w, group, first, reads);
+        super::lint_marks::finish(w, group, first, reads, w.sp.losses.len() > reported);
     }
     take_verbatim_references(w, group, (first, reported), reads);
     take_authored_blocks(w, group, (first, reported), reads);

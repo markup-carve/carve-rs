@@ -29,6 +29,7 @@ impl PairRule {
                         pair.mode == Mode::Loose
                             && pair.mark.starts_with(self.mark)
                             && text.contains(pair.mark)
+                            && !scan(text, *pair).is_empty()
                     }))
                 || ranges
                     .iter()

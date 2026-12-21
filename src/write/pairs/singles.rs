@@ -21,6 +21,9 @@ use super::intervals::{Effect, Interval, Scan};
 impl Interval {
     fn delimiter(text: &str, rule: PairRule, at: usize, slot: usize) -> Self {
         let (opens, close) = single_step(text, rule, at);
+        if !opens && matches!(close, Close::Skip) {
+            return Self::INACTIVE;
+        }
         Self {
             empty: if opens {
                 Effect::Open(slot)
@@ -120,6 +123,24 @@ impl<'t> SingleRun<'t> {
                     .entry(Round(round.0 + 1))
                     .or_default()
                     .push((slot, Interval::INACTIVE));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inert_single_marks_need_no_schedule() {
+        let text = "<b> ".to_owned() + &"~".repeat(65536);
+        for rule in PairRule::ALL {
+            let ranges = crate::pair_marks::scan(&text, rule);
+            assert!(ranges.is_empty());
+            assert!(!rule.rescan(&text, &ranges));
+            if rule.mark() == "~" {
+                assert!(Interval::delimiter(" ~ ", rule, 1, 0) == Interval::INACTIVE);
             }
         }
     }

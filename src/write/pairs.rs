@@ -135,10 +135,10 @@ pub(super) enum Spelling {
 #[derive(Default)]
 struct Run<'t> {
     possible: bool,
-    lost_wrapper: bool,
+    has_loss: bool,
     fallbacks: crate::hash::AddrSet<usize>,
     spellings: std::collections::VecDeque<Spelling>,
-    writable_titles: std::collections::VecDeque<bool>,
+    titles: std::collections::VecDeque<Spelling>,
     batch: bool,
     later: Vec<Scheduled<'t>>,
     singles: Vec<SingleRun<'t>>,
@@ -169,14 +169,18 @@ impl<'t> Run<'t> {
             }
             _ => return,
         };
-        self.writable_titles.push_back(writable);
+        self.titles.push_back(if writable {
+            Spelling::Children
+        } else {
+            Spelling::Stored
+        });
         self.possible |= writable;
     }
 
     fn stored_extension(&mut self, w: &Writer<'_>, node: N<'_>) -> bool {
         let host = kind(node);
         if host == NodeKind::BlockExtension && w.sp.lost.contains(&id(node)) {
-            self.lost_wrapper = true;
+            self.has_loss = true;
         }
         if !alignment_slot(node) || w.sp.lost.contains(&id(node)) {
             return false;
@@ -258,7 +262,7 @@ fn check_content<'t>(
     if !w.sp.lost.is_empty() && content.iter().any(|c| flattened(w, c)) {
         let mut flat = Vec::new();
         append_content(w, content, &mut flat);
-        run.lost_wrapper = true;
+        run.has_loss = true;
         check_runs(w, flat.into_iter(), run, found);
     } else {
         check_runs(w, content.iter(), run, found);
@@ -349,7 +353,11 @@ fn possible_warning(w: &Writer<'_>, node: N<'_>) -> bool {
 }
 
 pub(super) fn source_form(source: N<'_>) -> Option<ExtensionForm> {
-    ExtensionForm::from_name(s(source, "form")?)
+    match source {
+        N::Source(source) => Some(source.form),
+        N::Json(_) | N::Imp(_) => ExtensionForm::from_name(s(source, "form")?),
+        _ => None,
+    }
 }
 
 // A stored block may read back as the extension or its core form.
@@ -488,10 +496,10 @@ pub(super) struct Requests<'t> {
     pub later: Vec<Scheduled<'t>>,
     pub(super) singles: Vec<SingleRun<'t>>,
     pub possible: bool,
-    pub lost_wrapper: bool,
+    pub has_loss: bool,
     pub fallbacks: crate::hash::AddrSet<usize>,
     pub spellings: std::collections::VecDeque<Spelling>,
-    pub writable_titles: std::collections::VecDeque<bool>,
+    pub titles: std::collections::VecDeque<Spelling>,
 }
 
 pub(super) fn requests<'t>(w: &mut Writer<'t>, group: Arr<'t>, batch: bool) -> Requests<'t> {
@@ -513,10 +521,10 @@ pub(super) fn requests<'t>(w: &mut Writer<'t>, group: Arr<'t>, batch: bool) -> R
         later: run.later,
         singles: run.singles,
         possible: run.possible,
-        lost_wrapper: run.lost_wrapper,
+        has_loss: run.has_loss,
         fallbacks: run.fallbacks,
         spellings: run.spellings,
-        writable_titles: run.writable_titles,
+        titles: run.titles,
     }
 }
 

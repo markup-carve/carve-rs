@@ -203,32 +203,42 @@ pub(crate) fn interaction(
     offsets: &Schedule,
     pairs: &Schedule,
 ) -> Option<Round> {
-    if !attribute.contains('<') {
+    if !attribute.contains('<') && !attribute.get(1..)?.contains('{') {
         return None;
     }
     let mut first = Round(usize::MAX);
     let mut end = attribute.len();
     let mut limit = None;
     for from in crate::lint::data_attrs::suffix::starts(attribute).into_iter().rev() {
-        let mut last_link = Round(0);
+        let mut last_exposed = Round(0);
         for i in from..end {
             let at = SourceOffset(start + i);
             if let Some(&round) = offsets.get(&at) {
                 first = first.min(round);
                 if attribute.as_bytes().get(i) == Some(&b'<') && crate::inline::angle(attribute, i).is_some() {
-                    last_link = last_link.max(round);
+                    last_exposed = last_exposed.max(round);
                 }
             }
             if let Some(&round) = pairs.get(&at) {
                 first = first.min(round);
+                if braced_mark(attribute.as_bytes(), i) {
+                    last_exposed = last_exposed.max(round);
+                }
             }
         }
-        if first < last_link {
+        if first < last_exposed {
             limit = Some(first);
         }
         end = from;
     }
     limit
+}
+
+// A later pair escape can hide a braced span exposed by the first
+// invalidation of the surrounding literal attribute.
+fn braced_mark(bytes: &[u8], at: usize) -> bool {
+    let edge = bytes.get(at.wrapping_sub(1)) == Some(&b'{') || bytes.get(at + 1) == Some(&b'}');
+    edge && bytes.get(at).is_some_and(|b| crate::tables::BRACED_MARKS.as_bytes().contains(b))
 }
 
 // A masked tag can supply the closing angle of an unfinished tag to

@@ -23,7 +23,7 @@ use super::pairs::TextOffset;
 struct Places<'t> {
     aligned: bool,
     spellings: std::collections::VecDeque<pairs::Spelling>,
-    writable_titles: std::collections::VecDeque<bool>,
+    titles: std::collections::VecDeque<pairs::Spelling>,
     supplied: Vec<(N<'t>, TextOffset)>,
     written: Vec<Option<SourceOffset>>,
     title_marks: Vec<SourceOffset>,
@@ -122,14 +122,19 @@ impl<'t> Places<'t> {
         if super::node::title(node).is_none() {
             return true;
         }
-        if self.writable_titles.pop_front() == Some(false) {
-            if let Some(caption) = super::node::caption(node) {
-                self.written(caption, source, label);
+        match self.titles.pop_front() {
+            Some(pairs::Spelling::Children) => {
+                self.fence_title(node, source);
+                return true;
             }
-            return false;
+            Some(pairs::Spelling::Stored) => {
+                if let Some(caption) = super::node::caption(node) {
+                    self.written(caption, source, label);
+                }
+            }
+            None => self.aligned = false,
         }
-        self.fence_title(node, source);
-        true
+        false
     }
 
     // C2-B-120: the fence title is quoted plain text. Only the
@@ -267,9 +272,9 @@ impl<'t> Places<'t> {
                 self.collect_group(group, requests);
             }
             self.requests(source, &offsets, requests);
-            if complete {
-                requests.stop_at_interaction(source, &offsets, &pairs, &writable);
-            }
+        }
+        if complete {
+            requests.stop_at_interaction(source, &offsets, &pairs, &writable);
         }
     }
 
@@ -354,7 +359,7 @@ fn requests<'t>(
             let mut places = Places {
                 aligned: true,
                 spellings: std::mem::take(&mut requests.spellings),
-                writable_titles: std::mem::take(&mut requests.writable_titles),
+                titles: std::mem::take(&mut requests.titles),
                 ..Places::default()
             };
             for n in children(parsed) {
@@ -394,8 +399,8 @@ impl<'t> pairs::Requests<'t> {
         rounds
     }
 
-    // Any escape can invalidate a literal attribute and expose an
-    // autolink. A later escape at its angle would hide that failed round.
+    // Any escape can invalidate a literal attribute and expose markup.
+    // A later escape at a delimiter could hide that failed round.
     // Plain tags cannot become links, so independent ones can stay batched.
     fn stop_at_interaction(
         &mut self,
@@ -472,7 +477,7 @@ impl<'t> pairs::Requests<'t> {
             if asked.is_empty() {
                 return accepted != 0;
             }
-            let prior = self.lost_wrapper.then(|| group_source(w, first));
+            let prior = self.has_loss.then(|| group_source(w, first));
             let saved = SavedGroup::new(w, group);
             let losses = w.sp.losses.len();
             pairs::apply(w, &asked);
@@ -485,8 +490,8 @@ impl<'t> pairs::Requests<'t> {
                 let Some(before) = prior else {
                     return Some(reads_as(w, group, parsed));
                 };
-                // C2-A-175 and C2-X-023: a lost wrapper reads back as
-                // its children or fallback. Preserve that representable tree.
+                // Stage B already reported a loss. Compare with the settled
+                // spelling, for example the joined code span of C2-W-112.
                 let mut equal = false;
                 reads
                     .lint_tree(w, before, group, first, |_, old| {
@@ -510,12 +515,20 @@ impl<'t> pairs::Requests<'t> {
     }
 }
 
-pub(super) fn finish<'t>(w: &mut Writer<'t>, group: Arr<'t>, first: bool, reads: GroupReads<'_>) {
+pub(super) fn finish<'t>(
+    w: &mut Writer<'t>,
+    group: Arr<'t>,
+    first: bool,
+    reads: GroupReads<'_>,
+    has_loss: bool,
+) {
     let first = first && !w.blank_first;
     for round in 0..16 {
         #[cfg(test)]
         super::PAIR_SCANS.with(|count| count.set(count.get() + 1));
-        if !requests(w, group, first, reads, round > 0).apply_prefix(w, group, first, reads) {
+        let mut next = requests(w, group, first, reads, round > 0);
+        next.has_loss |= has_loss;
+        if !next.apply_prefix(w, group, first, reads) {
             return;
         }
     }
