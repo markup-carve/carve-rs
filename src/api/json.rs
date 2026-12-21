@@ -28,6 +28,7 @@ mod error_reply;
 mod merge_source;
 mod reversible;
 mod standard_calls;
+mod writer;
 use standard_calls::{format_call, lint_call, parse_call, tree_call, with_extensions};
 
 /// Runs one request and returns the response JSON text.
@@ -163,7 +164,13 @@ fn dispatch(host: &Carve, req: &Value, includes: Option<Includes>) -> Result<Rep
         .get("call")
         .and_then(Value::as_str)
         .ok_or_else(|| Error::option("call", "the request names no call"))?;
-    let mut opts = call_options(name, req)?;
+    let writer = writer_call(name, req)?;
+    let mut opts = match writer {
+        Some(call) => {
+            super::options::writer_from_json(name, call.target, false, req.get("options"))?
+        }
+        None => call_options(name, req)?,
+    };
     host_includes(&mut opts, req, includes)?;
     let enabled;
     let host = if opts.extensions.is_empty() && opts.renderers.is_empty() {
@@ -172,23 +179,31 @@ fn dispatch(host: &Carve, req: &Value, includes: Option<Includes>) -> Result<Rep
         enabled = with_extensions(host, &opts)?;
         &enabled
     };
+    if let Some(call) = writer {
+        let written = call.run(host, &tree(req)?, &opts)?;
+        return Ok(Reply::Value(write_reply(&written)));
+    }
+    other_call(host, name, req, &opts)
+}
+
+fn other_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Result<Reply, Error> {
     if matches!(name, "parse" | "parseWithDiagnostics" | "parseWithLayout") {
-        return parse_call(host, name, req, &opts);
+        return parse_call(host, name, req, opts);
     }
     match name {
-        "render" | "renderWithDiagnostics" | "renderView" => render_call(host, name, req, &opts),
-        "lint" => lint_call(req, &opts),
-        "format" | "formatWithDiagnostics" => format_call(host, name, req, &opts),
+        "render" | "renderWithDiagnostics" | "renderView" => render_call(host, name, req, opts),
+        "lint" => lint_call(req, opts),
+        "format" | "formatWithDiagnostics" => format_call(host, name, req, opts),
         "mergeTree" | "createSourcePatch" | "applySourcePatch" | "formatSourcePatch" => {
-            merge_source::call(host, name, req, &opts)
+            merge_source::call(host, name, req, opts)
         }
-        "write" | "writeWithDiagnostics" => write_call(host, req, &opts),
-        "importDocument" => import_call(host, req, &opts),
+        "importDocument" => import_call(host, req, opts),
         "migrateTree" => migrate_call(req),
-        _ => helper_call(host, name, req, &opts),
+        _ => helper_call(host, name, req, opts),
     }
     .map(Reply::Value)
 }
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct WriterReply<'a> {
@@ -350,55 +365,30 @@ fn call_options(name: &str, req: &Value) -> Result<CallOptions, Error> {
             .ok_or_else(|| Error::option("target", "unsupported table target"))?;
         return table_target_options(name, target, req);
     }
-    if matches!(name, "write" | "writeWithDiagnostics") {
-        let target = match req.get("target") {
-            None => WriterTarget::Carve,
-            Some(Value::String(name)) => WriterTarget::named(name)?,
-            Some(_) => return Err(Error::option("target", "expected a writer name")),
-        };
-        let mut opts = super::options::writer_from_json(name, target, false, req.get("options"))?;
-        opts.writer_target = target;
-        return Ok(opts);
-    }
     super::options::from_json(name, req.get("options"))
 }
 
-fn write_source(
-    host: &Carve,
-    tree: &Tree,
-    opts: &CallOptions,
-    plain: bool,
-) -> Result<super::WriterResult, Error> {
-    let result = host.write_to("carve", tree, &opts.write)?;
-    if plain {
-        super::refuse_losses(result.clone().into_write_result())?;
-    }
-    Ok(result)
+fn writer_call(name: &str, req: &Value) -> Result<Option<writer::Call>, Error> {
+    let mode = match name {
+        "write" => writer::Mode::Write,
+        "writeWithDiagnostics" => writer::Mode::WithDiagnostics,
+        _ => return Ok(None),
+    };
+    let target = match req.get("target") {
+        None => WriterTarget::Carve,
+        Some(Value::String(name)) => WriterTarget::named(name)?,
+        Some(_) => return Err(Error::option("target", "expected a writer name")),
+    };
+    Ok(Some(writer::Call { mode, target }))
 }
 
-fn write_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
-    let tree = tree(req)?;
-    let plain = req.get("call").and_then(Value::as_str) == Some("write");
-    let written = match opts.writer_target {
-        WriterTarget::Html if plain && opts.options.strict_losses => super::WriterResult {
-            output: host.render_tree(&tree, &opts.options)?,
-            ..Default::default()
-        },
-        WriterTarget::Html => host
-            .render_tree_with_diagnostics(&tree, &opts.options)?
-            .into(),
-        WriterTarget::Carve => write_source(host, &tree, opts, plain)?,
-        WriterTarget::Export(target) => {
-            let export = opts.export_options();
-            host.write_export_flat(target, &tree, &export)?
-        }
-    };
-    Ok(json!(WriterReply {
+fn write_reply(written: &super::WriterResult) -> Value {
+    json!(WriterReply {
         output: &written.output,
         diagnostics: &written.diagnostics,
         suppressed_diagnostics: std::num::NonZeroUsize::new(written.suppressed_diagnostics),
         preservation: None,
-    }))
+    })
 }
 
 fn render_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Result<Value, Error> {

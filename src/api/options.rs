@@ -101,7 +101,6 @@ pub(crate) fn check_loss_codes(codes: &[DiagnosticCode]) -> Result<(), Error> {
 #[derive(Debug, Clone, Default)]
 #[allow(clippy::struct_excessive_bools)] // independent call options
 pub(crate) struct CallOptions {
-    pub writer_target: WriterTarget,
     pub export_limit: Option<usize>,
     pub options: RenderOptions,
     pub lint: LintOptions,
