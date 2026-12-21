@@ -29,6 +29,7 @@ struct Refusal {
 
 #[derive(Deserialize)]
 struct Detail {
+    message: String,
     name: String,
     option: String,
     reason: String,
@@ -174,11 +175,16 @@ fn table_exports_keep_suppressed_parse_diagnostics() -> Result<(), serde_json::E
 }
 
 #[test]
-fn unread_html_setting_names_the_preservation_call() {
+fn unread_html_setting_names_the_preservation_call() -> Result<(), serde_json::Error> {
     for name in ["renderWithTablePreservation", "assessTablePreservation"] {
-        let reply = call(&format!(
-            r#"{{"call":"{name}","target":"html","source":"a","options":{{"normalize":false}}}}"#
-        ));
-        assert!(reply.contains(name), "{reply}");
+        let reply = write(name, "html", r#""normalize":false"#);
+        let error = serde_json::from_str::<Refusal>(&reply)?.error;
+        assert_eq!(error.option, "normalize");
+        assert_eq!(error.reason, "unread-option");
+        assert_eq!(
+            error.message,
+            format!("option normalize: the call {name} does not read it")
+        );
     }
+    Ok(())
 }
