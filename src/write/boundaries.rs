@@ -39,7 +39,10 @@ impl Position {
         if self == Self::LineBlock {
             return self;
         }
-        if edge.opens_comment || (self == Self::Comment && !edge.has_lf) {
+        if edge.comment == Comment::Open
+            || (edge.comment == Comment::AtStart && self == Self::Leading)
+            || (self == Self::Comment && !edge.has_lf)
+        {
             return Self::Comment;
         }
         match edge.line_start {
@@ -50,13 +53,22 @@ impl Position {
     }
 }
 
+/// A list can start behind a delimiter. Resolve an initial opener only
+/// when the containing line supplies its position (C2-I-023).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Comment {
+    None,
+    AtStart,
+    Open,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Boundary {
     start: Start,
     // None means the spelling leaves the previous line-start state intact.
     line_start: Option<bool>,
     has_lf: bool,
-    opens_comment: bool,
+    comment: Comment,
 }
 
 impl Boundary {
@@ -84,7 +96,7 @@ impl Boundary {
             start,
             line_start,
             has_lf: value.contains('\n'),
-            opens_comment: false,
+            comment: Comment::None,
         }
     }
 }
@@ -103,14 +115,54 @@ impl Boundaries {
                 .starts_with(grammar::LINE_COMMENT)
         {
             let mut edge = Boundary::of(part);
-            // C2-I-023 and C2-I-024: a line comment runs through following
-            // siblings up to the next LF. A glued opener is literal text.
-            edge.opens_comment = !edge.has_lf
-                && matches!(edge.start, Start::Comment)
-                && (!part.starts_with(grammar::LINE_COMMENT)
-                    || previous.is_none_or(crate::chars::is_flank_space));
+            if part.contains(grammar::LINE_COMMENT) {
+                edge.comment = self.comment_at_end(n, part, previous, edge);
+            }
             self.0.insert(node::id(n), edge);
         }
+    }
+
+    fn comment_at_end(
+        &self,
+        n: V<'_>,
+        part: &str,
+        previous: Option<char>,
+        edge: Boundary,
+    ) -> Comment {
+        // C2-I-024: a comment in a child spans the following siblings
+        // through the next LF. Opaque atoms have no written child edges.
+        if self.child_comment(n) {
+            return Comment::Open;
+        }
+        if edge.has_lf || !matches!(edge.start, Start::Comment) {
+            return Comment::None;
+        }
+        if !part.starts_with(grammar::LINE_COMMENT) {
+            return Comment::Open;
+        }
+        match previous {
+            Some(c) if crate::chars::is_flank_space(c) => Comment::Open,
+            None => Comment::AtStart,
+            _ => Comment::None,
+        }
+    }
+
+    fn child_comment(&self, n: V<'_>) -> bool {
+        let written = node::list(n, "fallback")
+            .map_or_else(|| node::written_inlines(n), |items| items.iter().collect());
+        for child in written.into_iter().rev() {
+            if let Some(edge) = self.0.get(&node::id(child)) {
+                if edge.comment == Comment::Open {
+                    return true;
+                }
+                if edge.has_lf {
+                    return false;
+                }
+            } else if node::kind(child) == NodeKind::Text && node::text(child).contains('\n') {
+                return false;
+            }
+        }
+        false
     }
 
     pub(super) fn keys(&self) -> impl Iterator<Item = usize> + '_ {

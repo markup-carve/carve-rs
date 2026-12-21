@@ -63,3 +63,39 @@ fn a_line_block_keeps_the_space_before_literal_percent_marks() -> Result<(), Err
         &["/children/0/children/0/children/0/value"],
     )
 }
+
+#[test]
+fn a_flattened_child_can_leave_a_line_comment_open() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"text","value":"a"},{"type":"small_caps","children":[
+                {"type":"text","value":"foo"},{"type":"comment","form":"line","value":"hi"}
+            ]},{"type":"text","value":"x"},{"type":"text","value":" y"},{"type":"text","value":"\nz"}
+        ]}
+    ]}"#;
+    check(
+        wire,
+        "afoo %% hix y\nz\n",
+        &[
+            "/children/0/children/1/children/1/value",
+            "/children/0/children/2/value",
+            "/children/0/children/3/value",
+            "/children/0/children/4/value",
+        ],
+    )
+}
+
+#[test]
+fn an_inline_delimiter_does_not_start_a_physical_line() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[{"type":"strong","children":[
+            {"type":"comment","form":"line","value":"hi"},{"type":"text","value":"x"},
+            {"type":"text","value":"y"},{"type":"text","value":"\nz"}
+        ]}]}
+    ]}"#;
+    check(
+        wire,
+        "{*%% hixy\nz*}\n",
+        &["/children/0/children/0/children/3/value"],
+    )
+}
