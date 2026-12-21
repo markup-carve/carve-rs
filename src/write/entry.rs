@@ -159,11 +159,8 @@ fn followed_by_lf(doc: V<'_>, owner: &str, at: usize, mut adjacent: bool, form: 
             NodeKind::SoftBreak => return true,
             NodeKind::HardBreak => return adjacent && form == BreakForm::Bare,
             NodeKind::SmallCaps => {
-                if let Some(first) = super::inline::first_visible(next) {
-                    return adjacent && starts_with_lf(first, form);
-                }
-                if !adjacent {
-                    return false;
+                if let Some(result) = wrapper_starts_with_lf(next, adjacent, form) {
+                    return result;
                 }
             }
             NodeKind::Text => {
@@ -185,10 +182,19 @@ fn followed_by_lf(doc: V<'_>, owner: &str, at: usize, mut adjacent: bool, form: 
     line_holder(doc, &format!("{owner}/children"))
 }
 
-fn starts_with_lf(node: V<'_>, form: BreakForm) -> bool {
-    kind(node) == NodeKind::SoftBreak
-        || (kind(node) == NodeKind::HardBreak && form == BreakForm::Bare)
-        || (kind(node) == NodeKind::Text && node::text(node).starts_with('\n'))
+// Empty small caps do not interrupt adjacent bytes, but a wrapper
+// prevents trimming a blank in the preceding text node.
+fn wrapper_starts_with_lf(wrapper: V<'_>, adjacent: bool, form: BreakForm) -> Option<bool> {
+    if !adjacent {
+        return Some(false);
+    }
+    let first = super::inline::first_visible(wrapper)?;
+    Some(match kind(first) {
+        NodeKind::SoftBreak => true,
+        NodeKind::HardBreak => form == BreakForm::Bare,
+        NodeKind::Text => node::text(first).starts_with('\n'),
+        _ => false,
+    })
 }
 
 fn after_wrapper(doc: V<'_>, owner: &str, form: BreakForm) -> bool {
