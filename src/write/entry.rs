@@ -61,7 +61,8 @@ pub(super) fn joined_value_losses(doc: V<'_>, joined: &Coalesced, losses: &[Entr
                 || leading && value.trim_matches([' ', '\t']).is_empty(),
                 |(_, suffix)| suffix.trim_matches([' ', '\t']).is_empty(),
             );
-            if !later || !(lost_prefix || value.contains('\n')) {
+            let lost_break = value.contains('\n') || consumed_cr(value, nodes.get(index + 1));
+            if !later || !(lost_prefix || lost_break) {
                 continue;
             }
             let field = format!("{path}/value");
@@ -73,6 +74,13 @@ pub(super) fn joined_value_losses(doc: V<'_>, joined: &Coalesced, losses: &[Entr
         }
     }
     additional
+}
+
+// A CR just before the line feed is consumed by line-ending normalization.
+// A CR followed by more text remains part of its supplied value.
+fn consumed_cr(value: &str, next: Option<V<'_>>) -> bool {
+    value.ends_with('\r')
+        && next.is_none_or(|n| node::is_break(Some(n)) || node::text(n).starts_with('\n'))
 }
 
 pub(super) fn append_new_losses(losses: &mut Vec<Entry>, additional: Vec<Entry>) {

@@ -28,6 +28,7 @@ fn check(pieces: &[&str], expected: &str, lost: &[usize]) -> Result<(), Error> {
 #[test]
 fn report_only_pieces_with_lost_bytes() -> Result<(), Error> {
     check(&[" a", " b"], " a b\n", &[0])?;
+    check(&[" a", r" b\r"], " a b\r\n", &[0, 1])?;
     check(&[" a", " "], " a\n", &[0])?;
     check(&[" ", " b", " c"], "  b c\n", &[0, 1])?;
     check(&[r"a\n", " b"], "a\n b\n", &[0, 1])?;
