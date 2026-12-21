@@ -52,10 +52,10 @@ fn place_key(node: V<'_>) -> Option<String> {
     let start = node.field("/pos/startOffset").as_u64()?;
     let end = node.field("/pos/endOffset").as_u64()?;
     // Section selection compares the claimed expansion with the core file.
-    let kind = if node.at("source").at("form").as_str() == Some("div") {
-        "div"
-    } else {
-        node.ty().as_str()?
+    let kind = match node.at("source").at("form").as_str() {
+        Some("div") => "div",
+        Some("fence") => "code_block",
+        _ => node.ty().as_str()?,
     };
     Some(format!("{kind}\0{start}\0{end}"))
 }

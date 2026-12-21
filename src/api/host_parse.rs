@@ -71,6 +71,16 @@ impl Carve {
         Ok(parsed)
     }
 
+    pub(super) fn lint_host(extensions: &[super::LintExtension]) -> Result<Self, Error> {
+        let mut host = Self::new();
+        for ext in extensions {
+            if let super::LintExtension::Standard(name) = ext {
+                host.enable_standard(*name, false)?;
+            }
+        }
+        Ok(host)
+    }
+
     /// Lint sees the same standard claims as parse, including the matchers
     /// that require source records and cannot use the arena render shortcut.
     pub(crate) fn claim_lint_tree<'a>(
@@ -80,12 +90,13 @@ impl Carve {
         doc: &crate::ast::Document<'a>,
         files: Option<&crate::resolve::files::Files<'_>>,
         arena: &'a crate::Arena,
-    ) -> Result<crate::ast::Document<'a>, Error> {
-        let mut host = Self::new();
-        for ext in extensions {
-            if let super::LintExtension::Standard(name) = ext {
-                host.enable_standard(*name, false)?;
-            }
+    ) -> Result<Option<crate::ast::Document<'a>>, Error> {
+        if !doc.children.iter().any(lint_candidate) {
+            return Ok(None);
+        }
+        let host = Self::lint_host(extensions)?;
+        if host.claims_nothing() {
+            return Ok(None);
         }
         let mut tree = if let Some(files) = files {
             let mut stamped = Tree::trusted(crate::stamped_value(doc), None)?;
@@ -98,7 +109,7 @@ impl Carve {
             Tree::from_owned(doc.owned_in(arena), None)?
         };
         host.claim_parsed(input.into(), opts, &mut tree, &mut Vec::new())?;
-        Ok(tree.into_document().in_arena(arena))
+        Ok(Some(tree.into_document().in_arena(arena)))
     }
 
     fn claim_parsed(
@@ -396,5 +407,21 @@ fn remap_includes(tree: &Tree, diagnostics: &mut [Entry]) {
             .iter()
             .map(|s| s.range.start_offset..s.range.end_offset);
         entry.path = index.lookup(sites, range.start_offset..range.end_offset);
+    }
+}
+
+/// Only these core forms can be claimed by an extension matcher.
+fn lint_candidate(node: &crate::ast::Node<'_>) -> bool {
+    use crate::ast::Node;
+    match node {
+        Node::Div(_) | Node::LeafExtension(_) | Node::InlineExtension(_) | Node::CodeBlock(_) => {
+            true
+        }
+        Node::Text(_) => false,
+        _ => {
+            let mut found = false;
+            node.for_each_child(&mut |child| found = found || lint_candidate(child));
+            found
+        }
     }
 }

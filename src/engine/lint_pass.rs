@@ -140,7 +140,7 @@ fn claim_lint<'a>(
     if extensions.is_empty() {
         return None;
     }
-    let claimed = crate::api::Carve::claim_lint_tree(input, opts, extensions, doc, files, arena).ok()?;
+    let claimed = crate::api::Carve::claim_lint_tree(input, opts, extensions, doc, files, arena).ok()??;
     crate::parse_paths::IncludePaths::remap(claimed.children, diagnostics);
     Some(claimed)
 }

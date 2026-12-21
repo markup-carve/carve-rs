@@ -351,3 +351,41 @@ fn different_columns_keep_their_own_overlap_warnings() {
         2
     );
 }
+
+#[test]
+fn keep_claimed_owners_on_titles_and_selected_fences() {
+    for (ext, source, included, code, path) in [
+        (
+            StandardExtension::Spoiler,
+            "{#x}\nhi\n\n::: spoiler \"[y]{#x}\"\nz\n:::",
+            None,
+            "duplicate-id",
+            "/children/1/slots/title/0",
+        ),
+        (
+            StandardExtension::MathBlock,
+            "{{ a #K }}",
+            Some("= K\n\n```math\na\n```\n^ a{x}"),
+            "unattached-inline-attribute",
+            "/children/0/children/1/fallback/0/caption/children/0",
+        ),
+    ] {
+        let report = lint_claim(source, ext, included);
+        let entry = report
+            .diagnostics
+            .iter()
+            .find(|d| d.code.as_str() == code)
+            .expect("finding");
+        assert_eq!(entry.path.as_deref(), Some(path));
+    }
+}
+
+#[test]
+fn prepared_byte_input_retains_the_claimed_tree() {
+    use carve::api::{LintExtension, LintOptions, prepare_lint};
+    let mut opts = LintOptions::default();
+    opts.extensions = vec![LintExtension::Standard(StandardExtension::Details)];
+    let bytes = b":::details\na{x}\n:::\n\n\xff";
+    let report = prepare_lint(bytes.as_slice(), &opts).expect("prepared lint");
+    assert!(block(report.document()).slot("body").is_some());
+}

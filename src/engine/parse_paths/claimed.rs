@@ -99,17 +99,33 @@ fn remap_owner<N: Branch>(nodes: &[N], path: &mut String) {
         rest = &tail[key.len()..];
         parent = Some(node);
     }
+    if let Some(node) = parent {
+        mapped.push_str(node.prefix(rest));
+    }
     mapped.push_str(rest);
     *path = mapped;
 }
 
 trait Branch: Sized {
+    fn prefix(&self, tail: &str) -> &'static str;
     fn child(&self, at: usize) -> Option<(&'static str, usize, &Self)>;
     fn site(&self) -> Option<Range<usize>>;
     fn descend(&self, paths: &mut IncludePaths, depth: usize);
 }
 
 impl Branch for Node<'_> {
+    fn prefix(&self, tail: &str) -> &'static str {
+        let Self::BlockExtension(ext) = self else { return "" };
+        if tail.starts_with("/title/") && crate::ast::extension::slot(ext.slots.as_deref().unwrap_or_default(), "title").is_some() {
+            return "/slots";
+        }
+        if (tail.starts_with("/caption") || tail.starts_with("/title/"))
+            && matches!(ext.fallback.first(), Some(Self::CodeBlock(_))) {
+            return "/fallback/0";
+        }
+        ""
+    }
+
     fn child(&self, at: usize) -> Option<(&'static str, usize, &Self)> {
         if let Self::BlockExtension(ext) = self {
             let slot = |name| crate::ast::extension::slot(ext.slots.as_deref()?, name);
@@ -147,6 +163,18 @@ impl Branch for Node<'_> {
 }
 
 impl Branch for owned::Node {
+    fn prefix(&self, tail: &str) -> &'static str {
+        let Self::BlockExtension(ext) = self else { return "" };
+        if tail.starts_with("/title/") && ext.slot("title").is_some() {
+            return "/slots";
+        }
+        if (tail.starts_with("/caption") || tail.starts_with("/title/"))
+            && matches!(ext.fallback.first(), Some(Self::CodeBlock(_))) {
+            return "/fallback/0";
+        }
+        ""
+    }
+
     fn child(&self, at: usize) -> Option<(&'static str, usize, &Self)> {
         if let Self::BlockExtension(ext) = self {
             let slot = |name| ext.slot(name).map(owned::Children::as_slice);
