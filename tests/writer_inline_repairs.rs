@@ -82,3 +82,15 @@ fn keep_inline_sigils_in_the_nested_block_probe() {
         "{report}"
     );
 }
+#[test]
+fn allow_a_lone_caret_under_an_unfinished_note() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"^[[^]()","options":{}}"####,
+    );
+    assert!(report.contains(r####""source":"^[[^]()\n""####), "{report}");
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}

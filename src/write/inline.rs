@@ -1991,8 +1991,18 @@ fn place_escapes<'t>(
         return TrailingBackslash::pending(w, node, nodes.get(end).copied(), flags);
     }
     escape_braced_key(w, node);
+    // In an unfinished note the bracket parser already admits the caret as
+    // literal content (C2-I-089). Let the complete bare candidate decide.
+    if matches!(kind(node), NodeKind::Link | NodeKind::Span)
+        && children(node).len() == 1
+        && children(node).first().is_some_and(|n| kind(n) == NodeKind::Text && text(n) == "^")
+        && at.checked_sub(1).and_then(|i| nodes.get(i))
+            .is_some_and(|n| kind(*n) == NodeKind::Text && text(*n).ends_with(grammar::INLINE_NOTE))
+    {
+        w.case_eight_links.insert(id(node));
+    }
     // Behind an unescaped `!` the bracket reads as span text whatever the caret starts.
-    if kind(node) == NodeKind::Span && !after_bang {
+    if kind(node) == NodeKind::Span && !after_bang && !w.case_eight_links.contains(&id(node)) {
         escape_leading_caret(w, children(node), flags);
     }
     None
