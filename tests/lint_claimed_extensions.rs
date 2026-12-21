@@ -12,3 +12,14 @@ fn omit_references_consumed_by_a_citation_key() {
     );
     assert!(report.contains(r##""diagnostics":[]"##), "{report}");
 }
+#[test]
+fn check_the_fallback_title_for_open_emphasis() {
+    let report = carve::api::json::call(
+        r###"{"call":"lint","source":":::details \" *a\"","options":{"extensions":["carve.details"]}}"###,
+    );
+    assert!(report.contains(r##"unclosed-inline-emphasis"##), "{report}");
+    assert!(
+        report.contains(r##"/children/0/fallback/0/children/0"##),
+        "{report}"
+    );
+}
