@@ -538,9 +538,11 @@ pub(super) fn finish<'t>(
 pub(super) fn quoted_title(w: &Writer<'_>, code: N<'_>, value: &str) -> String {
     let mut marks = Vec::new();
     let mut start = 0;
-    for node in super::node::title(code).into_iter().flatten() {
-        marks.extend(w.escapes_of(node).iter().map(|offset| start + offset));
-        start += text(node).len();
+    if let Some(title) = super::node::title(code) {
+        super::node::plain_parts(title, &mut |node, part| {
+            marks.extend(w.escapes_of(node).iter().map(|offset| start + offset));
+            start += part.len();
+        });
     }
     super::attrs::quoted_marks(value, false, false, &marks)
 }

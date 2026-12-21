@@ -442,3 +442,36 @@ fn lint_repairs_keep_the_settled_adjacent_code_loss() {
     let input = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"_x_ <b> "},{"type":"code","value":"a"},{"type":"code","value":"b"}]}]}"#;
     assert_eq!(write_tree(input), "\\_x_ \\<b> `ab`\n");
 }
+
+#[test]
+fn matching_outer_braces_can_stop_a_pair_round() {
+    check(
+        "p _a _b _c {_=(*3_} [x](u) *3",
+        "p \\_a _b _c {_=(*3_} [x](u) \\*3\n",
+    );
+}
+
+#[test]
+fn unmatched_braces_do_not_split_independent_chains() {
+    let input = format!("p {}end\n", "{k=<b>{=<c>x=.} ".repeat(128));
+    check(
+        &input,
+        &format!("p {}end\n", "{k=\\<b>{\\=\\<c>x=.} ".repeat(128)),
+    );
+}
+
+#[test]
+fn image_description_is_omitted_from_source_alignment() {
+    let input = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"image","src":"u","alt":"x","longDescription":[{"type":"paragraph","children":[{"type":"text","value":"_"}]}]},{"type":"text","value":" <b>"}]}]}"#;
+    assert_eq!(write_tree(input), "![x](u) \\<b>\n");
+}
+
+#[test]
+fn title_escapes_follow_the_flattened_inline_spelling() {
+    for input in [
+        r#"{"type":"document","astVersion":"3.0","children":[{"type":"code_block","syntax":"r","title":[{"type":"strong","children":[{"type":"text","value":"abc"}]},{"type":"text","value":" _x_"}],"value":"x\n"}]}"#,
+        r#"{"type":"document","astVersion":"3.0","children":[{"type":"code_block","syntax":"r","title":[{"type":"strong","children":[{"type":"text","value":"abc _x_"}]}],"value":"x\n"}]}"#,
+    ] {
+        assert_eq!(write_tree(input), "```r \"abc \\_x_\"\nx\n```\n");
+    }
+}

@@ -203,7 +203,8 @@ pub(crate) fn interaction(
     offsets: &Schedule,
     pairs: &Schedule,
 ) -> Option<Round> {
-    if !attribute.contains('<') && !attribute.get(1..)?.contains('{') {
+    let closing = closing_mark(attribute.as_bytes());
+    if !attribute.contains('<') && closing.is_none() {
         return None;
     }
     let mut first = Round(usize::MAX);
@@ -221,7 +222,7 @@ pub(crate) fn interaction(
             }
             if let Some(&round) = pairs.get(&at) {
                 first = first.min(round);
-                if braced_mark(attribute.as_bytes(), i) {
+                if closing.is_some_and(|mark| braced_mark(attribute.as_bytes(), i, mark)) {
                     last_exposed = last_exposed.max(round);
                 }
             }
@@ -236,9 +237,18 @@ pub(crate) fn interaction(
 
 // A later pair escape can hide a braced span exposed by the first
 // invalidation of the surrounding literal attribute.
-fn braced_mark(bytes: &[u8], at: usize) -> bool {
-    let edge = bytes.get(at.wrapping_sub(1)) == Some(&b'{') || bytes.get(at + 1) == Some(&b'}');
-    edge && bytes.get(at).is_some_and(|b| crate::tables::BRACED_MARKS.as_bytes().contains(b))
+// C2-I-032 excludes a closing brace inside an unquoted value.
+fn closing_mark(bytes: &[u8]) -> Option<u8> {
+    let mark = *bytes.get(bytes.len().checked_sub(2)?)?;
+    if !crate::tables::BRACED_MARKS.as_bytes().contains(&mark) {
+        return None;
+    }
+    memchr::memmem::find(bytes, &[b'{', mark]).map(|_| mark)
+}
+
+fn braced_mark(bytes: &[u8], at: usize, mark: u8) -> bool {
+    bytes.get(at) == Some(&mark)
+        && (bytes.get(at.wrapping_sub(1)) == Some(&b'{') || bytes.get(at + 1) == Some(&b'}'))
 }
 
 // A masked tag can supply the closing angle of an unfinished tag to

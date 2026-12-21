@@ -373,6 +373,36 @@ pub(super) fn alignment_slot(node: N<'_>) -> bool {
     }
 }
 
+// Structural slots such as image descriptions and short captions have
+// no source spelling. Only the slots the writer emits supply positions.
+enum WrittenSlot {
+    Content,
+    Children,
+    Caption,
+    Fallback,
+}
+
+impl WrittenSlot {
+    fn from_path(path: &str) -> Option<Self> {
+        match path {
+            "children" => Some(Self::Children),
+            "caption" => Some(Self::Caption),
+            "fallback" => Some(Self::Fallback),
+            "title" | "pairs" | "base" | "annotation" => Some(Self::Content),
+            _ => None,
+        }
+    }
+
+    fn included(self, host: NodeKind, fallback: bool, stored: bool) -> bool {
+        match self {
+            Self::Caption => true,
+            Self::Fallback => fallback,
+            Self::Children => !stored && !fallback && host != NodeKind::Include,
+            Self::Content => !stored && !fallback,
+        }
+    }
+}
+
 // C2-A-162 and C2-X-023: include results and the inactive alternative
 // of an extension do not contribute positions to the written source.
 pub(super) fn written_slots<'t>(node: N<'t>, fallback: bool, mut visit: impl FnMut(Arr<'t>)) {
@@ -385,16 +415,9 @@ pub(super) fn written_slots<'t>(node: N<'t>, fallback: bool, mut visit: impl FnM
         fence_slots(node, source, visit);
         return;
     }
-    for_each_slot(node, true, &mut |kids, slot, _| {
-        let written = match host {
-            NodeKind::Include => slot != "children",
-            NodeKind::BlockExtension if !fallback && alignment_slot(node) => slot == "caption",
-            NodeKind::InlineExtension | NodeKind::BlockExtension if slot != "caption" => {
-                (slot == "fallback") == fallback
-            }
-            _ => true,
-        };
-        if written {
+    let stored = host == NodeKind::BlockExtension && !fallback && alignment_slot(node);
+    for_each_slot(node, true, &mut |kids, path, _| {
+        if WrittenSlot::from_path(path).is_some_and(|slot| slot.included(host, fallback, stored)) {
             visit(kids);
         }
     });
