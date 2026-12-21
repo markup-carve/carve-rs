@@ -310,3 +310,30 @@ fn the_triggering_closer_ends_the_batch() {
         &("x=\\<b> ".repeat(20) + "\\=a .\\=\\<b> .\\=x a=\n"),
     );
 }
+
+#[test]
+fn malformed_attributes_in_code_do_not_participate_in_tag_rounds() {
+    let code = format!("`{}x{}` ", "{a=".repeat(8192), " b".repeat(8192));
+    check(
+        &format!("{code}<a><b><c>"),
+        &format!("{code}\\<a>\\<b>\\<c>\n"),
+    );
+}
+
+#[test]
+fn each_activated_closer_can_open_the_next_highlight() {
+    for count in [16, 20, 128, 1024] {
+        let input = format!("<z> {}tail\n", "=a .=<b> ".repeat(count));
+        let expected = format!(
+            "\\<z> {}\\=a .=\\<b> tail\n",
+            "\\=a .\\=\\<b> ".repeat(count - 1)
+        );
+        check(&input, &expected);
+        assert!(
+            lint(&expected, &LintOptions::default())
+                .expect("lint")
+                .diagnostics
+                .is_empty()
+        );
+    }
+}

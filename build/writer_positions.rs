@@ -562,6 +562,7 @@ impl Grammar {
         assert_eq!(body_start, self.caption_start, "caption spelling");
         self.literal("LINT_CAPTION_START", body_start);
         let mut pairs = String::new();
+        let mut highlight = None;
         let mut marks = Vec::new();
         for id in Self::pair_ids(dir, ids, caption) {
             let row = rule(id);
@@ -583,12 +584,19 @@ impl Grammar {
             );
             let mode = args.get(2).map(|v| v.as_str().expect("pair mode"));
             mark.emit(self, id, mode, &mut pairs);
+            if mode == Some("highlight") {
+                assert!(
+                    highlight.replace(marks.len()).is_none(),
+                    "multiple highlight rules"
+                );
+            }
             marks.push(mark.first());
         }
+        let highlight = highlight.expect("missing highlight rule");
         self.class("PAIR_MARKS", marks.into_iter());
         let _ = writeln!(
             self.pairs,
-            "impl PairRule {{ pub(crate) const ALL: [Self; 5] = [{pairs}]; }}"
+            "impl PairRule {{ pub(crate) const ALL: [Self; 5] = [{pairs}]; pub(crate) const HIGHLIGHT: Self = Self::ALL[{highlight}]; }}"
         );
     }
 

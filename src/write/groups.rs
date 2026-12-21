@@ -119,7 +119,15 @@ pub(super) fn write_group_rounds<'t>(
     let at = repair_group(w, doc, from, first, reads);
     let deferred = w.deferred_kind_rescue.take();
     let group = nodes.slice(from, at).unwrap_or_else(Arr::empty);
-    if w.group_certificate != GroupCertificate::PlainRows {
+    // A refused verification already charged this group its diagnostic.
+    // The lint walk would retry the same uncacheable parse.
+    let refused =
+        w.sp.losses
+            .get(reported..)
+            .unwrap_or_default()
+            .iter()
+            .any(|loss| loss.code == "writer-refused");
+    if !refused && w.group_certificate != GroupCertificate::PlainRows {
         super::lint_marks::finish(w, group, first, reads);
     }
     take_verbatim_references(w, group, (first, reported), reads);

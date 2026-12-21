@@ -40,13 +40,16 @@ impl<'s> GroupReads<'s> {
         group: Arr<'_>,
         first: bool,
         visit: impl for<'a> FnOnce(&str, V<'a>),
-    ) {
+    ) -> bool {
         if let Some((source, tree)) = self.reads.get(&source) {
             visit(source, tree);
         } else if super::stage_b::may_parse(w, group, first) {
             self.round()
                 .read(w, source, |_, text, tree| visit(text, tree));
+        } else {
+            return false;
         }
+        true
     }
 
     /// `then` of the parse of `text`, read through the kept parses and counted as a parse.

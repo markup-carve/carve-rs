@@ -177,16 +177,20 @@ struct Chains<'a> {
     writable: &'a crate::hash::AddrSet<SourceOffset>,
 }
 
-/// Valid blocks are disjoint. The attribute scanner also shares the end
-/// of an unquoted value between unsuccessful attempts at nested openers.
-pub(crate) fn attributes(source: &str) -> impl Iterator<Item = (usize, &str)> {
+/// Only a literal brace can start a block whose contents are writable.
+/// In particular, code spans can contain arbitrary attribute lookalikes.
+pub(crate) fn attributes<'a>(
+    source: &'a str,
+    writable: &crate::hash::AddrSet<SourceOffset>,
+) -> impl Iterator<Item = (usize, &'a str)> {
     crate::lint::data_attrs::forget_value_runs();
+    let mut scan = crate::lint::data_attrs::BlockScan::default();
     let mut end = 0;
     source.match_indices('{').filter_map(move |(start, _)| {
-        if start < end || crate::pair_marks::escaped(source, start) {
+        if start < end || !writable.contains(&SourceOffset(start)) || crate::pair_marks::escaped(source, start) {
             return None;
         }
-        end = crate::lint::data_attrs::block_extent(source, start, source.len())?;
+        end = scan.extent(source, start)?;
         Some((start, source.get(start..end)?))
     })
 }

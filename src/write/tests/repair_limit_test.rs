@@ -30,3 +30,21 @@ fn budget_does_not_grow_with_the_written_length() {
     assert!(!stage_b::may_parse(&mut writer, Arr::Json(&group), true));
     assert_eq!(writer.work_limit, 3);
 }
+
+#[test]
+fn lint_does_not_retry_a_refused_group() {
+    let source = "<a> *abc\n";
+    let arena = crate::Arena::for_input(source);
+    let doc = crate::parse_resolved_in(source, &crate::RenderOptions::default(), &arena)
+        .unwrap_or_default();
+    let pool = Pool::new();
+    let mut writer = Writer::new(&pool, false);
+    writer.work_limit = 0;
+    writer.work_cap = 0;
+    write_document(&mut writer, V::Doc(&doc));
+    assert_eq!(writer.sp.losses.len(), 1);
+    assert_eq!(
+        writer.sp.losses.first().map(|loss| loss.code),
+        Some("writer-refused")
+    );
+}

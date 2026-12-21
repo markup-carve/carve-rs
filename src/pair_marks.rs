@@ -90,6 +90,37 @@ fn can_open(text: &str, mark: &str, mode: Mode, at: usize) -> bool {
     }
     mark.len() == 2 || !before(text, at).is_some_and(char::is_alphanumeric)
 }
+/// A consumed closer can end the search without reporting a pair.
+pub(crate) enum Close {
+    Skip,
+    Discard,
+    Report,
+}
+
+fn can_close(text: &str, rule: PairRule, at: usize) -> bool {
+    !before(text, at).is_some_and(closer_space)
+        && !escaped(text, at)
+        && !joined(text, rule.mark, rule.mode, at)
+        && (rule.mode != Mode::Highlight || eligible_highlight(text, at))
+}
+
+/// Highlight delimiters cannot be adjacent. Once the opener qualifies,
+/// the remaining validity conditions depend only on the closer.
+pub(crate) fn highlight_step(text: &str, at: usize) -> (bool, Close) {
+    let rule = PairRule::HIGHLIGHT;
+    let opens = can_open(text, rule.mark, rule.mode, at);
+    let close = if !can_close(text, rule, at) {
+        Close::Skip
+    } else if before(text, at).is_some_and(edge_space)
+        || next(text, at + rule.mark.len()).is_some_and(char::is_alphanumeric)
+    {
+        Close::Discard
+    } else {
+        Close::Report
+    };
+    (opens, close)
+}
+
 fn valid(text: &str, rule: PairRule, start: usize, end: usize) -> bool {
     let mark = rule.mark;
     let Some(inside) = text.get(start + mark.len()..end) else {
@@ -135,11 +166,7 @@ pub(crate) fn scan(text: &str, rule: PairRule) -> Vec<(usize, usize)> {
             else {
                 return ranges;
             };
-            if before(text, candidate).is_some_and(closer_space)
-                || escaped(text, candidate)
-                || joined(text, mark, mode, candidate)
-                || (mode == Mode::Highlight && !eligible_highlight(text, candidate))
-            {
+            if !can_close(text, rule, candidate) {
                 search = candidate + mark.len();
                 continue;
             }
@@ -221,4 +248,13 @@ mod tests {
         }
         assert_eq!(pairs("x =h= c", "=", id), vec![(2, 5)]);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn generated_highlight_is_bound_to_the_highlight_mode() {
+    let rule = PairRule::HIGHLIGHT;
+    assert!(matches!(rule.mode, Mode::Highlight));
+    assert_eq!(rule.id, "deprecated-bare-highlight");
+    assert_eq!(scan("=x= !=y=", rule), vec![(0, 3)]);
 }
