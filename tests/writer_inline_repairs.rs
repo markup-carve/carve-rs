@@ -244,3 +244,18 @@ fn keep_the_caret_outside_a_reference_label() {
         "{report}"
     );
 }
+#[test]
+fn report_a_link_that_opens_inside_the_intended_label() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"^[[\\[]()","options":{}}"####,
+    );
+    assert!(
+        report.contains(r####""source":"^\\[[\\[]()\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}

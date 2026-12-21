@@ -17,6 +17,12 @@ pub(super) fn repair<'t>(
     for pair in written.windows(2) {
         if let [before, link] = pair && kind(*before) == NodeKind::Text && kind(*link) == NodeKind::Link {
             repair_link(c, *before, *link);
+            if let Some(first) = children(*link).first()
+                && kind(first) == NodeKind::Text && text(first).starts_with(ch::LBRACKET)
+                && parsed.iter().any(|n| kind(n) == NodeKind::Link && children(n).is_empty())
+            {
+                report_bracket(w, c, first);
+            }
         }
     }
     if c.escapes.iter().skip(start).any(|(n, at)| text(*n).as_bytes().get(*at) == Some(&byte::RBRACE)) {
@@ -78,4 +84,12 @@ fn repair_link(c: &mut Check<'_>, before: N<'_>, link: N<'_>) {
         c.drop_escapes(id(before), prefix.len());
         c.constructs.retain(|(n, at)| id(*n) != id(before) || *at != prefix.len());
     }
+}
+
+/// Report the actual text opener of a link displaced into the label.
+fn report_bracket<'t>(w: &Writer<'t>, c: &mut Check<'t>, first: N<'t>) {
+    escape_at(w, c, first, 0);
+    c.closers.remove(&(id(first), 0));
+    c.constructs.push((first, 0));
+    c.lone_kinds.insert((id(first), 0));
 }
