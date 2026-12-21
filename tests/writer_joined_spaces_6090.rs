@@ -239,3 +239,49 @@ fn blank_wrappers_keep_the_prefix_and_written_suffixes_protect_cr() -> Result<()
     }
     Ok(())
 }
+
+#[test]
+fn line_end_losses_follow_trimming_and_the_recorded_opener() -> Result<(), Error> {
+    let layout = carve::api::parse_with_layout(
+        "::: hardbreaks\nabc\n:::\n",
+        &carve::api::ParseOptions::default(),
+    )?
+    .layout;
+    for (tail, recorded, lost) in [
+        (
+            r#"{"type":"small_caps","children":[{"type":"text","value":" "},{"type":"soft_break"},{"type":"text","value":"c"}]}"#,
+            false,
+            true,
+        ),
+        (
+            r#"{"type":"hard_break"},{"type":"text","value":" "}"#,
+            false,
+            false,
+        ),
+        (
+            r#"{"type":"hard_break"},{"type":"text","value":"z"}"#,
+            true,
+            false,
+        ),
+    ] {
+        let wire = format!(
+            r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"div","attrs":{{"classes":["hardbreaks"]}},"children":[{{"type":"paragraph","children":[{{"type":"text","value":" a"}},{{"type":"text","value":"b\r"}},{tail}]}}]}}]}}"#
+        );
+        let tree = decode_tree(&wire, &TreeReadOptions::default())?;
+        let mut options = WriteOptions::default();
+        options.layout = recorded.then(|| layout.clone());
+        let result = Carve::new().write_with_diagnostics(&tree, &options)?;
+        let paths: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter_map(|d| d.path.as_deref())
+            .collect();
+        assert_eq!(
+            paths.contains(&"/children/0/children/0/children/1/value"),
+            lost,
+            "{paths:?} {:?}",
+            result.source
+        );
+    }
+    Ok(())
+}

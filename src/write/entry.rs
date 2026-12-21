@@ -30,7 +30,12 @@ pub fn write_value(doc: &Value, settings: &Settings) -> (String, Vec<Entry>) {
 
 /// C2-W-117: each original text value changed by a losing joined run keeps
 /// its own field entry, even when the joined write emitted only one.
-pub(super) fn joined_value_losses(doc: V<'_>, joined: &Coalesced, losses: &[Entry]) -> Vec<Entry> {
+pub(super) fn joined_value_losses(
+    doc: V<'_>,
+    joined: &Coalesced,
+    losses: &[Entry],
+    settings: &Settings,
+) -> Vec<Entry> {
     let fields: std::collections::HashMap<&str, &Entry> = losses
         .iter()
         .filter(|entry| entry.code == "field-unspellable")
@@ -51,6 +56,7 @@ pub(super) fn joined_value_losses(doc: V<'_>, joined: &Coalesced, losses: &[Entr
         // nonblank survives, blanks in later pieces are interior or C2-W-151
         // line-end blanks. A newline still changes its own supplied value.
         let mut leading = line_holder(doc, parent);
+        let form = std::cell::LazyCell::new(|| break_form(doc, parent, settings));
         for (index, piece) in nodes.iter().enumerate() {
             if kind(piece) != NodeKind::Text {
                 leading = starts_line_after(piece, leading);
@@ -61,7 +67,7 @@ pub(super) fn joined_value_losses(doc: V<'_>, joined: &Coalesced, losses: &[Entr
             let value = node::text(piece);
             let lost_prefix = leading && value.starts_with([' ', '\t']);
             leading = text_line_start(value, leading);
-            let lost_break = value.contains('\n') || loses_cr(doc, parent, index + 1, value);
+            let lost_break = value.contains('\n') || loses_cr(doc, parent, index + 1, value, &form);
             if !later || !(lost_prefix || lost_break) {
                 continue;
             }
@@ -115,20 +121,35 @@ fn holds_line(owner: V<'_>) -> bool {
 }
 
 // A trailing break in a line holder writes a backslash before the LF.
-fn bare_break(parent: V<'_>, at_end: bool, form: BreakForm) -> bool {
-    form == BreakForm::Bare && !(at_end && holds_line(parent))
+fn bare_break(parent: V<'_>, at: usize, form: BreakForm) -> bool {
+    form == BreakForm::Bare
+        && !(holds_line(parent) && children(parent).from(at).iter().all(trimmed_blank))
+}
+
+fn trimmed_blank(node: V<'_>) -> bool {
+    kind(node) == NodeKind::Text
+        && node::text(node).trim_matches([' ', '\t']).is_empty()
+        && ["attrs", "data", "lang", "dir", "metadata"]
+            .iter()
+            .all(|key| !node::has(node, key))
 }
 
 // C2-W-151 trims plain text, never an attribute block. A soft break in
 // a pipe cell separates fragments with a space, not a literal LF.
-fn loses_cr(doc: V<'_>, parent: &str, at: usize, value: &str) -> bool {
+fn loses_cr(
+    doc: V<'_>,
+    parent: &str,
+    at: usize,
+    value: &str,
+    form: &std::cell::LazyCell<BreakForm, impl FnOnce() -> BreakForm>,
+) -> bool {
     if !value.trim_end_matches([' ', '\t']).ends_with('\r') {
         return false;
     }
     let Some(owner) = parent.strip_suffix("/children") else {
         return false;
     };
-    match break_form(doc, owner) {
+    match **form {
         BreakForm::Cell => false,
         form => followed_by_lf(doc, owner, at, value.ends_with('\r'), form),
     }
@@ -141,7 +162,8 @@ enum BreakForm {
     Escaped,
 }
 
-fn break_form(doc: V<'_>, mut path: &str) -> BreakForm {
+fn break_form(doc: V<'_>, parent: &str, settings: &Settings) -> BreakForm {
+    let mut path = parent.strip_suffix("/children").unwrap_or(parent);
     while let Some(node) = node::pointer(doc, path) {
         match kind(node) {
             NodeKind::CellParagraph => return BreakForm::Cell,
@@ -149,7 +171,14 @@ fn break_form(doc: V<'_>, mut path: &str) -> BreakForm {
             NodeKind::Div
                 if node::classes(node).last() == Some(&super::blocks::HARD_BREAKS_CLASS)
                     && !node::has(node, "title")
-                    && !node::has(node, "groupLabel") =>
+                    && !node::has(node, "groupLabel")
+                    && settings
+                        .layout
+                        .iter()
+                        .flatten()
+                        .find(|e| e.path == path)
+                        .and_then(|e| e.facts.hard_break_opener)
+                        .unwrap_or(true) =>
             {
                 return BreakForm::Bare;
             }
@@ -172,7 +201,7 @@ fn followed_by_lf(doc: V<'_>, owner: &str, at: usize, mut adjacent: bool, form: 
         match kind(next) {
             NodeKind::SoftBreak => return true,
             NodeKind::HardBreak => {
-                return adjacent && bare_break(parent, at + offset + 1 == siblings.len(), form);
+                return adjacent && bare_break(parent, at + offset + 1, form);
             }
             NodeKind::SmallCaps => {
                 if let Some(result) = wrapper_starts_with_lf(next, adjacent) {
@@ -205,6 +234,14 @@ fn wrapper_starts_with_lf(wrapper: V<'_>, adjacent: bool) -> Option<bool> {
         return Some(false);
     }
     let first = super::inline::first_visible(wrapper)?;
+    if trimmed_blank(first)
+        && children(wrapper)
+            .iter()
+            .find(|n| !trimmed_blank(*n))
+            .is_some_and(|next| kind(next) == NodeKind::SoftBreak)
+    {
+        return Some(true);
+    }
     // A new inline list always escapes its initial hard break.
     Some(match kind(first) {
         NodeKind::SoftBreak => true,
@@ -275,7 +312,8 @@ pub(crate) fn write_value_with(
         }
     }
     let (source, mut written_losses) = write_view(V::Json(&normalized), &pool, &moved);
-    let later_text_losses = joined_value_losses(V::Json(doc), &coalesced, &written_losses);
+    let later_text_losses =
+        joined_value_losses(V::Json(doc), &coalesced, &written_losses, settings);
     for entry in &mut written_losses {
         if let Some(path) = &entry.path {
             entry.path = Some(coalesced.remap(path));
