@@ -23,3 +23,11 @@ fn empty_fallback_keeps_the_inner_blank_line() {
         "{output}"
     );
 }
+
+#[test]
+fn fallback_fence_uses_core_figure_attributes() {
+    let output = call(
+        r##"{"call":"render","source":"{alt}\n```img\n```\n^ x","options":{"extensions":["carve.imgFence.img"]}}"##,
+    );
+    assert!(output.contains(r##""html":"<figure alt=\"\">\n  <pre><code class=\"language-img\"></code></pre>\n  <figcaption>x</figcaption>\n</figure>""##), "{output}");
+}
