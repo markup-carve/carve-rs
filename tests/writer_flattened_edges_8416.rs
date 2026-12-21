@@ -68,3 +68,12 @@ fn a_literal_mark_cannot_pair_across_a_flattened_edge() -> Result<(), Error> {
         ],
     )
 }
+
+#[test]
+fn verification_keeps_the_repairs_inside_the_pair() -> Result<(), Error> {
+    check(
+        r#"{"type":"small_caps","children":[{"type":"text","value":"/"},{"type":"strike","children":[{"type":"text","value":"/"},{"type":"underline","children":[{"type":"text","value":"/"},{"type":"strong","children":[{"type":"text","value":"hi"}]}]}]}]}"#,
+        "\\/{~\\/{_\\/*hi*_}~}\n",
+        &["/children/0/children/0"],
+    )
+}

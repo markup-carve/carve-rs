@@ -8,6 +8,13 @@ use crate::write::node::kind;
 /// The compared fields of a node held on the stack; a node with more spills to a vector.
 const FIELDS: usize = 12;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Comparison {
+    Tree,
+    Unmarked,
+    Written,
+}
+
 /// The compared fields of one node, in key order.
 struct Compared<'t> {
     inline: [(&'t str, V<'t>); FIELDS],
@@ -89,16 +96,27 @@ pub(in crate::write) fn joinable_texts(last: V<'_>, next: V<'_>) -> bool {
             same = same
                 && next
                     .get(k)
-                    .is_some_and(|q| equal_values(p, q, false, false));
+                    .is_some_and(|q| equal_values(p, q, false, Comparison::Tree));
         }
     });
     next.each(&mut |k, _| other += usize::from(!run(k)));
     same && own == other
 }
 
-fn coalesced(items: Arr<'_>) -> Vec<Item<'_>> {
-    let mut out: Vec<Item<'_>> = Vec::with_capacity(items.len());
+fn coalesced(items: Arr<'_>, mode: Comparison) -> Vec<Item<'_>> {
+    let mut out = Vec::with_capacity(items.len());
+    append_items(&mut out, items, mode);
+    out
+}
+
+// C2-A-175: a small caps wrapper writes its children. The wrapper loss
+// was recorded during emission, so verify their joined spelling here.
+fn append_items<'a>(out: &mut Vec<Item<'a>>, items: Arr<'a>, mode: Comparison) {
     for item in items {
+        if mode == Comparison::Written && kind(item) == NodeKind::SmallCaps {
+            append_items(out, children(item), mode);
+            continue;
+        }
         if let Some(last) = out.last_mut()
             && joinable_texts(last.node, item)
         {
@@ -115,7 +133,6 @@ fn coalesced(items: Arr<'_>) -> Vec<Item<'_>> {
             joined: None,
         });
     }
-    out
 }
 
 fn list_has_span_marks(table: V<'_>) -> bool {
@@ -128,14 +145,15 @@ fn list_has_span_marks(table: V<'_>) -> bool {
     })
 }
 
-/// The span-mark flag below a node: a table reads it off its cells. `unmarked` holds where no cell of the JSON
+/// The span-mark flag below a node: a table reads it off its cells. the unmarked mode applies where no cell of the JSON
 /// side has a span mark.
-fn inner_marks(a: V<'_>, b: V<'_>, table: bool, span_marks: bool, unmarked: bool) -> bool {
+fn inner_marks(a: V<'_>, b: V<'_>, table: bool, span_marks: bool, mode: Comparison) -> bool {
     if !table {
         return span_marks;
     }
     list_has_span_marks(b)
-        || (!(unmarked && matches!(a, V::Json(_) | V::Imp(_))) && list_has_span_marks(a))
+        || (!(mode == Comparison::Unmarked && matches!(a, V::Json(_) | V::Imp(_)))
+            && list_has_span_marks(a))
 }
 
 pub fn equal_scalars(a: V<'_>, b: V<'_>) -> bool {
@@ -151,14 +169,15 @@ pub fn equal_scalars(a: V<'_>, b: V<'_>) -> bool {
     a.is_null() && b.is_null()
 }
 
-fn equal_arrays(x: Arr<'_>, y: Arr<'_>, span_marks: bool, unmarked: bool) -> bool {
-    if !has_adjacent_text(x) && !has_adjacent_text(y) {
+fn equal_arrays(x: Arr<'_>, y: Arr<'_>, span_marks: bool, mode: Comparison) -> bool {
+    let flattened = mode == Comparison::Written && x.iter().any(|n| kind(n) == NodeKind::SmallCaps);
+    if !flattened && !has_adjacent_text(x) && !has_adjacent_text(y) {
         return x.len() == y.len()
             && x.iter()
                 .zip(y.iter())
-                .all(|(l, r)| equal_values(l, r, span_marks, unmarked));
+                .all(|(l, r)| equal_values(l, r, span_marks, mode));
     }
-    let (x, y) = (coalesced(x), coalesced(y));
+    let (x, y) = (coalesced(x, mode), coalesced(y, Comparison::Tree));
     x.len() == y.len()
         && x.iter().zip(&y).all(|(l, r)| {
             equal_objects(
@@ -167,7 +186,7 @@ fn equal_arrays(x: Arr<'_>, y: Arr<'_>, span_marks: bool, unmarked: bool) -> boo
                 r.node,
                 r.joined.as_deref(),
                 span_marks,
-                unmarked,
+                mode,
             )
         })
 }
@@ -180,14 +199,14 @@ fn equal_field(
     q: V<'_>,
     joined: (Option<&str>, Option<&str>),
     span_marks: bool,
-    unmarked: bool,
+    mode: Comparison,
 ) -> bool {
     let (lv, rv) = joined;
     if k == "value" && (lv.is_some() || rv.is_some()) {
         let x = lv.or_else(|| p.as_str());
         return x.is_some() && x == rv.or_else(|| q.as_str());
     }
-    equal_values(p, q, span_marks, unmarked)
+    equal_values(p, q, span_marks, mode)
 }
 
 /// [`equal_objects`] of two typed nodes, their fields zipped; `None` for two node types.
@@ -196,14 +215,14 @@ fn equal_nodes(
     b: V<'_>,
     joined: (Option<&str>, Option<&str>),
     inner: bool,
-    unmarked: bool,
+    mode: Comparison,
 ) -> Option<bool> {
     let (V::Node(x), V::Node(y)) = (a, b) else {
         return None;
     };
     let fields = result_fields(a);
     if fields.is_some_and(Vec::is_empty) {
-        return equal_plain_nodes(x, y, joined, inner, unmarked);
+        return equal_plain_nodes(x, y, joined, inner, mode);
     }
     let mut same = true;
     let zipped = x.view_zip(y, &mut |k, p, q| {
@@ -214,7 +233,7 @@ fn equal_nodes(
         let q = q.filter(|_| !skipped_in(b, fields, k, inner));
         same = match (p, q) {
             (None, None) => true,
-            (Some(p), Some(q)) => equal_field(k, p, q, joined, inner, unmarked),
+            (Some(p), Some(q)) => equal_field(k, p, q, joined, inner, mode),
             _ => false,
         };
     });
@@ -228,7 +247,7 @@ fn equal_plain_nodes<'a, 'b>(
     y: &'b crate::ast::Node<'b>,
     joined: (Option<&str>, Option<&str>),
     inner: bool,
-    unmarked: bool,
+    mode: Comparison,
 ) -> Option<bool> {
     let mut same = true;
     let zipped = x.view_zip(y, &mut |k, p, q| {
@@ -237,7 +256,7 @@ fn equal_plain_nodes<'a, 'b>(
         }
         same = match (p, q) {
             (None, None) => true,
-            (Some(p), Some(q)) => equal_field(k, p, q, joined, inner, unmarked),
+            (Some(p), Some(q)) => equal_field(k, p, q, joined, inner, mode),
             _ => false,
         };
     });
@@ -251,14 +270,14 @@ fn equal_json_node(
     b: V<'_>,
     joined: (Option<&str>, Option<&str>),
     span_marks: bool,
-    unmarked: bool,
+    mode: Comparison,
 ) -> Option<bool> {
     match (a, b) {
         (V::Json(value), V::Node(node)) => {
-            equal_tree_node(value, node, b, joined, (span_marks, unmarked))
+            equal_tree_node(value, node, b, joined, (span_marks, mode))
         }
         (V::Imp(value), V::Node(node)) => {
-            equal_tree_node(value, node, b, joined, (span_marks, unmarked))
+            equal_tree_node(value, node, b, joined, (span_marks, mode))
         }
         _ => None,
     }
@@ -270,7 +289,7 @@ fn equal_tree_node<'n, J: JsonTree>(
     node: &'n crate::ast::Node<'n>,
     b: V<'_>,
     joined: (Option<&str>, Option<&str>),
-    (span_marks, unmarked): (bool, bool),
+    (span_marks, mode): (bool, Comparison),
 ) -> Option<bool> {
     let map = value.entries()?;
     let a = value.view();
@@ -278,7 +297,7 @@ fn equal_tree_node<'n, J: JsonTree>(
     if value.field("type").and_then(J::string) != Some(name) {
         return None;
     }
-    let inner = inner_marks(a, b, name == "table", span_marks, unmarked);
+    let inner = inner_marks(a, b, name == "table", span_marks, mode);
     let fields = results(node.kind());
     let mut left = map.filter(|(k, _)| !skipped_in(a, fields, k, inner));
     let mut same = true;
@@ -287,7 +306,7 @@ fn equal_tree_node<'n, J: JsonTree>(
             return;
         }
         same = match left.next() {
-            Some((kl, p)) => kl == kr && equal_field(kl, p.view(), q, joined, inner, unmarked),
+            Some((kl, p)) => kl == kr && equal_field(kl, p.view(), q, joined, inner, mode),
             None => false,
         };
     });
@@ -300,9 +319,9 @@ fn equal_objects(
     b: V<'_>,
     rv: Option<&str>,
     span_marks: bool,
-    unmarked: bool,
+    mode: Comparison,
 ) -> bool {
-    equal_fields_of(a, lv, b, rv, span_marks, unmarked) || unset_alt_equal(a, b)
+    equal_fields_of(a, lv, b, rv, span_marks, mode) || unset_alt_equal(a, b)
 }
 
 /// C2-W-011: an image with no `alt`, decorative or unknown, is written `![](URL)` and reads back with the empty
@@ -343,18 +362,18 @@ fn equal_fields_of(
     b: V<'_>,
     rv: Option<&str>,
     span_marks: bool,
-    unmarked: bool,
+    mode: Comparison,
 ) -> bool {
     if !(a.is_object() && b.is_object()) {
-        return lv.is_none() && rv.is_none() && equal_values(a, b, span_marks, unmarked);
+        return lv.is_none() && rv.is_none() && equal_values(a, b, span_marks, mode);
     }
     if let (V::Json(_) | V::Imp(_), V::Node(_)) = (a, b)
-        && let Some(same) = equal_json_node(a, b, (lv, rv), span_marks, unmarked)
+        && let Some(same) = equal_json_node(a, b, (lv, rv), span_marks, mode)
     {
         return same;
     }
-    let inner = inner_marks(a, b, kind(a) == NodeKind::Table, span_marks, unmarked);
-    if let Some(same) = equal_nodes(a, b, (lv, rv), inner, unmarked) {
+    let inner = inner_marks(a, b, kind(a) == NodeKind::Table, span_marks, mode);
+    if let Some(same) = equal_nodes(a, b, (lv, rv), inner, mode) {
         return same;
     }
     let l = Compared::of(a, inner);
@@ -370,46 +389,42 @@ fn equal_fields_of(
             return;
         };
         at += 1;
-        same = kl == kr && equal_field(kl, p, q, (lv, rv), inner, unmarked);
+        same = kl == kr && equal_field(kl, p, q, (lv, rv), inner, mode);
     });
     same && at == l.len
 }
 
 /// The typed pairs a parsed tree is made of, sent where [`equal_values`] dispatches them; `None` for any other pair.
-fn equal_typed(a: V<'_>, b: V<'_>, span_marks: bool, unmarked: bool) -> Option<bool> {
+fn equal_typed(a: V<'_>, b: V<'_>, span_marks: bool, mode: Comparison) -> Option<bool> {
     Some(match (a, b) {
-        (V::Node(_), V::Node(_)) => equal_objects(a, None, b, None, span_marks, unmarked),
-        (V::Nodes(x), V::Nodes(y)) => {
-            equal_arrays(Arr::Nodes(x), Arr::Nodes(y), span_marks, unmarked)
-        }
+        (V::Node(_), V::Node(_)) => equal_objects(a, None, b, None, span_marks, mode),
+        (V::Nodes(x), V::Nodes(y)) => equal_arrays(Arr::Nodes(x), Arr::Nodes(y), span_marks, mode),
         (V::Str(x), V::Str(y)) => x == y,
         (V::Bool(x), V::Bool(y)) => x == y,
         _ => return None,
     })
 }
 
-fn equal_values(a: V<'_>, b: V<'_>, span_marks: bool, unmarked: bool) -> bool {
-    if let Some(same) = equal_typed(a, b, span_marks, unmarked) {
+fn equal_values(a: V<'_>, b: V<'_>, span_marks: bool, mode: Comparison) -> bool {
+    if let Some(same) = equal_typed(a, b, span_marks, mode) {
         return same;
     }
     // The JSON side of an imported tree, read without the view's dispatch.
     let json = match a {
-        V::Json(p) => equal_tree_value(p, b, span_marks, unmarked),
-        V::Imp(p) => equal_tree_value(p, b, span_marks, unmarked),
+        V::Json(p) => equal_tree_value(p, b, span_marks, mode),
+        V::Imp(p) => equal_tree_value(p, b, span_marks, mode),
         _ => None,
     };
     if let Some(same) = json {
         return same;
     }
     match (a.as_array(), b.as_array()) {
-        (Some(x), Some(y)) => return equal_arrays(x, y, span_marks, unmarked),
+        (Some(x), Some(y)) => return equal_arrays(x, y, span_marks, mode),
         (Some(_), None) | (None, Some(_)) => return false,
         (None, None) => {}
     }
     if a.is_object() || b.is_object() {
-        return a.is_object()
-            && b.is_object()
-            && equal_objects(a, None, b, None, span_marks, unmarked);
+        return a.is_object() && b.is_object() && equal_objects(a, None, b, None, span_marks, mode);
     }
     equal_scalars(a, b)
 }
@@ -419,7 +434,7 @@ fn equal_tree_value<J: JsonTree>(
     p: &J,
     b: V<'_>,
     span_marks: bool,
-    unmarked: bool,
+    mode: Comparison,
 ) -> Option<bool> {
     if let Some(x) = p.string() {
         return Some(b.as_str() == Some(x));
@@ -430,26 +445,31 @@ fn equal_tree_value<J: JsonTree>(
     if let Some(x) = p.items() {
         return Some(
             b.as_array()
-                .is_some_and(|y| equal_arrays(J::arr(x), y, span_marks, unmarked)),
+                .is_some_and(|y| equal_arrays(J::arr(x), y, span_marks, mode)),
         );
     }
     if p.entries().is_some() && matches!(b, V::Node(_)) {
-        return equal_json_node(p.view(), b, (None, None), span_marks, unmarked);
+        return equal_json_node(p.view(), b, (None, None), span_marks, mode);
     }
     None
 }
 
 /// C2-A-161 on two node lists, as the children of two paragraphs compare.
 pub fn lists_equal(a: Arr<'_>, b: Arr<'_>) -> bool {
-    equal_arrays(a, b, false, false)
+    equal_arrays(a, b, false, Comparison::Tree)
 }
 
 /// C2-A-161: whether two trees are the same document.
 pub fn trees_equal<'a, 'b>(a: impl Into<V<'a>>, b: impl Into<V<'b>>) -> bool {
-    equal_values(a.into(), b.into(), false, false)
+    equal_values(a.into(), b.into(), false, Comparison::Tree)
 }
 
 /// [`trees_equal`] where no table cell of the JSON side of `a` holds a span mark.
 pub fn unmarked_trees_equal<'a, 'b>(a: impl Into<V<'a>>, b: impl Into<V<'b>>) -> bool {
-    equal_values(a.into(), b.into(), false, true)
+    equal_values(a.into(), b.into(), false, Comparison::Unmarked)
+}
+
+/// Stage B verification after a small caps loss, without weakening tree equivalence.
+pub(in crate::write) fn written_equal(expected: V<'_>, parsed: V<'_>) -> bool {
+    equal_values(expected, parsed, false, Comparison::Written)
 }

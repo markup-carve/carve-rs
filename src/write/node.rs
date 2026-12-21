@@ -439,8 +439,8 @@ pub fn skipped_in(node: V<'_>, fields: Option<&Fields>, name: &str, span_marks: 
 
 #[path = "node_equal.rs"]
 mod equal;
-pub(super) use equal::joinable_texts;
 pub use equal::{equal_scalars, lists_equal, trees_equal, unmarked_trees_equal};
+pub(super) use equal::{joinable_texts, written_equal};
 
 /// Whether [`without_standard_data`] changes `n`: an object below it holds a `data` object that is empty or
 /// holds a standard namespace.
