@@ -79,13 +79,17 @@ impl<'r, 'a, C: Copy> Slots<'r, 'a, C> {
 
 #[derive(Default)]
 struct SlotsMut<'r, 'a> {
+    clear: bool,
     pending: Vec<&'r mut [Node<'a>]>,
 }
 
 impl<'r, 'a> SlotsMut<'r, 'a> {
     fn schedule(&mut self, n: &'r mut Node<'a>) {
-        let rendered = matches!(n, Node::BlockExtension(_) | Node::InlineExtension(_))
-            && !view::rendered_slots(n).is_empty();
+        // The clear pass must also erase results copied into inactive slots.
+        // Applying computed results still uses the selected view.
+        let rendered = self.clear
+            || (matches!(n, Node::BlockExtension(_) | Node::InlineExtension(_))
+                && !view::rendered_slots(n).is_empty());
         let slots = match n {
             Node::BlockExtension(e) => {
                 self.pending.push(&mut *e.children);
@@ -117,8 +121,15 @@ impl<'r, 'a> SlotsMut<'r, 'a> {
 
 /// Apply results to structural children first, then rendered extension slots.
 /// The generated slot visitor lends each disjoint field for the walk's lifetime.
-pub(super) fn visit_mut<'a>(nodes: &mut [Node<'a>], mut visit: impl FnMut(&mut Node<'a>) -> bool) {
-    let mut walk = SlotsMut::default();
+pub(super) fn visit_mut<'a>(
+    nodes: &mut [Node<'a>],
+    clear: bool,
+    mut visit: impl FnMut(&mut Node<'a>) -> bool,
+) {
+    let mut walk = SlotsMut {
+        clear,
+        ..SlotsMut::default()
+    };
     let mut rest = nodes;
     loop {
         while let Some((n, tail)) = rest.split_first_mut() {

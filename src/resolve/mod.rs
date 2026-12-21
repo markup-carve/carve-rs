@@ -70,7 +70,7 @@ pub fn resolve<'a>(doc: &mut Document<'a>, opts: &RenderOptions, arena: &'a Aren
 pub fn clear_results(doc: &mut Document<'_>) {
     let _view = view::scope();
     doc.stages = None;
-    walk::visit_mut(doc.children, |node| {
+    walk::visit_mut(doc.children, true, |node| {
         clear_inline_result(node);
         clear_block_result(node);
         true
@@ -183,7 +183,7 @@ pub(crate) fn resolve_files<'a>(
             .unwrap_or(0)
             .saturating_mul(crate::tables::DERIVED_TEXT_FACTOR),
     );
-    walk::visit_mut(doc.children, |node| {
+    walk::visit_mut(doc.children, false, |node| {
         apply(node, &results, &mut abbreviation_remaining)
     });
     doc.stages = Some(&STAGES);
