@@ -38,3 +38,17 @@ fn a_nested_run_keeps_each_independent_loss() -> Result<(), Error> {
     );
     Ok(())
 }
+
+#[test]
+fn an_independent_direction_field_still_loses_its_spelling() -> Result<(), Error> {
+    let nodes = r#"{"type":"text","value":"a","dir":"rtl"},{"type":"small_caps","children":[{"type":"text","value":"c"},{"type":"code","value":"x"}]}"#;
+    let (_, paths) = losses(nodes)?;
+    assert_eq!(
+        paths,
+        [
+            "structure-unspellable /children/0/children/0",
+            "structure-unspellable /children/0/children/1",
+        ]
+    );
+    Ok(())
+}

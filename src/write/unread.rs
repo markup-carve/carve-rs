@@ -68,9 +68,7 @@ fn unread_node<'t>(w: &Writer<'_>, expected: V<'t>, actual: V<'_>) -> V<'t> {
 /// C2-A-040 and C2-A-175: text beside a flattened wrapper can read back
 /// as the start of a longer run. The wrapper is the missing node.
 fn joined_prefix(child: V<'_>, read: V<'_>) -> bool {
-    kind(child) == NodeKind::Text
-        && kind(read) == NodeKind::Text
-        && child.get("attrs").is_none()
+    node::joinable_texts(child, read)
         && text(read).len() > text(child).len()
         && text(read).starts_with(text(child))
 }

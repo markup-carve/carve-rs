@@ -77,7 +77,7 @@ struct Item<'t> {
 }
 
 /// Two text nodes whose other fields agree; only such runs join, so a field that differs is compared.
-fn joinable_texts(last: V<'_>, next: V<'_>) -> bool {
+pub(in crate::write) fn joinable_texts(last: V<'_>, next: V<'_>) -> bool {
     if kind(last) != NodeKind::Text || kind(next) != NodeKind::Text {
         return false;
     }
