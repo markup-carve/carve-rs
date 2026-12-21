@@ -208,7 +208,7 @@ fn tables(source: &str) -> Vec<(usize, TableData)> {
     if !source.contains('|') {
         return Vec::new();
     }
-    crate::block::scan(&crate::source::Source::new(source))
+    crate::block::scan(&crate::source::Source::original_text(source))
         .events
         .into_iter()
         .filter_map(|event| {
