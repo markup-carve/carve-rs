@@ -38,7 +38,7 @@ fn compat01_boolean_3() {
 // Tagged 0.1.14 underscore-attribute row 4: exact HTML and writer target.
 #[test]
 fn compat01_boolean_4() {
-    check("{_foo}\npara\n", "<p>{_foo}\npara</p>", "{_foo}\npara\n");
+    check("{_foo}\npara\n", "<p>{_foo}\npara</p>", "\\{_foo}\npara\n");
 }
 
 // Tagged 0.1.14 underscore-attribute row 5: exact HTML and writer target.

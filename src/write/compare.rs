@@ -39,25 +39,14 @@ impl<'s> GroupReads<'s> {
         source: String,
         group: Arr<'_>,
         first: bool,
-        visit: impl for<'a> FnOnce(&str, V<'a>, &'a crate::Arena),
+        visit: impl for<'a> FnOnce(&str, V<'a>),
     ) {
-        let round = self.round();
-        let (source, tree) = if let Some(read) = self.reads.get(&source) {
-            read
-        } else if !super::stage_b::may_parse(w, group, first) {
-            return;
-        } else if round.keeps(&source) {
-            round.parse(w, source)
-        } else {
-            let paths = crate::Arena::new();
-            let chunk = Chunk::new(source);
-            return visit(chunk.text(), chunk.parse(w), &paths);
-        };
-        visit(
-            source,
-            tree,
-            self.reads.lint_paths.get_or_init(crate::Arena::new),
-        );
+        if let Some((source, tree)) = self.reads.get(&source) {
+            visit(source, tree);
+        } else if super::stage_b::may_parse(w, group, first) {
+            self.round()
+                .read(w, source, |_, text, tree| visit(text, tree));
+        }
     }
 
     /// `then` of the parse of `text`, read through the kept parses and counted as a parse.
@@ -74,7 +63,6 @@ impl<'s> GroupReads<'s> {
 /// The parses of the rounds by their text: a write the rounds try again reads as before.
 #[derive(Default)]
 pub(super) struct Reads<'k> {
-    lint_paths: std::cell::OnceCell<crate::Arena>,
     /// Searched in order while short; the map holds them all once it is not.
     list: std::cell::RefCell<Vec<(&'k str, V<'k>)>>,
     parsed: std::cell::RefCell<std::collections::HashMap<&'k str, V<'k>>>,

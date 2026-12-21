@@ -216,9 +216,7 @@ pub(super) fn json_has_mark_text(value: &serde_json::Value) -> bool {
 }
 
 pub(super) fn asked<'t>(w: &Writer<'t>, group: Arr<'t>) -> Vec<(N<'t>, usize)> {
-    let mut marks = requests(w, group, false);
-    marks.select(w, 1);
-    marks.asked
+    requests(w, group, false).select(w, 1)
 }
 
 #[derive(Default)]

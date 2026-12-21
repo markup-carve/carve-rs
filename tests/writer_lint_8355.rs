@@ -88,3 +88,28 @@ fn escaping_a_delimiter_can_expose_an_attribute_line() {
     );
     check("<a> <b>\n{#z}{._x_}", "\\<a> <b>\n{#z}{.\\_x_}\n");
 }
+
+#[test]
+fn retrying_a_large_suffix_keeps_each_successful_tag() {
+    let tail = format!(" {{k=\"<i>\"}} {}\n", "<b>".repeat(32_768));
+    let input = format!("<a><a>{tail}");
+    let expected = format!("\\<a>\\<a>{tail}");
+    let carve = Carve::new();
+    let options = FormatOptions::default();
+    assert_eq!(carve.format(&input, &options).expect("format"), expected);
+    assert_eq!(carve.format(&expected, &options).expect("again"), expected);
+}
+
+#[test]
+fn newly_exposed_markers_share_their_round_with_other_chains() {
+    check(
+        "<a><b><c>\n{#z}{k=(*3}\n[y](u) *3\n[y](u) *3\n",
+        "\\<a>\\<b><c>\n{#z}{k=(\\*3}\n[y](u) \\*3\n[y](u) \\*3\n",
+    );
+}
+
+#[test]
+fn joined_cells_use_the_physical_mark_offset() {
+    check("| \\<u> | x |\n+ a | |\n", "| \\<u> | x |\n+ a | |\n");
+    check("| <u> |\n+ a |\n", "| <u> |\n+ a |\n");
+}

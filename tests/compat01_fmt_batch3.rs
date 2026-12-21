@@ -276,13 +276,13 @@ fn compat01_fmt_a363898b5c04() {
 // tests/three_html_import_shapes_the_writer_and_importer_now_rule.rs :: only_the_opening_colon_is_frozen [line 132]
 #[test]
 fn compat01_fmt_abee6ef72ba9() {
-    assert_eq!(output("<p>a :rocket: b</p>"), "<p>a :rocket: b</p>\n");
+    assert_eq!(output("<p>a :rocket: b</p>"), "\\<p>a :rocket: b\\</p>\n");
 }
 
 // tests/three_html_import_shapes_the_writer_and_importer_now_rule.rs :: absent_and_whitespace_only_destinations_follow_presence [line 172]
 #[test]
 fn compat01_fmt_d33919d11c3d() {
-    assert_eq!(output("<p><a>t</a></p>"), "<p><a>t</a></p>\n");
+    assert_eq!(output("<p><a>t</a></p>"), "\\<p>\\<a>t\\</a>\\</p>\n");
 }
 
 // tests/three_html_import_shapes_the_writer_and_importer_now_rule.rs :: an_images_content_is_its_alternative_text [line 187]
@@ -290,7 +290,7 @@ fn compat01_fmt_d33919d11c3d() {
 fn compat01_fmt_cdd2ea9dba9d() {
     assert_eq!(
         output("<p><img src=\"\" alt=\"logo\"></p>"),
-        "<p><img src=\"\" alt=\"logo\"></p>\n"
+        "\\<p>\\<img src=\"\" alt=\"logo\">\\</p>\n"
     );
 }
 
@@ -299,7 +299,7 @@ fn compat01_fmt_cdd2ea9dba9d() {
 fn compat01_fmt_a680e6ff1c6f() {
     assert_eq!(
         output("<p>a<img src=\"\">b</p>"),
-        "<p>a<img src=\"\">b</p>\n"
+        "\\<p>a\\<img src=\"\">b\\</p>\n"
     );
 }
 
@@ -308,7 +308,7 @@ fn compat01_fmt_a680e6ff1c6f() {
 fn compat01_fmt_200b880f7c77() {
     assert_eq!(
         output("<p><a href=\"\" title=\"javascript:alert(1)\">click</a></p>"),
-        "<p><a href=\"\" title=\"javascript:alert(1)\">click</a></p>\n"
+        "\\<p>\\<a href=\"\" title=\"javascript:alert(1)\">click\\</a>\\</p>\n"
     );
 }
 

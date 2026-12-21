@@ -13,8 +13,10 @@ fn field<'a>(value: V<'a>, path: &str) -> V<'a> {
     value.field(path)
 }
 
-pub(super) struct Item<'a> {
-    pub(super) node: V<'a>,
+pub(super) type Item<'a> = ScopedItem<'a, 'a>;
+
+pub(super) struct ScopedItem<'t, 'a> {
+    pub(super) node: V<'t>,
     /// The node's start and end offsets.
     pub(super) bounds: Option<(usize, usize)>,
     pub(super) path: OnceCell<String>,
@@ -22,7 +24,7 @@ pub(super) struct Item<'a> {
     pub(super) parents: Option<&'a Parent<'a>>,
 }
 
-impl Item<'_> {
+impl ScopedItem<'_, '_> {
     fn path(&self) -> &str {
         self.path.get_or_init(|| path_text(self.path_node))
     }

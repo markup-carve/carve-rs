@@ -752,7 +752,7 @@ pub(crate) fn locate_wraps(
         .collect()
 }
 
-fn wrap_content(src: &str, pieces: &[(usize, usize)]) -> (String, Vec<usize>) {
+pub(super) fn wrap_content(src: &str, pieces: &[(usize, usize)]) -> (String, Vec<usize>) {
     let mut content = String::new();
     let mut starts = Vec::with_capacity(pieces.len());
     for (k, &(a, b)) in pieces.iter().enumerate() {
@@ -765,7 +765,7 @@ fn wrap_content(src: &str, pieces: &[(usize, usize)]) -> (String, Vec<usize>) {
     (content, starts)
 }
 
-fn child_ranges(
+pub(super) fn child_ranges(
     content: &str,
     starts: &[usize],
     pieces: &[(usize, usize)],

@@ -21,6 +21,8 @@ struct Places<'t> {
     supplied: Vec<(N<'t>, usize)>,
     written: Vec<Option<usize>>,
     title_marks: Vec<usize>,
+    tables: std::cell::OnceCell<crate::api::layout::ScannedTables>,
+    joined: crate::hash::AddrMap<usize, Vec<usize>>,
 }
 
 impl<'t> Places<'t> {
@@ -53,12 +55,17 @@ impl<'t> Places<'t> {
                         .filter(|&(_, b)| mark(b))
                         .map(|(i, _)| Some(start + i)),
                 );
+            } else if let Some(marks) = self.joined.remove(&id(node)) {
+                self.written.extend(marks.into_iter().map(Some));
             } else {
-                // A joined cell has no position. A shortcut label also spells its key.
+                // A shortcut label also spells its key.
                 self.written
                     .extend(text(node).bytes().filter(|&b| mark(b)).map(|_| None));
             }
             return;
+        }
+        if kind(node) == NodeKind::Table {
+            self.table(node, source);
         }
         // C2-B-120: the fence title is quoted plain text. Only the
         // readback knows whether it has a position the lint scan can use.
@@ -86,6 +93,53 @@ impl<'t> Places<'t> {
         });
     }
 
+    // C2-A-158 omits positions for the text merged across cell pieces.
+    // Reuse the layout walk's physical fragments and child boundaries.
+    fn table(&mut self, table: N<'_>, source: &str) {
+        use crate::api::layout::{ScannedTables, group_rows};
+        let Some((start, end)) = span(table) else {
+            return;
+        };
+        let rows = || {
+            children(table)
+                .iter()
+                .flat_map(children)
+                .filter(|n| kind(*n) == NodeKind::TableRow)
+        };
+        if rows().all(|row| children(row).iter().all(|cell| span(cell).is_some())) {
+            return;
+        }
+        let tables = self.tables.get_or_init(|| ScannedTables::new(source));
+        let Some(found) = tables.find(start, end) else {
+            return;
+        };
+        let mut data = std::borrow::Cow::Borrowed(found);
+        if crate::tree::table::has_marks(&data.rows) {
+            crate::tree::table::join_span_pieces(
+                &mut data.to_mut().rows,
+                &group_rows(children(table)),
+            );
+        }
+        for (row, raw) in rows().zip(&data.rows) {
+            for (cell, origin) in children(row).iter().zip(&raw.cells) {
+                if origin.joined {
+                    let pieces: Vec<_> = origin
+                        .pieces
+                        .iter()
+                        .filter_map(|p| {
+                            let raw = source.get(p.start..p.end)?;
+                            let left = raw.trim_start_matches([' ', '\t']);
+                            let start = p.end - left.len();
+                            let len = left.trim_end_matches([' ', '\t']).len();
+                            (len > 0).then_some((start, start + len))
+                        })
+                        .collect();
+                    self.joined.extend(joined_marks(source, &pieces, cell));
+                }
+            }
+        }
+    }
+
     fn requests(
         self,
         source: &str,
@@ -106,6 +160,41 @@ impl<'t> Places<'t> {
     }
 }
 
+fn joined_marks(source: &str, pieces: &[(usize, usize)], cell: N<'_>) -> Vec<(usize, Vec<usize>)> {
+    let Some(para) = children(cell).single() else {
+        return Vec::new();
+    };
+    let kids: Vec<_> = children(para).iter().collect();
+    let (content, starts) = super::facts::wrap_content(source, pieces);
+    let ranges = super::facts::child_ranges(&content, &starts, pieces, &kids);
+    let mut out = Vec::new();
+    for (node, range) in kids.into_iter().zip(ranges) {
+        let Some((a, b)) = range else { continue };
+        if kind(node) != NodeKind::Text || span(node).is_some() {
+            continue;
+        }
+        let Some(raw) = content.get(a..b) else {
+            continue;
+        };
+        let marks = raw
+            .bytes()
+            .enumerate()
+            .filter(|&(_, b)| mark(b))
+            .map(|(offset, _)| {
+                let at = a + offset;
+                let index = starts
+                    .partition_point(|&start| start <= at)
+                    .checked_sub(1)?;
+                Some(pieces.get(index)?.0 + (at - starts.get(index)?))
+            })
+            .collect::<Option<Vec<_>>>();
+        if let Some(marks) = marks {
+            out.push((id(node), marks));
+        }
+    }
+    out
+}
+
 fn requests<'t>(
     w: &mut Writer<'t>,
     group: Arr<'t>,
@@ -116,14 +205,14 @@ fn requests<'t>(
     let mut requests = pairs::requests(w, group, batch);
     if requests.possible {
         let source = group_source(w, first);
-        reads.lint_tree(w, source, group, first, |source, parsed, arena| {
+        reads.lint_tree(w, source, group, first, |source, parsed| {
             let mut places = Places::default();
             for n in children(parsed) {
                 places.written(n, source, false);
             }
             let writable = places.written.iter().flatten().copied().collect();
             let mut offsets =
-                crate::lint::data_rules::writer::marks(source, parsed, arena, &writable, batch);
+                crate::lint::data_rules::writer::marks(source, parsed, &writable, batch);
             offsets.extend(places.title_marks.drain(..).map(|at| (at, 1)));
             if !offsets.is_empty() {
                 for n in group {
@@ -136,58 +225,70 @@ fn requests<'t>(
     requests
 }
 
-impl pairs::Requests<'_> {
-    pub(super) fn select(&mut self, w: &Writer<'_>, limit: usize) -> usize {
-        let mut depth = 1;
-        for &(round, place) in &self.later {
-            if round <= limit {
-                depth = depth.max(round);
-                self.asked.push(place);
+impl<'t> pairs::Requests<'t> {
+    pub(super) fn select(&mut self, w: &Writer<'_>, limit: usize) -> Vec<(N<'t>, usize)> {
+        let mut asked = if self.later.is_empty() {
+            std::mem::take(&mut self.asked)
+        } else {
+            self.asked.clone()
+        };
+        asked.extend(
+            self.later
+                .iter()
+                .filter_map(|&(round, place)| (round <= limit).then_some(place)),
+        );
+        asked.retain(|(node, at)| w.escapes_of(node).binary_search(at).is_err());
+        asked.sort_unstable_by_key(|(node, at)| (id(node), *at));
+        asked.dedup_by_key(|(node, at)| (id(*node), *at));
+        asked
+    }
+
+    // A speculative batch can reach a mark that changes the readback. Bisect
+    // that same ordered set of requests without spending a fresh lint round
+    // on every rejected probe. Only successful prefixes change the spelling.
+    fn apply_prefix(
+        &mut self,
+        w: &mut Writer<'t>,
+        group: Arr<'t>,
+        first: bool,
+        reads: GroupReads<'_>,
+    ) -> bool {
+        let mut accepted = 0;
+        let mut trial = self.later.iter().map(|&(n, _)| n).max().unwrap_or(1);
+        let mut rejected = trial + 1;
+        while accepted + 1 < rejected {
+            let asked = self.select(w, trial);
+            if asked.is_empty() {
+                return accepted != 0;
             }
+            let saved = SavedGroup::new(w, group);
+            let losses = w.sp.losses.len();
+            pairs::apply(w, &asked);
+            let source = written_text(w, group, first);
+            if !stage_b::may_parse(w, group, first) {
+                saved.restore(w, w.sp.losses.len(), group);
+                return false;
+            }
+            if reads.read(w, source, |w, parsed| reads_as(w, group, parsed)) {
+                accepted = trial;
+            } else {
+                saved.restore(w, losses, group);
+                rejected = trial;
+            }
+            trial = usize::midpoint(accepted, rejected);
         }
-        self.asked
-            .retain(|(node, at)| w.escapes_of(node).binary_search(at).is_err());
-        self.asked
-            .sort_unstable_by_key(|(node, at)| (id(node), *at));
-        self.asked.dedup_by_key(|(node, at)| (id(*node), *at));
-        depth
+        accepted != 0
     }
 }
 
 pub(super) fn finish<'t>(w: &mut Writer<'t>, group: Arr<'t>, first: bool, reads: GroupReads<'_>) {
     let first = first && !w.blank_first;
-    // Carry the failed upper bound across successful retries. Repeating
-    // the whole suffix after each prefix would exhaust the round budget.
-    let mut failed: Option<usize> = None;
     for round in 0..16 {
         #[cfg(test)]
         super::PAIR_SCANS.with(|count| count.set(count.get() + 1));
-        let limit = failed.map_or(usize::MAX, |depth| depth / 2);
-        let mut marks = requests(w, group, first, reads, round > 0 && limit > 1);
-        let depth = marks.select(w, limit);
-        if marks.asked.is_empty() {
+        if !requests(w, group, first, reads, round > 0).apply_prefix(w, group, first, reads) {
             return;
         }
-        let saved = SavedGroup::new(w, group);
-        let losses = w.sp.losses.len();
-        pairs::apply(w, &marks.asked);
-        let source = written_text(w, group, first);
-        if !stage_b::may_parse(w, group, first) {
-            saved.restore(w, w.sp.losses.len(), group);
-            return;
-        }
-        if reads.read(w, source, |w, parsed| reads_as(w, group, parsed)) {
-            failed = failed
-                .and_then(|end| end.checked_sub(depth))
-                .filter(|&n| n > 1);
-            continue;
-        }
-        saved.restore(w, losses, group);
-        if depth == 1 {
-            return;
-        }
-        // A later failure must not discard an earlier successful round.
-        failed = Some(depth);
     }
 }
 

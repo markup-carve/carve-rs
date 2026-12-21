@@ -9,12 +9,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 fn writer_cache() -> Cache {
-    let rules = compiled()
-        .rules
-        .iter()
-        .enumerate()
-        .filter(|(_, rule)| crate::pair_marks::TEXT_START_RULES.contains(&rule.id));
-    Cache::new(rules.map(|(at, _)| at).collect())
+    Cache::new(crate::pair_marks::TEXT_START_RULES.to_vec())
 }
 
 thread_local! {
@@ -22,20 +17,20 @@ thread_local! {
 }
 
 /// Only text runs, never the formed spans of emphasis-marker-before-attributes case two.
-pub(crate) fn marks<'t>(
+pub(crate) fn marks(
     source: &str,
-    tree: V<'t>,
-    arena: &'t crate::Arena,
+    tree: V<'_>,
     writable: &HashSet<usize>,
     batch: bool,
 ) -> HashMap<usize, usize> {
+    let arena = crate::Arena::new();
     let parsed = Source::original_text(source);
     let Walk {
         ranges,
         holders,
         values,
         ..
-    } = Walk::new(tree, arena, source);
+    } = Walk::for_writer(tree, &arena, source);
     let mut positions = Ranges {
         all: ranges,
         holders,
@@ -92,6 +87,7 @@ fn collect(
         if out.iter().any(|d| d.code == "unclosed-inline-emphasis") {
             chains.delimiters(records, model, nodes);
         }
+        chains.attribute_lines(records, model, nodes);
     }
     marks
 }
@@ -144,6 +140,77 @@ impl Chains<'_> {
                 end += tag.end();
             }
         }
+    }
+
+    // Masking punctuation inside an attribute value can turn an otherwise
+    // valid attribute line into a block-marker warning in the following
+    // round. Include that request before trying a longer prefix.
+    fn attribute_lines(
+        &mut self,
+        records: &Records<'_>,
+        model: &[lines::Line],
+        nodes: &TreeNodes<'_, '_>,
+    ) {
+        if !records.source.contains('{') {
+            return;
+        }
+        let mut rounds = HashMap::new();
+        let mut projected = Vec::new();
+        for (index, (line, record)) in model.iter().zip(&records.lines).enumerate() {
+            let text = record.text;
+            let escaped = self
+                .attribute_escape(text, line.start)
+                .map(|(round, value)| {
+                    rounds.insert(index, round);
+                    value
+                });
+            projected.push(lines::Line {
+                text: line.text.clone(),
+                escaped: escaped.or_else(|| line.escaped.clone()),
+                start: line.start,
+                content: line.content,
+            });
+        }
+        if rounds.is_empty() {
+            return;
+        }
+        let shadow = Records::new(
+            records.source,
+            records.positions(),
+            records.ranges,
+            records.holders,
+            nodes,
+            &projected,
+            TreeFacts::default(),
+            Vec::new(),
+        );
+        let mut possible = Vec::new();
+        WRITER.with_borrow_mut(|cache| run_lines(&shadow, cache, &mut possible));
+        for d in possible.iter().filter(|d| d.code == "block-marker-as-text") {
+            let Some(pos) = d.pos else { continue };
+            let at = pos.start_offset as usize;
+            if let Some(&round) = rounds.get(&records.positions().line_of(at))
+                && self.writable.contains(&at)
+            {
+                self.marks.entry(at).or_insert(round + 1);
+            }
+        }
+    }
+
+    fn attribute_escape(&self, text: &str, start: usize) -> Option<(usize, String)> {
+        let from = text.find('{')?;
+        if !self.writable.contains(&(start + from)) || !lines::valid_attribute_line(&text[from..]) {
+            return None;
+        }
+        let (round, at) = text
+            .bytes()
+            .enumerate()
+            .skip(from + 1)
+            .filter_map(|(i, _)| Some((*self.marks.get(&(start + i))?, i)))
+            .min()?;
+        let mut value = text.to_owned();
+        value.replace_range(at..=at, "\\\0");
+        Some((round, value))
     }
 
     // Only the last delimiter in a raw text run can be unclosed. Ask the

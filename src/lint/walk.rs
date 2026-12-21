@@ -4,7 +4,7 @@
 //! The walk keeps the stack order the range, node-rule and control walks used (a node, then its
 //! children last first), so their records keep their order.
 
-use super::nodes::{self, Item};
+use super::nodes::{self, ScopedItem as Item};
 use super::{Holder, LazyPath, Range};
 use crate::Arena;
 use crate::view::V;
@@ -60,15 +60,15 @@ pub(super) fn path_text(path: Option<&PathNode<'_>>) -> String {
     text
 }
 
-pub(super) struct Walk<'a> {
+pub(super) struct Walk<'t, 'a> {
     pub(super) ranges: Vec<Range<'a>>,
-    pub(super) items: Vec<Item<'a>>,
+    pub(super) items: Vec<Item<'t, 'a>>,
     /// The line comments, the candidates for lint controls.
-    pub(super) comments: Vec<V<'a>>,
+    pub(super) comments: Vec<V<'t>>,
     /// The nodes that hold `children`, which the ranges point into.
     pub(super) holders: Vec<Holder>,
     /// The node of each range, for the `node` field of the data rules.
-    pub(super) values: Vec<V<'a>>,
+    pub(super) values: Vec<V<'t>>,
 }
 
 /// What the node rules carry down; `None` below `data`, `props`, `pos` and `segments`.
@@ -77,8 +77,8 @@ struct Rules<'a> {
     parents: Option<&'a nodes::Parent<'a>>,
 }
 
-struct Entry<'a> {
-    value: V<'a>,
+struct Entry<'t, 'a> {
+    value: V<'t>,
     path: Option<&'a PathNode<'a>>,
     rules: Option<Rules<'a>>,
     place: Place,
@@ -95,18 +95,18 @@ struct Place {
     children: bool,
 }
 
-struct Visit<'a, 's> {
+struct Visit<'t, 'a, 's> {
     arena: &'a Arena,
     source: &'s str,
     full: bool,
-    walk: Walk<'a>,
-    pending: Vec<Entry<'a>>,
+    walk: Walk<'t, 'a>,
+    pending: Vec<Entry<'t, 'a>>,
     /// Per `children` list: the item index and range of the item recorded last. Items are met last
     /// to first.
     lists: Vec<Option<(u32, u32)>>,
 }
 
-impl<'a> Walk<'a> {
+impl<'t: 'a, 'a> Walk<'t, 'a> {
     pub(super) const fn empty() -> Self {
         Self {
             ranges: Vec::new(),
@@ -118,16 +118,21 @@ impl<'a> Walk<'a> {
     }
 
     /// Every record of `tree`.
-    pub(super) fn new(tree: V<'a>, arena: &'a Arena, source: &str) -> Self {
-        Self::run(tree, arena, source, true)
+    pub(super) fn new(tree: V<'t>, arena: &'a Arena, source: &str) -> Self {
+        Self::run(tree, arena, source, true, true)
+    }
+
+    /// Keep the group tree cached, but release all scratch paths after one walk.
+    pub(super) fn for_writer(tree: V<'t>, arena: &'a Arena, source: &str) -> Self {
+        Self::run(tree, arena, source, true, false)
     }
 
     /// Only the node-rule items of `tree`, for the alternate heading-id tree.
-    pub(super) fn items(tree: V<'a>, arena: &'a Arena) -> Vec<Item<'a>> {
-        Self::run(tree, arena, "", false).items
+    pub(super) fn items(tree: V<'t>, arena: &'a Arena) -> Vec<Item<'t, 'a>> {
+        Self::run(tree, arena, "", false, true).items
     }
 
-    fn run(tree: V<'a>, arena: &'a Arena, source: &str, full: bool) -> Self {
+    fn run(tree: V<'t>, arena: &'a Arena, source: &str, full: bool, items: bool) -> Self {
         let mut visit = Visit {
             arena,
             source,
@@ -136,7 +141,7 @@ impl<'a> Walk<'a> {
             pending: vec![Entry {
                 value: tree,
                 path: None,
-                rules: Some(Rules { parents: None }),
+                rules: items.then_some(Rules { parents: None }),
                 place: Place::default(),
             }],
             lists: Vec::new(),
@@ -152,8 +157,8 @@ impl<'a> Walk<'a> {
     }
 }
 
-impl<'a> Visit<'a, '_> {
-    fn array(&mut self, entry: &Entry<'a>, items: crate::view::Arr<'a>) {
+impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
+    fn array(&mut self, entry: &Entry<'t, 'a>, items: crate::view::Arr<'t>) {
         let list = (self.full && entry.place.children).then(|| {
             self.lists.push(None);
             self.lists.len() - 1
@@ -173,7 +178,7 @@ impl<'a> Visit<'a, '_> {
 
     fn push(
         &mut self,
-        value: V<'a>,
+        value: V<'t>,
         parent: Option<&'a PathNode<'a>>,
         segment: Segment<'a>,
         rules: Option<Rules<'a>>,
@@ -190,7 +195,7 @@ impl<'a> Visit<'a, '_> {
         });
     }
 
-    fn object(&mut self, entry: &Entry<'a>) {
+    fn object(&mut self, entry: &Entry<'t, 'a>) {
         let value = entry.value;
         let kind = value.ty().as_str();
         let own = if self.full {
@@ -214,7 +219,13 @@ impl<'a> Visit<'a, '_> {
 
     /// The place of a child under `key`. A path's holder is the node before its last `/children/` or
     /// `/title/`; the document's children have none.
-    fn child_place(&mut self, entry: &Entry<'a>, key: &str, own: Option<u32>, list: bool) -> Place {
+    fn child_place(
+        &mut self,
+        entry: &Entry<'t, 'a>,
+        key: &str,
+        own: Option<u32>,
+        list: bool,
+    ) -> Place {
         if !self.full {
             return Place::default();
         }
@@ -245,7 +256,7 @@ impl<'a> Visit<'a, '_> {
     }
 
     /// The range of a positioned node and the line comment candidates; the new range's index.
-    fn record(&mut self, entry: &Entry<'a>, kind: Option<&'a str>) -> Option<u32> {
+    fn record(&mut self, entry: &Entry<'t, 'a>, kind: Option<&'a str>) -> Option<u32> {
         let value = entry.value;
         let kind = kind?;
         let mut own = None;
@@ -300,7 +311,7 @@ impl<'a> Visit<'a, '_> {
     /// Records a typed node for the node rules; the parent chain its children carry.
     fn item(
         &mut self,
-        entry: &Entry<'a>,
+        entry: &Entry<'t, 'a>,
         kind: Option<&'a str>,
         rules: Rules<'a>,
     ) -> Option<&'a nodes::Parent<'a>> {
