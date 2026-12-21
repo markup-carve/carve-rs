@@ -55,3 +55,14 @@ fn a_tab_before_the_name_keeps_the_div_anonymous() {
     );
     assert!(output.contains(r##""html":"<div>\n\n</div>""##), "{output}");
 }
+
+#[test]
+fn formatter_does_not_promote_a_class_to_a_claimed_name() {
+    let output = call(
+        r##"{"call":"format","source":"{.details}\n:::","options":{"extensions":["carve.details"]}}"##,
+    );
+    assert!(
+        output.contains(r##""source":"{.details}\n:::\n\n:::\n""##),
+        "{output}"
+    );
+}

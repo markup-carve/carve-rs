@@ -12,7 +12,7 @@ use crate::block::line::Cursor;
 use crate::block::shapes::div_opener;
 use crate::syntax::is_claimable_name;
 use crate::view::V;
-use crate::write::grammar::{self, ch};
+use crate::write::grammar;
 use crate::write::node::kind;
 use serde_json::Value;
 use std::cell::RefCell;

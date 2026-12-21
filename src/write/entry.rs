@@ -12,7 +12,7 @@ use super::{
     Coalesced, JsonFacts, Pool, Settings, TEXT_AT, captions, coalesce_plain_text, controls, facts,
     flatten, format_tree, has_loss, in_document_order, joined_code_losses, located, loss_entry,
     markers, node, pairs, parse_in_scope, parse_plain, read_abbreviations, reference_href,
-    repair_budget, replace_attribute_lines, spans, state, table, trim, write_document,
+    repair_budget, replace_attribute_lines, spans, table, trim, write_document,
     written_estimate,
 };
 use crate::api::{DiagnosticCode, Entry, RecordCode};
@@ -681,11 +681,16 @@ fn configure_writer(
     }
     w.unmarked = facts.is_some_and(|f| !f.span_marks);
     w.extensions.clone_from(&settings.extensions);
-    if settings.extensions.iter().any(|e| e == "carve.tabs") {
-        w.matchers.push(state::Matcher {
-            form: "div".into(),
-            name: "tabs".into(),
-        });
+    for name in &settings.extensions {
+        if name == "carve.tabs" {
+            w.div_matchers.push("tabs".into());
+        } else if let Some(bundle) = crate::api::extensions::standard(name) {
+            w.div_matchers.extend(
+                bundle.matchers.into_iter()
+                    .filter(|m| m.form() == crate::ast::ExtensionForm::Div)
+                    .map(|m| m.name),
+            );
+        }
     }
     w.link_keys = match &settings.scope {
         Some(scope) => std::sync::Arc::clone(&scope.link_keys),

@@ -338,7 +338,7 @@ pub(super) fn add_probe_escape(probe: &mut Spelling<'_>, node: N<'_>, at: usize)
 /// A batch trial gets the fixed options and no mutable readback stores of the real writer.
 pub(super) fn isolated_probe_writer<'t>(w: &Writer<'t>, probe: &Spelling<'t>) -> Writer<'t> {
     let mut trial = Writer::new(w.pool, w.align_tables);
-    trial.matchers.clone_from(&w.matchers);
+    trial.div_matchers.clone_from(&w.div_matchers);
     trial.extensions.clone_from(&w.extensions);
     trial.sp = probe.clone();
     trial.forms.clone_from(&w.forms);

@@ -61,13 +61,6 @@ pub struct Loss {
     pub at: Option<usize>,
 }
 
-/// A div matcher of an enabled extension (C2-X-008).
-#[derive(Debug, Clone)]
-pub struct Matcher {
-    pub form: String,
-    pub name: String,
-}
-
 /// A [`ProbeResult`] with its escapes by place in the shape of the probed inlines.
 pub type ShapeResult = (Option<bool>, Vec<(usize, usize)>, Asked);
 
@@ -116,7 +109,7 @@ pub type GroupIds = ((usize, usize, usize), std::rc::Rc<Vec<usize>>);
 #[allow(clippy::struct_excessive_bools)] // Independent switches of one write.
 pub struct Writer<'t> {
     pub pool: &'t typed_arena::Arena<Value>,
-    pub matchers: Vec<Matcher>,
+    pub div_matchers: Vec<String>,
     pub extensions: Vec<String>,
     /// Whether the supplied tree declares the recognized host identity namespace.
     pub identity_v1: bool,
@@ -312,7 +305,7 @@ impl<'t> Writer<'t> {
     pub fn new(pool: &'t typed_arena::Arena<Value>, align_tables: bool) -> Self {
         Self {
             pool,
-            matchers: Vec::new(),
+            div_matchers: Vec::new(),
             extensions: Vec::new(),
             identity_v1: false,
             lines: Vec::new(),
