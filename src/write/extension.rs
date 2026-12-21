@@ -343,54 +343,52 @@ fn reads_back_claimed(w: &Writer<'_>, node: V<'_>) -> bool {
 /// `tree` with each extension that has a source form replaced by the core
 /// node it reads back as, or `None` when it has none.
 pub fn with_core_sources(w: &Writer<'_>, tree: V<'_>, actual: V<'_>) -> Option<Value> {
-    fn walk(w: &Writer<'_>, v: &mut Value, actual: V<'_>, changed: &mut bool) {
-        let core = match kind(&*v) {
-            NodeKind::InlineExtension => core_inline(w, V::Json(v), actual),
-            NodeKind::BlockExtension if !reads_back_claimed(w, V::Json(v)) => {
-                attributed_core_block(w, V::Json(v))
+    let mut result = None;
+    visit_sources(tree, &mut String::new(), &mut |node, path| {
+        let core = match kind(node) {
+            NodeKind::InlineExtension => {
+                let read = super::node::pointer(actual, path).unwrap_or(V::Null);
+                core_inline(w, node, read)
+            }
+            NodeKind::BlockExtension if !reads_back_claimed(w, node) => {
+                attributed_core_block(w, node)
             }
             _ => None,
         };
-        if let Some(core) = core {
-            *v = core;
-            *changed = true;
-            return;
-        }
-        match v {
-            Value::Object(map) => {
-                for (key, child) in map {
-                    walk(w, child, actual.at(key), changed);
-                }
-            }
-            Value::Array(items) => {
-                for (index, child) in items.iter_mut().enumerate() {
-                    walk(w, child, actual.item(index), changed);
-                }
-            }
-            _ => {}
-        }
-    }
-    fn holds_extension(v: V<'_>) -> bool {
-        if let Some(items) = v.as_array() {
-            return items.iter().any(holds_extension);
-        }
-        if !v.is_object() {
+        let Some(core) = core else { return false };
+        let out = result.get_or_insert_with(|| tree.to_value());
+        let Some(target) = out.pointer_mut(path) else {
             return false;
+        };
+        *target = core;
+        true
+    });
+    result
+}
+
+/// C2-A-024: source replacement follows declared child slots. An opaque
+/// property can look exactly like a node without being part of the tree.
+fn visit_sources(node: V<'_>, path: &mut String, replace: &mut impl FnMut(V<'_>, &str) -> bool) {
+    use std::fmt::Write as _;
+    let len = path.len();
+    if let Some(nodes) = node.as_array() {
+        for (index, child) in nodes.iter().enumerate() {
+            let _ = write!(path, "/{index}");
+            visit_sources(child, path, replace);
+            path.truncate(len);
         }
-        let mut found = matches!(
-            kind(v),
-            NodeKind::InlineExtension | NodeKind::BlockExtension
-        );
-        v.each(&mut |_, x| found = found || holds_extension(x));
-        found
+    } else if !replace(node, path) {
+        super::node::for_each_slot(node, false, &mut |nodes, step, single| {
+            for (index, child) in nodes.iter().enumerate() {
+                let _ = write!(path, "/{step}");
+                if !single {
+                    let _ = write!(path, "/{index}");
+                }
+                visit_sources(child, path, replace);
+                path.truncate(len);
+            }
+        });
     }
-    if !holds_extension(tree) {
-        return None;
-    }
-    let mut out = tree.to_value();
-    let mut changed = false;
-    walk(w, &mut out, actual, &mut changed);
-    changed.then_some(out)
 }
 
 /// C2-X-005: the claims of the enabled standard extensions on a parsed chunk,
@@ -589,4 +587,19 @@ fn tabs(node: &Value, source: &str, scope: &SourceScope) -> Option<Value> {
         crate::api::extensions::core_fallbacks(m);
     }
     Some(out)
+}
+
+#[test]
+fn source_walk_keeps_opaque_properties_out_of_child_slots() {
+    let node = serde_json::json!({"type": "inline_extension", "children": []});
+    let tree = serde_json::json!({
+        "type": "block_extension", "children": [], "fallback": [],
+        "props": {"sample": node}, "slots": {"a/b": [node]}
+    });
+    let mut visited = Vec::new();
+    visit_sources(V::Json(&tree), &mut String::new(), &mut |_, path| {
+        visited.push(path.to_owned());
+        false
+    });
+    assert_eq!(visited, ["", "/slots/a~1b/0"]);
 }
