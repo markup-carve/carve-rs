@@ -1,0 +1,14 @@
+//! C2-H-165 and C2-X-032 use the fallback when the profile excludes a block.
+use carve::api::json::call;
+
+#[test]
+fn degraded_tabs_keep_title_and_body_in_order() {
+    let output = call(
+        r#"{"call":"renderWithDiagnostics","source":":::: tabs\n::: tab \"One\"\nBody\n:::\n::::","options":{"profile":"comment","extensions":["carve.tabs"]}}"#,
+    );
+    assert!(
+        output.contains(r#""html":"<p>One</p>\n<p>Body</p>""#),
+        "{output}"
+    );
+    assert_eq!(output.matches("profile-construct-degraded").count(), 1);
+}

@@ -470,22 +470,17 @@ fn degraded_body(n: &Node, out: &mut Vec<Para>, depth: usize, cx: Degrade<'_>) {
 }
 
 fn degraded_extension(n: &Node, out: &mut Vec<Para>, depth: usize, cx: Degrade<'_>) {
-    if let Node::BlockExtension(ext) = n
-        && crate::resolve::order::captioned_fence(n).is_some()
-    {
+    let Node::BlockExtension(ext) = n else { return };
+    // C2-H-165: the fallback owns the visible blocks. The outer extension
+    // emits a claimed fence's caption once, after its body.
+    if crate::resolve::order::captioned_fence(n).is_some() {
         if let Some(core) = ext.fallback.first() {
             degraded_body(core, out, depth + 1, cx);
         }
-        return;
-    }
-    match n.children() {
-        Some(c) if c.iter().any(is_block) => {
-            for b in c {
-                degraded_paragraphs(b, out, depth + 1, cx);
-            }
+    } else {
+        for block in ext.fallback.iter() {
+            degraded_paragraphs(block, out, depth + 1, cx);
         }
-        Some(c) => out.push(vec![cx.inlines(c)]),
-        None => out.push(vec![String::new()]),
     }
 }
 
