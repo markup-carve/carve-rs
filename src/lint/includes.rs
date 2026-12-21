@@ -12,13 +12,16 @@ fn field<'a>(value: &'a Value, path: &str) -> &'a Value {
     value.pointer(path).unwrap_or(&Value::Null)
 }
 
+mod payload;
+use payload::Payload;
+
 pub(super) type Sources = Arc<Mutex<HashMap<String, Vec<u8>>>>;
 
 struct Context<'a> {
     options: &'a LintOptions,
     sources: &'a HashMap<String, Vec<u8>>,
     /// Raw findings of an included slice, keyed by file, slice bounds and payload mode; a file included at many sites is linted once.
-    linted: HashMap<(String, usize, usize, bool), Vec<Diagnostic>>,
+    linted: HashMap<(String, usize, usize, Payload), Vec<Diagnostic>>,
     places: HashMap<String, HashMap<paths::Place, String>>,
     defaults: crate::RenderOptions,
 }
@@ -29,31 +32,6 @@ impl Context<'_> {
         self.places
             .entry(file.to_string())
             .or_insert_with(|| file_places(text, &self.defaults))
-    }
-
-    /// The findings of `slice` of `file` in the slice's own positions, linted once per slice.
-    fn findings(&mut self, file: &str, slice: &str, start: usize, code: bool) -> Vec<Diagnostic> {
-        self.linted
-            .entry((file.to_string(), start, slice.len(), code))
-            .or_insert_with(|| {
-                if code {
-                    return super::nodes::code_payload(slice, self.options);
-                }
-                crate::with_lint_tree_keeping(
-                    slice,
-                    &self.defaults,
-                    &self.defaults,
-                    true,
-                    None,
-                    &self.options.extensions,
-                    |tree, arena| {
-                        let child_options = included_options(self.options, start, tree);
-                        lint_core(slice, &child_options, tree, arena)
-                    },
-                )
-                .0
-            })
-            .clone()
     }
 }
 
@@ -361,8 +339,14 @@ impl References {
             let below_snippet = in_snippet || ty == "snippet_definition";
             // Resolution visits one extension view. Its unselected copy has
             // deliberately empty targets and is not an unresolved reference.
-            if let V::Node(n @ (crate::ast::Node::BlockExtension(_) | crate::ast::Node::InlineExtension(_))) = node {
-                pending.extend(crate::resolve::order::slots(n).map(|child| (V::Node(child), inner, below_snippet)));
+            if let V::Node(
+                n @ (crate::ast::Node::BlockExtension(_) | crate::ast::Node::InlineExtension(_)),
+            ) = node
+            {
+                pending.extend(
+                    crate::resolve::order::slots(n)
+                        .map(|child| (V::Node(child), inner, below_snippet)),
+                );
                 continue;
             }
             node.each(&mut |slot, value| {
@@ -615,8 +599,12 @@ fn lint_include(
     };
     let (slice, start, line_shift, selected) = selected_source(node, text);
     let places = selected.map(|_| section_paths(node, context.places(file, text)));
-    let code = node.at("options").get("code").is_some();
-    let findings = context.findings(file, slice, start, code);
+    let payload = Payload::of(node);
+    let code = !matches!(payload, Payload::Document);
+    // Tables select whole-file records and can retain a header outside the slice.
+    let whole = matches!(payload, Payload::Table(_));
+    let findings = context.findings(file, slice, start, payload);
+    let (start, line_shift) = if whole { (0, 0) } else { (start, line_shift) };
     for mut finding in findings {
         let Some(mut pos) = finding.pos else { continue };
         pos.start_offset = pos.start_offset.saturating_add(crate::ast::Pos::at(start));

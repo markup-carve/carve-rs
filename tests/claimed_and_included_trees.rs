@@ -624,3 +624,30 @@ fn claimed_fence_caption_keeps_its_nested_inline_owner() {
         );
     }
 }
+
+#[test]
+fn lint_only_selected_table_fields_at_their_file_offsets() {
+    let source = "{table}\n{{ a @code:csv @rows:2-2 }}";
+    let discarded = "name,age\ny,2\n%% b\u{202e}a,3";
+    let kept = "{table}\n{{ a @code:csv @cols:\"name\" @rows:3-3 }}";
+    let dropped = "{table}\n{{ a @code:csv @cols:\"age\" @rows:3-3 }}";
+    for (input, owner) in [
+        (source.to_owned(), None),
+        (dropped.to_owned(), None),
+        (kept.to_owned(), Some(0)),
+        (format!("{source}\n\n{dropped}\n\n{kept}"), Some(2)),
+    ] {
+        let report = lint_claim(&input, StandardExtension::Wiki, Some(discarded));
+        let controls: Vec<_> = report
+            .diagnostics
+            .iter()
+            .filter(|d| d.code.as_str() == "bidi-control-in-source")
+            .collect();
+        assert_eq!(controls.len(), usize::from(owner.is_some()), "{input}");
+        if let Some(index) = owner {
+            let path = format!("/children/{index}/children/0");
+            assert_eq!(controls[0].path.as_deref(), Some(path.as_str()));
+            assert_eq!(controls[0].range.expect("control").start_offset, 17);
+        }
+    }
+}

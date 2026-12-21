@@ -26,20 +26,25 @@ pub(super) fn quoted_by(text: &str, lines: &FileLines, sep: char) -> Vec<bool> {
     (0..lines.len())
         .map(|i| {
             let start = inside;
-            inside = scan_quotes(lines.line(text, i), sep, inside);
+            inside = scan_quotes(lines.line(text, i), sep, inside, |_| {});
             start
         })
         .collect()
 }
 
 /// The quote state at the end of a line, as the record reader of C2-B-181 reads fields.
-fn scan_quotes(line: &str, sep: char, mut inside: bool) -> bool {
+pub(super) fn scan_quotes(
+    line: &str,
+    sep: char,
+    mut inside: bool,
+    mut boundary: impl FnMut(usize),
+) -> bool {
     let mut at_start = !inside;
-    let mut it = line.chars().peekable();
-    while let Some(c) = it.next() {
+    let mut it = line.char_indices().peekable();
+    while let Some((at, c)) = it.next() {
         if inside {
             if c == '"' {
-                if it.peek() == Some(&'"') {
+                if it.peek().is_some_and(|(_, next)| *next == '"') {
                     it.next();
                 } else {
                     inside = false;
@@ -50,6 +55,9 @@ fn scan_quotes(line: &str, sep: char, mut inside: bool) -> bool {
             at_start = false;
         } else {
             at_start = c == sep;
+            if at_start {
+                boundary(at);
+            }
         }
     }
     inside

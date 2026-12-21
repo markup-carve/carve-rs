@@ -7,6 +7,8 @@ mod expand;
 #[cfg(feature = "fs")]
 pub mod fs;
 pub(crate) mod lines;
+mod projection;
+pub(crate) use projection::Projection;
 mod section;
 mod shift;
 
