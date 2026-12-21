@@ -807,7 +807,9 @@ impl<'a> Parser<'a> {
             } => {
                 // C2-B-113: a blank line is not part of the comment until a later line keeps it.
                 if let Some(fence) = comment {
-                    fence.lines.push(String::new());
+                    let mut k = walk.body;
+                    k.strip_to(walk.qbase + fence.indent);
+                    fence.lines.push(k.rest().to_string());
                     fence.blank_end = e;
                     return true;
                 }
