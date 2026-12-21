@@ -8,21 +8,18 @@ pub(crate) struct Interactions<'a> {
     pub source: &'a str,
     pub offsets: &'a Schedule,
     pub pairs: &'a Schedule,
+    pub writable: &'a AddrSet<SourceOffset>,
+    pub charge: &'a mut dyn FnMut(&str) -> bool,
 }
 
 impl Interactions<'_> {
-    pub fn limit(
-        &self,
-        writable: &AddrSet<SourceOffset>,
-        contents: &[Range<usize>],
-    ) -> Option<Round> {
-        let last = self.pairs.values().copied().max().unwrap_or(Round(0));
+    pub fn limit(&mut self, contents: &[Range<usize>]) -> Option<Round> {
         let mut exposures = Vec::new();
         let mut limit = None;
-        for (start, attribute) in attributes(self.source, writable) {
+        for (start, attribute) in attributes(self.source, self.writable) {
             self.attribute(attribute, start, &mut exposures, &mut limit);
         }
-        exposures.retain(|&(_, r)| r < last && limit.is_none_or(|stop| r < stop));
+        exposures.retain(|&(_, r)| limit.is_none_or(|stop| r < stop));
         if exposures.is_empty() {
             return limit;
         }
@@ -94,7 +91,7 @@ impl Interactions<'_> {
     // and literal closers beyond the last attribute. All its positions
     // must reflect the same round, even those exposed in an earlier one.
     fn check_content(
-        &self,
+        &mut self,
         content: &Range<usize>,
         events: &[(usize, Round)],
         limit: &mut Option<Round>,
@@ -102,7 +99,11 @@ impl Interactions<'_> {
         let Some(raw) = self.source.get(content.clone()) else {
             return;
         };
-        let mut rounds: Vec<_> = events.iter().map(|&(_, r)| r).collect();
+        let last = self.last_candidate(raw, content.start);
+        let mut rounds: Vec<_> = events
+            .iter()
+            .filter_map(|&(_, r)| (r < last).then_some(r))
+            .collect();
         rounds.sort_unstable();
         rounds.dedup();
         for round in rounds {
@@ -116,7 +117,45 @@ impl Interactions<'_> {
         }
     }
 
-    fn hides_pair(&self, raw: &str, start: usize, round: Round) -> bool {
+    // Backslashes can only remove braced delimiters. Bound the rounds
+    // worth projecting by the last escape of either matching endpoint.
+    // Unrelated tag chains and unmatched openers need no readback here.
+    fn last_candidate(&self, raw: &str, start: usize) -> Round {
+        let mut open = std::collections::BTreeMap::<u8, Round>::new();
+        let mut last = Round(0);
+        for (i, brace) in raw.match_indices(['{', '}']) {
+            let at = if brace == "{" {
+                i + 1
+            } else {
+                i.saturating_sub(1)
+            };
+            let Some(&mark) = raw.as_bytes().get(at) else {
+                continue;
+            };
+            // Opaque code and link destinations cannot provide an endpoint.
+            if !crate::tables::BRACED_MARKS.as_bytes().contains(&mark)
+                || !self.writable.contains(&SourceOffset(start + at))
+            {
+                continue;
+            }
+            let escape = self.escape(start + at).unwrap_or(Round(0));
+            if brace == "{" {
+                if !raw
+                    .get(i + 2..)
+                    .and_then(|s| s.chars().next())
+                    .is_some_and(crate::chars::is_joining)
+                {
+                    let latest = open.entry(mark).or_insert(Round(0));
+                    *latest = (*latest).max(escape);
+                }
+            } else if let Some(&earlier) = open.get(&mark) {
+                last = last.max(earlier).max(escape);
+            }
+        }
+        last
+    }
+
+    fn hides_pair(&mut self, raw: &str, start: usize, round: Round) -> bool {
         let mut spelling = String::with_capacity(raw.len());
         let mut later = AddrSet::default();
         for (i, ch) in raw.char_indices() {
@@ -131,6 +170,11 @@ impl Interactions<'_> {
         }
         let mut hidden = false;
         if !later.is_empty() {
+            // C2-W-010 counts these reads against the same document
+            // budget as whole-group repairs. Stop on a refused read.
+            if !(self.charge)(&spelling) {
+                return true;
+            }
             crate::inline::braced_pairs(&spelling, |open, close| {
                 hidden |= later.contains(&open) || later.contains(&close);
             });

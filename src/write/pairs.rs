@@ -284,26 +284,42 @@ fn check_runs<'t>(
     {
         return;
     }
-    run.source.clear();
-    run.places.clear();
+    // A long literal run next to a marked sibling needs no spelling
+    // or per-byte position vector. Keep only the boundary characters.
     let mut before = None;
-    for child in content {
-        match kind(child) {
-            NodeKind::Text => spell(w, child, &mut run.source, &mut run.places),
-            NodeKind::SoftBreak => {
-                run.source.push(b'\n');
-                run.places.push(None);
+    let mut rest = content;
+    loop {
+        let start = rest.clone();
+        let mut count = 0;
+        let mut marked = false;
+        let mut boundary = None;
+        for child in rest.by_ref() {
+            match kind(child) {
+                NodeKind::Text => marked = marked || text(child).bytes().any(is_mark_byte),
+                NodeKind::SoftBreak => {}
+                _ => {
+                    boundary = Some(pair_boundary(child));
+                    break;
+                }
             }
-            _ => {
-                let (first, last) = pair_boundary(child);
-                check(run, before, first, found);
-                run.source.clear();
-                run.places.clear();
-                before = last;
-            }
+            count += 1;
         }
+        if marked {
+            run.source.clear();
+            run.places.clear();
+            for child in start.take(count) {
+                if kind(child) == NodeKind::Text {
+                    spell(w, child, &mut run.source, &mut run.places);
+                } else {
+                    run.source.push(b'\n');
+                    run.places.push(None);
+                }
+            }
+            check(run, before, boundary.and_then(|(first, _)| first), found);
+        }
+        let Some((_, last)) = boundary else { break };
+        before = last;
     }
-    check(run, before, None, found);
 }
 
 // Cheap necessary conditions of the line and text-run rules. An adjacent
@@ -572,9 +588,9 @@ pub(super) struct Requests<'t> {
     pub titles: std::collections::VecDeque<Spelling>,
 }
 
-// The parsed tree has no JSON preflight. Most groups contain no
-// request at all. Check their text once before constructing pair runs,
-// recording extension slots or looking up the escapes of each node.
+// A parsed table has many structural slots. When none of its text can
+// request escapes, skip building pair runs and recording every slot.
+// Other groups check their text as part of the ordinary run walk.
 fn has_mark_text(group: Arr<'_>) -> bool {
     let Arr::Nodes(nodes) = group else {
         return true;
@@ -598,7 +614,9 @@ fn has_mark_text(group: Arr<'_>) -> bool {
 }
 
 pub(super) fn requests<'t>(w: &mut Writer<'t>, group: Arr<'t>, batch: bool) -> Requests<'t> {
-    if w.no_mark_text || !has_mark_text(group) {
+    if w.no_mark_text
+        || (group.single().is_some_and(|n| kind(n) == NodeKind::Table) && !has_mark_text(group))
+    {
         return Requests::default();
     }
     let mut found = Vec::new();

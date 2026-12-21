@@ -5,7 +5,7 @@ use super::{
     GroupReads, SavedGroup, grammar, group_source, pairs, reads_as, stage_b, written_text,
 };
 use crate::ast::{ExtensionForm, NodeKind};
-use crate::lint::data_rules::writer::{Round, Schedule, SourceOffset};
+use crate::lint::data_rules::writer::{Interactions, Round, Schedule, SourceOffset};
 use crate::view::Arr;
 
 fn mark(b: u8) -> bool {
@@ -120,8 +120,12 @@ impl<'t> Places<'t> {
     // A block slot starts a new inline scan. Inline descendants share
     // that scan, including its bracket groups and depth limit.
     fn record_content(&mut self, node: N<'_>, kids: Arr<'_>) {
-        if !super::inline::is_inline_node(kind(node))
-            && let Some(first) = kids.first()
+        if super::inline::is_inline_node(kind(node))
+            || (kind(node) == NodeKind::CellParagraph && span(node).is_none())
+        {
+            return;
+        }
+        if let Some(first) = kids.first()
             && super::inline::is_inline_node(kind(first))
             && let Some((start, _)) = span(first)
             && let Some((_, end)) = kids.last().and_then(span)
@@ -234,6 +238,9 @@ impl<'t> Places<'t> {
                             (len > 0).then_some((start, start + len))
                         })
                         .collect();
+                    // C2-B-223: each continuation fragment has its own
+                    // stack, even when its text node spans several rows.
+                    self.contents.extend(pieces.iter().map(|&(a, b)| a..b));
                     self.joined.extend(joined_marks(source, &pieces, cell));
                 }
             }
@@ -256,6 +263,7 @@ impl<'t> Places<'t> {
 
     fn project(
         &mut self,
+        w: &mut Writer<'_>,
         group: Arr<'t>,
         source: &str,
         parsed: N<'_>,
@@ -281,21 +289,14 @@ impl<'t> Places<'t> {
         // warning can reject a round containing a later pair.
         if !complete {
             requests.later.clear();
-        } else if dynamic {
-            let mut rounds = requests.rounds();
-            rounds.extend(
-                self.mapped(source).filter_map(|((node, at), offset)| {
-                    Some(((id(node), at), *offsets.get(&offset)?))
-                }),
-            );
-            let before = requests.later.len();
-            requests.schedule_singles(&rounds);
-            if source.contains('{') && requests.later.len() != before {
-                // Newly active pairs can invalidate an attribute, exposing
-                // a line warning or an autolink before the next tag.
-                pairs = self.pair_schedule(requests);
-                offsets = marks(&pairs).0;
-            }
+        } else if dynamic
+            && self.schedule_singles(source, &offsets, requests)
+            && source.contains('{')
+        {
+            // Newly active pairs can invalidate an attribute, exposing
+            // a line warning or an autolink before the next tag.
+            pairs = self.pair_schedule(requests);
+            offsets = marks(&pairs).0;
         }
         offsets.extend(self.title_marks.drain(..).map(|at| (at, Round(1))));
         if !offsets.is_empty() {
@@ -305,13 +306,34 @@ impl<'t> Places<'t> {
             self.requests(source, &offsets, requests);
         }
         if complete {
-            let checks = crate::lint::data_rules::writer::Interactions {
+            let mut checks = Interactions {
                 source,
                 offsets: &offsets,
                 pairs: &pairs,
+                writable: &writable,
+                charge: &mut |text| {
+                    super::compare::count_read(w, text);
+                    !super::check::exhausted(w)
+                },
             };
-            requests.stop_at_interaction(&checks, &writable, &self.contents);
+            requests.stop_at_interaction(&mut checks, &self.contents);
         }
+    }
+
+    fn schedule_singles(
+        &self,
+        source: &str,
+        offsets: &Schedule,
+        requests: &mut pairs::Requests<'t>,
+    ) -> bool {
+        let mut rounds = requests.rounds();
+        rounds.extend(
+            self.mapped(source)
+                .filter_map(|((node, at), offset)| Some(((id(node), at), *offsets.get(&offset)?))),
+        );
+        let before = requests.later.len();
+        requests.schedule_singles(&rounds);
+        requests.later.len() != before
     }
 
     fn mapped(&self, source: &str) -> impl Iterator<Item = ((N<'t>, TextOffset), SourceOffset)> {
@@ -391,7 +413,7 @@ fn requests<'t>(
     let mut requests = pairs::requests(w, group, batch);
     if requests.possible {
         let source = group_source(w, first);
-        let verified = reads.lint_tree(w, source, group, first, |source, parsed| {
+        let verified = reads.lint_tree(w, source, group, first, |w, source, parsed| {
             let mut places = Places {
                 aligned: true,
                 spellings: std::mem::take(&mut requests.spellings),
@@ -401,9 +423,15 @@ fn requests<'t>(
             for n in children(parsed) {
                 places.written(n, source, false);
             }
-            places.project(group, source, parsed, batch, &mut requests);
+            places.project(w, group, source, parsed, batch, &mut requests);
         });
         if !verified {
+            return pairs::Requests::default();
+        }
+        if super::check::exhausted(w) {
+            if let Some(first) = group.first() {
+                super::refuse_repair(w, first);
+            }
             return pairs::Requests::default();
         }
     } else if !requests.singles.is_empty() {
@@ -437,13 +465,12 @@ impl<'t> pairs::Requests<'t> {
 
     fn stop_at_interaction(
         &mut self,
-        checks: &crate::lint::data_rules::writer::Interactions<'_>,
-        writable: &crate::hash::AddrSet<SourceOffset>,
+        checks: &mut Interactions<'_>,
         contents: &[std::ops::Range<usize>],
     ) {
         if !self.later.is_empty()
             && checks.source.contains('{')
-            && let Some(limit) = checks.limit(writable, contents)
+            && let Some(limit) = checks.limit(contents)
         {
             self.later.retain(|item| item.round <= limit);
         }
@@ -522,7 +549,7 @@ impl<'t> pairs::Requests<'t> {
                 // spelling, for example the joined code span of C2-W-112.
                 let mut equal = false;
                 reads
-                    .lint_tree(w, before, group, first, |_, old| {
+                    .lint_tree(w, before, group, first, |_, _, old| {
                         equal = super::node::lists_equal(children(old), children(parsed));
                     })
                     .then_some(equal)

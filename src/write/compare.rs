@@ -39,13 +39,12 @@ impl<'s> GroupReads<'s> {
         source: String,
         group: Arr<'_>,
         first: bool,
-        visit: impl for<'a> FnOnce(&str, V<'a>),
+        visit: impl for<'a> FnOnce(&mut Writer<'_>, &str, V<'a>),
     ) -> bool {
         if let Some((source, tree)) = self.reads.get(&source) {
-            visit(source, tree);
+            visit(w, source, tree);
         } else if super::stage_b::may_parse(w, group, first) {
-            self.round()
-                .read(w, source, |_, text, tree| visit(text, tree));
+            self.round().read(w, source, visit);
         } else {
             return false;
         }

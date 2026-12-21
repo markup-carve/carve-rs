@@ -605,3 +605,42 @@ fn masked_and_multibyte_prefixes_keep_the_tag_offset() {
     let at = input.find("<a>").expect("first tag");
     assert_eq!(tag.range.expect("position").start_offset, at);
 }
+
+#[test]
+fn staggered_attributes_without_matching_closers_keep_their_escape_chains() {
+    let count = 1024;
+    let input = format!(
+        "{}end_ `-` {}z\n",
+        "_a ".repeat(count),
+        "{k=<b>{+.xx} ".repeat(count)
+    );
+    let expected = input.replace("_a ", "\\_a ").replace("<b>", "\\<b>");
+    check(&input, &expected);
+}
+
+#[test]
+fn each_joined_cell_fragment_has_an_independent_delimiter_stack() {
+    check(
+        "| <z> _a _b {k=<b>{_.x_} | x |\n+ a | |\n",
+        "| \\<z> \\_a _b {k=<b>{_.x_} | x |\n+ a | |\n",
+    );
+    check(
+        "| <z> _a _b {k=<b>{_.x+} | x |\n+ end_} | |\n",
+        "| \\<z> \\_a \\_b {k=\\<b>{\\_.x+} | x |\n+ end_} | |\n",
+    );
+}
+
+#[test]
+fn opaque_closers_do_not_require_a_read_for_every_tag() {
+    let count = 1024;
+    let input = format!(
+        "{}{{_. end_ `x_}}` {}z\n",
+        "_a ".repeat(count),
+        "{k=<b>{+.xx} ".repeat(count)
+    );
+    let expected = input
+        .replace("_a ", "\\_a ")
+        .replace("{_.", "{\\_.")
+        .replace("<b>", "\\<b>");
+    check(&input, &expected);
+}
