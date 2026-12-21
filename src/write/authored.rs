@@ -184,6 +184,20 @@ fn authored_group_reads_back<'t>(
             authored_group_line(line, written.map(String::as_str))
         })
         .collect();
+    // The authored group may have ended in an unclosed container.
+    // Keep trailing written closers when the restored lines still read back.
+    let extra = previous.get(w.lines.len()..).unwrap_or_default();
+    if !extra.is_empty() && extra.iter().all(|line| {
+        let run = line.trim_start_matches([' ', '\t', '>']);
+        run.len() >= 3 && run.bytes().all(|c| c == b':')
+    }) {
+        let len = w.lines.len();
+        w.lines.extend_from_slice(extra);
+        if cache.read(w, group_source(w, first), |w, doc| reads_as(w, group, doc)) {
+            return true;
+        }
+        w.lines.truncate(len);
+    }
     let text = group_source(w, first);
     cache.read(w, text, |w, doc| reads_as(w, group, doc))
 }

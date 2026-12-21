@@ -188,3 +188,18 @@ fn locate_every_text_field_lost_at_a_line_ending() {
         "{report}"
     );
 }
+#[test]
+fn keep_required_container_closers_on_lazy_source_recovery() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":":::\n> - [\n- ][]","options":{}}"####,
+    );
+    assert!(
+        report.contains(r####""source":":::\n> - [\n- ][]\n:::\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}
