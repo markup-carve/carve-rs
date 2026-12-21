@@ -597,14 +597,10 @@ fn empty_raw_spellings_leave_a_carriage_return_next_to_lf() -> Result<(), Error>
 fn the_final_trim_crosses_blank_siblings_without_a_written_suffix() -> Result<(), Error> {
     let blank = r#"{"type":"text","value":" ","dir":"rtl"}"#;
     let nested = r#"{"type":"small_caps","children":[{"type":"text","value":" "}]}"#;
-    for (tail, expected) in [
-        (blank.to_string(), " a b\r\n"),
-        (format!("{nested},{blank}"), " a b\r\n"),
-        (format!("{blank},{blank}"), " a b\r\n"),
-        (
-            format!(r#"{blank},{{"type":"soft_break"}},{{"type":"text","value":"x"}}"#),
-            " a b\r\nx\n",
-        ),
+    for tail in [
+        blank.to_string(),
+        format!("{nested},{blank}"),
+        format!("{blank},{blank}"),
     ] {
         let wire = format!(
             r#"{{"type":"document","astVersion":"3.0","children":[
@@ -616,7 +612,7 @@ fn the_final_trim_crosses_blank_siblings_without_a_written_suffix() -> Result<()
         check_boundary(
             &wire,
             &WriteOptions::default(),
-            expected,
+            " a b\r\n",
             "/children/0/children",
         )?;
     }
@@ -639,4 +635,33 @@ fn a_ruby_base_comment_consumes_the_preceding_blank() -> Result<(), Error> {
         " a b %% note(x)\n",
         "/children/0/children",
     )
+}
+
+#[test]
+fn the_text_directly_before_a_soft_break_has_its_own_trim() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"text","value":" a"},{"type":"text","value":" b\r"},
+            {"type":"text","value":" ","dir":"rtl"},
+            {"type":"soft_break"},{"type":"text","value":"x"}
+        ]}
+    ]}"#;
+    let tree = decode_tree(wire, &TreeReadOptions::default())?;
+    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    assert_eq!(result.source, " a b\r\nx\n");
+    let paths: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|entry| entry.code == "field-unspellable")
+        .filter_map(|entry| entry.path.as_deref())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "/children/0/children/0/value",
+            "/children/0/children/1/value",
+            "/children/0/children/2"
+        ]
+    );
+    Ok(())
 }
