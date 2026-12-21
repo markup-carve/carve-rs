@@ -78,6 +78,7 @@ impl Carve {
         opts: &RenderOptions,
         extensions: &[super::LintExtension],
         doc: &crate::ast::Document<'a>,
+        files: Option<&crate::resolve::files::Files<'_>>,
         arena: &'a crate::Arena,
     ) -> Result<crate::ast::Document<'a>, Error> {
         let mut host = Self::new();
@@ -86,7 +87,16 @@ impl Carve {
                 host.enable_standard(*name, false)?;
             }
         }
-        let mut tree = Tree::from_owned(doc.owned_in(arena), None)?;
+        let mut tree = if let Some(files) = files {
+            let mut stamped = Tree::trusted(crate::stamped_value(doc), None)?;
+            stamped.sources = files
+                .sources()
+                .map(|(id, text)| (id.to_owned(), text.to_owned()))
+                .collect();
+            stamped
+        } else {
+            Tree::from_owned(doc.owned_in(arena), None)?
+        };
         host.claim_parsed(input.into(), opts, &mut tree, &mut Vec::new())?;
         Ok(tree.into_document().in_arena(arena))
     }
@@ -373,7 +383,11 @@ fn remap_includes(tree: &Tree, diagnostics: &mut [Entry]) {
     let paths = std::cell::OnceCell::new();
     for entry in diagnostics {
         let Some(range) = entry.range else { continue };
-        if entry.path.is_none() || !IncludePaths::is_failure(entry.code.as_str()) {
+        let Some(path) = entry.path.as_mut() else {
+            continue;
+        };
+        if !IncludePaths::is_failure(entry.code.as_str()) {
+            IncludePaths::owned_owner(&tree.document().children, path);
             continue;
         }
         let index = paths.get_or_init(|| IncludePaths::for_owned(&tree.document().children));

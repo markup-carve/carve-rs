@@ -111,7 +111,7 @@ pub(crate) fn with_lint_tree_keeping<R>(
     let prepared = prepare(input, tree_opts, &arena, &mut diagnostics);
     let result = match prepared {
         Ok((mut doc, _, files)) => {
-            doc = claim_lint(input, opts, extensions, &doc, &arena, &mut diagnostics).unwrap_or(doc);
+            doc = claim_lint(input, opts, extensions, &doc, files.as_ref(), &arena, &mut diagnostics).unwrap_or(doc);
             if same && let Some(keep) = keep.as_mut() {
                 keep.store(input, &mut doc, files.as_ref(), &diagnostics);
             }
@@ -133,13 +133,14 @@ fn claim_lint<'a>(
     opts: &RenderOptions,
     extensions: &[crate::api::LintExtension],
     doc: &ast::Document<'a>,
+    files: Option<&resolve::files::Files<'_>>,
     arena: &'a Arena,
     diagnostics: &mut [diagnostic::Diagnostic],
 ) -> Option<ast::Document<'a>> {
     if extensions.is_empty() {
         return None;
     }
-    let claimed = crate::api::Carve::claim_lint_tree(input, opts, extensions, doc, arena).ok()?;
+    let claimed = crate::api::Carve::claim_lint_tree(input, opts, extensions, doc, files, arena).ok()?;
     crate::parse_paths::IncludePaths::remap(claimed.children, diagnostics);
     Some(claimed)
 }
@@ -157,7 +158,7 @@ fn parse_diagnostics_keeping(
     let arena = Arena::for_input(input);
     let mut diagnostics = Vec::new();
     if let Ok((mut doc, _, files)) = prepare(input, opts, &arena, &mut diagnostics) {
-        doc = claim_lint(input, opts, extensions, &doc, &arena, &mut diagnostics).unwrap_or(doc);
+        doc = claim_lint(input, opts, extensions, &doc, files.as_ref(), &arena, &mut diagnostics).unwrap_or(doc);
         if let Some(mut keep) = keep {
             keep.store(input, &mut doc, files.as_ref(), &diagnostics);
         }
@@ -169,9 +170,10 @@ fn parse_diagnostics_keeping(
 pub(crate) fn with_expanded_tree<R>(
     input: &str,
     opts: &RenderOptions,
+    extensions: &[crate::api::LintExtension],
     f: impl for<'t> FnOnce(Option<view::V<'t>>) -> R,
 ) -> (R, Vec<diagnostic::Diagnostic>) {
-    with_expanded_tree_keeping(input, opts, None, &[], f)
+    with_expanded_tree_keeping(input, opts, None, extensions, f)
 }
 
 /// [`with_expanded_tree`] that leaves its pass in `keep`.
@@ -186,11 +188,9 @@ pub(crate) fn with_expanded_tree_keeping<R>(
     let mut diagnostics = Vec::new();
     let result = match prepare(input, opts, &arena, &mut diagnostics) {
         Ok((mut doc, _, files)) => {
-            // Gather each expanded file once from the original. The retained
-            // tree and diagnostic paths use the configured claims.
-            let mut claimed = claim_lint(input, opts, extensions, &doc, &arena, &mut diagnostics);
+            doc = claim_lint(input, opts, extensions, &doc, files.as_ref(), &arena, &mut diagnostics).unwrap_or(doc);
             if let Some(mut keep) = keep {
-                keep.store(input, claimed.as_mut().unwrap_or(&mut doc), files.as_ref(), &diagnostics);
+                keep.store(input, &mut doc, files.as_ref(), &diagnostics);
             }
             f(Some(view::V::Doc(arena.alloc(doc))))
         }

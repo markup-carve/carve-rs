@@ -87,11 +87,23 @@ pub(super) fn scan(source: &str, options: &LintOptions, output: &mut Vec<Diagnos
         includes: Some(config),
         ..crate::RenderOptions::default()
     };
-    let (scanned, _) = crate::with_expanded_tree(source, &render, |tree| {
+    let (scanned, _) = crate::with_expanded_tree(source, &render, &options.extensions, |tree| {
         tree.map(|tree| collect(tree, options, &stored, output))
     });
     if let Some(scanned) = scanned {
         finish(scanned, options, output);
+    }
+}
+
+/// Visit one copy of each included body, using its public diagnostic path.
+fn include_body(node: V<'_>) -> (&'static str, V<'_>) {
+    let slots = node.at("slots");
+    if let Some(body) = slots.get("body") {
+        ("slots/body", body)
+    } else if let Some(tabs) = slots.get("tabs") {
+        ("slots/tabs", tabs)
+    } else {
+        ("children", node.at("children"))
     }
 }
 
@@ -139,7 +151,8 @@ pub(super) fn collect(
                 &mut findings,
             );
         }
-        if let Some(children) = node.at("children").as_array() {
+        let (field, body) = include_body(node);
+        if let Some(children) = body.as_array() {
             let next_file = node.at("file").as_str().or(parent_file);
             for index in (0..children.len()).rev() {
                 let Some(child) = children.get(index) else {
@@ -147,7 +160,7 @@ pub(super) fn collect(
                 };
                 pending.push((
                     child,
-                    format!("{path}/children/{index}"),
+                    format!("{path}/{field}/{index}"),
                     next_file,
                     child_chain.clone(),
                 ));

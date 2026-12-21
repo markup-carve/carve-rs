@@ -233,3 +233,42 @@ fn prepared_lint_keeps_claims_for_alternate_and_expanded_passes() {
         }
     }
 }
+
+#[test]
+fn keep_language_on_callout_fallbacks() {
+    let report = carve::api::json::call(
+        r#"{"call":"render","source":"{:fr}\n```\na <1>\n```\n\n{:es}\n<1> One","options":{"extensions":["carve.codeCallouts"]}}"#,
+    );
+    for lang in ["fr", "es"] {
+        assert!(report.contains(&format!("lang=\\\"{lang}\\\"")), "{report}");
+    }
+}
+
+#[test]
+fn expanded_lint_respects_claims_in_both_files() {
+    let nested = with_file(
+        r#"{"call":"lint","source":"{{ a }}","options":{"extensions":["carve.details"]}}"#,
+        ":::details\n{{ b }}\n:::",
+    );
+    assert!(
+        nested.contains("/children/0/children/0/slots/body/0"),
+        "{nested}"
+    );
+    let finding = with_file(
+        r#"{"call":"lint","source":":::details\n{{ a }}\n:::","options":{"extensions":["carve.details"]}}"#,
+        "a{x}",
+    );
+    assert!(
+        finding.contains("/children/0/slots/body/0/children/0"),
+        "{finding}"
+    );
+}
+
+#[test]
+fn claimed_fence_warning_uses_the_body_slot() {
+    let report = carve::api::json::call(
+        r#"{"call":"lint","source":":::details\n```","options":{"extensions":["carve.details"]}}"#,
+    );
+    assert!(report.contains("unclosed-code-fence"), "{report}");
+    assert!(report.contains("/children/0/slots/body/0"), "{report}");
+}

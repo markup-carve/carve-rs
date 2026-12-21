@@ -26,7 +26,9 @@ impl IncludePaths {
         let paths = std::cell::OnceCell::new();
         for entry in diagnostics {
             let Some(pos) = entry.pos else { continue };
-            if entry.path.is_none() || !Self::is_failure(entry.code) {
+            let Some(path) = entry.path.as_mut() else { continue };
+            if !Self::is_failure(entry.code) {
+                remap_owner(nodes, path);
                 continue;
             }
             let index = paths.get_or_init(|| {
@@ -37,6 +39,10 @@ impl IncludePaths {
             let sites = entry.included_by.iter().map(|s| s.start_offset..s.end_offset);
             entry.path = index.lookup(sites, pos.start()..pos.end());
         }
+    }
+
+    pub(crate) fn owned_owner(nodes: &[owned::Node], path: &mut String) {
+        remap_owner(nodes, path);
     }
 
     pub(crate) fn is_failure(code: &str) -> bool {
@@ -74,12 +80,42 @@ impl IncludePaths {
     }
 }
 
-trait Branch {
+/// A div claim moves its children into a named slot without changing
+/// their order. Preserve the suffix of paths into inline or table fields.
+fn remap_owner<N: Branch>(mut nodes: &[N], path: &mut String) {
+    use std::fmt::Write as _;
+    let mut rest = path.as_str();
+    let mut field = "children";
+    let mut mapped = String::new();
+    while let Some(tail) = rest.strip_prefix("/children/") {
+        let index = tail.split('/').next().unwrap_or_default();
+        let Some(node) = index.parse().ok().and_then(|i: usize| nodes.get(i)) else { break };
+        let _ = write!(mapped, "/{field}/{index}");
+        rest = &tail[index.len()..];
+        (field, nodes) = node.body();
+    }
+    mapped.push_str(rest);
+    *path = mapped;
+}
+
+trait Branch: Sized {
+    fn body(&self) -> (&'static str, &[Self]);
     fn site(&self) -> Option<Range<usize>>;
     fn descend(&self, paths: &mut IncludePaths, depth: usize);
 }
 
 impl Branch for Node<'_> {
+    fn body(&self) -> (&'static str, &[Self]) {
+        if let Self::BlockExtension(ext) = self {
+            for (name, field) in [("body", "slots/body"), ("tabs", "slots/tabs")] {
+                if let Some(nodes) = crate::ast::extension::slot(ext.slots.as_deref().unwrap_or_default(), name) {
+                    return (field, nodes);
+                }
+            }
+        }
+        ("children", self.children().unwrap_or_default())
+    }
+
     fn site(&self) -> Option<Range<usize>> {
         let Self::Include(include) = self else { return None };
         let pos = include.pos?;
@@ -100,6 +136,17 @@ impl Branch for Node<'_> {
 }
 
 impl Branch for owned::Node {
+    fn body(&self) -> (&'static str, &[Self]) {
+        if let Self::BlockExtension(ext) = self {
+            for (name, field) in [("body", "slots/body"), ("tabs", "slots/tabs")] {
+                if let Some(nodes) = ext.slot(name).map(owned::Children::as_slice) {
+                    return (field, nodes);
+                }
+            }
+        }
+        ("children", self.children().map(owned::Children::as_slice).unwrap_or_default())
+    }
+
     fn site(&self) -> Option<Range<usize>> {
         let Self::Include(include) = self else { return None };
         let pos = include.pos.as_ref()?;
