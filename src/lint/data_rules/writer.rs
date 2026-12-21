@@ -449,16 +449,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tag_capture_skips_only_a_proven_prefix() {
-        let rule = &compiled().rules[TextRule::BareHtmlTag as usize];
+    fn tag_capture_skips_only_a_proven_prefix() -> Result<(), &'static str> {
+        let rule = compiled()
+            .rules
+            .get(TextRule::BareHtmlTag as usize)
+            .ok_or("bare tag rule")?;
         let Some(Expr::All(terms)) = &rule.when else {
-            panic!("bare tag conditions")
+            return Err("bare tag conditions");
         };
         let Some(Expr::Matches {
             pattern: Some(tag), ..
         }) = terms.last()
         else {
-            panic!("bare tag pattern")
+            return Err("bare tag pattern");
         };
         assert_eq!(tag.capture_input("λ <b>"), (3, "<b>"));
         for source in [
@@ -466,8 +469,9 @@ mod tests {
             r"^(?:[^<]|<<)*?(?<tag>\b<b>)",
             r"^(?:[^<]|<<)*?(?<tag>a<b>)",
         ] {
-            let other = crate::lint::data_runtime::pattern(source, "").expect("pattern");
+            let other = crate::lint::data_runtime::pattern(source, "").ok_or("pattern")?;
             assert_eq!(other.capture_input("λ <b>"), (0, "λ <b>"));
         }
+        Ok(())
     }
 }
