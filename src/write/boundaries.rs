@@ -12,6 +12,7 @@ pub(super) enum Start {
     Empty,
     Blanks,
     LineFeed,
+    PaddedLineFeed,
     Comment,
     Other,
 }
@@ -86,6 +87,8 @@ impl Boundary {
             Start::Empty
         } else if value.starts_with('\n') {
             Start::LineFeed
+        } else if first.starts_with('\n') {
+            Start::PaddedLineFeed
         } else if first.is_empty() {
             Start::Blanks
         } else {
@@ -117,7 +120,13 @@ impl Boundary {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Boundaries(pub(super) AddrMap<usize, Boundary>);
+pub(super) struct Boundaries(pub(super) AddrMap<usize, Recorded>);
+
+#[derive(Clone, Copy)]
+pub(super) enum Recorded {
+    Inline(Boundary),
+    JoinedCell,
+}
 
 struct Fragment {
     id: usize,
@@ -139,7 +148,9 @@ impl Fragments {
         if node::kind(n) != NodeKind::Text || percent {
             let id = node::id(n);
             let first = part.trim_start_matches([' ', '\t']);
-            edges.0.insert(id, Boundary::from_first(part, first));
+            edges
+                .0
+                .insert(id, Recorded::Inline(Boundary::from_first(part, first)));
             if percent {
                 let last = part.rsplit_once('\n').map_or(part, |(_, tail)| tail);
                 // Only an opener at the first nonblank or on the final
@@ -180,7 +191,7 @@ impl Fragments {
                 .peekable()
         });
         for part in self.0 {
-            if let Some(edge) = edges.0.get_mut(&part.id) {
+            if let Some(Recorded::Inline(edge)) = edges.0.get_mut(&part.id) {
                 edge.leading = part.take_comments(&mut leading);
                 edge.delimited = delimited
                     .as_mut()
@@ -233,14 +244,21 @@ impl Boundaries {
 
     // Only the space-joined branch of written_cell records a block
     // boundary. A valid continuation row keeps its physical line breaks.
-    pub(super) fn record_joined_cell(&mut self, cell: V<'_>, joined: &str) {
+    pub(super) fn record_joined_cell(&mut self, cell: V<'_>) {
         if let Some(block) = node::children(cell).first() {
-            self.0.insert(node::id(block), Boundary::of(joined));
+            self.0.insert(node::id(block), Recorded::JoinedCell);
         }
     }
 
     pub(super) fn joined_cell(&self, block: V<'_>) -> bool {
-        self.0.contains_key(&node::id(block))
+        matches!(self.0.get(&node::id(block)), Some(Recorded::JoinedCell))
+    }
+
+    fn inline(&self, n: V<'_>) -> Option<Boundary> {
+        match self.0.get(&node::id(n))? {
+            Recorded::Inline(edge) => Some(*edge),
+            Recorded::JoinedCell => None,
+        }
     }
 
     fn projected(&self, n: V<'_>, folded: bool) -> Option<Boundary> {
@@ -252,7 +270,7 @@ impl Boundaries {
             }
             edge
         } else {
-            *self.0.get(&node::id(n))?
+            self.inline(n)?
         };
         if folded && edge.has_lf {
             edge.has_lf = false;
@@ -284,7 +302,7 @@ impl Boundaries {
         {
             return Start::Blanks;
         }
-        if self.0.get(&node::id(n)).is_some_and(|edge| {
+        if self.inline(n).is_some_and(|edge| {
             let comments = edge.comments(initial);
             if folded {
                 comments.folded_first
@@ -304,8 +322,6 @@ impl Boundaries {
                 start => start,
             };
         }
-        self.0
-            .get(&node::id(n))
-            .map_or(Start::Other, |edge| edge.start)
+        self.inline(n).map_or(Start::Other, |edge| edge.start)
     }
 }

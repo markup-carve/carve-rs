@@ -128,9 +128,15 @@ fn consumed_blanks(
 ) -> HashSet<usize> {
     let mut blanks = HashSet::new();
     let mut consumed = false;
+    let mut trimmed = false;
     for index in (0..nodes.len()).rev() {
         let Some(n) = nodes.get(index) else { continue };
+        // Only the adjacent joined text run was trimmed. A blank run
+        // beyond an empty wrapper still reaches this line ending.
+        trimmed = kind(n) == NodeKind::Text
+            && (trimmed || node::is(nodes.get(index + 1), NodeKind::SoftBreak));
         if consumed
+            && !trimmed
             && kind(n) == NodeKind::Text
             && !super::inline::text_suffix(n)
             && node::text(n).ends_with([' ', '\t'])
@@ -140,7 +146,7 @@ fn consumed_blanks(
         consumed = match edges.comment_start(n, initial, folded) {
             Start::Empty | Start::Blanks => consumed,
             Start::Comment => true,
-            Start::LineFeed => !folded && !matches!(kind(n), NodeKind::SoftBreak | NodeKind::Text),
+            Start::LineFeed | Start::PaddedLineFeed => !folded && kind(n) != NodeKind::Text,
             Start::Other => false,
         };
     }
@@ -297,7 +303,7 @@ fn followed_by_lf(
             Start::Empty => continue,
             Start::Blanks => {}
             Start::LineFeed => return !blanks,
-            Start::Other | Start::Comment => return false,
+            Start::Other | Start::Comment | Start::PaddedLineFeed => return false,
         }
         // write_part_into trims only the one text directly before a soft break.
         if !trimmed_before_break(Some(next), siblings.get(index + 1)) {

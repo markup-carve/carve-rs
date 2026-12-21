@@ -285,3 +285,61 @@ fn an_exposed_break_consumes_padding_but_a_direct_break_normalizes_it() -> Resul
         &["/children/0/children/0/value"],
     )
 }
+
+fn check_exposed_end(tail: &str, source: &str) -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"text","value":" a"},{"type":"text","value":" b "},TAIL
+        ]}
+    ]}"#;
+    check(
+        &wire.replace("TAIL", tail),
+        source,
+        &[
+            "/children/0/children/0/value",
+            "/children/0/children/1/value",
+        ],
+    )
+}
+
+#[test]
+fn an_empty_wrapper_interrupts_the_direct_soft_break_trim() -> Result<(), Error> {
+    check_exposed_end(
+        r#"{"type":"small_caps","children":[]},{"type":"soft_break"},{"type":"text","value":"z"}"#,
+        " a b \nz\n",
+    )
+}
+
+#[test]
+fn padding_before_a_wrapped_line_feed_still_ends_the_line() -> Result<(), Error> {
+    check_exposed_end(
+        r#"{"type":"small_caps","children":[{"type":"text","value":" \nz"}]}"#,
+        " a b  \nz\n",
+    )
+}
+
+#[test]
+fn a_folded_soft_break_already_trimmed_the_direct_text() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[{
+        "type":"table","columns":[{"type":"table_column"},{"type":"table_column"}],
+        "children":[{"type":"table_body","children":[{"type":"table_row","children":[
+            {"type":"table_cell","header":false,"children":[{"type":"cell_paragraph",
+                "children":[{"type":"text","value":" a"},{"type":"text","value":" b "},
+                    {"type":"soft_break"},{"type":"comment","form":"line","value":"hi"}]}]},
+            {"type":"table_cell","header":false,"children":[{"type":"cell_paragraph",
+                "children":[{"type":"code","value":"c"}]}]}
+        ]}]}]}]}"#;
+    check(
+        wire,
+        "|  a b %% hi | `c` |\n",
+        &["/children/0/children/0/children/0/children/0/children/0/children/0/value"],
+    )
+}
+
+#[test]
+fn the_soft_break_trim_stops_at_the_empty_wrapper() -> Result<(), Error> {
+    check_exposed_end(
+        r#"{"type":"small_caps","children":[]},{"type":"text","value":" "},{"type":"soft_break"},{"type":"text","value":"z"}"#,
+        " a b \nz\n",
+    )
+}

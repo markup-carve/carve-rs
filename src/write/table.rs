@@ -500,7 +500,7 @@ fn written_cell<'t>(
     let skip = usize::from(wraps == parts.len() - 1 && parts.first().is_some_and(String::is_empty));
     let joined = parts.get(skip..).unwrap_or(&[]).join(" ");
     if let Some(edges) = &mut w.boundaries {
-        edges.record_joined_cell(cell, &joined);
+        edges.record_joined_cell(cell);
     }
     WrittenCell {
         prefix: cell_prefix(w, cell, bare),

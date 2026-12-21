@@ -266,7 +266,7 @@ struct Taken<'t> {
     node: N<'t>,
     before: Snapshot,
     after: Snapshot,
-    boundaries: Vec<(usize, super::boundaries::Boundary)>,
+    boundaries: Vec<(usize, super::boundaries::Recorded)>,
     lines: Vec<String>,
     /// The losses, each with the place of its node in the group's walk.
     losses: Vec<(Loss, Option<usize>)>,
