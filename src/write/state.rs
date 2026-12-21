@@ -151,6 +151,8 @@ pub struct Writer<'t> {
     pub link_keys: super::scope::LinkKeys,
     /// The core readbacks of the extension sources, shared with the probe writers.
     pub core_sources: super::extension::CoreSources,
+    /// C2-X-023 source choices shared by delimiter lookahead and emission.
+    pub inline_sources: AddrMap<usize, bool>,
     pub track_reference_hrefs: bool,
     /// One keyed link per recent key, href, and reference form for the href readback check.
     pub reference_href_sample: HashMap<&'t str, (&'t str, Option<&'t str>)>,
@@ -337,6 +339,7 @@ impl<'t> Writer<'t> {
             abbreviations: std::sync::Arc::default(),
             link_keys: std::sync::Arc::default(),
             core_sources: super::extension::CoreSources::default(),
+            inline_sources: AddrMap::default(),
             track_reference_hrefs: true,
             reference_href_sample: HashMap::new(),
             keyed_link_hrefs: Vec::new(),

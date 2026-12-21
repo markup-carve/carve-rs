@@ -237,3 +237,53 @@ fn matching_marks_cannot_merge_through_a_wrapper() -> Result<(), Error> {
     );
     Ok(())
 }
+
+#[test]
+fn raw_marks_beside_their_own_delimiters_require_braces() -> Result<(), Error> {
+    for (pair, mark) in [("strong", "*"), ("emphasis", "/")] {
+        check(
+            &format!(
+                r#"{{"type":"{pair}","children":[{{"type":"citation_group","raw":"{mark}x","children":[]}},{{"type":"text","value":"a ","lang":"fr"}}]}}"#
+            ),
+            &format!("{{{mark}{mark}xa {{:fr}}{mark}}}\n"),
+            &["/children/0/children/0/children/0"],
+        )?;
+        check(
+            &format!(
+                r#"{{"type":"{pair}","children":[{{"type":"text","value":"x"}},{{"type":"abbreviation","key":"b{mark}","namespace":"abbr"}}]}}"#
+            ),
+            &format!("{{{mark}xb{mark}{mark}}}\n"),
+            &["/children/0/children/0/children/1"],
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_pair_before_an_extension_sees_the_selected_spelling() -> Result<(), Error> {
+    use carve::api::{StandardExtension, WriterExtension};
+    let options = WriteOptions::default()
+        .with_writer_extensions([WriterExtension::Standard(StandardExtension::Tabs)]);
+    let wire = r#"{"type":"document","astVersion":"3.0",
+        "extensions":[{"name":"ex.empty","version":"1","required":false,"slots":[]}],
+        "children":[{"type":"paragraph","children":[
+            {"type":"strong","children":[{"type":"text","value":"x"}]},
+            {"type":"inline_extension","name":"ex.empty","version":"1","children":[],
+             "fallback":[{"type":"text","value":"word"}],
+             "source":{"form":"inline","name":"empty","body":"BODY"}}
+        ]}]}"#;
+    for (body, expected, paths) in [
+        (r"x\n\ny", "{*x*}word\n", &["/children/0/children/1"][..]),
+        ("x", "*x*:empty[x]\n", &[][..]),
+    ] {
+        let tree = decode_tree(&wire.replace("BODY", body), &TreeReadOptions::default())?;
+        let result = Carve::new().write_with_diagnostics(&tree, &options)?;
+        assert_eq!(result.source, expected);
+        assert_eq!(result.diagnostics.len(), paths.len());
+        for (entry, path) in result.diagnostics.iter().zip(paths) {
+            assert_eq!(entry.code, "structure-unspellable");
+            assert_eq!(entry.path.as_deref(), Some(*path));
+        }
+    }
+    Ok(())
+}

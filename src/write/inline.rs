@@ -236,7 +236,6 @@ pub fn braced_pair(w: &mut Writer<'_>, node: V<'_>, flags: u32, bit: u8, inside:
         || edges::plain_pair(node, mark).unwrap_or_else(|| {
             kinds_below(w, node) & bit != 0
                 || edge_comment(node)
-                || edge_mark(node, mark)
                 || lone_nested_mark(node, mark)
                 || nested_combined_run(node, mark)
                 || braced_by_content(w, node, mark)
@@ -342,8 +341,8 @@ fn lone_nested_mark(node: V<'_>, mark: char) -> bool {
 }
 
 /// C2-W-069: the node's own mark needs a braced form only where a text child can pair with it.
-fn braced_by_content(w: &Writer<'_>, node: V<'_>, mark: char) -> bool {
-    edge_space(w, node) || holds_pairing_mark(children(node), mark)
+fn braced_by_content(w: &mut Writer<'_>, node: V<'_>, mark: char) -> bool {
+    edges::needs_braces(w, node, mark) || holds_pairing_mark(children(node), mark)
 }
 
 fn holds_pairing_mark(nodes: Arr<'_>, mark: char) -> bool {
@@ -389,19 +388,6 @@ fn mark_inside_text_pairs(before: char, after: char, mark: char) -> bool {
     (crate::chars::is_word(before) && crate::chars::is_word(after))
         || (grammar::can_open(Some(before), Some(after)) && after != mark)
         || (after == ch::RBRACE && !crate::chars::is_flank_space(before))
-}
-
-/// C2-W-069 (carve#6469): a content that starts or ends with the node's own mark would pair with the opener or
-/// closer beside it, so the node is braced, whatever stands behind it.
-fn edge_mark(node: V<'_>, mark: char) -> bool {
-    let c = children(node);
-    c.first()
-        .is_some_and(|n| kind(n) == NodeKind::Text && text(n).starts_with(mark))
-        || c.last().is_some_and(|n| {
-            kind(n) == NodeKind::Text
-                && text(n).ends_with(mark)
-                && !text(n).trim_end_matches(mark).ends_with(ch::LBRACE)
-        })
 }
 
 pub fn refs(nodes: Arr<'_>) -> Vec<V<'_>> {
@@ -966,7 +952,6 @@ fn label_char(
 
 mod backslash;
 mod edges;
-use edges::edge_space;
 pub(super) use edges::{invisible_text, text_suffix};
 mod image;
 use backslash::TrailingBackslash;
@@ -1358,27 +1343,8 @@ fn inline_extension<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
         let content = write_inlines(w, &refs(children(node)), flags);
         return format!(":{name}[{content}]");
     }
-    if let Some(source) = node
-        .get("source")
-        .filter(|src| s(src, "form") == Some("inline"))
-    {
-        let form = format!(
-            ":{}[{}]",
-            s(source, "name").unwrap_or(""),
-            s(source, "body").unwrap_or("")
-        );
-        let same = w.extensions.is_empty() || {
-            let chunk = super::check::Chunk::new(format!("{form}{}\n", plain_block(node)));
-            children(chunk.parse(w)).single().is_some_and(|p| {
-                kind(p) == NodeKind::Paragraph
-                    && children(p)
-                        .single()
-                        .is_some_and(|x| super::extension::source_core_equivalent(w, node, Some(x)))
-            })
-        };
-        if same {
-            return form;
-        }
+    if let Some(form) = edges::inline_source(w, node) {
+        return form;
     }
     lose(w, node, None);
     let kids = super::node::list(node, "fallback").unwrap_or_else(|| children(node));
