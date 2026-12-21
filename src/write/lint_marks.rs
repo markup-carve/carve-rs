@@ -1,10 +1,10 @@
 //! C2-W-146 checks the spelling that survived C2-W-088 in its document context.
-use super::node::{N, children, for_each_slot, id, kind, span, text};
+use super::node::{N, children, id, kind, span, text};
 use super::state::Writer;
 use super::{
     GroupReads, SavedGroup, grammar, group_source, pairs, reads_as, stage_b, written_text,
 };
-use crate::ast::NodeKind;
+use crate::ast::{ExtensionForm, NodeKind};
 use crate::lint::data_rules::writer::{Round, Schedule, SourceOffset};
 use crate::view::Arr;
 
@@ -40,7 +40,7 @@ impl<'t> Places<'t> {
             );
             return;
         }
-        for_each_slot(node, true, &mut |kids, _, _| {
+        pairs::written_slots(node, |kids| {
             for kid in kids {
                 self.supplied(kid);
             }
@@ -90,7 +90,7 @@ impl<'t> Places<'t> {
         let label = label
             || (matches!(kind(node), NodeKind::Link | NodeKind::Image)
                 && grammar::content_label(node));
-        for_each_slot(node, true, &mut |kids, _, _| {
+        pairs::written_slots(node, |kids| {
             for kid in kids {
                 self.written(kid, source, label);
             }
@@ -258,7 +258,7 @@ fn requests<'t>(
                 }
                 places.requests(source, &offsets, &mut requests);
                 if batch {
-                    requests.stop_at_interaction(source, &offsets);
+                    requests.stop_at_interaction(source, &offsets, &pairs);
                 }
             }
         });
@@ -284,22 +284,33 @@ impl<'t> pairs::Requests<'t> {
         rounds
     }
 
-    // Escaping an angle in an attribute can expose inline syntax that
-    // escaping a later angle would conceal again. Read back through the
-    // first such transition before scheduling more work.
-    fn stop_at_interaction(&mut self, source: &str, offsets: &Schedule) {
+    // Any escape can invalidate a literal attribute and expose an
+    // autolink. A later escape at its angle would hide that failed round.
+    // Plain tags cannot become links, so independent ones can stay batched.
+    fn stop_at_interaction(&mut self, source: &str, offsets: &Schedule, pairs: &Schedule) {
         if self.later.is_empty() || !source.contains('{') {
             return;
         }
         let mut limit = Round(usize::MAX);
         for (start, attribute) in crate::lint::data_rules::writer::attributes(source) {
-            let mut tags = attribute
+            let last_link = attribute
                 .match_indices('<')
-                .filter_map(|(i, _)| offsets.get(&SourceOffset(start + i)));
-            if let Some(&first) = tags.next()
-                && let Some(&other) = tags.min()
+                .filter_map(|(i, _)| {
+                    let round = offsets.get(&SourceOffset(start + i))?;
+                    crate::inline::angle(attribute, i).map(|_| *round)
+                })
+                .max();
+            let Some(link) = last_link else { continue };
+            let first = (start..start + attribute.len())
+                .filter_map(|i| {
+                    let at = SourceOffset(i);
+                    offsets.get(&at).into_iter().chain(pairs.get(&at)).min()
+                })
+                .min();
+            if let Some(&first) = first
+                && first < link
             {
-                limit = limit.min(first).min(other);
+                limit = limit.min(first);
             }
         }
         self.later.retain(|item| item.round <= limit);
@@ -364,6 +375,7 @@ impl<'t> pairs::Requests<'t> {
             if asked.is_empty() {
                 return accepted != 0;
             }
+            let prior = self.lost_wrapper.then(|| group_source(w, first));
             let saved = SavedGroup::new(w, group);
             let losses = w.sp.losses.len();
             pairs::apply(w, &asked);
@@ -372,7 +384,19 @@ impl<'t> pairs::Requests<'t> {
                 saved.restore(w, w.sp.losses.len(), group);
                 return false;
             }
-            if reads.read(w, source, |w, parsed| reads_as(w, group, parsed)) {
+            let same = reads.read(w, source, |w, parsed| {
+                let Some(before) = prior else {
+                    return reads_as(w, group, parsed);
+                };
+                // C2-A-175: a reported ruby or small-caps wrapper reads
+                // back as its content. Preserve that representable tree.
+                let mut equal = false;
+                reads.lint_tree(w, before, group, first, |_, old| {
+                    equal = super::node::lists_equal(children(old), children(parsed));
+                });
+                equal
+            });
+            if same {
                 accepted = trial;
             } else {
                 saved.restore(w, losses, group);
@@ -410,7 +434,7 @@ pub(super) fn extension_spelling(w: &Writer<'_>, node: N<'_>) -> Option<String> 
     use super::node::{list, plain_text, s, title};
     let source = node.get("source")?;
     let quoted = (|| {
-        if s(source, "form") != Some("fence") {
+        if ExtensionForm::from_name(s(source, "form")?) != Some(ExtensionForm::Fence) {
             return None;
         }
         let value = s(source, "title")?;

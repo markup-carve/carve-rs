@@ -119,6 +119,7 @@ pub(super) struct Scheduled<'t> {
 #[derive(Default)]
 struct Run<'t> {
     possible: bool,
+    lost_wrapper: bool,
     batch: bool,
     later: Vec<Scheduled<'t>>,
     highlights: Vec<HighlightRun<'t>>,
@@ -246,6 +247,17 @@ fn possible_warning(w: &Writer<'_>, node: N<'_>) -> bool {
     })
 }
 
+// C2-A-162: the resolved children of an include are results. The
+// writer emits only the directive and its caption.
+pub(super) fn written_slots<'t>(node: N<'t>, mut visit: impl FnMut(Arr<'t>)) {
+    let include = kind(node) == NodeKind::Include;
+    for_each_slot(node, true, &mut |kids, slot, _| {
+        if !include || slot != "children" {
+            visit(kids);
+        }
+    });
+}
+
 fn walk<'t>(
     w: &Writer<'t>,
     node: N<'t>,
@@ -268,7 +280,11 @@ fn walk<'t>(
     if let Some(title) = outer_text(node).0 {
         check_content(w, title, run, found);
     }
-    for_each_slot(node, true, &mut |kids, _, _| {
+    run.lost_wrapper |= super::check::has_no_spelling(w, node);
+    written_slots(node, |kids| {
+        if kind(node) == NodeKind::RubyPair {
+            check_content(w, kids, run, found);
+        }
         for child in kids {
             walk(w, child, run, found, carets, in_caption);
         }
@@ -290,6 +306,7 @@ pub(super) struct Requests<'t> {
     pub later: Vec<Scheduled<'t>>,
     highlights: Vec<HighlightRun<'t>>,
     pub possible: bool,
+    pub lost_wrapper: bool,
 }
 
 pub(super) fn requests<'t>(w: &Writer<'t>, group: Arr<'t>, batch: bool) -> Requests<'t> {
@@ -311,6 +328,7 @@ pub(super) fn requests<'t>(w: &Writer<'t>, group: Arr<'t>, batch: bool) -> Reque
         later: run.later,
         highlights: run.highlights,
         possible: run.possible,
+        lost_wrapper: run.lost_wrapper,
     }
 }
 

@@ -180,3 +180,36 @@ fn highlight_transitions_follow_the_inline_text_run() {
         "\\<z> \\=x=\\<a>\\<b> [y](u) {k=\"<i>\"}\n",
     );
 }
+
+#[test]
+fn attribute_transitions_depend_on_the_exposed_inline() {
+    let source = "p ".to_owned() + &"{a=<b><c>} ".repeat(80) + "z\n";
+    check(&source, &source.replace('<', "\\<"));
+    check(
+        "<a> <b> {k=(*3<x:y>} [y](u) *3",
+        "\\<a> <b> {k=(*3<x:y>} [y](u) \\*3\n",
+    );
+}
+
+fn write_tree(source: &str) -> String {
+    use carve::api::{TreeReadOptions, WriteOptions, decode_tree};
+    let tree = decode_tree(source, &TreeReadOptions::default()).expect("decode");
+    Carve::new()
+        .write_with_diagnostics(&tree, &WriteOptions::default())
+        .expect("write")
+        .source
+}
+
+#[test]
+fn reported_wrapper_losses_preserve_the_written_content() {
+    let small = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"small_caps","children":[{"type":"text","value":"_x_ <b>"}]}]}]}"#;
+    assert_eq!(write_tree(small), "\\_x_ \\<b>\n");
+    let ruby = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"ruby","pairs":[{"type":"ruby_pair","base":[{"type":"text","value":"_x_"}],"annotation":[{"type":"text","value":"<b>"}]}]}]}]}"#;
+    assert_eq!(write_tree(ruby), "\\_x_(\\<b>)\n");
+}
+
+#[test]
+fn resolved_include_children_do_not_supply_written_marks() {
+    let doc = r#"{"type":"document","astVersion":"3.0","children":[{"type":"list","marker":{"kind":"bullet","char":"-"},"spacing":"tight","children":[{"type":"list_item","children":[{"type":"include","path":"doc.crv","file":"doc.crv","children":[{"type":"paragraph","children":[{"type":"text","value":"_"}]}]}]},{"type":"list_item","children":[{"type":"paragraph","children":[{"type":"text","value":"<b>"}]}]}]}]}"#;
+    assert_eq!(write_tree(doc), "- {{ doc.crv }}\n- \\<b>\n");
+}
