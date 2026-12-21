@@ -23,11 +23,24 @@ pub(super) enum WriterKey {
     Other,
 }
 
+#[derive(Clone, Copy, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum Stage {
+    Parse,
+    Resolve,
+    Render,
+    ExportMarkdown,
+    Format,
+    Import,
+    Lint,
+    Tree,
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Readers {
-    One(String),
-    Many(Vec<String>),
+    One(Stage),
+    Many(Vec<Stage>),
 }
 
 #[derive(Deserialize)]
@@ -49,10 +62,10 @@ pub(super) struct OptionRow {
 }
 
 impl OptionRow {
-    pub fn read_by(&self, stages: &[&str]) -> bool {
+    pub fn read_by(&self, stages: &[Stage]) -> bool {
         match &self.readers {
-            Readers::One(stage) => stages.contains(&stage.as_str()),
-            Readers::Many(list) => list.iter().any(|stage| stages.contains(&stage.as_str())),
+            Readers::One(stage) => stages.contains(stage),
+            Readers::Many(list) => list.iter().any(|stage| stages.contains(stage)),
         }
     }
 }

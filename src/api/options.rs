@@ -9,19 +9,22 @@ use std::sync::OnceLock;
 mod catalog;
 mod policy;
 mod writer;
+use catalog::Stage;
 pub(crate) use policy::url_policy;
 pub(crate) use writer::WriterTarget;
 
 /// The stages of `read_by` in `data/options.json` that each call runs.
-pub(crate) fn stages(call: &str) -> Option<&'static [&'static str]> {
+fn stages(call: &str) -> Option<&'static [Stage]> {
     Some(match call {
-        "parse" | "parseWithDiagnostics" | "parseWithLayout" => &["parse", "resolve"],
-        "render" | "renderWithDiagnostics" | "renderView" => &["parse", "resolve", "render"],
-        "format" | "formatWithDiagnostics" | "formatSourcePatch" => &["format", "parse"],
-        "write" | "writeWithDiagnostics" => &["format"],
-        "lint" => &["lint", "parse"],
-        "importDocument" => &["import"],
-        "decodeTree" | "validateTree" | "mergeTree" | "createSourcePatch" => &["tree"],
+        "parse" | "parseWithDiagnostics" | "parseWithLayout" => &[Stage::Parse, Stage::Resolve],
+        "render" | "renderWithDiagnostics" | "renderView" => {
+            &[Stage::Parse, Stage::Resolve, Stage::Render]
+        }
+        "format" | "formatWithDiagnostics" | "formatSourcePatch" => &[Stage::Format, Stage::Parse],
+        "write" | "writeWithDiagnostics" => &[Stage::Format],
+        "lint" => &[Stage::Lint, Stage::Parse],
+        "importDocument" => &[Stage::Import],
+        "decodeTree" | "validateTree" | "mergeTree" | "createSourcePatch" => &[Stage::Tree],
         "includeDependencies"
         | "encodeTree"
         | "encodeEnvelope"
@@ -35,7 +38,7 @@ pub(crate) fn stages(call: &str) -> Option<&'static [&'static str]> {
         | "sourceFingerprint"
         | "treeFingerprint"
         | "positionOf" => &[],
-        "headingId" => &["resolve"],
+        "headingId" => &[Stage::Resolve],
         _ => return None,
     })
 }
@@ -146,8 +149,8 @@ pub(crate) fn writer_from_json(
     value: Option<&Value>,
 ) -> Result<CallOptions, Error> {
     if target == WriterTarget::Html {
-        let stage = if parses { "parse" } else { "tree" };
-        return from_json_in(call, &[stage, "resolve", "render"], value);
+        let stage = if parses { Stage::Parse } else { Stage::Tree };
+        return from_json_in(call, &[stage, Stage::Resolve, Stage::Render], value);
     }
     if let Some(settings) = value
         && let Some(fields) = settings.as_object()
@@ -157,15 +160,15 @@ pub(crate) fn writer_from_json(
     if target == WriterTarget::Carve {
         return from_json(call, value);
     }
-    let stages = if parses { "parse" } else { "tree" };
-    let opts = from_json_in(call, &[stages, "render"], value)?;
+    let stages = if parses { Stage::Parse } else { Stage::Tree };
+    let opts = from_json_in(call, &[stages, Stage::Render], value)?;
     opts.check_export_renderers(value.is_some_and(|o| o.get("renderers").is_some()))?;
     Ok(opts)
 }
 
 fn from_json_in(
     call: &str,
-    call_stages: &[&str],
+    call_stages: &[Stage],
     value: Option<&Value>,
 ) -> Result<CallOptions, Error> {
     let mut out = CallOptions::default();
@@ -222,14 +225,14 @@ fn from_json_in(
 fn set_named_option(
     out: &mut CallOptions,
     call: &str,
-    call_stages: &[&str],
+    call_stages: &[Stage],
     name: &str,
     value: &Value,
 ) -> Result<(), Error> {
     // C2-H-096 is newer than the pinned data snapshot; the render-only
     // option is accepted here until that snapshot advances with its other cases.
     if name == "xrefDisplay" {
-        if !call_stages.contains(&"render") {
+        if !call_stages.contains(&Stage::Render) {
             return Err(Error::unread_option(
                 name,
                 format!("the call {call} does not read it"),
@@ -239,7 +242,7 @@ fn set_named_option(
         return Ok(());
     }
     if name == "idPrefix" {
-        if !call_stages.contains(&"render") {
+        if !call_stages.contains(&Stage::Render) {
             return Err(Error::unread_option(
                 name,
                 format!("the call {call} does not read it"),
