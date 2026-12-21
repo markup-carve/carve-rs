@@ -221,7 +221,13 @@ impl<'t> StageB<'_, 't, '_> {
         }
         // A retained byte order mark is data. Check the first candidate
         // in its required line context before deriving any repairs.
-        if self.first && self.w.lines.first().is_some_and(|line| line.starts_with('\u{feff}')) {
+        if self.first
+            && self
+                .w
+                .lines
+                .first()
+                .is_some_and(|line| line.starts_with('\u{feff}'))
+        {
             self.w.blank_first = true;
             self.first = false;
         }

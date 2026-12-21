@@ -61,7 +61,8 @@ fn report_line_endings(w: &mut Writer<'_>, group: Arr<'_>) {
             continue;
         }
         for (index, child) in kids.iter().enumerate() {
-            if kind(child) == NodeKind::Text && text(child).ends_with('\r')
+            if kind(child) == NodeKind::Text
+                && text(child).ends_with('\r')
                 && (index + 1 == kids.len() || is_break(kids.get(index + 1)))
             {
                 super::super::state::lose(w, child, Some("value"));

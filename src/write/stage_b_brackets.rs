@@ -13,9 +13,11 @@ use std::collections::HashSet;
 /// unless the caret starts an inline note.
 pub(super) fn drop_literal_carets<'t>(w: &Writer<'t>, check: &mut Check<'t>) {
     // A reported caret kind applies to all of its potential openers.
-    if check.constructs.iter().any(|(node, at)| {
-        text(*node).as_bytes().get(*at) == Some(&byte::CARET)
-    }) {
+    if check
+        .constructs
+        .iter()
+        .any(|(node, at)| text(*node).as_bytes().get(*at) == Some(&byte::CARET))
+    {
         return;
     }
     let before_caret: Vec<_> = check

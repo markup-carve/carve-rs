@@ -90,7 +90,12 @@ pub(super) fn take_authored_blocks<'t>(
     }
     // An authored fallback cannot restore a title that the source
     // writer must omit under C2-W-040, even when its old bytes parse.
-    if w.sp.losses.iter().skip(reported).any(|loss| loss.step.as_deref() == Some("/title")) {
+    if w.sp
+        .losses
+        .iter()
+        .skip(reported)
+        .any(|loss| loss.step.as_deref() == Some("/title"))
+    {
         return;
     }
     let lost: HashSet<usize> =
@@ -187,10 +192,12 @@ fn authored_group_reads_back<'t>(
     // The authored group may have ended in an unclosed container.
     // Keep trailing written closers when the restored lines still read back.
     let extra = previous.get(w.lines.len()..).unwrap_or_default();
-    if !extra.is_empty() && extra.iter().all(|line| {
-        let run = line.trim_start_matches([' ', '\t', '>']);
-        run.len() >= 3 && run.bytes().all(|c| c == b':')
-    }) {
+    if !extra.is_empty()
+        && extra.iter().all(|line| {
+            let run = line.trim_start_matches([' ', '\t', '>']);
+            run.len() >= 3 && run.bytes().all(|c| c == b':')
+        })
+    {
         let len = w.lines.len();
         w.lines.extend_from_slice(extra);
         if cache.read(w, group_source(w, first), |w, doc| reads_as(w, group, doc)) {

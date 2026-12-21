@@ -314,7 +314,8 @@ fn text_leaf<'t>(
     }
     if top && kind(node) == NodeKind::Paragraph && below != Some(Below::Direct) {
         let first = content.split('\n').next().unwrap_or("");
-        if crate::block::shapes::typed_frontmatter_opener(first.strip_suffix('\r').unwrap_or(first)) {
+        if crate::block::shapes::typed_frontmatter_opener(first.strip_suffix('\r').unwrap_or(first))
+        {
             content.insert(0, ' ');
         }
     }
@@ -867,9 +868,15 @@ fn write_caption<'t>(w: &mut Writer<'t>, node: Option<N<'t>>, prefix: &str, flag
     }
     nodes.drain(..first);
     escape_backtick_kind(w, &nodes);
-    let text = w.authored_leaves.get(&id(block)).cloned()
+    let text = w
+        .authored_leaves
+        .get(&id(block))
+        .cloned()
         .unwrap_or_else(|| write_content(w, &nodes, flags));
-    if text.strip_suffix('\r').is_some_and(crate::chars::is_blank_line) {
+    if text
+        .strip_suffix('\r')
+        .is_some_and(crate::chars::is_blank_line)
+    {
         lose(w, node, None);
         return;
     }
@@ -956,7 +963,10 @@ fn line_block<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
             }
             let kids = children(line);
             let content = super::node::line_inlines(kids);
-            let written = w.authored_leaves.get(&id(line)).cloned()
+            let written = w
+                .authored_leaves
+                .get(&id(line))
+                .cloned()
                 .unwrap_or_else(|| line_content(w, &refs(content), flags | BARE_BREAKS));
             emit_lines(w, prefix, "", &written);
             for at in content.len()..kids.len() {
