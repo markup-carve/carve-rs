@@ -363,6 +363,7 @@ impl super::Carve {
         let written = super::WriterResult {
             output,
             diagnostics: writer_losses,
+            suppressed_diagnostics: 0,
         };
         (written, facts)
     }

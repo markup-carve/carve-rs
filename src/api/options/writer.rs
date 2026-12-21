@@ -1,47 +1,43 @@
-//! Target-specific settings for the JSON writer and table preservation calls.
+//! Settings consumed by each JSON writer, including the table preservation calls.
 
-use super::{CallOptions, Error, Value, from_json, from_json_in, option_rows};
-use crate::api::PreservationTarget;
+use crate::api::{Error, PreservationTarget};
 
-/// A JSON writer must accept the same settings as its typed target. Check
-/// membership before decoding so even an explicit default of another
-/// target is refused. Leave unknown names to the catalog reader.
-pub(crate) fn writer_from_json(
-    call: &str,
-    target: Option<PreservationTarget>,
-    value: Option<&Value>,
-) -> Result<CallOptions, Error> {
-    if target == Some(PreservationTarget::Html) {
-        return from_json("render", value);
-    }
-    if let Some(fields) = value.and_then(Value::as_object) {
-        for name in fields.keys() {
-            if !writer_reads(target, name)
-                && option_rows().iter().any(|row| row["name"] == name.as_str())
-            {
-                return Err(Error::unread_option(
-                    name,
-                    format!(
-                        "the {} writer does not read it",
-                        target.map_or("carve", PreservationTarget::name)
-                    ),
-                ));
-            }
-        }
-    }
-    if target.is_none() {
-        return from_json(call, value);
-    }
-    from_json_in(call, &["format", "render"], value)
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WriterTarget {
+    Carve,
+    Output(PreservationTarget),
 }
 
-fn writer_reads(target: Option<PreservationTarget>, name: &str) -> bool {
-    match name {
-        "extensions" => true,
-        "alignTables" => target.is_none(),
-        "headingShift" | "social" | "roundtrip" => target == Some(PreservationTarget::Markdown),
-        "smartTypography" | "strictLosses" | "urlPolicy" | "profile" | "maxLosses"
-        | "renderers" => target.is_some(),
-        _ => false,
+impl WriterTarget {
+    pub(crate) fn named(name: &str) -> Result<Self, Error> {
+        if name == "carve" {
+            return Ok(Self::Carve);
+        }
+        PreservationTarget::from_name(name).map(Self::Output).ok_or_else(|| {
+            Error::option("target", format!(
+                "unknown writer target \"{name}\"; known targets: ansi, carve, html, markdown, plain"
+            ))
+        })
+    }
+
+    pub(super) const fn name(self) -> &'static str {
+        match self {
+            Self::Carve => "carve",
+            Self::Output(target) => target.name(),
+        }
+    }
+
+    pub(super) fn reads(self, name: &str, parses: bool) -> bool {
+        match name {
+            "includes" => parses,
+            "extensions" => true,
+            "alignTables" => self == Self::Carve,
+            "headingShift" | "social" | "roundtrip" => {
+                self == Self::Output(PreservationTarget::Markdown)
+            }
+            "smartTypography" | "strictLosses" | "urlPolicy" | "profile" | "maxLosses"
+            | "renderers" => self != Self::Carve,
+            _ => false,
+        }
     }
 }

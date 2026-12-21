@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 mod policy;
 mod writer;
 pub(crate) use policy::url_policy;
-pub(crate) use writer::writer_from_json;
+pub(crate) use writer::WriterTarget;
 
 /// The stages of `read_by` in `data/options.json` that each call runs.
 pub(crate) fn stages(call: &str) -> Option<&'static [&'static str]> {
@@ -143,6 +143,38 @@ pub(crate) fn from_json(call: &str, value: Option<&Value>) -> Result<CallOptions
         return Err(Error::option("call", format!("unknown call {call}")));
     };
     from_json_in(call, call_stages, value)
+}
+
+/// Reject settings from other targets even when explicitly set to their defaults.
+pub(crate) fn writer_from_json(
+    call: &str,
+    target: WriterTarget,
+    parses: bool,
+    value: Option<&Value>,
+) -> Result<CallOptions, Error> {
+    if target == WriterTarget::Output(super::PreservationTarget::Html) {
+        let stage = if parses { "parse" } else { "tree" };
+        return from_json_in(call, &[stage, "resolve", "render"], value);
+    }
+    if let Some(settings) = value
+        && let Some(fields) = settings.as_object()
+    {
+        for name in fields.keys() {
+            if !target.reads(name, parses)
+                && option_rows().iter().any(|row| row["name"] == name.as_str())
+            {
+                return Err(Error::unread_option(
+                    name,
+                    format!("the {} writer does not read it", target.name()),
+                ));
+            }
+        }
+    }
+    if target == WriterTarget::Carve {
+        return from_json(call, value);
+    }
+    let stages = if parses { "parse" } else { "tree" };
+    from_json_in(call, &[stages, "render"], value)
 }
 
 fn from_json_in(

@@ -270,6 +270,8 @@ impl Default for TablePreservationOptions<'_> {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct TablePreservedOutput {
+    /// Losses omitted from the diagnostic list by the target's limit.
+    pub suppressed_diagnostics: usize,
     /// The target output.
     pub output: String,
     /// The target renderer's diagnostics.
@@ -382,25 +384,23 @@ impl super::Carve {
         let preservation = assess_table_preservation(&tree, target, options)?;
         let default_html = RenderOptions::default();
         let default_export = crate::export::ExportOptions::default();
-        let (output, mut diagnostics) = if target == PreservationTarget::Html {
+        let mut written: super::WriterResult = if target == PreservationTarget::Html {
             let rendered = self.render_pipeline(
                 tree.into_owned(),
                 options.html.unwrap_or(&default_html),
                 false,
                 source_text,
             )?;
-            (rendered.html, rendered.diagnostics)
+            rendered.into()
+        } else if let Some(export) = options.export {
+            self.write_to(target.name(), &tree, export)?
         } else {
-            let written = if let Some(export) = options.export {
-                self.write_to(target.name(), &tree, export)?
-            } else {
-                self.write_export_flat(target.name(), &tree, &default_export)?
-            };
-            (written.output, written.diagnostics)
+            self.write_export_flat(target.name(), &tree, &default_export)?
         };
-        parse_diagnostics.append(&mut diagnostics);
+        parse_diagnostics.append(&mut written.diagnostics);
         Ok(TablePreservedOutput {
-            output,
+            output: written.output,
+            suppressed_diagnostics: written.suppressed_diagnostics,
             diagnostics: parse_diagnostics,
             preservation,
         })

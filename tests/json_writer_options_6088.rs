@@ -89,10 +89,46 @@ fn export_loss_limit_and_table_options_reach_the_same_writer() {
             ));
             assert!(reply.contains(r#""output":"body\n""#), "{reply}");
             assert_eq!(
+                reply.contains(r#""suppressedDiagnostics":1"#),
+                limit == 0,
+                "{reply}"
+            );
+            assert_eq!(
                 reply.contains("markdown-container-flattened"),
                 limit == 1,
                 "{reply}"
             );
         }
     }
+}
+
+#[test]
+fn tree_calls_validate_the_target_before_its_settings() {
+    for name in ["write", "writeWithDiagnostics"] {
+        let reply = write(name, "htlm", r#""softBreak":"br""#);
+        assert!(reply.contains(r#""option":"target""#), "{reply}");
+        assert!(reply.contains("known targets"), "{reply}");
+        for target in ["html", "carve", "markdown", "ansi", "plain"] {
+            let reply = write(name, target, r#""includes":null"#);
+            assert!(reply.contains("unread-option"), "{reply}");
+        }
+    }
+}
+
+#[test]
+fn strict_html_distinguishes_failure_from_a_capped_record() {
+    let heading = r#"{"type":"document","astVersion":"3.0","children":[{"type":"heading","level":6,"children":[{"type":"text","value":"H"}]}]}"#;
+    let request = |name| {
+        call(&format!(
+            r#"{{"call":"{name}","target":"html","tree":{heading},"options":{{"headingShift":1,"strictLosses":true,"maxLosses":0}}}}"#,
+        ))
+    };
+    let plain = request("write");
+    assert!(plain.contains(r#""category":"render-loss""#), "{plain}");
+    let recorded = request("writeWithDiagnostics");
+    assert!(recorded.contains(r#""output":"""#), "{recorded}");
+    assert!(
+        recorded.contains(r#""suppressedDiagnostics":1"#),
+        "{recorded}"
+    );
 }
