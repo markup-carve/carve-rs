@@ -145,7 +145,7 @@ fn list_has_span_marks(table: V<'_>) -> bool {
     })
 }
 
-/// The span-mark flag below a node: a table reads it off its cells. the unmarked mode applies where no cell of the JSON
+/// The span-mark flag below a node: a table reads it off its cells. The unmarked mode applies where no cell of the JSON
 /// side has a span mark.
 fn inner_marks(a: V<'_>, b: V<'_>, table: bool, span_marks: bool, mode: Comparison) -> bool {
     if !table {
@@ -353,7 +353,14 @@ fn unset_alt_equal(a: V<'_>, b: V<'_>) -> bool {
         v
     };
     let (x, y) = (bare(a), bare(b));
-    equal_fields_of(V::Json(&x), None, V::Json(&y), None, false, false)
+    equal_fields_of(
+        V::Json(&x),
+        None,
+        V::Json(&y),
+        None,
+        false,
+        Comparison::Tree,
+    )
 }
 
 fn equal_fields_of(
