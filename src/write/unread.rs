@@ -1,6 +1,6 @@
 //! The node an unread group reports (C2-W-011, C2-W-124).
 
-use super::node::{self, children, kind};
+use super::node::{self, children, kind, text};
 use super::state::{Writer, lose};
 use super::writer_equal;
 use crate::ast::NodeKind;
@@ -44,8 +44,16 @@ fn unread_node<'t>(w: &Writer<'_>, expected: V<'t>, actual: V<'_>) -> V<'t> {
             }
             next = kids.iter().enumerate().find_map(|(at, child)| {
                 let candidate = read_kids.and_then(|k| k.get(at));
-                (!candidate.is_some_and(|c| writer_equal(w, child, c)))
-                    .then_some(Some((child, candidate)))
+                if candidate.is_some_and(|c| writer_equal(w, child, c)) {
+                    return None;
+                }
+                if let Some(wrapper) = kids.get(at + 1)
+                    && super::check::has_no_spelling(w, wrapper)
+                    && candidate.is_some_and(|read| joined_prefix(child, read))
+                {
+                    return Some(Some((wrapper, None)));
+                }
+                Some(Some((child, candidate)))
             });
         });
         let Some(Some((child, candidate))) = next else {
@@ -55,4 +63,14 @@ fn unread_node<'t>(w: &Writer<'_>, expected: V<'t>, actual: V<'_>) -> V<'t> {
         read = candidate;
     }
     node
+}
+
+/// C2-A-040 and C2-A-175: text beside a flattened wrapper can read back
+/// as the start of a longer run. The wrapper is the missing node.
+fn joined_prefix(child: V<'_>, read: V<'_>) -> bool {
+    kind(child) == NodeKind::Text
+        && kind(read) == NodeKind::Text
+        && child.get("attrs").is_none()
+        && text(read).len() > text(child).len()
+        && text(read).starts_with(text(child))
 }
