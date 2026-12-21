@@ -313,3 +313,29 @@ fn skip_intact_lines_after_a_disappearing_carriage_return() {
         "{report}"
     );
 }
+
+#[test]
+fn test_cross_references_at_pair_boundaries() {
+    let report =
+        carve::api::json::call(r####"{"call":"formatWithDiagnostics","source":"<{/#a>--/a/}"}"####);
+    assert!(
+        report.contains(r####""source":"<{/#a>--/a/}\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+    let report =
+        carve::api::json::call(r####"{"call":"formatWithDiagnostics","source":"{/</#a>/a/}"}"####);
+    assert!(
+        report.contains(r####""source":"{/</#a>/a/}\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}
