@@ -282,7 +282,9 @@ pub(super) fn authored_leaves<'t>(group: Arr<'t>, lost: Option<&HashSet<usize>>)
             found.push(n);
         }
         if kind(n) == NodeKind::SnippetDefinition
-            && children(n).last().is_some_and(|last| kind(last) == NodeKind::HardBreak)
+            && children(n)
+                .last()
+                .is_some_and(|last| kind(last) == NodeKind::HardBreak)
         {
             continue;
         }

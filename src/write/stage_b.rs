@@ -157,8 +157,13 @@ impl<'t> StageB<'_, 't, '_> {
         }
         // A form rejected by the bare comparison is not a request for the
         // bulk candidate to try the same form again.
-        if self.w.authored.is_some() && bare.constructs.is_empty()
-            && bare.forms.iter().any(|pair| children(*pair).iter().any(|n| kind(n) == NodeKind::Text && text(n).contains(ch::LBRACE)))
+        if self.w.authored.is_some()
+            && bare.constructs.is_empty()
+            && bare.forms.iter().any(|pair| {
+                children(*pair)
+                    .iter()
+                    .any(|n| kind(n) == NodeKind::Text && text(n).contains(ch::LBRACE))
+            })
         {
             bare.forms.clear();
         }
@@ -217,7 +222,10 @@ impl<'t> StageB<'_, 't, '_> {
                 line.starts_with('\u{feff}')
                     || (crate::block::shapes::frontmatter_closer(line)
                         && self.group.first().is_some_and(|node| {
-                            kind(node) == NodeKind::Paragraph && children(node).first().is_some_and(|first| kind(first) == NodeKind::SmartPunctuation)
+                            kind(node) == NodeKind::Paragraph
+                                && children(node)
+                                    .first()
+                                    .is_some_and(|first| kind(first) == NodeKind::SmartPunctuation)
                         }))
             })
         {

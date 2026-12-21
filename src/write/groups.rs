@@ -134,8 +134,11 @@ pub(super) fn write_group_rounds<'t>(
     take_verbatim_references(w, group, (first, reported), reads);
     // Stanza lines have a pinned kind rescue (CC-3478 through CC-3482).
     // Only a line still lost after that pass needs source recovery.
-    if w.sp.losses.len() > reported && deferred.is_some()
-        && super::authored::authored_leaves(group, None).iter().any(|n| kind(*n) == NodeKind::Line)
+    if w.sp.losses.len() > reported
+        && deferred.is_some()
+        && super::authored::authored_leaves(group, None)
+            .iter()
+            .any(|n| kind(*n) == NodeKind::Line)
         && let Some(rescue) = deferred.take()
         && stage_b::deferred_kind_rescue(w, (doc, group, first), reads, rescue)
     {
