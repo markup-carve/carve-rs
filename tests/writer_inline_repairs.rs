@@ -184,3 +184,18 @@ fn repair_a_literal_attribute_at_its_opener() {
         "{report}"
     );
 }
+#[test]
+fn retain_the_tag_before_a_following_span() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"\\{#a}*x*","options":{}}"####,
+    );
+    assert!(
+        report.contains(r####""source":"\\{#a}*x*\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}
