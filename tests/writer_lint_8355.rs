@@ -475,3 +475,30 @@ fn title_escapes_follow_the_flattened_inline_spelling() {
         assert_eq!(write_tree(input), "```r \"abc \\_x_\"\nx\n```\n");
     }
 }
+
+#[test]
+fn written_containers_keep_their_slot_after_a_field_loss() {
+    let input = r#"{"type":"document","astVersion":"3.0","children":[{"type":"div","groupLabel":"a]","children":[{"type":"paragraph","children":[{"type":"text","value":"<b>"}]}]}]}"#;
+    assert_eq!(write_tree(input), ":::\n\\<b>\n:::\n");
+}
+
+#[test]
+fn flattened_titles_use_one_context_and_keep_opaque_positions() {
+    let input = r#"{"type":"document","astVersion":"3.0","children":[{"type":"code_block","syntax":"r","title":[{"type":"code","value":"/"},{"type":"text","value":" _x_"}],"value":"x\n"}]}"#;
+    assert_eq!(write_tree(input), "```r \"/ \\_x_\"\nx\n```\n");
+    let joined = r#"{"type":"document","astVersion":"3.0","children":[{"type":"code_block","syntax":"r","title":[{"type":"text","value":"foo"},{"type":"strong","children":[{"type":"text","value":"_x_"}]}],"value":"x\n"}]}"#;
+    assert_eq!(write_tree(joined), "```r \"foo_x_\"\nx\n```\n");
+}
+
+#[test]
+fn a_joined_brace_mark_cannot_interrupt_a_batch() {
+    let input: Vec<_> = (1..=32)
+        .map(|n| format!("{}{{k=<b>{{_\u{301}._}} end_", "_a ".repeat(n)))
+        .collect();
+    let source = input.join(" `-` ") + "\n";
+    let expected = source
+        .replace("_a ", "\\_a ")
+        .replace("<b>", "\\<b>")
+        .replace("._}", ".\\_}");
+    check(&source, &expected);
+}

@@ -21,6 +21,10 @@ pub(crate) struct PairRule {
 include!(concat!(env!("OUT_DIR"), "/writer_pairs_gen.rs"));
 
 impl PairRule {
+    pub(crate) fn is_highlight(self) -> bool {
+        self.mode == Self::HIGHLIGHT.mode
+    }
+
     pub(crate) fn rescan(self, text: &str, ranges: &[(usize, usize)]) -> bool {
         self.mark.len() == 1
             && ((self.mode == Mode::Highlight && text.contains("=<"))

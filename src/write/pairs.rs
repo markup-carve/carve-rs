@@ -182,7 +182,11 @@ impl<'t> Run<'t> {
         if host == NodeKind::BlockExtension && w.sp.lost.contains(&id(node)) {
             self.has_loss = true;
         }
-        if !alignment_slot(node) || w.sp.lost.contains(&id(node)) {
+        // Core divs and leaves retain their slot even if an unspellable
+        // field was dropped. Only lost extension wrappers are replaced.
+        let replaced = matches!(host, NodeKind::BlockExtension | NodeKind::InlineExtension)
+            && w.sp.lost.contains(&id(node));
+        if !alignment_slot(node) || replaced {
             return false;
         }
         let fixed = fixed_inline(node) || host == NodeKind::BlockExtension;
@@ -403,9 +407,19 @@ impl WrittenSlot {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Projection {
+    Nodes,
+    PlainTitle,
+}
+
 // C2-A-162 and C2-X-023: include results and the inactive alternative
 // of an extension do not contribute positions to the written source.
-pub(super) fn written_slots<'t>(node: N<'t>, fallback: bool, mut visit: impl FnMut(Arr<'t>)) {
+pub(super) fn written_slots<'t>(
+    node: N<'t>,
+    fallback: bool,
+    mut visit: impl FnMut(Arr<'t>, Projection),
+) {
     let host = kind(node);
     if !fallback
         && host == NodeKind::BlockExtension
@@ -418,14 +432,19 @@ pub(super) fn written_slots<'t>(node: N<'t>, fallback: bool, mut visit: impl FnM
     let stored = host == NodeKind::BlockExtension && !fallback && alignment_slot(node);
     for_each_slot(node, true, &mut |kids, path, _| {
         if WrittenSlot::from_path(path).is_some_and(|slot| slot.included(host, fallback, stored)) {
-            visit(kids);
+            let projection = if host == NodeKind::CodeBlock && path == "title" {
+                Projection::PlainTitle
+            } else {
+                Projection::Nodes
+            };
+            visit(kids, projection);
         }
     });
 }
 
 // A stored fence writes no fallback body. Only its matching title
 // and the caption selected by the block writer can supply text marks.
-fn fence_slots<'t>(node: N<'t>, source: N<'t>, mut visit: impl FnMut(Arr<'t>)) {
+fn fence_slots<'t>(node: N<'t>, source: N<'t>, mut visit: impl FnMut(Arr<'t>, Projection)) {
     use super::node::{caption, list, plain_text};
     if let Some(code) = list(node, "fallback").and_then(Arr::single)
         && kind(code) == NodeKind::CodeBlock
@@ -437,13 +456,20 @@ fn fence_slots<'t>(node: N<'t>, source: N<'t>, mut visit: impl FnMut(Arr<'t>)) {
                 _ => false,
             };
             if written {
-                visit(kids);
+                visit(
+                    kids,
+                    if slot == "title" {
+                        Projection::PlainTitle
+                    } else {
+                        Projection::Nodes
+                    },
+                );
             }
         });
     }
     for_each_slot(node, true, &mut |kids, slot, _| {
         if slot == "caption" {
-            visit(kids);
+            visit(kids, Projection::Nodes);
         }
     });
 }
@@ -493,7 +519,12 @@ fn walk<'t>(
     if fallback {
         run.fallbacks.insert(id(node));
     }
-    written_slots(node, fallback, |kids| {
+    written_slots(node, fallback, |kids, projection| {
+        // Only the complete quoted spelling determines a fence title's
+        // boundaries. A nested inline is not a separate text run.
+        if projection == Projection::PlainTitle {
+            return;
+        }
         for child in kids {
             walk(w, child, run, found, carets, in_caption);
         }

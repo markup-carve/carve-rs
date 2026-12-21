@@ -203,7 +203,7 @@ pub(crate) fn interaction(
     offsets: &Schedule,
     pairs: &Schedule,
 ) -> Option<Round> {
-    let closing = closing_mark(attribute.as_bytes());
+    let closing = closing_mark(attribute);
     if !attribute.contains('<') && closing.is_none() {
         return None;
     }
@@ -238,12 +238,19 @@ pub(crate) fn interaction(
 // A later pair escape can hide a braced span exposed by the first
 // invalidation of the surrounding literal attribute.
 // C2-I-032 excludes a closing brace inside an unquoted value.
-fn closing_mark(bytes: &[u8]) -> Option<u8> {
+fn closing_mark(attribute: &str) -> Option<u8> {
+    let bytes = attribute.as_bytes();
     let mark = *bytes.get(bytes.len().checked_sub(2)?)?;
     if !crate::tables::BRACED_MARKS.as_bytes().contains(&mark) {
         return None;
     }
-    memchr::memmem::find(bytes, &[b'{', mark]).map(|_| mark)
+    let opener = [b'{', mark];
+    memchr::memmem::find_iter(bytes, &opener)
+        .find(|at| {
+            let after = attribute.get(at + 2..).and_then(|tail| tail.chars().next());
+            !after.is_some_and(crate::chars::is_joining) && !crate::pair_marks::escaped(attribute, *at)
+        })
+        .map(|_| mark)
 }
 
 fn braced_mark(bytes: &[u8], at: usize, mark: u8) -> bool {

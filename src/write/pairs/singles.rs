@@ -51,9 +51,7 @@ impl<'t> SingleRun<'t> {
     }
 
     fn ready(&self, at: usize, rounds: &AddrMap<Key, Round>) -> Option<Round> {
-        if self.rule.mark() != PairRule::HIGHLIGHT.mark()
-            || self.source.as_bytes().get(at + 1) != Some(&b'<')
-        {
+        if !self.rule.is_highlight() || self.source.as_bytes().get(at + 1) != Some(&b'<') {
             return Some(Round(1));
         }
         let (node, local) = self.place(at + 1)?;
@@ -62,7 +60,7 @@ impl<'t> SingleRun<'t> {
 
     fn masked(&self) -> std::borrow::Cow<'_, str> {
         // Mask just the neighbor, retaining the original byte coordinates.
-        if self.rule.mark() == PairRule::HIGHLIGHT.mark() {
+        if self.rule.is_highlight() {
             std::borrow::Cow::Owned(self.source.replace("=<", "=\\"))
         } else {
             std::borrow::Cow::Borrowed(self.source.as_str())

@@ -24,7 +24,7 @@ struct Places<'t> {
     aligned: bool,
     spellings: std::collections::VecDeque<pairs::Spelling>,
     titles: std::collections::VecDeque<pairs::Spelling>,
-    supplied: Vec<(N<'t>, TextOffset)>,
+    supplied: Vec<Option<(N<'t>, TextOffset)>>,
     written: Vec<Option<SourceOffset>>,
     title_marks: Vec<SourceOffset>,
     tables: std::cell::OnceCell<crate::api::layout::ScannedTables>,
@@ -45,7 +45,7 @@ impl<'t> Places<'t> {
                     .bytes()
                     .enumerate()
                     .filter(|&(_, b)| mark(b))
-                    .map(|(i, _)| (node, TextOffset(i))),
+                    .map(|(i, _)| Some((node, TextOffset(i)))),
             );
             return;
         }
@@ -53,7 +53,20 @@ impl<'t> Places<'t> {
         if !fallback && pairs::fixed_inline(node) {
             return;
         }
-        pairs::written_slots(node, fallback, |kids| {
+        pairs::written_slots(node, fallback, |kids, projection| {
+            if projection == pairs::Projection::PlainTitle {
+                super::node::plain_parts(kids, &mut |part, value| {
+                    let writable = kind(part) == NodeKind::Text;
+                    self.supplied.extend(
+                        value
+                            .bytes()
+                            .enumerate()
+                            .filter(|&(_, b)| mark(b))
+                            .map(|(i, _)| writable.then_some((part, TextOffset(i)))),
+                    );
+                });
+                return;
+            }
             for kid in kids {
                 self.supplied(kid, fallbacks);
             }
@@ -95,7 +108,7 @@ impl<'t> Places<'t> {
         let label = label
             || (matches!(kind(node), NodeKind::Link | NodeKind::Image)
                 && grammar::content_label(node));
-        pairs::written_slots(node, false, |kids| {
+        pairs::written_slots(node, false, |kids, _| {
             for kid in kids {
                 self.written(kid, source, label);
             }
@@ -219,7 +232,10 @@ impl<'t> Places<'t> {
         self.supplied
             .iter()
             .zip(&self.written)
-            .filter_map(|(&(node, at), &offset)| Some((offset?, *rounds.get(&(id(node), at))?)))
+            .filter_map(|(&place, &offset)| {
+                let (node, at) = place?;
+                Some((offset?, *rounds.get(&(id(node), at))?))
+            })
             .collect()
     }
 
@@ -283,7 +299,7 @@ impl<'t> Places<'t> {
             .iter()
             .copied()
             .zip(self.written.iter().copied())
-            .filter_map(|(place, offset)| Some((place, offset?)))
+            .filter_map(|(place, offset)| Some((place?, offset?)))
             .take_while(|&((node, local), at)| {
                 text(node).as_bytes().get(local.0) == source.as_bytes().get(at.0)
             })
