@@ -43,3 +43,18 @@ fn restore_the_original_byte_in_an_attributed_image() {
         "{report}"
     );
 }
+#[test]
+fn verify_references_after_the_required_leading_blank() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":" ---\n[][\nx]","options":{}}"####,
+    );
+    assert!(
+        report.contains(r####""source":"\n---\n[][\nx]\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}

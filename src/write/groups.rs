@@ -130,6 +130,7 @@ pub(super) fn write_group_rounds<'t>(
     if !refused && w.group_certificate != GroupCertificate::PlainRows {
         super::lint_marks::finish(w, group, first, reads, w.sp.losses.len() > reported);
     }
+    let first = first && !w.blank_first;
     take_verbatim_references(w, group, (first, reported), reads);
     take_authored_blocks(w, group, (first, reported), reads);
     if let Some(rescue) = deferred.filter(|_| w.sp.losses.len() > reported)
