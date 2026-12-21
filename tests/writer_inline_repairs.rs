@@ -109,3 +109,18 @@ fn repair_the_early_label_closer_before_a_literal_note_sigil() {
         "{report}"
     );
 }
+#[test]
+fn retire_rejected_forms_before_the_bulk_attempt() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"/a\\/{//--","options":{}}"####,
+    );
+    assert!(
+        report.contains(r####""source":"/a\\/{//--\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}

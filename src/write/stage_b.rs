@@ -133,7 +133,7 @@ impl<'t> StageB<'_, 't, '_> {
     /// the parse of that text (carve#7900). A form stands only where that parse reads back or still reports a kind
     /// or a form. `None` when the group may not be parsed again.
     fn bare(&mut self) -> Option<Check<'t>> {
-        let bare = self.compare();
+        let mut bare = self.compare();
         if self.round.equal || self.authored_pair_shortcut() || bare.forms.is_empty() {
             return Some(bare);
         }
@@ -152,6 +152,9 @@ impl<'t> StageB<'_, 't, '_> {
         if self.round.equal || !formed.constructs.is_empty() || !formed.forms.is_empty() {
             return Some(formed);
         }
+        // A form rejected by the bare comparison is not a request for the
+        // bulk candidate to try the same form again.
+        bare.forms.clear();
         unformed.restore(self.w, losses, self.group);
         self.write();
         Some(bare)
