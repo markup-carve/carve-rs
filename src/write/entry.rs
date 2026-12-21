@@ -226,26 +226,9 @@ impl WrittenLines<'_, '_> {
         if rest.starts_with('\n') {
             return true;
         }
-        if !rest.is_empty() {
-            // write_content trims the last text after line_inlines has
-            // moved lazy comments off the line (C2-B-024, C2-W-151).
-            return rest.trim_start_matches([' ', '\t']).is_empty()
-                && ends_line_content(self.doc, path, node);
-        }
-        after_child(self.doc, path, **form, edges)
+        rest.trim_start_matches([' ', '\t']).is_empty()
+            && after_child(self.doc, path, **form, edges, !rest.is_empty())
     }
-}
-
-fn ends_line_content(doc: V<'_>, path: &str, text: V<'_>) -> bool {
-    let Some((owner, _)) = path.rsplit_once("/children/") else {
-        return false;
-    };
-    let Some(line) = node::pointer(doc, owner).filter(|n| kind(*n) == NodeKind::Line) else {
-        return false;
-    };
-    node::line_inlines(children(line))
-        .last()
-        .is_some_and(|last| node::id(last) == node::id(text))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -285,6 +268,7 @@ fn followed_by_lf(
     at: usize,
     form: BreakForm,
     edges: &InlineEdges,
+    mut blanks: bool,
 ) -> bool {
     let Some(parent) = node::pointer(doc, owner) else {
         return false;
@@ -294,44 +278,49 @@ fn followed_by_lf(
     } else {
         children(parent)
     };
+    blanks &= !trimmed_before_break(siblings.get(at.saturating_sub(1)), siblings.get(at));
     for (offset, next) in siblings.from(at).into_iter().enumerate() {
-        if kind(next) != NodeKind::HardBreak {
-            // A new inline list escapes its initial hard break.
-            let one = crate::view::Arr::one(next).unwrap_or_else(crate::view::Arr::empty);
-            if let Some(first) = edges.first_content(one) {
-                return starts_with_lf(first, edges);
-            }
-            continue;
+        let index = at + offset;
+        if kind(next) == NodeKind::HardBreak {
+            let terminal = index + 1 == siblings.len() && holds_line(parent);
+            return !blanks && form == BreakForm::Bare && !terminal;
         }
-        let terminal = at + offset + 1 == siblings.len() && holds_line(parent);
-        return form == BreakForm::Bare && !terminal;
+        let one = crate::view::Arr::one(next).unwrap_or_else(crate::view::Arr::empty);
+        let Some(first) = edges.first_content(one) else {
+            continue;
+        };
+        if !edges.blanks_only(next) {
+            return !blanks && starts_with_lf(first);
+        }
+        // write_part_into trims only the one text directly before a soft break.
+        if !trimmed_before_break(Some(next), siblings.get(index + 1)) {
+            blanks = true;
+        }
     }
     if kind(parent) == NodeKind::SmallCaps {
-        return after_child(doc, owner, form, edges);
+        return after_child(doc, owner, form, edges, blanks);
     }
-    holds_line(parent)
+    // write_content trims the full buffer only if the final node is text,
+    // after line_inlines has detached lazy comments (C2-B-024, C2-W-151).
+    holds_line(parent) && (!blanks || node::is(siblings.last(), NodeKind::Text))
 }
 
-fn starts_with_lf(first: V<'_>, edges: &InlineEdges) -> bool {
-    match kind(first) {
-        NodeKind::SoftBreak => true,
-        _ if super::inline::bare_text(first).is_some_and(|value| value.starts_with('\n')) => true,
-        NodeKind::Ruby => node::list(first, "pairs")
-            .and_then(crate::view::Arr::first)
-            .and_then(|pair| node::list(pair, "base"))
-            .and_then(|base| edges.first_content(base))
-            .is_some_and(|node| starts_with_lf(node, edges)),
-        _ => false,
-    }
+fn trimmed_before_break(node: Option<V<'_>>, next: Option<V<'_>>) -> bool {
+    node::is(node, NodeKind::Text) && node::is(next, NodeKind::SoftBreak)
 }
 
-fn after_child(doc: V<'_>, path: &str, form: BreakForm, edges: &InlineEdges) -> bool {
+fn starts_with_lf(first: V<'_>) -> bool {
+    kind(first) == NodeKind::SoftBreak
+        || super::inline::bare_text(first).is_some_and(|value| value.starts_with('\n'))
+}
+
+fn after_child(doc: V<'_>, path: &str, form: BreakForm, edges: &InlineEdges, blanks: bool) -> bool {
     let Some((parent, index)) = path.rsplit_once("/children/") else {
         return false;
     };
     index
         .parse::<usize>()
-        .is_ok_and(|at| followed_by_lf(doc, parent, at + 1, form, edges))
+        .is_ok_and(|at| followed_by_lf(doc, parent, at + 1, form, edges, blanks))
 }
 
 pub(super) fn append_new_losses(losses: &mut Vec<Entry>, additional: Vec<Entry>) {

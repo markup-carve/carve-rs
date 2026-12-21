@@ -592,3 +592,51 @@ fn empty_raw_spellings_leave_a_carriage_return_next_to_lf() -> Result<(), Error>
     }
     Ok(())
 }
+
+#[test]
+fn the_final_trim_crosses_blank_siblings_without_a_written_suffix() -> Result<(), Error> {
+    let blank = r#"{"type":"text","value":" ","dir":"rtl"}"#;
+    let nested = r#"{"type":"small_caps","children":[{"type":"text","value":" "}]}"#;
+    for (tail, expected) in [
+        (blank.to_string(), " a b\r\n"),
+        (format!("{nested},{blank}"), " a b\r\n"),
+        (format!("{blank},{blank}"), " a b\r\n"),
+        (
+            format!(r#"{blank},{{"type":"soft_break"}},{{"type":"text","value":"x"}}"#),
+            " a b\r\nx\n",
+        ),
+    ] {
+        let wire = format!(
+            r#"{{"type":"document","astVersion":"3.0","children":[
+            {{"type":"paragraph","children":[
+                {{"type":"text","value":" a"}},{{"type":"text","value":" b\r"}},{tail}
+            ]}}
+        ]}}"#
+        );
+        check_boundary(
+            &wire,
+            &WriteOptions::default(),
+            expected,
+            "/children/0/children",
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_ruby_base_comment_consumes_the_preceding_blank() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"text","value":" a"},{"type":"text","value":" b "},
+            {"type":"ruby","pairs":[{"type":"ruby_pair",
+              "base":[{"type":"comment","form":"line","value":"note"}],
+              "annotation":[{"type":"text","value":"x"}]}]}
+        ]}
+    ]}"#;
+    check_boundary(
+        wire,
+        &WriteOptions::default(),
+        " a b %% note(x)\n",
+        "/children/0/children",
+    )
+}

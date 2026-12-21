@@ -50,6 +50,11 @@ impl InlineEdges {
     fn content<'a>(&self, node: V<'a>) -> Option<Arr<'a>> {
         match kind(node) {
             NodeKind::SmallCaps => Some(children(node)),
+            // The first base precedes the opening parenthesis of the
+            // annotation. Later pairs cannot affect either outer edge.
+            NodeKind::Ruby => crate::write::node::list(node, "pairs")
+                .and_then(Arr::first)
+                .and_then(|pair| crate::write::node::list(pair, "base")),
             NodeKind::InlineExtension
                 if s(node, "name").is_some_and(|name| name.contains('.'))
                     && (node.get("source").is_none()
@@ -59,6 +64,17 @@ impl InlineEdges {
             }
             _ => None,
         }
+    }
+
+    /// Only a whole-content trim may discard blanks across multiple atoms.
+    pub(in crate::write) fn blanks_only(&self, node: V<'_>) -> bool {
+        if let Some(items) = self.content(node) {
+            return !has_suffix(node) && items.iter().all(|n| self.blanks_only(n));
+        }
+        if let Some(value) = bare_text(node) {
+            return !bare_suffix(node) && value.trim_matches([' ', '\t']).is_empty();
+        }
+        empty_wrapper(node)
     }
 
     /// Walk back from the next line comment, stopping at visible content.
@@ -142,7 +158,7 @@ fn text_line_start(value: &str, leading: bool) -> bool {
 }
 
 fn has_suffix(node: V<'_>) -> bool {
-    kind(node) == NodeKind::InlineExtension && text_suffix(node)
+    kind(node) == NodeKind::Ruby || (kind(node) == NodeKind::InlineExtension && text_suffix(node))
 }
 
 fn opening_space(value: &str) -> bool {
