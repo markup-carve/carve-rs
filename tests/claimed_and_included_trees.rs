@@ -542,6 +542,23 @@ fn code_payload_is_literal_even_when_the_file_is_also_claimed() {
 }
 
 #[test]
+fn expanded_include_renders_inside_a_claimed_fallback() {
+    for name in ["spoiler", "spoilerBlock", "details"] {
+        let mark = if name == "details" {
+            "details"
+        } else {
+            "spoiler"
+        };
+        let request = format!(
+            r#"{{"call":"renderWithDiagnostics","source":":::{mark}\n{{{{ a }}}}\n:::","options":{{"extensions":["carve.{name}"]}}}}"#
+        );
+        let result = with_file(&request, "Hello");
+        assert!(result.contains("<p>Hello</p>"), "{result}");
+        assert!(!result.contains("include-unresolved"), "{result}");
+    }
+}
+
+#[test]
 fn inline_claims_in_titles_and_captions_keep_their_own_slots() {
     use carve::api::{LintExtension, LintOptions, lint};
     let mut opts = LintOptions::default();

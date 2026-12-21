@@ -433,6 +433,18 @@ fn flatten_node<'a>(n: &mut Node<'a>, arena: &'a Arena, kept: &mut Kept) {
     if !expand::holds_blocks(n) {
         return;
     }
+    // C2-N-075 applies to every block list a renderer can write, including
+    // the fallback used when a registered renderer fails (C2-X-050).
+    if let Node::BlockExtension(ext) = n {
+        if let Some(new) = flatten_list(ext.fallback, arena, kept) {
+            ext.fallback = new;
+        }
+        for slot in ext.slots.as_deref_mut().into_iter().flatten() {
+            if let Some(new) = flatten_list(slot.nodes, arena, kept) {
+                slot.nodes = new;
+            }
+        }
+    }
     let new = n.children_mut().and_then(|c| flatten_list(c, arena, kept));
     if let Some(new) = new {
         n.set_children(new);
