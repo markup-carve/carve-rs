@@ -12,7 +12,7 @@ const FIELDS: usize = 12;
 enum Comparison {
     Tree,
     Unmarked,
-    Written,
+    Written { unmarked: bool },
 }
 
 /// The compared fields of one node, in key order.
@@ -105,16 +105,24 @@ pub(in crate::write) fn joinable_texts(last: V<'_>, next: V<'_>) -> bool {
 
 fn coalesced(items: Arr<'_>, mode: Comparison) -> Vec<Item<'_>> {
     let mut out = Vec::with_capacity(items.len());
-    append_items(&mut out, items, mode);
+    append_items(&mut out, items, mode, false);
     out
 }
 
 // C2-A-175: a small caps wrapper writes its children. The wrapper loss
 // was recorded during emission, so verify their joined spelling here.
-fn append_items<'a>(out: &mut Vec<Item<'a>>, items: Arr<'a>, mode: Comparison) {
+fn append_items<'a>(
+    out: &mut Vec<Item<'a>>,
+    items: Arr<'a>,
+    mode: Comparison,
+    inside_wrapper: bool,
+) {
     for item in items {
-        if mode == Comparison::Written && kind(item) == NodeKind::SmallCaps {
-            append_items(out, children(item), mode);
+        if matches!(mode, Comparison::Written { .. }) && kind(item) == NodeKind::SmallCaps {
+            append_items(out, children(item), mode, true);
+            continue;
+        }
+        if inside_wrapper && crate::write::inline::invisible_text(item) {
             continue;
         }
         if let Some(last) = out.last_mut()
@@ -152,7 +160,10 @@ fn inner_marks(a: V<'_>, b: V<'_>, table: bool, span_marks: bool, mode: Comparis
         return span_marks;
     }
     list_has_span_marks(b)
-        || (!(mode == Comparison::Unmarked && matches!(a, V::Json(_) | V::Imp(_)))
+        || (!(matches!(
+            mode,
+            Comparison::Unmarked | Comparison::Written { unmarked: true }
+        ) && matches!(a, V::Json(_) | V::Imp(_)))
             && list_has_span_marks(a))
 }
 
@@ -170,7 +181,8 @@ pub fn equal_scalars(a: V<'_>, b: V<'_>) -> bool {
 }
 
 fn equal_arrays(x: Arr<'_>, y: Arr<'_>, span_marks: bool, mode: Comparison) -> bool {
-    let flattened = mode == Comparison::Written && x.iter().any(|n| kind(n) == NodeKind::SmallCaps);
+    let flattened = matches!(mode, Comparison::Written { .. })
+        && x.iter().any(|n| kind(n) == NodeKind::SmallCaps);
     if !flattened && !has_adjacent_text(x) && !has_adjacent_text(y) {
         return x.len() == y.len()
             && x.iter()
@@ -477,6 +489,6 @@ pub fn unmarked_trees_equal<'a, 'b>(a: impl Into<V<'a>>, b: impl Into<V<'b>>) ->
 }
 
 /// Stage B verification after a small caps loss, without weakening tree equivalence.
-pub(in crate::write) fn written_equal(expected: V<'_>, parsed: V<'_>) -> bool {
-    equal_values(expected, parsed, false, Comparison::Written)
+pub(in crate::write) fn written_equal(expected: V<'_>, parsed: V<'_>, unmarked: bool) -> bool {
+    equal_values(expected, parsed, false, Comparison::Written { unmarked })
 }

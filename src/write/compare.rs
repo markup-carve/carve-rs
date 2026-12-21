@@ -216,8 +216,8 @@ pub(super) fn compare_group<'t>(
     round.equal = known.unwrap_or_else(|| {
         let equal = group.len() == actual.len()
             && group.iter().zip(actual).all(|(expected, read_back)| {
-                if !w.lost_content.is_empty() {
-                    node::written_equal(expected, read_back)
+                if !w.sp.lost.is_empty() {
+                    node::written_equal(expected, read_back, w.unmarked)
                 } else if w.unmarked {
                     node::unmarked_trees_equal(expected, read_back)
                 } else {

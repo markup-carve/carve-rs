@@ -77,3 +77,18 @@ fn verification_keeps_the_repairs_inside_the_pair() -> Result<(), Error> {
         &["/children/0/children/0"],
     )
 }
+
+#[test]
+fn a_wrapper_needs_no_direct_text_for_verification() -> Result<(), Error> {
+    for suffix in ["", r#",{"type":"text","value":""}"#] {
+        let strike = r#"{"type":"strike","children":[{"type":"text","value":"/"},{"type":"underline","children":[{"type":"text","value":"/"},{"type":"strong","children":[{"type":"text","value":"hi"}]}]}]}"#;
+        check(
+            &format!(
+                r#"{{"type":"text","value":"/"}},{{"type":"small_caps","children":[{strike}{suffix}]}}"#
+            ),
+            "\\/{~\\/{_\\/*hi*_}~}\n",
+            &["/children/0/children/1"],
+        )?;
+    }
+    Ok(())
+}
