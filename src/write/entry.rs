@@ -15,8 +15,9 @@ use super::{
     repair_budget, replace_attribute_lines, spans, state, table, trim, write_document,
     written_estimate,
 };
-use crate::api::Entry;
+use crate::api::{DiagnosticCode, Entry, RecordCode};
 use crate::ast::NodeKind;
+use crate::hash::AddrSet;
 use crate::shared_value::Value as Imp;
 use crate::view::V;
 use crate::write::node::kind;
@@ -46,7 +47,7 @@ pub(super) fn joined_value_losses(
 ) -> Vec<Entry> {
     let fields: std::collections::HashMap<&str, &Entry> = losses
         .iter()
-        .filter(|entry| entry.code == "field-unspellable")
+        .filter(|entry| entry.code == RecordCode::Known(DiagnosticCode::FieldUnspellable))
         .filter_map(|entry| {
             let path = entry.path.as_deref()?;
             Some((path.split_once(TEXT_AT).map_or(path, |(p, _)| p), entry))
@@ -56,7 +57,8 @@ pub(super) fn joined_value_losses(
         return Vec::new();
     }
     let openers = hard_break_openers(settings);
-    let edges = lines.inline_edges(doc, losses, settings);
+    let rejected = lines.rejected_sources(doc, losses, settings);
+    let edges = InlineEdges::new(&rejected);
     let mut additional = Vec::new();
     let joined = lines.joined;
     for parent in joined.kept.keys() {
@@ -111,7 +113,7 @@ fn hard_break_openers(settings: &Settings) -> HashMap<&str, bool> {
 }
 
 // A line comment consumes the preceding blanks across joined pieces.
-fn comment_blanks(nodes: crate::view::Arr<'_>, edges: &InlineEdges) -> HashSet<usize> {
+fn comment_blanks(nodes: crate::view::Arr<'_>, edges: &InlineEdges<'_>) -> HashSet<usize> {
     let mut blanks = HashSet::new();
     let mut before_comment = false;
     for index in (0..nodes.len()).rev() {
@@ -159,14 +161,19 @@ fn holds_line(owner: V<'_>) -> bool {
 impl WrittenLines<'_, '_> {
     // C2-X-023: inline_extension records a node loss when it selects
     // the fallback. Index both views once, before loss paths are remapped.
-    fn inline_edges(&self, original: V<'_>, losses: &[Entry], settings: &Settings) -> InlineEdges {
-        let mut edges = InlineEdges::default();
+    fn rejected_sources(
+        &self,
+        original: V<'_>,
+        losses: &[Entry],
+        settings: &Settings,
+    ) -> AddrSet<usize> {
+        let mut rejected = AddrSet::default();
         if settings.extensions.is_empty() {
-            return edges;
+            return rejected;
         }
         for path in losses
             .iter()
-            .filter(|entry| entry.code == "structure-unspellable")
+            .filter(|entry| entry.code == RecordCode::Known(DiagnosticCode::StructureUnspellable))
             .filter_map(|entry| entry.path.as_deref())
         {
             let Some(node) = node::pointer(original, &self.joined.remap(path))
@@ -174,13 +181,13 @@ impl WrittenLines<'_, '_> {
             else {
                 continue;
             };
-            edges.rejected.insert(node::id(node));
+            rejected.insert(node::id(node));
             let mapped = self.trimmed.and_then(|paths| paths.forward(path));
             if let Some(written) = node::pointer(self.doc, mapped.as_deref().unwrap_or(path)) {
-                edges.rejected.insert(node::id(written));
+                rejected.insert(node::id(written));
             }
         }
-        edges
+        rejected
     }
 
     // A CR changes only when its next written byte is LF. Work in the
@@ -192,7 +199,7 @@ impl WrittenLines<'_, '_> {
         value: &str,
         next: Option<V<'_>>,
         form: &std::cell::LazyCell<BreakForm, impl FnOnce() -> BreakForm>,
-        edges: &InlineEdges,
+        edges: &InlineEdges<'_>,
     ) -> bool {
         let end = value.trim_end_matches([' ', '\t']);
         if !end.ends_with('\r') || **form == BreakForm::Cell {
@@ -267,7 +274,7 @@ fn followed_by_lf(
     owner: &str,
     at: usize,
     form: BreakForm,
-    edges: &InlineEdges,
+    edges: &InlineEdges<'_>,
     mut blanks: bool,
 ) -> bool {
     let Some(parent) = node::pointer(doc, owner) else {
@@ -314,7 +321,13 @@ fn starts_with_lf(first: V<'_>) -> bool {
         || super::inline::bare_text(first).is_some_and(|value| value.starts_with('\n'))
 }
 
-fn after_child(doc: V<'_>, path: &str, form: BreakForm, edges: &InlineEdges, blanks: bool) -> bool {
+fn after_child(
+    doc: V<'_>,
+    path: &str,
+    form: BreakForm,
+    edges: &InlineEdges<'_>,
+    blanks: bool,
+) -> bool {
     let Some((parent, index)) = path.rsplit_once("/children/") else {
         return false;
     };
@@ -329,7 +342,7 @@ pub(super) fn append_new_losses(losses: &mut Vec<Entry>, additional: Vec<Entry>)
     }
     let mut seen: HashSet<String> = losses
         .iter()
-        .filter(|entry| entry.code == "field-unspellable")
+        .filter(|entry| entry.code == RecordCode::Known(DiagnosticCode::FieldUnspellable))
         .filter_map(|entry| entry.path.clone())
         .collect();
     for entry in additional {

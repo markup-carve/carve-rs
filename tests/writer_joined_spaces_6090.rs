@@ -665,3 +665,38 @@ fn the_text_directly_before_a_soft_break_has_its_own_trim() -> Result<(), Error>
     );
     Ok(())
 }
+
+#[test]
+fn a_local_trim_inside_small_caps_exposes_the_first_break() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"text","value":" a"},{"type":"text","value":" b\r"},
+            {"type":"small_caps","children":[
+                {"type":"text","value":" ","dir":"rtl"},
+                {"type":"soft_break"},{"type":"text","value":"x"}
+            ]}
+        ]}
+    ]}"#;
+    check_boundary(
+        wire,
+        &WriteOptions::default(),
+        " a b\r\nx\n",
+        "/children/0/children",
+    )
+}
+
+#[test]
+fn a_verbatim_comment_opener_consumes_the_joined_blank() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"text","value":" a"},{"type":"text","value":" b "},
+            {"type":"citation_group","raw":"%% hi","children":[]}
+        ]}
+    ]}"#;
+    check_boundary(
+        wire,
+        &WriteOptions::default(),
+        " a b %% hi\n",
+        "/children/0/children",
+    )
+}

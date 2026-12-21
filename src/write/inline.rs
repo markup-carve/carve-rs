@@ -239,7 +239,7 @@ pub fn braced_pair(w: &mut Writer<'_>, node: V<'_>, flags: u32, bit: u8, inside:
                 || edge_mark(node, mark)
                 || lone_nested_mark(node, mark)
                 || nested_combined_run(node, mark)
-                || braced_by_content(node, mark)
+                || braced_by_content(w, node, mark)
                 || parent_mark_at_edge(node, flags, mark)
                 || nested_pairing_mark(node, mark)
         });
@@ -342,8 +342,8 @@ fn lone_nested_mark(node: V<'_>, mark: char) -> bool {
 }
 
 /// C2-W-069: the node's own mark needs a braced form only where a text child can pair with it.
-pub fn braced_by_content(node: V<'_>, mark: char) -> bool {
-    edge_space(node) || holds_pairing_mark(children(node), mark)
+fn braced_by_content(w: &Writer<'_>, node: V<'_>, mark: char) -> bool {
+    edge_space(w, node) || holds_pairing_mark(children(node), mark)
 }
 
 fn holds_pairing_mark(nodes: Arr<'_>, mark: char) -> bool {

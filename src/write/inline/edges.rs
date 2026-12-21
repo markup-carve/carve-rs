@@ -1,6 +1,6 @@
 //! Delimiter flanking depends on the children that reach the source.
 
-use super::{Arr, NodeKind, V, attrs, children, kind, s, text};
+use super::{AddrSet, Arr, NodeKind, V, Writer, attrs, children, kind, s, text};
 
 #[derive(Clone, Copy)]
 enum Side {
@@ -41,12 +41,15 @@ fn empty_wrapper(node: V<'_>) -> bool {
 
 /// C2-X-023: an extension whose source failed readback writes its fallback.
 /// During loss projection the writer's structure losses identify those nodes.
-#[derive(Default)]
-pub(in crate::write) struct InlineEdges {
-    pub(in crate::write) rejected: super::AddrSet<usize>,
+pub(in crate::write) struct InlineEdges<'a> {
+    rejected: &'a AddrSet<usize>,
 }
 
-impl InlineEdges {
+impl<'w> InlineEdges<'w> {
+    pub(in crate::write) fn new(rejected: &'w AddrSet<usize>) -> Self {
+        Self { rejected }
+    }
+
     fn content<'a>(&self, node: V<'a>) -> Option<Arr<'a>> {
         match kind(node) {
             NodeKind::SmallCaps => Some(children(node)),
@@ -90,7 +93,11 @@ impl InlineEdges {
                 });
         }
         if let Some(value) = bare_text(node) {
-            return following && !bare_suffix(node) && value.trim_matches([' ', '\t']).is_empty();
+            let first = value.trim_start_matches([' ', '\t']);
+            // C2-I-023 also applies to the literal spelling of an atom.
+            return (kind(node) != NodeKind::Text
+                && first.starts_with(super::grammar::LINE_COMMENT))
+                || (following && !bare_suffix(node) && first.is_empty());
         }
         if kind(node) == NodeKind::Comment {
             return s(node, "form") != Some("braced");
@@ -127,9 +134,7 @@ impl InlineEdges {
                 Side::End => nodes.len() - 1 - index,
             };
             let node = nodes.get(at)?;
-            if empty_wrapper(node)
-                || (bare_text(node).is_some_and(str::is_empty) && !bare_suffix(node))
-            {
+            if invisible_at(node, nodes.get(at + 1)) {
                 continue;
             }
             let Some(items) = self.content(node) else {
@@ -148,6 +153,20 @@ impl InlineEdges {
         }
         None
     }
+}
+
+fn invisible_at(node: V<'_>, next: Option<V<'_>>) -> bool {
+    if empty_wrapper(node) {
+        return true;
+    }
+    let Some(value) = bare_text(node).filter(|_| !bare_suffix(node)) else {
+        return false;
+    };
+    // write_part_into trims a text before a soft break in every inline list.
+    value.is_empty()
+        || (kind(node) == NodeKind::Text
+            && crate::write::node::is(next, NodeKind::SoftBreak)
+            && super::trim_end(value).is_empty())
 }
 
 fn text_line_start(value: &str, leading: bool) -> bool {
@@ -190,17 +209,18 @@ pub(super) fn plain_pair(node: V<'_>, mark: char) -> Option<bool> {
 
 /// C2-W-069 with C2-I-047, C2-I-048 and C2-I-050 (carve#6482): a bare mark does not open before whitespace or a
 /// joining character, nor close behind whitespace, so the form is braced before any repair round.
-pub(super) fn edge_space(node: V<'_>) -> bool {
-    let edges = InlineEdges::default();
+pub(super) fn edge_space(w: &Writer<'_>, node: V<'_>) -> bool {
+    // paired_into has written the children and recorded their fallback choices.
+    let edges = InlineEdges::new(&w.sp.lost);
     let nodes = children(node);
     let opens = edges.first_content(nodes).is_some_and(|n| match kind(n) {
-        NodeKind::Text => opening_space(text(n)),
+        _ if bare_text(n).is_some_and(opening_space) => true,
         NodeKind::SoftBreak | NodeKind::NonBreakingSpace => true,
         _ => false,
     });
     opens
         || edges.edge(nodes, Side::End).is_some_and(|n| match kind(n) {
-            NodeKind::Text => closing_space(text(n)),
+            _ if bare_text(n).is_some_and(closing_space) => true,
             NodeKind::SoftBreak | NodeKind::HardBreak | NodeKind::NonBreakingSpace => true,
             _ => false,
         })

@@ -117,3 +117,33 @@ fn an_earlier_wrapper_does_not_change_the_next_paragraph() -> Result<(), Error> 
     assert_eq!(write(first)?, format!("word\n\n{}", write("")?));
     Ok(())
 }
+
+#[test]
+fn a_rejected_extension_source_exposes_its_fallback_to_the_closing_mark() -> Result<(), Error> {
+    use carve::api::{StandardExtension, WriterExtension};
+    let options = WriteOptions::default()
+        .with_writer_extensions([WriterExtension::Standard(StandardExtension::Tabs)]);
+    for (pair, expected) in [("strong", "a\\\\{*c\n*}\n"), ("emphasis", "a\\\\{/c\n/}\n")] {
+        let wire = format!(
+            r#"{{"type":"document","astVersion":"3.0",
+            "extensions":[{{"name":"ex.empty","version":"1","required":false,"slots":[]}}],
+            "children":[{{"type":"paragraph","children":[
+                {{"type":"text","value":"a\\"}},{{"type":"{pair}","children":[
+                    {{"type":"text","value":"c"}},
+                    {{"type":"inline_extension","name":"ex.empty","version":"1","children":[],
+                      "source":{{"form":"inline","name":"empty","body":"x\n\ny"}},
+                      "fallback":[{{"type":"soft_break"}}]}}
+                ]}}
+            ]}}]}}"#
+        );
+        let tree = decode_tree(&wire, &TreeReadOptions::default())?;
+        let result = Carve::new().write_with_diagnostics(&tree, &options)?;
+        assert_eq!(result.source, expected);
+        assert_eq!(result.diagnostics.len(), 1);
+        assert_eq!(
+            result.diagnostics.first().and_then(|d| d.path.as_deref()),
+            Some("/children/0/children/1/children/1")
+        );
+    }
+    Ok(())
+}
