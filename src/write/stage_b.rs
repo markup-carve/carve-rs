@@ -476,9 +476,12 @@ impl<'t> StageB<'_, 't, '_> {
         let asked = pairs::asked(self.w, self.group);
         // A provisional kind repair must not preempt authored leaf
         // recovery when the source already spells the literal ticks.
-        if asked
-            .iter()
-            .any(|(node, _)| !authored_backticks(self.w, *node).is_empty())
+        // Multiline containers still need marker repairs after the
+        // continuation prefixes change.
+        if self.w.lines.len() == 1
+            && asked
+                .iter()
+                .any(|(node, _)| !authored_backticks(self.w, *node).is_empty())
         {
             return false;
         }
