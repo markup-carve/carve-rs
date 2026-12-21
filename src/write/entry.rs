@@ -57,7 +57,10 @@ pub(super) fn joined_value_losses(doc: V<'_>, joined: &Coalesced, losses: &[Entr
             let value = node::text(piece);
             leading = !later || leading;
             let lost_prefix = leading && value.starts_with([' ', '\t']);
-            leading &= value.trim_matches([' ', '\t']).is_empty();
+            leading = value.rsplit_once('\n').map_or_else(
+                || leading && value.trim_matches([' ', '\t']).is_empty(),
+                |(_, suffix)| suffix.trim_matches([' ', '\t']).is_empty(),
+            );
             if !later || !(lost_prefix || value.contains('\n')) {
                 continue;
             }

@@ -30,5 +30,6 @@ fn report_only_pieces_with_lost_bytes() -> Result<(), Error> {
     check(&[" a", " b"], " a b\n", &[0])?;
     check(&[" a", " "], " a\n", &[0])?;
     check(&[" ", " b", " c"], "  b c\n", &[0, 1])?;
+    check(&[r"a\n", " b"], "a\n b\n", &[0, 1])?;
     check(&[" a", " b", r"c\nd"], " a bc\nd\n", &[0, 2])
 }
