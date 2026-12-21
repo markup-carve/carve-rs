@@ -230,6 +230,16 @@ fn followed_by_lf(doc: V<'_>, owner: &str, at: usize, mut adjacent: bool, form: 
             _ => return false,
         }
     }
+    line_ends_after(doc, parent, owner, adjacent, form)
+}
+
+fn line_ends_after(
+    doc: V<'_>,
+    parent: V<'_>,
+    owner: &str,
+    adjacent: bool,
+    form: BreakForm,
+) -> bool {
     if kind(parent) == NodeKind::SmallCaps {
         return adjacent && after_wrapper(doc, owner, form);
     }
