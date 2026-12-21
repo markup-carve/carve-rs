@@ -15,15 +15,18 @@ fn mark(b: u8) -> bool {
     )
 }
 
+#[derive(Clone, Copy)]
+struct TextOffset(usize);
+
 /// Escapes add backslashes but preserve the order of the possible first marks,
 /// even where reading back coalesces adjacent text nodes.
 #[derive(Default)]
 struct Places<'t> {
-    supplied: Vec<(N<'t>, usize)>,
-    written: Vec<Option<usize>>,
-    title_marks: Vec<usize>,
+    supplied: Vec<(N<'t>, TextOffset)>,
+    written: Vec<Option<SourceOffset>>,
+    title_marks: Vec<SourceOffset>,
     tables: std::cell::OnceCell<crate::api::layout::ScannedTables>,
-    joined: crate::hash::AddrMap<usize, Vec<usize>>,
+    joined: crate::hash::AddrMap<usize, Vec<SourceOffset>>,
 }
 
 impl<'t> Places<'t> {
@@ -34,7 +37,7 @@ impl<'t> Places<'t> {
                     .bytes()
                     .enumerate()
                     .filter(|&(_, b)| mark(b))
-                    .map(|(i, _)| (node, i)),
+                    .map(|(i, _)| (node, TextOffset(i))),
             );
             return;
         }
@@ -54,7 +57,7 @@ impl<'t> Places<'t> {
                     raw.bytes()
                         .enumerate()
                         .filter(|&(_, b)| mark(b))
-                        .map(|(i, _)| Some(start + i)),
+                        .map(|(i, _)| Some(SourceOffset(start + i))),
                 );
             } else if let Some(marks) = self.joined.remove(&id(node)) {
                 self.written.extend(marks.into_iter().map(Some));
@@ -77,8 +80,9 @@ impl<'t> Places<'t> {
                 {
                     for rule in crate::pair_marks::PairRule::ALL {
                         for (at, _) in crate::pair_marks::scan(raw, rule) {
-                            self.title_marks
-                                .extend(start + at..start + at + rule.mark().len());
+                            self.title_marks.extend(
+                                (start + at..start + at + rule.mark().len()).map(SourceOffset),
+                            );
                         }
                     }
                 }
@@ -148,19 +152,18 @@ impl<'t> Places<'t> {
         self.supplied
             .iter()
             .zip(&self.written)
-            .filter_map(|(&(node, at), &offset)| {
-                Some((SourceOffset(offset?), *rounds.get(&(id(node), at))?))
-            })
+            .filter_map(|(&(node, at), &offset)| Some((offset?, *rounds.get(&(id(node), at.0))?)))
             .collect()
     }
 
     fn requests(self, source: &str, offsets: &Schedule, requests: &mut pairs::Requests<'t>) {
-        for (place, offset) in self.supplied.into_iter().zip(self.written) {
+        for ((node, TextOffset(local)), offset) in self.supplied.into_iter().zip(self.written) {
             let Some(at) = offset else { continue };
-            if text(place.0).as_bytes().get(place.1) != source.as_bytes().get(at) {
+            if text(node).as_bytes().get(local) != source.as_bytes().get(at.0) {
                 break;
             }
-            match offsets.get(&SourceOffset(at)) {
+            let place = (node, local);
+            match offsets.get(&at) {
                 Some(Round(1)) => requests.asked.push(place),
                 Some(&round) => requests.later.push(pairs::Scheduled {
                     round,
@@ -173,7 +176,11 @@ impl<'t> Places<'t> {
     }
 }
 
-fn joined_marks(source: &str, pieces: &[(usize, usize)], cell: N<'_>) -> Vec<(usize, Vec<usize>)> {
+fn joined_marks(
+    source: &str,
+    pieces: &[(usize, usize)],
+    cell: N<'_>,
+) -> Vec<(usize, Vec<SourceOffset>)> {
     let Some(para) = children(cell).single() else {
         return Vec::new();
     };
@@ -198,7 +205,9 @@ fn joined_marks(source: &str, pieces: &[(usize, usize)], cell: N<'_>) -> Vec<(us
                 let index = starts
                     .partition_point(|&start| start <= at)
                     .checked_sub(1)?;
-                Some(pieces.get(index)?.0 + (at - starts.get(index)?))
+                Some(SourceOffset(
+                    pieces.get(index)?.0 + (at - starts.get(index)?),
+                ))
             })
             .collect::<Option<Vec<_>>>();
         if let Some(marks) = marks {
@@ -235,12 +244,7 @@ fn requests<'t>(
             };
             let mut offsets =
                 crate::lint::data_rules::writer::marks(source, parsed, &writable, batch, &pairs);
-            offsets.extend(
-                places
-                    .title_marks
-                    .drain(..)
-                    .map(|at| (SourceOffset(at), Round(1))),
-            );
+            offsets.extend(places.title_marks.drain(..).map(|at| (at, Round(1))));
             if !offsets.is_empty() {
                 if !project {
                     for n in group {
@@ -248,6 +252,9 @@ fn requests<'t>(
                     }
                 }
                 places.requests(source, &offsets, &mut requests);
+                if batch {
+                    requests.stop_at_interaction(source, &offsets);
+                }
             }
         });
     }
@@ -269,6 +276,45 @@ impl<'t> pairs::Requests<'t> {
                 .or_insert(item.round);
         }
         rounds
+    }
+
+    // Escaping an angle in an attribute can expose inline syntax that
+    // escaping a later angle would conceal again. An angle after '=' can
+    // also enable a highlight pair with a mark inside the attribute. Read
+    // back through the first such transition before scheduling more work.
+    fn stop_at_interaction(&mut self, source: &str, offsets: &Schedule) {
+        if self.later.is_empty() || !source.contains('{') {
+            return;
+        }
+        let mut limit = Round(usize::MAX);
+        let mut offset = 0;
+        let mut opener = false;
+        for piece in source.split_inclusive(['}', '\n']) {
+            let from = piece.rfind('{').unwrap_or(piece.len());
+            let attribute = piece.get(from..).unwrap_or_default();
+            if crate::attr::parse_block(attribute, 0).is_some() {
+                let mut tags = attribute
+                    .match_indices('<')
+                    .filter_map(|(i, _)| offsets.get(&SourceOffset(offset + from + i)));
+                if let Some(&first) = tags.next()
+                    && tags.next().is_some()
+                {
+                    limit = limit.min(first);
+                }
+                opener |= attribute
+                    .match_indices('=')
+                    .any(|(i, _)| crate::pair_marks::highlight_opener(attribute, i));
+            }
+            if opener {
+                for (i, _) in piece.match_indices("=<") {
+                    if let Some(&round) = offsets.get(&SourceOffset(offset + i + 1)) {
+                        limit = limit.min(round);
+                    }
+                }
+            }
+            offset += piece.len();
+        }
+        self.later.retain(|item| item.round <= limit);
     }
 
     // Once the shared closer is escaped, the remaining openers no longer

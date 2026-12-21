@@ -28,7 +28,7 @@ pub(crate) type Schedule = HashMap<SourceOffset, Round>;
 pub(crate) fn marks(
     source: &str,
     tree: V<'_>,
-    writable: &HashSet<usize>,
+    writable: &HashSet<SourceOffset>,
     batch: bool,
     pairs: &Schedule,
 ) -> Schedule {
@@ -67,7 +67,7 @@ pub(crate) fn marks(
 
 fn collect(
     records: &Records<'_>,
-    writable: &HashSet<usize>,
+    writable: &HashSet<SourceOffset>,
     batch: bool,
     model: &[lines::Line],
     nodes: &TreeNodes<'_, '_>,
@@ -80,7 +80,7 @@ fn collect(
     });
     out.retain(|d| {
         d.pos
-            .is_some_and(|p| writable.contains(&(p.start_offset as usize)))
+            .is_some_and(|p| writable.contains(&SourceOffset(p.start_offset as usize)))
     });
     let mut marks = HashMap::new();
     for finding in &out {
@@ -111,7 +111,7 @@ fn chain_rule(d: &Diagnostic) -> bool {
 
 struct Chains<'a> {
     marks: &'a mut Schedule,
-    writable: &'a HashSet<usize>,
+    writable: &'a HashSet<SourceOffset>,
 }
 
 impl Chains<'_> {
@@ -142,7 +142,7 @@ impl Chains<'_> {
                     break;
                 };
                 let at = line.start + end + tag.start();
-                if !self.writable.contains(&at) {
+                if !self.writable.contains(&SourceOffset(at)) {
                     break;
                 }
                 round += 1;
@@ -201,7 +201,7 @@ impl Chains<'_> {
             let Some(pos) = d.pos else { continue };
             let at = pos.start_offset as usize;
             if let Some(&round) = rounds.get(&records.positions().line_of(at))
-                && self.writable.contains(&at)
+                && self.writable.contains(&SourceOffset(at))
             {
                 self.marks
                     .entry(SourceOffset(at))
@@ -217,7 +217,9 @@ impl Chains<'_> {
         pairs: &Schedule,
     ) -> Option<(Round, String)> {
         let from = text.find('{')?;
-        if !self.writable.contains(&(start + from)) || !lines::valid_attribute_line(&text[from..]) {
+        if !self.writable.contains(&SourceOffset(start + from))
+            || !lines::valid_attribute_line(&text[from..])
+        {
             return None;
         }
         let (round, at) = text
@@ -252,14 +254,18 @@ impl Chains<'_> {
         let masked: Vec<_> = model
             .iter()
             .map(|line| lines::Line {
-                text: line
-                    .escaped
-                    .as_deref()
-                    .unwrap_or(&line.text)
-                    .replace(['*', '/'], "\0"),
-                escaped: None,
+                // The reverse walk answers every later-delimiter lookup.
+                // Keep raw line bounds and the body column, but expose no
+                // suffix to the model to rescan for each separate text run.
+                text: line.text.clone(),
+                escaped: Some(String::new()),
                 start: line.start,
-                content: line.content,
+                content: line.content.or_else(|| {
+                    Some(crate::lint::data_model::quoted_start_pub(
+                        &line.text,
+                        usize::MAX,
+                    ))
+                }),
             })
             .collect();
         let shadow = Records::new(
@@ -291,7 +297,7 @@ impl Chains<'_> {
                 }
                 let at = line.start + offset;
                 let depth = &mut next[usize::from(b == b'/')];
-                if !self.writable.contains(&at) {
+                if !self.writable.contains(&SourceOffset(at)) {
                     *depth = 0;
                     continue;
                 }

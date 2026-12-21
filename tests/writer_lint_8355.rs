@@ -137,3 +137,26 @@ fn repeated_extension_list_leaves_need_no_escapes() {
         source
     );
 }
+
+#[test]
+fn a_later_angle_cannot_hide_a_failed_intermediate_round() {
+    check("<a> {k=<b><x:y>}", "\\<a> {k=<b><x:y>}\n");
+    check("<a> {k=\"=x\"}=<b><c>", "\\<a> {k=\"=x\"}=\\<b><c>\n");
+}
+
+#[test]
+fn separate_text_runs_share_the_delimiter_scan() {
+    for count in [128, 512, 2048] {
+        let line = "`x` *3 ".repeat(count);
+        let source = line.trim_end().to_owned() + "\n";
+        check(&source, &source.replace("*3", "\\*3"));
+    }
+}
+
+#[test]
+fn independent_attributes_do_not_interrupt_tag_chains() {
+    let source = "p ".to_owned() + &"{a=<b>} ".repeat(80) + "z {v}\n";
+    check(&source, &source.replace('<', "\\<"));
+    let source = "{k=".to_owned() + &"<b>".repeat(80) + "}\n";
+    check(&source, &source.replace('<', "\\<").replace('{', "\\{"));
+}
