@@ -328,16 +328,6 @@ pub(super) fn run<'a, 't: 'a>(
     if active.is_empty() {
         return out;
     }
-    // The id records read the heading ids of the run's options; the tree here has the default ones.
-    let generated = (options.heading_ids != crate::options::HeadingIds::default()).then(|| {
-        let mut ids = HashMap::new();
-        super::with_heading_tree(source, options, |tree, _| {
-            if let Some(tree) = tree {
-                super::data_model::heading_ids(tree, &mut ids);
-            }
-        });
-        ids
-    });
     let mut records = Records::new(
         source,
         positions,
@@ -349,7 +339,6 @@ pub(super) fn run<'a, 't: 'a>(
             ranges,
             values,
             Some(tree),
-            generated.as_ref(),
             source.len(),
         ),
         options.extensions.iter().map(ToString::to_string).collect(),

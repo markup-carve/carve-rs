@@ -724,31 +724,6 @@ fn generated_admonition_ids(
     ids
 }
 
-/// The generated id of each heading of a tree, by the start of the heading.
-pub(super) fn heading_ids(node: crate::view::V<'_>, out: &mut HashMap<usize, String>) {
-    if node.is_array() {
-        if let Some(items) = node.as_array() {
-            for item in items {
-                heading_ids(item, out);
-            }
-        }
-        return;
-    }
-    if !node.is_object() {
-        return;
-    }
-    if node.ty().as_str() == Some("heading")
-        && let (Some((start, _)), Some(id)) = (node.offsets(), node.at("generatedId").as_str())
-    {
-        out.insert(start, id.to_owned());
-    }
-    node.each(&mut |key, value| {
-        if key != "pos" && value.is_container() {
-            heading_ids(value, out);
-        }
-    });
-}
-
 include!("data_model_parts/ids.rs");
 include!("data_model_parts/records_core.rs");
 include!("data_model_parts/records_fields.rs");

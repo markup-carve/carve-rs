@@ -91,6 +91,7 @@ impl<'k> Keep<'k> {
 
 /// [`tree_value_and_diagnostics`] with the tree handed to `f` as a lint view of
 /// the parsed document instead of a `serde_json::Value` copy.
+#[cfg(test)]
 pub(crate) fn with_lint_tree<R>(
     input: &str,
     tree_opts: &RenderOptions,
@@ -101,7 +102,7 @@ pub(crate) fn with_lint_tree<R>(
     with_lint_tree_keeping(input, tree_opts, opts, same, None, &[], f)
 }
 
-/// [`with_lint_tree`] that leaves the pass of the returned diagnostics in `keep`.
+/// Lint the entry tree and leave the pass of the returned diagnostics in `keep`.
 pub(crate) fn with_lint_tree_keeping<R>(
     input: &str,
     tree_opts: &RenderOptions,

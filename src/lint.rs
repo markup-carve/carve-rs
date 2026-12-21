@@ -297,23 +297,6 @@ fn finish_includes(
     }
 }
 
-/// A heading policy changes generated ids but not the extension claims.
-fn with_heading_tree<R>(
-    source: &str,
-    options: &LintOptions,
-    read: impl for<'t> FnOnce(Option<V<'t>>, &'t crate::Arena) -> R,
-) -> R {
-    let opts = crate::RenderOptions {
-        heading_ids: options.heading_ids,
-        ..crate::RenderOptions::default()
-    };
-    if options.extensions.is_empty() {
-        crate::with_lint_tree(source, &opts, &opts, true, read).0
-    } else {
-        crate::with_lint_tree_keeping(source, &opts, &opts, true, None, &options.extensions, read).0
-    }
-}
-
 fn lint_core<'a>(
     source: &str,
     opts: &LintOptions,

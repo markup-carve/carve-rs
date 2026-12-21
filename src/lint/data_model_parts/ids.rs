@@ -82,7 +82,6 @@ fn reserve_generated_prefixes(
 fn append_tree_node_ids<'a, 'v: 'a>(
     range: &Range<'a>,
     value: crate::view::V<'v>,
-    generated: Option<&HashMap<usize, String>>,
     ids: &mut Vec<IdRec<'a>>,
     seen: &mut HashMap<String, usize>,
 ) {
@@ -95,12 +94,11 @@ fn append_tree_node_ids<'a, 'v: 'a>(
         .and_then(|attrs| attrs.get("id"))
         .and_then(crate::view::V::as_str)
         .map(Cow::Borrowed);
-    let heading = (range.kind == "heading").then(|| match generated {
-        Some(generated) => generated.get(&range.start).cloned().map(Cow::Owned),
-        None => value
+    let heading = (range.kind == "heading").then(|| {
+        value
             .get("generatedId")
             .and_then(crate::view::V::as_str)
-            .map(Cow::Borrowed),
+            .map(Cow::Borrowed)
     });
     for id in [authored, heading.flatten()].into_iter().flatten() {
         push_id(
@@ -148,12 +146,10 @@ fn append_anchor_names<'v>(range: &Range<'_>, value: crate::view::V<'v>, out: &m
 }
 
 impl<'a> TreeFacts<'a> {
-    /// `generated`: the heading ids of a parse with other heading id options, by the start of the heading.
     pub fn read<'v: 'a>(
         ranges: &[Range<'a>],
         values: &[crate::view::V<'v>],
         document: Option<crate::view::V<'v>>,
-        generated: Option<&HashMap<usize, String>>,
         source_len: usize,
     ) -> Self {
         let mut seen = HashMap::new();
@@ -169,7 +165,7 @@ impl<'a> TreeFacts<'a> {
             if matches!(range.kind, "link" | "image") && value.get("key").is_some() {
                 keyed.insert(at as u32);
             }
-            append_tree_node_ids(range, *value, generated, &mut ids, &mut seen);
+            append_tree_node_ids(range, *value, &mut ids, &mut seen);
             if let Some(id) = admonitions.get(&at) {
                 push_id(
                     &mut ids,

@@ -99,13 +99,11 @@ struct Place {
 enum Mode {
     Full,
     Writer,
-    ItemsOnly,
 }
 
 struct Visit<'t, 'a, 's> {
     arena: &'a Arena,
     source: &'s str,
-    full: bool,
     walk: Walk<'t, 'a>,
     pending: Vec<Entry<'t, 'a>>,
     /// Per `children` list: the item index and range of the item recorded last. Items are met last
@@ -134,16 +132,10 @@ impl<'t: 'a, 'a> Walk<'t, 'a> {
         Self::run(tree, arena, source, Mode::Writer)
     }
 
-    /// Only the node-rule items of `tree`, for the alternate heading-id tree.
-    pub(super) fn items(tree: V<'t>, arena: &'a Arena) -> Vec<Item<'t, 'a>> {
-        Self::run(tree, arena, "", Mode::ItemsOnly).items
-    }
-
     fn run(tree: V<'t>, arena: &'a Arena, source: &str, mode: Mode) -> Self {
         let mut visit = Visit {
             arena,
             source,
-            full: !matches!(mode, Mode::ItemsOnly),
             walk: Self::empty(),
             pending: vec![Entry {
                 value: tree,
@@ -166,7 +158,7 @@ impl<'t: 'a, 'a> Walk<'t, 'a> {
 
 impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
     fn array(&mut self, entry: &Entry<'t, 'a>, items: crate::view::Arr<'t>) {
-        let list = (self.full && entry.place.children).then(|| {
+        let list = entry.place.children.then(|| {
             self.lists.push(None);
             self.lists.len() - 1
         });
@@ -191,7 +183,7 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
         rules: Option<Rules<'a>>,
         place: Place,
     ) {
-        if !value.may_hold_nodes() || (!self.full && rules.is_none()) {
+        if !value.may_hold_nodes() {
             return;
         }
         self.pending.push(Entry {
@@ -205,11 +197,7 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
     fn object(&mut self, entry: &Entry<'t, 'a>) {
         let value = entry.value;
         let kind = value.ty().as_str();
-        let own = if self.full {
-            self.record(entry, kind)
-        } else {
-            None
-        };
+        let own = self.record(entry, kind);
         // Writer lint uses only the range of a text leaf. Its scalar
         // value and position fields cannot contribute child ranges.
         if entry.rules.is_none() && kind == Some("text") {
@@ -238,9 +226,6 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
         own: Option<u32>,
         list: bool,
     ) -> Place {
-        if !self.full {
-            return Place::default();
-        }
         let title = key == "title" && list && own.is_some();
         let claimed = matches!(key, "slots" | "fallback")
             && matches!(entry.value, V::Node(crate::ast::Node::BlockExtension(_) | crate::ast::Node::InlineExtension(_)));
@@ -376,7 +361,7 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
         let raw = bounds
             .and_then(|(start, end)| self.source.get(start..end))
             .unwrap_or("");
-        if !self.full || nodes::needs_hand_node(kind, raw) {
+        if nodes::needs_hand_node(kind, raw) {
             self.walk.items.push(Item {
                 node: entry.value,
                 bounds,

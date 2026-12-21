@@ -1,6 +1,6 @@
 //! Checks tied to parsed nodes and their source positions (C2-W-107).
 
-use super::walk::{PathNode, Walk, path_text};
+use super::walk::{PathNode, path_text};
 use super::{LintOptions, active, drop_replaced};
 use super::{braced, data_model};
 use crate::diagnostic::Diagnostic;
@@ -110,26 +110,7 @@ pub(super) fn scan(
     if base_items.is_empty() {
         return;
     }
-    if options.heading_ids == crate::options::HeadingIds::default() {
-        scan_tree(source, options, base_items, references, output);
-        return;
-    }
-    let scanned = super::with_heading_tree(source, options, |alternate, arena| {
-        alternate
-            .map(|tree| {
-                scan_tree(
-                    source,
-                    options,
-                    Walk::items(tree, arena),
-                    references,
-                    output,
-                );
-            })
-            .is_some()
-    });
-    if !scanned {
-        scan_tree(source, options, base_items, references, output);
-    }
+    scan_tree(source, options, base_items, references, output);
 }
 
 /// The active rules absent from the data catalog need only these node kinds and source marks.
