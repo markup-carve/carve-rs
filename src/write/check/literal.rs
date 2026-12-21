@@ -104,10 +104,7 @@ fn repair_attributes<'t>(w: &Writer<'t>, c: &mut Check<'t>, written: &[N<'t>]) {
                 if mark == ch::RBRACE
                     && let Some((first, offset)) = open.take()
                     && swallowed
-                    // A tag with trailing text takes its own name-tail
-                    // repair. Only a complete tag is the swallowed atom.
-                    && tag_end.is_none_or(|end| spelling.len() == end + 1)
-                    && crate::attr::parse_block(&spelling, 0).is_some()
+                    && complete_attribute(&spelling, tag_end)
                     && (c.drop_escape(id(node), at) || !c.constructs.is_empty())
                 {
                     escape_at(w, c, first, offset);
@@ -122,6 +119,13 @@ fn repair_attributes<'t>(w: &Writer<'t>, c: &mut Check<'t>, written: &[N<'t>]) {
             open = None;
         }
     }
+}
+
+/// A tag with trailing text takes its own name-tail repair. Only a
+/// complete tag can be swallowed by the literal attribute.
+fn complete_attribute(spelling: &str, tag_end: Option<usize>) -> bool {
+    tag_end.is_none_or(|end| spelling.len() == end + 1)
+        && crate::attr::parse_block(spelling, 0).is_some()
 }
 
 fn atom_part(node: N<'_>, spelling: &mut String) -> bool {
