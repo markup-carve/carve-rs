@@ -193,9 +193,10 @@ fn append_tail<N: Branch>(parent: Option<&N>, rest: &str, mapped: &mut String) {
     };
     if node.form() == Some(ExtensionForm::Fence)
         && (rest.starts_with("/caption") || rest.starts_with("/title/"))
+        && let Some(core) = node.fallback().and_then(|nodes| nodes.first())
     {
         mapped.push_str("/fallback/0");
-        mapped.push_str(rest);
+        append_tail(Some(core), rest, mapped);
     } else if let Some(tail) = rest.strip_prefix("/title/") {
         if let Some((field, title)) = node.title() {
             let _ = write!(mapped, "/{field}");

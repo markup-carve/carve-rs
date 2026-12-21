@@ -595,3 +595,32 @@ fn inline_claims_in_titles_and_captions_keep_their_own_slots() {
         }
     }
 }
+
+#[test]
+fn claimed_fence_caption_keeps_its_nested_inline_owner() {
+    use carve::api::{LintExtension, LintOptions, lint};
+    let mut opts = LintOptions::default();
+    let mut host = Carve::new();
+    for ext in [
+        StandardExtension::ImgFenceImg,
+        StandardExtension::ColorSwatch,
+    ] {
+        host.enable_standard(ext, false).expect("register");
+        opts.extensions.push(LintExtension::Standard(ext));
+    }
+    let source = "{#i}\na\n\n```img\nx\n```\n^ :color[[z]{#i}]";
+    let parsed = host
+        .parse_with_diagnostics(source, &ParseOptions::default())
+        .expect("parse");
+    let linted = lint(source, &opts).expect("lint");
+    for entries in [parsed.diagnostics, linted.diagnostics] {
+        let duplicate = entries
+            .iter()
+            .find(|e| e.code.as_str() == "duplicate-id")
+            .expect("duplicate");
+        assert_eq!(
+            duplicate.path.as_deref(),
+            Some("/children/1/fallback/0/caption/children/0/children/0/slots/value/0")
+        );
+    }
+}
