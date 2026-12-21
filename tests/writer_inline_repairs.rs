@@ -259,3 +259,18 @@ fn report_a_link_that_opens_inside_the_intended_label() {
         "{report}"
     );
 }
+#[test]
+fn report_the_collapsed_reference_displacing_an_inline_note() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"^[[[]()]\\[]","options":{}}"####,
+    );
+    assert!(
+        report.contains(r####""source":"^[\\[[]()\\]\\[]\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}

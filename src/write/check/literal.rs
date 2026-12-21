@@ -14,6 +14,16 @@ pub(super) fn repair<'t>(
     parsed: Arr<'_>,
     start: usize,
 ) {
+    if parsed.iter().any(|n| kind(n) == NodeKind::Link && grammar::content_label(n)) {
+        for &note in written.iter().filter(|n| kind(**n) == NodeKind::InlineFootnote) {
+            if let Some(first) = children(note).first()
+                && kind(first) == NodeKind::Text && text(first).starts_with(ch::LBRACKET)
+                && children(note).iter().any(|n| kind(n) == NodeKind::Link)
+            {
+                report_bracket(w, c, first);
+            }
+        }
+    }
     for pair in written.windows(2) {
         if let [before, link] = pair && kind(*before) == NodeKind::Text && kind(*link) == NodeKind::Link {
             repair_link(c, *before, *link);
