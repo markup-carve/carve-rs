@@ -54,16 +54,7 @@ pub(super) fn joined_value_losses(
     if fields.is_empty() {
         return Vec::new();
     }
-    let openers: HashMap<_, _> = settings
-        .layout
-        .iter()
-        .flatten()
-        .filter_map(|e| {
-            e.facts
-                .hard_break_opener
-                .map(|bare| (e.path.as_str(), bare))
-        })
-        .collect();
+    let openers = hard_break_openers(settings);
     let mut additional = Vec::new();
     let joined = lines.joined;
     for parent in joined.kept.keys() {
@@ -102,6 +93,19 @@ pub(super) fn joined_value_losses(
         }
     }
     additional
+}
+
+fn hard_break_openers(settings: &Settings) -> HashMap<&str, bool> {
+    settings
+        .layout
+        .iter()
+        .flatten()
+        .filter_map(|e| {
+            e.facts
+                .hard_break_opener
+                .map(|bare| (e.path.as_str(), bare))
+        })
+        .collect()
 }
 
 // A line comment consumes the preceding blanks across joined pieces.
