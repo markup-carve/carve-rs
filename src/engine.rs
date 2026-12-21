@@ -607,7 +607,7 @@ fn prepare_expanding_source<'a>(
                 cross_file_snippet_duplicates(&doc, src, &included_sources, entries);
             }
         } else if let Some(entries) = diags.as_deref_mut() {
-            include::no_resolver(doc.children, entries);
+            include::no_resolver(&doc, entries, opts.parse_paths);
         }
     }
     if let Some((found, guard, paths)) = snippets

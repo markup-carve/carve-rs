@@ -125,18 +125,31 @@ pub(crate) fn expand<'a>(
 }
 
 /// C2-N-003: without a resolver every include is reported and stays unexpanded.
-pub(crate) fn no_resolver(nodes: &mut [Node<'_>], diags: &mut Vec<Diagnostic>) {
-    for n in nodes.iter_mut() {
-        if let Node::Include(i) = n {
-            diags.push(Diagnostic::new(
-                "include-no-resolver",
-                &[("path", i.path)],
-                None,
-                i.pos,
-            ));
-        } else if holds_blocks(n) {
-            n.for_each_child_mut(&mut |c| no_resolver(std::slice::from_mut(c), diags));
-        }
+pub(crate) fn no_resolver(
+    doc: &Document<'_>,
+    diags: &mut Vec<Diagnostic>,
+    paths: crate::parse_paths::Mode,
+) {
+    let mut owners = crate::parse_paths::Owners::default();
+    for node in doc.children.iter() {
+        unresolved(node, diags, &mut owners);
+    }
+    if paths == crate::parse_paths::Mode::Keep {
+        owners.attach(doc, diags);
+    }
+}
+
+fn unresolved(n: &Node<'_>, diags: &mut Vec<Diagnostic>, owners: &mut crate::parse_paths::Owners) {
+    if let Node::Include(i) = n {
+        owners.include(n, diags.len());
+        diags.push(Diagnostic::new(
+            "include-no-resolver",
+            &[("path", i.path)],
+            None,
+            i.pos,
+        ));
+    } else if holds_blocks(n) {
+        n.for_each_child(&mut |c| unresolved(c, diags, owners));
     }
 }
 
@@ -162,7 +175,15 @@ pub(crate) fn holds_blocks(n: &Node<'_>) -> bool {
 fn walk<'a>(nodes: &mut [Node<'a>], exp: &mut Exp<'_, 'a>, frame: &Frame<'_>) {
     for n in nodes.iter_mut() {
         if let Node::Include(i) = n {
+            let first = exp.diags.len();
             expand_one(i, exp, frame);
+            if i.children.is_none()
+                && first < exp.diags.len()
+                && exp.opts.parse_paths == crate::parse_paths::Mode::Keep
+                && let Some(owners) = &mut exp.owners
+            {
+                owners.include(n, exp.diags.len() - 1);
+            }
         } else if holds_blocks(n) {
             n.for_each_child_mut(&mut |c| walk(std::slice::from_mut(c), exp, frame));
         }
@@ -351,7 +372,8 @@ fn ask(
     node: &ast::Include<'_>,
     frame: &Frame<'_>,
 ) -> Result<(String, String), Cause> {
-    let options = node.options
+    let options = node
+        .options
         .and_then(|value| serde_json::from_value(value.clone()).ok())
         .unwrap_or_default();
     let request = Request::with_options(node.path, node.section, options, frame.file);
@@ -542,7 +564,13 @@ pub(super) fn parse_file<'a>(
         let found = out.findings.iter().chain(&inner.findings);
         diags.extend(found.map(|f| Diagnostic::from_finding(f, &src, Some(file))));
         // The selected children get their paths in the expanded document.
-        crate::duplicate_definitions(&doc, &src, Some(file), diags, crate::parse_paths::Mode::Skip);
+        crate::duplicate_definitions(
+            &doc,
+            &src,
+            Some(file),
+            diags,
+            crate::parse_paths::Mode::Skip,
+        );
     }
     (doc, inner)
 }

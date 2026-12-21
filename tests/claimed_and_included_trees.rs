@@ -39,3 +39,10 @@ fn preserve_the_language_field_of_a_code_include() {
     assert_eq!(report.matches(r#""lang":"a""#).count(), 2, "{report}");
     assert!(!report.contains("keyValues"), "{report}");
 }
+#[test]
+fn locate_a_failed_include_in_its_parent_tree() {
+    let report =
+        carve::api::json::call(r####"{"call":"parseWithDiagnostics","source":"{{ a }}"}"####);
+    assert!(report.contains("include-no-resolver"), "{report}");
+    assert!(report.contains(r#""path":"/children/0""#), "{report}");
+}
