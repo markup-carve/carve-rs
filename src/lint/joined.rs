@@ -323,7 +323,8 @@ impl JoinIndex {
             entry.range = Some(made);
             joined.push(paragraph);
             let ranges = crate::write::joined_text_ranges(place.source, fragments, paragraph);
-            for (index, start, end) in ranges {
+            for text in ranges {
+                let index = text.index;
                 let Ok(child) = u32::try_from(index) else {
                     continue;
                 };
@@ -336,7 +337,7 @@ impl JoinIndex {
                         positions,
                         path,
                         "text",
-                        (start, end),
+                        (text.bytes.start, text.bytes.end),
                         (holder, child),
                         place.line_of,
                     )

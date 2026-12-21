@@ -106,13 +106,18 @@ pub(crate) fn child_ranges(
     ranges
 }
 
+pub(crate) struct JoinedTextRange {
+    pub(crate) index: usize,
+    pub(crate) bytes: std::ops::Range<usize>,
+}
+
 /// C2-W-140: retain only authored bytes from each fragment. The joining
 /// space has no source range and cannot join two independent pair scans.
 pub(crate) fn joined_text_ranges(
     source: &str,
     pieces: &[(usize, usize)],
     paragraph: V<'_>,
-) -> Vec<(usize, usize, usize)> {
+) -> Vec<JoinedTextRange> {
     let kids: Vec<_> = children(paragraph).iter().collect();
     let (content, starts) = wrap_content(source, pieces);
     let ranges = child_ranges(&content, &starts, pieces, &kids);
@@ -132,7 +137,10 @@ pub(crate) fn joined_text_ranges(
             let start = a + from.saturating_sub(offset);
             let end = b.min(a + (to - offset));
             if start < end {
-                out.push((index, start, end));
+                out.push(JoinedTextRange {
+                    index,
+                    bytes: start..end,
+                });
             }
         }
     }
