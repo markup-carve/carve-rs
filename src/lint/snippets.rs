@@ -52,14 +52,17 @@ fn lines_hold_id(lines: &str) -> bool {
 /// that begins at `block`, when an id in the marker or in the attribute lines
 /// between made it text.
 fn id_marker(source: &str, block: usize, start: usize) -> Option<usize> {
-    let line = source.get(start..)?.split('\n').next()?;
+    let rest = source.get(start..)?;
+    let line = rest.split_once('\n').map_or(rest, |(line, _)| {
+        line.strip_suffix('\r').unwrap_or(line)
+    });
     if !line.starts_with("{$") {
         return None;
     }
     let m = crate::snippet::marker(line)?;
     let value = line.get(m.end..)?;
     let id = m.has_id || source.get(block..start).is_some_and(lines_hold_id);
-    (id && value.starts_with(' ') && !value.trim().is_empty()).then_some(start + m.end)
+    (id && value.starts_with(' ') && !crate::chars::is_blank_line(value)).then_some(start + m.end)
 }
 
 struct Scan<'s, 'v> {

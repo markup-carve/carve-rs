@@ -7,3 +7,12 @@ fn include_attributes_in_the_unclosed_frontmatter_range() {
         "{report}"
     );
 }
+#[test]
+fn use_source_blanks_for_snippet_id_warnings() {
+    let report = carve::api::json::call(r###"{"call":"lint","source":"{$v #i}: \f"}"###);
+    assert!(report.contains(r##"snippet-definition-id"##), "{report}");
+    assert!(
+        report.contains(r##""endOffset":8,"startOffset":0"##),
+        "{report}"
+    );
+}
