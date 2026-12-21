@@ -87,8 +87,6 @@ impl Boundary {
             let first = value.trim_start_matches([' ', '\t']);
             if first.is_empty() {
                 Start::Blanks
-            } else if first.starts_with(grammar::LINE_COMMENT) {
-                Start::Comment
             } else {
                 Start::Other
             }
@@ -110,49 +108,81 @@ impl Boundary {
 #[derive(Clone, Default)]
 pub(super) struct Boundaries(pub(super) AddrMap<usize, Boundary>);
 
-impl Boundaries {
-    pub(super) fn record(&mut self, n: V<'_>, part: &str, previous: Option<char>) {
-        // Original pieces of a joined text are considered separately.
-        // Keep the latest attempt for literal openers too. A repair can
-        // escape one that looked like a comment in the preceding round.
-        if node::kind(n) != NodeKind::Text
-            || node::text(n)
-                .trim_start_matches([' ', '\t'])
-                .starts_with(grammar::LINE_COMMENT)
-        {
-            let mut edge = Boundary::of(part);
-            edge.comment = Self::comment_at_end(part, previous);
-            self.0.insert(node::id(n), edge);
+struct Fragment {
+    id: usize,
+    start: usize,
+    end: usize,
+}
+
+/// Offsets into one inline list, discarded as soon as the list is written.
+#[derive(Default)]
+pub(super) struct Fragments(Vec<Fragment>);
+
+impl Fragments {
+    pub(super) fn record(&mut self, edges: &mut Boundaries, n: V<'_>, part: &str, end: usize) {
+        let percent = part.contains('%');
+        // A later repair may escape a literal opener. Replace the old
+        // boundary even when this attempt no longer emits a comment.
+        if node::kind(n) != NodeKind::Text || percent {
+            let id = node::id(n);
+            edges.0.insert(id, Boundary::of(part));
+            if percent {
+                self.0.push(Fragment {
+                    id,
+                    start: end - part.len(),
+                    end,
+                });
+            }
         }
     }
 
-    fn comment_at_end(part: &str, previous: Option<char>) -> Comment {
-        let last = part.rsplit_once('\n').map_or(part, |(_, tail)| tail);
-        if !last.contains(grammar::LINE_COMMENT) {
-            return Comment::None;
+    pub(super) fn finish(self, edges: Option<&mut Boundaries>, out: &str, base: usize) {
+        if self.0.is_empty() {
+            return;
         }
-        // A glued initial pair is literal. Scan with a nonspace prefix
-        // in that context, since a later pair can still start a comment.
-        if part.starts_with(grammar::LINE_COMMENT) && last.len() == part.len() {
-            if previous.is_some_and(crate::chars::is_flank_space) {
-                return Comment::Open;
+        let Some(edges) = edges else { return };
+        let Some(source) = out.get(base..) else {
+            return;
+        };
+        if !source.contains(grammar::LINE_COMMENT) {
+            return;
+        }
+        let mut fragments = self.0.into_iter().peekable();
+        for marker in crate::inline::line_comment_openers(source) {
+            while fragments.peek().is_some_and(|part| part.end <= marker) {
+                fragments.next();
             }
-            if crate::inline::ends_in_line_comment(&format!("x{part}")) {
-                return Comment::Open;
+            if let Some(part) = fragments.peek()
+                && let Some(edge) = edges.0.get_mut(&part.id)
+            {
+                part.mark(edge, source, marker);
             }
-            return if previous.is_none() {
+        }
+    }
+}
+
+impl Fragment {
+    fn mark(&self, edge: &mut Boundary, source: &str, marker: usize) {
+        let Some(before) = source.get(self.start..marker) else {
+            return;
+        };
+        if before.trim_matches([' ', '\t']).is_empty() {
+            edge.start = Start::Comment;
+        }
+        if !source
+            .get(marker..self.end)
+            .is_some_and(|tail| tail.contains('\n'))
+        {
+            edge.comment = if marker == 0 {
                 Comment::AtStart
             } else {
-                Comment::None
+                Comment::Open
             };
         }
-        if crate::inline::ends_in_line_comment(part) {
-            Comment::Open
-        } else {
-            Comment::None
-        }
     }
+}
 
+impl Boundaries {
     pub(super) fn keys(&self) -> impl Iterator<Item = usize> + '_ {
         self.0.keys().copied()
     }
@@ -195,10 +225,15 @@ impl Boundaries {
         if node::kind(n) == NodeKind::Text {
             return match Boundary::of(node::text(n)).start {
                 Start::Empty | Start::Blanks if inline::text_suffix(n) => Start::Other,
-                Start::Comment => self
-                    .0
-                    .get(&node::id(n))
-                    .map_or(Start::Other, |edge| edge.start),
+                Start::Other
+                    if node::text(n)
+                        .trim_start_matches([' ', '\t'])
+                        .starts_with('%') =>
+                {
+                    self.0
+                        .get(&node::id(n))
+                        .map_or(Start::Other, |edge| edge.start)
+                }
                 start => start,
             };
         }

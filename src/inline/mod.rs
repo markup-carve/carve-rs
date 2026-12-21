@@ -85,7 +85,7 @@ pub(crate) fn counter_pairs(lines: &[String]) -> Option<Vec<CounterPair>> {
         });
         at += line.len() + 1;
     }
-    with_resolved_tokens(&source, &pieces, collect_counter_pairs)
+    with_resolved_tokens(&source, &pieces, |toks, _| collect_counter_pairs(toks))
 }
 
 /// C2-I-061, C2-I-118: visit the actual mark offsets of braced pairs
@@ -97,7 +97,7 @@ pub(crate) fn braced_pairs(source: &str, mut visit: impl FnMut(usize, usize)) {
         join: Join::Line,
     };
     let padding = source.len() - source.trim_start_matches([' ', '\t']).len();
-    with_resolved_tokens(source, &[piece], |toks| {
+    with_resolved_tokens(source, &[piece], |toks, _| {
         for tok in &toks {
             if let token::K::Open {
                 sort: token::Sort::Braced,
@@ -112,9 +112,9 @@ pub(crate) fn braced_pairs(source: &str, mut visit: impl FnMut(usize, usize)) {
     });
 }
 
-/// C2-I-023, C2-I-024: whether more text appended on this line becomes
-/// part of a comment. Use the same scan for opaque atoms and escapes.
-pub(crate) fn ends_in_line_comment(source: &str) -> bool {
+/// C2-I-023 and C2-I-024: byte offsets of actual line comment openers.
+/// Scan the entire list so that atoms and escapes can cross fragments.
+pub(crate) fn line_comment_openers(source: &str) -> Vec<usize> {
     let mut at = 0;
     let pieces: Vec<_> = source.split('\n').map(|line| {
         let start = at;
@@ -122,17 +122,27 @@ pub(crate) fn ends_in_line_comment(source: &str) -> bool {
         at = end + 1;
         Piece { start, end, join: Join::Line }
     }).collect();
-    with_resolved_tokens(source, &pieces, |toks| {
-        matches!(toks.last().map(|tok| &tok.k),
-            Some(token::K::Leaf { node: Node::Comment(c), .. })
-                if c.form == crate::ast::CommentForm::Line)
+    with_resolved_tokens(source, &pieces, |toks, content| {
+        let mut openers = Vec::new();
+        for tok in toks {
+            if let token::K::Leaf { node: Node::Comment(c), .. } = tok.k
+                && c.form == crate::ast::CommentForm::Line
+            {
+                // A comment token owns its preceding spaces and tabs.
+                let start = content.pos(tok.v0, tok.v1).start();
+                if let Some(tail) = source.get(start..) {
+                    openers.push(source.len() - tail.trim_start_matches([' ', '\t']).len());
+                }
+            }
+        }
+        openers
     })
 }
 
 fn with_resolved_tokens<R>(
     source: &str,
     pieces: &[Piece],
-    inspect: impl FnOnce(Vec<token::Tok<'_>>) -> R,
+    inspect: impl FnOnce(Vec<token::Tok<'_>>, &content::Content<'_, '_>) -> R,
 ) -> R {
     let src = Source::new(source);
     let arena = Arena::new();
@@ -163,7 +173,7 @@ fn with_resolved_tokens<R>(
         cap: env.depth_cap,
     };
     delim::resolve(&mut toks, &ctx, &arena, &mut scratch.stacks, false);
-    inspect(toks)
+    inspect(toks, &content)
 }
 
 fn collect_counter_pairs(mut toks: Vec<token::Tok<'_>>) -> Option<Vec<CounterPair>> {

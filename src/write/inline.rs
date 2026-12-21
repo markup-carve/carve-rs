@@ -2190,6 +2190,7 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
     let mut line_start = true;
     let mut last: Option<char> = None;
     let mut pending: Option<TrailingBackslash> = None;
+    let mut fragments = super::boundaries::Fragments::default();
     let mut at = 0;
     while at < nodes.len() {
         let Some(&node) = nodes.get(at) else { break };
@@ -2216,9 +2217,7 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
         inline_part_into(w, nodes, (at, end), flags, (line_start, last), out);
         after_line_end(out, start, flags, last);
         let part = out.get(start..).unwrap_or("");
-        if let Some(edges) = &mut w.boundaries {
-            edges.record(node, part, last);
-        }
+        let len = part.len();
         if let Some(c) = part.chars().last() {
             last = Some(c);
         }
@@ -2226,9 +2225,14 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
         if let Some(slash) = pending {
             slash.finish(w, flags, out, boundary, start);
         }
+        if let Some(edges) = &mut w.boundaries {
+            let part = out.get(out.len().saturating_sub(len)..).unwrap_or("");
+            fragments.record(edges, node, part, out.len().saturating_sub(base));
+        }
         pending = trailing;
         at = end;
     }
+    fragments.finish(w.boundaries.as_deref_mut(), out, base);
 }
 
 /// C2-L-021: the joining space before a fragment is the line break; a hard break before it already ended the line.

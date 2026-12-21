@@ -131,3 +131,38 @@ fn the_final_line_of_a_multiline_comment_can_open_another() -> Result<(), Error>
     }
     Ok(())
 }
+
+#[test]
+fn the_two_percent_marks_can_come_from_different_siblings() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"text","value":" a"},{"type":"text","value":" b "},
+            {"type":"citation_group","raw":"%","children":[]},
+            {"type":"citation_group","raw":"% hi","children":[]}
+        ]}
+    ]}"#;
+    check(
+        wire,
+        " a b %% hi\n",
+        &[
+            "/children/0/children/0/value",
+            "/children/0/children/1/value",
+        ],
+    )
+}
+
+#[test]
+fn an_image_opened_by_a_sibling_keeps_percent_marks_literal() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"text","value":"a"},{"type":"citation_group","raw":"![","children":[]},
+            {"type":"citation_group","raw":" %% ](u)","children":[]},
+            {"type":"text","value":"x"},{"type":"text","value":"y"},{"type":"text","value":"\nz"}
+        ]}
+    ]}"#;
+    check(
+        wire,
+        "a![ %% ](u)xy\nz\n",
+        &["/children/0/children/5/value"],
+    )
+}
