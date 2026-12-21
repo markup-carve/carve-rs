@@ -88,16 +88,13 @@ pub(super) fn take_authored_blocks<'t>(
     if w.sp.losses.len() == reported || w.authored.is_none() || w.lines.is_empty() {
         return;
     }
-    // An authored fallback cannot restore a title that the source
-    // writer must omit under C2-W-040, even when its old bytes parse.
-    if w.sp
-        .losses
-        .iter()
-        .skip(reported)
-        .any(|loss| loss.step.as_deref() == Some("/title"))
-    {
-        return;
-    }
+    let titles: HashSet<_> =
+        w.sp.losses
+            .iter()
+            .skip(reported)
+            .filter(|loss| loss.step.as_deref() == Some("/title"))
+            .filter_map(|loss| loss.node)
+            .collect();
     let lost: HashSet<usize> =
         w.sp.losses
             .get(reported..)
@@ -105,23 +102,30 @@ pub(super) fn take_authored_blocks<'t>(
             .iter()
             .filter_map(|l| l.node)
             .collect();
-    let failing = authored_leaves(group, Some(&lost));
+    let mut failing = authored_leaves(group, Some(&lost));
+    failing.retain(|n| !titles.contains(&id(*n)));
     if failing.is_empty() {
         return;
     }
     let failing_ids: HashSet<usize> = failing.iter().map(|&n| id(n)).collect();
     let rest: Vec<N<'t>> = authored_leaves(group, None)
         .into_iter()
-        .filter(|&n| !failing_ids.contains(&id(n)))
+        .filter(|&n| !failing_ids.contains(&id(n)) && !titles.contains(&id(n)))
         .collect();
     let lines = w.lines.clone();
     let losses = w.sp.losses.len();
     let mut tested = None;
-    if authored_reads_back(w, (group, first), &failing, &mut tested, cache)
-        || authored_reads_back(w, (group, first), &rest, &mut tested, cache)
-        || authored_group_reads_back(w, (group, first), cache)
+    if authored_reads_back(w, (group, first), &failing, &mut tested, cache, &titles)
+        || authored_reads_back(w, (group, first), &rest, &mut tested, cache, &titles)
+        || (titles.is_empty() && authored_group_reads_back(w, (group, first), cache))
     {
+        let retained: Vec<_> =
+            w.sp.losses
+                .drain(reported..losses)
+                .filter(|loss| loss.step.as_deref() == Some("/title"))
+                .collect();
         w.sp.losses.truncate(reported);
+        w.sp.losses.extend(retained);
     } else {
         w.sp.losses.truncate(losses);
         w.lines = lines;
@@ -137,6 +141,7 @@ pub(super) fn authored_reads_back<'t>(
     leaves: &[N<'t>],
     tested: &mut Option<Vec<String>>,
     cache: GroupReads<'_>,
+    titles: &HashSet<usize>,
 ) -> bool {
     let mut trials = 0;
     for &leaf in leaves {
@@ -156,11 +161,43 @@ pub(super) fn authored_reads_back<'t>(
         *tested = Some(w.lines.clone());
         trials += 1;
         let text = written_text(w, group, first);
-        if cache.read(w, text, |w, doc| reads_as(w, group, doc)) {
+        if cache.read(w, text, |w, doc| body_reads_back(w, group, doc, titles)) {
             return true;
         }
     }
     false
+}
+
+/// C2-W-040 omits only the title. Keep validating every other field
+/// when trying a source-backed spelling for the body.
+fn body_reads_back(w: &Writer<'_>, group: Arr<'_>, doc: V<'_>, titles: &HashSet<usize>) -> bool {
+    if titles.is_empty() {
+        return reads_as(w, group, doc);
+    }
+    let parsed = children(doc);
+    group.len() == parsed.len()
+        && group.iter().zip(parsed).all(|(expected, actual)| {
+            let mut copy = expected.to_value();
+            let mut pending = vec![(expected, String::new())];
+            while let Some((node, path)) = pending.pop() {
+                if titles.contains(&id(node))
+                    && let Some(map) = copy.pointer_mut(&path).and_then(|v| v.as_object_mut())
+                {
+                    map.remove("title");
+                }
+                node::for_each_slot(node, false, &mut |children, step, single| {
+                    for (i, child) in children.iter().enumerate() {
+                        let child_path = if single {
+                            format!("{path}/{step}")
+                        } else {
+                            format!("{path}/{step}/{i}")
+                        };
+                        pending.push((child, child_path));
+                    }
+                });
+            }
+            super::compare::writer_equal(w, (&copy).into(), actual)
+        })
 }
 
 /// C2-W-088 (carve-js `authoredGroupReadsBack`): where no state of authored leaf content reads back, as where a

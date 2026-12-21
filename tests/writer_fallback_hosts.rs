@@ -97,3 +97,21 @@ fn locate_every_text_field_lost_at_a_line_ending() {
 fn keep_required_container_closers_on_lazy_source_recovery() {
     check(":::\n> - [\n- ][]", ":::\n> - [\n- ][]\n:::\n", &[]);
 }
+
+#[test]
+fn recover_body_content_even_when_the_title_is_omitted() {
+    check(
+        "::: \"\\ \"\n\\---->\n:::",
+        ":::\n\\---->\n:::\n",
+        &["/children/0/title"],
+    );
+}
+
+#[test]
+fn a_hard_break_protects_the_preceding_carriage_return() {
+    check(
+        "a\r\\\nb\r",
+        "a\r\\\nb\r\n",
+        &["/children/0/children/2/value"],
+    );
+}

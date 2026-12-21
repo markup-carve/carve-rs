@@ -52,7 +52,7 @@ pub(super) fn report_losses<'t>(
 /// C2-W-016: comparison can stop at the first missing line. A CR
 /// immediately before each written LF is lost independently.
 fn report_line_endings(w: &mut Writer<'_>, group: Arr<'_>) {
-    use super::super::node::{children, is_break, kind, text};
+    use super::super::node::{children, kind, text};
     use crate::ast::NodeKind;
     if !w.lines.iter().any(|line| line.ends_with('\r')) {
         return;
@@ -67,7 +67,10 @@ fn report_line_endings(w: &mut Writer<'_>, group: Arr<'_>) {
         for (index, child) in kids.iter().enumerate() {
             if kind(child) == NodeKind::Text
                 && text(child).ends_with('\r')
-                && (index + 1 == kids.len() || is_break(kids.get(index + 1)))
+                && (index + 1 == kids.len()
+                    || kids
+                        .get(index + 1)
+                        .is_some_and(|next| kind(next) == NodeKind::SoftBreak))
             {
                 super::super::state::lose(w, child, Some("value"));
             }
