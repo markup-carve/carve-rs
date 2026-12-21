@@ -14,3 +14,9 @@ fn original_fragment_keeps_its_footnote() {
         "{report}"
     );
 }
+
+#[test]
+fn resolved_link_in_a_continuation_uses_its_definition() {
+    let report = carve::api::json::call(r##"{"call":"lint","source":"||\n+[x]|\n[x]: u"}"##);
+    assert!(report.contains(r#""diagnostics":[]"#), "{report}");
+}
