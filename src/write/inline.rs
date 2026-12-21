@@ -354,7 +354,7 @@ fn holds_pairing_mark(nodes: Arr<'_>, mark: char) -> bool {
             return false;
         }
         // A mark split from the smart punctuation behind it can pair in the bare form.
-        if text(node).ends_with(mark)
+        if text(node).strip_suffix(mark).is_some_and(|prefix| !prefix.ends_with(mark))
             && nodes
                 .get(index + 1)
                 .is_some_and(|n| kind(n) == NodeKind::SmartPunctuation)

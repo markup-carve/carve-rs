@@ -40,3 +40,15 @@ fn exclude_bracket_contents_from_outer_delimiter_pairing() {
         "{report}"
     );
 }
+#[test]
+fn keep_internal_delimiter_runs_before_smart_punctuation_bare() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"/a//--/","options":{}}"####,
+    );
+    assert!(report.contains(r####""source":"/a//--/\n""####), "{report}");
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}
