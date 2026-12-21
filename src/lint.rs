@@ -312,9 +312,7 @@ fn lint_core<'a>(
         comments,
         holders,
         values,
-    } = tree.map_or_else(walk::Walk::empty, |tree| {
-        walk::Walk::new(tree, arena, source)
-    });
+    } = claim_references::walk(tree, original, arena, source);
     let positions = Ranges {
         all: ranges,
         holders,
@@ -360,7 +358,7 @@ fn lint_core<'a>(
             opts,
         ));
         if !opts.extensions.is_empty() {
-            prefer_slot_paths(&mut out, tree, original, &positions.all);
+            prefer_slot_paths(&mut out, &positions.all);
         }
     }
     plus::scan(&parsed, opts, &mut out);
@@ -371,16 +369,10 @@ fn lint_core<'a>(
 
 /// C2-W-157: findings in copied content belong to its source slot or
 /// children. A title that exists only in a fallback keeps that path.
-fn prefer_slot_paths(
-    out: &mut Vec<Diagnostic>,
-    tree: V<'_>,
-    original: Option<&crate::ast::Document<'_>>,
-    ranges: &[Range<'_>],
-) {
+fn prefer_slot_paths(out: &mut Vec<Diagnostic>, ranges: &[Range<'_>]) {
     if out.is_empty() {
         return;
     }
-    claim_references::filter(out, tree, original);
     prefer_authored_paths(out, ranges);
     let mut seen = HashSet::new();
     out.retain(|entry| {
@@ -393,7 +385,11 @@ fn prefer_slot_paths(
 /// A resolved copy may be the only one with a finding. Select owners
 /// from the positioned source nodes, independently of rule output.
 fn prefer_authored_paths(out: &mut [Diagnostic], ranges: &[Range<'_>]) {
-    if !out.iter().filter_map(|d| d.path.as_deref()).any(|p| p.contains("/fallback/")) {
+    if !out
+        .iter()
+        .filter_map(|d| d.path.as_deref())
+        .any(|p| p.contains("/fallback/"))
+    {
         return;
     }
     let mut best = HashMap::new();
@@ -410,10 +406,13 @@ fn prefer_authored_paths(out: &mut [Diagnostic], ranges: &[Range<'_>]) {
             copied.push((path, key));
         }
     }
-    let aliases: HashMap<_,_> = copied.into_iter().filter_map(|(path, key)| {
-        let (_, target) = best.get(&key)?;
-        (path != *target).then_some((path, *target))
-    }).collect();
+    let aliases: HashMap<_, _> = copied
+        .into_iter()
+        .filter_map(|(path, key)| {
+            let (_, target) = best.get(&key)?;
+            (path != *target).then_some((path, *target))
+        })
+        .collect();
     for entry in out {
         if let Some(path) = entry.path.as_deref().and_then(|path| aliases.get(path)) {
             entry.path = Some((*path).to_owned());

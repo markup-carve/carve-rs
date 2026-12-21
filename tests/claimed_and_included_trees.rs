@@ -785,3 +785,15 @@ fn synthetic_fallback_title_diagnostics_name_the_surviving_div() {
         .expect("emphasis");
     assert_eq!(entry.path.as_deref(), Some("/children/0/children/0"));
 }
+
+#[test]
+fn retained_references_look_outward_from_the_included_file() {
+    for (definition, text) in [
+        ("[k]: /url", ":index[[x][k]]"),
+        ("[^k]: foot", ":index[[^k]]"),
+    ] {
+        let request = r#"{"call":"lint","source":"DEF\n\n{{ a }}","options":{"extensions":["carve.indexTerm"]}}"#;
+        let report = with_file(&request.replace("DEF", definition), text);
+        assert!(report.contains(r#""diagnostics":[]"#), "{report}");
+    }
+}

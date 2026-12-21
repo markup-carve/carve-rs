@@ -124,9 +124,12 @@ pub(super) fn needs_hand_node(kind: &str, raw: &str) -> bool {
         "strike" => raw.contains("~>"),
         "link" => {
             // Both hand-only link labels, "here" and "read more", contain an r.
-            // Inspect only the authored label, before any destination URL.
+            // An inner span can close before the rest of the label.
             let label = raw.split(']').next().unwrap_or("");
-            label.bytes().any(|byte| matches!(byte, b'r' | b'R'))
+            label
+                .strip_prefix('[')
+                .unwrap_or(label)
+                .contains(['[', 'r', 'R'])
         }
         _ if braced::LEAVES.contains(&kind) => braced::may_hold_opener(raw),
         "document" | "frontmatter" | "list" | "list_item" | "table" | "table_head"
@@ -265,7 +268,9 @@ fn text_node(item: &Item<'_>, sink: &mut Sink<'_>) {
 /// C2-W-109: the platform rules read the source a host scans, so a token's boundaries and a bare URL
 /// around it are read there, across the edges of the nodes the parse split it into.
 fn platform_tokens(item: &Item<'_>, sink: &mut Sink<'_>) {
-    if !sink.options.platforms.contains(&super::Platform::Github) || unreferenced_footnote(item, sink) {
+    if !sink.options.platforms.contains(&super::Platform::Github)
+        || unreferenced_footnote(item, sink)
+    {
         return;
     }
     let Some((from, to)) = item.bounds else {

@@ -202,3 +202,24 @@ fn a_duplicate_id_keeps_its_owner_in_the_index_term() {
         "{report}"
     );
 }
+
+#[test]
+fn lint_the_inline_caption_of_a_list_table() {
+    let report = carve::api::json::call(
+        r#"{"call":"lint","source":"::: list-table \"[x][missing]\"\n- - hi\n:::","options":{"extensions":["carve.listTable"]}}"#,
+    );
+    assert!(report.contains("unresolved-reference-link"), "{report}");
+    assert!(report.contains("/children/0/slots/caption/0"), "{report}");
+}
+
+#[test]
+fn inspect_resolved_and_nested_link_labels() {
+    for request in [
+        r#"{"call":"lint","source":":index[[here][k]]\n\n[k]: /ok","options":{"extensions":["carve.indexTerm"],"rules":{"non-descriptive-link-text":"on"}}}"#,
+        r#"{"call":"lint","source":"[[click]{.x} here](x)","options":{"headingIds":"lower","rules":{"non-descriptive-link-text":"on"}}}"#,
+    ] {
+        let report = carve::api::json::call(request);
+        assert!(report.contains("non-descriptive-link-text"), "{report}");
+        assert!(!report.contains("unresolved-reference-link"), "{report}");
+    }
+}

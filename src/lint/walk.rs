@@ -226,9 +226,15 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
         own: Option<u32>,
         list: bool,
     ) -> Place {
+        if matches!(entry.value, V::Slots(_)) && matches!(key, "caption" | "title") {
+            return self.title_place(entry.place.holder);
+        }
         let title = key == "title" && list && own.is_some();
         let claimed = matches!(key, "slots" | "fallback")
-            && matches!(entry.value, V::Node(crate::ast::Node::BlockExtension(_) | crate::ast::Node::InlineExtension(_)));
+            && matches!(
+                entry.value,
+                V::Node(crate::ast::Node::BlockExtension(_) | crate::ast::Node::InlineExtension(_))
+            );
         if key != "children" && !title && !claimed {
             return Place {
                 holder: entry.place.holder,
@@ -251,6 +257,24 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
             index: None,
             list: None,
             children: true,
+        }
+    }
+
+    /// The slots map has no range. Use its positioned extension as the
+    /// inline leaf without changing the holder of sibling block slots.
+    fn title_place(&mut self, holder: Option<u32>) -> Place {
+        let Some(parent) = holder.and_then(|i| self.walk.holders.get(i as usize)) else {
+            return Place::default();
+        };
+        let index = u32::try_from(self.walk.holders.len()).ok();
+        self.walk.holders.push(Holder {
+            title: true,
+            ..*parent
+        });
+        Place {
+            holder: index,
+            children: true,
+            ..Place::default()
         }
     }
 
@@ -294,7 +318,9 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
         // The layout of a claimed div still owns a colon fence and its body.
         let kind = match value {
             V::Node(crate::ast::Node::BlockExtension(ext))
-                if ext.source.is_some_and(|s| s.form == crate::ast::ExtensionForm::Div) =>
+                if ext
+                    .source
+                    .is_some_and(|s| s.form == crate::ast::ExtensionForm::Div) =>
             {
                 crate::ast::ExtensionForm::Div.as_str()
             }

@@ -236,23 +236,33 @@ struct References {
     definitions: HashMap<String, Vec<(usize, usize, bool, String)>>,
 }
 
+/// A retained source reference has a key but no active result field.
+struct Lookup {
+    scope: usize,
+    note: bool,
+    key: String,
+    place: (String, usize),
+}
+
 /// The walk state of [`References::of`].
 struct Walk {
     scopes: Vec<Scope>,
     defined: HashSet<(String, bool, String)>,
     /// Scope, footnote?, key of every reference.
     uses: Vec<(usize, bool, String)>,
-    /// Scope, key and place of an unnumbered note reference in a snippet definition.
-    snippet_notes: Vec<(usize, String, (String, usize))>,
+    lookups: Vec<Lookup>,
     found: References,
 }
 
 impl Walk {
     /// Records a definition or a reference of `scope`.
-    fn record(&mut self, node: V<'_>, ty: &str, scope: usize, in_snippet: bool) {
+    fn record(&mut self, node: V<'_>, ty: &str, scope: usize, in_snippet: bool, retained: bool) {
         let (Some(key), Some((start, end))) = (node.at("key").as_str(), node.offsets()) else {
             return;
         };
+        if retained && matches!(ty, "link_reference_definition" | "footnote") {
+            return;
+        }
         let file = self
             .scopes
             .get(scope)
@@ -278,9 +288,13 @@ impl Walk {
         let place = (file, start);
         if node.get(target).is_some_and(|v| !matches!(v, V::Null)) {
             self.found.resolved.insert(place);
-        } else if in_snippet && ty == "footnote_ref" {
-            // A snippet definition is not rendered, so its note reference resolves by scope lookup.
-            self.snippet_notes.push((scope, key.to_string(), place));
+        } else if retained || in_snippet && ty == "footnote_ref" {
+            self.lookups.push(Lookup {
+                scope,
+                note: ty == "footnote_ref",
+                key: key.to_string(),
+                place,
+            });
         } else {
             self.found.unresolved.insert(place);
         }
@@ -289,6 +303,39 @@ impl Walk {
         if !(in_snippet && ty == "footnote_ref") {
             self.uses
                 .push((scope, ty == "footnote_ref", key.to_string()));
+        }
+    }
+
+    /// Active copies carry their resolved targets. A retained source slot
+    /// instead uses the key in this scope once all definitions are known.
+    fn gather(&mut self, tree: V<'_>) {
+        use crate::ast::Node;
+        let mut pending = vec![(tree, 0, false, false)];
+        while let Some((node, scope, in_snippet, retained)) = pending.pop() {
+            let ty = node.ty().as_str().unwrap_or_default();
+            self.record(node, ty, scope, in_snippet, retained);
+            let inner = self.enter(node, ty, scope);
+            let below_snippet = in_snippet || ty == "snippet_definition";
+            let extension = matches!(
+                node,
+                V::Node(Node::BlockExtension(_) | Node::InlineExtension(_))
+            );
+            node.each(&mut |slot, value| {
+                if matches!(slot, "pos" | "attrs" | "props" | "source" | "data") {
+                    return;
+                }
+                let source = retained || extension && matches!(slot, "slots" | "children");
+                if let Some(items) = value.as_array() {
+                    pending.extend(
+                        items
+                            .into_iter()
+                            .rev()
+                            .map(|item| (item, inner, below_snippet, source)),
+                    );
+                } else if value.is_container() {
+                    pending.push((value, inner, below_snippet, source));
+                }
+            });
         }
     }
 
@@ -318,49 +365,15 @@ impl References {
             }],
             defined: HashSet::new(),
             uses: Vec::new(),
-            snippet_notes: Vec::new(),
+            lookups: Vec::new(),
             found: Self::default(),
         };
-        let mut pending = vec![(tree, 0, false)];
-        while let Some((node, scope, in_snippet)) = pending.pop() {
-            let ty = node.ty();
-            let ty = ty.as_str().unwrap_or_default();
-            walk.record(node, ty, scope, in_snippet);
-            let inner = walk.enter(node, ty, scope);
-            let below_snippet = in_snippet || ty == "snippet_definition";
-            // Resolution visits one extension view. Its unselected copy has
-            // deliberately empty targets and is not an unresolved reference.
-            if let V::Node(
-                n @ (crate::ast::Node::BlockExtension(_) | crate::ast::Node::InlineExtension(_)),
-            ) = node
-            {
-                pending.extend(
-                    crate::resolve::order::slots(n)
-                        .map(|child| (V::Node(child), inner, below_snippet)),
-                );
-                continue;
-            }
-            node.each(&mut |slot, value| {
-                if slot == "pos" || slot == "attrs" {
-                    return;
-                }
-                if let Some(items) = value.as_array() {
-                    pending.extend(
-                        items
-                            .into_iter()
-                            .rev()
-                            .map(|item| (item, inner, below_snippet)),
-                    );
-                } else if value.is_container() {
-                    pending.push((value, inner, below_snippet));
-                }
-            });
-        }
+        walk.gather(tree);
         let Walk {
             scopes,
             defined,
             uses,
-            snippet_notes,
+            lookups,
             found: mut this,
         } = walk;
         let reaches = |scope: usize, note: bool, key: &str| {
@@ -374,8 +387,14 @@ impl References {
             }
             None
         };
-        for (scope, key, place) in snippet_notes {
-            if reaches(scope, true, &key).is_some() {
+        for Lookup {
+            scope,
+            key,
+            note,
+            place,
+        } in lookups
+        {
+            if reaches(scope, note, &key).is_some() {
                 this.resolved.insert(place);
             } else {
                 this.unresolved.insert(place);
@@ -589,12 +608,18 @@ fn lint_include(
         return;
     };
     let (slice, start, line_shift, selected) = selected_source(node, text);
-    let payload = if selected.is_some() { Payload::Section } else { Payload::of(node) };
+    let payload = if selected.is_some() {
+        Payload::Section
+    } else {
+        Payload::of(node)
+    };
     let code = matches!(payload, Payload::Literal | Payload::Table(_));
     // Tables select whole-file records and can retain a header outside the slice.
     let whole = matches!(payload, Payload::Table(_));
     let findings = context.findings(file, slice, start, payload);
-    let places = selected.and_then(|_| context.places.get(file)).map(|map| section_paths(node, map));
+    let places = selected
+        .and_then(|_| context.places.get(file))
+        .map(|map| section_paths(node, map));
     let (start, line_shift) = if whole { (0, 0) } else { (start, line_shift) };
     for mut finding in findings {
         let Some(mut pos) = finding.pos else { continue };
