@@ -11,7 +11,7 @@ mod policy;
 mod writer;
 use catalog::Stage;
 pub(crate) use policy::url_policy;
-pub(crate) use writer::WriterTarget;
+pub(crate) use writer::{WriteMode, WriterOperation, WriterTarget};
 
 /// The stages of `read_by` in `data/options.json` that each call runs.
 fn stages(call: &str) -> Option<&'static [Stage]> {
@@ -142,25 +142,24 @@ pub(crate) fn from_json(call: &str, value: Option<&Value>) -> Result<CallOptions
 
 /// Reject settings from other targets even when explicitly set to their defaults.
 pub(crate) fn writer_from_json(
-    call: &str,
+    operation: WriterOperation,
     target: WriterTarget,
-    parses: bool,
     value: Option<&Value>,
 ) -> Result<CallOptions, Error> {
+    let call = operation.name();
+    let stage = operation.input();
     if target == WriterTarget::Html {
-        let stage = if parses { Stage::Parse } else { Stage::Tree };
         return from_json_in(call, &[stage, Stage::Resolve, Stage::Render], value);
     }
     if let Some(settings) = value
         && let Some(fields) = settings.as_object()
     {
-        target.validate(fields.keys(), parses)?;
+        target.validate(fields.keys(), stage)?;
     }
     if target == WriterTarget::Carve {
         return from_json(call, value);
     }
-    let stages = if parses { Stage::Parse } else { Stage::Tree };
-    let opts = from_json_in(call, &[stages, Stage::Render], value)?;
+    let opts = from_json_in(call, &[stage, Stage::Render], value)?;
     opts.check_export_renderers(value.is_some_and(|o| o.get("renderers").is_some()))?;
     Ok(opts)
 }

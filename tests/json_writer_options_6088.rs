@@ -207,3 +207,19 @@ fn allowed_snippet_losses_never_count_toward_the_html_limit() {
         }
     }
 }
+
+#[test]
+fn table_assessment_never_reads_source_options() -> Result<(), serde_json::Error> {
+    for target in ["html", "markdown", "ansi", "plain"] {
+        let request = format!(
+            r#"{{"call":"assessTablePreservation","source":"a","target":"{target}","options":{{"includes":{{}}}}}}"#
+        );
+        let refusal: Refusal = serde_json::from_str(&call(&request))?;
+        assert_eq!(refusal.error.option, "includes");
+        assert_eq!(refusal.error.reason, "unread-option");
+        let render = request.replace("assessTablePreservation", "renderWithTablePreservation");
+        let refusal: Refusal = serde_json::from_str(&call(&render))?;
+        assert_eq!(refusal.error.reason, "invalid-value");
+    }
+    Ok(())
+}

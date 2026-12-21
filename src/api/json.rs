@@ -20,7 +20,7 @@
 //! ```
 use super::{
     Carve, EncodeOptions, Entry, Error, Includes, Input, Tree,
-    options::{CallOptions, WriterTarget},
+    options::{CallOptions, WriterOperation, WriterTarget},
 };
 use serde_json::{Map, Value, json};
 mod depth;
@@ -166,9 +166,11 @@ fn dispatch(host: &Carve, req: &Value, includes: Option<Includes>) -> Result<Rep
         .ok_or_else(|| Error::option("call", "the request names no call"))?;
     let writer = writer_call(name, req)?;
     let mut opts = match writer {
-        Some(call) => {
-            super::options::writer_from_json(name, call.target, false, req.get("options"))?
-        }
+        Some(call) => super::options::writer_from_json(
+            WriterOperation::Write(call.mode),
+            call.target,
+            req.get("options"),
+        )?,
         None => call_options(name, req)?,
     };
     host_includes(&mut opts, req, includes)?;
@@ -293,7 +295,7 @@ fn table_preservation_options<'a>(
     Ok((target, options))
 }
 fn table_target_options(
-    name: &str,
+    operation: WriterOperation,
     target: super::PreservationTarget,
     req: &Value,
 ) -> Result<CallOptions, Error> {
@@ -303,12 +305,7 @@ fn table_target_options(
         .ok_or_else(|| Error::option("options", "not an object"))?;
     map.remove("maxDiagnostics");
     map.remove("strictPreservation");
-    super::options::writer_from_json(
-        name,
-        WriterTarget::from(target),
-        req.get("tree").is_none(),
-        Some(&filtered),
-    )
+    super::options::writer_from_json(operation, WriterTarget::from(target), Some(&filtered))
 }
 
 /// The host resolver of [`call_with_includes`] as the `includes` option of every stage.
@@ -354,18 +351,20 @@ fn helper_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Res
 
 /// Select the option reader before validating the request's settings.
 fn call_options(name: &str, req: &Value) -> Result<CallOptions, Error> {
-    if matches!(
-        name,
-        "assessTablePreservation" | "renderWithTablePreservation"
-    ) {
-        let target = req
-            .get("target")
-            .and_then(Value::as_str)
-            .and_then(super::PreservationTarget::from_name)
-            .ok_or_else(|| Error::option("target", "unsupported table target"))?;
-        return table_target_options(name, target, req);
-    }
-    super::options::from_json(name, req.get("options"))
+    let operation = match name {
+        "assessTablePreservation" => WriterOperation::AssessTable,
+        "renderWithTablePreservation" if req.get("tree").is_some() => {
+            WriterOperation::RenderTableTree
+        }
+        "renderWithTablePreservation" => WriterOperation::RenderTableSource,
+        _ => return super::options::from_json(name, req.get("options")),
+    };
+    let target = req
+        .get("target")
+        .and_then(Value::as_str)
+        .and_then(super::PreservationTarget::from_name)
+        .ok_or_else(|| Error::option("target", "unsupported table target"))?;
+    table_target_options(operation, target, req)
 }
 
 fn writer_call(name: &str, req: &Value) -> Result<Option<writer::Call>, Error> {

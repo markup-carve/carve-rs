@@ -2,11 +2,7 @@
 use super::{CallOptions, Carve, Error, Tree, WriterTarget};
 use crate::api::{WriterResult, refuse_losses};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Mode {
-    Write,
-    WithDiagnostics,
-}
+pub(super) use crate::api::options::WriteMode as Mode;
 
 #[derive(Clone, Copy)]
 pub(super) struct Call {

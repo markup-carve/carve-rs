@@ -1,8 +1,40 @@
 //! Settings consumed by each JSON writer, including the table preservation calls.
 
-use super::catalog::{self, WriterKey};
+use super::catalog::{self, Stage, WriterKey};
 use crate::api::{Error, PreservationTarget, StandardExtension};
 use crate::export::Target;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WriteMode {
+    Write,
+    WithDiagnostics,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum WriterOperation {
+    Write(WriteMode),
+    AssessTable,
+    RenderTableSource,
+    RenderTableTree,
+}
+
+impl WriterOperation {
+    pub(super) const fn name(self) -> &'static str {
+        match self {
+            Self::Write(WriteMode::Write) => "write",
+            Self::Write(WriteMode::WithDiagnostics) => "writeWithDiagnostics",
+            Self::AssessTable => "assessTablePreservation",
+            Self::RenderTableSource | Self::RenderTableTree => "renderWithTablePreservation",
+        }
+    }
+
+    pub(super) const fn input(self) -> Stage {
+        match self {
+            Self::RenderTableSource => Stage::Parse,
+            Self::RenderTableTree | Self::AssessTable | Self::Write(_) => Stage::Tree,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum WriterTarget {
@@ -41,10 +73,10 @@ impl WriterTarget {
     pub(super) fn validate<'a>(
         self,
         names: impl Iterator<Item = &'a String>,
-        parses: bool,
+        input: Stage,
     ) -> Result<(), Error> {
         for name in names {
-            if catalog::lookup(name).is_some_and(|row| !self.reads(row.key, parses)) {
+            if catalog::lookup(name).is_some_and(|row| !self.reads(row.key, input)) {
                 return Err(Error::unread_option(
                     name,
                     format!("the {} writer does not read it", self.name()),
@@ -54,9 +86,9 @@ impl WriterTarget {
         Ok(())
     }
 
-    fn reads(self, key: WriterKey, parses: bool) -> bool {
+    fn reads(self, key: WriterKey, input: Stage) -> bool {
         match key {
-            WriterKey::Includes => parses,
+            WriterKey::Includes => input == Stage::Parse,
             WriterKey::Extensions => true,
             WriterKey::AlignTables => self == Self::Carve,
             WriterKey::HeadingShift | WriterKey::Social | WriterKey::Roundtrip => {
