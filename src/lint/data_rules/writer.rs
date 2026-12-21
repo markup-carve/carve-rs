@@ -187,7 +187,10 @@ pub(crate) fn attributes<'a>(
     let mut scan = crate::lint::data_attrs::BlockScan::default();
     let mut end = 0;
     source.match_indices('{').filter_map(move |(start, _)| {
-        if start < end || !writable.contains(&SourceOffset(start)) || crate::pair_marks::escaped(source, start) {
+        if start < end
+            || !writable.contains(&SourceOffset(start))
+            || crate::pair_marks::escaped(source, start)
+        {
             return None;
         }
         end = scan.extent(source, start)?;
@@ -437,6 +440,34 @@ impl Chains<'_> {
             if !records.prev_same_leaf(i) {
                 next = [0; 2];
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tag_capture_skips_only_a_proven_prefix() {
+        let rule = &compiled().rules[TextRule::BareHtmlTag as usize];
+        let Some(Expr::All(terms)) = &rule.when else {
+            panic!("bare tag conditions")
+        };
+        let Some(Expr::Matches {
+            pattern: Some(tag), ..
+        }) = terms.last()
+        else {
+            panic!("bare tag pattern")
+        };
+        assert_eq!(tag.capture_input("λ <b>"), (3, "<b>"));
+        for source in [
+            r"^(?:[^<]|x<)*?<*(?<tag><b>)",
+            r"^(?:[^<]|<<)*?(?<tag>\b<b>)",
+            r"^(?:[^<]|<<)*?(?<tag>a<b>)",
+        ] {
+            let other = crate::lint::data_runtime::pattern(source, "").expect("pattern");
+            assert_eq!(other.capture_input("λ <b>"), (0, "λ <b>"));
         }
     }
 }

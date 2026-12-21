@@ -23,6 +23,7 @@ use super::pairs::TextOffset;
 struct Places<'t> {
     aligned: bool,
     contents: Vec<std::ops::Range<usize>>,
+    brackets: crate::hash::AddrMap<SourceOffset, usize>,
     spellings: std::collections::VecDeque<pairs::Spelling>,
     titles: std::collections::VecDeque<pairs::Spelling>,
     supplied: Vec<Option<(N<'t>, TextOffset)>>,
@@ -74,26 +75,21 @@ impl<'t> Places<'t> {
         });
     }
 
-    fn written(&mut self, node: N<'_>, source: &str, label: bool) {
+    fn written(&mut self, node: N<'_>, source: &str, label: bool, owner: Option<usize>) {
         if !self.aligned {
             return;
         }
         if kind(node) == NodeKind::Text {
-            if let Some((start, end)) = span(node).filter(|_| !label)
-                && let Some(raw) = source.get(start..end)
-            {
-                self.written.extend(
-                    raw.bytes()
-                        .enumerate()
-                        .filter(|&(_, b)| mark(b))
-                        .map(|(i, _)| Some(SourceOffset(start + i))),
+            let from = self.written.len();
+            self.written_marks(node, source, label);
+            if let Some(owner) = owner {
+                self.brackets.extend(
+                    self.written
+                        .iter()
+                        .skip(from)
+                        .flatten()
+                        .map(|&at| (at, owner)),
                 );
-            } else if let Some(marks) = self.joined.remove(&id(node)) {
-                self.written.extend(marks.into_iter().map(Some));
-            } else {
-                // A shortcut label also spells its key.
-                self.written
-                    .extend(text(node).bytes().filter(|&b| mark(b)).map(|_| None));
             }
             return;
         }
@@ -109,12 +105,36 @@ impl<'t> Places<'t> {
         let label = label
             || (matches!(kind(node), NodeKind::Link | NodeKind::Image)
                 && grammar::content_label(node));
+        let owner = if grammar::bracket_construct(kind(node)) {
+            Some(id(node))
+        } else {
+            owner
+        };
         pairs::written_slots(node, false, |kids, _| {
             self.record_content(node, kids);
             for kid in kids {
-                self.written(kid, source, label);
+                self.written(kid, source, label, owner);
             }
         });
+    }
+
+    fn written_marks(&mut self, node: N<'_>, source: &str, label: bool) {
+        if let Some((start, end)) = span(node).filter(|_| !label)
+            && let Some(raw) = source.get(start..end)
+        {
+            self.written.extend(
+                raw.bytes()
+                    .enumerate()
+                    .filter(|&(_, b)| mark(b))
+                    .map(|(i, _)| Some(SourceOffset(start + i))),
+            );
+        } else if let Some(marks) = self.joined.remove(&id(node)) {
+            self.written.extend(marks.into_iter().map(Some));
+        } else {
+            // A shortcut label also spells its key.
+            self.written
+                .extend(text(node).bytes().filter(|&b| mark(b)).map(|_| None));
+        }
     }
 
     // A block slot starts a new inline scan. Inline descendants share
@@ -139,7 +159,7 @@ impl<'t> Places<'t> {
             Some(pairs::Spelling::Children) => return false,
             Some(pairs::Spelling::Stored) => {
                 if let Some(caption) = super::node::caption(node) {
-                    self.written(caption, source, label);
+                    self.written(caption, source, label, None);
                 }
             }
             // Keep the known prefix at an unexpected readback slot.
@@ -161,7 +181,7 @@ impl<'t> Places<'t> {
             }
             Some(pairs::Spelling::Stored) => {
                 if let Some(caption) = super::node::caption(node) {
-                    self.written(caption, source, label);
+                    self.written(caption, source, label, None);
                 }
             }
             None => self.aligned = false,
@@ -193,14 +213,14 @@ impl<'t> Places<'t> {
         let Some((start, end)) = span(table) else {
             return;
         };
-        // Only the line-based tag rule can reach positionless cell text.
-        // Inline rules require a positioned text run and the other line
-        // rules do not admit row leaves.
+        // A pair escape can expose a literal attribute even on a row
+        // without tags. Both requests need the physical fragment map.
         if !source.get(start..end).is_some_and(|raw| {
-            raw.lines().any(|line| {
-                line.split_once('<')
-                    .is_some_and(|(_, rest)| rest.contains('>'))
-            })
+            raw.contains('{')
+                || raw.lines().any(|line| {
+                    line.split_once('<')
+                        .is_some_and(|(_, rest)| rest.contains('>'))
+                })
         }) {
             return;
         }
@@ -311,6 +331,7 @@ impl<'t> Places<'t> {
                 offsets: &offsets,
                 pairs: &pairs,
                 writable: &writable,
+                brackets: &self.brackets,
                 charge: &mut |text| {
                     super::compare::count_read(w, text);
                     !super::check::exhausted(w)
@@ -421,7 +442,7 @@ fn requests<'t>(
                 ..Places::default()
             };
             for n in children(parsed) {
-                places.written(n, source, false);
+                places.written(n, source, false, None);
             }
             places.project(w, group, source, parsed, batch, &mut requests);
         });

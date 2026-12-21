@@ -9,7 +9,27 @@ pub(crate) struct Interactions<'a> {
     pub offsets: &'a Schedule,
     pub pairs: &'a Schedule,
     pub writable: &'a AddrSet<SourceOffset>,
+    pub brackets: &'a crate::hash::AddrMap<SourceOffset, usize>,
     pub charge: &'a mut dyn FnMut(&str) -> bool,
+}
+
+// The segment stays opaque up to its first escape. An intact suffix
+// retains its protection even when an enclosing attribute is broken.
+struct Segment {
+    start: usize,
+    end: usize,
+    exposed: Round,
+}
+
+impl Segment {
+    fn visible_at(segments: &[Self], at: usize) -> Round {
+        let n = segments.partition_point(|part| part.start <= at);
+        segments
+            .get(..n)
+            .and_then(|before| before.last())
+            .filter(|part| at < part.end)
+            .map_or(Round(0), |part| part.exposed)
+    }
 }
 
 impl Interactions<'_> {
@@ -19,14 +39,13 @@ impl Interactions<'_> {
         for (start, attribute) in attributes(self.source, self.writable) {
             self.attribute(attribute, start, &mut exposures, &mut limit);
         }
-        exposures.retain(|&(_, r)| limit.is_none_or(|stop| r < stop));
         if exposures.is_empty() {
             return limit;
         }
-        exposures.sort_unstable();
+        exposures.sort_unstable_by_key(|part| part.start);
         for content in contents {
-            let from = exposures.partition_point(|(at, _)| *at < content.start);
-            let end = exposures.partition_point(|(at, _)| *at < content.end);
+            let from = exposures.partition_point(|part| part.start < content.start);
+            let end = exposures.partition_point(|part| part.start < content.end);
             if from < end
                 && let Some(events) = exposures.get(from..end)
             {
@@ -53,7 +72,7 @@ impl Interactions<'_> {
         &self,
         text: &str,
         start: usize,
-        exposures: &mut Vec<(usize, Round)>,
+        exposures: &mut Vec<Segment>,
         limit: &mut Option<Round>,
     ) {
         let mut first = Round(usize::MAX);
@@ -79,8 +98,12 @@ impl Interactions<'_> {
             if first < last_link {
                 *limit = Some(first.min(limit.unwrap_or(first)));
             }
-            if delimiter && first.0 != usize::MAX {
-                exposures.push((start + from, first));
+            if delimiter {
+                exposures.push(Segment {
+                    start: start + from,
+                    end: start + end,
+                    exposed: first,
+                });
             }
             end = from;
         }
@@ -93,16 +116,18 @@ impl Interactions<'_> {
     fn check_content(
         &mut self,
         content: &Range<usize>,
-        events: &[(usize, Round)],
+        events: &[Segment],
         limit: &mut Option<Round>,
     ) {
         let Some(raw) = self.source.get(content.clone()) else {
             return;
         };
-        let last = self.last_candidate(raw, content.start);
+        let (through, last) = self.last_candidate(raw, content.start, events);
         let mut rounds: Vec<_> = events
             .iter()
-            .filter_map(|&(_, r)| (r < last).then_some(r))
+            .filter_map(|part| {
+                (part.start < through && part.exposed < last).then_some(part.exposed)
+            })
             .collect();
         rounds.sort_unstable();
         rounds.dedup();
@@ -117,12 +142,13 @@ impl Interactions<'_> {
         }
     }
 
-    // Backslashes can only remove braced delimiters. Bound the rounds
-    // worth projecting by the last escape of either matching endpoint.
-    // Unrelated tag chains and unmatched openers need no readback here.
-    fn last_candidate(&self, raw: &str, start: usize) -> Round {
-        let mut open = std::collections::BTreeMap::<u8, Round>::new();
+    // C2-I-007: even writable marks can pair only within the same
+    // bracket construct. A new pair needs a change before its closer
+    // and a later escape at one of its endpoints to hide it.
+    fn last_candidate(&self, raw: &str, start: usize, events: &[Segment]) -> (usize, Round) {
+        let mut open = std::collections::BTreeMap::new();
         let mut last = Round(0);
+        let mut through = 0;
         for (i, brace) in raw.match_indices(['{', '}']) {
             let at = if brace == "{" {
                 i + 1
@@ -138,21 +164,27 @@ impl Interactions<'_> {
             {
                 continue;
             }
-            let escape = self.escape(start + at).unwrap_or(Round(0));
+            let escape = self.escape(start + at);
+            if Segment::visible_at(events, start + i) >= escape.unwrap_or(Round(usize::MAX)) {
+                continue;
+            }
+            let key = (self.brackets.get(&SourceOffset(start + at)), mark);
+            let escape = escape.unwrap_or(Round(0));
             if brace == "{" {
                 if !raw
                     .get(i + 2..)
                     .and_then(|s| s.chars().next())
                     .is_some_and(crate::chars::is_joining)
                 {
-                    let latest = open.entry(mark).or_insert(Round(0));
+                    let latest = open.entry(key).or_insert(Round(0));
                     *latest = (*latest).max(escape);
                 }
-            } else if let Some(&earlier) = open.get(&mark) {
+            } else if let Some(&earlier) = open.get(&key) {
+                through = start + i;
                 last = last.max(earlier).max(escape);
             }
         }
-        last
+        (through, last)
     }
 
     fn hides_pair(&mut self, raw: &str, start: usize, round: Round) -> bool {

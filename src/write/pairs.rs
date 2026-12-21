@@ -266,7 +266,7 @@ fn check_content<'t>(
         let mut flat = Vec::new();
         append_content(w, content, &mut flat);
         run.has_loss = true;
-        check_runs(w, flat.into_iter(), run, found);
+        check_runs(w, flat.iter().copied(), run, found);
     } else {
         check_runs(w, content.iter(), run, found);
     }

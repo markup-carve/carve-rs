@@ -644,3 +644,43 @@ fn opaque_closers_do_not_require_a_read_for_every_tag() {
         .replace("<b>", "\\<b>");
     check(&input, &expected);
 }
+
+#[test]
+fn bracketed_closers_do_not_consume_the_outer_repair_budget() {
+    for atom in ["[x_}](u)", "[x_}]{.y}"] {
+        let count = 1300;
+        let input = format!(
+            "{}{{_. end_ {atom} {}z\n",
+            "_a ".repeat(count),
+            "{k=<b>{+.xx} ".repeat(count)
+        );
+        let expected = input
+            .replace("_a ", "\\_a ")
+            .replace("{_.", "{\\_.")
+            .replace("<b>", "\\<b>");
+        check(&input, &expected);
+    }
+}
+
+#[test]
+fn a_pair_alone_can_expose_markup_in_a_joined_fragment() {
+    check(
+        "| _a {k=x _b={_.x_} | x |\n+ a | |\n",
+        "| \\_a {k=x _b={_.x_} | x |\n+ a | |\n",
+    );
+}
+
+#[test]
+fn an_intact_attribute_cannot_close_a_run_of_exposed_openers() {
+    let count = 1300;
+    let input = format!(
+        "{}{{_. end_ {}{{q=x_}} z\n",
+        "_a ".repeat(count),
+        "{k=<b>{+.xx} ".repeat(count)
+    );
+    let expected = input
+        .replace("_a ", "\\_a ")
+        .replace("{_.", "{\\_.")
+        .replace("<b>", "\\<b>");
+    check(&input, &expected);
+}
