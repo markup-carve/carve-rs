@@ -115,3 +115,12 @@ fn a_hard_break_protects_the_preceding_carriage_return() {
         &["/children/0/children/2/value"],
     );
 }
+
+#[test]
+fn keep_lazy_group_lines_when_only_the_title_is_lost() {
+    check(
+        "::: \"\\ \"\n> - [\n- ][]\n:::",
+        ":::\n> - [\n- ][]\n:::\n",
+        &["/children/0/title"],
+    );
+}

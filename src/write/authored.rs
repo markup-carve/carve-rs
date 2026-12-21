@@ -88,13 +88,14 @@ pub(super) fn take_authored_blocks<'t>(
     if w.sp.losses.len() == reported || w.authored.is_none() || w.lines.is_empty() {
         return;
     }
-    let titles: HashSet<_> =
+    let omitted: HashSet<_> =
         w.sp.losses
             .iter()
             .skip(reported)
             .filter(|loss| loss.step.as_deref() == Some("/title"))
             .filter_map(|loss| loss.node)
             .collect();
+    let titles = OmittedTitles::new(group, omitted);
     let lost: HashSet<usize> =
         w.sp.losses
             .get(reported..)
@@ -103,21 +104,21 @@ pub(super) fn take_authored_blocks<'t>(
             .filter_map(|l| l.node)
             .collect();
     let mut failing = authored_leaves(group, Some(&lost));
-    failing.retain(|n| !titles.contains(&id(*n)));
+    failing.retain(|n| !titles.owners.contains(&id(*n)));
     if failing.is_empty() {
         return;
     }
     let failing_ids: HashSet<usize> = failing.iter().map(|&n| id(n)).collect();
     let rest: Vec<N<'t>> = authored_leaves(group, None)
         .into_iter()
-        .filter(|&n| !failing_ids.contains(&id(n)) && !titles.contains(&id(n)))
+        .filter(|&n| !failing_ids.contains(&id(n)) && !titles.owners.contains(&id(n)))
         .collect();
     let lines = w.lines.clone();
     let losses = w.sp.losses.len();
     let mut tested = None;
     if authored_reads_back(w, (group, first), &failing, &mut tested, cache, &titles)
         || authored_reads_back(w, (group, first), &rest, &mut tested, cache, &titles)
-        || (titles.is_empty() && authored_group_reads_back(w, (group, first), cache))
+        || authored_group_reads_back(w, (group, first), cache, &titles)
     {
         let retained: Vec<_> =
             w.sp.losses
@@ -135,13 +136,13 @@ pub(super) fn take_authored_blocks<'t>(
 
 /// Writes `leaves` as authored one more at a time, keeping the earlier ones, and tells whether a state reads back;
 /// the lines of that state stay written.
-pub(super) fn authored_reads_back<'t>(
+fn authored_reads_back<'t>(
     w: &mut Writer<'t>,
     (group, first): (Arr<'t>, bool),
     leaves: &[N<'t>],
     tested: &mut Option<Vec<String>>,
     cache: GroupReads<'_>,
-    titles: &HashSet<usize>,
+    titles: &OmittedTitles,
 ) -> bool {
     let mut trials = 0;
     for &leaf in leaves {
@@ -161,43 +162,125 @@ pub(super) fn authored_reads_back<'t>(
         *tested = Some(w.lines.clone());
         trials += 1;
         let text = written_text(w, group, first);
-        if cache.read(w, text, |w, doc| body_reads_back(w, group, doc, titles)) {
+        if cache.read(w, text, |w, doc| titles.reads_back(w, group, doc)) {
             return true;
         }
     }
     false
 }
 
-/// C2-W-040 omits only the title. Keep validating every other field
-/// when trying a source-backed spelling for the body.
-fn body_reads_back(w: &Writer<'_>, group: Arr<'_>, doc: V<'_>, titles: &HashSet<usize>) -> bool {
-    if titles.is_empty() {
-        return reads_as(w, group, doc);
-    }
-    let parsed = children(doc);
-    group.len() == parsed.len()
-        && group.iter().zip(parsed).all(|(expected, actual)| {
-            let mut copy = expected.to_value();
-            let mut pending = vec![(expected, String::new())];
-            while let Some((node, path)) = pending.pop() {
-                if titles.contains(&id(node))
-                    && let Some(map) = copy.pointer_mut(&path).and_then(|v| v.as_object_mut())
-                {
-                    map.remove("title");
-                }
-                node::for_each_slot(node, false, &mut |children, step, single| {
-                    for (i, child) in children.iter().enumerate() {
-                        let child_path = if single {
-                            format!("{path}/{step}")
-                        } else {
-                            format!("{path}/{step}/{i}")
-                        };
-                        pending.push((child, child_path));
-                    }
-                });
+/// C2-W-040 omits just the title. Track the ancestors once so that
+/// unrelated subtrees retain all the normal writer equivalences.
+struct OmittedTitles {
+    owners: HashSet<usize>,
+    ancestors: HashSet<usize>,
+    quoted: Vec<std::ops::Range<usize>>,
+}
+
+impl OmittedTitles {
+    fn new(group: Arr<'_>, owners: HashSet<usize>) -> Self {
+        let mut titles = Self {
+            owners,
+            ancestors: HashSet::new(),
+            quoted: Vec::new(),
+        };
+        if !titles.owners.is_empty() {
+            for node in group {
+                titles.collect(node);
             }
-            super::compare::writer_equal(w, (&copy).into(), actual)
-        })
+            titles.quoted.sort_unstable_by_key(|r| r.start);
+        }
+        titles
+    }
+
+    fn collect(&mut self, n: N<'_>) -> bool {
+        let mut affected = self.owners.contains(&id(n));
+        if affected
+            && let Some(title) = node::title(n)
+            && let Some((start, _)) = title.first().and_then(span)
+            && let Some((_, end)) = title.last().and_then(span)
+        {
+            self.quoted
+                .push(start.saturating_sub(1)..end.saturating_add(1));
+        }
+        node::for_each_slot(n, false, &mut |kids, _, _| {
+            for child in kids {
+                affected |= self.collect(child);
+            }
+        });
+        if affected {
+            self.ancestors.insert(id(n));
+        }
+        affected
+    }
+
+    fn reads_back(&self, w: &Writer<'_>, group: Arr<'_>, doc: V<'_>) -> bool {
+        if self.owners.is_empty() {
+            return reads_as(w, group, doc);
+        }
+        self.list_equal(w, group, children(doc))
+    }
+
+    fn list_equal(&self, w: &Writer<'_>, expected: Arr<'_>, actual: Arr<'_>) -> bool {
+        expected.len() == actual.len()
+            && expected
+                .iter()
+                .zip(actual)
+                .all(|(a, b)| self.equal(w, a, b))
+    }
+
+    fn equal(&self, w: &Writer<'_>, a: V<'_>, b: V<'_>) -> bool {
+        if !self.ancestors.contains(&id(a)) {
+            return super::compare::writer_equal(w, a, b);
+        }
+        let omitted = self.owners.contains(&id(a));
+        let fields = node::result_fields(a);
+        let mut count = 0;
+        let mut same = true;
+        a.each(&mut |key, value| {
+            if (omitted && key == "title") || node::skipped_in(a, fields, key, false) {
+                return;
+            }
+            count += 1;
+            same = same
+                && b.get(key)
+                    .is_some_and(|other| self.field_equal(w, value, other));
+        });
+        let mut other = 0;
+        let fields = node::result_fields(b);
+        b.each(&mut |key, _| other += usize::from(!node::skipped_in(b, fields, key, false)));
+        same && count == other
+    }
+
+    fn field_equal(&self, w: &Writer<'_>, a: V<'_>, b: V<'_>) -> bool {
+        if let (Some(left), Some(right)) = (a.as_array(), b.as_array())
+            && left.iter().any(|child| self.ancestors.contains(&id(child)))
+        {
+            return self.list_equal(w, left, right);
+        }
+        if a.is_object() && self.ancestors.contains(&id(a)) {
+            return self.equal(w, a, b);
+        }
+        node::trees_equal(a, b)
+    }
+
+    fn source(&self, raw: &str, start: usize, end: usize) -> Option<String> {
+        if self.quoted.len() != self.owners.len() {
+            return None;
+        }
+        let mut at = start;
+        let mut text = String::new();
+        for range in &self.quoted {
+            let quoted = raw.get(range.clone())?;
+            if !quoted.starts_with('"') || !quoted.ends_with('"') {
+                return None;
+            }
+            text.push_str(raw.get(at..range.start)?.trim_end_matches([' ', '\t']));
+            at = range.end;
+        }
+        text.push_str(raw.get(at..end)?);
+        Some(text.replace("\r\n", "\n"))
+    }
 }
 
 /// C2-W-088 (carve-js `authoredGroupReadsBack`): where no state of authored leaf content reads back, as where a
@@ -207,8 +290,9 @@ fn authored_group_reads_back<'t>(
     w: &mut Writer<'t>,
     (group, first): (Arr<'t>, bool),
     cache: GroupReads<'_>,
+    titles: &OmittedTitles,
 ) -> bool {
-    let Some(authored) = authored_group_source(w, group) else {
+    let Some(authored) = authored_group_source(w, group, titles) else {
         return false;
     };
     let lines: Vec<&str> = authored
@@ -237,28 +321,26 @@ fn authored_group_reads_back<'t>(
     {
         let len = w.lines.len();
         w.lines.extend_from_slice(extra);
-        if cache.read(w, group_source(w, first), |w, doc| reads_as(w, group, doc)) {
+        if cache.read(w, group_source(w, first), |w, doc| {
+            titles.reads_back(w, group, doc)
+        }) {
             return true;
         }
         w.lines.truncate(len);
     }
     let text = group_source(w, first);
-    cache.read(w, text, |w, doc| reads_as(w, group, doc))
+    cache.read(w, text, |w, doc| titles.reads_back(w, group, doc))
 }
 
 /// The source of `group` from its first byte to its last, with CRLF read as LF; `None` where a CR would end a line
 /// (C2-W-016).
-fn authored_group_source(w: &Writer<'_>, group: Arr<'_>) -> Option<String> {
+fn authored_group_source(w: &Writer<'_>, group: Arr<'_>, titles: &OmittedTitles) -> Option<String> {
     let start = span(group.first()?)?.0;
     let end = span(group.last()?)?.1;
     if end <= start {
         return None;
     }
-    let authored = w
-        .authored
-        .as_deref()?
-        .get(start..end)?
-        .replace("\r\n", "\n");
+    let authored = titles.source(w.authored.as_deref()?, start, end)?;
     (!ends_line_in_lone_cr(&authored)).then_some(authored)
 }
 
