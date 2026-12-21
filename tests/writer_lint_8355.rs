@@ -113,3 +113,27 @@ fn joined_cells_use_the_physical_mark_offset() {
     check("| \\<u> | x |\n+ a | |\n", "| \\<u> | x |\n+ a | |\n");
     check("| <u> |\n+ a |\n", "| <u> |\n+ a |\n");
 }
+
+#[test]
+fn pair_chains_and_other_rules_share_rounds() {
+    check("_a _b _c ~{v}_{v}", "\\_a \\_b _c \\~{v}\\_{v}\n");
+    check(
+        "_a <a><b><c>\n{#z}{a _x_=v}",
+        "\\_a \\<a>\\<b><c>\n{#z}{a \\_x_=v}\n",
+    );
+}
+
+#[test]
+fn repeated_extension_list_leaves_need_no_escapes() {
+    let source = "- a:b\n- a<b\n".repeat(1024);
+    let mut options = FormatOptions::default();
+    options.extensions.push(
+        "carve.fencedRender.mermaid"
+            .parse()
+            .expect("standard fence"),
+    );
+    assert_eq!(
+        Carve::new().format(&source, &options).expect("format"),
+        source
+    );
+}

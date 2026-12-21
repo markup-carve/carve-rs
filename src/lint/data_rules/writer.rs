@@ -16,13 +16,22 @@ thread_local! {
     static WRITER: RefCell<Cache> = RefCell::new(writer_cache());
 }
 
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+pub(crate) struct SourceOffset(pub usize);
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) struct Round(pub usize);
+
+pub(crate) type Schedule = HashMap<SourceOffset, Round>;
+
 /// Only text runs, never the formed spans of emphasis-marker-before-attributes case two.
 pub(crate) fn marks(
     source: &str,
     tree: V<'_>,
     writable: &HashSet<usize>,
     batch: bool,
-) -> HashMap<usize, usize> {
+    pairs: &Schedule,
+) -> Schedule {
     let arena = crate::Arena::new();
     let parsed = Source::original_text(source);
     let Walk {
@@ -53,7 +62,7 @@ pub(crate) fn marks(
         TreeFacts::default(),
         Vec::new(),
     );
-    collect(&records, writable, batch, &model, &nodes)
+    collect(&records, writable, batch, &model, &nodes, pairs)
 }
 
 fn collect(
@@ -62,7 +71,8 @@ fn collect(
     batch: bool,
     model: &[lines::Line],
     nodes: &TreeNodes<'_, '_>,
-) -> HashMap<usize, usize> {
+    pairs: &Schedule,
+) -> Schedule {
     let mut out = Vec::new();
     WRITER.with_borrow_mut(|cache| {
         run_lines(records, cache, &mut out);
@@ -75,10 +85,10 @@ fn collect(
     let mut marks = HashMap::new();
     for finding in &out {
         if let Some(pos) = finding.pos {
-            marks.insert(pos.start_offset as usize, 1);
+            marks.insert(SourceOffset(pos.start_offset as usize), Round(1));
         }
     }
-    if batch && !out.is_empty() && out.iter().all(chain_rule) {
+    if batch && (!out.is_empty() || !pairs.is_empty()) && out.iter().all(chain_rule) {
         let mut chains = Chains {
             marks: &mut marks,
             writable,
@@ -87,7 +97,7 @@ fn collect(
         if out.iter().any(|d| d.code == "unclosed-inline-emphasis") {
             chains.delimiters(records, model, nodes);
         }
-        chains.attribute_lines(records, model, nodes);
+        chains.attribute_lines(records, model, nodes, pairs);
     }
     marks
 }
@@ -100,7 +110,7 @@ fn chain_rule(d: &Diagnostic) -> bool {
 }
 
 struct Chains<'a> {
-    marks: &'a mut HashMap<usize, usize>,
+    marks: &'a mut Schedule,
     writable: &'a HashSet<usize>,
 }
 
@@ -136,7 +146,7 @@ impl Chains<'_> {
                     break;
                 }
                 round += 1;
-                self.marks.insert(at, round);
+                self.marks.insert(SourceOffset(at), Round(round));
                 end += tag.end();
             }
         }
@@ -150,6 +160,7 @@ impl Chains<'_> {
         records: &Records<'_>,
         model: &[lines::Line],
         nodes: &TreeNodes<'_, '_>,
+        pairs: &Schedule,
     ) {
         if !records.source.contains('{') {
             return;
@@ -159,7 +170,7 @@ impl Chains<'_> {
         for (index, (line, record)) in model.iter().zip(&records.lines).enumerate() {
             let text = record.text;
             let escaped = self
-                .attribute_escape(text, line.start)
+                .attribute_escape(text, line.start, pairs)
                 .map(|(round, value)| {
                     rounds.insert(index, round);
                     value
@@ -192,12 +203,19 @@ impl Chains<'_> {
             if let Some(&round) = rounds.get(&records.positions().line_of(at))
                 && self.writable.contains(&at)
             {
-                self.marks.entry(at).or_insert(round + 1);
+                self.marks
+                    .entry(SourceOffset(at))
+                    .or_insert(Round(round.0 + 1));
             }
         }
     }
 
-    fn attribute_escape(&self, text: &str, start: usize) -> Option<(usize, String)> {
+    fn attribute_escape(
+        &self,
+        text: &str,
+        start: usize,
+        pairs: &Schedule,
+    ) -> Option<(Round, String)> {
         let from = text.find('{')?;
         if !self.writable.contains(&(start + from)) || !lines::valid_attribute_line(&text[from..]) {
             return None;
@@ -206,7 +224,16 @@ impl Chains<'_> {
             .bytes()
             .enumerate()
             .skip(from + 1)
-            .filter_map(|(i, _)| Some((*self.marks.get(&(start + i))?, i)))
+            .filter_map(|(i, _)| {
+                let key = SourceOffset(start + i);
+                let round = self
+                    .marks
+                    .get(&key)
+                    .into_iter()
+                    .chain(pairs.get(&key))
+                    .min()?;
+                Some((*round, i))
+            })
             .min()?;
         let mut value = text.to_owned();
         value.replace_range(at..=at, "\\\0");
@@ -268,11 +295,11 @@ impl Chains<'_> {
                     *depth = 0;
                     continue;
                 }
-                match self.marks.entry(at) {
+                match self.marks.entry(SourceOffset(at)) {
                     Entry::Occupied(_) => *depth = 1,
                     Entry::Vacant(slot) if *depth > 0 && candidates.contains(&at) => {
                         *depth += 1;
-                        slot.insert(*depth);
+                        slot.insert(Round(*depth));
                     }
                     Entry::Vacant(_) => *depth = 0,
                 }

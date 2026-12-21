@@ -3,6 +3,7 @@ use super::node::{N, children, for_each_slot, id, is_inline_parent, outer_text, 
 use super::state::Writer;
 use super::{attrs, smart};
 use crate::ast::NodeKind;
+use crate::lint::data_rules::writer::Round;
 use crate::pair_marks::{PairRule, scan};
 use crate::view::Arr;
 use crate::write::grammar::PAIR_MARKS;
@@ -65,6 +66,7 @@ fn check<'t>(
             let width = rule.mark().len();
             found.extend(run.marks(start - shift, width));
             if run.batch {
+                let closer = run.marks(end - shift - width, width).next();
                 for (i, at) in
                     crate::pair_marks::shared_openers(source, rule, start, end).enumerate()
                 {
@@ -73,7 +75,11 @@ fn check<'t>(
                         .get(at - shift..at - shift + width)
                         .unwrap_or_default();
                     run.later
-                        .extend(places.iter().flatten().map(|&place| (i + 2, place)));
+                        .extend(places.iter().flatten().map(|&place| Scheduled {
+                            round: Round(i + 2),
+                            place,
+                            closer,
+                        }));
                 }
             }
         }
@@ -90,11 +96,17 @@ pub(super) fn is_asked_byte(b: u8) -> bool {
     is_mark_byte(b) || matches!(b, byte::CAPTION | b'<' | b'/' | b'{' | b':' | b'|')
 }
 
+pub(super) struct Scheduled<'t> {
+    pub round: Round,
+    pub place: (N<'t>, usize),
+    pub closer: Place<'t>,
+}
+
 #[derive(Default)]
 struct Run<'t> {
     possible: bool,
     batch: bool,
-    later: Vec<(usize, (N<'t>, usize))>,
+    later: Vec<Scheduled<'t>>,
     source: Vec<u8>,
     places: Vec<Place<'t>>,
 }
@@ -177,8 +189,13 @@ fn check_content<'t>(
 
 /// A necessary text mark, independent of the container's own syntax.
 fn possible_warning(value: &str) -> bool {
-    const MARKS: crate::chars::ByteSet = crate::chars::ByteSet::new(b"<{|/*:~", b"", None);
+    const MARKS: crate::chars::ByteSet = crate::chars::ByteSet::new(b"<{|/*~", b"", None);
+    // Only a fence can request a colon. At either edge adjacent text may
+    // supply the rest of the run after the writer joins the nodes.
     value.bytes().any(|b| MARKS.has(b))
+        || value.starts_with(':')
+        || value.ends_with(':')
+        || value.contains(":::")
 }
 
 fn walk<'t>(
@@ -222,7 +239,7 @@ pub(super) fn asked<'t>(w: &Writer<'t>, group: Arr<'t>) -> Vec<(N<'t>, usize)> {
 #[derive(Default)]
 pub(super) struct Requests<'t> {
     pub asked: Vec<(N<'t>, usize)>,
-    pub later: Vec<(usize, (N<'t>, usize))>,
+    pub later: Vec<Scheduled<'t>>,
     pub possible: bool,
 }
 

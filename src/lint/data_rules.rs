@@ -592,8 +592,8 @@ fn run_lines(records: &Records<'_>, cache: &mut Cache, out: &mut Vec<Diagnostic>
         let leaf = line.leaf_kind;
         let at = leaves
             .iter()
-            // A second address for the same leaf type only adds a bucket with the same rules.
-            .position(|known| std::ptr::eq(*known, leaf))
+            // JSON readbacks can allocate the same leaf name once per node.
+            .position(|known| *known == leaf)
             .unwrap_or_else(|| {
                 leaves.push(leaf);
                 leaves.len() - 1

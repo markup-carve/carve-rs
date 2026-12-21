@@ -5,6 +5,7 @@ use super::{
     GroupReads, SavedGroup, grammar, group_source, pairs, reads_as, stage_b, written_text,
 };
 use crate::ast::NodeKind;
+use crate::lint::data_rules::writer::{Round, Schedule, SourceOffset};
 use crate::view::Arr;
 
 fn mark(b: u8) -> bool {
@@ -140,20 +141,32 @@ impl<'t> Places<'t> {
         }
     }
 
-    fn requests(
-        self,
-        source: &str,
-        offsets: &std::collections::HashMap<usize, usize>,
-        requests: &mut pairs::Requests<'t>,
-    ) {
+    // A pair inside an attribute key or value can expose the same following
+    // line warning as an inline text rule. Project both in written coordinates.
+    fn pair_schedule(&self, requests: &pairs::Requests<'_>) -> Schedule {
+        let rounds = requests.rounds();
+        self.supplied
+            .iter()
+            .zip(&self.written)
+            .filter_map(|(&(node, at), &offset)| {
+                Some((SourceOffset(offset?), *rounds.get(&(id(node), at))?))
+            })
+            .collect()
+    }
+
+    fn requests(self, source: &str, offsets: &Schedule, requests: &mut pairs::Requests<'t>) {
         for (place, offset) in self.supplied.into_iter().zip(self.written) {
             let Some(at) = offset else { continue };
             if text(place.0).as_bytes().get(place.1) != source.as_bytes().get(at) {
                 break;
             }
-            match offsets.get(&at) {
-                Some(1) => requests.asked.push(place),
-                Some(&round) => requests.later.push((round, place)),
+            match offsets.get(&SourceOffset(at)) {
+                Some(Round(1)) => requests.asked.push(place),
+                Some(&round) => requests.later.push(pairs::Scheduled {
+                    round,
+                    place,
+                    closer: None,
+                }),
                 None => {}
             }
         }
@@ -211,21 +224,69 @@ fn requests<'t>(
                 places.written(n, source, false);
             }
             let writable = places.written.iter().flatten().copied().collect();
-            let mut offsets =
-                crate::lint::data_rules::writer::marks(source, parsed, &writable, batch);
-            offsets.extend(places.title_marks.drain(..).map(|at| (at, 1)));
-            if !offsets.is_empty() {
+            let project = batch && source.contains('{') && !requests.asked.is_empty();
+            let pairs = if project {
                 for n in group {
                     places.supplied(n);
+                }
+                places.pair_schedule(&requests)
+            } else {
+                Schedule::new()
+            };
+            let mut offsets =
+                crate::lint::data_rules::writer::marks(source, parsed, &writable, batch, &pairs);
+            offsets.extend(
+                places
+                    .title_marks
+                    .drain(..)
+                    .map(|at| (SourceOffset(at), Round(1))),
+            );
+            if !offsets.is_empty() {
+                if !project {
+                    for n in group {
+                        places.supplied(n);
+                    }
                 }
                 places.requests(source, &offsets, &mut requests);
             }
         });
     }
+    requests.keep_openers();
     requests
 }
 
 impl<'t> pairs::Requests<'t> {
+    fn rounds(&self) -> crate::hash::AddrMap<(usize, usize), Round> {
+        let mut rounds = crate::hash::AddrMap::default();
+        for &(node, at) in &self.asked {
+            rounds.insert((id(node), at), Round(1));
+        }
+        for item in &self.later {
+            let (node, at) = item.place;
+            rounds
+                .entry((id(node), at))
+                .and_modify(|r| *r = (*r).min(item.round))
+                .or_insert(item.round);
+        }
+        rounds
+    }
+
+    // Once the shared closer is escaped, the remaining openers no longer
+    // form pairs. A mark in the very same round still sees the closer.
+    fn keep_openers(&mut self) {
+        if self.later.iter().all(|item| item.closer.is_none()) {
+            return;
+        }
+        let rounds = self.rounds();
+        self.later.retain(|item| {
+            item.closer.is_none_or(|(node, at)| {
+                rounds
+                    .get(&(id(node), at))
+                    .is_none_or(|&round| round >= item.round)
+            })
+        });
+    }
+
     pub(super) fn select(&mut self, w: &Writer<'_>, limit: usize) -> Vec<(N<'t>, usize)> {
         let mut asked = if self.later.is_empty() {
             std::mem::take(&mut self.asked)
@@ -235,7 +296,7 @@ impl<'t> pairs::Requests<'t> {
         asked.extend(
             self.later
                 .iter()
-                .filter_map(|&(round, place)| (round <= limit).then_some(place)),
+                .filter_map(|item| (item.round.0 <= limit).then_some(item.place)),
         );
         asked.retain(|(node, at)| w.escapes_of(node).binary_search(at).is_err());
         asked.sort_unstable_by_key(|(node, at)| (id(node), *at));
@@ -254,7 +315,12 @@ impl<'t> pairs::Requests<'t> {
         reads: GroupReads<'_>,
     ) -> bool {
         let mut accepted = 0;
-        let mut trial = self.later.iter().map(|&(n, _)| n).max().unwrap_or(1);
+        let mut trial = self
+            .later
+            .iter()
+            .map(|item| item.round.0)
+            .max()
+            .unwrap_or(1);
         let mut rejected = trial + 1;
         while accepted + 1 < rejected {
             let asked = self.select(w, trial);

@@ -103,11 +103,18 @@ fn typed_opener_paragraph_below_a_lazy_footnote_or_description_is_unspellable() 
 /// whose hyphen run takes an escape.
 #[test]
 fn single_hyphen_stays_bare_beside_an_escaped_run() {
-    for source in [
-        "é- [a]: /u\n:  >=\n](u)# ^}:x *é=}---2) \\---$\nb\n",
-        "a - b \\---\n",
+    for (source, expected) in [
+        (
+            "é- [a]: /u\n:  >=\n](u)# ^}:x *é=}---2) \\---$\nb\n",
+            "é- [a]: \\/u\n:  >=\n](u)# ^}:x *é=}---2) \\---$\nb\n",
+        ),
+        ("a - b \\---\n", "a - b \\---\n"),
     ] {
         let r = formatted(source);
-        assert_eq!(r["ok"]["source"].as_str(), Some(source), "{source:?}: {r}");
+        assert_eq!(
+            r["ok"]["source"].as_str(),
+            Some(expected),
+            "{source:?}: {r}"
+        );
     }
 }
