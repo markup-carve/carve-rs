@@ -1,6 +1,6 @@
 //! Rule selection and reporting from the pinned 0.2 lint model, compiled once per process.
 #![allow(clippy::indexing_slicing, clippy::cast_possible_truncation)]
-
+pub(crate) mod writer;
 use super::data_model::{LineRec, Node, Records, Subject};
 use super::data_runtime::{
     EachProgram, Eval, Expr, F, Facts, PrefilterBody, Program, Val, held_literals, holds,

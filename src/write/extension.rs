@@ -56,6 +56,10 @@ fn spelled_title(source: V<'_>, div: bool) -> Option<String> {
 
 /// C2-X-027: the block source form of `source` without attributes, or `None` where it has none.
 pub fn source_spelling(source: V<'_>) -> Option<String> {
+    source_with_title(source, None)
+}
+
+pub(super) fn source_with_title(source: V<'_>, quoted: Option<String>) -> Option<String> {
     let form = s(source, "form")?;
     let name = s(source, "name").unwrap_or("");
     let titled = has(source, "title") || has(source, "groupLabel");
@@ -68,7 +72,10 @@ pub fn source_spelling(source: V<'_>) -> Option<String> {
         return Some(format!("::{name}[{body}]\n"));
     }
     let div = form == "div";
-    let title = spelled_title(source, div)?;
+    let title = match quoted {
+        Some(t) => format!(" {t}"),
+        None => spelled_title(source, div)?,
+    };
     let mut lines = source_lines(body);
     // The writer gives an empty div a blank line.
     if div && lines.is_empty() {

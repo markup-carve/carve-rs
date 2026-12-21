@@ -13,7 +13,10 @@ use holds::{Gate, Holds};
 use serde_json::Value;
 
 /// `(entry id, reason)` of the `write` and `format` clause cases.
-const HELD: Holds = &[];
+const HELD: Holds = &[(
+    "CC-8319",
+    "carve-rs#6071: report every small caps wrapper (carve#8356)",
+)];
 
 /// `(example id, reason)` of the `write` examples.
 const EXAMPLES_HELD: Holds = &[];

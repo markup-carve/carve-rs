@@ -18,15 +18,9 @@ pub(super) struct GroupReads<'s> {
     pub(super) reads: &'s Reads<'s>,
 }
 
-impl GroupReads<'_> {
-    /// `then` of the parse of `text`, read through the kept parses and counted as a parse.
-    pub(super) fn read<R>(
-        self,
-        w: &mut Writer<'_>,
-        text: String,
-        then: impl FnOnce(&mut Writer<'_>, V<'_>) -> R,
-    ) -> R {
-        let round = Round {
+impl<'s> GroupReads<'s> {
+    fn round(self) -> Round<'s> {
+        Round {
             chunks: self.kept,
             reads: self.reads,
             last: None,
@@ -34,14 +28,53 @@ impl GroupReads<'_> {
             source: None,
             equal: false,
             rescue: false,
+        }
+    }
+
+    /// The lint walk borrows the same tree as the group comparison. A group
+    /// above the cache budget keeps its temporary tree only for this walk.
+    pub(super) fn lint_tree(
+        self,
+        w: &mut Writer<'_>,
+        source: String,
+        group: Arr<'_>,
+        first: bool,
+        visit: impl for<'a> FnOnce(&str, V<'a>, &'a crate::Arena),
+    ) {
+        let round = self.round();
+        let (source, tree) = if let Some(read) = self.reads.get(&source) {
+            read
+        } else if !super::stage_b::may_parse(w, group, first) {
+            return;
+        } else if round.keeps(&source) {
+            round.parse(w, source)
+        } else {
+            let paths = crate::Arena::new();
+            let chunk = Chunk::new(source);
+            return visit(chunk.text(), chunk.parse(w), &paths);
         };
-        round.read(w, text, |w, _, parsed| then(w, parsed))
+        visit(
+            source,
+            tree,
+            self.reads.lint_paths.get_or_init(crate::Arena::new),
+        );
+    }
+
+    /// `then` of the parse of `text`, read through the kept parses and counted as a parse.
+    pub(super) fn read<R>(
+        self,
+        w: &mut Writer<'_>,
+        text: String,
+        then: impl FnOnce(&mut Writer<'_>, V<'_>) -> R,
+    ) -> R {
+        self.round().read(w, text, |w, _, parsed| then(w, parsed))
     }
 }
 
 /// The parses of the rounds by their text: a write the rounds try again reads as before.
 #[derive(Default)]
 pub(super) struct Reads<'k> {
+    lint_paths: std::cell::OnceCell<crate::Arena>,
     /// Searched in order while short; the map holds them all once it is not.
     list: std::cell::RefCell<Vec<(&'k str, V<'k>)>>,
     parsed: std::cell::RefCell<std::collections::HashMap<&'k str, V<'k>>>,

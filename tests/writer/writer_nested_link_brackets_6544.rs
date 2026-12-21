@@ -87,8 +87,8 @@ fn nested_link_bracket_family_reads_back_without_losses() {
                         .parse(&written.source, &ParseOptions::default())
                         .unwrap();
                     assert_eq!(
-                        carve::api::encode_tree(&read_back),
-                        carve::api::encode_tree(&original),
+                        semantic_tree(&read_back),
+                        semantic_tree(&original),
                         "{source:?}"
                     );
                     checked += 1;

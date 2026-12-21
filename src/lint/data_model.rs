@@ -491,7 +491,7 @@ pub(super) struct Records<'a> {
     pub(super) source: &'a str,
     positions: &'a Source<'a>,
     pub ranges: &'a [Range<'a>],
-    holders: &'a [Holder],
+    pub(super) holders: &'a [Holder],
     root: Option<u32>,
     pub lines: Vec<LineRec<'a>>,
     colons: Vec<Colon>,
@@ -675,6 +675,7 @@ pub(super) fn numbered_caption(node: crate::view::V<'_>) -> bool {
 
 /// What the records read from the tree beyond the ranges: the id records, the links and images with a key,
 /// and the document for the source layout.
+#[derive(Default)]
 pub(super) struct TreeFacts<'a> {
     ids: Vec<IdRec<'a>>,
     keyed: std::collections::HashSet<u32>,

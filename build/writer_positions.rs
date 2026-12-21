@@ -305,6 +305,11 @@ impl Grammar {
         self.crossing(dir, "CROSSING", list("/probes/bracket/crossing_openers"));
         self.crossing(dir, "ALT_OPENERS", list("/probes/bracket/alt_with_bracket"));
         self.lint_pairs(dir, list("/lint/pair_rules"), caption);
+        let text_rules: Vec<_> = list("/lint/text_start_rules").collect();
+        let _ = writeln!(
+            self.pairs,
+            "pub(crate) const TEXT_START_RULES: &[&str] = &{text_rules:?};"
+        );
         self.forest_exclusions(list("/certificates/bracket_forest/excluded_keys"));
         self.title_suffixes(list("/recovery/extension/plain_title_word_suffix"));
     }

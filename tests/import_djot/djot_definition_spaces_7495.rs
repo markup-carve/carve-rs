@@ -59,7 +59,7 @@ fn a_title_or_second_word_stays_text() {
             source(&format!("[r]: /u \"t\"{after}\n")),
             source("[r]: /u \"t\"\n")
         );
-        assert_eq!(source(&format!("[r]: /u v{after}\n")), "[r]: /u v\n");
+        assert_eq!(source(&format!("[r]: /u v{after}\n")), "[r]: \\/u v\n");
     }
 }
 

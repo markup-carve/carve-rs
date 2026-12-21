@@ -20,7 +20,10 @@ fn import(
 #[test]
 fn bracket_runs_past_the_depth_cap_take_a_few_rounds() -> Result<(), Box<dyn std::error::Error>> {
     for format in [ImportFormat::Markdown, ImportFormat::Djot] {
-        assert_eq!(import(&brackets(8), format)?.0, brackets(8));
+        assert_eq!(
+            import(&brackets(8), format)?.0,
+            brackets(8).replace("| x |", "\\| x |")
+        );
         for n in [400, 1600] {
             let (source, losses, parses) = import(&brackets(n), format)?;
             assert_eq!(losses, 0);

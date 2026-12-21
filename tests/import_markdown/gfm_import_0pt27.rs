@@ -265,7 +265,7 @@ fn a_bare_escaped_plus_email_keeps_its_link() {
         ("*foo\\+@x.com*\n", "/[foo+\\@x.com](mailto:foo+@x.com)/\n"),
         (
             "<x foo\\+@x.com>\n",
-            "<x [foo+\\@x.com](mailto:foo+@x.com)>\n",
+            "\\<x [foo+\\@x.com](mailto:foo+@x.com)>\n",
         ),
         ("- a\\+b@x.com\n", "- [a+b@x.com](mailto:a+b@x.com)\n"),
         (

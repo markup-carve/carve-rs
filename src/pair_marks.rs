@@ -153,6 +153,27 @@ pub(crate) fn scan(text: &str, rule: PairRule) -> Vec<(usize, usize)> {
     ranges
 }
 
+/// Other openers that become eligible in turn when the first one is
+/// escaped. No closer falls between them, so they all use the same end.
+/// A double star cannot enclose another star.
+pub(crate) fn shared_openers(
+    text: &str,
+    rule: PairRule,
+    start: usize,
+    end: usize,
+) -> impl Iterator<Item = usize> + '_ {
+    let mark = rule.mark;
+    let from = start + mark.len();
+    let close = end - mark.len();
+    text.get(from..close)
+        .filter(|_| rule.exclude_inner_mark.is_none())
+        .into_iter()
+        .flat_map(move |inside| inside.match_indices(mark))
+        .map(move |(offset, _)| from + offset)
+        .filter(move |&at| can_open(text, mark, rule.mode, at))
+        .take_while(move |&at| valid(text, rule, at, close))
+}
+
 /// Resolve named examples through the same generated rules the writer uses.
 #[cfg(test)]
 fn pairs(text: &str, mark: &str, id: &str) -> Vec<(usize, usize)> {

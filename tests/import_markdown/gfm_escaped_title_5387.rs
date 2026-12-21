@@ -21,7 +21,7 @@ fn an_escaped_closing_quote_leaves_the_link_as_text() {
 fn an_escaped_closing_quote_leaves_a_definition_as_text() {
     assert_eq!(
         imported("[t]: /u \"C:\\dir\\\"\n\n[t]\n"),
-        "\\[t]: /u \\\"C:\\dir\\\"\n\n[t]\n"
+        "\\[t]: \\/u \\\"C:\\dir\\\"\n\n[t]\n"
     );
 }
 
@@ -40,11 +40,17 @@ fn malformed_titles_keep_their_source_in_sibling_places() {
         ("![t](/u \"x\\\")\n", "!\\[t](/u \\\"x\\\")\n"),
         ("> [t](/u \"x\\\")\n", "> \\[t](/u \\\"x\\\")\n"),
         ("- [t](/u \"x\\\")\n", "- \\[t](/u \\\"x\\\")\n"),
-        ("> [t]: /u \"x\\\"\n> [t]\n", "> [t]: /u \\\"x\\\"\n> [t]\n"),
-        ("- [t]: /u \"x\\\"\n  [t]\n", "- [t]: /u \\\"x\\\"\n  [t]\n"),
+        (
+            "> [t]: /u \"x\\\"\n> [t]\n",
+            "> [t]: \\/u \\\"x\\\"\n> [t]\n",
+        ),
+        (
+            "- [t]: /u \"x\\\"\n  [t]\n",
+            "- [t]: \\/u \\\"x\\\"\n  [t]\n",
+        ),
         (
             "X[^n]\n\n[^n]: [t]: /u \"x\\\"\n    [t]\n",
-            "X[^n]\n\n[^n]: [t]: /u \\\"x\\\"\n  [t]\n",
+            "X[^n]\n\n[^n]: [t]: \\/u \\\"x\\\"\n  [t]\n",
         ),
     ];
     for (source, expected) in cases {
@@ -67,7 +73,7 @@ fn valid_titles_and_code_stay_unchanged() {
 fn a_later_label_on_the_line_does_not_hide_an_earlier_link() {
     assert_eq!(
         imported("[a](/v) [b]: /u \"x\\\"\n"),
-        "[a](/v) [b]: /u \\\"x\\\"\n"
+        "[a](/v) [b]: \\/u \\\"x\\\"\n"
     );
 }
 
@@ -75,7 +81,7 @@ fn a_later_label_on_the_line_does_not_hide_an_earlier_link() {
 fn a_paragraph_continuation_does_not_open_a_definition() {
     assert_eq!(
         imported("[a]: /v\n\ntext\n[a]: /u \"x\\\"\n"),
-        "text\n[a]: /u \\\"x\\\"\n\n[a]: /v\n"
+        "text\n[a]: \\/u \\\"x\\\"\n\n[a]: /v\n"
     );
 }
 
@@ -85,7 +91,7 @@ fn balanced_parentheses_in_destinations_do_not_end_title_validation() {
         ("[t](/u(a) \"x\\\")\n", "\\[t](/u(a) \\\"x\\\")\n"),
         (
             "[t]: /u(a) \"x\\\"\n\n[t]\n",
-            "\\[t]: /u(a) \\\"x\\\"\n\n[t]\n",
+            "\\[t]: \\/u(a) \\\"x\\\"\n\n[t]\n",
         ),
         ("[t](/u(a) \"x\\\"y\")\n", "[t](/u(a) \"x\\\"y\")\n"),
     ];

@@ -5,7 +5,7 @@ fn nested_links(n: usize) -> String {
 }
 
 // carve#6544 supersedes the #6411 derived escapes here: each bare source
-// reads back to its parsed tree, so C2-W-088 places no backslash.
+// reads back to its parsed tree. C2-W-146 then checks the unclosed star.
 #[test]
 fn nested_links_write_the_reference_bytes() {
     let carve = Carve::new();

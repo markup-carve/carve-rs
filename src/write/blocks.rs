@@ -202,7 +202,7 @@ fn code_block(w: &mut Writer<'_>, node: V<'_>, prefix: &str) {
     if kind(node) == NodeKind::CodeBlock {
         let title = code_title(w, node);
         let spelled = title.as_deref().map_or(String::new(), |t| {
-            let q = quoted(t, false);
+            let q = super::lint_marks::quoted_title(w, node, t);
             q.get(1..q.len() - 1).unwrap_or("").to_string()
         });
         info.push_str(&opener_tail(w, node, title.as_deref(), &spelled));
@@ -998,8 +998,8 @@ fn is_leaf_source(node: V<'_>) -> bool {
     node.get("source").and_then(|src| s(src, "form")) == Some("leaf")
 }
 
-fn extension_spelling(node: V<'_>) -> Option<String> {
-    let spelling = super::extension::source_spelling(node.get("source")?)?;
+fn extension_spelling(w: &Writer<'_>, node: V<'_>) -> Option<String> {
+    let spelling = super::lint_marks::extension_spelling(w, node)?;
     Some(if is_leaf_source(node) {
         format!("{}{}\n", spelling.trim_end(), plain_block(node))
     } else {
@@ -1029,7 +1029,7 @@ fn written_caption(node: V<'_>) -> Option<V<'_>> {
 }
 
 fn extension_source(w: &mut Writer<'_>, node: V<'_>, prefix: &str) -> bool {
-    if let Some(spelling) = extension_spelling(node)
+    if let Some(spelling) = extension_spelling(w, node)
         && super::extension::canonical_body(node, &w.scope())
         && source_form_reads_back(w, node, &spelling)
     {

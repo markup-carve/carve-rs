@@ -80,7 +80,7 @@ fn row_one_covers_every_tag_of_a_text_brace() {
         ("\\{#id #b}\n", "\\{#id #b}\n"),
         ("a \\{#id #b} z\n", "a \\{#id #b} z\n"),
         ("> \\{#i #j}\n", "> \\{#i #j}\n"),
-        ("\\{#i @m #j}\n", "{#i @m #j}\n"),
+        ("\\{#i @m #j}\n", "\\{#i @m #j}\n"),
         ("\\{#i}\n\\{.d}\nx\n", "\\{#i}\n\\{.d}\nx\n"),
         ("\\{#i}\n\\{.d}\n\\:::\n", "\\{#i}\n\\{.d}\n\\:::\n"),
         (
@@ -108,7 +108,7 @@ fn sweep_variants_follow_carve_js() {
         ("\\{#a}\n\\{@m #n}\n\\{#a}\n", "\\{#a}\n{@m #n}\n\\{#a}\n"),
         (
             "> \\{#a}\n> \\{#i @m #j}\n> \\{#id #b}\n",
-            "> \\{#a}\n> {#i @m #j}\n> \\{#id #b}\n",
+            "> \\{#a}\n> \\{#i @m #j}\n> \\{#id #b}\n",
         ),
         (
             "\\# h\nx #a\\-é\n\\# h \\[^a]\n",
@@ -116,7 +116,7 @@ fn sweep_variants_follow_carve_js() {
         ),
         (
             "\\# h \\[^a]\n\\{#id #b}\n\\{#i @m #j}\n",
-            "\\# h \\[^a]\n{#id #b\\}\n{#i @m #j}\n",
+            "\\# h \\[^a]\n\\{#id #b\\}\n\\{#i @m #j}\n",
         ),
         (
             "\\# h \\[^a]\n\\{#id #b}\nx `c` y\n",

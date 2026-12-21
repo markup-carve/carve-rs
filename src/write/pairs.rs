@@ -34,7 +34,7 @@ fn spell<'t>(w: &Writer<'t>, node: N<'t>, source: &mut Vec<u8>, places: &mut Vec
 }
 
 fn check<'t>(
-    run: &Run<'t>,
+    run: &mut Run<'t>,
     before: Option<char>,
     after: Option<char>,
     found: &mut Vec<(N<'t>, usize)>,
@@ -62,9 +62,18 @@ fn check<'t>(
             if start < shift || end > shift + run_source.len() {
                 continue;
             }
-            for at in start - shift..start - shift + rule.mark().len() {
-                if let Some(Some((node, offset))) = run.places.get(at) {
-                    found.push((*node, *offset));
+            let width = rule.mark().len();
+            found.extend(run.marks(start - shift, width));
+            if run.batch {
+                for (i, at) in
+                    crate::pair_marks::shared_openers(source, rule, start, end).enumerate()
+                {
+                    let places = run
+                        .places
+                        .get(at - shift..at - shift + width)
+                        .unwrap_or_default();
+                    run.later
+                        .extend(places.iter().flatten().map(|&place| (i + 2, place)));
                 }
             }
         }
@@ -78,13 +87,27 @@ pub(super) fn is_mark_byte(b: u8) -> bool {
 
 /// Whether a byte can start a run that one of the rules of C2-W-146 tests, the caret of `unattached-caption` too.
 pub(super) fn is_asked_byte(b: u8) -> bool {
-    is_mark_byte(b) || b == byte::CAPTION
+    is_mark_byte(b) || matches!(b, byte::CAPTION | b'<' | b'/' | b'{' | b':' | b'|')
 }
 
 #[derive(Default)]
 struct Run<'t> {
+    possible: bool,
+    batch: bool,
+    later: Vec<(usize, (N<'t>, usize))>,
     source: Vec<u8>,
     places: Vec<Place<'t>>,
+}
+
+impl<'t> Run<'t> {
+    fn marks(&self, at: usize, width: usize) -> impl Iterator<Item = (N<'t>, usize)> + '_ {
+        self.places
+            .get(at..at + width)
+            .unwrap_or_default()
+            .iter()
+            .flatten()
+            .copied()
+    }
 }
 
 /// The first and last spelling characters that can affect a text run's bare-pair scan.
@@ -152,6 +175,12 @@ fn check_content<'t>(
     check(run, before, None, found);
 }
 
+/// A necessary text mark, independent of the container's own syntax.
+fn possible_warning(value: &str) -> bool {
+    const MARKS: crate::chars::ByteSet = crate::chars::ByteSet::new(b"<{|/*:~", b"", None);
+    value.bytes().any(|b| MARKS.has(b))
+}
+
 fn walk<'t>(
     w: &Writer<'t>,
     node: N<'t>,
@@ -160,6 +189,12 @@ fn walk<'t>(
     carets: &mut Vec<N<'t>>,
     in_caption: bool,
 ) {
+    if !run.possible && kind(node) == NodeKind::Text {
+        run.possible = possible_warning(text(node));
+    }
+    if kind(node) == NodeKind::CodeBlock && super::node::title(node).is_some() {
+        run.possible = true;
+    }
     let in_caption = in_caption || kind(node) == NodeKind::Caption;
     super::carets::caret_lines(node, carets, in_caption);
     if is_inline_parent(node) {
@@ -181,20 +216,37 @@ pub(super) fn json_has_mark_text(value: &serde_json::Value) -> bool {
 }
 
 pub(super) fn asked<'t>(w: &Writer<'t>, group: Arr<'t>) -> Vec<(N<'t>, usize)> {
+    let mut marks = requests(w, group, false);
+    marks.select(w, 1);
+    marks.asked
+}
+
+#[derive(Default)]
+pub(super) struct Requests<'t> {
+    pub asked: Vec<(N<'t>, usize)>,
+    pub later: Vec<(usize, (N<'t>, usize))>,
+    pub possible: bool,
+}
+
+pub(super) fn requests<'t>(w: &Writer<'t>, group: Arr<'t>, batch: bool) -> Requests<'t> {
     if w.no_mark_text {
-        return Vec::new();
+        return Requests::default();
     }
     let mut found = Vec::new();
-    let mut run = Run::default();
+    let mut run = Run {
+        batch,
+        ..Run::default()
+    };
     let mut carets = Vec::new();
     for node in group {
         walk(w, node, &mut run, &mut found, &mut carets, false);
     }
     found.extend(carets.into_iter().map(|node| (node, 0)));
-    found.retain(|(node, at)| w.escapes_of(node).binary_search(at).is_err());
-    found.sort_unstable_by_key(|(node, at)| (id(node), *at));
-    found.dedup_by_key(|(node, at)| (id(*node), *at));
-    found
+    Requests {
+        asked: found,
+        later: run.later,
+        possible: run.possible,
+    }
 }
 
 /// Merge the ordered requests for each text node with escapes already found by repair.

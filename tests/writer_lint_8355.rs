@@ -1,0 +1,90 @@
+//! C2-W-146, literal starts reported by the five text rules.
+use carve::api::{Carve, FormatOptions, LintOptions, RenderOptions, Severity, lint};
+
+fn check(input: &str, expected: &str) {
+    let host = Carve::new();
+    let options = FormatOptions::default();
+    let render = |source: &str| {
+        host.render(source, &RenderOptions::default())
+            .expect("HTML")
+    };
+    assert_eq!(host.format(input, &options).expect("format"), expected);
+    assert_eq!(host.format(expected, &options).expect("reformat"), expected);
+    assert_eq!(render(input), render(expected));
+}
+
+#[test]
+fn literal_starts_keep_one_escape_and_no_warning() {
+    for (input, expected) in [
+        ("\\<u\\>\n", "\\<u>\n"),
+        ("\\*2024\n", "\\*2024\n"),
+        ("\\~\\{v\\}\n", "\\~{v}\n"),
+        ("\\{v\\}\\%%\n", "\\{v}%%\n"),
+        ("- \\|..\\%%\n", "- \\|..%%\n"),
+    ] {
+        check(input, expected);
+        let findings = lint(expected, &LintOptions::default()).expect("lint");
+        for entry in findings.diagnostics {
+            assert_eq!(entry.severity, Severity::Hint);
+            assert_eq!(entry.code.as_str(), "unattached-inline-attribute");
+        }
+    }
+}
+
+#[test]
+fn adjacent_markup_uses_the_written_byte_offset() {
+    check("> - π <u> and `<i>`\n", "> - π \\<u> and `<i>`\n");
+    check(
+        "%% carve-lint-disable-next-line bare-html-tag\n<b>\n",
+        "%% carve-lint-disable-next-line bare-html-tag\n\\<b>\n",
+    );
+    for source in ["*a * b*{.c}\n", "a < b and /path\n", "a *word*\n"] {
+        check(source, source);
+    }
+}
+
+#[test]
+fn rollback_keeps_the_last_successful_round() {
+    check("^ test <b> {k=\"<i>\"}\n", "\\^ test \\<b> {k=\"<i>\"}\n");
+    check("{#z} text <u>\n", "{#z} text <u>\n");
+}
+
+#[test]
+fn positioned_fence_titles_take_the_same_round_as_the_group() {
+    for (title, escaped) in [
+        ("~{v} _x_", "\\~{v} \\_x_"),
+        ("**{v}x**", "\\*\\*{v}x**"),
+        ("a \\\" **bold**", "a \\\" **bold**"),
+    ] {
+        let input = format!("```mermaid \"{title}\"\nx\n```\n");
+        let expected = format!("```mermaid \"{escaped}\"\nx\n```\n");
+        check(&input, &expected);
+        let mut options = FormatOptions::default();
+        options.extensions.push(
+            "carve.fencedRender.mermaid"
+                .parse()
+                .expect("standard fence"),
+        );
+        let host = Carve::new();
+        assert_eq!(host.format(&input, &options).expect("claimed"), expected);
+        assert_eq!(host.format(&expected, &options).expect("again"), expected);
+    }
+}
+
+#[test]
+fn chains_settle_behind_nonwritable_findings_and_before_a_failed_round() {
+    let repeated = "[link](x) *3 ".repeat(80);
+    let links = format!("[x ~{{v}}][] {}\n", repeated.trim_end());
+    check(&links, &links.replace("*3", "\\*3"));
+    let tail = format!(" {{k=\"<i>\"}} {}\n", "<b>".repeat(1533));
+    check(&("<a>".repeat(205) + &tail), &("\\<a>".repeat(205) + &tail));
+}
+
+#[test]
+fn escaping_a_delimiter_can_expose_an_attribute_line() {
+    check(
+        &("x\n".to_owned() + &"{k=(*3}\n[y](u)\n".repeat(65)),
+        &("x\n".to_owned() + &"\\{k=(\\*3}\n[y](u)\n".repeat(65)),
+    );
+    check("<a> <b>\n{#z}{._x_}", "\\<a> <b>\n{#z}{.\\_x_}\n");
+}

@@ -3,18 +3,22 @@
 
 use carve::api::{Carve, ParseOptions, WriteOptions};
 
-fn check(source: &str) {
+fn check(source: &str, expected: &str) {
     let carve = Carve::new();
     let options = WriteOptions::default();
     assert_eq!(
         carve
             .format(source, &carve::api::FormatOptions::default())
             .unwrap(),
-        source,
+        expected,
         "{source:?}"
     );
     let tree = carve.parse(source, &ParseOptions::default()).unwrap();
-    assert_eq!(carve.write(&tree, &options).unwrap(), source, "{source:?}");
+    assert_eq!(
+        carve.write(&tree, &options).unwrap(),
+        expected,
+        "{source:?}"
+    );
 }
 
 #[test]
@@ -28,12 +32,15 @@ fn the_ticket_shapes_stay_bare() {
         "/*{*a*/*} b*/\n",
         "_*x\n/*{*a*/*} b*/\n/*{*a*/*} b*/\n/*b*/\n",
     ] {
-        check(source);
+        check(source, source);
     }
 }
 
 #[test]
 fn a_brace_before_the_closer_takes_the_backslash_not_the_braced_form() {
-    check("/a\\{/ x/}\n/a\\{/\n");
-    check("/\\_a_\\{t=“/”{.c} b*{t=c/}\n/\\_a_\\{t=“/”{.c} b*{t=c/}\n");
+    check("/a\\{/ x/}\n/a\\{/\n", "/a\\{/ x/}\n/a\\{/\n");
+    check(
+        "/\\_a_\\{t=“/”{.c} b*{t=c/}\n/\\_a_\\{t=“/”{.c} b*{t=c/}\n",
+        "/\\_a_\\{t=“/”{.c} b\\*{t=c/}\n/\\_a_\\{t=“/”{.c} b\\*{t=c/}\n",
+    );
 }
