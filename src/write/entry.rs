@@ -250,7 +250,7 @@ fn starts_with_lf(first: V<'_>) -> bool {
         NodeKind::SoftBreak => true,
         NodeKind::Text => node::text(first).starts_with('\n'),
         NodeKind::Ruby => node::list(first, "pairs")
-            .and_then(|pairs| pairs.first())
+            .and_then(crate::view::Arr::first)
             .and_then(|pair| node::list(pair, "base"))
             .and_then(super::inline::first_content)
             .is_some_and(starts_with_lf),
