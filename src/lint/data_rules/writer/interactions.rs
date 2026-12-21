@@ -203,10 +203,7 @@ impl Interactions<'_> {
                 continue;
             }
             if brace == "}" {
-                if !i
-                    .checked_sub(3)
-                    .is_some_and(|at| self.glued(raw, start, at, events))
-                {
+                if !self.consumed_closer(raw, start, i, events) {
                     return false;
                 }
             } else if !self.glued(raw, start, i, events) {
@@ -232,6 +229,18 @@ impl Interactions<'_> {
             }
         }
         depth < crate::tables::INLINE_DEPTH
+    }
+
+    fn consumed_closer(&self, raw: &str, start: usize, i: usize, events: &[Segment]) -> bool {
+        // In {M} the mark belongs to the opening token, even at
+        // the depth cap. It cannot also start a closing token.
+        if let Some(at) = i.checked_sub(2)
+            && raw.as_bytes().get(at) == Some(&b'{')
+        {
+            return !crate::pair_marks::escaped(raw, at) && self.escape(start + at).is_none();
+        }
+        i.checked_sub(3)
+            .is_some_and(|at| self.glued(raw, start, at, events))
     }
 
     fn glued(&self, raw: &str, start: usize, i: usize, events: &[Segment]) -> bool {
@@ -286,13 +295,15 @@ fn braced_mark(text: &str, i: usize) -> bool {
 mod tests {
     use super::*;
 
-    fn projected_reads(depth: usize) -> (usize, Option<Round>) {
+    fn projected_reads(depth: usize, fragment: &str) -> (usize, Option<Round>) {
         let mut source = "{+.".repeat(depth);
         let mut offsets = Schedule::new();
         let mut pairs = Schedule::new();
         for n in 1..=crate::tables::INLINE_DEPTH + 1 {
             let at = source.len();
-            source.push_str("{k=<b>{_.{__} ");
+            source.push_str("{k=<b>");
+            source.push_str(fragment);
+            source.push(' ');
             offsets.insert(SourceOffset(at + 3), Round(n));
             pairs.insert(SourceOffset(at + 7), Round(n + 1));
         }
@@ -317,12 +328,19 @@ mod tests {
     #[test]
     fn empty_pairs_below_the_depth_cap_need_no_projected_reads() {
         for depth in [0, crate::tables::INLINE_DEPTH - 2] {
-            let (reads, limit) = projected_reads(depth);
+            let (reads, limit) = projected_reads(depth, "{_.{__}");
             assert!(limit.is_none());
             assert_eq!(reads, 0);
         }
-        let (reads, limit) = projected_reads(crate::tables::INLINE_DEPTH - 1);
+        let (reads, limit) = projected_reads(crate::tables::INLINE_DEPTH - 1, "{_.{__}");
         assert!(limit == Some(Round(1)));
         assert_eq!(reads, 1);
+    }
+
+    #[test]
+    fn one_mark_cannot_supply_both_braced_tokens() {
+        let (reads, limit) = projected_reads(0, "{_}");
+        assert!(limit.is_none());
+        assert_eq!(reads, 0);
     }
 }
