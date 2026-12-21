@@ -31,14 +31,8 @@ fn spell_on_line(n: N<'_>, out: &mut String) -> bool {
             .map(crate::write::inline::code_span)
     };
     match kind(n) {
-        NodeKind::Tag | NodeKind::Mention | NodeKind::Image | NodeKind::Link => {
-            // A letter would turn the preceding colon run into a named div.
-            out.push(match kind(n) {
-                NodeKind::Tag => '#',
-                NodeKind::Mention => '@',
-                NodeKind::Image => '!',
-                _ => '[',
-            });
+        t if inline_sigil(t).is_some() => {
+            out.push(inline_sigil(t).unwrap_or_default());
             true
         }
         NodeKind::Code => code().is_some_and(|c| {
@@ -116,4 +110,15 @@ fn holds_tick(n: N<'_>) -> bool {
         tick = tick || v.as_str().is_some_and(|s| s.contains(ch::TICK));
     });
     tick || refs(children(n)).iter().any(|&c| holds_tick(c))
+}
+
+/// A letter would turn the preceding colon run into a named div.
+fn inline_sigil(node: NodeKind) -> Option<char> {
+    match node {
+        NodeKind::Tag => Some('#'),
+        NodeKind::Mention => Some('@'),
+        NodeKind::Image => Some('!'),
+        NodeKind::Link => Some('['),
+        _ => None,
+    }
 }
