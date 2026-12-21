@@ -169,3 +169,18 @@ fn prefer_authored_backticks_before_pair_rescue() {
         "{report}"
     );
 }
+#[test]
+fn repair_a_literal_attribute_at_its_opener() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"...\\{k=\"\"}","options":{}}"####,
+    );
+    assert!(
+        report.contains(r####""source":"...\\{k=\"\"}\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}

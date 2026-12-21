@@ -22,6 +22,7 @@ mod brackets;
 mod closer_chain;
 mod compare;
 mod escape;
+mod literal;
 mod match_chars;
 mod match_nodes;
 mod opened_line;
