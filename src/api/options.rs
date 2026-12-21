@@ -47,32 +47,27 @@ fn option_rows() -> &'static [Value] {
     })
 }
 
+fn channel_ids(channel: &str) -> Vec<String> {
+    serde_json::from_str::<Value>(include_str!("../../spec-data/lint-rules.json"))
+        .ok()
+        .and_then(|v| v.get("rules").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter(|r| r.get("channel").and_then(Value::as_str) == Some(channel))
+        .filter_map(|r| r.get("id").and_then(Value::as_str).map(str::to_string))
+        .collect()
+}
+
+/// C2-W-109: the lint rules, the codes of the lint channel.
 fn rule_ids() -> &'static [String] {
     static IDS: OnceLock<Vec<String>> = OnceLock::new();
-    IDS.get_or_init(|| {
-        serde_json::from_str::<Value>(include_str!("../../spec-data/lint-rules.json"))
-            .ok()
-            .and_then(|v| v.get("rules").and_then(Value::as_array).cloned())
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|r| r.get("id").and_then(Value::as_str).map(str::to_string))
-            .collect()
-    })
+    IDS.get_or_init(|| channel_ids("lint"))
 }
 
 /// C2-H-204: the codes of the render-loss channel.
 fn loss_code_ids() -> &'static [String] {
     static IDS: OnceLock<Vec<String>> = OnceLock::new();
-    IDS.get_or_init(|| {
-        serde_json::from_str::<Value>(include_str!("../../spec-data/lint-rules.json"))
-            .ok()
-            .and_then(|v| v.get("rules").and_then(Value::as_array).cloned())
-            .unwrap_or_default()
-            .iter()
-            .filter(|r| r.get("channel").and_then(Value::as_str) == Some("render-loss"))
-            .filter_map(|r| r.get("id").and_then(Value::as_str).map(str::to_string))
-            .collect()
-    })
+    IDS.get_or_init(|| channel_ids("render-loss"))
 }
 
 pub(super) fn loss_codes(v: &Value) -> Result<Vec<DiagnosticCode>, Error> {
@@ -779,17 +774,17 @@ fn smart_quotes_options(v: &Value) -> Result<super::extensions::SmartQuotesOptio
     Ok(out)
 }
 
-/// C2-W-109: every rule id is one of `data/lint-rules.json`; the setting
+/// C2-W-109: every rule id is a lint-channel code of `data/lint-rules.json`; the setting
 /// and platform types admit only the values of `data/options.json`.
 pub(crate) fn check_lint(opts: &LintOptions) -> Result<(), Error> {
     opts.rules.keys().try_for_each(|id| check_rule_id(id))
 }
 
-/// C2-W-109: a rule id of `data/lint-rules.json`.
+/// C2-W-109: a lint-channel code; a parse code is no lint rule and `rules` cannot turn it off.
 fn check_rule_id(id: &str) -> Result<(), Error> {
     if rule_ids().iter().any(|known| known == id) {
         Ok(())
     } else {
-        Err(Error::option("rules", format!("unknown rule {id}")))
+        Err(Error::option("rules", format!("invalid rule {id}")))
     }
 }
