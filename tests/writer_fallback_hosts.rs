@@ -58,3 +58,18 @@ fn verify_references_after_the_required_leading_blank() {
         "{report}"
     );
 }
+#[test]
+fn read_retained_byte_order_marks_in_their_line_context() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"\n﻿\n+\nx","options":{}}"####,
+    );
+    assert!(
+        report.contains(r####""source":"\n﻿\n+\nx\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}
