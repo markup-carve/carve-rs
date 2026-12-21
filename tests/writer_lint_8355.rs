@@ -299,7 +299,10 @@ fn ambiguous_match_boundaries_use_the_full_prefix() {
         "\\<z> {k=\"<<!<a \"} \\<b><c>\n",
     );
     // The >= smart punctuation separates these text runs.
-    check("<z> =a.=<a>=a.=x= <b>", "\\<z> \\=a.=\\<a>=a.=x= \\<b>\n");
+    check(
+        "<z> =a.=<a>=a.=x= <b>",
+        "\\<z> \\=a.=\\<a>=a.\\=x= \\<b>\n",
+    );
 }
 
 #[test]
