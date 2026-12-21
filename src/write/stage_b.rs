@@ -8,7 +8,7 @@ use super::{
     group_end, group_source, pairs, reads_as, refuse_repair, reset_lines,
 };
 use crate::ast::NodeKind;
-use crate::view::{Arr, V};
+use crate::view::Arr;
 use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 use rescues::{RescueSeed, depth_rescue, kind_rescue_now_or_later, quote_rescue};
@@ -604,9 +604,8 @@ fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
                 .iter()
                 .any(|child| within.get(&id(child)) == Some(&true));
         });
-        let independent_ruby =
-            matches!(node, V::Node(crate::ast::Node::Ruby(_))) || node.get("pairs").is_some();
-        if lost.contains(&id(node)) && below && !independent_ruby {
+        // C2-A-175 wrappers lose their own structure independently of their children.
+        if lost.contains(&id(node)) && below && !super::check::has_no_spelling(w, node) {
             drop.insert(id(node));
         }
         within.insert(id(node), below || lost.contains(&id(node)));

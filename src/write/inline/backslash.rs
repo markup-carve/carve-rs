@@ -115,11 +115,13 @@ mod tests {
             let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
 
             assert_eq!(result.source, format!("{}b\n", "a\\".repeat(depth)));
-            assert_eq!(result.diagnostics.len(), 1);
-            assert_eq!(
-                result.diagnostics.first().ok_or("missing loss")?.code,
-                "structure-unspellable"
-            );
+            assert_eq!(result.diagnostics.len(), depth + 1);
+            let mut path = String::from("/children/0/children/0");
+            for loss in &result.diagnostics {
+                assert_eq!(loss.code, "structure-unspellable");
+                assert_eq!(loss.path.as_deref(), Some(path.as_str()));
+                path.push_str("/children/1");
+            }
 
             // Count a single inline pass separately from readback and repair rounds.
             let value = tree.value()?;
