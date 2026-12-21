@@ -18,6 +18,14 @@ which the published crate does not carry.
 - Fence repairs preserve stacked attributes. A lone dot stays inside its list item, and metadata-like text inside a fence stays literal (#6056, #6058).
 - The writer uses the same rules as the parser for delimiters, brackets, punctuation and line starts (#6059, #6061, #6062, #6063). It preserves trailing backslashes in nested text, resolves links against the whole document and keeps adjacent markup separate (#6064, #6067).
 - Deeply nested snippet copies render in full. A refused snippet in an include caption produces one diagnostic at the original caption (#6065, #6066).
+- The lint `rules` option accepts lint codes only. A parse, render-loss or obsolete id is an option error worded as in carve-js and carve-php, and the report counts suppressed findings (#6069).
+- Literal text that five default lint rules report keeps exactly one escape when written back (#6072). A bare highlight pair after a comparison sign gets its escape (#6123).
+- Writer diagnostics report a loss for every nested small caps wrapper, not only the innermost one (#6073).
+- JSON writer options are validated, and the writer keeps escaped content and the paths in its loss reports (#6091).
+
+### Documentation
+
+- The docs show how to migrate stored trees to AST 3.0 and set heading shift on `RenderOptions`, and the command table includes BBCode and grouped lint output (#6121).
 
 ## [0.2.3] - 2026-12-17
 

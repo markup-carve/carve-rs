@@ -135,3 +135,4 @@
 6044: changelog-only catch-up after #6026, with no separate consumer change.
 6052: changelog-only catch-up for the merges after #6044, with no separate consumer change.
 6053: spec pin move to the carve 0.2.3 release tag, with no consumer-visible change.
+6070: changelog-only catch-up for the merges after 0.2.3, with no separate consumer change.
