@@ -36,3 +36,15 @@ fn report_host_refusals_inside_nested_containers() {
         "{report}"
     );
 }
+#[test]
+fn scan_block_openers_in_code_captions() {
+    let report = carve::api::json::call(r###"{"call":"lint","source":"```\n```\n^ a\n = x"}"###);
+    assert!(
+        report.contains(r##"block-opener-without-blank-line"##),
+        "{report}"
+    );
+    assert!(
+        report.contains(r##"/children/0/caption/children/0"##),
+        "{report}"
+    );
+}
