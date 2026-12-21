@@ -1,7 +1,7 @@
 //! Map retained table cells back to file bytes for payload lint (C2-N-045 to C2-N-047).
 use super::lines::{bounds, file_lines, is_marker_line};
-use crate::ast::NodeKind;
-use crate::view::V;
+use crate::ast::Node;
+use crate::ast::owned::{IncludeCode, IncludeColumns, IncludeOptions};
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -21,49 +21,36 @@ pub(crate) struct Projection {
     columns: Columns,
 }
 
-fn kind(node: V<'_>) -> NodeKind {
-    NodeKind::from_name(node.ty().as_str().unwrap_or_default())
-}
-
 impl Projection {
-    pub(crate) fn of(node: V<'_>) -> Option<Self> {
-        let table = node.at("children").item(0);
-        if kind(table) != NodeKind::Table {
-            return None;
-        }
-        let options = node.at("options");
-        let cols = options.at("cols");
-        let columns = if let Some((first, last)) = cols.as_str().and_then(bounds) {
-            Columns::Numbers(first, last)
-        } else if let Some(names) = cols.as_array() {
-            Columns::Names(
-                names
-                    .iter()
-                    .filter_map(|n| n.as_str().map(str::to_owned))
-                    .collect(),
-            )
-        } else {
-            Columns::All
+    pub(crate) fn of(table: &crate::ast::Table<'_>, options: IncludeOptions) -> Option<Self> {
+        let sep = match options.code? {
+            IncludeCode::Syntax(name) if name == "tsv" => '\t',
+            IncludeCode::Syntax(name) if name == "csv" => ',',
+            _ => return None,
         };
-        let groups = table.at("children").as_array()?;
-        let count = |which| {
-            groups
-                .iter()
-                .find(|g| kind(*g) == which)
-                .and_then(|g| g.at("children").as_array())
-                .map_or(0, crate::view::Arr::len)
+        let columns = match options.cols {
+            Some(IncludeColumns::Range(range)) => {
+                let (first, last) = bounds(&range)?;
+                Columns::Numbers(first, last)
+            }
+            Some(IncludeColumns::Names(names)) => Columns::Names(names),
+            None => Columns::All,
         };
-        Some(Self {
-            sep: if options.at("code").as_str() == Some("tsv") {
-                '\t'
-            } else {
-                ','
-            },
-            head: count(NodeKind::TableHead),
-            foot: count(NodeKind::TableFoot),
-            rows: options.at("rows").as_str().and_then(bounds),
+        let mut projection = Self {
+            sep,
+            head: 0,
+            foot: 0,
+            rows: options.rows.as_deref().and_then(bounds),
             columns,
-        })
+        };
+        for group in table.children.iter() {
+            match group {
+                Node::TableHead(head) => projection.head += head.children.len(),
+                Node::TableFoot(foot) => projection.foot += foot.children.len(),
+                _ => {}
+            }
+        }
+        Some(projection)
     }
 
     /// The ranges are in file order even when the projection reorders columns.
@@ -89,6 +76,15 @@ impl Projection {
                 fields.push(start..offset + line.len());
                 records.push(std::mem::take(&mut fields));
             }
+        }
+        // The record reader drops one trailing empty line before assigning
+        // footer rows. An empty quoted field still has source bytes.
+        if records.len() > 1
+            && records
+                .last()
+                .is_some_and(|row| matches!(row.as_slice(), [field] if field.is_empty()))
+        {
+            records.pop();
         }
         let names = self.named_columns(text, records.first().map(Vec::as_slice));
         let body_end = records.len().saturating_sub(self.foot);
@@ -126,21 +122,20 @@ impl Projection {
         let (Columns::Names(names), Some(header)) = (&self.columns, header) else {
             return HashSet::new();
         };
+        let Some((first, last)) = header.first().zip(header.last()) else {
+            return HashSet::new();
+        };
+        let Some(raw) = text.get(first.start..last.end) else {
+            return HashSet::new();
+        };
         let wanted: HashSet<_> = names.iter().map(String::as_str).collect();
-        header
-            .iter()
+        crate::tree::delimited_records(&raw.replace("\r\n", "\n"), self.sep)
+            .into_iter()
+            .next()
+            .unwrap_or_default()
+            .into_iter()
             .enumerate()
-            .filter_map(|(index, range)| {
-                let raw = text.get(range.clone())?;
-                let name = raw
-                    .strip_prefix('"')
-                    .and_then(|v| v.strip_suffix('"'))
-                    .map_or_else(
-                        || raw.to_owned(),
-                        |v| v.replace("\"\"", "\"").replace("\r\n", "\n"),
-                    );
-                wanted.contains(name.as_str()).then_some(index)
-            })
+            .filter_map(|(index, name)| wanted.contains(name.as_str()).then_some(index))
             .collect()
     }
 }

@@ -666,3 +666,28 @@ fn section_inside_a_claim_keeps_the_selected_paragraph_path() {
         .expect("hint");
     assert_eq!(entry.path.as_deref(), Some("/children/0/children/1"));
 }
+
+#[test]
+fn keep_table_controls_in_footer_and_projected_quoted_header_column() {
+    for (source, text) in [
+        (
+            "{table footer-rows=1}\n{{ a @code:csv @rows:2-2 }}",
+            "head\na\nz\u{202e}x\n\n",
+        ),
+        (
+            "{table}\n{{ a @code:csv @cols:\"name \" }}",
+            "\"name\" ,age\nz\u{202e}x,2",
+        ),
+    ] {
+        let report = lint_claim(source, StandardExtension::Wiki, Some(text));
+        let diagnostic = report
+            .diagnostics
+            .iter()
+            .find(|e| e.code.as_str() == "bidi-control-in-source")
+            .expect("selected control");
+        assert_eq!(
+            diagnostic.range.expect("control").start_offset,
+            text.find('\u{202e}').expect("control offset")
+        );
+    }
+}

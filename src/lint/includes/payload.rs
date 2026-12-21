@@ -11,10 +11,25 @@ pub(super) enum Payload {
 
 impl Payload {
     pub(super) fn of(node: V<'_>) -> Self {
-        if node.at("options").get("code").is_none() {
+        use crate::ast::{Node, owned::IncludeOptions};
+        use serde::Deserialize;
+        let V::Node(Node::Include(inc)) = node else {
             return Self::Document;
+        };
+        let Some([child]) = inc.children.as_deref() else {
+            return Self::Document;
+        };
+        match child {
+            Node::CodeBlock(_) if inc.options.is_some_and(|opts| opts.get("code").is_some()) => {
+                Self::Literal
+            }
+            Node::Table(table) => inc
+                .options
+                .and_then(|opts| IncludeOptions::deserialize(opts).ok())
+                .and_then(|opts| crate::include::Projection::of(table, opts))
+                .map_or(Self::Document, Self::Table),
+            _ => Self::Document,
         }
-        crate::include::Projection::of(node).map_or(Self::Literal, Self::Table)
     }
 }
 

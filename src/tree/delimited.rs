@@ -20,7 +20,7 @@ pub(super) fn separator(language: Option<&str>, attrs: Option<&Attrs>) -> Option
 }
 
 /// The records of a fence body; the final line ending is not part of a cell (C2-B-181).
-fn records(body: &str, sep: char) -> Vec<Vec<String>> {
+pub(crate) fn records(body: &str, sep: char) -> Vec<Vec<String>> {
     let body = body.strip_suffix('\n').unwrap_or(body);
     if body.is_empty() {
         return Vec::new();
