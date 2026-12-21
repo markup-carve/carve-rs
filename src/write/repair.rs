@@ -74,6 +74,10 @@ pub(super) fn group_node_ids(w: &Writer<'_>, group: Arr<'_>) -> std::rc::Rc<Vec<
 }
 
 impl<'t> SavedGroup<'t> {
+    pub(super) fn has_lost_nodes(&self) -> bool {
+        !self.lost.is_empty()
+    }
+
     pub(super) fn new(w: &Writer<'t>, group: Arr<'_>) -> Self {
         let nothing_saved = w.stand_ins.is_empty()
             && w.sp.escapes.is_empty()

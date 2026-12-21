@@ -253,7 +253,7 @@ impl<'t> StageB<'_, 't, '_> {
         if self.round.equal {
             // A lost wrapper still gets the reported-openers spelling (CC-8382).
             // Preserve the bulk repair if that spelling loses more content.
-            if !self.w.sp.lost.is_empty() {
+            if original.has_lost_nodes() {
                 self.try_reported(&verified, choices, original, losses);
             }
             return;

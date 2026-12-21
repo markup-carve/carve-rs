@@ -101,3 +101,19 @@ fn nested_highlight_keeps_only_the_reported_escape_cc_8382() -> Result<(), Error
         &["/children/0/children/0"],
     )
 }
+
+#[test]
+fn an_earlier_wrapper_does_not_change_the_next_paragraph() -> Result<(), Error> {
+    let first = r#"{"type":"paragraph","children":[{"type":"small_caps","children":[{"type":"text","value":"word"}]}]},"#;
+    let second = r#"{"type":"paragraph","children":[{"type":"text","value":"x /a/ /b"}]}"#;
+    let write = |prefix: &str| -> Result<String, Error> {
+        let wire =
+            format!(r#"{{"type":"document","astVersion":"3.0","children":[{prefix}{second}]}}"#);
+        let tree = decode_tree(&wire, &TreeReadOptions::default())?;
+        Ok(Carve::new()
+            .write_with_diagnostics(&tree, &WriteOptions::default())?
+            .source)
+    };
+    assert_eq!(write(first)?, format!("word\n\n{}", write("")?));
+    Ok(())
+}
