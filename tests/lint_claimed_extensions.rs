@@ -170,3 +170,15 @@ fn template_runs_share_their_authored_paragraph_across_copies() {
     let report = carve::api::json::call(&request);
     assert!(report.contains(r#""diagnostics":[]"#), "{report}");
 }
+
+#[test]
+fn a_duplicate_id_keeps_its_owner_in_the_index_term() {
+    let report = carve::api::json::call(
+        r#"{"call":"renderWithDiagnostics","source":"{#i}\nx\n\n:index[[red]{#i}]","options":{"extensions":["carve.index"],"renderers":{"carve.index":"standard"}}}"#,
+    );
+    assert!(report.contains("duplicate-id"), "{report}");
+    assert!(
+        report.contains("/children/1/children/0/slots/term/0"),
+        "{report}"
+    );
+}

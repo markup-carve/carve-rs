@@ -106,6 +106,7 @@ pub(crate) enum Slot {
     Panels,
     Value,
     Text,
+    Term,
     Title,
     Caption,
 }
@@ -121,6 +122,7 @@ impl Slot {
             Self::Panels => "panels",
             Self::Value => "value",
             Self::Text => "text",
+            Self::Term => "term",
             Self::Title => "title",
             Self::Caption => "caption",
         }
@@ -250,7 +252,7 @@ trait Branch: Sized {
 
     fn child(&self, at: usize) -> Option<(Field, usize, &Self)> {
         let slots: &[Slot] = match self.form() {
-            Some(ExtensionForm::Inline) => &[Slot::Value, Slot::Text],
+            Some(ExtensionForm::Inline) => &[Slot::Value, Slot::Text, Slot::Term],
             Some(ExtensionForm::Div) => &Slot::BLOCK,
             _ => &[],
         };
