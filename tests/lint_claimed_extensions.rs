@@ -223,3 +223,38 @@ fn inspect_resolved_and_nested_link_labels() {
         assert!(!report.contains("unresolved-reference-link"), "{report}");
     }
 }
+
+#[test]
+fn closing_brackets_in_comments_do_not_end_a_link_label() {
+    let report = carve::api::json::call(
+        r#"{"call":"lint","source":"[{%]%}here](x)","options":{"headingIds":"lower","rules":{"non-descriptive-link-text":"on"}}}"#,
+    );
+    assert!(report.contains("non-descriptive-link-text"), "{report}");
+}
+
+#[test]
+fn retained_include_references_can_fall_back_to_document_headings() {
+    use carve::include::{Includes, Request};
+    for (text, missing) in [
+        ("[x][k]", false),
+        (":index[[x][k]]", false),
+        ("![x][k]", true),
+        ("[x][missing]", true),
+    ] {
+        let resolver = std::sync::Arc::new(move |_: &Request<'_>| {
+            Ok(carve::api::IncludeAnswer::new(
+                text.as_bytes().to_vec(),
+                "a".to_string(),
+            ))
+        });
+        let report = carve::api::json::call_with_includes(
+            r#"{"call":"lint","source":"= k\n\n:::details\n{{ a }}\n:::","options":{"extensions":["carve.details","carve.indexTerm"]}}"#,
+            Includes::new(resolver),
+        );
+        assert_eq!(
+            report.contains("unresolved-reference-link"),
+            missing,
+            "{report}"
+        );
+    }
+}

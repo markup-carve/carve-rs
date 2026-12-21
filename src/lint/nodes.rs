@@ -124,12 +124,9 @@ pub(super) fn needs_hand_node(kind: &str, raw: &str) -> bool {
         "strike" => raw.contains("~>"),
         "link" => {
             // Both hand-only link labels, "here" and "read more", contain an r.
-            // An inner span can close before the rest of the label.
-            let label = raw.split(']').next().unwrap_or("");
-            label
-                .strip_prefix('[')
-                .unwrap_or(label)
-                .contains(['[', 'r', 'R'])
+            // A comment or span can contain a closing bracket. Only
+            // reject the candidate if the entire range lacks the letter.
+            raw.bytes().any(|byte| matches!(byte, b'r' | b'R'))
         }
         _ if braced::LEAVES.contains(&kind) => braced::may_hold_opener(raw),
         "document" | "frontmatter" | "list" | "list_item" | "table" | "table_head"

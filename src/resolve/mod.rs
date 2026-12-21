@@ -528,7 +528,7 @@ fn lookups<'a>(
             if needs.headings {
                 let i = heading_ids.len();
                 heading_by_text
-                    .entry(nfc(&fold_label(&plain::text_of(h.children))))
+                    .entry(heading_label(h.children))
                     .or_insert(i);
                 heading_ids.push(*id);
             }
@@ -705,6 +705,11 @@ pub(crate) fn heading_key_plain(key: &str, arena: &Arena) -> String {
         join: crate::inline::Join::Line,
     }];
     let nodes = crate::inline::parse(&env, &pieces, &mut crate::inline::Scratch::default());
+    heading_label(nodes)
+}
+
+/// Fold a heading and a reference key by the same C2-I-084 rules.
+pub(crate) fn heading_label(nodes: &[Node<'_>]) -> String {
     nfc(&fold_label(&plain::text_of(nodes)))
 }
 

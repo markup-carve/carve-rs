@@ -198,12 +198,12 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
         let value = entry.value;
         let kind = value.ty().as_str();
         let own = self.record(entry, kind);
-        // Writer lint uses only the range of a text leaf. Its scalar
-        // value and position fields cannot contribute child ranges.
-        if entry.rules.is_none() && kind == Some("text") {
+        let parents = entry.rules.map(|rules| self.item(entry, kind, rules));
+        // A text leaf has its range and rules now. Neither its attributes
+        // nor its position can contain a descendant node.
+        if kind == Some("text") {
             return;
         }
-        let parents = entry.rules.map(|rules| self.item(entry, kind, rules));
         value.each(&mut |key, child| {
             if !child.is_container() {
                 return;
@@ -395,6 +395,9 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
                 path_node: entry.path,
                 parents: rules.parents,
             });
+        }
+        if kind == "text" {
+            return rules.parents;
         }
         Some(
             &*self.arena.alloc(nodes::Parent {

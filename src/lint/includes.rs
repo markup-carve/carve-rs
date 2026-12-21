@@ -12,6 +12,8 @@ fn field<'a>(value: &'a Value, path: &str) -> &'a Value {
     value.pointer(path).unwrap_or(&Value::Null)
 }
 
+mod heading_labels;
+use heading_labels::HeadingLabels;
 mod payload;
 use payload::Payload;
 
@@ -242,6 +244,7 @@ struct Lookup {
     note: bool,
     key: String,
     place: (String, usize),
+    heading: bool,
 }
 
 /// The walk state of [`References::of`].
@@ -293,6 +296,7 @@ impl Walk {
                 scope,
                 note: ty == "footnote_ref",
                 key: key.to_string(),
+                heading: HeadingLabels::eligible(node),
                 place,
             });
         } else {
@@ -387,17 +391,18 @@ impl References {
             }
             None
         };
-        for Lookup {
-            scope,
-            key,
-            note,
-            place,
-        } in lookups
-        {
-            if reaches(scope, note, &key).is_some() {
-                this.resolved.insert(place);
+        let headings = std::cell::OnceCell::new();
+        for lookup in lookups {
+            let defined = reaches(lookup.scope, lookup.note, &lookup.key).is_some();
+            let matches = defined
+                || lookup.heading
+                    && headings
+                        .get_or_init(|| HeadingLabels::of(tree))
+                        .contains(&lookup.key);
+            if matches {
+                this.resolved.insert(lookup.place);
             } else {
-                this.unresolved.insert(place);
+                this.unresolved.insert(lookup.place);
             }
         }
         for ranges in this.definitions.values_mut() {
