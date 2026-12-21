@@ -269,6 +269,7 @@ fn format_arena(
     let (claims, changed) = host.claim_arena(&mut doc, &arena, &text)?;
     if changed {
         let _ = crate::resolve_tree_unflattened(&mut doc, parse_opts, &arena);
+        crate::parse_paths::IncludePaths::remap(doc.children, &mut found);
     }
     let doc = crate::view::V::Doc(arena.alloc(doc));
     let src = (!opts.normalize).then_some(text.as_ref());

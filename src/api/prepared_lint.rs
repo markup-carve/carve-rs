@@ -158,6 +158,7 @@ fn kept_parse(input: Input<'_>, opts: &RenderOptions, kept: crate::Kept) -> Pars
     )
     .with_positions(opts.positions);
     let (mut diagnostics, suppressed_diagnostics) = record::cap_includes(&kept.diagnostics);
+    diagnostics.extend(kept.claims);
     input.remap(&mut diagnostics);
     ParseResult {
         tree,

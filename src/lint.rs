@@ -388,6 +388,7 @@ fn resolved_reference(value: &V<'_>) -> Option<(u32, u32)> {
     match node {
         Node::Link(link) if link.href.is_some() => {}
         Node::Image(image) if image.src.is_some() => {}
+        Node::Xref(xref) if xref.href.is_some() => {}
         Node::FootnoteRef(note) if note.number.is_some() => {}
         _ => return None,
     }
@@ -407,7 +408,7 @@ fn prefer_slot_paths(out: &mut Vec<Diagnostic>, values: &[V<'_>], ranges: &[Rang
     out.retain(|entry| {
         let Some(pos) = entry.pos else { return true };
         let span = (pos.start_offset, pos.end_offset);
-        if matches!(entry.code, "unresolved-reference-link" | "unresolved-footnote")
+        if matches!(entry.code, "unresolved-reference-link" | "unresolved-footnote" | "broken-crossref")
             && resolved.contains(&span)
         {
             return false;

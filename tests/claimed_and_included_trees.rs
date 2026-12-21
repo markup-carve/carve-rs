@@ -389,3 +389,39 @@ fn prepared_byte_input_retains_the_claimed_tree() {
     let report = prepare_lint(bytes.as_slice(), &opts).expect("prepared lint");
     assert!(block(report.document()).slot("body").is_some());
 }
+
+#[test]
+fn distinguish_claimed_captions_and_filtered_comments() {
+    for (ext, source, code, path) in [
+        (
+            StandardExtension::ListTable,
+            "{#i}\nx\n\n:::list-table \"[a]{#i}\"\n- - cell\n:::",
+            "duplicate-id",
+            "/children/1/slots/caption/0",
+        ),
+        (
+            StandardExtension::CodeGroup,
+            "::: code-group\n```js\n```\n%%%\nhey",
+            "unclosed-comment-fence",
+            "/children/0/fallback/1",
+        ),
+    ] {
+        let report = lint_claim(source, ext, None);
+        let entry = report
+            .diagnostics
+            .iter()
+            .find(|d| d.code.as_str() == code)
+            .expect("finding");
+        assert_eq!(entry.path.as_deref(), Some(path));
+    }
+}
+
+#[test]
+fn a_resolved_cross_reference_is_not_broken_in_its_inactive_copy() {
+    let report = lint_claim(
+        "# a\n\n:::details\n</#a>\n:::",
+        StandardExtension::Details,
+        None,
+    );
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+}

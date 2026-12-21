@@ -10,6 +10,7 @@ use crate::{ast, diagnostic, owned_str, resolve, tree_number, view};
 /// (carve-rs#5497).
 #[derive(Debug)]
 pub(crate) struct Kept {
+    pub(crate) claims: Vec<crate::api::Entry>,
     pub(crate) json: Option<String>,
     pub(crate) document: ast::owned::Document,
     pub(crate) sources: std::collections::HashMap<String, String>,
@@ -31,6 +32,7 @@ impl Kept {
         // Without an expanded include there is no file to stamp.
         if files.is_none() {
             return Some(Self {
+                claims: Vec::new(),
                 json: None,
                 document: doc.owned_with(&owned_str::Texts::of(input)),
                 sources,
@@ -46,6 +48,7 @@ impl Kept {
         // resolved structure for rendering.
         let document = crate::ast::owned::from_value(v).ok()?;
         Some(Self {
+            claims: Vec::new(),
             json: Some(json),
             document,
             sources,
@@ -74,12 +77,14 @@ impl<'k> Keep<'k> {
         doc: &mut ast::Document<'_>,
         files: Option<&resolve::files::Files<'_>>,
         diagnostics: &[diagnostic::Diagnostic],
+        claims: Vec<crate::api::Entry>,
     ) {
         let stages = doc.stages;
         if self.expanded {
             doc.stages = Some(&resolve::STAGES_EXPANDED);
         }
         *self.kept = Kept::of(input, doc, files, diagnostics.to_vec());
+        if let Some(kept) = self.kept { kept.claims = claims; }
         doc.stages = stages;
     }
 }
@@ -111,9 +116,10 @@ pub(crate) fn with_lint_tree_keeping<R>(
     let prepared = prepare(input, tree_opts, &arena, &mut diagnostics);
     let result = match prepared {
         Ok((mut doc, _, files)) => {
-            doc = claim_lint(input, opts, extensions, &doc, files.as_ref(), &arena, &mut diagnostics).unwrap_or(doc);
+            let mut claims = Vec::new();
+            doc = claim_lint(input, opts, extensions, &doc, files.as_ref(), &arena, (&mut diagnostics, &mut claims)).unwrap_or(doc);
             if same && let Some(keep) = keep.as_mut() {
-                keep.store(input, &mut doc, files.as_ref(), &diagnostics);
+                keep.store(input, &mut doc, files.as_ref(), &diagnostics, claims);
             }
             match files {
                 None => f(Some(view::V::Doc(arena.alloc(doc))), &arena),
@@ -135,12 +141,12 @@ fn claim_lint<'a>(
     doc: &ast::Document<'a>,
     files: Option<&resolve::files::Files<'_>>,
     arena: &'a Arena,
-    diagnostics: &mut [diagnostic::Diagnostic],
+    (diagnostics, claims): (&mut [diagnostic::Diagnostic], &mut Vec<crate::api::Entry>),
 ) -> Option<ast::Document<'a>> {
     if extensions.is_empty() {
         return None;
     }
-    let claimed = crate::api::Carve::claim_lint_tree(input, opts, extensions, doc, files, arena).ok()??;
+    let claimed = crate::api::Carve::claim_lint_tree(input, opts, extensions, doc, files, arena, claims).ok()??;
     crate::parse_paths::IncludePaths::remap(claimed.children, diagnostics);
     Some(claimed)
 }
@@ -158,9 +164,10 @@ fn parse_diagnostics_keeping(
     let arena = Arena::for_input(input);
     let mut diagnostics = Vec::new();
     if let Ok((mut doc, _, files)) = prepare(input, opts, &arena, &mut diagnostics) {
-        doc = claim_lint(input, opts, extensions, &doc, files.as_ref(), &arena, &mut diagnostics).unwrap_or(doc);
+        let mut claims = Vec::new();
+        doc = claim_lint(input, opts, extensions, &doc, files.as_ref(), &arena, (&mut diagnostics, &mut claims)).unwrap_or(doc);
         if let Some(mut keep) = keep {
-            keep.store(input, &mut doc, files.as_ref(), &diagnostics);
+            keep.store(input, &mut doc, files.as_ref(), &diagnostics, claims);
         }
     }
     diagnostics
@@ -188,9 +195,10 @@ pub(crate) fn with_expanded_tree_keeping<R>(
     let mut diagnostics = Vec::new();
     let result = match prepare(input, opts, &arena, &mut diagnostics) {
         Ok((mut doc, _, files)) => {
-            doc = claim_lint(input, opts, extensions, &doc, files.as_ref(), &arena, &mut diagnostics).unwrap_or(doc);
+            let mut claims = Vec::new();
+            doc = claim_lint(input, opts, extensions, &doc, files.as_ref(), &arena, (&mut diagnostics, &mut claims)).unwrap_or(doc);
             if let Some(mut keep) = keep {
-                keep.store(input, &mut doc, files.as_ref(), &diagnostics);
+                keep.store(input, &mut doc, files.as_ref(), &diagnostics, claims);
             }
             f(Some(view::V::Doc(arena.alloc(doc))))
         }

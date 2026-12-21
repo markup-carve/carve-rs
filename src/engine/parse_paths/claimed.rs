@@ -87,6 +87,7 @@ fn remap_owner<N: Branch>(nodes: &[N], path: &mut String) {
     let mut rest = path.as_str();
     let mut parent: Option<&N> = None;
     let mut mapped = String::new();
+    let mut fallback = None;
     while let Some(tail) = rest.strip_prefix("/children/") {
         let key = tail.split('/').next().unwrap_or_default();
         let Ok(at) = key.parse::<usize>() else { break };
@@ -94,49 +95,77 @@ fn remap_owner<N: Branch>(nodes: &[N], path: &mut String) {
             None => nodes.get(at).map(|node| ("children", at, node)),
             Some(node) => node.child(at),
         };
-        let Some((field, index, node)) = next else { break };
+        let Some((field, index, node)) = next else {
+            if let Some((length, index, suffix)) = fallback {
+                mapped.truncate(length);
+                let _ = write!(mapped, "/fallback/{index}{suffix}");
+                rest = "";
+            }
+            break;
+        };
+        if let Some(current) = parent && let Some(offset) = current.body_offset() {
+            fallback = Some((mapped.len(), offset + at, &tail[key.len()..]));
+        }
         let _ = write!(mapped, "/{field}/{index}");
         rest = &tail[key.len()..];
         parent = Some(node);
     }
-    if let Some(node) = parent {
-        mapped.push_str(node.prefix(rest));
-    }
-    mapped.push_str(rest);
+    append_tail(parent, rest, &mut mapped);
     *path = mapped;
 }
 
+fn append_tail<N: Branch>(parent: Option<&N>, mut rest: &str, mapped: &mut String) {
+    if let Some(node) = parent {
+        if let Some(title) = rest.strip_prefix("/title/") && node.slot("caption").is_some() {
+            mapped.push_str("/slots/caption/");
+            rest = title;
+        } else if rest.starts_with("/title/") && node.slot("title").is_some() {
+            mapped.push_str("/slots");
+        } else if (rest.starts_with("/caption") || rest.starts_with("/title/")) && node.fenced() {
+            mapped.push_str("/fallback/0");
+        }
+    }
+    mapped.push_str(rest);
+}
+
 trait Branch: Sized {
-    fn prefix(&self, tail: &str) -> &'static str;
+    fn slot(&self, name: &str) -> Option<&[Self]>;
+    fn fenced(&self) -> bool;
+    fn body_offset(&self) -> Option<usize>;
     fn child(&self, at: usize) -> Option<(&'static str, usize, &Self)>;
     fn site(&self) -> Option<Range<usize>>;
     fn descend(&self, paths: &mut IncludePaths, depth: usize);
 }
 
 impl Branch for Node<'_> {
-    fn prefix(&self, tail: &str) -> &'static str {
-        let Self::BlockExtension(ext) = self else { return "" };
-        if tail.starts_with("/title/") && crate::ast::extension::slot(ext.slots.as_deref().unwrap_or_default(), "title").is_some() {
-            return "/slots";
-        }
-        if (tail.starts_with("/caption") || tail.starts_with("/title/"))
-            && matches!(ext.fallback.first(), Some(Self::CodeBlock(_))) {
-            return "/fallback/0";
-        }
-        ""
+    fn slot(&self, name: &str) -> Option<&[Self]> {
+        let Self::BlockExtension(ext) = self else { return None };
+        crate::ast::extension::slot(ext.slots.as_deref()?, name)
+    }
+
+    fn body_offset(&self) -> Option<usize> {
+        let Self::BlockExtension(ext) = self else { return None };
+        ext.fallback.len().checked_sub(self.slot("body")?.len())
+    }
+
+    fn fenced(&self) -> bool {
+        matches!(self, Self::BlockExtension(ext) if matches!(ext.fallback.first(), Some(Self::CodeBlock(_))))
     }
 
     fn child(&self, at: usize) -> Option<(&'static str, usize, &Self)> {
         if let Self::BlockExtension(ext) = self {
-            let slot = |name| crate::ast::extension::slot(ext.slots.as_deref()?, name);
             for (name, field) in [("body", "slots/body"), ("tabs", "slots/tabs"), ("rows", "slots/rows")] {
-                if let Some(nodes) = slot(name) {
+                if let Some(nodes) = self.slot(name) {
                     return Some((field, at, nodes.get(at)?));
                 }
             }
-            if let Some(panels) = slot("panels") {
+            if let Some(panels) = self.slot("panels") {
                 let body = &*ext.fallback;
-                let index = body.get(..at)?.iter().filter(|n| !matches!(n, Self::Comment(_))).count();
+                if let Some(comment @ Self::Comment(_)) = body.get(at) {
+                    return Some(("fallback", at, comment));
+                }
+                let start = |n: &Self| n.pos().map(|pos| pos.start());
+                let index = panels.binary_search_by_key(&start(body.get(at)?), start).ok()?;
                 return Some(("slots/panels", index, panels.get(index)?));
             }
         }
@@ -163,29 +192,34 @@ impl Branch for Node<'_> {
 }
 
 impl Branch for owned::Node {
-    fn prefix(&self, tail: &str) -> &'static str {
-        let Self::BlockExtension(ext) = self else { return "" };
-        if tail.starts_with("/title/") && ext.slot("title").is_some() {
-            return "/slots";
-        }
-        if (tail.starts_with("/caption") || tail.starts_with("/title/"))
-            && matches!(ext.fallback.first(), Some(Self::CodeBlock(_))) {
-            return "/fallback/0";
-        }
-        ""
+    fn slot(&self, name: &str) -> Option<&[Self]> {
+        let Self::BlockExtension(ext) = self else { return None };
+        ext.slot(name).map(owned::Children::as_slice)
+    }
+
+    fn body_offset(&self) -> Option<usize> {
+        let Self::BlockExtension(ext) = self else { return None };
+        ext.fallback.len().checked_sub(self.slot("body")?.len())
+    }
+
+    fn fenced(&self) -> bool {
+        matches!(self, Self::BlockExtension(ext) if matches!(ext.fallback.first(), Some(Self::CodeBlock(_))))
     }
 
     fn child(&self, at: usize) -> Option<(&'static str, usize, &Self)> {
         if let Self::BlockExtension(ext) = self {
-            let slot = |name| ext.slot(name).map(owned::Children::as_slice);
             for (name, field) in [("body", "slots/body"), ("tabs", "slots/tabs"), ("rows", "slots/rows")] {
-                if let Some(nodes) = slot(name) {
+                if let Some(nodes) = self.slot(name) {
                     return Some((field, at, nodes.get(at)?));
                 }
             }
-            if let Some(panels) = slot("panels") {
+            if let Some(panels) = self.slot("panels") {
                 let body = ext.fallback.as_slice();
-                let index = body.get(..at)?.iter().filter(|n| !matches!(n, Self::Comment(_))).count();
+                if let Some(comment @ Self::Comment(_)) = body.get(at) {
+                    return Some(("fallback", at, comment));
+                }
+                let start = |n: &Self| n.pos().as_ref().map(|pos| pos.start());
+                let index = panels.binary_search_by_key(&start(body.get(at)?), start).ok()?;
                 return Some(("slots/panels", index, panels.get(index)?));
             }
         }

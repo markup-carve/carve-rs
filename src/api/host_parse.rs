@@ -90,25 +90,20 @@ impl Carve {
         doc: &crate::ast::Document<'a>,
         files: Option<&crate::resolve::files::Files<'_>>,
         arena: &'a crate::Arena,
+        claims: &mut Vec<Entry>,
     ) -> Result<Option<crate::ast::Document<'a>>, Error> {
-        if !doc.children.iter().any(lint_candidate) {
-            return Ok(None);
-        }
         let host = Self::lint_host(extensions)?;
-        if host.claims_nothing() {
+        if host.claims_nothing() || !doc.children.iter().any(|node| lint_candidate(&host, node)) {
             return Ok(None);
         }
-        let mut tree = if let Some(files) = files {
-            let mut stamped = Tree::trusted(crate::stamped_value(doc), None)?;
-            stamped.sources = files
+        let mut tree = Tree::from_owned(doc.owned_in(arena), None)?;
+        if let Some(files) = files {
+            tree.sources = files
                 .sources()
                 .map(|(id, text)| (id.to_owned(), text.to_owned()))
                 .collect();
-            stamped
-        } else {
-            Tree::from_owned(doc.owned_in(arena), None)?
-        };
-        host.claim_parsed(input.into(), opts, &mut tree, &mut Vec::new())?;
+        }
+        host.claim_parsed(input.into(), opts, &mut tree, claims)?;
         Ok(Some(tree.into_document().in_arena(arena)))
     }
 
@@ -411,17 +406,29 @@ fn remap_includes(tree: &Tree, diagnostics: &mut [Entry]) {
 }
 
 /// Only these core forms can be claimed by an extension matcher.
-fn lint_candidate(node: &crate::ast::Node<'_>) -> bool {
+fn lint_candidate(host: &Carve, node: &crate::ast::Node<'_>) -> bool {
     use crate::ast::Node;
-    match node {
-        Node::Div(_) | Node::LeafExtension(_) | Node::InlineExtension(_) | Node::CodeBlock(_) => {
-            true
+    use extensions::Form;
+    let matches = match node {
+        Node::Div(_) => host.standard.tabs || host.matchers.has_form(Form::Div),
+        Node::LeafExtension(_) => host.matchers.has_form(Form::Leaf),
+        Node::InlineExtension(_) => {
+            host.matchers.has_form(Form::Inline) || !host.standard.inline_matchers().is_empty()
         }
-        Node::Text(_) => false,
-        _ => {
-            let mut found = false;
-            node.for_each_child(&mut |child| found = found || lint_candidate(child));
-            found
+        Node::CodeBlock(_) => {
+            host.matchers.has_form(Form::Fence) || !host.standard.fence_matchers().is_empty()
         }
+        _ => false,
+    };
+    matches || lint_descendants(host, node)
+}
+
+fn lint_descendants(host: &Carve, node: &crate::ast::Node<'_>) -> bool {
+    use crate::ast::Node;
+    if matches!(node, Node::Text(_)) {
+        return false;
     }
+    let mut found = false;
+    node.for_each_child(&mut |child| found = found || lint_candidate(host, child));
+    found
 }
