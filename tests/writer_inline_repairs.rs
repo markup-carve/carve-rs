@@ -124,3 +124,18 @@ fn retire_rejected_forms_before_the_bulk_attempt() {
         "{report}"
     );
 }
+#[test]
+fn retain_direct_repairs_in_the_accepted_pair_form() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"^\\[][/a\\/{//","options":{}}"####,
+    );
+    assert!(
+        report.contains(r####""source":"^\\[]\\[{/a/\\{//}\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}

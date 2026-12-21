@@ -148,8 +148,11 @@ impl<'t> StageB<'_, 't, '_> {
         if !self.may_parse() {
             return None;
         }
-        let formed = self.compare();
+        let mut formed = self.compare();
         if self.round.equal || !formed.constructs.is_empty() || !formed.forms.is_empty() {
+            // The form is now part of the bare spelling. A literal brace in
+            // that pair which reads into its delimiter is a direct repair.
+            brackets::confirm_form_repairs(&mut formed, &bare.forms);
             return Some(formed);
         }
         // A form rejected by the bare comparison is not a request for the

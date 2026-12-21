@@ -293,3 +293,13 @@ pub(super) fn capped(group: Arr<'_>) -> Vec<(N<'_>, usize)> {
     }
     out
 }
+
+pub(super) fn confirm_form_repairs(check: &mut Check<'_>, forms: &[N<'_>]) {
+    let mut contents = HashSet::new();
+    for &form in forms {
+        contents.extend(children(form).iter().filter(|n| kind(*n) == NodeKind::Text).map(id));
+    }
+    check.trials.retain(|(n, at)| {
+        !contents.contains(&id(*n)) || text(*n).as_bytes().get(*at) != Some(&byte::LBRACE)
+    });
+}
