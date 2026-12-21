@@ -365,3 +365,21 @@ fn extension_losses_repair_the_written_fallback() {
     let doc = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"_"},{"type":"inline_extension","name":"org.x.box","version":"1","children":[],"fallback":[{"type":"text","value":"x_ <b>"}]}]}],"extensions":[{"name":"org.x.box","version":"1","required":false,"slots":[]}]}"#;
     assert_eq!(write_tree(doc), "\\_x_ \\<b>\n");
 }
+
+#[test]
+fn surviving_double_closers_can_reject_the_next_tag_round() {
+    check(
+        r#"<a><b><c> ~~x~~. ~~x {k=".~~."} ~~x~~. ~~x~~"#,
+        "\\<a>\\<b><c> \\~\\~x\\~\\~. \\~\\~x {k=\".~~.\"} \\~\\~x\\~\\~. \\~\\~x~~\n",
+    );
+}
+
+#[test]
+fn nested_attribute_protection_keeps_independent_tag_rounds_batched() {
+    for n in [20, 128, 1024] {
+        let input = format!("p {}\n", "{k=<b>{q=<x:y>}".repeat(n));
+        check(&input, &input.replace('<', "\\<"));
+    }
+    let input = format!("p {}end\n", "{k=<b>{q=<x:y>} ".repeat(20));
+    check(&input, &input.replace('<', "\\<"));
+}

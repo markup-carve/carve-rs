@@ -79,19 +79,29 @@ fn check<'t>(
             found.extend(run.marks(start - shift, width));
             if run.batch && !dynamic {
                 let closer = run.marks(end - shift - width, width).next();
-                for (i, at) in
-                    crate::pair_marks::shared_openers(source, rule, start, end).enumerate()
-                {
+                let mut last = Round(1);
+                for at in crate::pair_marks::shared_openers(source, rule, start, end) {
+                    last.0 += 1;
                     let places = run
                         .places
                         .get(at - shift..at - shift + width)
                         .unwrap_or_default();
                     run.later
                         .extend(places.iter().flatten().map(|&place| Scheduled {
-                            round: Round(i + 2),
+                            round: last,
                             place,
                             closer,
                         }));
+                }
+                // Loose doubled marks can pair with surviving closers.
+                // Re-read from that transition, preserving overlap and
+                // inner-mark exclusions of the ordinary scanner.
+                if width > 1
+                    && source
+                        .get(end..)
+                        .is_some_and(|tail| tail.contains(rule.mark()))
+                {
+                    run.rescan = Some(run.rescan.map_or(last, |old| old.min(last)));
                 }
             }
         }
@@ -132,6 +142,7 @@ struct Run<'t> {
     inline_sources: std::collections::VecDeque<InlineSpelling>,
     batch: bool,
     later: Vec<Scheduled<'t>>,
+    rescan: Option<Round>,
     singles: Vec<SingleRun<'t>>,
     source: Vec<u8>,
     places: Vec<Place<'t>>,
@@ -409,6 +420,7 @@ pub(super) fn asked<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> Vec<(N<'t>, usize
 pub(super) struct Requests<'t> {
     pub asked: Vec<(N<'t>, TextOffset)>,
     pub later: Vec<Scheduled<'t>>,
+    pub rescan: Option<Round>,
     pub(super) singles: Vec<SingleRun<'t>>,
     pub possible: bool,
     pub lost_wrapper: bool,
@@ -433,6 +445,7 @@ pub(super) fn requests<'t>(w: &mut Writer<'t>, group: Arr<'t>, batch: bool) -> R
     Requests {
         asked: found,
         later: run.later,
+        rescan: run.rescan,
         singles: run.singles,
         possible: run.possible,
         lost_wrapper: run.lost_wrapper,

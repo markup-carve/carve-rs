@@ -343,6 +343,9 @@ fn requests<'t>(
     } else if !requests.singles.is_empty() {
         requests.schedule_singles(&crate::hash::AddrMap::default());
     }
+    if let Some(last) = requests.rescan {
+        requests.later.retain(|item| item.round <= last);
+    }
     requests.keep_openers();
     requests
 }
@@ -384,15 +387,16 @@ impl<'t> pairs::Requests<'t> {
         }
         let mut limit = Round(usize::MAX);
         for (start, attribute) in crate::lint::data_rules::writer::attributes(source, writable) {
-            let last_link = attribute
-                .match_indices('<')
-                .filter_map(|(i, _)| {
-                    let round = offsets.get(&SourceOffset(start + i))?;
-                    crate::inline::angle(attribute, i).map(|_| *round)
-                })
-                .max();
-            let Some(link) = last_link else { continue };
-            let first = (start..start + attribute.len())
+            let mut links = attribute.match_indices('<').filter_map(|(i, _)| {
+                let round = offsets.get(&SourceOffset(start + i))?;
+                crate::inline::angle(attribute, i).map(|_| (i, *round))
+            });
+            let Some((at, round)) = links.next() else {
+                continue;
+            };
+            let link = links.fold(round, |last, (_, next)| last.max(next));
+            let from = crate::lint::data_rules::writer::protecting_start(attribute, at);
+            let first = (start + from..start + attribute.len())
                 .filter_map(|i| {
                     let at = SourceOffset(i);
                     offsets.get(&at).into_iter().chain(pairs.get(&at)).min()

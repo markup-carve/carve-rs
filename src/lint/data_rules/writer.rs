@@ -195,6 +195,21 @@ pub(crate) fn attributes<'a>(
     })
 }
 
+/// A valid suffix block continues to protect the same links after
+/// an escape to its left invalidates the enclosing unquoted value.
+pub(crate) fn protecting_start(attribute: &str, first_link: usize) -> usize {
+    let Some(at) = attribute.get(..first_link).and_then(|prefix| prefix.rfind('{')) else {
+        return 0;
+    };
+    if at != 0
+        && !crate::pair_marks::escaped(attribute, at)
+        && crate::lint::data_attrs::block_extent(attribute, at, attribute.len()) == Some(attribute.len())
+    {
+        return at;
+    }
+    0
+}
+
 // A masked tag can supply the closing angle of an unfinished tag to
 // its left. Only the segment since the preceding angle needs testing.
 // Stand in for the masked suffix with a non-angle byte and its closer.
