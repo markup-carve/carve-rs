@@ -31,3 +31,19 @@ fn fallback_fence_uses_core_figure_attributes() {
     );
     assert!(output.contains(r##""html":"<figure alt=\"\">\n  <pre><code class=\"language-img\"></code></pre>\n  <figcaption>x</figcaption>\n</figure>""##), "{output}");
 }
+
+#[test]
+fn either_spoiler_name_registers_the_inline_matcher() {
+    let output = call(
+        r##"{"call":"render","source":":spoiler[]","options":{"extensions":["carve.spoilerBlock"]}}"##,
+    );
+    assert!(output.contains(r##""html":"<p></p>""##), "{output}");
+}
+
+#[test]
+fn either_spoiler_name_registers_the_block_matcher() {
+    let output = call(
+        r##"{"call":"render","source":"::: spoiler\nx\n:::","options":{"extensions":["carve.spoiler"]}}"##,
+    );
+    assert!(output.contains(r##""html":"<p>x</p>""##), "{output}");
+}
