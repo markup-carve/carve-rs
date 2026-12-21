@@ -759,6 +759,19 @@ fn keep_the_document_note_number_in_a_rendered_slot() {
 }
 
 #[test]
+fn keep_included_definitions_local_to_their_file_in_a_rendered_slot() {
+    let report = with_file(
+        r#"{"call":"renderWithDiagnostics","source":"::: details\noutside[k][k]\n\n{{ a }}\n:::\n\n[k]: /outside","options":{"extensions":["carve.details"],"renderers":{"carve.details":"standard"}}}"#,
+        "inside[k][k]\n\n[k]: /inside",
+    );
+    assert!(
+        report.contains(r#"outside<a href=\"/outside\""#),
+        "{report}"
+    );
+    assert!(report.contains(r#"inside<a href=\"/inside\""#), "{report}");
+}
+
+#[test]
 fn synthetic_fallback_title_diagnostics_name_the_surviving_div() {
     let report = lint_claim(
         "{{ a #K }}",

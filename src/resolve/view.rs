@@ -114,6 +114,14 @@ pub(crate) fn rendered_slots<'r, 'a>(n: &'r Node<'a>) -> &'r [ExtensionSlot<'a>]
     if slots.is_empty() || !rendered(n) {
         return &[];
     }
+    // These standard containers hand their title and body back to the
+    // core as content (C2-X-083). Each nested extension therefore chooses
+    // its own view. In contrast, the tabs renderer reads each tab's slots.
+    if matches!(n, Node::BlockExtension(ext) if matches!(ext.name,
+        "carve.details" | "carve.spoilerBlock" | "carve.tab"))
+    {
+        return slots;
+    }
     SCOPE.with(|scope| {
         if let Some(scope) = scope.borrow().as_ref() {
             let mut held = scope.held.borrow_mut();

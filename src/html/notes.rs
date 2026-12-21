@@ -4,14 +4,13 @@ use super::Renderer;
 use super::attrs::El;
 use super::block::visible;
 use super::esc;
-use super::ext_output::{EnclosingNotes, ExtensionHook, NoteTargets, SharedNotes};
+use super::ext_output::{EnclosingNotes, ExtensionHook, SharedNotes};
 use crate::ast::Node;
 use crate::resolve::order::addr;
 use std::fmt::Write as _;
 
 impl<'r, 'a> Renderer<'r, 'a> {
-    /// Host copies carry the document's allocated mark ids, even when
-    /// their local definitions would number the marks differently.
+    /// Share the document targets with every renderer callback.
     pub(super) fn share_notes<'h>(
         &mut self,
         hook: &'h dyn ExtensionHook,
@@ -19,26 +18,16 @@ impl<'r, 'a> Renderer<'r, 'a> {
         if self.note_ids.is_empty() {
             return None;
         }
-        let notes = self.shared_notes.get_or_insert_with(|| {
-            let numbers = self
-                .mark_ids
-                .iter()
-                .filter_map(|(at, id)| Some((id.clone(), *self.order.number.get(at)?)))
-                .collect();
-            SharedNotes::new(NoteTargets {
-                ids: self.note_ids.clone(),
-                numbers,
-            })
-        });
+        let notes = self
+            .shared_notes
+            .get_or_insert_with(|| self.note_ids.as_slice().into());
         Some(EnclosingNotes::new(hook, notes.clone()))
     }
 
     pub(super) fn inherit_notes(&mut self, notes: SharedNotes) {
-        for (at, id) in &self.mark_ids {
-            if let Some(&number) = notes.numbers.get(id) {
-                self.order.number.insert(*at, number);
-            }
-        }
+        // Each resolved mark carries its document number. A fragment's
+        // order would restart at one, and authored ids need not be unique.
+        self.order.number.clear();
         // C2-H-089, C2-H-093: only the document places the endnotes.
         self.shown.clear();
         self.placing = None;
@@ -47,8 +36,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
     pub(super) fn note_target(&self, index: usize) -> Option<&String> {
         self.shared_notes
-            .as_ref()
-            .map_or(&self.note_ids, |notes| &notes.ids)
+            .as_deref()
+            .unwrap_or(&self.note_ids)
             .get(index)
     }
 

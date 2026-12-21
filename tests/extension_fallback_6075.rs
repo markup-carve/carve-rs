@@ -132,3 +132,29 @@ fn standard_renderers_prefer_the_claimed_language_part() {
         "{output}"
     );
 }
+
+#[test]
+fn nested_fallback_keeps_the_document_note_and_link() {
+    let report = call(
+        r#"{"call":"renderWithDiagnostics","source":":::: details\n::: spoiler\nx[^k] [link][k]\n:::\n::::\n\n[^k]: outer\n\n[k]: /outer","options":{"extensions":["carve.details","carve.spoiler"],"renderers":{"carve.details":"standard"}}}"#,
+    );
+    assert!(
+        report.contains(r##"id=\"fnref1\" href=\"#fn1\""##),
+        "{report}"
+    );
+    assert!(report.contains(r#"href=\"/outer\">link</a>"#), "{report}");
+    assert_eq!(report.matches("doc-endnotes").count(), 1);
+}
+
+#[test]
+fn duplicate_authored_ids_do_not_combine_inline_notes() {
+    let report = call(
+        r#"{"call":"renderWithDiagnostics","source":"::: details\na^[one]{#z} b^[two]{#z}\n:::","options":{"extensions":["carve.details"],"renderers":{"carve.details":"standard"}}}"#,
+    );
+    for number in [1, 2] {
+        let target = format!(r##"id=\"z\" href=\"#fn{number}\""##);
+        assert!(report.contains(&target), "{report}");
+    }
+    assert_eq!(report.matches("doc-endnotes").count(), 1);
+    assert!(report.contains("duplicate-id"));
+}

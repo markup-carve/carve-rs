@@ -635,7 +635,9 @@ impl<'a> Host<'a> {
         // C2-X-034: a renderer is trusted host code, and its HTML is written
         // unchanged, so the nodes it renders need no reader checks either.
         // Only the HTML is kept, so the loss record is not built.
-        let files = crate::resolve_kept(&mut doc, self.opts, &arena);
+        // C2-X-033: the callback received a resolved child list. Resolving
+        // that list as a document changes file visibility and note numbers.
+        let files = crate::include::content_files(&mut doc, self.opts, &arena);
         crate::html::render_body_parts(
             &doc,
             &arena,

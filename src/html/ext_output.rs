@@ -69,12 +69,7 @@ pub(crate) trait ExtensionHook {
     }
 }
 
-pub(crate) type SharedNotes = std::rc::Rc<NoteTargets>;
-
-pub(crate) struct NoteTargets {
-    pub(super) ids: Vec<String>,
-    pub(super) numbers: std::collections::HashMap<String, usize>,
-}
+pub(crate) type SharedNotes = std::rc::Rc<[String]>;
 
 pub(super) struct EnclosingNotes<'a> {
     hook: &'a dyn ExtensionHook,
