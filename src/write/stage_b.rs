@@ -87,6 +87,7 @@ fn repair_group_stage_b<'t>(
         rescue: false,
     };
     StageB {
+        reported: w.sp.losses.len(),
         w,
         doc,
         group,
@@ -106,6 +107,7 @@ struct Choices<'t> {
 }
 
 struct StageB<'w, 't, 'r> {
+    reported: usize,
     w: &'w mut Writer<'t>,
     doc: N<'t>,
     group: Arr<'t>,
@@ -423,7 +425,7 @@ impl<'t> StageB<'_, 't, '_> {
             verified,
             &fallback,
             self.round.last,
-            losses,
+            self.reported,
         );
         self.prune_dollar_escapes();
     }
