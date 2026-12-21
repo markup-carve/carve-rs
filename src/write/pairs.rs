@@ -483,15 +483,11 @@ impl<'t> HighlightRun<'t> {
                 .get(&ProjectedOffset(end - 1))
                 .copied()
                 .unwrap_or(Round(0));
-            // The preceding match can end at a newly exposed closer.
-            // If that reveals a pair with two old endpoints, the former
-            // schedule no longer describes the run beyond the trigger.
-            if closing == Round(0)
-                && !triggers.contains_key(&ProjectedOffset(start))
-                && let Some(&Some((node, local))) = indices.get(&ProjectedOffset(start))
-                && !rounds.contains_key(&(id(node), local))
-            {
-                changes.rescan(triggers.values().copied());
+            // A newly enabled closer changes where the next search starts.
+            // Commit through that angle, then scan the actual remaining run.
+            // Unpaired operators earlier in the run cannot change this boundary.
+            if closing != Round(0) {
+                changes.last = Some(changes.last.map_or(closing, |prior| prior.min(closing)));
                 return;
             }
             let openers = std::iter::once(start).chain(crate::pair_marks::shared_openers(
@@ -515,10 +511,6 @@ struct HighlightChanges<'t> {
 }
 
 impl<'t> HighlightChanges<'t> {
-    fn rescan(&mut self, triggers: impl Iterator<Item = Round>) {
-        self.last = triggers.chain(self.last).min();
-    }
-
     // All these openers share a closer. At each round lint reports
     // the leftmost eligible one, including newly exposed operators.
     // Replace, rather than append to, the old order for this pair.

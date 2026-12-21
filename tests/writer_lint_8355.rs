@@ -301,3 +301,12 @@ fn ambiguous_match_boundaries_use_the_full_prefix() {
     // The >= smart punctuation separates these text runs.
     check("<z> =a.=<a>=a.=x= <b>", "\\<z> \\=a.=\\<a>=a.=x= \\<b>\n");
 }
+
+#[test]
+fn the_triggering_closer_ends_the_batch() {
+    check("<z> =a .=<b> .=a .=<b>", "\\<z> \\=a .=\\<b> .=a .=\\<b>\n");
+    check(
+        &("x=<b> ".repeat(20) + "=a .=<b> .=x a="),
+        &("x=\\<b> ".repeat(20) + "\\=a .\\=\\<b> .\\=x a=\n"),
+    );
+}
