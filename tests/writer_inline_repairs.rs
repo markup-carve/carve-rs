@@ -294,3 +294,22 @@ fn protect_the_first_dash_line_despite_a_later_loss() {
         "{report}"
     );
 }
+
+#[test]
+fn skip_intact_lines_after_a_disappearing_carriage_return() {
+    let report =
+        carve::api::json::call(r####"{"call":"formatWithDiagnostics","source":"\r\r\na\nb"}"####);
+    assert!(
+        report.contains(r####""source":"\r\na\nb\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        1,
+        "{report}"
+    );
+    assert!(
+        report.contains(r#""path":"/children/0/children/0/value""#),
+        "{report}"
+    );
+}

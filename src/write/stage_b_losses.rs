@@ -20,7 +20,11 @@ pub(super) fn report_losses<'t>(
     } else {
         verified
     };
+    let surviving = shifted_values(w, group);
     for (node, field) in &relevant.losses {
+        if surviving.contains(&id(*node)) {
+            continue;
+        }
         if field.is_none() {
             let mut below = Vec::new();
             super::super::node::descendants(*node, &mut below);
@@ -69,4 +73,33 @@ fn report_line_endings(w: &mut Writer<'_>, group: Arr<'_>) {
             }
         }
     }
+}
+
+/// A line consisting only of a lone CR disappears in the read-back.
+/// Compare the remaining plain lines against the written bytes, since
+/// matching by child index then pairs each value with its successor.
+fn shifted_values(w: &Writer<'_>, group: Arr<'_>) -> std::collections::HashSet<usize> {
+    use super::super::node::{children, kind, text};
+    use crate::ast::NodeKind;
+    let mut surviving = std::collections::HashSet::new();
+    if !w.lines.iter().any(|line| line == "\r") || group.len() != 1 {
+        return surviving;
+    }
+    let Some(node) = group.first().filter(|n| kind(*n) == NodeKind::Paragraph) else {
+        return surviving;
+    };
+    let mut line = 0;
+    for child in children(node) {
+        match kind(child) {
+            NodeKind::SoftBreak => line += 1,
+            NodeKind::Text => {
+                let value = text(child);
+                if !value.ends_with('\r') && w.lines.get(line).is_some_and(|s| s == value) {
+                    surviving.insert(id(child));
+                }
+            }
+            _ => return std::collections::HashSet::new(),
+        }
+    }
+    surviving
 }
