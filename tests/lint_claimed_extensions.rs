@@ -162,3 +162,11 @@ fn resolved_reference_evidence_uses_the_authored_slot() {
         "{report}"
     );
 }
+
+#[test]
+fn template_runs_share_their_authored_paragraph_across_copies() {
+    let paragraphs = r"a{x} *z* b{y}\n\n".repeat(6);
+    let request = r#"{"call":"lint","source":":::details\nBODY:::","options":{"extensions":["carve.details"]}}"#.replace("BODY", &paragraphs);
+    let report = carve::api::json::call(&request);
+    assert!(report.contains(r#""diagnostics":[]"#), "{report}");
+}

@@ -130,7 +130,8 @@ impl<'a> Records<'a> {
             let Some((run, rest)) = group.split_first() else { continue };
             copies.extend(rest.iter().map(|copy| (copy.range, run.range)));
             let owner = self.holder_chain(run.range).find(|&at| self.kind(at) == run.leaf);
-            groups.entry(owner.unwrap_or(run.range)).or_default().scan(run, &mut masks);
+            let Some(span) = self.ranges.get(owner.unwrap_or(run.range) as usize) else { continue };
+            groups.entry((span.start, span.end)).or_default().scan(run, &mut masks);
         }
         for group in groups.into_values() {
             group.finish(&mut masks);
