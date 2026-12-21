@@ -792,6 +792,11 @@ pub fn compare_blocks<'t>(
         escape_line_start(w, c, &refs(children(m)), 0, m);
     } else if let (true, Some(m)) = (es.len() > as_.len(), missing) {
         missing_block(w, c, m);
+    } else if kind(owner) == NodeKind::ListItem
+        && as_.iter().skip(es.len()).all(|n| kind(n) == NodeKind::Comment)
+    {
+        // A trailing comment that moved into this item is lost at its
+        // original slot. The existing item and its blocks still match.
     } else {
         c.losses.push((owner, None));
     }

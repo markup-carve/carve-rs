@@ -133,3 +133,22 @@ fn omit_a_caption_with_no_spellable_content() {
         "{report}"
     );
 }
+#[test]
+fn keep_a_surviving_item_when_its_sibling_comment_moves() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"- - ::: |\n%%","options":{}}"####,
+    );
+    assert!(
+        report.contains(r####""source":"- - ::: |\n    :::\n\n  %%\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        1,
+        "{report}"
+    );
+    assert!(
+        report.contains(r#""path":"/children/0/children/0/children/1""#),
+        "{report}"
+    );
+}
