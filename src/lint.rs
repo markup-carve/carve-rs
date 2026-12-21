@@ -354,10 +354,35 @@ fn lint_core<'a>(
             opts,
         ));
     }
+    if !opts.extensions.is_empty() {
+        prefer_slot_paths(&mut out);
+    }
     plus::scan(&parsed, opts, &mut out);
     semantic_names::scan(source, &parsed, opts, &values, &mut out);
     out.sort_by_key(|d| d.pos.map_or(0, |p| p.start_offset));
     controls::filter(source, out, &comments)
+}
+
+/// C2-W-157: a body copied into both a slot and its fallback describes
+/// one source construct. Keep the path into the named slot.
+fn prefer_slot_paths(out: &mut Vec<Diagnostic>) {
+    let key = |entry: &Diagnostic| {
+        entry
+            .pos
+            .map(|pos| (entry.code, pos.start_offset, pos.end_offset))
+    };
+    let slots: HashSet<_> = out
+        .iter()
+        .filter(|entry| entry.path.as_deref().is_some_and(|p| p.contains("/slots/")))
+        .filter_map(key)
+        .collect();
+    out.retain(|entry| {
+        !entry
+            .path
+            .as_deref()
+            .is_some_and(|p| p.contains("/fallback/"))
+            || !key(entry).is_some_and(|k| slots.contains(&k))
+    });
 }
 
 /// Drops every finding that a later finding of the same code at `replacing`
