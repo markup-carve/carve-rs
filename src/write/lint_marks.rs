@@ -29,7 +29,7 @@ struct Places<'t> {
 }
 
 impl<'t> Places<'t> {
-    fn supplied(&mut self, node: N<'t>) {
+    fn supplied(&mut self, node: N<'t>, fallbacks: &crate::hash::AddrSet<usize>) {
         if kind(node) == NodeKind::Text {
             self.supplied.extend(
                 text(node)
@@ -40,11 +40,15 @@ impl<'t> Places<'t> {
             );
             return;
         }
-        pairs::written_slots(node, |kids| {
-            for kid in kids {
-                self.supplied(kid);
-            }
-        });
+        pairs::written_slots(
+            node,
+            !fallbacks.is_empty() && fallbacks.contains(&id(node)),
+            |kids| {
+                for kid in kids {
+                    self.supplied(kid, fallbacks);
+                }
+            },
+        );
     }
 
     fn written(&mut self, node: N<'_>, source: &str, label: bool) {
@@ -90,7 +94,7 @@ impl<'t> Places<'t> {
         let label = label
             || (matches!(kind(node), NodeKind::Link | NodeKind::Image)
                 && grammar::content_label(node));
-        pairs::written_slots(node, |kids| {
+        pairs::written_slots(node, false, |kids| {
             for kid in kids {
                 self.written(kid, source, label);
             }
@@ -107,7 +111,12 @@ impl<'t> Places<'t> {
         // Only the line-based tag rule can reach positionless cell text.
         // Inline rules require a positioned text run and the other line
         // rules do not admit row leaves.
-        if !source.get(start..end).is_some_and(|raw| raw.contains('<')) {
+        if !source.get(start..end).is_some_and(|raw| {
+            raw.lines().any(|line| {
+                line.split_once('<')
+                    .is_some_and(|(_, rest)| rest.contains('>'))
+            })
+        }) {
             return;
         }
         let rows = || {
@@ -241,7 +250,7 @@ fn requests<'t>(
             let project = batch && source.contains('{') && !requests.asked.is_empty();
             let pairs = if project {
                 for n in group {
-                    places.supplied(n);
+                    places.supplied(n, &requests.fallbacks);
                 }
                 places.pair_schedule(&requests)
             } else {
@@ -253,7 +262,7 @@ fn requests<'t>(
             if !offsets.is_empty() {
                 if !project {
                     for n in group {
-                        places.supplied(n);
+                        places.supplied(n, &requests.fallbacks);
                     }
                 }
                 places.requests(source, &offsets, &mut requests);
@@ -332,7 +341,7 @@ impl<'t> pairs::Requests<'t> {
         });
     }
 
-    pub(super) fn select(&mut self, w: &Writer<'_>, limit: usize) -> Vec<(N<'t>, usize)> {
+    pub(super) fn select(&mut self, w: &Writer<'_>, limit: Round) -> Vec<(N<'t>, TextOffset)> {
         let mut asked = if self.later.is_empty() {
             std::mem::take(&mut self.asked)
         } else {
@@ -341,15 +350,12 @@ impl<'t> pairs::Requests<'t> {
         asked.extend(
             self.later
                 .iter()
-                .filter_map(|item| (item.round.0 <= limit).then_some(item.place)),
+                .filter_map(|item| (item.round <= limit).then_some(item.place)),
         );
         asked.retain(|(node, at)| w.escapes_of(node).binary_search(&at.0).is_err());
         asked.sort_unstable_by_key(|(node, at)| (id(node), *at));
         asked.dedup_by_key(|(node, at)| (id(*node), *at));
         asked
-            .into_iter()
-            .map(|(node, TextOffset(at))| (node, at))
-            .collect()
     }
 
     // A speculative batch can reach a mark that changes the readback. Bisect
@@ -371,7 +377,7 @@ impl<'t> pairs::Requests<'t> {
             .unwrap_or(1);
         let mut rejected = trial + 1;
         while accepted + 1 < rejected {
-            let asked = self.select(w, trial);
+            let asked = self.select(w, Round(trial));
             if asked.is_empty() {
                 return accepted != 0;
             }

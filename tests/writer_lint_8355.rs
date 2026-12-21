@@ -213,3 +213,30 @@ fn resolved_include_children_do_not_supply_written_marks() {
     let doc = r#"{"type":"document","astVersion":"3.0","children":[{"type":"list","marker":{"kind":"bullet","char":"-"},"spacing":"tight","children":[{"type":"list_item","children":[{"type":"include","path":"doc.crv","file":"doc.crv","children":[{"type":"paragraph","children":[{"type":"text","value":"_"}]}]}]},{"type":"list_item","children":[{"type":"paragraph","children":[{"type":"text","value":"<b>"}]}]}]}]}"#;
     assert_eq!(write_tree(doc), "- {{ doc.crv }}\n- \\<b>\n");
 }
+
+#[test]
+fn written_extension_occupies_its_positions_once() {
+    let mut options = FormatOptions::default();
+    options
+        .extensions
+        .push("carve.spoiler".parse().expect("spoiler"));
+    let host = Carve::new();
+    let expected = "A :spoiler[a/b] word \\<b>.\n";
+    for input in ["A :spoiler[a/b] word <b>.", expected] {
+        assert_eq!(host.format(input, &options).expect("format"), expected);
+    }
+}
+
+#[test]
+fn exposed_highlights_share_the_same_closer() {
+    check(
+        r#"<z> =x =y=<a><b><c> [y](u) {k="<i>"}"#,
+        "\\<z> \\=x \\=y=\\<a>\\<b>\\<c> [y](u) {k=\"<i>\"}\n",
+    );
+}
+
+#[test]
+fn flattened_ruby_keeps_its_neighbors() {
+    let ruby = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"foo"},{"type":"ruby","pairs":[{"type":"ruby_pair","base":[{"type":"text","value":"_x_"}],"annotation":[{"type":"text","value":"z"}]}]}]}]}"#;
+    assert_eq!(write_tree(ruby), "foo_x_(z)\n");
+}

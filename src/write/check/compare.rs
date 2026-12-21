@@ -24,7 +24,7 @@ pub fn has_no_spelling(w: &Writer<'_>, node: V<'_>) -> bool {
 }
 
 /// `es` with each lost ruby or small caps replaced by its content in written order, nested ones too.
-pub(super) fn with_lost_content<'t>(w: &mut Writer<'t>, es: &[N<'t>]) -> Vec<N<'t>> {
+pub(in crate::write) fn with_lost_content<'t>(w: &mut Writer<'t>, es: &[N<'t>]) -> Vec<N<'t>> {
     let mut out = Vec::new();
     for &node in es {
         if !has_no_spelling(w, node) {

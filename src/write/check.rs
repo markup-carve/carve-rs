@@ -45,7 +45,8 @@ use brackets::holds_caret_pair;
 pub use brackets::{drop_dependent_trials, drop_early_trials, extend_chains};
 pub(in crate::write) use closer_chain::later_closers;
 pub use compare::has_no_spelling;
-use compare::{compare_block, compare_inline, compare_written, missing_block, with_lost_content};
+pub(super) use compare::with_lost_content;
+use compare::{compare_block, compare_inline, compare_written, missing_block};
 pub use escape::escape_at;
 use escape::{
     CONTENT_OPENER_STEP, RESPELL_STEPS, ends_line_with_cr, escape_after, escape_attribute_key,

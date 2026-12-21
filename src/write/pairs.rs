@@ -120,6 +120,7 @@ pub(super) struct Scheduled<'t> {
 struct Run<'t> {
     possible: bool,
     lost_wrapper: bool,
+    fallbacks: crate::hash::AddrSet<usize>,
     batch: bool,
     later: Vec<Scheduled<'t>>,
     highlights: Vec<HighlightRun<'t>>,
@@ -170,13 +171,29 @@ fn pair_boundary(node: N<'_>) -> (Option<char>, Option<char>) {
 
 /// Test the text runs of one inline content.
 fn check_content<'t>(
-    w: &Writer<'t>,
+    w: &mut Writer<'t>,
     content: Arr<'t>,
     run: &mut Run<'t>,
     found: &mut Vec<(N<'t>, TextOffset)>,
 ) {
+    if !w.sp.lost.is_empty() && content.iter().any(|c| super::check::has_no_spelling(w, c)) {
+        // C2-A-175: the surrounding text and the lost wrapper form one run.
+        let flat = super::check::with_lost_content(w, &content.iter().collect::<Vec<_>>());
+        run.lost_wrapper = true;
+        check_runs(w, flat.into_iter(), run, found);
+    } else {
+        check_runs(w, content.iter(), run, found);
+    }
+}
+
+fn check_runs<'t>(
+    w: &Writer<'t>,
+    content: impl Iterator<Item = N<'t>> + Clone,
+    run: &mut Run<'t>,
+    found: &mut Vec<(N<'t>, TextOffset)>,
+) {
     if !content
-        .iter()
+        .clone()
         .any(|c| kind(c) == NodeKind::Text && text(c).bytes().any(is_mark_byte))
     {
         return;
@@ -247,44 +264,64 @@ fn possible_warning(w: &Writer<'_>, node: N<'_>) -> bool {
     })
 }
 
-// C2-A-162: the resolved children of an include are results. The
-// writer emits only the directive and its caption.
-pub(super) fn written_slots<'t>(node: N<'t>, mut visit: impl FnMut(Arr<'t>)) {
-    let include = kind(node) == NodeKind::Include;
+// C2-A-162 and C2-X-023: include results and the inactive alternative
+// of an extension do not contribute positions to the written source.
+pub(super) fn written_slots<'t>(node: N<'t>, fallback: bool, mut visit: impl FnMut(Arr<'t>)) {
+    let host = kind(node);
     for_each_slot(node, true, &mut |kids, slot, _| {
-        if !include || slot != "children" {
+        let written = match host {
+            NodeKind::Include => slot != "children",
+            NodeKind::InlineExtension | NodeKind::BlockExtension if slot != "caption" => {
+                (slot == "fallback") == fallback
+            }
+            _ => true,
+        };
+        if written {
             visit(kids);
         }
     });
 }
 
+pub(super) fn uses_fallback(w: &Writer<'_>, node: N<'_>) -> bool {
+    match kind(node) {
+        NodeKind::InlineExtension | NodeKind::BlockExtension => {
+            node.get("fallback").is_some()
+                && (w.sp.lost.contains(&id(node))
+                    || (children(node).is_empty() && node.get("slots").is_none()))
+        }
+        _ => false,
+    }
+}
+
 fn walk<'t>(
-    w: &Writer<'t>,
+    w: &mut Writer<'t>,
     node: N<'t>,
     run: &mut Run<'t>,
     found: &mut Vec<(N<'t>, TextOffset)>,
     carets: &mut Vec<N<'t>>,
     in_caption: bool,
 ) {
-    if !run.possible && kind(node) == NodeKind::Text {
-        run.possible = possible_warning(w, node);
+    let host = kind(node);
+    if host == NodeKind::Text {
+        run.possible = run.possible || possible_warning(w, node);
+        return;
     }
-    if kind(node) == NodeKind::CodeBlock && super::node::title(node).is_some() {
+    if host == NodeKind::CodeBlock && super::node::title(node).is_some() {
         run.possible = true;
     }
-    let in_caption = in_caption || kind(node) == NodeKind::Caption;
+    let in_caption = in_caption || host == NodeKind::Caption;
     super::carets::caret_lines(node, carets, in_caption);
-    if is_inline_parent(node) {
+    if is_inline_parent(node) && !super::check::has_no_spelling(w, node) {
         check_content(w, children(node), run, found);
     }
     if let Some(title) = outer_text(node).0 {
         check_content(w, title, run, found);
     }
-    run.lost_wrapper |= super::check::has_no_spelling(w, node);
-    written_slots(node, |kids| {
-        if kind(node) == NodeKind::RubyPair {
-            check_content(w, kids, run, found);
-        }
+    let fallback = uses_fallback(w, node);
+    if fallback {
+        run.fallbacks.insert(id(node));
+    }
+    written_slots(node, fallback, |kids| {
         for child in kids {
             walk(w, child, run, found, carets, in_caption);
         }
@@ -296,8 +333,12 @@ pub(super) fn json_has_mark_text(value: &serde_json::Value) -> bool {
     crate::view::json_any_text(value, &marked_text)
 }
 
-pub(super) fn asked<'t>(w: &Writer<'t>, group: Arr<'t>) -> Vec<(N<'t>, usize)> {
-    requests(w, group, false).select(w, 1)
+pub(super) fn asked<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> Vec<(N<'t>, usize)> {
+    requests(w, group, false)
+        .select(w, Round(1))
+        .into_iter()
+        .map(|(node, TextOffset(at))| (node, at))
+        .collect()
 }
 
 #[derive(Default)]
@@ -307,9 +348,10 @@ pub(super) struct Requests<'t> {
     highlights: Vec<HighlightRun<'t>>,
     pub possible: bool,
     pub lost_wrapper: bool,
+    pub fallbacks: crate::hash::AddrSet<usize>,
 }
 
-pub(super) fn requests<'t>(w: &Writer<'t>, group: Arr<'t>, batch: bool) -> Requests<'t> {
+pub(super) fn requests<'t>(w: &mut Writer<'t>, group: Arr<'t>, batch: bool) -> Requests<'t> {
     if w.no_mark_text {
         return Requests::default();
     }
@@ -329,6 +371,7 @@ pub(super) fn requests<'t>(w: &Writer<'t>, group: Arr<'t>, batch: bool) -> Reque
         highlights: run.highlights,
         possible: run.possible,
         lost_wrapper: run.lost_wrapper,
+        fallbacks: run.fallbacks,
     }
 }
 
@@ -388,14 +431,19 @@ impl<'t> HighlightRun<'t> {
                 .chain(triggers.get(&(end - 1)))
                 .max();
             if let Some(&round) = trigger
-                && let Some(&Some(place)) = indices.get(&at)
                 && let Some(&Some(closer)) = indices.get(&(end - 1))
             {
-                later.push(Scheduled {
-                    round: Round(round.0 + 1),
-                    place,
-                    closer: Some(closer),
-                });
+                let openers = std::iter::once(at)
+                    .chain(crate::pair_marks::shared_openers(&projected, rule, at, end));
+                for (i, start) in openers.enumerate() {
+                    if let Some(&Some(place)) = indices.get(&start) {
+                        later.push(Scheduled {
+                            round: Round(round.0 + 1 + i),
+                            place,
+                            closer: Some(closer),
+                        });
+                    }
+                }
             }
         }
     }
@@ -414,7 +462,7 @@ impl Requests<'_> {
 }
 
 /// Merge the ordered requests for each text node with escapes already found by repair.
-pub(super) fn apply(w: &mut Writer<'_>, asked: &[(N<'_>, usize)]) {
+pub(super) fn apply(w: &mut Writer<'_>, asked: &[(N<'_>, TextOffset)]) {
     for group in asked.chunk_by(|left, right| id(left.0) == id(right.0)) {
         let Some((node, _)) = group.first() else {
             continue;
@@ -423,7 +471,7 @@ pub(super) fn apply(w: &mut Writer<'_>, asked: &[(N<'_>, usize)]) {
         let old = w.sp.escapes.remove(&node_id).unwrap_or_default();
         let mut merged = Vec::with_capacity(old.len() + group.len());
         let mut before = old.into_iter().peekable();
-        for (_, at) in group {
+        for (_, TextOffset(at)) in group {
             while before.peek().is_some_and(|earlier| earlier < at) {
                 merged.extend(before.next());
             }
