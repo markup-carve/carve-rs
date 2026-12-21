@@ -6,6 +6,7 @@ use crate::options::{HeadingIds, Mode, Profile, Social, SoftBreak};
 use serde_json::{Map, Value};
 use std::sync::OnceLock;
 
+mod catalog;
 mod policy;
 mod writer;
 pub(crate) use policy::url_policy;
@@ -36,16 +37,6 @@ pub(crate) fn stages(call: &str) -> Option<&'static [&'static str]> {
         | "positionOf" => &[],
         "headingId" => &["resolve"],
         _ => return None,
-    })
-}
-
-fn option_rows() -> &'static [Value] {
-    static ROWS: OnceLock<Vec<Value>> = OnceLock::new();
-    ROWS.get_or_init(|| {
-        serde_json::from_str::<Value>(include_str!("../../spec-data/options.json"))
-            .ok()
-            .and_then(|v| v.get("options").and_then(Value::as_array).cloned())
-            .unwrap_or_default()
     })
 }
 
@@ -261,10 +252,10 @@ fn set_named_option(
         out.options.id_prefix = value.to_string();
         return Ok(());
     }
-    let Some(row) = option_rows().iter().find(|r| r["name"] == name) else {
+    let Some(row) = catalog::lookup(name) else {
         return Err(Error::unknown_option(name, "unknown option"));
     };
-    if !read_by(row).iter().any(|s| call_stages.contains(s)) {
+    if !row.read_by(call_stages) {
         return Err(Error::unread_option(
             name,
             format!("the call {call} does not read it"),
@@ -326,14 +317,6 @@ fn id_list(name: &str, v: &Value) -> Result<Vec<String>, Error> {
                 .collect::<Option<Vec<_>>>()
         })
         .ok_or_else(|| Error::option(name, "not a list of ids"))
-}
-
-fn read_by(row: &Value) -> Vec<&str> {
-    match &row["read_by"] {
-        Value::String(s) => vec![s.as_str()],
-        Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
-        _ => Vec::new(),
-    }
 }
 
 fn set(out: &mut CallOptions, name: &str, v: &Value) -> Result<(), Error> {
@@ -401,10 +384,8 @@ fn enumerated(o: &mut RenderOptions, name: &str, v: &Value) -> Result<(), Error>
 
 /// A `count` option no larger than the `maximum` of its row (C2-H-137).
 fn count_up_to(name: &str, v: &Value) -> Result<u8, Error> {
-    let max = option_rows()
-        .iter()
-        .find(|r| r["name"] == name)
-        .and_then(|r| r["maximum"].as_u64())
+    let max = catalog::lookup(name)
+        .and_then(|row| row.maximum)
         .unwrap_or(u64::MAX);
     v.as_u64()
         .filter(|n| *n <= max)

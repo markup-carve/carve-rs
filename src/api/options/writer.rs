@@ -1,5 +1,6 @@
 //! Settings consumed by each JSON writer, including the table preservation calls.
 
+use super::catalog::{self, WriterKey};
 use crate::api::{Error, PreservationTarget};
 use crate::export::Target;
 
@@ -43,11 +44,7 @@ impl WriterTarget {
         parses: bool,
     ) -> Result<(), Error> {
         for name in names {
-            if !self.reads(name, parses)
-                && super::option_rows()
-                    .iter()
-                    .any(|row| row["name"] == name.as_str())
-            {
+            if catalog::lookup(name).is_some_and(|row| !self.reads(row.key, parses)) {
                 return Err(Error::unread_option(
                     name,
                     format!("the {} writer does not read it", self.name()),
@@ -57,17 +54,21 @@ impl WriterTarget {
         Ok(())
     }
 
-    fn reads(self, name: &str, parses: bool) -> bool {
-        match name {
-            "includes" => parses,
-            "extensions" => true,
-            "renderers" => self != Self::Carve,
-            "alignTables" => self == Self::Carve,
-            "headingShift" | "social" | "roundtrip" => self == Self::Export(Target::Markdown),
-            "smartTypography" | "strictLosses" | "urlPolicy" | "profile" | "maxLosses" => {
-                self != Self::Carve
+    fn reads(self, key: WriterKey, parses: bool) -> bool {
+        match key {
+            WriterKey::Includes => parses,
+            WriterKey::Extensions => true,
+            WriterKey::AlignTables => self == Self::Carve,
+            WriterKey::HeadingShift | WriterKey::Social | WriterKey::Roundtrip => {
+                self == Self::Export(Target::Markdown)
             }
-            _ => false,
+            WriterKey::Renderers
+            | WriterKey::SmartTypography
+            | WriterKey::StrictLosses
+            | WriterKey::UrlPolicy
+            | WriterKey::Profile
+            | WriterKey::MaxLosses => self != Self::Carve,
+            WriterKey::Other => false,
         }
     }
 }
