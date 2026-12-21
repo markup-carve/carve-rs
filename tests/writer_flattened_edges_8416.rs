@@ -147,3 +147,12 @@ fn a_rejected_extension_source_exposes_its_fallback_to_the_closing_mark() -> Res
     }
     Ok(())
 }
+
+#[test]
+fn the_closing_mark_follows_the_language_suffix() -> Result<(), Error> {
+    check(
+        r#"{"type":"strong","children":[{"type":"text","value":"x"},{"type":"small_caps","children":[{"type":"text","value":"b ","lang":"fr"}]}]}"#,
+        "*xb {:fr}*\n",
+        &["/children/0/children/0/children/1"],
+    )
+}

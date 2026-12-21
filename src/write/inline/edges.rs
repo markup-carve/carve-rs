@@ -144,7 +144,7 @@ pub(super) fn plain_pair(node: V<'_>, mark: char) -> Option<bool> {
     if value.contains(mark) {
         return None;
     }
-    Some(opening_space(value) || closing_space(value))
+    Some(opening_space(value) || (closing_space(value) && !bare_suffix(child)))
 }
 
 /// C2-W-069 with C2-I-047, C2-I-048 and C2-I-050 (carve#6482): a bare mark does not open before whitespace or a
@@ -160,7 +160,7 @@ pub(super) fn edge_space(w: &Writer<'_>, node: V<'_>) -> bool {
     });
     opens
         || edges.edge(nodes, Side::End).is_some_and(|n| match kind(n) {
-            _ if bare_text(n).is_some_and(closing_space) => true,
+            _ if bare_text(n).is_some_and(closing_space) && !bare_suffix(n) => true,
             NodeKind::SoftBreak | NodeKind::HardBreak | NodeKind::NonBreakingSpace => true,
             _ => false,
         })
