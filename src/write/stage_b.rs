@@ -205,6 +205,24 @@ impl<'t> StageB<'_, 't, '_> {
         false
     }
 
+    /// Check the bare spelling in its required document context before
+    /// drawing any conclusions from the first line (C2-W-099).
+    fn set_first_line_context(&mut self) {
+        if self.first
+            && self.w.lines.first().is_some_and(|line| {
+                line.starts_with('\u{feff}')
+                    || (crate::block::shapes::frontmatter_closer(line)
+                        && self
+                            .group
+                            .first()
+                            .is_some_and(|node| kind(node) == NodeKind::Paragraph))
+            })
+        {
+            self.w.blank_first = true;
+            self.first = false;
+        }
+    }
+
     fn run(&mut self) {
         let start_losses = self.w.sp.losses.len();
         self.write();
@@ -225,22 +243,7 @@ impl<'t> StageB<'_, 't, '_> {
         if self.w.lines.is_empty() || !self.may_parse() {
             return;
         }
-        // A retained BOM or a dash-only paragraph needs a leading blank.
-        // Check the first candidate
-        // in its required line context before deriving any repairs.
-        if self.first
-            && self.w.lines.first().is_some_and(|line| {
-                line.starts_with('\u{feff}')
-                    || (crate::block::shapes::frontmatter_closer(line)
-                        && self
-                            .group
-                            .first()
-                            .is_some_and(|node| kind(node) == NodeKind::Paragraph))
-            })
-        {
-            self.w.blank_first = true;
-            self.first = false;
-        }
+        self.set_first_line_context();
         let Some(mut bare) = self.bare() else {
             return;
         };
