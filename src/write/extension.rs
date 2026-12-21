@@ -269,25 +269,14 @@ fn core_inline(w: &Writer<'_>, node: V<'_>, actual: V<'_>) -> Option<Value> {
     let body = s(source, "body").unwrap_or("");
     // C2-X-023: read the bracketed inline, not a document made from its body.
     let name = s(source, "name")?;
-    let spelling = format!(":{name}[{body}]");
-    let scope = w.scope().of_text(body);
-    let mut content = inline_content(w, &scope, &spelling, name)?;
-    // C2-I-099: adjacent words can prevent an abbreviation at either
-    // edge. Compare the core readback, since the claim may transform
-    // the fallback (for example, a citation turns its label into a key).
-    if !scope.abbreviations.is_empty()
-        && let Some(readback) = actual.get("children")
-        && !trees_equal(&*content, readback)
-    {
-        for (left, right) in [("*x*", ""), ("", "x"), ("*x*", "x")] {
-            let surrounding = format!("{left}{spelling}{right}");
-            if let Some(read) = inline_content(w, &scope, &surrounding, name)
-                && trees_equal(&*read, readback)
-            {
-                content = read;
-                break;
-            }
-        }
+    let probe = InlineProbe {
+        name,
+        body,
+        scope: w.scope().of_text(body),
+    };
+    let content = actual.get("children")?;
+    if !probe.matches(w, content.as_array()?) {
+        return None;
     }
     let mut core = serde_json::Map::new();
     core.insert("type".into(), "inline_extension".into());
@@ -298,33 +287,51 @@ fn core_inline(w: &Writer<'_>, node: V<'_>, actual: V<'_>) -> Option<Value> {
     if let Some(lang) = s(node, "lang") {
         core.insert("lang".into(), lang.into());
     }
-    core.insert("children".into(), (*content).clone());
+    core.insert("children".into(), content.to_value());
     Some(Value::Object(core))
 }
 
-fn inline_content(
-    w: &Writer<'_>,
-    scope: &SourceScope,
-    spelling: &str,
-    name: &str,
-) -> Option<Rc<Value>> {
-    w.core_sources.read(spelling, || {
-        let parsed = super::parse_in_scope(spelling, scope)?;
-        let [paragraph] = json_kids(&parsed) else {
-            return None;
+/// C2-I-099: neighboring words can prevent an abbreviation at either
+/// edge. Compare core children, since claims can transform the fallback.
+struct InlineProbe<'a> {
+    name: &'a str,
+    body: &'a str,
+    scope: SourceScope,
+}
+
+impl InlineProbe<'_> {
+    fn matches(&self, w: &Writer<'_>, expected: crate::view::Arr<'_>) -> bool {
+        let contexts = [("", ""), ("*x*", ""), ("", "x"), ("*x*", "x")];
+        let count = if self.scope.abbreviations.is_empty() {
+            1
+        } else {
+            contexts.len()
         };
-        let kids = json_kids(paragraph);
-        let inline = kids.get(usize::from(spelling.starts_with('*')))?;
-        if kind(paragraph) != NodeKind::Paragraph
-            || kind(inline) != NodeKind::InlineExtension
-            || s(inline, "name") != Some(name)
-            || kids.len()
-                != 1 + usize::from(spelling.starts_with('*')) + usize::from(spelling.ends_with('x'))
-        {
-            return None;
-        }
-        inline.get("children").cloned()
-    })
+        contexts.into_iter().take(count).any(|(left, right)| {
+            let spelling = format!("{left}:{}[{}]{right}", self.name, self.body);
+            let index = usize::from(!left.is_empty());
+            let cached = w.core_sources.read(&spelling, || {
+                let parsed = super::parse_in_scope(&spelling, &self.scope)?;
+                let [paragraph] = json_kids(&parsed) else {
+                    return None;
+                };
+                let kids = json_kids(paragraph);
+                let inline = kids.get(index)?;
+                if kind(paragraph) != NodeKind::Paragraph
+                    || kind(inline) != NodeKind::InlineExtension
+                    || s(inline, "name") != Some(self.name)
+                    || kids.len() != index + 1 + usize::from(!right.is_empty())
+                {
+                    return None;
+                }
+                inline.get("children").cloned()
+            });
+            cached
+                .as_deref()
+                .and_then(|value| V::Json(value).as_array())
+                .is_some_and(|read| super::node::lists_equal(read, expected))
+        })
+    }
 }
 
 /// Whether the readback of `w` claims `node` (C2-X-005): it claims the enabled tabs, and no other extension.
@@ -524,8 +531,10 @@ fn tab_node(node: &Value, scope: &SourceScope) -> Option<Value> {
         "source": div_source(node, "tab", scope)?,
     });
     if let Some(m) = out.as_object_mut() {
-        if let Some(pos) = node.get("pos") {
-            m.insert("pos".into(), pos.clone());
+        for key in ["pos", "lang"] {
+            if let Some(value) = node.get(key) {
+                m.insert(key.into(), value.clone());
+            }
         }
         if let Some(a) = remaining_attrs(node) {
             m.insert("attrs".into(), a);
@@ -565,8 +574,10 @@ fn tabs(node: &Value, source: &str, scope: &SourceScope) -> Option<Value> {
         "source": div_source(node, "tabs", scope)?,
     });
     if let Some(m) = out.as_object_mut() {
-        if let Some(pos) = node.get("pos") {
-            m.insert("pos".into(), pos.clone());
+        for key in ["pos", "lang"] {
+            if let Some(value) = node.get(key) {
+                m.insert(key.into(), value.clone());
+            }
         }
         if let Some(a) = remaining_attrs(node) {
             m.insert("attrs".into(), a);
