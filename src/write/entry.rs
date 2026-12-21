@@ -67,7 +67,7 @@ pub(super) fn joined_value_losses(
     });
     let mut additional = Vec::new();
     let joined = lines.joined;
-    for parent in joined.kept.keys() {
+    for (parent, kept) in &joined.kept {
         let Some(nodes) = node::pointer(doc, parent).and_then(V::as_array) else {
             continue;
         };
@@ -75,7 +75,8 @@ pub(super) fn joined_value_losses(
         let folded = form == BreakForm::JoinedCell;
         let (initial, nodes) = line_nodes(doc, parent, nodes, form);
         let mut position = initial;
-        let blanks = std::cell::LazyCell::new(|| consumed_blanks(nodes, &edges, initial, folded));
+        let blanks =
+            std::cell::LazyCell::new(|| consumed_blanks(nodes, kept, &edges, initial, folded));
         for (index, piece) in nodes.iter().enumerate() {
             let before = position;
             position = edges.advance(piece, position, initial, folded);
@@ -122,35 +123,46 @@ fn hard_break_openers(settings: &Settings) -> HashMap<&str, bool> {
 // pieces. The writer already normalizes a direct soft break (C2-W-151).
 fn consumed_blanks(
     nodes: crate::view::Arr<'_>,
+    kept: &[usize],
     edges: &Boundaries,
     initial: Position,
     folded: bool,
 ) -> HashSet<usize> {
     let mut blanks = HashSet::new();
     let mut consumed = false;
-    let mut trimmed = false;
-    for index in (0..nodes.len()).rev() {
-        let Some(n) = nodes.get(index) else { continue };
-        // Only the adjacent joined text run was trimmed. A blank run
-        // beyond an empty wrapper still reaches this line ending.
-        trimmed = kind(n) == NodeKind::Text
-            && (trimmed || node::is(nodes.get(index + 1), NodeKind::SoftBreak));
-        if consumed
-            && !trimmed
-            && kind(n) == NodeKind::Text
-            && !super::inline::text_suffix(n)
-            && node::text(n).ends_with([' ', '\t'])
-        {
-            blanks.insert(index);
+    let mut end = nodes.len();
+    // A physical line end crosses invisible siblings. Only the value
+    // directly trimmed or containing the LF gets the exemption, so
+    // restart it at each retained index from C2-A-040 coalescing.
+    for &start in kept.iter().rev().filter(|&&i| i < nodes.len()) {
+        let mut exempt = node::is(nodes.get(end), NodeKind::SoftBreak);
+        for index in (start..end).rev() {
+            let Some(n) = nodes.get(index) else { continue };
+            if consumed && !exempt && ends_in_blanks(n) {
+                blanks.insert(index);
+            }
+            match edges.comment_start(n, initial, folded) {
+                Start::Empty | Start::Blanks => {}
+                Start::Comment => {
+                    consumed = true;
+                    exempt = false;
+                }
+                Start::LineFeed | Start::PaddedLineFeed => {
+                    consumed = !folded;
+                    exempt = kind(n) == NodeKind::Text;
+                }
+                Start::Other => consumed = false,
+            }
         }
-        consumed = match edges.comment_start(n, initial, folded) {
-            Start::Empty | Start::Blanks => consumed,
-            Start::Comment => true,
-            Start::LineFeed | Start::PaddedLineFeed => !folded && kind(n) != NodeKind::Text,
-            Start::Other => false,
-        };
+        end = start;
     }
     blanks
+}
+
+fn ends_in_blanks(node: V<'_>) -> bool {
+    kind(node) == NodeKind::Text
+        && !super::inline::text_suffix(node)
+        && node::text(node).ends_with([' ', '\t'])
 }
 
 fn line_nodes<'a>(

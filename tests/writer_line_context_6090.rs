@@ -343,3 +343,42 @@ fn the_soft_break_trim_stops_at_the_empty_wrapper() -> Result<(), Error> {
         " a b \nz\n",
     )
 }
+
+#[test]
+fn a_directional_text_owns_the_trim_before_its_soft_break() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"text","value":" a"},{"type":"text","value":" b "},
+            {"type":"text","value":" ","dir":"rtl"},{"type":"soft_break"},
+            {"type":"text","value":"z"}
+        ]}
+    ]}"#;
+    check(
+        wire,
+        " a b \nz\n",
+        &[
+            "/children/0/children/0/value",
+            "/children/0/children/1/value",
+            "/children/0/children/2",
+        ],
+    )
+}
+
+#[test]
+fn an_embedded_lf_exempts_only_its_own_text_run() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"text","value":" a"},{"type":"text","value":" b "},
+            {"type":"small_caps","children":[]},{"type":"text","value":"\nz"}
+        ]}
+    ]}"#;
+    check(
+        wire,
+        " a b \nz\n",
+        &[
+            "/children/0/children/0/value",
+            "/children/0/children/1/value",
+            "/children/0/children/3/value",
+        ],
+    )
+}
