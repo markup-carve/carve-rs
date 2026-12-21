@@ -114,10 +114,9 @@ pub(super) fn is_mark_byte(b: u8) -> bool {
 /// The JSON tree can skip the entire group walk if none of its text can
 /// trigger a pair, caption or text-start request.
 pub(super) fn marked_text(value: &str) -> bool {
-    value
-        .bytes()
-        .enumerate()
-        .any(|(at, b)| is_mark_byte(b) || b == byte::CAPTION || text_start(value, at, b))
+    value.bytes().enumerate().any(|(at, b)| {
+        is_mark_byte(b) || b == byte::CAPTION || (TEXT_STARTS.has(b) && text_start(value, at, b))
+    })
 }
 
 pub(super) struct Scheduled<'t> {
@@ -310,6 +309,8 @@ fn check_runs<'t>(
 // Cheap necessary conditions of the line and text-run rules. An adjacent
 // node can supply a missing neighbor at either edge. A slash in a URL
 // cannot open emphasis, and a colon needs a fence with a nonspace suffix.
+const TEXT_STARTS: crate::chars::ByteSet = crate::chars::ByteSet::new(b"<{|/*~:", b"", None);
+
 fn text_start(value: &str, at: usize, b: u8) -> bool {
     match b {
         b'<' => value
@@ -349,10 +350,11 @@ fn delimiter_start(value: &str, at: usize) -> bool {
 }
 
 fn possible_warning(w: &Writer<'_>, node: N<'_>) -> bool {
-    const MARKS: crate::chars::ByteSet = crate::chars::ByteSet::new(b"<{|/*~:", b"", None);
     let value = text(node);
     value.bytes().enumerate().any(|(at, b)| {
-        MARKS.has(b) && text_start(value, at, b) && w.escapes_of(node).binary_search(&at).is_err()
+        TEXT_STARTS.has(b)
+            && text_start(value, at, b)
+            && w.escapes_of(node).binary_search(&at).is_err()
     })
 }
 

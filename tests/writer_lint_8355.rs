@@ -505,7 +505,14 @@ fn a_joined_brace_mark_cannot_interrupt_a_batch() {
 
 #[test]
 fn an_empty_or_overlapping_braced_pair_cannot_interrupt_a_batch() {
-    for fragment in ["{_}", "{__}"] {
+    for fragment in [
+        "{_}",
+        "{__}",
+        "{_.{__}",
+        "{_.{_}",
+        "{_.{_.{__}",
+        "{_.{_.{_}",
+    ] {
         let input: Vec<_> = (1..=32)
             .map(|n| format!("{}{{k=<b>{fragment} end_", "_a ".repeat(n)))
             .collect();
@@ -513,6 +520,7 @@ fn an_empty_or_overlapping_braced_pair_cannot_interrupt_a_batch() {
         let expected = source
             .replace("_a ", "\\_a ")
             .replace("<b>", "\\<b>")
+            .replace("{_.", "{\\_.")
             .replace("{_}", "{\\_}");
         check(&source, &expected);
     }

@@ -240,19 +240,19 @@ pub(crate) fn interaction(
 // C2-I-032 excludes a closing brace inside an unquoted value.
 fn closing_mark(attribute: &str) -> Option<u8> {
     let bytes = attribute.as_bytes();
-    let mark = *bytes.get(bytes.len().checked_sub(2)?)?;
+    let close = bytes.len().checked_sub(2)?;
+    let mark = *bytes.get(close)?;
     if !crate::tables::BRACED_MARKS.as_bytes().contains(&mark) {
         return None;
     }
+    // C2-I-061: even an empty pair takes the nearest opener. An opener
+    // overlapping the closer consumes its mark before it can close.
     let opener = [b'{', mark];
-    // C2-I-061 requires content between distinct delimiters.
-    let before_closer = attribute.get(..bytes.len().checked_sub(2)?)?;
-    memchr::memmem::find_iter(before_closer.as_bytes(), &opener)
-        .find(|at| {
-            let after = before_closer.get(at + 2..).and_then(|tail| tail.chars().next());
-            after.is_some_and(|c| !crate::chars::is_joining(c)) && !crate::pair_marks::escaped(attribute, *at)
-        })
-        .map(|_| mark)
+    let open = memchr::memmem::rfind_iter(bytes, &opener).find(|at| {
+        let after = attribute.get(at + 2..).and_then(|tail| tail.chars().next());
+        !after.is_some_and(crate::chars::is_joining) && !crate::pair_marks::escaped(attribute, *at)
+    })?;
+    (open + 2 < close).then_some(mark)
 }
 
 fn braced_mark(bytes: &[u8], at: usize, mark: u8) -> bool {
