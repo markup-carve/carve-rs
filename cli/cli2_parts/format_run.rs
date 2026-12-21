@@ -322,7 +322,7 @@ fn write_export_target(
     if value(args, "color").and_then(Value::as_bool) == Some(false) {
         export.use_colors = Some(false);
     }
-    host.write_export_flat(target, tree.ok_or(2)?, &export)
+    host.write_export_flat(target.parse().map_err(api_fail)?, tree.ok_or(2)?, &export)
         .map_err(api_fail)
 }
 
