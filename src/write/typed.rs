@@ -189,7 +189,9 @@ pub(crate) fn write_owned_normalized(
     let pool = Pool::new();
     let view = V::Doc(&document);
     let facts = JsonFacts::of_view(view);
-    let (source, mut written) = write_trimmed(view, &pool, &moved, None, Some(&facts));
+    let result = super::entry::write_sized(view, &pool, &moved, None, Some(&facts));
+    let source = result.source;
+    let mut written = result.entries;
     if let Some(paths) = &trimmed {
         for entry in &mut written {
             if let Some(path) = &entry.path {
@@ -201,6 +203,7 @@ pub(crate) fn write_owned_normalized(
     let original = tree.document().in_arena(&original_arena);
     let original_view = V::Doc(&original);
     let lines = super::entry::WrittenLines {
+        edges: *result.boundaries.unwrap_or_default(),
         doc: view,
         trimmed: trimmed.as_ref(),
         joined: &coalesced,

@@ -967,7 +967,7 @@ fn label_char(
 mod backslash;
 mod edges;
 use edges::edge_space;
-pub(super) use edges::{InlineEdges, bare_text, invisible_text, text_suffix};
+pub(super) use edges::{invisible_text, text_suffix};
 mod image;
 use backslash::TrailingBackslash;
 
@@ -2216,6 +2216,9 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
         inline_part_into(w, nodes, (at, end), flags, (line_start, last), out);
         after_line_end(out, start, flags, last);
         let part = out.get(start..).unwrap_or("");
+        if let Some(edges) = &mut w.boundaries {
+            edges.record(node, part);
+        }
         if let Some(c) = part.chars().last() {
             last = Some(c);
         }

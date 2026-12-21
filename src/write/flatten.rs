@@ -563,6 +563,9 @@ impl<'t> Flat<'t> {
         let reported = w.sp.losses.iter().filter_map(|loss| loss.node);
         let images = w.unknown_alts.iter().chain(&w.unknown_srcs).copied();
         origins.extend(reported.chain(images).map(|n| (n, None)));
+        if let Some(edges) = &w.boundaries {
+            origins.extend(edges.keys().map(|n| (n, None)));
+        }
         if !origins.is_empty() {
             self.each_origin(copy, doc, &mut |copy, origin| {
                 if let Some(found) = origins.get_mut(&id(copy)) {
@@ -572,6 +575,9 @@ impl<'t> Flat<'t> {
         }
         let moved = |n: usize| origins.get(&n).copied().flatten();
         let to = |n: usize| moved(n).and_then(|origin| origin.node).map(id);
+        if let Some(edges) = &mut w.boundaries {
+            edges.relocate(to);
+        }
         w.sp.lost = (w.sp.lost.iter())
             .filter_map(|&n| moved(n).filter(|origin| origin.same)?.node.map(id))
             .collect();

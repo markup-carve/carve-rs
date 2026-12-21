@@ -125,6 +125,7 @@ pub struct Writer<'t> {
     /// Pending lead width before the innermost quote mark, beyond the continuation prefix (C2-B-003).
     pub lead_skip: usize,
     pub bare_dot_head: Option<String>,
+    pub(super) boundaries: Option<Box<super::boundaries::Boundaries>>,
     pub sp: Spelling<'t>,
     /// C2-I-036: the no-host atoms whose attributes the writer leaves out and reports.
     pub atom_attr_nodes: AddrSet<usize>,
@@ -316,6 +317,7 @@ impl<'t> Writer<'t> {
             lead: None,
             lead_skip: 0,
             bare_dot_head: None,
+            boundaries: None,
             sp: Spelling::default(),
             atom_attr_nodes: AddrSet::default(),
             forms: AddrMap::default(),

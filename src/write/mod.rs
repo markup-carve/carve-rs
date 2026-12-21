@@ -9,6 +9,7 @@
 mod attrs;
 mod backtick_kind;
 mod blocks;
+mod boundaries;
 mod captions;
 mod carets;
 mod check;

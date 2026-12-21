@@ -4,7 +4,7 @@
 use super::Value;
 #[cfg(test)]
 use super::WRITTEN_BLOCKS;
-use super::inline::InlineEdges;
+use super::boundaries::{Boundaries, Start};
 use super::node::children;
 use super::state::Writer;
 use super::typed::report_nested_empty_captions;
@@ -17,7 +17,6 @@ use super::{
 };
 use crate::api::{DiagnosticCode, Entry, RecordCode};
 use crate::ast::NodeKind;
-use crate::hash::AddrSet;
 use crate::shared_value::Value as Imp;
 use crate::view::V;
 use crate::write::node::kind;
@@ -34,7 +33,19 @@ pub fn write_value(doc: &Value, settings: &Settings) -> (String, Vec<Entry>) {
 pub(super) struct WrittenLines<'a, 't> {
     pub doc: V<'t>,
     pub trimmed: Option<&'a trim::PathMap>,
+    pub edges: Boundaries,
     pub joined: &'a Coalesced,
+}
+
+fn field_losses(losses: &[Entry]) -> HashMap<&str, &Entry> {
+    losses
+        .iter()
+        .filter(|entry| entry.code == RecordCode::Known(DiagnosticCode::FieldUnspellable))
+        .filter_map(|entry| {
+            let path = entry.path.as_deref()?;
+            Some((path.split_once(TEXT_AT).map_or(path, |(p, _)| p), entry))
+        })
+        .collect()
 }
 
 /// C2-W-117: each original text value changed by a losing joined run keeps
@@ -45,20 +56,15 @@ pub(super) fn joined_value_losses(
     losses: &[Entry],
     settings: &Settings,
 ) -> Vec<Entry> {
-    let fields: std::collections::HashMap<&str, &Entry> = losses
-        .iter()
-        .filter(|entry| entry.code == RecordCode::Known(DiagnosticCode::FieldUnspellable))
-        .filter_map(|entry| {
-            let path = entry.path.as_deref()?;
-            Some((path.split_once(TEXT_AT).map_or(path, |(p, _)| p), entry))
-        })
-        .collect();
+    let fields = field_losses(losses);
     if fields.is_empty() {
         return Vec::new();
     }
     let openers = hard_break_openers(settings);
-    let rejected = lines.rejected_sources(doc, losses, settings);
-    let edges = InlineEdges::new(&rejected);
+    let edges = lines.edges.mapped(lines.doc, doc, |path| {
+        let trimmed = lines.trimmed.map(|paths| paths.remap(path));
+        lines.joined.remap(trimmed.as_deref().unwrap_or(path))
+    });
     let mut additional = Vec::new();
     let joined = lines.joined;
     for parent in joined.kept.keys() {
@@ -77,14 +83,15 @@ pub(super) fn joined_value_losses(
                 continue;
             }
             let path = format!("{parent}/{index}");
-            let offset = joined.offsets.get(&path);
+            // The primary loss may point into a later piece, so the first
+            // one also needs a check. append_new_losses deduplicates paths.
+            let offset = joined.offsets.get(&path).copied().unwrap_or(0);
             let value = node::text(piece);
             let lost_prefix = leading && value.starts_with([' ', '\t']);
             leading = edges.starts_line_after(piece, leading);
-            let Some(&offset) = offset else { continue };
             let lost_break = comments.contains(&index)
                 || value.contains('\n')
-                || lines.loses_cr(&path, offset, value, nodes.get(index + 1), &form, &edges);
+                || lines.loses_cr(&path, offset, value, nodes.get(index + 1), &form);
             if !(lost_prefix || lost_break) {
                 continue;
             }
@@ -113,7 +120,7 @@ fn hard_break_openers(settings: &Settings) -> HashMap<&str, bool> {
 }
 
 // A line comment consumes the preceding blanks across joined pieces.
-fn comment_blanks(nodes: crate::view::Arr<'_>, edges: &InlineEdges<'_>) -> HashSet<usize> {
+fn comment_blanks(nodes: crate::view::Arr<'_>, edges: &Boundaries) -> HashSet<usize> {
     let mut blanks = HashSet::new();
     let mut before_comment = false;
     for index in (0..nodes.len()).rev() {
@@ -125,7 +132,11 @@ fn comment_blanks(nodes: crate::view::Arr<'_>, edges: &InlineEdges<'_>) -> HashS
         {
             blanks.insert(index);
         }
-        before_comment = edges.comment_follows(n, before_comment);
+        before_comment = match edges.start(n) {
+            Start::Empty | Start::Blanks => before_comment,
+            Start::Comment => true,
+            _ => false,
+        };
     }
     blanks
 }
@@ -159,37 +170,6 @@ fn holds_line(owner: V<'_>) -> bool {
 }
 
 impl WrittenLines<'_, '_> {
-    // C2-X-023: inline_extension records a node loss when it selects
-    // the fallback. Index both views once, before loss paths are remapped.
-    fn rejected_sources(
-        &self,
-        original: V<'_>,
-        losses: &[Entry],
-        settings: &Settings,
-    ) -> AddrSet<usize> {
-        let mut rejected = AddrSet::default();
-        if settings.extensions.is_empty() {
-            return rejected;
-        }
-        for path in losses
-            .iter()
-            .filter(|entry| entry.code == RecordCode::Known(DiagnosticCode::StructureUnspellable))
-            .filter_map(|entry| entry.path.as_deref())
-        {
-            let Some(node) = node::pointer(original, &self.joined.remap(path))
-                .filter(|n| kind(*n) == NodeKind::InlineExtension)
-            else {
-                continue;
-            };
-            rejected.insert(node::id(node));
-            let mapped = self.trimmed.and_then(|paths| paths.forward(path));
-            if let Some(written) = node::pointer(self.doc, mapped.as_deref().unwrap_or(path)) {
-                rejected.insert(node::id(written));
-            }
-        }
-        rejected
-    }
-
     // A CR changes only when its next written byte is LF. Work in the
     // normalized view so an empty child joined to a trimmed blank is gone.
     fn loses_cr(
@@ -199,7 +179,6 @@ impl WrittenLines<'_, '_> {
         value: &str,
         next: Option<V<'_>>,
         form: &std::cell::LazyCell<BreakForm, impl FnOnce() -> BreakForm>,
-        edges: &InlineEdges<'_>,
     ) -> bool {
         let end = value.trim_end_matches([' ', '\t']);
         if !end.ends_with('\r') || **form == BreakForm::Cell {
@@ -234,7 +213,7 @@ impl WrittenLines<'_, '_> {
             return true;
         }
         rest.trim_start_matches([' ', '\t']).is_empty()
-            && after_child(self.doc, path, **form, edges, !rest.is_empty())
+            && after_child(self.doc, path, **form, &self.edges, !rest.is_empty())
     }
 }
 
@@ -274,7 +253,7 @@ fn followed_by_lf(
     owner: &str,
     at: usize,
     form: BreakForm,
-    edges: &InlineEdges<'_>,
+    edges: &Boundaries,
     mut blanks: bool,
 ) -> bool {
     let Some(parent) = node::pointer(doc, owner) else {
@@ -292,12 +271,11 @@ fn followed_by_lf(
             let terminal = index + 1 == siblings.len() && holds_line(parent);
             return !blanks && form == BreakForm::Bare && !terminal;
         }
-        let one = crate::view::Arr::one(next).unwrap_or_else(crate::view::Arr::empty);
-        let Some(first) = edges.first_content(one) else {
-            continue;
-        };
-        if !edges.blanks_only(next) {
-            return !blanks && starts_with_lf(first);
+        match edges.start(next) {
+            Start::Empty => continue,
+            Start::Blanks => {}
+            Start::LineFeed => return !blanks,
+            Start::Other | Start::Comment => return false,
         }
         // write_part_into trims only the one text directly before a soft break.
         if !trimmed_before_break(Some(next), siblings.get(index + 1)) {
@@ -316,18 +294,7 @@ fn trimmed_before_break(node: Option<V<'_>>, next: Option<V<'_>>) -> bool {
     node::is(node, NodeKind::Text) && node::is(next, NodeKind::SoftBreak)
 }
 
-fn starts_with_lf(first: V<'_>) -> bool {
-    kind(first) == NodeKind::SoftBreak
-        || super::inline::bare_text(first).is_some_and(|value| value.starts_with('\n'))
-}
-
-fn after_child(
-    doc: V<'_>,
-    path: &str,
-    form: BreakForm,
-    edges: &InlineEdges<'_>,
-    blanks: bool,
-) -> bool {
+fn after_child(doc: V<'_>, path: &str, form: BreakForm, edges: &Boundaries, blanks: bool) -> bool {
     let Some((parent, index)) = path.rsplit_once("/children/") else {
         return false;
     };
@@ -388,9 +355,11 @@ pub(crate) fn write_value_with(
             }
         }
     }
-    let (source, mut written_losses, trimmed) =
-        write_with_trim_map(V::Json(&normalized), &pool, &moved, None, None);
+    let (result, trimmed) = write_with_trim_map(V::Json(&normalized), &pool, &moved, None, None);
+    let source = result.source;
+    let mut written_losses = result.entries;
     let lines = WrittenLines {
+        edges: *result.boundaries.unwrap_or_default(),
         doc: V::Json(trimmed.as_ref().map_or(&normalized, |t| &t.doc)),
         trimmed: trimmed.as_ref().map(|t| &t.paths),
         joined: &coalesced,
@@ -447,8 +416,8 @@ pub(super) fn write_trimmed<'t>(
     source_len: Option<usize>,
     facts: Option<&JsonFacts>,
 ) -> (String, Vec<Entry>) {
-    let (source, entries, _) = write_with_trim_map(doc, pool, settings, source_len, facts);
-    (source, entries)
+    let (result, _) = write_with_trim_map(doc, pool, settings, source_len, facts);
+    (result.source, result.entries)
 }
 
 fn write_with_trim_map<'t>(
@@ -457,7 +426,7 @@ fn write_with_trim_map<'t>(
     settings: &Settings,
     source_len: Option<usize>,
     facts: Option<&JsonFacts>,
-) -> (String, Vec<Entry>, Option<trim::Trimmed>) {
+) -> (Written, Option<trim::Trimmed>) {
     // A parse gives no such spaces, so only a supplied JSON tree is trimmed.
     let recorded = |at: &str| {
         settings
@@ -482,18 +451,16 @@ fn write_with_trim_map<'t>(
         } else {
             settings
         };
-        let (source, mut entries) =
-            write_sized(V::Json(&trimmed.doc), &pool, settings, source_len, None);
-        for entry in &mut entries {
+        let mut result = write_sized(V::Json(&trimmed.doc), &pool, settings, source_len, None);
+        for entry in &mut result.entries {
             if let Some(path) = &entry.path {
                 entry.path = Some(trimmed.remap(path));
             }
         }
         drop(pool);
-        return (source, entries, Some(trimmed));
+        return (result, Some(trimmed));
     }
-    let (source, entries) = write_sized(doc, pool, settings, source_len, facts);
-    (source, entries, None)
+    (write_sized(doc, pool, settings, source_len, facts), None)
 }
 
 /// [`write_trimmed`] after the trim.
@@ -503,13 +470,17 @@ pub(super) fn write_sized<'t>(
     settings: &Settings,
     source_len: Option<usize>,
     facts: Option<&JsonFacts>,
-) -> (String, Vec<Entry>) {
+) -> Written {
     let estimate = || facts.map_or_else(|| written_estimate(doc), |f| f.estimate);
     let budget = repair_budget(source_len.unwrap_or_else(estimate));
     let Some(marks) = spans::add(doc, facts.map(|f| f.counts)) else {
         return write_tree(doc, pool, settings, budget, facts);
     };
-    let (source, mut entries) = write_tree(V::Json(&marks.doc), pool, settings, budget, None);
+    let mut result = write_tree(V::Json(&marks.doc), pool, settings, budget, None);
+    if let Some(edges) = &mut result.boundaries {
+        **edges = edges.mapped(V::Json(&marks.doc), doc, |path| marks.remap(path));
+    }
+    let mut entries = result.entries;
     for entry in &mut entries {
         if let Some(path) = &entry.path {
             entry.path = Some(marks.remap(path));
@@ -529,7 +500,8 @@ pub(super) fn write_sized<'t>(
     if !marks.unspelled.is_empty() {
         entries = in_document_order(doc, entries);
     }
-    (source, entries)
+    result.entries = entries;
+    result
 }
 
 pub(super) fn write_tree<'t>(
@@ -538,7 +510,7 @@ pub(super) fn write_tree<'t>(
     settings: &Settings,
     budget: usize,
     facts: Option<&JsonFacts>,
-) -> (String, Vec<Entry>) {
+) -> Written {
     // A parse gives no such slot.
     let may_flatten = match facts {
         Some(facts) => facts.block_slots,
@@ -557,22 +529,15 @@ pub(super) fn write_tree<'t>(
         (true, false),
         usize::MAX,
     );
-    let Written {
-        source,
-        entries,
-        lost,
-        verbatim,
-        spent: first_spent,
-    } = first;
-    if !lost {
-        return (source, entries);
+    if !first.lost {
+        return first;
     }
     // The fallback writes share a repair budget of twice the work the first one spent.
-    let mut left = budget.min(first_spent.saturating_mul(FALLBACK_WORK_SHARE));
+    let mut left = budget.min(first.spent.saturating_mul(FALLBACK_WORK_SHARE));
     // C2-W-088 (carve#6802): where those rounds keep a loss, rounds that report the constructs behind a stop may
     // give a form without one, and so may rounds that read the verbatim references, where `fmt` keeps that form.
     let mut modes = vec![(true, true)];
-    if verbatim {
+    if first.verbatim {
         modes.push((false, false));
     }
     for mode in modes {
@@ -582,10 +547,10 @@ pub(super) fn write_tree<'t>(
         let again = write_tree_once(tree, pool, settings, budget, facts, mode, left);
         left = left.saturating_sub(again.spent);
         if !again.lost && formats_to_itself(&again.source, settings) {
-            return (again.source, again.entries);
+            return again;
         }
     }
-    (source, entries)
+    first
 }
 
 /// The fallback writes of [`write_tree`] spend at most this multiple of the first write's repair work.
@@ -623,8 +588,9 @@ pub(super) fn formats_to_itself(source: &str, settings: &Settings) -> bool {
 
 /// The result of one write.
 pub(super) struct Written {
-    source: String,
-    entries: Vec<Entry>,
+    pub(super) source: String,
+    pub(super) entries: Vec<Entry>,
+    pub(super) boundaries: Option<Box<Boundaries>>,
     /// The write lost something besides the blocks that were flattened before it.
     lost: bool,
     /// The sidecar recorded a verbatim text.
@@ -649,20 +615,14 @@ pub(super) fn report_marker_fields(
     w.sp.losses.len() > before
 }
 
-/// One write of `supplied`, from its copy in `flat` where there is one. With `tree_refs` the rounds write each
-/// reference from the tree and each group takes the verbatim texts after them; with `report` they report the
-/// constructs behind a stop.
-pub(super) fn write_tree_once<'t>(
-    (supplied, flat): (V<'t>, Option<&(flatten::Flat<'t>, V<'t>)>),
-    pool: &'t Pool,
+fn configure_writer(
+    w: &mut Writer<'_>,
+    supplied: V<'_>,
+    doc: V<'_>,
     settings: &Settings,
-    budget: usize,
     facts: Option<&JsonFacts>,
-    (tree_refs, report): (bool, bool),
-    cap: usize,
-) -> Written {
-    let doc = flat.map_or(supplied, |(_, copy)| *copy);
-    let mut w = Writer::new(pool, settings.align_tables);
+) {
+    w.boundaries = settings.text_at.then(Box::default);
     w.identity_v1 = supplied
         .get("extensions")
         .and_then(V::as_array)
@@ -672,8 +632,6 @@ pub(super) fn write_tree_once<'t>(
                     && entry.get("version").and_then(V::as_str) == Some("1")
             })
         });
-    w.work_limit = budget;
-    w.work_cap = cap;
     w.no_mark_text = match facts {
         Some(f) => !f.mark_text,
         None => matches!(doc, V::Json(value) if !pairs::json_has_mark_text(value)),
@@ -701,6 +659,31 @@ pub(super) fn write_tree_once<'t>(
         ),
     };
     w.track_reference_hrefs = !settings.parsed_source;
+    w.abbreviations = match &settings.scope {
+        Some(scope) if !scope.abbreviations.is_empty() => {
+            std::sync::Arc::clone(&scope.abbreviations)
+        }
+        _ => read_abbreviations(doc),
+    };
+}
+
+/// One write of `supplied`, from its copy in `flat` where there is one. With `tree_refs` the rounds write each
+/// reference from the tree and each group takes the verbatim texts after them; with `report` they report the
+/// constructs behind a stop.
+pub(super) fn write_tree_once<'t>(
+    (supplied, flat): (V<'t>, Option<&(flatten::Flat<'t>, V<'t>)>),
+    pool: &'t Pool,
+    settings: &Settings,
+    budget: usize,
+    facts: Option<&JsonFacts>,
+    (tree_refs, report): (bool, bool),
+    cap: usize,
+) -> Written {
+    let doc = flat.map_or(supplied, |(_, copy)| *copy);
+    let mut w = Writer::new(pool, settings.align_tables);
+    configure_writer(&mut w, supplied, doc, settings, facts);
+    w.work_limit = budget;
+    w.work_cap = cap;
     #[cfg(test)]
     WRITTEN_BLOCKS.with(|count| count.set(count.get() + children(doc).len()));
     if let Some((flat, copy)) = flat {
@@ -708,12 +691,6 @@ pub(super) fn write_tree_once<'t>(
     } else if let Some(entries) = &settings.layout {
         facts::read(&mut w, doc, entries);
     }
-    w.abbreviations = match &settings.scope {
-        Some(scope) if !scope.abbreviations.is_empty() => {
-            std::sync::Arc::clone(&scope.abbreviations)
-        }
-        _ => read_abbreviations(doc),
-    };
     let verbatim = w
         .facts
         .as_ref()
@@ -749,5 +726,6 @@ pub(super) fn write_tree_once<'t>(
         entries,
         verbatim,
         spent: w.work_chars,
+        boundaries: w.boundaries,
     }
 }

@@ -700,3 +700,91 @@ fn a_verbatim_comment_opener_consumes_the_joined_blank() -> Result<(), Error> {
         "/children/0/children",
     )
 }
+
+#[test]
+fn the_selected_fallback_survives_narrowing_to_a_child_loss() -> Result<(), Error> {
+    use carve::api::{StandardExtension, WriterExtension};
+    let wire = r#"{"type":"document","astVersion":"3.0",
+        "extensions":[{"name":"ex.empty","version":"1","required":false,"slots":[]}],
+        "children":[{"type":"paragraph","children":[
+            {"type":"text","value":" a"},{"type":"text","value":" b\r"},
+            {"type":"inline_extension","name":"ex.empty","version":"1","children":[],
+             "source":{"form":"inline","name":"empty","body":"x\n\ny"},
+             "fallback":[{"type":"small_caps","children":[
+                 {"type":"soft_break"},{"type":"text","value":"x"}
+             ]}]}
+        ]}]}"#;
+    let options = WriteOptions::default()
+        .with_writer_extensions([WriterExtension::Standard(StandardExtension::Tabs)]);
+    check_boundary(wire, &options, " a b\r\nx\n", "/children/0/children")
+}
+
+#[test]
+fn an_unescaped_opener_in_a_ruby_base_consumes_the_joined_blank() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"text","value":" a"},{"type":"text","value":" b "},
+            {"type":"ruby","pairs":[{"type":"ruby_pair",
+              "base":[{"type":"text","value":"%% hi"}],
+              "annotation":[{"type":"text","value":"y"}]}]}
+        ]}
+    ]}"#;
+    check_boundary(
+        wire,
+        &WriteOptions::default(),
+        " a b %% hi(y)\n",
+        "/children/0/children",
+    )
+}
+
+#[test]
+fn a_multiline_comment_restarts_the_joined_prefix() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"text","value":"A"},{"type":"comment","form":"line","value":"hi\n"},
+            {"type":"text","value":" "},{"type":"text","value":" "},{"type":"text","value":" b"}
+        ]}
+    ]}"#;
+    let tree = decode_tree(wire, &TreeReadOptions::default())?;
+    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    assert_eq!(result.source, "A %% hi\n   b\n");
+    let paths: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|entry| entry.code == "field-unspellable")
+        .filter_map(|entry| entry.path.as_deref())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "/children/0/children/1/value",
+            "/children/0/children/2/value",
+            "/children/0/children/3/value",
+            "/children/0/children/4/value",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn an_escaped_opener_preserves_the_blank_after_repair() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"text","value":" a"},{"type":"text","value":" b "},
+            {"type":"text","value":"%% hi","dir":"rtl"}
+        ]}
+    ]}"#;
+    let tree = decode_tree(wire, &TreeReadOptions::default())?;
+    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    assert_eq!(result.source, " a b \\%% hi\n");
+    let paths: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter_map(|entry| entry.path.as_deref())
+        .collect();
+    assert_eq!(
+        paths,
+        ["/children/0/children/0/value", "/children/0/children/2"]
+    );
+    Ok(())
+}
