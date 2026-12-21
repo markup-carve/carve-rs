@@ -248,6 +248,7 @@ pub(crate) fn lint_keeping(
                 source,
                 &expand,
                 crate::Keep::of_slot(&mut kept, expanded),
+                &opts.extensions,
                 |tree| tree.map(|tree| includes::collect(tree, opts, &stored, &out)),
             );
             scanned = collected;

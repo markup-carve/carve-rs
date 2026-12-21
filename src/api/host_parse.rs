@@ -66,7 +66,7 @@ impl Carve {
         let mut parsed = parse_with_diagnostics_full(input, opts)?;
         self.claim_parsed(input, opts, &mut parsed.tree, &mut parsed.diagnostics)?;
         if !self.claims_nothing() {
-            IncludePaths::remap(&parsed.tree, &mut parsed.diagnostics)?;
+            remap_includes(&parsed.tree, &mut parsed.diagnostics);
         }
         Ok(parsed)
     }
@@ -77,9 +77,9 @@ impl Carve {
         input: &str,
         opts: &RenderOptions,
         extensions: &[super::LintExtension],
-        doc: &mut crate::ast::Document<'a>,
+        doc: &crate::ast::Document<'a>,
         arena: &'a crate::Arena,
-    ) -> Result<(), Error> {
+    ) -> Result<crate::ast::Document<'a>, Error> {
         let mut host = Self::new();
         for ext in extensions {
             if let super::LintExtension::Standard(name) = ext {
@@ -88,8 +88,7 @@ impl Carve {
         }
         let mut tree = Tree::from_owned(doc.owned_in(arena), None)?;
         host.claim_parsed(input.into(), opts, &mut tree, &mut Vec::new())?;
-        *doc = tree.into_document().in_arena(arena);
-        Ok(())
+        Ok(tree.into_document().in_arena(arena))
     }
 
     fn claim_parsed(
@@ -369,87 +368,19 @@ fn failed_claim(name: &str) -> Entry {
     }
 }
 
-/// Claims can move an include from a core container to a named slot.
-/// Match the full chain of include sites so two uses of a file stay distinct.
-#[derive(Default)]
-struct IncludePaths {
-    paths: std::collections::HashMap<Vec<IncludeSite>, (usize, String)>,
-    chain: Vec<IncludeSite>,
-}
-
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct IncludeSite {
-    file: Option<String>,
-    start: usize,
-    end: usize,
-}
-
-impl IncludePaths {
-    fn remap(tree: &Tree, diagnostics: &mut [Entry]) -> Result<(), Error> {
-        let mut failures = diagnostics
-            .iter_mut()
-            .filter(|entry| {
-                entry.path.is_some()
-                    && crate::tables::INCLUDE_CAUSES
-                        .iter()
-                        .any(|(_, code)| entry.code == *code)
-            })
-            .peekable();
-        if failures.peek().is_none() {
-            return Ok(());
+fn remap_includes(tree: &Tree, diagnostics: &mut [Entry]) {
+    use crate::parse_paths::IncludePaths;
+    let paths = std::cell::OnceCell::new();
+    for entry in diagnostics {
+        let Some(range) = entry.range else { continue };
+        if entry.path.is_none() || !IncludePaths::is_failure(entry.code.as_str()) {
+            continue;
         }
-        let mut paths = Self::default();
-        let value = tree.value()?;
-        paths.visit((&value).into(), &mut String::new(), 0);
-        for entry in failures {
-            let Some(range) = entry.range else { continue };
-            paths.chain.clear();
-            paths
-                .chain
-                .extend(entry.included_by.iter().map(|site| IncludeSite {
-                    file: site.file.clone(),
-                    start: site.range.start_offset,
-                    end: site.range.end_offset,
-                }));
-            paths.chain.push(IncludeSite {
-                file: entry.file.clone(),
-                start: range.start_offset,
-                end: range.end_offset,
-            });
-            entry.path = paths.paths.get(&paths.chain).map(|(_, path)| path.clone());
-        }
-        Ok(())
-    }
-
-    fn visit(&mut self, n: crate::view::V<'_>, path: &mut String, depth: usize) {
-        use crate::write::node;
-        use std::fmt::Write as _;
-        let include = node::kind(n) == crate::ast::NodeKind::Include;
-        if include && let Some((start, end)) = n.offsets() {
-            let file = n.at("pos").at("file").as_str().map(str::to_owned);
-            self.chain.push(IncludeSite { file, start, end });
-            if self
-                .paths
-                .get(&self.chain)
-                .is_none_or(|(best, _)| depth < *best)
-            {
-                self.paths.insert(self.chain.clone(), (depth, path.clone()));
-            }
-        }
-        let len = path.len();
-        node::for_each_slot(n, false, &mut |kids, step, single| {
-            for (i, child) in kids.iter().enumerate() {
-                path.push('/');
-                path.push_str(step);
-                if !single {
-                    let _ = write!(path, "/{i}");
-                }
-                self.visit(child, path, depth + usize::from(step == "fallback"));
-                path.truncate(len);
-            }
-        });
-        if include && n.offsets().is_some() {
-            self.chain.pop();
-        }
+        let index = paths.get_or_init(|| IncludePaths::for_owned(&tree.document().children));
+        let sites = entry
+            .included_by
+            .iter()
+            .map(|s| s.range.start_offset..s.range.end_offset);
+        entry.path = index.lookup(sites, range.start_offset..range.end_offset);
     }
 }

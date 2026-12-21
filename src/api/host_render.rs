@@ -300,6 +300,7 @@ impl Carve {
         }
         early_slots_resolved(early_claims, claimed.as_ref(), &doc)?;
         let shift_override = early_shift_override.or(late_shift_override);
+        crate::parse_paths::IncludePaths::remap(doc.children, &mut found);
         let (mut diagnostics, suppressed) = record::cap_includes(&found);
         let changed = match claimed {
             Ok((entries, changed)) => {

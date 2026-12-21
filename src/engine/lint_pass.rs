@@ -111,9 +111,7 @@ pub(crate) fn with_lint_tree_keeping<R>(
     let prepared = prepare(input, tree_opts, &arena, &mut diagnostics);
     let result = match prepared {
         Ok((mut doc, _, files)) => {
-            if !extensions.is_empty() {
-                let _ = crate::api::Carve::claim_lint_tree(input, opts, extensions, &mut doc, &arena);
-            }
+            doc = claim_lint(input, opts, extensions, &doc, &arena, &mut diagnostics).unwrap_or(doc);
             if same && let Some(keep) = keep.as_mut() {
                 keep.store(input, &mut doc, files.as_ref(), &diagnostics);
             }
@@ -125,9 +123,25 @@ pub(crate) fn with_lint_tree_keeping<R>(
         Err(_) => f(None, &arena),
     };
     if !same {
-        diagnostics = parse_diagnostics_keeping(input, opts, keep);
+        diagnostics = parse_diagnostics_keeping(input, opts, keep, extensions);
     }
     (result, diagnostics)
+}
+
+fn claim_lint<'a>(
+    input: &str,
+    opts: &RenderOptions,
+    extensions: &[crate::api::LintExtension],
+    doc: &ast::Document<'a>,
+    arena: &'a Arena,
+    diagnostics: &mut [diagnostic::Diagnostic],
+) -> Option<ast::Document<'a>> {
+    if extensions.is_empty() {
+        return None;
+    }
+    let claimed = crate::api::Carve::claim_lint_tree(input, opts, extensions, doc, arena).ok()?;
+    crate::parse_paths::IncludePaths::remap(claimed.children, diagnostics);
+    Some(claimed)
 }
 
 /// [`parse_diagnostics`] that leaves its pass in `keep`.
@@ -135,14 +149,18 @@ fn parse_diagnostics_keeping(
     input: &str,
     opts: &RenderOptions,
     keep: Option<Keep<'_>>,
+    extensions: &[crate::api::LintExtension],
 ) -> Vec<diagnostic::Diagnostic> {
-    let Some(mut keep) = keep else {
+    if keep.is_none() && extensions.is_empty() {
         return parse_diagnostics(input, opts);
-    };
+    }
     let arena = Arena::for_input(input);
     let mut diagnostics = Vec::new();
     if let Ok((mut doc, _, files)) = prepare(input, opts, &arena, &mut diagnostics) {
-        keep.store(input, &mut doc, files.as_ref(), &diagnostics);
+        doc = claim_lint(input, opts, extensions, &doc, &arena, &mut diagnostics).unwrap_or(doc);
+        if let Some(mut keep) = keep {
+            keep.store(input, &mut doc, files.as_ref(), &diagnostics);
+        }
     }
     diagnostics
 }
@@ -153,7 +171,7 @@ pub(crate) fn with_expanded_tree<R>(
     opts: &RenderOptions,
     f: impl for<'t> FnOnce(Option<view::V<'t>>) -> R,
 ) -> (R, Vec<diagnostic::Diagnostic>) {
-    with_expanded_tree_keeping(input, opts, None, f)
+    with_expanded_tree_keeping(input, opts, None, &[], f)
 }
 
 /// [`with_expanded_tree`] that leaves its pass in `keep`.
@@ -161,14 +179,18 @@ pub(crate) fn with_expanded_tree_keeping<R>(
     input: &str,
     opts: &RenderOptions,
     keep: Option<Keep<'_>>,
+    extensions: &[crate::api::LintExtension],
     f: impl for<'t> FnOnce(Option<view::V<'t>>) -> R,
 ) -> (R, Vec<diagnostic::Diagnostic>) {
     let arena = Arena::for_input(input);
     let mut diagnostics = Vec::new();
     let result = match prepare(input, opts, &arena, &mut diagnostics) {
         Ok((mut doc, _, files)) => {
+            // Gather each expanded file once from the original. The retained
+            // tree and diagnostic paths use the configured claims.
+            let mut claimed = claim_lint(input, opts, extensions, &doc, &arena, &mut diagnostics);
             if let Some(mut keep) = keep {
-                keep.store(input, &mut doc, files.as_ref(), &diagnostics);
+                keep.store(input, claimed.as_mut().unwrap_or(&mut doc), files.as_ref(), &diagnostics);
             }
             f(Some(view::V::Doc(arena.alloc(doc))))
         }

@@ -196,3 +196,40 @@ fn claimed_spoiler_preserves_nested_extension_language() {
     );
     assert!(report.contains(r#"lang=\"fr\""#), "{report}");
 }
+
+#[test]
+fn failure_paths_agree_after_claims_on_every_surface() {
+    for call in ["parseWithDiagnostics", "renderWithDiagnostics", "lint"] {
+        let request = r#"{"call":"CALL","source":":::details\n{{ a }}\n:::","options":{"extensions":["carve.details"]}}"#.replace("CALL",call);
+        let report = carve::api::json::call(&request);
+        assert!(report.contains("include-no-resolver"), "{report}");
+        assert!(
+            report.contains(r#""path":"/children/0/slots/body/0""#),
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn prepared_lint_keeps_claims_for_alternate_and_expanded_passes() {
+    use carve::api::{HeadingIds, LintExtension, LintOptions, prepare_lint};
+    for policy in [HeadingIds::KeepCase, HeadingIds::Lower] {
+        for expanded in [false, true] {
+            let mut opts = LintOptions::default();
+            opts.heading_ids = policy;
+            opts.extensions = vec![LintExtension::Standard(StandardExtension::Details)];
+            opts.includes = expanded.then(|| files("{{ b }}"));
+            let report = prepare_lint(":::details\n{{ a }}\n:::", &opts).expect("prepared lint");
+            assert!(block(report.document()).slot("body").is_some());
+            let expected = if expanded {
+                "/children/0/slots/body/0/children/0"
+            } else {
+                "/children/0/slots/body/0"
+            };
+            assert_eq!(
+                report.diagnostics().first().and_then(|d| d.path.as_deref()),
+                Some(expected)
+            );
+        }
+    }
+}

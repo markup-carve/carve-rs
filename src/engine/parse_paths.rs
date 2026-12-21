@@ -7,6 +7,9 @@ use crate::tree_paths::node_paths;
 use crate::{block, diagnostic, source};
 use std::collections::HashSet;
 
+mod claimed;
+pub(crate) use claimed::IncludePaths;
+
 /// Parse paths are independent of render-loss paths and diagnostic ranges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
