@@ -120,27 +120,20 @@ impl Carve {
     /// readback claims what this host's parse claims (C2-X-005).
     fn with_standard<'o>(&self, opts: &'o WriteOptions) -> std::borrow::Cow<'o, WriteOptions> {
         let mut options = std::borrow::Cow::Borrowed(opts);
-        for name in self.writer_divs() {
-            if !options.extensions.contains(&name) {
-                options.to_mut().extensions.push(name);
-            }
+        for name in self.matchers.names(extensions::Form::Div) {
+            options.to_mut().div_matchers.push(name.to_owned());
+        }
+        let tabs = "carve.tabs";
+        if !self.standard.tabs || opts.extensions.iter().any(|e| e.as_str() == tabs) {
+            return options;
         }
         options
-    }
-
-    /// The standard div claims active on this host also govern the
-    /// source writer when no extension options were passed explicitly.
-    fn writer_divs(&self) -> impl Iterator<Item = super::WriterExtension> + '_ {
-        let tabs = self
-            .standard
-            .tabs
-            .then_some(super::StandardExtension::Tabs.into());
-        self.matchers
-            .list
-            .iter()
-            .filter(|m| m.form() == crate::ast::ExtensionForm::Div)
-            .filter_map(|m| m.extension.parse::<super::WriterExtension>().ok())
-            .chain(tabs)
+            .to_mut()
+            .extensions
+            .push(super::WriterExtension::Standard(
+                super::StandardExtension::Tabs,
+            ));
+        options
     }
 
     /// `format`: the canonical Carve source of a source (C2-W-001).
@@ -183,6 +176,11 @@ impl Carve {
         let settings = crate::write::Settings {
             align_tables: opts.align_tables,
             extensions: opts.extensions.iter().map(ToString::to_string).collect(),
+            div_matchers: host
+                .matchers
+                .names(extensions::Form::Div)
+                .map(str::to_owned)
+                .collect(),
             layout: None,
             source: valid.then(|| input.text().to_string()),
             scope: None,
@@ -219,10 +217,15 @@ impl Carve {
                 host.enable_standard(*standard, super::StandardOptions::new())?;
             }
         }
-        for name in self.writer_divs() {
-            if !opts.extensions.contains(&name) {
-                opts.extensions.push(name);
-            }
+        if self.standard.tabs
+            && !opts
+                .extensions
+                .iter()
+                .any(|name| name.as_str() == "carve.tabs")
+        {
+            opts.extensions.push(super::WriterExtension::Standard(
+                super::StandardExtension::Tabs,
+            ));
         }
         Ok((host, opts))
     }

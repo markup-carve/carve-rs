@@ -660,6 +660,7 @@ fn configure_extensions(w: &mut Writer<'_>, settings: &Settings) {
         w.div_matchers.clone_from(&scope.div_matchers);
         w.named_divs.clone_from(&scope.named_divs);
     }
+    w.div_matchers.extend_from_slice(&settings.div_matchers);
     for name in &settings.extensions {
         if name == "carve.tabs" {
             w.div_matchers.push("tabs".into());

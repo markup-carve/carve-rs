@@ -336,7 +336,8 @@ impl InlineProbe<'_> {
 
 /// Whether the readback of `w` claims `node` (C2-X-005): it claims the enabled tabs, and no other extension.
 fn reads_back_claimed(w: &Writer<'_>, node: V<'_>) -> bool {
-    !w.extensions.is_empty() && matches!(s(node, "name"), Some("carve.tabs" | "carve.tab"))
+    w.extensions.iter().any(|name| name == "carve.tabs")
+        && matches!(s(node, "name"), Some("carve.tabs" | "carve.tab"))
 }
 
 /// `tree` with each extension that has a source form replaced by the core

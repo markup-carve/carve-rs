@@ -102,6 +102,8 @@ pub struct Settings {
     pub align_tables: bool,
     /// The standard extensions the write enables, by name.
     pub extensions: Vec<String>,
+    /// Source names reserved by registered div matchers, including custom ones.
+    pub div_matchers: Vec<String>,
     /// The sidecar facts; `None` writes the defaults of C2-W-083 (C2-W-102, C2-W-127).
     pub layout: Option<Vec<facts::Entry>>,
     /// The source of the tree, for C2-W-144; `None` for a supplied tree.

@@ -180,3 +180,48 @@ fn registered_div_names_are_reserved_in_tree_writes() {
         source
     );
 }
+
+#[test]
+fn custom_source_names_are_reserved_independently_of_bundle_names() {
+    use carve::api::extensions::{Bundle, Claim, Form, Matcher};
+    use carve::api::{Extension, ExtensionDeclaration};
+    let mut host = Carve::new();
+    let mut bundle = Bundle::default();
+    bundle.extensions = vec![Extension::new(ExtensionDeclaration::new(
+        "example.box",
+        "1",
+    ))];
+    bundle.matchers = vec![Matcher::new(
+        "example.box",
+        Form::Div,
+        "box",
+        Box::new(|_: &Claim<'_>| None),
+    )];
+    host.register(bundle).expect("register");
+    let source = "{.box}\n:::\nx\n:::\n";
+    assert_eq!(
+        host.format(source, &FormatOptions::default())
+            .expect("format"),
+        source
+    );
+}
+
+#[test]
+fn a_details_host_reads_back_tabs_as_core() {
+    use carve::api::{ParseOptions, StandardExtension, WriteOptions};
+    let mut tabs = Carve::new();
+    tabs.enable_standard(StandardExtension::Tabs, false)
+        .expect("enable");
+    let source = ":::: tabs\n::: tab \"One\"\nBody\n:::\n::::\n";
+    let tree = tabs.parse(source, &ParseOptions::default()).expect("parse");
+    let mut details = Carve::new();
+    details
+        .enable_standard(StandardExtension::Details, false)
+        .expect("enable");
+    assert_eq!(
+        details
+            .write(&tree, &WriteOptions::default())
+            .expect("write"),
+        source
+    );
+}

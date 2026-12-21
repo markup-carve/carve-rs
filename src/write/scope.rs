@@ -92,6 +92,10 @@ impl SourceScope {
         let mut named = HashSet::new();
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
+            // The authored source contains the include site, never its expansion.
+            if kind(node) == NodeKind::Include {
+                continue;
+            }
             if kind(node) == NodeKind::Div
                 && let Some((start, _)) = node.offsets()
                 && opener(node.at("pos").at("file").as_str(), start).is_some()
