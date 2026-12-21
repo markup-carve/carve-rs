@@ -47,3 +47,11 @@ fn either_spoiler_name_registers_the_block_matcher() {
     );
     assert!(output.contains(r##""html":"<p>x</p>""##), "{output}");
 }
+
+#[test]
+fn a_tab_before_the_name_keeps_the_div_anonymous() {
+    let output = call(
+        r##"{"call":"render","source":"::: \tdetails","options":{"extensions":["carve.details"]}}"##,
+    );
+    assert!(output.contains(r##""html":"<div>\n\n</div>""##), "{output}");
+}

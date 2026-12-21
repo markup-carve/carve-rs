@@ -355,25 +355,9 @@ pub fn apply_claims(doc: &mut Value, extensions: &[String], source: &str, outer:
 }
 
 /// The name on the opener of the div `node`: the word behind its colon run.
-fn opener_name<'s>(node: &Value, source: &'s str) -> Option<&'s str> {
+fn opener_name(node: &Value, source: &str) -> Option<String> {
     let (start, end) = super::node::span(node)?;
-    let text = source.get(start..end)?;
-    for line in text.split('\n') {
-        let t = line.trim_start_matches([' ', '\t', ch::QUOTE]);
-        let t = t.trim_start_matches([' ', '\t']);
-        if !t.starts_with(grammar::DIV_FENCE.prefix) {
-            continue;
-        }
-        let rest = t
-            .trim_start_matches(ch::DIV)
-            .trim_start_matches([' ', '\t']);
-        let end = rest
-            .bytes()
-            .position(|b| !(b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
-            .unwrap_or(rest.len());
-        return rest.get(..end).filter(|n| !n.is_empty());
-    }
-    None
+    crate::api::standard::opener_name(source.get(start..end)?, 0)
 }
 
 /// Claims in every block list below `v`, the slots of a claimed group included (C2-X-045).
@@ -383,7 +367,7 @@ fn claim_tree(v: &mut Value, source: &str, scope: &SourceScope) -> bool {
         Value::Array(items) => {
             for item in items.iter_mut() {
                 if kind(&*item) == NodeKind::Div
-                    && opener_name(item, source) == Some("tabs")
+                    && opener_name(item, source).as_deref() == Some("tabs")
                     && let Some(claimed) = tabs(item, source, scope)
                 {
                     *item = claimed;
@@ -502,7 +486,7 @@ fn tabs(node: &Value, source: &str, scope: &SourceScope) -> Option<Value> {
     let body = json_kids(node);
     let is_tab = |n: &Value| {
         kind(n) == NodeKind::Div
-            && opener_name(n, source) == Some("tab")
+            && opener_name(n, source).as_deref() == Some("tab")
             && n.get("title")
                 .and_then(Value::as_array)
                 .is_some_and(|t| !plain_text(t).trim().is_empty())

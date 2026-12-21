@@ -644,16 +644,7 @@ pub(crate) fn opener_name(source: &str, at: usize) -> Option<String> {
     let line = line
         .trim_start_matches([' ', '\t', '>'])
         .trim_start_matches([' ', '\t']);
-    let rest = line.trim_start_matches(':');
-    if rest.len() + 3 > line.len() {
-        return None;
-    }
-    let rest = rest.trim_start_matches([' ', '\t']);
-    let name: String = rest
-        .chars()
-        .take_while(|c| c.is_alphanumeric() || *c == '-' || *c == '_')
-        .collect();
-    (!name.is_empty()).then_some(name)
+    crate::block::shapes::div_opener(&crate::block::line::Cursor::new(line, 0))?.1.name
 }
 
 /// Authored and generated heading IDs reserved in the render document (C2-X-048).
