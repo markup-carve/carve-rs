@@ -85,3 +85,19 @@ fn keep_bare_emphasis_after_a_retained_byte_order_mark() {
         "{report}"
     );
 }
+#[test]
+fn report_an_omitted_title_only_at_its_field() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"::: \"\\ \"","options":{}}"####,
+    );
+    assert!(
+        report.contains(r####""source":":::\n\n:::\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        1,
+        "{report}"
+    );
+    assert!(report.contains(r#""path":"/children/0/title""#), "{report}");
+}
