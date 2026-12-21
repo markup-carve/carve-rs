@@ -67,3 +67,18 @@ fn brace_a_pair_when_an_inner_mark_opens_after_code() {
         "{report}"
     );
 }
+#[test]
+fn keep_inline_sigils_in_the_nested_block_probe() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"> - a\n- :::#x","options":{}}"####,
+    );
+    assert!(
+        report.contains(r####""source":"> - a\n>   \\- :::#x\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}
