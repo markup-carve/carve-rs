@@ -333,3 +333,7 @@ mod break_after_break_test;
 #[cfg(test)]
 #[path = "tests/code_readback_claims_7991.rs"]
 mod code_readback_claims_7991;
+
+#[cfg(test)]
+#[path = "tests/child_pointers.rs"]
+mod child_pointers;
