@@ -16,3 +16,8 @@ fn use_source_blanks_for_snippet_id_warnings() {
         "{report}"
     );
 }
+#[test]
+fn exclude_code_attributes_from_bidi_scanning() {
+    let report = carve::api::json::call(r###"{"call":"lint","source":"`a`{k=\"\u202e\"}"}"###);
+    assert!(report.contains(r##""diagnostics":[]"##), "{report}");
+}

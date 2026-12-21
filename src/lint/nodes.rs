@@ -435,6 +435,12 @@ fn bare_urls(source: &str) -> Vec<(usize, usize)> {
 /// value accounts for one source line, regardless of prefixes or CRLF.
 fn bidi_bounds(item: &Item<'_>, source: &str) -> Option<(usize, usize)> {
     let (from, to) = item.bounds?;
+    if item.node.ty() == "code" {
+        let raw = source.get(from..to)?;
+        if raw.starts_with('`') {
+            return Some((from, from + crate::inline::code_span(raw, 0).end));
+        }
+    }
     let V::Node(crate::ast::Node::CodeBlock(block)) = item.node else {
         return Some((from, to));
     };
