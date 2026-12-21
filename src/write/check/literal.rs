@@ -14,29 +14,50 @@ pub(super) fn repair<'t>(
     parsed: Arr<'_>,
     start: usize,
 ) {
-    if parsed.iter().any(|n| kind(n) == NodeKind::Link && grammar::content_label(n)) {
-        for &note in written.iter().filter(|n| kind(**n) == NodeKind::InlineFootnote) {
-            if let Some(first) = children(note).first()
-                && kind(first) == NodeKind::Text && text(first).starts_with(ch::LBRACKET)
-                && children(note).iter().any(|n| kind(n) == NodeKind::Link)
-            {
-                report_bracket(w, c, first);
-            }
-        }
+    if parsed.iter().any(|n| kind(n) == NodeKind::FootnoteRef
+        || kind(n) == NodeKind::Link && grammar::content_label(n)) {
+        repair_notes(w, c, written, parsed);
     }
+    let empty_link = parsed.iter().any(|n| kind(n) == NodeKind::Link && children(n).is_empty());
     for pair in written.windows(2) {
         if let [before, link] = pair && kind(*before) == NodeKind::Text && kind(*link) == NodeKind::Link {
             repair_link(c, *before, *link);
-            if let Some(first) = children(*link).first()
-                && kind(first) == NodeKind::Text && text(first).starts_with(ch::LBRACKET)
-                && parsed.iter().any(|n| kind(n) == NodeKind::Link && children(n).is_empty())
-            {
-                report_bracket(w, c, first);
+            if empty_link {
+                displaced_link(w, c, *before, *link);
             }
         }
     }
-    if c.escapes.iter().skip(start).any(|(n, at)| text(*n).as_bytes().get(*at) == Some(&byte::RBRACE)) {
+    let closer = c.escapes.iter().skip(start).any(|(n, at)| text(*n).as_bytes().get(*at) == Some(&byte::RBRACE));
+    if closer || !c.constructs.is_empty() {
         repair_attributes(w, c, written);
+    }
+}
+
+/// A bracket outside the early note is an extra construct only if the
+/// intended siblings do not already account for it.
+fn repair_notes<'t>(w: &Writer<'t>, c: &mut Check<'t>, written: &[N<'t>], parsed: Arr<'_>) {
+    let extra = |n: N<'_>| matches!(kind(n), NodeKind::Link | NodeKind::FootnoteRef);
+    if parsed.iter().filter(|n| extra(*n)).count() <= written.iter().filter(|n| extra(**n)).count() {
+        return;
+    }
+    for &note in written.iter().filter(|n| kind(**n) == NodeKind::InlineFootnote) {
+        for node in children(note).iter().filter(|n| kind(*n) == NodeKind::Text) {
+            if let Some(at) = text(node).find(ch::LBRACKET) {
+                report_bracket(w, c, node, at);
+                break;
+            }
+        }
+    }
+}
+
+fn displaced_link<'t>(w: &Writer<'t>, c: &mut Check<'t>, before: N<'t>, link: N<'t>) {
+    if let Some(first) = children(link).first()
+        && kind(first) == NodeKind::Text && text(first) == "["
+    {
+        report_bracket(w, c, first, 0);
+        if text(before).ends_with(grammar::INLINE_NOTE) {
+            escape_at(w, c, before, text(before).len() - 1);
+        }
     }
 }
 
@@ -59,7 +80,7 @@ fn repair_attributes<'t>(w: &Writer<'t>, c: &mut Check<'t>, written: &[N<'t>]) {
                 }
                 if mark == ch::RBRACE && let Some((first, offset)) = open.take()
                     && swallowed && crate::attr::parse_block(&spelling, 0).is_some()
-                    && c.drop_escape(id(node), at)
+                    && (c.drop_escape(id(node), at) || !c.constructs.is_empty())
                 {
                     escape_at(w, c, first, offset);
                 }
@@ -97,9 +118,9 @@ fn repair_link(c: &mut Check<'_>, before: N<'_>, link: N<'_>) {
 }
 
 /// Report the actual text opener of a link displaced into the label.
-fn report_bracket<'t>(w: &Writer<'t>, c: &mut Check<'t>, first: N<'t>) {
-    escape_at(w, c, first, 0);
-    c.closers.remove(&(id(first), 0));
-    c.constructs.push((first, 0));
-    c.lone_kinds.insert((id(first), 0));
+fn report_bracket<'t>(w: &Writer<'t>, c: &mut Check<'t>, first: N<'t>, at: usize) {
+    escape_at(w, c, first, at);
+    c.closers.remove(&(id(first), at));
+    c.constructs.push((first, at));
+    c.lone_kinds.insert((id(first), at));
 }
