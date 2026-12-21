@@ -71,37 +71,36 @@ fn check<'t>(
                 places: run.places.clone(),
             });
         }
-        for (start, end) in ranges {
-            if start < shift || end > shift + run_source.len() {
-                continue;
+        let width = rule.mark().len();
+        for &(start, end) in &ranges {
+            if start >= shift && end <= shift + run_source.len() {
+                found.extend(run.marks(start - shift, width));
             }
-            let width = rule.mark().len();
-            found.extend(run.marks(start - shift, width));
-            if run.batch && !dynamic {
+        }
+        if !run.batch || dynamic {
+            continue;
+        }
+        if rule.doubled_transition(source, &ranges) {
+            doubles::Doubled::new(source, shift, &run.places, rule)
+                .schedule(ranges, &mut run.later);
+            continue;
+        }
+        for (start, end) in ranges {
+            if start >= shift && end <= shift + run_source.len() {
                 let closer = run.marks(end - shift - width, width).next();
-                let mut last = Round(1);
-                for at in crate::pair_marks::shared_openers(source, rule, start, end) {
-                    last.0 += 1;
+                for (i, at) in
+                    crate::pair_marks::shared_openers(source, rule, start, end).enumerate()
+                {
                     let places = run
                         .places
                         .get(at - shift..at - shift + width)
                         .unwrap_or_default();
                     run.later
                         .extend(places.iter().flatten().map(|&place| Scheduled {
-                            round: last,
+                            round: Round(i + 2),
                             place,
                             closer,
                         }));
-                }
-                // Loose doubled marks can pair with surviving closers.
-                // Re-read from that transition, preserving overlap and
-                // inner-mark exclusions of the ordinary scanner.
-                if width > 1
-                    && source
-                        .get(end..)
-                        .is_some_and(|tail| tail.contains(rule.mark()))
-                {
-                    run.rescan = Some(run.rescan.map_or(last, |old| old.min(last)));
                 }
             }
         }
@@ -140,15 +139,41 @@ struct Run<'t> {
     lost_wrapper: bool,
     fallbacks: crate::hash::AddrSet<usize>,
     inline_sources: std::collections::VecDeque<InlineSpelling>,
+    writable_titles: std::collections::VecDeque<bool>,
     batch: bool,
     later: Vec<Scheduled<'t>>,
-    rescan: Option<Round>,
     singles: Vec<SingleRun<'t>>,
     source: Vec<u8>,
     places: Vec<Place<'t>>,
 }
 
 impl<'t> Run<'t> {
+    fn record_title(&mut self, node: N<'_>, fallback: bool) {
+        use super::node::{list, plain_text, title};
+        let writable = match kind(node) {
+            NodeKind::CodeBlock if title(node).is_some() => true,
+            NodeKind::BlockExtension if !fallback => {
+                let Some(source) = node
+                    .get("source")
+                    .filter(|src| s(src, "form") == Some("fence"))
+                else {
+                    return;
+                };
+                let Some(value) = s(source, "title") else {
+                    return;
+                };
+                list(node, "fallback")
+                    .and_then(Arr::single)
+                    .filter(|code| kind(*code) == NodeKind::CodeBlock)
+                    .and_then(title)
+                    .is_some_and(|kids| plain_text(kids) == value)
+            }
+            _ => return,
+        };
+        self.writable_titles.push_back(writable);
+        self.possible |= writable;
+    }
+
     fn stored_extension(&mut self, w: &Writer<'_>, node: N<'_>) -> bool {
         let host = kind(node);
         if host == NodeKind::BlockExtension && w.sp.lost.contains(&id(node)) {
@@ -330,6 +355,14 @@ fn possible_warning(w: &Writer<'_>, node: N<'_>) -> bool {
 // of an extension do not contribute positions to the written source.
 pub(super) fn written_slots<'t>(node: N<'t>, fallback: bool, mut visit: impl FnMut(Arr<'t>)) {
     let host = kind(node);
+    if !fallback
+        && host == NodeKind::BlockExtension
+        && let Some(source) = node.get("source")
+        && s(source, "form") == Some("fence")
+    {
+        fence_slots(node, source, visit);
+        return;
+    }
     for_each_slot(node, true, &mut |kids, slot, _| {
         let written = match host {
             NodeKind::Include => slot != "children",
@@ -344,6 +377,31 @@ pub(super) fn written_slots<'t>(node: N<'t>, fallback: bool, mut visit: impl FnM
     });
 }
 
+// A stored fence writes no fallback body. Only its matching title
+// and the caption selected by the block writer can supply text marks.
+fn fence_slots<'t>(node: N<'t>, source: N<'t>, mut visit: impl FnMut(Arr<'t>)) {
+    use super::node::{caption, list, plain_text};
+    if let Some(code) = list(node, "fallback").and_then(Arr::single)
+        && kind(code) == NodeKind::CodeBlock
+    {
+        for_each_slot(code, true, &mut |kids, slot, _| {
+            let written = match slot {
+                "title" => s(source, "title").is_some_and(|value| plain_text(kids) == value),
+                "caption" => caption(node).is_none(),
+                _ => false,
+            };
+            if written {
+                visit(kids);
+            }
+        });
+    }
+    for_each_slot(node, true, &mut |kids, slot, _| {
+        if slot == "caption" {
+            visit(kids);
+        }
+    });
+}
+
 // A source-form inline extension writes its stored body verbatim. It
 // may have completely different punctuation than its rendered label.
 pub(super) fn fixed_inline(node: N<'_>) -> bool {
@@ -353,16 +411,11 @@ pub(super) fn fixed_inline(node: N<'_>) -> bool {
 }
 
 fn uses_fallback(w: &Writer<'_>, node: N<'_>) -> bool {
-    match kind(node) {
-        NodeKind::InlineExtension | NodeKind::BlockExtension => {
-            node.get("fallback").is_some()
-                && (w.sp.lost.contains(&id(node))
-                    || (kind(node) == NodeKind::BlockExtension
-                        && children(node).is_empty()
-                        && node.get("slots").is_none()))
-        }
-        _ => false,
-    }
+    matches!(
+        kind(node),
+        NodeKind::InlineExtension | NodeKind::BlockExtension
+    ) && node.get("fallback").is_some()
+        && w.sp.lost.contains(&id(node))
 }
 
 fn walk<'t>(
@@ -382,9 +435,7 @@ fn walk<'t>(
     if run.stored_extension(w, node) {
         return;
     }
-    if host == NodeKind::CodeBlock && super::node::title(node).is_some() {
-        run.possible = true;
-    }
+    run.record_title(node, fallback);
     let in_caption = in_caption || host == NodeKind::Caption;
     super::carets::caret_lines(node, carets, in_caption);
     if is_inline_parent(node) && !flattened(w, node) {
@@ -420,12 +471,12 @@ pub(super) fn asked<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> Vec<(N<'t>, usize
 pub(super) struct Requests<'t> {
     pub asked: Vec<(N<'t>, TextOffset)>,
     pub later: Vec<Scheduled<'t>>,
-    pub rescan: Option<Round>,
     pub(super) singles: Vec<SingleRun<'t>>,
     pub possible: bool,
     pub lost_wrapper: bool,
     pub fallbacks: crate::hash::AddrSet<usize>,
     pub inline_sources: std::collections::VecDeque<InlineSpelling>,
+    pub writable_titles: std::collections::VecDeque<bool>,
 }
 
 pub(super) fn requests<'t>(w: &mut Writer<'t>, group: Arr<'t>, batch: bool) -> Requests<'t> {
@@ -445,15 +496,16 @@ pub(super) fn requests<'t>(w: &mut Writer<'t>, group: Arr<'t>, batch: bool) -> R
     Requests {
         asked: found,
         later: run.later,
-        rescan: run.rescan,
         singles: run.singles,
         possible: run.possible,
         lost_wrapper: run.lost_wrapper,
         fallbacks: run.fallbacks,
         inline_sources: run.inline_sources,
+        writable_titles: run.writable_titles,
     }
 }
 
+mod doubles;
 mod singles;
 use singles::SingleRun;
 

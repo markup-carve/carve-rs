@@ -126,7 +126,7 @@ pub(super) fn write_group_rounds<'t>(
             .get(reported..)
             .unwrap_or_default()
             .iter()
-            .any(|loss| loss.code == "writer-refused");
+            .any(|loss| loss.code == crate::api::DiagnosticCode::WriterRefused.as_str());
     if !refused && w.group_certificate != GroupCertificate::PlainRows {
         super::lint_marks::finish(w, group, first, reads);
     }

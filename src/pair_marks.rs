@@ -24,9 +24,23 @@ impl PairRule {
     pub(crate) fn rescan(self, text: &str, ranges: &[(usize, usize)]) -> bool {
         self.mark.len() == 1
             && ((self.mode == Mode::Highlight && text.contains("=<"))
+                || (self.mode == Mode::Strict
+                    && Self::ALL.iter().any(|pair| {
+                        pair.mode == Mode::Loose
+                            && pair.mark.starts_with(self.mark)
+                            && text.contains(pair.mark)
+                    }))
                 || ranges
                     .iter()
                     .any(|&(_, end)| can_open(text, self.mark, self.mode, end - 1)))
+    }
+
+    pub(crate) fn doubled_transition(self, text: &str, ranges: &[(usize, usize)]) -> bool {
+        self.mode == Mode::Loose
+            && ranges
+                .first()
+                .and_then(|&(_, end)| text.get(end..))
+                .is_some_and(|tail| tail.contains(self.mark))
     }
 
     pub(crate) const fn mark(self) -> &'static str {

@@ -143,17 +143,21 @@ impl<'t> SingleRun<'t> {
         Some(Round(rounds.get(&(id(node), local))?.0 + 1))
     }
 
+    fn masked(&self) -> std::borrow::Cow<'_, str> {
+        // Mask just the neighbor, retaining the original byte coordinates.
+        if self.rule.mark() == PairRule::HIGHLIGHT.mark() {
+            std::borrow::Cow::Owned(self.source.replace("=<", "=\\"))
+        } else {
+            std::borrow::Cow::Borrowed(self.source.as_str())
+        }
+    }
+
     pub(in crate::write) fn schedule(
         &self,
         rounds: &AddrMap<Key, Round>,
         later: &mut Vec<Scheduled<'t>>,
     ) {
-        // Mask just the neighbor, retaining the original byte coordinates.
-        let masked = if self.rule.mark() == PairRule::HIGHLIGHT.mark() {
-            std::borrow::Cow::Owned(self.source.replace("=<", "=\\"))
-        } else {
-            std::borrow::Cow::Borrowed(self.source.as_str())
-        };
+        let masked = self.masked();
         let mut events = BTreeMap::<Round, Vec<(usize, Interval)>>::new();
         let mut places = Vec::new();
         for (at, _) in self.source.match_indices(self.rule.mark()) {
@@ -164,7 +168,18 @@ impl<'t> SingleRun<'t> {
             let step = Interval::delimiter(&masked, self.rule, at, slot);
             if step != Interval::INACTIVE {
                 events.entry(ready).or_default().push((slot, step));
-                places.push(self.place(at));
+                let place = self.place(at);
+                if let Some((node, offset)) = place
+                    && let Some(removed) = rounds.get(&(id(node), offset))
+                {
+                    // A simultaneous double-mark escape can retire a
+                    // single closer even when this scan never opened it.
+                    events
+                        .entry(Round(removed.0 + 1))
+                        .or_default()
+                        .push((slot, Interval::INACTIVE));
+                }
+                places.push(place);
             }
         }
         // Round one was already collected by the ordinary lint scanner.

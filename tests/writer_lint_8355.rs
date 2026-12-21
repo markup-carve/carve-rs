@@ -383,3 +383,34 @@ fn nested_attribute_protection_keeps_independent_tag_rounds_batched() {
     let input = format!("p {}end\n", "{k=<b>{q=<x:y>} ".repeat(20));
     check(&input, &input.replace('<', "\\<"));
 }
+
+#[test]
+fn double_tilde_requests_retire_single_closers() {
+    check(
+        "~a ~b.~.~~a~~.~.~a~~",
+        "\\~a \\~b.\\~.\\~\\~a\\~\\~.\\~.\\~a~~\n",
+    );
+}
+
+#[test]
+fn independent_double_pair_transitions_share_one_schedule() {
+    use std::fmt::Write;
+    let mut input = "<i>".repeat(20);
+    let mut expected = "\\<i>".repeat(20);
+    for n in 2..=16 {
+        write!(input, " `-` {}end~~ ~~", "~~a ".repeat(n)).expect("input text");
+        write!(expected, " `-` {}end~~ ~~", "\\~\\~a ".repeat(n)).expect("expected text");
+    }
+    check(&input, &format!("{expected}\n"));
+}
+
+#[test]
+fn stored_fence_ignores_the_inactive_fallback_body() {
+    let doc = r#"{"type":"document","astVersion":"3.0","children":[{"type":"list","marker":{"kind":"bullet","char":"-"},"spacing":"tight","children":[{"type":"list_item","children":[{"type":"block_extension","name":"org.x.box","version":"1","children":[],"fallback":[{"type":"paragraph","children":[{"type":"text","value":"_"}]}],"source":{"form":"fence","name":"demo","body":"x\n"}}]},{"type":"list_item","children":[{"type":"paragraph","children":[{"type":"text","value":"<b>"}]}]}]}],"extensions":[{"name":"org.x.box","version":"1","required":false,"slots":[]}]}"#;
+    assert_eq!(write_tree(doc), "- ```demo\n  x\n  ```\n- \\<b>\n");
+    let titled = doc.replace(r#""form":"fence""#, r#""form":"fence","title":"_""#);
+    assert_eq!(
+        write_tree(&titled),
+        "- ```demo \"_\"\n  x\n  ```\n- \\<b>\n"
+    );
+}

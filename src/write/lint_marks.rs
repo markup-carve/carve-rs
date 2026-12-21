@@ -23,6 +23,7 @@ use super::pairs::TextOffset;
 struct Places<'t> {
     aligned: bool,
     inline_sources: std::collections::VecDeque<pairs::InlineSpelling>,
+    writable_titles: std::collections::VecDeque<bool>,
     supplied: Vec<(N<'t>, TextOffset)>,
     written: Vec<Option<SourceOffset>>,
     title_marks: Vec<SourceOffset>,
@@ -97,8 +98,8 @@ impl<'t> Places<'t> {
         if kind(node) == NodeKind::Table {
             self.table(node, source);
         }
-        if kind(node) == NodeKind::CodeBlock {
-            self.fence_title(node, source);
+        if kind(node) == NodeKind::CodeBlock && !self.written_title(node, source, label) {
+            return;
         }
         let label = label
             || (matches!(kind(node), NodeKind::Link | NodeKind::Image)
@@ -108,6 +109,22 @@ impl<'t> Places<'t> {
                 self.written(kid, source, label);
             }
         });
+    }
+
+    // A stored extension title without corresponding fallback text is
+    // fixed source. Skip its marks on both sides, preserving the caption.
+    fn written_title(&mut self, node: N<'_>, source: &str, label: bool) -> bool {
+        if super::node::title(node).is_none() {
+            return true;
+        }
+        if self.writable_titles.pop_front() == Some(false) {
+            if let Some(caption) = super::node::caption(node) {
+                self.written(caption, source, label);
+            }
+            return false;
+        }
+        self.fence_title(node, source);
+        true
     }
 
     // C2-B-120: the fence title is quoted plain text. Only the
@@ -224,10 +241,12 @@ impl<'t> Places<'t> {
         if !complete {
             requests.later.clear();
         } else if dynamic {
-            let rounds = self
-                .mapped(source)
-                .filter_map(|((node, at), offset)| Some(((id(node), at), *offsets.get(&offset)?)))
-                .collect();
+            let mut rounds = requests.rounds();
+            rounds.extend(
+                self.mapped(source).filter_map(|((node, at), offset)| {
+                    Some(((id(node), at), *offsets.get(&offset)?))
+                }),
+            );
             let before = requests.later.len();
             requests.schedule_singles(&rounds);
             if source.contains('{') && requests.later.len() != before {
@@ -330,6 +349,7 @@ fn requests<'t>(
             let mut places = Places {
                 aligned: true,
                 inline_sources: std::mem::take(&mut requests.inline_sources),
+                writable_titles: std::mem::take(&mut requests.writable_titles),
                 ..Places::default()
             };
             for n in children(parsed) {
@@ -341,10 +361,7 @@ fn requests<'t>(
             return pairs::Requests::default();
         }
     } else if !requests.singles.is_empty() {
-        requests.schedule_singles(&crate::hash::AddrMap::default());
-    }
-    if let Some(last) = requests.rescan {
-        requests.later.retain(|item| item.round <= last);
+        requests.schedule_singles(&requests.rounds());
     }
     requests.keep_openers();
     requests
