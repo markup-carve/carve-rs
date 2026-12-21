@@ -165,6 +165,13 @@ impl<'a> Parser<'a> {
         let (ps, pe) = self.src.line_range(self.line_no - 1);
         let above = self.src.slice(ps, pe);
         if !self.hosts(host) {
+            if self
+                .stack
+                .iter()
+                .any(|c| matches!(c.kind, Kind::Item { .. } | Kind::Quote))
+            {
+                self.refuse(s, Refusal::Other);
+            }
             return false;
         }
         if above.bytes().all(|b| matches!(b, b' ' | b'\t' | b'>')) {

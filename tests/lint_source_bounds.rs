@@ -26,3 +26,13 @@ fn stop_quote_refusals_at_unmarked_blank_lines() {
     let report = carve::api::json::call(r###"{"call":"lint","source":">\n\n+"}"###);
     assert!(report.contains(r##""diagnostics":[]"##), "{report}");
 }
+#[test]
+fn report_host_refusals_inside_nested_containers() {
+    let report = carve::api::json::call(r###"{"call":"lint","source":"- :::\n x\n+"}"###);
+    assert!(report.contains(r##"unclosed-container-fence"##), "{report}");
+    assert!(report.contains(r##"plus-refused"##), "{report}");
+    assert!(
+        report.contains(r##""endOffset":10,"startOffset":9"##),
+        "{report}"
+    );
+}
