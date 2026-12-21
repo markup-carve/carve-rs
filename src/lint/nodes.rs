@@ -463,19 +463,39 @@ fn bidi(item: &Item<'_>, sink: &mut Sink<'_>) {
         return;
     };
     let raw = sink.source.get(from..to).unwrap_or("");
-    for (at, ch) in raw.char_indices() {
-        if matches!(ch as u32, 0x202a..=0x202e | 0x2066..=0x2069) {
-            let code = format!("{:04X}", ch as u32);
-            sink.emit_range(
-                "bidi-control-in-source",
-                from + at,
-                from + at + ch.len_utf8(),
-                item.path(),
-                &[("code", &code)],
-                0,
-            );
-        }
+    for (at, ch) in bidi_controls(raw) {
+        let code = format!("{:04X}", ch as u32);
+        sink.emit_range(
+            "bidi-control-in-source",
+            from + at,
+            from + at + ch.len_utf8(),
+            item.path(),
+            &[("code", &code)],
+            0,
+        );
     }
+}
+
+fn bidi_controls(raw: &str) -> impl Iterator<Item = (usize, char)> {
+    raw.char_indices()
+        .filter(|&(_, ch)| matches!(ch as u32, 0x202a..=0x202e | 0x2066..=0x2069))
+}
+
+/// C2-N-086: a code include is a literal payload, even where it looks
+/// like markup, a lint control or an extension target.
+pub(super) fn code_payload(raw: &str, options: &LintOptions) -> Vec<Diagnostic> {
+    const RULE: &str = "bidi-control-in-source";
+    if !active(RULE, options) || raw.is_ascii() {
+        return Vec::new();
+    }
+    let source = Source::original_text(raw);
+    bidi_controls(raw)
+        .map(|(at, ch)| {
+            let code = format!("{:04X}", ch as u32);
+            let pos = source.pos(at, at + ch.len_utf8());
+            Diagnostic::nth(RULE, 0, &[("code", &code)], None, Some(pos))
+        })
+        .collect()
 }
 
 fn braced_openers(item: &Item<'_>, sink: &mut Sink<'_>) {

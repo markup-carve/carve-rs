@@ -17,25 +17,28 @@ pub(super) type Sources = Arc<Mutex<HashMap<String, Vec<u8>>>>;
 struct Context<'a> {
     options: &'a LintOptions,
     sources: &'a HashMap<String, Vec<u8>>,
-    /// Raw findings of an included slice, keyed by file, slice start and length; a file included at many sites is linted once.
-    linted: HashMap<(String, usize, usize), Vec<Diagnostic>>,
-    places: HashMap<String, HashMap<String, String>>,
+    /// Raw findings of an included slice, keyed by file, slice bounds and payload mode; a file included at many sites is linted once.
+    linted: HashMap<(String, usize, usize, bool), Vec<Diagnostic>>,
+    places: HashMap<String, HashMap<paths::Place, String>>,
     defaults: crate::RenderOptions,
 }
 
 impl Context<'_> {
     /// The path of every node of the file's own tree, built once per file.
-    fn places(&mut self, file: &str, text: &str) -> &HashMap<String, String> {
+    fn places(&mut self, file: &str, text: &str) -> &HashMap<paths::Place, String> {
         self.places
             .entry(file.to_string())
             .or_insert_with(|| file_places(text, &self.defaults))
     }
 
     /// The findings of `slice` of `file` in the slice's own positions, linted once per slice.
-    fn findings(&mut self, file: &str, slice: &str, start: usize) -> Vec<Diagnostic> {
+    fn findings(&mut self, file: &str, slice: &str, start: usize, code: bool) -> Vec<Diagnostic> {
         self.linted
-            .entry((file.to_string(), start, slice.len()))
+            .entry((file.to_string(), start, slice.len(), code))
             .or_insert_with(|| {
+                if code {
+                    return super::nodes::code_payload(slice, self.options);
+                }
                 crate::with_lint_tree_keeping(
                     slice,
                     &self.defaults,
@@ -85,6 +88,7 @@ pub(super) fn scan(source: &str, options: &LintOptions, output: &mut Vec<Diagnos
     let (config, stored) = recorded(config);
     let render = crate::RenderOptions {
         includes: Some(config),
+        heading_ids: options.heading_ids,
         ..crate::RenderOptions::default()
     };
     let (scanned, _) = crate::with_expanded_tree(source, &render, &options.extensions, |tree| {
@@ -96,17 +100,14 @@ pub(super) fn scan(source: &str, options: &LintOptions, output: &mut Vec<Diagnos
 }
 
 /// Visit one copy of each included body, using its public diagnostic path.
-fn include_body(node: V<'_>) -> (&'static str, V<'_>) {
+fn include_body(node: V<'_>) -> (Option<crate::parse_paths::Slot>, V<'_>) {
     let slots = node.at("slots");
-    if let Some(body) = slots.get("body") {
-        ("slots/body", body)
-    } else if let Some(tabs) = slots.get("tabs") {
-        ("slots/tabs", tabs)
-    } else if let Some(rows) = slots.get("rows") {
-        ("slots/rows", rows)
-    } else {
-        ("children", node.at("children"))
+    for slot in crate::parse_paths::Slot::BLOCK {
+        if let Some(body) = slots.get(slot.name()) {
+            return (Some(slot), body);
+        }
     }
+    (None, node.at("children"))
 }
 
 /// Lints the accepted includes of the expanded `tree`; `entry` holds the entry file's own findings.
@@ -132,7 +133,10 @@ pub(super) fn collect(
         sources: &sources,
         linted: HashMap::new(),
         places: HashMap::new(),
-        defaults: crate::RenderOptions::default(),
+        defaults: crate::RenderOptions {
+            heading_ids: options.heading_ids,
+            ..crate::RenderOptions::default()
+        },
     };
     let mut seen = HashSet::new();
     let mut pending = vec![(tree, String::new(), file, Vec::new())];
@@ -162,7 +166,10 @@ pub(super) fn collect(
                 };
                 pending.push((
                     child,
-                    format!("{path}/{field}/{index}"),
+                    match field {
+                        Some(slot) => format!("{path}/slots/{}/{index}", slot.name()),
+                        None => format!("{path}/children/{index}"),
+                    },
                     next_file,
                     child_chain.clone(),
                 ));
@@ -608,7 +615,8 @@ fn lint_include(
     };
     let (slice, start, line_shift, selected) = selected_source(node, text);
     let places = selected.map(|_| section_paths(node, context.places(file, text)));
-    let findings = context.findings(file, slice, start);
+    let code = node.at("options").get("code").is_some();
+    let findings = context.findings(file, slice, start, code);
     for mut finding in findings {
         let Some(mut pos) = finding.pos else { continue };
         pos.start_offset = pos.start_offset.saturating_add(crate::ast::Pos::at(start));
@@ -618,9 +626,6 @@ fn lint_include(
             .saturating_add(crate::ast::Pos::at(line_shift));
         pos.end_line = pos.end_line.saturating_add(crate::ast::Pos::at(line_shift));
         if selected.is_some_and(|(from, to)| pos.start_line < from || pos.start_line > to) {
-            continue;
-        }
-        if node.at("options").get("code").is_some() && finding.code != "bidi-control-in-source" {
             continue;
         }
         if !seen.insert(finding_key(
@@ -635,7 +640,7 @@ fn lint_include(
         // A code include holds its payload as one child; the file was not parsed as Carve there.
         // A finding of a section outside every selected block, such as one on the file as a whole, names the include.
         let under = match &places {
-            _ if node.at("options").get("code").is_some() => "/children/0".to_string(),
+            _ if code => "/children/0".to_string(),
             Some(places) => path_under(places, &own).unwrap_or_default(),
             None => own,
         };

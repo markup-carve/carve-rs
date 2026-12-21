@@ -8,7 +8,7 @@ use crate::{block, diagnostic, source};
 use std::collections::HashSet;
 
 mod claimed;
-pub(crate) use claimed::IncludePaths;
+pub(crate) use claimed::{IncludePaths, Slot};
 
 /// Parse paths are independent of render-loss paths and diagnostic ranges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

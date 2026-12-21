@@ -1,8 +1,16 @@
 //! Relating selected blocks to their source file.
 use super::{HashMap, V};
+use crate::ast::{ExtensionForm, NodeKind};
+
+#[derive(Eq, Hash, PartialEq)]
+pub(super) struct Place {
+    kind: NodeKind,
+    start: u64,
+    end: u64,
+}
 
 /// The path of every node of the file's own tree, by its place.
-pub(super) fn file_places(text: &str, defaults: &crate::RenderOptions) -> HashMap<String, String> {
+pub(super) fn file_places(text: &str, defaults: &crate::RenderOptions) -> HashMap<Place, String> {
     let mut places = HashMap::new();
     if let Some(tree) = crate::tree_json_value(text, defaults) {
         let mut pending = vec![(&tree, String::new())];
@@ -33,7 +41,10 @@ pub(super) fn file_places(text: &str, defaults: &crate::RenderOptions) -> HashMa
 }
 
 /// C2-N-087: a selected block keeps its place in the file, so its path in the file's own tree is found by that place.
-pub(super) fn section_paths(node: V<'_>, places: &HashMap<String, String>) -> HashMap<String, String> {
+pub(super) fn section_paths(
+    node: V<'_>,
+    places: &HashMap<Place, String>,
+) -> HashMap<String, String> {
     let mut paths = HashMap::new();
     let children = node.at("children").as_array();
     for (index, child) in children
@@ -48,16 +59,21 @@ pub(super) fn section_paths(node: V<'_>, places: &HashMap<String, String>) -> Ha
     paths
 }
 
-fn place_key(node: V<'_>) -> Option<String> {
+fn place_key(node: V<'_>) -> Option<Place> {
     let start = node.field("/pos/startOffset").as_u64()?;
     let end = node.field("/pos/endOffset").as_u64()?;
     // Section selection compares the claimed expansion with the core file.
-    let kind = match node.at("source").at("form").as_str() {
-        Some("div") => "div",
-        Some("fence") => "code_block",
-        _ => node.ty().as_str()?,
+    let form = node
+        .at("source")
+        .at("form")
+        .as_str()
+        .and_then(ExtensionForm::from_name);
+    let kind = match form {
+        Some(ExtensionForm::Div) => NodeKind::Div,
+        Some(ExtensionForm::Fence) => NodeKind::CodeBlock,
+        _ => NodeKind::from_name(node.ty().as_str()?),
     };
-    Some(format!("{kind}\0{start}\0{end}"))
+    Some(Place { kind, start, end })
 }
 
 /// The path under the include of a finding at `path` in the file's own tree, by the longest selected block around it.

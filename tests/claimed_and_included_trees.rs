@@ -448,6 +448,60 @@ fn fallback_title_does_not_supply_a_physical_paragraph_line() {
 }
 
 #[test]
+fn parse_and_lint_agree_on_the_surviving_duplicate_id_owner() {
+    use carve::api::{LintExtension, LintOptions, prepare_lint};
+    for (ext, body, expected) in [
+        (
+            StandardExtension::CodeGroup,
+            ":::code-group \"[x]{#i}\"\n```js \"Unrelated\"\ny\n```\n:::",
+            "/children/1",
+        ),
+        (
+            StandardExtension::CodeGroup,
+            ":::code-group \"[x]{#i}\"\n```js\ny\n```\n:::",
+            "/children/1",
+        ),
+        (
+            StandardExtension::ColorSwatch,
+            ":color[[red]{#i}]",
+            "/children/1/children/0/slots/value/0",
+        ),
+        (
+            StandardExtension::Term,
+            ":term[[red]{#i}]",
+            "/children/1/children/0/slots/text/0",
+        ),
+        (
+            StandardExtension::Wiki,
+            ":wiki[label|[red]{#i}]",
+            "/children/1/children/0",
+        ),
+        (
+            StandardExtension::Spoiler,
+            ":spoiler[[red]{#i}]",
+            "/children/1/children/0/children/0",
+        ),
+    ] {
+        let source = format!("{{#i}}\na\n\n{body}");
+        let mut host = Carve::new();
+        host.enable_standard(ext, false).expect("enable");
+        let parsed = host
+            .parse_with_diagnostics(source.as_str(), &ParseOptions::default())
+            .expect("parse");
+        let mut opts = LintOptions::default();
+        opts.extensions = vec![LintExtension::Standard(ext)];
+        let prepared = prepare_lint(source.as_str(), &opts).expect("lint");
+        for entries in [parsed.diagnostics.as_slice(), prepared.diagnostics()] {
+            let entry = entries
+                .iter()
+                .find(|d| d.code.as_str() == "duplicate-id")
+                .expect("duplicate");
+            assert_eq!(entry.path.as_deref(), Some(expected), "{body}");
+        }
+    }
+}
+
+#[test]
 fn unrelated_div_does_not_change_heading_resolution() {
     use carve::api::{HeadingIds, LintExtension, LintOptions, lint};
     let mut opts = LintOptions::default();
@@ -463,6 +517,64 @@ fn unrelated_div_does_not_change_heading_resolution() {
                 .filter(|d| d.code.as_str() == "broken-crossref")
                 .count();
             assert_eq!(count, usize::from(broken), "{source}");
+        }
+    }
+}
+
+#[test]
+fn code_payload_is_literal_even_when_the_file_is_also_claimed() {
+    for (source, index) in [
+        ("{{ a @code }}", 0),
+        ("{{ a }}\n\n{{ a @code }}", 1),
+        ("{{ a @code }}\n\n{{ a }}", 0),
+    ] {
+        let report = lint_claim(source, StandardExtension::Wiki, Some(":wiki[a\u{202e}b]"));
+        let findings: Vec<_> = report
+            .diagnostics
+            .iter()
+            .filter(|d| d.code.as_str() == "bidi-control-in-source")
+            .collect();
+        assert_eq!(findings.len(), 1, "{source}");
+        let expected = format!("/children/{index}/children/0");
+        assert_eq!(findings[0].path.as_deref(), Some(expected.as_str()));
+        assert_eq!(findings[0].range.expect("control").start_offset, 7);
+    }
+}
+
+#[test]
+fn inline_claims_in_titles_and_captions_keep_their_own_slots() {
+    use carve::api::{LintExtension, LintOptions, lint};
+    let mut opts = LintOptions::default();
+    let mut host = Carve::new();
+    for ext in [StandardExtension::ColorSwatch, StandardExtension::Details] {
+        host.enable_standard(ext, false).expect("register");
+        opts.extensions.push(LintExtension::Standard(ext));
+    }
+    for (body, expected) in [
+        (
+            ":::details \":color[[red]{#i}]\"\ny\n:::",
+            "/children/1/slots/title/0/slots/value/0",
+        ),
+        (
+            ":::box \":color[[red]{#i}]\"\ny\n:::",
+            "/children/1/title/0/slots/value/0",
+        ),
+        (
+            "| cell |\n^ :color[[red]{#i}]",
+            "/children/1/caption/children/0/children/0/slots/value/0",
+        ),
+    ] {
+        let source = format!("{{#i}}\na\n\n{body}");
+        let parsed = host
+            .parse_with_diagnostics(source.as_str(), &ParseOptions::default())
+            .expect("parse");
+        let linted = lint(source.as_str(), &opts).expect("lint");
+        for entries in [parsed.diagnostics, linted.diagnostics] {
+            let entry = entries
+                .iter()
+                .find(|e| e.code.as_str() == "duplicate-id")
+                .expect("duplicate");
+            assert_eq!(entry.path.as_deref(), Some(expected), "{body}");
         }
     }
 }
