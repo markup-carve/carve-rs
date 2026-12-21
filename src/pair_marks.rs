@@ -69,9 +69,6 @@ fn operator_neighbor(ch: Option<char>) -> bool {
 pub(crate) fn eligible_highlight(text: &str, at: usize) -> bool {
     !operator_neighbor(before(text, at)) && !operator_neighbor(next(text, at + 1))
 }
-pub(crate) fn highlight_opener(text: &str, at: usize) -> bool {
-    can_open(text, "=", Mode::Highlight, at)
-}
 fn can_open(text: &str, mark: &str, mode: Mode, at: usize) -> bool {
     if mode == Mode::Loose {
         return true;

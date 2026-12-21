@@ -201,7 +201,7 @@ impl JsonFacts {
             NodeKind::Text => {
                 if let Some(text) = field("value").and_then(V::as_str) {
                     self.spaced_text |= text.ends_with([' ', '\t']);
-                    self.mark_text |= text.bytes().any(pairs::is_asked_byte);
+                    self.mark_text = self.mark_text || pairs::marked_text(text);
                 }
             }
             NodeKind::TableCell => {

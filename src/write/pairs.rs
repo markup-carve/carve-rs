@@ -61,6 +61,13 @@ fn check<'t>(
         }
         &edged
     };
+    if run.batch && run_source.contains("=<") {
+        run.highlights.push(HighlightRun {
+            source: source.to_owned(),
+            shift,
+            places: run.places.clone(),
+        });
+    }
     for rule in PairRule::ALL {
         for (start, end) in scan(source, rule) {
             if start < shift || end > shift + run_source.len() {
@@ -94,9 +101,13 @@ pub(super) fn is_mark_byte(b: u8) -> bool {
     PAIR_MARKS.has(b)
 }
 
-/// Whether a byte can start a run that one of the rules of C2-W-146 tests, the caret of `unattached-caption` too.
-pub(super) fn is_asked_byte(b: u8) -> bool {
-    is_mark_byte(b) || matches!(b, byte::CAPTION | b'<' | b'/' | b'{' | b':' | b'|')
+/// The JSON tree can skip the entire group walk if none of its text can
+/// trigger a pair, caption or text-start request.
+pub(super) fn marked_text(value: &str) -> bool {
+    value
+        .bytes()
+        .enumerate()
+        .any(|(at, b)| is_mark_byte(b) || b == byte::CAPTION || text_start(value, at, b))
 }
 
 pub(super) struct Scheduled<'t> {
@@ -110,6 +121,7 @@ struct Run<'t> {
     possible: bool,
     batch: bool,
     later: Vec<Scheduled<'t>>,
+    highlights: Vec<HighlightRun<'t>>,
     source: Vec<u8>,
     places: Vec<Place<'t>>,
 }
@@ -190,15 +202,48 @@ fn check_content<'t>(
     check(run, before, None, found);
 }
 
-/// A necessary text mark, independent of the container's own syntax.
-fn possible_warning(value: &str) -> bool {
-    const MARKS: crate::chars::ByteSet = crate::chars::ByteSet::new(b"<{|/*~", b"", None);
-    // Only a fence can request a colon. At either edge adjacent text may
-    // supply the rest of the run after the writer joins the nodes.
-    value.bytes().any(|b| MARKS.has(b))
-        || value.starts_with(':')
-        || value.ends_with(':')
-        || value.contains(":::")
+// Cheap necessary conditions of the line and text-run rules. An adjacent
+// node can supply a missing neighbor at either edge. A slash in a URL
+// cannot open emphasis, and a colon needs a fence with a nonspace suffix.
+fn text_start(value: &str, at: usize, b: u8) -> bool {
+    match b {
+        b'<' | b'{' | b'|' | b'~' => true,
+        b'/' | b'*' => delimiter_start(value, at),
+        b':' => {
+            if at > 0 && value.as_bytes().get(at - 1) == Some(&b':') {
+                return false;
+            }
+            let tail = value.as_bytes().get(at..).unwrap_or_default();
+            match tail {
+                [b':'] | [b':', b':'] | [b':', b':', b':'] => true,
+                [b':', b':', b':', next, ..] => !next.is_ascii_whitespace(),
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+fn delimiter_start(value: &str, at: usize) -> bool {
+    let next = value.as_bytes().get(at + 1);
+    if next == Some(&b'{') {
+        return true;
+    }
+    if next.is_some_and(|b| !b.is_ascii_alphanumeric() && *b != b'_') {
+        return false;
+    }
+    value
+        .get(..at)
+        .and_then(|s| s.chars().next_back())
+        .is_none_or(|c| c.is_whitespace() || matches!(c, '(' | '[' | '{'))
+}
+
+fn possible_warning(w: &Writer<'_>, node: N<'_>) -> bool {
+    const MARKS: crate::chars::ByteSet = crate::chars::ByteSet::new(b"<{|/*~:", b"", None);
+    let value = text(node);
+    value.bytes().enumerate().any(|(at, b)| {
+        MARKS.has(b) && text_start(value, at, b) && w.escapes_of(node).binary_search(&at).is_err()
+    })
 }
 
 fn walk<'t>(
@@ -210,7 +255,7 @@ fn walk<'t>(
     in_caption: bool,
 ) {
     if !run.possible && kind(node) == NodeKind::Text {
-        run.possible = possible_warning(text(node));
+        run.possible = possible_warning(w, node);
     }
     if kind(node) == NodeKind::CodeBlock && super::node::title(node).is_some() {
         run.possible = true;
@@ -230,9 +275,9 @@ fn walk<'t>(
     });
 }
 
-/// Whether a text node below `value` holds a byte of [`is_asked_byte`]; a JSON tree without one asks for no escape.
+/// Whether a text node below `value` can ask for an escape.
 pub(super) fn json_has_mark_text(value: &serde_json::Value) -> bool {
-    crate::view::json_any_text(value, &|t| t.bytes().any(is_asked_byte))
+    crate::view::json_any_text(value, &marked_text)
 }
 
 pub(super) fn asked<'t>(w: &Writer<'t>, group: Arr<'t>) -> Vec<(N<'t>, usize)> {
@@ -243,6 +288,7 @@ pub(super) fn asked<'t>(w: &Writer<'t>, group: Arr<'t>) -> Vec<(N<'t>, usize)> {
 pub(super) struct Requests<'t> {
     pub asked: Vec<(N<'t>, TextOffset)>,
     pub later: Vec<Scheduled<'t>>,
+    highlights: Vec<HighlightRun<'t>>,
     pub possible: bool,
 }
 
@@ -263,7 +309,89 @@ pub(super) fn requests<'t>(w: &Writer<'t>, group: Arr<'t>, batch: bool) -> Reque
     Requests {
         asked: found,
         later: run.later,
+        highlights: run.highlights,
         possible: run.possible,
+    }
+}
+
+// An angle escape can turn the preceding operator into a highlight
+// delimiter. Project only actual requests, in the same inline text run,
+// retaining the boundary characters that the ordinary pair scan saw.
+struct HighlightRun<'t> {
+    source: String,
+    shift: usize,
+    places: Vec<Place<'t>>,
+}
+
+impl<'t> HighlightRun<'t> {
+    fn place(&self, at: usize) -> Place<'t> {
+        self.places
+            .get(at.checked_sub(self.shift)?)
+            .copied()
+            .flatten()
+    }
+
+    fn schedule(
+        &self,
+        rounds: &crate::hash::AddrMap<(usize, TextOffset), Round>,
+        later: &mut Vec<Scheduled<'t>>,
+    ) {
+        let mut projected = String::new();
+        let mut triggers = crate::hash::AddrMap::default();
+        let mut from = 0;
+        for (at, _) in self.source.match_indices("=<") {
+            let Some((node, local)) = self.place(at + 1) else {
+                continue;
+            };
+            let Some(&round) = rounds.get(&(super::node::id(node), local)) else {
+                continue;
+            };
+            projected.push_str(self.source.get(from..=at).unwrap_or_default());
+            triggers.insert(projected.len() - 1, round);
+            projected.push('\\');
+            from = at + 1;
+        }
+        if triggers.is_empty() {
+            return;
+        }
+        projected.push_str(self.source.get(from..).unwrap_or_default());
+        let Some(rule) = PairRule::ALL.into_iter().find(|r| r.mark() == "=") else {
+            return;
+        };
+        let indices: crate::hash::AddrMap<_, _> = projected
+            .match_indices('=')
+            .zip(self.source.match_indices('='))
+            .map(|((offset, _), (at, _))| (offset, self.place(at)))
+            .collect();
+        for (at, end) in scan(&projected, rule) {
+            let trigger = triggers
+                .get(&at)
+                .into_iter()
+                .chain(triggers.get(&(end - 1)))
+                .max();
+            if let Some(&round) = trigger
+                && let Some(&Some(place)) = indices.get(&at)
+                && let Some(&Some(closer)) = indices.get(&(end - 1))
+            {
+                later.push(Scheduled {
+                    round: Round(round.0 + 1),
+                    place,
+                    closer: Some(closer),
+                });
+            }
+        }
+    }
+}
+
+impl Requests<'_> {
+    pub(super) fn highlights(&mut self) {
+        if self.highlights.is_empty() || self.later.is_empty() {
+            return;
+        }
+        let rounds = self.rounds();
+        for run in &self.highlights {
+            run.schedule(&rounds, &mut self.later);
+        }
     }
 }
 

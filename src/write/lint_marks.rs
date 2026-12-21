@@ -104,6 +104,12 @@ impl<'t> Places<'t> {
         let Some((start, end)) = span(table) else {
             return;
         };
+        // Only the line-based tag rule can reach positionless cell text.
+        // Inline rules require a positioned text run and the other line
+        // rules do not admit row leaves.
+        if !source.get(start..end).is_some_and(|raw| raw.contains('<')) {
+            return;
+        }
         let rows = || {
             children(table)
                 .iter()
@@ -257,12 +263,13 @@ fn requests<'t>(
             }
         });
     }
+    requests.highlights();
     requests.keep_openers();
     requests
 }
 
 impl<'t> pairs::Requests<'t> {
-    fn rounds(&self) -> crate::hash::AddrMap<(usize, TextOffset), Round> {
+    pub(super) fn rounds(&self) -> crate::hash::AddrMap<(usize, TextOffset), Round> {
         let mut rounds = crate::hash::AddrMap::default();
         for &(node, at) in &self.asked {
             rounds.insert((id(node), at), Round(1));
@@ -278,15 +285,13 @@ impl<'t> pairs::Requests<'t> {
     }
 
     // Escaping an angle in an attribute can expose inline syntax that
-    // escaping a later angle would conceal again. An angle after '=' can
-    // also enable a highlight pair with a mark inside the attribute. Read
-    // back through the first such transition before scheduling more work.
+    // escaping a later angle would conceal again. Read back through the
+    // first such transition before scheduling more work.
     fn stop_at_interaction(&mut self, source: &str, offsets: &Schedule) {
         if self.later.is_empty() || !source.contains('{') {
             return;
         }
         let mut limit = Round(usize::MAX);
-        let mut opener = None;
         for (start, attribute) in crate::lint::data_rules::writer::attributes(source) {
             let mut tags = attribute
                 .match_indices('<')
@@ -295,18 +300,6 @@ impl<'t> pairs::Requests<'t> {
                 && let Some(&other) = tags.min()
             {
                 limit = limit.min(first).min(other);
-            }
-            if opener.is_none() {
-                opener = attribute.match_indices('=').find_map(|(i, _)| {
-                    crate::pair_marks::highlight_opener(attribute, i).then_some(start + i)
-                });
-            }
-        }
-        if let Some(from) = opener {
-            for (i, _) in source.get(from..).unwrap_or_default().match_indices("=<") {
-                if let Some(&round) = offsets.get(&SourceOffset(from + i + 1)) {
-                    limit = limit.min(round);
-                }
             }
         }
         self.later.retain(|item| item.round <= limit);

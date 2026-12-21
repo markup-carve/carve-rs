@@ -4,7 +4,7 @@
 #[cfg(test)]
 use super::REPAIR_PARSES;
 use super::check::{Check, Chunk, compare_blocks, escape_at, escape_openers};
-use super::node::{N, children, id, text};
+use super::node::{N, children, id, kind, text};
 use super::state::Writer;
 use super::{blocks, check, counter, extension, group_source, kinds, node};
 use crate::hash::AddrMap;
@@ -359,11 +359,47 @@ pub(super) fn reported_comment_closer(
     })
 }
 
+// C2-A-161 can coalesce adjacent text nodes. Dropping standard data and
+// atom attributes cannot add or remove a non-text child. Check that
+// invariant before copying an entire rejected group for normalization.
+// Source extensions may substitute a core tree, and include children
+// are resolution results, so those subtrees require the full comparison.
+fn different_children(expected: V<'_>, actual: V<'_>) -> bool {
+    use crate::ast::NodeKind;
+    let host = kind(expected);
+    if matches!(
+        host,
+        NodeKind::BlockExtension
+            | NodeKind::InlineExtension
+            | NodeKind::Include
+            | NodeKind::Unknown
+    ) {
+        return false;
+    }
+    if host != kind(actual) {
+        return true;
+    }
+    let structural = |n: &V<'_>| kind(*n) != NodeKind::Text;
+    let mut read = children(actual).iter().filter(structural);
+    for child in children(expected).iter().filter(structural) {
+        let Some(other) = read.next() else {
+            return true;
+        };
+        if different_children(child, other) {
+            return true;
+        }
+    }
+    read.next().is_some()
+}
+
 pub(super) fn writer_equal(w: &Writer<'_>, expected: V<'_>, actual: V<'_>) -> bool {
     if node::trees_equal(expected, actual)
         || extension::source_core_equivalent(w, expected, Some(actual))
     {
         return true;
+    }
+    if different_children(expected, actual) {
+        return false;
     }
     // C2-I-036, C2-W-117: the writer leaves the attributes of a no-host atom out and reports them.
     if node::holds_atom_attributes(expected) {

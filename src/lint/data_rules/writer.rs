@@ -1,19 +1,68 @@
 //! C2-W-146 runs a fixed subset of the generated lint programs on a group
 //! already parsed by the writer. Neither catalog switches nor controls apply.
-use super::{Cache, Expr, Records, compiled, run_lines, run_text_runs};
+use super::{Expr, Records, Subject, compiled, run_rule};
 use crate::diagnostic::Diagnostic;
-use crate::lint::{Ranges, TreeNodes, data_model::TreeFacts, joined_rows, lines, walk::Walk};
+use crate::lint::{TreeNodes, data_model::TreeFacts, lines, walk::Walk};
+use crate::pair_marks::TextRule;
 use crate::source::Source;
 use crate::view::V;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 
-fn writer_cache() -> Cache {
-    Cache::new(crate::pair_marks::TEXT_START_RULES.to_vec())
+// The writer needs source positions only. Run the same generated programs
+// without constructing paths or bucketing every line for the full catalog.
+fn line_marks(records: &Records<'_>, out: &mut Vec<Diagnostic>) {
+    let rules = &compiled().rules;
+    for (index, line) in records.lines.iter().enumerate() {
+        let mut check = |id: TextRule| {
+            if let Some(rule) = rules.get(id as usize) {
+                run_rule(
+                    (rule, u64::MAX),
+                    records,
+                    Subject::Line(index),
+                    index,
+                    out,
+                    &String::new,
+                );
+            }
+        };
+        if line.text.contains('<') {
+            check(TextRule::BareHtmlTag);
+        }
+        if line.body().starts_with('|') {
+            check(TextRule::TableShapedParagraph);
+        }
+        if line.text.contains('{') || line.text.contains(":::") || line.text.contains("~~~") {
+            check(TextRule::BlockMarkerAsText);
+        }
+    }
 }
 
-thread_local! {
-    static WRITER: RefCell<Cache> = RefCell::new(writer_cache());
+fn inline_marks(records: &Records<'_>, out: &mut Vec<Diagnostic>) {
+    let rules = &compiled().rules;
+    for at in 0..records.ranges.len() {
+        let Some(record) = records.text_run(at) else {
+            continue;
+        };
+        let mut check = |id: TextRule| {
+            if let Some(rule) = rules.get(id as usize) {
+                run_rule(
+                    (rule, u64::MAX),
+                    records,
+                    Subject::Inline(&record),
+                    record.line_index,
+                    out,
+                    &String::new,
+                );
+            }
+        };
+        if record.text().contains('{') {
+            check(TextRule::EmphasisMarkerBeforeAttributes);
+        }
+        if record.text().contains(['*', '/']) {
+            check(TextRule::UnclosedInlineEmphasis);
+        }
+    }
 }
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
@@ -40,23 +89,19 @@ pub(crate) fn marks(
         values,
         ..
     } = Walk::for_writer(tree, &arena, source);
-    let mut positions = Ranges {
-        all: ranges,
-        holders,
-    };
-    let model = lines::lines(source, &positions.all);
-    let mut joined = Vec::new();
-    joined_rows(source, tree, &mut positions, &values, &mut joined);
+    // Joined rows are block-only records. They cannot be line leaves
+    // or inline text runs (C2-W-150 and C2-A-158).
+    let model = lines::lines(source, &ranges);
     let nodes = TreeNodes {
         values: &values,
-        joined,
+        joined: Vec::new(),
         made: RefCell::default(),
     };
     let records = Records::new(
         source,
         &parsed,
-        &positions.all,
-        &positions.holders,
+        &ranges,
+        &holders,
         &nodes,
         &model,
         TreeFacts::default(),
@@ -74,10 +119,8 @@ fn collect(
     pairs: &Schedule,
 ) -> Schedule {
     let mut out = Vec::new();
-    WRITER.with_borrow_mut(|cache| {
-        run_lines(records, cache, &mut out);
-        run_text_runs(records, cache, &mut out);
-    });
+    line_marks(records, &mut out);
+    inline_marks(records, &mut out);
     out.retain(|d| {
         d.pos
             .is_some_and(|p| writable.contains(&SourceOffset(p.start_offset as usize)))
@@ -94,7 +137,10 @@ fn collect(
             writable,
         };
         chains.tags(records, &out);
-        if out.iter().any(|d| d.code == "unclosed-inline-emphasis") {
+        if out
+            .iter()
+            .any(|d| TextRule::from_code(d.code) == Some(TextRule::UnclosedInlineEmphasis))
+        {
             chains.delimiters(records, model, nodes);
         }
         chains.attribute_lines(records, model, nodes, pairs);
@@ -103,10 +149,14 @@ fn collect(
 }
 
 fn chain_rule(d: &Diagnostic) -> bool {
-    matches!(
-        d.code,
-        "bare-html-tag" | "unclosed-inline-emphasis" | "block-marker-as-text"
-    )
+    match TextRule::from_code(d.code) {
+        Some(
+            TextRule::BareHtmlTag | TextRule::UnclosedInlineEmphasis | TextRule::BlockMarkerAsText,
+        ) => true,
+        Some(TextRule::EmphasisMarkerBeforeAttributes | TextRule::TableShapedParagraph) | None => {
+            false
+        }
+    }
 }
 
 struct Chains<'a> {
@@ -143,7 +193,7 @@ impl Chains<'_> {
     // Lint reports one tag per line. Once its angle is masked the same
     // pattern can pick up an earlier opener or proceed past the closer.
     fn tags(&mut self, records: &Records<'_>, out: &[Diagnostic]) {
-        let Some(rule) = compiled().rules.iter().find(|r| r.id == "bare-html-tag") else {
+        let Some(rule) = compiled().rules.get(TextRule::BareHtmlTag as usize) else {
             return;
         };
         let Some(Expr::All(terms)) = &rule.when else {
@@ -232,8 +282,11 @@ impl Chains<'_> {
             Vec::new(),
         );
         let mut possible = Vec::new();
-        WRITER.with_borrow_mut(|cache| run_lines(&shadow, cache, &mut possible));
-        for d in possible.iter().filter(|d| d.code == "block-marker-as-text") {
+        line_marks(&shadow, &mut possible);
+        for d in possible
+            .iter()
+            .filter(|d| TextRule::from_code(d.code) == Some(TextRule::BlockMarkerAsText))
+        {
             let Some(pos) = d.pos else { continue };
             let at = pos.start_offset as usize;
             if let Some(&round) = rounds.get(&records.positions().line_of(at))
@@ -315,10 +368,10 @@ impl Chains<'_> {
             Vec::new(),
         );
         let mut possible = Vec::new();
-        WRITER.with_borrow_mut(|cache| run_text_runs(&shadow, cache, &mut possible));
+        inline_marks(&shadow, &mut possible);
         let candidates: HashSet<_> = possible
             .iter()
-            .filter(|d| d.code == "unclosed-inline-emphasis")
+            .filter(|d| TextRule::from_code(d.code) == Some(TextRule::UnclosedInlineEmphasis))
             .filter_map(|d| Some(d.pos?.start_offset as usize))
             .collect();
         self.earlier(records, &candidates);

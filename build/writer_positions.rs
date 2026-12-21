@@ -479,7 +479,8 @@ impl Grammar {
         );
         let catalog = load(dir, "lint-rules.json");
         let model = load(dir, "lint-model.json");
-        let mut indices = Vec::new();
+        let mut variants = String::new();
+        let mut codes = String::new();
         for id in ids {
             arr(&catalog, "rules")
                 .iter()
@@ -500,11 +501,20 @@ impl Grammar {
                 }
                 _ => panic!("unsupported text start rule {id}"),
             }
-            indices.push(index);
+            let variant = camel(id);
+            let _ = write!(variants, "{variant} = {index},");
+            let _ = write!(codes, "{id:?} => Some(Self::{variant}),");
         }
         let _ = writeln!(
             self.pairs,
-            "pub(crate) const TEXT_START_RULES: [usize; 5] = {indices:?};"
+            "#[derive(Clone, Copy, Eq, PartialEq)]
+             #[repr(usize)]
+             pub(crate) enum TextRule {{ {variants} }}
+             impl TextRule {{
+                pub(crate) fn from_code(code: &str) -> Option<Self> {{
+                    match code {{ {codes} _ => None }}
+                }}
+             }}"
         );
     }
 

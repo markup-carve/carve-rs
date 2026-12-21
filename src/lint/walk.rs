@@ -95,6 +95,7 @@ struct Place {
     children: bool,
 }
 
+#[derive(Clone, Copy)]
 enum Mode {
     Full,
     Writer,

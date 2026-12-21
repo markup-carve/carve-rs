@@ -170,3 +170,13 @@ fn earlier_tags_can_share_the_same_closing_angle() {
     check("<z> {k=\"<a \"} <b><c>", "\\<z> {k=\"<a \"} \\<b><c>\n");
     check("<a> {k=z{q<b><x:y>}", "\\<a> {k=z{q<b><x:y>}\n");
 }
+
+#[test]
+fn highlight_transitions_follow_the_inline_text_run() {
+    let source = "`{k=\"=x\"}`".to_owned() + &" =<b>".repeat(80) + "\n";
+    check(&source, &source.replace('<', "\\<"));
+    check(
+        "<z> =x=<a><b> [y](u) {k=\"<i>\"}",
+        "\\<z> \\=x=\\<a>\\<b> [y](u) {k=\"<i>\"}\n",
+    );
+}
