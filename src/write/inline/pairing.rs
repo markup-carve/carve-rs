@@ -9,6 +9,8 @@ fn starts_pair_after_inline(nodes: Arr<'_>, index: usize, mark: char) -> bool {
     };
     let before = match kind(previous) {
         NodeKind::Code => ch::TICK,
+        NodeKind::Xref | NodeKind::Autolink => '>',
+        NodeKind::SmartPunctuation => crate::write::smart::source(previous).chars().next_back().unwrap_or_default(),
         NodeKind::Emphasis => ch::EMPHASIS,
         NodeKind::Strong => ch::STRONG,
         _ => return false,
@@ -106,7 +108,7 @@ fn holds_pairing_mark(nodes: Arr<'_>, mark: char) -> bool {
         // A mark split from the smart punctuation behind it can pair in the bare form.
         if text(node)
             .strip_suffix(mark)
-            .is_some_and(|prefix| !prefix.ends_with(mark))
+            .is_some_and(|prefix| !prefix.ends_with([mark, ch::LBRACE]))
             && nodes
                 .get(index + 1)
                 .is_some_and(|n| kind(n) == NodeKind::SmartPunctuation)
