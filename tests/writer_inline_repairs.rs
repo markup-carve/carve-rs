@@ -139,3 +139,18 @@ fn retain_direct_repairs_in_the_accepted_pair_form() {
         "{report}"
     );
 }
+#[test]
+fn honor_balanced_brackets_in_unfinished_notes() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"- - ^[ [x]^[x].c}[x] \\]} [^a[(@x)]][].","options":{}}"####,
+    );
+    assert!(
+        report.contains(r####""source":"- - ^[ [x]^[x].c}[x] \\]} [^a[(@x)]][].\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}

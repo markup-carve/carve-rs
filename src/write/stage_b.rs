@@ -253,7 +253,7 @@ impl<'t> StageB<'_, 't, '_> {
         let original = SavedGroup::new(self.w, self.group);
         let original_losses = self.w.sp.losses.len();
         let case_eight = super::check::seed_text_note_closers(self.w, self.group) > 0;
-        move_case_eight_openers(&mut bare, case_eight);
+        move_case_eight_openers(self.w, &mut bare, case_eight);
         let choices = self.prepare(&mut bare);
         self.bulk_and_fallback(&bare, &choices, original, original_losses);
     }
@@ -538,7 +538,7 @@ fn initial_blank(
         && bare.constructs.is_empty()
 }
 
-fn move_case_eight_openers(check: &mut Check<'_>, case_eight: bool) {
+fn move_case_eight_openers(w: &Writer<'_>, check: &mut Check<'_>, case_eight: bool) {
     if check.early_closers == 0 && !case_eight {
         return;
     }
@@ -547,6 +547,13 @@ fn move_case_eight_openers(check: &mut Check<'_>, case_eight: bool) {
         .iter()
         .filter_map(|(node, at)| {
             let value = text(*node).as_bytes();
+            // The depth scan has already selected the outer note's early
+            // closers. Nested bracket pairs balance at their own depth.
+            if case_eight && value.get(*at) == Some(&byte::RBRACKET)
+                && w.has_escapes(*node) && !w.escapes_of(*node).contains(at)
+            {
+                return Some((id(*node), *at));
+            }
             (value.get(*at) == Some(&byte::LBRACKET)
                 && at.checked_sub(1).and_then(|p| value.get(p)) == Some(&byte::CARET))
             .then_some((id(*node), *at))
