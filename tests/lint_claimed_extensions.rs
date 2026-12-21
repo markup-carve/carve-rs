@@ -23,3 +23,10 @@ fn check_the_fallback_title_for_open_emphasis() {
         "{report}"
     );
 }
+#[test]
+fn locate_body_findings_in_the_claimed_slot() {
+    let report = carve::api::json::call(
+        r###"{"call":"lint","source":":::details\na{x}\n:::","options":{"extensions":["carve.details"]}}"###,
+    );
+    assert!(report.contains(r##"/children/0/slots/body/0"##), "{report}");
+}
