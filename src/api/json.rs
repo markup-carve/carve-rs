@@ -189,6 +189,17 @@ fn dispatch(host: &Carve, req: &Value, includes: Option<Includes>) -> Result<Rep
     }
     .map(Reply::Value)
 }
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WriterReply<'a> {
+    output: &'a str,
+    diagnostics: &'a [Entry],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    suppressed_diagnostics: Option<std::num::NonZeroUsize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preservation: Option<&'a super::TablePreservationReport>,
+}
+
 fn table_preservation_call(
     host: &Carve,
     name: &str,
@@ -220,16 +231,12 @@ fn table_preservation_call(
         let bytes = source(req)?;
         host.render_with_table_preservation(input(&bytes), target, options)?
     };
-    let mut reply = json!({"output": result.output, "diagnostics": entries(&result.diagnostics), "preservation": result.preservation});
-    if result.suppressed_diagnostics > 0
-        && let Some(fields) = reply.as_object_mut()
-    {
-        fields.insert(
-            "suppressedDiagnostics".into(),
-            result.suppressed_diagnostics.into(),
-        );
-    }
-    Ok(reply)
+    Ok(json!(WriterReply {
+        output: &result.output,
+        diagnostics: &result.diagnostics,
+        suppressed_diagnostics: std::num::NonZeroUsize::new(result.suppressed_diagnostics),
+        preservation: Some(&result.preservation),
+    }))
 }
 fn table_preservation_options<'a>(
     req: &Value,
@@ -385,16 +392,12 @@ fn write_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, Er
             host.write_export_flat(target, &tree, &export)?
         }
     };
-    let mut reply = json!({"output": written.output, "diagnostics": entries(&written.diagnostics)});
-    if written.suppressed_diagnostics > 0
-        && let Some(fields) = reply.as_object_mut()
-    {
-        fields.insert(
-            "suppressedDiagnostics".into(),
-            written.suppressed_diagnostics.into(),
-        );
-    }
-    Ok(reply)
+    Ok(json!(WriterReply {
+        output: &written.output,
+        diagnostics: &written.diagnostics,
+        suppressed_diagnostics: std::num::NonZeroUsize::new(written.suppressed_diagnostics),
+        preservation: None,
+    }))
 }
 
 fn render_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
