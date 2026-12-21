@@ -90,25 +90,46 @@ fn has_suffix(node: V<'_>) -> bool {
     kind(node) == NodeKind::InlineExtension && text_suffix(node)
 }
 
+fn opening_space(value: &str) -> bool {
+    value
+        .chars()
+        .next()
+        .is_some_and(|ch| crate::chars::is_flank_space(ch) || crate::chars::is_joining(ch))
+}
+
+fn closing_space(value: &str) -> bool {
+    value
+        .chars()
+        .next_back()
+        .is_some_and(crate::chars::is_flank_space)
+}
+
+/// With one text child and no matching delimiter, only flanking can
+/// require braces. No child list, nesting cache or wrapper walk is needed.
+pub(super) fn plain_pair(node: V<'_>, mark: char) -> Option<bool> {
+    let child = children(node)
+        .single()
+        .filter(|n| kind(*n) == NodeKind::Text)?;
+    let value = text(child);
+    if value.contains(mark) {
+        return None;
+    }
+    Some(opening_space(value) || closing_space(value))
+}
+
 /// C2-W-069 with C2-I-047, C2-I-048 and C2-I-050 (carve#6482): a bare mark does not open before whitespace or a
 /// joining character, nor close behind whitespace, so the form is braced before any repair round.
 pub(super) fn edge_space(node: V<'_>) -> bool {
     let edges = InlineEdges::default();
     let nodes = children(node);
     let opens = edges.first_content(nodes).is_some_and(|n| match kind(n) {
-        NodeKind::Text => text(n)
-            .chars()
-            .next()
-            .is_some_and(|ch| crate::chars::is_flank_space(ch) || crate::chars::is_joining(ch)),
+        NodeKind::Text => opening_space(text(n)),
         NodeKind::SoftBreak | NodeKind::NonBreakingSpace => true,
         _ => false,
     });
     opens
         || edges.edge(nodes, Side::End).is_some_and(|n| match kind(n) {
-            NodeKind::Text => text(n)
-                .chars()
-                .next_back()
-                .is_some_and(crate::chars::is_flank_space),
+            NodeKind::Text => closing_space(text(n)),
             NodeKind::SoftBreak | NodeKind::HardBreak | NodeKind::NonBreakingSpace => true,
             _ => false,
         })

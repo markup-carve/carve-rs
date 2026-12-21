@@ -233,14 +233,16 @@ pub fn kinds_below(w: &mut Writer<'_>, node: V<'_>) -> u8 {
 pub fn braced_pair(w: &mut Writer<'_>, node: V<'_>, flags: u32, bit: u8, inside: u32) -> bool {
     let mark = if bit == 2 { ch::STRONG } else { ch::EMPHASIS };
     let anyway = flags & inside != 0
-        || kinds_below(w, node) & bit != 0
-        || edge_comment(node)
-        || edge_mark(node, mark)
-        || lone_nested_mark(node, mark)
-        || nested_combined_run(node, mark)
-        || braced_by_content(node, mark)
-        || parent_mark_at_edge(node, flags, mark)
-        || nested_pairing_mark(node, mark);
+        || edges::plain_pair(node, mark).unwrap_or_else(|| {
+            kinds_below(w, node) & bit != 0
+                || edge_comment(node)
+                || edge_mark(node, mark)
+                || lone_nested_mark(node, mark)
+                || nested_combined_run(node, mark)
+                || braced_by_content(node, mark)
+                || parent_mark_at_edge(node, flags, mark)
+                || nested_pairing_mark(node, mark)
+        });
     if anyway {
         w.braced_anyway.insert(id(node));
         return true;
