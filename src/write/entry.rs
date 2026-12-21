@@ -4,7 +4,7 @@
 use super::Value;
 #[cfg(test)]
 use super::WRITTEN_BLOCKS;
-use super::boundaries::{Boundaries, Start};
+use super::boundaries::{Boundaries, Position, Start};
 use super::node::children;
 use super::state::Writer;
 use super::typed::report_nested_empty_captions;
@@ -71,15 +71,13 @@ pub(super) fn joined_value_losses(
         let Some(nodes) = node::pointer(doc, parent).and_then(V::as_array) else {
             continue;
         };
-        // C2-A-040: leading whitespace belongs to the whole run. Once a
-        // nonblank survives, blanks in later pieces are interior or C2-W-151
-        // line-end blanks. A newline still changes its own supplied value.
-        let (mut leading, nodes) = line_nodes(doc, parent, nodes);
+        let form = break_form(doc, parent, &openers);
+        let (mut position, nodes) = line_nodes(doc, parent, nodes, form);
         let comments = std::cell::LazyCell::new(|| comment_blanks(nodes, &edges));
-        let form = std::cell::LazyCell::new(|| break_form(doc, parent, &openers));
         for (index, piece) in nodes.iter().enumerate() {
+            let before = position;
+            position = edges.advance(piece, position);
             if kind(piece) != NodeKind::Text {
-                leading = edges.starts_line_after(piece, leading);
                 continue;
             }
             let path = format!("{parent}/{index}");
@@ -87,12 +85,11 @@ pub(super) fn joined_value_losses(
             // one also needs a check. append_new_losses deduplicates paths.
             let offset = joined.offsets.get(&path).copied().unwrap_or(0);
             let value = node::text(piece);
-            let lost_prefix = leading && value.starts_with([' ', '\t']);
-            leading = edges.starts_line_after(piece, leading);
-            let lost_break = comments.contains(&index)
+            let consumed = before.consumes(value)
+                || (form != BreakForm::LineBlock && comments.contains(&index))
                 || value.contains('\n')
-                || lines.loses_cr(&path, offset, value, nodes.get(index + 1), &form);
-            if !(lost_prefix || lost_break) {
+                || lines.loses_cr(&path, offset, value, nodes.get(index + 1), form);
+            if !consumed {
                 continue;
             }
             let field = format!("{path}/value");
@@ -145,7 +142,8 @@ fn line_nodes<'a>(
     doc: V<'_>,
     parent: &str,
     nodes: crate::view::Arr<'a>,
-) -> (bool, crate::view::Arr<'a>) {
+    form: BreakForm,
+) -> (Position, crate::view::Arr<'a>) {
     let owner = parent
         .strip_suffix("/children")
         .and_then(|path| node::pointer(doc, path));
@@ -154,7 +152,14 @@ fn line_nodes<'a>(
     } else {
         nodes
     };
-    (owner.is_some_and(holds_line), inline)
+    let position = if form == BreakForm::LineBlock {
+        Position::LineBlock
+    } else if owner.is_some_and(holds_line) {
+        Position::Leading
+    } else {
+        Position::Interior
+    };
+    (position, inline)
 }
 
 fn holds_line(owner: V<'_>) -> bool {
@@ -178,10 +183,10 @@ impl WrittenLines<'_, '_> {
         offset: usize,
         value: &str,
         next: Option<V<'_>>,
-        form: &std::cell::LazyCell<BreakForm, impl FnOnce() -> BreakForm>,
+        form: BreakForm,
     ) -> bool {
         let end = value.trim_end_matches([' ', '\t']);
-        if !end.ends_with('\r') || **form == BreakForm::Cell {
+        if !end.ends_with('\r') || form == BreakForm::Cell {
             return false;
         }
         // Ordinary adjacent pieces are still in this run. A following
@@ -213,12 +218,13 @@ impl WrittenLines<'_, '_> {
             return true;
         }
         rest.trim_start_matches([' ', '\t']).is_empty()
-            && after_child(self.doc, path, **form, &self.edges, !rest.is_empty())
+            && after_child(self.doc, path, form, &self.edges, !rest.is_empty())
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BreakForm {
+    LineBlock,
     Cell,
     Bare,
     Escaped,
@@ -229,7 +235,7 @@ fn break_form(doc: V<'_>, parent: &str, openers: &HashMap<&str, bool>) -> BreakF
     while let Some(node) = node::pointer(doc, path) {
         match kind(node) {
             NodeKind::CellParagraph => return BreakForm::Cell,
-            NodeKind::Line => return BreakForm::Bare,
+            NodeKind::Line => return BreakForm::LineBlock,
             NodeKind::Div
                 if node::classes(node).last() == Some(&super::blocks::HARD_BREAKS_CLASS)
                     && !node::has(node, "title")
@@ -269,7 +275,7 @@ fn followed_by_lf(
         let index = at + offset;
         if kind(next) == NodeKind::HardBreak {
             let terminal = index + 1 == siblings.len() && holds_line(parent);
-            return !blanks && form == BreakForm::Bare && !terminal;
+            return !blanks && matches!(form, BreakForm::Bare | BreakForm::LineBlock) && !terminal;
         }
         match edges.start(next) {
             Start::Empty => continue,

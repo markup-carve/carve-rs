@@ -2217,7 +2217,7 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
         after_line_end(out, start, flags, last);
         let part = out.get(start..).unwrap_or("");
         if let Some(edges) = &mut w.boundaries {
-            edges.record(node, part);
+            edges.record(node, part, last);
         }
         if let Some(c) = part.chars().last() {
             last = Some(c);

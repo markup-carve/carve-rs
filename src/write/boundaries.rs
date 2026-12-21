@@ -16,11 +16,47 @@ pub(super) enum Start {
     Other,
 }
 
+/// C2-B-130 and C2-B-135 keep leading blanks and literal percent signs
+/// throughout a line block, including after an embedded line feed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Position {
+    LineBlock,
+    Leading,
+    Interior,
+    Comment,
+}
+
+impl Position {
+    pub(super) fn consumes(self, value: &str) -> bool {
+        match self {
+            Self::Leading => value.starts_with([' ', '\t']),
+            Self::Comment => !value.is_empty(),
+            Self::Interior | Self::LineBlock => false,
+        }
+    }
+
+    fn after(self, edge: Boundary) -> Self {
+        if self == Self::LineBlock {
+            return self;
+        }
+        if edge.opens_comment || (self == Self::Comment && !edge.has_lf) {
+            return Self::Comment;
+        }
+        match edge.line_start {
+            None => self,
+            Some(true) => Self::Leading,
+            Some(false) => Self::Interior,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Boundary {
     start: Start,
     // None means the spelling leaves the previous line-start state intact.
     line_start: Option<bool>,
+    has_lf: bool,
+    opens_comment: bool,
 }
 
 impl Boundary {
@@ -44,7 +80,12 @@ impl Boundary {
             .as_bytes()
             .last()
             .map(|b| *b == b'\n');
-        Self { start, line_start }
+        Self {
+            start,
+            line_start,
+            has_lf: value.contains('\n'),
+            opens_comment: false,
+        }
     }
 }
 
@@ -52,7 +93,7 @@ impl Boundary {
 pub(super) struct Boundaries(pub(super) AddrMap<usize, Boundary>);
 
 impl Boundaries {
-    pub(super) fn record(&mut self, n: V<'_>, part: &str) {
+    pub(super) fn record(&mut self, n: V<'_>, part: &str, previous: Option<char>) {
         // Original pieces of a joined text are considered separately.
         // Keep the latest attempt for literal openers too. A repair can
         // escape one that looked like a comment in the preceding round.
@@ -61,7 +102,14 @@ impl Boundaries {
                 .trim_start_matches([' ', '\t'])
                 .starts_with(grammar::LINE_COMMENT)
         {
-            self.0.insert(node::id(n), Boundary::of(part));
+            let mut edge = Boundary::of(part);
+            // C2-I-023 and C2-I-024: a line comment runs through following
+            // siblings up to the next LF. A glued opener is literal text.
+            edge.opens_comment = !edge.has_lf
+                && matches!(edge.start, Start::Comment)
+                && (!part.starts_with(grammar::LINE_COMMENT)
+                    || previous.is_none_or(crate::chars::is_flank_space));
+            self.0.insert(node::id(n), edge);
         }
     }
 
@@ -90,14 +138,17 @@ impl Boundaries {
         mapped
     }
 
-    pub(super) fn starts_line_after(&self, n: V<'_>, leading: bool) -> bool {
+    pub(super) fn advance(&self, n: V<'_>, position: Position) -> Position {
         if node::kind(n) == NodeKind::Text {
-            return !inline::text_suffix(n)
-                && Boundary::of(node::text(n)).line_start.unwrap_or(leading);
+            let mut edge = Boundary::of(node::text(n));
+            if inline::text_suffix(n) {
+                edge.line_start = Some(false);
+            }
+            return position.after(edge);
         }
         self.0
             .get(&node::id(n))
-            .is_some_and(|edge| edge.line_start.unwrap_or(leading))
+            .map_or(position, |edge| position.after(*edge))
     }
 
     pub(super) fn start(&self, n: V<'_>) -> Start {

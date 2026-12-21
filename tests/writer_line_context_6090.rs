@@ -1,0 +1,65 @@
+//! Joined fields follow the line context of the reader (C2-B-130, C2-B-135, C2-I-023).
+use carve::api::{Carve, Error, TreeReadOptions, WriteOptions, decode_tree};
+
+fn check(wire: &str, source: &str, fields: &[&str]) -> Result<(), Error> {
+    let tree = decode_tree(wire, &TreeReadOptions::default())?;
+    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    assert_eq!(result.source, source);
+    let paths: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|entry| entry.code == "field-unspellable")
+        .filter_map(|entry| entry.path.as_deref())
+        .collect();
+    assert_eq!(paths, fields);
+    Ok(())
+}
+
+#[test]
+fn a_line_block_preserves_its_leading_space() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"line_block","children":[{"type":"line","children":[
+            {"type":"text","value":" a"},{"type":"text","value":"b\r"}
+        ]}]}
+    ]}"#;
+    check(
+        wire,
+        "::: |\n ab\r\n:::\n",
+        &["/children/0/children/0/children/1/value"],
+    )
+}
+
+#[test]
+fn an_open_line_comment_consumes_text_through_the_next_lf() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"text","value":"a"},{"type":"comment","form":"line","value":"note"},
+            {"type":"text","value":"x"},{"type":"text","value":" y"},{"type":"text","value":"\nd"}
+        ]}
+    ]}"#;
+    check(
+        wire,
+        "a %% notex y\nd\n",
+        &[
+            "/children/0/children/1/value",
+            "/children/0/children/2/value",
+            "/children/0/children/3/value",
+            "/children/0/children/4/value",
+        ],
+    )
+}
+
+#[test]
+fn a_line_block_keeps_the_space_before_literal_percent_marks() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"line_block","children":[{"type":"line","children":[
+            {"type":"text","value":"a\r\nb"},{"type":"text","value":"c "},
+            {"type":"citation_group","raw":"%% hi","children":[]}
+        ]}]}
+    ]}"#;
+    check(
+        wire,
+        "::: |\na\r\nbc %% hi\n:::\n",
+        &["/children/0/children/0/children/0/value"],
+    )
+}
