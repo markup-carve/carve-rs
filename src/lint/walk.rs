@@ -269,30 +269,36 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
 
     /// A synthetic title in a fallback has no public position. Its
     /// paragraph still owns the positioned inlines it wraps.
-    fn synthetic_position(&self, value: V<'t>) -> Option<V<'a>> {
-        let V::Node(node @ (crate::ast::Node::Paragraph(_) | crate::ast::Node::Strong(_))) = value
-        else {
+    fn position(value: V<'t>) -> Option<crate::ast::Pos> {
+        use crate::ast::{Node, Pos};
+        if let Some(pos) = value.pos() {
+            if let V::Pos(pos) = pos {
+                return Some(*pos);
+            }
+            let number = |key| u32::try_from(pos.at(key).as_u64()?).ok();
+            return Some(Pos {
+                start_offset: number("startOffset")?,
+                end_offset: number("endOffset")?,
+                start_line: number("startLine")?,
+                end_line: number("endLine")?,
+                ..Pos::default()
+            });
+        }
+        let V::Node(node @ (Node::Paragraph(_) | Node::Strong(_))) = value else {
             return None;
         };
-        let children = node.children()?;
-        let first = self.position(children.first()?)?;
-        let last = self.position(children.last()?)?;
-        Some(V::Pos(self.arena.alloc(crate::ast::Pos {
+        let mut children = node.children()?;
+        while let [Node::Strong(strong)] = children {
+            children = strong.children;
+        }
+        let first = children.first()?.pos()?;
+        let last = children.last()?.pos()?;
+        Some(Pos {
             end_line: last.end_line,
             end_column: last.end_column,
             end_offset: last.end_offset,
-            ..first
-        })))
-    }
-
-    fn position(&self, node: &'t crate::ast::Node<'t>) -> Option<crate::ast::Pos> {
-        if let Some(pos) = node.pos() {
-            return Some(*pos);
-        }
-        match self.synthetic_position(V::Node(node))? {
-            V::Pos(pos) => Some(*pos),
-            _ => None,
-        }
+            ..*first
+        })
     }
 
     /// The range of a positioned node and the line comment candidates; the new range's index.
@@ -300,11 +306,8 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
         let value = entry.value;
         let kind = kind?;
         let mut own = None;
-        if let Some(pos) = value.pos().or_else(|| self.synthetic_position(value)) {
-            let number = |key: &str| match pos {
-                V::Pos(pos) => pos_number(pos, key),
-                _ => usize::try_from(pos.at(key).as_u64().unwrap_or(0)).unwrap_or(0),
-            };
+        if let Some(pos) = Self::position(value) {
+            let number = |key| pos_number(&pos, key);
             own = u32::try_from(self.walk.ranges.len()).ok();
             self.walk.ranges.push(Range {
                 start: number("startOffset"),
