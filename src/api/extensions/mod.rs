@@ -1084,8 +1084,10 @@ fn lower_core_extensions(value: &mut Value) {
             span.insert("type".into(), "span".into());
             span.insert("attrs".into(), Value::Object(span_attrs));
             span.insert("children".into(), children);
-            if let Some(pos) = map.remove("pos") {
-                span.insert("pos".into(), pos);
+            for key in ["pos", "lang"] {
+                if let Some(value) = map.remove(key) {
+                    span.insert(key.into(), value);
+                }
             }
             *map = span;
         }

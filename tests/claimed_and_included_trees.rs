@@ -188,3 +188,11 @@ fn claimed_include_failures_follow_the_body_slot() {
         );
     }
 }
+
+#[test]
+fn claimed_spoiler_preserves_nested_extension_language() {
+    let report = carve::api::json::call(
+        r#"{"call":"render","source":":::spoiler\n:custom[x]{#i :fr}\n:::","options":{"extensions":["carve.spoiler"]}}"#,
+    );
+    assert!(report.contains(r#"lang=\"fr\""#), "{report}");
+}
