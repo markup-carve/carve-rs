@@ -203,61 +203,75 @@ pub(crate) fn interaction(
     offsets: &Schedule,
     pairs: &Schedule,
 ) -> Option<Round> {
-    let closing = closing_mark(attribute);
-    if !attribute.contains('<') && closing.is_none() {
+    let can_close = attribute
+        .as_bytes()
+        .last_chunk::<2>()
+        .is_some_and(|[mark, _]| crate::tables::BRACED_MARKS.as_bytes().contains(mark));
+    if !attribute.contains('<') && !can_close {
         return None;
     }
     let mut first = Round(usize::MAX);
     let mut end = attribute.len();
     let mut limit = None;
+    let mut exposed = None;
+    let mut last_pair = Round(0);
     for from in crate::lint::data_attrs::suffix::starts(attribute).into_iter().rev() {
-        let mut last_exposed = Round(0);
+        let mut last_link = Round(0);
         for i in from..end {
             let at = SourceOffset(start + i);
             if let Some(&round) = offsets.get(&at) {
                 first = first.min(round);
                 if attribute.as_bytes().get(i) == Some(&b'<') && crate::inline::angle(attribute, i).is_some() {
-                    last_exposed = last_exposed.max(round);
+                    last_link = last_link.max(round);
                 }
             }
             if let Some(&round) = pairs.get(&at) {
                 first = first.min(round);
-                if closing.is_some_and(|mark| braced_mark(attribute.as_bytes(), i, mark)) {
-                    last_exposed = last_exposed.max(round);
-                }
+                last_pair = last_pair.max(round);
             }
         }
-        if first < last_exposed {
+        // Only a request inside the innermost valid suffix can expose
+        // the final brace. An earlier opener can lie outside that suffix.
+        exposed.get_or_insert(first);
+        if first < last_link {
             limit = Some(first);
         }
         end = from;
     }
+    if let Some(round) = exposed.filter(|&r| can_close && r < last_pair)
+        && hidden_pair(attribute, start, offsets, pairs, round)
+    {
+        return Some(limit.map_or(round, |r| r.min(round)));
+    }
     limit
 }
 
-// A later pair escape can hide a braced span exposed by the first
-// invalidation of the surrounding literal attribute.
-// C2-I-032 excludes a closing brace inside an unquoted value.
-fn closing_mark(attribute: &str) -> Option<u8> {
-    let bytes = attribute.as_bytes();
-    let close = bytes.len().checked_sub(2)?;
-    let mark = *bytes.get(close)?;
-    if !crate::tables::BRACED_MARKS.as_bytes().contains(&mark) {
-        return None;
+// Project the disjoint attribute once, at the round in which its last
+// protecting suffix breaks. Resolve the actual pair with the reader so
+// capped, empty and opaque openers cannot take another opener's place.
+fn hidden_pair(
+    attribute: &str,
+    start: usize,
+    offsets: &Schedule,
+    pairs: &Schedule,
+    exposed: Round,
+) -> bool {
+    let mut spelling = String::with_capacity(attribute.len());
+    let mut later = Vec::new();
+    for (i, ch) in attribute.char_indices() {
+        let at = SourceOffset(start + i);
+        let pair = pairs.get(&at);
+        if offsets.get(&at).is_some_and(|&r| r <= exposed) || pair.is_some_and(|&r| r <= exposed) {
+            spelling.push('\\');
+        } else if pair.is_some() {
+            later.push(spelling.len());
+        }
+        spelling.push(ch);
     }
-    // C2-I-061: even an empty pair takes the nearest opener. An opener
-    // overlapping the closer consumes its mark before it can close.
-    let opener = [b'{', mark];
-    let open = memchr::memmem::rfind_iter(bytes, &opener).find(|at| {
-        let after = attribute.get(at + 2..).and_then(|tail| tail.chars().next());
-        !after.is_some_and(crate::chars::is_joining) && !crate::pair_marks::escaped(attribute, *at)
-    })?;
-    (open + 2 < close).then_some(mark)
-}
-
-fn braced_mark(bytes: &[u8], at: usize, mark: u8) -> bool {
-    bytes.get(at) == Some(&mark)
-        && (bytes.get(at.wrapping_sub(1)) == Some(&b'{') || bytes.get(at + 1) == Some(&b'}'))
+    let Some(open) = crate::inline::trailing_braced_mark(&spelling) else {
+        return false;
+    };
+    later.contains(&open) || later.contains(&spelling.len().saturating_sub(2))
 }
 
 // A masked tag can supply the closing angle of an unfinished tag to

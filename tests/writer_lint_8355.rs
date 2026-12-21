@@ -512,6 +512,8 @@ fn an_empty_or_overlapping_braced_pair_cannot_interrupt_a_batch() {
         "{_.{_}",
         "{_.{_.{__}",
         "{_.{_.{_}",
+        "{_.{q=x{__x_}",
+        "{_.{y=x{q=x{__x_}",
     ] {
         let input: Vec<_> = (1..=32)
             .map(|n| format!("{}{{k=<b>{fragment} end_", "_a ".repeat(n)))
@@ -532,5 +534,19 @@ fn omitted_fence_titles_cannot_take_a_later_paragraphs_marks() {
     let newline = r#"{"type":"document","astVersion":"3.0","children":[{"type":"list","marker":{"kind":"bullet","char":"-"},"spacing":"tight","children":[{"type":"list_item","children":[{"type":"code_block","title":[{"type":"text","value":"/"},{"type":"soft_break"}],"value":"x\n"}]},{"type":"list_item","children":[{"type":"paragraph","children":[{"type":"text","value":"<b>"}]}]}]}]}"#;
     for doc in [input, newline] {
         assert_eq!(write_tree(doc), "- ```\n  x\n  ```\n- \\<b>\n");
+    }
+}
+
+#[test]
+fn the_reader_depth_cap_decides_which_braced_opener_can_close() {
+    for n in [197, 198, 199, 200, 201, 220] {
+        let middle = "{+.".repeat(n);
+        let input = format!("<z> _a _b {{k=<b>{{_.{middle}{{__}} end_\n");
+        let expected = if n < 199 {
+            format!("\\<z> \\_a \\_b {{k=\\<b>{{\\_.{middle}{{__}} end_\n")
+        } else {
+            format!("\\<z> \\_a _b {{k=<b>{{_.{middle}{{__}} end_\n")
+        };
+        check(&input, &expected);
     }
 }
