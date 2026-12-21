@@ -502,3 +502,27 @@ fn a_joined_brace_mark_cannot_interrupt_a_batch() {
         .replace("._}", ".\\_}");
     check(&source, &expected);
 }
+
+#[test]
+fn an_empty_or_overlapping_braced_pair_cannot_interrupt_a_batch() {
+    for fragment in ["{_}", "{__}"] {
+        let input: Vec<_> = (1..=32)
+            .map(|n| format!("{}{{k=<b>{fragment} end_", "_a ".repeat(n)))
+            .collect();
+        let source = input.join(" `-` ") + "\n";
+        let expected = source
+            .replace("_a ", "\\_a ")
+            .replace("<b>", "\\<b>")
+            .replace("{_}", "{\\_}");
+        check(&source, &expected);
+    }
+}
+
+#[test]
+fn omitted_fence_titles_cannot_take_a_later_paragraphs_marks() {
+    let input = r#"{"type":"document","astVersion":"3.0","children":[{"type":"list","marker":{"kind":"bullet","char":"-"},"spacing":"tight","children":[{"type":"list_item","children":[{"type":"code_block","title":[{"type":"code","value":"/`"}],"value":"x\n"}]},{"type":"list_item","children":[{"type":"paragraph","children":[{"type":"text","value":"<b>"}]}]}]}]}"#;
+    let newline = r#"{"type":"document","astVersion":"3.0","children":[{"type":"list","marker":{"kind":"bullet","char":"-"},"spacing":"tight","children":[{"type":"list_item","children":[{"type":"code_block","title":[{"type":"text","value":"/"},{"type":"soft_break"}],"value":"x\n"}]},{"type":"list_item","children":[{"type":"paragraph","children":[{"type":"text","value":"<b>"}]}]}]}]}"#;
+    for doc in [input, newline] {
+        assert_eq!(write_tree(doc), "- ```\n  x\n  ```\n- \\<b>\n");
+    }
+}

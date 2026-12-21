@@ -150,7 +150,7 @@ impl<'t> Run<'t> {
     fn record_title(&mut self, node: N<'_>, fallback: bool) {
         use super::node::{list, plain_text, title};
         let writable = match kind(node) {
-            NodeKind::CodeBlock if title(node).is_some() => true,
+            NodeKind::CodeBlock if title(node).is_some_and(emitted_code_title) => true,
             NodeKind::BlockExtension if !fallback => {
                 let Some(source) = node
                     .get("source")
@@ -407,6 +407,17 @@ impl WrittenSlot {
     }
 }
 
+// Only titles accepted by code_title and opener_tail appear in readback.
+// A loss on one inline part alone does not omit the flattened title.
+fn emitted_code_title(kids: Arr<'_>) -> bool {
+    let mut emitted = true;
+    super::node::plain_parts(kids, &mut |_, part| {
+        emitted &=
+            memchr::memchr2(super::grammar::CODE_FENCE.mark, b'\n', part.as_bytes()).is_none();
+    });
+    emitted
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Projection {
     Nodes,
@@ -433,6 +444,9 @@ pub(super) fn written_slots<'t>(
     for_each_slot(node, true, &mut |kids, path, _| {
         if WrittenSlot::from_path(path).is_some_and(|slot| slot.included(host, fallback, stored)) {
             let projection = if host == NodeKind::CodeBlock && path == "title" {
+                if !emitted_code_title(kids) {
+                    return;
+                }
                 Projection::PlainTitle
             } else {
                 Projection::Nodes
