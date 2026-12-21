@@ -220,8 +220,10 @@ fn inline_node(
         "source".into(),
         json!({"form": "inline", "name": source, "body": body}),
     );
-    if let Some(pos) = node.get("pos") {
-        out.insert("pos".into(), pos.clone());
+    for key in ["pos", "lang"] {
+        if let Some(value) = node.get(key) {
+            out.insert(key.into(), value.clone());
+        }
     }
     if let Some(attrs) = node.get("attrs") {
         out.insert("attrs".into(), attrs.clone());
@@ -419,6 +421,7 @@ pub(crate) fn inline_body(
 ) -> Option<String> {
     let mut bare = node.clone();
     bare.remove("attrs");
+    bare.remove("lang");
     let paragraph = json!({"type": "paragraph", "children": [Value::Object(bare)]});
     let text = write_claimed(paragraph, scope)?;
     text.trim_end_matches('\n')
@@ -468,8 +471,10 @@ fn tab_node(node: &Value, source: Value) -> Value {
 
 /// The position and the attributes left after the source name (C2-X-009).
 fn finish(out: &mut Map<String, Value>, node: &Value) {
-    if let Some(pos) = node.get("pos") {
-        out.insert("pos".into(), pos.clone());
+    for key in ["pos", "lang"] {
+        if let Some(value) = node.get(key) {
+            out.insert(key.into(), value.clone());
+        }
     }
     let Some(attrs) = node.get("attrs").and_then(Value::as_object) else {
         return;

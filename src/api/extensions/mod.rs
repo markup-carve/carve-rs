@@ -100,22 +100,7 @@ pub(crate) struct Made<'a> {
     pub(crate) fallback: &'a mut [crate::ast::Node<'a>],
 }
 
-/// The core node moved out of `node` without its attributes, as the one
-/// fallback block of a claim (C2-X-035).
-pub(crate) fn moved_fallback<'a>(
-    node: &mut crate::ast::Node<'a>,
-    arena: &'a crate::Arena,
-) -> &'a mut [crate::ast::Node<'a>] {
-    let placeholder =
-        crate::ast::Node::ThematicBreak(arena.alloc(crate::ast::ThematicBreak::default()));
-    let mut core = std::mem::replace(node, placeholder);
-    match &mut core {
-        crate::ast::Node::CodeBlock(code) => code.attrs = None,
-        crate::ast::Node::Paragraph(paragraph) => paragraph.attrs = None,
-        _ => {}
-    }
-    arena.one(core)
-}
+pub(crate) use claim::moved_fallback;
 
 /// The registrations of one or more standard extensions.
 #[derive(Debug, Default)]
@@ -717,9 +702,13 @@ impl Pass<'_> {
             );
             return Ok(Some(false));
         };
-        let (attrs, pos) = match node {
-            Node::CodeBlock(code) => (code.attrs, code.pos),
-            Node::Div(div) => (div.attrs.and_then(|a| remaining_typed(a, arena)), div.pos),
+        let (attrs, lang, pos) = match node {
+            Node::CodeBlock(code) => (code.attrs, code.lang, code.pos),
+            Node::Div(div) => (
+                div.attrs.and_then(|a| remaining_typed(a, arena)),
+                div.lang,
+                div.pos,
+            ),
             _ => return Ok(None),
         };
         let Some(made) = (typed.0)(&m.name, node, arena) else {
@@ -741,6 +730,7 @@ impl Pass<'_> {
             fallback: made.fallback,
             source: Some(&*arena.alloc(source.in_arena(arena))),
             attrs,
+            lang,
             pos,
             ..Default::default()
         };
@@ -951,8 +941,10 @@ fn finish(
     if let Some(attrs) = attrs {
         out.insert("attrs".into(), attrs);
     }
-    if let Some(pos) = map.get("pos") {
-        out.insert("pos".into(), pos.clone());
+    for key in ["pos", "lang"] {
+        if let Some(value) = map.get(key) {
+            out.insert(key.into(), value.clone());
+        }
     }
     core_fallbacks(&mut out);
     let out = Value::Object(out);
@@ -1033,7 +1025,7 @@ fn own_fallback(mut node: Value) -> Vec<Value> {
             node.get_mut("fallback")
                 .map_or_else(|| json!([]), Value::take),
         );
-        for key in ["attrs", "pos"] {
+        for key in ["attrs", "pos", "lang"] {
             if let Some(value) = node.get(key) {
                 core.insert(key.into(), value.clone());
             }
@@ -1236,6 +1228,7 @@ pub(crate) fn bare_fallback(node: &Value) -> Value {
     let mut copy = node.clone();
     if let Some(map) = copy.as_object_mut() {
         map.remove("attrs");
+        map.remove("lang");
     }
     copy
 }

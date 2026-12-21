@@ -248,6 +248,9 @@ fn attributed_core_block(w: &Writer<'_>, node: V<'_>) -> Option<Value> {
     if let Some(attrs) = attrs {
         core.as_object_mut()?.insert("attrs".into(), attrs);
     }
+    if let Some(lang) = s(node, "lang") {
+        core.as_object_mut()?.insert("lang".into(), lang.into());
+    }
     if let Some(caption) = list(node, "fallback")
         .and_then(|fallback| fallback.get(0))
         .and_then(caption)
@@ -291,6 +294,9 @@ fn core_inline(w: &Writer<'_>, node: V<'_>, actual: V<'_>) -> Option<Value> {
     core.insert("name".into(), name.into());
     if let Some(attrs) = attrs(node) {
         core.insert("attrs".into(), attrs.to_value());
+    }
+    if let Some(lang) = s(node, "lang") {
+        core.insert("lang".into(), lang.into());
     }
     core.insert("children".into(), (*content).clone());
     Some(Value::Object(core))

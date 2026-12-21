@@ -84,3 +84,23 @@ fn nested_failure_has_its_complete_path() {
         "{report}"
     );
 }
+
+#[test]
+fn language_moves_to_the_claimed_node() {
+    for (name, source) in [
+        ("mathBlock", "{:}\\n```math\\n```\\n^ x"),
+        ("wiki", ":wiki[x]{:}"),
+        ("details", "{:}\\n:::details\\n:::"),
+    ] {
+        let request = format!(
+            r#"{{"call":"parse","source":"{source}","options":{{"extensions":["carve.{name}"]}}}}"#
+        );
+        let report = carve::api::json::call(&request);
+        assert!(
+            report.contains(&format!(r#""name":"carve.{name}""#)),
+            "{report}"
+        );
+        assert_eq!(report.matches(r#""lang":"""#).count(), 1, "{report}");
+        assert!(!report.contains(r#""lang":"","syntax""#), "{report}");
+    }
+}
