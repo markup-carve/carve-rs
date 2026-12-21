@@ -31,6 +31,12 @@ struct Places<'t> {
 }
 
 impl<'t> Places<'t> {
+    fn collect_group(&mut self, group: Arr<'t>, requests: &pairs::Requests<'t>) {
+        for n in group {
+            self.supplied(n, &requests.fallbacks);
+        }
+    }
+
     fn supplied(&mut self, node: N<'t>, fallbacks: &crate::hash::AddrSet<usize>) {
         if kind(node) == NodeKind::Text {
             self.supplied.extend(
@@ -190,13 +196,72 @@ impl<'t> Places<'t> {
             .collect()
     }
 
-    fn requests(self, source: &str, offsets: &Schedule, requests: &mut pairs::Requests<'t>) {
-        for ((node, TextOffset(local)), offset) in self.supplied.into_iter().zip(self.written) {
-            let Some(at) = offset else { continue };
-            if text(node).as_bytes().get(local) != source.as_bytes().get(at.0) {
-                break;
+    fn project(
+        &mut self,
+        group: Arr<'t>,
+        source: &str,
+        parsed: N<'_>,
+        batch: bool,
+        requests: &mut pairs::Requests<'t>,
+    ) {
+        let writable = self.written.iter().flatten().copied().collect();
+        let project = source.contains('{') && batch && !requests.asked.is_empty();
+        let dynamic = !requests.singles.is_empty();
+        if project || dynamic {
+            self.collect_group(group, requests);
+        }
+        let mut pairs = if project {
+            self.pair_schedule(requests)
+        } else {
+            Schedule::new()
+        };
+        let marks = |pairs: &Schedule| {
+            crate::lint::data_rules::writer::marks(source, parsed, &writable, batch, pairs)
+        };
+        let (mut offsets, complete) = marks(&pairs);
+        // Pair and text requests are simultaneous. An unprojected
+        // warning can reject a round containing a later pair.
+        if !complete {
+            requests.later.clear();
+        } else if dynamic {
+            let rounds = self
+                .mapped(source)
+                .filter_map(|((node, at), offset)| Some(((id(node), at), *offsets.get(&offset)?)))
+                .collect();
+            let before = requests.later.len();
+            requests.schedule_singles(&rounds);
+            if source.contains('{') && requests.later.len() != before {
+                // Newly active pairs can invalidate an attribute, exposing
+                // a line warning or an autolink before the next tag.
+                pairs = self.pair_schedule(requests);
+                offsets = marks(&pairs).0;
             }
-            let place = (node, TextOffset(local));
+        }
+        offsets.extend(self.title_marks.drain(..).map(|at| (at, Round(1))));
+        if !offsets.is_empty() {
+            if !project && !dynamic {
+                self.collect_group(group, requests);
+            }
+            self.requests(source, &offsets, requests);
+            if complete {
+                requests.stop_at_interaction(source, &offsets, &pairs, &writable);
+            }
+        }
+    }
+
+    fn mapped(&self, source: &str) -> impl Iterator<Item = ((N<'t>, TextOffset), SourceOffset)> {
+        self.supplied
+            .iter()
+            .copied()
+            .zip(self.written.iter().copied())
+            .filter_map(|(place, offset)| Some((place, offset?)))
+            .take_while(|&((node, local), at)| {
+                text(node).as_bytes().get(local.0) == source.as_bytes().get(at.0)
+            })
+    }
+
+    fn requests(&self, source: &str, offsets: &Schedule, requests: &mut pairs::Requests<'t>) {
+        for (place, at) in self.mapped(source) {
             match offsets.get(&at) {
                 Some(Round(1)) => requests.asked.push(place),
                 Some(&round) => requests.later.push(pairs::Scheduled {
@@ -270,47 +335,26 @@ fn requests<'t>(
             for n in children(parsed) {
                 places.written(n, source, false);
             }
-            let writable = places.written.iter().flatten().copied().collect();
-            let project = batch && source.contains('{') && !requests.asked.is_empty();
-            let pairs = if project {
-                for n in group {
-                    places.supplied(n, &requests.fallbacks);
-                }
-                places.pair_schedule(&requests)
-            } else {
-                Schedule::new()
-            };
-            let (mut offsets, complete) =
-                crate::lint::data_rules::writer::marks(source, parsed, &writable, batch, &pairs);
-            // Pair and text requests are simultaneous. An unprojected
-            // warning can reject a round containing a later pair.
-            if !complete {
-                requests.later.clear();
-            }
-            offsets.extend(places.title_marks.drain(..).map(|at| (at, Round(1))));
-            if !offsets.is_empty() {
-                if !project {
-                    for n in group {
-                        places.supplied(n, &requests.fallbacks);
-                    }
-                }
-                places.requests(source, &offsets, &mut requests);
-                if batch && complete {
-                    requests.highlights();
-                    requests.stop_at_interaction(source, &offsets, &pairs, &writable);
-                }
-            }
+            places.project(group, source, parsed, batch, &mut requests);
         });
         if !verified {
             return pairs::Requests::default();
         }
+    } else if !requests.singles.is_empty() {
+        requests.schedule_singles(&crate::hash::AddrMap::default());
     }
     requests.keep_openers();
     requests
 }
 
 impl<'t> pairs::Requests<'t> {
-    pub(super) fn rounds(&self) -> crate::hash::AddrMap<(usize, TextOffset), Round> {
+    fn schedule_singles(&mut self, rounds: &crate::hash::AddrMap<(usize, TextOffset), Round>) {
+        for run in &self.singles {
+            run.schedule(rounds, &mut self.later);
+        }
+    }
+
+    fn rounds(&self) -> crate::hash::AddrMap<(usize, TextOffset), Round> {
         let mut rounds = crate::hash::AddrMap::default();
         for &(node, at) in &self.asked {
             rounds.insert((id(node), at), Round(1));
@@ -432,8 +476,8 @@ impl<'t> pairs::Requests<'t> {
                 let Some(before) = prior else {
                     return Some(reads_as(w, group, parsed));
                 };
-                // C2-A-175: a reported ruby or small-caps wrapper reads
-                // back as its content. Preserve that representable tree.
+                // C2-A-175 and C2-X-023: a lost wrapper reads back as
+                // its children or fallback. Preserve that representable tree.
                 let mut equal = false;
                 reads
                     .lint_tree(w, before, group, first, |_, old| {

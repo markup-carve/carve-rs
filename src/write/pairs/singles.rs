@@ -1,14 +1,16 @@
-//! An angle escape can enable a highlight opener or closer in the next
-//! round. Keep the scanner's effect on each interval of the original run.
+//! Escaping a pair can free its closer to open another pair. An angle
+//! escape can also enable a highlight delimiter in the following round.
+//! Keep the scanner's effect on each interval of the original run.
 //! Changing one delimiter then updates only its ancestors, even when it
 //! displaces the pairs along the whole suffix.
-use super::{Place, Requests, Scheduled, TextOffset, id};
-use crate::hash::{AddrMap, AddrSet};
+use super::{Place, Scheduled, TextOffset, id};
+use crate::hash::AddrMap;
 use crate::lint::data_rules::writer::Round;
-use crate::pair_marks::{Close, PairRule, highlight_step};
+use crate::pair_marks::{Close, PairRule, single_step};
 use std::collections::BTreeMap;
 
-pub(super) struct HighlightRun<'t> {
+pub(in crate::write) struct SingleRun<'t> {
+    pub(super) rule: PairRule,
     pub(super) source: String,
     pub(super) shift: usize,
     pub(super) places: Vec<Place<'t>>,
@@ -34,8 +36,8 @@ impl Interval {
         pending: Effect::Carry,
     };
 
-    fn delimiter(text: &str, at: usize, slot: usize) -> Self {
-        let (opens, close) = highlight_step(text, at);
+    fn delimiter(text: &str, rule: PairRule, at: usize, slot: usize) -> Self {
+        let (opens, close) = single_step(text, rule, at);
         Self {
             empty: if opens {
                 Effect::Open(slot)
@@ -123,7 +125,7 @@ impl Scan {
 
 type Key = (usize, TextOffset);
 
-impl<'t> HighlightRun<'t> {
+impl<'t> SingleRun<'t> {
     fn place(&self, at: usize) -> Place<'t> {
         self.places
             .get(at.checked_sub(self.shift)?)
@@ -132,40 +134,40 @@ impl<'t> HighlightRun<'t> {
     }
 
     fn ready(&self, at: usize, rounds: &AddrMap<Key, Round>) -> Option<Round> {
-        if self.source.as_bytes().get(at + 1) != Some(&b'<') {
+        if self.rule.mark() != PairRule::HIGHLIGHT.mark()
+            || self.source.as_bytes().get(at + 1) != Some(&b'<')
+        {
             return Some(Round(1));
         }
         let (node, local) = self.place(at + 1)?;
         Some(Round(rounds.get(&(id(node), local))?.0 + 1))
     }
 
-    fn schedule(
+    pub(in crate::write) fn schedule(
         &self,
         rounds: &AddrMap<Key, Round>,
-        displaced: &mut AddrSet<Key>,
         later: &mut Vec<Scheduled<'t>>,
     ) {
         // Mask just the neighbor, retaining the original byte coordinates.
-        let masked = self.source.replace("=<", "=\\");
+        let masked = if self.rule.mark() == PairRule::HIGHLIGHT.mark() {
+            std::borrow::Cow::Owned(self.source.replace("=<", "=\\"))
+        } else {
+            std::borrow::Cow::Borrowed(self.source.as_str())
+        };
         let mut events = BTreeMap::<Round, Vec<(usize, Interval)>>::new();
         let mut places = Vec::new();
-        for (at, _) in self.source.match_indices(PairRule::HIGHLIGHT.mark()) {
+        for (at, _) in self.source.match_indices(self.rule.mark()) {
             let Some(ready) = self.ready(at, rounds) else {
                 continue;
             };
             let slot = places.len();
-            let step = Interval::delimiter(&masked, at, slot);
+            let step = Interval::delimiter(&masked, self.rule, at, slot);
             if step != Interval::INACTIVE {
                 events.entry(ready).or_default().push((slot, step));
                 places.push(self.place(at));
             }
         }
-        if events.keys().all(|round| round.0 == 1) {
-            return;
-        }
-        // The dynamic scan replaces all later static pairs in this run.
         // Round one was already collected by the ordinary lint scanner.
-        displaced.extend(places.iter().flatten().map(|&(node, at)| (id(node), at)));
         let mut scan = Scan::new(places.len());
         let mut pairs = Vec::new();
         while let Some((round, changes)) = events.pop_first() {
@@ -191,22 +193,5 @@ impl<'t> HighlightRun<'t> {
                     .push((slot, Interval::INACTIVE));
             }
         }
-    }
-}
-
-impl Requests<'_> {
-    pub(in crate::write) fn highlights(&mut self) {
-        if self.highlights.is_empty() || self.later.is_empty() {
-            return;
-        }
-        let rounds = self.rounds();
-        let mut displaced = AddrSet::default();
-        let mut scheduled = Vec::new();
-        for run in &self.highlights {
-            run.schedule(&rounds, &mut displaced, &mut scheduled);
-        }
-        self.later
-            .retain(|r| r.closer.is_none() || !displaced.contains(&(id(r.place.0), r.place.1)));
-        self.later.extend(scheduled);
     }
 }

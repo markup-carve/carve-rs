@@ -337,3 +337,31 @@ fn each_activated_closer_can_open_the_next_highlight() {
         );
     }
 }
+
+#[test]
+fn newly_activated_pair_cannot_hide_a_failed_autolink_round() {
+    check(
+        "<z><a><b> {k=(=x<x:y>}\n<z> end=<a>",
+        "\\<z>\\<a><b> {k=(=x<x:y>}\n\\<z> end=\\<a>\n",
+    );
+}
+
+#[test]
+fn shared_closer_reopens_in_the_same_round_as_the_next_tag() {
+    for mark in ['_', '~'] {
+        check(
+            &format!(r#"<a><b><c> {mark}a {mark}b {{k=".{mark}."}} end{mark}"#),
+            &format!("\\<a>\\<b><c> \\{mark}a \\{mark}b {{k=\".{mark}.\"}} end{mark}\n"),
+        );
+    }
+}
+
+#[test]
+fn extension_losses_repair_the_written_fallback() {
+    let doc = r#"{"type":"document","astVersion":"3.0","children":[{"type":"block_extension","name":"org.x.box","version":"1","children":[],"fallback":[{"type":"paragraph","children":[{"type":"text","value":"_x_ <b>"}]}]}],"extensions":[{"name":"org.x.box","version":"1","required":false,"slots":[]}]}"#;
+    assert_eq!(write_tree(doc), "\\_x_ \\<b>\n");
+    let doc = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"inline_extension","name":"org.x.box","version":"1","children":[],"fallback":[{"type":"text","value":"_x_ <b>"}]}]}],"extensions":[{"name":"org.x.box","version":"1","required":false,"slots":[]}]}"#;
+    assert_eq!(write_tree(doc), "\\_x_ \\<b>\n");
+    let doc = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":"_"},{"type":"inline_extension","name":"org.x.box","version":"1","children":[],"fallback":[{"type":"text","value":"x_ <b>"}]}]}],"extensions":[{"name":"org.x.box","version":"1","required":false,"slots":[]}]}"#;
+    assert_eq!(write_tree(doc), "\\_x_ \\<b>\n");
+}

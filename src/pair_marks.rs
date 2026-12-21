@@ -21,6 +21,14 @@ pub(crate) struct PairRule {
 include!(concat!(env!("OUT_DIR"), "/writer_pairs_gen.rs"));
 
 impl PairRule {
+    pub(crate) fn rescan(self, text: &str, ranges: &[(usize, usize)]) -> bool {
+        self.mark.len() == 1
+            && ((self.mode == Mode::Highlight && text.contains("=<"))
+                || ranges
+                    .iter()
+                    .any(|&(_, end)| can_open(text, self.mark, self.mode, end - 1)))
+    }
+
     pub(crate) const fn mark(self) -> &'static str {
         self.mark
     }
@@ -104,14 +112,14 @@ fn can_close(text: &str, rule: PairRule, at: usize) -> bool {
         && (rule.mode != Mode::Highlight || eligible_highlight(text, at))
 }
 
-/// Highlight delimiters cannot be adjacent. Once the opener qualifies,
-/// the remaining validity conditions depend only on the closer.
-pub(crate) fn highlight_step(text: &str, at: usize) -> (bool, Close) {
-    let rule = PairRule::HIGHLIGHT;
+/// Single-mark openers cannot precede another copy of the mark.
+/// The remaining validity conditions depend only on the closer.
+pub(crate) fn single_step(text: &str, rule: PairRule, at: usize) -> (bool, Close) {
     let opens = can_open(text, rule.mark, rule.mode, at);
     let close = if !can_close(text, rule, at) {
         Close::Skip
-    } else if before(text, at).is_some_and(edge_space)
+    } else if before(text, at) == rule.mark.chars().next()
+        || before(text, at).is_some_and(edge_space)
         || next(text, at + rule.mark.len()).is_some_and(char::is_alphanumeric)
     {
         Close::Discard

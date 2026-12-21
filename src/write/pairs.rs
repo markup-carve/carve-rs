@@ -37,6 +37,17 @@ fn spell<'t>(w: &Writer<'t>, node: N<'t>, source: &mut Vec<u8>, places: &mut Vec
     }
 }
 
+fn edged_source(run: &str, before: Option<char>, after: Option<char>) -> std::borrow::Cow<'_, str> {
+    if before.is_none() && after.is_none() {
+        return std::borrow::Cow::Borrowed(run);
+    }
+    let mut edged = String::with_capacity(run.len() + 8);
+    edged.extend(before);
+    edged.push_str(run);
+    edged.extend(after);
+    std::borrow::Cow::Owned(edged)
+}
+
 fn check<'t>(
     run: &mut Run<'t>,
     before: Option<char>,
@@ -46,36 +57,27 @@ fn check<'t>(
     let Ok(run_source) = std::str::from_utf8(&run.source) else {
         return;
     };
-    let mut edged = String::new();
+    let edged = edged_source(run_source, before, after);
+    let source = edged.as_ref();
     let shift = before.map_or(0, char::len_utf8);
-    let source = if before.is_none() && after.is_none() {
-        run_source
-    } else {
-        edged.reserve(shift + run_source.len() + after.map_or(0, char::len_utf8));
-        if let Some(ch) = before {
-            edged.push(ch);
-        }
-        edged.push_str(run_source);
-        if let Some(ch) = after {
-            edged.push(ch);
-        }
-        &edged
-    };
-    if run.batch && run_source.contains("=<") {
-        run.highlights.push(HighlightRun {
-            source: source.to_owned(),
-            shift,
-            places: run.places.clone(),
-        });
-    }
     for rule in PairRule::ALL {
-        for (start, end) in scan(source, rule) {
+        let ranges = scan(source, rule);
+        let dynamic = run.batch && rule.rescan(source, &ranges);
+        if dynamic {
+            run.singles.push(SingleRun {
+                rule,
+                source: source.to_owned(),
+                shift,
+                places: run.places.clone(),
+            });
+        }
+        for (start, end) in ranges {
             if start < shift || end > shift + run_source.len() {
                 continue;
             }
             let width = rule.mark().len();
             found.extend(run.marks(start - shift, width));
-            if run.batch {
+            if run.batch && !dynamic {
                 let closer = run.marks(end - shift - width, width).next();
                 for (i, at) in
                     crate::pair_marks::shared_openers(source, rule, start, end).enumerate()
@@ -130,12 +132,31 @@ struct Run<'t> {
     inline_sources: std::collections::VecDeque<InlineSpelling>,
     batch: bool,
     later: Vec<Scheduled<'t>>,
-    highlights: Vec<HighlightRun<'t>>,
+    singles: Vec<SingleRun<'t>>,
     source: Vec<u8>,
     places: Vec<Place<'t>>,
 }
 
 impl<'t> Run<'t> {
+    fn stored_extension(&mut self, w: &Writer<'_>, node: N<'_>) -> bool {
+        let host = kind(node);
+        if host == NodeKind::BlockExtension && w.sp.lost.contains(&id(node)) {
+            self.lost_wrapper = true;
+        }
+        if host == NodeKind::InlineExtension && !flattened(w, node) {
+            let fixed = fixed_inline(node);
+            self.inline_sources.push_back(if fixed {
+                InlineSpelling::Stored
+            } else {
+                InlineSpelling::Children
+            });
+            if fixed {
+                return true;
+            }
+        }
+        false
+    }
+
     fn marks(&self, at: usize, width: usize) -> impl Iterator<Item = (N<'t>, TextOffset)> + '_ {
         self.places
             .get(at..at + width)
@@ -176,6 +197,24 @@ fn pair_boundary(node: N<'_>) -> (Option<char>, Option<char>) {
     }
 }
 
+fn flattened(w: &Writer<'_>, node: N<'_>) -> bool {
+    super::check::has_no_spelling(w, node)
+        || (kind(node) == NodeKind::InlineExtension && w.sp.lost.contains(&id(node)))
+}
+
+// Lost inline forms write their content directly into the surrounding run.
+fn append_content<'t>(w: &mut Writer<'t>, content: Arr<'t>, out: &mut Vec<N<'t>>) {
+    let flat = super::check::with_lost_content(w, &content.iter().collect::<Vec<_>>());
+    for node in flat {
+        if kind(node) == NodeKind::InlineExtension && w.sp.lost.contains(&id(node)) {
+            let kids = super::node::list(node, "fallback").unwrap_or_else(|| children(node));
+            append_content(w, kids, out);
+        } else {
+            out.push(node);
+        }
+    }
+}
+
 /// Test the text runs of one inline content.
 fn check_content<'t>(
     w: &mut Writer<'t>,
@@ -183,9 +222,9 @@ fn check_content<'t>(
     run: &mut Run<'t>,
     found: &mut Vec<(N<'t>, TextOffset)>,
 ) {
-    if !w.sp.lost.is_empty() && content.iter().any(|c| super::check::has_no_spelling(w, c)) {
-        // C2-A-175: the surrounding text and the lost wrapper form one run.
-        let flat = super::check::with_lost_content(w, &content.iter().collect::<Vec<_>>());
+    if !w.sp.lost.is_empty() && content.iter().any(|c| flattened(w, c)) {
+        let mut flat = Vec::new();
+        append_content(w, content, &mut flat);
         run.lost_wrapper = true;
         check_runs(w, flat.into_iter(), run, found);
     } else {
@@ -329,23 +368,15 @@ fn walk<'t>(
         return;
     }
     let fallback = uses_fallback(w, node);
-    if host == NodeKind::InlineExtension && !fallback {
-        let fixed = fixed_inline(node);
-        run.inline_sources.push_back(if fixed {
-            InlineSpelling::Stored
-        } else {
-            InlineSpelling::Children
-        });
-        if fixed {
-            return;
-        }
+    if run.stored_extension(w, node) {
+        return;
     }
     if host == NodeKind::CodeBlock && super::node::title(node).is_some() {
         run.possible = true;
     }
     let in_caption = in_caption || host == NodeKind::Caption;
     super::carets::caret_lines(node, carets, in_caption);
-    if is_inline_parent(node) && !super::check::has_no_spelling(w, node) {
+    if is_inline_parent(node) && !flattened(w, node) {
         check_content(w, children(node), run, found);
     }
     if let Some(title) = outer_text(node).0 {
@@ -378,7 +409,7 @@ pub(super) fn asked<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> Vec<(N<'t>, usize
 pub(super) struct Requests<'t> {
     pub asked: Vec<(N<'t>, TextOffset)>,
     pub later: Vec<Scheduled<'t>>,
-    highlights: Vec<HighlightRun<'t>>,
+    pub(super) singles: Vec<SingleRun<'t>>,
     pub possible: bool,
     pub lost_wrapper: bool,
     pub fallbacks: crate::hash::AddrSet<usize>,
@@ -402,7 +433,7 @@ pub(super) fn requests<'t>(w: &mut Writer<'t>, group: Arr<'t>, batch: bool) -> R
     Requests {
         asked: found,
         later: run.later,
-        highlights: run.highlights,
+        singles: run.singles,
         possible: run.possible,
         lost_wrapper: run.lost_wrapper,
         fallbacks: run.fallbacks,
@@ -410,8 +441,8 @@ pub(super) fn requests<'t>(w: &mut Writer<'t>, group: Arr<'t>, batch: bool) -> R
     }
 }
 
-mod highlights;
-use highlights::HighlightRun;
+mod singles;
+use singles::SingleRun;
 
 /// Merge the ordered requests for each text node with escapes already found by repair.
 pub(super) fn apply(w: &mut Writer<'_>, asked: &[(N<'_>, TextOffset)]) {
