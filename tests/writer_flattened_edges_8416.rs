@@ -56,3 +56,15 @@ fn an_empty_text_inside_a_wrapper_emits_no_delimiter() -> Result<(), Error> {
         &["/children/0/children/0/children/1"],
     )
 }
+
+#[test]
+fn a_literal_mark_cannot_pair_across_a_flattened_edge() -> Result<(), Error> {
+    check(
+        r#"{"type":"small_caps","children":[{"type":"text","value":"/"},{"type":"strong","children":[{"type":"text","value":"c"},{"type":"small_caps","children":[{"type":"text","value":"/ "}]}]}]}"#,
+        "\\/{*c/ *}\n",
+        &[
+            "/children/0/children/0",
+            "/children/0/children/0/children/1/children/1",
+        ],
+    )
+}

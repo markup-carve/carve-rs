@@ -1330,11 +1330,11 @@ fn ruby_node<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
     out
 }
 
-/// C2-A-175: records the pair text of the lost `node`, which takes only bracket escapes (check.rs).
+/// C2-A-175: remember the origin of text written through a lost wrapper.
 fn mark_lost_content(w: &mut Writer<'_>, node: N<'_>) {
     for child in written_inlines(node) {
         if kind(child) == NodeKind::Text {
-            w.lost_content.insert(id(child));
+            w.lost_content.insert(id(child), kind(node));
         }
     }
 }
