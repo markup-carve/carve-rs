@@ -654,6 +654,23 @@ pub(super) fn report_marker_fields(
     w.sp.losses.len() > before
 }
 
+fn configure_extensions(w: &mut Writer<'_>, settings: &Settings) {
+    w.extensions.clone_from(&settings.extensions);
+    for name in &settings.extensions {
+        if name == "carve.tabs" {
+            w.div_matchers.push("tabs".into());
+        } else if let Some(bundle) = crate::api::extensions::standard(name) {
+            w.div_matchers.extend(
+                bundle
+                    .matchers
+                    .into_iter()
+                    .filter(|m| m.form() == crate::ast::ExtensionForm::Div)
+                    .map(|m| m.name),
+            );
+        }
+    }
+}
+
 fn configure_writer(
     w: &mut Writer<'_>,
     supplied: V<'_>,
@@ -679,20 +696,7 @@ fn configure_writer(
         w.caret_links = Some(false);
     }
     w.unmarked = facts.is_some_and(|f| !f.span_marks);
-    w.extensions.clone_from(&settings.extensions);
-    for name in &settings.extensions {
-        if name == "carve.tabs" {
-            w.div_matchers.push("tabs".into());
-        } else if let Some(bundle) = crate::api::extensions::standard(name) {
-            w.div_matchers.extend(
-                bundle
-                    .matchers
-                    .into_iter()
-                    .filter(|m| m.form() == crate::ast::ExtensionForm::Div)
-                    .map(|m| m.name),
-            );
-        }
-    }
+    configure_extensions(&mut w, settings);
     w.link_keys = match &settings.scope {
         Some(scope) => std::sync::Arc::clone(&scope.link_keys),
         None => std::sync::Arc::new(
