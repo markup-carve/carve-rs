@@ -17,9 +17,7 @@ pub(in crate::write) fn invisible_text(node: V<'_>) -> bool {
 }
 
 pub(in crate::write) fn empty_pair(node: V<'_>) -> bool {
-    let name = kind(node);
-    (matches!(name, NodeKind::Strong | NodeKind::Emphasis)
-        || super::grammar::delimiter(name).is_some())
+    super::grammar::delimiter(kind(node)).is_some()
         && children(node).is_empty()
         && !text_suffix(node)
 }
@@ -47,7 +45,11 @@ fn edge(nodes: Arr<'_>, side: Side) -> Option<V<'_>> {
 }
 
 pub(in crate::write) fn first_visible(node: V<'_>) -> Option<V<'_>> {
-    edge(children(node), Side::Start)
+    first_content(children(node))
+}
+
+pub(in crate::write) fn first_content(nodes: Arr<'_>) -> Option<V<'_>> {
+    edge(nodes, Side::Start)
 }
 
 pub(in crate::write) fn last_visible(node: V<'_>) -> Option<V<'_>> {

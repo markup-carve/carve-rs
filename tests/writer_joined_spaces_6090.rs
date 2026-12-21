@@ -314,3 +314,48 @@ fn invisible_pairs_and_trimmed_nested_breaks_keep_their_loss_paths() -> Result<(
     }
     Ok(())
 }
+
+#[test]
+fn the_normalized_sibling_list_decides_cr_adjacency() -> Result<(), Error> {
+    for (tail, lost) in [
+        (
+            r#"{"type":"ruby","pairs":[{"type":"ruby_pair","base":[{"type":"soft_break"},{"type":"text","value":"x"}],"annotation":[{"type":"text","value":"y"}]}]}"#,
+            true,
+        ),
+        (
+            r#"{"type":"hard_break"},{"type":"text","value":" "},{"type":"text","value":""}"#,
+            false,
+        ),
+        (
+            r#"{"type":"small_caps","children":[{"type":"text","value":" "},{"type":"text","value":""},{"type":"soft_break"},{"type":"text","value":"x"}]}"#,
+            true,
+        ),
+        (
+            r#"{"type":"text","value":" "},{"type":"strong","children":[]}"#,
+            false,
+        ),
+        (
+            r#"{"type":"text","value":" "},{"type":"strong","children":[]},{"type":"soft_break"},{"type":"text","value":"z"}"#,
+            false,
+        ),
+    ] {
+        let wire = format!(
+            r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"div","attrs":{{"classes":["hardbreaks"]}},"children":[{{"type":"paragraph","children":[{{"type":"text","value":" a"}},{{"type":"text","value":"b\r"}},{tail}]}}]}}]}}"#
+        );
+        let tree = decode_tree(&wire, &TreeReadOptions::default())?;
+        let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+        let paths: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter_map(|d| d.path.as_deref())
+            .collect();
+        assert_eq!(result.source.contains("b\r\n"), lost, "{:?}", result.source);
+        assert_eq!(
+            paths.contains(&"/children/0/children/0/children/1/value"),
+            lost,
+            "{paths:?} {:?}",
+            result.source
+        );
+    }
+    Ok(())
+}

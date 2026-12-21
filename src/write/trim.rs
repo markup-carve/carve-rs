@@ -24,7 +24,7 @@ const LINE_HOLDERS: &[&str] = &[
 /// tree, the supplied index of each node it keeps.
 pub struct Trimmed {
     pub doc: Value,
-    paths: PathMap,
+    pub(super) paths: PathMap,
 }
 
 /// Maps paths after line-end text nodes have been removed.

@@ -28,11 +28,18 @@ pub fn write_value(doc: &Value, settings: &Settings) -> (String, Vec<Entry>) {
     (source, report_nested_empty_captions(V::Json(doc), entries))
 }
 
+/// The view used for emission, with paths from before C2-W-151 trimming.
+pub(super) struct WrittenLines<'a, 't> {
+    pub doc: V<'t>,
+    pub trimmed: Option<&'a trim::PathMap>,
+    pub joined: &'a Coalesced,
+}
+
 /// C2-W-117: each original text value changed by a losing joined run keeps
 /// its own field entry, even when the joined write emitted only one.
 pub(super) fn joined_value_losses(
     doc: V<'_>,
-    joined: &Coalesced,
+    lines: &WrittenLines<'_, '_>,
     losses: &[Entry],
     settings: &Settings,
 ) -> Vec<Entry> {
@@ -58,6 +65,7 @@ pub(super) fn joined_value_losses(
         })
         .collect();
     let mut additional = Vec::new();
+    let joined = lines.joined;
     for parent in joined.kept.keys() {
         let Some(nodes) = node::pointer(doc, parent).and_then(V::as_array) else {
             continue;
@@ -73,14 +81,13 @@ pub(super) fn joined_value_losses(
                 continue;
             }
             let path = format!("{parent}/{index}");
-            let later = joined.offsets.contains_key(&path);
+            let offset = joined.offsets.get(&path);
             let value = node::text(piece);
             let lost_prefix = leading && value.starts_with([' ', '\t']);
-            leading = text_line_start(value, leading);
-            if !later {
-                continue;
-            }
-            let lost_break = value.contains('\n') || loses_cr(doc, parent, index + 1, value, &form);
+            leading = text_line_start(value, leading) && !super::inline::text_suffix(piece);
+            let Some(&offset) = offset else { continue };
+            let lost_break = value.contains('\n')
+                || lines.loses_cr(&path, offset, value, nodes.get(index + 1), &form);
             if !(lost_prefix || lost_break) {
                 continue;
             }
@@ -134,38 +141,47 @@ fn holds_line(owner: V<'_>) -> bool {
     )
 }
 
-// A trailing break in a line holder writes a backslash before the LF.
-fn bare_break(parent: V<'_>, at: usize, form: BreakForm) -> bool {
-    form == BreakForm::Bare
-        && !(holds_line(parent) && children(parent).from(at).iter().all(trimmed_blank))
-}
-
-fn trimmed_blank(node: V<'_>) -> bool {
-    kind(node) == NodeKind::Text
-        && trim::trimmed_length(node::text(node), true) == Some(0)
-        && ["attrs", "data", "lang", "dir", "metadata"]
-            .iter()
-            .all(|key| !node::has(node, key))
-}
-
-// C2-W-151 trims plain text, never an attribute block. A soft break in
-// a pipe cell separates fragments with a space, not a literal LF.
-fn loses_cr(
-    doc: V<'_>,
-    parent: &str,
-    at: usize,
-    value: &str,
-    form: &std::cell::LazyCell<BreakForm, impl FnOnce() -> BreakForm>,
-) -> bool {
-    if !value.trim_end_matches([' ', '\t']).ends_with('\r') {
-        return false;
-    }
-    let Some(owner) = parent.strip_suffix("/children") else {
-        return false;
-    };
-    match **form {
-        BreakForm::Cell => false,
-        form => followed_by_lf(doc, owner, at, value.ends_with('\r'), form),
+impl WrittenLines<'_, '_> {
+    // A CR changes only when its next written byte is LF. Work in the
+    // normalized view so an empty child joined to a trimmed blank is gone.
+    fn loses_cr(
+        &self,
+        path: &str,
+        offset: usize,
+        value: &str,
+        next: Option<V<'_>>,
+        form: &std::cell::LazyCell<BreakForm, impl FnOnce() -> BreakForm>,
+    ) -> bool {
+        let end = value.trim_end_matches([' ', '\t']);
+        if !end.ends_with('\r') || **form == BreakForm::Cell {
+            return false;
+        }
+        // Ordinary adjacent pieces are still in this run. A following
+        // nonblank byte cannot be removed by line-end trimming.
+        if let Some(next) = next.filter(|n| kind(*n) == NodeKind::Text)
+            && let Some(byte) = node::text(next).as_bytes().first()
+            && !matches!(byte, b' ' | b'\t')
+        {
+            return *byte == b'\n' && end.len() == value.len();
+        }
+        let joined = self.joined.forward(path);
+        let written;
+        let path = if let Some(paths) = self.trimmed {
+            let Some(mapped) = paths.forward(&joined) else {
+                return false;
+            };
+            written = mapped;
+            written.as_str()
+        } else {
+            joined.as_str()
+        };
+        let Some(node) = node::pointer(self.doc, path) else {
+            return false;
+        };
+        if let Some(next) = node::text(node).as_bytes().get(offset + end.len()) {
+            return *next == b'\n';
+        }
+        after_child(self.doc, path, **form)
     }
 }
 
@@ -200,97 +216,55 @@ fn break_form(doc: V<'_>, parent: &str, openers: &HashMap<&str, bool>) -> BreakF
     BreakForm::Escaped
 }
 
-fn followed_by_lf(doc: V<'_>, owner: &str, at: usize, mut adjacent: bool, form: BreakForm) -> bool {
+fn followed_by_lf(doc: V<'_>, owner: &str, at: usize, form: BreakForm) -> bool {
     let Some(parent) = node::pointer(doc, owner) else {
         return false;
     };
     let siblings = children(parent);
     for (offset, next) in siblings.from(at).into_iter().enumerate() {
-        match kind(next) {
-            NodeKind::SoftBreak => return true,
-            NodeKind::HardBreak => {
-                return adjacent && bare_break(parent, at + offset + 1, form);
-            }
-            NodeKind::SmallCaps => {
-                if let Some(result) = wrapper_starts_with_lf(next, adjacent) {
-                    return result;
-                }
-            }
-            NodeKind::Text => {
-                let following = node::text(next);
-                if !following.trim_matches([' ', '\t']).is_empty() {
-                    return adjacent && following.starts_with('\n');
-                }
-                if super::inline::text_suffix(next) {
-                    return false;
-                }
-                adjacent &= following.is_empty();
-            }
-            _ if super::inline::empty_pair(next) => {}
-            _ => return false,
+        if super::inline::invisible_text(next) || super::inline::empty_pair(next) {
+            continue;
         }
+        if kind(next) == NodeKind::SmallCaps {
+            // A new inline list escapes its initial hard break.
+            if let Some(first) = super::inline::first_visible(next) {
+                return starts_with_lf(first);
+            }
+            continue;
+        }
+        if kind(next) == NodeKind::HardBreak {
+            // A trailing hard break in a line holder writes a backslash.
+            let terminal = at + offset + 1 == siblings.len() && holds_line(parent);
+            return form == BreakForm::Bare && !terminal;
+        }
+        return starts_with_lf(next);
     }
-    line_ends_after(doc, parent, owner, adjacent, form)
-}
-
-fn line_ends_after(
-    doc: V<'_>,
-    parent: V<'_>,
-    owner: &str,
-    adjacent: bool,
-    form: BreakForm,
-) -> bool {
     if kind(parent) == NodeKind::SmallCaps {
-        return adjacent && after_wrapper(doc, owner, form);
+        return after_child(doc, owner, form);
     }
     holds_line(parent)
 }
 
-// Empty small caps do not interrupt adjacent bytes, but a wrapper
-// prevents trimming a blank in the preceding text node.
-fn wrapper_starts_with_lf(wrapper: V<'_>, adjacent: bool) -> Option<bool> {
-    if !adjacent {
-        return Some(false);
-    }
-    let first = first_written(wrapper)?;
-    // A new inline list always escapes its initial hard break.
-    Some(match kind(first) {
+fn starts_with_lf(first: V<'_>) -> bool {
+    match kind(first) {
         NodeKind::SoftBreak => true,
         NodeKind::Text => node::text(first).starts_with('\n'),
+        NodeKind::Ruby => node::list(first, "pairs")
+            .and_then(|pairs| pairs.first())
+            .and_then(|pair| node::list(pair, "base"))
+            .and_then(super::inline::first_content)
+            .is_some_and(starts_with_lf),
         _ => false,
-    })
-}
-
-fn first_written(wrapper: V<'_>) -> Option<V<'_>> {
-    let list = children(wrapper);
-    for (index, child) in list.iter().enumerate() {
-        if super::inline::invisible_text(child) || super::inline::empty_pair(child) {
-            continue;
-        }
-        if kind(child) == NodeKind::SmallCaps {
-            if let Some(first) = first_written(child) {
-                return Some(first);
-            }
-            continue;
-        }
-        if trimmed_blank(child)
-            && let Some(next) = list.from(index + 1).iter().find(|n| !trimmed_blank(*n))
-            && kind(next) == NodeKind::SoftBreak
-        {
-            return Some(next);
-        }
-        return Some(child);
     }
-    None
 }
 
-fn after_wrapper(doc: V<'_>, owner: &str, form: BreakForm) -> bool {
-    let Some((parent, index)) = owner.rsplit_once("/children/") else {
+fn after_child(doc: V<'_>, path: &str, form: BreakForm) -> bool {
+    let Some((parent, index)) = path.rsplit_once("/children/") else {
         return false;
     };
     index
         .parse::<usize>()
-        .is_ok_and(|at| followed_by_lf(doc, parent, at + 1, true, form))
+        .is_ok_and(|at| followed_by_lf(doc, parent, at + 1, form))
 }
 
 pub(super) fn append_new_losses(losses: &mut Vec<Entry>, additional: Vec<Entry>) {
@@ -345,9 +319,14 @@ pub(crate) fn write_value_with(
             }
         }
     }
-    let (source, mut written_losses) = write_view(V::Json(&normalized), &pool, &moved);
-    let later_text_losses =
-        joined_value_losses(V::Json(doc), &coalesced, &written_losses, settings);
+    let (source, mut written_losses, trimmed) =
+        write_with_trim_map(V::Json(&normalized), &pool, &moved, None, None);
+    let lines = WrittenLines {
+        doc: V::Json(trimmed.as_ref().map_or(&normalized, |t| &t.doc)),
+        trimmed: trimmed.as_ref().map(|t| &t.paths),
+        joined: &coalesced,
+    };
+    let later_text_losses = joined_value_losses(V::Json(doc), &lines, &written_losses, settings);
     for entry in &mut written_losses {
         if let Some(path) = &entry.path {
             entry.path = Some(coalesced.remap(path));
@@ -399,6 +378,17 @@ pub(super) fn write_trimmed<'t>(
     source_len: Option<usize>,
     facts: Option<&JsonFacts>,
 ) -> (String, Vec<Entry>) {
+    let (source, entries, _) = write_with_trim_map(doc, pool, settings, source_len, facts);
+    (source, entries)
+}
+
+fn write_with_trim_map<'t>(
+    doc: V<'t>,
+    pool: &'t Pool,
+    settings: &Settings,
+    source_len: Option<usize>,
+    facts: Option<&JsonFacts>,
+) -> (String, Vec<Entry>, Option<trim::Trimmed>) {
     // A parse gives no such spaces, so only a supplied JSON tree is trimmed.
     let recorded = |at: &str| {
         settings
@@ -430,9 +420,11 @@ pub(super) fn write_trimmed<'t>(
                 entry.path = Some(trimmed.remap(path));
             }
         }
-        return (source, entries);
+        drop(pool);
+        return (source, entries, Some(trimmed));
     }
-    write_sized(doc, pool, settings, source_len, facts)
+    let (source, entries) = write_sized(doc, pool, settings, source_len, facts);
+    (source, entries, None)
 }
 
 /// [`write_trimmed`] after the trim.
