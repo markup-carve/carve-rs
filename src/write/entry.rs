@@ -74,6 +74,7 @@ pub(super) fn joined_value_losses(
         // nonblank survives, blanks in later pieces are interior or C2-W-151
         // line-end blanks. A newline still changes its own supplied value.
         let mut leading = line_holder(doc, parent);
+        let comments = std::cell::LazyCell::new(|| comment_blanks(nodes));
         let form = std::cell::LazyCell::new(|| break_form(doc, parent, &openers));
         for (index, piece) in nodes.iter().enumerate() {
             if kind(piece) != NodeKind::Text {
@@ -86,7 +87,8 @@ pub(super) fn joined_value_losses(
             let lost_prefix = leading && value.starts_with([' ', '\t']);
             leading = text_line_start(value, leading) && !super::inline::text_suffix(piece);
             let Some(&offset) = offset else { continue };
-            let lost_break = value.contains('\n')
+            let lost_break = (value.ends_with([' ', '\t']) && comments.contains(&index))
+                || value.contains('\n')
                 || lines.loses_cr(&path, offset, value, nodes.get(index + 1), &form);
             if !(lost_prefix || lost_break) {
                 continue;
@@ -100,6 +102,22 @@ pub(super) fn joined_value_losses(
         }
     }
     additional
+}
+
+// A line comment consumes the preceding blanks across joined pieces.
+fn comment_blanks(nodes: crate::view::Arr<'_>) -> HashSet<usize> {
+    let mut blanks = HashSet::new();
+    let mut before_comment = false;
+    for index in (0..nodes.len()).rev() {
+        let Some(n) = nodes.get(index) else { continue };
+        if before_comment && kind(n) == NodeKind::Text && !super::inline::text_suffix(n) {
+            blanks.insert(index);
+            before_comment = node::text(n).trim_matches([' ', '\t']).is_empty();
+        } else {
+            before_comment = kind(n) == NodeKind::Comment && node::s(n, "form") == Some("line");
+        }
+    }
+    blanks
 }
 
 fn text_line_start(value: &str, leading: bool) -> bool {

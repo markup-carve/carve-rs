@@ -17,6 +17,9 @@ pub(in crate::write) fn invisible_text(node: V<'_>) -> bool {
 }
 
 pub(in crate::write) fn empty_pair(node: V<'_>) -> bool {
+    if kind(node) == NodeKind::Ruby {
+        return crate::write::node::list(node, "pairs").is_none_or(Arr::is_empty);
+    }
     super::grammar::delimiter(kind(node)).is_some()
         && children(node).is_empty()
         && !text_suffix(node)

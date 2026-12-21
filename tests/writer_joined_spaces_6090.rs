@@ -359,3 +359,27 @@ fn the_normalized_sibling_list_decides_cr_adjacency() -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[test]
+fn invisible_ruby_and_line_comments_preserve_changed_field_paths() -> Result<(), Error> {
+    for nodes in [
+        r#"{"type":"ruby","pairs":[]},{"type":"text","value":" "},{"type":"text","value":" a"},{"type":"text","value":" b\r"},{"type":"ruby","pairs":[]}"#,
+        r#"{"type":"text","value":" a"},{"type":"text","value":" b "},{"type":"text","value":" "},{"type":"comment","form":"line","value":"note"}"#,
+    ] {
+        let wire = format!(
+            r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":[{nodes}]}}]}}"#
+        );
+        let tree = decode_tree(&wire, &TreeReadOptions::default())?;
+        let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+        assert_eq!(
+            result
+                .diagnostics
+                .iter()
+                .filter(|d| d.code == "field-unspellable")
+                .count(),
+            3,
+            "{result:?}"
+        );
+    }
+    Ok(())
+}
