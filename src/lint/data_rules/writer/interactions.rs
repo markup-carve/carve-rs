@@ -131,6 +131,9 @@ impl Interactions<'_> {
             .collect();
         rounds.sort_unstable();
         rounds.dedup();
+        if rounds.len() > 1 && self.only_empty_pairs(raw, content.start, events) {
+            return;
+        }
         for round in rounds {
             if limit.is_some_and(|stop| stop <= round) {
                 break;
@@ -187,6 +190,60 @@ impl Interactions<'_> {
         (through, last)
     }
 
+    // C2-I-061: glued delimiters cancel each other. At the depth
+    // cap the opener can be refused, leaving its closer free to pair
+    // with an earlier opener (C2-I-118). Prove there is always room
+    // before omitting those reads. Count every possible bracket and
+    // bare opener, even when it is actually closed or inside code.
+    fn only_empty_pairs(&self, raw: &str, start: usize, events: &[Segment]) -> bool {
+        let mut depth = raw.matches(['[', '*', '/']).count();
+        let mut changes = Vec::new();
+        for (i, brace) in raw.match_indices(['{', '}']) {
+            if !braced_mark(raw, i) {
+                continue;
+            }
+            if brace == "}" {
+                if !i
+                    .checked_sub(3)
+                    .is_some_and(|at| self.glued(raw, start, at, events))
+                {
+                    return false;
+                }
+            } else if !self.glued(raw, start, i, events) {
+                let from = Segment::visible_at(events, start + i);
+                let until = self.escape(start + i + 1).unwrap_or(Round(usize::MAX));
+                if from < until {
+                    changes.push((from, true));
+                    changes.push((until, false));
+                }
+            }
+        }
+        // A removed opener frees its slot before another appears in
+        // the same round. Every empty pair needs one temporary slot.
+        changes.sort_unstable();
+        for (_, opens) in changes {
+            if opens {
+                depth += 1;
+            } else {
+                depth = depth.saturating_sub(1);
+            }
+            if depth >= crate::tables::INLINE_DEPTH {
+                return false;
+            }
+        }
+        depth < crate::tables::INLINE_DEPTH
+    }
+
+    fn glued(&self, raw: &str, start: usize, i: usize, events: &[Segment]) -> bool {
+        let Some([b'{', left, right, b'}']) = raw.as_bytes().get(i..i + 4) else {
+            return false;
+        };
+        left == right
+            && !crate::pair_marks::escaped(raw, i)
+            && (start + i..start + i + 3).all(|at| self.escape(at).is_none())
+            && Segment::visible_at(events, start + i) == Segment::visible_at(events, start + i + 3)
+    }
+
     fn hides_pair(&mut self, raw: &str, start: usize, round: Round) -> bool {
         let mut spelling = String::with_capacity(raw.len());
         let mut later = AddrSet::default();
@@ -223,4 +280,49 @@ fn braced_mark(text: &str, i: usize) -> bool {
         i.checked_sub(1).and_then(|at| bytes.get(at))
     };
     mark.is_some_and(|b| crate::tables::BRACED_MARKS.as_bytes().contains(b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn projected_reads(depth: usize) -> (usize, Option<Round>) {
+        let mut source = "{+.".repeat(depth);
+        let mut offsets = Schedule::new();
+        let mut pairs = Schedule::new();
+        for n in 1..=crate::tables::INLINE_DEPTH + 1 {
+            let at = source.len();
+            source.push_str("{k=<b>{_.{__} ");
+            offsets.insert(SourceOffset(at + 3), Round(n));
+            pairs.insert(SourceOffset(at + 7), Round(n + 1));
+        }
+        let writable = (0..source.len()).map(SourceOffset).collect();
+        let mut reads = 0;
+        let mut checks = Interactions {
+            source: &source,
+            offsets: &offsets,
+            pairs: &pairs,
+            writable: &writable,
+            brackets: &crate::hash::AddrMap::default(),
+            charge: &mut |_| {
+                reads += 1;
+                true
+            },
+        };
+        let content = 0..source.len();
+        let limit = checks.limit(std::slice::from_ref(&content));
+        (reads, limit)
+    }
+
+    #[test]
+    fn empty_pairs_below_the_depth_cap_need_no_projected_reads() {
+        for depth in [0, crate::tables::INLINE_DEPTH - 2] {
+            let (reads, limit) = projected_reads(depth);
+            assert!(limit.is_none());
+            assert_eq!(reads, 0);
+        }
+        let (reads, limit) = projected_reads(crate::tables::INLINE_DEPTH - 1);
+        assert!(limit == Some(Round(1)));
+        assert_eq!(reads, 1);
+    }
 }
