@@ -110,16 +110,14 @@ pub(crate) fn rendered(n: &Node<'_>) -> bool {
 /// The slots of `n` when resolution visits its rendered view; the extension
 /// nodes in them take their rendered view as well.
 pub(crate) fn rendered_slots<'r, 'a>(n: &'r Node<'a>) -> &'r [ExtensionSlot<'a>] {
-    let slots = Parts::of(n).map_or(&[][..], |parts| parts.slots);
+    let Some(parts) = Parts::of(n) else { return &[] };
+    let slots = parts.slots;
     if slots.is_empty() || !rendered(n) {
         return &[];
     }
-    // These standard containers hand their title and body back to the
-    // core as content (C2-X-083). Each nested extension therefore chooses
-    // its own view. In contrast, the tabs renderer reads each tab's slots.
-    if matches!(n, Node::BlockExtension(ext) if matches!(ext.name,
-        "carve.details" | "carve.spoilerBlock" | "carve.tab"))
-    {
+    // C2-X-083: standard content lists go back to core. Only the tabs
+    // renderer consumes nested extension nodes as its own components.
+    if parts.name.starts_with("carve.") && parts.name != "carve.tabs" {
         return slots;
     }
     SCOPE.with(|scope| {

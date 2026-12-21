@@ -158,3 +158,16 @@ fn duplicate_authored_ids_do_not_combine_inline_notes() {
     assert_eq!(report.matches("doc-endnotes").count(), 1);
     assert!(report.contains("duplicate-id"));
 }
+
+#[test]
+fn inline_content_callbacks_resolve_nested_fallback_links_and_notes() {
+    let report = call(
+        r#"{"call":"renderWithDiagnostics","source":":term[:spoiler[[link][k] x[^n]]]\n\n[k]: /url\n\n[^n]: foot","options":{"extensions":["carve.term","carve.spoilerBlock"],"renderers":{"carve.term":"standard"}}}"#,
+    );
+    assert!(report.contains(r#"href=\"/url\">link</a>"#), "{report}");
+    assert!(
+        report.contains(r##"id=\"fnref1\" href=\"#fn1\""##),
+        "{report}"
+    );
+    assert_eq!(report.matches("doc-endnotes").count(), 1);
+}
