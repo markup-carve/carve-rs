@@ -233,14 +233,15 @@ pub fn kinds_below(w: &mut Writer<'_>, node: V<'_>) -> u8 {
 pub fn braced_pair(w: &mut Writer<'_>, node: V<'_>, flags: u32, bit: u8, inside: u32) -> bool {
     let mark = if bit == 2 { ch::STRONG } else { ch::EMPHASIS };
     let anyway = flags & inside != 0
-        || kinds_below(w, node) & bit != 0
-        || edge_comment(node)
-        || edge_mark(node, mark)
-        || lone_nested_mark(node, mark)
-        || nested_combined_run(node, mark)
-        || braced_by_content(node, mark)
-        || parent_mark_at_edge(node, flags, mark)
-        || nested_pairing_mark(node, mark);
+        || edges::plain_pair(node, mark).unwrap_or_else(|| {
+            kinds_below(w, node) & bit != 0
+                || edge_comment(node)
+                || lone_nested_mark(node, mark)
+                || nested_combined_run(node, mark)
+                || braced_by_content(w, node, mark)
+                || parent_mark_at_edge(node, flags, mark)
+                || nested_pairing_mark(node, mark)
+        });
     if anyway {
         w.braced_anyway.insert(id(node));
         return true;
@@ -340,8 +341,8 @@ fn lone_nested_mark(node: V<'_>, mark: char) -> bool {
 }
 
 /// C2-W-069: the node's own mark needs a braced form only where a text child can pair with it.
-pub fn braced_by_content(node: V<'_>, mark: char) -> bool {
-    edge_space(node) || holds_pairing_mark(children(node), mark)
+fn braced_by_content(w: &mut Writer<'_>, node: V<'_>, mark: char) -> bool {
+    edges::needs_braces(w, node, mark) || holds_pairing_mark(children(node), mark)
 }
 
 fn holds_pairing_mark(nodes: Arr<'_>, mark: char) -> bool {
@@ -387,42 +388,6 @@ fn mark_inside_text_pairs(before: char, after: char, mark: char) -> bool {
     (crate::chars::is_word(before) && crate::chars::is_word(after))
         || (grammar::can_open(Some(before), Some(after)) && after != mark)
         || (after == ch::RBRACE && !crate::chars::is_flank_space(before))
-}
-
-/// C2-W-069 with C2-I-047, C2-I-048 and C2-I-050 (carve#6482): a bare mark does not open before whitespace or a
-/// joining character, nor close behind whitespace, so the form is braced before any repair round.
-fn edge_space(node: V<'_>) -> bool {
-    let c = children(node);
-    let opens = c.first().is_some_and(|n| match kind(n) {
-        NodeKind::Text => text(n)
-            .chars()
-            .next()
-            .is_some_and(|ch| crate::chars::is_flank_space(ch) || crate::chars::is_joining(ch)),
-        NodeKind::SoftBreak | NodeKind::NonBreakingSpace => true,
-        _ => false,
-    });
-    opens
-        || c.last().is_some_and(|n| match kind(n) {
-            NodeKind::Text => text(n)
-                .chars()
-                .next_back()
-                .is_some_and(crate::chars::is_flank_space),
-            NodeKind::SoftBreak | NodeKind::HardBreak | NodeKind::NonBreakingSpace => true,
-            _ => false,
-        })
-}
-
-/// C2-W-069 (carve#6469): a content that starts or ends with the node's own mark would pair with the opener or
-/// closer beside it, so the node is braced, whatever stands behind it.
-fn edge_mark(node: V<'_>, mark: char) -> bool {
-    let c = children(node);
-    c.first()
-        .is_some_and(|n| kind(n) == NodeKind::Text && text(n).starts_with(mark))
-        || c.last().is_some_and(|n| {
-            kind(n) == NodeKind::Text
-                && text(n).ends_with(mark)
-                && !text(n).trim_end_matches(mark).ends_with(ch::LBRACE)
-        })
 }
 
 pub fn refs(nodes: Arr<'_>) -> Vec<V<'_>> {
@@ -986,6 +951,8 @@ fn label_char(
 }
 
 mod backslash;
+mod edges;
+pub(super) use edges::{invisible_text, text_suffix};
 mod image;
 use backslash::TrailingBackslash;
 
@@ -1351,11 +1318,11 @@ fn ruby_node<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
     out
 }
 
-/// C2-A-175: records the pair text of the lost `node`, which takes only bracket escapes (check.rs).
+/// C2-A-175: remember the origin of text written through a lost wrapper.
 fn mark_lost_content(w: &mut Writer<'_>, node: N<'_>) {
     for child in written_inlines(node) {
         if kind(child) == NodeKind::Text {
-            w.lost_content.insert(id(child));
+            w.lost_content.insert(id(child), kind(node));
         }
     }
 }
@@ -1376,27 +1343,8 @@ fn inline_extension<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
         let content = write_inlines(w, &refs(children(node)), flags);
         return format!(":{name}[{content}]");
     }
-    if let Some(source) = node
-        .get("source")
-        .filter(|src| s(src, "form") == Some("inline"))
-    {
-        let form = format!(
-            ":{}[{}]",
-            s(source, "name").unwrap_or(""),
-            s(source, "body").unwrap_or("")
-        );
-        let same = w.extensions.is_empty() || {
-            let chunk = super::check::Chunk::new(format!("{form}{}\n", plain_block(node)));
-            children(chunk.parse(w)).single().is_some_and(|p| {
-                kind(p) == NodeKind::Paragraph
-                    && children(p)
-                        .single()
-                        .is_some_and(|x| super::extension::source_core_equivalent(w, node, Some(x)))
-            })
-        };
-        if same {
-            return form;
-        }
+    if let Some(form) = edges::inline_source(w, node) {
+        return form;
     }
     lose(w, node, None);
     let kids = super::node::list(node, "fallback").unwrap_or_else(|| children(node));
@@ -1869,9 +1817,15 @@ fn glued_part_into<'t>(
     let Some(&node) = nodes.get(at) else {
         return;
     };
-    let mark = grammar::bare_mark(kind(node));
+    // paired_into emits no delimiter for an empty pair. Looking ahead
+    // from every such node would scan a run of empty siblings repeatedly.
+    let mark = grammar::bare_mark(kind(node)).filter(|_| !children(node).is_empty());
+    let rest = nodes.get(end..).unwrap_or_default();
+    let after = mark.and_then(|_| edges::following(w, rest));
     if let Some(m) = mark {
-        mark_form(w, node, m, nodes.get(end).copied(), before);
+        mark_form(w, node, m, after, before);
+    } else if matches!(kind(node), NodeKind::SmallCaps | NodeKind::InlineExtension) {
+        edges::flank_wrapper(w, node, before, rest);
     }
     let start = out.len();
     write_part_into(w, nodes, (at, end), flags, out);
@@ -1879,9 +1833,7 @@ fn glued_part_into<'t>(
     if mark.is_none() || part.is_empty() {
         return;
     }
-    let strict = w.strict_pairs
-        && !w.is_lost(node)
-        && cannot_pair(part, mark, before, nodes.get(end).copied());
+    let strict = w.strict_pairs && !w.is_lost(node) && cannot_pair(part, mark, before, after);
     if part.chars().next() != before && !strict {
         return;
     }
@@ -1899,20 +1851,17 @@ fn mark_form(
     w: &mut Writer<'_>,
     node: N<'_>,
     mark: char,
-    next: Option<N<'_>>,
+    after: Option<char>,
     before: Option<char>,
 ) {
     let touches_closer = plain_block(node).is_empty();
-    let next_text = next.filter(|n| kind(*n) == NodeKind::Text).map(text);
-    if touches_closer && next_text.is_some_and(|t| t.starts_with(mark)) {
+    if touches_closer && after == Some(mark) {
         w.brace(node);
     // C2-I-047, C2-I-048: behind a word character a bare mark cannot open, and before one it cannot close. That
     // depends on the neighbors as written, so each write decides it again, as for a glued mark.
     } else if (before.is_some_and(crate::chars::is_word)
         || (touches_closer
-            && next_text
-                .and_then(|t| t.chars().next())
-                .is_some_and(|ch| crate::chars::is_word(ch) || crate::chars::is_joining(ch))))
+            && after.is_some_and(|ch| crate::chars::is_word(ch) || crate::chars::is_joining(ch))))
         && w.form(node) == 0
     {
         w.glued.insert(id(node));
@@ -1922,7 +1871,7 @@ fn mark_form(
 
 /// C2-W-069: a bare pair whose opener cannot open or whose closer cannot close at its neighbors
 /// (C2-I-047, C2-I-048). A character before the opener that an escape could join is left to the repair.
-fn cannot_pair(part: &str, mark: Option<char>, before: Option<char>, next: Option<N<'_>>) -> bool {
+fn cannot_pair(part: &str, mark: Option<char>, before: Option<char>, after: Option<char>) -> bool {
     let Some(content) = mark
         .and_then(|m| part.strip_prefix(m)?.strip_suffix(m))
         .filter(|content| !content.is_empty())
@@ -1932,9 +1881,6 @@ fn cannot_pair(part: &str, mark: Option<char>, before: Option<char>, next: Optio
     if before.is_some_and(|c| c == ch::LBRACE || (c.is_ascii() && grammar::joins(c as u8))) {
         return false;
     }
-    let after = next
-        .filter(|n| kind(*n) == NodeKind::Text)
-        .and_then(|n| text(n).chars().next());
     !grammar::can_open(before, content.chars().next())
         || !grammar::can_close(content.chars().next_back(), after)
 }
@@ -2208,6 +2154,7 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
     let mut line_start = true;
     let mut last: Option<char> = None;
     let mut pending: Option<TrailingBackslash> = None;
+    let mut fragments = super::boundaries::Fragments::default();
     let mut at = 0;
     while at < nodes.len() {
         let Some(&node) = nodes.get(at) else { break };
@@ -2234,6 +2181,7 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
         inline_part_into(w, nodes, (at, end), flags, (line_start, last), out);
         after_line_end(out, start, flags, last);
         let part = out.get(start..).unwrap_or("");
+        let len = part.len();
         if let Some(c) = part.chars().last() {
             last = Some(c);
         }
@@ -2241,9 +2189,14 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
         if let Some(slash) = pending {
             slash.finish(w, flags, out, boundary, start);
         }
+        if let Some(edges) = &mut w.boundaries {
+            let part = out.get(out.len().saturating_sub(len)..).unwrap_or("");
+            fragments.record(edges, node, part, out.len().saturating_sub(base));
+        }
         pending = trailing;
         at = end;
     }
+    fragments.finish(w.boundaries.as_deref_mut(), out, base);
 }
 
 /// C2-L-021: the joining space before a fragment is the line break; a hard break before it already ended the line.

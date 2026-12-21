@@ -16,6 +16,17 @@ pub use basic::{children, id, is, kind, same_type, ty, written_inlines};
 #[path = "node_access.rs"]
 mod access;
 pub use access::{list, s, text};
+
+/// C2-B-024: a line's trailing lazy comments are written on separate lines.
+pub(super) fn line_inlines(kids: Arr<'_>) -> Arr<'_> {
+    let lazy = kids
+        .iter()
+        .rev()
+        .take_while(|l| kind(l) == NodeKind::Comment && s(l, "form") == Some("line"))
+        .count();
+    kids.slice(0, kids.len() - lazy).unwrap_or_else(Arr::empty)
+}
+
 #[path = "node_fields.rs"]
 mod fields;
 #[path = "node_lists.rs"]
@@ -151,22 +162,31 @@ pub fn pointer<'t>(n: V<'t>, path: &str) -> Option<V<'t>> {
         return Some(n);
     }
     let mut at = n;
-    for raw in path.strip_prefix('/')?.split('/') {
-        let part = if raw.contains('~') {
-            Cow::Owned(raw.replace("~1", "/").replace("~0", "~"))
+    let mut parts = path.strip_prefix('/')?.split('/');
+    while let Some(raw) = parts.next() {
+        // A typed children field is always a node list. Walk both
+        // segments directly, including in a deeply nested loss path.
+        if raw == "children"
+            && matches!(at, V::Doc(_) | V::Node(_))
+            && let Some(index) = parts.next()
+        {
+            at = children(at).get(pointer_index(index)?)?;
+        } else if let Some(items) = at.as_array() {
+            at = items.get(pointer_index(raw)?)?;
+        } else if raw.contains('~') {
+            at = at.get(&raw.replace("~1", "/").replace("~0", "~"))?;
         } else {
-            Cow::Borrowed(raw)
-        };
-        at = if let Some(items) = at.as_array() {
-            if part.starts_with('+') || (part.starts_with('0') && part.len() != 1) {
-                return None;
-            }
-            items.get(part.parse::<usize>().ok()?)?
-        } else {
-            at.get(&part)?
-        };
+            at = at.get(raw)?;
+        }
     }
     Some(at)
+}
+
+fn pointer_index(raw: &str) -> Option<usize> {
+    if raw.starts_with('+') || (raw.starts_with('0') && raw.len() != 1) {
+        return None;
+    }
+    raw.parse().ok()
 }
 
 pub fn is_inline_parent<'t>(n: impl Into<V<'t>>) -> bool {
@@ -440,6 +460,7 @@ pub fn skipped_in(node: V<'_>, fields: Option<&Fields>, name: &str, span_marks: 
 #[path = "node_equal.rs"]
 mod equal;
 pub use equal::{equal_scalars, lists_equal, trees_equal, unmarked_trees_equal};
+pub(super) use equal::{joinable_texts, written_equal};
 
 /// Whether [`without_standard_data`] changes `n`: an object below it holds a `data` object that is empty or
 /// holds a standard namespace.

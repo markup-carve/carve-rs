@@ -1,0 +1,289 @@
+//! A wrapper without source delimiters exposes its content to a surrounding pair.
+
+use carve::api::{Carve, Error, TreeReadOptions, WriteOptions, decode_tree};
+
+fn check(nodes: &str, expected: &str, paths: &[&str]) -> Result<(), Error> {
+    let source = format!(
+        r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":[{nodes}]}}]}}"#
+    );
+    let tree = decode_tree(&source, &TreeReadOptions::default())?;
+    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    assert_eq!(result.source, expected);
+    assert_eq!(
+        result.diagnostics.len(),
+        paths.len(),
+        "{:?}",
+        result.diagnostics
+    );
+    for (diagnostic, path) in result.diagnostics.iter().zip(paths) {
+        assert_eq!(diagnostic.code, "structure-unspellable");
+        assert_eq!(diagnostic.path.as_deref(), Some(*path));
+    }
+    Ok(())
+}
+
+#[test]
+fn the_break_before_a_closing_star_needs_braces() -> Result<(), Error> {
+    check(
+        r#"{"type":"text","value":"a\\"},{"type":"strong","children":[{"type":"text","value":"c"},{"type":"small_caps","children":[{"type":"soft_break"}]}]}"#,
+        "a\\\\{*c\n*}\n",
+        &["/children/0/children/1/children/1"],
+    )
+}
+
+#[test]
+fn nesting_exposes_a_leading_space_to_emphasis() -> Result<(), Error> {
+    check(
+        r#"{"type":"emphasis","children":[{"type":"small_caps","children":[{"type":"small_caps","children":[{"type":"text","value":" word"}]}]}]}"#,
+        "{/ word/}\n",
+        &[
+            "/children/0/children/0/children/0",
+            "/children/0/children/0/children/0/children/0",
+        ],
+    )
+}
+
+#[test]
+fn an_empty_text_inside_a_wrapper_emits_no_delimiter() -> Result<(), Error> {
+    check(
+        r#"{"type":"strong","children":[{"type":"small_caps","children":[{"type":"text","value":""}]},{"type":"text","value":" word"}]}"#,
+        "{* word*}\n",
+        &["/children/0/children/0/children/0"],
+    )?;
+    check(
+        r#"{"type":"strong","children":[{"type":"text","value":"word "},{"type":"small_caps","children":[{"type":"text","value":""}]}]}"#,
+        "{*word *}\n",
+        &["/children/0/children/0/children/1"],
+    )
+}
+
+#[test]
+fn a_literal_mark_cannot_pair_across_a_flattened_edge() -> Result<(), Error> {
+    check(
+        r#"{"type":"small_caps","children":[{"type":"text","value":"/"},{"type":"strong","children":[{"type":"text","value":"c"},{"type":"small_caps","children":[{"type":"text","value":"/ "}]}]}]}"#,
+        "\\/{*c/ *}\n",
+        &[
+            "/children/0/children/0",
+            "/children/0/children/0/children/1/children/1",
+        ],
+    )
+}
+
+#[test]
+fn verification_keeps_the_repairs_inside_the_pair() -> Result<(), Error> {
+    check(
+        r#"{"type":"small_caps","children":[{"type":"text","value":"/"},{"type":"strike","children":[{"type":"text","value":"/"},{"type":"underline","children":[{"type":"text","value":"/"},{"type":"strong","children":[{"type":"text","value":"hi"}]}]}]}]}"#,
+        "\\/{~\\/{_\\/*hi*_}~}\n",
+        &["/children/0/children/0"],
+    )
+}
+
+#[test]
+fn a_wrapper_needs_no_direct_text_for_verification() -> Result<(), Error> {
+    for suffix in ["", r#",{"type":"text","value":""}"#] {
+        let strike = r#"{"type":"strike","children":[{"type":"text","value":"/"},{"type":"underline","children":[{"type":"text","value":"/"},{"type":"strong","children":[{"type":"text","value":"hi"}]}]}]}"#;
+        check(
+            &format!(
+                r#"{{"type":"text","value":"/"}},{{"type":"small_caps","children":[{strike}{suffix}]}}"#
+            ),
+            "\\/{~\\/{_\\/*hi*_}~}\n",
+            &["/children/0/children/1"],
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn nested_highlight_keeps_only_the_reported_escape_cc_8382() -> Result<(), Error> {
+    check(
+        r#"{"type":"small_caps","children":[{"type":"text","value":"a"},{"type":"underline","children":[{"type":"text","value":"a"},{"type":"highlight","children":[{"type":"text","value":"/"},{"type":"underline","children":[{"type":"text","value":"/"},{"type":"code","value":"x"}]}]}]}]}"#,
+        "a{_a{=\\/{_/`x`_}=}_}\n",
+        &["/children/0/children/0"],
+    )
+}
+
+#[test]
+fn an_earlier_wrapper_does_not_change_the_next_paragraph() -> Result<(), Error> {
+    let first = r#"{"type":"paragraph","children":[{"type":"small_caps","children":[{"type":"text","value":"word"}]}]},"#;
+    let second = r#"{"type":"paragraph","children":[{"type":"text","value":"x /a/ /b"}]}"#;
+    let write = |prefix: &str| -> Result<String, Error> {
+        let wire =
+            format!(r#"{{"type":"document","astVersion":"3.0","children":[{prefix}{second}]}}"#);
+        let tree = decode_tree(&wire, &TreeReadOptions::default())?;
+        Ok(Carve::new()
+            .write_with_diagnostics(&tree, &WriteOptions::default())?
+            .source)
+    };
+    assert_eq!(write(first)?, format!("word\n\n{}", write("")?));
+    Ok(())
+}
+
+#[test]
+fn a_rejected_extension_source_exposes_its_fallback_to_the_closing_mark() -> Result<(), Error> {
+    use carve::api::{StandardExtension, WriterExtension};
+    let options = WriteOptions::default()
+        .with_writer_extensions([WriterExtension::Standard(StandardExtension::Tabs)]);
+    for (pair, expected) in [("strong", "a\\\\{*c\n*}\n"), ("emphasis", "a\\\\{/c\n/}\n")] {
+        let wire = format!(
+            r#"{{"type":"document","astVersion":"3.0",
+            "extensions":[{{"name":"ex.empty","version":"1","required":false,"slots":[]}}],
+            "children":[{{"type":"paragraph","children":[
+                {{"type":"text","value":"a\\"}},{{"type":"{pair}","children":[
+                    {{"type":"text","value":"c"}},
+                    {{"type":"inline_extension","name":"ex.empty","version":"1","children":[],
+                      "source":{{"form":"inline","name":"empty","body":"x\n\ny"}},
+                      "fallback":[{{"type":"soft_break"}}]}}
+                ]}}
+            ]}}]}}"#
+        );
+        let tree = decode_tree(&wire, &TreeReadOptions::default())?;
+        let result = Carve::new().write_with_diagnostics(&tree, &options)?;
+        assert_eq!(result.source, expected);
+        assert_eq!(result.diagnostics.len(), 1);
+        assert_eq!(
+            result.diagnostics.first().and_then(|d| d.path.as_deref()),
+            Some("/children/0/children/1/children/1")
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_closing_mark_follows_the_language_suffix() -> Result<(), Error> {
+    check(
+        r#"{"type":"strong","children":[{"type":"text","value":"x"},{"type":"small_caps","children":[{"type":"text","value":"b ","lang":"fr"}]}]}"#,
+        "*xb {:fr}*\n",
+        &["/children/0/children/0/children/1"],
+    )
+}
+
+#[test]
+fn a_flattened_word_after_a_suffix_requires_a_braced_pair() -> Result<(), Error> {
+    for (pair, mark) in [("strong", "*"), ("emphasis", "/")] {
+        let wire = format!(
+            r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":[
+                {{"type":"{pair}","children":[{{"type":"text","value":"x ","lang":"fr"}}]}},
+                {{"type":"small_caps","children":[{{"type":"text","value":"y"}}]}}
+            ]}}]}}"#
+        );
+        let tree = decode_tree(&wire, &TreeReadOptions::default())?;
+        let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+        assert_eq!(result.source, format!("{{{mark}x {{:fr}}{mark}}}y\n"));
+        for entry in &result.diagnostics {
+            assert_ne!(entry.path.as_deref(), Some("/children/0/children/0"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn empty_pairs_have_no_neighbors_to_check() -> Result<(), Error> {
+    let pair = r#"{"type":"strong","children":[]},{"type":"emphasis","children":[]}"#;
+    let input = format!(
+        r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":[{}]}}]}}"#,
+        [pair; 600].join(",")
+    );
+    let tree = decode_tree(&input, &TreeReadOptions::default())?;
+    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    assert_eq!(result.source, "\n");
+    assert_eq!(result.diagnostics.len(), 1200);
+    for (index, entry) in result.diagnostics.iter().enumerate() {
+        assert_eq!(entry.code, "structure-unspellable");
+        let path = format!("/children/0/children/{index}");
+        assert_eq!(entry.path.as_deref(), Some(path.as_str()));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_wrapped_pair_sees_the_word_outside_its_wrapper() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"small_caps","children":[{"type":"strong","children":[
+                {"type":"text","value":"x ","lang":"fr"}
+            ]}]},{"type":"text","value":"y"}
+        ]}
+    ]}"#;
+    let tree = decode_tree(wire, &TreeReadOptions::default())?;
+    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    assert_eq!(result.source, "{*x {:fr}*}y\n");
+    for entry in &result.diagnostics {
+        assert_ne!(
+            entry.path.as_deref(),
+            Some("/children/0/children/0/children/0")
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn matching_marks_cannot_merge_through_a_wrapper() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"strong","children":[{"type":"text","value":"a"}]},
+            {"type":"small_caps","children":[{"type":"strong","children":[
+                {"type":"text","value":"b ","lang":"fr"}
+            ]}]}
+        ]}
+    ]}"#;
+    let tree = decode_tree(wire, &TreeReadOptions::default())?;
+    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    assert_eq!(result.source, "*a*{*b {:fr}*}\n");
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|d| d.path.as_deref() != Some("/children/0/children/0"))
+    );
+    Ok(())
+}
+
+#[test]
+fn raw_marks_beside_their_own_delimiters_require_braces() -> Result<(), Error> {
+    for (pair, mark) in [("strong", "*"), ("emphasis", "/")] {
+        check(
+            &format!(
+                r#"{{"type":"{pair}","children":[{{"type":"citation_group","raw":"{mark}x","children":[]}},{{"type":"text","value":"a ","lang":"fr"}}]}}"#
+            ),
+            &format!("{{{mark}{mark}xa {{:fr}}{mark}}}\n"),
+            &["/children/0/children/0/children/0"],
+        )?;
+        check(
+            &format!(
+                r#"{{"type":"{pair}","children":[{{"type":"text","value":"x"}},{{"type":"abbreviation","key":"b{mark}","namespace":"abbr"}}]}}"#
+            ),
+            &format!("{{{mark}xb{mark}{mark}}}\n"),
+            &["/children/0/children/0/children/1"],
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_pair_before_an_extension_sees_the_selected_spelling() -> Result<(), Error> {
+    use carve::api::{StandardExtension, WriterExtension};
+    let options = WriteOptions::default()
+        .with_writer_extensions([WriterExtension::Standard(StandardExtension::Tabs)]);
+    let wire = r#"{"type":"document","astVersion":"3.0",
+        "extensions":[{"name":"ex.empty","version":"1","required":false,"slots":[]}],
+        "children":[{"type":"paragraph","children":[
+            {"type":"strong","children":[{"type":"text","value":"x"}]},
+            {"type":"inline_extension","name":"ex.empty","version":"1","children":[],
+             "fallback":[{"type":"text","value":"word"}],
+             "source":{"form":"inline","name":"empty","body":"BODY"}}
+        ]}]}"#;
+    for (body, expected, paths) in [
+        (r"x\n\ny", "{*x*}word\n", &["/children/0/children/1"][..]),
+        ("x", "*x*:empty[x]\n", &[][..]),
+    ] {
+        let tree = decode_tree(&wire.replace("BODY", body), &TreeReadOptions::default())?;
+        let result = Carve::new().write_with_diagnostics(&tree, &options)?;
+        assert_eq!(result.source, expected);
+        assert_eq!(result.diagnostics.len(), paths.len());
+        for (entry, path) in result.diagnostics.iter().zip(paths) {
+            assert_eq!(entry.code, "structure-unspellable");
+            assert_eq!(entry.path.as_deref(), Some(*path));
+        }
+    }
+    Ok(())
+}

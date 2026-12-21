@@ -23,3 +23,27 @@ pub(super) fn collect(
     }
     entries
 }
+
+/// C2-H-205: keeps the first `max_losses` render-loss entries and returns
+/// the codes of the others.
+pub(super) fn cap_losses(diags: &mut Vec<diagnostic::Diagnostic>, opts: &RenderOptions) -> Vec<&'static str> {
+    let mut kept = 0usize;
+    let mut dropped = Vec::new();
+    diags.retain(|d| {
+        if d.channel != "render-loss" {
+            return true;
+        }
+        // Expansion can add losses outside collect. C2-H-204 applies to
+        // the entire record before any entry can use up the limit.
+        if opts.allows_code(d.code) {
+            return false;
+        }
+        kept += 1;
+        if kept <= opts.max_losses {
+            return true;
+        }
+        dropped.push(d.code);
+        false
+    });
+    dropped
+}

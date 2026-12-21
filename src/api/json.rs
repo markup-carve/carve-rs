@@ -7,10 +7,9 @@
 //! `tree` (a tree as a JSON value) for calls that read a tree, and for
 //! `render` instead of a source; `json` (text) for `decodeTree`; `options`,
 //! an object of the options of `data/options.json`; `positions` (default
-//! true) for `parse` and `parseWithDiagnostics`; `target` for `write`
-//! (`carve`, `html`, or the exports `markdown`, `plain` and `ansi`, which
-//! also read `smartTypography`, `strictLosses` and `urlPolicy`);
-//! and `host` with the conformance harness's `documentTransforms` for the render calls.
+//! true) for parse calls. Both writer calls take the settings of their
+//! target (Carve source by default, HTML, Markdown, plain text or ANSI).
+//! Render calls also take the conformance harness’s `host.documentTransforms`.
 //!
 //! The response is `{"ok": RESULT}` or `{"error": {"name", "category",
 //! "status", "message"}}`, the error row of C2-T-040.
@@ -19,14 +18,18 @@
 //! let out = carve::api::json::call(r#"{"call":"render","source":"Hi *there*"}"#);
 //! assert_eq!(out, r#"{"ok":{"html":"<p>Hi <strong>there</strong></p>"}}"#);
 //! ```
-use super::{Carve, EncodeOptions, Entry, Error, Includes, Input, Tree, options::CallOptions};
+use super::{
+    Carve, EncodeOptions, Entry, Error, Includes, Input, Tree,
+    options::{CallOptions, WriterOperation, WriterTarget},
+};
 use serde_json::{Map, Value, json};
 mod depth;
 mod error_reply;
 mod merge_source;
 mod reversible;
 mod standard_calls;
-use standard_calls::{format_call, lint_call, parse_call, tree_call};
+mod writer;
+use standard_calls::{format_call, lint_call, parse_call, tree_call, with_extensions};
 
 /// Runs one request and returns the response JSON text.
 #[must_use]
@@ -161,7 +164,15 @@ fn dispatch(host: &Carve, req: &Value, includes: Option<Includes>) -> Result<Rep
         .get("call")
         .and_then(Value::as_str)
         .ok_or_else(|| Error::option("call", "the request names no call"))?;
-    let mut opts = call_options(name, req)?;
+    let writer = writer_call(name, req)?;
+    let mut opts = match writer {
+        Some(call) => super::options::writer_from_json(
+            WriterOperation::Write(call.mode),
+            call.target,
+            req.get("options"),
+        )?,
+        None => call_options(name, req)?,
+    };
     host_includes(&mut opts, req, includes)?;
     let enabled;
     let host = if opts.extensions.is_empty() && opts.renderers.is_empty() {
@@ -170,44 +181,62 @@ fn dispatch(host: &Carve, req: &Value, includes: Option<Includes>) -> Result<Rep
         enabled = with_extensions(host, &opts)?;
         &enabled
     };
+    if let Some(call) = writer {
+        let written = call.run(host, &tree(req)?, &opts)?;
+        return Ok(Reply::Value(write_reply(&written)));
+    }
+    other_call(host, name, req, &opts)
+}
+
+fn other_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Result<Reply, Error> {
     if matches!(name, "parse" | "parseWithDiagnostics" | "parseWithLayout") {
-        return parse_call(host, name, req, &opts);
+        return parse_call(host, name, req, opts);
     }
     match name {
-        "render" | "renderWithDiagnostics" | "renderView" => render_call(host, name, req, &opts),
-        "lint" => lint_call(req, &opts),
-        "format" | "formatWithDiagnostics" => format_call(host, name, req, &opts),
+        "render" | "renderWithDiagnostics" | "renderView" => render_call(host, name, req, opts),
+        "lint" => lint_call(req, opts),
+        "format" | "formatWithDiagnostics" => format_call(host, name, req, opts),
         "mergeTree" | "createSourcePatch" | "applySourcePatch" | "formatSourcePatch" => {
-            merge_source::call(host, name, req, &opts)
+            merge_source::call(host, name, req, opts)
         }
-        "write" | "writeWithDiagnostics" => write_call(host, req, &opts),
-        "importDocument" => import_call(host, req, &opts),
+        "importDocument" => import_call(host, req, opts),
         "migrateTree" => migrate_call(req),
-        _ => helper_call(host, name, req, &opts),
+        _ => helper_call(host, name, req, opts),
     }
     .map(Reply::Value)
 }
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WriterReply<'a> {
+    output: &'a str,
+    diagnostics: &'a [Entry],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    suppressed_diagnostics: Option<std::num::NonZeroUsize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preservation: Option<&'a super::TablePreservationReport>,
+}
+
 fn table_preservation_call(
     host: &Carve,
     name: &str,
     req: &Value,
     opts: &CallOptions,
 ) -> Result<Value, Error> {
+    use super::table_preservation::ExportTargetOptions;
     let (target, mut options) = table_preservation_options(req)?;
-    let mut configured = table_target_options(target, req)?;
-    configured
-        .options
-        .includes
-        .clone_from(&opts.options.includes);
-    let export = super::table_preservation::checked_export_options(
-        target,
-        &configured.options,
-        name == "assessTablePreservation",
-    )?;
-    let export_target = super::table_preservation::ExportTargetOptions::from_flat(target, &export);
-    let parse = configured.options.parse_options();
+    let export_target = if let Some(kind) = target.export_kind() {
+        let mut options = opts.export_options();
+        if name != "assessTablePreservation" {
+            crate::export::check_write_options(kind, &mut options)?;
+        }
+        ExportTargetOptions::from_flat(kind, &options)
+    } else {
+        ExportTargetOptions::Html
+    };
+    let parse = opts.options.parse_options();
     options.parse = Some(&parse);
-    options.html = (target == super::PreservationTarget::Html).then_some(&configured.options);
+    options.html = (target == super::PreservationTarget::Html).then_some(&opts.options);
     options.export = export_target.as_write_options();
     if name == "assessTablePreservation" {
         let tree = tree(req)?;
@@ -219,9 +248,12 @@ fn table_preservation_call(
         let bytes = source(req)?;
         host.render_with_table_preservation(input(&bytes), target, options)?
     };
-    Ok(
-        json!({"output": result.output, "diagnostics": entries(&result.diagnostics), "preservation": result.preservation}),
-    )
+    Ok(json!(WriterReply {
+        output: &result.output,
+        diagnostics: &result.diagnostics,
+        suppressed_diagnostics: std::num::NonZeroUsize::new(result.suppressed_diagnostics),
+        preservation: Some(&result.preservation),
+    }))
 }
 fn table_preservation_options<'a>(
     req: &Value,
@@ -263,6 +295,7 @@ fn table_preservation_options<'a>(
     Ok((target, options))
 }
 fn table_target_options(
+    operation: WriterOperation,
     target: super::PreservationTarget,
     req: &Value,
 ) -> Result<CallOptions, Error> {
@@ -272,15 +305,7 @@ fn table_target_options(
         .ok_or_else(|| Error::option("options", "not an object"))?;
     map.remove("maxDiagnostics");
     map.remove("strictPreservation");
-    if target == super::PreservationTarget::Html {
-        super::options::from_json("render", Some(&filtered))
-    } else {
-        let export = (target.name())
-            .parse::<crate::export::Target>()
-            .ok()
-            .ok_or_else(|| Error::option("target", "unsupported export target"))?;
-        super::options::export_from_json("write", export, Some(&filtered))
-    }
+    super::options::writer_from_json(operation, WriterTarget::from(target), Some(&filtered))
 }
 
 /// The host resolver of [`call_with_includes`] as the `includes` option of every stage.
@@ -324,70 +349,45 @@ fn helper_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Res
     }
 }
 
-/// The options of a request; a `write` to an export target also reads the
-/// export options of the render stage.
+/// Select the option reader before validating the request's settings.
 fn call_options(name: &str, req: &Value) -> Result<CallOptions, Error> {
-    if matches!(
-        name,
-        "assessTablePreservation" | "renderWithTablePreservation"
-    ) {
-        let target = req
-            .get("target")
-            .and_then(Value::as_str)
-            .and_then(super::PreservationTarget::from_name)
-            .ok_or_else(|| Error::option("target", "unsupported table target"))?;
-        return table_target_options(target, req);
-    }
-    let export = req
+    let operation = match name {
+        "assessTablePreservation" => WriterOperation::AssessTable,
+        "renderWithTablePreservation" if req.get("tree").is_some() => {
+            WriterOperation::RenderTableTree
+        }
+        "renderWithTablePreservation" => WriterOperation::RenderTableSource,
+        _ => return super::options::from_json(name, req.get("options")),
+    };
+    let target = req
         .get("target")
         .and_then(Value::as_str)
-        .and_then(|s: &str| s.parse::<crate::export::Target>().ok())
-        .filter(|_| matches!(name, "write" | "writeWithDiagnostics"));
-    if let Some(target) = export {
-        super::options::export_from_json(name, target, req.get("options"))
-    } else {
-        super::options::from_json(name, req.get("options"))
-    }
+        .and_then(super::PreservationTarget::from_name)
+        .ok_or_else(|| Error::option("target", "unsupported table target"))?;
+    table_target_options(operation, target, req)
 }
 
-fn with_extensions(host: &Carve, opts: &CallOptions) -> Result<Carve, Error> {
-    if let Some(ext) = opts.renderers.iter().find(|r| !opts.extensions.contains(r)) {
-        return Err(Error::option(
-            "renderers",
-            format!("{ext} is not among the enabled extensions"),
-        ));
-    }
-    let mut enabled = host.clone();
-    for ext in &opts.extensions {
-        if ext == "carve.tab" {
-            // A member of tabs, not a separately registered bundle.
-            if opts.renderers.contains(ext) {
-                return Err(Error::option(
-                    "renderers",
-                    "carve.tab has no standalone renderer",
-                ));
-            }
-            continue;
-        }
-        if let (true, Some(quotes)) = (ext == "carve.smartQuotes", &opts.smart_quotes) {
-            enabled.register(super::extensions::smart_quotes(quotes.clone()))?;
-        } else if ext == "carve.codeGroup" && opts.code_group_aria {
-            enabled.register(super::extensions::code_group(
-                super::extensions::CodeGroupOptions {
-                    mode: super::extensions::CodeGroupMode::Aria,
-                    ..Default::default()
-                },
-            ))?;
-        } else {
-            let mut standard =
-                super::StandardOptions::new().with_renderer(opts.renderers.contains(ext));
-            if opts.tabs_aria {
-                standard = standard.with_tabs_mode(super::extensions::TabsMode::Aria);
-            }
-            enabled.enable_standard(ext.parse()?, standard)?;
-        }
-    }
-    Ok(enabled)
+fn writer_call(name: &str, req: &Value) -> Result<Option<writer::Call>, Error> {
+    let mode = match name {
+        "write" => writer::Mode::Write,
+        "writeWithDiagnostics" => writer::Mode::WithDiagnostics,
+        _ => return Ok(None),
+    };
+    let target = match req.get("target") {
+        None => WriterTarget::Carve,
+        Some(Value::String(name)) => WriterTarget::named(name)?,
+        Some(_) => return Err(Error::option("target", "expected a writer name")),
+    };
+    Ok(Some(writer::Call { mode, target }))
+}
+
+fn write_reply(written: &super::WriterResult) -> Value {
+    json!(WriterReply {
+        output: &written.output,
+        diagnostics: &written.diagnostics,
+        suppressed_diagnostics: std::num::NonZeroUsize::new(written.suppressed_diagnostics),
+        preservation: None,
+    })
 }
 
 fn render_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
@@ -564,28 +564,6 @@ fn import_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, E
         "suppressedDiagnostics": imported.suppressed_diagnostics,
     }))
 }
-fn write_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
-    let tree = tree(req)?;
-    let written: super::WriteResult = match req.get("target").and_then(Value::as_str) {
-        Some(target) if target == "html" => host
-            .write_to(target, &tree, &opts.options)?
-            .into_write_result(),
-        Some(target) if target.parse::<crate::export::Target>().ok().is_some() => {
-            let export = crate::export::ExportOptions::from_render(&opts.options);
-            host.write_export_flat(target, &tree, &export)?
-                .into_write_result()
-        }
-        Some(target) => host
-            .write_to(target, &tree, &opts.write)?
-            .into_write_result(),
-        None => host.write_with_diagnostics(&tree, &opts.write)?,
-    };
-    if req.get("call").and_then(Value::as_str) == Some("write") {
-        super::refuse_losses(written.clone())?;
-    }
-    Ok(json!({ "output": written.source, "diagnostics": entries(&written.diagnostics) }))
-}
-
 fn rendered(r: &super::RenderResult) -> Value {
     json!({
         "html": r.html,

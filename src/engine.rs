@@ -12,6 +12,7 @@ use crate::tree_paths::node_paths_by;
 mod lint_pass;
 pub(crate) mod parse_paths;
 mod tree_losses;
+use tree_losses::cap_losses;
 pub(crate) use lint_pass::{
     Keep, Kept, with_expanded_tree, with_expanded_tree_keeping, with_lint_tree,
     with_lint_tree_keeping,
@@ -333,25 +334,6 @@ fn unallowed(mut losses: Vec<&'static str>, opts: &RenderOptions) -> Vec<&'stati
         losses.retain(|code| !opts.allows_code(code));
     }
     losses
-}
-
-/// C2-H-205: keeps the first `max_losses` render-loss entries and returns
-/// the codes of the others.
-fn cap_losses(diags: &mut Vec<diagnostic::Diagnostic>, opts: &RenderOptions) -> Vec<&'static str> {
-    let mut kept = 0usize;
-    let mut dropped = Vec::new();
-    diags.retain(|d| {
-        if d.channel != "render-loss" {
-            return true;
-        }
-        kept += 1;
-        if kept <= opts.max_losses {
-            return true;
-        }
-        dropped.push(d.code);
-        false
-    });
-    dropped
 }
 
 fn tree_loss_diagnostics(

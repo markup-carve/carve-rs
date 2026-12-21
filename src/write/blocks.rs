@@ -946,16 +946,10 @@ fn line_block<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
                 continue;
             }
             let kids = children(line);
-            // C2-B-024: each lazy `%%` line below the line adds a trailing comment.
-            let lazy = kids
-                .iter()
-                .rev()
-                .take_while(|l| kind(l) == NodeKind::Comment && s(l, "form") == Some("line"))
-                .count();
-            let content = kids.slice(0, kids.len() - lazy).unwrap_or_else(Arr::empty);
+            let content = super::node::line_inlines(kids);
             let written = line_content(w, &refs(content), flags | BARE_BREAKS);
             emit_lines(w, prefix, "", &written);
-            for at in kids.len() - lazy..kids.len() {
+            for at in content.len()..kids.len() {
                 if let Some(comment) = kids.get(at) {
                     lazy_comment(w, comment, prefix);
                 }

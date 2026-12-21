@@ -29,8 +29,11 @@ pub fn escape_at<'t>(w: &Writer<'t>, c: &mut Check<'t>, node: N<'t>, at: usize) 
     if !b.get(at).is_some_and(u8::is_ascii_punctuation) || is_escaped(w, c, node, at) {
         return false;
     }
-    // C2-A-175: text written for a lost node takes only the escapes of the bracket it stands in.
-    if w.lost_content.contains(&id(node)) && !b.get(at).is_some_and(|&b| grammar::is_bracket(b)) {
+    // C2-A-175: only ruby pair text is restricted to bracket repairs.
+    // Small caps write their actual children, including any C2-W-088 escapes.
+    if w.lost_content.get(&id(node)) == Some(&NodeKind::Ruby)
+        && !b.get(at).is_some_and(|&b| grammar::is_bracket(b))
+    {
         return false;
     }
     c.add_escape(node, at);

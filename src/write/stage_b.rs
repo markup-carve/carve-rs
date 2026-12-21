@@ -251,6 +251,11 @@ impl<'t> StageB<'_, 't, '_> {
         }
         let mut verified = self.compare();
         if self.round.equal {
+            // A lost wrapper still gets the reported-openers spelling (CC-8382).
+            // Preserve the bulk repair if that spelling loses more content.
+            if original.has_lost_nodes() {
+                self.try_reported(&verified, choices, original, losses);
+            }
             return;
         }
         // A proposed bulk opener escape can expose a closer of its enclosing pair. That closer belongs to the
@@ -326,6 +331,31 @@ impl<'t> StageB<'_, 't, '_> {
         self.w.blank_first = true;
         self.round.equal = true;
         true
+    }
+
+    fn try_reported(
+        &mut self,
+        verified: &Check<'t>,
+        choices: &Choices<'t>,
+        original: SavedGroup<'t>,
+        losses: usize,
+    ) {
+        let bulk = SavedGroup::new(self.w, self.group);
+        let saved = self.w.sp.losses.get(losses..).unwrap_or_default().to_vec();
+        let parsed = (self.round.last, self.round.source);
+        original.restore(self.w, losses, self.group);
+        self.apply_fallback(verified, choices);
+        self.write();
+        if self.may_parse() {
+            self.compare();
+            if self.round.equal {
+                return;
+            }
+        }
+        bulk.restore(self.w, losses, self.group);
+        self.w.sp.losses.extend(saved);
+        (self.round.last, self.round.source) = parsed;
+        self.round.equal = true;
     }
 
     fn fallback(
@@ -669,6 +699,14 @@ fn apply_candidate(w: &mut Writer<'_>, check: &Check<'_>) {
         }
     }
     for (node, at) in &check.escapes {
+        // C2-W-088: a speculative brace outside the repair rows belongs
+        // to kind rescue, after the authored block has had its turn.
+        if w.authored.is_some()
+            && check.rowless_trials.contains(&(id(*node), *at))
+            && text(*node).as_bytes().get(*at) == Some(&byte::LBRACE)
+        {
+            continue;
+        }
         w.add_escape(*node, *at);
     }
 }

@@ -371,7 +371,7 @@ pub(super) fn compare_inlines<'t>(
     while at < c.losses.len() {
         if c.losses
             .get(at)
-            .is_some_and(|(n, _)| w.lost_content.contains(&id(*n)))
+            .is_some_and(|(n, _)| w.lost_content.contains_key(&id(*n)))
         {
             c.losses.remove(at);
         } else {

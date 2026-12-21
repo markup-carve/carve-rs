@@ -151,6 +151,8 @@ impl<'a> From<&'a crate::export::ExportOptions> for WriteTargetOptions<'a> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct WriterResult {
+    /// Losses omitted from the diagnostic list by the target's limit.
+    pub suppressed_diagnostics: usize,
     /// The written output.
     pub output: String,
     /// Diagnostics emitted by this operation.
@@ -166,6 +168,16 @@ pub struct WriteResult {
     pub source: String,
     /// Diagnostics emitted by this operation.
     pub diagnostics: Vec<Entry>,
+}
+
+impl From<super::RenderResult> for WriterResult {
+    fn from(rendered: super::RenderResult) -> Self {
+        Self {
+            output: rendered.html,
+            diagnostics: rendered.diagnostics,
+            suppressed_diagnostics: rendered.suppressed_diagnostics,
+        }
+    }
 }
 
 impl WriterResult {
@@ -256,10 +268,7 @@ impl Writer for HtmlWriter {
             }
         };
         let rendered = super::render_tree_with_diagnostics(tree, render)?;
-        Ok(WriterResult {
-            output: rendered.html,
-            diagnostics: rendered.diagnostics,
-        })
+        Ok(rendered.into())
     }
 }
 
@@ -337,6 +346,7 @@ impl CarveWriter {
             let (output, diagnostics) =
                 crate::write::write_view(crate::view::V::Doc(&document), &pool, &settings);
             return Ok(WriterResult {
+                suppressed_diagnostics: 0,
                 output,
                 diagnostics,
             });
@@ -353,12 +363,14 @@ impl CarveWriter {
             let (output, diagnostics) =
                 crate::write::write_owned_view(view, &pool, &settings, facts);
             return Ok(WriterResult {
+                suppressed_diagnostics: 0,
                 output,
                 diagnostics,
             });
         }
         let (output, diagnostics) = crate::write::write_owned_normalized(tree, &settings, &facts);
         Ok(WriterResult {
+            suppressed_diagnostics: 0,
             output,
             diagnostics,
         })

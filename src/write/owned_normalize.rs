@@ -713,7 +713,5 @@ fn trimmable_text(node: &Node, next_is_soft: Option<bool>, line_end: bool) -> Op
         return None;
     }
     let ends = next_is_soft.unwrap_or(line_end);
-    let value = text.value.as_str();
-    let kept = value.trim_end_matches([' ', '\t']).len();
-    (ends && kept < value.len()).then_some(kept)
+    super::super::trim::trimmed_length(&text.value, ends)
 }

@@ -107,3 +107,43 @@ pub(super) fn parse_call(
     let encoded = super::super::encode_tree_with(&tree, EncodeOptions { positions });
     Ok(Reply::Tree(out, encoded))
 }
+
+pub(super) fn with_extensions(host: &Carve, opts: &CallOptions) -> Result<Carve, Error> {
+    if let Some(ext) = opts.renderers.iter().find(|r| !opts.extensions.contains(r)) {
+        return Err(Error::option(
+            "renderers",
+            format!("{ext} is not among the enabled extensions"),
+        ));
+    }
+    let mut enabled = host.clone();
+    for ext in &opts.extensions {
+        if ext == "carve.tab" {
+            // A member of tabs, not a separately registered bundle.
+            if opts.renderers.contains(ext) {
+                return Err(Error::option(
+                    "renderers",
+                    "carve.tab has no standalone renderer",
+                ));
+            }
+            continue;
+        }
+        if let (true, Some(quotes)) = (ext == "carve.smartQuotes", &opts.smart_quotes) {
+            enabled.register(super::super::extensions::smart_quotes(quotes.clone()))?;
+        } else if ext == "carve.codeGroup" && opts.code_group_aria {
+            enabled.register(super::super::extensions::code_group(
+                super::super::extensions::CodeGroupOptions {
+                    mode: super::super::extensions::CodeGroupMode::Aria,
+                    ..Default::default()
+                },
+            ))?;
+        } else {
+            let mut standard =
+                super::super::StandardOptions::new().with_renderer(opts.renderers.contains(ext));
+            if opts.tabs_aria {
+                standard = standard.with_tabs_mode(super::super::extensions::TabsMode::Aria);
+            }
+            enabled.enable_standard(ext.parse()?, standard)?;
+        }
+    }
+    Ok(enabled)
+}

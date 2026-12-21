@@ -266,6 +266,7 @@ struct Taken<'t> {
     node: N<'t>,
     before: Snapshot,
     after: Snapshot,
+    boundaries: Vec<(usize, super::boundaries::Recorded)>,
     lines: Vec<String>,
     /// The losses, each with the place of its node in the group's walk.
     losses: Vec<(Loss, Option<usize>)>,
@@ -341,6 +342,9 @@ impl<'t> GroupMemo<'t> {
             return false;
         }
         restore(w, &p.ids, &nodes, found.after.clone());
+        if let Some(edges) = &mut w.boundaries {
+            put(&mut edges.0, &p.ids, found.boundaries.clone());
+        }
         for (loss, at) in &found.losses {
             let mut loss = loss.clone();
             loss.node = at.and_then(|i| p.ids.get(i).copied());
@@ -388,6 +392,11 @@ impl<'t> GroupMemo<'t> {
             node: p.node,
             before: p.before,
             after,
+            boundaries: w
+                .boundaries
+                .as_ref()
+                .map(|edges| entries(&edges.0, &p.ids))
+                .unwrap_or_default(),
             lines: w.lines.clone(),
             losses,
             work: (w.work_chars - p.work.0, w.parses - p.work.1),

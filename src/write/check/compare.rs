@@ -63,7 +63,7 @@ pub(super) fn lost_content<'t>(w: &mut Writer<'t>, node: N<'t>) -> Vec<N<'t>> {
 /// holds none. Such a node never reads back as itself, so a trial is judged on the tree it can give.
 pub(super) fn pair_mark<'t>(w: &mut Writer<'t>, pair: N<'t>, mark: &str) -> N<'t> {
     let node = w.stand_in(pair, "ruby", mark);
-    w.lost_content.insert(id(node));
+    w.lost_content.insert(id(node), NodeKind::Ruby);
     node
 }
 

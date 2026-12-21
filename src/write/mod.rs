@@ -9,6 +9,7 @@
 mod attrs;
 mod backtick_kind;
 mod blocks;
+mod boundaries;
 mod captions;
 mod carets;
 mod check;
@@ -333,3 +334,7 @@ mod break_after_break_test;
 #[cfg(test)]
 #[path = "tests/code_readback_claims_7991.rs"]
 mod code_readback_claims_7991;
+
+#[cfg(test)]
+#[path = "tests/child_pointers.rs"]
+mod child_pointers;

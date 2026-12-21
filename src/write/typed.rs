@@ -189,7 +189,9 @@ pub(crate) fn write_owned_normalized(
     let pool = Pool::new();
     let view = V::Doc(&document);
     let facts = JsonFacts::of_view(view);
-    let (source, mut written) = write_trimmed(view, &pool, &moved, None, Some(&facts));
+    let result = super::entry::write_sized(view, &pool, &moved, None, Some(&facts));
+    let source = result.source;
+    let mut written = result.entries;
     if let Some(paths) = &trimmed {
         for entry in &mut written {
             if let Some(path) = &entry.path {
@@ -200,7 +202,13 @@ pub(crate) fn write_owned_normalized(
     let original_arena = crate::Arena::new();
     let original = tree.document().in_arena(&original_arena);
     let original_view = V::Doc(&original);
-    let additional = joined_value_losses(original_view, &coalesced, &written);
+    let lines = super::entry::WrittenLines {
+        edges: *result.boundaries.unwrap_or_default(),
+        doc: view,
+        trimmed: trimmed.as_ref(),
+        joined: &coalesced,
+    };
+    let additional = super::entry::joined_value_losses(original_view, &lines, &written, settings);
     for entry in &mut written {
         if let Some(path) = &entry.path {
             entry.path = Some(coalesced.remap(path));
@@ -231,39 +239,6 @@ fn forward_layout(settings: &mut Settings, coalesced: &super::Coalesced) {
             }
         }
     }
-}
-
-fn joined_value_losses(doc: V<'_>, joined: &super::Coalesced, losses: &[Entry]) -> Vec<Entry> {
-    let fields: std::collections::HashMap<&str, &Entry> = losses
-        .iter()
-        .filter(|entry| entry.code == "field-unspellable")
-        .filter_map(|entry| {
-            let path = entry.path.as_deref()?;
-            Some((
-                path.split_once(super::TEXT_AT).map_or(path, |(p, _)| p),
-                entry,
-            ))
-        })
-        .collect();
-    let mut additional = Vec::new();
-    for path in joined.offsets.keys() {
-        let Some(value) = node::pointer(doc, path)
-            .and_then(|n| n.get("value"))
-            .and_then(V::as_str)
-        else {
-            continue;
-        };
-        if !value.contains('\n') && !value.starts_with([' ', '\t']) {
-            continue;
-        }
-        let field = format!("{path}/value");
-        if let Some(loss) = fields.get(joined.forward(&field).as_str()) {
-            let mut entry = (*loss).clone();
-            entry.path = Some(field);
-            additional.push(entry);
-        }
-    }
-    additional
 }
 
 #[cfg(test)]

@@ -6,19 +6,25 @@ use crate::options::{HeadingIds, Mode, Profile, Social, SoftBreak};
 use serde_json::{Map, Value};
 use std::sync::OnceLock;
 
+mod catalog;
 mod policy;
+mod writer;
+use catalog::Stage;
 pub(crate) use policy::url_policy;
+pub(crate) use writer::{WriteMode, WriterOperation, WriterTarget};
 
 /// The stages of `read_by` in `data/options.json` that each call runs.
-pub(crate) fn stages(call: &str) -> Option<&'static [&'static str]> {
+fn stages(call: &str) -> Option<&'static [Stage]> {
     Some(match call {
-        "parse" | "parseWithDiagnostics" | "parseWithLayout" => &["parse", "resolve"],
-        "render" | "renderWithDiagnostics" | "renderView" => &["parse", "resolve", "render"],
-        "format" | "formatWithDiagnostics" | "formatSourcePatch" => &["format", "parse"],
-        "write" | "writeWithDiagnostics" => &["format"],
-        "lint" => &["lint", "parse"],
-        "importDocument" => &["import"],
-        "decodeTree" | "validateTree" | "mergeTree" | "createSourcePatch" => &["tree"],
+        "parse" | "parseWithDiagnostics" | "parseWithLayout" => &[Stage::Parse, Stage::Resolve],
+        "render" | "renderWithDiagnostics" | "renderView" => {
+            &[Stage::Parse, Stage::Resolve, Stage::Render]
+        }
+        "format" | "formatWithDiagnostics" | "formatSourcePatch" => &[Stage::Format, Stage::Parse],
+        "write" | "writeWithDiagnostics" => &[Stage::Format],
+        "lint" => &[Stage::Lint, Stage::Parse],
+        "importDocument" => &[Stage::Import],
+        "decodeTree" | "validateTree" | "mergeTree" | "createSourcePatch" => &[Stage::Tree],
         "includeDependencies"
         | "encodeTree"
         | "encodeEnvelope"
@@ -32,18 +38,8 @@ pub(crate) fn stages(call: &str) -> Option<&'static [&'static str]> {
         | "sourceFingerprint"
         | "treeFingerprint"
         | "positionOf" => &[],
-        "headingId" => &["resolve"],
+        "headingId" => &[Stage::Resolve],
         _ => return None,
-    })
-}
-
-fn option_rows() -> &'static [Value] {
-    static ROWS: OnceLock<Vec<Value>> = OnceLock::new();
-    ROWS.get_or_init(|| {
-        serde_json::from_str::<Value>(include_str!("../../spec-data/options.json"))
-            .ok()
-            .and_then(|v| v.get("options").and_then(Value::as_array).cloned())
-            .unwrap_or_default()
     })
 }
 
@@ -105,6 +101,7 @@ pub(crate) fn check_loss_codes(codes: &[DiagnosticCode]) -> Result<(), Error> {
 #[derive(Debug, Clone, Default)]
 #[allow(clippy::struct_excessive_bools)] // independent call options
 pub(crate) struct CallOptions {
+    pub export_limit: Option<usize>,
     pub options: RenderOptions,
     pub lint: LintOptions,
     pub write: WriteOptions,
@@ -143,34 +140,33 @@ pub(crate) fn from_json(call: &str, value: Option<&Value>) -> Result<CallOptions
     from_json_in(call, call_stages, value)
 }
 
-/// The options of a `write` call to an export target, which reads the
-/// render options `smartTypography`, `strictLosses` and `urlPolicy`, and the
-/// Markdown export `headingShift`; plain text and ANSI refuse it (C2-H-209).
-pub(crate) fn export_from_json(
-    call: &str,
-    target: crate::export::Target,
+/// Reject settings from other targets even when explicitly set to their defaults.
+pub(crate) fn writer_from_json(
+    operation: WriterOperation,
+    target: WriterTarget,
     value: Option<&Value>,
 ) -> Result<CallOptions, Error> {
-    if value.and_then(|v| v.get("idPrefix")).is_some() {
-        return Err(Error::unread_option(
-            "idPrefix",
-            format!("the {} export does not read it", target.as_str()),
-        ));
+    let call = operation.name();
+    let stage = operation.input();
+    if target == WriterTarget::Html {
+        return from_json_in(call, &[stage, Stage::Resolve, Stage::Render], value);
     }
-    if target != crate::export::Target::Markdown
-        && value.and_then(|v| v.get("headingShift")).is_some()
+    if let Some(settings) = value
+        && let Some(fields) = settings.as_object()
     {
-        return Err(Error::unread_option(
-            "headingShift",
-            format!("the {} export does not read it", target.as_str()),
-        ));
+        target.validate(fields.keys(), stage)?;
     }
-    from_json_in(call, &["export-markdown", "format", "render"], value)
+    if target == WriterTarget::Carve {
+        return from_json(call, value);
+    }
+    let opts = from_json_in(call, &[stage, Stage::Render], value)?;
+    opts.check_export_renderers(value.is_some_and(|o| o.get("renderers").is_some()))?;
+    Ok(opts)
 }
 
 fn from_json_in(
     call: &str,
-    call_stages: &[&str],
+    call_stages: &[Stage],
     value: Option<&Value>,
 ) -> Result<CallOptions, Error> {
     let mut out = CallOptions::default();
@@ -199,6 +195,9 @@ fn from_json_in(
         }
         set_named_option(&mut out, call, call_stages, name, v)?;
     }
+    out.export_limit = map
+        .contains_key("maxLosses")
+        .then_some(out.options.max_losses);
     out.lint.includes.clone_from(&out.options.includes);
     out.lint.heading_ids = out.options.heading_ids;
     let selected = out
@@ -224,14 +223,14 @@ fn from_json_in(
 fn set_named_option(
     out: &mut CallOptions,
     call: &str,
-    call_stages: &[&str],
+    call_stages: &[Stage],
     name: &str,
     value: &Value,
 ) -> Result<(), Error> {
     // C2-H-096 is newer than the pinned data snapshot; the render-only
     // option is accepted here until that snapshot advances with its other cases.
     if name == "xrefDisplay" {
-        if !call_stages.contains(&"render") {
+        if !call_stages.contains(&Stage::Render) {
             return Err(Error::unread_option(
                 name,
                 format!("the call {call} does not read it"),
@@ -241,7 +240,7 @@ fn set_named_option(
         return Ok(());
     }
     if name == "idPrefix" {
-        if !call_stages.contains(&"render") {
+        if !call_stages.contains(&Stage::Render) {
             return Err(Error::unread_option(
                 name,
                 format!("the call {call} does not read it"),
@@ -254,10 +253,10 @@ fn set_named_option(
         out.options.id_prefix = value.to_string();
         return Ok(());
     }
-    let Some(row) = option_rows().iter().find(|r| r["name"] == name) else {
+    let Some(row) = catalog::lookup(name) else {
         return Err(Error::unknown_option(name, "unknown option"));
     };
-    if !read_by(row).iter().any(|s| call_stages.contains(s)) {
+    if !row.read_by(call_stages) {
         return Err(Error::unread_option(
             name,
             format!("the call {call} does not read it"),
@@ -319,14 +318,6 @@ fn id_list(name: &str, v: &Value) -> Result<Vec<String>, Error> {
                 .collect::<Option<Vec<_>>>()
         })
         .ok_or_else(|| Error::option(name, "not a list of ids"))
-}
-
-fn read_by(row: &Value) -> Vec<&str> {
-    match &row["read_by"] {
-        Value::String(s) => vec![s.as_str()],
-        Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
-        _ => Vec::new(),
-    }
 }
 
 fn set(out: &mut CallOptions, name: &str, v: &Value) -> Result<(), Error> {
@@ -394,10 +385,8 @@ fn enumerated(o: &mut RenderOptions, name: &str, v: &Value) -> Result<(), Error>
 
 /// A `count` option no larger than the `maximum` of its row (C2-H-137).
 fn count_up_to(name: &str, v: &Value) -> Result<u8, Error> {
-    let max = option_rows()
-        .iter()
-        .find(|r| r["name"] == name)
-        .and_then(|r| r["maximum"].as_u64())
+    let max = catalog::lookup(name)
+        .and_then(|row| row.maximum)
         .unwrap_or(u64::MAX);
     v.as_u64()
         .filter(|n| *n <= max)

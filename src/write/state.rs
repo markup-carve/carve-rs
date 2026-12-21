@@ -125,6 +125,7 @@ pub struct Writer<'t> {
     /// Pending lead width before the innermost quote mark, beyond the continuation prefix (C2-B-003).
     pub lead_skip: usize,
     pub bare_dot_head: Option<String>,
+    pub(super) boundaries: Option<Box<super::boundaries::Boundaries>>,
     pub sp: Spelling<'t>,
     /// C2-I-036: the no-host atoms whose attributes the writer leaves out and reports.
     pub atom_attr_nodes: AddrSet<usize>,
@@ -150,6 +151,8 @@ pub struct Writer<'t> {
     pub link_keys: super::scope::LinkKeys,
     /// The core readbacks of the extension sources, shared with the probe writers.
     pub core_sources: super::extension::CoreSources,
+    /// C2-X-023 source choices shared by delimiter lookahead and emission.
+    pub inline_sources: AddrMap<usize, bool>,
     pub track_reference_hrefs: bool,
     /// One keyed link per recent key, href, and reference form for the href readback check.
     pub reference_href_sample: HashMap<&'t str, (&'t str, Option<&'t str>)>,
@@ -228,8 +231,8 @@ pub struct Writer<'t> {
     pub case_eight_links: AddrSet<usize>,
     pub node_ids: AddrMap<usize, usize>,
     pub stand_ins: AddrMap<usize, HashMap<String, N<'t>>>,
-    /// C2-A-175: the pair text of each ruby or small caps it lost, and the stand-ins for its parentheses.
-    pub lost_content: AddrSet<usize>,
+    /// C2-A-175: which lost wrapper supplied each piece of text, including ruby parentheses.
+    pub lost_content: AddrMap<usize, crate::ast::NodeKind>,
     pub line_opens: HashMap<String, bool>,
     pub work_chars: usize,
     pub work_limit: usize,
@@ -316,6 +319,7 @@ impl<'t> Writer<'t> {
             lead: None,
             lead_skip: 0,
             bare_dot_head: None,
+            boundaries: None,
             sp: Spelling::default(),
             atom_attr_nodes: AddrSet::default(),
             forms: AddrMap::default(),
@@ -335,6 +339,7 @@ impl<'t> Writer<'t> {
             abbreviations: std::sync::Arc::default(),
             link_keys: std::sync::Arc::default(),
             core_sources: super::extension::CoreSources::default(),
+            inline_sources: AddrMap::default(),
             track_reference_hrefs: true,
             reference_href_sample: HashMap::new(),
             keyed_link_hrefs: Vec::new(),
@@ -376,7 +381,7 @@ impl<'t> Writer<'t> {
             case_eight_links: AddrSet::default(),
             node_ids: AddrMap::default(),
             stand_ins: AddrMap::default(),
-            lost_content: AddrSet::default(),
+            lost_content: AddrMap::default(),
             line_opens: HashMap::new(),
             work_chars: 0,
             work_limit: usize::MAX,

@@ -569,6 +569,7 @@ impl Writer for ExportWriter {
         export_to_flat(self.target, tree, &options).map(|result| WriterResult {
             output: result.output,
             diagnostics: result.diagnostics,
+            suppressed_diagnostics: result.suppressed_diagnostics,
         })
     }
 
@@ -609,6 +610,7 @@ impl Writer for ExportWriter {
         Ok(WriterResult {
             output: exported.output,
             diagnostics: exported.diagnostics,
+            suppressed_diagnostics: exported.suppressed_diagnostics,
         })
     }
 }
