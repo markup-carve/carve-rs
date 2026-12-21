@@ -26,7 +26,11 @@ fn line_marks(records: &Records<'_>, out: &mut Vec<Diagnostic>) {
                 );
             }
         };
-        if line.text.split_once('<').is_some_and(|(_, rest)| rest.contains('>')) {
+        if line
+            .text
+            .split_once('<')
+            .is_some_and(|(_, rest)| rest.contains('>'))
+        {
             check(TextRule::BareHtmlTag);
         }
         if line.body().starts_with('|') {
@@ -56,7 +60,12 @@ fn inline_marks(records: &Records<'_>, out: &mut Vec<Diagnostic>) {
                 );
             }
         };
-        if record.text().as_bytes().windows(2).any(|p| matches!(p, [b'*' | b'/' | b'_' | b'~' | b'=', b'{'])) {
+        if record
+            .text()
+            .as_bytes()
+            .windows(2)
+            .any(|p| matches!(p, [b'*' | b'/' | b'_' | b'~' | b'=', b'{']))
+        {
             check(TextRule::EmphasisMarkerBeforeAttributes);
         }
         if record.text().contains(['*', '/']) {
@@ -81,6 +90,9 @@ pub(crate) fn marks(
     batch: bool,
     pairs: &Schedule,
 ) -> (Schedule, bool) {
+    if writable.is_empty() {
+        return (Schedule::new(), true);
+    }
     let arena = crate::Arena::new();
     let parsed = Source::original_text(source);
     let Walk {
@@ -185,14 +197,19 @@ pub(crate) fn attributes(source: &str) -> impl Iterator<Item = (usize, &str)> {
 fn earlier_tag(prefix: &str, pattern: &crate::lint::data_runtime::Pattern) -> Option<usize> {
     let at = prefix.rfind(['<', '>'])?;
     prefix.get(at..)?.strip_prefix('<')?;
-    // The anchored prefix can consume the candidate angle as part of
-    // an incomplete declaration. Include the preceding angle token so
-    // that the generated rule sees the same transition as on the line.
-    let before=prefix.get(..at)?;
-    let from = before.rfind(['<','>']).unwrap_or(0);
-    let probe = format!("{}\0>",prefix.get(from..)?);
+    // A declaration can consume the candidate angle. Preserve the
+    // complete prefix of this match for the anchored pattern, including
+    // any run of angles before the declaration. Ordinary nested openers
+    // need only their own fragment, keeping long chains linear.
+    let before = prefix.get(..at)?;
+    let from = if before.ends_with("<!") || before.ends_with("<!-") {
+        0
+    } else {
+        at
+    };
+    let probe = format!("{}\0>", prefix.get(from..)?);
     let tag = pattern.re.captures(&probe)?.name("tag")?;
-    (tag.start()+from == at).then_some(at)
+    (tag.start() + from == at).then_some(at)
 }
 
 impl Chains<'_> {
@@ -219,8 +236,11 @@ impl Chains<'_> {
             let mut start = pos.start_offset as usize - line.start;
             let mut end = pos.end_offset as usize - line.start;
             let mut round = 1;
+            let mut from = 0;
             while let Some(tail) = text.get(end..) {
-                while let Some(prev) = text.get(..start).and_then(|s| earlier_tag(s, pattern)) {
+                while let Some(local) = text.get(from..start).and_then(|s| earlier_tag(s, pattern))
+                {
+                    let prev = from + local;
                     let at = SourceOffset(line.start + prev);
                     if !self.writable.contains(&at) {
                         continue 'line;
@@ -232,6 +252,7 @@ impl Chains<'_> {
                 let Some(tag) = pattern.re.captures(tail).and_then(|c| c.name("tag")) else {
                     break;
                 };
+                from = end;
                 start = end + tag.start();
                 let at = line.start + start;
                 if !self.writable.contains(&SourceOffset(at)) {

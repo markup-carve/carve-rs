@@ -410,6 +410,12 @@ pub(super) fn requests<'t>(w: &mut Writer<'t>, group: Arr<'t>, batch: bool) -> R
     }
 }
 
+#[derive(Clone, Copy)]
+struct RunOffset(usize);
+
+#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
+struct ProjectedOffset(usize);
+
 // An angle escape can turn the preceding operator into a highlight
 // delimiter. Project only actual requests, in the same inline text run,
 // retaining the boundary characters that the ordinary pair scan saw.
@@ -420,7 +426,7 @@ struct HighlightRun<'t> {
 }
 
 impl<'t> HighlightRun<'t> {
-    fn place(&self, at: usize) -> Place<'t> {
+    fn place(&self, RunOffset(at): RunOffset) -> Place<'t> {
         self.places
             .get(at.checked_sub(self.shift)?)
             .copied()
@@ -430,19 +436,19 @@ impl<'t> HighlightRun<'t> {
     fn projected(
         &self,
         rounds: &crate::hash::AddrMap<(usize, TextOffset), Round>,
-    ) -> (String, crate::hash::AddrMap<usize, Round>) {
+    ) -> (String, crate::hash::AddrMap<ProjectedOffset, Round>) {
         let mut projected = String::new();
         let mut triggers = crate::hash::AddrMap::default();
         let mut from = 0;
         for (at, _) in self.source.match_indices("=<") {
-            let Some((node, local)) = self.place(at + 1) else {
+            let Some((node, local)) = self.place(RunOffset(at + 1)) else {
                 continue;
             };
             let Some(&round) = rounds.get(&(super::node::id(node), local)) else {
                 continue;
             };
             projected.push_str(self.source.get(from..=at).unwrap_or_default());
-            triggers.insert(projected.len() - 1, round);
+            triggers.insert(ProjectedOffset(projected.len() - 1), round);
             projected.push('\\');
             from = at + 1;
         }
@@ -467,17 +473,32 @@ impl<'t> HighlightRun<'t> {
         let indices: crate::hash::AddrMap<_, _> = projected
             .match_indices('=')
             .zip(self.source.match_indices('='))
-            .map(|((offset, _), (at, _))| (offset, self.place(at)))
+            .map(|((offset, _), (at, _))| (ProjectedOffset(offset), self.place(RunOffset(at))))
             .collect();
         for (start, end) in scan(&projected, rule) {
-            let Some(&Some(closer)) = indices.get(&(end - 1)) else {
+            let Some(&Some(closer)) = indices.get(&ProjectedOffset(end - 1)) else {
                 continue;
             };
-            let closing = triggers.get(&(end - 1)).copied().unwrap_or(Round(0));
+            let closing = triggers
+                .get(&ProjectedOffset(end - 1))
+                .copied()
+                .unwrap_or(Round(0));
+            // The preceding match can end at a newly exposed closer.
+            // If that reveals a pair with two old endpoints, the former
+            // schedule no longer describes the run beyond the trigger.
+            if closing == Round(0)
+                && !triggers.contains_key(&ProjectedOffset(start))
+                && let Some(&Some((node, local))) = indices.get(&ProjectedOffset(start))
+                && !rounds.contains_key(&(id(node), local))
+            {
+                changes.rescan(triggers.values().copied());
+                return;
+            }
             let openers = std::iter::once(start).chain(crate::pair_marks::shared_openers(
                 &projected, rule, start, end,
             ));
             let candidates = openers.map(|at| {
+                let at = ProjectedOffset(at);
                 let ready = triggers.get(&at).copied().unwrap_or(Round(0));
                 (Round(closing.max(ready).0 + 1), at)
             });
@@ -488,19 +509,24 @@ impl<'t> HighlightRun<'t> {
 
 #[derive(Default)]
 struct HighlightChanges<'t> {
+    last: Option<Round>,
     displaced: crate::hash::AddrSet<(usize, TextOffset)>,
     scheduled: Vec<Scheduled<'t>>,
 }
 
 impl<'t> HighlightChanges<'t> {
+    fn rescan(&mut self, triggers: impl Iterator<Item = Round>) {
+        self.last = triggers.chain(self.last).min();
+    }
+
     // All these openers share a closer. At each round lint reports
     // the leftmost eligible one, including newly exposed operators.
     // Replace, rather than append to, the old order for this pair.
     fn replace(
         &mut self,
-        openers: impl Iterator<Item = (Round, usize)>,
+        openers: impl Iterator<Item = (Round, ProjectedOffset)>,
         closer: (N<'t>, TextOffset),
-        indices: &crate::hash::AddrMap<usize, Place<'t>>,
+        indices: &crate::hash::AddrMap<ProjectedOffset, Place<'t>>,
     ) {
         use std::{cmp::Reverse, collections::BinaryHeap};
         let mut pending: Vec<_> = openers.collect();
@@ -554,6 +580,9 @@ impl Requests<'_> {
             r.closer.is_none() || !changes.displaced.contains(&(id(r.place.0), r.place.1))
         });
         self.later.extend(changes.scheduled);
+        if let Some(last) = changes.last {
+            self.later.retain(|request| request.round <= last);
+        }
     }
 }
 

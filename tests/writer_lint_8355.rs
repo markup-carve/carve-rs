@@ -291,3 +291,13 @@ fn newly_eligible_openers_take_their_place_in_source_order() {
 fn masked_suffix_preserves_the_tag_pattern_prefix() {
     check("<z><!<a <b>", "\\<z><!<a \\<b>\n");
 }
+
+#[test]
+fn ambiguous_match_boundaries_use_the_full_prefix() {
+    check(
+        r#"<z> {k="<<!<a "} <b><c>"#,
+        "\\<z> {k=\"<<!<a \"} \\<b><c>\n",
+    );
+    // The >= smart punctuation separates these text runs.
+    check("<z> =a.=<a>=a.=x= <b>", "\\<z> \\=a.=\\<a>=a.=x= \\<b>\n");
+}
