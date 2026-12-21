@@ -144,8 +144,6 @@ enum Leaf {
     Frontmatter {
         format: String,
         value: String,
-        /// The opener line; attribute lines above it start the block.
-        opener: usize,
     },
     LineBlock {
         len: usize,
@@ -668,7 +666,6 @@ impl<'a> Parser<'a> {
             leaf: Leaf::Frontmatter {
                 format,
                 value: String::new(),
-                opener: s,
             },
             start,
             opener: s,
@@ -691,7 +688,6 @@ impl<'a> Parser<'a> {
                     leaf: Leaf::Frontmatter {
                         format,
                         value: String::new(),
-                        opener: s,
                     },
                     start,
                     opener: s,
@@ -1192,15 +1188,11 @@ impl<'a> Parser<'a> {
             Leaf::LineBlock { .. } => ("unclosed-container-fence", b':'),
             _ => return,
         };
-        let start = match open.leaf {
-            Leaf::Frontmatter { opener, .. } => opener,
-            _ => open.start,
-        };
         let line_block = matches!(open.leaf, Leaf::LineBlock { .. });
         let f = fence_finding(
             self.src,
             (code, ch),
-            start,
+            open.start,
             open.opener,
             open.end,
             line_block,
