@@ -1,7 +1,7 @@
 //! Settings consumed by each JSON writer, including the table preservation calls.
 
 use super::catalog::{self, WriterKey};
-use crate::api::{Error, PreservationTarget};
+use crate::api::{Error, PreservationTarget, StandardExtension};
 use crate::export::Target;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -84,7 +84,9 @@ impl super::CallOptions {
 
     pub(super) fn check_export_renderers(&self, supplied: bool) -> Result<(), Error> {
         // C2-X-075 supplies export quote glyphs. HTML callbacks do not run on exports.
-        if supplied && !matches!(self.renderers.as_slice(), [name] if name == "carve.smartQuotes") {
+        if supplied
+            && !matches!(self.renderers.as_slice(), [name] if matches!(StandardExtension::try_from(name), Ok(StandardExtension::SmartQuotes)))
+        {
             return Err(Error::unread_option(
                 "renderers",
                 "exports only read smart quote settings",
