@@ -273,3 +273,21 @@ fn shared_openers_before_a_late_closer_can_stay_batched() {
         &(r"\=\<a> ".repeat(80) + "x=\\<b>\n"),
     );
 }
+
+#[test]
+fn newly_eligible_openers_take_their_place_in_source_order() {
+    check(
+        r#"<z> =<a> =a =b =c end= <d> {k="<b>"}"#,
+        "\\<z> \\=\\<a> \\=a \\=b =c end= \\<d> {k=\"<b>\"}\n",
+    );
+    for n in [20, 128] {
+        let input = format!("<z> {}{}end=\n", "=a ".repeat(n), "=<b> ".repeat(n));
+        let expected = format!("\\<z> {}{}end=\n", "\\=a ".repeat(n), "\\=\\<b> ".repeat(n));
+        check(&input, &expected);
+    }
+}
+
+#[test]
+fn masked_suffix_preserves_the_tag_pattern_prefix() {
+    check("<z><!<a <b>", "\\<z><!<a \\<b>\n");
+}

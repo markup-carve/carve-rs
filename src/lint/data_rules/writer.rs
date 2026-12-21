@@ -77,7 +77,7 @@ pub(crate) type Schedule = HashMap<SourceOffset, Round>;
 pub(crate) fn marks(
     source: &str,
     tree: V<'_>,
-    writable: &HashSet<SourceOffset>,
+    writable: &crate::hash::AddrSet<SourceOffset>,
     batch: bool,
     pairs: &Schedule,
 ) -> (Schedule, bool) {
@@ -112,7 +112,7 @@ pub(crate) fn marks(
 
 fn collect(
     records: &Records<'_>,
-    writable: &HashSet<SourceOffset>,
+    writable: &crate::hash::AddrSet<SourceOffset>,
     batch: bool,
     model: &[lines::Line],
     nodes: &TreeNodes<'_, '_>,
@@ -162,7 +162,7 @@ fn chain_rule(d: &Diagnostic) -> bool {
 
 struct Chains<'a> {
     marks: &'a mut Schedule,
-    writable: &'a HashSet<SourceOffset>,
+    writable: &'a crate::hash::AddrSet<SourceOffset>,
 }
 
 /// Valid blocks are disjoint. The attribute scanner also shares the end
@@ -184,10 +184,15 @@ pub(crate) fn attributes(source: &str) -> impl Iterator<Item = (usize, &str)> {
 // Stand in for the masked suffix with a non-angle byte and its closer.
 fn earlier_tag(prefix: &str, pattern: &crate::lint::data_runtime::Pattern) -> Option<usize> {
     let at = prefix.rfind(['<', '>'])?;
-    let head = prefix.get(at..)?.strip_prefix('<')?;
-    let probe = format!("<{head}\0>");
+    prefix.get(at..)?.strip_prefix('<')?;
+    // The anchored prefix can consume the candidate angle as part of
+    // an incomplete declaration. Include the preceding angle token so
+    // that the generated rule sees the same transition as on the line.
+    let before=prefix.get(..at)?;
+    let from = before.rfind(['<','>']).unwrap_or(0);
+    let probe = format!("{}\0>",prefix.get(from..)?);
     let tag = pattern.re.captures(&probe)?.name("tag")?;
-    (tag.start() == 0).then_some(at)
+    (tag.start()+from == at).then_some(at)
 }
 
 impl Chains<'_> {

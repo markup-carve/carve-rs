@@ -210,6 +210,11 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
         } else {
             None
         };
+        // Writer lint uses only the range of a text leaf. Its scalar
+        // value and position fields cannot contribute child ranges.
+        if entry.rules.is_none() && kind == Some("text") {
+            return;
+        }
         let parents = entry.rules.map(|rules| self.item(entry, kind, rules));
         value.each(&mut |key, child| {
             if !child.is_container() {

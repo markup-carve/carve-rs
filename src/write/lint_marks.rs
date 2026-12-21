@@ -21,7 +21,8 @@ use super::pairs::TextOffset;
 /// even where reading back coalesces adjacent text nodes.
 #[derive(Default)]
 struct Places<'t> {
-    inline_sources: std::collections::VecDeque<bool>,
+    aligned: bool,
+    inline_sources: std::collections::VecDeque<pairs::InlineSpelling>,
     supplied: Vec<(N<'t>, TextOffset)>,
     written: Vec<Option<SourceOffset>>,
     title_marks: Vec<SourceOffset>,
@@ -53,6 +54,9 @@ impl<'t> Places<'t> {
     }
 
     fn written(&mut self, node: N<'_>, source: &str, label: bool) {
+        if !self.aligned {
+            return;
+        }
         if kind(node) == NodeKind::Text {
             if let Some((start, end)) = span(node).filter(|_| !label)
                 && let Some(raw) = source.get(start..end)
@@ -72,9 +76,17 @@ impl<'t> Places<'t> {
             }
             return;
         }
-        if kind(node) == NodeKind::InlineExtension && self.inline_sources.pop_front() == Some(true)
-        {
-            return;
+        if kind(node) == NodeKind::InlineExtension {
+            match self.inline_sources.pop_front() {
+                Some(pairs::InlineSpelling::Children) => {}
+                Some(pairs::InlineSpelling::Stored) => return,
+                None => {
+                    // There is no supplied slot for this readback extension.
+                    // Keep the known prefix and stop positional alignment.
+                    self.aligned = false;
+                    return;
+                }
+            }
         }
         if kind(node) == NodeKind::Table {
             self.table(node, source);
@@ -251,6 +263,7 @@ fn requests<'t>(
         let source = group_source(w, first);
         reads.lint_tree(w, source, group, first, |source, parsed| {
             let mut places = Places {
+                aligned: true,
                 inline_sources: std::mem::take(&mut requests.inline_sources),
                 ..Places::default()
             };

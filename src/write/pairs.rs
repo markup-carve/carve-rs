@@ -116,12 +116,18 @@ pub(super) struct Scheduled<'t> {
     pub closer: Place<'t>,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum InlineSpelling {
+    Stored,
+    Children,
+}
+
 #[derive(Default)]
 struct Run<'t> {
     possible: bool,
     lost_wrapper: bool,
     fallbacks: crate::hash::AddrSet<usize>,
-    inline_sources: std::collections::VecDeque<bool>,
+    inline_sources: std::collections::VecDeque<InlineSpelling>,
     batch: bool,
     later: Vec<Scheduled<'t>>,
     highlights: Vec<HighlightRun<'t>>,
@@ -325,7 +331,11 @@ fn walk<'t>(
     let fallback = uses_fallback(w, node);
     if host == NodeKind::InlineExtension && !fallback {
         let fixed = fixed_inline(node);
-        run.inline_sources.push_back(fixed);
+        run.inline_sources.push_back(if fixed {
+            InlineSpelling::Stored
+        } else {
+            InlineSpelling::Children
+        });
         if fixed {
             return;
         }
@@ -372,7 +382,7 @@ pub(super) struct Requests<'t> {
     pub possible: bool,
     pub lost_wrapper: bool,
     pub fallbacks: crate::hash::AddrSet<usize>,
-    pub inline_sources: std::collections::VecDeque<bool>,
+    pub inline_sources: std::collections::VecDeque<InlineSpelling>,
 }
 
 pub(super) fn requests<'t>(w: &mut Writer<'t>, group: Arr<'t>, batch: bool) -> Requests<'t> {
@@ -445,8 +455,7 @@ impl<'t> HighlightRun<'t> {
     fn schedule(
         &self,
         rounds: &crate::hash::AddrMap<(usize, TextOffset), Round>,
-        later: &mut Vec<Scheduled<'t>>,
-        limit: &mut Round,
+        changes: &mut HighlightChanges<'t>,
     ) {
         let (projected, triggers) = self.projected(rounds);
         if triggers.is_empty() {
@@ -460,37 +469,73 @@ impl<'t> HighlightRun<'t> {
             .zip(self.source.match_indices('='))
             .map(|((offset, _), (at, _))| (offset, self.place(at)))
             .collect();
-        for (at, end) in scan(&projected, rule) {
-            let trigger = triggers
-                .get(&at)
-                .into_iter()
-                .chain(triggers.get(&(end - 1)))
-                .max();
-            // An interior opener can displace an already scheduled one
-            // only after the pair is eligible. Earlier triggers are
-            // already part of the projected pair when its closer appears.
-            for inner in crate::pair_marks::shared_openers(&projected, rule, at, end) {
-                if let Some(&round) = triggers.get(&inner)
-                    && trigger.is_none_or(|&start| start < round)
-                {
-                    *limit = (*limit).min(round);
-                }
-            }
-            if let Some(&round) = trigger
-                && let Some(&Some(closer)) = indices.get(&(end - 1))
+        for (start, end) in scan(&projected, rule) {
+            let Some(&Some(closer)) = indices.get(&(end - 1)) else {
+                continue;
+            };
+            let closing = triggers.get(&(end - 1)).copied().unwrap_or(Round(0));
+            let openers = std::iter::once(start).chain(crate::pair_marks::shared_openers(
+                &projected, rule, start, end,
+            ));
+            let candidates = openers.map(|at| {
+                let ready = triggers.get(&at).copied().unwrap_or(Round(0));
+                (Round(closing.max(ready).0 + 1), at)
+            });
+            changes.replace(candidates, closer, &indices);
+        }
+    }
+}
+
+#[derive(Default)]
+struct HighlightChanges<'t> {
+    displaced: crate::hash::AddrSet<(usize, TextOffset)>,
+    scheduled: Vec<Scheduled<'t>>,
+}
+
+impl<'t> HighlightChanges<'t> {
+    // All these openers share a closer. At each round lint reports
+    // the leftmost eligible one, including newly exposed operators.
+    // Replace, rather than append to, the old order for this pair.
+    fn replace(
+        &mut self,
+        openers: impl Iterator<Item = (Round, usize)>,
+        closer: (N<'t>, TextOffset),
+        indices: &crate::hash::AddrMap<usize, Place<'t>>,
+    ) {
+        use std::{cmp::Reverse, collections::BinaryHeap};
+        let mut pending: Vec<_> = openers.collect();
+        if pending.iter().all(|(round, _)| round.0 == 1) {
+            return;
+        }
+        pending.sort_unstable_by(|a, b| b.cmp(a));
+        let mut ready = BinaryHeap::new();
+        let mut round = Round(1);
+        while !pending.is_empty() || !ready.is_empty() {
+            if ready.is_empty()
+                && let Some(&(first, _)) = pending.last()
             {
-                let openers = std::iter::once(at)
-                    .chain(crate::pair_marks::shared_openers(&projected, rule, at, end));
-                for (i, start) in openers.enumerate() {
-                    if let Some(&Some(place)) = indices.get(&start) {
-                        later.push(Scheduled {
-                            round: Round(round.0 + 1 + i),
-                            place,
-                            closer: Some(closer),
-                        });
-                    }
+                round = round.max(first);
+            }
+            while let Some(&(first, at)) = pending.last()
+                && first <= round
+            {
+                ready.push(Reverse(at));
+                pending.pop();
+            }
+            let Some(Reverse(at)) = ready.pop() else {
+                break;
+            };
+            if let Some(&Some(place)) = indices.get(&at) {
+                self.displaced.insert((id(place.0), place.1));
+                if round.0 > 1 {
+                    self.scheduled.push(Scheduled {
+                        round,
+                        place,
+                        closer: Some(closer),
+                    });
                 }
             }
+            round.0 += 1;
         }
     }
 }
@@ -501,11 +546,14 @@ impl Requests<'_> {
             return;
         }
         let rounds = self.rounds();
-        let mut limit = Round(usize::MAX);
+        let mut changes = HighlightChanges::default();
         for run in &self.highlights {
-            run.schedule(&rounds, &mut self.later, &mut limit);
+            run.schedule(&rounds, &mut changes);
         }
-        self.later.retain(|request| request.round <= limit);
+        self.later.retain(|r| {
+            r.closer.is_none() || !changes.displaced.contains(&(id(r.place.0), r.place.1))
+        });
+        self.later.extend(changes.scheduled);
     }
 }
 
