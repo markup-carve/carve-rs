@@ -1852,8 +1852,9 @@ fn glued_part_into<'t>(
         return;
     };
     let mark = grammar::bare_mark(kind(node));
+    let after = mark.and_then(|_| edges::following(w, nodes.get(end..).unwrap_or_default()));
     if let Some(m) = mark {
-        mark_form(w, node, m, nodes.get(end).copied(), before);
+        mark_form(w, node, m, after, before);
     }
     let start = out.len();
     write_part_into(w, nodes, (at, end), flags, out);
@@ -1861,9 +1862,7 @@ fn glued_part_into<'t>(
     if mark.is_none() || part.is_empty() {
         return;
     }
-    let strict = w.strict_pairs
-        && !w.is_lost(node)
-        && cannot_pair(part, mark, before, nodes.get(end).copied());
+    let strict = w.strict_pairs && !w.is_lost(node) && cannot_pair(part, mark, before, after);
     if part.chars().next() != before && !strict {
         return;
     }
@@ -1881,20 +1880,17 @@ fn mark_form(
     w: &mut Writer<'_>,
     node: N<'_>,
     mark: char,
-    next: Option<N<'_>>,
+    after: Option<char>,
     before: Option<char>,
 ) {
     let touches_closer = plain_block(node).is_empty();
-    let next_text = next.filter(|n| kind(*n) == NodeKind::Text).map(text);
-    if touches_closer && next_text.is_some_and(|t| t.starts_with(mark)) {
+    if touches_closer && after == Some(mark) {
         w.brace(node);
     // C2-I-047, C2-I-048: behind a word character a bare mark cannot open, and before one it cannot close. That
     // depends on the neighbors as written, so each write decides it again, as for a glued mark.
     } else if (before.is_some_and(crate::chars::is_word)
         || (touches_closer
-            && next_text
-                .and_then(|t| t.chars().next())
-                .is_some_and(|ch| crate::chars::is_word(ch) || crate::chars::is_joining(ch))))
+            && after.is_some_and(|ch| crate::chars::is_word(ch) || crate::chars::is_joining(ch))))
         && w.form(node) == 0
     {
         w.glued.insert(id(node));
@@ -1904,7 +1900,7 @@ fn mark_form(
 
 /// C2-W-069: a bare pair whose opener cannot open or whose closer cannot close at its neighbors
 /// (C2-I-047, C2-I-048). A character before the opener that an escape could join is left to the repair.
-fn cannot_pair(part: &str, mark: Option<char>, before: Option<char>, next: Option<N<'_>>) -> bool {
+fn cannot_pair(part: &str, mark: Option<char>, before: Option<char>, after: Option<char>) -> bool {
     let Some(content) = mark
         .and_then(|m| part.strip_prefix(m)?.strip_suffix(m))
         .filter(|content| !content.is_empty())
@@ -1914,9 +1910,6 @@ fn cannot_pair(part: &str, mark: Option<char>, before: Option<char>, next: Optio
     if before.is_some_and(|c| c == ch::LBRACE || (c.is_ascii() && grammar::joins(c as u8))) {
         return false;
     }
-    let after = next
-        .filter(|n| kind(*n) == NodeKind::Text)
-        .and_then(|n| text(n).chars().next());
     !grammar::can_open(before, content.chars().next())
         || !grammar::can_close(content.chars().next_back(), after)
 }

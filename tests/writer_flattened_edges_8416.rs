@@ -156,3 +156,22 @@ fn the_closing_mark_follows_the_language_suffix() -> Result<(), Error> {
         &["/children/0/children/0/children/1"],
     )
 }
+
+#[test]
+fn a_flattened_word_after_a_suffix_requires_a_braced_pair() -> Result<(), Error> {
+    for (pair, mark) in [("strong", "*"), ("emphasis", "/")] {
+        let wire = format!(
+            r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":[
+                {{"type":"{pair}","children":[{{"type":"text","value":"x ","lang":"fr"}}]}},
+                {{"type":"small_caps","children":[{{"type":"text","value":"y"}}]}}
+            ]}}]}}"#
+        );
+        let tree = decode_tree(&wire, &TreeReadOptions::default())?;
+        let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+        assert_eq!(result.source, format!("{{{mark}x {{:fr}}{mark}}}y\n"));
+        for entry in &result.diagnostics {
+            assert_ne!(entry.path.as_deref(), Some("/children/0/children/0"));
+        }
+    }
+    Ok(())
+}

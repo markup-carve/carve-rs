@@ -102,6 +102,28 @@ impl<'w> InlineEdges<'w> {
     }
 }
 
+/// The first visible character after the closer, including a bare atom
+/// exposed by a transparent wrapper. A suffix ends the search.
+pub(super) fn following(w: &Writer<'_>, nodes: &[V<'_>]) -> Option<char> {
+    let edges = InlineEdges::new(&w.sp.lost);
+    for (i, &node) in nodes.iter().enumerate() {
+        if invisible_at(node, nodes.get(i + 1).copied()) {
+            continue;
+        }
+        let visible = if let Some(content) = edges.content(node) {
+            match edges.first_content(content) {
+                Some(child) => child,
+                None if has_suffix(node) => return None,
+                None => continue,
+            }
+        } else {
+            node
+        };
+        return bare_text(visible)?.chars().next();
+    }
+    None
+}
+
 fn invisible_at(node: V<'_>, next: Option<V<'_>>) -> bool {
     if empty_wrapper(node) {
         return true;
