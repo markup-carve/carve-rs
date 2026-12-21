@@ -73,3 +73,15 @@ fn read_retained_byte_order_marks_in_their_line_context() {
         "{report}"
     );
 }
+#[test]
+fn keep_bare_emphasis_after_a_retained_byte_order_mark() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"\n﻿*a*:","options":{}}"####,
+    );
+    assert!(report.contains(r####""source":"\n﻿*a*:\n""####), "{report}");
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}
