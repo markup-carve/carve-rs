@@ -59,7 +59,7 @@ pub(crate) fn marker(line: &str) -> Option<Marker> {
         // The parts after the name read as the inside of a block whose brace is the last name character.
         Some(b' ') => {
             let inner = format!("{{{}", line.get(name_end..)?);
-            let (parsed, end) = parse_block(&inner, 0)?;
+            let (parsed, end) = parse_block(&inner, 0).filter(|(parts, _)| !parts.empty)?;
             block = parsed;
             name_end + end - 1
         }
