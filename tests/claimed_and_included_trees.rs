@@ -701,3 +701,29 @@ fn a_claimed_code_include_is_still_literal() {
     );
     assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
 }
+
+#[test]
+fn follow_selected_blocks_after_leaving_their_group() {
+    for (ext, file, code, path) in [
+        (
+            StandardExtension::Tabs,
+            ":::: tabs\n{#K}\n::: tab \"One\"\na{x}\n:::\n::::",
+            "unattached-inline-attribute",
+            "/children/0/children/0/children/0",
+        ),
+        (
+            StandardExtension::CodeGroup,
+            "::: code-group\n{#K}\n```js\nz\u{202e}x\n```\n:::",
+            "bidi-control-in-source",
+            "/children/0/children/0",
+        ),
+    ] {
+        let report = lint_claim("{{ a #K }}", ext, Some(file));
+        let diagnostic = report
+            .diagnostics
+            .iter()
+            .find(|e| e.code.as_str() == code)
+            .expect("finding");
+        assert_eq!(diagnostic.path.as_deref(), Some(path));
+    }
+}
