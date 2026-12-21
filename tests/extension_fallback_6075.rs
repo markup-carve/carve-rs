@@ -91,3 +91,11 @@ fn abbreviation_boundaries_survive_claimed_inline_readback() {
         assert!(output.contains(r#""diagnostics":[]"#), "{output}");
     }
 }
+
+#[test]
+fn an_isolated_citation_may_have_a_plain_fallback_for_an_abbreviation() {
+    let output = call(
+        r#"{"call":"formatWithDiagnostics","source":"*[A]: B\n*a* :cite[A]","options":{"extensions":["carve.cite"]}}"#,
+    );
+    assert!(output.contains(r#""diagnostics":[]"#), "{output}");
+}

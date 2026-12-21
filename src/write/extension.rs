@@ -175,13 +175,11 @@ pub fn source_core_equivalent(w: &Writer<'_>, expected: V<'_>, actual: Option<V<
     match kind(expected) {
         // C2-X-023: the inline form reads back as the core inline extension of that name.
         NodeKind::InlineExtension => {
-            core_inline(w, expected, false).is_some_and(|core| trees_equal(&core, actual))
-                || (!w.abbreviations.is_empty()
-                    && core_inline(w, expected, true).is_some_and(|core| trees_equal(&core, actual)))
+            core_inline(w, expected, actual).is_some_and(|core| trees_equal(&core, actual))
         }
         NodeKind::BlockExtension if reads_back_claimed(w, expected) => {
             trees_equal(expected, actual)
-                || with_core_sources(w, expected).is_some_and(|e| trees_equal(&e, actual))
+                || with_core_sources(w, expected, actual).is_some_and(|e| trees_equal(&e, actual))
         }
         NodeKind::BlockExtension => attributed_core_block(w, expected).is_some_and(|core| {
             let name = expected.get("source").and_then(|x| s(x, "name"));
@@ -261,7 +259,7 @@ fn attributed_core_block(w: &Writer<'_>, node: V<'_>) -> Option<Value> {
 }
 
 /// The core node the inline source form of `node` reads back as, with the attributes and the body.
-fn core_inline(w: &Writer<'_>, node: V<'_>, contextual: bool) -> Option<Value> {
+fn core_inline(w: &Writer<'_>, node: V<'_>, actual: V<'_>) -> Option<Value> {
     let source = node
         .get("source")
         .filter(|x| s(x, "form") == Some("inline"))?;
@@ -272,15 +270,16 @@ fn core_inline(w: &Writer<'_>, node: V<'_>, contextual: bool) -> Option<Value> {
     let scope = w.scope().of_text(body);
     let mut content = inline_content(w, &scope, &spelling, name)?;
     // C2-I-099: adjacent words can prevent an abbreviation at either
-    // edge. Only accept a fallback the same source actually produces.
-    if contextual && !scope.abbreviations.is_empty()
-        && let Some(fallback) = node.get("fallback")
-        && !trees_equal(&*content, fallback)
+    // edge. Compare the core readback, since the claim may transform
+    // the fallback (for example, a citation turns its label into a key).
+    if !scope.abbreviations.is_empty()
+        && let Some(readback) = actual.get("children")
+        && !trees_equal(&*content, readback)
     {
         for (left, right) in [("*x*", ""), ("", "x"), ("*x*", "x")] {
             let surrounding = format!("{left}{spelling}{right}");
             if let Some(read) = inline_content(w, &scope, &surrounding, name)
-                && trees_equal(&*read, fallback)
+                && trees_equal(&*read, readback)
             {
                 content = read;
                 break;
@@ -305,13 +304,16 @@ fn inline_content(
 ) -> Option<Rc<Value>> {
     w.core_sources.read(spelling, || {
         let parsed = super::parse_in_scope(spelling, scope)?;
-        let [paragraph] = json_kids(&parsed) else { return None };
+        let [paragraph] = json_kids(&parsed) else {
+            return None;
+        };
         let kids = json_kids(paragraph);
         let inline = kids.get(usize::from(spelling.starts_with('*')))?;
         if kind(paragraph) != NodeKind::Paragraph
             || kind(inline) != NodeKind::InlineExtension
             || s(inline, "name") != Some(name)
-            || kids.len() != 1 + usize::from(spelling.starts_with('*')) + usize::from(spelling.ends_with('x'))
+            || kids.len()
+                != 1 + usize::from(spelling.starts_with('*')) + usize::from(spelling.ends_with('x'))
         {
             return None;
         }
@@ -326,10 +328,10 @@ fn reads_back_claimed(w: &Writer<'_>, node: V<'_>) -> bool {
 
 /// `tree` with each extension that has a source form replaced by the core
 /// node it reads back as, or `None` when it has none.
-pub fn with_core_sources(w: &Writer<'_>, tree: V<'_>) -> Option<Value> {
-    fn walk(w: &Writer<'_>, v: &mut Value, changed: &mut bool) {
+pub fn with_core_sources(w: &Writer<'_>, tree: V<'_>, actual: V<'_>) -> Option<Value> {
+    fn walk(w: &Writer<'_>, v: &mut Value, actual: V<'_>, changed: &mut bool) {
         let core = match kind(&*v) {
-            NodeKind::InlineExtension => core_inline(w, V::Json(v), true),
+            NodeKind::InlineExtension => core_inline(w, V::Json(v), actual),
             NodeKind::BlockExtension if !reads_back_claimed(w, V::Json(v)) => {
                 attributed_core_block(w, V::Json(v))
             }
@@ -341,8 +343,16 @@ pub fn with_core_sources(w: &Writer<'_>, tree: V<'_>) -> Option<Value> {
             return;
         }
         match v {
-            Value::Object(map) => map.values_mut().for_each(|x| walk(w, x, changed)),
-            Value::Array(items) => items.iter_mut().for_each(|x| walk(w, x, changed)),
+            Value::Object(map) => {
+                for (key, child) in map {
+                    walk(w, child, actual.at(key), changed);
+                }
+            }
+            Value::Array(items) => {
+                for (index, child) in items.iter_mut().enumerate() {
+                    walk(w, child, actual.item(index), changed);
+                }
+            }
             _ => {}
         }
     }
@@ -365,7 +375,7 @@ pub fn with_core_sources(w: &Writer<'_>, tree: V<'_>) -> Option<Value> {
     }
     let mut out = tree.to_value();
     let mut changed = false;
-    walk(w, &mut out, &mut changed);
+    walk(w, &mut out, actual, &mut changed);
     changed.then_some(out)
 }
 

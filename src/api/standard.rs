@@ -644,7 +644,9 @@ pub(crate) fn opener_name(source: &str, at: usize) -> Option<String> {
     let line = line
         .trim_start_matches([' ', '\t', '>'])
         .trim_start_matches([' ', '\t']);
-    crate::block::shapes::div_opener(&crate::block::line::Cursor::new(line, 0))?.1.name
+    crate::block::shapes::div_opener(&crate::block::line::Cursor::new(line, 0))?
+        .1
+        .name
 }
 
 /// Authored and generated heading IDs reserved in the render document (C2-X-048).
