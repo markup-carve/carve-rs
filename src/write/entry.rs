@@ -664,10 +664,6 @@ fn configure_extensions(w: &mut Writer<'_>, settings: &Settings) {
     for name in &settings.extensions {
         if name == "carve.tabs" {
             w.div_matchers.push("tabs".into());
-            // CC-1047: a supplied core parent has no authored tabs opener.
-            if settings.source.is_some() {
-                w.div_matchers.push("tab".into());
-            }
         } else if let Some(bundle) = crate::api::extensions::standard(name) {
             w.div_matchers.extend(
                 bundle

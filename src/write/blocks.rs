@@ -821,6 +821,9 @@ fn div<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
         BlockParts::default()
     };
     attribute_line(w, node, prefix, &parts);
+    if name == Some("tabs") {
+        super::extension::reserve_tab_members(w, node);
+    }
     let opener = name.map_or(String::new(), |n| format!(" {n}")) + &title_tail(w, node, flags);
     fenced(w, node, prefix, &opener, true, &mut |w| {
         write_blocks(w, children(node), prefix, flags, false);

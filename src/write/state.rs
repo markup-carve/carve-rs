@@ -110,6 +110,7 @@ pub type GroupIds = ((usize, usize, usize), std::rc::Rc<Vec<usize>>);
 pub struct Writer<'t> {
     pub pool: &'t typed_arena::Arena<Value>,
     pub div_matchers: Vec<String>,
+    pub tab_members: AddrSet<usize>,
     pub named_divs: Option<std::sync::Arc<std::collections::HashSet<usize>>>,
     pub extensions: Vec<String>,
     /// Whether the supplied tree declares the recognized host identity namespace.
@@ -283,7 +284,8 @@ impl<'t> Writer<'t> {
     /// C2-W-039 blocks promotion of an anonymous div. A name already
     /// present on a nested opener must survive the claim-source write.
     pub fn allows_div_name(&self, node: crate::view::V<'_>, name: &str) -> bool {
-        if !self.div_matchers.iter().any(|enabled| enabled == name) {
+        let member = name == "tab" && self.tab_members.contains(&id(node));
+        if !member && !self.div_matchers.iter().any(|enabled| enabled == name) {
             return true;
         }
         let Some((start, _)) = node.offsets() else {
@@ -328,6 +330,7 @@ impl<'t> Writer<'t> {
         Self {
             pool,
             div_matchers: Vec::new(),
+            tab_members: AddrSet::default(),
             named_divs: None,
             extensions: Vec::new(),
             identity_v1: false,

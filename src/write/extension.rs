@@ -545,6 +545,28 @@ fn tab_node(node: &Value, scope: &SourceScope) -> Option<Value> {
     Some(out)
 }
 
+/// C2-W-039: promoting an anonymous child can complete a claim only
+/// inside a named tabs group consisting entirely of titled tab divs.
+pub(super) fn reserve_tab_members(w: &mut Writer<'_>, group: V<'_>) {
+    use crate::view::Arr;
+    let members = children(group);
+    if !w.div_matchers.iter().any(|name| name == "tabs") {
+        return;
+    }
+    let could_claim = members.iter().all(|node| {
+        kind(node) == NodeKind::Div
+            && classes(node).first() == Some(&"tab")
+            && match list(node, "title") {
+                Some(Arr::Nodes(title)) => !crate::resolve::plain::text_of(title).trim().is_empty(),
+                Some(Arr::Json(title)) => !plain_text(title).trim().is_empty(),
+                _ => false,
+            }
+    });
+    if could_claim {
+        w.tab_members.extend(members.iter().map(super::node::id));
+    }
+}
+
 fn tabs(node: &Value, source: &str, scope: &SourceScope) -> Option<Value> {
     let body = json_kids(node);
     let is_tab = |n: &Value| {

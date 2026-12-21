@@ -248,3 +248,30 @@ fn compare_the_surviving_paragraph_after_a_cr_only_sibling() {
     check("> \r\r\n>\n> z\r", "> \r\n>\n> z\r\n", &[first, second]);
     check("> \r\r\n>\n> !hello", "> \r\n>\n> !hello\n", &[first]);
 }
+
+#[test]
+fn reserve_tab_only_for_a_named_group_that_can_claim_it() {
+    use carve::api::StandardExtension;
+    let mut host = Carve::new();
+    host.enable_standard(StandardExtension::Tabs, false)
+        .expect("enable");
+    let mut options = FormatOptions::default();
+    options.normalize = true;
+    for (parent, extra, promote) in [
+        ("{.tabs}\n::::", "", true),
+        (":::: tabs", "", false),
+        (":::: tabs", "other\n\n", true),
+        (":::: box", "", true),
+    ] {
+        let input = format!("{parent}\n{extra}{{.tab}}\n::: \"A\"\nx\n:::\n::::\n");
+        let expected = if promote {
+            input.replace("{.tab}\n::: \"A\"", "::: tab \"A\"")
+        } else {
+            input.clone()
+        };
+        assert_eq!(
+            host.format(input.as_str(), &options).expect("format"),
+            expected
+        );
+    }
+}
