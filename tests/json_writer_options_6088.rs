@@ -188,3 +188,22 @@ fn unread_html_setting_names_the_preservation_call() -> Result<(), serde_json::E
     }
     Ok(())
 }
+
+#[test]
+fn allowed_snippet_losses_never_count_toward_the_html_limit() {
+    let tree = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph",
+        "children":[{"type":"snippet_use","mode":"inline","name":"foo"}]}]}"#;
+    for name in ["write", "writeWithDiagnostics"] {
+        for cap in [0, 1] {
+            let reply = call(&format!(
+                r#"{{"call":"{name}","target":"html","tree":{tree},"options":{{
+                    "strictLosses":true,"allowLosses":["snippet-unresolved"],"maxLosses":{cap}
+                }}}}"#
+            ));
+            assert_eq!(
+                reply,
+                r#"{"ok":{"diagnostics":[],"output":"<p>{{ $foo }}</p>"}}"#
+            );
+        }
+    }
+}
