@@ -389,29 +389,6 @@ fn mark_inside_text_pairs(before: char, after: char, mark: char) -> bool {
         || (after == ch::RBRACE && !crate::chars::is_flank_space(before))
 }
 
-/// C2-W-069 with C2-I-047, C2-I-048 and C2-I-050 (carve#6482): a bare mark does not open before whitespace or a
-/// joining character, nor close behind whitespace, so the form is braced before any repair round.
-fn edge_space(node: V<'_>) -> bool {
-    let c = children(node);
-    let opens = c.first().is_some_and(|n| match kind(n) {
-        NodeKind::Text => text(n)
-            .chars()
-            .next()
-            .is_some_and(|ch| crate::chars::is_flank_space(ch) || crate::chars::is_joining(ch)),
-        NodeKind::SoftBreak | NodeKind::NonBreakingSpace => true,
-        _ => false,
-    });
-    opens
-        || c.last().is_some_and(|n| match kind(n) {
-            NodeKind::Text => text(n)
-                .chars()
-                .next_back()
-                .is_some_and(crate::chars::is_flank_space),
-            NodeKind::SoftBreak | NodeKind::HardBreak | NodeKind::NonBreakingSpace => true,
-            _ => false,
-        })
-}
-
 /// C2-W-069 (carve#6469): a content that starts or ends with the node's own mark would pair with the opener or
 /// closer beside it, so the node is braced, whatever stands behind it.
 fn edge_mark(node: V<'_>, mark: char) -> bool {
@@ -986,6 +963,8 @@ fn label_char(
 }
 
 mod backslash;
+mod edges;
+use edges::edge_space;
 mod image;
 use backslash::TrailingBackslash;
 
