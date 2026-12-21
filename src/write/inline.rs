@@ -1995,8 +1995,12 @@ fn place_escapes<'t>(
     // literal content (C2-I-089). Let the complete bare candidate decide.
     if matches!(kind(node), NodeKind::Link | NodeKind::Span)
         && children(node).len() == 1
-        && children(node).first().is_some_and(|n| kind(n) == NodeKind::Text && text(n) == "^")
-        && at.checked_sub(1).and_then(|i| nodes.get(i))
+        && children(node)
+            .first()
+            .is_some_and(|n| kind(n) == NodeKind::Text && text(n) == "^")
+        && at
+            .checked_sub(1)
+            .and_then(|i| nodes.get(i))
             .is_some_and(|n| kind(*n) == NodeKind::Text && text(*n).ends_with(grammar::INLINE_NOTE))
     {
         w.case_eight_links.insert(id(node));

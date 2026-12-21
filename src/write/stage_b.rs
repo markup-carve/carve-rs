@@ -229,13 +229,14 @@ impl<'t> StageB<'_, 't, '_> {
         // Check the first candidate
         // in its required line context before deriving any repairs.
         if self.first
-            && self
-                .w
-                .lines
-                .first()
-                .is_some_and(|line| line.starts_with('\u{feff}')
+            && self.w.lines.first().is_some_and(|line| {
+                line.starts_with('\u{feff}')
                     || (crate::block::shapes::frontmatter_closer(line)
-                        && self.group.first().is_some_and(|node| kind(node) == NodeKind::Paragraph)))
+                        && self
+                            .group
+                            .first()
+                            .is_some_and(|node| kind(node) == NodeKind::Paragraph))
+            })
         {
             self.w.blank_first = true;
             self.first = false;
@@ -461,7 +462,10 @@ impl<'t> StageB<'_, 't, '_> {
         let asked = pairs::asked(self.w, self.group);
         // A provisional kind repair must not preempt authored leaf
         // recovery when the source already spells the literal ticks.
-        if asked.iter().any(|(node, _)| !authored_backticks(self.w, *node).is_empty()) {
+        if asked
+            .iter()
+            .any(|(node, _)| !authored_backticks(self.w, *node).is_empty())
+        {
             return false;
         }
         if asked.is_empty() {
@@ -557,8 +561,10 @@ fn move_case_eight_openers(w: &Writer<'_>, check: &mut Check<'_>, case_eight: bo
             let value = text(*node).as_bytes();
             // The depth scan has already selected the outer note's early
             // closers. Nested bracket pairs balance at their own depth.
-            if case_eight && value.get(*at) == Some(&byte::RBRACKET)
-                && w.has_escapes(*node) && !w.escapes_of(*node).contains(at)
+            if case_eight
+                && value.get(*at) == Some(&byte::RBRACKET)
+                && w.has_escapes(*node)
+                && !w.escapes_of(*node).contains(at)
             {
                 return Some((id(*node), *at));
             }

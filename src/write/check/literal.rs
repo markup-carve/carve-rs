@@ -14,23 +14,36 @@ pub(super) fn repair<'t>(
     parsed: Arr<'_>,
     start: usize,
 ) {
-    if parsed.iter().any(|n| kind(n) == NodeKind::FootnoteRef
-        || kind(n) == NodeKind::Link && grammar::content_label(n)) {
+    if parsed.iter().any(|n| {
+        kind(n) == NodeKind::FootnoteRef || kind(n) == NodeKind::Link && grammar::content_label(n)
+    }) {
         repair_notes(w, c, written, parsed);
     }
-    let empty_link = parsed.iter().any(|n| kind(n) == NodeKind::Link && children(n).is_empty());
+    let empty_link = parsed
+        .iter()
+        .any(|n| kind(n) == NodeKind::Link && children(n).is_empty());
     for pair in written.windows(2) {
-        if let [pair, tail] = pair && kind(*tail) == NodeKind::Text && text(*tail).starts_with(ch::RBRACE) {
+        if let [pair, tail] = pair
+            && kind(*tail) == NodeKind::Text
+            && text(*tail).starts_with(ch::RBRACE)
+        {
             repair_pair(w, c, *pair, *tail);
         }
-        if let [before, link] = pair && kind(*before) == NodeKind::Text && kind(*link) == NodeKind::Link {
+        if let [before, link] = pair
+            && kind(*before) == NodeKind::Text
+            && kind(*link) == NodeKind::Link
+        {
             repair_link(c, *before, *link);
             if empty_link {
                 displaced_link(w, c, *before, *link);
             }
         }
     }
-    let closer = c.escapes.iter().skip(start).any(|(n, at)| text(*n).as_bytes().get(*at) == Some(&byte::RBRACE));
+    let closer = c
+        .escapes
+        .iter()
+        .skip(start)
+        .any(|(n, at)| text(*n).as_bytes().get(*at) == Some(&byte::RBRACE));
     if closer || !c.constructs.is_empty() {
         repair_attributes(w, c, written);
     }
@@ -40,10 +53,14 @@ pub(super) fn repair<'t>(
 /// intended siblings do not already account for it.
 fn repair_notes<'t>(w: &Writer<'t>, c: &mut Check<'t>, written: &[N<'t>], parsed: Arr<'_>) {
     let extra = |n: N<'_>| matches!(kind(n), NodeKind::Link | NodeKind::FootnoteRef);
-    if parsed.iter().filter(|n| extra(*n)).count() <= written.iter().filter(|n| extra(**n)).count() {
+    if parsed.iter().filter(|n| extra(*n)).count() <= written.iter().filter(|n| extra(**n)).count()
+    {
         return;
     }
-    for &note in written.iter().filter(|n| kind(**n) == NodeKind::InlineFootnote) {
+    for &note in written
+        .iter()
+        .filter(|n| kind(**n) == NodeKind::InlineFootnote)
+    {
         for node in children(note).iter().filter(|n| kind(*n) == NodeKind::Text) {
             if let Some(at) = text(node).find(ch::LBRACKET) {
                 report_bracket(w, c, node, at);
@@ -55,7 +72,8 @@ fn repair_notes<'t>(w: &Writer<'t>, c: &mut Check<'t>, written: &[N<'t>], parsed
 
 fn displaced_link<'t>(w: &Writer<'t>, c: &mut Check<'t>, before: N<'t>, link: N<'t>) {
     if let Some(first) = children(link).first()
-        && kind(first) == NodeKind::Text && text(first) == "["
+        && kind(first) == NodeKind::Text
+        && text(first) == "["
     {
         report_bracket(w, c, first, 0);
         if text(before).ends_with(grammar::INLINE_NOTE) {
@@ -81,8 +99,10 @@ fn repair_attributes<'t>(w: &Writer<'t>, c: &mut Check<'t>, written: &[N<'t>]) {
                 if open.is_some() {
                     spelling.push(mark);
                 }
-                if mark == ch::RBRACE && let Some((first, offset)) = open.take()
-                    && swallowed && crate::attr::parse_block(&spelling, 0).is_some()
+                if mark == ch::RBRACE
+                    && let Some((first, offset)) = open.take()
+                    && swallowed
+                    && crate::attr::parse_block(&spelling, 0).is_some()
                     && (c.drop_escape(id(node), at) || !c.constructs.is_empty())
                 {
                     escape_at(w, c, first, offset);
@@ -113,10 +133,13 @@ fn atom_part(node: N<'_>, spelling: &mut String) -> bool {
 fn repair_link(c: &mut Check<'_>, before: N<'_>, link: N<'_>) {
     if let Some(prefix) = text(before).strip_suffix(ch::CARET)
         && prefix.ends_with(grammar::INLINE_NOTE)
-        && children(link).first().is_some_and(|n| kind(n) == NodeKind::Text && text(n).contains(ch::LBRACKET))
+        && children(link)
+            .first()
+            .is_some_and(|n| kind(n) == NodeKind::Text && text(n).contains(ch::LBRACKET))
     {
         c.drop_escapes(id(before), prefix.len());
-        c.constructs.retain(|(n, at)| id(*n) != id(before) || *at != prefix.len());
+        c.constructs
+            .retain(|(n, at)| id(*n) != id(before) || *at != prefix.len());
     }
 }
 
@@ -137,8 +160,15 @@ fn repair_pair<'t>(w: &Writer<'t>, c: &mut Check<'t>, pair: N<'t>, tail: N<'t>) 
         NodeKind::Strong => ch::STRONG,
         _ => return,
     };
-    let Some(last) = children(pair).last().filter(|n| kind(*n) == NodeKind::Text) else {return;};
-    let Some(prefix) = text(last).strip_suffix(mark).filter(|s| s.ends_with(ch::LBRACE)) else {return;};
+    let Some(last) = children(pair).last().filter(|n| kind(*n) == NodeKind::Text) else {
+        return;
+    };
+    let Some(prefix) = text(last)
+        .strip_suffix(mark)
+        .filter(|s| s.ends_with(ch::LBRACE))
+    else {
+        return;
+    };
     if w.form(pair) != 0 || w.braced_anyway.contains(&id(pair)) {
         return;
     }

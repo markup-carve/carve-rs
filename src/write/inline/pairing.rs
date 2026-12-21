@@ -10,7 +10,10 @@ fn starts_pair_after_inline(nodes: Arr<'_>, index: usize, mark: char) -> bool {
     let before = match kind(previous) {
         NodeKind::Code => ch::TICK,
         NodeKind::Xref | NodeKind::Autolink => '>',
-        NodeKind::SmartPunctuation => crate::write::smart::source(previous).chars().next_back().unwrap_or_default(),
+        NodeKind::SmartPunctuation => crate::write::smart::source(previous)
+            .chars()
+            .next_back()
+            .unwrap_or_default(),
         NodeKind::Emphasis => ch::EMPHASIS,
         NodeKind::Strong => ch::STRONG,
         _ => return false,

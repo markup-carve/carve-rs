@@ -374,11 +374,10 @@ fn test_a_nonempty_quoted_value_in_a_literal_atom() {
 
 #[test]
 fn reject_pair_trials_that_only_move_a_closing_brace() {
-    let report = carve::api::json::call(
-        r####"{"call":"formatWithDiagnostics","source":"/{\\//}//[][x]/=k="}"####,
-    );
+    let report =
+        carve::api::json::call(r#"{"call":"formatWithDiagnostics","source":"/{\\//}//[][x]/=k="}"#);
     assert!(
-        report.contains(r####""source":"/{\\//}//[][x]/=k=\n""####),
+        report.contains(r#""source":"/{\\//}//[][x]/=k=\n""#),
         "{report}"
     );
     assert_eq!(
@@ -387,11 +386,8 @@ fn reject_pair_trials_that_only_move_a_closing_brace() {
         "{report}"
     );
     let report =
-        carve::api::json::call(r####"{"call":"formatWithDiagnostics","source":"/{\\//}/\\]"}"####);
-    assert!(
-        report.contains(r####""source":"/{\\//}/\\]\n""####),
-        "{report}"
-    );
+        carve::api::json::call(r#"{"call":"formatWithDiagnostics","source":"/{\\//}/\\]"}"#);
+    assert!(report.contains(r#""source":"/{\\//}/\\]\n""#), "{report}");
     assert_eq!(
         report.matches(r#""channel":"render-loss""#).count(),
         0,
