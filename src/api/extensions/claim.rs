@@ -261,6 +261,7 @@ impl std::fmt::Debug for Matcher {
 pub(crate) fn moved_fallback<'a>(
     node: &mut crate::ast::Node<'a>,
     arena: &'a crate::Arena,
+    transfer_language: bool,
 ) -> &'a mut [crate::ast::Node<'a>] {
     let placeholder =
         crate::ast::Node::ThematicBreak(arena.alloc(crate::ast::ThematicBreak::default()));
@@ -268,11 +269,15 @@ pub(crate) fn moved_fallback<'a>(
     match &mut core {
         crate::ast::Node::CodeBlock(code) => {
             code.attrs = None;
-            code.lang = None;
+            if transfer_language {
+                code.lang = None;
+            }
         }
         crate::ast::Node::Paragraph(paragraph) => {
             paragraph.attrs = None;
-            paragraph.lang = None;
+            if transfer_language {
+                paragraph.lang = None;
+            }
         }
         _ => {}
     }

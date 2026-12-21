@@ -177,7 +177,7 @@ fn claim_typed<'a>(
             value.into(),
         )]),
         slots: None,
-        fallback: moved_fallback(node, arena),
+        fallback: moved_fallback(node, arena, true),
     })
 }
 
