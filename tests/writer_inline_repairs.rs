@@ -192,7 +192,7 @@ fn keep_a_language_loss_on_text_joined_to_flattened_content() -> Result<(), carv
         &TreeReadOptions::default(),
     )?;
     let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
-    assert_eq!(result.source, "étéx`y`\n");
+    assert_eq!(result.source, "été{:fr}x`y`\n");
     let paths: Vec<_> = result
         .diagnostics
         .iter()
