@@ -66,7 +66,7 @@ fn brace(node: &ast::Include<'_>) -> String {
         parts.extend(a.key_values.iter().map(|(k, v)| pair(k, v)));
     }
     if let Some(lang) = node.lang {
-        parts.push(pair("lang", lang));
+        parts.push(format!(":{lang}"));
     }
     if parts.is_empty() {
         String::new()

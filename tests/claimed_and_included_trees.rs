@@ -31,3 +31,11 @@ fn generate_a_heading_id_only_in_the_selected_view() {
         "{report}"
     );
 }
+#[test]
+fn preserve_the_language_field_of_a_code_include() {
+    let report = carve::api::json::call(
+        r####"{"call":"parse","source":"{:a}\n{{ a @code }}","files":{"a":""}}"####,
+    );
+    assert_eq!(report.matches(r#""lang":"a""#).count(), 2, "{report}");
+    assert!(!report.contains("keyValues"), "{report}");
+}
