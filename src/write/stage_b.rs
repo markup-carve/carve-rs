@@ -577,7 +577,7 @@ fn escape_comment_text<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<'t>
                     && at
                         .checked_sub(1)
                         .and_then(|i| value.get(i))
-                        .is_some_and(u8::is_ascii_whitespace)
+                        .is_some_and(|b| matches!(b, b' ' | b'\t'))
                 {
                     super::check::escape_at(w, check, node, at);
                 }
