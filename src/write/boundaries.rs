@@ -74,6 +74,7 @@ pub(super) struct Boundary {
     start: Start,
     transition: Transition,
     has_lf: bool,
+    folds_to_blank: bool,
     comment: Comment,
 }
 
@@ -96,10 +97,12 @@ impl Boundary {
             Some(b'\n') => Transition::Leading,
             Some(_) => Transition::Interior,
         };
+        let has_lf = value.contains('\n');
         Self {
             start,
             transition,
-            has_lf: value.contains('\n'),
+            has_lf,
+            folds_to_blank: has_lf && value.trim_matches([' ', '\t', '\n']).is_empty(),
             comment: Comment::None,
         }
     }
@@ -110,7 +113,8 @@ pub(super) struct Boundaries(pub(super) AddrMap<usize, Boundary>);
 
 struct Fragment {
     id: usize,
-    start: usize,
+    first: usize,
+    last_line: usize,
     end: usize,
 }
 
@@ -127,11 +131,18 @@ impl Fragments {
             let id = node::id(n);
             edges.0.insert(id, Boundary::of(part));
             if percent {
-                self.0.push(Fragment {
-                    id,
-                    start: end - part.len(),
-                    end,
-                });
+                let first = part.trim_start_matches([' ', '\t']);
+                let last = part.rsplit_once('\n').map_or(part, |(_, tail)| tail);
+                // Only an opener at the first nonblank or on the final
+                // line can change a neighboring field.
+                if first.starts_with('%') || last.contains('%') {
+                    self.0.push(Fragment {
+                        id,
+                        first: end - first.len(),
+                        last_line: end - last.len(),
+                        end,
+                    });
+                }
             }
         }
     }
@@ -148,31 +159,36 @@ impl Fragments {
             return;
         }
         let mut fragments = self.0.into_iter().peekable();
-        for marker in crate::inline::line_comment_openers(source) {
+        for marker in comment_openers(source) {
             while fragments.peek().is_some_and(|part| part.end <= marker) {
                 fragments.next();
             }
             if let Some(part) = fragments.peek()
                 && let Some(edge) = edges.0.get_mut(&part.id)
             {
-                part.mark(edge, source, marker);
+                part.mark(edge, marker);
             }
         }
     }
 }
 
+// A list behind a delimiter treats an initial %% as text. Retain the
+// conditional opener at zero and find later ones in that literal context.
+fn comment_openers(source: &str) -> Vec<usize> {
+    let Some(rest) = source.strip_prefix(grammar::LINE_COMMENT) else {
+        return crate::inline::line_comment_openers(source);
+    };
+    let mut markers = crate::inline::line_comment_openers(&format!("xx{rest}"));
+    markers.insert(0, 0);
+    markers
+}
+
 impl Fragment {
-    fn mark(&self, edge: &mut Boundary, source: &str, marker: usize) {
-        let Some(before) = source.get(self.start..marker) else {
-            return;
-        };
-        if before.trim_matches([' ', '\t']).is_empty() {
+    fn mark(&self, edge: &mut Boundary, marker: usize) {
+        if marker == self.first {
             edge.start = Start::Comment;
         }
-        if !source
-            .get(marker..self.end)
-            .is_some_and(|tail| tail.contains('\n'))
-        {
+        if marker >= self.last_line {
             edge.comment = if marker == 0 {
                 Comment::AtStart
             } else {
@@ -208,17 +224,54 @@ impl Boundaries {
         mapped
     }
 
-    pub(super) fn advance(&self, n: V<'_>, position: Position) -> Position {
-        if node::kind(n) == NodeKind::Text {
+    // Only the space-joined branch of written_cell records a block
+    // boundary. A valid continuation row keeps its physical line breaks.
+    pub(super) fn record_joined_cell(&mut self, cell: V<'_>, joined: &str) {
+        if let Some(block) = node::children(cell).first() {
+            self.0.insert(node::id(block), Boundary::of(joined));
+        }
+    }
+
+    pub(super) fn joined_cell(&self, block: V<'_>) -> bool {
+        self.0.contains_key(&node::id(block))
+    }
+
+    fn projected(&self, n: V<'_>, folded: bool) -> Option<Boundary> {
+        let mut edge = if node::kind(n) == NodeKind::Text {
             let mut edge = Boundary::of(node::text(n));
             if inline::text_suffix(n) {
                 edge.transition = Transition::Interior;
+                edge.folds_to_blank = false;
             }
-            return position.after(edge);
+            edge
+        } else {
+            *self.0.get(&node::id(n))?
+        };
+        if folded && edge.has_lf {
+            edge.has_lf = false;
+            edge.transition = if edge.folds_to_blank {
+                Transition::Preserve
+            } else {
+                Transition::Interior
+            };
         }
-        self.0
-            .get(&node::id(n))
-            .map_or(position, |edge| position.after(*edge))
+        Some(edge)
+    }
+
+    pub(super) fn advance(&self, n: V<'_>, position: Position, folded: bool) -> Position {
+        self.projected(n, folded)
+            .map_or(position, |edge| position.after(edge))
+    }
+
+    pub(super) fn comment_start(&self, n: V<'_>, folded: bool) -> Start {
+        if folded
+            && self
+                .projected(n, folded)
+                .is_some_and(|edge| edge.folds_to_blank)
+        {
+            return Start::Blanks;
+        }
+        self.start(n)
     }
 
     pub(super) fn start(&self, n: V<'_>) -> Start {

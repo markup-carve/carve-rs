@@ -166,3 +166,57 @@ fn an_image_opened_by_a_sibling_keeps_percent_marks_literal() -> Result<(), Erro
         &["/children/0/children/5/value"],
     )
 }
+
+#[test]
+fn a_literal_initial_pair_does_not_hide_the_next_opener() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[{"type":"strong","children":[
+            {"type":"comment","form":"line","value":"hi"},{"type":"comment","form":"line","value":"hi"},
+            {"type":"text","value":"x"},{"type":"text","value":" y"},
+            {"type":"soft_break"},{"type":"text","value":"z"}
+        ]}]}
+    ]}"#;
+    check(
+        wire,
+        "{*%% hi %% hix y\nz*}\n",
+        &[
+            "/children/0/children/0/children/1/value",
+            "/children/0/children/0/children/2/value",
+            "/children/0/children/0/children/3/value",
+        ],
+    )
+}
+
+#[test]
+fn repeated_comment_lines_do_not_consume_text_before_the_padding() -> Result<(), Error> {
+    let raw = " ".repeat(2000) + &"a %% hi\n".repeat(2000);
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[{"type":"text","value":"a"},{"type":"text","value":"b"},
+            {"type":"citation_group","raw":"RAW","children":[]}
+        ]}
+    ]}"#
+    .replace("RAW", &raw.replace('\n', "\\n"));
+    check(&wire, &format!("ab{raw}\n"), &[])
+}
+
+#[test]
+fn a_joined_cell_line_feed_is_padding_before_a_comment() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[{
+        "type":"table","columns":[{"type":"table_column"},{"type":"table_column"}],
+        "children":[{"type":"table_body","children":[{"type":"table_row","children":[
+            {"type":"table_cell","header":false,"children":[{"type":"cell_paragraph",
+                "children":[{"type":"text","value":" a"},{"type":"text","value":" b "},
+                    {"type":"text","value":"\n"},{"type":"comment","form":"line","value":"hi"}]}]},
+            {"type":"table_cell","header":false,"children":[{"type":"cell_paragraph",
+                "children":[{"type":"code","value":"c"}]}]}
+        ]}]}]}]}"#;
+    check(
+        wire,
+        "|  a b  %% hi | `c` |\n",
+        &[
+            "/children/0/children/0/children/0/children/0/children/0/children/0/value",
+            "/children/0/children/0/children/0/children/0/children/0/children/1/value",
+            "/children/0/children/0/children/0/children/0/children/0/children/2/value",
+        ],
+    )
+}

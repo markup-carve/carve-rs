@@ -71,12 +71,13 @@ pub(super) fn joined_value_losses(
         let Some(nodes) = node::pointer(doc, parent).and_then(V::as_array) else {
             continue;
         };
-        let form = break_form(doc, parent, &openers);
+        let form = break_form(doc, parent, &openers, &edges);
+        let folded = form == BreakForm::JoinedCell;
         let (mut position, nodes) = line_nodes(doc, parent, nodes, form);
-        let comments = std::cell::LazyCell::new(|| comment_blanks(nodes, &edges));
+        let comments = std::cell::LazyCell::new(|| comment_blanks(nodes, &edges, folded));
         for (index, piece) in nodes.iter().enumerate() {
             let before = position;
-            position = edges.advance(piece, position);
+            position = edges.advance(piece, position, folded);
             if kind(piece) != NodeKind::Text {
                 continue;
             }
@@ -117,7 +118,7 @@ fn hard_break_openers(settings: &Settings) -> HashMap<&str, bool> {
 }
 
 // A line comment consumes the preceding blanks across joined pieces.
-fn comment_blanks(nodes: crate::view::Arr<'_>, edges: &Boundaries) -> HashSet<usize> {
+fn comment_blanks(nodes: crate::view::Arr<'_>, edges: &Boundaries, folded: bool) -> HashSet<usize> {
     let mut blanks = HashSet::new();
     let mut before_comment = false;
     for index in (0..nodes.len()).rev() {
@@ -129,7 +130,7 @@ fn comment_blanks(nodes: crate::view::Arr<'_>, edges: &Boundaries) -> HashSet<us
         {
             blanks.insert(index);
         }
-        before_comment = match edges.start(n) {
+        before_comment = match edges.comment_start(n, folded) {
             Start::Empty | Start::Blanks => before_comment,
             Start::Comment => true,
             _ => false,
@@ -186,7 +187,7 @@ impl WrittenLines<'_, '_> {
         form: BreakForm,
     ) -> bool {
         let end = value.trim_end_matches([' ', '\t']);
-        if !end.ends_with('\r') || form == BreakForm::Cell {
+        if !end.ends_with('\r') || matches!(form, BreakForm::Cell | BreakForm::JoinedCell) {
             return false;
         }
         // Ordinary adjacent pieces are still in this run. A following
@@ -226,14 +227,21 @@ impl WrittenLines<'_, '_> {
 enum BreakForm {
     LineBlock,
     Cell,
+    JoinedCell,
     Bare,
     Escaped,
 }
 
-fn break_form(doc: V<'_>, parent: &str, openers: &HashMap<&str, bool>) -> BreakForm {
+fn break_form(
+    doc: V<'_>,
+    parent: &str,
+    openers: &HashMap<&str, bool>,
+    edges: &Boundaries,
+) -> BreakForm {
     let mut path = parent.strip_suffix("/children").unwrap_or(parent);
     while let Some(node) = node::pointer(doc, path) {
         match kind(node) {
+            NodeKind::CellParagraph if edges.joined_cell(node) => return BreakForm::JoinedCell,
             NodeKind::CellParagraph => return BreakForm::Cell,
             NodeKind::Line => return BreakForm::LineBlock,
             NodeKind::Div

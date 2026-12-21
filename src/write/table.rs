@@ -498,11 +498,10 @@ fn written_cell<'t>(
         .and_then(|f| f.wraps.as_ref())
         .map_or(0, Vec::len);
     let skip = usize::from(wraps == parts.len() - 1 && parts.first().is_some_and(String::is_empty));
-    let joined = if parts.len() == 1 && skip == 0 {
-        parts.pop().unwrap_or_default()
-    } else {
-        parts.get(skip..).unwrap_or(&[]).join(" ")
-    };
+    let joined = parts.get(skip..).unwrap_or(&[]).join(" ");
+    if let Some(edges) = &mut w.boundaries {
+        edges.record_joined_cell(cell, &joined);
+    }
     WrittenCell {
         prefix: cell_prefix(w, cell, bare),
         first: joined,
