@@ -164,7 +164,7 @@ impl Branch for Node<'_> {
                 if let Some(comment @ Self::Comment(_)) = body.get(at) {
                     return Some(("fallback", at, comment));
                 }
-                let start = |n: &Self| n.pos().map(|pos| pos.start());
+                let start = |n: &Self| n.pos().map(crate::ast::Pos::start);
                 let index = panels.binary_search_by_key(&start(body.get(at)?), start).ok()?;
                 return Some(("slots/panels", index, panels.get(index)?));
             }
