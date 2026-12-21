@@ -371,9 +371,9 @@ fn lint_core<'a>(
             &line_model,
             opts,
         ));
-    }
-    if !opts.extensions.is_empty() {
-        prefer_slot_paths(&mut out, &values);
+        if !opts.extensions.is_empty() {
+            prefer_slot_paths(&mut out, &values, &positions.all);
+        }
     }
     plus::scan(&parsed, opts, &mut out);
     semantic_names::scan(source, &parsed, opts, &values, &mut out);
@@ -397,12 +397,12 @@ fn resolved_reference(value: &V<'_>) -> Option<(u32, u32)> {
 
 /// C2-W-157: findings in copied content belong to its source slot or
 /// children. A title that exists only in a fallback keeps that path.
-fn prefer_slot_paths(out: &mut Vec<Diagnostic>, values: &[V<'_>]) {
+fn prefer_slot_paths(out: &mut Vec<Diagnostic>, values: &[V<'_>], ranges: &[Range<'_>]) {
     if out.is_empty() {
         return;
     }
     let resolved: HashSet<_> = values.iter().filter_map(resolved_reference).collect();
-    prefer_authored_paths(out);
+    prefer_authored_paths(out, ranges);
     let mut seen = HashSet::new();
     out.retain(|entry| {
         let Some(pos) = entry.pos else { return true };
@@ -416,29 +416,33 @@ fn prefer_slot_paths(out: &mut Vec<Diagnostic>, values: &[V<'_>]) {
     });
 }
 
-/// Preserve the preferred path even when a later overlapping finding
-/// replaces the first. Keep indices stable for the overlap filter.
-fn prefer_authored_paths(out: &mut [Diagnostic]) {
+/// A resolved copy may be the only one with a finding. Select owners
+/// from the positioned source nodes, independently of rule output.
+fn prefer_authored_paths(out: &mut [Diagnostic], ranges: &[Range<'_>]) {
+    if !out.iter().filter_map(|d| d.path.as_deref()).any(|p| p.contains("/fallback/")) {
+        return;
+    }
     let mut best = HashMap::new();
-    for (index, entry) in out.iter().enumerate() {
-        let (Some(pos), Some(path)) = (entry.pos, entry.path.as_deref()) else {
-            continue;
-        };
+    let mut copied = Vec::new();
+    for range in ranges {
+        let path = range.path.as_str();
         let depth = path.split('/').filter(|part| *part == "fallback").count();
-        let key = (entry.code, pos.start_offset, pos.end_offset);
-        let owner = best.entry(key).or_insert((depth, index));
+        let key = (range.kind, range.start, range.end);
+        let owner = best.entry(key).or_insert((depth, path));
         if depth < owner.0 {
-            *owner = (depth, index);
+            *owner = (depth, path);
+        }
+        if depth > 0 {
+            copied.push((path, key));
         }
     }
-    for i in 0..out.len() {
-        let Some(entry) = out.get(i) else { continue };
-        let Some(pos) = entry.pos else { continue };
-        let key = (entry.code, pos.start_offset, pos.end_offset);
-        if entry.path.is_some() && let Some(&(_, at)) = best.get(&key)
-            && at != i && let Some(path) = out.get(at).and_then(|d| d.path.clone())
-            && let Some(item) = out.get_mut(i) {
-            item.path = Some(path);
+    let aliases: HashMap<_,_> = copied.into_iter().filter_map(|(path, key)| {
+        let (_, target) = best.get(&key)?;
+        (path != *target).then_some((path, *target))
+    }).collect();
+    for entry in out {
+        if let Some(path) = entry.path.as_deref().and_then(|path| aliases.get(path)) {
+            entry.path = Some((*path).to_owned());
         }
     }
 }

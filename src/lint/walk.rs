@@ -243,7 +243,7 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
         }
         let title = key == "title" && list && own.is_some();
         let claimed = matches!(key, "slots" | "fallback")
-            && matches!(entry.value, V::Node(crate::ast::Node::BlockExtension(_)));
+            && matches!(entry.value, V::Node(crate::ast::Node::BlockExtension(_) | crate::ast::Node::InlineExtension(_)));
         if key != "children" && !title && !claimed {
             return Place {
                 holder: entry.place.holder,

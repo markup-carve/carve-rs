@@ -175,9 +175,6 @@ fn scan_tree(
     for item in &items {
         check_node(item, &mut sink);
     }
-    if !options.extensions.is_empty() {
-        super::prefer_authored_paths(sink.output);
-    }
     drop_replaced(sink.output, &sink.replacing);
 }
 

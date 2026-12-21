@@ -130,3 +130,35 @@ fn a_copied_admonition_generates_only_one_id() {
     );
     assert!(report.contains("broken-fragment-link"), "{report}");
 }
+
+#[test]
+fn template_evidence_counts_authored_runs() {
+    for (body, expected) in [("a{x}", 1), ("a{x} b{y}", 0)] {
+        let request = r#"{"call":"lint","source":":spoiler[BODY]","options":{"extensions":["carve.spoiler"]}}"#.replace("BODY", body);
+        let report = carve::api::json::call(&request);
+        assert_eq!(
+            report.matches("unattached-inline-attribute").count(),
+            expected,
+            "{report}"
+        );
+        if expected == 1 {
+            assert!(report.contains("/children/0/children/0"), "{report}");
+        }
+    }
+}
+
+#[test]
+fn resolved_reference_evidence_uses_the_authored_slot() {
+    let report = carve::api::json::call(
+        r#"{"call":"lint","source":":::details\n[here][x]\n:::\n[x]: #no","options":{"extensions":["carve.details"],"rules":{"non-descriptive-link-text":"on"}}}"#,
+    );
+    assert!(report.contains("broken-fragment-link"), "{report}");
+    assert!(report.contains("non-descriptive-link-text"), "{report}");
+    assert_eq!(
+        report
+            .matches("/children/0/slots/body/0/children/0")
+            .count(),
+        2,
+        "{report}"
+    );
+}

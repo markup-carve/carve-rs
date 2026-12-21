@@ -122,13 +122,23 @@ impl<'a> Records<'a> {
         let mut runs: Vec<_> = (0..self.ranges.len()).filter_map(|at| self.text_run(at))
             .filter(|run| run.text.contains(['{', '}'])).collect();
         // The range walk can visit siblings in reverse source order.
-        runs.sort_unstable_by_key(|run| run.start);
-        for run in runs {
+        runs.sort_unstable_by_key(|run| (run.start, run.end));
+        // A claim copies the same source run into its fallback. Count it
+        // once in the paragraph and share its resulting mask with the copies.
+        let mut copies = Vec::new();
+        for group in runs.chunk_by(|a, b| a.start == b.start && a.end == b.end) {
+            let Some((run, rest)) = group.split_first() else { continue };
+            copies.extend(rest.iter().map(|copy| (copy.range, run.range)));
             let owner = self.holder_chain(run.range).find(|&at| self.kind(at) == run.leaf);
-            groups.entry(owner.unwrap_or(run.range)).or_default().scan(&run, &mut masks);
+            groups.entry(owner.unwrap_or(run.range)).or_default().scan(run, &mut masks);
         }
         for group in groups.into_values() {
             group.finish(&mut masks);
+        }
+        for (copy, original) in copies {
+            if let Some(hidden) = masks.get(&original) {
+                masks.insert(copy, hidden.clone());
+            }
         }
         masks
     }
