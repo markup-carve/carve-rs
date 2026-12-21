@@ -10,7 +10,10 @@ use crate::write::grammar::PAIR_MARKS;
 use crate::write::grammar::{byte, ch};
 use crate::write::node::kind;
 
-type Place<'t> = Option<(N<'t>, usize)>;
+#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub(super) struct TextOffset(pub usize);
+
+type Place<'t> = Option<(N<'t>, TextOffset)>;
 
 fn spell<'t>(w: &Writer<'t>, node: N<'t>, source: &mut Vec<u8>, places: &mut Vec<Place<'t>>) {
     let value = text(node);
@@ -30,7 +33,7 @@ fn spell<'t>(w: &Writer<'t>, node: N<'t>, source: &mut Vec<u8>, places: &mut Vec
             places.push(None);
         }
         source.push(ch);
-        places.push(Some((node, at)));
+        places.push(Some((node, TextOffset(at))));
     }
 }
 
@@ -38,7 +41,7 @@ fn check<'t>(
     run: &mut Run<'t>,
     before: Option<char>,
     after: Option<char>,
-    found: &mut Vec<(N<'t>, usize)>,
+    found: &mut Vec<(N<'t>, TextOffset)>,
 ) {
     let Ok(run_source) = std::str::from_utf8(&run.source) else {
         return;
@@ -98,7 +101,7 @@ pub(super) fn is_asked_byte(b: u8) -> bool {
 
 pub(super) struct Scheduled<'t> {
     pub round: Round,
-    pub place: (N<'t>, usize),
+    pub place: (N<'t>, TextOffset),
     pub closer: Place<'t>,
 }
 
@@ -112,7 +115,7 @@ struct Run<'t> {
 }
 
 impl<'t> Run<'t> {
-    fn marks(&self, at: usize, width: usize) -> impl Iterator<Item = (N<'t>, usize)> + '_ {
+    fn marks(&self, at: usize, width: usize) -> impl Iterator<Item = (N<'t>, TextOffset)> + '_ {
         self.places
             .get(at..at + width)
             .unwrap_or_default()
@@ -157,7 +160,7 @@ fn check_content<'t>(
     w: &Writer<'t>,
     content: Arr<'t>,
     run: &mut Run<'t>,
-    found: &mut Vec<(N<'t>, usize)>,
+    found: &mut Vec<(N<'t>, TextOffset)>,
 ) {
     if !content
         .iter()
@@ -202,7 +205,7 @@ fn walk<'t>(
     w: &Writer<'t>,
     node: N<'t>,
     run: &mut Run<'t>,
-    found: &mut Vec<(N<'t>, usize)>,
+    found: &mut Vec<(N<'t>, TextOffset)>,
     carets: &mut Vec<N<'t>>,
     in_caption: bool,
 ) {
@@ -238,7 +241,7 @@ pub(super) fn asked<'t>(w: &Writer<'t>, group: Arr<'t>) -> Vec<(N<'t>, usize)> {
 
 #[derive(Default)]
 pub(super) struct Requests<'t> {
-    pub asked: Vec<(N<'t>, usize)>,
+    pub asked: Vec<(N<'t>, TextOffset)>,
     pub later: Vec<Scheduled<'t>>,
     pub possible: bool,
 }
@@ -256,7 +259,7 @@ pub(super) fn requests<'t>(w: &Writer<'t>, group: Arr<'t>, batch: bool) -> Reque
     for node in group {
         walk(w, node, &mut run, &mut found, &mut carets, false);
     }
-    found.extend(carets.into_iter().map(|node| (node, 0)));
+    found.extend(carets.into_iter().map(|node| (node, TextOffset(0))));
     Requests {
         asked: found,
         later: run.later,

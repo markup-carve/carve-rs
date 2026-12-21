@@ -114,9 +114,34 @@ struct Chains<'a> {
     writable: &'a HashSet<SourceOffset>,
 }
 
+/// Valid blocks are disjoint. The attribute scanner also shares the end
+/// of an unquoted value between unsuccessful attempts at nested openers.
+pub(crate) fn attributes(source: &str) -> impl Iterator<Item = (usize, &str)> {
+    crate::lint::data_attrs::forget_value_runs();
+    let mut end = 0;
+    source.match_indices('{').filter_map(move |(start, _)| {
+        if start < end || crate::pair_marks::escaped(source, start) {
+            return None;
+        }
+        end = crate::lint::data_attrs::block_extent(source, start, source.len())?;
+        Some((start, source.get(start..end)?))
+    })
+}
+
+// A masked tag can supply the closing angle of an unfinished tag to
+// its left. Only the segment since the preceding angle needs testing.
+// Stand in for the masked suffix with a non-angle byte and its closer.
+fn earlier_tag(prefix: &str, pattern: &crate::lint::data_runtime::Pattern) -> Option<usize> {
+    let at = prefix.rfind(['<', '>'])?;
+    let head = prefix.get(at..)?.strip_prefix('<')?;
+    let probe = format!("<{head}\0>");
+    let tag = pattern.re.captures(&probe)?.name("tag")?;
+    (tag.start() == 0).then_some(at)
+}
+
 impl Chains<'_> {
     // Lint reports one tag per line. Once its angle is masked the same
-    // anchored pattern can start again after the tag, until a non-text hit.
+    // pattern can pick up an earlier opener or proceed past the closer.
     fn tags(&mut self, records: &Records<'_>, out: &[Diagnostic]) {
         let Some(rule) = compiled().rules.iter().find(|r| r.id == "bare-html-tag") else {
             return;
@@ -131,17 +156,28 @@ impl Chains<'_> {
         else {
             return;
         };
-        for finding in out.iter().filter(|d| d.code == rule.id) {
+        'line: for finding in out.iter().filter(|d| d.code == rule.id) {
             let Some(pos) = finding.pos else { continue };
             let line = &records.lines[records.positions().line_of(pos.start_offset as usize)];
             let text = line.text;
+            let mut start = pos.start_offset as usize - line.start;
             let mut end = pos.end_offset as usize - line.start;
             let mut round = 1;
             while let Some(tail) = text.get(end..) {
+                while let Some(prev) = text.get(..start).and_then(|s| earlier_tag(s, pattern)) {
+                    let at = SourceOffset(line.start + prev);
+                    if !self.writable.contains(&at) {
+                        continue 'line;
+                    }
+                    round += 1;
+                    self.marks.insert(at, Round(round));
+                    start = prev;
+                }
                 let Some(tag) = pattern.re.captures(tail).and_then(|c| c.name("tag")) else {
                     break;
                 };
-                let at = line.start + end + tag.start();
+                start = end + tag.start();
+                let at = line.start + start;
                 if !self.writable.contains(&SourceOffset(at)) {
                     break;
                 }

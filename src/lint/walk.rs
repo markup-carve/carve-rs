@@ -95,6 +95,12 @@ struct Place {
     children: bool,
 }
 
+enum Mode {
+    Full,
+    Writer,
+    ItemsOnly,
+}
+
 struct Visit<'t, 'a, 's> {
     arena: &'a Arena,
     source: &'s str,
@@ -119,29 +125,29 @@ impl<'t: 'a, 'a> Walk<'t, 'a> {
 
     /// Every record of `tree`.
     pub(super) fn new(tree: V<'t>, arena: &'a Arena, source: &str) -> Self {
-        Self::run(tree, arena, source, true, true)
+        Self::run(tree, arena, source, Mode::Full)
     }
 
     /// Keep the group tree cached, but release all scratch paths after one walk.
     pub(super) fn for_writer(tree: V<'t>, arena: &'a Arena, source: &str) -> Self {
-        Self::run(tree, arena, source, true, false)
+        Self::run(tree, arena, source, Mode::Writer)
     }
 
     /// Only the node-rule items of `tree`, for the alternate heading-id tree.
     pub(super) fn items(tree: V<'t>, arena: &'a Arena) -> Vec<Item<'t, 'a>> {
-        Self::run(tree, arena, "", false, true).items
+        Self::run(tree, arena, "", Mode::ItemsOnly).items
     }
 
-    fn run(tree: V<'t>, arena: &'a Arena, source: &str, full: bool, items: bool) -> Self {
+    fn run(tree: V<'t>, arena: &'a Arena, source: &str, mode: Mode) -> Self {
         let mut visit = Visit {
             arena,
             source,
-            full,
+            full: !matches!(mode, Mode::ItemsOnly),
             walk: Self::empty(),
             pending: vec![Entry {
                 value: tree,
                 path: None,
-                rules: items.then_some(Rules { parents: None }),
+                rules: (!matches!(mode, Mode::Writer)).then_some(Rules { parents: None }),
                 place: Place::default(),
             }],
             lists: Vec::new(),

@@ -160,3 +160,13 @@ fn independent_attributes_do_not_interrupt_tag_chains() {
     let source = "{k=".to_owned() + &"<b>".repeat(80) + "}\n";
     check(&source, &source.replace('<', "\\<").replace('{', "\\{"));
 }
+
+#[test]
+fn earlier_tags_can_share_the_same_closing_angle() {
+    for count in [20, 64, 256] {
+        let input = "<a ".repeat(count) + "<b>\n";
+        check(&input, &input.replace('<', "\\<"));
+    }
+    check("<z> {k=\"<a \"} <b><c>", "\\<z> {k=\"<a \"} \\<b><c>\n");
+    check("<a> {k=z{q<b><x:y>}", "\\<a> {k=z{q<b><x:y>}\n");
+}

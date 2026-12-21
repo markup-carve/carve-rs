@@ -15,8 +15,7 @@ fn mark(b: u8) -> bool {
     )
 }
 
-#[derive(Clone, Copy)]
-struct TextOffset(usize);
+use super::pairs::TextOffset;
 
 /// Escapes add backslashes but preserve the order of the possible first marks,
 /// even where reading back coalesces adjacent text nodes.
@@ -152,7 +151,7 @@ impl<'t> Places<'t> {
         self.supplied
             .iter()
             .zip(&self.written)
-            .filter_map(|(&(node, at), &offset)| Some((offset?, *rounds.get(&(id(node), at.0))?)))
+            .filter_map(|(&(node, at), &offset)| Some((offset?, *rounds.get(&(id(node), at))?)))
             .collect()
     }
 
@@ -162,7 +161,7 @@ impl<'t> Places<'t> {
             if text(node).as_bytes().get(local) != source.as_bytes().get(at.0) {
                 break;
             }
-            let place = (node, local);
+            let place = (node, TextOffset(local));
             match offsets.get(&at) {
                 Some(Round(1)) => requests.asked.push(place),
                 Some(&round) => requests.later.push(pairs::Scheduled {
@@ -263,7 +262,7 @@ fn requests<'t>(
 }
 
 impl<'t> pairs::Requests<'t> {
-    fn rounds(&self) -> crate::hash::AddrMap<(usize, usize), Round> {
+    fn rounds(&self) -> crate::hash::AddrMap<(usize, TextOffset), Round> {
         let mut rounds = crate::hash::AddrMap::default();
         for &(node, at) in &self.asked {
             rounds.insert((id(node), at), Round(1));
@@ -287,32 +286,28 @@ impl<'t> pairs::Requests<'t> {
             return;
         }
         let mut limit = Round(usize::MAX);
-        let mut offset = 0;
-        let mut opener = false;
-        for piece in source.split_inclusive(['}', '\n']) {
-            let from = piece.rfind('{').unwrap_or(piece.len());
-            let attribute = piece.get(from..).unwrap_or_default();
-            if crate::attr::parse_block(attribute, 0).is_some() {
-                let mut tags = attribute
-                    .match_indices('<')
-                    .filter_map(|(i, _)| offsets.get(&SourceOffset(offset + from + i)));
-                if let Some(&first) = tags.next()
-                    && tags.next().is_some()
-                {
-                    limit = limit.min(first);
-                }
-                opener |= attribute
-                    .match_indices('=')
-                    .any(|(i, _)| crate::pair_marks::highlight_opener(attribute, i));
+        let mut opener = None;
+        for (start, attribute) in crate::lint::data_rules::writer::attributes(source) {
+            let mut tags = attribute
+                .match_indices('<')
+                .filter_map(|(i, _)| offsets.get(&SourceOffset(start + i)));
+            if let Some(&first) = tags.next()
+                && let Some(&other) = tags.min()
+            {
+                limit = limit.min(first).min(other);
             }
-            if opener {
-                for (i, _) in piece.match_indices("=<") {
-                    if let Some(&round) = offsets.get(&SourceOffset(offset + i + 1)) {
-                        limit = limit.min(round);
-                    }
+            if opener.is_none() {
+                opener = attribute.match_indices('=').find_map(|(i, _)| {
+                    crate::pair_marks::highlight_opener(attribute, i).then_some(start + i)
+                });
+            }
+        }
+        if let Some(from) = opener {
+            for (i, _) in source.get(from..).unwrap_or_default().match_indices("=<") {
+                if let Some(&round) = offsets.get(&SourceOffset(from + i + 1)) {
+                    limit = limit.min(round);
                 }
             }
-            offset += piece.len();
         }
         self.later.retain(|item| item.round <= limit);
     }
@@ -344,10 +339,13 @@ impl<'t> pairs::Requests<'t> {
                 .iter()
                 .filter_map(|item| (item.round.0 <= limit).then_some(item.place)),
         );
-        asked.retain(|(node, at)| w.escapes_of(node).binary_search(at).is_err());
+        asked.retain(|(node, at)| w.escapes_of(node).binary_search(&at.0).is_err());
         asked.sort_unstable_by_key(|(node, at)| (id(node), *at));
         asked.dedup_by_key(|(node, at)| (id(*node), *at));
         asked
+            .into_iter()
+            .map(|(node, TextOffset(at))| (node, at))
+            .collect()
     }
 
     // A speculative batch can reach a mark that changes the readback. Bisect
