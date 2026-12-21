@@ -1,13 +1,13 @@
 //! Relating selected blocks to their source file.
 use super::{HashMap, V};
-use crate::ast::{ExtensionForm, NodeKind};
+use crate::ast::{ExtensionForm, Node, NodeKind};
 use crate::parse_paths::Slot;
 
 #[derive(Eq, Hash, PartialEq)]
 pub(super) struct Place {
     kind: NodeKind,
-    start: u64,
-    end: u64,
+    start: u32,
+    end: u32,
 }
 
 /// Index section targets in the same claimed file view as their findings.
@@ -42,7 +42,7 @@ fn visit_places(tree: V<'_>, mut visit: impl FnMut(Place, String)) {
                 visit(key, path.clone());
             }
             // Descendants of a nested include have positions in another file.
-            if matches!(node, V::Node(crate::ast::Node::Include(_))) {
+            if matches!(node, V::Node(Node::Include(_))) {
                 continue;
             }
         }
@@ -71,28 +71,41 @@ fn visit_places(tree: V<'_>, mut visit: impl FnMut(Place, String)) {
 }
 
 fn place_key(node: V<'_>) -> Option<Place> {
-    let start = node.field("/pos/startOffset").as_u64()?;
-    let end = node.field("/pos/endOffset").as_u64()?;
+    let V::Node(node) = node else { return None };
+    let pos = node.pos()?;
     // An enclosing claim can change whether a selected div is claimed again.
-    let form = node
-        .at("source")
-        .at("form")
-        .as_str()
-        .and_then(ExtensionForm::from_name);
+    let form = match node {
+        Node::BlockExtension(ext) => ext.source.as_ref().map(|source| source.form),
+        _ => None,
+    };
     let kind = match form {
         Some(ExtensionForm::Div) => NodeKind::Div,
         Some(ExtensionForm::Fence) => NodeKind::CodeBlock,
-        _ => NodeKind::from_name(node.ty().as_str()?),
+        _ => node.kind(),
     };
-    Some(Place { kind, start, end })
+    Some(Place {
+        kind,
+        start: pos.start_offset,
+        end: pos.end_offset,
+    })
 }
 
 /// The path under the include of a finding at `path` in the file's own tree, by the longest selected block around it.
-pub(super) fn path_under(paths: &HashMap<String, String>, path: &str) -> Option<String> {
+pub(super) fn path_under(
+    node: V<'_>,
+    paths: &HashMap<String, String>,
+    path: &str,
+) -> Option<String> {
     let mut end = path.len();
     while end > 0 {
         if let Some(under) = paths.get(&path[..end]) {
-            return Some(format!("{under}{}", &path[end..]));
+            // A synthetic fallback title may disappear on selection.
+            let mapped = format!("{under}{}", &path[end..]);
+            return Some(if node.lookup(&mapped).is_some() {
+                mapped
+            } else {
+                under.clone()
+            });
         }
         end = path[..end].rfind('/').unwrap_or(0);
     }

@@ -620,7 +620,7 @@ fn lint_include(
         // A finding of a section outside every selected block, such as one on the file as a whole, names the include.
         let under = match &places {
             _ if code => "/children/0".to_string(),
-            Some(places) => path_under(places, &own).unwrap_or_default(),
+            Some(places) => path_under(node, places, &own).unwrap_or_default(),
             None => own,
         };
         finding.file = Some(file.to_string());

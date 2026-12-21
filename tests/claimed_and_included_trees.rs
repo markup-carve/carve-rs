@@ -757,3 +757,18 @@ fn keep_the_document_note_number_in_a_rendered_slot() {
     assert!(report.contains("<sup>2</sup>"), "{report}");
     assert_eq!(report.matches("doc-endnotes").count(), 1, "{report}");
 }
+
+#[test]
+fn synthetic_fallback_title_diagnostics_name_the_surviving_div() {
+    let report = lint_claim(
+        "{{ a #K }}",
+        StandardExtension::Tabs,
+        Some(":::: tabs\n{#K}\n::: tab \"*bad\"\nx\n:::\n::::"),
+    );
+    let entry = report
+        .diagnostics
+        .iter()
+        .find(|e| e.code.as_str() == "unclosed-inline-emphasis")
+        .expect("emphasis");
+    assert_eq!(entry.path.as_deref(), Some("/children/0/children/0"));
+}
