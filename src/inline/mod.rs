@@ -112,6 +112,23 @@ pub(crate) fn braced_pairs(source: &str, mut visit: impl FnMut(usize, usize)) {
     });
 }
 
+/// C2-I-023, C2-I-024: whether more text appended on this line becomes
+/// part of a comment. Use the same scan for opaque atoms and escapes.
+pub(crate) fn ends_in_line_comment(source: &str) -> bool {
+    let mut at = 0;
+    let pieces: Vec<_> = source.split('\n').map(|line| {
+        let start = at;
+        let end = start + line.len();
+        at = end + 1;
+        Piece { start, end, join: Join::Line }
+    }).collect();
+    with_resolved_tokens(source, &pieces, |toks| {
+        matches!(toks.last().map(|tok| &tok.k),
+            Some(token::K::Leaf { node: Node::Comment(c), .. })
+                if c.form == crate::ast::CommentForm::Line)
+    })
+}
+
 fn with_resolved_tokens<R>(
     source: &str,
     pieces: &[Piece],

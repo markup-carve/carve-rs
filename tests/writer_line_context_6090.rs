@@ -99,3 +99,35 @@ fn an_inline_delimiter_does_not_start_a_physical_line() -> Result<(), Error> {
         &["/children/0/children/0/children/3/value"],
     )
 }
+
+#[test]
+fn the_final_line_of_a_multiline_comment_can_open_another() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"text","value":"a"},{"type":"comment","form":"line","value":"hi\n%% next"},
+            {"type":"text","value":"x"},{"type":"text","value":" y"},
+            {"type":"soft_break"},{"type":"text","value":"z"}
+        ]}
+    ]}"#;
+    check(
+        wire,
+        "a %% hi\n%% nextx y\nz\n",
+        &[
+            "/children/0/children/1/value",
+            "/children/0/children/2/value",
+            "/children/0/children/3/value",
+        ],
+    )?;
+    for last in ["word%% next", "`a %% next`", "\\%% next"] {
+        let input = wire.replace("%% next", &last.replace('\\', "\\\\"));
+        check(
+            &input,
+            &format!("a %% hi\n{last}x y\nz\n"),
+            &[
+                "/children/0/children/1/value",
+                "/children/0/children/2/value",
+            ],
+        )?;
+    }
+    Ok(())
+}

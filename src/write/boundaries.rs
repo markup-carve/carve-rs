@@ -45,10 +45,10 @@ impl Position {
         {
             return Self::Comment;
         }
-        match edge.line_start {
-            None => self,
-            Some(true) => Self::Leading,
-            Some(false) => Self::Interior,
+        match edge.transition {
+            Transition::Preserve => self,
+            Transition::Leading => Self::Leading,
+            Transition::Interior => Self::Interior,
         }
     }
 }
@@ -63,10 +63,16 @@ enum Comment {
 }
 
 #[derive(Clone, Copy)]
+enum Transition {
+    Preserve,
+    Leading,
+    Interior,
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct Boundary {
     start: Start,
-    // None means the spelling leaves the previous line-start state intact.
-    line_start: Option<bool>,
+    transition: Transition,
     has_lf: bool,
     comment: Comment,
 }
@@ -87,14 +93,14 @@ impl Boundary {
                 Start::Other
             }
         };
-        let line_start = value
-            .trim_end_matches([' ', '\t'])
-            .as_bytes()
-            .last()
-            .map(|b| *b == b'\n');
+        let transition = match value.trim_end_matches([' ', '\t']).as_bytes().last() {
+            None => Transition::Preserve,
+            Some(b'\n') => Transition::Leading,
+            Some(_) => Transition::Interior,
+        };
         Self {
             start,
-            line_start,
+            transition,
             has_lf: value.contains('\n'),
             comment: Comment::None,
         }
@@ -115,54 +121,36 @@ impl Boundaries {
                 .starts_with(grammar::LINE_COMMENT)
         {
             let mut edge = Boundary::of(part);
-            if part.contains(grammar::LINE_COMMENT) {
-                edge.comment = self.comment_at_end(n, part, previous, edge);
-            }
+            edge.comment = Self::comment_at_end(part, previous);
             self.0.insert(node::id(n), edge);
         }
     }
 
-    fn comment_at_end(
-        &self,
-        n: V<'_>,
-        part: &str,
-        previous: Option<char>,
-        edge: Boundary,
-    ) -> Comment {
-        // C2-I-024: a comment in a child spans the following siblings
-        // through the next LF. Opaque atoms have no written child edges.
-        if self.child_comment(n) {
-            return Comment::Open;
-        }
-        if edge.has_lf || !matches!(edge.start, Start::Comment) {
+    fn comment_at_end(part: &str, previous: Option<char>) -> Comment {
+        let last = part.rsplit_once('\n').map_or(part, |(_, tail)| tail);
+        if !last.contains(grammar::LINE_COMMENT) {
             return Comment::None;
         }
-        if !part.starts_with(grammar::LINE_COMMENT) {
-            return Comment::Open;
-        }
-        match previous {
-            Some(c) if crate::chars::is_flank_space(c) => Comment::Open,
-            None => Comment::AtStart,
-            _ => Comment::None,
-        }
-    }
-
-    fn child_comment(&self, n: V<'_>) -> bool {
-        let written = node::list(n, "fallback")
-            .map_or_else(|| node::written_inlines(n), |items| items.iter().collect());
-        for child in written.into_iter().rev() {
-            if let Some(edge) = self.0.get(&node::id(child)) {
-                if edge.comment == Comment::Open {
-                    return true;
-                }
-                if edge.has_lf {
-                    return false;
-                }
-            } else if node::kind(child) == NodeKind::Text && node::text(child).contains('\n') {
-                return false;
+        // A glued initial pair is literal. Scan with a nonspace prefix
+        // in that context, since a later pair can still start a comment.
+        if part.starts_with(grammar::LINE_COMMENT) && last.len() == part.len() {
+            if previous.is_some_and(crate::chars::is_flank_space) {
+                return Comment::Open;
             }
+            if crate::inline::ends_in_line_comment(&format!("x{part}")) {
+                return Comment::Open;
+            }
+            return if previous.is_none() {
+                Comment::AtStart
+            } else {
+                Comment::None
+            };
         }
-        false
+        if crate::inline::ends_in_line_comment(part) {
+            Comment::Open
+        } else {
+            Comment::None
+        }
     }
 
     pub(super) fn keys(&self) -> impl Iterator<Item = usize> + '_ {
@@ -194,7 +182,7 @@ impl Boundaries {
         if node::kind(n) == NodeKind::Text {
             let mut edge = Boundary::of(node::text(n));
             if inline::text_suffix(n) {
-                edge.line_start = Some(false);
+                edge.transition = Transition::Interior;
             }
             return position.after(edge);
         }
