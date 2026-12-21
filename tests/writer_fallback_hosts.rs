@@ -168,3 +168,23 @@ fn protect_a_typed_opener_before_a_lost_carriage_return() {
         "{report}"
     );
 }
+#[test]
+fn locate_every_text_field_lost_at_a_line_ending() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"\r\r\n\r","options":{}}"####,
+    );
+    assert!(report.contains(r####""source":"\r\n\r\n""####), "{report}");
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        2,
+        "{report}"
+    );
+    assert!(
+        report.contains(r#""path":"/children/0/children/0/value""#),
+        "{report}"
+    );
+    assert!(
+        report.contains(r#""path":"/children/0/children/2/value""#),
+        "{report}"
+    );
+}
