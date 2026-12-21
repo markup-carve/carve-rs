@@ -383,3 +383,20 @@ fn invisible_ruby_and_line_comments_preserve_changed_field_paths() -> Result<(),
     }
     Ok(())
 }
+
+#[test]
+fn line_comment_consumes_blanks_across_invisible_siblings() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"text","value":" a"},{"type":"text","value":" b "},{"type":"ruby","pairs":[]},{"type":"small_caps","children":[]},{"type":"comment","form":"line","value":"note"}]}]}"#;
+    let tree = decode_tree(wire, &TreeReadOptions::default())?;
+    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    let paths: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter_map(|d| d.path.as_deref())
+        .collect();
+    assert!(
+        paths.contains(&"/children/0/children/1/value"),
+        "{result:?}"
+    );
+    Ok(())
+}

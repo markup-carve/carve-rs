@@ -114,6 +114,11 @@ fn comment_blanks(nodes: crate::view::Arr<'_>) -> HashSet<usize> {
     let mut before_comment = false;
     for index in (0..nodes.len()).rev() {
         let Some(n) = nodes.get(index) else { continue };
+        if super::inline::empty_pair(n)
+            || (kind(n) == NodeKind::SmallCaps && super::inline::first_visible(n).is_none())
+        {
+            continue;
+        }
         if before_comment && kind(n) == NodeKind::Text && !super::inline::text_suffix(n) {
             if node::text(n).ends_with([' ', '\t']) {
                 blanks.insert(index);
