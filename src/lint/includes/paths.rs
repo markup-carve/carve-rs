@@ -9,32 +9,24 @@ pub(super) struct Place {
     end: u64,
 }
 
-/// The path of every node of the file's own tree, by its place.
-pub(super) fn file_places(text: &str, defaults: &crate::RenderOptions) -> HashMap<Place, String> {
+/// Index section targets in the same claimed file view as their findings.
+pub(super) fn file_places(tree: V<'_>) -> HashMap<Place, String> {
     let mut places = HashMap::new();
-    if let Some(tree) = crate::tree_json_value(text, defaults) {
-        let mut pending = vec![(&tree, String::new())];
-        while let Some((value, path)) = pending.pop() {
-            if let Some(key) = place_key(V::Json(value)) {
-                places.entry(key).or_insert_with(|| path.clone());
-            }
-            let Some(object) = value.as_object() else {
-                continue;
+    let mut pending = vec![(tree, String::new())];
+    while let Some((node, path)) = pending.pop() {
+        if let Some(key) = place_key(node) {
+            places.entry(key).or_insert_with(|| path.clone());
+        }
+        let (slot, body) = super::include_body(node);
+        let Some(children) = body.as_array() else {
+            continue;
+        };
+        for (index, child) in children.iter().enumerate() {
+            let child_path = match slot {
+                Some(slot) => format!("{path}/slots/{}/{index}", slot.name()),
+                None => format!("{path}/children/{index}"),
             };
-            for (slot, child) in object {
-                if slot == "pos" || slot == "attrs" {
-                    continue;
-                }
-                if child["type"].is_string() {
-                    pending.push((child, format!("{path}/{slot}")));
-                } else if let Some(items) = child.as_array() {
-                    for (index, item) in items.iter().enumerate() {
-                        if item["type"].is_string() {
-                            pending.push((item, format!("{path}/{slot}/{index}")));
-                        }
-                    }
-                }
-            }
+            pending.push((child, child_path));
         }
     }
     places
@@ -62,7 +54,7 @@ pub(super) fn section_paths(
 fn place_key(node: V<'_>) -> Option<Place> {
     let start = node.field("/pos/startOffset").as_u64()?;
     let end = node.field("/pos/endOffset").as_u64()?;
-    // Section selection compares the claimed expansion with the core file.
+    // An enclosing claim can change whether a selected div is claimed again.
     let form = node
         .at("source")
         .at("form")

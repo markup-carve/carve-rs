@@ -660,33 +660,12 @@ pub(crate) fn tree_value_in_context(
     Some(tree_value(&doc))
 }
 
-/// The value of [`tree_json`], without the text round trip.
+/// The value of [`tree_json`] used to check the typed lint view.
+#[cfg(test)]
 pub(crate) fn tree_json_value(input: &str, opts: &RenderOptions) -> Option<serde_json::Value> {
-    tree_value_and_diagnostics(input, opts, opts, true).0
-}
-
-/// The value of [`tree_json`] under `tree_opts` and the [`parse_diagnostics`]
-/// under `opts`, from one parse when `same` says both parse alike.
-pub(crate) fn tree_value_and_diagnostics(
-    input: &str,
-    tree_opts: &RenderOptions,
-    opts: &RenderOptions,
-    same: bool,
-) -> (Option<serde_json::Value>, Vec<diagnostic::Diagnostic>) {
     let arena = Arena::for_input(input);
-    let mut diagnostics = Vec::new();
-    let prepared = prepare(input, tree_opts, &arena, &mut diagnostics);
-    let value = prepared.ok().map(|(doc, _, files)| {
-        if files.is_none() && tree_opts.includes.is_none() {
-            tree_value(&doc)
-        } else {
-            stamped_value(&doc)
-        }
-    });
-    if !same {
-        diagnostics = parse_diagnostics(input, opts);
-    }
-    (value, diagnostics)
+    let (doc, _, _) = prepare(input, opts, &arena, &mut Vec::new()).ok()?;
+    Some(tree_value(&doc))
 }
 
 pub(crate) use parse_paths::duplicate_definitions;

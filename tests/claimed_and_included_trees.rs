@@ -651,3 +651,18 @@ fn lint_only_selected_table_fields_at_their_file_offsets() {
         }
     }
 }
+
+#[test]
+fn section_inside_a_claim_keeps_the_selected_paragraph_path() {
+    let report = lint_claim(
+        "{{ a #K }}",
+        StandardExtension::Details,
+        Some("::: details\n= K\n\na{x}\n:::"),
+    );
+    let entry = report
+        .diagnostics
+        .iter()
+        .find(|e| e.code.as_str() == "unattached-inline-attribute")
+        .expect("hint");
+    assert_eq!(entry.path.as_deref(), Some("/children/0/children/1"));
+}

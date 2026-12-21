@@ -4,6 +4,7 @@ use super::{Context, Diagnostic, V, included_options, lint_core};
 #[derive(Clone, Eq, PartialEq, Hash)]
 pub(super) enum Payload {
     Document,
+    Section,
     Literal,
     Table(crate::include::Projection),
 }
@@ -54,7 +55,7 @@ impl Context<'_> {
                         }
                         return findings;
                     }
-                    Payload::Document => {}
+                    Payload::Document | Payload::Section => {}
                 }
                 crate::with_lint_tree_keeping(
                     slice,
@@ -64,6 +65,12 @@ impl Context<'_> {
                     None,
                     &self.options.extensions,
                     |tree, arena| {
+                        if matches!(payload, Payload::Section)
+                            && let Some(view) = tree
+                        {
+                            self.places
+                                .insert(file.to_owned(), super::file_places(view));
+                        }
                         let child_options = included_options(self.options, start, tree);
                         lint_core(slice, &child_options, tree, arena)
                     },

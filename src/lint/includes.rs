@@ -26,15 +26,6 @@ struct Context<'a> {
     defaults: crate::RenderOptions,
 }
 
-impl Context<'_> {
-    /// The path of every node of the file's own tree, built once per file.
-    fn places(&mut self, file: &str, text: &str) -> &HashMap<paths::Place, String> {
-        self.places
-            .entry(file.to_string())
-            .or_insert_with(|| file_places(text, &self.defaults))
-    }
-}
-
 /// The include findings of one expanded tree, before the entry findings dedupe them.
 pub(super) struct Scanned {
     findings: Vec<Diagnostic>,
@@ -598,12 +589,12 @@ fn lint_include(
         return;
     };
     let (slice, start, line_shift, selected) = selected_source(node, text);
-    let places = selected.map(|_| section_paths(node, context.places(file, text)));
-    let payload = Payload::of(node);
-    let code = !matches!(payload, Payload::Document);
+    let payload = if selected.is_some() { Payload::Section } else { Payload::of(node) };
+    let code = matches!(payload, Payload::Literal | Payload::Table(_));
     // Tables select whole-file records and can retain a header outside the slice.
     let whole = matches!(payload, Payload::Table(_));
     let findings = context.findings(file, slice, start, payload);
+    let places = selected.and_then(|_| context.places.get(file)).map(|map| section_paths(node, map));
     let (start, line_shift) = if whole { (0, 0) } else { (start, line_shift) };
     for mut finding in findings {
         let Some(mut pos) = finding.pos else { continue };
