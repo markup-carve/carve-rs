@@ -178,3 +178,32 @@ fn keep_cell_padding_when_a_literal_attribute_swallows_quotes() {
         check(&expected, &expected, &[]);
     }
 }
+
+#[test]
+fn keep_a_language_loss_on_text_joined_to_flattened_content() -> Result<(), carve::api::Error> {
+    use carve::api::{TreeReadOptions, WriteOptions, decode_tree};
+    let tree = decode_tree(
+        r#"{"type":"document","astVersion":"3.0","children":[
+          {"type":"paragraph","children":[
+            {"type":"text","value":"été","lang":"fr"},
+            {"type":"small_caps","children":[{"type":"text","value":"x"},{"type":"code","value":"y"}]}
+          ]}
+        ]}"#,
+        &TreeReadOptions::default(),
+    )?;
+    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    assert_eq!(result.source, "étéx`y`\n");
+    let paths: Vec<_> = result
+        .diagnostics
+        .iter()
+        .map(|d| d.path.as_deref())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            Some("/children/0/children/0"),
+            Some("/children/0/children/1")
+        ]
+    );
+    Ok(())
+}
