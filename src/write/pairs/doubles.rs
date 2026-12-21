@@ -177,16 +177,18 @@ mod tests {
     }
 
     #[test]
-    fn doubled_intervals_follow_staggered_chains() {
+    fn doubled_intervals_follow_staggered_chains() -> Result<(), &'static str> {
         let mut text = String::new();
         for n in 1..=64 {
             text.push_str(&"~~a ".repeat(n));
             text.push_str("end~~. ");
         }
-        let Some(rule) = PairRule::ALL.into_iter().find(|r| r.mark() == "~~") else {
-            panic!("missing loose tilde pair");
-        };
+        let rule = PairRule::ALL
+            .into_iter()
+            .find(|r| r.mark() == "~~")
+            .ok_or("missing loose tilde pair")?;
         compare(text, rule);
+        Ok(())
     }
 
     #[test]
