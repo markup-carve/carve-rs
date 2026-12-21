@@ -18,7 +18,7 @@ mod counter;
 mod extension;
 mod facts;
 pub(crate) mod format_fields;
-pub(crate) use facts::locate_wraps;
+pub(crate) use facts::{joined_text_ranges, locate_wraps};
 mod code_loss_alignment;
 mod flatten;
 mod inline;

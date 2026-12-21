@@ -30,3 +30,26 @@ fn nul_does_not_move_continuation_offsets() {
         "{report}"
     );
 }
+
+#[test]
+fn tag_on_the_original_line_uses_the_row() {
+    let report = carve::api::json::call(r##"{"call":"lint","source":"|<x>|\n+x|"}"##);
+    assert!(report.contains(r#"bare-html-tag"#), "{report}");
+    assert!(
+        report.contains(r#""path":"/children/0/children/0/children/0""#),
+        "{report}"
+    );
+}
+
+#[test]
+fn literal_pair_on_the_original_line_uses_the_cell_paragraph() {
+    let report = carve::api::json::call(r##"{"call":"lint","source":"|**x**|\n+x|"}"##);
+    assert!(
+        report.contains(r#"markdown-strong-double-star"#),
+        "{report}"
+    );
+    assert!(
+        report.contains(r#""path":"/children/0/children/0/children/0/children/0/children/0""#),
+        "{report}"
+    );
+}

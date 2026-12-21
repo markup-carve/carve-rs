@@ -812,6 +812,7 @@ pub(crate) struct TableEntry {
     pub(crate) end: usize,
     lines: usize,
     wraps: Vec<Wrap>,
+    pub(crate) fragments: Vec<(usize, usize)>,
 }
 
 /// The row and cell entries of the table node that spans `start..end`, read off the scanned table
@@ -861,6 +862,7 @@ pub(crate) fn table_entries(
                     end: row.end,
                     lines,
                     wraps: Vec::new(),
+                    fragments: Vec::new(),
                 });
             }
             let cells = node
@@ -871,8 +873,12 @@ pub(crate) fn table_entries(
                 let Some(origin) = row.cells.get(column) else {
                     continue;
                 };
-                if let Some((start, end, wraps)) =
-                    cell_entry(source, origin, rows, row_index - 1, cell)
+                if let Some(CellEntry {
+                    start,
+                    end,
+                    wraps,
+                    fragments,
+                }) = cell_entry(source, origin, rows, row_index - 1, cell)
                 {
                     out.push(TableEntry {
                         group: group_index,
@@ -882,6 +888,7 @@ pub(crate) fn table_entries(
                         end,
                         lines: 0,
                         wraps,
+                        fragments,
                     });
                 }
             }
@@ -922,6 +929,13 @@ fn cell_fragments(
     kept
 }
 
+struct CellEntry {
+    start: usize,
+    end: usize,
+    wraps: Vec<Wrap>,
+    fragments: Vec<(usize, usize)>,
+}
+
 /// The range and wraps of a joined cell's entry; `None` for a cell with no wrap.
 fn cell_entry(
     source: &str,
@@ -929,7 +943,7 @@ fn cell_entry(
     rows: &[Row],
     home: usize,
     node: V<'_>,
-) -> Option<(usize, usize, Vec<Wrap>)> {
+) -> Option<CellEntry> {
     if !origin.joined {
         return None;
     }
@@ -983,7 +997,12 @@ fn cell_entry(
     let cell_end = source[last..line_end(source, last)]
         .find('|')
         .map_or(last, |n| last + n);
-    Some((origin.start, cell_end.max(origin.end), wraps))
+    Some(CellEntry {
+        start: origin.start,
+        end: cell_end.max(origin.end),
+        wraps,
+        fragments: ranges,
+    })
 }
 
 /// The kind (0 head, 1 body, 2 foot) and row count of each group of a table node.

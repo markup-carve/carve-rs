@@ -1,5 +1,6 @@
 //! Source records for table cells whose fragments omit public positions.
 use super::{LazyPath, Range, Ranges, walk};
+use crate::api::layout::TableEntry;
 use crate::view::V;
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -20,7 +21,7 @@ pub(super) fn joined_rows<'t>(
     }
     // Only a block of a table the layout walk reaches has a span.
     let scanned = crate::api::layout::ScannedTables::new(source);
-    let mut spans: HashMap<usize, HashMap<SpanKey, (usize, usize)>> = HashMap::new();
+    let mut spans: HashMap<usize, HashMap<SpanKey, TableEntry>> = HashMap::new();
     for &(table, ..) in &rows {
         spans
             .entry(table)
@@ -47,6 +48,7 @@ pub(super) fn joined_rows<'t>(
         let place = Place {
             path: format!("{group_path}/children/{row_at}"),
             key: (group, row_at),
+            source,
             spans: table_spans,
             line_of: &line_of,
         };
@@ -62,7 +64,8 @@ struct Place<'p, L: Fn(usize) -> usize> {
     path: String,
     /// The indexes of the row's group and of the row in it.
     key: (usize, usize),
-    spans: &'p HashMap<SpanKey, (usize, usize)>,
+    source: &'p str,
+    spans: &'p HashMap<SpanKey, TableEntry>,
     line_of: &'p L,
 }
 
@@ -73,15 +76,10 @@ fn layout_spans(
     scanned: &crate::api::layout::ScannedTables,
     table: V<'_>,
     range: &Range<'_>,
-) -> HashMap<SpanKey, (usize, usize)> {
+) -> HashMap<SpanKey, TableEntry> {
     crate::api::layout::table_entries(source, scanned, table, range.start, range.end)
         .into_iter()
-        .map(|entry| {
-            (
-                (entry.group, entry.row, entry.column),
-                (entry.start, entry.end),
-            )
-        })
+        .map(|entry| ((entry.group, entry.row, entry.column), entry))
         .collect()
 }
 
@@ -208,12 +206,12 @@ impl JoinIndex {
             return self.holder_of.get(&u32::try_from(*range).ok()?).copied();
         }
         let holder = self.unranged.get(&(parent, at)).copied();
-        if let Some(&span) = place.spans.get(&(place.key.0, place.key.1, None)) {
+        if let Some(span) = place.spans.get(&(place.key.0, place.key.1, None)) {
             let made = self.place(
                 positions,
                 place.path.clone(),
                 "table_row",
-                span,
+                (span.start, span.end),
                 (parent, at),
                 place.line_of,
             )?;
@@ -241,7 +239,7 @@ impl JoinIndex {
             .flat_map(crate::view::Arr::iter)
             .enumerate()
         {
-            let (None, Some(&span), Ok(at)) = (
+            let (None, Some(span), Ok(at)) = (
                 cell.pos(),
                 place.spans.get(&(place.key.0, place.key.1, Some(column))),
                 u32::try_from(column),
@@ -255,7 +253,7 @@ impl JoinIndex {
                 positions,
                 path,
                 "table_cell",
-                span,
+                (span.start, span.end),
                 (holder, column),
                 place.line_of,
             ) else {
@@ -264,7 +262,7 @@ impl JoinIndex {
             joined.push(cell);
             if let Some(parent) = cell_holder {
                 positions.holders[parent as usize].range = Some(made);
-                self.place_paragraph(positions, place, parent, cell, joined);
+                self.place_paragraph(positions, place, parent, cell, &span.fragments, joined);
             }
         }
     }
@@ -277,6 +275,7 @@ impl JoinIndex {
         place: &Place<'_, L>,
         parent: u32,
         cell: V<'t>,
+        fragments: &[(usize, usize)],
         joined: &mut Vec<V<'t>>,
     ) {
         let Some(&holder) = self.unranged.get(&(parent, 0)) else {
@@ -301,6 +300,29 @@ impl JoinIndex {
         {
             positions.holders[holder as usize].range = Some(made);
             joined.push(paragraph);
+            let ranges = crate::write::joined_text_ranges(place.source, fragments, paragraph);
+            for (index, start, end) in ranges {
+                let Ok(child) = u32::try_from(index) else {
+                    continue;
+                };
+                let path = format!(
+                    "{}/children/{index}",
+                    positions.all[made as usize].path.as_str()
+                );
+                if self
+                    .place(
+                        positions,
+                        path,
+                        "text",
+                        (start, end),
+                        (holder, child),
+                        place.line_of,
+                    )
+                    .is_some()
+                {
+                    joined.push(paragraph.at("children").item(index));
+                }
+            }
         }
     }
 

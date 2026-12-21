@@ -119,19 +119,21 @@ impl<'a> Records<'a> {
             {
                 *slot = true;
             }
-            // A joined row has no pos, so it is the leaf of no line.
-            if range.joined
+            // The authored row remains a line leaf even where a later
+            // fragment made its public position discontinuous.
+            if (range.joined && range.kind != "table_row")
                 || !line_leaf(range.kind)
                 || (range.kind == "comment" && !range.form_block)
             {
                 continue;
             }
             let first = range.start_line.saturating_sub(1);
-            for place in leaves
-                .get_mut(first..range.end_line.min(count))
-                .into_iter()
-                .flatten()
-            {
+            let end = if range.joined {
+                first + 1
+            } else {
+                range.end_line
+            };
+            for place in leaves.get_mut(first..end.min(count)).into_iter().flatten() {
                 if place
                     .is_none_or(|known| self.ranges[known as usize].path.len() <= range.path.len())
                 {
