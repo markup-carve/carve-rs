@@ -275,3 +275,23 @@ fn reserve_tab_only_for_a_named_group_that_can_claim_it() {
         );
     }
 }
+
+#[test]
+fn nested_tab_promotion_keeps_the_claim_source_and_its_wrapper() {
+    use carve::api::StandardExtension;
+    let mut host = Carve::new();
+    for ext in [StandardExtension::Tabs, StandardExtension::Details] {
+        host.enable_standard(ext, false).expect("enable");
+    }
+    let report = host
+        .format_with_diagnostics(
+            ":::: details\n{.tab}\n::: \"One\"\nx\n:::\n::::",
+            &FormatOptions::default(),
+        )
+        .expect("format");
+    assert_eq!(
+        report.source,
+        ":::: details\n::: tab \"One\"\nx\n:::\n::::\n"
+    );
+    assert!(report.diagnostics.is_empty());
+}
