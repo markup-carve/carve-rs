@@ -108,6 +108,7 @@ pub(crate) fn check_loss_codes(codes: &[DiagnosticCode]) -> Result<(), Error> {
 #[allow(clippy::struct_excessive_bools)] // independent call options
 pub(crate) struct CallOptions {
     pub writer_target: WriterTarget,
+    pub export_limit: Option<usize>,
     pub options: RenderOptions,
     pub lint: LintOptions,
     pub write: WriteOptions,
@@ -202,6 +203,9 @@ fn from_json_in(
         }
         set_named_option(&mut out, call, call_stages, name, v)?;
     }
+    out.export_limit = map
+        .contains_key("maxLosses")
+        .then_some(out.options.max_losses);
     out.lint.includes.clone_from(&out.options.includes);
     out.lint.heading_ids = out.options.heading_ids;
     let selected = out

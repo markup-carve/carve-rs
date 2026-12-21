@@ -45,18 +45,6 @@ impl PreservationTarget {
     }
 }
 
-pub(crate) fn checked_export_options(
-    target: PreservationTarget,
-    render: &RenderOptions,
-    assess_only: bool,
-) -> Result<crate::export::ExportOptions, Error> {
-    let mut export = crate::export::ExportOptions::from_render(render);
-    if !assess_only && target != PreservationTarget::Html {
-        crate::export::check_write_options(target.name().parse()?, &mut export)?;
-    }
-    Ok(export)
-}
-
 pub(crate) enum ExportTargetOptions {
     Html,
     Markdown(crate::export::MarkdownExportOptions),

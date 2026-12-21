@@ -196,14 +196,7 @@ fn table_preservation_call(
     opts: &CallOptions,
 ) -> Result<Value, Error> {
     let (target, mut options) = table_preservation_options(req)?;
-    let mut export = super::table_preservation::checked_export_options(
-        target,
-        &opts.options,
-        name == "assessTablePreservation",
-    )?;
-    if req.pointer("/options/maxLosses").is_some() {
-        export.max_losses = opts.options.max_losses;
-    }
+    let export = opts.export_options(target, name == "assessTablePreservation")?;
     let export_target = super::table_preservation::ExportTargetOptions::from_flat(target, &export);
     let parse = opts.options.parse_options();
     options.parse = Some(&parse);
@@ -381,10 +374,7 @@ fn write_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, Er
             .into(),
         WriterTarget::Carve => write_source(host, &tree, opts, plain)?,
         WriterTarget::Output(target) => {
-            let mut export = crate::export::ExportOptions::from_render(&opts.options);
-            if req.pointer("/options/maxLosses").is_some() {
-                export.max_losses = opts.options.max_losses;
-            }
+            let export = opts.export_options(target, false)?;
             host.write_export_flat(target.name(), &tree, &export)?
         }
     };

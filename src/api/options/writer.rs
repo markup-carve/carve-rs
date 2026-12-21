@@ -66,6 +66,21 @@ impl WriterTarget {
 }
 
 impl super::CallOptions {
+    pub(crate) fn export_options(
+        &self,
+        target: PreservationTarget,
+        assess_only: bool,
+    ) -> Result<crate::export::ExportOptions, Error> {
+        let mut export = crate::export::ExportOptions::from_render(&self.options);
+        if !assess_only && target != PreservationTarget::Html {
+            crate::export::check_write_options(target.name().parse()?, &mut export)?;
+        }
+        if let Some(limit) = self.export_limit {
+            export.max_losses = limit;
+        }
+        Ok(export)
+    }
+
     pub(super) fn check_export_renderers(&self, supplied: bool) -> Result<(), Error> {
         // C2-X-075 supplies export quote glyphs. HTML callbacks do not run on exports.
         if supplied && !matches!(self.renderers.as_slice(), [name] if name == "carve.smartQuotes") {
