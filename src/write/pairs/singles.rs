@@ -75,7 +75,8 @@ impl<'t> SingleRun<'t> {
         let masked = self.masked();
         let mut events = BTreeMap::<Round, Vec<(usize, Interval)>>::new();
         let mut places = Vec::new();
-        for (at, _) in self.source.match_indices(self.rule.mark()) {
+        let marks = self.source.match_indices(self.rule.mark());
+        for (at, _) in marks.skip_while(|&(at, _)| at < self.shift) {
             let Some(ready) = self.ready(at, rounds) else {
                 continue;
             };
