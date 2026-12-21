@@ -210,7 +210,7 @@ impl Carve {
 
     /// The claims of the host's matchers on a tree of the top file in `arena`;
     /// true in the second place when a claim changed the tree.
-    pub(super) fn claim_arena<'a>(
+    pub(crate) fn claim_arena<'a>(
         &self,
         doc: &mut crate::ast::Document<'a>,
         arena: &'a crate::Arena,

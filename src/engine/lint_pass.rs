@@ -93,7 +93,7 @@ pub(crate) fn with_lint_tree<R>(
     same: bool,
     f: impl for<'t> FnOnce(Option<view::V<'t>>, &'t Arena) -> R,
 ) -> (R, Vec<diagnostic::Diagnostic>) {
-    with_lint_tree_keeping(input, tree_opts, opts, same, None, f)
+    with_lint_tree_keeping(input, tree_opts, opts, same, None, &[], f)
 }
 
 /// [`with_lint_tree`] that leaves the pass of the returned diagnostics in `keep`.
@@ -103,6 +103,7 @@ pub(crate) fn with_lint_tree_keeping<R>(
     opts: &RenderOptions,
     same: bool,
     mut keep: Option<Keep<'_>>,
+    extensions: &[crate::api::LintExtension],
     f: impl for<'t> FnOnce(Option<view::V<'t>>, &'t Arena) -> R,
 ) -> (R, Vec<diagnostic::Diagnostic>) {
     let arena = Arena::for_input(input);
@@ -110,6 +111,17 @@ pub(crate) fn with_lint_tree_keeping<R>(
     let prepared = prepare(input, tree_opts, &arena, &mut diagnostics);
     let result = match prepared {
         Ok((mut doc, _, files)) => {
+            if !extensions.is_empty() {
+                let mut host = crate::api::Carve::new();
+                for ext in extensions {
+                    if let crate::api::LintExtension::Standard(name) = ext {
+                        let _ = host.enable_standard(*name, false);
+                    }
+                }
+                if let Ok((_, true)) = host.claim_arena(&mut doc, &arena, input) {
+                    let _ = crate::resolve_tree_unflattened(&mut doc, opts, &arena);
+                }
+            }
             if same && let Some(keep) = keep.as_mut() {
                 keep.store(input, &mut doc, files.as_ref(), &diagnostics);
             }

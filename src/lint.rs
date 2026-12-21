@@ -214,6 +214,7 @@ pub(crate) fn lint_keeping(
         } else {
             crate::Keep::of_slot(&mut kept, expanded)
         },
+        &opts.extensions,
         |tree, arena| {
             // The entry's declaration controls notices in the entry source.
             let opts = if !opts.upgrade && tree.is_some_and(declares_below_0_2) {
