@@ -16,6 +16,14 @@ pub(in crate::write) fn invisible_text(node: V<'_>) -> bool {
     kind(node) == NodeKind::Text && text(node).is_empty() && !text_suffix(node)
 }
 
+pub(in crate::write) fn empty_pair(node: V<'_>) -> bool {
+    let name = kind(node);
+    (matches!(name, NodeKind::Strong | NodeKind::Emphasis)
+        || super::grammar::delimiter(name).is_some())
+        && children(node).is_empty()
+        && !text_suffix(node)
+}
+
 /// C2-A-175: small caps contribute their children without delimiters.
 /// An empty wrapper leaves its neighbor at the edge.
 fn edge(nodes: Arr<'_>, side: Side) -> Option<V<'_>> {
@@ -25,7 +33,7 @@ fn edge(nodes: Arr<'_>, side: Side) -> Option<V<'_>> {
             Side::End => nodes.len() - 1 - index,
         };
         let node = nodes.get(at)?;
-        if invisible_text(node) {
+        if invisible_text(node) || empty_pair(node) {
             continue;
         }
         if kind(node) != NodeKind::SmallCaps {

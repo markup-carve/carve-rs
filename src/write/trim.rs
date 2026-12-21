@@ -220,6 +220,11 @@ fn line_end_text<J: JsonTree>(items: &[J], i: usize, line_end: bool) -> Option<u
         .get(i + 1)
         .map_or(line_end, |next| kind(next) == "soft_break");
     let value = item.field("value").and_then(J::string)?;
+    trimmed_length(value, ends)
+}
+
+/// C2-W-151 removes a text node only when trimming shortens it to zero.
+pub(super) fn trimmed_length(value: &str, ends: bool) -> Option<usize> {
     let kept = value.trim_end_matches([' ', '\t']).len();
     (ends && kept < value.len()).then_some(kept)
 }

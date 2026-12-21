@@ -19,7 +19,7 @@ use crate::ast::NodeKind;
 use crate::shared_value::Value as Imp;
 use crate::view::V;
 use crate::write::node::kind;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Writes the tree `doc` (its JSON value, read and checked).
 #[must_use]
@@ -47,6 +47,16 @@ pub(super) fn joined_value_losses(
     if fields.is_empty() {
         return Vec::new();
     }
+    let openers: HashMap<_, _> = settings
+        .layout
+        .iter()
+        .flatten()
+        .filter_map(|e| {
+            e.facts
+                .hard_break_opener
+                .map(|bare| (e.path.as_str(), bare))
+        })
+        .collect();
     let mut additional = Vec::new();
     for parent in joined.kept.keys() {
         let Some(nodes) = node::pointer(doc, parent).and_then(V::as_array) else {
@@ -56,7 +66,7 @@ pub(super) fn joined_value_losses(
         // nonblank survives, blanks in later pieces are interior or C2-W-151
         // line-end blanks. A newline still changes its own supplied value.
         let mut leading = line_holder(doc, parent);
-        let form = std::cell::LazyCell::new(|| break_form(doc, parent, settings));
+        let form = std::cell::LazyCell::new(|| break_form(doc, parent, &openers));
         for (index, piece) in nodes.iter().enumerate() {
             if kind(piece) != NodeKind::Text {
                 leading = starts_line_after(piece, leading);
@@ -67,8 +77,11 @@ pub(super) fn joined_value_losses(
             let value = node::text(piece);
             let lost_prefix = leading && value.starts_with([' ', '\t']);
             leading = text_line_start(value, leading);
+            if !later {
+                continue;
+            }
             let lost_break = value.contains('\n') || loses_cr(doc, parent, index + 1, value, &form);
-            if !later || !(lost_prefix || lost_break) {
+            if !(lost_prefix || lost_break) {
                 continue;
             }
             let field = format!("{path}/value");
@@ -97,6 +110,7 @@ fn starts_line_after(piece: V<'_>, leading: bool) -> bool {
         NodeKind::Text => {
             text_line_start(node::text(piece), leading) && !super::inline::text_suffix(piece)
         }
+        _ if super::inline::empty_pair(piece) => leading,
         _ => node::is_break(Some(piece)),
     }
 }
@@ -128,7 +142,7 @@ fn bare_break(parent: V<'_>, at: usize, form: BreakForm) -> bool {
 
 fn trimmed_blank(node: V<'_>) -> bool {
     kind(node) == NodeKind::Text
-        && node::text(node).trim_matches([' ', '\t']).is_empty()
+        && trim::trimmed_length(node::text(node), true) == Some(0)
         && ["attrs", "data", "lang", "dir", "metadata"]
             .iter()
             .all(|key| !node::has(node, key))
@@ -162,7 +176,7 @@ enum BreakForm {
     Escaped,
 }
 
-fn break_form(doc: V<'_>, parent: &str, settings: &Settings) -> BreakForm {
+fn break_form(doc: V<'_>, parent: &str, openers: &HashMap<&str, bool>) -> BreakForm {
     let mut path = parent.strip_suffix("/children").unwrap_or(parent);
     while let Some(node) = node::pointer(doc, path) {
         match kind(node) {
@@ -172,13 +186,7 @@ fn break_form(doc: V<'_>, parent: &str, settings: &Settings) -> BreakForm {
                 if node::classes(node).last() == Some(&super::blocks::HARD_BREAKS_CLASS)
                     && !node::has(node, "title")
                     && !node::has(node, "groupLabel")
-                    && settings
-                        .layout
-                        .iter()
-                        .flatten()
-                        .find(|e| e.path == path)
-                        .and_then(|e| e.facts.hard_break_opener)
-                        .unwrap_or(true) =>
+                    && openers.get(path).copied().unwrap_or(true) =>
             {
                 return BreakForm::Bare;
             }
@@ -218,6 +226,7 @@ fn followed_by_lf(doc: V<'_>, owner: &str, at: usize, mut adjacent: bool, form: 
                 }
                 adjacent &= following.is_empty();
             }
+            _ if super::inline::empty_pair(next) => {}
             _ => return false,
         }
     }
@@ -233,21 +242,36 @@ fn wrapper_starts_with_lf(wrapper: V<'_>, adjacent: bool) -> Option<bool> {
     if !adjacent {
         return Some(false);
     }
-    let first = super::inline::first_visible(wrapper)?;
-    if trimmed_blank(first)
-        && children(wrapper)
-            .iter()
-            .find(|n| !trimmed_blank(*n))
-            .is_some_and(|next| kind(next) == NodeKind::SoftBreak)
-    {
-        return Some(true);
-    }
+    let first = first_written(wrapper)?;
     // A new inline list always escapes its initial hard break.
     Some(match kind(first) {
         NodeKind::SoftBreak => true,
         NodeKind::Text => node::text(first).starts_with('\n'),
         _ => false,
     })
+}
+
+fn first_written(wrapper: V<'_>) -> Option<V<'_>> {
+    let list = children(wrapper);
+    for (index, child) in list.iter().enumerate() {
+        if super::inline::invisible_text(child) || super::inline::empty_pair(child) {
+            continue;
+        }
+        if kind(child) == NodeKind::SmallCaps {
+            if let Some(first) = first_written(child) {
+                return Some(first);
+            }
+            continue;
+        }
+        if trimmed_blank(child)
+            && let Some(next) = list.from(index + 1).iter().find(|n| !trimmed_blank(*n))
+            && kind(next) == NodeKind::SoftBreak
+        {
+            return Some(next);
+        }
+        return Some(child);
+    }
+    None
 }
 
 fn after_wrapper(doc: V<'_>, owner: &str, form: BreakForm) -> bool {
