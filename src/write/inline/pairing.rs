@@ -149,4 +149,3 @@ fn mark_inside_text_pairs(before: char, after: char, mark: char) -> bool {
         || (grammar::can_open(Some(before), Some(after)) && after != mark)
         || (after == ch::RBRACE && !crate::chars::is_flank_space(before))
 }
-
