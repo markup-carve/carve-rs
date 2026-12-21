@@ -66,3 +66,17 @@ fn formatter_does_not_promote_a_class_to_a_claimed_name() {
         "{output}"
     );
 }
+
+#[test]
+fn bracketed_extension_content_stays_inline() {
+    let output =
+        call(r##"{"call":"format","source":":term[ ]","options":{"extensions":["carve.term"]}}"##);
+    assert!(output.contains(r##""source":":term[ ]\n""##), "{output}");
+}
+
+#[test]
+fn quote_marker_in_an_extension_stays_inline() {
+    let output =
+        call(r##"{"call":"format","source":":term[>]","options":{"extensions":["carve.term"]}}"##);
+    assert!(output.contains(r##""source":":term[>]\n""##), "{output}");
+}

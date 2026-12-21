@@ -264,18 +264,21 @@ fn core_inline(w: &Writer<'_>, node: V<'_>) -> Option<Value> {
         .get("source")
         .filter(|x| s(x, "form") == Some("inline"))?;
     let body = s(source, "body").unwrap_or("");
-    // No block source form has a text without a final line feed, so the keys of the two do not meet.
-    let content = w.core_sources.read(body, || {
-        let parsed = super::parse_in_scope(body, &w.scope().of_text(body))?;
-        match json_kids(&parsed) {
-            [p] if kind(p) == NodeKind::Paragraph => Some(Value::Array(json_kids(p).to_vec())),
-            [] => Some(Value::Array(Vec::new())),
-            _ => None,
-        }
+    // C2-X-023: read the bracketed inline, not a document made from its body.
+    let name = s(source, "name")?;
+    let spelling = format!(":{name}[{body}]");
+    let content = w.core_sources.read(&spelling, || {
+        let parsed = super::parse_in_scope(&spelling, &w.scope().of_text(body))?;
+        let [paragraph] = json_kids(&parsed) else { return None };
+        let [inline] = json_kids(paragraph) else { return None };
+        (kind(paragraph) == NodeKind::Paragraph
+            && kind(inline) == NodeKind::InlineExtension
+            && s(inline, "name") == Some(name))
+            .then(|| inline.get("children").cloned())?
     })?;
     let mut core = serde_json::Map::new();
     core.insert("type".into(), "inline_extension".into());
-    core.insert("name".into(), s(source, "name")?.into());
+    core.insert("name".into(), name.into());
     if let Some(attrs) = attrs(node) {
         core.insert("attrs".into(), attrs.to_value());
     }
