@@ -157,7 +157,11 @@ impl<'t> StageB<'_, 't, '_> {
         }
         // A form rejected by the bare comparison is not a request for the
         // bulk candidate to try the same form again.
-        bare.forms.clear();
+        if self.w.authored.is_some() && bare.constructs.is_empty()
+            && bare.forms.iter().any(|pair| children(*pair).iter().any(|n| kind(n) == NodeKind::Text && text(n).contains(ch::LBRACE)))
+        {
+            bare.forms.clear();
+        }
         unformed.restore(self.w, losses, self.group);
         self.write();
         Some(bare)
@@ -212,10 +216,9 @@ impl<'t> StageB<'_, 't, '_> {
             && self.w.lines.first().is_some_and(|line| {
                 line.starts_with('\u{feff}')
                     || (crate::block::shapes::frontmatter_closer(line)
-                        && self
-                            .group
-                            .first()
-                            .is_some_and(|node| kind(node) == NodeKind::Paragraph))
+                        && self.group.first().is_some_and(|node| {
+                            kind(node) == NodeKind::Paragraph && children(node).first().is_some_and(|first| kind(first) == NodeKind::SmartPunctuation)
+                        }))
             })
         {
             self.w.blank_first = true;
