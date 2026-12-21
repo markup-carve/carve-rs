@@ -61,7 +61,8 @@ pub(super) fn joined_value_losses(doc: V<'_>, joined: &Coalesced, losses: &[Entr
                 || leading && value.trim_matches([' ', '\t']).is_empty(),
                 |(_, suffix)| suffix.trim_matches([' ', '\t']).is_empty(),
             );
-            let lost_break = value.contains('\n') || consumed_cr(value, nodes.get(index + 1));
+            let lost_break = value.contains('\n')
+                || (value.ends_with('\r') && followed_by_lf(doc, parent, index + 1));
             if !later || !(lost_prefix || lost_break) {
                 continue;
             }
@@ -76,11 +77,24 @@ pub(super) fn joined_value_losses(doc: V<'_>, joined: &Coalesced, losses: &[Entr
     additional
 }
 
-// A CR just before the line feed is consumed by line-ending normalization.
-// A CR followed by more text remains part of its supplied value.
-fn consumed_cr(value: &str, next: Option<V<'_>>) -> bool {
-    value.ends_with('\r')
-        && next.is_none_or(|n| node::is_break(Some(n)) || node::text(n).starts_with('\n'))
+// Empty text writes no byte. A hard break and an enclosing inline
+// delimiter write a non-LF byte first and preserve the preceding CR.
+fn followed_by_lf(doc: V<'_>, parent: &str, mut at: usize) -> bool {
+    let Some(nodes) = node::pointer(doc, parent).and_then(V::as_array) else {
+        return false;
+    };
+    while let Some(next) = nodes.get(at) {
+        match kind(next) {
+            NodeKind::Text if node::text(next).is_empty() => at += 1,
+            NodeKind::Text => return node::text(next).starts_with('\n'),
+            NodeKind::SoftBreak => return true,
+            _ => return false,
+        }
+    }
+    parent
+        .rsplit_once('/')
+        .and_then(|(path, _)| node::pointer(doc, path))
+        .is_some_and(|owner| !super::inline::is_inline_node(kind(owner)))
 }
 
 pub(super) fn append_new_losses(losses: &mut Vec<Entry>, additional: Vec<Entry>) {

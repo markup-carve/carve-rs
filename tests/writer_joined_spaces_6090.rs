@@ -29,8 +29,43 @@ fn check(pieces: &[&str], expected: &str, lost: &[usize]) -> Result<(), Error> {
 fn report_only_pieces_with_lost_bytes() -> Result<(), Error> {
     check(&[" a", " b"], " a b\n", &[0])?;
     check(&[" a", r" b\r"], " a b\r\n", &[0, 1])?;
+    check(&[" a", r" b\r", ""], " a b\r\n", &[0, 1])?;
     check(&[" a", " "], " a\n", &[0])?;
     check(&[" ", " b", " c"], "  b c\n", &[0, 1])?;
     check(&[r"a\n", " b"], "a\n b\n", &[0, 1])?;
     check(&[" a", " b", r"c\nd"], " a bc\nd\n", &[0, 2])
+}
+
+#[test]
+fn a_delimiter_after_cr_preserves_it() -> Result<(), Error> {
+    for following in [
+        r#"{"type":"hard_break"},{"type":"text","value":"z"}"#,
+        r#"{"type":"code","value":"\na"}"#,
+    ] {
+        let wire = format!(
+            r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":[{{"type":"text","value":" a"}},{{"type":"text","value":" b\r"}},{following}]}}]}}"#
+        );
+        let tree = decode_tree(&wire, &TreeReadOptions::default())?;
+        let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+        assert_eq!(result.diagnostics.len(), 1, "{:?}", result.diagnostics);
+        assert_eq!(
+            result.diagnostics.first().and_then(|d| d.path.as_deref()),
+            Some("/children/0/children/0/value")
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_closing_delimiter_is_not_a_line_ending() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"strong","children":[{"type":"text","value":"a\nb"},{"type":"text","value":"word\r"}]}]}]}"#;
+    let tree = decode_tree(wire, &TreeReadOptions::default())?;
+    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    assert_eq!(result.source, "*a\nbword\r*\n");
+    assert_eq!(result.diagnostics.len(), 1);
+    assert_eq!(
+        result.diagnostics.first().and_then(|d| d.path.as_deref()),
+        Some("/children/0/children/0/children/0/value")
+    );
+    Ok(())
 }
