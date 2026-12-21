@@ -274,3 +274,23 @@ fn report_the_collapsed_reference_displacing_an_inline_note() {
         "{report}"
     );
 }
+
+#[test]
+fn protect_the_first_dash_line_despite_a_later_loss() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":" ---\n---\nx\r"}"####,
+    );
+    assert!(
+        report.contains(r####""source":"\n---\n---\nx\r\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        1,
+        "{report}"
+    );
+    assert!(
+        report.contains(r#""path":"/children/0/children/4/value""#),
+        "{report}"
+    );
+}

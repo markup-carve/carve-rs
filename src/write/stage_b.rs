@@ -225,14 +225,17 @@ impl<'t> StageB<'_, 't, '_> {
         if self.w.lines.is_empty() || !self.may_parse() {
             return;
         }
-        // A retained byte order mark is data. Check the first candidate
+        // A retained BOM or a dash-only paragraph needs a leading blank.
+        // Check the first candidate
         // in its required line context before deriving any repairs.
         if self.first
             && self
                 .w
                 .lines
                 .first()
-                .is_some_and(|line| line.starts_with('\u{feff}'))
+                .is_some_and(|line| line.starts_with('\u{feff}')
+                    || (crate::block::shapes::frontmatter_closer(line)
+                        && self.group.first().is_some_and(|node| kind(node) == NodeKind::Paragraph)))
         {
             self.w.blank_first = true;
             self.first = false;
