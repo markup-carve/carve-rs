@@ -30,7 +30,7 @@ pub fn write_value(doc: &Value, settings: &Settings) -> (String, Vec<Entry>) {
 
 /// C2-W-117: each original text value changed by a losing joined run keeps
 /// its own field entry, even when the joined write emitted only one.
-pub(super) fn joined_value_losses(doc: &Value, joined: &Coalesced, losses: &[Entry]) -> Vec<Entry> {
+pub(super) fn joined_value_losses(doc: V<'_>, joined: &Coalesced, losses: &[Entry]) -> Vec<Entry> {
     let fields: std::collections::HashMap<&str, &Entry> = losses
         .iter()
         .filter(|entry| entry.code == "field-unspellable")
@@ -43,23 +43,30 @@ pub(super) fn joined_value_losses(doc: &Value, joined: &Coalesced, losses: &[Ent
         return Vec::new();
     }
     let mut additional = Vec::new();
-    for path in joined.offsets.keys() {
-        let Some(value) = doc
-            .pointer(path)
-            .and_then(|n| n.get("value"))
-            .and_then(Value::as_str)
-        else {
+    for parent in joined.kept.keys() {
+        let Some(nodes) = node::pointer(doc, parent).and_then(V::as_array) else {
             continue;
         };
-        if !value.contains('\n') && !value.starts_with([' ', '\t']) {
-            continue;
-        }
-        let field = format!("{path}/value");
-        let coalesced_field = joined.forward(&field);
-        if let Some(loss) = fields.get(coalesced_field.as_str()) {
-            let mut entry = (*loss).clone();
-            entry.path = Some(field);
-            additional.push(entry);
+        // C2-A-040: leading whitespace belongs to the whole run. Once a
+        // nonblank survives, blanks in later pieces are interior or C2-W-151
+        // line-end blanks. A newline still changes its own supplied value.
+        let mut leading = true;
+        for (index, piece) in nodes.iter().enumerate() {
+            let path = format!("{parent}/{index}");
+            let later = joined.offsets.contains_key(&path);
+            let value = node::text(piece);
+            leading = !later || leading;
+            let lost_prefix = leading && value.starts_with([' ', '\t']);
+            leading &= value.trim_matches([' ', '\t']).is_empty();
+            if !later || !(lost_prefix || value.contains('\n')) {
+                continue;
+            }
+            let field = format!("{path}/value");
+            if let Some(loss) = fields.get(joined.forward(&field).as_str()) {
+                let mut entry = (*loss).clone();
+                entry.path = Some(field);
+                additional.push(entry);
+            }
         }
     }
     additional
@@ -118,7 +125,7 @@ pub(crate) fn write_value_with(
         }
     }
     let (source, mut written_losses) = write_view(V::Json(&normalized), &pool, &moved);
-    let later_text_losses = joined_value_losses(doc, &coalesced, &written_losses);
+    let later_text_losses = joined_value_losses(V::Json(doc), &coalesced, &written_losses);
     for entry in &mut written_losses {
         if let Some(path) = &entry.path {
             entry.path = Some(coalesced.remap(path));
