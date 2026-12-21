@@ -154,7 +154,7 @@ pub(crate) fn writer_from_json(
     parses: bool,
     value: Option<&Value>,
 ) -> Result<CallOptions, Error> {
-    if target == WriterTarget::Output(super::PreservationTarget::Html) {
+    if target == WriterTarget::Html {
         let stage = if parses { "parse" } else { "tree" };
         return from_json_in(call, &[stage, "resolve", "render"], value);
     }

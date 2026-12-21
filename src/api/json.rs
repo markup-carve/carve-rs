@@ -195,9 +195,17 @@ fn table_preservation_call(
     req: &Value,
     opts: &CallOptions,
 ) -> Result<Value, Error> {
+    use super::table_preservation::ExportTargetOptions;
     let (target, mut options) = table_preservation_options(req)?;
-    let export = opts.export_options(target, name == "assessTablePreservation")?;
-    let export_target = super::table_preservation::ExportTargetOptions::from_flat(target, &export);
+    let export_target = if let Some(kind) = target.export_kind() {
+        let mut options = opts.export_options();
+        if name != "assessTablePreservation" {
+            crate::export::check_write_options(kind, &mut options)?;
+        }
+        ExportTargetOptions::from_flat(kind, &options)
+    } else {
+        ExportTargetOptions::Html
+    };
     let parse = opts.options.parse_options();
     options.parse = Some(&parse);
     options.html = (target == super::PreservationTarget::Html).then_some(&opts.options);
@@ -274,7 +282,7 @@ fn table_target_options(
     map.remove("strictPreservation");
     super::options::writer_from_json(
         "write",
-        WriterTarget::Output(target),
+        WriterTarget::from(target),
         req.get("tree").is_none(),
         Some(&filtered),
     )
@@ -361,21 +369,20 @@ fn write_source(
 }
 
 fn write_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
-    use super::PreservationTarget::Html;
     let tree = tree(req)?;
     let plain = req.get("call").and_then(Value::as_str) == Some("write");
     let written = match opts.writer_target {
-        WriterTarget::Output(Html) if plain && opts.options.strict_losses => super::WriterResult {
+        WriterTarget::Html if plain && opts.options.strict_losses => super::WriterResult {
             output: host.render_tree(&tree, &opts.options)?,
             ..Default::default()
         },
-        WriterTarget::Output(Html) => host
+        WriterTarget::Html => host
             .render_tree_with_diagnostics(&tree, &opts.options)?
             .into(),
         WriterTarget::Carve => write_source(host, &tree, opts, plain)?,
-        WriterTarget::Output(target) => {
-            let export = opts.export_options(target, false)?;
-            host.write_export_flat(target.name(), &tree, &export)?
+        WriterTarget::Export(target) => {
+            let export = opts.export_options();
+            host.write_export_flat(target, &tree, &export)?
         }
     };
     let mut reply = json!({"output": written.output, "diagnostics": entries(&written.diagnostics)});

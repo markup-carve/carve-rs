@@ -22,6 +22,15 @@ pub enum PreservationTarget {
 }
 
 impl PreservationTarget {
+    pub(crate) const fn export_kind(self) -> Option<crate::export::Target> {
+        match self {
+            Self::Html => None,
+            Self::Markdown => Some(crate::export::Target::Markdown),
+            Self::Plain => Some(crate::export::Target::Plain),
+            Self::Ansi => Some(crate::export::Target::Ansi),
+        }
+    }
+
     /// The writer target name.
     #[must_use]
     pub const fn name(self) -> &'static str {
@@ -54,18 +63,17 @@ pub(crate) enum ExportTargetOptions {
 
 impl ExportTargetOptions {
     pub(crate) fn from_flat(
-        target: PreservationTarget,
+        target: crate::export::Target,
         options: &crate::export::ExportOptions,
     ) -> Self {
         match target {
-            PreservationTarget::Html => Self::Html,
-            PreservationTarget::Markdown => {
+            crate::export::Target::Markdown => {
                 Self::Markdown(crate::export::MarkdownExportOptions::from_flat(options))
             }
-            PreservationTarget::Plain => {
+            crate::export::Target::Plain => {
                 Self::Plain(crate::export::PlainTextExportOptions::from_flat(options))
             }
-            PreservationTarget::Ansi => {
+            crate::export::Target::Ansi => {
                 Self::Ansi(crate::export::AnsiExportOptions::from_flat(options))
             }
         }
@@ -373,8 +381,13 @@ impl super::Carve {
         };
         let preservation = assess_table_preservation(&tree, target, options)?;
         let default_html = RenderOptions::default();
-        let default_export = crate::export::ExportOptions::default();
-        let mut written: super::WriterResult = if target == PreservationTarget::Html {
+        let mut written: super::WriterResult = if let Some(kind) = target.export_kind() {
+            if let Some(export) = options.export {
+                self.write_to(kind.as_str(), &tree, export)?
+            } else {
+                self.write_export_flat(kind, &tree, &crate::export::ExportOptions::default())?
+            }
+        } else {
             let rendered = self.render_pipeline(
                 tree.into_owned(),
                 options.html.unwrap_or(&default_html),
@@ -382,10 +395,6 @@ impl super::Carve {
                 source_text,
             )?;
             rendered.into()
-        } else if let Some(export) = options.export {
-            self.write_to(target.name(), &tree, export)?
-        } else {
-            self.write_export_flat(target.name(), &tree, &default_export)?
         };
         parse_diagnostics.append(&mut written.diagnostics);
         Ok(TablePreservedOutput {

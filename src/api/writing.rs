@@ -10,30 +10,28 @@ impl Carve {
     /// Internal JSON and CLI bridge from the wire-format option set.
     pub(crate) fn write_export_flat(
         &self,
-        target: &str,
+        target: crate::export::Target,
         tree: &Tree,
         options: &crate::export::ExportOptions,
     ) -> Result<WriterResult, Error> {
-        let target_kind = target.parse::<crate::export::Target>()?;
         let mut options = options.clone();
-        crate::export::check_write_options(target_kind, &mut options)?;
+        crate::export::check_write_options(target, &mut options)?;
         match target {
-            "markdown" => self.write_to(
-                target,
+            crate::export::Target::Markdown => self.write_to(
+                target.as_str(),
                 tree,
                 &crate::export::MarkdownExportOptions::from_flat(&options),
             ),
-            "plain" => self.write_to(
-                target,
+            crate::export::Target::Plain => self.write_to(
+                target.as_str(),
                 tree,
                 &crate::export::PlainTextExportOptions::from_flat(&options),
             ),
-            "ansi" => self.write_to(
-                target,
+            crate::export::Target::Ansi => self.write_to(
+                target.as_str(),
                 tree,
                 &crate::export::AnsiExportOptions::from_flat(&options),
             ),
-            _ => Err(Error::option("target", "unknown export target")),
         }
     }
     /// `write`: the Carve source of a tree.
@@ -103,7 +101,9 @@ impl Carve {
                 writer.write_with(tree, WriteTargetOptions::Ansi(&options))
             }
             #[cfg(carve_internal)]
-            WriteTargetOptions::Export(options) => self.write_export_flat(target, tree, options),
+            WriteTargetOptions::Export(options) => {
+                self.write_export_flat(target.parse()?, tree, options)
+            }
             other => writer.write_with(tree, other),
         }
     }
