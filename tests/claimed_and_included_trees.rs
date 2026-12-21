@@ -16,3 +16,18 @@ fn clear_inactive_reference_copies() {
         "{report}"
     );
 }
+#[test]
+fn generate_a_heading_id_only_in_the_selected_view() {
+    let report = carve::api::json::call(
+        r####"{"call":"parse","source":":::details\n= a\n:::","options":{"extensions":["carve.details"]}}"####,
+    );
+    assert_eq!(report.matches("\"generatedId\"").count(), 1, "{report}");
+    assert!(
+        report
+            .split_once("\"slots\":{")
+            .expect("body slot")
+            .0
+            .contains("\"generatedId\""),
+        "{report}"
+    );
+}
