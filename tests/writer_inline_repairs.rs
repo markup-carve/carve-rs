@@ -94,3 +94,18 @@ fn allow_a_lone_caret_under_an_unfinished_note() {
         "{report}"
     );
 }
+#[test]
+fn repair_the_early_label_closer_before_a_literal_note_sigil() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"[\\][^]()","options":{}}"####,
+    );
+    assert!(
+        report.contains(r####""source":"[\\][^]()\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}

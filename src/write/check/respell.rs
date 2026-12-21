@@ -270,6 +270,11 @@ pub(super) fn scan_lone_brackets<'t>(
                     continue;
                 }
                 if b == byte::LBRACKET {
+                    // A note reference opener inside link text does not take
+                    // the outer link's closing bracket (C2-W-125, row five).
+                    if kind(e) == NodeKind::Link && text(n).as_bytes().get(at + 1) == Some(&byte::CARET) && !lone.is_empty() {
+                        continue;
+                    }
                     open.push((n, at, nested));
                 } else if open.pop().is_none() {
                     lone.push((n, at, nested));
