@@ -239,13 +239,14 @@ pub(crate) fn claim_tabs(
     doc: &mut Value,
     opener: &dyn Fn(Option<&str>, usize) -> Option<String>,
     outer: &dyn Fn(&str) -> bool,
+    matchers: &super::extensions::Matchers,
 ) -> bool {
     let cx = Claim {
         opener,
         outer,
         failed: RefCell::new(false),
     };
-    let scope = document_scope(doc);
+    let scope = document_scope(doc).with_divs(matchers.div_names());
     let mut claimed = false;
     if let Some(children) = doc.get_mut("children") {
         claimed = cx.visit(children, &scope);
@@ -333,13 +334,13 @@ impl Claim<'_> {
         if body.is_empty() || !body.iter().all(|n| self.is_tab(n)) {
             return None;
         }
-        let Some(source) = div_source(node, "tabs", scope) else {
+        let Some(source) = div_source(node, "tabs", scope, self.opener) else {
             *self.failed.borrow_mut() = true;
             return None;
         };
         let mut tabs = Vec::new();
         for tab in body {
-            let Some(source) = div_source(tab, "tab", scope) else {
+            let Some(source) = div_source(tab, "tab", scope, self.opener) else {
                 *self.failed.borrow_mut() = true;
                 return None;
             };
@@ -382,8 +383,14 @@ fn write_claimed(node: Value, scope: &SourceScope) -> Option<String> {
 
 /// C2-X-026, C2-W-089: the source record of a claimed div, its body written
 /// in the scope of the document around it.
-pub(crate) fn div_source(node: &Value, name: &str, scope: &SourceScope) -> Option<Value> {
-    let text = write_claimed(node.clone(), scope)?;
+pub(crate) fn div_source(
+    node: &Value,
+    name: &str,
+    scope: &SourceScope,
+    opener: &dyn Fn(Option<&str>, usize) -> Option<String>,
+) -> Option<Value> {
+    let scope = scope.for_claim(V::Json(node), opener);
+    let text = write_claimed(node.clone(), &scope)?;
     crate::write::div_record(&text, V::Json(node), name)
 }
 
@@ -393,6 +400,7 @@ pub(crate) fn div_source_typed(
     node: &crate::ast::Node<'_>,
     name: &str,
     scope: &SourceScope,
+    opener: &dyn Fn(Option<&str>, usize) -> Option<String>,
 ) -> Option<Value> {
     let children = std::iter::once(node.owned()).collect();
     let arena = crate::Arena::new();
@@ -405,6 +413,7 @@ pub(crate) fn div_source_typed(
     let doc = arena.alloc(doc);
     let node = V::Node(doc.children.first()?);
     let doc = V::Doc(doc);
+    let scope = scope.for_claim(node, opener);
     let pool = crate::write::Pool::new();
     let (text, entries) = crate::write::write_view(doc, &pool, &scope.of_tree(doc).settings());
     if crate::write::has_loss(&entries) {

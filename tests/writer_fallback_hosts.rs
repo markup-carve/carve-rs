@@ -124,3 +124,45 @@ fn keep_lazy_group_lines_when_only_the_title_is_lost() {
         &["/children/0/title"],
     );
 }
+
+#[test]
+fn nested_claim_sources_respect_enabled_div_names() {
+    let mut host = Carve::new();
+    for ext in [
+        carve::api::StandardExtension::Spoiler,
+        carve::api::StandardExtension::Tabs,
+    ] {
+        host.enable_standard(ext, false).expect("enable");
+    }
+    let source = ":::::spoiler\n{.tabs}\n::::\n:::tab \"x\"\ny\n:::\n::::\n:::::";
+    let report = host
+        .format_with_diagnostics(source, &FormatOptions::default())
+        .expect("format");
+    assert_eq!(
+        report.source,
+        "::::: spoiler\n{.tabs}\n::::\n::: tab \"x\"\ny\n:::\n::::\n:::::\n"
+    );
+    assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+}
+
+#[test]
+fn respect_explicit_names_in_the_same_nested_claim_scope() {
+    let mut host = Carve::new();
+    for ext in [
+        carve::api::StandardExtension::Spoiler,
+        carve::api::StandardExtension::Details,
+    ] {
+        host.enable_standard(ext, false).expect("enable");
+    }
+    for source in [
+        ":::: spoiler\n::: details\nx\n:::\n::::\n",
+        ":::: spoiler\n{.details}\n:::\nx\n:::\n::::\n",
+        "{:}\n::: details\n\n:::\n",
+    ] {
+        let report = host
+            .format_with_diagnostics(source, &FormatOptions::default())
+            .expect("format");
+        assert_eq!(report.source, source);
+        assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
+    }
+}

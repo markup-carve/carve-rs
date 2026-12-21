@@ -339,6 +339,7 @@ pub(super) fn add_probe_escape(probe: &mut Spelling<'_>, node: N<'_>, at: usize)
 pub(super) fn isolated_probe_writer<'t>(w: &Writer<'t>, probe: &Spelling<'t>) -> Writer<'t> {
     let mut trial = Writer::new(w.pool, w.align_tables);
     trial.div_matchers.clone_from(&w.div_matchers);
+    trial.named_divs.clone_from(&w.named_divs);
     trial.extensions.clone_from(&w.extensions);
     trial.sp = probe.clone();
     trial.forms.clone_from(&w.forms);

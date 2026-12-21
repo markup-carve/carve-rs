@@ -656,6 +656,10 @@ pub(super) fn report_marker_fields(
 
 fn configure_extensions(w: &mut Writer<'_>, settings: &Settings) {
     w.extensions.clone_from(&settings.extensions);
+    if let Some(scope) = &settings.scope {
+        w.div_matchers.clone_from(&scope.div_matchers);
+        w.named_divs.clone_from(&scope.named_divs);
+    }
     for name in &settings.extensions {
         if name == "carve.tabs" {
             w.div_matchers.push("tabs".into());

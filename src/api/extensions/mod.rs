@@ -262,6 +262,7 @@ fn navigation_standard(name: &str) -> Option<Bundle> {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Matchers {
     list: Vec<Arc<Matcher>>,
+    pub(super) tabs: bool,
 }
 
 impl Matchers {
@@ -273,7 +274,8 @@ impl Matchers {
         opener: &dyn Fn(Option<&str>, usize) -> Option<String>,
         declared: &dyn Fn(&str) -> Option<ExtensionDeclaration>,
     ) -> Result<Vec<Entry>, Error> {
-        let scope = SourceScope::new(doc.children.iter().filter_map(Definition::of_owned));
+        let scope = SourceScope::new(doc.children.iter().filter_map(Definition::of_owned))
+            .with_divs(self.div_names());
         let mut pass = Pass {
             matchers: self,
             opener,
@@ -347,7 +349,8 @@ impl Matchers {
             }
             failure.map_or(Ok(()), Err)
         }
-        let scope = SourceScope::new(doc.children.iter().filter_map(Definition::of_arena));
+        let scope = SourceScope::new(doc.children.iter().filter_map(Definition::of_arena))
+            .with_divs(self.div_names());
         let mut pass = Pass {
             matchers: self,
             opener,
@@ -425,7 +428,7 @@ impl Matchers {
             matchers: self,
             opener,
             declared,
-            scope: SourceScope::new(definitions(doc.get("children"))),
+            scope: SourceScope::new(definitions(doc.get("children"))).with_divs(self.div_names()),
             used: Vec::new(),
             entries: Vec::new(),
         };
@@ -690,7 +693,7 @@ impl Pass<'_> {
         };
         let source = match node {
             Node::CodeBlock(code) => Some(typed_fence_source(&m.name, code)?),
-            _ => super::standard::div_source_typed(node, &m.name, &self.scope),
+            _ => super::standard::div_source_typed(node, &m.name, &self.scope, self.opener),
         };
         let Some(source) = source else {
             self.fail(
@@ -822,7 +825,7 @@ impl Pass<'_> {
         node: &Value,
         typed: &OwnedNode,
     ) -> Attempt {
-        let Some(source) = source_record(m.form, &m.name, map, &self.scope) else {
+        let Some(source) = source_record(m.form, &m.name, map, &self.scope, self.opener) else {
             self.fail(
                 "extension-transform-failed",
                 &format!(
@@ -1125,9 +1128,10 @@ fn source_record(
     name: &str,
     map: &Map<String, Value>,
     scope: &SourceScope,
+    opener: &dyn Fn(Option<&str>, usize) -> Option<String>,
 ) -> Option<Value> {
     match form {
-        Form::Div => super::standard::div_source(&Value::Object(map.clone()), name, scope),
+        Form::Div => super::standard::div_source(&Value::Object(map.clone()), name, scope, opener),
         Form::Inline => Some(json!({
             "form": "inline",
             "name": name,

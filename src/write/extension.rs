@@ -399,6 +399,9 @@ pub fn apply_claims(doc: &mut Value, extensions: &[String], source: &str, outer:
         return;
     }
     let scope = outer.with(json_kids(doc).iter().filter_map(Definition::of_json));
+    let scope = scope.for_claim(V::Json(doc), &|_, start| {
+        crate::api::standard::opener_name(source, start)
+    });
     let used = doc
         .get_mut("children")
         .is_some_and(|kids| claim_tree(kids, source, &scope));

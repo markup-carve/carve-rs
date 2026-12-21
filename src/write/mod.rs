@@ -190,7 +190,7 @@ pub(crate) fn format_plain(body: &str) -> Option<String> {
 /// [`format_plain`] inside `scope`: an escape, a term or a shortcut reference
 /// in `body` is read as it reads there.
 pub(crate) fn format_in_scope(body: &str, scope: &SourceScope) -> Option<String> {
-    if scope.is_empty() {
+    if scope.is_empty() && scope.div_matchers.is_empty() {
         return format_plain(body);
     }
     let doc = parse_in_scope(body, scope)?;

@@ -22,6 +22,8 @@ pub(crate) type Terms = Arc<Vec<(String, String)>>;
 pub(crate) struct SourceScope {
     pub abbreviations: Terms,
     pub link_keys: LinkKeys,
+    pub div_matchers: Vec<String>,
+    pub named_divs: Option<Arc<HashSet<usize>>>,
 }
 
 /// A definition that decides how the content of other nodes is read.
@@ -74,6 +76,36 @@ impl SourceScope {
         Self::default().with(definitions)
     }
 
+    pub(crate) fn with_divs<'n>(mut self, names: impl Iterator<Item = &'n str>) -> Self {
+        self.div_matchers = names.map(str::to_owned).collect();
+        self
+    }
+
+    /// The source name distinguishes a nested claim from an anonymous
+    /// div carrying the same class. Only claims require this prepass.
+    pub(crate) fn for_claim(
+        &self,
+        root: V<'_>,
+        opener: &dyn Fn(Option<&str>, usize) -> Option<String>,
+    ) -> Self {
+        let mut scope = self.clone();
+        let mut named = HashSet::new();
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            if kind(node) == NodeKind::Div
+                && let Some((start, _)) = node.offsets()
+                && opener(node.at("pos").at("file").as_str(), start).is_some()
+            {
+                named.insert(start);
+            }
+            for_each_slot(node, false, &mut |children, _, _| {
+                pending.extend(children.iter())
+            });
+        }
+        scope.named_divs = Some(Arc::new(named));
+        scope
+    }
+
     /// The scope of a file that holds `definitions` inside this scope (C2-N-023, C2-N-054).
     /// The first definition of a term wins (C2-B-085), and one in the file wins over this scope.
     pub fn with(&self, definitions: impl IntoIterator<Item = Definition>) -> Self {
@@ -106,7 +138,7 @@ impl SourceScope {
     /// an abbreviation, the keys of a bracket.
     pub fn of_tree(&self, root: V<'_>) -> Self {
         if self.is_empty() {
-            return Self::default();
+            return self.clone();
         }
         let (terms, keys) = match root {
             V::Json(value) => json_reads(value),
@@ -127,6 +159,8 @@ impl SourceScope {
 
     fn narrowed(&self, terms: bool, keys: bool) -> Self {
         Self {
+            div_matchers: self.div_matchers.clone(),
+            named_divs: self.named_divs.clone(),
             abbreviations: if terms {
                 Arc::clone(&self.abbreviations)
             } else {
@@ -144,7 +178,7 @@ impl SourceScope {
     /// those of the document, which a copy per body would make quadratic (carve-rs#4564).
     pub fn settings(&self) -> super::Settings {
         super::Settings {
-            scope: (!self.is_empty()).then(|| self.clone()),
+            scope: (!self.is_empty() || !self.div_matchers.is_empty()).then(|| self.clone()),
             ..super::Settings::default()
         }
     }

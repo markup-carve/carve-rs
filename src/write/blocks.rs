@@ -770,7 +770,7 @@ fn div_name<'n>(w: &Writer<'_>, node: V<'n>) -> Option<&'n str> {
     if !is_name(first) || div_kind(first).is_some() {
         return None;
     }
-    (!w.div_matchers.iter().any(|name| name == first)).then_some(first)
+    w.allows_div_name(node, first).then_some(first)
 }
 
 /// C2-W-081: the opener of a hard-break block stands for the class, which it adds last.

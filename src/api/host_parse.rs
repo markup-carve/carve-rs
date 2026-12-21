@@ -253,7 +253,7 @@ impl Carve {
         opener: &dyn Fn(Option<&str>, usize) -> Option<String>,
         outer: &dyn Fn(&str) -> bool,
     ) -> Vec<&'static str> {
-        if self.standard.tabs && !standard::claim_tabs(value, opener, outer) {
+        if self.standard.tabs && !standard::claim_tabs(value, opener, outer, &self.matchers) {
             vec!["carve.tabs"]
         } else {
             Vec::new()
