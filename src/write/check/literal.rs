@@ -20,6 +20,9 @@ pub(super) fn repair<'t>(
     }
     let empty_link = parsed.iter().any(|n| kind(n) == NodeKind::Link && children(n).is_empty());
     for pair in written.windows(2) {
+        if let [pair, tail] = pair && kind(*tail) == NodeKind::Text && text(*tail).starts_with(ch::RBRACE) {
+            repair_pair(w, c, *pair, *tail);
+        }
         if let [before, link] = pair && kind(*before) == NodeKind::Text && kind(*link) == NodeKind::Link {
             repair_link(c, *before, *link);
             if empty_link {
@@ -123,4 +126,25 @@ fn report_bracket<'t>(w: &Writer<'t>, c: &mut Check<'t>, first: N<'t>, at: usize
     c.closers.remove(&(id(first), at));
     c.constructs.push((first, at));
     c.lone_kinds.insert((id(first), at));
+}
+
+/// A braced opener inside a bare pair can consume the pair's closer
+/// and a following brace. Neither byte is a closer of a braced node
+/// in the tree. C2-W-088 tries the pair form before authored fallback.
+fn repair_pair<'t>(w: &Writer<'t>, c: &mut Check<'t>, pair: N<'t>, tail: N<'t>) {
+    let mark = match kind(pair) {
+        NodeKind::Emphasis => ch::EMPHASIS,
+        NodeKind::Strong => ch::STRONG,
+        _ => return,
+    };
+    let Some(last) = children(pair).last().filter(|n| kind(*n) == NodeKind::Text) else {return;};
+    let Some(prefix) = text(last).strip_suffix(mark).filter(|s| s.ends_with(ch::LBRACE)) else {return;};
+    if w.form(pair) != 0 || w.braced_anyway.contains(&id(pair)) {
+        return;
+    }
+    let inside = c.drop_escape(id(last), prefix.len());
+    let outside = c.drop_escape(id(tail), 0);
+    if (inside || outside) && !c.forms.iter().any(|n| id(*n) == id(pair)) {
+        super::change_form(c, pair);
+    }
 }
