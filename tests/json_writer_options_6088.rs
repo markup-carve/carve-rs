@@ -132,3 +132,32 @@ fn strict_html_distinguishes_failure_from_a_capped_record() {
         "{recorded}"
     );
 }
+
+#[test]
+fn export_targets_do_not_consume_html_renderers() {
+    for name in ["write", "writeWithDiagnostics"] {
+        for target in ["markdown", "ansi", "plain"] {
+            let reply = write(name, target, r#""renderers":{}"#);
+            assert!(reply.contains("unread-option"), "{reply}");
+        }
+    }
+}
+
+#[test]
+fn export_targets_preserve_smart_quote_configuration() {
+    let request = r#"{"call":"writeWithDiagnostics","target":"plain","options":{"extensions":["carve.smartQuotes"],"renderers":{"carve.smartQuotes":{"standard":{"locale":"de"}}}},"tree":{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"glyph":"“","kind":"left_double_quote","source":"\"","type":"smart_punctuation"},{"type":"text","value":"Hi"},{"glyph":"”","kind":"right_double_quote","source":"\"","type":"smart_punctuation"}]}]}}"#;
+    let reply = call(request);
+    assert!(reply.contains(r#""output":"„Hi“\n""#), "{reply}");
+}
+
+#[test]
+fn table_exports_keep_suppressed_parse_diagnostics() {
+    let resolver: carve::include::Resolver =
+        std::sync::Arc::new(|_: &carve::include::Request<'_>| Err(carve::include::Cause::NotFound));
+    let source = r"{{ part.crv }}\n\n".repeat(300);
+    let request =
+        format!(r#"{{"call":"renderWithTablePreservation","target":"plain","source":"{source}"}}"#);
+    let reply =
+        carve::api::json::call_with_includes(&request, carve::include::Includes::new(resolver));
+    assert!(reply.contains(r#""suppressedDiagnostics":200"#), "{reply}");
+}

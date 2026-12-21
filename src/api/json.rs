@@ -220,8 +220,13 @@ fn table_preservation_call(
         host.render_with_table_preservation(input(&bytes), target, options)?
     };
     let mut reply = json!({"output": result.output, "diagnostics": entries(&result.diagnostics), "preservation": result.preservation});
-    if result.suppressed_diagnostics > 0 {
-        reply["suppressedDiagnostics"] = result.suppressed_diagnostics.into();
+    if result.suppressed_diagnostics > 0
+        && let Some(fields) = reply.as_object_mut()
+    {
+        fields.insert(
+            "suppressedDiagnostics".into(),
+            result.suppressed_diagnostics.into(),
+        );
     }
     Ok(reply)
 }
@@ -342,40 +347,55 @@ fn call_options(name: &str, req: &Value) -> Result<CallOptions, Error> {
             Some(Value::String(name)) => WriterTarget::named(name)?,
             Some(_) => return Err(Error::option("target", "expected a writer name")),
         };
-        return super::options::writer_from_json(name, target, false, req.get("options"));
+        let mut opts = super::options::writer_from_json(name, target, false, req.get("options"))?;
+        opts.writer_target = target;
+        return Ok(opts);
     }
     super::options::from_json(name, req.get("options"))
 }
 
+fn write_source(
+    host: &Carve,
+    tree: &Tree,
+    opts: &CallOptions,
+    plain: bool,
+) -> Result<super::WriterResult, Error> {
+    let result = host.write_to("carve", tree, &opts.write)?;
+    if plain {
+        super::refuse_losses(result.clone().into_write_result())?;
+    }
+    Ok(result)
+}
+
 fn write_call(host: &Carve, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
+    use super::PreservationTarget::Html;
     let tree = tree(req)?;
     let plain = req.get("call").and_then(Value::as_str) == Some("write");
-    let written = match req.get("target").and_then(Value::as_str) {
-        Some("html") if plain && opts.options.strict_losses => super::WriterResult {
+    let written = match opts.writer_target {
+        WriterTarget::Output(Html) if plain && opts.options.strict_losses => super::WriterResult {
             output: host.render_tree(&tree, &opts.options)?,
             ..Default::default()
         },
-        Some("html") => host
+        WriterTarget::Output(Html) => host
             .render_tree_with_diagnostics(&tree, &opts.options)?
             .into(),
-        None | Some("carve") => {
-            let result = host.write_to("carve", &tree, &opts.write)?;
-            if plain {
-                super::refuse_losses(result.clone().into_write_result())?;
-            }
-            result
-        }
-        Some(target) => {
+        WriterTarget::Carve => write_source(host, &tree, opts, plain)?,
+        WriterTarget::Output(target) => {
             let mut export = crate::export::ExportOptions::from_render(&opts.options);
             if req.pointer("/options/maxLosses").is_some() {
                 export.max_losses = opts.options.max_losses;
             }
-            host.write_export_flat(target, &tree, &export)?
+            host.write_export_flat(target.name(), &tree, &export)?
         }
     };
     let mut reply = json!({"output": written.output, "diagnostics": entries(&written.diagnostics)});
-    if written.suppressed_diagnostics > 0 {
-        reply["suppressedDiagnostics"] = written.suppressed_diagnostics.into();
+    if written.suppressed_diagnostics > 0
+        && let Some(fields) = reply.as_object_mut()
+    {
+        fields.insert(
+            "suppressedDiagnostics".into(),
+            written.suppressed_diagnostics.into(),
+        );
     }
     Ok(reply)
 }

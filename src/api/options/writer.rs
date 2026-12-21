@@ -2,8 +2,9 @@
 
 use crate::api::{Error, PreservationTarget};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum WriterTarget {
+    #[default]
     Carve,
     Output(PreservationTarget),
 }
@@ -27,17 +28,52 @@ impl WriterTarget {
         }
     }
 
-    pub(super) fn reads(self, name: &str, parses: bool) -> bool {
+    pub(super) fn validate<'a>(
+        self,
+        names: impl Iterator<Item = &'a String>,
+        parses: bool,
+    ) -> Result<(), Error> {
+        for name in names {
+            if !self.reads(name, parses)
+                && super::option_rows()
+                    .iter()
+                    .any(|row| row["name"] == name.as_str())
+            {
+                return Err(Error::unread_option(
+                    name,
+                    format!("the {} writer does not read it", self.name()),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn reads(self, name: &str, parses: bool) -> bool {
         match name {
             "includes" => parses,
             "extensions" => true,
+            "renderers" => self != Self::Carve,
             "alignTables" => self == Self::Carve,
             "headingShift" | "social" | "roundtrip" => {
                 self == Self::Output(PreservationTarget::Markdown)
             }
-            "smartTypography" | "strictLosses" | "urlPolicy" | "profile" | "maxLosses"
-            | "renderers" => self != Self::Carve,
+            "smartTypography" | "strictLosses" | "urlPolicy" | "profile" | "maxLosses" => {
+                self != Self::Carve
+            }
             _ => false,
         }
+    }
+}
+
+impl super::CallOptions {
+    pub(super) fn check_export_renderers(&self, supplied: bool) -> Result<(), Error> {
+        // C2-X-075 supplies export quote glyphs. HTML callbacks do not run on exports.
+        if supplied && !matches!(self.renderers.as_slice(), [name] if name == "carve.smartQuotes") {
+            return Err(Error::unread_option(
+                "renderers",
+                "exports only read smart quote settings",
+            ));
+        }
+        Ok(())
     }
 }

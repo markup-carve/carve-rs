@@ -107,6 +107,7 @@ pub(crate) fn check_loss_codes(codes: &[DiagnosticCode]) -> Result<(), Error> {
 #[derive(Debug, Clone, Default)]
 #[allow(clippy::struct_excessive_bools)] // independent call options
 pub(crate) struct CallOptions {
+    pub writer_target: WriterTarget,
     pub options: RenderOptions,
     pub lint: LintOptions,
     pub write: WriteOptions,
@@ -159,22 +160,15 @@ pub(crate) fn writer_from_json(
     if let Some(settings) = value
         && let Some(fields) = settings.as_object()
     {
-        for name in fields.keys() {
-            if !target.reads(name, parses)
-                && option_rows().iter().any(|row| row["name"] == name.as_str())
-            {
-                return Err(Error::unread_option(
-                    name,
-                    format!("the {} writer does not read it", target.name()),
-                ));
-            }
-        }
+        target.validate(fields.keys(), parses)?;
     }
     if target == WriterTarget::Carve {
         return from_json(call, value);
     }
     let stages = if parses { "parse" } else { "tree" };
-    from_json_in(call, &[stages, "render"], value)
+    let opts = from_json_in(call, &[stages, "render"], value)?;
+    opts.check_export_renderers(value.is_some_and(|o| o.get("renderers").is_some()))?;
+    Ok(opts)
 }
 
 fn from_json_in(

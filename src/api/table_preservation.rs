@@ -367,6 +367,7 @@ impl super::Carve {
     ) -> Result<TablePreservedOutput, Error> {
         let default_parse = ParseOptions::default();
         let mut parse_diagnostics = Vec::new();
+        let mut suppressed = 0;
         let mut source_text = None;
         let tree = match source.into() {
             TableSource::Source(text) => {
@@ -377,6 +378,7 @@ impl super::Carve {
                 let parsed =
                     self.parse_with_diagnostics(text, options.parse.unwrap_or(&default_parse))?;
                 parse_diagnostics = parsed.diagnostics;
+                suppressed = parsed.suppressed_diagnostics;
                 std::borrow::Cow::Owned(parsed.tree)
             }
             TableSource::Tree(tree) => std::borrow::Cow::Borrowed(tree),
@@ -400,7 +402,7 @@ impl super::Carve {
         parse_diagnostics.append(&mut written.diagnostics);
         Ok(TablePreservedOutput {
             output: written.output,
-            suppressed_diagnostics: written.suppressed_diagnostics,
+            suppressed_diagnostics: suppressed + written.suppressed_diagnostics,
             diagnostics: parse_diagnostics,
             preservation,
         })
