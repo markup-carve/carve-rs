@@ -965,9 +965,7 @@ fn label_char(
 mod backslash;
 mod edges;
 use edges::edge_space;
-pub(super) use edges::{
-    empty_pair, first_content, invisible_text, text_suffix, transparent_children,
-};
+pub(super) use edges::{InlineEdges, empty_pair, invisible_text, text_suffix};
 mod image;
 use backslash::TrailingBackslash;
 

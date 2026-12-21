@@ -437,3 +437,74 @@ fn extension_fallback_and_lazy_comments_use_written_boundaries() -> Result<(), E
     }
     Ok(())
 }
+
+fn check_boundary(
+    wire: &str,
+    options: &WriteOptions,
+    expected: &str,
+    parent: &str,
+) -> Result<(), Error> {
+    let tree = decode_tree(wire, &TreeReadOptions::default())?;
+    let result = Carve::new().write_with_diagnostics(&tree, options)?;
+    assert_eq!(result.source, expected);
+    let paths: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|entry| entry.code == "field-unspellable")
+        .filter_map(|entry| entry.path.as_deref())
+        .collect();
+    assert_eq!(
+        paths,
+        [format!("{parent}/0/value"), format!("{parent}/1/value")]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_lazy_comment_exposes_cr_after_the_final_text_trim() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"line_block","children":[{"type":"line","children":[
+            {"type":"text","value":"a\r\nb"},{"type":"text","value":" c\r "},
+            {"type":"comment","form":"line","value":"note"}
+        ]}]}
+    ]}"#;
+    check_boundary(
+        wire,
+        &WriteOptions::default(),
+        "::: |\na\r\nb c\r\n:::\n",
+        "/children/0/children/0/children",
+    )
+}
+
+#[test]
+fn a_rejected_inline_source_leaves_the_comment_beside_the_text() -> Result<(), Error> {
+    use carve::api::{StandardExtension, WriterExtension};
+    let wire = r#"{"type":"document","astVersion":"3.0",
+        "extensions":[{"name":"ex.empty","version":"1","required":false,"slots":[]}],
+        "children":[{"type":"paragraph","children":[
+            {"type":"text","value":" a"},{"type":"text","value":" b "},
+            {"type":"inline_extension","name":"ex.empty","version":"1","children":[],
+             "source":{"form":"inline","name":"empty","body":"x\n\ny"},"fallback":[]},
+            {"type":"comment","form":"line","value":"note"}
+        ]}]}"#;
+    let options = WriteOptions::default()
+        .with_writer_extensions([WriterExtension::Standard(StandardExtension::Tabs)]);
+    check_boundary(wire, &options, " a b  %% note\n", "/children/0/children")
+}
+
+#[test]
+fn an_attribute_suffix_does_not_hide_the_first_fallback_byte() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0",
+        "extensions":[{"name":"ex.empty","version":"1","required":false,"slots":[]}],
+        "children":[{"type":"paragraph","children":[
+            {"type":"text","value":" a"},{"type":"text","value":" b\r"},
+            {"type":"inline_extension","name":"ex.empty","version":"1","children":[],
+             "fallback":[{"type":"soft_break"}],"attrs":{"classes":["x"]}}
+        ]}]}"#;
+    check_boundary(
+        wire,
+        &WriteOptions::default(),
+        " a b\r\n{.x}\n",
+        "/children/0/children",
+    )
+}

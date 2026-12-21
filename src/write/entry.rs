@@ -4,6 +4,7 @@
 use super::Value;
 #[cfg(test)]
 use super::WRITTEN_BLOCKS;
+use super::inline::InlineEdges;
 use super::node::children;
 use super::state::Writer;
 use super::typed::report_nested_empty_captions;
@@ -55,6 +56,7 @@ pub(super) fn joined_value_losses(
         return Vec::new();
     }
     let openers = hard_break_openers(settings);
+    let edges = lines.inline_edges(doc, losses, settings);
     let mut additional = Vec::new();
     let joined = lines.joined;
     for parent in joined.kept.keys() {
@@ -65,11 +67,11 @@ pub(super) fn joined_value_losses(
         // nonblank survives, blanks in later pieces are interior or C2-W-151
         // line-end blanks. A newline still changes its own supplied value.
         let (mut leading, nodes) = line_nodes(doc, parent, nodes);
-        let comments = std::cell::LazyCell::new(|| comment_blanks(nodes));
+        let comments = std::cell::LazyCell::new(|| comment_blanks(nodes, &edges));
         let form = std::cell::LazyCell::new(|| break_form(doc, parent, &openers));
         for (index, piece) in nodes.iter().enumerate() {
             if kind(piece) != NodeKind::Text {
-                leading = starts_line_after(piece, leading);
+                leading = starts_line_after(piece, leading, &edges);
                 continue;
             }
             let path = format!("{parent}/{index}");
@@ -80,7 +82,7 @@ pub(super) fn joined_value_losses(
             let Some(&offset) = offset else { continue };
             let lost_break = comments.contains(&index)
                 || value.contains('\n')
-                || lines.loses_cr(&path, offset, value, nodes.get(index + 1), &form);
+                || lines.loses_cr(&path, offset, value, nodes.get(index + 1), &form, &edges);
             if !(lost_prefix || lost_break) {
                 continue;
             }
@@ -109,7 +111,7 @@ fn hard_break_openers(settings: &Settings) -> HashMap<&str, bool> {
 }
 
 // A line comment consumes the preceding blanks across joined pieces.
-fn comment_blanks(nodes: crate::view::Arr<'_>) -> HashSet<usize> {
+fn comment_blanks(nodes: crate::view::Arr<'_>, edges: &InlineEdges) -> HashSet<usize> {
     let mut blanks = HashSet::new();
     let mut before_comment = false;
     for index in (0..nodes.len()).rev() {
@@ -121,17 +123,16 @@ fn comment_blanks(nodes: crate::view::Arr<'_>) -> HashSet<usize> {
         {
             blanks.insert(index);
         }
-        before_comment = comment_follows(n, before_comment);
+        before_comment = comment_follows(n, before_comment, edges);
     }
     blanks
 }
 
-fn comment_follows(node: V<'_>, following: bool) -> bool {
-    if let Some(items) = super::inline::transparent_children(node) {
-        return items
-            .iter()
-            .rev()
-            .fold(following, |state, child| comment_follows(child, state));
+fn comment_follows(node: V<'_>, following: bool, edges: &InlineEdges) -> bool {
+    if let Some(items) = edges.transparent_children(node) {
+        return items.iter().rev().fold(following, |state, child| {
+            comment_follows(child, state, edges)
+        });
     }
     match kind(node) {
         NodeKind::Text => {
@@ -151,11 +152,11 @@ fn text_line_start(value: &str, leading: bool) -> bool {
     )
 }
 
-fn starts_line_after(piece: V<'_>, leading: bool) -> bool {
-    if let Some(items) = super::inline::transparent_children(piece) {
-        return items
-            .iter()
-            .fold(leading, |start, child| starts_line_after(child, start));
+fn starts_line_after(piece: V<'_>, leading: bool, edges: &InlineEdges) -> bool {
+    if let Some(items) = edges.transparent_children(piece) {
+        return items.iter().fold(leading, |start, child| {
+            starts_line_after(child, start, edges)
+        });
     }
     match kind(piece) {
         NodeKind::Text => {
@@ -195,6 +196,32 @@ fn holds_line(owner: V<'_>) -> bool {
 }
 
 impl WrittenLines<'_, '_> {
+    // C2-X-023: inline_extension records a node loss when it selects
+    // the fallback. Index both views once, before loss paths are remapped.
+    fn inline_edges(&self, original: V<'_>, losses: &[Entry], settings: &Settings) -> InlineEdges {
+        let mut edges = InlineEdges::default();
+        if settings.extensions.is_empty() {
+            return edges;
+        }
+        for path in losses
+            .iter()
+            .filter(|entry| entry.code == "structure-unspellable")
+            .filter_map(|entry| entry.path.as_deref())
+        {
+            let Some(node) = node::pointer(original, &self.joined.remap(path))
+                .filter(|n| kind(*n) == NodeKind::InlineExtension)
+            else {
+                continue;
+            };
+            edges.rejected.insert(node::id(node));
+            let mapped = self.trimmed.and_then(|paths| paths.forward(path));
+            if let Some(written) = node::pointer(self.doc, mapped.as_deref().unwrap_or(path)) {
+                edges.rejected.insert(node::id(written));
+            }
+        }
+        edges
+    }
+
     // A CR changes only when its next written byte is LF. Work in the
     // normalized view so an empty child joined to a trimmed blank is gone.
     fn loses_cr(
@@ -204,6 +231,7 @@ impl WrittenLines<'_, '_> {
         value: &str,
         next: Option<V<'_>>,
         form: &std::cell::LazyCell<BreakForm, impl FnOnce() -> BreakForm>,
+        edges: &InlineEdges,
     ) -> bool {
         let end = value.trim_end_matches([' ', '\t']);
         if !end.ends_with('\r') || **form == BreakForm::Cell {
@@ -231,11 +259,32 @@ impl WrittenLines<'_, '_> {
         let Some(node) = node::pointer(self.doc, path) else {
             return false;
         };
-        if let Some(next) = node::text(node).as_bytes().get(offset + end.len()) {
-            return *next == b'\n';
+        let rest = node::text(node)
+            .get(offset + end.len()..)
+            .unwrap_or_default();
+        if rest.starts_with('\n') {
+            return true;
         }
-        after_child(self.doc, path, **form)
+        if !rest.is_empty() {
+            // write_content trims the last text after line_inlines has
+            // moved lazy comments off the line (C2-B-024, C2-W-151).
+            return rest.trim_start_matches([' ', '\t']).is_empty()
+                && ends_line_content(self.doc, path, node);
+        }
+        after_child(self.doc, path, **form, edges)
     }
+}
+
+fn ends_line_content(doc: V<'_>, path: &str, text: V<'_>) -> bool {
+    let Some((owner, _)) = path.rsplit_once("/children/") else {
+        return false;
+    };
+    let Some(line) = node::pointer(doc, owner).filter(|n| kind(*n) == NodeKind::Line) else {
+        return false;
+    };
+    node::line_inlines(children(line))
+        .last()
+        .is_some_and(|last| node::id(last) == node::id(text))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -269,7 +318,13 @@ fn break_form(doc: V<'_>, parent: &str, openers: &HashMap<&str, bool>) -> BreakF
     BreakForm::Escaped
 }
 
-fn followed_by_lf(doc: V<'_>, owner: &str, at: usize, form: BreakForm) -> bool {
+fn followed_by_lf(
+    doc: V<'_>,
+    owner: &str,
+    at: usize,
+    form: BreakForm,
+    edges: &InlineEdges,
+) -> bool {
     let Some(parent) = node::pointer(doc, owner) else {
         return false;
     };
@@ -279,49 +334,43 @@ fn followed_by_lf(doc: V<'_>, owner: &str, at: usize, form: BreakForm) -> bool {
         children(parent)
     };
     for (offset, next) in siblings.from(at).into_iter().enumerate() {
-        if super::inline::invisible_text(next) || super::inline::empty_pair(next) {
-            continue;
-        }
-        if let Some(items) = super::inline::transparent_children(next) {
+        if kind(next) != NodeKind::HardBreak {
             // A new inline list escapes its initial hard break.
-            if let Some(first) = super::inline::first_content(items) {
-                return starts_with_lf(first);
+            let one = crate::view::Arr::one(next).unwrap_or_else(crate::view::Arr::empty);
+            if let Some(first) = edges.first_content(one) {
+                return starts_with_lf(first, edges);
             }
             continue;
         }
-        if kind(next) == NodeKind::HardBreak {
-            // A trailing hard break in a line holder writes a backslash.
-            let terminal = at + offset + 1 == siblings.len() && holds_line(parent);
-            return form == BreakForm::Bare && !terminal;
-        }
-        return starts_with_lf(next);
+        let terminal = at + offset + 1 == siblings.len() && holds_line(parent);
+        return form == BreakForm::Bare && !terminal;
     }
     if kind(parent) == NodeKind::SmallCaps {
-        return after_child(doc, owner, form);
+        return after_child(doc, owner, form, edges);
     }
     holds_line(parent)
 }
 
-fn starts_with_lf(first: V<'_>) -> bool {
+fn starts_with_lf(first: V<'_>, edges: &InlineEdges) -> bool {
     match kind(first) {
         NodeKind::SoftBreak => true,
         NodeKind::Text => node::text(first).starts_with('\n'),
         NodeKind::Ruby => node::list(first, "pairs")
             .and_then(crate::view::Arr::first)
             .and_then(|pair| node::list(pair, "base"))
-            .and_then(super::inline::first_content)
-            .is_some_and(starts_with_lf),
+            .and_then(|base| edges.first_content(base))
+            .is_some_and(|node| starts_with_lf(node, edges)),
         _ => false,
     }
 }
 
-fn after_child(doc: V<'_>, path: &str, form: BreakForm) -> bool {
+fn after_child(doc: V<'_>, path: &str, form: BreakForm, edges: &InlineEdges) -> bool {
     let Some((parent, index)) = path.rsplit_once("/children/") else {
         return false;
     };
     index
         .parse::<usize>()
-        .is_ok_and(|at| followed_by_lf(doc, parent, at + 1, form))
+        .is_ok_and(|at| followed_by_lf(doc, parent, at + 1, form, edges))
 }
 
 pub(super) fn append_new_losses(losses: &mut Vec<Entry>, additional: Vec<Entry>) {

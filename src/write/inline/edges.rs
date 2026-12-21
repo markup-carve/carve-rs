@@ -25,59 +25,77 @@ pub(in crate::write) fn empty_pair(node: V<'_>) -> bool {
         && !text_suffix(node)
 }
 
-/// Children written in place without an opener or suffix.
-pub(in crate::write) fn transparent_children(node: V<'_>) -> Option<Arr<'_>> {
-    match kind(node) {
-        NodeKind::SmallCaps => Some(children(node)),
-        NodeKind::InlineExtension
-            if s(node, "name").is_some_and(|name| name.contains('.'))
-                && node.get("source").is_none()
-                && !text_suffix(node) =>
-        {
-            Some(crate::write::node::list(node, "fallback").unwrap_or_else(|| children(node)))
+/// C2-X-023: an extension whose source failed readback writes its fallback.
+/// During loss projection the writer's structure losses identify those nodes.
+#[derive(Default)]
+pub(in crate::write) struct InlineEdges {
+    pub(in crate::write) rejected: super::AddrSet<usize>,
+}
+
+impl InlineEdges {
+    fn content<'a>(&self, node: V<'a>) -> Option<Arr<'a>> {
+        match kind(node) {
+            NodeKind::SmallCaps => Some(children(node)),
+            NodeKind::InlineExtension
+                if s(node, "name").is_some_and(|name| name.contains('.'))
+                    && (node.get("source").is_none()
+                        || self.rejected.contains(&super::id(node))) =>
+            {
+                Some(crate::write::node::list(node, "fallback").unwrap_or_else(|| children(node)))
+            }
+            _ => None,
         }
-        _ => None,
+    }
+
+    /// An extension's suffix ends the run even when its fallback is empty.
+    pub(in crate::write) fn transparent_children<'a>(&self, node: V<'a>) -> Option<Arr<'a>> {
+        self.content(node).filter(|_| !has_suffix(node))
+    }
+
+    pub(in crate::write) fn first_content<'a>(&self, nodes: Arr<'a>) -> Option<V<'a>> {
+        self.edge(nodes, Side::Start)
+    }
+
+    /// An empty wrapper leaves its neighbor at the edge. A suffix follows
+    /// the fallback, so only its closing edge is necessarily the suffix.
+    fn edge<'a>(&self, nodes: Arr<'a>, side: Side) -> Option<V<'a>> {
+        for index in 0..nodes.len() {
+            let at = match side {
+                Side::Start => index,
+                Side::End => nodes.len() - 1 - index,
+            };
+            let node = nodes.get(at)?;
+            if invisible_text(node) || empty_pair(node) {
+                continue;
+            }
+            let Some(items) = self.content(node) else {
+                return Some(node);
+            };
+            let suffix = has_suffix(node);
+            if suffix && matches!(side, Side::End) {
+                return Some(node);
+            }
+            if let Some(inner) = self.edge(items, side) {
+                return Some(inner);
+            }
+            if suffix {
+                return Some(node);
+            }
+        }
+        None
     }
 }
 
-/// C2-A-175: small caps contribute their children without delimiters.
-/// An empty wrapper leaves its neighbor at the edge.
-fn edge(nodes: Arr<'_>, side: Side) -> Option<V<'_>> {
-    for index in 0..nodes.len() {
-        let at = match side {
-            Side::Start => index,
-            Side::End => nodes.len() - 1 - index,
-        };
-        let node = nodes.get(at)?;
-        if invisible_text(node) || empty_pair(node) {
-            continue;
-        }
-        let Some(items) = transparent_children(node) else {
-            return Some(node);
-        };
-        if let Some(inner) = edge(items, side) {
-            return Some(inner);
-        }
-    }
-    None
-}
-
-pub(in crate::write) fn first_visible(node: V<'_>) -> Option<V<'_>> {
-    first_content(children(node))
-}
-
-pub(in crate::write) fn first_content(nodes: Arr<'_>) -> Option<V<'_>> {
-    edge(nodes, Side::Start)
-}
-
-pub(in crate::write) fn last_visible(node: V<'_>) -> Option<V<'_>> {
-    edge(children(node), Side::End)
+fn has_suffix(node: V<'_>) -> bool {
+    kind(node) == NodeKind::InlineExtension && text_suffix(node)
 }
 
 /// C2-W-069 with C2-I-047, C2-I-048 and C2-I-050 (carve#6482): a bare mark does not open before whitespace or a
 /// joining character, nor close behind whitespace, so the form is braced before any repair round.
 pub(super) fn edge_space(node: V<'_>) -> bool {
-    let opens = first_visible(node).is_some_and(|n| match kind(n) {
+    let edges = InlineEdges::default();
+    let nodes = children(node);
+    let opens = edges.first_content(nodes).is_some_and(|n| match kind(n) {
         NodeKind::Text => text(n)
             .chars()
             .next()
@@ -86,7 +104,7 @@ pub(super) fn edge_space(node: V<'_>) -> bool {
         _ => false,
     });
     opens
-        || last_visible(node).is_some_and(|n| match kind(n) {
+        || edges.edge(nodes, Side::End).is_some_and(|n| match kind(n) {
             NodeKind::Text => text(n)
                 .chars()
                 .next_back()
