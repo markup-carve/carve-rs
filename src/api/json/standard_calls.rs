@@ -6,9 +6,11 @@ use serde_json::json;
 
 pub(super) fn lint_call(req: &Value, opts: &CallOptions) -> Result<Value, Error> {
     let bytes = source(req)?;
-    Ok(
-        json!({ "diagnostics": entries(&super::super::lint(input(&bytes), &opts.lint)?.diagnostics) }),
-    )
+    let result = super::super::lint(input(&bytes), &opts.lint)?;
+    Ok(json!({
+        "diagnostics": entries(&result.diagnostics),
+        "suppressedDiagnostics": result.suppressed_diagnostics,
+    }))
 }
 
 pub(super) fn format_call(

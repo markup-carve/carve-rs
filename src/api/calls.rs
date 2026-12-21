@@ -316,7 +316,7 @@ pub(super) fn limit(
 ///
 /// # Errors
 ///
-/// [`Error::Option`] for an unknown rule id (C2-W-109).
+/// [`Error::Option`] for an id that is not a lint rule, a parse code included (C2-W-109).
 pub fn lint<'a>(input: impl Into<Input<'a>>, opts: &LintOptions) -> Result<LintResult, Error> {
     super::options::check_lint(opts)?;
     let (diagnostics, suppressed_diagnostics) =
