@@ -162,3 +162,29 @@ fn included_sources_use_the_registered_matchers() {
     assert!(!report.contains("unattached-inline-attribute"), "{report}");
     assert!(report.contains("\"ok\""), "{report}");
 }
+
+#[test]
+fn claimed_include_failures_follow_the_body_slot() {
+    let mut host = Carve::new();
+    host.enable_standard(StandardExtension::Details, false)
+        .expect("details");
+    for (includes, expected) in [
+        (None, "/children/0/slots/body/0"),
+        (
+            Some(files("{{ b }}")),
+            "/children/0/slots/body/0/children/0",
+        ),
+    ] {
+        let mut opts = ParseOptions::default();
+        opts.includes = includes;
+        let parsed = host
+            .parse_with_diagnostics(":::details\n{{ a }}\n:::", &opts)
+            .expect("parse");
+        assert_eq!(
+            parsed.diagnostics.first().and_then(|d| d.path.as_deref()),
+            Some(expected),
+            "{:?}",
+            parsed.diagnostics
+        );
+    }
+}
