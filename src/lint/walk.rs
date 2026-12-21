@@ -267,12 +267,40 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
         }
     }
 
+    /// A synthetic title in a fallback has no public position. Its
+    /// paragraph still owns the positioned inlines it wraps.
+    fn synthetic_position(&self, value: V<'t>) -> Option<V<'a>> {
+        let V::Node(node @ (crate::ast::Node::Paragraph(_) | crate::ast::Node::Strong(_))) = value
+        else {
+            return None;
+        };
+        let children = node.children()?;
+        let first = self.position(children.first()?)?;
+        let last = self.position(children.last()?)?;
+        Some(V::Pos(self.arena.alloc(crate::ast::Pos {
+            end_line: last.end_line,
+            end_column: last.end_column,
+            end_offset: last.end_offset,
+            ..first
+        })))
+    }
+
+    fn position(&self, node: &'t crate::ast::Node<'t>) -> Option<crate::ast::Pos> {
+        if let Some(pos) = node.pos() {
+            return Some(*pos);
+        }
+        match self.synthetic_position(V::Node(node))? {
+            V::Pos(pos) => Some(*pos),
+            _ => None,
+        }
+    }
+
     /// The range of a positioned node and the line comment candidates; the new range's index.
     fn record(&mut self, entry: &Entry<'t, 'a>, kind: Option<&'a str>) -> Option<u32> {
         let value = entry.value;
         let kind = kind?;
         let mut own = None;
-        if let Some(pos) = value.pos() {
+        if let Some(pos) = value.pos().or_else(|| self.synthetic_position(value)) {
             let number = |key: &str| match pos {
                 V::Pos(pos) => pos_number(pos, key),
                 _ => usize::try_from(pos.at(key).as_u64().unwrap_or(0)).unwrap_or(0),
