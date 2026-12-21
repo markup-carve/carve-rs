@@ -244,7 +244,10 @@ fn expand_one<'a>(node: &mut ast::Include<'a>, exp: &mut Exp<'_, 'a>, frame: &Fr
     let reached = exp.diags.len();
     let selected = match select(exp, node, text, frame.scope, id) {
         Ok(s) => s,
-        Err(f) => return fail(exp, node, frame, &f),
+        Err(f) => {
+            exp.diags.truncate(reached);
+            return fail(exp, node, frame, &f);
+        }
     };
     exp.shifts |= option(node, "shift").is_some();
     let Selected { children, scope } = selected;

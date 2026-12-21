@@ -46,3 +46,11 @@ fn locate_a_failed_include_in_its_parent_tree() {
     assert!(report.contains("include-no-resolver"), "{report}");
     assert!(report.contains(r#""path":"/children/0""#), "{report}");
 }
+#[test]
+fn discard_diagnostics_from_a_failed_section_lookup() {
+    let report = carve::api::json::call(
+        r####"{"call":"parseWithDiagnostics","source":"{{ a#i }}","files":{"a":"```"}}"####,
+    );
+    assert!(report.contains("include-section"), "{report}");
+    assert!(!report.contains("unclosed-code-fence"), "{report}");
+}
