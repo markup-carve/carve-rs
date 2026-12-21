@@ -341,7 +341,7 @@ impl<'t> StageB<'_, 't, '_> {
         losses: usize,
     ) {
         let bulk = SavedGroup::new(self.w, self.group);
-        let saved = self.w.sp.losses[losses..].to_vec();
+        let saved = self.w.sp.losses.get(losses..).unwrap_or_default().to_vec();
         let parsed = (self.round.last, self.round.source);
         original.restore(self.w, losses, self.group);
         self.apply_fallback(verified, choices);
