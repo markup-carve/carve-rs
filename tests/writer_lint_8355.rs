@@ -550,3 +550,17 @@ fn the_reader_depth_cap_decides_which_braced_opener_can_close() {
         check(&input, &expected);
     }
 }
+
+#[test]
+fn preceding_openers_keep_their_depth_and_their_closer() {
+    for between in [" ", " p {x=y} "] {
+        let input = format!("<z> _a _b {{_.{between}{{k=<b>x_}}\n");
+        check(&input, &format!("\\<z> \\_a _b {{_.{between}{{k=<b>x_}}\n"));
+    }
+    let middle = "{+.".repeat(198);
+    let input = format!("<z> {{+. _a _b {{k=<b>{{_.{middle}{{__}} end_\n");
+    check(
+        &input,
+        &format!("\\<z> {{+. \\_a _b {{k=<b>{{_.{middle}{{__}} end_\n"),
+    );
+}

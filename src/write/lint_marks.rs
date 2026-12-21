@@ -425,14 +425,11 @@ impl<'t> pairs::Requests<'t> {
         pairs: &Schedule,
         writable: &crate::hash::AddrSet<SourceOffset>,
     ) {
-        use crate::lint::data_rules::writer::{attributes, interaction};
+        use crate::lint::data_rules::writer::interaction_limit;
         if self.later.is_empty() || !source.contains('{') {
             return;
         }
-        if let Some(limit) = attributes(source, writable)
-            .filter_map(|(start, attribute)| interaction(attribute, start, offsets, pairs))
-            .min()
-        {
+        if let Some(limit) = interaction_limit(source, writable, offsets, pairs) {
             self.later.retain(|item| item.round <= limit);
         }
     }

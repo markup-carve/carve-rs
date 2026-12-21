@@ -88,26 +88,28 @@ pub(crate) fn counter_pairs(lines: &[String]) -> Option<Vec<CounterPair>> {
     with_resolved_tokens(&source, &pieces, collect_counter_pairs)
 }
 
-/// C2-I-061, C2-I-118: which braced opener, if any, owns the last
-/// closer in a newly exposed fragment of a literal attribute?
-pub(crate) fn trailing_braced_mark(source: &str) -> Option<usize> {
+/// C2-I-061, C2-I-118: visit the actual mark offsets of braced pairs
+/// after accounting for the surrounding delimiters and depth cap.
+pub(crate) fn braced_pairs(source: &str, mut visit: impl FnMut(usize, usize)) {
     let piece = Piece {
         start: 0,
         end: source.len(),
         join: Join::Line,
     };
+    let padding = source.len() - source.trim_start_matches([' ', '\t']).len();
     with_resolved_tokens(source, &[piece], |toks| {
-        toks.iter().rev().find_map(|tok| {
-            let token::K::Open {
+        for tok in &toks {
+            if let token::K::Open {
                 sort: token::Sort::Braced,
                 close,
                 ..
-            } = tok.k else {
-                return None;
-            };
-            (toks.get(close)?.v1 == source.len()).then_some(tok.v0 + 1)
-        })
-    })
+            } = tok.k
+                && let Some(end) = toks.get(close)
+            {
+                visit(padding + tok.v0 + 1, padding + end.v0);
+            }
+        }
+    });
 }
 
 fn with_resolved_tokens<R>(

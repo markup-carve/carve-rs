@@ -195,26 +195,101 @@ pub(crate) fn attributes<'a>(
     })
 }
 
+/// An opener can precede the attribute that protects its closer. Retain
+/// the intervening source and scan all projected segments together.
+pub(crate) fn interaction_limit(
+    source: &str,
+    writable: &crate::hash::AddrSet<SourceOffset>,
+    offsets: &Schedule,
+    pairs: &Schedule,
+) -> Option<Round> {
+    let mut projection = BracedProjection::default();
+    let last = pairs.values().copied().max().unwrap_or(Round(0));
+    let mut limit = None;
+    for (start, attribute) in attributes(source, writable) {
+        let (link, brace) = interaction(attribute, start, offsets, pairs);
+        if let Some(round) = link {
+            limit = Some(round.min(limit.unwrap_or(round)));
+        }
+        if let Some(round) = brace.filter(|&round| round < last) {
+            projection.through(source, start + attribute.len(), offsets, pairs, round);
+        }
+    }
+    projection.limit(limit)
+}
+
+#[derive(Default)]
+struct BracedProjection {
+    from: usize,
+    spelling: String,
+    later: Schedule,
+    exposed: Schedule,
+}
+
+impl BracedProjection {
+    // Each byte is projected once, at the exposure of the next closer.
+    fn through(
+        &mut self,
+        source: &str,
+        end: usize,
+        offsets: &Schedule,
+        pairs: &Schedule,
+        exposed: Round,
+    ) {
+        let Some(segment) = source.get(self.from..end) else {
+            return;
+        };
+        for (i, ch) in segment.char_indices() {
+            let at = SourceOffset(self.from + i);
+            let pair = pairs.get(&at);
+            if offsets.get(&at).is_some_and(|&r| r <= exposed) || pair.is_some_and(|&r| r <= exposed) {
+                self.spelling.push('\\');
+            } else if let Some(&round) = pair {
+                self.later.insert(SourceOffset(self.spelling.len()), round);
+            }
+            self.spelling.push(ch);
+        }
+        self.from = end;
+        self.exposed.insert(SourceOffset(self.spelling.len() - 2), exposed);
+    }
+
+    fn limit(&self, mut limit: Option<Round>) -> Option<Round> {
+        if self.later.is_empty() {
+            return limit;
+        }
+        crate::inline::braced_pairs(&self.spelling, |open, close| {
+            let Some(&round) = self.exposed.get(&SourceOffset(close)) else {
+                return;
+            };
+            for at in [open, close] {
+                if self.later.get(&SourceOffset(at)).is_some_and(|&r| round < r) {
+                    limit = Some(round.min(limit.unwrap_or(round)));
+                }
+            }
+        });
+        limit
+    }
+}
+
 /// A later link can have a narrower protecting block than an earlier
 /// one. Walk the valid suffixes inside out, visiting each byte once.
-pub(crate) fn interaction(
+fn interaction(
     attribute: &str,
     start: usize,
     offsets: &Schedule,
     pairs: &Schedule,
-) -> Option<Round> {
+) -> (Option<Round>, Option<Round>) {
     let can_close = attribute
         .as_bytes()
         .last_chunk::<2>()
         .is_some_and(|[mark, _]| crate::tables::BRACED_MARKS.as_bytes().contains(mark));
     if !attribute.contains('<') && !can_close {
-        return None;
+        return (None, None);
     }
     let mut first = Round(usize::MAX);
     let mut end = attribute.len();
     let mut limit = None;
     let mut exposed = None;
-    let mut last_pair = Round(0);
     for from in crate::lint::data_attrs::suffix::starts(attribute).into_iter().rev() {
         let mut last_link = Round(0);
         for i in from..end {
@@ -227,7 +302,6 @@ pub(crate) fn interaction(
             }
             if let Some(&round) = pairs.get(&at) {
                 first = first.min(round);
-                last_pair = last_pair.max(round);
             }
         }
         // Only a request inside the innermost valid suffix can expose
@@ -238,40 +312,7 @@ pub(crate) fn interaction(
         }
         end = from;
     }
-    if let Some(round) = exposed.filter(|&r| can_close && r < last_pair)
-        && hidden_pair(attribute, start, offsets, pairs, round)
-    {
-        return Some(limit.map_or(round, |r| r.min(round)));
-    }
-    limit
-}
-
-// Project the disjoint attribute once, at the round in which its last
-// protecting suffix breaks. Resolve the actual pair with the reader so
-// capped, empty and opaque openers cannot take another opener's place.
-fn hidden_pair(
-    attribute: &str,
-    start: usize,
-    offsets: &Schedule,
-    pairs: &Schedule,
-    exposed: Round,
-) -> bool {
-    let mut spelling = String::with_capacity(attribute.len());
-    let mut later = Vec::new();
-    for (i, ch) in attribute.char_indices() {
-        let at = SourceOffset(start + i);
-        let pair = pairs.get(&at);
-        if offsets.get(&at).is_some_and(|&r| r <= exposed) || pair.is_some_and(|&r| r <= exposed) {
-            spelling.push('\\');
-        } else if pair.is_some() {
-            later.push(spelling.len());
-        }
-        spelling.push(ch);
-    }
-    let Some(open) = crate::inline::trailing_braced_mark(&spelling) else {
-        return false;
-    };
-    later.contains(&open) || later.contains(&spelling.len().saturating_sub(2))
+    (limit, exposed.filter(|_| can_close))
 }
 
 // A masked tag can supply the closing angle of an unfinished tag to
