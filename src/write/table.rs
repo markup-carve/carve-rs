@@ -314,15 +314,18 @@ fn cell_content<'t>(w: &mut Writer<'t>, cell: N<'t>, flags: u32) -> String {
     let nodes = refs(children(block));
     super::backtick_kind::escape_backtick_kind(w, &nodes);
     // C2-W-088: the authored-block fallback writes the cell's content as authored.
-    let content = match w.authored_leaves.get(&id(block)) {
+    match w.authored_leaves.get(&id(block)) {
         Some(authored) => authored.clone(),
         None => write_inlines(w, &nodes, flags | IN_CELL),
-    };
-    if content == "^" || content == "<" {
-        format!("\\{content}")
-    } else {
-        content
     }
+}
+
+/// C2-W-063: only the first physical fragment can stand for a span.
+fn literal_fragment(mut text: String) -> String {
+    if matches!(text.as_str(), "^" | "<") {
+        text.insert(0, '\\');
+    }
+    text
 }
 
 /// C2-I-102: a hard break that ends the cell is its backslash before the closing pad; its line ending is no line of
@@ -479,7 +482,7 @@ fn written_cell<'t>(
     if !content.contains('\n') {
         return WrittenCell {
             prefix: cell_prefix(w, cell, bare),
-            first: content,
+            first: literal_fragment(content),
             extra: Vec::new(),
             places: Vec::new(),
         };
@@ -488,7 +491,7 @@ fn written_cell<'t>(
     if let Some(places) = fragment_places(w, row, cell, parts.len() - 1) {
         return WrittenCell {
             prefix: cell_prefix(w, cell, bare),
-            first: parts.remove(0),
+            first: literal_fragment(parts.remove(0)),
             extra: parts,
             places,
         };
@@ -504,7 +507,7 @@ fn written_cell<'t>(
     }
     WrittenCell {
         prefix: cell_prefix(w, cell, bare),
-        first: joined,
+        first: literal_fragment(joined),
         extra: Vec::new(),
         places: Vec::new(),
     }

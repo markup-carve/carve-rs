@@ -27,3 +27,10 @@ fn alignment_is_outside_the_wrapped_text() {
         );
     }
 }
+
+#[test]
+fn literal_mark_on_first_physical_line_is_escaped() {
+    for mark in ["^", "<"] {
+        format_twice(&format!("|{mark}|\n+a|"), &format!("| \\{mark} |\n+ a |\n"));
+    }
+}
