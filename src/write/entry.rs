@@ -60,10 +60,7 @@ pub(super) fn joined_value_losses(doc: V<'_>, joined: &Coalesced, losses: &[Entr
             let later = joined.offsets.contains_key(&path);
             let value = node::text(piece);
             let lost_prefix = leading && value.starts_with([' ', '\t']);
-            leading = value.rsplit_once('\n').map_or_else(
-                || leading && value.trim_matches([' ', '\t']).is_empty(),
-                |(_, suffix)| suffix.trim_matches([' ', '\t']).is_empty(),
-            );
+            leading = text_line_start(value, leading);
             let lost_break = value.contains('\n') || loses_cr(doc, parent, index + 1, value);
             if !later || !(lost_prefix || lost_break) {
                 continue;
@@ -79,31 +76,47 @@ pub(super) fn joined_value_losses(doc: V<'_>, joined: &Coalesced, losses: &[Entr
     additional
 }
 
+fn text_line_start(value: &str, leading: bool) -> bool {
+    value.rsplit_once('\n').map_or_else(
+        || leading && value.trim_matches([' ', '\t']).is_empty(),
+        |(_, suffix)| suffix.trim_matches([' ', '\t']).is_empty(),
+    )
+}
+
 fn starts_line_after(piece: V<'_>, leading: bool) -> bool {
-    if kind(piece) != NodeKind::SmallCaps {
-        return node::is_break(Some(piece));
+    match kind(piece) {
+        NodeKind::SmallCaps => children(piece)
+            .iter()
+            .fold(leading, |start, child| starts_line_after(child, start)),
+        NodeKind::Text => {
+            text_line_start(node::text(piece), leading) && !super::inline::text_suffix(piece)
+        }
+        _ => node::is_break(Some(piece)),
     }
-    super::inline::last_visible(piece).map_or(leading, |last| {
-        node::is_break(Some(last))
-            || (kind(last) == NodeKind::Text && node::text(last).ends_with('\n'))
-    })
 }
 
 fn line_holder(doc: V<'_>, parent: &str) -> bool {
     parent
         .strip_suffix("/children")
         .and_then(|path| node::pointer(doc, path))
-        .is_some_and(|owner| {
-            matches!(
-                kind(owner),
-                NodeKind::Paragraph
-                    | NodeKind::Heading
-                    | NodeKind::DefinitionTerm
-                    | NodeKind::CellParagraph
-                    | NodeKind::Line
-                    | NodeKind::CitationDefinition
-            )
-        })
+        .is_some_and(holds_line)
+}
+
+fn holds_line(owner: V<'_>) -> bool {
+    matches!(
+        kind(owner),
+        NodeKind::Paragraph
+            | NodeKind::Heading
+            | NodeKind::DefinitionTerm
+            | NodeKind::CellParagraph
+            | NodeKind::Line
+            | NodeKind::CitationDefinition
+    )
+}
+
+// A trailing break in a line holder writes a backslash before the LF.
+fn bare_break(parent: V<'_>, at_end: bool, form: BreakForm) -> bool {
+    form == BreakForm::Bare && !(at_end && holds_line(parent))
 }
 
 // C2-W-151 trims plain text, never an attribute block. A soft break in
@@ -154,12 +167,15 @@ fn followed_by_lf(doc: V<'_>, owner: &str, at: usize, mut adjacent: bool, form: 
     let Some(parent) = node::pointer(doc, owner) else {
         return false;
     };
-    for next in children(parent).from(at) {
+    let siblings = children(parent);
+    for (offset, next) in siblings.from(at).into_iter().enumerate() {
         match kind(next) {
             NodeKind::SoftBreak => return true,
-            NodeKind::HardBreak => return adjacent && form == BreakForm::Bare,
+            NodeKind::HardBreak => {
+                return adjacent && bare_break(parent, at + offset + 1 == siblings.len(), form);
+            }
             NodeKind::SmallCaps => {
-                if let Some(result) = wrapper_starts_with_lf(next, adjacent, form) {
+                if let Some(result) = wrapper_starts_with_lf(next, adjacent) {
                     return result;
                 }
             }
@@ -168,7 +184,7 @@ fn followed_by_lf(doc: V<'_>, owner: &str, at: usize, mut adjacent: bool, form: 
                 if !following.trim_matches([' ', '\t']).is_empty() {
                     return adjacent && following.starts_with('\n');
                 }
-                if node::has(next, "attrs") {
+                if super::inline::text_suffix(next) {
                     return false;
                 }
                 adjacent &= following.is_empty();
@@ -179,19 +195,19 @@ fn followed_by_lf(doc: V<'_>, owner: &str, at: usize, mut adjacent: bool, form: 
     if kind(parent) == NodeKind::SmallCaps {
         return adjacent && after_wrapper(doc, owner, form);
     }
-    line_holder(doc, &format!("{owner}/children"))
+    holds_line(parent)
 }
 
 // Empty small caps do not interrupt adjacent bytes, but a wrapper
 // prevents trimming a blank in the preceding text node.
-fn wrapper_starts_with_lf(wrapper: V<'_>, adjacent: bool, form: BreakForm) -> Option<bool> {
+fn wrapper_starts_with_lf(wrapper: V<'_>, adjacent: bool) -> Option<bool> {
     if !adjacent {
         return Some(false);
     }
     let first = super::inline::first_visible(wrapper)?;
+    // A new inline list always escapes its initial hard break.
     Some(match kind(first) {
         NodeKind::SoftBreak => true,
-        NodeKind::HardBreak => form == BreakForm::Bare,
         NodeKind::Text => node::text(first).starts_with('\n'),
         _ => false,
     })

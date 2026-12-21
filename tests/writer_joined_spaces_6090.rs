@@ -207,3 +207,35 @@ fn a_bare_hard_break_consumes_the_preceding_cr() -> Result<(), Error> {
     );
     Ok(())
 }
+
+#[test]
+fn blank_wrappers_keep_the_prefix_and_written_suffixes_protect_cr() -> Result<(), Error> {
+    let blank = r#"{"type":"small_caps","children":[{"type":"text","value":" "}]},{"type":"text","value":" "},{"type":"text","value":" b"}"#;
+    let run = r#"{"type":"text","value":" a"},{"type":"text","value":"b\r"}"#;
+    let language = format!(r#"{run},{{"type":"text","value":"","lang":"en"}}"#);
+    let terminal = format!(r#"{run},{{"type":"hard_break"}}"#);
+    for (nodes, index, lost) in [
+        (blank, 2, true),
+        (language.as_str(), 1, false),
+        (terminal.as_str(), 1, false),
+    ] {
+        let wire = format!(
+            r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"div","attrs":{{"classes":["hardbreaks"]}},"children":[{{"type":"paragraph","children":[{nodes}]}}]}}]}}"#
+        );
+        let tree = decode_tree(&wire, &TreeReadOptions::default())?;
+        let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+        let path = format!("/children/0/children/0/children/{index}/value");
+        let paths: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter_map(|d| d.path.as_deref())
+            .collect();
+        assert_eq!(
+            paths.contains(&path.as_str()),
+            lost,
+            "{paths:?} {:?}",
+            result.source
+        );
+    }
+    Ok(())
+}
