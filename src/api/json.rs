@@ -278,6 +278,7 @@ fn table_preservation_options<'a>(
     Ok((target, options))
 }
 fn table_target_options(
+    name: &str,
     target: super::PreservationTarget,
     req: &Value,
 ) -> Result<CallOptions, Error> {
@@ -288,7 +289,7 @@ fn table_target_options(
     map.remove("maxDiagnostics");
     map.remove("strictPreservation");
     super::options::writer_from_json(
-        "write",
+        name,
         WriterTarget::from(target),
         req.get("tree").is_none(),
         Some(&filtered),
@@ -347,7 +348,7 @@ fn call_options(name: &str, req: &Value) -> Result<CallOptions, Error> {
             .and_then(Value::as_str)
             .and_then(super::PreservationTarget::from_name)
             .ok_or_else(|| Error::option("target", "unsupported table target"))?;
-        return table_target_options(target, req);
+        return table_target_options(name, target, req);
     }
     if matches!(name, "write" | "writeWithDiagnostics") {
         let target = match req.get("target") {

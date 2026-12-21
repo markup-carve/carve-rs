@@ -172,3 +172,13 @@ fn table_exports_keep_suppressed_parse_diagnostics() -> Result<(), serde_json::E
     assert_eq!(output.suppressed, Some(200));
     Ok(())
 }
+
+#[test]
+fn unread_html_setting_names_the_preservation_call() {
+    for name in ["renderWithTablePreservation", "assessTablePreservation"] {
+        let reply = call(&format!(
+            r#"{{"call":"{name}","target":"html","source":"a","options":{{"normalize":false}}}}"#
+        ));
+        assert!(reply.contains(name), "{reply}");
+    }
+}
