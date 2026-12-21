@@ -869,6 +869,10 @@ fn write_caption<'t>(w: &mut Writer<'t>, node: Option<N<'t>>, prefix: &str, flag
     escape_backtick_kind(w, &nodes);
     let text = w.authored_leaves.get(&id(block)).cloned()
         .unwrap_or_else(|| write_content(w, &nodes, flags));
+    if text.strip_suffix('\r').is_some_and(crate::chars::is_blank_line) {
+        lose(w, node, None);
+        return;
+    }
     if let Some(part) = w.caption_parts.get_mut(&id(block)) {
         part.text.clone_from(&text);
     }

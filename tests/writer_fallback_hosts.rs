@@ -117,3 +117,19 @@ fn keep_an_unspellable_title_out_of_nonempty_divs() {
     );
     assert!(report.contains(r#""path":"/children/0/title""#), "{report}");
 }
+#[test]
+fn omit_a_caption_with_no_spellable_content() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"![]()\n^ \r","options":{}}"####,
+    );
+    assert!(report.contains(r####""source":"![]()\n""####), "{report}");
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        1,
+        "{report}"
+    );
+    assert!(
+        report.contains(r#""path":"/children/0/caption""#),
+        "{report}"
+    );
+}
