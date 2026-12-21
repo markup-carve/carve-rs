@@ -140,7 +140,7 @@ fn consumed_blanks(
         consumed = match edges.comment_start(n, initial, folded) {
             Start::Empty | Start::Blanks => consumed,
             Start::Comment => true,
-            Start::LineFeed => !folded && kind(n) != NodeKind::SoftBreak,
+            Start::LineFeed => !folded && !matches!(kind(n), NodeKind::SoftBreak | NodeKind::Text),
             Start::Other => false,
         };
     }
