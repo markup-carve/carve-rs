@@ -170,7 +170,10 @@ fn a_new_run_after_code_is_still_on_the_same_line() -> Result<(), Error> {
 
 #[test]
 fn the_end_of_a_transparent_wrapper_can_start_a_line() -> Result<(), Error> {
-    for content in [r#"{"type":"soft_break"}"#, r#"{"type":"text","value":""}"#] {
+    for content in [
+        r#"{"type":"text","value":"a"},{"type":"soft_break"}"#,
+        r#"{"type":"text","value":""}"#,
+    ] {
         let wire = format!(
             r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":[{{"type":"small_caps","children":[{content}]}},{{"type":"text","value":" "}},{{"type":"text","value":" b"}}]}}]}}"#
         );
