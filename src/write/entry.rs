@@ -78,7 +78,7 @@ pub(super) fn joined_value_losses(
             let lost_prefix = leading && value.starts_with([' ', '\t']);
             leading = text_line_start(value, leading) && !super::inline::text_suffix(piece);
             let Some(&offset) = offset else { continue };
-            let lost_break = (value.ends_with([' ', '\t']) && comments.contains(&index))
+            let lost_break = comments.contains(&index)
                 || value.contains('\n')
                 || lines.loses_cr(&path, offset, value, nodes.get(index + 1), &form);
             if !(lost_prefix || lost_break) {
@@ -115,7 +115,9 @@ fn comment_blanks(nodes: crate::view::Arr<'_>) -> HashSet<usize> {
     for index in (0..nodes.len()).rev() {
         let Some(n) = nodes.get(index) else { continue };
         if before_comment && kind(n) == NodeKind::Text && !super::inline::text_suffix(n) {
-            blanks.insert(index);
+            if node::text(n).ends_with([' ', '\t']) {
+                blanks.insert(index);
+            }
             before_comment = node::text(n).trim_matches([' ', '\t']).is_empty();
         } else {
             before_comment = kind(n) == NodeKind::Comment && node::s(n, "form") == Some("line");
