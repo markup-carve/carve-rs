@@ -13,3 +13,18 @@ fn recognize_only_source_blanks_before_line_comments() {
         "{report}"
     );
 }
+#[test]
+fn keep_the_reported_sigil_kind_for_bulk_repairs() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"- }{^2*x*\\^[x][x]{# c #}\n\n[^x]: n","options":{}}"####,
+    );
+    assert!(
+        report.contains(r####""source":"- }{\\^2*x*\\^[x][x]{# c #}\n\n[^x]: n\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}
