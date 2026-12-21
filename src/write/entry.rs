@@ -55,7 +55,12 @@ pub(super) fn joined_value_losses(doc: V<'_>, joined: &Coalesced, losses: &[Entr
             let path = format!("{parent}/{index}");
             let later = joined.offsets.contains_key(&path);
             let value = node::text(piece);
-            leading = !later || leading;
+            if !later {
+                leading = index.checked_sub(1).map_or_else(
+                    || line_holder(doc, parent),
+                    |n| node::is_break(nodes.get(n)),
+                );
+            }
             let lost_prefix = leading && value.starts_with([' ', '\t']);
             leading = value.rsplit_once('\n').map_or_else(
                 || leading && value.trim_matches([' ', '\t']).is_empty(),
@@ -76,28 +81,7 @@ pub(super) fn joined_value_losses(doc: V<'_>, joined: &Coalesced, losses: &[Entr
     additional
 }
 
-// C2-W-151 removes line-end blanks before a soft break or the end of
-// the block. An embedded LF is literal, so only an adjacent CR joins it.
-fn loses_cr(doc: V<'_>, parent: &str, mut at: usize, value: &str) -> bool {
-    if !value.trim_end_matches([' ', '\t']).ends_with('\r') {
-        return false;
-    }
-    let Some(nodes) = node::pointer(doc, parent).and_then(V::as_array) else {
-        return false;
-    };
-    let mut adjacent = value.ends_with('\r');
-    while let Some(next) = nodes.get(at) {
-        if kind(next) != NodeKind::Text {
-            return kind(next) == NodeKind::SoftBreak;
-        }
-        let following = node::text(next);
-        if !following.trim_matches([' ', '\t']).is_empty() {
-            return adjacent && following.starts_with('\n');
-        }
-        adjacent &= following.is_empty();
-        at += 1;
-    }
-    // A pipe cell ends at its separator. Inline pairs write a closer.
+fn line_holder(doc: V<'_>, parent: &str) -> bool {
     parent
         .strip_suffix("/children")
         .and_then(|path| node::pointer(doc, path))
@@ -107,10 +91,87 @@ fn loses_cr(doc: V<'_>, parent: &str, mut at: usize, value: &str) -> bool {
                 NodeKind::Paragraph
                     | NodeKind::Heading
                     | NodeKind::DefinitionTerm
+                    | NodeKind::CellParagraph
                     | NodeKind::Line
                     | NodeKind::CitationDefinition
             )
         })
+}
+
+// C2-W-151 trims plain text, never an attribute block. A soft break in
+// a pipe cell separates fragments with a space, not a literal LF.
+fn loses_cr(doc: V<'_>, parent: &str, at: usize, value: &str) -> bool {
+    if !value.trim_end_matches([' ', '\t']).ends_with('\r') {
+        return false;
+    }
+    let Some(owner) = parent.strip_suffix("/children") else {
+        return false;
+    };
+    if in_cell(doc, owner) {
+        return false;
+    }
+    followed_by_lf(doc, owner, at, value.ends_with('\r'))
+}
+
+fn in_cell(doc: V<'_>, mut path: &str) -> bool {
+    while let Some(node) = node::pointer(doc, path) {
+        if kind(node) == NodeKind::CellParagraph {
+            return true;
+        }
+        let Some((parent, _)) = path.rsplit_once("/children/") else {
+            break;
+        };
+        path = parent;
+    }
+    false
+}
+
+fn followed_by_lf(doc: V<'_>, owner: &str, at: usize, mut adjacent: bool) -> bool {
+    let Some(parent) = node::pointer(doc, owner) else {
+        return false;
+    };
+    for next in children(parent).iter().skip(at) {
+        match kind(next) {
+            NodeKind::SoftBreak => return true,
+            NodeKind::SmallCaps => {
+                if let Some(first) = super::inline::first_visible(next) {
+                    return adjacent && starts_with_lf(first);
+                }
+                if !adjacent {
+                    return false;
+                }
+            }
+            NodeKind::Text => {
+                let following = node::text(next);
+                if !following.trim_matches([' ', '\t']).is_empty() {
+                    return adjacent && following.starts_with('\n');
+                }
+                if node::has(next, "attrs") {
+                    return false;
+                }
+                adjacent &= following.is_empty();
+            }
+            _ => return false,
+        }
+    }
+    if kind(parent) == NodeKind::SmallCaps {
+        return adjacent && after_wrapper(doc, owner);
+    }
+    line_holder(doc, &format!("{owner}/children"))
+}
+
+fn starts_with_lf(node: V<'_>) -> bool {
+    kind(node) == NodeKind::SoftBreak
+        || (kind(node) == NodeKind::Text && node::text(node).starts_with('\n'))
+}
+
+fn after_wrapper(doc: V<'_>, owner: &str) -> bool {
+    let Some((parent, index)) = owner.rsplit_once("/children/") else {
+        return false;
+    };
+    index
+        .parse::<usize>()
+        .is_ok_and(|at| followed_by_lf(doc, parent, at + 1, true))
 }
 
 pub(super) fn append_new_losses(losses: &mut Vec<Entry>, additional: Vec<Entry>) {

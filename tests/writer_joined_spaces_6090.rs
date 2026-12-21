@@ -96,5 +96,74 @@ fn the_pipe_separator_preserves_a_cell_carriage_return() -> Result<(), Error> {
         result.diagnostics.first().and_then(|d| d.path.as_deref()),
         Some("/children/0/children/0/children/0/children/0/children/0/children/0/value")
     );
+    for extra in [
+        r#",{"type":"soft_break"},{"type":"text","value":"z"}"#,
+        r#",{"type":"text","value":"\nz"}"#,
+    ] {
+        let cell = wire.replace(r#""b\r"}"#, &format!(r#""b\r"}}{extra}"#));
+        let tree = decode_tree(&cell, &TreeReadOptions::default())?;
+        let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+        assert_eq!(result.source, "|  ab\r z | `c` |\n");
+        assert_eq!(result.diagnostics.len(), 2);
+        let paths: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter_map(|d| d.path.as_deref())
+            .collect();
+        assert!(
+            !paths.contains(
+                &"/children/0/children/0/children/0/children/0/children/0/children/1/value"
+            )
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_next_written_byte_decides_a_cr_loss() -> Result<(), Error> {
+    for (following, expected, lost) in [
+        (
+            r#"{"type":"small_caps","children":[{"type":"text","value":""}]}"#,
+            " ab\r\n",
+            true,
+        ),
+        (
+            r#"{"type":"small_caps","children":[{"type":"soft_break"},{"type":"text","value":"z"}]}"#,
+            " ab\r\nz\n",
+            true,
+        ),
+        (
+            r#"{"type":"text","value":" ","attrs":{"classes":["x"]}}"#,
+            " ab\r {.x}\n",
+            false,
+        ),
+    ] {
+        let wire = format!(
+            r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":[{{"type":"text","value":" a"}},{{"type":"text","value":"b\r"}},{following}]}}]}}"#
+        );
+        let tree = decode_tree(&wire, &TreeReadOptions::default())?;
+        let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+        assert_eq!(result.source, expected);
+        let losses: Vec<_> = result
+            .diagnostics
+            .iter()
+            .filter_map(|d| d.path.as_deref())
+            .collect();
+        assert_eq!(losses.contains(&"/children/0/children/1/value"), lost);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_new_run_after_code_is_still_on_the_same_line() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"code","value":"x"},{"type":"text","value":" "},{"type":"text","value":" b"},{"type":"text","value":"c\nd"}]}]}"#;
+    let tree = decode_tree(wire, &TreeReadOptions::default())?;
+    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    assert_eq!(result.source, "`x`  bc\nd\n");
+    assert_eq!(result.diagnostics.len(), 1);
+    assert_eq!(
+        result.diagnostics.first().and_then(|d| d.path.as_deref()),
+        Some("/children/0/children/3/value")
+    );
     Ok(())
 }
