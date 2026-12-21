@@ -71,14 +71,14 @@ pub(super) fn joined_value_losses(
         let form = std::cell::LazyCell::new(|| break_form(doc, parent, &openers));
         for (index, piece) in nodes.iter().enumerate() {
             if kind(piece) != NodeKind::Text {
-                leading = starts_line_after(piece, leading, &edges);
+                leading = edges.starts_line_after(piece, leading);
                 continue;
             }
             let path = format!("{parent}/{index}");
             let offset = joined.offsets.get(&path);
             let value = node::text(piece);
             let lost_prefix = leading && value.starts_with([' ', '\t']);
-            leading = text_line_start(value, leading) && !super::inline::text_suffix(piece);
+            leading = edges.starts_line_after(piece, leading);
             let Some(&offset) = offset else { continue };
             let lost_break = comments.contains(&index)
                 || value.contains('\n')
@@ -123,48 +123,9 @@ fn comment_blanks(nodes: crate::view::Arr<'_>, edges: &InlineEdges) -> HashSet<u
         {
             blanks.insert(index);
         }
-        before_comment = comment_follows(n, before_comment, edges);
+        before_comment = edges.comment_follows(n, before_comment);
     }
     blanks
-}
-
-fn comment_follows(node: V<'_>, following: bool, edges: &InlineEdges) -> bool {
-    if let Some(items) = edges.transparent_children(node) {
-        return items.iter().rev().fold(following, |state, child| {
-            comment_follows(child, state, edges)
-        });
-    }
-    match kind(node) {
-        NodeKind::Text => {
-            following
-                && !super::inline::text_suffix(node)
-                && node::text(node).trim_matches([' ', '\t']).is_empty()
-        }
-        NodeKind::Comment => node::s(node, "form") == Some("line"),
-        _ => following && super::inline::empty_pair(node),
-    }
-}
-
-fn text_line_start(value: &str, leading: bool) -> bool {
-    value.rsplit_once('\n').map_or_else(
-        || leading && value.trim_matches([' ', '\t']).is_empty(),
-        |(_, suffix)| suffix.trim_matches([' ', '\t']).is_empty(),
-    )
-}
-
-fn starts_line_after(piece: V<'_>, leading: bool, edges: &InlineEdges) -> bool {
-    if let Some(items) = edges.transparent_children(piece) {
-        return items.iter().fold(leading, |start, child| {
-            starts_line_after(child, start, edges)
-        });
-    }
-    match kind(piece) {
-        NodeKind::Text => {
-            text_line_start(node::text(piece), leading) && !super::inline::text_suffix(piece)
-        }
-        _ if super::inline::empty_pair(piece) => leading,
-        _ => node::is_break(Some(piece)),
-    }
 }
 
 fn line_nodes<'a>(
@@ -354,7 +315,7 @@ fn followed_by_lf(
 fn starts_with_lf(first: V<'_>, edges: &InlineEdges) -> bool {
     match kind(first) {
         NodeKind::SoftBreak => true,
-        NodeKind::Text => node::text(first).starts_with('\n'),
+        _ if super::inline::bare_text(first).is_some_and(|value| value.starts_with('\n')) => true,
         NodeKind::Ruby => node::list(first, "pairs")
             .and_then(crate::view::Arr::first)
             .and_then(|pair| node::list(pair, "base"))

@@ -16,7 +16,21 @@ pub(in crate::write) fn invisible_text(node: V<'_>) -> bool {
     kind(node) == NodeKind::Text && text(node).is_empty() && !text_suffix(node)
 }
 
-pub(in crate::write) fn empty_pair(node: V<'_>) -> bool {
+/// These atoms write their field directly, without opening delimiters.
+pub(in crate::write) fn bare_text(node: V<'_>) -> Option<&str> {
+    match kind(node) {
+        NodeKind::Text => Some(text(node)),
+        NodeKind::CitationGroup => Some(s(node, "raw").unwrap_or("")),
+        NodeKind::Abbreviation => Some(s(node, "key").unwrap_or("")),
+        _ => None,
+    }
+}
+
+fn bare_suffix(node: V<'_>) -> bool {
+    kind(node) != NodeKind::CitationGroup && text_suffix(node)
+}
+
+fn empty_wrapper(node: V<'_>) -> bool {
     if kind(node) == NodeKind::Ruby {
         return crate::write::node::list(node, "pairs").is_none_or(Arr::is_empty);
     }
@@ -47,9 +61,41 @@ impl InlineEdges {
         }
     }
 
-    /// An extension's suffix ends the run even when its fallback is empty.
-    pub(in crate::write) fn transparent_children<'a>(&self, node: V<'a>) -> Option<Arr<'a>> {
-        self.content(node).filter(|_| !has_suffix(node))
+    /// Walk back from the next line comment, stopping at visible content.
+    /// A suffix separates the fallback from what follows it, but a comment
+    /// inside the fallback can still consume preceding blanks.
+    pub(in crate::write) fn comment_follows(&self, node: V<'_>, following: bool) -> bool {
+        if let Some(items) = self.content(node) {
+            return items
+                .iter()
+                .rev()
+                .fold(following && !has_suffix(node), |state, child| {
+                    self.comment_follows(child, state)
+                });
+        }
+        if let Some(value) = bare_text(node) {
+            return following && !bare_suffix(node) && value.trim_matches([' ', '\t']).is_empty();
+        }
+        if kind(node) == NodeKind::Comment {
+            return s(node, "form") != Some("braced");
+        }
+        following && empty_wrapper(node)
+    }
+
+    pub(in crate::write) fn starts_line_after(&self, node: V<'_>, leading: bool) -> bool {
+        if let Some(items) = self.content(node) {
+            return !has_suffix(node)
+                && items
+                    .iter()
+                    .fold(leading, |start, child| self.starts_line_after(child, start));
+        }
+        if let Some(value) = bare_text(node) {
+            return !bare_suffix(node) && text_line_start(value, leading);
+        }
+        if empty_wrapper(node) {
+            return leading;
+        }
+        crate::write::node::is_break(Some(node))
     }
 
     pub(in crate::write) fn first_content<'a>(&self, nodes: Arr<'a>) -> Option<V<'a>> {
@@ -65,7 +111,9 @@ impl InlineEdges {
                 Side::End => nodes.len() - 1 - index,
             };
             let node = nodes.get(at)?;
-            if invisible_text(node) || empty_pair(node) {
+            if empty_wrapper(node)
+                || (bare_text(node).is_some_and(str::is_empty) && !bare_suffix(node))
+            {
                 continue;
             }
             let Some(items) = self.content(node) else {
@@ -84,6 +132,13 @@ impl InlineEdges {
         }
         None
     }
+}
+
+fn text_line_start(value: &str, leading: bool) -> bool {
+    value.rsplit_once('\n').map_or_else(
+        || leading && value.trim_matches([' ', '\t']).is_empty(),
+        |(_, suffix)| suffix.trim_matches([' ', '\t']).is_empty(),
+    )
 }
 
 fn has_suffix(node: V<'_>) -> bool {

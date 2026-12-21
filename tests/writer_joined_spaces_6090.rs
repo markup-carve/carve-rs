@@ -508,3 +508,87 @@ fn an_attribute_suffix_does_not_hide_the_first_fallback_byte() -> Result<(), Err
         "/children/0/children",
     )
 }
+
+#[test]
+fn a_block_comment_in_inline_content_uses_line_comment_spacing() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"text","value":" a"},{"type":"text","value":" b "},
+            {"type":"comment","form":"block","value":"note"}
+        ]}
+    ]}"#;
+    check_boundary(
+        wire,
+        &WriteOptions::default(),
+        " a b  %% note\n",
+        "/children/0/children",
+    )
+}
+
+#[test]
+fn a_fallback_comment_consumes_blanks_before_the_attribute_suffix() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0",
+        "extensions":[{"name":"ex.empty","version":"1","required":false,"slots":[]}],
+        "children":[{"type":"paragraph","children":[
+            {"type":"text","value":" a"},{"type":"text","value":" b "},
+            {"type":"inline_extension","name":"ex.empty","version":"1","children":[],
+             "fallback":[{"type":"comment","form":"line","value":"note"}],"attrs":{"classes":["x"]}}
+        ]}]}"#;
+    check_boundary(
+        wire,
+        &WriteOptions::default(),
+        " a b %% note{.x}\n",
+        "/children/0/children",
+    )
+}
+
+#[test]
+fn an_empty_citation_preserves_both_line_edges() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"citation_group","raw":"","children":[]},
+            {"type":"text","value":" "},{"type":"text","value":" b\r"},
+            {"type":"citation_group","raw":"","children":[]}
+        ]}
+    ]}"#;
+    let tree = decode_tree(wire, &TreeReadOptions::default())?;
+    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    assert_eq!(result.source, "  b\r\n");
+    let paths: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|entry| entry.code == "field-unspellable")
+        .filter_map(|entry| entry.path.as_deref())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "/children/0/children/1/value",
+            "/children/0/children/2/value"
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn empty_raw_spellings_leave_a_carriage_return_next_to_lf() -> Result<(), Error> {
+    for atom in [
+        r#"{"type":"citation_group","raw":"","children":[]}"#,
+        r#"{"type":"abbreviation","namespace":"abbr","key":""}"#,
+    ] {
+        let wire = format!(
+            r#"{{"type":"document","astVersion":"3.0","children":[
+            {{"type":"paragraph","children":[
+                {{"type":"text","value":" a"}},{{"type":"text","value":" b\r"}},{atom}
+            ]}}
+        ]}}"#
+        );
+        check_boundary(
+            &wire,
+            &WriteOptions::default(),
+            " a b\r\n",
+            "/children/0/children",
+        )?;
+    }
+    Ok(())
+}
