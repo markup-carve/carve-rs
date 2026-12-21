@@ -118,7 +118,14 @@ pub(super) fn flank_wrapper(w: &mut Writer<'_>, node: V<'_>, before: Option<char
     if let Some(first) = first
         && let Some(mark) = super::grammar::bare_mark(kind(first))
     {
-        super::mark_form(w, first, mark, None, before);
+        // The outer writer sees a wrapper, so its post-write glue check
+        // cannot brace this exposed opener (C2-W-069).
+        if before == Some(mark) && w.form(first) == 0 {
+            w.glued.insert(super::id(first));
+            w.brace(first);
+        } else {
+            super::mark_form(w, first, mark, None, before);
+        }
     }
     if let Some(last) = last
         && let Some(mark) = super::grammar::bare_mark(kind(last))

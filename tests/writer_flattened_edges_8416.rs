@@ -215,3 +215,25 @@ fn a_wrapped_pair_sees_the_word_outside_its_wrapper() -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[test]
+fn matching_marks_cannot_merge_through_a_wrapper() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"strong","children":[{"type":"text","value":"a"}]},
+            {"type":"small_caps","children":[{"type":"strong","children":[
+                {"type":"text","value":"b ","lang":"fr"}
+            ]}]}
+        ]}
+    ]}"#;
+    let tree = decode_tree(wire, &TreeReadOptions::default())?;
+    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    assert_eq!(result.source, "*a*{*b {:fr}*}\n");
+    assert!(
+        result
+            .diagnostics
+            .iter()
+            .all(|d| d.path.as_deref() != Some("/children/0/children/0"))
+    );
+    Ok(())
+}
