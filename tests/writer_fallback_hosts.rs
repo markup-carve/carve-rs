@@ -166,3 +166,17 @@ fn respect_explicit_names_in_the_same_nested_claim_scope() {
         assert!(report.diagnostics.is_empty(), "{:?}", report.diagnostics);
     }
 }
+
+#[test]
+fn registered_div_names_are_reserved_in_tree_writes() {
+    use carve::api::{ParseOptions, StandardExtension, WriteOptions};
+    let mut host = Carve::new();
+    host.enable_standard(StandardExtension::Details, false)
+        .expect("enable");
+    let source = "{.details}\n:::\n\n:::\n";
+    let tree = host.parse(source, &ParseOptions::default()).expect("parse");
+    assert_eq!(
+        host.write(&tree, &WriteOptions::default()).expect("write"),
+        source
+    );
+}

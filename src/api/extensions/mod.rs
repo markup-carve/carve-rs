@@ -261,7 +261,7 @@ fn navigation_standard(name: &str) -> Option<Bundle> {
 /// The registered matchers of a host.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Matchers {
-    list: Vec<Arc<Matcher>>,
+    pub(super) list: Vec<Arc<Matcher>>,
     pub(super) tabs: bool,
 }
 

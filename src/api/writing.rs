@@ -119,15 +119,28 @@ impl Carve {
     /// `opts` with the standard extensions this host enables, so the writer's
     /// readback claims what this host's parse claims (C2-X-005).
     fn with_standard<'o>(&self, opts: &'o WriteOptions) -> std::borrow::Cow<'o, WriteOptions> {
-        let tabs = "carve.tabs";
-        if !self.standard.tabs || opts.extensions.iter().any(|e| e.as_str() == tabs) {
-            return std::borrow::Cow::Borrowed(opts);
+        let mut options = std::borrow::Cow::Borrowed(opts);
+        for name in self.writer_divs() {
+            if !options.extensions.contains(&name) {
+                options.to_mut().extensions.push(name);
+            }
         }
-        let mut owned = opts.clone();
-        owned.extensions.push(super::WriterExtension::Standard(
-            super::StandardExtension::Tabs,
-        ));
-        std::borrow::Cow::Owned(owned)
+        options
+    }
+
+    /// The standard div claims active on this host also govern the
+    /// source writer when no extension options were passed explicitly.
+    fn writer_divs(&self) -> impl Iterator<Item = super::WriterExtension> + '_ {
+        let tabs = self
+            .standard
+            .tabs
+            .then_some(super::StandardExtension::Tabs.into());
+        self.matchers
+            .list
+            .iter()
+            .filter(|m| m.form() == crate::ast::ExtensionForm::Div)
+            .filter_map(|m| m.extension.parse::<super::WriterExtension>().ok())
+            .chain(tabs)
     }
 
     /// `format`: the canonical Carve source of a source (C2-W-001).
@@ -206,15 +219,10 @@ impl Carve {
                 host.enable_standard(*standard, super::StandardOptions::new())?;
             }
         }
-        if self.standard.tabs
-            && !opts
-                .extensions
-                .iter()
-                .any(|name| name.as_str() == "carve.tabs")
-        {
-            opts.extensions.push(super::WriterExtension::Standard(
-                super::StandardExtension::Tabs,
-            ));
+        for name in self.writer_divs() {
+            if !opts.extensions.contains(&name) {
+                opts.extensions.push(name);
+            }
         }
         Ok((host, opts))
     }

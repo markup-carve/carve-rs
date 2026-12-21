@@ -99,7 +99,7 @@ impl SourceScope {
                 named.insert(start);
             }
             for_each_slot(node, false, &mut |children, _, _| {
-                pending.extend(children.iter())
+                pending.extend(children.iter());
             });
         }
         scope.named_divs = Some(Arc::new(named));
