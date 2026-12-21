@@ -229,3 +229,18 @@ fn restore_an_atom_in_a_continued_cell() {
         "{report}"
     );
 }
+#[test]
+fn keep_the_caret_outside_a_reference_label() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"^[^[[^]\\[^][]","options":{}}"####,
+    );
+    assert!(
+        report.contains(r####""source":"^[^[[^]\\[^][]\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}

@@ -14,6 +14,11 @@ pub(super) fn repair<'t>(
     parsed: Arr<'_>,
     start: usize,
 ) {
+    for pair in written.windows(2) {
+        if let [before, link] = pair && kind(*before) == NodeKind::Text && kind(*link) == NodeKind::Link {
+            repair_link(c, *before, *link);
+        }
+    }
     if c.escapes.iter().skip(start).any(|(n, at)| text(*n).as_bytes().get(*at) == Some(&byte::RBRACE)) {
         repair_attributes(w, c, written);
     }
@@ -61,4 +66,16 @@ fn atom_part(node: N<'_>, spelling: &mut String) -> bool {
         _ => return false,
     }
     true
+}
+
+/// A caret before a link is outside its label. An unfinished note
+/// cannot claim it as a new opener inside the same bracket context.
+fn repair_link(c: &mut Check<'_>, before: N<'_>, link: N<'_>) {
+    if let Some(prefix) = text(before).strip_suffix(ch::CARET)
+        && prefix.ends_with(grammar::INLINE_NOTE)
+        && children(link).first().is_some_and(|n| kind(n) == NodeKind::Text && text(n).contains(ch::LBRACKET))
+    {
+        c.drop_escapes(id(before), prefix.len());
+        c.constructs.retain(|(n, at)| id(*n) != id(before) || *at != prefix.len());
+    }
 }
