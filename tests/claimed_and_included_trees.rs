@@ -1,3 +1,18 @@
+fn with_file(request: &str, text: &'static str) -> String {
+    use carve::include::{Cause, Includes, Request};
+    let resolver = std::sync::Arc::new(move |request: &Request<'_>| {
+        if request.path == "a" {
+            Ok(carve::api::IncludeAnswer::new(
+                text.as_bytes().to_vec(),
+                "a".to_string(),
+            ))
+        } else {
+            Err(Cause::NotFound)
+        }
+    });
+    carve::api::json::call_with_includes(request, Includes::new(resolver))
+}
+
 #[test]
 fn clear_inactive_reference_copies() {
     let report = carve::api::json::call(
@@ -33,8 +48,9 @@ fn generate_a_heading_id_only_in_the_selected_view() {
 }
 #[test]
 fn preserve_the_language_field_of_a_code_include() {
-    let report = carve::api::json::call(
-        r####"{"call":"parse","source":"{:a}\n{{ a @code }}","files":{"a":""}}"####,
+    let report = with_file(
+        r####"{"call":"parse","source":"{:a}\n{{ a @code }}"}"####,
+        "",
     );
     assert_eq!(report.matches(r#""lang":"a""#).count(), 2, "{report}");
     assert!(!report.contains("keyValues"), "{report}");
@@ -48,9 +64,23 @@ fn locate_a_failed_include_in_its_parent_tree() {
 }
 #[test]
 fn discard_diagnostics_from_a_failed_section_lookup() {
-    let report = carve::api::json::call(
-        r####"{"call":"parseWithDiagnostics","source":"{{ a#i }}","files":{"a":"```"}}"####,
+    let report = with_file(
+        r####"{"call":"parseWithDiagnostics","source":"{{ a#i }}"}"####,
+        "```",
     );
     assert!(report.contains("include-section"), "{report}");
     assert!(!report.contains("unclosed-code-fence"), "{report}");
+}
+
+#[test]
+fn nested_failure_has_its_complete_path() {
+    let report = with_file(
+        r#"{"call":"parseWithDiagnostics","source":"{{ a }}"}"#,
+        "{{ b }}",
+    );
+    assert!(report.contains("include-not-found"), "{report}");
+    assert!(
+        report.contains(r#""path":"/children/0/children/0""#),
+        "{report}"
+    );
 }
