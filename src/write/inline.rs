@@ -1854,9 +1854,15 @@ fn glued_part_into<'t>(
     // paired_into emits no delimiter for an empty pair. Looking ahead
     // from every such node would scan a run of empty siblings repeatedly.
     let mark = grammar::bare_mark(kind(node)).filter(|_| !children(node).is_empty());
-    let after = mark.and_then(|_| edges::following(w, nodes.get(end..).unwrap_or_default()));
+    let rest = nodes.get(end..).unwrap_or_default();
+    let after = mark.and_then(|_| edges::following(w, rest));
     if let Some(m) = mark {
         mark_form(w, node, m, after, before);
+    } else if matches!(
+        kind(node),
+        NodeKind::SmallCaps | NodeKind::Ruby | NodeKind::InlineExtension
+    ) {
+        edges::flank_wrapper(w, node, before, rest);
     }
     let start = out.len();
     write_part_into(w, nodes, (at, end), flags, out);

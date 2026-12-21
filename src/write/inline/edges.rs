@@ -102,6 +102,31 @@ impl<'w> InlineEdges<'w> {
     }
 }
 
+/// A pair written at the edge of a transparent wrapper sees the
+/// neighbors outside that wrapper as well as its own siblings.
+pub(super) fn flank_wrapper(w: &mut Writer<'_>, node: V<'_>, before: Option<char>, rest: &[V<'_>]) {
+    let edges = InlineEdges::new(&w.sp.lost);
+    let Some(content) = edges.content(node) else {
+        return;
+    };
+    let first = before.and_then(|_| edges.first_content(content));
+    let last = if rest.is_empty() || has_suffix(node) {
+        None
+    } else {
+        edges.edge(content, Side::End)
+    };
+    if let Some(first) = first
+        && let Some(mark) = super::grammar::bare_mark(kind(first))
+    {
+        super::mark_form(w, first, mark, None, before);
+    }
+    if let Some(last) = last
+        && let Some(mark) = super::grammar::bare_mark(kind(last))
+    {
+        super::mark_form(w, last, mark, following(w, rest), None);
+    }
+}
+
 /// The first visible character after the closer, including a bare atom
 /// exposed by a transparent wrapper. A suffix ends the search.
 pub(super) fn following(w: &Writer<'_>, nodes: &[V<'_>]) -> Option<char> {

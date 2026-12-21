@@ -194,3 +194,24 @@ fn empty_pairs_have_no_neighbors_to_check() -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[test]
+fn a_wrapped_pair_sees_the_word_outside_its_wrapper() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"small_caps","children":[{"type":"strong","children":[
+                {"type":"text","value":"x ","lang":"fr"}
+            ]}]},{"type":"text","value":"y"}
+        ]}
+    ]}"#;
+    let tree = decode_tree(wire, &TreeReadOptions::default())?;
+    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    assert_eq!(result.source, "{*x {:fr}*}y\n");
+    for entry in &result.diagnostics {
+        assert_ne!(
+            entry.path.as_deref(),
+            Some("/children/0/children/0/children/0")
+        );
+    }
+    Ok(())
+}
