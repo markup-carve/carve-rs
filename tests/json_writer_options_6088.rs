@@ -11,6 +11,18 @@ fn write(name: &str, target: &str, options: &str) -> String {
 }
 
 #[derive(Deserialize)]
+struct Success {
+    ok: Output,
+}
+
+#[derive(Deserialize)]
+struct Output {
+    output: String,
+    #[serde(rename = "suppressedDiagnostics")]
+    suppressed: Option<usize>,
+}
+
+#[derive(Deserialize)]
 struct Refusal {
     error: Detail,
 }
@@ -73,7 +85,7 @@ fn wrong_stage_and_unknown_settings_have_distinct_errors() -> Result<(), serde_j
 }
 
 #[test]
-fn export_loss_limit_and_table_options_reach_the_same_writer() {
+fn export_loss_limit_and_table_options_reach_the_same_writer() -> Result<(), serde_json::Error> {
     let source = "::: x\\nbody\\n:::\\n";
     let tree = r#"{"type":"document","astVersion":"3.0","children":[{"type":"div","attrs":{"classes":["x"]},"children":[{"type":"paragraph","children":[{"type":"text","value":"body"}]}]}]}"#;
     for (name, input) in [
@@ -87,12 +99,9 @@ fn export_loss_limit_and_table_options_reach_the_same_writer() {
             let reply = call(&format!(
                 r#"{{"call":"{name}","target":"markdown",{input},"options":{{"maxLosses":{limit}}}}}"#,
             ));
-            assert!(reply.contains(r#""output":"body\n""#), "{reply}");
-            assert_eq!(
-                reply.contains(r#""suppressedDiagnostics":1"#),
-                limit == 0,
-                "{reply}"
-            );
+            let output = serde_json::from_str::<Success>(&reply)?.ok;
+            assert_eq!(output.output, "body\n");
+            assert_eq!(output.suppressed, (limit == 0).then_some(1));
             assert_eq!(
                 reply.contains("markdown-container-flattened"),
                 limit == 1,
@@ -100,6 +109,7 @@ fn export_loss_limit_and_table_options_reach_the_same_writer() {
             );
         }
     }
+    Ok(())
 }
 
 #[test]
@@ -116,7 +126,7 @@ fn tree_calls_validate_the_target_before_its_settings() {
 }
 
 #[test]
-fn strict_html_distinguishes_failure_from_a_capped_record() {
+fn strict_html_distinguishes_failure_from_a_capped_record() -> Result<(), serde_json::Error> {
     let heading = r#"{"type":"document","astVersion":"3.0","children":[{"type":"heading","level":6,"children":[{"type":"text","value":"H"}]}]}"#;
     let request = |name| {
         call(&format!(
@@ -126,11 +136,10 @@ fn strict_html_distinguishes_failure_from_a_capped_record() {
     let plain = request("write");
     assert!(plain.contains(r#""category":"render-loss""#), "{plain}");
     let recorded = request("writeWithDiagnostics");
-    assert!(recorded.contains(r#""output":"""#), "{recorded}");
-    assert!(
-        recorded.contains(r#""suppressedDiagnostics":1"#),
-        "{recorded}"
-    );
+    let output = serde_json::from_str::<Success>(&recorded)?.ok;
+    assert!(output.output.is_empty());
+    assert_eq!(output.suppressed, Some(1));
+    Ok(())
 }
 
 #[test]
@@ -151,7 +160,7 @@ fn export_targets_preserve_smart_quote_configuration() {
 }
 
 #[test]
-fn table_exports_keep_suppressed_parse_diagnostics() {
+fn table_exports_keep_suppressed_parse_diagnostics() -> Result<(), serde_json::Error> {
     let resolver: carve::include::Resolver =
         std::sync::Arc::new(|_: &carve::include::Request<'_>| Err(carve::include::Cause::NotFound));
     let source = r"{{ part.crv }}\n\n".repeat(300);
@@ -159,5 +168,7 @@ fn table_exports_keep_suppressed_parse_diagnostics() {
         format!(r#"{{"call":"renderWithTablePreservation","target":"plain","source":"{source}"}}"#);
     let reply =
         carve::api::json::call_with_includes(&request, carve::include::Includes::new(resolver));
-    assert!(reply.contains(r#""suppressedDiagnostics":200"#), "{reply}");
+    let output = serde_json::from_str::<Success>(&reply)?.ok;
+    assert_eq!(output.suppressed, Some(200));
+    Ok(())
 }
