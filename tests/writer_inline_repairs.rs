@@ -389,3 +389,19 @@ fn test_a_literal_braced_opener_before_a_dash() {
         "{report}"
     );
 }
+
+#[test]
+fn test_a_nonempty_quoted_value_in_a_literal_atom() {
+    let report = carve::api::json::call(
+        r####"{"call":"formatWithDiagnostics","source":"...\\{k=\"v\"}"}"####,
+    );
+    assert!(
+        report.contains(r####""source":"...\\{k=\"v\"}\n""####),
+        "{report}"
+    );
+    assert_eq!(
+        report.matches(r#""channel":"render-loss""#).count(),
+        0,
+        "{report}"
+    );
+}
