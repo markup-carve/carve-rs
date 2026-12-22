@@ -72,6 +72,9 @@ pub(super) fn match_text<'t>(
         return skip_construct(w, c, e, es, a, at, owner);
     }
     let aligned = at.vi == 0 && at.aj == 0 && at.anchor == Some(at.i);
+    if aligned && lost_joined_field(w, e, a, es.get(at.i + 1).copied()) {
+        c.losses.push((e, None));
+    }
     if !c.losses.is_empty() && !can_name_follower_loss(c, e, a, es, as_, owner, aligned) {
         report_field_behind_loss(c, e, a);
     }
@@ -92,6 +95,16 @@ pub(super) fn match_text<'t>(
         at,
     );
     at.vi < text(e).len() || after_text_node(w, c, es, as_, at, owner, aligned)
+}
+
+/// A flattened wrapper can extend a text run, but it does not account
+/// for an independent field missing from the prefix (C2-A-040).
+fn lost_joined_field(w: &Writer<'_>, e: N<'_>, a: V<'_>, next: Option<N<'_>>) -> bool {
+    !w.lost_content.is_empty()
+        && next.is_some_and(|node| w.lost_content.contains_key(&id(node)))
+        && text(a).len() > text(e).len()
+        && text(a).starts_with(text(e))
+        && !super::super::node::joinable_texts(e, a)
 }
 
 fn can_name_follower_loss<'t>(

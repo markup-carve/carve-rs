@@ -418,5 +418,5 @@ pub(super) fn writer_equal(w: &Writer<'_>, expected: V<'_>, actual: V<'_>) -> bo
 }
 
 pub(super) fn cores_equal(w: &Writer<'_>, expected: V<'_>, actual: V<'_>) -> bool {
-    extension::with_core_sources(w, expected).is_some_and(|e| node::trees_equal(&e, actual))
+    extension::with_core_sources(w, expected, actual).is_some_and(|e| node::trees_equal(&e, actual))
 }

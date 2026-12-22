@@ -17,6 +17,7 @@ mod code_value_repair;
 pub struct WriteOptions {
     /// Align table columns in the written source.
     pub align_tables: bool,
+    pub(crate) div_matchers: Vec<String>,
     /// The standard and child extensions the Carve writer enables.
     pub extensions: Vec<super::WriterExtension>,
     /// The sidecar returned with the tree (C2-L-004). The Carve writer reads
@@ -326,6 +327,7 @@ impl CarveWriter {
         let settings = crate::write::Settings {
             align_tables: opts.align_tables,
             extensions: opts.extensions.iter().map(ToString::to_string).collect(),
+            div_matchers: opts.div_matchers.clone(),
             layout: None,
             source: None,
             scope: None,

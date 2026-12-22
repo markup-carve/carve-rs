@@ -276,7 +276,6 @@ fn render_file(
                 .iter()
                 .chain(written.iter().flat_map(|out| &out.diagnostics))
                 .any(|e| e.channel != "render-loss"));
-    let strict_losses = bool_value(args, "strict-losses", false);
     if str_value(args, "report-losses").is_some() {
         loss_reports.push(loss_report(
             path,
@@ -289,7 +288,7 @@ fn render_file(
     if str_value(args, "report-includes").is_some() {
         include_reports.push(include_report(path, resolved_tree.unwrap()));
     }
-    let strict = strict_losses && lost;
+    let strict = opts.strict_losses && lost;
     if strict {
         eprintln!(
             "carve[render-loss]: {}: {} render losses under --strict-losses",

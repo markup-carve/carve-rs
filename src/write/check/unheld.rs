@@ -465,112 +465,9 @@ pub(super) fn escape_nested_openers<'t>(
     }
 }
 
-/// The rest of a line behind its first text run, as far as the line test needs it (C2-B-118, C2-B-166): a verbatim
-/// node by its spelling, a paired span by its mark and text, another node by a letter. A node it cannot tell ends the
-/// rest with a letter.
-pub(super) fn rest_of_line(nodes: &[N<'_>], out: &mut String) {
-    for &n in nodes {
-        if is_break(Some(n)) {
-            return;
-        }
-        if kind(n) == NodeKind::Text {
-            match text(n).split_once('\n') {
-                Some((head, _)) => return out.push_str(head),
-                None => out.push_str(text(n)),
-            }
-            continue;
-        }
-        if !spell_on_line(n, out) {
-            out.push('x');
-            return;
-        }
-    }
-}
-
-/// Attributes follow a node, so they cannot make a fence behind it valid; they are left out.
-pub(super) fn spell_on_line(n: N<'_>, out: &mut String) -> bool {
-    let code = || {
-        n.get("value")
-            .and_then(V::as_str)
-            .map(super::super::inline::code_span)
-    };
-    match kind(n) {
-        NodeKind::Code => code().is_some_and(|c| {
-            out.push_str(&c);
-            true
-        }),
-        NodeKind::Math => code().is_some_and(|c| {
-            out.push_str(if super::super::node::flag(n, "display") {
-                "$$"
-            } else {
-                "$"
-            });
-            out.push_str(&c);
-            true
-        }),
-        NodeKind::LiteralInline => code().is_some_and(|c| {
-            out.push('!');
-            out.push_str(&c);
-            true
-        }),
-        t if t != NodeKind::Link
-            && t != NodeKind::Span
-            && closing_mark(t).is_some_and(|m| m != byte::RBRACKET) =>
-        {
-            let Some(m) = closing_mark(t) else {
-                return false;
-            };
-            out.push(char::from(m));
-            let start = out.len();
-            if !span_text(n, out) {
-                out.truncate(start);
-                return false;
-            }
-            if let Some(head) = out.get(start..).and_then(|inner| inner.find('\n')) {
-                out.truncate(start + head);
-                return true;
-            }
-            out.push('x');
-            true
-        }
-        _ => {
-            !holds_tick(n) && {
-                out.push('x');
-                true
-            }
-        }
-    }
-}
-
-/// The text a paired span holds, a break as a line feed and other markup as `x`; false where a verbatim node or a
-/// node holding a backtick stands in it.
-pub(super) fn span_text(n: N<'_>, out: &mut String) -> bool {
-    for &child in &refs(children(n)) {
-        match kind(child) {
-            NodeKind::Text => out.push_str(text(child)),
-            NodeKind::SoftBreak | NodeKind::HardBreak => out.push('\n'),
-            NodeKind::Code | NodeKind::Math | NodeKind::LiteralInline | NodeKind::RawInline => {
-                return false;
-            }
-            _ if has(child, "children") => {
-                if !span_text(child, out) {
-                    return false;
-                }
-            }
-            _ if holds_tick(child) => return false,
-            _ => out.push('x'),
-        }
-    }
-    true
-}
-
-pub(super) fn holds_tick(n: N<'_>) -> bool {
-    let mut tick = false;
-    n.each(&mut |_, v| {
-        tick = tick || v.as_str().is_some_and(|s| s.contains(ch::TICK));
-    });
-    tick || refs(children(n)).iter().any(|&c| holds_tick(c))
-}
+#[path = "nested_line.rs"]
+mod nested_line;
+use nested_line::rest_of_line;
 
 /// The offsets below `len` where a block of `node` other than a paragraph starts.
 pub(super) fn block_starts(node: V<'_>, len: usize, starts: &mut Vec<usize>) {
@@ -765,6 +662,19 @@ pub(super) fn holds_lost_break(w: &Writer<'_>, e: V<'_>) -> bool {
             .any(|n| (kind(n) == NodeKind::SoftBreak && w.is_lost(n)) || holds_lost_break(w, n))
 }
 
+/// A paragraph made solely of a CR joins the line ending (C2-W-016).
+/// Its successor still owns the next actual block.
+fn disappears_at_lf(node: V<'_>) -> bool {
+    if kind(node) != NodeKind::Paragraph {
+        return false;
+    }
+    let kids = children(node);
+    kids.len() == 1
+        && kids
+            .first()
+            .is_some_and(|n| kind(n) == NodeKind::Text && text(n) == "\r")
+}
+
 /// Compares the blocks `es` of `owner`, as they were written, with their parse `as_`.
 pub fn compare_blocks<'t>(
     w: &mut Writer<'t>,
@@ -774,7 +684,15 @@ pub fn compare_blocks<'t>(
     owner: N<'t>,
 ) {
     let before = c.changes();
-    for (at, (e, a)) in es.iter().zip(as_).enumerate() {
+    let mut at = 0;
+    let mut skipped = 0;
+    for e in es {
+        let Some(a) = as_.get(at) else { break };
+        if es.len() > as_.len() + skipped && disappears_at_lf(e) {
+            missing_block(w, c, e);
+            skipped += 1;
+            continue;
+        }
         if !compare_block(w, c, e, a) {
             if kind(a) != NodeKind::Paragraph {
                 repair_opened_line(w, c, &refs(children(e)), e, Some(a), None);
@@ -782,16 +700,28 @@ pub fn compare_blocks<'t>(
             return resume_leaf_line(w, c, e, as_, at);
         }
         resume_ended_leaf(w, c, e, as_, at);
+        at += 1;
     }
-    if es.len() == as_.len() || c.changes() > before || es.iter().any(|e| lost_or_split(w, e)) {
+    if es.len() == as_.len() + skipped
+        || c.changes() > before
+        || es.iter().any(|e| lost_or_split(w, e))
+    {
         return;
     }
     c.misaligned = true;
-    let missing = es.get(as_.len());
+    let missing = es.get(as_.len() + skipped);
     if let (true, Some(m)) = (kind(owner) == NodeKind::LineBlock, missing) {
         escape_line_start(w, c, &refs(children(m)), 0, m);
     } else if let (true, Some(m)) = (es.len() > as_.len(), missing) {
         missing_block(w, c, m);
+    } else if kind(owner) == NodeKind::ListItem
+        && as_
+            .iter()
+            .skip(es.len())
+            .all(|n| kind(n) == NodeKind::Comment)
+    {
+        // A trailing comment that moved into this item is lost at its
+        // original slot. The existing item and its blocks still match.
     } else {
         c.losses.push((owner, None));
     }

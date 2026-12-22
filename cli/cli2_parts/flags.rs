@@ -528,8 +528,8 @@ fn set_simple_options(args: &Args, options: &mut RenderOptions) -> Result<(), i3
     options.sections = bool_value(args, "sections", options.sections);
     options.smart_typography = bool_value(args, "smart-typography", options.smart_typography);
     options.source_lines = bool_value(args, "source-lines", options.source_lines);
-    // The CLI applies the strict loss gate after the allow list.
-    options.strict_losses = false;
+    // Collection defers failure, but the retained reports still need the requested severity.
+    options.strict_losses = args.command == "render" && bool_value(args, "strict-losses", false);
     if let Some(name) = str_value(args, "heading-ids") {
         options.heading_ids =
             name.parse::<api::HeadingIds>().ok().ok_or_else(|| usage("bad heading ids"))?;

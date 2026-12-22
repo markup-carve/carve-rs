@@ -117,6 +117,15 @@ impl Pattern {
     /// Calls `found` with the named group spans of each match in `text`. A group that is the whole
     /// pattern takes the match span, so the capture engine does not run over long matches.
     pub fn each_match(&self, text: &str, mut found: impl FnMut(&[(&'static str, usize, usize)])) {
+        // ECMAScript whitespace includes U+FEFF. Match it as a space of
+        // equal UTF-8 width so the spans still address the original text.
+        let adjusted;
+        let text = if self.re.text.contains(r"\s") && text.contains('\u{feff}') {
+            adjusted = text.replace('\u{feff}', "\u{2000}");
+            &adjusted
+        } else {
+            text
+        };
         let mut spans = Vec::with_capacity(self.groups.len());
         if let Some(name) = self.whole {
             for hit in self.re.find_iter(text) {

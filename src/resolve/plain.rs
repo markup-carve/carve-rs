@@ -201,6 +201,11 @@ pub fn xref_text(n: &Node, x: &crate::ast::Xref, xrefs: &dyn XrefText, out: &mut
     }
 }
 
+/// Contribute a single label leaf while preserving run boundaries for source lint.
+pub(crate) fn label_leaf(node: &Node<'_>, out: &mut String) -> bool {
+    leaf_text(node, Symbols::Nothing, None, true, out, None)
+}
+
 /// The nodes that give a fixed text; true when `n` was one of them.
 fn leaf_text(
     n: &Node,

@@ -101,6 +101,12 @@ pub(crate) trait ArenaRenderer: Send + Sync {
         };
         self.render_arena(&node.in_arena(&arena), &origin, cx)
     }
+
+    /// Whether the renderer hands its content lists back to the core. Host
+    /// code may read a nested extension node itself.
+    fn forwards(&self) -> bool {
+        true
+    }
 }
 
 struct HostRenderer(Box<dyn Renderer>);
@@ -121,6 +127,10 @@ impl ArenaRenderer for HostRenderer {
         cx: &RenderContext<'_>,
     ) -> Result<Output, Error> {
         self.0.render(node, cx)
+    }
+
+    fn forwards(&self) -> bool {
+        false
     }
 }
 
@@ -303,12 +313,18 @@ impl Registry {
         standard: super::standard::Standard,
     ) -> crate::resolve::view::Renderers {
         let channel = Channel::of(opts.mode);
-        let mut names: Vec<(String, String)> = self
-            .list
-            .iter()
-            .filter(|e| e.renderers.iter().any(|(c, _)| *c == channel))
-            .map(|e| (e.declaration.name.clone(), e.declaration.version.clone()))
-            .collect();
+        let mut names = Vec::new();
+        let mut forwarding = Vec::new();
+        for e in &self.list {
+            let Some((_, renderer)) = e.renderers.iter().find(|(c, _)| *c == channel) else {
+                continue;
+            };
+            let name = (e.declaration.name.clone(), e.declaration.version.clone());
+            if renderer.forwards() {
+                forwarding.push(name.clone());
+            }
+            names.push(name);
+        }
         let standard_names = [
             ("carve.tabs", standard.tabs_renderer),
             ("carve.imgFence.img", standard.renders("carve.imgFence.img")),
@@ -319,11 +335,20 @@ impl Registry {
         ];
         for (name, on) in standard_names {
             if on {
-                names.push((name.to_string(), "1".to_string()));
+                let name = (name.to_string(), "1".to_string());
+                // The tabs renderer reads its tab nodes itself and forwards
+                // the lists in them.
+                forwarding.push(if name.0 == "carve.tabs" {
+                    ("carve.tab".to_string(), "1".to_string())
+                } else {
+                    name.clone()
+                });
+                names.push(name);
             }
         }
         crate::resolve::view::Renderers {
             names,
+            forwarding,
             block: crate::html::profile::admits(opts.profile, "block_extension", true),
             inline: crate::html::profile::admits(opts.profile, "inline_extension", false),
         }
@@ -560,7 +585,7 @@ pub(crate) struct Host<'a> {
     opts: &'a RenderOptions,
     failed: RefCell<Vec<String>>,
     /// Note targets inherited by a fragment rendered inside a callback.
-    note_ids: RefCell<Vec<String>>,
+    notes: RefCell<Option<crate::html::ext_output::SharedNotes>>,
     /// Read from the resolved view on the first control id the render takes.
     ids: RefCell<Option<super::standard::UsedIds>>,
     used_ids: &'a dyn Fn() -> super::standard::UsedIds,
@@ -586,7 +611,7 @@ impl<'a> Host<'a> {
             quotes: fields.quote_glyphs(),
             opts,
             failed: RefCell::new(Vec::new()),
-            note_ids: RefCell::new(Vec::new()),
+            notes: RefCell::new(None),
             ids: RefCell::new(None),
             used_ids,
             declared: declared.filter(|d| d.is_array()),
@@ -635,7 +660,9 @@ impl<'a> Host<'a> {
         // C2-X-034: a renderer is trusted host code, and its HTML is written
         // unchanged, so the nodes it renders need no reader checks either.
         // Only the HTML is kept, so the loss record is not built.
-        let files = crate::resolve_kept(&mut doc, self.opts, &arena);
+        // C2-X-033: the callback received a resolved child list. Resolving
+        // that list as a document changes file visibility and note numbers.
+        let files = crate::include::content_files(&mut doc, self.opts, &arena);
         crate::html::render_body_parts(
             &doc,
             &arena,

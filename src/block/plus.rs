@@ -165,8 +165,12 @@ impl<'a> Parser<'a> {
         let (ps, pe) = self.src.line_range(self.line_no - 1);
         let above = self.src.slice(ps, pe);
         if !self.hosts(host) {
-            if self.after_quote(above) {
-                self.refuse(s, Refusal::BlankAbove);
+            if self
+                .stack
+                .iter()
+                .any(|c| matches!(c.kind, Kind::Item { .. } | Kind::Quote))
+            {
+                self.refuse(s, Refusal::Other);
             }
             return false;
         }
@@ -294,19 +298,6 @@ impl<'a> Parser<'a> {
             .then_some(Refusal::Other)
     }
 
-    /// A plus directly after a quote that a blank line closed (C2-W-163).
-    fn after_quote(&self, above: &str) -> bool {
-        crate::chars::is_blank_line(above)
-            && (0..self.line_no.saturating_sub(1))
-                .rev()
-                .map(|i| {
-                    self.src
-                        .slice(self.src.line_range(i).0, self.src.line_range(i).1)
-                })
-                .find(|l| !crate::chars::is_blank_line(l))
-                .is_some_and(|l| l.trim_start_matches([' ', '\t']).starts_with('>'))
-    }
-
     /// The target's first line continues the marker line (C2-B-252).
     fn merge_marker_line(&mut self, m: MarkerMerge, cur: Cursor<'a>, e: usize) {
         self.line_end = e;
@@ -399,6 +390,7 @@ impl<'a> Parser<'a> {
             || self
                 .stack
                 .iter()
+                .take(w.matched)
                 .skip(h + 1)
                 .any(|c| matches!(c.kind, Kind::Div { .. }))
     }

@@ -7,6 +7,8 @@ mod expand;
 #[cfg(feature = "fs")]
 pub mod fs;
 pub(crate) mod lines;
+mod projection;
+pub(crate) use projection::Projection;
 mod section;
 mod shift;
 
@@ -356,6 +358,22 @@ fn take<'a>(n: &mut Node<'a>, arena: &'a Arena) -> Node<'a> {
     )
 }
 
+/// Retain file ownership when a callback renders a resolved slot (C2-N-054).
+pub(crate) fn content_files<'a>(
+    doc: &mut Document<'a>,
+    opts: &crate::RenderOptions,
+    arena: &'a Arena,
+) -> Option<crate::resolve::files::Files<'a>> {
+    if !has_expanded(doc.children) {
+        return None;
+    }
+    let mut files = crate::resolve::files::Files::build(doc, std::collections::HashMap::new());
+    if matches!(opts.profile, crate::options::Profile::Full | crate::options::Profile::Article) {
+        files.flat = flatten(doc, arena);
+    }
+    Some(files)
+}
+
 /// C2-N-075: an expanded include renders its children in its place, so the
 /// rules that read the blocks of a container read them there. Returns where
 /// the items of each list it built stand in the tree (C2-A-173).
@@ -432,6 +450,13 @@ fn flatten_node<'a>(n: &mut Node<'a>, arena: &'a Arena, kept: &mut Kept) {
     }
     if !expand::holds_blocks(n) {
         return;
+    }
+    // C2-N-075 applies to the fallback, including after a renderer fails.
+    // Keep slot boundaries until the callback has indexed their files.
+    if let Node::BlockExtension(ext) = n
+        && let Some(new) = flatten_list(ext.fallback, arena, kept)
+    {
+        ext.fallback = new;
     }
     let new = n.children_mut().and_then(|c| flatten_list(c, arena, kept));
     if let Some(new) = new {

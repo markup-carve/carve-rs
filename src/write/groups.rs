@@ -117,7 +117,7 @@ pub(super) fn write_group_rounds<'t>(
 ) -> usize {
     let nodes = children(doc);
     let at = repair_group(w, doc, from, first, reads);
-    let deferred = w.deferred_kind_rescue.take();
+    let mut deferred = w.deferred_kind_rescue.take();
     let group = nodes.slice(from, at).unwrap_or_else(Arr::empty);
     // A refused verification already charged this group its diagnostic.
     // The lint walk would retry the same uncacheable parse.
@@ -130,7 +130,20 @@ pub(super) fn write_group_rounds<'t>(
     if !refused && w.group_certificate != GroupCertificate::PlainRows {
         super::lint_marks::finish(w, group, first, reads, w.sp.losses.len() > reported);
     }
+    let first = first && !w.blank_first;
     take_verbatim_references(w, group, (first, reported), reads);
+    // Stanza lines have a pinned kind rescue (CC-3478 through CC-3482).
+    // Only a line still lost after that pass needs source recovery.
+    if w.sp.losses.len() > reported
+        && deferred.is_some()
+        && super::authored::authored_leaves(group, None)
+            .iter()
+            .any(|n| kind(*n) == NodeKind::Line)
+        && let Some(rescue) = deferred.take()
+        && stage_b::deferred_kind_rescue(w, (doc, group, first), reads, rescue)
+    {
+        w.sp.losses.truncate(reported);
+    }
     take_authored_blocks(w, group, (first, reported), reads);
     if let Some(rescue) = deferred.filter(|_| w.sp.losses.len() > reported)
         && stage_b::deferred_kind_rescue(w, (doc, group, first), reads, rescue)

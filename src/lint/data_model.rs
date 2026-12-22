@@ -289,9 +289,7 @@ fn holder_flags(kind: &str) -> (bool, bool) {
         "block_quote" => (true, false),
         "paragraph" | "caption" | "definition_term" | "heading" | "line" | "leaf_extension"
         | "cell_paragraph" | "code_block" | "raw_block" | "frontmatter" | "comment" | "include"
-        | "snippet_definition" => {
-            (false, true)
-        }
+        | "snippet_definition" => (false, true),
         _ => (false, false),
     }
 }
@@ -465,7 +463,9 @@ impl InlineRec<'_> {
 
     pub fn edges(&self, source: &str) -> (Option<char>, Option<char>) {
         (
-            source.get(..self.start).and_then(|part| part.chars().next_back()),
+            source
+                .get(..self.start)
+                .and_then(|part| part.chars().next_back()),
             source.get(self.end..).and_then(|part| part.chars().next()),
         )
     }
@@ -644,15 +644,61 @@ fn append_plain_leaf(child: crate::view::V<'_>, out: &mut String) -> bool {
     true
 }
 
+/// Retained source slots preserve nested extension names that fallback spans lose.
+pub(super) fn authored_inlines(
+    node: crate::view::V<'_>,
+) -> Option<(&'static str, crate::view::Arr<'_>)> {
+    use crate::view::V;
+    if let V::Node(n @ crate::ast::Node::InlineExtension(x)) = node {
+        let slot = match x.name {
+            "carve.indexTerm" => Some(("term", "slots/term")),
+            "carve.term" => Some(("text", "slots/text")),
+            "carve.colorSwatch" => Some(("value", "slots/value")),
+            _ => None,
+        };
+        if let Some((key, path)) = slot
+            && let Some(items) = node.at("slots").at(key).as_array()
+        {
+            return Some((path, items));
+        }
+        if x.name.contains('.') && !crate::resolve::view::rendered(n) {
+            return Some(("fallback", label_children(node)?));
+        }
+    }
+    Some(("children", node.at("children").as_array()?))
+}
+
+/// The plain label and the image exclusion read the same visible content.
+pub(super) fn label_children(node: crate::view::V<'_>) -> Option<crate::view::Arr<'_>> {
+    use crate::view::V;
+    match node {
+        V::Node(n @ crate::ast::Node::InlineExtension(_)) => {
+            V::Nodes(crate::resolve::order::slot_lists(n)[1]).as_array()
+        }
+        _ => node.at("children").as_array(),
+    }
+}
+
+/// C2-I-084: the text a reference label is compared with. The display text
+/// of an extension that keeps no children is not part of it.
+fn lookup_text(heading: crate::view::V<'_>) -> String {
+    match heading {
+        crate::view::V::Node(crate::ast::Node::Heading(h)) => {
+            crate::resolve::plain::text_of(h.children)
+        }
+        _ => plain_children(heading),
+    }
+}
+
 pub(super) fn plain_children(node: crate::view::V<'_>) -> String {
     let mut out = String::new();
     let mut pending = Vec::new();
-    if let Some(children) = node.at("children").as_array() {
+    if let Some(children) = label_children(node) {
         pending.extend(children.iter().rev());
     }
     while let Some(child) = pending.pop() {
         if !append_plain_leaf(child, &mut out)
-            && let Some(children) = child.at("children").as_array()
+            && let Some(children) = label_children(child)
         {
             pending.extend(children.iter().rev());
         }
@@ -701,12 +747,14 @@ fn generated_admonition_ids(
         })
         .flatten();
     let mut ids = HashMap::new();
+    let mut owners = std::collections::HashSet::new();
     let mut n = 0;
     for (at, (range, value)) in ranges.iter().zip(values).enumerate() {
         let titled = value.get("title").is_some()
             && (range.kind == "admonition" && !super::nodes::has_authored_name(*value)
                 || range.kind == "directive" && placing == Some(at));
-        if titled {
+        // The claim and its fallback share a single authored heading.
+        if titled && owners.insert((range.start, range.end)) {
             n += 1;
             let base = format!("adm-{n}");
             ids.insert(
@@ -720,31 +768,6 @@ fn generated_admonition_ids(
         }
     }
     ids
-}
-
-/// The generated id of each heading of a tree, by the start of the heading.
-pub(super) fn heading_ids(node: crate::view::V<'_>, out: &mut HashMap<usize, String>) {
-    if node.is_array() {
-        if let Some(items) = node.as_array() {
-            for item in items {
-                heading_ids(item, out);
-            }
-        }
-        return;
-    }
-    if !node.is_object() {
-        return;
-    }
-    if node.ty().as_str() == Some("heading")
-        && let (Some((start, _)), Some(id)) = (node.offsets(), node.at("generatedId").as_str())
-    {
-        out.insert(start, id.to_owned());
-    }
-    node.each(&mut |key, value| {
-        if key != "pos" && value.is_container() {
-            heading_ids(value, out);
-        }
-    });
 }
 
 include!("data_model_parts/ids.rs");

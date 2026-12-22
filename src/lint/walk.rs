@@ -4,6 +4,8 @@
 //! The walk keeps the stack order the range, node-rule and control walks used (a node, then its
 //! children last first), so their records keep their order.
 
+mod wiki;
+
 use super::nodes::{self, ScopedItem as Item};
 use super::{Holder, LazyPath, Range};
 use crate::Arena;
@@ -99,13 +101,12 @@ struct Place {
 enum Mode {
     Full,
     Writer,
-    ItemsOnly,
 }
 
 struct Visit<'t, 'a, 's> {
     arena: &'a Arena,
     source: &'s str,
-    full: bool,
+    labels: Option<wiki::Labels<'t, 's>>,
     walk: Walk<'t, 'a>,
     pending: Vec<Entry<'t, 'a>>,
     /// Per `children` list: the item index and range of the item recorded last. Items are met last
@@ -124,26 +125,39 @@ impl<'t: 'a, 'a> Walk<'t, 'a> {
         }
     }
 
+    pub(super) fn claimed(
+        tree: V<'t>,
+        arena: &'t Arena,
+        source: &str,
+        core: &'t crate::ast::Document<'t>,
+        extensions: &[crate::api::LintExtension],
+    ) -> Self {
+        let labels = (source.contains(":wiki[") || source.contains(":cite["))
+            .then(|| wiki::Labels::of(core, arena, source, extensions));
+        Self::run(tree, arena, source, Mode::Full, labels)
+    }
+
     /// Every record of `tree`.
     pub(super) fn new(tree: V<'t>, arena: &'a Arena, source: &str) -> Self {
-        Self::run(tree, arena, source, Mode::Full)
+        Self::run(tree, arena, source, Mode::Full, None)
     }
 
     /// Keep the group tree cached, but release all scratch paths after one walk.
     pub(super) fn for_writer(tree: V<'t>, arena: &'a Arena, source: &str) -> Self {
-        Self::run(tree, arena, source, Mode::Writer)
+        Self::run(tree, arena, source, Mode::Writer, None)
     }
 
-    /// Only the node-rule items of `tree`, for the alternate heading-id tree.
-    pub(super) fn items(tree: V<'t>, arena: &'a Arena) -> Vec<Item<'t, 'a>> {
-        Self::run(tree, arena, "", Mode::ItemsOnly).items
-    }
-
-    fn run(tree: V<'t>, arena: &'a Arena, source: &str, mode: Mode) -> Self {
+    fn run<'s>(
+        tree: V<'t>,
+        arena: &'a Arena,
+        source: &'s str,
+        mode: Mode,
+        labels: Option<wiki::Labels<'t, 's>>,
+    ) -> Self {
         let mut visit = Visit {
             arena,
             source,
-            full: !matches!(mode, Mode::ItemsOnly),
+            labels,
             walk: Self::empty(),
             pending: vec![Entry {
                 value: tree,
@@ -165,8 +179,37 @@ impl<'t: 'a, 'a> Walk<'t, 'a> {
 }
 
 impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
+    fn display_runs(&self, entry: &Entry<'t, 'a>) -> Option<Vec<wiki::Run<'t>>> {
+        let labels = self.labels.as_ref()?;
+        let holder = self.walk.holders.get(entry.place.holder? as usize)?;
+        let V::Node(crate::ast::Node::InlineExtension(ext)) =
+            self.walk.values.get(holder.range? as usize)?
+        else {
+            return None;
+        };
+        if !matches!(ext.name, "carve.wiki" | "carve.cite")
+            || !matches!(entry.path?.segment, Segment::Key("fallback"))
+        {
+            return None;
+        }
+        labels.get(ext.pos?.start_offset, ext.name == "carve.wiki")
+    }
+
     fn array(&mut self, entry: &Entry<'t, 'a>, items: crate::view::Arr<'t>) {
-        let list = (self.full && entry.place.children).then(|| {
+        if let Some(runs) = self.display_runs(entry) {
+            let path = Some(PathNode::child(self.arena, entry.path, Segment::Index(0)));
+            self.pending.extend(runs.into_iter().map(|run| Entry {
+                value: V::Node(run.node),
+                path,
+                rules: entry.rules,
+                place: Place {
+                    index: Some(run.index),
+                    ..entry.place
+                },
+            }));
+            return;
+        }
+        let list = entry.place.children.then(|| {
             self.lists.push(None);
             self.lists.len() - 1
         });
@@ -191,7 +234,7 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
         rules: Option<Rules<'a>>,
         place: Place,
     ) {
-        if !value.may_hold_nodes() || (!self.full && rules.is_none()) {
+        if !value.may_hold_nodes() {
             return;
         }
         self.pending.push(Entry {
@@ -205,17 +248,13 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
     fn object(&mut self, entry: &Entry<'t, 'a>) {
         let value = entry.value;
         let kind = value.ty().as_str();
-        let own = if self.full {
-            self.record(entry, kind)
-        } else {
-            None
-        };
-        // Writer lint uses only the range of a text leaf. Its scalar
-        // value and position fields cannot contribute child ranges.
-        if entry.rules.is_none() && kind == Some("text") {
+        let own = self.record(entry, kind);
+        let parents = entry.rules.map(|rules| self.item(entry, kind, rules));
+        // A text leaf has its range and rules now. Neither its attributes
+        // nor its position can contain a descendant node.
+        if kind == Some("text") {
             return;
         }
-        let parents = entry.rules.map(|rules| self.item(entry, kind, rules));
         value.each(&mut |key, child| {
             if !child.is_container() {
                 return;
@@ -238,11 +277,16 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
         own: Option<u32>,
         list: bool,
     ) -> Place {
-        if !self.full {
-            return Place::default();
+        if matches!(entry.value, V::Slots(_)) && matches!(key, "caption" | "title") {
+            return self.title_place(entry.place.holder);
         }
         let title = key == "title" && list && own.is_some();
-        if key != "children" && !title {
+        let claimed = matches!(key, "slots" | "fallback")
+            && matches!(
+                entry.value,
+                V::Node(crate::ast::Node::BlockExtension(_) | crate::ast::Node::InlineExtension(_))
+            );
+        if key != "children" && !title && !claimed {
             return Place {
                 holder: entry.place.holder,
                 ..Place::default()
@@ -267,16 +311,75 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
         }
     }
 
+    /// The slots map has no range. Use its positioned extension as the
+    /// inline leaf without changing the holder of sibling block slots.
+    fn title_place(&mut self, holder: Option<u32>) -> Place {
+        let Some(parent) = holder.and_then(|i| self.walk.holders.get(i as usize)) else {
+            return Place::default();
+        };
+        let index = u32::try_from(self.walk.holders.len()).ok();
+        self.walk.holders.push(Holder {
+            title: true,
+            ..*parent
+        });
+        Place {
+            holder: index,
+            children: true,
+            ..Place::default()
+        }
+    }
+
+    /// A synthetic title in a fallback has no public position. Its
+    /// paragraph still owns the positioned inlines it wraps.
+    fn position(value: V<'t>) -> Option<crate::ast::Pos> {
+        use crate::ast::{Node, Pos};
+        if let Some(pos) = value.pos() {
+            if let V::Pos(pos) = pos {
+                return Some(*pos);
+            }
+            let number = |key| u32::try_from(pos.at(key).as_u64()?).ok();
+            return Some(Pos {
+                start_offset: number("startOffset")?,
+                end_offset: number("endOffset")?,
+                start_line: number("startLine")?,
+                end_line: number("endLine")?,
+                ..Pos::default()
+            });
+        }
+        let V::Node(node @ (Node::Paragraph(_) | Node::Strong(_))) = value else {
+            return None;
+        };
+        let mut children = node.children()?;
+        while let [Node::Strong(strong)] = children {
+            children = strong.children;
+        }
+        let first = children.first()?.pos()?;
+        let last = children.last()?.pos()?;
+        Some(Pos {
+            end_line: last.end_line,
+            end_column: last.end_column,
+            end_offset: last.end_offset,
+            ..*first
+        })
+    }
+
     /// The range of a positioned node and the line comment candidates; the new range's index.
     fn record(&mut self, entry: &Entry<'t, 'a>, kind: Option<&'a str>) -> Option<u32> {
         let value = entry.value;
-        let kind = kind?;
+        // The layout of a claimed div still owns a colon fence and its body.
+        let kind = match value {
+            V::Node(crate::ast::Node::BlockExtension(ext))
+                if ext
+                    .source
+                    .is_some_and(|s| s.form == crate::ast::ExtensionForm::Div) =>
+            {
+                crate::ast::ExtensionForm::Div.as_str()
+            }
+            _ => kind?,
+        };
         let mut own = None;
-        if let Some(pos) = value.pos() {
-            let number = |key: &str| match pos {
-                V::Pos(pos) => pos_number(pos, key),
-                _ => usize::try_from(pos.at(key).as_u64().unwrap_or(0)).unwrap_or(0),
-            };
+        if let Some(pos) = Self::position(value) {
+            let number = |key| pos_number(&pos, key);
             own = u32::try_from(self.walk.ranges.len()).ok();
             self.walk.ranges.push(Range {
                 start: number("startOffset"),
@@ -304,6 +407,7 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
                 index: entry.place.index.unwrap_or(0),
                 prev: None,
                 joined: false,
+                synthetic: matches!(value, V::Node(crate::ast::Node::Paragraph(p)) if p.pos.is_none()),
             });
             self.walk.values.push(value);
             if let (Some(slot), Some(at), Some(made)) = (
@@ -334,7 +438,7 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
         let raw = bounds
             .and_then(|(start, end)| self.source.get(start..end))
             .unwrap_or("");
-        if !self.full || nodes::needs_hand_node(kind, raw) {
+        if nodes::needs_hand_node(kind, raw) {
             self.walk.items.push(Item {
                 node: entry.value,
                 bounds,
@@ -342,6 +446,9 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
                 path_node: entry.path,
                 parents: rules.parents,
             });
+        }
+        if kind == "text" {
+            return rules.parents;
         }
         Some(
             &*self.arena.alloc(nodes::Parent {

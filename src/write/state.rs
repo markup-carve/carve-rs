@@ -61,13 +61,6 @@ pub struct Loss {
     pub at: Option<usize>,
 }
 
-/// A div matcher of an enabled extension (C2-X-008).
-#[derive(Debug, Clone)]
-pub struct Matcher {
-    pub form: String,
-    pub name: String,
-}
-
 /// A [`ProbeResult`] with its escapes by place in the shape of the probed inlines.
 pub type ShapeResult = (Option<bool>, Vec<(usize, usize)>, Asked);
 
@@ -116,7 +109,9 @@ pub type GroupIds = ((usize, usize, usize), std::rc::Rc<Vec<usize>>);
 #[allow(clippy::struct_excessive_bools)] // Independent switches of one write.
 pub struct Writer<'t> {
     pub pool: &'t typed_arena::Arena<Value>,
-    pub matchers: Vec<Matcher>,
+    pub div_matchers: Vec<String>,
+    pub tab_members: AddrSet<usize>,
+    pub named_divs: Option<std::sync::Arc<std::collections::HashSet<usize>>>,
     pub extensions: Vec<String>,
     /// Whether the supplied tree declares the recognized host identity namespace.
     pub identity_v1: bool,
@@ -286,11 +281,33 @@ pub struct Writer<'t> {
 }
 
 impl<'t> Writer<'t> {
+    /// C2-W-039 blocks promotion of an anonymous div. A name already
+    /// present on a nested opener must survive the claim-source write.
+    pub fn allows_div_name(&self, node: crate::view::V<'_>, name: &str) -> bool {
+        let member = name == "tab" && self.tab_members.contains(&id(node));
+        if !member && !self.div_matchers.iter().any(|enabled| enabled == name) {
+            return true;
+        }
+        let Some((start, _)) = node.offsets() else {
+            return false;
+        };
+        if let Some(named) = &self.named_divs {
+            return named.contains(&start);
+        }
+        self.authored
+            .as_deref()
+            .and_then(|src| crate::api::standard::opener_name(src, start))
+            .as_deref()
+            == Some(name)
+    }
+
     /// What the document defines for a content read on its own.
     pub fn scope(&self) -> super::SourceScope {
         super::SourceScope {
             abbreviations: std::sync::Arc::clone(&self.abbreviations),
             link_keys: std::sync::Arc::clone(&self.link_keys),
+            div_matchers: self.div_matchers.clone(),
+            named_divs: None,
         }
     }
 
@@ -312,7 +329,9 @@ impl<'t> Writer<'t> {
     pub fn new(pool: &'t typed_arena::Arena<Value>, align_tables: bool) -> Self {
         Self {
             pool,
-            matchers: Vec::new(),
+            div_matchers: Vec::new(),
+            tab_members: AddrSet::default(),
+            named_divs: None,
             extensions: Vec::new(),
             identity_v1: false,
             lines: Vec::new(),

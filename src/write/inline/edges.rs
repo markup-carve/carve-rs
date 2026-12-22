@@ -50,9 +50,6 @@ pub(super) fn inline_source(w: &mut Writer<'_>, node: V<'_>) -> Option<String> {
         s(source, "name").unwrap_or(""),
         s(source, "body").unwrap_or("")
     );
-    if w.extensions.is_empty() {
-        return Some(form);
-    }
     let accepted = if let Some(&known) = w.inline_sources.get(&id(node)) {
         known
     } else {

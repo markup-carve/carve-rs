@@ -22,7 +22,7 @@ fn the_comment_ends_at_its_last_line() {
 }
 
 #[test]
-fn the_parent_fence_keeps_the_blank_line_in_the_comment() {
+fn the_comment_excludes_the_blank_even_with_a_parent_closer() {
     let src = "::: |\n%%%\n\n:::\n";
-    assert_eq!(offsets(src, "/children/0/children/0"), (6, 10));
+    assert_eq!(offsets(src, "/children/0/children/0"), (6, 9));
 }

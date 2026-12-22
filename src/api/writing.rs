@@ -119,15 +119,21 @@ impl Carve {
     /// `opts` with the standard extensions this host enables, so the writer's
     /// readback claims what this host's parse claims (C2-X-005).
     fn with_standard<'o>(&self, opts: &'o WriteOptions) -> std::borrow::Cow<'o, WriteOptions> {
+        let mut options = std::borrow::Cow::Borrowed(opts);
+        for name in self.matchers.names(extensions::Form::Div) {
+            options.to_mut().div_matchers.push(name.to_owned());
+        }
         let tabs = "carve.tabs";
         if !self.standard.tabs || opts.extensions.iter().any(|e| e.as_str() == tabs) {
-            return std::borrow::Cow::Borrowed(opts);
+            return options;
         }
-        let mut owned = opts.clone();
-        owned.extensions.push(super::WriterExtension::Standard(
-            super::StandardExtension::Tabs,
-        ));
-        std::borrow::Cow::Owned(owned)
+        options
+            .to_mut()
+            .extensions
+            .push(super::WriterExtension::Standard(
+                super::StandardExtension::Tabs,
+            ));
+        options
     }
 
     /// `format`: the canonical Carve source of a source (C2-W-001).
@@ -170,6 +176,11 @@ impl Carve {
         let settings = crate::write::Settings {
             align_tables: opts.align_tables,
             extensions: opts.extensions.iter().map(ToString::to_string).collect(),
+            div_matchers: host
+                .matchers
+                .names(extensions::Form::Div)
+                .map(str::to_owned)
+                .collect(),
             layout: None,
             source: valid.then(|| input.text().to_string()),
             scope: None,
@@ -258,6 +269,7 @@ fn format_arena(
     let (claims, changed) = host.claim_arena(&mut doc, &arena, &text)?;
     if changed {
         let _ = crate::resolve_tree_unflattened(&mut doc, parse_opts, &arena);
+        crate::parse_paths::IncludePaths::remap(doc.children, &mut found);
     }
     let doc = crate::view::V::Doc(arena.alloc(doc));
     let src = (!opts.normalize).then_some(text.as_ref());

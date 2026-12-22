@@ -314,7 +314,8 @@ fn text_leaf<'t>(
     }
     if top && kind(node) == NodeKind::Paragraph && below != Some(Below::Direct) {
         let first = content.split('\n').next().unwrap_or("");
-        if crate::block::shapes::typed_frontmatter_opener(first) {
+        if crate::block::shapes::typed_frontmatter_opener(first.strip_suffix('\r').unwrap_or(first))
+        {
             content.insert(0, ' ');
         }
     }
@@ -504,6 +505,10 @@ fn snippet_definition<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: 
     w.lead = Some(w.lead.take().unwrap_or_else(|| prefix.to_string()) + &marker);
     let nodes = refs(children(node));
     escape_backtick_kind(w, &nodes);
+    if let Some(authored) = w.authored_leaves.get(&id(node)).cloned() {
+        emit(w, prefix, &authored);
+        return;
+    }
     let mut content = write_content(w, &nodes, flags);
     let terminal_break = children(node)
         .last()
@@ -730,6 +735,9 @@ fn block_quote<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
 
 fn title_tail<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
     let title = list(node, "title").map(|t| {
+        if let Some(authored) = w.authored_leaves.get(&id(node)) {
+            return authored.clone();
+        }
         let nodes = refs(t);
         escape_backtick_kind(w, &nodes);
         write_inlines(w, &nodes, flags)
@@ -762,10 +770,7 @@ fn div_name<'n>(w: &Writer<'_>, node: V<'n>) -> Option<&'n str> {
     if !is_name(first) || div_kind(first).is_some() {
         return None;
     }
-    (!w.matchers
-        .iter()
-        .any(|m| m.form == "div" && m.name == first))
-    .then_some(first)
+    w.allows_div_name(node, first).then_some(first)
 }
 
 /// C2-W-081: the opener of a hard-break block stands for the class, which it adds last.
@@ -816,6 +821,9 @@ fn div<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
         BlockParts::default()
     };
     attribute_line(w, node, prefix, &parts);
+    if name == Some("tabs") {
+        super::extension::reserve_tab_members(w, node);
+    }
     let opener = name.map_or(String::new(), |n| format!(" {n}")) + &title_tail(w, node, flags);
     fenced(w, node, prefix, &opener, true, &mut |w| {
         write_blocks(w, children(node), prefix, flags, false);
@@ -837,39 +845,8 @@ fn named_div<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
     });
 }
 
-/// C2-W-053: `^`, one space and the content, directly below the block.
-fn write_caption<'t>(w: &mut Writer<'t>, node: Option<N<'t>>, prefix: &str, flags: u32) {
-    let Some(node) = node else { return };
-    let blocks = children(node);
-    let Some(block) = blocks.first() else {
-        lose(w, node, None);
-        return;
-    };
-    if has(node, "short") {
-        lose(w, node, Some("short"));
-    }
-    let mut nodes = refs(children(block));
-    // C2-B-146, C2-W-117: only leading soft breaks cannot occupy the caret line.
-    let first = nodes
-        .iter()
-        .take_while(|n| kind(**n) == NodeKind::SoftBreak)
-        .count();
-    for &lost in nodes.get(..first).unwrap_or(&[]) {
-        lose(w, lost, None);
-    }
-    if first == nodes.len() {
-        lose(w, node, None);
-        return;
-    }
-    nodes.drain(..first);
-    escape_backtick_kind(w, &nodes);
-    let text = write_content(w, &nodes, flags);
-    if let Some(part) = w.caption_parts.get_mut(&id(block)) {
-        part.text.clone_from(&text);
-    }
-    w.lead = Some(w.lead.take().unwrap_or_else(|| prefix.to_string()) + grammar::CAPTION_START);
-    emit_lines(w, prefix, "  ", &text);
-}
+mod captions;
+use captions::write_caption;
 
 fn trailing_comments(nodes: Arr<'_>) -> usize {
     nodes
@@ -947,7 +924,11 @@ fn line_block<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
             }
             let kids = children(line);
             let content = super::node::line_inlines(kids);
-            let written = line_content(w, &refs(content), flags | BARE_BREAKS);
+            let written = w
+                .authored_leaves
+                .get(&id(line))
+                .cloned()
+                .unwrap_or_else(|| line_content(w, &refs(content), flags | BARE_BREAKS));
             emit_lines(w, prefix, "", &written);
             for at in content.len()..kids.len() {
                 if let Some(comment) = kids.get(at) {

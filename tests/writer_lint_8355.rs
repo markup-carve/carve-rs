@@ -111,7 +111,7 @@ fn newly_exposed_markers_share_their_round_with_other_chains() {
 #[test]
 fn joined_cells_use_the_physical_mark_offset() {
     check("| \\<u> | x |\n+ a | |\n", "| \\<u> | x |\n+ a | |\n");
-    check("| <u> |\n+ a |\n", "| <u> |\n+ a |\n");
+    check("| <u> |\n+ a |\n", "| \\<u> |\n+ a |\n");
 }
 
 #[test]

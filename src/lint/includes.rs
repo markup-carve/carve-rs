@@ -12,44 +12,20 @@ fn field<'a>(value: &'a Value, path: &str) -> &'a Value {
     value.pointer(path).unwrap_or(&Value::Null)
 }
 
+mod heading_labels;
+use heading_labels::HeadingLabels;
+mod payload;
+use payload::Payload;
+
 pub(super) type Sources = Arc<Mutex<HashMap<String, Vec<u8>>>>;
 
 struct Context<'a> {
     options: &'a LintOptions,
     sources: &'a HashMap<String, Vec<u8>>,
-    /// Raw findings of an included slice, keyed by file, slice start and length; a file included at many sites is linted once.
-    linted: HashMap<(String, usize, usize), Vec<Diagnostic>>,
-    places: HashMap<String, HashMap<String, String>>,
+    /// Raw findings of an included slice, keyed by file, slice bounds and payload mode; a file included at many sites is linted once.
+    linted: HashMap<(String, usize, usize, Payload), Vec<Diagnostic>>,
+    places: HashMap<String, HashMap<paths::Place, String>>,
     defaults: crate::RenderOptions,
-}
-
-impl Context<'_> {
-    /// The path of every node of the file's own tree, built once per file.
-    fn places(&mut self, file: &str, text: &str) -> &HashMap<String, String> {
-        self.places
-            .entry(file.to_string())
-            .or_insert_with(|| file_places(text, &self.defaults))
-    }
-
-    /// The findings of `slice` of `file` in the slice's own positions, linted once per slice.
-    fn findings(&mut self, file: &str, slice: &str, start: usize) -> Vec<Diagnostic> {
-        self.linted
-            .entry((file.to_string(), start, slice.len()))
-            .or_insert_with(|| {
-                crate::with_lint_tree(
-                    slice,
-                    &self.defaults,
-                    &self.defaults,
-                    true,
-                    |tree, arena| {
-                        let child_options = included_options(self.options, start, tree);
-                        lint_core(slice, &child_options, tree, arena)
-                    },
-                )
-                .0
-            })
-            .clone()
-    }
 }
 
 /// The include findings of one expanded tree, before the entry findings dedupe them.
@@ -83,14 +59,26 @@ pub(super) fn scan(source: &str, options: &LintOptions, output: &mut Vec<Diagnos
     let (config, stored) = recorded(config);
     let render = crate::RenderOptions {
         includes: Some(config),
+        heading_ids: options.heading_ids,
         ..crate::RenderOptions::default()
     };
-    let (scanned, _) = crate::with_expanded_tree(source, &render, |tree| {
+    let (scanned, _) = crate::with_expanded_tree(source, &render, &options.extensions, |tree| {
         tree.map(|tree| collect(tree, options, &stored, output))
     });
     if let Some(scanned) = scanned {
         finish(scanned, options, output);
     }
+}
+
+/// Visit one copy of each included body, using its public diagnostic path.
+fn include_body(node: V<'_>) -> (Option<crate::parse_paths::Slot>, V<'_>) {
+    let slots = node.at("slots");
+    for slot in crate::parse_paths::Slot::BLOCK {
+        if let Some(body) = slots.get(slot.name()) {
+            return (Some(slot), body);
+        }
+    }
+    (None, node.at("children"))
 }
 
 /// Lints the accepted includes of the expanded `tree`; `entry` holds the entry file's own findings.
@@ -116,7 +104,10 @@ pub(super) fn collect(
         sources: &sources,
         linted: HashMap::new(),
         places: HashMap::new(),
-        defaults: crate::RenderOptions::default(),
+        defaults: crate::RenderOptions {
+            heading_ids: options.heading_ids,
+            ..crate::RenderOptions::default()
+        },
     };
     let mut seen = HashSet::new();
     let mut pending = vec![(tree, String::new(), file, Vec::new())];
@@ -137,7 +128,8 @@ pub(super) fn collect(
                 &mut findings,
             );
         }
-        if let Some(children) = node.at("children").as_array() {
+        let (field, body) = include_body(node);
+        if let Some(children) = body.as_array() {
             let next_file = node.at("file").as_str().or(parent_file);
             for index in (0..children.len()).rev() {
                 let Some(child) = children.get(index) else {
@@ -145,7 +137,10 @@ pub(super) fn collect(
                 };
                 pending.push((
                     child,
-                    format!("{path}/children/{index}"),
+                    match field {
+                        Some(slot) => format!("{path}/slots/{}/{index}", slot.name()),
+                        None => format!("{path}/children/{index}"),
+                    },
                     next_file,
                     child_chain.clone(),
                 ));
@@ -243,23 +238,34 @@ struct References {
     definitions: HashMap<String, Vec<(usize, usize, bool, String)>>,
 }
 
+/// A retained source reference has a key but no active result field.
+struct Lookup {
+    scope: usize,
+    note: bool,
+    key: String,
+    place: (String, usize),
+    heading: bool,
+}
+
 /// The walk state of [`References::of`].
 struct Walk {
     scopes: Vec<Scope>,
     defined: HashSet<(String, bool, String)>,
     /// Scope, footnote?, key of every reference.
     uses: Vec<(usize, bool, String)>,
-    /// Scope, key and place of an unnumbered note reference in a snippet definition.
-    snippet_notes: Vec<(usize, String, (String, usize))>,
+    lookups: Vec<Lookup>,
     found: References,
 }
 
 impl Walk {
     /// Records a definition or a reference of `scope`.
-    fn record(&mut self, node: V<'_>, ty: &str, scope: usize, in_snippet: bool) {
+    fn record(&mut self, node: V<'_>, ty: &str, scope: usize, in_snippet: bool, retained: bool) {
         let (Some(key), Some((start, end))) = (node.at("key").as_str(), node.offsets()) else {
             return;
         };
+        if retained && matches!(ty, "link_reference_definition" | "footnote") {
+            return;
+        }
         let file = self
             .scopes
             .get(scope)
@@ -285,9 +291,14 @@ impl Walk {
         let place = (file, start);
         if node.get(target).is_some_and(|v| !matches!(v, V::Null)) {
             self.found.resolved.insert(place);
-        } else if in_snippet && ty == "footnote_ref" {
-            // A snippet definition is not rendered, so its note reference resolves by scope lookup.
-            self.snippet_notes.push((scope, key.to_string(), place));
+        } else if retained || in_snippet && ty == "footnote_ref" {
+            self.lookups.push(Lookup {
+                scope,
+                note: ty == "footnote_ref",
+                key: key.to_string(),
+                heading: HeadingLabels::eligible(node),
+                place,
+            });
         } else {
             self.found.unresolved.insert(place);
         }
@@ -296,6 +307,39 @@ impl Walk {
         if !(in_snippet && ty == "footnote_ref") {
             self.uses
                 .push((scope, ty == "footnote_ref", key.to_string()));
+        }
+    }
+
+    /// Active copies carry their resolved targets. A retained source slot
+    /// instead uses the key in this scope once all definitions are known.
+    fn gather(&mut self, tree: V<'_>) {
+        use crate::ast::Node;
+        let mut pending = vec![(tree, 0, false, false)];
+        while let Some((node, scope, in_snippet, retained)) = pending.pop() {
+            let ty = node.ty().as_str().unwrap_or_default();
+            self.record(node, ty, scope, in_snippet, retained);
+            let inner = self.enter(node, ty, scope);
+            let below_snippet = in_snippet || ty == "snippet_definition";
+            let extension = matches!(
+                node,
+                V::Node(Node::BlockExtension(_) | Node::InlineExtension(_))
+            );
+            node.each(&mut |slot, value| {
+                if matches!(slot, "pos" | "attrs" | "props" | "source" | "data") {
+                    return;
+                }
+                let source = retained || extension && matches!(slot, "slots" | "children");
+                if let Some(items) = value.as_array() {
+                    pending.extend(
+                        items
+                            .into_iter()
+                            .rev()
+                            .map(|item| (item, inner, below_snippet, source)),
+                    );
+                } else if value.is_container() {
+                    pending.push((value, inner, below_snippet, source));
+                }
+            });
         }
     }
 
@@ -325,37 +369,15 @@ impl References {
             }],
             defined: HashSet::new(),
             uses: Vec::new(),
-            snippet_notes: Vec::new(),
+            lookups: Vec::new(),
             found: Self::default(),
         };
-        let mut pending = vec![(tree, 0, false)];
-        while let Some((node, scope, in_snippet)) = pending.pop() {
-            let ty = node.ty();
-            let ty = ty.as_str().unwrap_or_default();
-            walk.record(node, ty, scope, in_snippet);
-            let inner = walk.enter(node, ty, scope);
-            let below_snippet = in_snippet || ty == "snippet_definition";
-            node.each(&mut |slot, value| {
-                if slot == "pos" || slot == "attrs" {
-                    return;
-                }
-                if let Some(items) = value.as_array() {
-                    pending.extend(
-                        items
-                            .into_iter()
-                            .rev()
-                            .map(|item| (item, inner, below_snippet)),
-                    );
-                } else if value.is_container() {
-                    pending.push((value, inner, below_snippet));
-                }
-            });
-        }
+        walk.gather(tree);
         let Walk {
             scopes,
             defined,
             uses,
-            snippet_notes,
+            lookups,
             found: mut this,
         } = walk;
         let reaches = |scope: usize, note: bool, key: &str| {
@@ -369,11 +391,18 @@ impl References {
             }
             None
         };
-        for (scope, key, place) in snippet_notes {
-            if reaches(scope, true, &key).is_some() {
-                this.resolved.insert(place);
+        let headings = std::cell::OnceCell::new();
+        for lookup in lookups {
+            let defined = reaches(lookup.scope, lookup.note, &lookup.key).is_some();
+            let matches = defined
+                || lookup.heading
+                    && headings
+                        .get_or_init(|| HeadingLabels::of(tree))
+                        .contains(&lookup.key);
+            if matches {
+                this.resolved.insert(lookup.place);
             } else {
-                this.unresolved.insert(place);
+                this.unresolved.insert(lookup.place);
             }
         }
         for ranges in this.definitions.values_mut() {
@@ -584,8 +613,19 @@ fn lint_include(
         return;
     };
     let (slice, start, line_shift, selected) = selected_source(node, text);
-    let places = selected.map(|_| section_paths(node, context.places(file, text)));
-    let findings = context.findings(file, slice, start);
+    let payload = if selected.is_some() {
+        Payload::Section
+    } else {
+        Payload::of(node)
+    };
+    let code = matches!(payload, Payload::Literal | Payload::Table(_));
+    // Tables select whole-file records and can retain a header outside the slice.
+    let whole = matches!(payload, Payload::Table(_));
+    let findings = context.findings(file, slice, start, payload);
+    let places = selected
+        .and_then(|_| context.places.get(file))
+        .map(|map| section_paths(node, map));
+    let (start, line_shift) = if whole { (0, 0) } else { (start, line_shift) };
     for mut finding in findings {
         let Some(mut pos) = finding.pos else { continue };
         pos.start_offset = pos.start_offset.saturating_add(crate::ast::Pos::at(start));
@@ -595,9 +635,6 @@ fn lint_include(
             .saturating_add(crate::ast::Pos::at(line_shift));
         pos.end_line = pos.end_line.saturating_add(crate::ast::Pos::at(line_shift));
         if selected.is_some_and(|(from, to)| pos.start_line < from || pos.start_line > to) {
-            continue;
-        }
-        if node.at("options").get("code").is_some() && finding.code != "bidi-control-in-source" {
             continue;
         }
         if !seen.insert(finding_key(
@@ -612,8 +649,8 @@ fn lint_include(
         // A code include holds its payload as one child; the file was not parsed as Carve there.
         // A finding of a section outside every selected block, such as one on the file as a whole, names the include.
         let under = match &places {
-            _ if node.at("options").get("code").is_some() => "/children/0".to_string(),
-            Some(places) => path_under(places, &own).unwrap_or_default(),
+            _ if code => "/children/0".to_string(),
+            Some(places) => path_under(node, places, &own).unwrap_or_default(),
             None => own,
         };
         finding.file = Some(file.to_string());
@@ -748,67 +785,5 @@ fn finding_key(file: &str, start: u32, end: u32, finding: &Diagnostic) -> Findin
     )
 }
 
-/// The path of every node of the file's own tree, by its place.
-fn file_places(text: &str, defaults: &crate::RenderOptions) -> HashMap<String, String> {
-    let mut places = HashMap::new();
-    if let Some(tree) = crate::tree_json_value(text, defaults) {
-        let mut pending = vec![(&tree, String::new())];
-        while let Some((value, path)) = pending.pop() {
-            if let Some(key) = place_key(V::Json(value)) {
-                places.entry(key).or_insert_with(|| path.clone());
-            }
-            let Some(object) = value.as_object() else {
-                continue;
-            };
-            for (slot, child) in object {
-                if slot == "pos" || slot == "attrs" {
-                    continue;
-                }
-                if child["type"].is_string() {
-                    pending.push((child, format!("{path}/{slot}")));
-                } else if let Some(items) = child.as_array() {
-                    for (index, item) in items.iter().enumerate() {
-                        if item["type"].is_string() {
-                            pending.push((item, format!("{path}/{slot}/{index}")));
-                        }
-                    }
-                }
-            }
-        }
-    }
-    places
-}
-
-/// C2-N-087: a selected block keeps its place in the file, so its path in the file's own tree is found by that place.
-fn section_paths(node: V<'_>, places: &HashMap<String, String>) -> HashMap<String, String> {
-    let mut paths = HashMap::new();
-    let children = node.at("children").as_array();
-    for (index, child) in children
-        .into_iter()
-        .flat_map(|children| (0..children.len()).filter_map(move |index| children.get(index)))
-        .enumerate()
-    {
-        if let Some(path) = place_key(child).and_then(|key| places.get(&key)) {
-            paths.insert(path.clone(), format!("/children/{index}"));
-        }
-    }
-    paths
-}
-
-fn place_key(node: V<'_>) -> Option<String> {
-    let start = node.field("/pos/startOffset").as_u64()?;
-    let end = node.field("/pos/endOffset").as_u64()?;
-    Some(format!("{}\0{start}\0{end}", node.ty().as_str()?))
-}
-
-/// The path under the include of a finding at `path` in the file's own tree, by the longest selected block around it.
-fn path_under(paths: &HashMap<String, String>, path: &str) -> Option<String> {
-    let mut end = path.len();
-    while end > 0 {
-        if let Some(under) = paths.get(&path[..end]) {
-            return Some(format!("{under}{}", &path[end..]));
-        }
-        end = path[..end].rfind('/').unwrap_or(0);
-    }
-    None
-}
+mod paths;
+use paths::{file_places, path_under, section_paths};

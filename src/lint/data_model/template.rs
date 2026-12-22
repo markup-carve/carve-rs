@@ -9,7 +9,7 @@ type Masks = HashMap<u32, Vec<usize>>;
 struct Slot {
     run: u32,
     at: usize,
-    bare: bool,
+    bare: Option<usize>,
     glued: bool,
 }
 
@@ -55,8 +55,8 @@ impl Group {
                 [b'\\', ..] => at += 2,
                 [b'{', b'{', ..] => {
                     self.opens.push(self.slots.len());
-                    self.slots.push(Slot { run, at, bare: false, glued: false });
-                    self.slots.push(Slot { run, at: at + 1, bare: false, glued: false });
+                    self.slots.push(Slot { run, at, bare: None, glued: false });
+                    self.slots.push(Slot { run, at: at + 1, bare: None, glued: false });
                     at += 2;
                 }
                 [b'}', b'}', ..] => {
@@ -79,7 +79,7 @@ impl Group {
     fn candidate(&mut self, inline: &InlineRec<'_>, at: usize, last: Option<usize>) -> Option<usize> {
         let run = inline.range;
         if last.is_some_and(|end| at < end) {
-            self.slots.push(Slot { run, at, bare: false, glued: false });
+            self.slots.push(Slot { run, at, bare: None, glued: false });
             return last;
         }
         let slot = slot_end(inline.text, at);
@@ -88,14 +88,17 @@ impl Group {
         if let Some(prev) = self.slots.last_mut().filter(|_| glued) {
             prev.glued = true;
         }
-        let bare = inline.leaf == "paragraph" && slot.is_some();
+        let bare = (inline.leaf == "paragraph" && slot.is_some()).then_some(inline.start + at);
         self.slots.push(Slot { run, at, bare, glued });
         end
     }
 
     fn finish(self, masks: &mut Masks) {
-        if self.slots.iter().filter(|s| s.bare).nth(1).is_some() {
-            for slot in self.slots.into_iter().filter(|s| s.bare && !s.glued) {
+        // Retained and flattened runs can overlap at the same physical opening.
+        let mut offsets = self.slots.iter().filter_map(|s| s.bare);
+        let Some(first) = offsets.next() else { return };
+        if offsets.any(|at| at != first) {
+            for slot in self.slots.into_iter().filter(|s| s.bare.is_some() && !s.glued) {
                 slot.hide(masks);
             }
         }
@@ -122,13 +125,26 @@ impl<'a> Records<'a> {
         let mut runs: Vec<_> = (0..self.ranges.len()).filter_map(|at| self.text_run(at))
             .filter(|run| run.text.contains(['{', '}'])).collect();
         // The range walk can visit siblings in reverse source order.
-        runs.sort_unstable_by_key(|run| run.start);
-        for run in runs {
+        // Prefer paragraph evidence for a title repeated in a synthetic
+        // fallback paragraph, independent of the order of other runs.
+        runs.sort_unstable_by_key(|run| (run.start, run.end, run.leaf != "paragraph"));
+        // A claim copies the same source run into its fallback. Count it
+        // once in the paragraph and share its resulting mask with the copies.
+        let mut copies = Vec::new();
+        for group in runs.chunk_by(|a, b| a.start == b.start && a.end == b.end) {
+            let Some((run, rest)) = group.split_first() else { continue };
+            copies.extend(rest.iter().map(|copy| (copy.range, run.range)));
             let owner = self.holder_chain(run.range).find(|&at| self.kind(at) == run.leaf);
-            groups.entry(owner.unwrap_or(run.range)).or_default().scan(&run, &mut masks);
+            let Some(span) = self.ranges.get(owner.unwrap_or(run.range) as usize) else { continue };
+            groups.entry((span.start, span.end)).or_default().scan(run, &mut masks);
         }
         for group in groups.into_values() {
             group.finish(&mut masks);
+        }
+        for (copy, original) in copies {
+            if let Some(hidden) = masks.get(&original) {
+                masks.insert(copy, hidden.clone());
+            }
         }
         masks
     }

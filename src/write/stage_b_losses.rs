@@ -20,7 +20,11 @@ pub(super) fn report_losses<'t>(
     } else {
         verified
     };
+    let surviving = shifted_values(w, group);
     for (node, field) in &relevant.losses {
+        if surviving.contains(&id(*node)) {
+            continue;
+        }
         if field.is_none() {
             let mut below = Vec::new();
             super::super::node::descendants(*node, &mut below);
@@ -38,8 +42,67 @@ pub(super) fn report_losses<'t>(
             relevant.value_at.get(&id(*node)).copied(),
         );
     }
+    report_line_endings(w, group);
     super::backticks::report_backtick_losses(w, group, last);
     if w.sp.losses.len() == before {
         report_unread(w, group, last);
     }
+}
+
+/// C2-W-016: comparison can stop at the first missing line. A CR
+/// immediately before each written LF is lost independently.
+fn report_line_endings(w: &mut Writer<'_>, group: Arr<'_>) {
+    use super::super::node::{children, kind, text};
+    use crate::ast::NodeKind;
+    if !w.lines.iter().any(|line| line.ends_with('\r')) {
+        return;
+    }
+    let mut pending: Vec<_> = group.iter().collect();
+    while let Some(node) = pending.pop() {
+        let kids = children(node);
+        if kind(node) != NodeKind::Paragraph {
+            pending.extend(kids);
+            continue;
+        }
+        for (index, child) in kids.iter().enumerate() {
+            if kind(child) == NodeKind::Text
+                && text(child).ends_with('\r')
+                && (index + 1 == kids.len()
+                    || kids
+                        .get(index + 1)
+                        .is_some_and(|next| kind(next) == NodeKind::SoftBreak))
+            {
+                super::super::state::lose(w, child, Some("value"));
+            }
+        }
+    }
+}
+
+/// A line consisting only of a lone CR disappears in the read-back.
+/// Compare the remaining plain lines against the written bytes, since
+/// matching by child index then pairs each value with its successor.
+fn shifted_values(w: &Writer<'_>, group: Arr<'_>) -> std::collections::HashSet<usize> {
+    use super::super::node::{children, kind, text};
+    use crate::ast::NodeKind;
+    let mut surviving = std::collections::HashSet::new();
+    if !w.lines.iter().any(|line| line == "\r") || group.len() != 1 {
+        return surviving;
+    }
+    let Some(node) = group.first().filter(|n| kind(*n) == NodeKind::Paragraph) else {
+        return surviving;
+    };
+    let mut line = 0;
+    for child in children(node) {
+        match kind(child) {
+            NodeKind::SoftBreak => line += 1,
+            NodeKind::Text => {
+                let value = text(child);
+                if !value.ends_with('\r') && w.lines.get(line).is_some_and(|s| s == value) {
+                    surviving.insert(id(child));
+                }
+            }
+            _ => return std::collections::HashSet::new(),
+        }
+    }
+    surviving
 }

@@ -1,13 +1,14 @@
 //! Source lint under C2-W-103 to C2-W-109.
 
-use crate::option_names::option_names;
 use crate::diagnostic::Diagnostic;
+use crate::option_names::option_names;
 use crate::source::Source;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 mod braced;
+mod claim_references;
 mod controls;
 mod copied_notes;
 mod data_attrs;
@@ -75,7 +76,6 @@ pub enum Platform {
 }
 
 option_names!(Platform, "platforms", Github => "github");
-
 
 mod catalog {
     include!(concat!(env!("OUT_DIR"), "/lint_catalog_gen.rs"));
@@ -201,17 +201,25 @@ pub(crate) fn lint_keeping(
     // The include walk reads the tree of the expansion that reports the parse findings, when
     // that is the tree a default render expands.
     let walk = includes && opts.heading_ids == crate::options::HeadingIds::default();
-    let same = !includes && opts.heading_ids == crate::options::HeadingIds::default();
+    let entry = crate::RenderOptions {
+        heading_ids: opts.heading_ids,
+        ..crate::RenderOptions::default()
+    };
     let declared = std::cell::OnceCell::new();
     let mut kept = kept;
     let expanded = opts.includes.is_some() && !includes;
     let (mut out, diagnostics) = crate::with_lint_tree_keeping(
         source,
-        &crate::RenderOptions::default(),
+        &entry,
         &parse,
-        same || walk,
-        if walk { None } else { crate::Keep::of_slot(&mut kept, expanded) },
-        |tree, arena| {
+        !includes || walk,
+        if walk {
+            None
+        } else {
+            crate::Keep::of_slot(&mut kept, expanded)
+        },
+        &opts.extensions,
+        |tree, arena, original| {
             // The entry's declaration controls notices in the entry source.
             let opts = if !opts.upgrade && tree.is_some_and(declares_below_0_2) {
                 declared.get_or_init(|| LintOptions {
@@ -221,7 +229,7 @@ pub(crate) fn lint_keeping(
             } else {
                 opts
             };
-            let mut found = lint_core(source, opts, tree, arena);
+            let mut found = lint_core(source, opts, tree, arena, original);
             if !includes
                 && found.iter().any(|d| d.code == "unused-footnote-definition")
                 && let Some(V::Doc(doc)) = tree
@@ -240,10 +248,13 @@ pub(crate) fn lint_keeping(
                 includes: Some(config),
                 ..parse.clone()
             };
-            let (collected, diagnostics) =
-                crate::with_expanded_tree_keeping(source, &expand, crate::Keep::of_slot(&mut kept, expanded), |tree| {
-                    tree.map(|tree| includes::collect(tree, opts, &stored, &out))
-                });
+            let (collected, diagnostics) = crate::with_expanded_tree_keeping(
+                source,
+                &expand,
+                crate::Keep::of_slot(&mut kept, expanded),
+                &opts.extensions,
+                |tree| tree.map(|tree| includes::collect(tree, opts, &stored, &out)),
+            );
             scanned = collected;
             diagnostics
         }
@@ -292,6 +303,7 @@ fn lint_core<'a>(
     opts: &LintOptions,
     tree: Option<V<'a>>,
     arena: &'a crate::Arena,
+    original: Option<&'a crate::ast::Document<'a>>,
 ) -> Vec<Diagnostic> {
     let parsed = Source::original_text(source);
     let walk::Walk {
@@ -300,9 +312,7 @@ fn lint_core<'a>(
         comments,
         holders,
         values,
-    } = tree.map_or_else(walk::Walk::empty, |tree| {
-        walk::Walk::new(tree, arena, source)
-    });
+    } = claim_references::walk(tree, original, arena, source, &opts.extensions);
     let positions = Ranges {
         all: ranges,
         holders,
@@ -324,7 +334,8 @@ fn lint_core<'a>(
                     .iter()
                     .any(|value| value.get("type").and_then(V::as_str) == Some("snippet_use"))))
     {
-        snippets::scan(source, &parsed, tree, opts, &mut out);
+        let authored = original.map_or(tree, V::Doc);
+        snippets::scan(source, &parsed, (tree, authored), opts, &mut out);
     }
     if let Some(tree) = tree {
         out.retain(|finding| !data_rules::modeled_ids().contains(finding.code));
@@ -347,11 +358,67 @@ fn lint_core<'a>(
             &line_model,
             opts,
         ));
+        if !opts.extensions.is_empty() {
+            prefer_slot_paths(&mut out, &positions.all);
+        }
     }
     plus::scan(&parsed, opts, &mut out);
     semantic_names::scan(source, &parsed, opts, &values, &mut out);
     out.sort_by_key(|d| d.pos.map_or(0, |p| p.start_offset));
     controls::filter(source, out, &comments)
+}
+
+/// C2-W-157: findings in copied content belong to its source slot or
+/// children. A title that exists only in a fallback keeps that path.
+fn prefer_slot_paths(out: &mut Vec<Diagnostic>, ranges: &[Range<'_>]) {
+    if out.is_empty() {
+        return;
+    }
+    prefer_authored_paths(out, ranges);
+    let mut seen = HashSet::new();
+    out.retain(|entry| {
+        let Some(pos) = entry.pos else { return true };
+        let span = (pos.start_offset, pos.end_offset);
+        entry.path.is_none() || seen.insert((entry.code, span, entry.message.clone()))
+    });
+}
+
+/// A resolved copy may be the only one with a finding. Select owners
+/// from the positioned source nodes, independently of rule output.
+fn prefer_authored_paths(out: &mut [Diagnostic], ranges: &[Range<'_>]) {
+    if !out
+        .iter()
+        .filter_map(|d| d.path.as_deref())
+        .any(|p| p.contains("/fallback/"))
+    {
+        return;
+    }
+    let mut best = HashMap::new();
+    let mut copied = Vec::new();
+    for range in ranges {
+        let path = range.path.as_str();
+        let depth = path.split('/').filter(|part| *part == "fallback").count();
+        let key = (range.kind, range.start, range.end);
+        let owner = best.entry(key).or_insert((depth, path));
+        if depth < owner.0 {
+            *owner = (depth, path);
+        }
+        if depth > 0 {
+            copied.push((path, key));
+        }
+    }
+    let aliases: HashMap<_, _> = copied
+        .into_iter()
+        .filter_map(|(path, key)| {
+            let (_, target) = best.get(&key)?;
+            (path != *target).then_some((path, *target))
+        })
+        .collect();
+    for entry in out {
+        if let Some(path) = entry.path.as_deref().and_then(|path| aliases.get(path)) {
+            entry.path = Some((*path).to_owned());
+        }
+    }
 }
 
 /// Drops every finding that a later finding of the same code at `replacing`
@@ -432,6 +499,8 @@ struct Range<'a> {
     footnote_key: Option<&'a str>,
     /// A comment written as a block.
     form_block: bool,
+    /// A title wrapper borrows its inline span but occupies no physical line.
+    synthetic: bool,
     /// A paragraph whose only child is an image.
     image_line: bool,
     /// The holder whose `children` hold this node; `None` for the document's own children.
@@ -521,6 +590,10 @@ impl data_model::NodeTree for TreeNodes<'_, '_> {
             return Leaf::Absent;
         };
         let found = match step {
+            data_model::Step::Key("caption") => match value {
+                V::Node(node) => crate::resolve::order::caption_of(node).map(V::Node),
+                _ => value.get("caption"),
+            },
             data_model::Step::Key(key) => value.get(key),
             data_model::Step::Index(index) => value.as_array().and_then(|items| items.get(index)),
         };
@@ -544,345 +617,8 @@ impl data_model::NodeTree for TreeNodes<'_, '_> {
     }
 }
 
-/// C2-W-150: a table row or cell that a continuation row joined omits `pos` (C2-A-158) and still has
-/// a block record, placed where its source layout entry is, as carve-js places every block without
-/// `pos` (carve#7117).
-fn joined_rows<'t>(
-    source: &str,
-    tree: V<'_>,
-    positions: &mut Ranges<'_>,
-    values: &[V<'t>],
-    joined: &mut Vec<V<'t>>,
-) {
-    let rows = pos_less_rows(&positions.all, values);
-    if rows.is_empty() {
-        return;
-    }
-    // Only a block of a table the layout walk reaches has a span.
-    let scanned = crate::api::layout::ScannedTables::new(source);
-    let mut spans: HashMap<usize, HashMap<SpanKey, (usize, usize)>> = HashMap::new();
-    for &(table, ..) in &rows {
-        spans
-            .entry(table)
-            .or_insert_with(|| match (positions.all.get(table), values.get(table)) {
-                (Some(range), Some(&value)) if layout_reaches(tree, range.path.node) => {
-                    layout_spans(source, &scanned, value, range)
-                }
-                _ => HashMap::new(),
-            });
-    }
-    let breaks: Vec<usize> = memchr_lines(source);
-    let line_of = |at: usize| breaks.partition_point(|&brk| brk < at) + 1;
-    let mut index = JoinIndex::new(positions);
-    for (table, group, row_at, row) in rows {
-        let (Some(range), Some(table_spans)) = (positions.all.get(table), spans.get(&table)) else {
-            continue;
-        };
-        let group_path = format!("{}/children/{group}", range.path.as_str());
-        let (Some(&parent), Ok(at)) =
-            (index.groups.get(group_path.as_str()), u32::try_from(row_at))
-        else {
-            continue;
-        };
-        let place = Place {
-            path: format!("{group_path}/children/{row_at}"),
-            key: (group, row_at),
-            spans: table_spans,
-            line_of: &line_of,
-        };
-        let Some(holder) = index.row_holder(positions, &place, (parent, at), row, joined) else {
-            continue;
-        };
-        index.place_cells(positions, &place, holder, row, joined);
-    }
-}
-
-/// Where `joined_rows` places the blocks of one row: the row's path and its table's layout spans.
-struct Place<'p, L: Fn(usize) -> usize> {
-    path: String,
-    /// The indexes of the row's group and of the row in it.
-    key: (usize, usize),
-    spans: &'p HashMap<SpanKey, (usize, usize)>,
-    line_of: &'p L,
-}
-
-/// The start and end of each layout entry of a table, by group, row and (for a cell) column: its
-/// rows with continuation lines and its joined cells.
-fn layout_spans(
-    source: &str,
-    scanned: &crate::api::layout::ScannedTables,
-    table: V<'_>,
-    range: &Range<'_>,
-) -> HashMap<SpanKey, (usize, usize)> {
-    crate::api::layout::table_entries(source, scanned, table, range.start, range.end)
-        .into_iter()
-        .map(|entry| {
-            (
-                (entry.group, entry.row, entry.column),
-                (entry.start, entry.end),
-            )
-        })
-        .collect()
-}
-
-/// A layout entry of a table: its group, row and (for a cell) column.
-type SpanKey = (usize, usize, Option<usize>);
-
-/// Whether the layout walk (`api::layout`) reaches the node at `path`: it descends only through
-/// the `title`, `children` and `caption` slots of typed nodes, and not into an include's children.
-fn layout_reaches(tree: V<'_>, path: Option<&walk::PathNode<'_>>) -> bool {
-    let mut segments = Vec::new();
-    let mut at = path;
-    while let Some(node) = at {
-        segments.push(&node.segment);
-        at = node.previous;
-    }
-    let mut node = tree;
-    let mut steps = segments.into_iter().rev();
-    while let Some(segment) = steps.next() {
-        let Some(ty) = node.ty().as_str() else {
-            return false;
-        };
-        let walk::Segment::Key(slot) = segment else {
-            return false;
-        };
-        if !matches!(*slot, "title" | "children" | "caption")
-            || ty == "include" && *slot == "children"
-        {
-            return false;
-        }
-        let Some(value) = node.get(slot) else {
-            return false;
-        };
-        node = if let Some(items) = value.as_array() {
-            let Some(walk::Segment::Index(index)) = steps.next() else {
-                return false;
-            };
-            let Some(item) = items.get(*index) else {
-                return false;
-            };
-            item
-        } else if value.is_object() {
-            value
-        } else {
-            return false;
-        };
-    }
-    node.ty().as_str().is_some()
-}
-
-/// The offsets of the line breaks of a source.
-fn memchr_lines(source: &str) -> Vec<usize> {
-    source
-        .bytes()
-        .enumerate()
-        .filter_map(|(at, byte)| (byte == b'\n').then_some(at))
-        .collect()
-}
-
-/// What `joined_rows` looks up, indexed once per call.
-struct JoinIndex {
-    /// The holder of the children of each table group, by the group's path.
-    groups: HashMap<String, u32>,
-    /// The range of each item of a `children` list, by holder and index.
-    siblings: HashMap<(u32, u32), usize>,
-    /// The holder of the children of a node without a range, by the holder above it and its index.
-    unranged: HashMap<(u32, u32), u32>,
-    /// The holder of the children of a range, by the range.
-    holder_of: HashMap<u32, u32>,
-}
-
-impl JoinIndex {
-    fn new(positions: &Ranges<'_>) -> Self {
-        let mut holder_of = HashMap::new();
-        let mut unranged = HashMap::new();
-        for (at, holder) in positions.holders.iter().enumerate() {
-            let Ok(at) = u32::try_from(at) else {
-                break;
-            };
-            match (holder.range, holder.up, holder.index) {
-                (Some(range), ..) => {
-                    holder_of.insert(range, at);
-                }
-                (None, Some(up), Some(index)) => {
-                    unranged.insert((up, index), at);
-                }
-                _ => {}
-            }
-        }
-        let mut groups = HashMap::new();
-        let mut siblings = HashMap::new();
-        for (at, range) in positions.all.iter().enumerate() {
-            let Ok(own) = u32::try_from(at) else {
-                break;
-            };
-            if let Some(parent) = range.holder {
-                siblings.insert((parent, range.index), at);
-            }
-            if matches!(range.kind, "table_head" | "table_body" | "table_foot")
-                && let Some(&holder) = holder_of.get(&own)
-            {
-                groups.insert(range.path.as_str().to_owned(), holder);
-            }
-        }
-        Self {
-            groups,
-            siblings,
-            unranged,
-            holder_of,
-        }
-    }
-
-    /// The holder of a row's cells; a row without `pos` gets its range first, where its layout
-    /// entry places it.
-    fn row_holder<'t, L: Fn(usize) -> usize>(
-        &mut self,
-        positions: &mut Ranges<'_>,
-        place: &Place<'_, L>,
-        (parent, at): (u32, u32),
-        row: V<'t>,
-        joined: &mut Vec<V<'t>>,
-    ) -> Option<u32> {
-        if row.pos().is_some() {
-            let range = self.siblings.get(&(parent, at))?;
-            return self.holder_of.get(&u32::try_from(*range).ok()?).copied();
-        }
-        let holder = self.unranged.get(&(parent, at)).copied();
-        if let Some(&span) = place.spans.get(&(place.key.0, place.key.1, None)) {
-            let made = self.place(
-                positions,
-                place.path.clone(),
-                "table_row",
-                span,
-                (parent, at),
-                place.line_of,
-            )?;
-            joined.push(row);
-            if let Some(entry) = holder.and_then(|at| positions.holders.get_mut(at as usize)) {
-                entry.range = Some(made);
-            }
-        }
-        holder
-    }
-
-    /// The ranges of the cells of a row that have no `pos` and a layout entry.
-    fn place_cells<'t, L: Fn(usize) -> usize>(
-        &mut self,
-        positions: &mut Ranges<'_>,
-        place: &Place<'_, L>,
-        holder: u32,
-        row: V<'t>,
-        joined: &mut Vec<V<'t>>,
-    ) {
-        let cells = row.at("children");
-        for (column, cell) in cells
-            .as_array()
-            .into_iter()
-            .flat_map(crate::view::Arr::iter)
-            .enumerate()
-        {
-            let (None, Some(&span), Ok(at)) = (
-                cell.pos(),
-                place.spans.get(&(place.key.0, place.key.1, Some(column))),
-                u32::try_from(column),
-            ) else {
-                continue;
-            };
-            let path = format!("{}/children/{column}", place.path);
-            let column = at;
-            let cell_holder = self.unranged.get(&(holder, column)).copied();
-            let Some(made) = self.place(
-                positions,
-                path,
-                "table_cell",
-                span,
-                (holder, column),
-                place.line_of,
-            ) else {
-                continue;
-            };
-            joined.push(cell);
-            if let Some(entry) = cell_holder.and_then(|at| positions.holders.get_mut(at as usize)) {
-                entry.range = Some(made);
-            }
-        }
-    }
-
-    /// Adds the range of a block without `pos` at `path`, item `at` of the children of `parent`, and
-    /// links it to its siblings; the new range's index.
-    fn place(
-        &mut self,
-        positions: &mut Ranges<'_>,
-        path: String,
-        kind: &'static str,
-        (start, end): (usize, usize),
-        (parent, at): (u32, u32),
-        line_of: &impl Fn(usize) -> usize,
-    ) -> Option<u32> {
-        let made = u32::try_from(positions.all.len()).ok()?;
-        let prev = at
-            .checked_sub(1)
-            .and_then(|before| self.siblings.get(&(parent, before)).copied())
-            .and_then(|before| u32::try_from(before).ok());
-        let next = self.siblings.get(&(parent, at + 1)).copied();
-        let text = OnceCell::new();
-        let _ = text.set(path);
-        positions.all.push(Range {
-            start,
-            end,
-            path: LazyPath { node: None, text },
-            kind,
-            start_line: line_of(start),
-            end_line: line_of(end.saturating_sub(1).max(start)),
-            has_attrs: false,
-            lifted_attrs: false,
-            footnote_key: None,
-            form_block: false,
-            image_line: false,
-            holder: Some(parent),
-            index: at,
-            prev,
-            joined: true,
-        });
-        self.siblings.insert((parent, at), made as usize);
-        if let Some(next) = next.and_then(|after| positions.all.get_mut(after)) {
-            next.prev = Some(made);
-        }
-        Some(made)
-    }
-}
-
-/// The table rows without `pos` or with a cell without one: the table's range, the group and row
-/// indexes, and the row.
-fn pos_less_rows<'t>(ranges: &[Range<'_>], values: &[V<'t>]) -> Vec<(usize, usize, usize, V<'t>)> {
-    let mut rows = Vec::new();
-    for (table, (range, value)) in ranges.iter().zip(values).enumerate() {
-        if range.kind != "table" {
-            continue;
-        }
-        let groups = value.at("children");
-        let groups = groups
-            .as_array()
-            .into_iter()
-            .flat_map(crate::view::Arr::iter);
-        for (group, rows_of) in groups.enumerate() {
-            let list = rows_of.at("children");
-            let list = list.as_array().into_iter().flat_map(crate::view::Arr::iter);
-            for (index, row) in list.enumerate() {
-                if row.ty() == "table_row"
-                    && (row.pos().is_none()
-                        || row
-                            .at("children")
-                            .as_array()
-                            .is_some_and(|cells| cells.iter().any(|cell| cell.pos().is_none())))
-                {
-                    rows.push((table, group, index, row));
-                }
-            }
-        }
-    }
-    rows
-}
+mod joined;
+use joined::joined_rows;
 
 /// Records item `at` of a `children` list, made as range `made`, as the previous sibling of item `at + 1`.
 fn link_prev(slot: &mut Option<(u32, u32)>, at: u32, made: u32, out: &mut [Range<'_>]) {
@@ -919,7 +655,8 @@ mod tests {
             includes: Some(Includes::new(Arc::new(|request| {
                 ((request.path == "p.crv")
                     .then(|| (b"Leaf [x](#nope).\n".to_vec(), "p.crv".to_string()))
-                    .ok_or(Cause::NotFound)).map(|(text, id)| crate::include::IncludeAnswer::new(text, id))
+                    .ok_or(Cause::NotFound))
+                .map(|(text, id)| crate::include::IncludeAnswer::new(text, id))
             }))),
             ..LintOptions::default()
         };
