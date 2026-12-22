@@ -100,7 +100,10 @@ pub(super) fn repaired_below(check: &Check<'_>, root: N<'_>) -> bool {
     let escaped: HashSet<_> = check
         .escapes
         .iter()
-        .filter(|(node, at)| text(*node).as_bytes().get(*at) == Some(&byte::LBRACKET))
+        .filter(|(node, at)| {
+            text(*node).as_bytes().get(*at) == Some(&byte::LBRACKET)
+                || check.line_escapes.contains(&(id(*node), *at))
+        })
         .map(|(node, _)| id(*node))
         .collect();
     if escaped.is_empty() {
@@ -212,13 +215,13 @@ fn is_text_leaf(kind: NodeKind) -> bool {
 
 /// Only a leaf containing a reported bracket may take the whole-leaf kind candidate. A group can
 /// contain several paragraphs, and an escape in one does not give a kind to the others.
-pub(super) fn capped_bracket_leaves<'t>(
-    group: Arr<'t>,
-    reported: &[(N<'t>, usize)],
-) -> Vec<Arr<'t>> {
-    let targets: HashSet<_> = reported
+pub(super) fn capped_bracket_leaves<'t>(group: Arr<'t>, bare: &Check<'t>) -> Vec<Arr<'t>> {
+    let targets: HashSet<_> = bare
+        .escapes
         .iter()
         .filter(|(node, at)| text(*node).as_bytes().get(*at) == Some(&byte::LBRACKET))
+        // C2-W-088: a repair that takes its own escape gives no kind.
+        .filter(|(node, at)| !bare.own_escapes.contains(&(id(*node), *at)))
         .map(|(node, _)| id(*node))
         .collect();
     if targets.is_empty() {

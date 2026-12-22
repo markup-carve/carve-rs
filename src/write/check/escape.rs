@@ -90,6 +90,9 @@ pub(super) fn escape_line_start<'t>(
         escape_nested_openers(w, c, nodes, from, mark);
         return;
     }
+    if first.is_some_and(|first| escape_nested_line_start(w, c, first)) {
+        return;
+    }
     let mut at = from + 1;
     while let Some(&n) = nodes.get(at) {
         if is_break(Some(n)) {
@@ -104,6 +107,38 @@ pub(super) fn escape_line_start<'t>(
         Some(f) if has_other_form(w, c, f) => change_form(c, f),
         _ => c.losses.push((first.unwrap_or(owner), None)),
     }
+}
+
+/// A line can open a block inside its first inline node, as `*[e]: x*` does: the first text of that node takes the
+/// backslash.
+fn escape_nested_line_start<'t>(w: &Writer<'t>, c: &mut Check<'t>, root: N<'t>) -> bool {
+    let Some(first) = first_text(root).filter(|first| id(*first) != id(root)) else {
+        return false;
+    };
+    // The comparison and the opener lines can both report the line; one backslash repairs it.
+    let reported = |&(node, at): &(N<'_>, usize)| {
+        id(node) == id(first) && c.own_escapes.contains(&(id(node), at))
+    };
+    if c.escapes.iter().any(reported) {
+        return true;
+    }
+    let placed = opener_offsets(text(first))
+        .into_iter()
+        .find(|&at| escape_at(w, c, first, at));
+    if let Some(at) = placed {
+        // C2-W-088: the construct at the opener of a tree node is that node, so its repair reports no kind.
+        c.line_escapes.insert((id(first), at));
+        c.own_escapes.insert((id(first), at));
+    }
+    placed.is_some()
+}
+
+fn first_text(root: N<'_>) -> Option<N<'_>> {
+    let mut at = root;
+    while kind(at) != NodeKind::Text {
+        at = children(at).first()?;
+    }
+    Some(at)
 }
 
 /// C2-I-028: the first lines of a block that are each a whole attribute block read as attribute lines, so the line

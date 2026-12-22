@@ -194,7 +194,7 @@ impl<'t> StageB<'_, 't, '_> {
     /// A capped parse can split the leaf's bracket text among inline nodes before its reported
     /// bracket opener. The complete bracket-kind candidate spans those nodes (C2-W-088).
     fn capped_bracket_candidate(&mut self, bare: &Check<'t>) -> bool {
-        let leaves = brackets::capped_bracket_leaves(self.group, &bare.escapes);
+        let leaves = brackets::capped_bracket_leaves(self.group, bare);
         if leaves.is_empty() {
             return false;
         }

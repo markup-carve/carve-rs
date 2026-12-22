@@ -1928,29 +1928,6 @@ fn escape_glued_backtick(w: &mut Writer<'_>, node: V<'_>, before: Option<V<'_>>)
     }
 }
 
-/// At block start only, protect a strong span that would open a definition (C2-B-084).
-fn escape_definition_like_strong(w: &mut Writer<'_>, node: V<'_>, block_start: bool) {
-    if !block_start || kind(node) != NodeKind::Strong || w.lead.as_deref() != Some("") {
-        return;
-    }
-    let kids = children(node);
-    let Some(first) = kids
-        .first()
-        .filter(|first| kids.len() == 1 && kind(*first) == NodeKind::Text)
-    else {
-        return;
-    };
-    // C2-B-084: the closing star provides expansion text, never the separator.
-    if let Some((key, _)) = text(first)
-        .strip_prefix(ch::LBRACKET)
-        .and_then(|s| s.split_once(grammar::ABBR_SEPARATOR))
-        && !key.is_empty()
-        && key.bytes().all(|b| b.is_ascii_alphanumeric())
-    {
-        w.add_escape(first, 0);
-    }
-}
-
 fn place_escapes<'t>(
     w: &mut Writer<'t>,
     nodes: &[N<'t>],
@@ -1958,10 +1935,8 @@ fn place_escapes<'t>(
     end: usize,
     flags: u32,
     after_bang: bool,
-    block_start: bool,
 ) -> Option<TrailingBackslash> {
     let &node = nodes.get(at)?;
-    escape_definition_like_strong(w, node, block_start);
     if kind(node) == NodeKind::Text {
         escape_glued_backtick(
             w,
@@ -2076,8 +2051,7 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
             && !out
                 .get(base..out.len().saturating_sub(1))
                 .is_some_and(|o| o.ends_with('\\'));
-        let block_start = out.is_empty() && flags & INLINE_CONTAINERS == 0;
-        let trailing = place_escapes(w, nodes, at, end, flags, after_bang, block_start);
+        let trailing = place_escapes(w, nodes, at, end, flags, after_bang);
         let start = out.len();
         inline_part_into(w, nodes, (at, end), flags, (line_start, last), out);
         after_line_end(out, start, flags, last);
