@@ -133,7 +133,8 @@ impl<'t> Scan<'t> {
         self.pass(w, raw);
         let last_line = raw.rsplit('\n').next().unwrap_or(raw);
         let opens = |line: &str| !crate::inline::line_comment_openers(line).is_empty();
-        if opens(last_line) || (raw.starts_with('%') && opens(&format!("{before}{last_line}"))) {
+        let split = raw.starts_with('%') && last_line.len() == raw.len();
+        if opens(last_line) || (split && opens(&format!("{before}{raw}"))) {
             self.comment = Some(Comment::Other);
         }
         self.tail = tail(before, raw);
@@ -184,8 +185,8 @@ fn writes_nothing(node: V<'_>) -> bool {
 
 /// The last characters of `before` and `value` on the line, enough for a blank and a percent sign.
 fn tail(before: &str, value: &str) -> String {
-    let joined: Vec<char> = before.chars().chain(value.chars()).collect();
-    let from = joined.len().saturating_sub(3);
-    let kept: String = joined.iter().skip(from).collect();
-    kept.rsplit('\n').next().unwrap_or("").to_string()
+    let line_end = |c: &char| *c != '\n';
+    let last = value.chars().rev().chain(before.chars().rev());
+    let kept: Vec<char> = last.take(3).take_while(line_end).collect();
+    kept.into_iter().rev().collect()
 }

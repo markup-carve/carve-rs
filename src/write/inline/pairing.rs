@@ -25,45 +25,75 @@ fn starts_pair_after_inline(nodes: Arr<'_>, index: usize, mark: char) -> bool {
         .is_some_and(|after| after != mark && grammar::can_open(Some(before), Some(after)))
 }
 
+/// How the writer treats the marks of a text below a pair.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Marks {
+    /// A direct child of the pair, which has its own checks.
+    Direct,
+    /// The read-back check can escape them.
+    Checked,
+    /// They stay as they are.
+    Bare,
+}
+
 /// A delimiter in the text of any nested span, as a deletion, can pair with this pair's bare closer.
 pub(super) fn nested_pairing_mark(w: &mut super::Writer<'_>, node: V<'_>, mark: char) -> bool {
-    // Whether the read-back check leaves the marks of a node as they are.
-    let mut pending: Vec<(V<'_>, bool)> = children(node)
+    let mut pending: Vec<(V<'_>, Marks)> = children(node)
         .iter()
-        .filter(|child| kind(*child) != NodeKind::Text)
-        .map(|child| (child, false))
+        .map(|child| (child, Marks::Direct))
         .collect();
     let mut bare = BareText::default();
-    while let Some((child, unrepaired)) = pending.pop() {
+    while let Some((child, marks)) = pending.pop() {
         match kind(child) {
             NodeKind::Text => {
                 let value = text(child);
-                if unrepaired {
-                    bare.push(value, mark, |_| false);
-                } else if pairing_text(value, mark) {
+                if marks == Marks::Checked && pairing_text(value, mark) {
                     return true;
                 }
+                if marks == Marks::Bare {
+                    bare.push(value, mark, |_| false);
+                }
+                bare.pass(value);
             }
             NodeKind::CitationGroup => {
-                if let Some(raw) = super::edges::raw_text(child) {
-                    bare.push(raw, mark, |at| crate::pair_marks::escaped(raw, at));
-                }
+                let raw = super::edges::raw_text(child).unwrap_or("[");
+                bare.push(raw, mark, |at| crate::pair_marks::escaped(raw, at));
+                bare.pass(raw);
             }
             // C2-A-175: the pairs of a ruby are written as its text.
             NodeKind::Ruby => {
                 let written = crate::write::node::written_inlines(child);
-                pending.extend(written.into_iter().map(|n| (n, true)));
+                pending.extend(written.into_iter().map(|n| (n, Marks::Bare)));
             }
             NodeKind::InlineExtension => {
                 if let Some(fallback) = super::edges::written_fallback(w, child) {
-                    pending.extend(fallback.iter().map(|n| (n, true)));
+                    pending.extend(fallback.iter().map(|n| (n, Marks::Bare)));
+                } else {
+                    bare.brace_follows = false;
                 }
             }
-            other if grammar::bracket_barrier(other) => {}
-            _ => pending.extend(children(child).iter().map(|n| (n, unrepaired))),
+            NodeKind::SmallCaps => {
+                pending.extend(children(child).iter().map(|n| (n, marks.below())));
+            }
+            other => {
+                bare.brace_follows = false;
+                if !grammar::bracket_barrier(other) {
+                    pending.extend(children(child).iter().map(|n| (n, marks.below())));
+                }
+            }
         }
     }
     bare.pairs && !bare.closes_braces
+}
+
+impl Marks {
+    fn below(self) -> Self {
+        if self == Self::Bare {
+            self
+        } else {
+            Self::Checked
+        }
+    }
 }
 
 /// The text below a pair that the writer leaves as it is, visited from its end.
@@ -77,11 +107,16 @@ struct BareText {
 
 impl BareText {
     fn push(&mut self, value: &str, mark: char, escaped: impl Fn(usize) -> bool) {
-        self.closes_braces |= value
-            .match_indices(mark)
-            .any(|(at, _)| value[at + mark.len_utf8()..].starts_with(ch::RBRACE))
-            || (self.brace_follows && value.ends_with(mark));
+        self.closes_braces |= value.match_indices(mark).any(|(at, _)| {
+            let rest = &value[at + mark.len_utf8()..];
+            let before_brace =
+                rest.starts_with(ch::RBRACE) || (rest.is_empty() && self.brace_follows);
+            before_brace && !escaped(at)
+        });
         self.pairs = self.pairs || bare_mark_pairs(value, mark, escaped);
+    }
+
+    fn pass(&mut self, value: &str) {
         if !value.is_empty() {
             self.brace_follows = value.starts_with(ch::RBRACE);
         }

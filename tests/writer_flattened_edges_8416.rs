@@ -318,6 +318,8 @@ fn a_mark_in_a_ruby_pair_or_a_fallback_needs_braces() -> Result<(), Error> {
         ("x*", "} z", "*x*} z*\n"),
         ("x `a*b` y", "**} z", "*x `a*b` y**} z*\n"),
         ("a*\u{301}b", "**} z", "*a*\u{301}b**} z*\n"),
+        // An escaped mark closes nothing.
+        ("x* y ", r"\\*} z", "{*x* y \\*} z*}\n"),
     ] {
         let raw = |raw: &str| format!(r#"{{"type":"citation_group","raw":"{raw}","children":[]}}"#);
         let strong = format!(
@@ -327,5 +329,7 @@ fn a_mark_in_a_ruby_pair_or_a_fallback_needs_braces() -> Result<(), Error> {
         );
         assert_eq!(written(&strong)?, expected);
     }
+    let apart = r#"{"type":"strong","children":[{"type":"citation_group","raw":"x*","children":[]},{"type":"text","value":" word "},{"type":"citation_group","raw":"} z","children":[]}]}"#;
+    assert_eq!(written(apart)?, "{*x* word } z*}\n");
     Ok(())
 }
