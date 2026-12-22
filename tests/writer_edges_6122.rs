@@ -40,14 +40,16 @@ fn a_matching_mark_before_a_suffix_still_needs_braces() -> Result<(), Error> {
             &format!("{{{mark}x{mark} {{:fr}}{mark}}}\n"),
             &[(FIELD, "/children/0/children/0/children/0/value")],
         )?;
-        // A space before the suffix never reaches the closer.
-        check(
-            &paragraph(&format!(
-                r#"{{"type":"{pair}","children":[{{"type":"text","value":"x ","lang":"fr"}}]}}"#
-            )),
-            &format!("{mark}x {{:fr}}{mark}\n"),
-            &[(FIELD, "/children/0/children/0/children/0/value")],
-        )?;
+        // A space before the suffix never reaches the closer, nor does a mark between spaces.
+        for value in ["x ".to_string(), format!("x {mark} ")] {
+            check(
+                &paragraph(&format!(
+                    r#"{{"type":"{pair}","children":[{{"type":"text","value":"{value}","lang":"fr"}}]}}"#
+                )),
+                &format!("{mark}{value}{{:fr}}{mark}\n"),
+                &[(FIELD, "/children/0/children/0/children/0/value")],
+            )?;
+        }
     }
     Ok(())
 }

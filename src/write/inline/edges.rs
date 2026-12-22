@@ -241,11 +241,18 @@ pub(super) fn needs_braces(w: &mut Writer<'_>, node: V<'_>, mark: char) -> bool 
         ) || bare_text(n).is_some_and(|v| {
             if bare_suffix(n) {
                 return nodes.last().is_some_and(|last| id(last) == id(n))
-                    && ends_with_mark(v.trim_end_matches(crate::chars::is_flank_space), mark);
+                    && closes_before_suffix(v, mark);
             }
             closing_space(v) || ends_with_mark(v, mark)
         })
     })
+}
+
+/// Between spaces the mark closes nothing.
+fn closes_before_suffix(value: &str, mark: char) -> bool {
+    let seen = value.trim_end_matches(crate::chars::is_flank_space);
+    let spaced = seen.len() < value.len() && closing_space(seen.trim_end_matches(mark));
+    ends_with_mark(seen, mark) && !spaced
 }
 
 /// C2-I-048: the mark closes the pair before a brace, so a suffix does not
