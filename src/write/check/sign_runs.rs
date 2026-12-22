@@ -31,23 +31,28 @@ pub(super) fn joined_run_end(
     run.joins.then_some(run.last)
 }
 
-/// Whether the run of `es[i]` already took the backslash of case six. That of an earlier sign also restores the arrow
-/// behind the joined text.
-pub(super) fn settled_run(w: &mut Writer<'_>, c: &mut Check<'_>, es: &[N<'_>], i: usize) -> bool {
-    if let Some(end) = joined_run_end(w, c, es, i) {
-        return text_at(es, end + 1).is_some_and(|next| is_escaped(w, c, next, 0));
-    }
-    if es.get(i).is_none_or(|node| !is_sign(*node)) {
-        return false;
-    }
-    let Some(sign) = i.checked_sub(2) else {
-        return false;
+/// Whether the run of `es[i]` already took the backslash of case six, `Some(true)` where this round asked for it: the
+/// comparison then goes on behind the sign. The backslash of an earlier sign also restores the arrow behind the
+/// joined text.
+pub(super) fn settled_run(
+    w: &mut Writer<'_>,
+    c: &mut Check<'_>,
+    es: &[N<'_>],
+    i: usize,
+) -> Option<bool> {
+    let joined = if let Some(end) = joined_run_end(w, c, es, i) {
+        text_at(es, end + 1)?
+    } else {
+        es.get(i).filter(|node| is_sign(**node))?;
+        let sign = i.checked_sub(2)?;
+        let joined = text_at(es, i - 1)?;
+        if tail_of(text(joined)) != text(joined) || joined_run_end(w, c, es, sign) != Some(sign) {
+            return None;
+        }
+        joined
     };
-    text_at(es, i - 1).is_some_and(|joined| {
-        is_escaped(w, c, joined, 0)
-            && tail_of(text(joined)) == text(joined)
-            && joined_run_end(w, c, es, sign) == Some(sign)
-    })
+    let asked = c.marks.get(&id(joined)).and_then(|marks| marks.get(&0));
+    is_escaped(w, c, joined, 0).then_some(asked == Some(&true))
 }
 
 /// The run of the sign `es[i]`. Each dash of a run asks for it, so the last one read is kept.

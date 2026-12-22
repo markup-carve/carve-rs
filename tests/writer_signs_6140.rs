@@ -37,3 +37,9 @@ fn text_behind_a_closed_reference_takes_no_escape() -> Result<(), Error> {
     // An attribute block would belong to the reference.
     check(r"^[\[[^[]][]\{a}", r"^[\[[^[]][]\{a}")
 }
+
+#[test]
+fn many_joined_dash_runs_settle_in_one_round() -> Result<(), Error> {
+    let source = r"x ----\> y =-- ".repeat(60);
+    check(source.trim_end(), source.trim_end())
+}

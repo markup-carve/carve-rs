@@ -25,8 +25,8 @@ pub(super) fn take_attempt<'t>(w: &mut Writer<'t>, n: usize) -> Attempt<'t> {
 
 pub(super) fn respell<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usize) -> bool {
     let ordered = c.procedure == RepairProcedure::StageB;
-    if ordered && sign_runs::settled_run(w, c, es, i) {
-        return false;
+    if ordered && let Some(asked) = sign_runs::settled_run(w, c, es, i) {
+        return asked;
     }
     // C2-W-125 rows apply to emphasis and strong too; their other form is left to the candidate steps.
     if ordered
