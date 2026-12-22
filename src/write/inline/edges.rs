@@ -254,12 +254,23 @@ fn closes_before_suffix(value: &str, mark: char) -> bool {
     if !closing_space(value) {
         return ends_with_mark(value, mark);
     }
-    value
-        .chars()
-        .zip(value.chars().skip(1))
-        .any(|(before, ch)| {
-            ch == mark && before != super::ch::LBRACE && !crate::chars::is_flank_space(before)
-        })
+    let mut before = None;
+    let mut closes = false;
+    let mut chars = value.chars().peekable();
+    while let Some(ch) = chars.next() {
+        let after = chars.peek().copied();
+        if ch == mark {
+            // The mark and a brace would close the braced pair instead.
+            if after == Some(super::ch::RBRACE) {
+                return false;
+            }
+            closes |= before
+                .is_some_and(|c| c != super::ch::LBRACE && !crate::chars::is_flank_space(c))
+                && !after.is_some_and(crate::chars::is_joining);
+        }
+        before = Some(ch);
+    }
+    closes
 }
 
 /// C2-I-048: the mark closes the pair before a brace, so a suffix does not

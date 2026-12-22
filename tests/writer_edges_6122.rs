@@ -50,7 +50,11 @@ fn a_matching_mark_before_a_suffix_still_needs_braces() -> Result<(), Error> {
             &[(STRUCTURE, "/children/0/children/0")],
         )?;
         // A space before the suffix never reaches the closer, nor does a mark between spaces.
-        for value in ["x ".to_string(), format!("x {mark} ")] {
+        for value in [
+            "x ".to_string(),
+            format!("x {mark} "),
+            format!("x{mark}\u{301} "),
+        ] {
             check(
                 &paragraph(&format!(
                     r#"{{"type":"{pair}","children":[{{"type":"text","value":"{value}","lang":"fr"}}]}}"#
