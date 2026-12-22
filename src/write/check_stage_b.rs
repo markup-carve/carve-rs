@@ -96,6 +96,9 @@ impl<'t> Repair<'_, 't> {
         if parsed.text_only() {
             return self.last_brace_on_line();
         }
+        if self.in_attribute_text() {
+            return self.last_brace_on_line();
+        }
         let glued = self
             .index
             .checked_sub(1)
@@ -110,6 +113,62 @@ impl<'t> Repair<'_, 't> {
             } else {
                 self.escaped_brace_past_node()
             })
+    }
+
+    /// C2-I-035: bare, the nearest brace before the node on its line opens an attribute block that reads on over the
+    /// node's opener, whatever else stands on the line.
+    fn in_attribute_text(&mut self) -> bool {
+        if self.check.round == RoundKind::KindRescue || kind(self.node) == NodeKind::Text {
+            return false;
+        }
+        let before = self.nodes.get(..self.index).unwrap_or_default();
+        let brace = before
+            .iter()
+            .enumerate()
+            .rev()
+            .take_while(|(_, node)| !is_break(Some(**node)))
+            .filter(|(_, node)| kind(**node) == NodeKind::Text)
+            .find_map(|(k, node)| text(*node).rfind(ch::LBRACE).map(|at| (k, at)));
+        let Some((k, at)) = brace else { return false };
+        let key = (self.nodes.get(k).map_or(0, |node| id(*node)), at);
+        let end = match self.check.brace_reach {
+            Some((known, end)) if known == key => end,
+            _ => {
+                let end = self.attribute_reach(k, at);
+                self.check.brace_reach = Some((key, end));
+                end
+            }
+        };
+        self.index < end
+    }
+
+    /// The index behind the last node that opens inside the attribute block the brace at `at` of `nodes[from]` starts,
+    /// or 0 where it starts none. A brace of a later text starts a stretch of its own, so the walk stops there.
+    fn attribute_reach(&mut self, from: usize, at: usize) -> usize {
+        let mut spelled = String::new();
+        let mut starts = Vec::new();
+        for &node in self.nodes.get(from..).unwrap_or_default() {
+            if is_break(Some(node)) {
+                break;
+            }
+            starts.push(spelled.len());
+            if kind(node) != NodeKind::Text {
+                spelled.push_str(&write_inlines(self.w, &[node], self.check.flags));
+                continue;
+            }
+            if spelled.is_empty() {
+                spelled.push_str(text(node).get(at..).unwrap_or(""));
+                continue;
+            }
+            let own = text(node).split(ch::LBRACE).next().unwrap_or("");
+            spelled.push_str(own);
+            if own.len() < text(node).len() {
+                break;
+            }
+        }
+        crate::attr::parse_block(&spelled, 0).map_or(0, |(_, end)| {
+            from + starts.partition_point(|&start| start < end)
+        })
     }
 
     /// The nearest brace before the node on its line stands past another node and this round escaped it.

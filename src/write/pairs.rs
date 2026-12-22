@@ -343,7 +343,7 @@ fn text_start(value: &str, at: usize, b: u8) -> bool {
             let tail = value.as_bytes().get(at..).unwrap_or_default();
             match tail {
                 [b':'] | [b':', b':'] | [b':', b':', b':'] => true,
-                [b':', b':', b':', next, ..] => !next.is_ascii_whitespace(),
+                [b':', b':', b':', next, ..] => !matches!(next, b' ' | b'\t'),
                 _ => false,
             }
         }

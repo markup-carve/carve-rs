@@ -251,14 +251,23 @@ pub(super) fn capped_bracket_leaves<'t>(group: Arr<'t>, bare: &Check<'t>) -> Vec
     leaves
 }
 
-pub(super) fn escape_all_text_brackets<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
+/// C2-W-088: every potential opener of the kind `[` below `group`: the first of each run and the openers `bare` reported.
+pub(super) fn escape_all_text_brackets<'t>(w: &mut Writer<'t>, group: Arr<'t>, bare: &Check<'t>) {
+    let reported: HashSet<_> = bare
+        .constructs
+        .iter()
+        .map(|(node, at)| (id(*node), *at))
+        .filter(|opener| !bare.read_on.contains(opener))
+        .collect();
     let mut pending = vec![(group, false)];
     while let Some((slot, inside_mark)) = pending.pop() {
         let mut previous_bracket = false;
         for node in slot {
             if kind(node) == NodeKind::Text {
                 for (at, &byte) in text(node).as_bytes().iter().enumerate() {
-                    if byte == byte::LBRACKET && (inside_mark || !previous_bracket) {
+                    if byte == byte::LBRACKET
+                        && (inside_mark || !previous_bracket || reported.contains(&(id(node), at)))
+                    {
                         w.add_escape(node, at);
                     }
                     previous_bracket = byte == byte::LBRACKET;

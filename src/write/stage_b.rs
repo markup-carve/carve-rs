@@ -210,7 +210,7 @@ impl<'t> StageB<'_, 't, '_> {
         let saved = SavedGroup::new(self.w, self.group);
         let losses = self.w.sp.losses.len();
         for leaf in leaves {
-            brackets::escape_all_text_brackets(self.w, leaf);
+            brackets::escape_all_text_brackets(self.w, leaf, bare);
         }
         self.write();
         if self.may_parse() {
