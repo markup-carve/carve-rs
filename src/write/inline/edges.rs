@@ -239,10 +239,17 @@ pub(super) fn needs_braces(w: &mut Writer<'_>, node: V<'_>, mark: char) -> bool 
             kind(n),
             NodeKind::SoftBreak | NodeKind::HardBreak | NodeKind::NonBreakingSpace
         ) || bare_text(n).is_some_and(|v| {
-            !bare_suffix(n)
-                && (closing_space(v)
-                    || (v.ends_with(mark)
-                        && !v.trim_end_matches(mark).ends_with(super::ch::LBRACE)))
+            if bare_suffix(n) {
+                return nodes.last().is_some_and(|last| id(last) == id(n))
+                    && ends_with_mark(v.trim_end_matches(crate::chars::is_flank_space), mark);
+            }
+            closing_space(v) || ends_with_mark(v, mark)
         })
     })
+}
+
+/// C2-I-048: the mark closes the pair before a brace, so a suffix does not
+/// shield it. Behind a literal `{` it closes nothing.
+fn ends_with_mark(value: &str, mark: char) -> bool {
+    value.ends_with(mark) && !value.trim_end_matches(mark).ends_with(super::ch::LBRACE)
 }

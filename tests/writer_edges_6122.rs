@@ -1,0 +1,160 @@
+//! Matching marks before a suffix, and padding dropped at a line end behind a wrapper.
+use carve::api::{Carve, Error, FormatOptions, TreeReadOptions, WriteOptions, decode_tree};
+
+const FIELD: &str = "field-unspellable";
+const STRUCTURE: &str = "structure-unspellable";
+
+fn check(block: &str, source: &str, losses: &[(&str, &str)]) -> Result<(), Error> {
+    let wire = format!(r#"{{"type":"document","astVersion":"3.0","children":[{block}]}}"#);
+    let tree = decode_tree(&wire, &TreeReadOptions::default())?;
+    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    assert_eq!(result.source, source, "{block}");
+    let found: Vec<_> = result
+        .diagnostics
+        .iter()
+        .map(|entry| (entry.code.as_str(), entry.path.as_deref().unwrap_or("")))
+        .collect();
+    assert_eq!(found, losses, "{block}");
+    Ok(())
+}
+
+fn paragraph(children: &str) -> String {
+    format!(r#"{{"type":"paragraph","children":[{children}]}}"#)
+}
+
+#[test]
+fn a_matching_mark_before_a_suffix_still_needs_braces() -> Result<(), Error> {
+    for (pair, mark) in [("strong", "*"), ("emphasis", "/")] {
+        check(
+            &paragraph(&format!(
+                r#"{{"type":"{pair}","children":[{{"type":"text","value":"x{mark}","lang":"fr"}}]}}"#
+            )),
+            &format!("{{{mark}x{mark}{{:fr}}{mark}}}\n"),
+            &[(FIELD, "/children/0/children/0/children/0/value")],
+        )?;
+        // The mark also closes before a space.
+        check(
+            &paragraph(&format!(
+                r#"{{"type":"{pair}","children":[{{"type":"text","value":"x{mark} ","lang":"fr"}}]}}"#
+            )),
+            &format!("{{{mark}x{mark} {{:fr}}{mark}}}\n"),
+            &[(FIELD, "/children/0/children/0/children/0/value")],
+        )?;
+        // A space before the suffix never reaches the closer.
+        check(
+            &paragraph(&format!(
+                r#"{{"type":"{pair}","children":[{{"type":"text","value":"x ","lang":"fr"}}]}}"#
+            )),
+            &format!("{mark}x {{:fr}}{mark}\n"),
+            &[(FIELD, "/children/0/children/0/children/0/value")],
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn an_invisible_final_sibling_exposes_the_joined_padding() -> Result<(), Error> {
+    for wrapper in [
+        r#"{"type":"small_caps","children":[]}"#,
+        r#"{"type":"small_caps","children":[{"type":"text","value":""}]}"#,
+    ] {
+        check(
+            &paragraph(&format!(
+                r#"{{"type":"text","value":" a"}},{{"type":"text","value":" b "}},{wrapper}"#
+            )),
+            " a b \n",
+            &[
+                (FIELD, "/children/0/children/0/value"),
+                (FIELD, "/children/0/children/1/value"),
+                (STRUCTURE, "/children/0/children/2"),
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_final_text_trims_the_padding_without_a_loss() -> Result<(), Error> {
+    // C2-W-151: the writer drops this padding itself, so it reports none.
+    check(
+        &paragraph(
+            r#"{"type":"text","value":" a"},{"type":"text","value":" b "},{"type":"small_caps","children":[]},{"type":"text","value":""}"#,
+        ),
+        " a b\n",
+        &[
+            (FIELD, "/children/0/children/0/value"),
+            (STRUCTURE, "/children/0/children/2"),
+        ],
+    )
+}
+
+#[test]
+fn a_final_text_in_a_cell_leaves_the_padding_to_the_reader() -> Result<(), Error> {
+    let cell = |children: &str| {
+        format!(
+            r#"{{"type":"table_cell","header":false,"children":[{{"type":"cell_paragraph","children":[{children}]}}]}}"#
+        )
+    };
+    let table = format!(
+        r#"{{"type":"table","columns":[{{"type":"table_column"}},{{"type":"table_column"}}],"children":[{{"type":"table_body","children":[{{"type":"table_row","children":[{},{}]}}]}}]}}"#,
+        cell(
+            r#"{"type":"text","value":" a"},{"type":"text","value":" b "},{"type":"small_caps","children":[]},{"type":"text","value":""}"#
+        ),
+        cell(r#"{"type":"code","value":"c"}"#),
+    );
+    let list = "/children/0/children/0/children/0/children/0/children/0/children";
+    check(
+        &table,
+        "|  a b  | `c` |\n",
+        &[
+            (FIELD, &format!("{list}/0/value")),
+            (FIELD, &format!("{list}/1/value")),
+            (STRUCTURE, &format!("{list}/2")),
+        ],
+    )
+}
+
+#[test]
+fn a_line_block_drops_padding_before_a_wrapped_line_feed() -> Result<(), Error> {
+    let line = |tail: &str| {
+        format!(
+            r#"{{"type":"line_block","children":[{{"type":"line","children":[{{"type":"text","value":"a\r\nb"}},{{"type":"text","value":" c "}},{tail}]}}]}}"#
+        )
+    };
+    let first = (FIELD, "/children/0/children/0/children/0/value");
+    let second = (FIELD, "/children/0/children/0/children/1/value");
+    let wrapper = (STRUCTURE, "/children/0/children/0/children/2");
+    check(
+        &line(
+            r#"{"type":"small_caps","children":[{"type":"soft_break"}]},{"type":"text","value":"z"}"#,
+        ),
+        "::: |\na\r\nb c \nz\n:::\n",
+        &[first, second, wrapper],
+    )?;
+    check(
+        &line(r#"{"type":"small_caps","children":[]}"#),
+        "::: |\na\r\nb c \n:::\n",
+        &[first, second, wrapper],
+    )?;
+    // C2-B-135: percent signs are literal here, so the space before them stays.
+    check(
+        &line(r#"{"type":"citation_group","raw":"%% hi","children":[]}"#),
+        "::: |\na\r\nb c %% hi\n:::\n",
+        &[first, wrapper],
+    )
+}
+
+#[test]
+fn an_unattached_attribute_block_stays_one_literal_atom() -> Result<(), Error> {
+    // C2-I-035, carve-rs 6104.
+    for source in [
+        "{k--=a}=\n",
+        "x{k--=a}=\n",
+        "{k=\"--=a\"}=\n",
+        "x{_=*{/a/}_}\n",
+    ] {
+        let formatted = Carve::new().format(source, &FormatOptions::default())?;
+        assert_eq!(formatted, source);
+    }
+    Ok(())
+}
