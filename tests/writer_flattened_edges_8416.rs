@@ -331,5 +331,8 @@ fn a_mark_in_a_ruby_pair_or_a_fallback_needs_braces() -> Result<(), Error> {
     }
     let apart = r#"{"type":"strong","children":[{"type":"citation_group","raw":"x*","children":[]},{"type":"text","value":" word "},{"type":"citation_group","raw":"} z","children":[]}]}"#;
     assert_eq!(written(apart)?, "{*x* word } z*}\n");
+    // An empty emphasis writes nothing, so the mark and the brace are adjacent.
+    let empty = r#"{"type":"strong","children":[{"type":"citation_group","raw":"x*","children":[]},{"type":"citation_group","raw":"*","children":[]},{"type":"emphasis","children":[]},{"type":"citation_group","raw":"} z","children":[]}]}"#;
+    assert_eq!(written(empty)?, "*x**} z*\n");
     Ok(())
 }

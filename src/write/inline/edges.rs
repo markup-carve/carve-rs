@@ -30,7 +30,7 @@ fn bare_suffix(node: V<'_>) -> bool {
     kind(node) != NodeKind::CitationGroup && text_suffix(node)
 }
 
-fn empty_wrapper(node: V<'_>) -> bool {
+pub(super) fn empty_wrapper(node: V<'_>) -> bool {
     if kind(node) == NodeKind::Ruby {
         return crate::write::node::list(node, "pairs").is_none_or(Arr::is_empty);
     }

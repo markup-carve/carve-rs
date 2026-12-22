@@ -75,6 +75,7 @@ pub(super) fn nested_pairing_mark(w: &mut super::Writer<'_>, node: V<'_>, mark: 
             NodeKind::SmallCaps => {
                 pending.extend(children(child).iter().map(|n| (n, marks.below())));
             }
+            _ if super::edges::empty_wrapper(child) => {}
             other => {
                 bare.brace_follows = false;
                 if !grammar::bracket_barrier(other) {
