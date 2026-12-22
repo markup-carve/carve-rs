@@ -1,8 +1,8 @@
 //! Resolution order, generated ids and cross-reference labels for one render.
 use super::{Document, Node, Order, RenderOptions, Renderer, authored_name, esc, heading_id};
 use crate::resolve::order::{addr, caption_of, is_panel, mark_of};
-use crate::resolve::{label_key, plain, slug};
-use std::collections::{HashMap, hash_map::Entry};
+use crate::resolve::{label_key, nodes_where, plain, slug};
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 impl Renderer<'_, '_> {
     pub(super) fn index(&mut self) {
@@ -53,7 +53,7 @@ impl Renderer<'_, '_> {
             .then(|| self.hook.and_then(|h| h.quotes()))
             .flatten();
         for (id, text, title) in
-            target_texts(&self.order, self.opts, quotes, self.opts.smart_typography)
+            target_texts(self.doc, &self.order, self.opts, quotes, self.opts.smart_typography)
         {
             self.add_target(id, &text, title);
         }
@@ -183,7 +183,7 @@ pub(crate) fn xref_targets_with_quotes(
 ) -> HashMap<String, String> {
     let order = Order::build(doc);
     let mut texts = HashMap::new();
-    for (id, text, _) in target_texts(&order, opts, quotes, smart) {
+    for (id, text, _) in target_texts(doc, &order, opts, quotes, smart) {
         texts.entry(id).or_insert(text);
     }
     texts
@@ -195,16 +195,41 @@ pub(crate) fn document_target_texts(
     opts: &RenderOptions,
     quotes: Option<&crate::resolve::plain::QuoteGlyphs>,
 ) -> Vec<(String, String, Option<String>)> {
-    target_texts(&Order::build(doc), opts, quotes, opts.smart_typography)
+    let order = Order::build(doc);
+    target_texts(doc, &order, opts, quotes, opts.smart_typography)
 }
 
-/// The targets in document order, before the first-wins rule.
+/// The id of a target, its text and its title.
+type TargetText = (String, String, Option<String>);
+
+/// The targets before the first-wins rule, those that share an authored id in document order.
 fn target_texts(
+    doc: &Document<'_>,
     order: &Order<'_, '_>,
     opts: &RenderOptions,
     quotes: Option<&crate::resolve::plain::QuoteGlyphs>,
     smart: bool,
-) -> Vec<(String, String, Option<String>)> {
+) -> Vec<TargetText> {
+    let mut out = visited_targets(order, opts, quotes, smart);
+    // C2-H-024, C2-A-039: resolution visits a note behind the document body and a panel before its group.
+    let mut ids = HashSet::new();
+    if out.iter().any(|(_, target)| !ids.insert(target.0.as_str())) {
+        let nodes = nodes_where(doc.children, |n| {
+            matches!(n, Node::Heading(_)) || n.attrs().is_some()
+        });
+        let place: HashMap<_, _> = nodes.iter().map(|n| addr(n)).zip(0..).collect();
+        out.sort_by_key(|(node, _)| place.get(node).copied().unwrap_or(usize::MAX));
+    }
+    out.into_iter().map(|(_, target)| target).collect()
+}
+
+/// The targets in resolution order, each with the address of its node.
+fn visited_targets(
+    order: &Order<'_, '_>,
+    opts: &RenderOptions,
+    quotes: Option<&crate::resolve::plain::QuoteGlyphs>,
+    smart: bool,
+) -> Vec<(usize, TargetText)> {
     let mut out = Vec::new();
     for v in &order.visits {
         if let Node::FigureGroup(group) = v.node {
@@ -239,7 +264,7 @@ fn target_texts(
                 (id.to_string(), text, title)
             }
         };
-        out.push((id, text, title));
+        out.push((addr(v.node), (id, text, title)));
     }
     out
 }
@@ -249,7 +274,7 @@ fn panel_targets(
     opts: &RenderOptions,
     quotes: Option<&plain::QuoteGlyphs>,
     smart: bool,
-) -> Vec<(String, String, Option<String>)> {
+) -> Vec<(usize, TargetText)> {
     let Some((Node::CaptionNumber(number), before)) = group.caption.as_deref().and_then(mark_of)
     else {
         return Vec::new();
@@ -275,7 +300,7 @@ fn panel_targets(
                 caption_of(panel)
                     .map_or_else(String::new, |caption| caption_title(caption, quotes, smart))
             });
-            Some((id.to_string(), text, title))
+            Some((addr(panel), (id.to_string(), text, title)))
         })
         .collect()
 }

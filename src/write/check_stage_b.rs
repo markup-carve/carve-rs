@@ -5,8 +5,8 @@ use super::{
     escape_at, escape_attribute_key, escape_before, escape_before_extension,
     escape_closer_before_brace, escape_in_content, escape_key_caret, escape_lone_bracket,
     escape_owner_mark, escape_text_note, id, is_break, is_escaped, last_text, lost_or_split,
-    reads_on, s, scan_lone_brackets, text, text_at, texts_below, write_inlines, written_newlines,
-    written_texts_below,
+    reads_on, s, scan_lone_brackets, sign_runs, text, text_at, texts_below, write_inlines,
+    written_newlines, written_texts_below,
 };
 use crate::ast::NodeKind;
 use crate::view::V;
@@ -61,10 +61,7 @@ impl<'t> Repair<'_, 't> {
             .checked_sub(1)
             .and_then(|at| self.nodes.get(at))
             .and_then(|node| last_text(Some(*node)));
-        let after = text_at(self.nodes, self.index + 1);
-        let reads_past = after
-            .is_some_and(|next| !text(next).starts_with(ch::RBRACE) && reads_on(self.node, next));
-        if !reads_past
+        if !self.next_text_prevents_node()
             && (self.brace_in_text_run()
                 || (matches!(kind(self.node), NodeKind::Tag | NodeKind::Mention)
                     && self.brace_across_breaks())
@@ -82,6 +79,14 @@ impl<'t> Repair<'_, 't> {
                     kind(first) == NodeKind::Text && text(first).as_bytes().first() == Some(&mark)
                 })
             }) && self.opening_brace(self.node))
+    }
+
+    /// The text behind the node keeps it from forming, not a brace before it.
+    fn next_text_prevents_node(&mut self) -> bool {
+        text_at(self.nodes, self.index + 1)
+            .is_some_and(|next| !text(next).starts_with(ch::RBRACE) && reads_on(self.node, next))
+            || (self.check.round != RoundKind::KindRescue
+                && sign_runs::joined_run_end(self.w, self.check, self.nodes, self.index).is_some())
     }
 
     /// The last brace of the text run before the node, where the parse holds only text. A parse with line breaks
@@ -391,7 +396,25 @@ impl<'t> Repair<'_, 't> {
         asked
     }
 
+    /// Only the sign and its text decide this repair, so it neither discards the trials of a round nor goes with them.
+    fn escape_behind_sign(&mut self, sign: usize) -> bool {
+        if !escape_after(self.w, self.check, self.nodes, sign) {
+            return false;
+        }
+        if let Some(next) = text_at(self.nodes, sign + 1) {
+            self.check.sign_escapes.insert((id(next), 0));
+        }
+        true
+    }
+
     fn text_lengthens_node(&mut self) -> bool {
+        if let Some(end) = sign_runs::joined_run_end(self.w, self.check, self.nodes, self.index) {
+            return self.escape_behind_sign(end);
+        }
+        // The comparison goes on behind this sign, so the text that merges with the next one is escaped here.
+        if sign_runs::restored_before_merge(self.w, self.check, self.nodes, self.index) {
+            return self.escape_behind_sign(self.index);
+        }
         matches!(
             kind(self.node),
             NodeKind::Code

@@ -8,7 +8,7 @@ use super::super::node::{N, children, has, id, is_break, text, written_inlines};
 use super::super::state::{Attempt, Writer};
 use super::{
     CONTENT_OPENER_STEP, Check, RESPELL_STEPS, RepairProcedure, closing_mark, escape_at,
-    escape_mark, holds_caret_pair, is_escaped, refs, respell_step, stage_b_table,
+    escape_mark, holds_caret_pair, is_escaped, refs, respell_step, sign_runs, stage_b_table,
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -24,9 +24,15 @@ pub(super) fn take_attempt<'t>(w: &mut Writer<'t>, n: usize) -> Attempt<'t> {
 }
 
 pub(super) fn respell<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i: usize) -> bool {
+    let ordered = c.procedure == RepairProcedure::StageB;
+    if ordered && let Some(asked) = sign_runs::settled_run(w, c, es, i) {
+        return asked;
+    }
     // C2-W-125 rows apply to emphasis and strong too; their other form is left to the candidate steps.
-    if c.procedure == RepairProcedure::StageB
-        && (!c.inline_context.text_note_in_list || table_note(w, c, es, i))
+    if ordered
+        && (!c.inline_context.text_note_in_list
+            || sign_runs::joined_run_end(w, c, es, i).is_some()
+            || table_note(w, c, es, i))
     {
         if stage_b_table::repair(w, c, es, i) {
             return true;

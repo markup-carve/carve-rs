@@ -32,6 +32,7 @@ mod probe_chain;
 mod respell;
 mod resume;
 mod resync;
+mod sign_runs;
 #[path = "check_stage_b.rs"]
 mod stage_b_table;
 mod unheld;
@@ -203,6 +204,8 @@ pub struct Check<'t> {
     pub trials: Vec<(N<'t>, usize)>,
     /// Stage B trials of a node no C2-W-125 row repaired; carve-js asks no trial round there (carve-rs#5596).
     pub rowless_trials: HashSet<(usize, usize)>,
+    /// The escapes behind signs of smart punctuation that the text joins.
+    pub(super) sign_escapes: HashSet<(usize, usize)>,
     pub marks: AddrMap<usize, AddrMap<usize, bool>>,
     pub forms: Vec<N<'t>>,
     pub respelled: AddrSet<usize>,
@@ -257,6 +260,10 @@ pub struct Check<'t> {
     pub bare_rows: HashSet<(usize, usize)>,
     /// Text already scanned for note openers in this comparison: backing slice, end, and retraction count.
     pub(super) note_scan: Option<(usize, usize, usize)>,
+    /// The run of smart punctuation read last.
+    pub(super) sign_run: Option<sign_runs::SignRun>,
+    /// The last text of a list that holds a `]`, with the backing slice and first node of the list.
+    pub(super) last_bracket: Option<((usize, usize), Option<usize>)>,
 }
 
 /// What the parse of the inlines under comparison holds.
@@ -466,9 +473,31 @@ impl<'t> Check<'t> {
         if self.procedure == RepairProcedure::StageB && has(node, "name") && has(node, "children") {
             return false;
         }
-        (text_at(es, i + 1).is_some_and(|next| text(next).starts_with(ch::RBRACKET))
-            && escape_text_note(w, self, es.get(..i).unwrap_or(&[])))
-            || (kind(node) != NodeKind::Span && escape_after(w, self, es, i))
+        let next = text_at(es, i + 1).map_or("", text);
+        if next.starts_with(ch::RBRACKET) && escape_text_note(w, self, es.get(..i).unwrap_or(&[])) {
+            return true;
+        }
+        // Behind the label of a reference only an attribute block still belongs to it. A `]` can close an
+        // earlier note opener, so that text keeps the repair.
+        let closed = kind(node) == NodeKind::Link
+            && matches!(s(node, "refForm"), Some("collapsed" | "full"));
+        kind(node) != NodeKind::Span
+            && (!closed || next.starts_with(ch::LBRACE) || self.bracket_behind(es, i))
+            && escape_after(w, self, es, i)
+    }
+
+    /// Whether a text behind `es[i]` holds a `]`. Each reference of a list asks, so the last such text is kept.
+    fn bracket_behind(&mut self, es: &[N<'t>], i: usize) -> bool {
+        // The backing slice alone can be the reused allocation of an earlier list.
+        let list = (es.as_ptr() as usize, es.first().map_or(0, |n| id(*n)));
+        let last = match self.last_bracket {
+            Some((known, last)) if known == list => last,
+            _ => es
+                .iter()
+                .rposition(|n| kind(*n) == NodeKind::Text && text(*n).contains(ch::RBRACKET)),
+        };
+        self.last_bracket = Some((list, last));
+        last.is_some_and(|last| last > i)
     }
 
     /// Whether `escapes` holds an escape in the node `node`.
