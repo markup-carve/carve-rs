@@ -562,6 +562,10 @@ fn reference_label_open_before_comment(before: &str) -> bool {
             continue;
         }
         let in_note = note_depth != 0;
+        // C2-I-087: `[^]` has no label, so its `[` is text and opens no pair.
+        if opens_footnote(bytes, at, in_note) && footnote_label_is_blank(bytes, at) {
+            continue;
+        }
         let note = starts_inline_note(bytes, at, in_note);
         stack.push((
             note,
@@ -585,12 +589,20 @@ fn starts_reference_label(
 ) -> bool {
     !note
         && ((at > 0 && last_closer == Some(at - 1))
-            || (!in_note && bytes.get(at + 1) == Some(&b'^') && !opens_image(bytes, at)))
+            || opens_footnote(bytes, at, in_note))
 }
 
-/// C2-I-074: the caret in `![^` is image content, not a footnote opener.
-fn opens_image(bytes: &[u8], at: usize) -> bool {
-    follows_unescaped(bytes, at, b'!')
+/// C2-I-074: the caret in `![^` is image content; C2-I-089: `^[^` opens a note.
+fn opens_footnote(bytes: &[u8], at: usize, in_note: bool) -> bool {
+    !in_note
+        && bytes.get(at + 1) == Some(&b'^')
+        && !follows_unescaped(bytes, at, b'!')
+        && !follows_unescaped(bytes, at, b'^')
+}
+
+fn footnote_label_is_blank(bytes: &[u8], at: usize) -> bool {
+    let label = bytes.get(at + 2..).unwrap_or_default();
+    label.trim_ascii_start().first() == Some(&b']')
 }
 
 fn follows_unescaped(bytes: &[u8], at: usize, mark: u8) -> bool {
