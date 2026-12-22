@@ -358,9 +358,10 @@ pub(super) fn compare_inlines<'t>(
     });
     if w.sp.lost.is_empty() || !written.iter().any(|&n| has_no_spelling(w, n)) {
         let start = c.escapes.len();
+        let constructs = c.constructs.len();
         compare_written(w, c, written, as_, owner);
         if c.procedure == super::RepairProcedure::StageB && c.escapes.len() > start {
-            super::literal::repair(w, c, written, as_, start);
+            super::literal::repair(w, c, written, as_, start, constructs);
         }
         c.inline_context.parsed = outer_parsed;
         c.inline_context.text_note_in_list = outer_text_note_in_list;

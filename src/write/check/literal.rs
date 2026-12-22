@@ -13,6 +13,7 @@ pub(super) fn repair<'t>(
     written: &[N<'t>],
     parsed: Arr<'_>,
     start: usize,
+    constructs: usize,
 ) {
     if parsed.iter().any(|n| {
         kind(n) == NodeKind::FootnoteRef || kind(n) == NodeKind::Link && grammar::content_label(n)
@@ -22,6 +23,39 @@ pub(super) fn repair<'t>(
     let empty_link = parsed
         .iter()
         .any(|n| kind(n) == NodeKind::Link && children(n).is_empty());
+    let carets = repair_siblings(w, c, written, empty_link);
+    if !carets.is_empty() {
+        for (node, at) in c.escapes.split_off(start.min(c.escapes.len())) {
+            if carets.contains(&(id(node), at)) {
+                c.removed_escape(id(node));
+            } else {
+                c.escapes.push((node, at));
+            }
+        }
+        let tail = c.constructs.split_off(constructs.min(c.constructs.len()));
+        c.constructs.extend(
+            tail.into_iter()
+                .filter(|(n, at)| !carets.contains(&(id(*n), *at))),
+        );
+    }
+    let brace = c.escapes.iter().skip(start).any(|(n, at)| {
+        matches!(
+            text(*n).as_bytes().get(*at),
+            Some(&byte::LBRACE | &byte::RBRACE)
+        )
+    });
+    if brace || !c.constructs.is_empty() {
+        repair_attributes(w, c, written, start);
+    }
+}
+
+fn repair_siblings<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    written: &[N<'t>],
+    empty_link: bool,
+) -> std::collections::HashSet<(usize, usize)> {
+    let mut carets = std::collections::HashSet::new();
     for pair in written.windows(2) {
         if let [pair, tail] = pair
             && kind(*tail) == NodeKind::Text
@@ -33,21 +67,15 @@ pub(super) fn repair<'t>(
             && kind(*before) == NodeKind::Text
             && kind(*link) == NodeKind::Link
         {
-            repair_link(c, *before, *link);
+            if let Some(key) = link_caret(*before, *link) {
+                carets.insert(key);
+            }
             if empty_link {
                 displaced_link(w, c, *before, *link);
             }
         }
     }
-    let brace = c.escapes.iter().skip(start).any(|(n, at)| {
-        matches!(
-            text(*n).as_bytes().get(*at),
-            Some(&byte::LBRACE | &byte::RBRACE)
-        )
-    });
-    if brace || !c.constructs.is_empty() {
-        repair_attributes(w, c, written, start);
-    }
+    carets
 }
 
 /// A bracket outside the early note is an extra construct only if the
@@ -185,17 +213,13 @@ fn atom_part(node: N<'_>, spelling: &mut String) -> bool {
 
 /// A caret before a link is outside its label. An unfinished note
 /// cannot claim it as a new opener inside the same bracket context.
-fn repair_link(c: &mut Check<'_>, before: N<'_>, link: N<'_>) {
-    if let Some(prefix) = text(before).strip_suffix(ch::CARET)
-        && prefix.ends_with(grammar::INLINE_NOTE)
-        && children(link)
-            .first()
-            .is_some_and(|n| kind(n) == NodeKind::Text && text(n).contains(ch::LBRACKET))
-    {
-        c.drop_escapes(id(before), prefix.len());
-        c.constructs
-            .retain(|(n, at)| id(*n) != id(before) || *at != prefix.len());
-    }
+fn link_caret(before: N<'_>, link: N<'_>) -> Option<(usize, usize)> {
+    let prefix = text(before).strip_suffix(ch::CARET)?;
+    let first = children(link).first()?;
+    (prefix.ends_with(grammar::INLINE_NOTE)
+        && kind(first) == NodeKind::Text
+        && text(first).contains(ch::LBRACKET))
+    .then(|| (id(before), prefix.len()))
 }
 
 /// Report the actual text opener of a link displaced into the label.

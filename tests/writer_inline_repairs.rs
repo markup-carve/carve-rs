@@ -213,3 +213,9 @@ fn repeated_literal_attributes_repair_each_opener_once() {
     let source = r"x\{#a} ".repeat(4096);
     check(&source, &format!("{}\n", source.trim_end()), &[]);
 }
+
+#[test]
+fn caret_links_retire_only_their_own_repairs() {
+    let source = r"\^\[\^[\[]() \#x ".repeat(512);
+    check(&source, &format!("{}\n", source.trim_end()), &[]);
+}
