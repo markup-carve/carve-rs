@@ -78,7 +78,12 @@ impl<'t> Scan<'t> {
             if path.starts_with("fallback") != falls_back {
                 return;
             }
-            pending.extend(nodes.iter().map(Step::Enter));
+            // A comment of its own block takes nothing from the block behind it.
+            let blocks = holds_blocks(node) && (path == "children" || path.starts_with("fallback"));
+            let written = nodes
+                .iter()
+                .filter(|child| !blocks || kind(*child) != NodeKind::Comment);
+            pending.extend(written.map(Step::Enter));
             if !transparent {
                 pending.push(Step::Close(node));
             }
@@ -143,6 +148,11 @@ impl<'t> Scan<'t> {
             self.comment = Some(Comment::Other);
         }
     }
+}
+
+fn holds_blocks(node: V<'_>) -> bool {
+    !super::node::is_inline_parent(node)
+        && !matches!(kind(node), NodeKind::Ruby | NodeKind::RubyPair)
 }
 
 fn writes_nothing(node: V<'_>) -> bool {

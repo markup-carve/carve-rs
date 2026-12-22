@@ -1,6 +1,6 @@
 //! A wrapper without source delimiters exposes its content to a surrounding pair.
 
-use carve::api::{Carve, Error, TreeReadOptions, WriteOptions, decode_tree};
+use carve::api::{Carve, Error, RenderOptions, TreeReadOptions, WriteOptions, decode_tree};
 use text_language::check_language;
 
 #[path = "support/text_language.rs"]
@@ -288,19 +288,29 @@ fn a_mark_in_a_ruby_pair_or_a_fallback_needs_braces() -> Result<(), Error> {
         (fallback("x*", french), "{*x*{:fr}*}\n"),
         (fallback("x* y", french), "{*x* y{:fr}*}\n"),
         (fallback("x*(y)", ""), "{*x*(y)*}\n"),
-        // C2-I-048, C2-I-049: neither mark opens or closes a pair.
-        (ruby("a*b", "y"), "*a*b(y)*\n"),
+        // C2-I-053: a mark between words keeps the bare pair from forming.
+        (ruby("a*b", "y"), "{*a*b(y)*}\n"),
+        // A run neither opens nor closes a pair, and a brace behind one would close the outer pair early.
+        (ruby("x** y**} z", "t"), "*x** y**} z(t)*\n"),
         (ruby("x**.", "y"), "*x**.(y)*\n"),
         // The mark of another pair.
         (ruby("x/", "y"), "*x/(y)*\n"),
     ] {
         let strong = format!(r#"{{"type":"strong","children":[{content}]}}"#);
         assert_eq!(written(&strong)?, expected, "{strong}");
+        let html = Carve::new().render(expected, &RenderOptions::default())?;
+        let html = html.trim_end();
+        assert!(
+            html.starts_with("<p><strong>") && html.ends_with("</strong></p>"),
+            "{html}"
+        );
     }
     let emphasis = format!(r#"{{"type":"emphasis","children":[{}]}}"#, ruby("x/", "y"));
     assert_eq!(written(&emphasis)?, "{/x/(y)/}\n");
     // A raw citation behind which the pair goes on (carve#8416).
     let citation = r#"{"type":"strong","children":[{"type":"text","value":"x"},{"type":"citation_group","raw":"b* c","children":[]}]}"#;
     assert_eq!(written(citation)?, "{*xb* c*}\n");
+    let escaped = r#"{"type":"strong","children":[{"type":"citation_group","raw":"x\\* y**} z","children":[]}]}"#;
+    assert_eq!(written(escaped)?, "*x\\* y**} z*\n");
     Ok(())
 }

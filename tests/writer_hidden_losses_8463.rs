@@ -108,3 +108,20 @@ fn a_text_behind_joined_raw_citations_loses_its_value() -> Result<(), Error> {
         .concat(),
     )
 }
+
+#[test]
+fn a_comment_block_takes_nothing_from_the_next_block() -> Result<(), Error> {
+    let wire = format!(
+        r#"{{"type":"document","astVersion":"3.0","children":[{NOTE},{NOTE},{{"type":"paragraph","children":[{}]}}]}}"#,
+        small_caps(r#"{"type":"text","value":"xy"}"#)
+    );
+    let tree = decode_tree(&wire, &TreeReadOptions::default())?;
+    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    let paths: Vec<_> = result
+        .diagnostics
+        .iter()
+        .map(|e| e.path.as_deref())
+        .collect();
+    assert_eq!(paths, [Some("/children/2/children/0")], "{}", result.source);
+    Ok(())
+}

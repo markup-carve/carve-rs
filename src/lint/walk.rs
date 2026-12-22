@@ -397,6 +397,7 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
                     .then(|| value.at("key").as_str())
                     .flatten(),
                 form_block: value.at("form") == "block",
+                form_line: value.at("form") == "line",
                 image_line: kind == "paragraph"
                     && value
                         .at("children")

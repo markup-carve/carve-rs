@@ -37,7 +37,7 @@ fn candidates<'r, 'a>(source: &str, ranges: &'r [Range<'a>]) -> Vec<Candidate<'r
     let mut line: Option<Line> = None;
     let mut found = Vec::new();
     for range in ranges {
-        if range.kind != "comment" || range.form_block {
+        if range.kind != "comment" || !range.form_line {
             continue;
         }
         let line = *match &mut line {

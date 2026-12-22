@@ -37,12 +37,19 @@ pub(super) fn nested_pairing_mark(w: &mut super::Writer<'_>, node: V<'_>, mark: 
         match kind(child) {
             NodeKind::Text => {
                 let value = text(child);
-                if pairing_text(value, mark) || (unrepaired && bare_mark_pairs(value, mark)) {
+                let pairs = if unrepaired {
+                    bare_mark_pairs(value, mark, |_| false)
+                } else {
+                    pairing_text(value, mark)
+                };
+                if pairs {
                     return true;
                 }
             }
             NodeKind::CitationGroup => {
-                if super::edges::raw_text(child).is_some_and(|raw| bare_mark_pairs(raw, mark)) {
+                if super::edges::raw_text(child).is_some_and(|raw| {
+                    bare_mark_pairs(raw, mark, |at| crate::pair_marks::escaped(raw, at))
+                }) {
                     return true;
                 }
             }
@@ -63,21 +70,26 @@ pub(super) fn nested_pairing_mark(w: &mut super::Writer<'_>, node: V<'_>, mark: 
     false
 }
 
-/// C2-I-047 to C2-I-049: a lone mark that no backslash will escape opens or closes a pair here. Behind
-/// or before a brace it belongs to a braced form, which the braces of the outer pair do not shield.
-fn bare_mark_pairs(value: &str, mark: char) -> bool {
+/// C2-I-047 to C2-I-049: a lone mark that the writer leaves bare opens or closes a pair here, or stands
+/// between two word characters, where it keeps the outer pair from forming (C2-I-053). Behind or before
+/// a brace it belongs to a braced form, which the braces of the outer pair do not shield.
+fn bare_mark_pairs(value: &str, mark: char, escaped: impl Fn(usize) -> bool) -> bool {
     value.match_indices(mark).any(|(at, _)| {
         let before = value[..at].chars().next_back();
         let after = value[at + mark.len_utf8()..].chars().next();
         if [before, after].contains(&Some(mark))
             || before == Some(ch::LBRACE)
             || after == Some(ch::RBRACE)
+            || escaped(at)
         {
             return false;
         }
-        let closes = before.is_none_or(|c| !crate::chars::is_flank_space(c))
-            && after.is_none_or(|c| !crate::chars::is_word(c));
-        closes || grammar::can_open(before, after)
+        let (Some(before), Some(after)) = (before, after) else {
+            return true;
+        };
+        let closes = !crate::chars::is_flank_space(before) && !crate::chars::is_word(after);
+        let between_words = crate::chars::is_word(before) && crate::chars::is_word(after);
+        closes || between_words || grammar::can_open(Some(before), Some(after))
     })
 }
 

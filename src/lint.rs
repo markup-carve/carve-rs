@@ -501,6 +501,7 @@ struct Range<'a> {
     footnote_key: Option<&'a str>,
     /// A comment written as a block.
     form_block: bool,
+    form_line: bool,
     /// A title wrapper borrows its inline span but occupies no physical line.
     synthetic: bool,
     /// A paragraph whose only child is an image.
