@@ -258,3 +258,50 @@ fn retained_include_references_can_fall_back_to_document_headings() {
         );
     }
 }
+
+#[test]
+fn report_controls_in_the_display_without_counting_target_metadata() {
+    let report = carve::api::json::call(
+        r#"{"call":"lint","source":":wiki[Page|a\u202eb]","options":{"extensions":["carve.wiki"]}}"#,
+    );
+    assert!(report.contains("bidi-control-in-source"), "{report}");
+    assert!(report.contains(r#""startOffset":12"#), "{report}");
+    assert!(report.contains(r#""endOffset":15"#), "{report}");
+    let hidden = carve::api::json::call(
+        r#"{"call":"lint","source":":wiki[Pa\u202ege|ab]","options":{"extensions":["carve.wiki"]}}"#,
+    );
+    assert!(!hidden.contains("bidi-control-in-source"), "{hidden}");
+}
+
+#[test]
+fn links_read_the_visible_term_label_and_its_images() {
+    for (source, warn) in [
+        ("[:term[here]](u)", true),
+        ("[here :term[guide]](u)", false),
+        ("[here :term[![alt](img)]](u)", false),
+    ] {
+        let request = r#"{"call":"lint","source":"SOURCE","options":{"extensions":["carve.term"],"rules":{"non-descriptive-link-text":"on"}}}"#;
+        let report = carve::api::json::call(&request.replace("SOURCE", source));
+        assert_eq!(
+            report.contains("non-descriptive-link-text"),
+            warn,
+            "{report}"
+        );
+    }
+}
+
+#[test]
+fn count_only_authored_marks_in_fragment_targets() {
+    let report = carve::api::json::call(
+        r#"{"call":"lint","source":":::details\nx[^n]\n:::\n\n[^n]: foot\n\n[link](#fnref1-2)","options":{"extensions":["carve.details"]}}"#,
+    );
+    assert!(report.contains("broken-fragment-link"), "{report}");
+}
+
+#[test]
+fn a_title_keeps_its_paragraph_template_context() {
+    let report = carve::api::json::call(
+        r#"{"call":"lint","source":":::details \"a{x} b{y}\"\ny\n:::","options":{"extensions":["carve.details"]}}"#,
+    );
+    assert!(report.contains(r#""diagnostics":[]"#), "{report}");
+}

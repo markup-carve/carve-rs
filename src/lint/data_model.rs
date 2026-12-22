@@ -289,9 +289,7 @@ fn holder_flags(kind: &str) -> (bool, bool) {
         "block_quote" => (true, false),
         "paragraph" | "caption" | "definition_term" | "heading" | "line" | "leaf_extension"
         | "cell_paragraph" | "code_block" | "raw_block" | "frontmatter" | "comment" | "include"
-        | "snippet_definition" => {
-            (false, true)
-        }
+        | "snippet_definition" => (false, true),
         _ => (false, false),
     }
 }
@@ -465,7 +463,9 @@ impl InlineRec<'_> {
 
     pub fn edges(&self, source: &str) -> (Option<char>, Option<char>) {
         (
-            source.get(..self.start).and_then(|part| part.chars().next_back()),
+            source
+                .get(..self.start)
+                .and_then(|part| part.chars().next_back()),
             source.get(self.end..).and_then(|part| part.chars().next()),
         )
     }
@@ -644,15 +644,26 @@ fn append_plain_leaf(child: crate::view::V<'_>, out: &mut String) -> bool {
     true
 }
 
+/// The plain label and the image exclusion read the same visible content.
+pub(super) fn label_children(node: crate::view::V<'_>) -> Option<crate::view::Arr<'_>> {
+    use crate::view::V;
+    match node {
+        V::Node(n @ crate::ast::Node::InlineExtension(_)) => {
+            V::Nodes(crate::resolve::order::slot_lists(n)[1]).as_array()
+        }
+        _ => node.at("children").as_array(),
+    }
+}
+
 pub(super) fn plain_children(node: crate::view::V<'_>) -> String {
     let mut out = String::new();
     let mut pending = Vec::new();
-    if let Some(children) = node.at("children").as_array() {
+    if let Some(children) = label_children(node) {
         pending.extend(children.iter().rev());
     }
     while let Some(child) = pending.pop() {
         if !append_plain_leaf(child, &mut out)
-            && let Some(children) = child.at("children").as_array()
+            && let Some(children) = label_children(child)
         {
             pending.extend(children.iter().rev());
         }

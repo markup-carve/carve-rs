@@ -1,7 +1,7 @@
 fn append_note_ids<'a>(
     range: &Range<'a>,
     value: crate::view::V<'_>,
-    counts: &mut HashMap<u64, usize>,
+    counts: &mut HashMap<u64, std::collections::HashSet<(usize, usize)>>,
     taken: &mut crate::resolve::slug::Taken,
     collisions: bool,
     ids: &mut Vec<IdRec<'a>>,
@@ -10,9 +10,13 @@ fn append_note_ids<'a>(
     if matches!(range.kind, "footnote_ref" | "inline_footnote")
         && let Some(number) = value.at("number").as_u64()
     {
-        let count = counts.entry(number).or_default();
-        *count += 1;
-        if *count == 1 {
+        // An inactive slot and its fallback share an authored mark.
+        let marks = counts.entry(number).or_default();
+        if !marks.insert((range.start, range.end)) {
+            return;
+        }
+        let count = marks.len();
+        if count == 1 {
             let base = format!("fn{number}");
             push_id(
                 ids,
@@ -31,7 +35,7 @@ fn append_note_ids<'a>(
                 },
             );
         }
-        let suffix = if *count == 1 {
+        let suffix = if count == 1 {
             String::new()
         } else {
             format!("-{count}")
@@ -155,7 +159,7 @@ impl<'a> TreeFacts<'a> {
         let mut seen = HashMap::new();
         let mut ids = Vec::new();
         let mut keyed = std::collections::HashSet::new();
-        let mut footnote_refs = HashMap::<u64, usize>::new();
+        let mut footnote_refs = HashMap::new();
         let mut anchor_names = Vec::new();
         let mut taken = crate::resolve::slug::Taken::default();
         reserve_generated_prefixes(values, &mut taken);

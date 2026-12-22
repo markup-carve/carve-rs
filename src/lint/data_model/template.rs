@@ -122,7 +122,9 @@ impl<'a> Records<'a> {
         let mut runs: Vec<_> = (0..self.ranges.len()).filter_map(|at| self.text_run(at))
             .filter(|run| run.text.contains(['{', '}'])).collect();
         // The range walk can visit siblings in reverse source order.
-        runs.sort_unstable_by_key(|run| (run.start, run.end));
+        // Prefer paragraph evidence for a title repeated in a synthetic
+        // fallback paragraph, independent of the order of other runs.
+        runs.sort_unstable_by_key(|run| (run.start, run.end, run.leaf != "paragraph"));
         // A claim copies the same source run into its fallback. Count it
         // once in the paragraph and share its resulting mask with the copies.
         let mut copies = Vec::new();
