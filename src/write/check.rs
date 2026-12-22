@@ -187,6 +187,7 @@ pub struct Check<'t> {
     /// The line each node of the inline list under repair starts on, by the list's address, length and first node.
     pub(super) node_lines: Option<((usize, usize, usize), Vec<usize>)>,
     pub(super) attribute_text: stage_b_table::AttributeText,
+    pub(super) line_brace: Option<stage_b_table::LineSearch>,
     /// Structural alignment of an inline run in this readback round, keyed by owner and parsed list.
     pub(super) inline_structure: HashMap<(usize, usize, usize, usize, usize), bool>,
     /// C2-W-088: the escapes a line that opened a block asks for, placed after the round's line openers.
