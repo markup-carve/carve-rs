@@ -837,7 +837,7 @@ fn label_char(
 
 mod backslash;
 mod edges;
-pub(super) use edges::{invisible_text, text_suffix};
+pub(super) use edges::{inline_source, invisible_text, text_suffix};
 mod image;
 use backslash::TrailingBackslash;
 
@@ -1493,7 +1493,11 @@ fn write_node_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut St
     if !spelled {
         out.push_str(&children_only(w, node, flags));
     }
-    if !spelled || matches!(kind(node), NodeKind::Ruby | NodeKind::CitationGroup) {
+    // C2-X-049: the attributes of a lost extension belong to its loss, not to the fallback.
+    if !spelled
+        || matches!(kind(node), NodeKind::Ruby | NodeKind::CitationGroup)
+        || (kind(node) == NodeKind::InlineExtension && edges::written_fallback(w, node).is_some())
+    {
         return;
     }
     append_inline_attributes(w, node, flags, out);

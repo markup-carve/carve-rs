@@ -21,8 +21,12 @@ pub(super) fn report(w: &mut Writer<'_>, root: V<'_>) {
             .filter(|loss| loss.code == "structure-unspellable")
             .filter_map(|loss| loss.node)
             .collect();
+    // C2-X-023: a source form that does not read back in its place still holds nothing of the fallback.
+    let sources = w.inline_sources.iter().filter(|(_, source)| **source);
+    let sources = sources.map(|(node, _)| *node).collect();
     let mut scan = Scan {
         lost_nodes,
+        sources,
         comment: None,
         tail: String::new(),
     };
@@ -60,6 +64,8 @@ enum Comment<'t> {
 
 struct Scan<'t> {
     lost_nodes: AddrSet<usize>,
+    /// The extensions that were written as their source form.
+    sources: AddrSet<usize>,
     comment: Option<Comment<'t>>,
     /// The end of the written text before this place, where the marks of a comment can be split.
     tail: String,
@@ -72,7 +78,9 @@ impl<'t> Scan<'t> {
 
     /// C2-A-175, C2-X-023: whether `node` is written as its content alone.
     fn is_transparent(&self, node: V<'t>) -> bool {
-        matches!(kind(node), NodeKind::SmallCaps | NodeKind::InlineExtension) && self.is_lost(node)
+        matches!(kind(node), NodeKind::SmallCaps | NodeKind::InlineExtension)
+            && self.is_lost(node)
+            && !self.sources.contains(&id(node))
     }
 
     /// C2-W-124: below a node that does not read back only the node is reported, unless it is written as its content.

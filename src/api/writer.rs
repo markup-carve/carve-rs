@@ -373,7 +373,8 @@ impl CarveWriter {
             let view = crate::view::V::Doc(&document);
             let facts = crate::write::JsonFacts::of_view(view);
             let mut result = Self::write_spelled(&spelled, (view, &pool), &settings, facts);
-            result.diagnostics = unhosted.with_losses(original, result.diagnostics);
+            result.diagnostics =
+                unhosted.with_losses(original, (view, &pool), &settings, result.diagnostics);
             return Ok(result);
         }
         Ok(Self::write_spelled(tree, (view, &pool), &settings, facts))

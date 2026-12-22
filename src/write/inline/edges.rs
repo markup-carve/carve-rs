@@ -41,7 +41,7 @@ pub(super) fn empty_wrapper(node: V<'_>) -> bool {
 
 /// C2-X-023: flanking may ask about an extension before it is written.
 /// Charge its readback once, and leave loss reporting to the actual write.
-pub(super) fn inline_source(w: &mut Writer<'_>, node: V<'_>) -> Option<String> {
+pub(in crate::write) fn inline_source(w: &mut Writer<'_>, node: V<'_>) -> Option<String> {
     let source = node
         .get("source")
         .filter(|src| s(*src, "form") == Some("inline"))?;
@@ -209,8 +209,9 @@ fn invisible_at(node: V<'_>, next: Option<V<'_>>) -> bool {
             && super::trim_end(value).is_empty())
 }
 
+/// Whether a transparent wrapper writes text behind its content. An extension writes its fallback alone.
 fn has_suffix(node: V<'_>) -> bool {
-    kind(node) == NodeKind::Ruby || (kind(node) == NodeKind::InlineExtension && text_suffix(node))
+    kind(node) == NodeKind::Ruby
 }
 
 fn opening_space(value: &str) -> bool {

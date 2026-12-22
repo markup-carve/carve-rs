@@ -506,7 +506,7 @@ fn an_attribute_suffix_does_not_hide_the_first_fallback_byte() -> Result<(), Err
     check_boundary(
         wire,
         &WriteOptions::default(),
-        " a b\r\n{.x}\n",
+        " a b\r\n\n",
         "/children/0/children",
     )
 }
@@ -539,7 +539,7 @@ fn a_fallback_comment_consumes_blanks_before_the_attribute_suffix() -> Result<()
     check_boundary(
         wire,
         &WriteOptions::default(),
-        " a b %% note{.x}\n",
+        " a b %% note\n",
         "/children/0/children",
     )
 }

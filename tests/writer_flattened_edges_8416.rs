@@ -285,8 +285,8 @@ fn a_mark_in_a_ruby_pair_or_a_fallback_needs_braces() -> Result<(), Error> {
         (ruby("x", "y* z"), "{*x(y* z)*}\n"),
         (ruby("x*.y", "z"), "{*x*.y(z)*}\n"),
         (ruby("(*a", "z"), "{*(*a(z)*}\n"),
-        (fallback("x*", french), "{*x*{:fr}*}\n"),
-        (fallback("x* y", french), "{*x* y{:fr}*}\n"),
+        (fallback("x*", french), "{*x**}\n"),
+        (fallback("x* y", french), "{*x* y*}\n"),
         (fallback("x*(y)", ""), "{*x*(y)*}\n"),
         // C2-I-053: a mark between words keeps the bare pair from forming.
         (ruby("a*b", "y"), "{*a*b(y)*}\n"),
