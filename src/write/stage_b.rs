@@ -30,6 +30,9 @@ mod choices;
 mod forest;
 #[path = "stage_b_losses.rs"]
 mod losses;
+#[path = "stage_b_restart.rs"]
+mod restart;
+use restart::Restart;
 #[path = "stage_b_notes.rs"]
 mod notes;
 #[path = "stage_b_prune.rs"]
@@ -95,6 +98,8 @@ fn repair_group_stage_b<'t>(
         group,
         first,
         round,
+        restart: None,
+        restarted: false,
     }
     .run();
     end
@@ -115,6 +120,8 @@ struct StageB<'w, 't, 'r> {
     group: Arr<'t>,
     first: bool,
     round: Round<'r>,
+    restart: Option<Restart<'t>>,
+    restarted: bool,
 }
 
 impl<'t> StageB<'_, 't, '_> {
@@ -253,6 +260,11 @@ impl<'t> StageB<'_, 't, '_> {
                 return;
             }
         }
+        self.rounds(start_losses);
+    }
+
+    /// The ordered procedure of C2-W-088 on the written group.
+    fn rounds(&mut self, start_losses: usize) {
         if self.w.lines.is_empty() || !self.may_parse() {
             return;
         }
@@ -263,6 +275,7 @@ impl<'t> StageB<'_, 't, '_> {
         if self.round.equal {
             return;
         }
+        self.keep_restart(&bare);
         if self.early_candidate(&bare) {
             return;
         }
@@ -323,6 +336,8 @@ impl<'t> StageB<'_, 't, '_> {
         // A kind in the candidate can repair its dependent closer.
         if !verified.constructs.is_empty() {
             brackets::drop_behind_except_backticks(&mut verified);
+            super::check::drop_early_trials(&mut verified);
+            super::check::drop_dependent_trials(&mut verified);
         }
         self.fallback(bare, &verified, choices, &original, losses);
     }
@@ -430,7 +445,10 @@ impl<'t> StageB<'_, 't, '_> {
         if kind_rescue_now_or_later(self.w, at, &mut self.round, bulk, seed) {
             return;
         }
-        if self.pair_rescue(&fallback) || self.settle_pending_note(original) {
+        if self.pair_rescue(&fallback)
+            || self.settle_pending_note(original)
+            || self.restart_behind_definitions()
+        {
             return;
         }
         report_losses(

@@ -23,3 +23,10 @@ fn own_delimiter_at_the_edge_of_a_pair_takes_the_ruled_spelling() {
         }
     }
 }
+
+#[test]
+fn caret_label_behind_a_definition_like_strong_is_kept() {
+    let html = "<p><strong>[a]: x</strong> ^[a]<a href=\"u\">^</a>[a](u)</p>";
+    let imported = api::import_document(html, &ImportOptions::default()).unwrap();
+    assert_eq!(imported.source, "*\\[a]: x* ^\\[a][\\^](u)\\[a](u)\n");
+}
