@@ -178,10 +178,10 @@ impl<'t> RescueSeed<'t> {
     ) -> Self {
         let [_, verified, fallback] = parses;
         let lines = parses.into_iter().flat_map(|check| {
-            check
-                .escapes
-                .iter()
-                .filter(|(node, at)| check.line_escapes.contains(&(id(*node), *at)))
+            check.escapes.iter().filter(|(node, at)| {
+                let key = (id(*node), *at);
+                check.line_escapes.contains(&key) && !check.own_escapes.contains(&key)
+            })
         });
         let kinds = reported
             .iter()

@@ -67,10 +67,12 @@ impl OmittedTitles {
         cache: GroupReads<'_>,
     ) -> Readback {
         let plus = !crate::block::plus::attached(&text).is_empty();
-        match cache.read(w, text, |w, doc| self.reads_back(w, group, doc)) {
-            true if plus => Readback::PlusForm,
-            true => Readback::Equal,
-            false => Readback::Other,
+        if !cache.read(w, text, |w, doc| self.reads_back(w, group, doc)) {
+            Readback::Other
+        } else if plus {
+            Readback::PlusForm
+        } else {
+            Readback::Equal
         }
     }
 

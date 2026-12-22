@@ -270,9 +270,10 @@ impl<'t> StageB<'_, 't, '_> {
             self.w.blank_first = true;
         }
         self.first &= !self.w.blank_first;
+        // C2-W-125 case eight: the seeded closers stay in the fallback too.
+        let case_eight = super::check::seed_text_note_closers(self.w, self.group) > 0;
         let original = SavedGroup::new(self.w, self.group);
         let original_losses = self.w.sp.losses.len();
-        let case_eight = super::check::seed_text_note_closers(self.w, self.group) > 0;
         move_case_eight_openers(self.w, &mut bare, case_eight);
         let choices = self.prepare(&mut bare);
         self.bulk_and_fallback(&bare, &choices, original, original_losses);
