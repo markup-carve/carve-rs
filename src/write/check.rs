@@ -269,7 +269,14 @@ pub(super) enum ParsedInlines {
 }
 
 impl ParsedInlines {
-    pub(super) fn of(nodes: Arr<'_>) -> Self {
+    pub(super) fn of(nodes: Arr<'_>, spans: Option<&[ParsedSpan]>) -> Self {
+        if let Some(spans) = spans {
+            return match spans {
+                [] => Self::TextOnly,
+                _ if spans.iter().all(|span| span.is_break) => Self::TextAndBreaks,
+                _ => Self::Other,
+            };
+        }
         if nodes.iter().all(|node| kind(node) == NodeKind::Text) {
             Self::TextOnly
         } else if nodes
@@ -300,16 +307,27 @@ pub(super) struct ParsedSpan {
 }
 
 impl ParsedSpan {
+    fn lines(node: V<'_>) -> Option<(i64, i64)> {
+        if let V::Node(n) = node {
+            let pos = n.pos()?;
+            return Some((i64::from(pos.start_line), i64::from(pos.end_line)));
+        }
+        Some((pos_field(node, "startLine")?, pos_field(node, "endLine")?))
+    }
+
     /// The spans of the non-text nodes of `nodes`, or None where one has no position.
     pub(super) fn of(nodes: Arr<'_>) -> Option<Vec<Self>> {
-        let base = nodes.get(0).and_then(|n| pos_field(n, "startLine"))?;
+        let first = nodes.get(0)?;
+        let base = match first {
+            V::Node(n) => i64::from(n.pos()?.start_line),
+            _ => pos_field(first, "startLine")?,
+        };
         let mut spans = Vec::new();
         for n in nodes.iter().filter(|n| kind(*n) != NodeKind::Text) {
-            let start = pos_field(n, "startLine")? - base;
-            let end = pos_field(n, "endLine")? - base;
+            let (start, end) = Self::lines(n)?;
             spans.push(Self {
-                start,
-                end,
+                start: start - base,
+                end: end - base,
                 is_break: is_break(Some(n)),
             });
         }

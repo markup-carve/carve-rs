@@ -348,7 +348,7 @@ pub(super) fn compare_inlines<'t>(
     let outer_parsed = c.inline_context.parsed;
     let outer_text_note_in_list = c.inline_context.text_note_in_list;
     let outer_lines = std::mem::replace(&mut c.parsed_lines, ParsedSpan::of(as_));
-    c.inline_context.parsed = ParsedInlines::of(as_);
+    c.inline_context.parsed = ParsedInlines::of(as_, c.parsed_lines.as_deref());
     c.inline_context.text_note_in_list = written.iter().any(|node| {
         (kind(*node) == NodeKind::Text && text(*node).contains(grammar::INLINE_NOTE))
             || (matches!(kind(*node), NodeKind::Link | NodeKind::Span)
@@ -356,7 +356,7 @@ pub(super) fn compare_inlines<'t>(
                     kind(first) == NodeKind::Text && text(first).starts_with(ch::CARET)
                 }))
     });
-    if !written.iter().any(|&n| has_no_spelling(w, n)) {
+    if w.sp.lost.is_empty() || !written.iter().any(|&n| has_no_spelling(w, n)) {
         let start = c.escapes.len();
         compare_written(w, c, written, as_, owner);
         if c.procedure == super::RepairProcedure::StageB && c.escapes.len() > start {
