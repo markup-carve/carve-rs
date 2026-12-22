@@ -1,0 +1,139 @@
+//! C2-W-125 case six: signs of smart punctuation that the text behind them joins.
+
+use super::super::node::{N, dash_width, has, id, text};
+use super::super::state::Writer;
+use super::{Check, is_escaped, text_at};
+use crate::ast::{Node, NodeKind};
+use crate::write::node::kind;
+use crate::write::smart::source;
+
+/// More characters behind a sign cannot change how the sign reads.
+const TAIL_MAX: usize = 5;
+
+/// One hyphen run of an inline list, or one other sign.
+#[derive(Clone, Copy)]
+pub(in crate::write) struct SignRun {
+    list: (usize, usize),
+    first: usize,
+    last: usize,
+    /// The reader takes the text behind the run into it, so the run does not form.
+    joins: bool,
+}
+
+/// The last sign of the run of `es[i]` where the text behind that run joins it.
+pub(super) fn joined_run_end(
+    w: &mut Writer<'_>,
+    c: &mut Check<'_>,
+    es: &[N<'_>],
+    i: usize,
+) -> Option<usize> {
+    let run = sign_run(w, c, es, i)?;
+    run.joins.then_some(run.last)
+}
+
+/// Whether the run of `es[i]` already took the backslash of case six. That of an earlier sign also restores the arrow
+/// behind the joined text.
+pub(super) fn settled_run(w: &mut Writer<'_>, c: &mut Check<'_>, es: &[N<'_>], i: usize) -> bool {
+    if let Some(end) = joined_run_end(w, c, es, i) {
+        return text_at(es, end + 1).is_some_and(|next| is_escaped(w, c, next, 0));
+    }
+    if es.get(i).is_none_or(|node| !is_sign(*node)) {
+        return false;
+    }
+    let Some(sign) = i.checked_sub(2) else {
+        return false;
+    };
+    text_at(es, i - 1).is_some_and(|joined| {
+        is_escaped(w, c, joined, 0)
+            && tail_of(text(joined)) == text(joined)
+            && joined_run_end(w, c, es, sign) == Some(sign)
+    })
+}
+
+/// The run of the sign `es[i]`. Each dash of a run asks for it, so the last one read is kept.
+fn sign_run(w: &mut Writer<'_>, c: &mut Check<'_>, es: &[N<'_>], i: usize) -> Option<SignRun> {
+    if !is_sign(*es.get(i)?) {
+        return None;
+    }
+    let list = (es.as_ptr() as usize, es.first().map_or(0, |n| id(*n)));
+    if let Some(known) = c.sign_run
+        && known.list == list
+        && (known.first..=known.last).contains(&i)
+    {
+        return Some(known);
+    }
+    let dash = |at: usize| es.get(at).copied().and_then(dash_width).is_some();
+    let (mut first, mut last) = (i, i);
+    if dash(i) {
+        while first > 0 && dash(first - 1) {
+            first -= 1;
+        }
+        while dash(last + 1) {
+            last += 1;
+        }
+    }
+    let tail = tail_behind(es, last + 1);
+    let signs: String = es
+        .get(first..=last)
+        .unwrap_or_default()
+        .iter()
+        .map(|n| source(*n))
+        .collect();
+    let run = SignRun {
+        list,
+        first,
+        last,
+        joins: !tail.is_empty() && tail_joins(w, &signs, &tail),
+    };
+    c.sign_run = Some(run);
+    Some(run)
+}
+
+fn is_sign(node: N<'_>) -> bool {
+    kind(node) == NodeKind::SmartPunctuation && !has(node, "attrs")
+}
+
+fn tail_of(value: &str) -> &str {
+    let len = value
+        .bytes()
+        .take(TAIL_MAX)
+        .take_while(|b| b"<>=!+-".contains(b))
+        .count();
+    value.get(..len).unwrap_or_default()
+}
+
+/// The characters behind a sign that can change how it reads, across the hyphen run behind the first of them.
+fn tail_behind(es: &[N<'_>], from: usize) -> String {
+    let value = text_at(es, from).map_or("", text);
+    let mut tail = tail_of(value).to_string();
+    if tail.is_empty() || tail.len() < value.len() {
+        return tail;
+    }
+    let mut rest = es.get(from + 1..).unwrap_or_default();
+    while let [dash, behind @ ..] = rest
+        && dash_width(*dash).is_some()
+    {
+        tail.push_str(source(*dash));
+        rest = behind;
+    }
+    if let Some(&next) = rest.first() {
+        tail.push_str(tail_of(match kind(next) {
+            NodeKind::Text => text(next),
+            NodeKind::SmartPunctuation => source(next),
+            _ => "",
+        }));
+    }
+    tail
+}
+
+fn tail_joins(w: &mut Writer<'_>, signs: &str, tail: &str) -> bool {
+    let spelled = format!("{signs}{tail}");
+    w.work_chars = w.work_chars.saturating_add(spelled.len());
+    let arena = crate::Arena::for_input(&spelled);
+    let nodes = crate::inline::parse_bare(&spelled, &arena);
+    let Some(Node::Text(start)) = nodes.first() else {
+        return false;
+    };
+    // C2-W-088: a sign behind the plus or behind the whole source is reported and escaped as such.
+    nodes.len() == 1 || (start.value != "+" && start.value != signs)
+}

@@ -23,7 +23,7 @@ use crate::options::{HeadingIds, RenderOptions};
 
 use order::{Order, Visit, addr, caption_of, mark_of};
 use plain::Symbols;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use unicode_normalization::UnicodeNormalization as _;
 
 /// C2-B-190, C2-I-118: the separate caps can occur on one path, and node
@@ -689,23 +689,7 @@ impl<'a> Index<'a, '_> {
 
 /// C2-I-084: read a reference key as inline content without resolving references.
 pub(crate) fn heading_key_plain(key: &str, arena: &Arena) -> String {
-    let src = crate::source::Source::new(key);
-    let links = HashSet::new();
-    let env = crate::inline::InlineEnv {
-        src: &src,
-        arena,
-        link_keys: &links,
-        abbreviations: &[],
-        kind: crate::inline::ContentKind::Paragraph,
-        hard_breaks: false,
-    };
-    let pieces = [crate::inline::Piece {
-        start: 0,
-        end: key.len(),
-        join: crate::inline::Join::Line,
-    }];
-    let nodes = crate::inline::parse(&env, &pieces, &mut crate::inline::Scratch::default());
-    heading_label(nodes)
+    heading_label(crate::inline::parse_bare(arena.str(key), arena))
 }
 
 /// Fold a heading and a reference key by the same C2-I-084 rules.

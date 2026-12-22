@@ -498,6 +498,25 @@ pub fn parse<'a>(
     parse_env(&env, pieces, s)
 }
 
+/// Parses `text` alone as paragraph content, with no definition in scope.
+pub(crate) fn parse_bare<'a>(text: &'a str, arena: &'a crate::Arena) -> &'a mut [Node<'a>] {
+    let src = crate::source::Source::new(text);
+    let env = InlineEnv {
+        src: &src,
+        arena,
+        link_keys: &std::collections::HashSet::new(),
+        abbreviations: &[],
+        kind: ContentKind::Paragraph,
+        hard_breaks: false,
+    };
+    let pieces = [Piece {
+        start: 0,
+        end: text.len(),
+        join: Join::Line,
+    }];
+    parse(&env, &pieces, &mut Scratch::default())
+}
+
 /// [`parse`] of an [`Env`].
 pub(crate) fn parse_env<'a>(
     env: &Env<'_, 'a>,

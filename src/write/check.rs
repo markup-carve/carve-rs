@@ -32,6 +32,7 @@ mod probe_chain;
 mod respell;
 mod resume;
 mod resync;
+mod sign_runs;
 #[path = "check_stage_b.rs"]
 mod stage_b_table;
 mod unheld;
@@ -257,6 +258,8 @@ pub struct Check<'t> {
     pub bare_rows: HashSet<(usize, usize)>,
     /// Text already scanned for note openers in this comparison: backing slice, end, and retraction count.
     pub(super) note_scan: Option<(usize, usize, usize)>,
+    /// The run of smart punctuation read last.
+    pub(super) sign_run: Option<sign_runs::SignRun>,
 }
 
 /// What the parse of the inlines under comparison holds.
@@ -466,9 +469,16 @@ impl<'t> Check<'t> {
         if self.procedure == RepairProcedure::StageB && has(node, "name") && has(node, "children") {
             return false;
         }
-        (text_at(es, i + 1).is_some_and(|next| text(next).starts_with(ch::RBRACKET))
-            && escape_text_note(w, self, es.get(..i).unwrap_or(&[])))
-            || (kind(node) != NodeKind::Span && escape_after(w, self, es, i))
+        let next = text_at(es, i + 1).map_or("", text);
+        if next.starts_with(ch::RBRACKET) && escape_text_note(w, self, es.get(..i).unwrap_or(&[])) {
+            return true;
+        }
+        // Behind the label of a reference only an attribute block still belongs to it.
+        let closed = kind(node) == NodeKind::Link
+            && matches!(s(node, "refForm"), Some("collapsed" | "full"));
+        kind(node) != NodeKind::Span
+            && (!closed || next.starts_with(ch::LBRACE))
+            && escape_after(w, self, es, i)
     }
 
     /// Whether `escapes` holds an escape in the node `node`.
