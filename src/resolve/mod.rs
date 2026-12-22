@@ -7,6 +7,7 @@
 
 pub mod files;
 pub(crate) mod fragment;
+pub(crate) mod inactive;
 pub mod order;
 pub mod plain;
 pub mod slug;

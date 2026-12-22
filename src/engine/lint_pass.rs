@@ -125,6 +125,9 @@ pub(crate) fn with_lint_tree_keeping<R>(
             if same && let Some(keep) = keep.as_mut() {
                 keep.store(input, &mut doc, files.as_ref(), &diagnostics, claims);
             }
+            if original.is_some() && files.is_none() {
+                resolve::inactive::resolve_inactive(&mut doc, tree_opts, &arena);
+            }
             match files {
                 None => f(Some(view::V::Doc(arena.alloc(doc))), &arena, original),
                 Some(_) => f(Some(view::V::Json(arena.json(stamped_value(&doc)))), &arena, original),
