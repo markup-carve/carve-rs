@@ -207,7 +207,7 @@ fn is_claimed_again(w: &Writer<'_>, node: V<'_>, core: V<'_>) -> bool {
     let core = core.to_value();
     core.as_object()
         .and_then(|core| crate::api::standard::inline_node(core, source, name, &w.scope()))
-        .is_some_and(|claim| trees_equal(node, &Value::Object(claim)))
+        .is_some_and(|claim| trees_equal(node, V::Json(&claim.into())))
 }
 
 fn same_core_node(core: &Value, actual: V<'_>, name: &str) -> bool {

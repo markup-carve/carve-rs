@@ -35,39 +35,33 @@ pub(crate) fn write_value_with(
     settings: &Settings,
     facts: JsonFacts,
 ) -> (String, Vec<Entry>) {
-    if facts.unhosted_fields {
-        let unhosted = Unhosted::of(V::Json(doc), &settings.extensions);
-        let mut spelled = doc.clone();
-        unhosted.strip_value(&mut spelled);
-        let (source, entries) = write_value_with(&spelled, settings, JsonFacts::of(&spelled));
-        return (source, unhosted.with_losses(V::Json(doc), entries));
-    }
     let pool = Pool::new();
-    if !facts.attribute_lines && !facts.adjacent_plain_text {
+    if !facts.unhosted_fields && !facts.attribute_lines && !facts.adjacent_plain_text {
         return write_trimmed(V::Json(doc), &pool, settings, None, Some(&facts));
     }
     let mut normalized = doc.clone();
+    if facts.unhosted_fields {
+        let unhosted = Unhosted::of(V::Json(doc), &settings.extensions);
+        unhosted.for_each_removal(|path, fields| {
+            let node = normalized.pointer_mut(path);
+            if let Some(node) = node.and_then(|node| node.as_object_mut()) {
+                for field in fields {
+                    node.remove(*field);
+                }
+            }
+        });
+        let mut facts = JsonFacts::of(&normalized);
+        facts.unhosted_fields = false;
+        let (source, entries) = write_value_with(&normalized, settings, facts);
+        return (source, unhosted.with_losses(V::Json(doc), entries));
+    }
     let mut losses = Vec::new();
     let mut kept = std::collections::HashMap::new();
     let mut offsets = std::collections::HashMap::new();
     coalesce_plain_text(&mut normalized, "", &mut kept, &mut offsets);
     let coalesced = Coalesced { kept, offsets };
     replace_attribute_lines(&mut normalized, "", &mut losses);
-    let mut moved = settings.clone();
-    moved.text_at = true;
-    if let Some(layout) = &mut moved.layout {
-        for entry in layout {
-            entry.path = coalesced.forward(&entry.path);
-            if let Some(wraps) = &mut entry.facts.wraps {
-                for wrap in wraps {
-                    wrap.offset = wrap
-                        .offset
-                        .saturating_add(coalesced.offsets.get(&wrap.path).copied().unwrap_or(0));
-                    wrap.path = coalesced.forward(&wrap.path);
-                }
-            }
-        }
-    }
+    let moved = moved_settings(settings, &coalesced);
     let (result, trimmed) = write_with_trim_map(V::Json(&normalized), &pool, &moved, None, None);
     let source = result.source;
     let mut written_losses = result.entries;
@@ -91,6 +85,26 @@ pub(crate) fn write_value_with(
     }
     written_losses.extend(losses);
     (source, in_document_order(V::Json(doc), written_losses))
+}
+
+/// `settings` with the layout at the paths of the coalesced tree.
+fn moved_settings(settings: &Settings, coalesced: &Coalesced) -> Settings {
+    let mut moved = settings.clone();
+    moved.text_at = true;
+    if let Some(layout) = &mut moved.layout {
+        for entry in layout {
+            entry.path = coalesced.forward(&entry.path);
+            if let Some(wraps) = &mut entry.facts.wraps {
+                for wrap in wraps {
+                    wrap.offset = wrap
+                        .offset
+                        .saturating_add(coalesced.offsets.get(&wrap.path).copied().unwrap_or(0));
+                    wrap.path = coalesced.forward(&wrap.path);
+                }
+            }
+        }
+    }
+    moved
 }
 
 /// [`write_value_with`] of the importer's tree, read in place. A tree that one of the rewrites

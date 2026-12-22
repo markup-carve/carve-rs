@@ -1,13 +1,18 @@
 //! Mutable normalization of an owned AST before the Carve writer reads it.
 
 use super::super::{Coalesced, Entry, JsonFacts, Value, facts, loss_entry, table, trim::PathMap};
-use crate::ast::owned::{Attrs, Children, Document, ExtensionPayload, ExtensionSlots, Node};
+use crate::ast::owned::{
+    Attrs, Children, CitationLocator, Document, ExtensionPayload, ExtensionSlots, Node,
+};
 use crate::view::V;
 use std::collections::HashMap;
 
 trait Visit {
     fn attrs(&mut self, attrs: Option<&mut Attrs>, path: &str);
     fn json(&mut self, value: &mut Value, path: &str, owner: &str);
+    fn locator(&mut self, value: &mut CitationLocator, path: &str) {
+        crate::ast::owned::with_typed_json_mut(value, |json| self.json(json, path, "citation"));
+    }
     fn list(&mut self, nodes: &mut Children, path: &str);
     fn one(&mut self, node: &mut Node, path: &str) {
         self.node(node, path);
@@ -26,6 +31,10 @@ impl Visit for NodeWalk<'_> {
     fn attrs(&mut self, _: Option<&mut Attrs>, _: &str) {}
 
     fn json(&mut self, _: &mut Value, _: &str, _: &str) {}
+
+    fn locator(&mut self, value: &mut CitationLocator, path: &str) {
+        self.list(&mut value.children, &format!("{path}/children"));
+    }
 
     fn list(&mut self, nodes: &mut Children, path: &str) {
         for (index, node) in nodes.iter_mut().enumerate() {
@@ -334,7 +343,7 @@ fn visit_opaque_fields<V: Visit + ?Sized>(node: &mut Node, path: &str, visitor: 
         }
         Node::Citation(n) => {
             if let Some(value) = n.locator.as_mut() {
-                crate::ast::owned::with_typed_json_mut(value, |json| visit("locator", Some(json)));
+                visitor.locator(value, &format!("{path}/locator"));
             }
         }
         Node::Include(n) => {

@@ -143,3 +143,26 @@ fn the_caption_of_a_claimed_fence_loses_its_fields() -> Result<(), Failure> {
     assert_eq!(write(&tree, &["carve.fencedRender.mermaid"])?, expected);
     Ok(())
 }
+
+#[test]
+fn a_text_that_the_writer_does_not_spell_ends_the_write() -> Result<(), Failure> {
+    let text = json!([{"type": "text", "value": "4", "lang": "de"}]);
+    let citation = json!([{"type": "citation_group", "raw": "[@doe, p. 4]", "children": [
+        {"type": "citation", "key": "doe", "namespace": "citation",
+            "locator": {"label": "page", "children": text}}]}]);
+    let losses = [
+        "structure-unspellable /children/0/children/0",
+        "field-unspellable /children/0/children/0/children/0/locator/children/0/lang",
+    ];
+    assert_eq!(
+        write(&paragraph(citation), &[])?,
+        (
+            "[@doe, p. 4]\n".to_string(),
+            losses.map(String::from).to_vec()
+        )
+    );
+    let mut titled = paragraph(json!([{"type": "text", "value": "a"}]));
+    titled["metadata"] = json!({"title": text});
+    assert_eq!(write(&titled, &[])?.0, "a\n");
+    Ok(())
+}

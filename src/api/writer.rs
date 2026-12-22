@@ -353,7 +353,7 @@ impl CarveWriter {
                 diagnostics,
             });
         }
-        let arena = crate::Arena::new();
+        let (arena, pool) = (crate::Arena::new(), crate::write::Pool::new());
         let document = tree.document().in_arena(&arena);
         let view = crate::view::V::Doc(&document);
         if let Some(layout) = &opts.layout {
@@ -362,30 +362,42 @@ impl CarveWriter {
         let facts = crate::write::JsonFacts::of_view(view);
         if facts.unhosted_fields {
             let unhosted = crate::write::unhosted_fields::Unhosted::of(view, &settings.extensions);
+            let original = view;
             let mut spelled = tree.clone_for_write_repair();
             spelled
                 .document
                 .with_mut(|document| unhosted.strip(document));
-            let mut result = Self::write_base(&spelled, opts)?;
-            result.diagnostics = unhosted.with_losses(view, result.diagnostics);
+            let document = spelled.document().in_arena(&arena);
+            let view = crate::view::V::Doc(&document);
+            let facts = crate::write::JsonFacts::of_view(view);
+            let mut result = Self::write_spelled(&spelled, (view, &pool), &settings, facts);
+            result.diagnostics = unhosted.with_losses(original, result.diagnostics);
             return Ok(result);
         }
+        Ok(Self::write_spelled(tree, (view, &pool), &settings, facts))
+    }
+
+    /// The write of `tree`, whose view is `view` and which holds no field that has no spelling.
+    fn write_spelled<'t>(
+        tree: &Tree,
+        (view, pool): (crate::view::V<'t>, &'t crate::write::Pool),
+        settings: &crate::write::Settings,
+        facts: crate::write::JsonFacts,
+    ) -> WriterResult {
         if !facts.needs_normalizing() {
-            let pool = crate::write::Pool::new();
-            let (output, diagnostics) =
-                crate::write::write_owned_view(view, &pool, &settings, facts);
-            return Ok(WriterResult {
+            let (output, diagnostics) = crate::write::write_owned_view(view, pool, settings, facts);
+            return WriterResult {
                 suppressed_diagnostics: 0,
                 output,
                 diagnostics,
-            });
+            };
         }
-        let (output, diagnostics) = crate::write::write_owned_normalized(tree, &settings, &facts);
-        Ok(WriterResult {
+        let (output, diagnostics) = crate::write::write_owned_normalized(tree, settings, &facts);
+        WriterResult {
             suppressed_diagnostics: 0,
             output,
             diagnostics,
-        })
+        }
     }
 }
 

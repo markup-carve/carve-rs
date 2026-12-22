@@ -1,7 +1,6 @@
 //! C2-I-036, C2-W-117: `attrs`, `lang` and `dir` of a text or a non-breaking space have no spelling. They are taken
 //! out of the tree before the write and reported at their own paths after it.
 
-use super::Value;
 use super::blocks::claimed_fence;
 use super::located::{in_document_order, loss_entry};
 use super::node::{caption, for_each_slot, id, kind, list, s, span, ty};
@@ -76,15 +75,8 @@ impl Unhosted {
         });
     }
 
-    /// [`Unhosted::strip`] of the JSON form.
-    pub(super) fn strip_value(&self, doc: &mut Value) {
-        let mut remove = |path: &str, fields: &[&str]| {
-            if let Some(node) = doc.pointer_mut(path).and_then(Value::as_object_mut) {
-                for field in fields {
-                    node.remove(*field);
-                }
-            }
-        };
+    /// [`Unhosted::strip`] of the JSON form: calls `remove` with the path of each node and its fields to take out.
+    pub(super) fn for_each_removal(&self, mut remove: impl FnMut(&str, &[&str])) {
         for path in &self.texts {
             remove(path, &FIELDS);
         }
