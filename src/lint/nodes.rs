@@ -584,7 +584,8 @@ fn starts_reference_label(
     last_closer: Option<usize>,
 ) -> bool {
     !note
-        && ((at > 0 && last_closer == Some(at - 1))
+        // C2-I-078: a label starts with neither `@` nor `^`.
+        && ((at > 0 && last_closer == Some(at - 1) && !matches!(bytes.get(at + 1), Some(b'@' | b'^')))
             || (!in_note && bytes.get(at + 1) == Some(&b'^') && !opens_image(bytes, at)))
 }
 

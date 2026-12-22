@@ -103,6 +103,7 @@ fn a_caret_in_image_content_opens_no_footnote_label() {
         "![^a][k %% b]",
         "!![^a][ %%]",
         "![^[a]][k %%]",
+        "![^a][@bob][k %% b]",
     ] {
         assert!(
             findings(source, &[])
@@ -115,6 +116,8 @@ fn a_caret_in_image_content_opens_no_footnote_label() {
     for source in [
         "![^a %% b]",
         "[^a][ %%]",
+        "![^a][@bob %% b]",
+        "x ^[y ![^a][^b %% c] z",
         "\\![^a][ %%]",
         "![a [^b][ %%]",
         "![^a][k][ %%]",
