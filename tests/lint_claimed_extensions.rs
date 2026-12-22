@@ -361,3 +361,39 @@ fn lint_flattened_runs_by_their_plain_text_and_physical_offsets() {
         assert_eq!(output.matches(code).count(), 1, "{source} {output}");
     }
 }
+
+#[test]
+fn keep_escaped_offsets_and_omit_nontext_from_flattened_runs() {
+    for (source, ext, expected) in [
+        (
+            r":wiki[P|a\\!b{x}]",
+            "wiki",
+            Some(("unattached-inline-attribute", 12)),
+        ),
+        (":cite[a{% **hi** %}z]", "cite", None),
+        (":wiki[P|a{% **hi** %}z]", "wiki", None),
+        (":wiki[`P|**strong**`]", "wiki", None),
+        (
+            r":wiki[`P|a\u202eb`]",
+            "wiki",
+            Some(("bidi-control-in-source", 10)),
+        ),
+        (
+            ":wiki[P|:cite[see #123]]",
+            "cite",
+            Some(("platform-issue-reference", 18)),
+        ),
+    ] {
+        let request = r#"{"call":"lint","source":"SOURCE","options":{"extensions":["carve.EXT"],"platforms":["github"]}}"#;
+        let output = carve::api::json::call(&request.replace("SOURCE", source).replace("EXT", ext));
+        if let Some((code, offset)) = expected {
+            assert!(output.contains(code), "{source} {output}");
+            assert!(
+                output.contains(&format!(r#""startOffset":{offset}"#)),
+                "{source} {output}"
+            );
+        } else {
+            assert!(output.contains(r#""diagnostics":[]"#), "{source} {output}");
+        }
+    }
+}

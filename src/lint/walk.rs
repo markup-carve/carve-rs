@@ -106,7 +106,7 @@ enum Mode {
 struct Visit<'t, 'a, 's> {
     arena: &'a Arena,
     source: &'s str,
-    labels: Option<wiki::Labels<'t>>,
+    labels: Option<wiki::Labels<'t, 's>>,
     walk: Walk<'t, 'a>,
     pending: Vec<Entry<'t, 'a>>,
     /// Per `children` list: the item index and range of the item recorded last. Items are met last
@@ -146,12 +146,12 @@ impl<'t: 'a, 'a> Walk<'t, 'a> {
         Self::run(tree, arena, source, Mode::Writer, None)
     }
 
-    fn run(
+    fn run<'s>(
         tree: V<'t>,
         arena: &'a Arena,
-        source: &str,
+        source: &'s str,
         mode: Mode,
-        labels: Option<wiki::Labels<'t>>,
+        labels: Option<wiki::Labels<'t, 's>>,
     ) -> Self {
         let mut visit = Visit {
             arena,
@@ -178,7 +178,7 @@ impl<'t: 'a, 'a> Walk<'t, 'a> {
 }
 
 impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
-    fn display_runs(&self, entry: &Entry<'t, 'a>) -> Option<&[&'t crate::ast::Node<'t>]> {
+    fn display_runs(&self, entry: &Entry<'t, 'a>) -> Option<Vec<wiki::Run<'t>>> {
         let labels = self.labels.as_ref()?;
         let holder = self.walk.holders.get(entry.place.holder? as usize)?;
         let V::Node(crate::ast::Node::InlineExtension(ext)) =
@@ -191,26 +191,21 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
         {
             return None;
         }
-        labels.get(ext.pos?.start_offset)
+        labels.get(ext.pos?.start_offset, ext.name == "carve.wiki")
     }
 
     fn array(&mut self, entry: &Entry<'t, 'a>, items: crate::view::Arr<'t>) {
         if let Some(runs) = self.display_runs(entry) {
             let path = Some(PathNode::child(self.arena, entry.path, Segment::Index(0)));
-            let published: Vec<_> = runs
-                .iter()
-                .enumerate()
-                .map(|(index, node)| Entry {
-                    value: V::Node(node),
-                    path,
-                    rules: entry.rules,
-                    place: Place {
-                        index: u32::try_from(index).ok(),
-                        ..entry.place
-                    },
-                })
-                .collect();
-            self.pending.extend(published);
+            self.pending.extend(runs.into_iter().map(|run| Entry {
+                value: V::Node(run.node),
+                path,
+                rules: entry.rules,
+                place: Place {
+                    index: Some(run.index),
+                    ..entry.place
+                },
+            }));
             return;
         }
         let list = entry.place.children.then(|| {
