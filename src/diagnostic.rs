@@ -86,11 +86,11 @@ impl Diagnostic {
                         m.3.get(n).or(m.3.first()).copied().unwrap_or(code),
                     )
                 });
-        // C2-T-049's bounded fix message is ahead of this engine's pinned data snapshot.
-        let template = if code == "fence-title-syntax" && n == 7 {
-            "These line options are not part of the code fence. Run lint --fix to move them to a preceding attribute line as .line-numbers, data-highlight and data-line-start where applicable; existing attribute keys win."
-        } else {
-            template
+        // These messages (C2-T-049, C2-B-256) are ahead of this engine's pinned data snapshot.
+        let template = match (code, n) {
+            ("fence-title-syntax", 7) => "These line options are not part of the code fence. Run lint --fix to move them to a preceding attribute line as .line-numbers, data-highlight and data-line-start where applicable; existing attribute keys win.",
+            ("unclosed-comment-fence", 1) => "The ${opener} comment fence opened here has no closing fence; a continuation marker on line ${line} ends it. Add a closing ${opener} where the comment should stop.",
+            _ => template,
         };
         Self {
             code,

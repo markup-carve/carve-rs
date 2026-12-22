@@ -53,6 +53,8 @@ pub struct Source<'a> {
     marks: Vec<(usize, usize)>,
     /// The line of the last lookup: positions are mostly asked in order.
     line_hint: AtomicUsize,
+    /// The lines of the file above this text, when it is a selection of an included file.
+    lines_before: usize,
 }
 
 const MARK: usize = 256;
@@ -162,7 +164,19 @@ impl<'a> Source<'a> {
             replacements,
             marks,
             line_hint: AtomicUsize::new(0),
+            lines_before: 0,
         }
+    }
+
+    /// The same text as a selection that stands below `lines_before` lines of its file.
+    pub(crate) fn below(mut self, lines_before: usize) -> Self {
+        self.lines_before = lines_before;
+        self
+    }
+
+    /// The 1-based line of a byte offset in the whole file, for the text of a message.
+    pub(crate) fn file_line(&self, at: usize) -> usize {
+        self.lines_before + self.line_of(at) + 1
     }
 
     /// The normalized text.

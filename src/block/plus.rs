@@ -1,4 +1,4 @@
-//! Attaching a block with `+` (C2-B-240 to C2-B-253).
+//! Attaching a block with `+` (C2-B-240 to C2-B-253, C2-B-256).
 //!
 //! A region line is read as if the host's continuation prefix stood in front
 //! of it: the walk starts with every container up to the host matched and the
@@ -59,6 +59,15 @@ pub(super) struct Region {
     form: usize,
     first_line: usize,
     last_line: usize,
+    /// The closing run of the body the plus ended (C2-B-256).
+    closer: Option<Run>,
+}
+
+/// A fence run: its character and length.
+#[derive(Debug, Clone, Copy)]
+struct Run {
+    ch: char,
+    len: usize,
 }
 
 /// A marker-line plus that took effect: the next line continues the marker line (C2-B-252).
@@ -188,6 +197,10 @@ impl<'a> Parser<'a> {
         self.line_end = e;
         self.prev_blank = true;
         self.def_tail = None;
+        let closer = self.ended_body(host);
+        if closer.is_some() {
+            self.close_leaf_at_plus();
+        }
         let walk = self.virtual_walk(Cursor::new("", s), host, true);
         self.blank_line(&walk, s, s);
         self.region = Some(Region {
@@ -196,8 +209,28 @@ impl<'a> Parser<'a> {
             form: self.attached(s),
             first_line: self.line_no,
             last_line: self.line_no,
+            closer,
         });
         true
+    }
+
+    /// C2-B-256: the closing run of the open fence or comment block that stands left of the
+    /// content column of its item, which the plus ends.
+    fn ended_body(&self, host: usize) -> Option<Run> {
+        let Kind::Item { content_col, .. } = self.stack.get(host)?.kind else {
+            return None;
+        };
+        let (ch, len, indent) = match self.leaf.as_ref()?.leaf {
+            Leaf::Code { len, indent, .. } => ('`', len, indent),
+            Leaf::CommentBlock { len, indent, .. } => ('%', len, indent),
+            _ => return None,
+        };
+        (indent < content_col).then_some(Run { ch, len })
+    }
+
+    /// C2-B-252: a blank line of a region holds nothing behind the host prefix.
+    pub(super) fn blank_region_line(&self, s: usize, e: usize) -> bool {
+        self.in_region() && crate::chars::is_blank_line(self.src.slice(s, e))
     }
 
     fn refuse(&mut self, plus: usize, why: Refusal) {
@@ -237,6 +270,12 @@ impl<'a> Parser<'a> {
             &pluses,
             after,
         );
+        if let (Some(run), Outcome::Attached { text, .. }) = (r.closer, &mut form.outcome) {
+            let (_, e) = self.src.line_range(r.first_line);
+            let terminator = self.src.slice(e, self.src.line_end_with_break(r.first_line));
+            let fence: String = std::iter::repeat_n(run.ch, run.len).collect();
+            text.insert_str(0, &format!("{prefix}{fence}{terminator}"));
+        }
     }
 
     /// The host's continuation prefix (C2-B-251).
@@ -323,6 +362,7 @@ impl<'a> Parser<'a> {
             form: m.form,
             first_line: self.line_no - 1,
             last_line: self.line_no,
+            closer: None,
         });
         self.blank_run = 0;
         self.open_line_after_marker(c, m.qbase, e);
