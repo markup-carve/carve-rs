@@ -628,23 +628,32 @@ impl<'a> Scanner<'_, '_, 'a> {
         false
     }
 
+    /// The `%}` that closes the braced comment at `i`.
+    fn comment_closer(&mut self, i: usize) -> Option<usize> {
+        let t = self.t;
+        let last = (*self.last_pct.get_or_insert_with(|| t.rfind("%}")))?;
+        if last < i + 2 {
+            return None;
+        }
+        let limit = self.atom_limit(i);
+        let k = t.get(i + 2..limit)?.find("%}")?;
+        Some(k + i + 2)
+    }
+
+    /// The offset behind the braced comments that start at `i` (C2-I-026).
+    fn past_comments(&mut self, mut i: usize) -> usize {
+        while self.t.get(i..).is_some_and(|s| s.starts_with("{%"))
+            && !self.char_at(i + 2).is_some_and(is_joining)
+            && let Some(k) = self.comment_closer(i)
+        {
+            i = k + 2;
+        }
+        i
+    }
+
     fn braced_comment(&mut self) -> bool {
         let i = self.i;
-        let t = self.t;
-        let limit = self.atom_limit(i);
-        if self
-            .last_pct
-            .get_or_insert_with(|| t.rfind("%}"))
-            .is_none_or(|l| l < i + 2)
-        {
-            return false;
-        }
-        let Some(k) = self
-            .t
-            .get(i + 2..limit)
-            .and_then(|s| s.find("%}"))
-            .map(|k| k + i + 2)
-        else {
+        let Some(k) = self.comment_closer(i) else {
             return false;
         };
         let raw = self.t.get(i + 2..k).unwrap_or("");
@@ -1363,7 +1372,8 @@ impl<'a> Scanner<'_, '_, 'a> {
             }
             return true;
         }
-        if self.char_at(i + 1).is_some_and(is_joining) {
+        let next = self.past_comments(i + 1);
+        if self.char_at(next).is_some_and(is_joining) {
             return false;
         }
         let mark = char::from(c);
@@ -1539,21 +1549,14 @@ impl<'a> Scanner<'_, '_, 'a> {
     }
 
     /// C2-I-026: a comment to the right has not entered `comments` yet.
-    fn depth_after(&self, mut i: usize) -> Option<char> {
-        loop {
-            if let Some(body) = self.t.get(i..)?.strip_prefix("{%")
-                && let Some(end) = body.find("%}")
-            {
-                i += end + 4;
-                continue;
-            }
-            return super::delim::Ctx {
-                t: self.t,
-                comments: &self.comments,
-                cap: self.env.depth_cap,
-            }
-            .after(i);
+    fn depth_after(&mut self, i: usize) -> Option<char> {
+        let i = self.past_comments(i);
+        super::delim::Ctx {
+            t: self.t,
+            comments: &self.comments,
+            cap: self.env.depth_cap,
         }
+        .after(i)
     }
 }
 
