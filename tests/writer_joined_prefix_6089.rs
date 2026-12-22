@@ -46,9 +46,12 @@ fn a_nested_run_keeps_each_independent_loss() -> Result<(), Error> {
 fn an_independent_direction_field_still_loses_its_spelling() -> Result<(), Error> {
     let nodes = r#"{"type":"text","value":"a","dir":"rtl"},{"type":"small_caps","children":[{"type":"text","value":"c"},{"type":"code","value":"x"}]}"#;
     let (_, paths) = losses(nodes)?;
-    assert_losses(
-        &paths,
-        &["/children/0/children/0", "/children/0/children/1"],
+    let (direction, others) = paths.split_first().expect("the loss of the direction");
+    assert_eq!(direction.code, "field-unspellable");
+    assert_eq!(
+        direction.path.as_deref(),
+        Some("/children/0/children/0/dir")
     );
+    assert_losses(others, &["/children/0/children/1"]);
     Ok(())
 }

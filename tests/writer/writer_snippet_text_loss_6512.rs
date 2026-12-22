@@ -15,31 +15,30 @@ fn write(tree: &Value) -> (String, Vec<String>) {
 }
 
 #[test]
-fn absorbed_language_suffix_is_a_text_value_loss() {
+fn a_language_is_lost_at_its_field() {
     let tree = json!({"astVersion":"3.0","type":"document","children":[
         {"type":"snippet_definition","name":"x","children":[
             {"type":"text","value":"Hello","lang":"de"}]},
         {"type":"snippet_use","name":"x","mode":"block"}
     ]});
     let (source, losses) = write(&tree);
-    assert_eq!(source, "{$x}: Hello{:de}\n\n{{ $x }}\n");
-    assert_eq!(losses, ["field-unspellable /children/0/children/0/value"]);
+    assert_eq!(source, "{$x}: Hello\n\n{{ $x }}\n");
+    assert_eq!(losses, ["field-unspellable /children/0/children/0/lang"]);
 }
 
 #[test]
-fn escaped_text_still_attributes_the_suffix_to_value() {
+fn escaped_text_loses_its_language_at_the_field() {
     for value in [r"Hello\!", r"Hello\ ", r"Hello\`"] {
-        let tree = json!({"astVersion":"3.0","type":"document","children":[
+        let mut tree = json!({"astVersion":"3.0","type":"document","children":[
             {"type":"snippet_definition","name":"x","children":[
                 {"type":"text","value":value,"lang":"de"}]},
             {"type":"snippet_use","name":"x","mode":"block"}
         ]});
-        let (_, losses) = write(&tree);
-        assert_eq!(
-            losses,
-            ["field-unspellable /children/0/children/0/value"],
-            "{value}"
-        );
+        let (source, losses) = write(&tree);
+        tree["children"][0]["children"][0] = json!({"type":"text","value":value});
+        let (plain, mut others) = write(&tree);
+        others.push("field-unspellable /children/0/children/0/lang".to_string());
+        assert_eq!((source, losses), (plain, others), "{value}");
     }
 }
 
@@ -144,7 +143,7 @@ fn snippet_text_field_family_keeps_field_level_losses() {
 }
 
 #[test]
-fn changed_or_empty_text_does_not_claim_a_surviving_field() {
+fn escaped_or_empty_text_loses_its_direction_at_the_field() {
     let partial = json!({"astVersion":"3.0","type":"document","children":[
         {"type":"snippet_definition","name":"x","children":[
             {"type":"emphasis","children":[{"type":"text","value":"/{/[","dir":"rtl"}]}]},
@@ -153,7 +152,7 @@ fn changed_or_empty_text_does_not_claim_a_surviving_field() {
     let (_, losses) = write(&partial);
     assert_eq!(
         losses,
-        ["structure-unspellable /children/0/children/0/children/0"]
+        ["field-unspellable /children/0/children/0/children/0/dir"]
     );
 
     let empty = json!({"astVersion":"3.0","type":"document","children":[
@@ -164,7 +163,7 @@ fn changed_or_empty_text_does_not_claim_a_surviving_field() {
     ]});
     let (source, losses) = write(&empty);
     assert_eq!(source, "{$x}: z\n\n{{ $x }}\n");
-    assert_eq!(losses, ["structure-unspellable /children/0"]);
+    assert_eq!(losses, ["field-unspellable /children/0/children/0/dir"]);
 }
 
 #[test]
@@ -175,12 +174,12 @@ fn sibling_diagnostics_follow_the_repaired_rust_source() {
         (
             "/*/",
             "/",
-            vec!["field-unspellable /children/0/children/1/children/0/value"],
+            vec!["field-unspellable /children/0/children/1/children/0/lang"],
         ),
         (
             "/a|*:/",
             "/_/ :a",
-            vec!["structure-unspellable /children/0/children/1"],
+            vec!["field-unspellable /children/0/children/1/children/0/lang"],
         ),
     ];
     for (before, value, expected) in inputs {
@@ -222,6 +221,9 @@ fn later_changed_sibling_follows_earlier_field_loss() {
     let (_, losses) = write(&tree);
     assert_eq!(
         losses,
-        ["field-unspellable /children/0/children/0/children/0/dir"]
+        [
+            "field-unspellable /children/0/children/0/children/0/dir",
+            "field-unspellable /children/0/children/2/children/0/lang",
+        ]
     );
 }

@@ -360,6 +360,16 @@ impl CarveWriter {
             read_layout(view, layout)?;
         }
         let facts = crate::write::JsonFacts::of_view(view);
+        if facts.unhosted_fields {
+            let unhosted = crate::write::unhosted_fields::Unhosted::of(view, &settings.extensions);
+            let mut spelled = tree.clone_for_write_repair();
+            spelled
+                .document
+                .with_mut(|document| unhosted.strip(document));
+            let mut result = Self::write_base(&spelled, opts)?;
+            result.diagnostics = unhosted.with_losses(view, result.diagnostics);
+            return Ok(result);
+        }
         if !facts.needs_normalizing() {
             let pool = crate::write::Pool::new();
             let (output, diagnostics) =

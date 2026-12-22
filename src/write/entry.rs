@@ -9,6 +9,7 @@ use super::joined_losses::{WrittenLines, append_new_losses, joined_value_losses}
 use super::node::children;
 use super::state::Writer;
 use super::typed::report_nested_empty_captions;
+use super::unhosted_fields::Unhosted;
 use super::{
     Coalesced, JsonFacts, Pool, Settings, captions, coalesce_plain_text, controls, facts, flatten,
     format_tree, has_loss, in_document_order, joined_code_losses, located, loss_entry, markers,
@@ -34,6 +35,13 @@ pub(crate) fn write_value_with(
     settings: &Settings,
     facts: JsonFacts,
 ) -> (String, Vec<Entry>) {
+    if facts.unhosted_fields {
+        let unhosted = Unhosted::of(V::Json(doc), &settings.extensions);
+        let mut spelled = doc.clone();
+        unhosted.strip_value(&mut spelled);
+        let (source, entries) = write_value_with(&spelled, settings, JsonFacts::of(&spelled));
+        return (source, unhosted.with_losses(V::Json(doc), entries));
+    }
     let pool = Pool::new();
     if !facts.attribute_lines && !facts.adjacent_plain_text {
         return write_trimmed(V::Json(doc), &pool, settings, None, Some(&facts));
@@ -95,6 +103,7 @@ pub(crate) fn write_imported(
 ) -> (String, Vec<Entry>) {
     if facts.attribute_lines
         || facts.adjacent_plain_text
+        || facts.unhosted_fields
         || (facts.spaced_text && trim::has_trim_target(doc))
     {
         return write_value_with(&doc.to_json(), settings, facts);

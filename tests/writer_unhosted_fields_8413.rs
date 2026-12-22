@@ -1,0 +1,145 @@
+//! C2-W-117: a text and a non-breaking space lose `attrs`, `lang` and `dir` at the field. C2-X-057: the fallback of a
+//! wiki is one text.
+
+use carve::api::{self, Carve, TreeReadOptions, WriteOptions};
+use serde_json::{Value, json};
+
+type Failure = Box<dyn std::error::Error>;
+
+fn write(document: &Value, extensions: &[&str]) -> Result<(String, Vec<String>), Failure> {
+    write_with(&Carve::new(), document, extensions)
+}
+
+fn write_with(
+    host: &Carve,
+    document: &Value,
+    extensions: &[&str],
+) -> Result<(String, Vec<String>), Failure> {
+    let tree = api::decode_tree(&document.to_string(), &TreeReadOptions::default())?;
+    let mut options = WriteOptions::default();
+    for name in extensions {
+        options.extensions.push(name.parse()?);
+    }
+    let written = host.write_with_diagnostics(&tree, &options)?;
+    let losses = written
+        .diagnostics
+        .iter()
+        .map(|loss| format!("{} {}", loss.code, loss.path.as_deref().unwrap_or("")));
+    Ok((written.source, losses.collect()))
+}
+
+fn document(children: Value) -> Value {
+    json!({"type": "document", "astVersion": "3.0", "children": children})
+}
+
+fn paragraph(children: Value) -> Value {
+    document(json!([{"type": "paragraph", "children": children}]))
+}
+
+/// `(`, a wiki node of the source `:wiki[a|]` with this fallback, `)`.
+fn wiki(fallback: Value) -> Value {
+    let mut tree = paragraph(json!([
+        {"type": "text", "value": "("},
+        {"type": "inline_extension", "name": "carve.wiki", "version": "1", "props": {"target": "a"},
+            "children": [], "fallback": fallback, "source": {"form": "inline", "name": "wiki", "body": "a|"}},
+        {"type": "text", "value": ")"},
+    ]));
+    tree["extensions"] =
+        json!([{"name": "carve.wiki", "version": "1", "required": false, "slots": []}]);
+    tree
+}
+
+#[test]
+fn a_wiki_that_does_not_read_back_writes_its_fallback() -> Result<(), Failure> {
+    let lost = ["structure-unspellable /children/0/children/1"];
+    let wrong = json!([{"type": "text", "value": "b"}]);
+    for (fallback, source, losses) in [
+        (
+            json!([{"type": "text", "value": ""}]),
+            "(:wiki[a|])\n",
+            &[][..],
+        ),
+        (json!([]), "()\n", &lost),
+        (wrong.clone(), "(b)\n", &lost),
+        (
+            json!([{"type": "text", "value": "", "lang": "de"}]),
+            "()\n",
+            &[
+                "structure-unspellable /children/0/children/1",
+                "field-unspellable /children/0/children/1/fallback/0/lang",
+            ],
+        ),
+    ] {
+        let expected = (
+            source.to_string(),
+            losses.iter().map(ToString::to_string).collect(),
+        );
+        assert_eq!(write(&wiki(fallback.clone()), &["carve.wiki"])?, expected);
+        // The matchers of the host count too.
+        for renderer in [false, true] {
+            let mut host = Carve::new();
+            host.enable_standard("carve.wiki".parse()?, renderer)?;
+            assert_eq!(write_with(&host, &wiki(fallback.clone()), &[])?, expected);
+        }
+    }
+    // C2-X-023: a writer without the matcher keeps the source form.
+    assert_eq!(write(&wiki(wrong), &[])?, ("(:wiki[a|])\n".into(), vec![]));
+    Ok(())
+}
+
+#[test]
+fn a_text_loses_its_fields_and_nothing_else() -> Result<(), Failure> {
+    let class = json!({"classes": ["k"]});
+    for (children, source, losses) in [
+        (
+            json!([{"type": "text", "value": "a", "attrs": class, "lang": "de", "dir": "rtl"}, {"type": "code", "value": "x"}]),
+            "a`x`\n",
+            &["0/attrs", "0/lang", "0/dir"][..],
+        ),
+        (
+            json!([{"type": "text", "value": "a", "attrs": class}, {"type": "text", "value": "b", "lang": "de"}]),
+            "ab\n",
+            &["0/attrs", "1/lang"],
+        ),
+        (
+            json!([{"type": "text", "value": "a"}, {"type": "non_breaking_space", "dir": "rtl"}, {"type": "text", "value": "b"}]),
+            "a\\ b\n",
+            &["1/dir"],
+        ),
+        (
+            json!([{"type": "strong", "children": [{"type": "text", "value": "a", "lang": "de"}]}]),
+            "*a*\n",
+            &["0/children/0/lang"],
+        ),
+    ] {
+        let losses = losses
+            .iter()
+            .map(|at| format!("field-unspellable /children/0/children/{at}"));
+        assert_eq!(
+            write(&paragraph(children), &[])?,
+            (source.to_string(), losses.collect())
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_caption_of_a_claimed_fence_loses_its_fields() -> Result<(), Failure> {
+    let mut tree = document(
+        json!([{"type": "block_extension", "name": "carve.fencedRender.mermaid", "version": "1",
+        "children": [], "source": {"form": "fence", "name": "mermaid", "body": "g\n"},
+        "fallback": [{"type": "code_block", "syntax": "mermaid", "value": "g\n", "caption": {"type": "caption",
+            "children": [{"type": "paragraph", "children": [{"type": "text", "value": "c", "lang": "de"}]}]}}]}]),
+    );
+    tree["extensions"] = json!([{"name": "carve.fencedRender.mermaid", "version": "1", "required": false, "slots": []}]);
+    let expected = (
+        "```mermaid\ng\n```\n^ c\n".to_string(),
+        vec![
+            "field-unspellable /children/0/fallback/0/caption/children/0/children/0/lang"
+                .to_string(),
+        ],
+    );
+    assert_eq!(write(&tree, &[])?, expected);
+    assert_eq!(write(&tree, &["carve.fencedRender.mermaid"])?, expected);
+    Ok(())
+}

@@ -982,7 +982,7 @@ fn extension_spelling(w: &Writer<'_>, node: V<'_>) -> Option<String> {
     })
 }
 
-fn claimed_fence(node: V<'_>) -> Option<V<'_>> {
+pub(super) fn claimed_fence(node: V<'_>) -> Option<V<'_>> {
     if kind(node) != NodeKind::BlockExtension {
         return None;
     }

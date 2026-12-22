@@ -1,6 +1,10 @@
 //! A wrapper without source delimiters exposes its content to a surrounding pair.
 
 use carve::api::{Carve, Error, TreeReadOptions, WriteOptions, decode_tree};
+use text_language::check_language;
+
+#[path = "support/text_language.rs"]
+mod text_language;
 
 fn check(nodes: &str, expected: &str, paths: &[&str]) -> Result<(), Error> {
     let source = format!(
@@ -149,29 +153,21 @@ fn a_rejected_extension_source_exposes_its_fallback_to_the_closing_mark() -> Res
 }
 
 #[test]
-fn the_closing_mark_follows_the_language_suffix() -> Result<(), Error> {
-    check(
+fn a_space_before_the_closing_mark_needs_braces() -> Result<(), Error> {
+    let source = check_language(
         r#"{"type":"strong","children":[{"type":"text","value":"x"},{"type":"small_caps","children":[{"type":"text","value":"b ","lang":"fr"}]}]}"#,
-        "*xb {:fr}*\n",
-        &["/children/0/children/0/children/1"],
-    )
+    )?;
+    assert_eq!(source, "{*xb *}\n");
+    Ok(())
 }
 
 #[test]
-fn a_flattened_word_after_a_suffix_requires_a_braced_pair() -> Result<(), Error> {
+fn a_flattened_word_after_a_pair_requires_a_braced_pair() -> Result<(), Error> {
     for (pair, mark) in [("strong", "*"), ("emphasis", "/")] {
-        let wire = format!(
-            r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":[
-                {{"type":"{pair}","children":[{{"type":"text","value":"x ","lang":"fr"}}]}},
-                {{"type":"small_caps","children":[{{"type":"text","value":"y"}}]}}
-            ]}}]}}"#
-        );
-        let tree = decode_tree(&wire, &TreeReadOptions::default())?;
-        let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
-        assert_eq!(result.source, format!("{{{mark}x {{:fr}}{mark}}}y\n"));
-        for entry in &result.diagnostics {
-            assert_ne!(entry.path.as_deref(), Some("/children/0/children/0"));
-        }
+        let source = check_language(&format!(
+            r#"{{"type":"{pair}","children":[{{"type":"text","value":"x ","lang":"fr"}}]}},{{"type":"small_caps","children":[{{"type":"text","value":"y"}}]}}"#
+        ))?;
+        assert_eq!(source, format!("{{{mark}x {mark}}}y\n"));
     }
     Ok(())
 }
@@ -197,57 +193,29 @@ fn empty_pairs_have_no_neighbors_to_check() -> Result<(), Error> {
 
 #[test]
 fn a_wrapped_pair_sees_the_word_outside_its_wrapper() -> Result<(), Error> {
-    let wire = r#"{"type":"document","astVersion":"3.0","children":[
-        {"type":"paragraph","children":[
-            {"type":"small_caps","children":[{"type":"strong","children":[
-                {"type":"text","value":"x ","lang":"fr"}
-            ]}]},{"type":"text","value":"y"}
-        ]}
-    ]}"#;
-    let tree = decode_tree(wire, &TreeReadOptions::default())?;
-    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
-    assert_eq!(result.source, "{*x {:fr}*}y\n");
-    for entry in &result.diagnostics {
-        assert_ne!(
-            entry.path.as_deref(),
-            Some("/children/0/children/0/children/0")
-        );
-    }
+    let source = check_language(
+        r#"{"type":"small_caps","children":[{"type":"strong","children":[{"type":"text","value":"x ","lang":"fr"}]}]},{"type":"text","value":"y"}"#,
+    )?;
+    assert_eq!(source, "{*x *}y\n");
     Ok(())
 }
 
 #[test]
 fn matching_marks_cannot_merge_through_a_wrapper() -> Result<(), Error> {
-    let wire = r#"{"type":"document","astVersion":"3.0","children":[
-        {"type":"paragraph","children":[
-            {"type":"strong","children":[{"type":"text","value":"a"}]},
-            {"type":"small_caps","children":[{"type":"strong","children":[
-                {"type":"text","value":"b ","lang":"fr"}
-            ]}]}
-        ]}
-    ]}"#;
-    let tree = decode_tree(wire, &TreeReadOptions::default())?;
-    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
-    assert_eq!(result.source, "*a*{*b {:fr}*}\n");
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .all(|d| d.path.as_deref() != Some("/children/0/children/0"))
-    );
+    let source = check_language(
+        r#"{"type":"strong","children":[{"type":"text","value":"a"}]},{"type":"small_caps","children":[{"type":"strong","children":[{"type":"text","value":"b ","lang":"fr"}]}]}"#,
+    )?;
+    assert_eq!(source, "*a*{*b *}\n");
     Ok(())
 }
 
 #[test]
 fn raw_marks_beside_their_own_delimiters_require_braces() -> Result<(), Error> {
     for (pair, mark) in [("strong", "*"), ("emphasis", "/")] {
-        check(
-            &format!(
-                r#"{{"type":"{pair}","children":[{{"type":"citation_group","raw":"{mark}x","children":[]}},{{"type":"text","value":"a ","lang":"fr"}}]}}"#
-            ),
-            &format!("{{{mark}{mark}xa {{:fr}}{mark}}}\n"),
-            &["/children/0/children/0/children/0"],
-        )?;
+        let source = check_language(&format!(
+            r#"{{"type":"{pair}","children":[{{"type":"citation_group","raw":"{mark}x","children":[]}},{{"type":"text","value":"a ","lang":"fr"}}]}}"#
+        ))?;
+        assert_eq!(source, format!("{{{mark}{mark}xa {mark}}}\n"));
         check(
             &format!(
                 r#"{{"type":"{pair}","children":[{{"type":"text","value":"x"}},{{"type":"abbreviation","key":"b{mark}","namespace":"abbr"}}]}}"#

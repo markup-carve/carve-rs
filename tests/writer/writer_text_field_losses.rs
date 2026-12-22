@@ -33,17 +33,21 @@ fn paragraph(children: &[Value]) -> Value {
     json!({ "type": "document", "astVersion": "3.0", "children": [{ "type": "paragraph", "children": children }] })
 }
 
+/// C2-W-117: `lang` and `dir` are lost at the field.
+fn second_text_loss(name: &str) -> String {
+    if name == "metadata" {
+        return "structure-unspellable /children/0".to_string();
+    }
+    format!("field-unspellable /children/0/children/1/{name}")
+}
+
 #[test]
 fn a_field_on_a_line_end_space_text_is_reported() {
     for (name, value) in fields() {
         let mut spaces = text("  ");
         spaces[name] = value;
         let tree = paragraph(&[text("a"), spaces]);
-        assert_eq!(
-            losses(&tree),
-            ["structure-unspellable /children/0"],
-            "{name}"
-        );
+        assert_eq!(losses(&tree), [second_text_loss(name)], "{name}");
     }
 }
 
@@ -53,11 +57,7 @@ fn a_field_on_a_text_after_a_text_is_reported() {
         let mut b = text("b");
         b[name] = value;
         let tree = paragraph(&[text("a"), b]);
-        assert_eq!(
-            losses(&tree),
-            ["structure-unspellable /children/0"],
-            "{name}"
-        );
+        assert_eq!(losses(&tree), [second_text_loss(name)], "{name}");
     }
 }
 

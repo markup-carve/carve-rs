@@ -125,7 +125,7 @@ fn an_attributed_text_keeps_its_report() {
         ]);
         assert_eq!(
             write(&tree).1,
-            ["structure-unspellable /children/0"],
+            ["field-unspellable /children/0/children/1/attrs"],
             "{value:?}"
         );
     }

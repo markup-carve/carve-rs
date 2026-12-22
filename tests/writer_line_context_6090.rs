@@ -355,12 +355,8 @@ fn a_directional_text_owns_the_trim_before_its_soft_break() -> Result<(), Error>
     ]}"#;
     check(
         wire,
-        " a b \nz\n",
-        &[
-            "/children/0/children/0/value",
-            "/children/0/children/1/value",
-            "/children/0/children/2",
-        ],
+        " a b\nz\n",
+        &["/children/0/children/0/value", "/children/0/children/2/dir"],
     )
 }
 

@@ -134,8 +134,8 @@ fn the_next_written_byte_decides_a_cr_loss() -> Result<(), Error> {
         ),
         (
             r#"{"type":"text","value":" ","attrs":{"classes":["x"]}}"#,
-            " ab\r {.x}\n",
-            false,
+            " ab\r\n",
+            true,
         ),
     ] {
         let wire = format!(
@@ -209,14 +209,14 @@ fn a_bare_hard_break_consumes_the_preceding_cr() -> Result<(), Error> {
 }
 
 #[test]
-fn blank_wrappers_keep_the_prefix_and_written_suffixes_protect_cr() -> Result<(), Error> {
+fn blank_wrappers_keep_the_prefix_and_written_breaks_protect_cr() -> Result<(), Error> {
     let blank = r#"{"type":"small_caps","children":[{"type":"text","value":" "}]},{"type":"text","value":" "},{"type":"text","value":" b"}"#;
     let run = r#"{"type":"text","value":" a"},{"type":"text","value":"b\r"}"#;
     let language = format!(r#"{run},{{"type":"text","value":"","lang":"en"}}"#);
     let terminal = format!(r#"{run},{{"type":"hard_break"}}"#);
     for (nodes, index, lost) in [
         (blank, 2, true),
-        (language.as_str(), 1, false),
+        (language.as_str(), 1, true),
         (terminal.as_str(), 1, false),
     ] {
         let wire = format!(
@@ -452,6 +452,8 @@ fn check_boundary(
         .iter()
         .filter(|entry| entry.code == "field-unspellable")
         .filter_map(|entry| entry.path.as_deref())
+        // C2-W-117: a direction is lost beside the losses at the boundary.
+        .filter(|path| !path.ends_with("/dir"))
         .collect();
     assert_eq!(
         paths,
@@ -596,26 +598,29 @@ fn empty_raw_spellings_leave_a_carriage_return_next_to_lf() -> Result<(), Error>
 #[test]
 fn the_final_trim_crosses_blank_siblings_without_a_written_suffix() -> Result<(), Error> {
     let blank = r#"{"type":"text","value":" ","dir":"rtl"}"#;
-    let nested = r#"{"type":"small_caps","children":[{"type":"text","value":" "}]}"#;
-    for tail in [
-        blank.to_string(),
-        format!("{nested},{blank}"),
-        format!("{blank},{blank}"),
-    ] {
-        let wire = format!(
+    let paragraph = |tail: &str| {
+        format!(
             r#"{{"type":"document","astVersion":"3.0","children":[
             {{"type":"paragraph","children":[
                 {{"type":"text","value":" a"}},{{"type":"text","value":" b\r"}},{tail}
             ]}}
         ]}}"#
-        );
+        )
+    };
+    for tail in [blank.to_string(), format!("{blank},{blank}")] {
         check_boundary(
-            &wire,
+            &paragraph(&tail),
             &WriteOptions::default(),
             " a b\r\n",
             "/children/0/children",
         )?;
     }
+    // A space from a wrapper stays behind the CR and protects it.
+    let nested = r#"{"type":"small_caps","children":[{"type":"text","value":" "}]}"#;
+    let wire = paragraph(&format!("{nested},{blank}"));
+    let tree = decode_tree(&wire, &TreeReadOptions::default())?;
+    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    assert_eq!(result.source, " a b\r \n");
     Ok(())
 }
 
@@ -660,7 +665,7 @@ fn the_text_directly_before_a_soft_break_has_its_own_trim() -> Result<(), Error>
         [
             "/children/0/children/0/value",
             "/children/0/children/1/value",
-            "/children/0/children/2"
+            "/children/0/children/2/dir"
         ]
     );
     Ok(())
@@ -784,7 +789,7 @@ fn an_escaped_opener_preserves_the_blank_after_repair() -> Result<(), Error> {
         .collect();
     assert_eq!(
         paths,
-        ["/children/0/children/0/value", "/children/0/children/2"]
+        ["/children/0/children/0/value", "/children/0/children/2/dir"]
     );
     Ok(())
 }

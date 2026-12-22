@@ -391,6 +391,13 @@ impl Matchers {
             .map(|m| m.name.as_str())
     }
 
+    /// Whether the wikilinks bundle claims `wiki` (C2-X-057).
+    pub(crate) fn claims_wiki(&self) -> bool {
+        self.list
+            .iter()
+            .any(|m| m.form == Form::Inline && m.name == "wiki" && m.claimer.engine())
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.list.is_empty()
     }

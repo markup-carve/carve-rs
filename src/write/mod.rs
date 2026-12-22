@@ -50,6 +50,7 @@ mod state;
 mod table;
 mod trim;
 mod typed;
+pub(crate) mod unhosted_fields;
 mod unread;
 use unread::report_unread;
 mod width_data;
