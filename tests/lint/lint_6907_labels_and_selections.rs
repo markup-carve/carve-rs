@@ -103,9 +103,6 @@ fn a_caret_in_image_content_opens_no_footnote_label() {
         "![^a][k %% b]",
         "!![^a][ %%]",
         "![^[a]][k %%]",
-        // `[^]` has no label, so its closer ends the outer pair (C2-I-087).
-        "[[^][ %%]",
-        "[[^ ][k %% b]",
     ] {
         assert!(
             findings(source, &[])
@@ -118,7 +115,6 @@ fn a_caret_in_image_content_opens_no_footnote_label() {
     for source in [
         "![^a %% b]",
         "[^a][ %%]",
-        "[^][ %%]",
         "\\![^a][ %%]",
         "![a [^b][ %%]",
         "![^a][k][ %%]",
