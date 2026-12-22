@@ -105,6 +105,14 @@ fn delimiter_runs() {
     check("openers", &|k| "*a _b [c ".repeat(300 * k));
 }
 
+/// C2-I-026: a mark looks behind the comments after it, also where none closes.
+#[test]
+fn marks_before_unclosed_comments() {
+    check("marks before unclosed comments", &|k| {
+        "*{% /{% ".repeat(200 * k)
+    });
+}
+
 /// A table of few rows and very many cells.
 #[test]
 fn wide_table() {

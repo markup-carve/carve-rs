@@ -640,7 +640,8 @@ impl<'a> Scanner<'_, '_, 'a> {
         Some(k + i + 2)
     }
 
-    /// The offset behind the braced comments that start at `i` (C2-I-026).
+    /// The offset behind the braced comments that start at `i` (C2-I-026);
+    /// a comment to the right has not entered `comments` yet.
     fn past_comments(&mut self, mut i: usize) -> usize {
         while self.t.get(i..).is_some_and(|s| s.starts_with("{%"))
             && !self.char_at(i + 2).is_some_and(is_joining)
@@ -1377,7 +1378,7 @@ impl<'a> Scanner<'_, '_, 'a> {
             return false;
         }
         let mark = char::from(c);
-        let read = self.depth_bare(i, mark);
+        let read = self.depth_bare(i, next, mark);
         let tok = self.push(
             i,
             i + 1,
@@ -1415,7 +1416,7 @@ impl<'a> Scanner<'_, '_, 'a> {
         let mark = char::from(c);
         let closed = self.depth_close(mark, true, at);
         let read = if !closed && n == 1 && matches!(c, b'*' | b'/') {
-            self.depth_bare(at, mark)
+            self.depth_bare(at, at + 1, mark)
         } else {
             BareRead::Delim
         };
@@ -1494,9 +1495,10 @@ impl<'a> Scanner<'_, '_, 'a> {
         }
     }
 
-    fn depth_bare(&mut self, at: usize, mark: char) -> BareRead {
+    /// `next` is the offset behind the mark and the braced comments after it.
+    fn depth_bare(&mut self, at: usize, next: usize, mark: char) -> BareRead {
         let before = self.char_before(at);
-        let after = self.depth_after(at + 1);
+        let after = self.depth_after(next);
         if before.is_some_and(is_word) && after.is_some_and(is_word) {
             if mark == '*' {
                 self.last_star = Some(at);
@@ -1548,9 +1550,7 @@ impl<'a> Scanner<'_, '_, 'a> {
         }
     }
 
-    /// C2-I-026: a comment to the right has not entered `comments` yet.
-    fn depth_after(&mut self, i: usize) -> Option<char> {
-        let i = self.past_comments(i);
+    fn depth_after(&self, i: usize) -> Option<char> {
         super::delim::Ctx {
             t: self.t,
             comments: &self.comments,
