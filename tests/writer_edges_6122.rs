@@ -61,6 +61,14 @@ fn a_matching_mark_before_a_suffix_still_needs_braces() -> Result<(), Error> {
             &format!("{mark}x{{\\{mark}}}b {{:fr}}{mark}\n"),
             &[(STRUCTURE, "/children/0/children/0")],
         )?;
+        // The same literal in the last text needs the braces.
+        check(
+            &paragraph(&format!(
+                r#"{{"type":"{pair}","children":[{{"type":"text","value":"a"}},{{"type":"text","value":"b{{{mark}}}c ","lang":"fr"}}]}}"#
+            )),
+            &format!("{{{mark}ab\\{{\\{mark}}}c {{:fr}}{mark}}}\n"),
+            &[(STRUCTURE, "/children/0")],
+        )?;
         // A space before the suffix never reaches the closer.
         for value in ["x ".to_string(), "x y ".to_string()] {
             check(
