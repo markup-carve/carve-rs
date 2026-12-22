@@ -397,3 +397,36 @@ fn keep_escaped_offsets_and_omit_nontext_from_flattened_runs() {
         }
     }
 }
+
+#[test]
+fn specialized_scans_follow_the_visible_inline_owner() {
+    for (source, ext, code, offset) in [
+        (":term[*a {/b*/}]", "term", "braced-span-opener-as-text", 9),
+        (
+            ":color[*a {/b*/}]",
+            "colorSwatch",
+            "braced-span-opener-as-text",
+            10,
+        ),
+        (
+            r"{$v}: Beta\n\n:::details\n= A :term[{{ $v }}] {{ $v }}\n:::",
+            "term",
+            "snippet-in-heading-id",
+            33,
+        ),
+        (
+            r":wiki[``P|`ab`a\u202eb``]",
+            "wiki",
+            "bidi-control-in-source",
+            15,
+        ),
+    ] {
+        let request = r#"{"call":"lint","source":"SOURCE","options":{"extensions":["carve.EXT","carve.details"]}}"#;
+        let output = carve::api::json::call(&request.replace("SOURCE", source).replace("EXT", ext));
+        assert_eq!(output.matches(code).count(), 1, "{source} {output}");
+        assert!(
+            output.contains(&format!(r#""startOffset":{offset}"#)),
+            "{source} {output}"
+        );
+    }
+}

@@ -91,6 +91,7 @@ struct Leaf {
 
 /// One walked node: its parent's step and its index in the parent's `children`.
 struct Step {
+    field: &'static str,
     up: Option<usize>,
     index: usize,
 }
@@ -167,12 +168,20 @@ fn push_children<'a>(
     steps: &mut Vec<Step>,
     pending: &mut Vec<Pending<'a>>,
 ) {
-    let Some(children) = node.at("children").as_array() else {
+    let Some(children) = super::data_model::label_children(node) else {
         return;
+    };
+    let field = if let V::Node(n @ crate::ast::Node::InlineExtension(x)) = node
+        && x.name.contains('.')
+        && !crate::resolve::view::rendered(n)
+    {
+        "fallback"
+    } else {
+        "children"
     };
     let from = pending.len();
     for (index, child) in children.iter().enumerate() {
-        steps.push(Step { up, index });
+        steps.push(Step { up, index, field });
         pending.push((child, scope, bare, steps.len() - 1));
     }
     if let Some(added) = pending.get_mut(from..) {
@@ -184,12 +193,14 @@ fn step_path(leaf_path: &str, steps: &[Step], at: usize) -> String {
     let mut indexes = Vec::new();
     let mut current = Some(at);
     while let Some(step) = current.and_then(|at| steps.get(at)) {
-        indexes.push(step.index);
+        indexes.push((step.field, step.index));
         current = step.up;
     }
     let mut path = leaf_path.to_string();
-    for index in indexes.into_iter().rev() {
-        path.push_str("/children/");
+    for (field, index) in indexes.into_iter().rev() {
+        path.push('/');
+        path.push_str(field);
+        path.push('/');
         path.push_str(&index.to_string());
     }
     path

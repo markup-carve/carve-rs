@@ -53,9 +53,9 @@ fn lines_hold_id(lines: &str) -> bool {
 /// between made it text.
 fn id_marker(source: &str, block: usize, start: usize) -> Option<usize> {
     let rest = source.get(start..)?;
-    let line = rest.split_once('\n').map_or(rest, |(line, _)| {
-        line.strip_suffix('\r').unwrap_or(line)
-    });
+    let line = rest
+        .split_once('\n')
+        .map_or(rest, |(line, _)| line.strip_suffix('\r').unwrap_or(line));
     if !line.starts_with("{$") {
         return None;
     }
@@ -153,7 +153,7 @@ pub(super) fn first_use(node: V<'_>) -> Option<(usize, usize, &str)> {
                     }
                 }
             }
-        } else if let Some(children) = node.get("children").and_then(V::as_array) {
+        } else if let Some(children) = super::data_model::label_children(node) {
             for child in children {
                 visit(child, found);
             }

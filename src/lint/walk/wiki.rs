@@ -100,7 +100,12 @@ impl<'a, 's> Labels<'a, 's> {
                 ..Default::default()
             })),
             Node::Code(_) => Node::Code(self.arena.alloc(Code {
-                pos,
+                // A clipped span has no opening ticks. Keep the separator as
+                // its boundary so literal display ticks cannot reopen it.
+                pos: Some(positions.pos(
+                    start - 1,
+                    span.start() + crate::inline::code_span(raw, 0).end,
+                )),
                 value,
                 ..Default::default()
             })),
