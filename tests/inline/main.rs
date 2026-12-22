@@ -8,6 +8,7 @@ mod capped_nested_note_5890;
 mod capped_note_before_image_5740;
 mod caret_pairs_6453;
 mod caret_pairs_pass_bound;
+mod comment_before_joining_mark_8453;
 #[path = "../support/common.rs"]
 mod common;
 mod empty_reference_7510;

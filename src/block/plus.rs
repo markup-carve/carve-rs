@@ -8,6 +8,7 @@ use super::line::Cursor;
 use super::shapes;
 use super::{Kind, Leaf, Parser, Walk};
 use crate::source::Source;
+use crate::tables::LIST_END_BLANK_LINES;
 
 /// A plus form the block pass met: the `+` and, for an effective one, the
 /// replacement of its fix range by the plus-free form (C2-B-252, C2-W-162).
@@ -428,7 +429,7 @@ impl<'a> Parser<'a> {
     }
 
     /// C2-B-249: the caption of the target, its continuation, and comment lines
-    /// while the target can still take a caption.
+    /// while the target is open or can still take a caption.
     fn caption_member(&self, h: usize, w: &Walk<'_>) -> bool {
         let k = w.cur.after_blanks();
         let captionable = self.closed.is_some_and(|c| c.target && c.depth == h + 1);
@@ -450,7 +451,21 @@ impl<'a> Parser<'a> {
                 || matches!(open, Some(Leaf::Table { .. }))
                 || matches!(open, Some(Leaf::Para { .. })) && self.interrupts(w);
         }
-        self.leaf.is_none() && captionable && shapes::comment_only(k.rest())
+        let open = self.leaf.is_some() || self.stack.len() > h + 1;
+        (open || captionable)
+            && shapes::comment_only(k.rest())
+            && !crate::include::is_carve_region_marker(k.rest())
+            && !self.comment_closes_target(h, w)
+    }
+
+    /// C2-B-250: a comment line that ends an opaque body closes the target with
+    /// it, except a quote, which may still take a caption (C2-B-249).
+    fn comment_closes_target(&self, h: usize, w: &Walk<'_>) -> bool {
+        self.opaque_open()
+            && !self.stanza_takes(w)
+            && self
+                .comment_keeps(w)
+                .is_some_and(|(keep, quote)| keep <= h + 1 && !quote)
     }
 
     /// C2-B-249: a line whose prefixed reading places it in the target.
@@ -460,10 +475,13 @@ impl<'a> Parser<'a> {
         let Some(target) = self.stack.get(t) else {
             return lazy;
         };
+        // C2-B-052: also blank lines that an open body holds back end the target list.
+        let continues = self.blank_run < LIST_END_BLANK_LINES;
         lazy || match target.kind {
             Kind::List { kind, .. } => {
                 w.matched > t + 1
                     || w.matched == t + 1
+                        && continues
                         && shapes::list_marker(&w.cur.after_blanks())
                             .is_some_and(|m| shapes::marker_matches(kind, m.kind))
             }
@@ -471,6 +489,7 @@ impl<'a> Parser<'a> {
                 let k = w.cur.after_blanks();
                 w.matched > t + 1
                     || w.matched == t + 1
+                        && continues
                         && self
                             .desc_entry_at(w.matched, &k, k.col - w.qbase)
                             .is_some()
