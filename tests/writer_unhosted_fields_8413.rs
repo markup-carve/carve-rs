@@ -222,6 +222,26 @@ fn an_unread_fallback_keeps_the_claim_around_it() -> Result<(), Failure> {
 }
 
 #[test]
+fn a_resolved_include_does_not_break_the_claim_around_it() -> Result<(), Failure> {
+    let mut host = Carve::new();
+    host.enable_standard(StandardExtension::Tabs, false)?;
+    let tree = host.parse(
+        "::: tabs\n::: tab \"T\"\n{{ a }}\n:::\n:::\n",
+        &ParseOptions::default(),
+    )?;
+    let mut tree = serde_json::from_str::<Value>(&api::encode_tree(&tree))?;
+    let include = tree
+        .pointer_mut("/children/0/slots/tabs/0/slots/body/0")
+        .ok_or("no include in the tab")?;
+    include["file"] = json!("a.crv");
+    include["children"] =
+        json!([{"type": "paragraph", "children": [{"type": "text", "value": "x", "lang": "de"}]}]);
+    let source = ":::: tabs\n::: tab \"T\"\n{{ a }}\n:::\n::::\n";
+    assert_eq!(write(&tree, &["carve.tabs"])?, (source.into(), vec![]));
+    Ok(())
+}
+
+#[test]
 fn a_wiki_with_the_source_of_another_name_writes_its_fallback() -> Result<(), Failure> {
     let mut tree = wiki(&json!([{"type": "text", "value": "a"}]));
     tree["children"][0]["children"][1]["source"] =

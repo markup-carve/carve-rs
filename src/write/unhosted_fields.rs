@@ -45,6 +45,9 @@ impl Unhosted {
         };
         let mut claims: Vec<Claim> = Vec::new();
         walk((doc, None), &mut String::new(), &mut |node, path, step| {
+            if step.is_resolved() {
+                return false;
+            }
             claims.retain(|claim| is_below(path, &claim.path));
             for claim in &mut claims {
                 if claim.caption.as_ref().is_some_and(|at| !is_below(path, at)) {
@@ -180,13 +183,21 @@ struct Step<'a, 't> {
 }
 
 impl Step<'_, '_> {
+    /// Whether the slot holds what an include resolved to, which is neither written nor compared.
+    fn is_resolved(&self) -> bool {
+        kind(self.parent) == NodeKind::Include && self.slot == "children"
+    }
+
     /// Whether the source holds the slot, by the paths of the lost nodes and fields.
     fn is_written(&self, structures: &HashSet<String>, fields: &HashSet<String>) -> bool {
         if self.slot.starts_with("metadata") {
             return false;
         }
+        if self.is_resolved() {
+            return false;
+        }
         if kind(self.parent) == NodeKind::Include {
-            return self.slot != "children";
+            return true;
         }
         if is_extension(self.parent) {
             let written = match list(self.parent, "fallback") {
