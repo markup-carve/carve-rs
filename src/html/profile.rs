@@ -83,14 +83,11 @@ impl<'r, 'a> Renderer<'r, 'a> {
             if matches!(child, Node::Comment(_)) && !self.profile_allows(child, true) {
                 self.profile_loss(child, true);
             }
-            if !visible(child) {
-                continue;
-            }
             if let Node::Paragraph(p) = child {
                 if self.only_comments(p.children) {
                     self.report_empty_paragraph(child);
                 }
-            } else if self.degraded(child).is_some_and(|paras| paras.is_empty()) {
+            } else if visible(child) && self.degraded(child).is_some_and(|paras| paras.is_empty()) {
                 self.profile_loss(child, true);
             }
         }

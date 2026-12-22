@@ -364,16 +364,36 @@ fn c2_i_006_unclosed_bracket_does_not_bound_delimiter_pairing() {
 }
 
 #[test]
-fn c2_h_006_captioned_child_keeps_multiline_quote_when_caption_has_no_text() {
+fn c2_h_006_degraded_captioned_child_counts_the_paragraphs_it_leaves() {
     let opts = {
         let mut value = RenderOptions::default();
         value.profile = Profile::Comment;
         value
     };
-    assert_eq!(
-        carve::render("> ![a](x.png)\n> ^ {%c%}", &opts),
-        "<blockquote>\n  <p>[img: a]</p>\n</blockquote>"
-    );
+    for (source, html) in [
+        (
+            "> ```js\n> \n> ```\n> ^ Cap",
+            "<blockquote><p>Cap</p></blockquote>",
+        ),
+        (
+            "> ![a](x.png)\n> ^ {%c%}",
+            "<blockquote><p>[img: a]</p></blockquote>",
+        ),
+        (
+            "> ![a](x.png)\n> ^ Cap",
+            "<blockquote>\n  <p>[img: a]</p>\n  <p>Cap</p>\n</blockquote>",
+        ),
+        // C2-N-077: a captioned include in an item is degraded like any block.
+        (
+            "- {{ f @code }}\n  ^ {%c%}",
+            "<ul>\n  <li>{{ f @code }}</li>\n</ul>",
+        ),
+    ] {
+        assert_eq!(carve::render(source, &opts), html, "{source}");
+    }
+    // A captioned block inside the profile stays a figure on its own lines (C2-H-062).
+    let html = carve::render("> ![a](x.png)\n> ^ Cap", &RenderOptions::default());
+    assert!(html.starts_with("<blockquote>\n  <figure>"), "{html}");
 }
 
 #[test]
@@ -511,4 +531,49 @@ fn c2_b_010_lone_cr_in_abbreviation_expansion_is_content() {
         "<template data-carve-abbreviations>*[A]: A\rB</template>"
     );
     assert!(losses.is_empty(), "{losses:?}");
+}
+
+/// C2-H-165, C2-H-205: a paragraph of one comment writes nothing and still reports at its place.
+#[test]
+fn c2_h_165_lone_comment_beside_a_visible_child_reports_in_source_order() {
+    let positions = |source: &str| -> Vec<String> {
+        let request = serde_json::json!({
+            "call": "renderWithDiagnostics", "source": source, "options": {"profile": "comment"},
+        });
+        let answer: serde_json::Value =
+            serde_json::from_str(&carve::api::json::call(&request.to_string())).unwrap();
+        let entries = answer["ok"]["diagnostics"].as_array().unwrap();
+        entries
+            .iter()
+            .map(|entry| entry["path"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    };
+    for (source, paths) in [
+        (
+            "> p\n> \n> {%z%}",
+            vec!["/children/0/children/1/children/0"],
+        ),
+        (
+            "> ```js\n> \n> ```\n> ^ Cap\n> \n> {%z%}",
+            vec![
+                "/children/0/children/0",
+                "/children/0/children/1/children/0",
+            ],
+        ),
+        (
+            "- {%y%}\n\n  :::\n  x\n  :::\n\n  {%z%}\n\n  :::\n  w\n  :::",
+            vec![
+                "/children/0/children/0/children/0/children/0",
+                "/children/0/children/0/children/1",
+                "/children/0/children/0/children/2/children/0",
+                "/children/0/children/0/children/3",
+            ],
+        ),
+        (
+            "- p\n\n  {%z%}",
+            vec!["/children/0/children/0/children/1/children/0"],
+        ),
+    ] {
+        assert_eq!(positions(source), paths, "{source}");
+    }
 }
