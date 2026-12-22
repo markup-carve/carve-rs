@@ -296,15 +296,9 @@ impl Parser<'_> {
                         _ => self.pop_container(),
                     }
                 }
-                Some(Kind::DescList { col, has_term }) => match shapes::desc_mark(k) {
+                Some(Kind::DescList { .. }) => match self.desc_entry_at(self.stack.len(), k, m) {
                     // C2-B-052: three blank lines end a description list too.
-                    // C2-B-190: a description that cannot open is text, which
-                    // closes the list (C2-B-071, C2-B-234).
-                    Some((term, pos, ccol))
-                        if col == m
-                            && (term || has_term && self.room(1))
-                            && blanks < LIST_END_BLANK_LINES =>
-                    {
+                    Some((term, pos, ccol)) if blanks < LIST_END_BLANK_LINES => {
                         return Some(self.desc_entry(k, m, term, pos, ccol, e));
                     }
                     _ => self.pop_container(),
@@ -312,6 +306,24 @@ impl Parser<'_> {
                 _ => return None,
             }
         }
+    }
+
+    /// The mark of a term or description that the description list on top of
+    /// the first `depth` containers takes. C2-B-190: a description that cannot
+    /// open is text, which closes the list (C2-B-071, C2-B-234).
+    pub(super) fn desc_entry_at(
+        &self,
+        depth: usize,
+        k: &Cursor<'_>,
+        m: usize,
+    ) -> Option<(bool, usize, usize)> {
+        let kept = self.stack.get(..depth)?;
+        let Kind::DescList { col, has_term } = kept.last()?.kind else {
+            return None;
+        };
+        let mark = shapes::desc_mark(k).filter(|_| col == m)?;
+        let fits = || kept.iter().filter(|c| c.kind.counts()).count() < BLOCK_DEPTH;
+        (mark.0 || has_term && fits()).then_some(mark)
     }
 
     fn sibling_item<'c>(

@@ -835,9 +835,7 @@ impl<'a> Parser<'a> {
             return self.line_block_line(walk, e);
         }
         let k = walk.cur.after_blanks();
-        if let Leaf::CommentBlock { len, .. } = open.leaf
-            && shapes::bare_run(&k, b'%') >= len
-        {
+        if self.closes_comment(&k) {
             if let Some(leaf) = &mut self.leaf {
                 leaf.end = e;
                 flush_held(&mut leaf.leaf);
