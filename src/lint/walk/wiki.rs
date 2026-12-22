@@ -43,7 +43,7 @@ impl<'a, 's> Labels<'a, 's> {
     }
 
     pub(super) fn get(&self, start: u32, wiki: bool) -> Option<Vec<Run<'a>>> {
-        let mut walk = Slots::new(*self.bodies.get(&start)?, 0);
+        let mut walk = Slots::new(self.bodies.get(&start).copied()?, 0);
         let mut runs = Vec::new();
         let mut separated = !wiki;
         let mut text = String::new();
