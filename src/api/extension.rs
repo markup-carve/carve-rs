@@ -336,10 +336,13 @@ impl Registry {
         for (name, on) in standard_names {
             if on {
                 let name = (name.to_string(), "1".to_string());
-                // The tabs renderer reads its tab nodes itself.
-                if name.0 != "carve.tabs" {
-                    forwarding.push(name.clone());
-                }
+                // The tabs renderer reads its tab nodes itself and forwards
+                // the lists in them.
+                forwarding.push(if name.0 == "carve.tabs" {
+                    ("carve.tab".to_string(), "1".to_string())
+                } else {
+                    name.clone()
+                });
                 names.push(name);
             }
         }

@@ -242,3 +242,31 @@ fn a_host_renderer_reads_resolved_content_of_a_nested_extension() {
         assert_eq!(result.html, r#"<p><a href="/url">k</a></p>"#, "{name}");
     }
 }
+
+#[test]
+fn a_tab_body_resolves_the_fallback_of_an_unrendered_extension() {
+    let link = serde_json::json!({"type": "link", "key": "k", "namespace": "link",
+        "refForm": "shortcut", "children": [{"type": "text", "value": "k"}]});
+    let inner = serde_json::json!({"type": "block_extension", "name": "x.other", "version": "1",
+        "children": [], "fallback": [{"type": "paragraph", "children": [link]}]});
+    let tab = serde_json::json!({"type": "block_extension", "name": "carve.tab", "version": "1",
+        "children": [], "fallback": [],
+        "slots": {"title": [{"type": "text", "value": "A"}], "body": [inner]}});
+    let request = serde_json::json!({"call": "render", "tree": {"type": "document",
+        "astVersion": "3.0",
+        "extensions": [
+            {"name": "carve.tab", "version": "1", "required": false, "slots": ["title", "body"]},
+            {"name": "carve.tabs", "version": "1", "required": false, "slots": ["tabs"]},
+            {"name": "x.other", "version": "1", "required": false, "slots": []}],
+        "children": [
+            {"type": "block_extension", "name": "carve.tabs", "version": "1", "children": [],
+                "slots": {"tabs": [tab]}, "fallback": []},
+            {"type": "link_reference_definition", "key": "k", "namespace": "link",
+                "href": "/url"}]},
+        "options": {"extensions": ["carve.tabs"], "renderers": {"carve.tabs": "standard"}}});
+    let report = call(&request.to_string());
+    assert!(
+        report.contains(r#"<p><a href=\"/url\">k</a></p>"#),
+        "{report}"
+    );
+}
