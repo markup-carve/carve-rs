@@ -875,7 +875,7 @@ impl<'a> Parser<'a> {
     fn line_block_line(&mut self, walk: &Walk<'a>, e: usize) -> bool {
         let k = walk.cur.after_blanks();
         let owned = self.owns_line(walk);
-        let lazy_end = self.lazy_stanza_ends(walk, &k);
+        let ends = !owned && !self.stanza_takes(walk);
         let Some(OpenLeaf {
             leaf:
                 Leaf::LineBlock {
@@ -893,15 +893,7 @@ impl<'a> Parser<'a> {
             return false;
         };
         let found = (self.src, &mut self.findings);
-        let blank_held = end_unowned_comment(
-            comment,
-            entries,
-            &k,
-            owned,
-            !*stanza_open || lazy_end,
-            found,
-        );
-        let no_stanza = !*stanza_open || blank_held;
+        end_unowned_comment(comment, entries, &k, ends, found);
         if comment.is_some() {
             let found = (self.src, &mut self.findings);
             let parent_closes =
@@ -927,7 +919,6 @@ impl<'a> Parser<'a> {
         }
         if !owned {
             // C2-B-024: a line that ends the stanza, as a region marker does, is no lazy comment.
-            let ends = no_stanza || lazy_end;
             if shapes::comment_only(k.rest()) && !ends {
                 lazy_comment(entries, last_line, &k, e);
                 *end = e;
@@ -951,6 +942,22 @@ impl<'a> Parser<'a> {
         *stanza_open = true;
         *end = e;
         true
+    }
+
+    /// C2-B-024: whether an open stanza takes a line that its containers do not
+    /// own. A blank line ends the stanza, also one in its open comment block.
+    fn stanza_takes(&self, walk: &Walk<'_>) -> bool {
+        let Some(Leaf::LineBlock {
+            comment,
+            stanza_open: true,
+            ..
+        }) = self.leaf.as_ref().map(|open| &open.leaf)
+        else {
+            return false;
+        };
+        let last = comment.as_ref().and_then(|fence| fence.lines.last());
+        !last.is_some_and(|line| crate::chars::is_blank_line(line))
+            && !self.lazy_stanza_ends(walk, &walk.cur.after_blanks())
     }
 
     fn lazy_stanza_ends(&self, walk: &Walk<'_>, k: &Cursor<'_>) -> bool {
@@ -1497,33 +1504,21 @@ fn lazy_comment(
     }
 }
 
-/// An unowned line while a line block's comment block is open. C2-B-137: the closer
-/// is tested before ownership. C2-B-024: only an open stanza takes a lazy line, and
-/// not after a blank line; otherwise the comment block ends with its container
-/// (C2-B-111). Returns whether a blank line was held.
+/// A line that ends the stanza while the line block's comment block is open. C2-B-137:
+/// the closer is tested before ownership; otherwise the comment block ends with its
+/// container (C2-B-111).
 fn end_unowned_comment(
     comment: &mut Option<LineCommentFence>,
     entries: &mut Vec<LineBlockEntry>,
     k: &Cursor<'_>,
-    owned: bool,
-    no_stanza: bool,
+    ends: bool,
     (src, findings): (&Source, &mut Vec<Finding>),
-) -> bool {
-    let Some(fence) = comment.as_ref().filter(|_| !owned) else {
-        return false;
-    };
-    let blank_held = fence
-        .lines
-        .last()
-        .is_some_and(|l| crate::chars::is_blank_line(l));
-    if shapes::bare_run(k, b'%') < fence.len
-        && (no_stanza || blank_held)
-        && let Some(fence) = comment.take()
-    {
+) {
+    let closes = |fence: &mut LineCommentFence| shapes::bare_run(k, b'%') >= fence.len;
+    if ends && let Some(fence) = comment.take_if(|fence| !closes(fence)) {
         findings.push(unclosed_comment(src, &fence));
         entries.push(fence.unclosed());
     }
-    blank_held
 }
 
 /// Moves the blank lines a line block held back into its entries (gap G-025).
