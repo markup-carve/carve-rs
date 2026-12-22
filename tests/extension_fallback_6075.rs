@@ -14,6 +14,41 @@ fn degraded_tabs_keep_title_and_body_in_order() {
 }
 
 #[test]
+fn refused_block_extensions_write_their_fallback() {
+    for profile in ["minimal", "comment"] {
+        for (name, source, html) in [
+            (
+                "details",
+                r#"::: details \"T\"\nx\n:::"#,
+                r"<p>T</p>\n<p>x</p>",
+            ),
+            (
+                "spoiler",
+                r#"::: spoiler \"T\"\nx\n:::"#,
+                r"<p>T</p>\n<p>x</p>",
+            ),
+            (
+                "codeGroup",
+                r"::: code-group\n```js\nq\n```\n```php\nr\n```\n:::",
+                r"<p>q</p>\n<p>r</p>",
+            ),
+            (
+                "tabs",
+                r#":::: tabs\n::: tab \"One\"\nBody\n:::\n::::"#,
+                r"<p>One</p>\n<p>Body</p>",
+            ),
+        ] {
+            let output = call(&format!(
+                r#"{{"call":"renderWithDiagnostics","source":"{source}","options":{{"profile":"{profile}","extensions":["carve.{name}"]}}}}"#
+            ));
+            assert!(output.contains(&format!(r#""html":"{html}""#)), "{output}");
+            assert_eq!(output.matches("profile-construct-degraded").count(), 1);
+            assert!(output.contains(r#""path":"/children/0""#), "{output}");
+        }
+    }
+}
+
+#[test]
 fn empty_fallback_keeps_the_inner_blank_line() {
     let output = call(
         r#"{"call":"render","source":"{x}\n:::details","options":{"extensions":["carve.details"]}}"#,
