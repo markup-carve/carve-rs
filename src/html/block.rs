@@ -74,6 +74,14 @@ fn has_attrs(attrs: Option<&Attrs<'_>>, lang: Option<&str>) -> bool {
     attrs.is_some_and(|a| !a.is_empty()) || lang.is_some()
 }
 
+/// The children of a list item behind its first visible one. The unwritten
+/// ones still report in source order (C2-H-205).
+#[derive(Clone, Copy)]
+struct ItemRest<'s, 'r, 'a> {
+    shown: &'s [&'r Node<'a>],
+    all: &'r [Node<'a>],
+}
+
 impl<'r, 'a> Renderer<'r, 'a> {
     /// Renders one block at `depth`.
     pub(super) fn block(&mut self, n: &'r Node<'a>, depth: usize) {
@@ -459,22 +467,23 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let Node::BlockQuote(q) = n else { return };
         let el = self.el(q.attrs, q.lang, n);
         let open = format!("<blockquote{}>", el.write(self.filter()));
-        let mut vis = self.shown(children);
         // C2-H-054: a raw block of another format writes nothing, so it is no visible child.
-        vis.retain(|c| !self.dropped_raw(c));
-        if let [only] = vis.as_slice() {
+        let mut vis = children
+            .iter()
+            .map(|c| (c, self.paragraphs(c)))
+            .filter(|(c, paragraphs)| *paragraphs != Some(0) && !self.dropped_raw(c));
+        if let (Some((only, paragraphs)), None) = (vis.next(), vis.next()) {
             // Dropped raw blocks still report `raw-format-dropped`, in source order.
-            let at = children.iter().position(|c| std::ptr::eq(c, *only));
+            let at = children.iter().position(|c| std::ptr::eq(c, only));
             let (head, tail) = children.split_at(at.unwrap_or(children.len()));
             let saved = (
                 self.losses.len(),
                 self.raw_losses.len(),
                 self.profile_losses.len(),
             );
-            self.report_suppressed(children);
-            self.drop_raws(head, depth);
-            if let Some(line) = self.compact_quote(&open, only) {
-                self.drop_raws(tail, depth);
+            self.report_unwritten(head, depth);
+            if let Some(line) = self.compact_quote(&open, only, paragraphs) {
+                self.report_unwritten(tail.get(1..).unwrap_or_default(), depth);
                 self.line(depth, &line);
                 return;
             }
@@ -490,8 +499,10 @@ impl<'r, 'a> Renderer<'r, 'a> {
         matches!(n, Node::RawBlock(r) if r.format != "html") && self.profile_allows(n, true)
     }
 
-    fn drop_raws(&mut self, nodes: &'r [Node<'a>], depth: usize) {
+    /// The losses of children that write nothing, in source order (C2-H-205).
+    fn report_unwritten(&mut self, nodes: &'r [Node<'a>], depth: usize) {
         for c in nodes {
+            self.report_suppressed(std::slice::from_ref(c));
             // Not `block`: that would flush queued long descriptions before the quote line.
             if self.dropped_raw(c) {
                 self.raw_block(c, depth);
@@ -500,15 +511,20 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 
     /// The one-line form of a quote whose only visible child is `only` (C2-H-006).
-    fn compact_quote(&mut self, open: &str, only: &'r Node<'a>) -> Option<String> {
-        if crate::resolve::order::caption_of(only).is_some() {
-            return None;
-        }
-        // C2-H-165 with C2-H-006: a block a profile degrades is a paragraph.
-        if self.degraded(only).is_some_and(|paras| paras.len() == 1) {
+    fn compact_quote(
+        &mut self,
+        open: &str,
+        only: &'r Node<'a>,
+        paragraphs: Option<usize>,
+    ) -> Option<String> {
+        // C2-H-165 with C2-H-006: a block a profile degrades is a paragraph, and so is its caption.
+        if paragraphs == Some(1) {
             self.profile_loss(only, true);
             let p = self.degraded_written(only).unwrap_or_default().concat();
             return Some(format!("{open}<p>{p}</p></blockquote>"));
+        }
+        if crate::resolve::order::caption_of(only).is_some() {
+            return None;
         }
         match only {
             // A display math paragraph is a paragraph here; a bare image is not.
@@ -619,12 +635,19 @@ impl<'r, 'a> Renderer<'r, 'a> {
             open.push_str(&head);
             Cow::Owned(open)
         };
-        self.report_suppressed(i.children);
         let mut vis = self.node_lists.pop().unwrap_or_default();
         self.shown_into(i.children, &mut vis);
-        if let Some((first, rest)) = vis.split_first() {
+        if let Some((first, shown)) = vis.split_first() {
+            let at = i.children.iter().position(|c| std::ptr::eq(c, *first));
+            let (head, tail) = i.children.split_at(at.unwrap_or(0));
+            self.report_suppressed(head);
+            let rest = ItemRest {
+                shown,
+                all: tail.get(1..).unwrap_or_default(),
+            };
             self.item_visible(first, rest, &open, depth, tight);
         } else {
+            self.report_suppressed(i.children);
             self.line_with(depth, |_, out| {
                 out.push_str(&open);
                 out.push_str("</li>");
@@ -638,17 +661,16 @@ impl<'r, 'a> Renderer<'r, 'a> {
     fn item_visible(
         &mut self,
         first: &'r Node<'a>,
-        rest: &[&'r Node<'a>],
+        rest: ItemRest<'_, 'r, 'a>,
         open: &str,
         depth: usize,
         tight: bool,
     ) {
-        if self.item_captioned_include(first, rest, open, depth, tight) {
-            return;
-        }
         // C2-H-165 with C2-H-007: a block a profile degrades is paragraphs.
-        if let Some(paras) = self.degraded_written(first) {
+        if self.degrades(first) {
+            // Before its text, whose labels may exhaust the budget (C2-H-205).
             self.profile_loss(first, true);
+            let paras = self.degraded_written(first).unwrap_or_default();
             let mut it = paras.iter();
             let head = it.next().map_or_else(String::new, |p| {
                 if tight {
@@ -657,23 +679,27 @@ impl<'r, 'a> Renderer<'r, 'a> {
                     format!("<p>{p}</p>")
                 }
             });
-            if rest.is_empty() && paras.len() < 2 {
+            if rest.shown.is_empty() && paras.len() < 2 {
                 self.line(depth, &format!("{open}{head}</li>"));
+                self.report_suppressed(rest.all);
                 return;
             }
             self.line(depth, &format!("{open}{head}"));
             for p in it {
                 self.line(depth + 1, &format!("<p>{p}</p>"));
             }
+        } else if self.item_captioned_include(first, rest, open, depth, tight) {
+            return;
         } else if let Node::Include(i) = first {
-            if self.item_include(i, open, depth, tight, rest.is_empty()) {
+            if self.item_include(i, open, depth, tight, rest.shown.is_empty()) {
+                self.report_suppressed(rest.all);
                 return;
             }
         // Gap G-016: a bare block image keeps its own line (C2-H-020).
         } else if matches!(first, Node::Paragraph(p) if crate::resolve::order::caption_of(first).is_none() && !self.bare_image(p))
         {
-            let last = rest.is_empty();
-            let bare = self.lead_bare(first, rest.first().copied(), tight);
+            let last = rest.shown.is_empty();
+            let bare = self.lead_bare(first, rest.shown.first().copied(), tight);
             self.line_with(depth, |r, out| {
                 out.push_str(open);
                 r.paragraph_into(first, bare, out);
@@ -683,6 +709,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 true
             });
             if last {
+                self.report_suppressed(rest.all);
                 return;
             }
         } else {
@@ -692,9 +719,14 @@ impl<'r, 'a> Renderer<'r, 'a> {
         self.item_rest(rest, depth);
     }
 
-    fn item_rest(&mut self, rest: &[&'r Node<'a>], depth: usize) {
-        for block in rest {
-            self.block(block, depth + 1);
+    fn item_rest(&mut self, rest: ItemRest<'_, 'r, 'a>, depth: usize) {
+        let mut shown = rest.shown.iter().copied().peekable();
+        for child in rest.all {
+            if shown.next_if(|c| std::ptr::eq(*c, child)).is_some() {
+                self.block(child, depth + 1);
+            } else {
+                self.report_suppressed(std::slice::from_ref(child));
+            }
         }
         self.line(depth, "</li>");
     }
@@ -702,7 +734,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     fn item_captioned_include(
         &mut self,
         first: &'r Node<'a>,
-        rest: &[&'r Node<'a>],
+        rest: ItemRest<'_, 'r, 'a>,
         open: &str,
         depth: usize,
         tight: bool,
@@ -714,10 +746,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             return false;
         }
         self.item_include(include, open, depth, tight, false);
-        for block in rest {
-            self.block(block, depth + 1);
-        }
-        self.line(depth, "</li>");
+        self.item_rest(rest, depth);
         true
     }
 
