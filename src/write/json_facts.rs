@@ -2,7 +2,9 @@
 //! of written source.
 
 use super::Value;
-use super::{flatten, is_plain_imp_text, is_plain_text, loss_entry, markers, node, pairs};
+use super::{
+    flatten, is_plain_imp_text, is_plain_text, loss_entry, markers, node, pairs, unhosted_fields,
+};
 use crate::api::Entry;
 use crate::ast::NodeKind;
 use crate::shared_value::Value as Imp;
@@ -34,6 +36,8 @@ pub(crate) struct JsonFacts {
     pub(super) marker_nodes: bool,
     /// [`json_estimate`]
     pub(super) estimate: usize,
+    /// [`unhosted_fields::holds`]
+    pub(crate) unhosted_fields: bool,
     /// The count of each [`COUNTED`] node type, for the GFM import assessments (carve#7059).
     nodes: [u32; COUNTED.len()],
 }
@@ -146,6 +150,7 @@ impl JsonFacts {
             span_marks: false,
             block_slots: false,
             marker_nodes: false,
+            unhosted_fields: false,
             estimate: 0,
             nodes: [0; COUNTED.len()],
         }
@@ -197,6 +202,7 @@ impl JsonFacts {
         }
         self.block_slots = self.block_slots || flatten::is_block_slot(node, nk);
         self.marker_nodes |= markers::is_marker(nk);
+        self.unhosted_fields = self.unhosted_fields || unhosted_fields::holds(node, nk);
         match nk {
             NodeKind::Text => {
                 if let Some(text) = field("value").and_then(V::as_str) {

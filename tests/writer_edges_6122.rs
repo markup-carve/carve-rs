@@ -1,5 +1,9 @@
 //! Matching marks before a suffix, and padding dropped at a line end behind a wrapper.
 use carve::api::{Carve, Error, FormatOptions, TreeReadOptions, WriteOptions, decode_tree};
+use text_language::check_language;
+
+#[path = "support/text_language.rs"]
+mod text_language;
 
 const FIELD: &str = "field-unspellable";
 const STRUCTURE: &str = "structure-unspellable";
@@ -23,76 +27,30 @@ fn paragraph(children: &str) -> String {
 }
 
 #[test]
-fn a_matching_mark_before_a_suffix_still_needs_braces() -> Result<(), Error> {
+fn a_language_behind_a_matching_mark_changes_nothing() -> Result<(), Error> {
     for (pair, mark) in [("strong", "*"), ("emphasis", "/")] {
-        check(
-            &paragraph(&format!(
-                r#"{{"type":"{pair}","children":[{{"type":"text","value":"x{mark}","lang":"fr"}}]}}"#
-            )),
-            &format!("{{{mark}x{mark}{{:fr}}{mark}}}\n"),
-            &[(FIELD, "/children/0/children/0/children/0/value")],
-        )?;
-        // Padding keeps the braces wherever the text holds the mark.
-        for value in [
-            format!("x{mark} "),
-            format!("x{mark} y {mark} "),
-            format!("x {mark} "),
+        let text = |value: &str| format!(r#"{{"type":"text","value":"{value}"}}"#);
+        let raw = format!(r#"{{"type":"citation_group","raw":"x{mark}{mark}}}","children":[]}}"#);
+        for (before, value) in [
+            (String::new(), format!("x{mark}")),
+            (String::new(), format!("x{mark} ")),
+            (String::new(), format!("x{mark} y {mark} ")),
+            (String::new(), format!("x {mark} ")),
+            (String::new(), "x ".to_string()),
+            (String::new(), "x y ".to_string()),
+            (text("w "), format!("x{mark}{mark} ")),
+            (text(&format!("x{{{mark}}}")), "b ".to_string()),
+            (
+                text(&format!("x{{{mark}}}")),
+                format!("b{mark}{mark}{mark}"),
+            ),
+            (raw, "b ".to_string()),
+            (text("a"), format!("b{{{mark}}}c ")),
         ] {
-            check(
-                &paragraph(&format!(
-                    r#"{{"type":"{pair}","children":[{{"type":"text","value":"{value}","lang":"fr"}}]}}"#
-                )),
-                &format!("{{{mark}{value}{{:fr}}{mark}}}\n"),
-                &[(FIELD, "/children/0/children/0/children/0/value")],
-            )?;
-        }
-        check(
-            &paragraph(&format!(
-                r#"{{"type":"{pair}","children":[{{"type":"text","value":"w "}},{{"type":"text","value":"x{mark}{mark} ","lang":"fr"}}]}}"#
-            )),
-            &format!("{{{mark}w x\\{mark}\\{mark} {{:fr}}{mark}}}\n"),
-            &[(STRUCTURE, "/children/0/children/0")],
-        )?;
-        // The literal mark in braces would close a braced pair.
-        check(
-            &paragraph(&format!(
-                r#"{{"type":"{pair}","children":[{{"type":"text","value":"x{{{mark}}}"}},{{"type":"text","value":"b ","lang":"fr"}}]}}"#
-            )),
-            &format!("{mark}x{{\\{mark}}}b {{:fr}}{mark}\n"),
-            &[(STRUCTURE, "/children/0/children/0")],
-        )?;
-        check(
-            &paragraph(&format!(
-                r#"{{"type":"{pair}","children":[{{"type":"text","value":"x{{{mark}}}"}},{{"type":"text","value":"b{mark}{mark}{mark}","lang":"fr"}}]}}"#
-            )),
-            &format!("{mark}x{{\\{mark}}}b\\{mark}{mark}{mark}{{:fr}}{mark}\n"),
-            &[(STRUCTURE, "/children/0/children/0")],
-        )?;
-        // No repair escapes a mark in raw citation source.
-        check(
-            &paragraph(&format!(
-                r#"{{"type":"{pair}","children":[{{"type":"citation_group","raw":"x{mark}{mark}}}","children":[]}},{{"type":"text","value":"b ","lang":"fr"}}]}}"#
-            )),
-            &format!("{mark}x{mark}{mark}}}b {{:fr}}{mark}\n"),
-            &[(STRUCTURE, "/children/0/children/0/children/0")],
-        )?;
-        // The same literal in the last text needs the braces.
-        check(
-            &paragraph(&format!(
-                r#"{{"type":"{pair}","children":[{{"type":"text","value":"a"}},{{"type":"text","value":"b{{{mark}}}c ","lang":"fr"}}]}}"#
-            )),
-            &format!("{{{mark}ab\\{{\\{mark}}}c {{:fr}}{mark}}}\n"),
-            &[(STRUCTURE, "/children/0")],
-        )?;
-        // A space before the suffix never reaches the closer.
-        for value in ["x ".to_string(), "x y ".to_string()] {
-            check(
-                &paragraph(&format!(
-                    r#"{{"type":"{pair}","children":[{{"type":"text","value":"{value}","lang":"fr"}}]}}"#
-                )),
-                &format!("{mark}{value}{{:fr}}{mark}\n"),
-                &[(FIELD, "/children/0/children/0/children/0/value")],
-            )?;
+            let comma = if before.is_empty() { "" } else { "," };
+            check_language(&format!(
+                r#"{{"type":"{pair}","children":[{before}{comma}{{"type":"text","value":"{value}","lang":"fr"}}]}}"#
+            ))?;
         }
     }
     Ok(())
@@ -108,20 +66,14 @@ fn a_mark_that_would_close_the_braces_early_keeps_the_bare_pair() -> Result<(), 
         "*x**}b**{:fr}*\n",
         &[(STRUCTURE, "/children/0/children/0/children/0")],
     )?;
-    // The mark and the brace stand in two children.
-    check(
-        &pair(
-            r#"{"type":"citation_group","raw":"x**","children":[]},{"type":"text","value":"}b ","lang":"fr"}"#,
-        ),
-        "*x**}b {:fr}*\n",
-        &[(STRUCTURE, "/children/0/children/0/children/0")],
-    )?;
-    // A repair escapes only some marks of a longer run.
-    check(
-        &pair(r#"{"type":"text","value":"x{***}"},{"type":"text","value":"b ","lang":"fr"}"#),
-        "*x\\{\\***}b {:fr}*\n",
-        &[(STRUCTURE, "/children/0")],
-    )
+    // The language of a text is not written behind it.
+    for children in [
+        r#"{"type":"citation_group","raw":"x**","children":[]},{"type":"text","value":"}b ","lang":"fr"}"#,
+        r#"{"type":"text","value":"x{***}"},{"type":"text","value":"b ","lang":"fr"}"#,
+    ] {
+        check_language(&format!(r#"{{"type":"strong","children":[{children}]}}"#))?;
+    }
+    Ok(())
 }
 
 #[test]

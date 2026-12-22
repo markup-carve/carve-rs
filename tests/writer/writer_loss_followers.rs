@@ -43,7 +43,7 @@ fn field_after_lost_indentation() {
     assert!(
         losses
             .iter()
-            .any(|x| x == "field-unspellable /children/0/children/1")
+            .any(|x| x == "field-unspellable /children/0/children/1/dir")
     );
 }
 

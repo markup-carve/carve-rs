@@ -3,7 +3,10 @@
 //! standard extensions a write enables (C2-X-005).
 
 use super::attrs::quoted;
-use super::node::{attrs, caption, children, classes, has, list, s, same_type, trees_equal};
+use super::node::{
+    attrs, caption, children, classes, has, holds_standard_data, list, s, same_type, trees_equal,
+    without_standard_data,
+};
 use super::state::Writer;
 use super::{Definition, SourceScope};
 use crate::api::standard::plain_text;
@@ -174,9 +177,9 @@ pub fn source_core_equivalent(w: &Writer<'_>, expected: V<'_>, actual: Option<V<
     let Some(actual) = actual else { return false };
     match kind(expected) {
         // C2-X-023: the inline form reads back as the core inline extension of that name.
-        NodeKind::InlineExtension => {
-            core_inline(w, expected, actual).is_some_and(|core| trees_equal(&core, actual))
-        }
+        NodeKind::InlineExtension => core_inline(w, expected, actual).is_some_and(|core| {
+            trees_equal(&core, actual) && is_claimed_again(w, expected, actual)
+        }),
         NodeKind::BlockExtension if reads_back_claimed(w, expected) => {
             trees_equal(expected, actual)
                 || with_core_sources(w, expected, actual).is_some_and(|e| trees_equal(&e, actual))
@@ -187,6 +190,33 @@ pub fn source_core_equivalent(w: &Writer<'_>, expected: V<'_>, actual: Option<V<
         }),
         _ => false,
     }
+}
+
+/// C2-X-049: with its matcher enabled, the source form of an inline node reads back as the claim of `core`.
+fn is_claimed_again(w: &Writer<'_>, node: V<'_>, core: V<'_>) -> bool {
+    let (source, name) = match s(node, "name") {
+        Some("carve.wiki") => ("wiki", "carve.wiki"),
+        Some("carve.cite") => ("cite", "carve.cite"),
+        _ => return true,
+    };
+    if !w.extensions.iter().any(|enabled| enabled == name) {
+        return true;
+    }
+    // The claim gives one text in any case, which an equal tree may leave out where it is empty.
+    if list(node, "fallback").is_none_or(crate::view::Arr::is_empty) {
+        return false;
+    }
+    let core = core.to_value();
+    let claim = core
+        .as_object()
+        .filter(|core| crate::api::standard::inline_matcher(core, &[(source, name)]).is_some())
+        .and_then(|core| crate::api::standard::inline_node(core, source, name, &w.scope()));
+    claim.is_some_and(|claim| {
+        let claim = claim.into();
+        trees_equal(node, V::Json(&claim))
+            || (holds_standard_data(node, w.identity_v1)
+                && trees_equal(&without_standard_data(node, w.identity_v1), V::Json(&claim)))
+    })
 }
 
 fn same_core_node(core: &Value, actual: V<'_>, name: &str) -> bool {
@@ -353,7 +383,7 @@ pub fn with_core_sources(w: &Writer<'_>, tree: V<'_>, actual: V<'_>) -> Option<V
         let core = match kind(node) {
             NodeKind::InlineExtension => {
                 let read = super::node::pointer(actual, path).unwrap_or(V::Null);
-                core_inline(w, node, read)
+                core_inline(w, node, read).filter(|core| is_claimed_again(w, node, V::Json(core)))
             }
             NodeKind::BlockExtension if !reads_back_claimed(w, node) => {
                 attributed_core_block(w, node)

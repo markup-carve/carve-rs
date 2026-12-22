@@ -152,7 +152,8 @@ pub(crate) fn claim_inline(
     failed
 }
 
-fn inline_matcher<'m>(
+/// The one of `matchers` that takes the core node `map`.
+pub(crate) fn inline_matcher<'m>(
     map: &Map<String, Value>,
     matchers: &'m [(&'static str, &'static str)],
 ) -> Option<&'m (&'static str, &'static str)> {
@@ -177,7 +178,8 @@ fn inline_matcher<'m>(
     matchers.iter().find(|(source, _)| *source == name)
 }
 
-fn inline_node(
+/// The extension node that the matcher `source` makes of `node`.
+pub(crate) fn inline_node(
     node: &Map<String, Value>,
     source: &str,
     qualified: &str,
@@ -210,12 +212,7 @@ fn inline_node(
         out.insert("props".into(), json!({"keys": keys}));
         full_text
     };
-    let fallback = if text.is_empty() {
-        json!([])
-    } else {
-        json!([{"type": "text", "value": text}])
-    };
-    out.insert("fallback".into(), fallback);
+    out.insert("fallback".into(), json!([{"type": "text", "value": text}]));
     out.insert(
         "source".into(),
         json!({"form": "inline", "name": source, "body": body}),

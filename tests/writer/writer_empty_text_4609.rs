@@ -39,7 +39,7 @@ fn loss_paths_follow_the_supplied_tree_after_a_text_run() {
     let tree = paragraph(&json!([
         {"type":"text","value":"a"},
         {"type":"text","value":"b"},
-        {"type":"text","value":"c","attrs":{"keyValues":[["x","a\nb"]]}}
+        {"type":"code","value":"c","attrs":{"keyValues":[["x","a\nb"]]}}
     ]));
     let output = invoke(&json!({"call":"writeWithDiagnostics","tree":tree}));
     let paths: Vec<String> = output["ok"]["diagnostics"]

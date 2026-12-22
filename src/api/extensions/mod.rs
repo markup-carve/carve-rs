@@ -391,6 +391,13 @@ impl Matchers {
             .map(|m| m.name.as_str())
     }
 
+    /// Whether a standard bundle claims the inline `name` (C2-X-057, C2-X-058).
+    pub(crate) fn claims_inline(&self, name: &str) -> bool {
+        self.list
+            .iter()
+            .any(|m| m.form == Form::Inline && m.name == name && m.claimer.engine())
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.list.is_empty()
     }

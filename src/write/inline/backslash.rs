@@ -76,7 +76,8 @@ mod tests {
     use crate::write::{INLINE_WRITES, Pool, inline::write_inline, node::children, state::Writer};
 
     #[test]
-    fn backslash_precedes_text_attributes() -> Result<(), Box<dyn std::error::Error>> {
+    fn backslash_precedes_the_text_behind_lost_attributes() -> Result<(), Box<dyn std::error::Error>>
+    {
         let json = r#"{"type":"document","astVersion":"3.0","children":[
             {"type":"paragraph","children":[{"type":"span","children":[
                 {"type":"text","value":"a\\","attrs":{"classes":["x"]}},
@@ -85,13 +86,13 @@ mod tests {
         ]}"#;
         let tree = decode_tree(json, &TreeReadOptions::default())?;
         let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
-        assert_eq!(result.source, "[a\\\\{.x}\\[a\\]{}]{}\n");
+        assert_eq!(result.source, "[a\\\\\\[a\\]{}]{}\n");
         assert_eq!(result.diagnostics.len(), 1);
         let loss = result.diagnostics.first().ok_or("missing loss")?;
         assert_eq!(loss.code, "field-unspellable");
         assert_eq!(
             loss.path.as_deref(),
-            Some("/children/0/children/0/children/1/value")
+            Some("/children/0/children/0/children/0/attrs")
         );
         Ok(())
     }

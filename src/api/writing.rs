@@ -82,9 +82,10 @@ impl Carve {
             ));
         };
         match opts.into() {
-            WriteTargetOptions::Tree(options) => {
-                writer.write_with(tree, WriteTargetOptions::Tree(&self.with_standard(options)))
-            }
+            WriteTargetOptions::Tree(options) => writer.write_with(
+                tree,
+                WriteTargetOptions::Tree(&self.with_standard(tree, options)),
+            ),
             WriteTargetOptions::Markdown(options) => {
                 let mut options = options.clone();
                 self.with_export_quotes(&mut options.common);
@@ -118,21 +119,38 @@ impl Carve {
 
     /// `opts` with the standard extensions this host enables, so the writer's
     /// readback claims what this host's parse claims (C2-X-005).
-    fn with_standard<'o>(&self, opts: &'o WriteOptions) -> std::borrow::Cow<'o, WriteOptions> {
+    fn with_standard<'o>(
+        &self,
+        tree: &Tree,
+        opts: &'o WriteOptions,
+    ) -> std::borrow::Cow<'o, WriteOptions> {
         let mut options = std::borrow::Cow::Borrowed(opts);
         for name in self.matchers.names(extensions::Form::Div) {
             options.to_mut().div_matchers.push(name.to_owned());
         }
-        let tabs = "carve.tabs";
-        if !self.standard.tabs || opts.extensions.iter().any(|e| e.as_str() == tabs) {
-            return options;
+        // C2-X-049: the inline matchers matter only for a tree that holds their nodes.
+        let declared = |name: &str| {
+            let extensions = tree.document().extensions.as_deref();
+            extensions.is_some_and(|list| list.iter().any(|e| e.name == name))
+        };
+        let wiki = self.standard.wiki || self.matchers.claims_inline("wiki");
+        let cite = self.standard.cite || self.matchers.claims_inline("cite");
+        for (enabled, name) in [
+            (self.standard.tabs, super::StandardExtension::Tabs),
+            (
+                wiki && declared("carve.wiki"),
+                super::StandardExtension::Wiki,
+            ),
+            (
+                cite && declared("carve.cite"),
+                super::StandardExtension::Cite,
+            ),
+        ] {
+            if enabled && !opts.extensions.iter().any(|e| e.as_str() == name.as_str()) {
+                let name = super::WriterExtension::Standard(name);
+                options.to_mut().extensions.push(name);
+            }
         }
-        options
-            .to_mut()
-            .extensions
-            .push(super::WriterExtension::Standard(
-                super::StandardExtension::Tabs,
-            ));
         options
     }
 
