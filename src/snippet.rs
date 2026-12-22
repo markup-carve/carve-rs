@@ -104,10 +104,8 @@ pub(crate) fn value_start(line: &str, m: &Marker) -> Option<usize> {
         return None;
     }
     let value = line.get(m.end + 1..)?;
-    value
-        .bytes()
-        .any(|c| !matches!(c, b' ' | b'\t' | b'\n' | b'\r'))
-        .then_some(m.end + 1)
+    // C2-B-010: a lone CR is content.
+    (!crate::chars::is_blank_line(value)).then_some(m.end + 1)
 }
 
 /// C2-I-128: the offset behind the use at `pos`, `{{`, spaces, `$`, a name,
@@ -141,9 +139,7 @@ pub(crate) fn use_at(s: &str, pos: usize) -> Option<(usize, usize, usize)> {
 #[must_use]
 pub(crate) fn block_use(line: &str) -> Option<&str> {
     let (after, start, end) = use_at(line, 0)?;
-    line.get(after..)?
-        .bytes()
-        .all(|c| matches!(c, b' ' | b'\t' | b'\n' | b'\r'))
+    crate::chars::is_blank_line(line.get(after..)?)
         .then(|| line.get(start..end))
         .flatten()
 }
