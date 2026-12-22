@@ -126,7 +126,10 @@ fn silent(node: V<'_>) -> bool {
                 | "citation_group"
         )
     ) || (node.get("type").and_then(V::as_str) == Some("inline_extension")
-        && node.get("name").and_then(V::as_str) == Some("index"))
+        && matches!(
+            node.get("name").and_then(V::as_str),
+            Some("index" | "carve.indexTerm")
+        ))
 }
 
 pub(super) fn first_use(node: V<'_>) -> Option<(usize, usize, &str)> {
@@ -153,7 +156,7 @@ pub(super) fn first_use(node: V<'_>) -> Option<(usize, usize, &str)> {
                     }
                 }
             }
-        } else if let Some(children) = super::data_model::label_children(node) {
+        } else if let Some((_, children)) = super::data_model::authored_inlines(node) {
             for child in children {
                 visit(child, found);
             }

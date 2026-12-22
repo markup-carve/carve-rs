@@ -644,6 +644,30 @@ fn append_plain_leaf(child: crate::view::V<'_>, out: &mut String) -> bool {
     true
 }
 
+/// Retained source slots preserve nested extension names that fallback spans lose.
+pub(super) fn authored_inlines(
+    node: crate::view::V<'_>,
+) -> Option<(&'static str, crate::view::Arr<'_>)> {
+    use crate::view::V;
+    if let V::Node(n @ crate::ast::Node::InlineExtension(x)) = node {
+        let slot = match x.name {
+            "carve.indexTerm" => Some(("term", "slots/term")),
+            "carve.term" => Some(("text", "slots/text")),
+            "carve.colorSwatch" => Some(("value", "slots/value")),
+            _ => None,
+        };
+        if let Some((key, path)) = slot
+            && let Some(items) = node.at("slots").at(key).as_array()
+        {
+            return Some((path, items));
+        }
+        if x.name.contains('.') && !crate::resolve::view::rendered(n) {
+            return Some(("fallback", label_children(node)?));
+        }
+    }
+    Some(("children", node.at("children").as_array()?))
+}
+
 /// The plain label and the image exclusion read the same visible content.
 pub(super) fn label_children(node: crate::view::V<'_>) -> Option<crate::view::Arr<'_>> {
     use crate::view::V;

@@ -168,16 +168,8 @@ fn push_children<'a>(
     steps: &mut Vec<Step>,
     pending: &mut Vec<Pending<'a>>,
 ) {
-    let Some(children) = super::data_model::label_children(node) else {
+    let Some((field, children)) = super::data_model::authored_inlines(node) else {
         return;
-    };
-    let field = if let V::Node(n @ crate::ast::Node::InlineExtension(x)) = node
-        && x.name.contains('.')
-        && !crate::resolve::view::rendered(n)
-    {
-        "fallback"
-    } else {
-        "children"
     };
     let from = pending.len();
     for (index, child) in children.iter().enumerate() {

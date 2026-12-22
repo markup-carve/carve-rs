@@ -430,3 +430,18 @@ fn specialized_scans_follow_the_visible_inline_owner() {
         );
     }
 }
+
+#[test]
+fn index_delimiters_are_authored_but_not_part_of_the_heading_id() {
+    let out = carve::api::json::call(
+        r#"{"call":"lint","source":":index[*a {/b*/}]","options":{"extensions":["carve.indexTerm"]}}"#,
+    );
+    assert!(
+        out.contains("braced-span-opener-as-text") && out.contains("/slots/term/0/children/0"),
+        "{out}"
+    );
+    let out = carve::api::json::call(
+        r#"{"call":"lint","source":"{$v}: Beta\n\n= A :term[:index[{{ $v }}]]","options":{"extensions":["carve.term"]}}"#,
+    );
+    assert!(!out.contains("snippet-in-heading-id"), "{out}");
+}
