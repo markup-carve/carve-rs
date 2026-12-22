@@ -241,36 +241,24 @@ pub(super) fn needs_braces(w: &mut Writer<'_>, node: V<'_>, mark: char) -> bool 
         ) || bare_text(n).is_some_and(|v| {
             if bare_suffix(n) {
                 return nodes.last().is_some_and(|last| id(last) == id(n))
-                    && closes_before_suffix(v, mark);
+                    && (ends_with_mark(v, mark) || (closing_space(v) && padded_mark(nodes, mark)));
             }
             closing_space(v) || ends_with_mark(v, mark)
         })
     })
 }
 
-/// Before padding, a mark that follows no space can close the pair early, also
-/// the last of a run whose first marks a repair escaped.
-fn closes_before_suffix(value: &str, mark: char) -> bool {
-    if !closing_space(value) {
-        return ends_with_mark(value, mark);
-    }
-    let mut before = None;
-    let mut closes = false;
-    let mut chars = value.chars().peekable();
-    while let Some(ch) = chars.next() {
-        let after = chars.peek().copied();
-        if ch == mark {
-            // The mark and a brace would close the braced pair instead.
-            if after == Some(super::ch::RBRACE) {
-                return false;
-            }
-            closes |= before
-                .is_some_and(|c| c != super::ch::LBRACE && !crate::chars::is_flank_space(c))
-                && !after.is_some_and(crate::chars::is_joining);
-        }
-        before = Some(ch);
-    }
-    closes
+/// The last text ends in padding before its suffix. The pair stays bare only
+/// where no text holds the mark, since a repair may escape one mark and leave
+/// the next to close the pair. A lone text whose last mark stands before a
+/// brace gets no escape there, and that brace would close a braced pair.
+fn padded_mark(nodes: Arr<'_>, mark: char) -> bool {
+    let lone = nodes.single().is_some();
+    nodes.iter().filter_map(bare_text).any(|value| {
+        value
+            .rsplit_once(mark)
+            .is_some_and(|(_, behind)| !(lone && behind.starts_with(super::ch::RBRACE)))
+    })
 }
 
 /// C2-I-048: the mark closes the pair before a brace, so a suffix does not

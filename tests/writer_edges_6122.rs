@@ -32,8 +32,12 @@ fn a_matching_mark_before_a_suffix_still_needs_braces() -> Result<(), Error> {
             &format!("{{{mark}x{mark}{{:fr}}{mark}}}\n"),
             &[(FIELD, "/children/0/children/0/children/0/value")],
         )?;
-        // A mark behind a word also closes before a space.
-        for value in [format!("x{mark} "), format!("x{mark} y {mark} ")] {
+        // Padding keeps the braces wherever the text holds the mark.
+        for value in [
+            format!("x{mark} "),
+            format!("x{mark} y {mark} "),
+            format!("x {mark} "),
+        ] {
             check(
                 &paragraph(&format!(
                     r#"{{"type":"{pair}","children":[{{"type":"text","value":"{value}","lang":"fr"}}]}}"#
@@ -49,12 +53,8 @@ fn a_matching_mark_before_a_suffix_still_needs_braces() -> Result<(), Error> {
             &format!("{{{mark}w x\\{mark}\\{mark} {{:fr}}{mark}}}\n"),
             &[(STRUCTURE, "/children/0/children/0")],
         )?;
-        // A space before the suffix never reaches the closer, nor does a mark between spaces.
-        for value in [
-            "x ".to_string(),
-            format!("x {mark} "),
-            format!("x{mark}\u{301} "),
-        ] {
+        // A space before the suffix never reaches the closer.
+        for value in ["x ".to_string(), "x y ".to_string()] {
             check(
                 &paragraph(&format!(
                     r#"{{"type":"{pair}","children":[{{"type":"text","value":"{value}","lang":"fr"}}]}}"#
