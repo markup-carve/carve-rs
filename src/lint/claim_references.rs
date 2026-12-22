@@ -1,5 +1,6 @@
-//! C2-X-032, C2-W-107: a claim can retain a reference in an inactive
-//! source slot. Lint its resolved counterpart at the authored path.
+//! C2-X-032, C2-W-107: a claim can retain a footnote reference in an inactive
+//! source slot. Lint its numbered counterpart at the authored path. The other
+//! references are resolved in place by `resolve::inactive`.
 
 use super::{HashMap, V, walk::Walk};
 use crate::ast::{Document, Node};
@@ -30,7 +31,6 @@ impl<'a> References<'a> {
             && reference(node)
             && let Some(pos) = node.pos()
             && let Some(&resolved) = self.by_span.get(&(pos.start_offset, pos.end_offset))
-            && std::mem::discriminant(node) == std::mem::discriminant(resolved)
         {
             *value = V::Node(resolved);
         }
@@ -38,10 +38,7 @@ impl<'a> References<'a> {
 }
 
 fn reference(node: &Node<'_>) -> bool {
-    matches!(
-        node,
-        Node::Link(_) | Node::Image(_) | Node::Xref(_) | Node::FootnoteRef(_)
-    )
+    matches!(node, Node::FootnoteRef(_))
 }
 
 pub(super) fn walk<'a>(

@@ -278,6 +278,8 @@ pub struct Parser<'a> {
     /// A marker-line plus whose target is on the next line (C2-B-252).
     marker_merge: Option<plus::MarkerMerge>,
     plus_forms: Vec<plus::PlusForm>,
+    /// Offsets of the marker-line `+` in the open region, which its plus-free form may escape.
+    region_pluses: Vec<usize>,
 }
 
 /// An open definition: its event and, for a link, the tail parts its first
@@ -347,6 +349,7 @@ pub(crate) fn scan_with_frontmatter(src: &Source, allow_frontmatter: bool) -> Bl
         region: None,
         marker_merge: None,
         plus_forms: Vec::new(),
+        region_pluses: Vec::new(),
     };
     let n = src.line_count();
     for i in 0..n {
@@ -835,9 +838,7 @@ impl<'a> Parser<'a> {
             return self.line_block_line(walk, e);
         }
         let k = walk.cur.after_blanks();
-        if let Leaf::CommentBlock { len, .. } = open.leaf
-            && shapes::bare_run(&k, b'%') >= len
-        {
+        if self.closes_comment(&k) {
             if let Some(leaf) = &mut self.leaf {
                 leaf.end = e;
                 flush_held(&mut leaf.leaf);

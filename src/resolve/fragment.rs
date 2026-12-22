@@ -399,6 +399,11 @@ fn clear_node_position(node: &mut Node<'_>, depth: usize) {
     }
 }
 
+/// Whether this thread holds the state of a fragment render.
+pub(crate) fn in_scope() -> bool {
+    current().is_some() || INTERNAL_POSITIONS.get()
+}
+
 /// The facts in scope.
 pub(crate) fn current() -> Option<Rc<Facts>> {
     FACTS.with(|cell| cell.borrow().clone())

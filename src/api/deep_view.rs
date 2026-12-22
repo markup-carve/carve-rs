@@ -1,0 +1,60 @@
+//! The stack of a render whose document transforms read expanded snippets. A transform
+//! receives an owned copy and tree JSON, which convert and drop once per level, and
+//! 16 nested snippet uses (C2-N-093) reach a multiple of the depth the parser admits.
+
+use super::{Carve, Error, RenderOptions, RenderResult, Tree};
+use crate::ast::owned::Node;
+use crate::snippet::expand;
+
+/// Lazily committed, as in [`super::import`].
+const STACK: usize = 256 * 1024 * 1024;
+
+impl Carve {
+    /// [`Carve::render_pipeline`] with a stack for every view snippets can expand to.
+    pub(super) fn render_deep(
+        &self,
+        tree: Tree,
+        opts: &RenderOptions,
+        refuse_loss: bool,
+        source: Option<&str>,
+    ) -> Result<RenderResult, Error> {
+        // wasm has no threads, and the facts of a fragment belong to this one.
+        if cfg!(target_family = "wasm")
+            || !self.has_document_transforms()
+            || !defines_snippet(&tree.document().children)
+            || crate::resolve::fragment::in_scope()
+        {
+            return self.render_pipeline(tree, opts, refuse_loss, source);
+        }
+        let limits = expand::limits();
+        let mut waiting = Some(tree);
+        let done = std::thread::scope(|scope| {
+            let run = || {
+                let tree = waiting.take()?;
+                Some(expand::with_limits(limits, || {
+                    self.render_pipeline(tree, opts, refuse_loss, source)
+                }))
+            };
+            let thread = std::thread::Builder::new().stack_size(STACK);
+            let thread = thread.spawn_scoped(scope, run).ok()?;
+            thread
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        });
+        match (done, waiting) {
+            (Some(done), _) => done,
+            // Without room for the stack, all but the deepest views render on the caller's.
+            (None, Some(tree)) => self.render_pipeline(tree, opts, refuse_loss, source),
+            (None, None) => Err(Error::option("source", "the render failed")),
+        }
+    }
+}
+
+/// Whether a definition stands where [`expand::registry_walk`] looks for one.
+fn defines_snippet(nodes: &[Node]) -> bool {
+    nodes.iter().any(|n| {
+        let mut found = matches!(n, Node::SnippetDefinition(_));
+        n.for_each_child(&mut |c| found = found || defines_snippet(std::slice::from_ref(c)));
+        found
+    })
+}

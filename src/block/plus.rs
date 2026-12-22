@@ -222,6 +222,7 @@ impl<'a> Parser<'a> {
     /// Ends the open region and writes the plus-free form of its fix range (C2-B-252).
     pub(super) fn end_region(&mut self) {
         let Some(r) = self.region.take() else { return };
+        let pluses = std::mem::take(&mut self.region_pluses);
         let prefix = self.prefix_text(r.host);
         let Some(form) = self.plus_forms.get_mut(r.form) else {
             return;
@@ -232,6 +233,7 @@ impl<'a> Parser<'a> {
             &prefix,
             (r.first_line, r.last_line),
             form.plus,
+            &pluses,
             after,
         );
     }
@@ -254,7 +256,7 @@ impl<'a> Parser<'a> {
 
     /// C2-B-241, C2-B-244: called with the cursor behind a just opened item marker.
     pub(super) fn marker_plus(&mut self, k: &Cursor<'_>, line_start: usize) -> bool {
-        if self.region.is_some() || !is_plus(k.after_blanks().rest()) {
+        if !is_plus(k.after_blanks().rest()) {
             return false;
         }
         let host = self.stack.len() - 1;
@@ -265,6 +267,10 @@ impl<'a> Parser<'a> {
             return false;
         }
         let plus = k.after_blanks();
+        if self.region.is_some() {
+            self.region_pluses.push(plus.offset());
+            return false;
+        }
         if let Some(why) = self.marker_refusal(host) {
             self.refuse(plus.offset(), why);
             return false;
@@ -385,7 +391,8 @@ impl<'a> Parser<'a> {
             && self
                 .leaf
                 .as_ref()
-                .is_some_and(|l| l.depth > h && l.depth <= w.matched);
+                .is_some_and(|l| l.depth > h && l.depth <= w.matched)
+            || self.closes_comment(&w.cur.after_blanks());
         fence
             || self
                 .stack
@@ -393,6 +400,20 @@ impl<'a> Parser<'a> {
                 .take(w.matched)
                 .skip(h + 1)
                 .any(|c| matches!(c.kind, Kind::Div { .. }))
+    }
+
+    /// C2-B-109: a bare run closes the open comment block on any line, also one
+    /// that its containers do not own.
+    pub(super) fn closes_comment(&self, k: &Cursor<'_>) -> bool {
+        let len = match self.leaf.as_ref().map(|l| &l.leaf) {
+            Some(Leaf::CommentBlock { len, .. }) => *len,
+            Some(Leaf::LineBlock {
+                comment: Some(fence),
+                ..
+            }) => fence.len,
+            _ => return false,
+        };
+        shapes::bare_run(k, b'%') >= len
     }
 
     /// C2-B-248: a marker that continues the host item's list without the prefix.
@@ -446,12 +467,13 @@ impl<'a> Parser<'a> {
                         && shapes::list_marker(&w.cur.after_blanks())
                             .is_some_and(|m| shapes::marker_matches(kind, m.kind))
             }
-            Kind::DescList { col, .. } => {
+            Kind::DescList { .. } => {
                 let k = w.cur.after_blanks();
                 w.matched > t + 1
                     || w.matched == t + 1
-                        && k.col - w.qbase == col
-                        && shapes::desc_mark(&k).is_some()
+                        && self
+                            .desc_entry_at(w.matched, &k, k.col - w.qbase)
+                            .is_some()
             }
             _ => w.matched > t,
         }
@@ -553,19 +575,23 @@ fn physical_line<'s>(src: &'s Source<'s>, i: usize) -> Option<&'s str> {
 }
 
 /// The plus-free form of lines `first..=last` (C2-B-252, C2-B-253). `after` is
-/// the line behind the region, which decides whether a produced `+` is escaped.
+/// the line behind the region, which decides whether a produced `+` is escaped;
+/// `pluses` are the marker-line `+` the parser read in the region, in order.
 fn plus_free(
     src: &Source<'_>,
     prefix: &str,
     (first, last): (usize, usize),
     plus: usize,
+    pluses: &[usize],
     after: Option<&str>,
 ) -> Outcome {
     let bare = prefix.trim_end_matches([' ', '\t']);
     let (start, first_end) = src.line_range(first);
     let marker = plus > start;
     // Each line of the plus-free form with the terminator it keeps.
-    let mut lines: Vec<(String, &str)> = Vec::new();
+    // The last part tells whether a `+` can stand directly behind an item marker in it:
+    // on the merged line, and where the parser read one.
+    let mut lines: Vec<(String, &str, bool)> = Vec::new();
     for i in first..=last {
         let (s, e) = src.line_range(i);
         let line = src.slice(s, e);
@@ -573,23 +599,27 @@ fn plus_free(
         if marker && i == first {
             continue;
         }
-        let text = if marker && i == first + 1 {
+        let merged = marker && i == first + 1;
+        let text = if merged {
             format!("{}{line}", src.slice(start, plus))
         } else if i == first || crate::chars::is_blank_line(line) {
             bare.to_string()
         } else {
             format!("{prefix}{line}")
         };
-        lines.push((text, terminator));
+        let from = pluses.partition_point(|&at| at < s);
+        let produced = merged || pluses.get(from).is_some_and(|&at| at < e);
+        lines.push((text, terminator, produced));
     }
     let escapes: Vec<Option<usize>> = (0..lines.len())
         .map(|j| {
-            let next = lines.get(j + 1).map(|(text, _)| text.as_str()).or(after);
-            lines.get(j).and_then(|(text, _)| produced_plus(text, next))
+            let (text, _, produced) = lines.get(j)?;
+            let next = lines.get(j + 1).map(|(text, ..)| text.as_str()).or(after);
+            produced.then(|| produced_plus(text, next)).flatten()
         })
         .collect();
     let mut text = String::new();
-    for ((line, terminator), escape) in lines.iter_mut().zip(escapes) {
+    for ((line, terminator, _), escape) in lines.iter_mut().zip(escapes) {
         if let Some(at) = escape {
             line.insert(at, '\\');
         }
