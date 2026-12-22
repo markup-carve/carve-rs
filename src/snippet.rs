@@ -67,7 +67,7 @@ pub(crate) fn marker(line: &str) -> Option<Marker> {
         _ => return None,
     };
     while b.get(p) == Some(&b'{') {
-        let (later, end) = parse_block(line, p)?;
+        let (later, end) = parse_block(line, p).filter(|(parts, _)| !parts.empty)?;
         block.merge(later);
         p = end;
     }
