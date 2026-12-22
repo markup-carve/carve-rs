@@ -312,7 +312,7 @@ fn lint_core<'a>(
         comments,
         holders,
         values,
-    } = claim_references::walk(tree, original, arena, source);
+    } = claim_references::walk(tree, original, arena, source, &opts.extensions);
     let positions = Ranges {
         all: ranges,
         holders,

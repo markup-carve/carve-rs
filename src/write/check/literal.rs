@@ -7,14 +7,35 @@ use crate::view::Arr;
 use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 
+/// The lengths of the repair lists before a comparison. Its repairs are the
+/// tails behind them.
+pub(super) struct Before {
+    escapes: usize,
+    constructs: usize,
+    forms: usize,
+}
+
+impl Before {
+    pub(super) fn of(c: &Check<'_>) -> Self {
+        Self {
+            escapes: c.escapes.len(),
+            constructs: c.constructs.len(),
+            forms: c.forms.len(),
+        }
+    }
+}
+
 pub(super) fn repair<'t>(
     w: &Writer<'t>,
     c: &mut Check<'t>,
     written: &[N<'t>],
     parsed: Arr<'_>,
-    start: usize,
-    constructs: usize,
+    before: &Before,
 ) {
+    let start = before.escapes;
+    if c.escapes.len() <= start {
+        return;
+    }
     if parsed.iter().any(|n| {
         kind(n) == NodeKind::FootnoteRef || kind(n) == NodeKind::Link && grammar::content_label(n)
     }) {
@@ -23,7 +44,7 @@ pub(super) fn repair<'t>(
     let empty_link = parsed
         .iter()
         .any(|n| kind(n) == NodeKind::Link && children(n).is_empty());
-    let carets = repair_siblings(w, c, written, empty_link);
+    let carets = repair_siblings(w, c, written, empty_link, before);
     if !carets.is_empty() {
         for (node, at) in c.escapes.split_off(start.min(c.escapes.len())) {
             if carets.contains(&(id(node), at)) {
@@ -32,7 +53,9 @@ pub(super) fn repair<'t>(
                 c.escapes.push((node, at));
             }
         }
-        let tail = c.constructs.split_off(constructs.min(c.constructs.len()));
+        let tail = c
+            .constructs
+            .split_off(before.constructs.min(c.constructs.len()));
         c.constructs.extend(
             tail.into_iter()
                 .filter(|(n, at)| !carets.contains(&(id(*n), *at))),
@@ -54,14 +77,16 @@ fn repair_siblings<'t>(
     c: &mut Check<'t>,
     written: &[N<'t>],
     empty_link: bool,
+    before: &Before,
 ) -> std::collections::HashSet<(usize, usize)> {
     let mut carets = std::collections::HashSet::new();
+    let mut pairs = Vec::new();
     for pair in written.windows(2) {
         if let [pair, tail] = pair
             && kind(*tail) == NodeKind::Text
             && text(*tail).starts_with(ch::RBRACE)
         {
-            repair_pair(w, c, *pair, *tail);
+            pairs.extend(displaced_closers(w, *pair, *tail));
         }
         if let [before, link] = pair
             && kind(*before) == NodeKind::Text
@@ -75,6 +100,7 @@ fn repair_siblings<'t>(
             }
         }
     }
+    repair_pairs(c, &pairs, before);
     carets
 }
 
@@ -230,30 +256,62 @@ fn report_bracket<'t>(w: &Writer<'t>, c: &mut Check<'t>, first: N<'t>, at: usize
     c.lone_kinds.insert((id(first), at));
 }
 
+/// The escapes on the closer inside a bare pair and on the brace behind it.
+struct Closers<'t> {
+    pair: N<'t>,
+    inside: (usize, usize),
+    outside: (usize, usize),
+}
+
 /// A braced opener inside a bare pair can consume the pair's closer
 /// and a following brace. Neither byte is a closer of a braced node
 /// in the tree. C2-W-088 tries the pair form before authored fallback.
-fn repair_pair<'t>(w: &Writer<'t>, c: &mut Check<'t>, pair: N<'t>, tail: N<'t>) {
+fn displaced_closers<'t>(w: &Writer<'t>, pair: N<'t>, tail: N<'t>) -> Option<Closers<'t>> {
     let mark = match kind(pair) {
         NodeKind::Emphasis => ch::EMPHASIS,
         NodeKind::Strong => ch::STRONG,
-        _ => return,
+        _ => return None,
     };
-    let Some(last) = children(pair).last().filter(|n| kind(*n) == NodeKind::Text) else {
-        return;
-    };
-    let Some(prefix) = text(last)
+    let last = children(pair)
+        .last()
+        .filter(|n| kind(*n) == NodeKind::Text)?;
+    let prefix = text(last)
         .strip_suffix(mark)
-        .filter(|s| s.ends_with(ch::LBRACE))
-    else {
-        return;
-    };
-    if w.form(pair) != 0 || w.braced_anyway.contains(&id(pair)) {
+        .filter(|s| s.ends_with(ch::LBRACE))?;
+    (w.form(pair) == 0 && !w.braced_anyway.contains(&id(pair))).then(|| Closers {
+        pair,
+        inside: (id(last), prefix.len()),
+        outside: (id(tail), 0),
+    })
+}
+
+/// One pass over this comparison's escapes serves every pair of the list.
+fn repair_pairs<'t>(c: &mut Check<'t>, pairs: &[Closers<'t>], before: &Before) {
+    if pairs.is_empty() || before.escapes >= c.escapes.len() {
         return;
     }
-    let inside = c.drop_escape(id(last), prefix.len());
-    let outside = c.drop_escape(id(tail), 0);
-    if (inside || outside) && !c.forms.iter().any(|n| id(*n) == id(pair)) {
-        super::change_form(c, pair);
+    let mut wanted: std::collections::HashSet<_> =
+        pairs.iter().flat_map(|p| [p.inside, p.outside]).collect();
+    let mut dropped = std::collections::HashSet::new();
+    for (node, at) in c.escapes.split_off(before.escapes) {
+        let key = (id(node), at);
+        if wanted.remove(&key) {
+            c.removed_escape(key.0);
+            dropped.insert(key);
+        } else {
+            c.escapes.push((node, at));
+        }
+    }
+    if dropped.is_empty() {
+        return;
+    }
+    let mut formed: std::collections::HashSet<_> =
+        c.forms.iter().skip(before.forms).map(|n| id(*n)).collect();
+    for p in pairs {
+        if (dropped.contains(&p.inside) || dropped.contains(&p.outside))
+            && formed.insert(id(p.pair))
+        {
+            super::change_form(c, p.pair);
+        }
     }
 }

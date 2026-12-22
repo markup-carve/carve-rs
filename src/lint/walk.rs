@@ -130,9 +130,10 @@ impl<'t: 'a, 'a> Walk<'t, 'a> {
         arena: &'t Arena,
         source: &str,
         core: &'t crate::ast::Document<'t>,
+        extensions: &[crate::api::LintExtension],
     ) -> Self {
         let labels = (source.contains(":wiki[") || source.contains(":cite["))
-            .then(|| wiki::Labels::of(core, arena, source));
+            .then(|| wiki::Labels::of(core, arena, source, extensions));
         Self::run(tree, arena, source, Mode::Full, labels)
     }
 

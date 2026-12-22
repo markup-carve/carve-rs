@@ -49,6 +49,7 @@ pub(super) fn walk<'a>(
     original: Option<&'a Document<'a>>,
     arena: &'a crate::Arena,
     source: &str,
+    extensions: &[crate::api::LintExtension],
 ) -> Walk<'a, 'a> {
     let Some(tree) = tree else {
         return Walk::empty();
@@ -56,7 +57,7 @@ pub(super) fn walk<'a>(
     let (V::Doc(selected), Some(original)) = (tree, original) else {
         return Walk::new(tree, arena, source);
     };
-    let mut walk = Walk::claimed(tree, arena, source, original);
+    let mut walk = Walk::claimed(tree, arena, source, original, extensions);
     // Pre-claim evidence fills gaps only when no active copy survives.
     let mut references = References::default();
     references.record(selected);

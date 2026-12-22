@@ -112,7 +112,7 @@ fn append_tree_node_ids<'a, 'v: 'a>(
                 id,
                 owner: range.kind,
                 start: range.start,
-                heading_text: (range.kind == "heading").then(|| plain_children(value)),
+                heading_text: (range.kind == "heading").then(|| lookup_text(value)),
                 rendered: range.kind != "frontmatter"
                     && !(range.kind == "raw_block" && value.at("format").as_str() != Some("html")),
                 xref: range.kind == "heading" || numbered_caption(value),

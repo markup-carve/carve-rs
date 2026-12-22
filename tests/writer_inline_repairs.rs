@@ -219,3 +219,10 @@ fn caret_links_retire_only_their_own_repairs() {
     let source = r"\^\[\^[\[]() \#x ".repeat(512);
     check(&source, &format!("{}\n", source.trim_end()), &[]);
 }
+
+#[test]
+fn repeated_pairs_drop_only_their_own_closers() {
+    let once = r"/a{\//} ";
+    let source = format!("{}{}", r"x\{#a} ".repeat(512), once.repeat(512));
+    check(source.trim_end(), &format!("{}\n", source.trim_end()), &[]);
+}

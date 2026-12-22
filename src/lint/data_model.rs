@@ -679,6 +679,17 @@ pub(super) fn label_children(node: crate::view::V<'_>) -> Option<crate::view::Ar
     }
 }
 
+/// C2-I-084: the text a reference label is compared with. The display text
+/// of an extension that keeps no children is not part of it.
+fn lookup_text(heading: crate::view::V<'_>) -> String {
+    match heading {
+        crate::view::V::Node(crate::ast::Node::Heading(h)) => {
+            crate::resolve::plain::text_of(h.children)
+        }
+        _ => plain_children(heading),
+    }
+}
+
 pub(super) fn plain_children(node: crate::view::V<'_>) -> String {
     let mut out = String::new();
     let mut pending = Vec::new();

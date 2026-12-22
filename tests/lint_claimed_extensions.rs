@@ -445,3 +445,79 @@ fn index_delimiters_are_authored_but_not_part_of_the_heading_id() {
     );
     assert!(!out.contains("snippet-in-heading-id"), "{out}");
 }
+
+#[test]
+fn a_nested_claim_leaves_its_text_out_of_the_display() {
+    for (nested, ext) in [
+        ("term", "carve.term"),
+        ("term", "carve.glossary"),
+        ("color", "carve.colorSwatch"),
+        ("cite", "carve.references"),
+    ] {
+        let request = r#"{"call":"lint","source":":wiki[a\u202eb :NESTED[x|y]]","options":{"extensions":["carve.wiki","EXT"]}}"#;
+        let output = carve::api::json::call(&request.replace("NESTED", nested).replace("EXT", ext));
+        assert_eq!(
+            output.matches("bidi-control-in-source").count(),
+            1,
+            "{ext} {output}"
+        );
+        assert!(output.contains(r#""startOffset":7"#), "{ext} {output}");
+    }
+    // Without its matcher the nested pipe still ends the target.
+    let output = carve::api::json::call(
+        r#"{"call":"lint","source":":wiki[a\u202eb :term[x|y]]","options":{"extensions":["carve.wiki"]}}"#,
+    );
+    assert!(output.contains(r#""diagnostics":[]"#), "{output}");
+}
+
+#[test]
+fn a_lowered_heading_reports_its_first_authored_snippet_once() {
+    for (heading, offset) in [
+        ("A :index[{{ $v }}] {{ $v }}", Some(44)),
+        ("A {{ $v }} {{ $v }}", Some(27)),
+        ("A :index[{{ $v }}]", None),
+    ] {
+        let request = r#"{"call":"lint","source":"{$v}: Beta\n\n:::details\n= HEADING\n:::","options":{"extensions":["carve.details"]}}"#;
+        let output = carve::api::json::call(&request.replace("HEADING", heading));
+        assert_eq!(
+            output.matches("snippet-in-heading-id").count(),
+            usize::from(offset.is_some()),
+            "{heading} {output}"
+        );
+        if let Some(offset) = offset {
+            assert!(
+                output.contains(&format!(r#""startOffset":{offset}"#))
+                    && output.contains(r#""path":"/children/1/slots/body/0""#),
+                "{heading} {output}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_label_suggestion_reads_the_heading_lookup_text() {
+    for (heading, ext, label, suggested) in [
+        ("A :wiki[X|B]", "carve.wiki", "a b", false),
+        ("A :wiki[X|B]", "carve.wiki", "a", true),
+        ("A :term[B]", "carve.term", "a b", false),
+        ("A :spoiler[B]", "carve.spoiler", "a b", true),
+    ] {
+        let request = r#"{"call":"lint","source":"= HEADING\n\n[x][LABEL]","options":{"extensions":["EXT"]}}"#;
+        let output = carve::api::json::call(
+            &request
+                .replace("HEADING", heading)
+                .replace("LABEL", label)
+                .replace("EXT", ext),
+        );
+        assert_eq!(
+            output.matches("unresolved-reference-link").count(),
+            1,
+            "{heading} {output}"
+        );
+        assert_eq!(
+            output.contains("differs only in case"),
+            suggested,
+            "{heading} {output}"
+        );
+    }
+}

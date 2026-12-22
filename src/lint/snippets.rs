@@ -4,7 +4,7 @@ use super::{LintOptions, active};
 use crate::diagnostic::Diagnostic;
 use crate::source::Source;
 use crate::view::V;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// The names every authored use names, those inside definitions included (C2-N-096).
 fn used_names<'a>(v: V<'a>, out: &mut HashSet<&'a str>) {
@@ -171,35 +171,65 @@ pub(super) fn first_use(node: V<'_>) -> Option<(usize, usize, &str)> {
     found
 }
 
-fn heading_uses(node: V<'_>, path: &str, positions: &Source<'_>, out: &mut Vec<Diagnostic>) {
-    if node.get("type").and_then(V::as_str) == Some("heading")
-        && node
-            .get("attrs")
-            .and_then(|a| a.get("id"))
-            .and_then(V::as_str)
-            .is_none()
-        && let Some((start, end, name)) = first_use(node)
-    {
-        let mut d = Diagnostic::nth(
-            "snippet-in-heading-id",
-            0,
-            &[("name", name)],
-            None,
-            Some(positions.pos(start, end)),
-        );
-        d.path = Some(path.to_string());
-        out.push(d);
-    }
-    crate::write::node::for_each_slot(node, true, &mut |slot, step, single| {
-        for (index, child) in slot.into_iter().enumerate() {
-            let path = if single {
-                format!("{path}/{step}")
-            } else {
-                format!("{path}/{step}/{index}")
-            };
-            heading_uses(child, &path, positions, out);
+/// The headings without an authored id, each at its authored place. A lowered
+/// copy in a fallback has the range of its heading and can lose the extension
+/// names C2-N-097 leaves out of the id.
+#[derive(Default)]
+struct Headings<'v> {
+    found: Vec<(usize, String, V<'v>)>,
+    at: HashMap<(usize, usize), usize>,
+}
+
+impl<'v> Headings<'v> {
+    fn collect(&mut self, node: V<'v>, path: &str, copies: usize) {
+        if node.get("type").and_then(V::as_str) == Some("heading") {
+            self.record(node, path, copies);
         }
-    });
+        crate::write::node::for_each_slot(node, true, &mut |slot, step, single| {
+            let copies = copies + usize::from(step == "fallback");
+            for (index, child) in slot.into_iter().enumerate() {
+                let path = if single {
+                    format!("{path}/{step}")
+                } else {
+                    format!("{path}/{step}/{index}")
+                };
+                self.collect(child, &path, copies);
+            }
+        });
+    }
+
+    fn record(&mut self, node: V<'v>, path: &str, copies: usize) {
+        let known = node.offsets().map(|range| {
+            let next = self.found.len();
+            *self.at.entry(range).or_insert(next)
+        });
+        match known.and_then(|at| self.found.get_mut(at)) {
+            Some(held) if copies < held.0 => *held = (copies, path.to_string(), node),
+            Some(_) => {}
+            None => self.found.push((copies, path.to_string(), node)),
+        }
+    }
+
+    fn report(self, positions: &Source<'_>, out: &mut Vec<Diagnostic>) {
+        for (_, path, node) in self.found {
+            let id = node.get("attrs").and_then(|a| a.get("id"));
+            if id.and_then(V::as_str).is_some() {
+                continue;
+            }
+            let Some((start, end, name)) = first_use(node) else {
+                continue;
+            };
+            let mut d = Diagnostic::nth(
+                "snippet-in-heading-id",
+                0,
+                &[("name", name)],
+                None,
+                Some(positions.pos(start, end)),
+            );
+            d.path = Some(path);
+            out.push(d);
+        }
+    }
 }
 
 pub(super) fn scan<'s>(
@@ -236,6 +266,8 @@ pub(super) fn scan<'s>(
         }
     }
     if scan.heading_ids {
-        heading_uses(tree, "", scan.positions, out);
+        let mut headings = Headings::default();
+        headings.collect(tree, "", 0);
+        headings.report(scan.positions, out);
     }
 }

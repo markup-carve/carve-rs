@@ -2,6 +2,7 @@
 //! Keep the original display runs for source lint, without changing the AST.
 
 use crate::Arena;
+use crate::api::LintExtension;
 use crate::ast::{Code, Document, LiteralInline, Math, Node, Text};
 use crate::resolve::walk::Slots;
 use crate::source::Source;
@@ -10,6 +11,7 @@ use std::collections::HashMap;
 
 pub(super) struct Labels<'a, 's> {
     bodies: HashMap<u32, &'a [Node<'a>]>,
+    emptied: Vec<&'static str>,
     arena: &'a Arena,
     source: &'s str,
     positions: OnceCell<Source<'s>>,
@@ -21,7 +23,12 @@ pub(super) struct Run<'a> {
 }
 
 impl<'a, 's> Labels<'a, 's> {
-    pub(super) fn of(original: &'a Document<'a>, arena: &'a Arena, source: &'s str) -> Self {
+    pub(super) fn of(
+        original: &'a Document<'a>,
+        arena: &'a Arena,
+        source: &'s str,
+        extensions: &[LintExtension],
+    ) -> Self {
         let mut bodies = HashMap::new();
         let mut walk = Slots::new(original.children, ());
         while let Some((node, ())) = walk.next() {
@@ -36,6 +43,7 @@ impl<'a, 's> Labels<'a, 's> {
         }
         Self {
             bodies,
+            emptied: extensions.iter().filter_map(emptied).collect(),
             arena,
             source,
             positions: OnceCell::new(),
@@ -66,7 +74,7 @@ impl<'a, 's> Labels<'a, 's> {
                 continue;
             }
             match node {
-                Node::InlineExtension(x) if x.name == "index" => {}
+                Node::InlineExtension(x) if x.name == "index" || self.emptied.contains(&x.name) => {}
                 Node::FootnoteRef(_)
                 | Node::InlineFootnote(_)
                 | Node::Xref(_)
@@ -123,6 +131,17 @@ impl<'a, 's> Labels<'a, 's> {
             _ => return None,
         };
         Some(self.arena.alloc(part))
+    }
+}
+
+/// The source name of a matcher that claims before the label does and moves
+/// its content out of `children`, so the label reads no text there.
+fn emptied(extension: &LintExtension) -> Option<&'static str> {
+    match extension.as_str() {
+        "carve.term" | "carve.glossary" => Some("term"),
+        "carve.colorSwatch" => Some("color"),
+        "carve.references" => Some("cite"),
+        _ => None,
     }
 }
 
