@@ -96,3 +96,97 @@ fn owned_visitors_keep_their_public_function_types() {
     let _: VisitChildren = Node::for_each_child;
     let _: VisitSlots = Node::for_each_slot_mut;
 }
+
+/// Every bundle whose document transform reads the expanded view (C2-X-053).
+fn transforming_host() -> Result<api::Carve, api::Error> {
+    use carve::api::extensions;
+    let mut carve = api::Carve::new();
+    carve.enable_standard(
+        "carve.cite".parse()?,
+        api::StandardOptions::new().with_renderer(true),
+    )?;
+    for bundle in [
+        extensions::glossary(extensions::GlossaryOptions::default()),
+        extensions::list_table(extensions::ListTableOptions::default()),
+        extensions::code_callouts(extensions::CodeCalloutsOptions::default()),
+        extensions::semantic_span(extensions::SemanticSpanOptions::default()),
+    ] {
+        carve.register(bundle)?;
+    }
+    Ok(carve)
+}
+
+#[test]
+fn a_document_transform_reads_every_admitted_layer() -> Result<(), api::Error> {
+    let source = chain(16, 150, "X") + "\nSee {{ $s0 }}\n";
+    let html = transforming_host()?.render(&source, &RenderOptions::default())?;
+    assert_eq!(html, format!("<p>See {}</p>", wrapped(2400, "X")));
+    Ok(())
+}
+
+#[test]
+fn a_document_transform_reads_a_deep_included_definition() -> Result<(), api::Error> {
+    let defs = chain(16, 150, "X");
+    let mut options = RenderOptions::default();
+    options.includes = Some(api::Includes::new(std::sync::Arc::new(move |r| {
+        Ok(api::IncludeAnswer::new(defs.as_bytes(), r.path))
+    })));
+    let source = "- {{ part.crv }}\n\n> See {{ $s0 }}\n";
+    let html = transforming_host()?.render(source, &options)?;
+    assert!(html.contains(&wrapped(2400, "X")));
+    Ok(())
+}
+
+#[test]
+fn a_document_transform_reads_a_deep_use_of_deep_definitions() -> Result<(), api::Error> {
+    let source =
+        chain(2, 125, "X") + "\n" + &"[".repeat(190) + "{{ $s0 }}" + &"]{.x}".repeat(190) + "\n";
+    let html = transforming_host()?.render(&source, &RenderOptions::default())?;
+    assert_eq!(html, format!("<p>{}</p>", wrapped(440, "X")));
+    Ok(())
+}
+
+#[test]
+fn a_document_transform_needs_no_more_than_the_default_thread_stack() -> std::io::Result<()> {
+    let render = || {
+        let source = chain(16, 13, "X") + "\nSee {{ $s0 }}\n";
+        transforming_host()?.render(&source, &RenderOptions::default())
+    };
+    let thread = std::thread::Builder::new().stack_size(2 * 1024 * 1024);
+    let html = thread.spawn(render)?.join();
+    assert!(matches!(html, Ok(Ok(html)) if html == format!("<p>See {}</p>", wrapped(208, "X"))));
+    Ok(())
+}
+
+#[test]
+fn a_document_transform_reads_deep_snippets_in_an_extension_slot() -> Result<(), api::Error> {
+    let mut source = String::new();
+    for i in 0..10 {
+        let next = if i == 9 {
+            "X".into()
+        } else {
+            format!("{{{{ $s{} }}}}", i + 1)
+        };
+        let body = "[".repeat(40) + &next + &"]{.x}".repeat(40);
+        let _ = writeln!(source, "{{$s{i}}}: :index[{body}]");
+    }
+    source += "\nSee {{ $s0 }}\n";
+    let mut carve = transforming_host()?;
+    let index = api::StandardOptions::new().with_renderer(true);
+    carve.enable_standard("carve.indexTerm".parse()?, index)?;
+    let html = carve.render(&source, &RenderOptions::default())?;
+    assert!(html.starts_with("<p>See "), "{html}");
+    Ok(())
+}
+
+#[test]
+fn a_deep_transformed_render_keeps_the_limits_of_its_caller() {
+    let request = serde_json::json!({
+        "call": "renderWithDiagnostics",
+        "source": chain(2, 150, "X") + "\nSee {{ $s0 }}\n",
+        "options": {"extensions": ["carve.cite"], "renderers": {"carve.cite": "standard"}},
+        "host": {"limits": {"snippetDepth": 1}},
+    });
+    let reply = api::json::call(&request.to_string());
+    assert!(reply.contains("snippet-depth"), "{reply}");
+}

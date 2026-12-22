@@ -6,6 +6,7 @@
 
 mod caption;
 mod copying;
+mod fingerprint;
 mod transform;
 mod work;
 pub(crate) use copying::copy_cost;
@@ -75,6 +76,11 @@ pub struct Limits {
 pub fn with_limits<T>(limits: Limits, run: impl FnOnce() -> T) -> T {
     let _restore = crate::scoped::set(&LIMITS, limits);
     run()
+}
+
+/// The limits in force on this thread.
+pub(crate) fn limits() -> Limits {
+    LIMITS.get()
 }
 
 /// The derived-text budget a conformance case lowered, if any.
