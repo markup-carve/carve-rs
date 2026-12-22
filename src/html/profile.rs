@@ -193,11 +193,16 @@ impl<'r, 'a> Renderer<'r, 'a> {
             out.extend(children.iter().filter(|c| visible(c)));
             return;
         }
-        out.extend(children.iter().filter(|c| {
-            visible(c)
-                && !matches!(c, Node::Paragraph(p) if self.only_comments(p.children))
-                && self.degraded(c).is_none_or(|p| !p.is_empty())
-        }));
+        out.extend(children.iter().filter(|c| self.paragraphs(c) != Some(0)));
+    }
+
+    /// The paragraphs a block leaves under the profile: 0 when it writes
+    /// nothing, `None` when it is written as itself (C2-H-165).
+    pub(super) fn paragraphs(&self, n: &Node) -> Option<usize> {
+        if !visible(n) || matches!(n, Node::Paragraph(p) if self.only_comments(p.children)) {
+            return Some(0);
+        }
+        self.degraded(n).map(|paras| paras.len())
     }
 
     /// The escaped paragraphs a block outside the profile leaves, none when

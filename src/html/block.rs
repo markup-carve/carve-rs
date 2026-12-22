@@ -467,12 +467,14 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let Node::BlockQuote(q) = n else { return };
         let el = self.el(q.attrs, q.lang, n);
         let open = format!("<blockquote{}>", el.write(self.filter()));
-        let mut vis = self.shown(children);
         // C2-H-054: a raw block of another format writes nothing, so it is no visible child.
-        vis.retain(|c| !self.dropped_raw(c));
-        if let [only] = vis.as_slice() {
+        let mut vis = children
+            .iter()
+            .map(|c| (c, self.paragraphs(c)))
+            .filter(|(c, paragraphs)| *paragraphs != Some(0) && !self.dropped_raw(c));
+        if let (Some((only, paragraphs)), None) = (vis.next(), vis.next()) {
             // Dropped raw blocks still report `raw-format-dropped`, in source order.
-            let at = children.iter().position(|c| std::ptr::eq(c, *only));
+            let at = children.iter().position(|c| std::ptr::eq(c, only));
             let (head, tail) = children.split_at(at.unwrap_or(children.len()));
             let saved = (
                 self.losses.len(),
@@ -480,7 +482,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 self.profile_losses.len(),
             );
             self.report_unwritten(head, depth);
-            if let Some(line) = self.compact_quote(&open, only) {
+            if let Some(line) = self.compact_quote(&open, only, paragraphs) {
                 self.report_unwritten(tail.get(1..).unwrap_or_default(), depth);
                 self.line(depth, &line);
                 return;
@@ -509,9 +511,14 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 
     /// The one-line form of a quote whose only visible child is `only` (C2-H-006).
-    fn compact_quote(&mut self, open: &str, only: &'r Node<'a>) -> Option<String> {
+    fn compact_quote(
+        &mut self,
+        open: &str,
+        only: &'r Node<'a>,
+        paragraphs: Option<usize>,
+    ) -> Option<String> {
         // C2-H-165 with C2-H-006: a block a profile degrades is a paragraph, and so is its caption.
-        if self.degraded(only).is_some_and(|paras| paras.len() == 1) {
+        if paragraphs == Some(1) {
             self.profile_loss(only, true);
             let p = self.degraded_written(only).unwrap_or_default().concat();
             return Some(format!("{open}<p>{p}</p></blockquote>"));
