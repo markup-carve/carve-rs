@@ -30,6 +30,7 @@ fn definition_repair_keeps_the_other_repairs_of_its_line() {
             "*\\[a]: \\--* ^[\\][^[b]\\]][]\n",
             "*\\[a]: -\\-* ^[\\][^[b]\\]][]\n",
         ),
+        ("[!]\\: x\n\n[!]: u\n", "[!]\\: x\n\n[!]: u\n"),
         ("*\\[e]: \\[z\\]* {\\/z/}\n", "*\\[e]: [z]* \\{\\/z/}\n"),
     ] {
         let tree = carve.parse(source, &ParseOptions::default()).unwrap();

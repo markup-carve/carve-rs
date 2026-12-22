@@ -109,10 +109,10 @@ pub(super) fn escape_line_start<'t>(
     }
 }
 
-/// A line can open a block inside its first inline node, as `*[e]: x*` does: the first text of that node takes the
-/// backslash.
+/// A line can open a block inside its first strong, as `*[e]: x*` does: the first text of the strong takes the
+/// backslash. In a link label it would change the reference key.
 fn escape_nested_line_start<'t>(w: &Writer<'t>, c: &mut Check<'t>, root: N<'t>) -> bool {
-    let Some(first) = first_text(root).filter(|first| id(*first) != id(root)) else {
+    let Some(first) = first_text(root).filter(|_| kind(root) == NodeKind::Strong) else {
         return false;
     };
     // The comparison and the opener lines can both report the line; one backslash repairs it.
