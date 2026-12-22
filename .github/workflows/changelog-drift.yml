@@ -1,12 +1,13 @@
 name: Changelog drift
 
+# Manual only: dispatch it while preparing a release. The release-cutting change
+# writes CHANGELOG.md, and release.yml still checks it before publishing.
+#
 # A drift verdict (gate exit 3) files one tracking issue and the run stays
 # GREEN: the issue is the channel (markup-carve/carve#2706). A gate that could
 # not judge, or a reporter that could not file, keeps the run RED.
 
 on:
-  schedule:
-    - cron: '0 6 * * *'
   workflow_dispatch:
 
 permissions:
@@ -52,7 +53,7 @@ jobs:
           fi
           exit "$status"
 
-      # A scheduled run reports into a page nobody is obliged to open, so the
+      # This run reports into a page nobody is obliged to open, so the
       # verdict is filed as one ticket: opened by the first failing measurement,
       # edited by later ones, closed by the first clean one. Same reporter as
       # carve's changelog-drift.yml. It fails if it cannot file.
