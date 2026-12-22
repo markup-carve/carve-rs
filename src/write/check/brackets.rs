@@ -109,11 +109,8 @@ pub fn drop_early_trials(c: &mut Check<'_>) {
 /// Stage B verifies the complete direct candidate before admitting it.
 pub fn drop_dependent_trials(c: &mut Check<'_>) {
     let trial_keys: HashSet<_> = c.trials.iter().map(|(node, at)| (id(*node), *at)).collect();
-    if !c
-        .escapes
-        .iter()
-        .any(|(node, at)| !trial_keys.contains(&(id(*node), *at)))
-    {
+    let direct = |key: &(usize, usize)| !trial_keys.contains(key) && !c.sign_escapes.contains(key);
+    if !c.escapes.iter().any(|(node, at)| direct(&(id(*node), *at))) {
         return;
     }
     for (node, at) in c.escapes.clone() {

@@ -69,6 +69,20 @@ fn stands_behind_joined(w: &mut Writer<'_>, c: &mut Check<'_>, es: &[N<'_>], i: 
     joins || text_merges_sign(w, es, before)
 }
 
+/// Whether the backslash of an earlier sign restored the sign `es[i]`, and the text behind it still merges with the
+/// next sign.
+pub(in crate::write) fn restored_before_merge(
+    w: &mut Writer<'_>,
+    c: &mut Check<'_>,
+    es: &[N<'_>],
+    i: usize,
+) -> bool {
+    es.get(i).is_some_and(|node| is_sign(*node))
+        && text_merges_sign(w, es, i + 1)
+        && stands_behind_joined(w, c, es, i)
+        && text_at(es, i - 1).is_some_and(|joined| is_escaped(w, c, joined, 0))
+}
+
 /// Whether the one character `es[i]` reads as one sign with the sign behind it, so that it takes a backslash of its own.
 /// Longer text can merge behind its first character, or hold a sign itself.
 fn text_merges_sign(w: &mut Writer<'_>, es: &[N<'_>], i: usize) -> bool {

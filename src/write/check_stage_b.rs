@@ -396,17 +396,24 @@ impl<'t> Repair<'_, 't> {
         asked
     }
 
+    /// Only the sign and its text decide this repair, so it neither discards the trials of a round nor goes with them.
+    fn escape_behind_sign(&mut self, sign: usize) -> bool {
+        if !escape_after(self.w, self.check, self.nodes, sign) {
+            return false;
+        }
+        if let Some(next) = text_at(self.nodes, sign + 1) {
+            self.check.sign_escapes.insert((id(next), 0));
+        }
+        true
+    }
+
     fn text_lengthens_node(&mut self) -> bool {
         if let Some(end) = sign_runs::joined_run_end(self.w, self.check, self.nodes, self.index) {
-            let Some(next) = text_at(self.nodes, end + 1) else {
-                return false;
-            };
-            let asked = escape_after(self.w, self.check, self.nodes, end);
-            if asked {
-                // A direct repair would discard the trials of the other signs in this round.
-                self.check.trials.push((next, 0));
-            }
-            return asked;
+            return self.escape_behind_sign(end);
+        }
+        // The comparison goes on behind this sign, so the text that merges with the next one is escaped here.
+        if sign_runs::restored_before_merge(self.w, self.check, self.nodes, self.index) {
+            return self.escape_behind_sign(self.index);
         }
         matches!(
             kind(self.node),

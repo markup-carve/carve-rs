@@ -204,6 +204,8 @@ pub struct Check<'t> {
     pub trials: Vec<(N<'t>, usize)>,
     /// Stage B trials of a node no C2-W-125 row repaired; carve-js asks no trial round there (carve-rs#5596).
     pub rowless_trials: HashSet<(usize, usize)>,
+    /// The escapes behind signs of smart punctuation that the text joins.
+    pub(super) sign_escapes: HashSet<(usize, usize)>,
     pub marks: AddrMap<usize, AddrMap<usize, bool>>,
     pub forms: Vec<N<'t>>,
     pub respelled: AddrSet<usize>,
@@ -260,7 +262,7 @@ pub struct Check<'t> {
     pub(super) note_scan: Option<(usize, usize, usize)>,
     /// The run of smart punctuation read last.
     pub(super) sign_run: Option<sign_runs::SignRun>,
-    /// The last text of a list that holds a `]`, with the backing slice and length of the list.
+    /// The last text of a list that holds a `]`, with the backing slice and first node of the list.
     pub(super) last_bracket: Option<((usize, usize), Option<usize>)>,
 }
 
@@ -486,7 +488,8 @@ impl<'t> Check<'t> {
 
     /// Whether a text behind `es[i]` holds a `]`. Each reference of a list asks, so the last such text is kept.
     fn bracket_behind(&mut self, es: &[N<'t>], i: usize) -> bool {
-        let list = (es.as_ptr() as usize, es.len());
+        // The backing slice alone can be the reused allocation of an earlier list.
+        let list = (es.as_ptr() as usize, es.first().map_or(0, |n| id(*n)));
         let last = match self.last_bracket {
             Some((known, last)) if known == list => last,
             _ => es

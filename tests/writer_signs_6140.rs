@@ -70,13 +70,16 @@ fn an_escape_before_an_arrow_stays_beside_a_merge_behind_it() -> Result<(), Erro
 fn a_joined_sign_keeps_the_repairs_beside_it() -> Result<(), Error> {
     check_tree(r"x \----\> >=\!")?;
     check_tree(r"x \----\> y <=\===")?;
-    check_tree(r"x >=\!\----\>")
+    check_tree(r"x >=\!\----\>")?;
+    check_tree(r"<=\===>\====> --\-")
 }
 
 #[test]
 fn a_node_behind_a_closed_reference_keeps_its_escape() -> Result<(), Error> {
     check_tree(r"^\[[[^[]][]\*x*]")?;
-    check_tree(r"^\[[[^[]][]\*x* --]")
+    check_tree(r"^\[[[^[]][]\*x* --]")?;
+    // Two lists of three nodes each.
+    check_tree("- ^\\[[[^[]][]\\!] --x\n- x -- ^\\[[[^[]][]\\*x*]")
 }
 
 #[test]
