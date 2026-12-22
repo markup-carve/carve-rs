@@ -238,7 +238,8 @@ pub(super) fn needs_braces(w: &mut Writer<'_>, node: V<'_>, mark: char) -> bool 
         ) || bare_text(n).is_some_and(|v| {
             if bare_suffix(n) {
                 return nodes.last().is_some_and(|last| id(last) == id(n))
-                    && (ends_with_mark(v, mark) || (closing_space(v) && padded_mark(nodes, mark)));
+                    && (ends_with_mark(v, mark) || (closing_space(v) && padded_mark(nodes, mark)))
+                    && !closes_early(nodes, mark);
             }
             closing_space(v) || ends_with_mark(v, mark)
         })
@@ -247,24 +248,31 @@ pub(super) fn needs_braces(w: &mut Writer<'_>, node: V<'_>, mark: char) -> bool 
 
 /// The last text ends in padding before its suffix. A mark in any text needs
 /// braces, since a repair may escape one mark and leave the next to close the
-/// pair. The literal `{*}` of an earlier text would close a braced pair, and so
-/// would the marks beside a brace in a lone text, which get no escape.
+/// pair. The marks beside a brace in a lone text get no escape.
 fn padded_mark(nodes: Arr<'_>, mark: char) -> bool {
+    let lone = nodes.len() == 1;
+    nodes.iter().any(|node| {
+        bare_text(node)
+            .filter(|v| v.contains(mark))
+            .is_some_and(|v| !lone || lone_mark_closes(v, mark))
+    })
+}
+
+/// Whether a node before the last would close a braced pair: a text with the
+/// literal `{*}`, or a raw spelling with `*}`, which no repair can escape.
+fn closes_early(nodes: Arr<'_>, mark: char) -> bool {
     let last = nodes.len().saturating_sub(1);
-    let mut held = false;
-    for (index, value) in nodes.iter().map(bare_text).enumerate() {
-        let Some(value) = value.filter(|v| v.contains(mark)) else {
-            continue;
-        };
-        if index == last {
-            held |= last > 0 || lone_mark_closes(value, mark);
-        } else if holds_braced_mark(value, mark) {
-            return false;
-        } else {
-            held = true;
-        }
-    }
-    held
+    nodes.iter().take(last).any(|node| {
+        bare_text(node).is_some_and(|v| {
+            if kind(node) == NodeKind::Text {
+                holds_braced_mark(v, mark)
+            } else {
+                v.split(mark)
+                    .skip(1)
+                    .any(|rest| rest.starts_with(super::ch::RBRACE))
+            }
+        })
+    })
 }
 
 fn lone_mark_closes(value: &str, mark: char) -> bool {

@@ -61,6 +61,21 @@ fn a_matching_mark_before_a_suffix_still_needs_braces() -> Result<(), Error> {
             &format!("{mark}x{{\\{mark}}}b {{:fr}}{mark}\n"),
             &[(STRUCTURE, "/children/0/children/0")],
         )?;
+        check(
+            &paragraph(&format!(
+                r#"{{"type":"{pair}","children":[{{"type":"text","value":"x{{{mark}}}"}},{{"type":"text","value":"b{mark}{mark}{mark}","lang":"fr"}}]}}"#
+            )),
+            &format!("{mark}x{{\\{mark}}}b\\{mark}{mark}{mark}{{:fr}}{mark}\n"),
+            &[(STRUCTURE, "/children/0/children/0")],
+        )?;
+        // No repair escapes a mark in raw citation source.
+        check(
+            &paragraph(&format!(
+                r#"{{"type":"{pair}","children":[{{"type":"citation_group","raw":"x{mark}{mark}}}","children":[]}},{{"type":"text","value":"b ","lang":"fr"}}]}}"#
+            )),
+            &format!("{mark}x{mark}{mark}}}b {{:fr}}{mark}\n"),
+            &[(STRUCTURE, "/children/0/children/0/children/0")],
+        )?;
         // The same literal in the last text needs the braces.
         check(
             &paragraph(&format!(
