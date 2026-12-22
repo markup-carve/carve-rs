@@ -13,7 +13,7 @@ pub mod slug;
 pub mod table;
 pub(crate) mod view;
 pub(crate) mod walk;
-pub(crate) use walk::every_node;
+pub(crate) use walk::{every_node, nodes_where};
 
 use crate::Arena;
 use crate::ast::{Document, Node, TableColumnResolvedAlign};

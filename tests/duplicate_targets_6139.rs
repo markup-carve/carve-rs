@@ -1,5 +1,6 @@
 //! C2-H-024, C2-A-039: a cross-reference takes the first node of a duplicate id in document order.
-use carve::api::{Carve, Error, RenderOptions};
+use carve::api::{Carve, Error, RenderOptions, TreeReadOptions, decode_tree};
+use carve::export::{ExportOptions, to_plain_text};
 
 fn check(source: &str, link: &str) -> Result<(), Error> {
     let html = Carve::new().render(source, &RenderOptions::default())?;
@@ -40,4 +41,16 @@ fn an_unused_definition_is_no_target() -> Result<(), Error> {
         "[^n]: {#a}\n  # First\n\n{#a}\n# Second\n\n</#a>\n",
         "Second",
     )
+}
+
+#[test]
+fn a_heading_without_attributes_keeps_its_place() -> Result<(), Box<dyn std::error::Error>> {
+    let wire = r##"{"type":"document","astVersion":"3.0","stages":["includeExpansion","referenceResolution","tableAlignment"],"children":[
+        {"type":"heading","level":1,"generatedId":"A","children":[{"type":"text","value":"First"}]},
+        {"type":"heading","level":1,"generatedId":"A","attrs":{"classes":["c"]},"children":[{"type":"text","value":"Second"}]},
+        {"type":"paragraph","children":[{"type":"text","value":"See "},{"type":"xref","href":"#A","key":"A","namespace":"heading"}]}]}"##;
+    let tree = decode_tree(wire, &TreeReadOptions::default())?;
+    let text = to_plain_text(&tree, &ExportOptions::default())?;
+    assert!(text.output.contains("See First"), "{}", text.output);
+    Ok(())
 }

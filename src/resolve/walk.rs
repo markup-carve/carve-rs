@@ -172,9 +172,18 @@ pub(crate) fn every_node<'r, 'a>(
     out: &mut Vec<&'r Node<'a>>,
     _depth: usize,
 ) {
+    out.extend(nodes_where(nodes, super::gathered));
+}
+
+/// The nodes of the tree that `keep` takes, in document order.
+pub(crate) fn nodes_where<'r, 'a>(
+    nodes: &'r [Node<'a>],
+    keep: impl Fn(&Node<'a>) -> bool,
+) -> Vec<&'r Node<'a>> {
+    let mut out = Vec::new();
     let mut walk = Slots::new(nodes, ());
     while let Some((n, ())) = walk.next() {
-        if super::gathered(n) {
+        if keep(n) {
             out.push(n);
         }
         if let Node::Table(t) = n {
@@ -182,6 +191,7 @@ pub(crate) fn every_node<'r, 'a>(
         }
         walk.descend(n, ());
     }
+    out
 }
 
 #[cfg(test)]

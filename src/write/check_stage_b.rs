@@ -400,6 +400,12 @@ impl<'t> Repair<'_, 't> {
         if let Some(end) = sign_runs::joined_run_end(self.w, self.check, self.nodes, self.index) {
             return escape_after(self.w, self.check, self.nodes, end);
         }
+        // The comparison goes on behind this sign, so the text that merges with the next one is escaped here.
+        if kind(self.node) == NodeKind::SmartPunctuation
+            && sign_runs::text_merges_sign(self.w, self.nodes, self.index + 1)
+        {
+            return escape_after(self.w, self.check, self.nodes, self.index);
+        }
         matches!(
             kind(self.node),
             NodeKind::Code

@@ -46,13 +46,36 @@ pub(super) fn settled_run(
         es.get(i).filter(|node| is_sign(**node))?;
         let sign = i.checked_sub(2)?;
         let joined = text_at(es, i - 1)?;
-        if tail_of(text(joined)) != text(joined) || joined_run_end(w, c, es, sign) != Some(sign) {
+        if text_merges_sign(w, es, i + 1) {
+            return None;
+        }
+        let behind_joined =
+            tail_of(text(joined)) == text(joined) && joined_run_end(w, c, es, sign) == Some(sign);
+        if !behind_joined && !text_merges_sign(w, es, i - 1) {
             return None;
         }
         joined
     };
     let asked = c.marks.get(&id(joined)).and_then(|marks| marks.get(&0));
     is_escaped(w, c, joined, 0).then_some(asked == Some(&true))
+}
+
+/// Whether the text `es[i]` reads as one sign with the sign behind it, so that it takes a backslash of its own.
+pub(in crate::write) fn text_merges_sign(w: &mut Writer<'_>, es: &[N<'_>], i: usize) -> bool {
+    let Some(value) = text_at(es, i).map(text) else {
+        return false;
+    };
+    let Some(&sign) = es.get(i + 1).filter(|node| is_sign(**node)) else {
+        return false;
+    };
+    if value.is_empty() || tail_of(value) != value {
+        return false;
+    }
+    let spelled = format!("{value}{}", source(sign));
+    w.work_chars = w.work_chars.saturating_add(spelled.len());
+    let arena = crate::Arena::for_input(&spelled);
+    let nodes = crate::inline::parse_bare(&spelled, &arena);
+    !matches!(nodes.first(), Some(Node::Text(start)) if start.value == value)
 }
 
 /// The run of the sign `es[i]`. Each dash of a run asks for it, so the last one read is kept.

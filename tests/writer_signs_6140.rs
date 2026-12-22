@@ -1,5 +1,5 @@
 //! C2-W-125 case six: text that joins a sign, and text behind the closed label of a reference.
-use carve::api::{Carve, Error, FormatOptions};
+use carve::api::{Carve, Error, FormatOptions, ParseOptions, WriteOptions};
 
 fn check(source: &str, expected: &str) -> Result<(), Error> {
     let carve = Carve::new();
@@ -38,8 +38,23 @@ fn text_behind_a_closed_reference_takes_no_escape() -> Result<(), Error> {
     check(r"^[\[[^[]][]\{a}", r"^[\[[^[]][]\{a}")
 }
 
+/// The tree writer has no authored text to fall back on.
+fn check_tree(source: &str) -> Result<(), Error> {
+    let carve = Carve::new();
+    let tree = carve.parse(source, &ParseOptions::default())?;
+    let result = carve.write_with_diagnostics(&tree, &WriteOptions::default())?;
+    assert_eq!(result.source, format!("{source}\n"), "{source}");
+    assert!(result.diagnostics.is_empty(), "{source}");
+    Ok(())
+}
+
 #[test]
-fn many_joined_dash_runs_settle_in_one_round() -> Result<(), Error> {
-    let source = r"x ----\> y =-- ".repeat(60);
-    check(source.trim_end(), source.trim_end())
+fn text_that_merges_with_the_next_arrow_takes_its_own_escape() -> Result<(), Error> {
+    check_tree(r"<=\===>\====>")?;
+    check_tree(r"<=\===>\====>\====>")
+}
+
+#[test]
+fn every_joined_dash_run_takes_its_escape() -> Result<(), Error> {
+    check_tree(r"x ----\> ".repeat(60).trim_end())
 }

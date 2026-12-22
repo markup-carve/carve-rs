@@ -1,7 +1,7 @@
 //! Resolution order, generated ids and cross-reference labels for one render.
 use super::{Document, Node, Order, RenderOptions, Renderer, authored_name, esc, heading_id};
 use crate::resolve::order::{addr, caption_of, is_panel, mark_of};
-use crate::resolve::{every_node, label_key, plain, slug};
+use crate::resolve::{label_key, nodes_where, plain, slug};
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 impl Renderer<'_, '_> {
@@ -214,8 +214,9 @@ fn target_texts(
     // C2-H-024, C2-A-039: resolution visits a note behind the document body and a panel before its group.
     let mut ids = HashSet::new();
     if out.iter().any(|(_, target)| !ids.insert(target.0.as_str())) {
-        let mut nodes = Vec::new();
-        every_node(doc.children, &mut nodes, 1);
+        let nodes = nodes_where(doc.children, |n| {
+            matches!(n, Node::Heading(_)) || n.attrs().is_some()
+        });
         let place: HashMap<_, _> = nodes.iter().map(|n| addr(n)).zip(0..).collect();
         out.sort_by_key(|(node, _)| place.get(node).copied().unwrap_or(usize::MAX));
     }
