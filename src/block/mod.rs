@@ -565,8 +565,12 @@ impl<'a> Parser<'a> {
             Some(Kind::List { .. } | Kind::DescList { .. }) => index.saturating_sub(1),
             _ => index,
         };
+        // C2-B-137, C2-B-147: the comment separates no caption from the quote it closed.
+        let quote = matches!(self.stack.get(index).map(|c| &c.kind), Some(Kind::Quote));
         self.close_to(keep);
-        self.closed = None;
+        if !quote {
+            self.closed = None;
+        }
         self.comment_only(walk, e)
     }
 
