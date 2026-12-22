@@ -31,6 +31,7 @@ mod lint_lookup_context_4810;
 mod lint_owner_7137;
 mod lint_platform_autolink_0_1_port;
 mod lint_ported_rules;
+mod lint_reference_label_8481;
 mod lint_rules;
 mod lint_rulings;
 mod lint_snippet_footnotes_6921;

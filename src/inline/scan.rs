@@ -94,8 +94,7 @@ struct Scanner<'r, 'e, 'a> {
     last_slash: Option<usize>,
     /// No unescaped `]` follows this offset.
     no_label_from: Option<usize>,
-    /// An unquoted value run behind which attribute blocks fail.
-    attr_fail: Option<(usize, usize)>,
+    attr_blocks: crate::attr::BlockMemo,
     comments: Vec<(usize, usize)>,
     /// A comment-only line ends an atom opened above it (C2-B-138).
     barriers: Vec<usize>,
@@ -238,7 +237,7 @@ fn scan_pass<'a>(
         last_star: None,
         last_slash: None,
         no_label_from: None,
-        attr_fail: None,
+        attr_blocks: crate::attr::BlockMemo::default(),
         comments,
         barriers,
         last_pct: None,
@@ -524,37 +523,8 @@ impl<'a> Scanner<'_, '_, 'a> {
         }
     }
 
-    /// `attr::parse_block` with a memo that keeps the scan linear: a failed
-    /// block whose first part is `key=value` fails behind the end of that
-    /// unquoted run, so every block that starts inside the run and ends its
-    /// first value there fails too (`{k={k={k=...`). A block whose value starts
-    /// at the end of the run is read in full (`{v={k="a"}`).
     fn attr_block(&mut self, i: usize) -> Option<(crate::attr::AttrBlock, usize)> {
-        let eq = key_eq(self.b, i);
-        if let (Some((a, r)), Some(e)) = (self.attr_fail, eq)
-            && i >= a
-            && e + 1 < r
-        {
-            return None;
-        }
-        let res = crate::attr::parse_block(self.t, i);
-        if res.is_none()
-            && let Some(e) = eq
-        {
-            let r = self.b.get(e + 1..).map_or(e + 1, |rest| {
-                e + 1
-                    + rest
-                        .iter()
-                        .take_while(|&&c| {
-                            !matches!(c, b' ' | b'\t' | b'"' | b'\'' | b'\\' | b'|' | b'}' | b'\n')
-                        })
-                        .count()
-            });
-            if r > e + 1 {
-                self.attr_fail = Some((e + 1, r));
-            }
-        }
-        res
+        self.attr_blocks.parse(self.t, i)
     }
 
     /// C2-I-043: the opening brace, first rule that matches.
@@ -1572,26 +1542,6 @@ fn unescape_alt(source: &str) -> String {
         }
     }
     out
-}
-
-/// The `=` of a first part `key=` of the brace block at `i`.
-fn key_eq(b: &[u8], i: usize) -> Option<usize> {
-    let mut k = i + 1;
-    while b.get(k) == Some(&b' ') {
-        k += 1;
-    }
-    let first = *b.get(k)?;
-    if !(first.is_ascii_alphabetic() || first == b'_') {
-        return None;
-    }
-    k += 1;
-    while b
-        .get(k)
-        .is_some_and(|&c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
-    {
-        k += 1;
-    }
-    (b.get(k) == Some(&b'=')).then_some(k)
 }
 
 /// How the depth shadow reads a bare mark (C2-I-118).

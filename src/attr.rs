@@ -62,6 +62,58 @@ pub fn parse_block(s: &str, at: usize) -> Option<(AttrBlock, usize)> {
     }
 }
 
+/// `parse_block` with a memo that keeps a scan of one text linear: a failed
+/// block whose first part is `key=value` fails behind the end of that
+/// unquoted run, so every block that starts inside the run and ends its
+/// first value there fails too (`{k={k={k=...`). A block whose value starts
+/// at the end of the run is read in full (`{v={k="a"}`).
+#[derive(Debug, Default)]
+pub(crate) struct BlockMemo {
+    /// An unquoted value run behind which attribute blocks fail.
+    failed: Option<(usize, usize)>,
+}
+
+impl BlockMemo {
+    pub(crate) fn parse(&mut self, s: &str, at: usize) -> Option<(AttrBlock, usize)> {
+        let b = s.as_bytes();
+        let value = key_eq(b, at).map(|eq| eq + 1);
+        if let (Some((start, end)), Some(value)) = (self.failed, value)
+            && at >= start
+            && value < end
+        {
+            return None;
+        }
+        let block = parse_block(s, at);
+        if block.is_none()
+            && let Some(value) = value
+        {
+            let end = run(b, value, unquoted_char);
+            if end > value {
+                self.failed = Some((value, end));
+            }
+        }
+        block
+    }
+}
+
+/// The `=` of a first part `key=` of the brace block at `i`.
+fn key_eq(b: &[u8], i: usize) -> Option<usize> {
+    let start = run(b, i + 1, |c| c == b' ');
+    let first = *b.get(start)?;
+    if !(first.is_ascii_alphabetic() || first == b'_') {
+        return None;
+    }
+    let end = run(b, start + 1, name_char);
+    (b.get(end) == Some(&b'=')).then_some(end)
+}
+
+const fn unquoted_char(c: u8) -> bool {
+    !matches!(
+        c,
+        b' ' | b'\t' | b'"' | b'\'' | b'\\' | b'|' | b'}' | b'\n'
+    )
+}
+
 fn parse_part(s: &str, i: usize, block: &mut AttrBlock) -> Option<usize> {
     let b = s.as_bytes();
     match b.get(i)? {
@@ -125,9 +177,7 @@ fn parse_value(s: &str, i: usize) -> Option<(String, usize)> {
     if matches!(q, b'"' | b'\'') {
         quoted_value(s, i, q)
     } else {
-        let end = run(b, i, |c| {
-            !matches!(c, b' ' | b'\t' | b'"' | b'\'' | b'\\' | b'|' | b'}' | b'\n')
-        });
+        let end = run(b, i, unquoted_char);
         Some((s.get(i..end).filter(|_| end > i)?.to_string(), end))
     }
 }
