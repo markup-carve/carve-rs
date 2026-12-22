@@ -112,12 +112,7 @@ pub(super) fn escape_line_start<'t>(
 /// A line can open a block inside its first inline node, as `*[e]: x*` does: the first text of that node takes the
 /// backslash. In a link label it would change the reference key.
 fn escape_nested_line_start<'t>(w: &Writer<'t>, c: &mut Check<'t>, root: N<'t>) -> bool {
-    let Some(first) = first_text(root).filter(|_| {
-        !matches!(
-            kind(root),
-            NodeKind::Text | NodeKind::Link | NodeKind::Image
-        )
-    }) else {
+    let Some(first) = first_text(root).filter(|first| id(*first) != id(root)) else {
         return false;
     };
     // The comparison and the opener lines can both report the line; one backslash repairs it.
@@ -139,12 +134,16 @@ fn escape_nested_line_start<'t>(w: &Writer<'t>, c: &mut Check<'t>, root: N<'t>) 
     placed.is_some()
 }
 
+/// The first text at or below `root`, where no link or image label holds it.
 fn first_text(root: N<'_>) -> Option<N<'_>> {
     let mut at = root;
-    while kind(at) != NodeKind::Text {
-        at = children(at).first()?;
+    loop {
+        match kind(at) {
+            NodeKind::Text => return Some(at),
+            NodeKind::Link | NodeKind::Image => return None,
+            _ => at = children(at).first()?,
+        }
     }
-    Some(at)
 }
 
 /// C2-I-028: the first lines of a block that are each a whole attribute block read as attribute lines, so the line
