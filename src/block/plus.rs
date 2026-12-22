@@ -385,7 +385,8 @@ impl<'a> Parser<'a> {
             && self
                 .leaf
                 .as_ref()
-                .is_some_and(|l| l.depth > h && l.depth <= w.matched);
+                .is_some_and(|l| l.depth > h && l.depth <= w.matched)
+            || self.closes_comment(&w.cur.after_blanks());
         fence
             || self
                 .stack
@@ -393,6 +394,20 @@ impl<'a> Parser<'a> {
                 .take(w.matched)
                 .skip(h + 1)
                 .any(|c| matches!(c.kind, Kind::Div { .. }))
+    }
+
+    /// C2-B-109: a bare run closes the open comment block on any line, also one
+    /// that its containers do not own.
+    pub(super) fn closes_comment(&self, k: &Cursor<'_>) -> bool {
+        let len = match self.leaf.as_ref().map(|l| &l.leaf) {
+            Some(Leaf::CommentBlock { len, .. }) => *len,
+            Some(Leaf::LineBlock {
+                comment: Some(fence),
+                ..
+            }) => fence.len,
+            _ => return false,
+        };
+        shapes::bare_run(k, b'%') >= len
     }
 
     /// C2-B-248: a marker that continues the host item's list without the prefix.
@@ -446,12 +461,13 @@ impl<'a> Parser<'a> {
                         && shapes::list_marker(&w.cur.after_blanks())
                             .is_some_and(|m| shapes::marker_matches(kind, m.kind))
             }
-            Kind::DescList { col, .. } => {
+            Kind::DescList { .. } => {
                 let k = w.cur.after_blanks();
                 w.matched > t + 1
                     || w.matched == t + 1
-                        && k.col - w.qbase == col
-                        && shapes::desc_mark(&k).is_some()
+                        && self
+                            .desc_entry_at(w.matched, &k, k.col - w.qbase)
+                            .is_some()
             }
             _ => w.matched > t,
         }
