@@ -26,21 +26,59 @@ fn starts_pair_after_inline(nodes: Arr<'_>, index: usize, mark: char) -> bool {
 }
 
 /// A delimiter in the text of any nested span, as a deletion, can pair with this pair's bare closer.
-pub(super) fn nested_pairing_mark(node: V<'_>, mark: char) -> bool {
-    let mut pending: Vec<V<'_>> = children(node)
+pub(super) fn nested_pairing_mark(w: &mut super::Writer<'_>, node: V<'_>, mark: char) -> bool {
+    // Whether the read-back check leaves the marks of a node as they are.
+    let mut pending: Vec<(V<'_>, bool)> = children(node)
         .iter()
         .filter(|child| kind(*child) != NodeKind::Text)
+        .map(|child| (child, false))
         .collect();
-    while let Some(child) = pending.pop() {
-        if grammar::bracket_barrier(kind(child)) {
-            continue;
+    while let Some((child, unrepaired)) = pending.pop() {
+        match kind(child) {
+            NodeKind::Text => {
+                let value = text(child);
+                if pairing_text(value, mark) || (unrepaired && bare_mark_pairs(value, mark)) {
+                    return true;
+                }
+            }
+            NodeKind::CitationGroup => {
+                if super::edges::raw_text(child).is_some_and(|raw| bare_mark_pairs(raw, mark)) {
+                    return true;
+                }
+            }
+            // C2-A-175: the pairs of a ruby are written as its text.
+            NodeKind::Ruby => {
+                let written = crate::write::node::written_inlines(child);
+                pending.extend(written.into_iter().map(|n| (n, true)));
+            }
+            NodeKind::InlineExtension => {
+                if let Some(fallback) = super::edges::written_fallback(w, child) {
+                    pending.extend(fallback.iter().map(|n| (n, true)));
+                }
+            }
+            other if grammar::bracket_barrier(other) => {}
+            _ => pending.extend(children(child).iter().map(|n| (n, unrepaired))),
         }
-        if kind(child) == NodeKind::Text && pairing_text(text(child), mark) {
-            return true;
-        }
-        pending.extend(children(child).iter());
     }
     false
+}
+
+/// C2-I-047 to C2-I-049: a lone mark that no backslash will escape opens or closes a pair here. Behind
+/// or before a brace it belongs to a braced form, which the braces of the outer pair do not shield.
+fn bare_mark_pairs(value: &str, mark: char) -> bool {
+    value.match_indices(mark).any(|(at, _)| {
+        let before = value[..at].chars().next_back();
+        let after = value[at + mark.len_utf8()..].chars().next();
+        if [before, after].contains(&Some(mark))
+            || before == Some(ch::LBRACE)
+            || after == Some(ch::RBRACE)
+        {
+            return false;
+        }
+        let closes = before.is_none_or(|c| !crate::chars::is_flank_space(c))
+            && after.is_none_or(|c| !crate::chars::is_word(c));
+        closes || grammar::can_open(before, after)
+    })
 }
 
 /// A nested text mark pairs at either edge of its text, or behind a character that is no space and before one.

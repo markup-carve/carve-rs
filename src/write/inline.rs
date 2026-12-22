@@ -238,7 +238,7 @@ pub fn braced_pair(w: &mut Writer<'_>, node: V<'_>, flags: u32, bit: u8, inside:
                 || nested_combined_run(node, mark)
                 || braced_by_content(w, node, mark)
                 || parent_mark_at_edge(node, flags, mark)
-                || nested_pairing_mark(node, mark)
+                || nested_pairing_mark(w, node, mark)
         });
     if anyway {
         w.braced_anyway.insert(id(node));

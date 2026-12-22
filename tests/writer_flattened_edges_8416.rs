@@ -255,3 +255,52 @@ fn a_pair_before_an_extension_sees_the_selected_spelling() -> Result<(), Error> 
     }
     Ok(())
 }
+
+fn written(nodes: &str) -> Result<String, Error> {
+    let source = format!(
+        r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":[{nodes}]}}],
+        "extensions":[{{"name":"ex.e","version":"1","required":false,"slots":[]}}]}}"#
+    );
+    let tree = decode_tree(&source, &TreeReadOptions::default())?;
+    Ok(Carve::new()
+        .write_with_diagnostics(&tree, &WriteOptions::default())?
+        .source)
+}
+
+#[test]
+fn a_mark_in_a_ruby_pair_or_a_fallback_needs_braces() -> Result<(), Error> {
+    let ruby = |base: &str, annotation: &str| {
+        format!(
+            r#"{{"type":"ruby","pairs":[{{"type":"ruby_pair","base":[{{"type":"text","value":"{base}"}}],"annotation":[{{"type":"text","value":"{annotation}"}}]}}]}}"#
+        )
+    };
+    let fallback = |value: &str, lang: &str| {
+        format!(
+            r#"{{"type":"inline_extension","name":"ex.e","version":"1","children":[],"fallback":[{{"type":"text","value":"{value}"}}]{lang}}}"#
+        )
+    };
+    let french = r#","lang":"fr""#;
+    for (content, expected) in [
+        (ruby("x*", "y"), "{*x*(y)*}\n"),
+        (ruby("x", "y* z"), "{*x(y* z)*}\n"),
+        (ruby("x*.y", "z"), "{*x*.y(z)*}\n"),
+        (ruby("(*a", "z"), "{*(*a(z)*}\n"),
+        (fallback("x*", french), "{*x*{:fr}*}\n"),
+        (fallback("x* y", french), "{*x* y{:fr}*}\n"),
+        (fallback("x*(y)", ""), "{*x*(y)*}\n"),
+        // C2-I-048, C2-I-049: neither mark opens or closes a pair.
+        (ruby("a*b", "y"), "*a*b(y)*\n"),
+        (ruby("x**.", "y"), "*x**.(y)*\n"),
+        // The mark of another pair.
+        (ruby("x/", "y"), "*x/(y)*\n"),
+    ] {
+        let strong = format!(r#"{{"type":"strong","children":[{content}]}}"#);
+        assert_eq!(written(&strong)?, expected, "{strong}");
+    }
+    let emphasis = format!(r#"{{"type":"emphasis","children":[{}]}}"#, ruby("x/", "y"));
+    assert_eq!(written(&emphasis)?, "{/x/(y)/}\n");
+    // A raw citation behind which the pair goes on (carve#8416).
+    let citation = r#"{"type":"strong","children":[{"type":"text","value":"x"},{"type":"citation_group","raw":"b* c","children":[]}]}"#;
+    assert_eq!(written(citation)?, "{*xb* c*}\n");
+    Ok(())
+}
