@@ -99,6 +99,36 @@ fn c2_w_162_fix_offsets_count_in_the_authored_source() {
     assert_eq!(text, "\n  text\n");
 }
 
+/// C2-B-253: code text holds no plus that could take effect; a list item beside it does.
+#[test]
+fn c2_w_162_fix_escapes_a_plus_only_behind_an_item_marker() {
+    for (source, expected) in [
+        (
+            "> a\n+\n```\n- +\nb\n```\n",
+            ">\n> ```\n> - +\n> b\n> ```\n",
+        ),
+        (
+            "> a\n+\n%%%\n- +\nb\n%%%\n",
+            ">\n> %%%\n> - +\n> b\n> %%%\n",
+        ),
+        (
+            "> a\n+\n::: note\n```\n- +\nb\n```\n- +\nc\n:::\n",
+            ">\n> ::: note\n> ```\n> - +\n> b\n> ```\n> - \\+\n> c\n> :::\n",
+        ),
+        ("> a\n+\n- +\n{.x}\nb\n", ">\n> - +\n> {.x}\n> b\n"),
+        (
+            "> a\n+\n::: note\n- +\nb\n:::\n",
+            ">\n> ::: note\n> - \\+\n> b\n> :::\n",
+        ),
+        ("> - +\n[ ] +\nb\n", "> - [ ] \\+\n>   b\n"),
+        ("> - +\n[ ] - +\nb\n", "> - [ ] - \\+\n>   b\n"),
+    ] {
+        let fixes = carve::lint::plus_fixes(source);
+        let texts: Vec<&str> = fixes.iter().map(|(_, _, text)| text.as_str()).collect();
+        assert_eq!(texts, [expected], "{source}");
+    }
+}
+
 /// C2-B-251, C2-B-253: reading a region behind the host prefix gives the tree of
 /// the source with that prefix written out, over hosts, plus forms, targets and
 /// the lines that follow them.
@@ -138,6 +168,13 @@ fn c2_b_253_generated_variants_read_as_their_plus_free_form() {
         "  indented",
         "",
         "```\nx",
+        "```\n- +\nb\n```",
+        "~~~ html\n> 1. +\nb\n~~~",
+        "%%%\n- +\nb\n%%%",
+        "::: note\n```\n- +\nb\n```\n- +\nc\n:::",
+        "- ```\n  - +\n  b\n  ```",
+        "> - +\nb",
+        "- +\n- +\nb",
     ];
     let followers = [
         "",

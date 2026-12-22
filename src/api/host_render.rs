@@ -92,7 +92,7 @@ pub(super) fn claim_opener(
 }
 
 impl Carve {
-    fn has_document_transforms(&self) -> bool {
+    pub(super) fn has_document_transforms(&self) -> bool {
         !self.diff_transformed_view && self.extensions.has_transforms()
     }
     /// `render` with the registered extensions: the source is parsed, the
@@ -184,10 +184,10 @@ impl Carve {
         };
         if refuse_loss {
             let tree = self.parse_tree_claiming(input, opts)?;
-            return self.render_pipeline(tree, opts, true, source);
+            return self.render_deep(tree, opts, true, source);
         }
         let parsed = self.parse_claiming(input, opts)?;
-        let mut rendered = self.render_pipeline(parsed.tree, opts, false, source)?;
+        let mut rendered = self.render_deep(parsed.tree, opts, false, source)?;
         let mut diagnostics = parsed.diagnostics;
         diagnostics.append(&mut rendered.diagnostics);
         rendered.diagnostics = diagnostics;
@@ -378,7 +378,7 @@ impl Carve {
             let rendered = crate::render_tree_with_diagnostics(tree.document(), opts)?;
             return Ok(finish_render(rendered, opts, true)?.html);
         }
-        Ok(self.render_pipeline(tree.clone(), opts, true, None)?.html)
+        Ok(self.render_deep(tree.clone(), opts, true, None)?.html)
     }
 
     /// `renderWithDiagnostics` of a supplied tree with the registered extensions.
@@ -394,7 +394,7 @@ impl Carve {
         if self.plain() {
             return render_tree_with_diagnostics(tree, opts);
         }
-        self.render_pipeline(tree.clone(), opts, false, None)
+        self.render_deep(tree.clone(), opts, false, None)
     }
 
     pub(crate) fn render_pipeline(

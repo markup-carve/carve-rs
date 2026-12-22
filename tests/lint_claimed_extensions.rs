@@ -543,3 +543,68 @@ fn a_snippet_use_in_flattened_content_is_a_use() {
     );
     assert_eq!(output.matches("unused-snippet").count(), 1, "{output}");
 }
+
+/// The code, path and start byte of each finding.
+fn findings(source: &str, extensions: &[&str]) -> Vec<(String, String, u64)> {
+    let request = serde_json::json!({"call": "lint", "source": source, "options": {
+        "extensions": extensions, "rules": {"non-descriptive-link-text": "on"}}});
+    let reply: serde_json::Value =
+        serde_json::from_str(&carve::api::json::call(&request.to_string())).expect("JSON reply");
+    let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_string();
+    reply["ok"]["diagnostics"]
+        .as_array()
+        .expect("a lint report")
+        .iter()
+        .map(|d| {
+            let start = d["range"]["startOffset"].as_u64().unwrap_or(u64::MAX);
+            (text(&d["code"]), text(&d["path"]), start)
+        })
+        .collect()
+}
+
+fn codes(source: &str, extensions: &[&str]) -> Vec<(String, u64)> {
+    let found = findings(source, extensions);
+    found.into_iter().map(|(code, _, at)| (code, at)).collect()
+}
+
+#[test]
+fn a_reference_in_an_index_entry_reads_the_claimed_headings() {
+    let extensions = ["carve.term", "carve.indexTerm"];
+    for source in [
+        "= A :term[B]\n\n</#A> :index[</#A>]",
+        "= A :term[B]\n\n:index[*</#A>*] :term[:index[</#A>]]",
+        "= A :term[B]\n\nx^[:index[</#A>]]\n\n| :index[</#A>] |",
+        "= A :term[B]\n\n[A][] :index[[A][]]",
+        "[x]: u\n\n:index[[text][x]] :index[![a][x]]",
+    ] {
+        assert_eq!(codes(source, &extensions), [], "{source}");
+    }
+    let crossref = |at| ("broken-crossref".to_string(), at);
+    assert_eq!(
+        codes("= A :term[B]\n\n</#A-B> :index[</#A-B>]", &extensions),
+        [crossref(14), crossref(29)]
+    );
+    let link = |at| ("unresolved-reference-link".to_string(), at);
+    assert_eq!(
+        codes("= A :term[B]\n\n[A B][] :index[[A B][]]", &extensions),
+        [link(14), link(29)]
+    );
+}
+
+#[test]
+fn a_link_in_an_index_entry_keeps_its_claimed_text() {
+    for source in [
+        ":index[[:wiki[X|here]](u)]",
+        ":index[[:wiki[X|here]][k]]\n\n[k]: u",
+    ] {
+        assert_eq!(
+            findings(source, &["carve.wiki", "carve.indexTerm"]),
+            [(
+                "non-descriptive-link-text".to_string(),
+                "/children/0/children/0/slots/term/0".to_string(),
+                7
+            )],
+            "{source}"
+        );
+    }
+}

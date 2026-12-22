@@ -1,9 +1,12 @@
 //! Side tables carried across document transforms.
 
+use super::fingerprint::Fingerprints;
 use super::{
-    AddrMap, Arena, Budget, Carrier, Finding, Guard, Node, SlotMut, TRANSFORMING, Value, ast,
-    copy_scope, included_side, install, owned, registry_walk, spelled, with_side,
+    AddrMap, Arena, Budget, Carrier, Finding, Guard, Node, SlotMut, TRANSFORMING, ast, copy_scope,
+    included_side, install, owned, registry_walk, spelled, with_side,
 };
+use std::collections::{HashMap, VecDeque};
+use std::hash::{BuildHasher, RandomState};
 
 /// What one node carries in the side tables, kept across a document transform.
 #[derive(Debug, Clone)]
@@ -14,70 +17,89 @@ struct Carried {
     scope: Option<usize>,
 }
 
-/// The side tables of an expanded view as tree JSON, to find again in the view a
-/// document transform returns: its nodes have new addresses there (C2-H-215, C2-N-092).
+/// The side tables of an expanded view by the content of its nodes, to find again in the
+/// view a document transform returns: its nodes have new addresses there (C2-H-215, C2-N-092).
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Kept {
-    /// Each carrying node: its place, its JSON and what it carries.
-    nodes: Vec<(Vec<usize>, Value, Carried)>,
+    /// Each carrying node with what it carries, in document order.
+    nodes: Vec<(Seen, Carried)>,
+    /// What the fingerprints and places are hashed with.
+    state: RandomState,
     budget: Option<Budget>,
 }
 
-/// Visits every node in document order with its place: the index of each node
-/// on the way down among the nodes its parent's slots hold.
-fn each_node<'a>(nodes: &[Node<'a>], f: &mut dyn FnMut(&Node<'a>, &[usize])) {
-    fn walk<'a>(nodes: &[Node<'a>], at: &mut Vec<usize>, f: &mut dyn FnMut(&Node<'a>, &[usize])) {
-        for (i, n) in nodes.iter().enumerate() {
-            at.push(i);
-            f(n, at);
-            if let Node::Include(inc) = n {
-                walk(inc.children.as_deref().unwrap_or(&[]), at, f);
-            } else {
-                let kids: Vec<&Node<'a>> = crate::resolve::order::slots(n).collect();
-                for (k, c) in kids.into_iter().enumerate() {
-                    at.push(k);
-                    f(c, at);
-                    walk_below(c, at, f);
-                    at.pop();
-                }
-            }
-            at.pop();
-        }
-    }
-    fn walk_below<'a>(n: &Node<'a>, at: &mut Vec<usize>, f: &mut dyn FnMut(&Node<'a>, &[usize])) {
-        if let Node::Include(inc) = n {
-            walk(inc.children.as_deref().unwrap_or(&[]), at, f);
-            return;
-        }
-        let kids: Vec<&Node<'a>> = crate::resolve::order::slots(n).collect();
-        for (k, c) in kids.into_iter().enumerate() {
-            at.push(k);
-            f(c, at);
-            walk_below(c, at, f);
-            at.pop();
-        }
-    }
-    walk(nodes, &mut Vec::new(), f);
+/// What finds a node again: its place, the fingerprint of its content and its type.
+#[derive(Debug, Clone)]
+struct Seen {
+    place: u64,
+    print: u64,
+    kind: &'static str,
 }
 
-/// The side tables of the running render, keyed by the JSON of each node.
+/// Visits every node in document order.
+fn each_node<'a>(nodes: &[Node<'a>], f: &mut dyn FnMut(&Node<'a>)) {
+    each_place(nodes, &mut |_, _| 0, 0, &mut |n, _| f(n));
+}
+
+/// Visits every node in document order with its place: what `below` makes of the
+/// place of its parent and its index among the nodes its parent's slots hold.
+fn each_place<'a>(
+    nodes: &[Node<'a>],
+    below: &mut dyn FnMut(u64, usize) -> u64,
+    parent: u64,
+    f: &mut dyn FnMut(&Node<'a>, u64),
+) {
+    for (i, n) in nodes.iter().enumerate() {
+        walk_place(n, i, below, parent, f);
+    }
+}
+
+fn walk_place<'a>(
+    n: &Node<'a>,
+    index: usize,
+    below: &mut dyn FnMut(u64, usize) -> u64,
+    parent: u64,
+    f: &mut dyn FnMut(&Node<'a>, u64),
+) {
+    let place = below(parent, index);
+    f(n, place);
+    if let Node::Include(inc) = n {
+        each_place(inc.children.as_deref().unwrap_or(&[]), below, place, f);
+        return;
+    }
+    for (i, c) in crate::resolve::order::slots(n).enumerate() {
+        walk_place(c, i, below, place, f);
+    }
+}
+
+/// Visits every node in document order with what finds it again.
+fn each_seen<'a>(nodes: &[Node<'a>], state: &RandomState, f: &mut dyn FnMut(&Node<'a>, Seen)) {
+    let prints = Fingerprints::of(nodes, state);
+    let below = &mut |parent, index| state.hash_one((parent, index));
+    each_place(nodes, below, 0, &mut |n, place| {
+        if let Some(print) = prints.get(n) {
+            let kind = n.type_name();
+            f(n, Seen { place, print, kind });
+        }
+    });
+}
+
+/// The side tables of the running render, keyed by the content of each node.
 pub(crate) fn keep(nodes: &[Node<'_>]) -> Kept {
     with_side(|side| {
         let Some(side) = side else {
             return Kept::default();
         };
-        let mut includes = std::collections::HashMap::new();
-        each_node(nodes, &mut |n, _| {
+        let mut includes = HashMap::new();
+        each_node(nodes, &mut |n| {
             if matches!(n, Node::Include(_)) {
                 let at = includes.len() + 1;
                 includes.insert(n.payload_addr(), at);
             }
         });
-        let mut kept = Kept {
-            nodes: Vec::new(),
-            budget: side.budget,
-        };
-        each_node(nodes, &mut |n, place| {
+        let state = RandomState::new();
+        let mut kept = Vec::new();
+        each_seen(nodes, &state, &mut |n, seen| {
             let at = n.payload_addr();
             let carried = Carried {
                 carrier: side.carriers.get(&at).cloned(),
@@ -90,13 +112,15 @@ pub(crate) fn keep(nodes: &[Node<'_>]) -> Kept {
                     }
                 }),
             };
-            if (carried.carrier.is_some() || carried.mark.is_some() || carried.scope.is_some())
-                && let Ok(v) = serde_json::to_value(n)
-            {
-                kept.nodes.push((place.to_vec(), v, carried));
+            if carried.carrier.is_some() || carried.mark.is_some() || carried.scope.is_some() {
+                kept.push((seen, carried));
             }
         });
-        kept
+        Kept {
+            nodes: kept,
+            state,
+            budget: side.budget,
+        }
     })
 }
 
@@ -105,21 +129,22 @@ pub(crate) fn keep(nodes: &[Node<'_>]) -> Kept {
 pub(crate) fn restore(nodes: &[Node<'_>], kept: Kept) -> Option<Guard> {
     let mut side = included_side(nodes).unwrap_or_default();
     side.budget = kept.budget;
+    if kept.nodes.is_empty() {
+        return install(Some(side));
+    }
     let mut includes = Vec::new();
-    each_node(nodes, &mut |n, _| {
+    let mut addrs = Vec::new();
+    let mut found = Vec::new();
+    each_seen(nodes, &kept.state, &mut |n, seen| {
         if matches!(n, Node::Include(_)) {
             includes.push(n.payload_addr());
         }
-    });
-    let mut found: Vec<Seen> = Vec::new();
-    each_node(nodes, &mut |n, place| {
-        if let Ok(v) = serde_json::to_value(n) {
-            found.push((n.payload_addr(), place.to_vec(), v));
-        }
+        addrs.push(n.payload_addr());
+        found.push(seen);
     });
     let target = match_kept(&kept.nodes, &found);
-    for ((_, _, carried), at) in kept.nodes.into_iter().zip(target) {
-        let Some(&(addr, _, _)) = at.and_then(|at| found.get(at)) else {
+    for ((_, carried), at) in kept.nodes.into_iter().zip(target) {
+        let Some(&addr) = at.and_then(|at| addrs.get(at)) else {
             continue;
         };
         if let Some(c) = carried.carrier {
@@ -150,14 +175,14 @@ pub(crate) fn transforming<T>(kept: &mut Kept, run: impl FnOnce() -> T) -> T {
 
 /// Whether the view the running document transforms read holds a snippet copy.
 pub(crate) fn has_copies() -> bool {
-    TRANSFORMING.with_borrow(|kept| kept.nodes.iter().any(|(_, _, c)| c.scope.is_some()))
+    TRANSFORMING.with_borrow(|kept| kept.nodes.iter().any(|(_, c)| c.scope.is_some()))
 }
 
 /// C2-N-092: the file of each snippet copy in a view the document transforms
 /// read, by the place of the copy in a pre-order walk. The includes count from 1.
-pub(crate) fn copy_files(view: &owned::Document) -> std::collections::HashMap<usize, usize> {
+pub(crate) fn copy_files(view: &owned::Document) -> HashMap<usize, usize> {
     let mut kept = TRANSFORMING.with_borrow(Clone::clone);
-    kept.nodes.retain(|(_, _, carried)| carried.scope.is_some());
+    kept.nodes.retain(|(_, carried)| carried.scope.is_some());
     let arena = Arena::new();
     let doc = view.in_arena(&arena);
     let _guard = restore(doc.children, kept);
@@ -201,45 +226,39 @@ impl Places {
     }
 }
 
-/// A node of the view a transform returned: its address, place and JSON.
-type Seen = (usize, Vec<usize>, Value);
-
-fn exact(place: &[usize], value: &Value, p: &[usize], v: &Value) -> bool {
-    p == place && v == value
-}
-
-fn moved(_: &[usize], value: &Value, _: &[usize], v: &Value) -> bool {
-    v == value
-}
-
-fn changed(place: &[usize], value: &Value, p: &[usize], v: &Value) -> bool {
-    p == place && v.get("type") == value.get("type")
-}
-
 /// Each kept node takes, in three passes over the nodes no earlier pass took: an equal
 /// node at its place; an equal node anywhere (a transform moved it); a node of its type
 /// at its place (a transform changed it).
-fn match_kept<C>(kept: &[(Vec<usize>, Value, C)], found: &[Seen]) -> Vec<Option<usize>> {
+fn match_kept<C>(kept: &[(Seen, C)], found: &[Seen]) -> Vec<Option<usize>> {
     let mut taken = vec![false; found.len()];
     let mut target: Vec<Option<usize>> = vec![None; kept.len()];
-    for pass in [exact, moved, changed] {
-        for ((place, value, _), slot) in kept.iter().zip(target.iter_mut()) {
-            if slot.is_some() {
-                continue;
-            }
-            let (p, v): (&[usize], &Value) = (place, value);
-            let hit = found
-                .iter()
-                .zip(taken.iter())
-                .position(|((_, fp, fv), t)| !t && pass(p, v, fp, fv));
-            if let Some(at) = hit {
-                if let Some(t) = taken.get_mut(at) {
-                    *t = true;
-                }
+    let mut places = AddrMap::default();
+    let mut prints: AddrMap<u64, VecDeque<usize>> = AddrMap::default();
+    for (at, seen) in found.iter().enumerate() {
+        places.insert(seen.place, at);
+        prints.entry(seen.print).or_default().push_back(at);
+    }
+    let at_place = |k: &Seen, same: fn(&Seen, &Seen) -> bool| {
+        let at = *places.get(&k.place)?;
+        found.get(at).is_some_and(|f| same(k, f)).then_some(at)
+    };
+    let mut pass = |find: &mut dyn FnMut(&Seen, &[bool]) -> Option<usize>| {
+        for ((k, _), slot) in kept.iter().zip(&mut target) {
+            if slot.is_none()
+                && let Some(at) = find(k, &taken)
+                && let Some(free) = taken.get_mut(at)
+                && !std::mem::replace(free, true)
+            {
                 *slot = Some(at);
             }
         }
-    }
+    };
+    pass(&mut |k, _| at_place(k, |k, f| k.print == f.print));
+    pass(&mut |k, taken| {
+        let equal = prints.get_mut(&k.print)?;
+        std::iter::from_fn(|| equal.pop_front()).find(|at| taken.get(*at) == Some(&false))
+    });
+    pass(&mut |k, _| at_place(k, |k, f| k.kind == f.kind));
     target
 }
 

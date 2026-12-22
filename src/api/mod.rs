@@ -42,6 +42,7 @@
 //! | `VERSION`, `SPEC_VERSION`, `NODE_TYPES` | [`VERSION`], [`SPEC_VERSION`], [`NODE_TYPES`] |
 
 mod annotation_ranges;
+mod deep_view;
 mod error;
 pub mod extension;
 pub mod extensions;
