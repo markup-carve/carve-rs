@@ -383,7 +383,7 @@ pub fn with_core_sources(w: &Writer<'_>, tree: V<'_>, actual: V<'_>) -> Option<V
         let core = match kind(node) {
             NodeKind::InlineExtension => {
                 let read = super::node::pointer(actual, path).unwrap_or(V::Null);
-                core_inline(w, node, read)
+                core_inline(w, node, read).filter(|core| is_claimed_again(w, node, V::Json(core)))
             }
             NodeKind::BlockExtension if !reads_back_claimed(w, node) => {
                 attributed_core_block(w, node)

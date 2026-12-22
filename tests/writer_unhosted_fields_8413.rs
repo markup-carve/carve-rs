@@ -213,6 +213,11 @@ fn an_unread_fallback_keeps_the_claim_around_it() -> Result<(), Failure> {
     let text = tree.pointer_mut(&format!("{wiki}/fallback/0"));
     text.ok_or("no wiki in the tab")?["lang"] = json!("de");
     assert_eq!(write(&tree, &["carve.tabs"])?, tabs);
+    // With its matcher the wiki reads back, so its fallback must be the one that the claim gives.
+    let fallback = tree.pointer_mut(&format!("{wiki}/fallback"));
+    *fallback.ok_or("no fallback")? = json!([]);
+    let written = write(&tree, &["carve.tabs", "carve.wiki"])?;
+    assert_eq!(written.1, ["structure-unspellable /children/0"]);
     Ok(())
 }
 
