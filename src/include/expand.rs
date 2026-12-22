@@ -426,7 +426,7 @@ fn select<'a>(
 ) -> Result<Selected<'a>, Failure> {
     if let Some(name) = node.section {
         let (mut doc, inner) =
-            parse_file(text, scope, exp.arena, Some((&mut *exp.diags, id)), true);
+            parse_file(text, scope, exp.arena, Some((&mut *exp.diags, id)), 0);
         let children = section::select(&mut doc, name, exp.opts.heading_ids, exp.arena)
             .ok_or_else(|| Failure::with("section-missing", "name", name))?;
         return Ok(Selected {
@@ -443,13 +443,13 @@ fn select<'a>(
     // positioned in the file.
     let (start, end) = slice(text, &lines, range);
     let mut found = Vec::new();
-    let (whole, whole_scope) = parse_file(text, scope, exp.arena, None, true);
+    let (whole, whole_scope) = parse_file(text, scope, exp.arena, None, 0);
     let (doc, _) = parse_file(
         text.get(start..end).unwrap_or(""),
         &whole_scope,
         exp.arena,
         Some((&mut found, id)),
-        range.from == 0,
+        range.from,
     );
     if start > 0 {
         let lines_before = u32::try_from(range.from).unwrap_or(u32::MAX);
@@ -551,17 +551,18 @@ fn shift_node(n: &mut Node<'_>, lines: u32, bytes: u32) {
 }
 
 /// C2-N-015: a file parsed as a document of its own, with the scope of the
-/// files around it for its references and abbreviations.
+/// files around it for its references and abbreviations. `lines_before` counts
+/// the lines of the file above `text`; only the start of a file holds frontmatter.
 pub(super) fn parse_file<'a>(
     text: &str,
     scope: &Scope,
     arena: &'a Arena,
     report: Option<(&mut Vec<Diagnostic>, &str)>,
-    allow_frontmatter: bool,
+    lines_before: usize,
 ) -> (Document<'a>, Scope) {
     let text = arena.str(text);
-    let src = crate::source::Source::new(text);
-    let out = crate::block::scan_with_frontmatter(&src, allow_frontmatter);
+    let src = crate::source::Source::new(text).below(lines_before);
+    let out = crate::block::scan_with_frontmatter(&src, lines_before == 0);
     let (doc, inner) = crate::tree::build_scoped(&src, arena, out.events, Some(scope));
     if let Some((diags, file)) = report {
         let found = out.findings.iter().chain(&inner.findings);

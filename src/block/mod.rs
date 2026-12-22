@@ -269,6 +269,8 @@ pub struct Parser<'a> {
     findings: Vec<Finding>,
     /// True while a fence leaf closes at its closing fence.
     fence_closes: bool,
+    /// True while a plus on the current line ends the open body (C2-B-256).
+    plus_closes: bool,
     /// Whether the line above was blank, for a typed metadata opener (C2-B-232).
     prev_blank: bool,
     /// The definition the next indented line may continue (C2-B-083, C2-B-084).
@@ -344,6 +346,7 @@ pub(crate) fn scan_with_frontmatter(src: &Source, allow_frontmatter: bool) -> Bl
         line_no: 0,
         findings: Vec::new(),
         fence_closes: false,
+        plus_closes: false,
         prev_blank: false,
         def_tail: None,
         region: None,
@@ -796,6 +799,12 @@ impl<'a> Parser<'a> {
     /// A blank line inside a fence body is held back (C2-B-113).
     fn opaque_blank(&mut self, walk: &Walk<'a>, s: usize, e: usize) -> bool {
         let owned = self.leaf.as_ref().is_some_and(|l| l.depth <= walk.matched);
+        let empty = self.blank_region_line(s, e);
+        let held_text = |indent: usize| {
+            let mut k = walk.body;
+            k.strip_to(walk.qbase + indent);
+            if empty { String::new() } else { k.rest().to_string() }
+        };
         let Some(open) = &mut self.leaf else {
             return false;
         };
@@ -804,9 +813,7 @@ impl<'a> Parser<'a> {
         }
         match &mut open.leaf {
             Leaf::Code { indent, held, .. } | Leaf::CommentBlock { indent, held, .. } => {
-                let mut k = walk.body;
-                k.strip_to(walk.qbase + *indent);
-                held.push(k.rest().to_string());
+                held.push(held_text(*indent));
                 true
             }
             Leaf::LineBlock {
@@ -817,16 +824,14 @@ impl<'a> Parser<'a> {
             } => {
                 // C2-B-113: a blank line is not part of the comment until a later line keeps it.
                 if let Some(fence) = comment {
-                    let mut k = walk.body;
-                    k.strip_to(walk.qbase + fence.indent);
-                    fence.lines.push(k.rest().to_string());
+                    let text = held_text(fence.indent);
+                    fence.lines.push(text);
                     return true;
                 }
                 // C2-B-024: a blank line ends the stanza, so no lazy line follows it.
                 *stanza_open = false;
                 // Gap G-025: as in the oracle, trailing blank lines of an
                 // unclosed line block are dropped, as C2-B-113 does for a fence.
-                let _ = s;
                 let k = walk.cur;
                 held.push((k.offset(), e.max(k.offset())));
                 true
@@ -1162,6 +1167,13 @@ impl<'a> Parser<'a> {
         });
     }
 
+    /// Closes the open body at the plus on the current line (C2-B-256).
+    fn close_leaf_at_plus(&mut self) {
+        self.plus_closes = true;
+        self.close_leaf();
+        self.plus_closes = false;
+    }
+
     /// Closes the open leaf and emits it (facts set at close, C2-B-191).
     fn close_leaf(&mut self) {
         let Some(open) = self.leaf.take() else { return };
@@ -1205,7 +1217,7 @@ impl<'a> Parser<'a> {
             _ => return,
         };
         let line_block = matches!(open.leaf, Leaf::LineBlock { .. });
-        let f = fence_finding(
+        let mut f = fence_finding(
             self.src,
             (code, ch),
             open.start,
@@ -1213,6 +1225,17 @@ impl<'a> Parser<'a> {
             open.end,
             line_block,
         );
+        if self.plus_closes {
+            let (at, _) = self.src.line_range(self.line_no);
+            let line = self.src.file_line(at);
+            f.message = usize::from(matches!(open.leaf, Leaf::CommentBlock { .. }));
+            f.values.retain(|(name, _)| *name != "ending");
+            f.values.push((
+                "ending",
+                format!("a continuation marker on line {line} ends it"),
+            ));
+            f.values.push(("line", line.to_string()));
+        }
         self.findings.push(f);
     }
 
@@ -1426,7 +1449,7 @@ fn fence_finding(
     } else {
         format!(
             "it ends at the end of its container on line {}",
-            src.pos(end, end).end_line
+            src.file_line(end)
         )
     };
     Finding {
@@ -1485,7 +1508,7 @@ fn line_block_comment_line(
         return parent_closes;
     }
     // C2-B-029: stripped by at most the opener's indent, also in a line block (carve#6465).
-    let mut body = walk.cur;
+    let mut body = walk.body;
     body.strip_to(walk.qbase + fence.indent);
     fence.lines.push(body.rest().to_string());
     fence.end = end;
