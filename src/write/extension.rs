@@ -199,7 +199,7 @@ fn is_claimed_again(w: &Writer<'_>, node: V<'_>, core: V<'_>) -> bool {
         Some("carve.cite") => ("cite", "carve.cite"),
         _ => return true,
     };
-    if !w.extensions.iter().any(|enabled| enabled == name) || s(core, "name") != Some(source) {
+    if !w.extensions.iter().any(|enabled| enabled == name) {
         return true;
     }
     // The claim gives one text in any case, which an equal tree may leave out where it is empty.

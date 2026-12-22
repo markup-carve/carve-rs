@@ -215,3 +215,13 @@ fn an_unread_fallback_keeps_the_claim_around_it() -> Result<(), Failure> {
     assert_eq!(write(&tree, &["carve.tabs"])?, tabs);
     Ok(())
 }
+
+#[test]
+fn a_wiki_with_the_source_of_another_name_writes_its_fallback() -> Result<(), Failure> {
+    let mut tree = wiki(json!([{"type": "text", "value": "a"}]));
+    tree["children"][0]["children"][1]["source"] =
+        json!({"form": "inline", "name": "other", "body": "a"});
+    let lost = vec!["structure-unspellable /children/0/children/1".to_string()];
+    assert_eq!(write(&tree, &["carve.wiki"])?, ("(a)\n".to_string(), lost));
+    Ok(())
+}

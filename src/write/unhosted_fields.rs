@@ -22,7 +22,7 @@ pub(super) fn holds(node: V<'_>, kind: NodeKind) -> bool {
 /// An extension with a source form around a node.
 struct Claim {
     path: String,
-    /// The claimed caption that the node stands in.
+    /// The caption that the node stands in where the write takes it beside the source.
     caption: Option<String>,
     /// Without its matcher it is written as its source and its fallback is not read (C2-X-023), which ends the
     /// effect of a field on the claims around it.
@@ -50,9 +50,11 @@ impl Unhosted {
                 if claim.caption.as_ref().is_some_and(|at| !is_below(path, at)) {
                     claim.caption = None;
                 }
-                if step.claimed_caption && claim.caption.is_none() {
-                    claim.caption = Some(path.to_string());
-                }
+            }
+            if step.claimed_caption
+                && let Some(owner) = claims.last_mut()
+            {
+                owner.caption = Some(path.to_string());
             }
             if is_extension(node) && node.get("source").is_some() {
                 claims.push(Claim {
