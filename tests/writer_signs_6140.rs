@@ -55,6 +55,13 @@ fn text_that_merges_with_the_next_arrow_takes_its_own_escape() -> Result<(), Err
 }
 
 #[test]
+fn a_sign_inside_the_text_before_a_sign_is_no_merge() -> Result<(), Error> {
+    let source = r"a <=\====>+\!=--";
+    check(source, source)?;
+    check_tree(source)
+}
+
+#[test]
 fn every_joined_dash_run_takes_its_escape() -> Result<(), Error> {
     check_tree(r"x ----\> ".repeat(60).trim_end())
 }

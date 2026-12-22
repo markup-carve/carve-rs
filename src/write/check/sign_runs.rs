@@ -60,7 +60,8 @@ pub(super) fn settled_run(
     is_escaped(w, c, joined, 0).then_some(asked == Some(&true))
 }
 
-/// Whether the text `es[i]` reads as one sign with the sign behind it, so that it takes a backslash of its own.
+/// Whether the one character `es[i]` reads as one sign with the sign behind it, so that it takes a backslash of its own.
+/// Longer text can merge behind its first character, or hold a sign itself.
 pub(in crate::write) fn text_merges_sign(w: &mut Writer<'_>, es: &[N<'_>], i: usize) -> bool {
     let Some(value) = text_at(es, i).map(text) else {
         return false;
@@ -68,7 +69,7 @@ pub(in crate::write) fn text_merges_sign(w: &mut Writer<'_>, es: &[N<'_>], i: us
     let Some(&sign) = es.get(i + 1).filter(|node| is_sign(**node)) else {
         return false;
     };
-    if value.is_empty() || tail_of(value) != value {
+    if value.len() != 1 || tail_of(value) != value {
         return false;
     }
     let spelled = format!("{value}{}", source(sign));
