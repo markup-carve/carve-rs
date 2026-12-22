@@ -528,7 +528,7 @@ fn code_payload_is_literal_even_when_the_file_is_also_claimed() {
         ("{{ a }}\n\n{{ a @code }}", 1),
         ("{{ a @code }}\n\n{{ a }}", 0),
     ] {
-        let report = lint_claim(source, StandardExtension::Wiki, Some(":wiki[a\u{202e}b]"));
+        let report = lint_claim(source, StandardExtension::Wiki, Some(":wiki[a\u{202e}b|x]"));
         let findings: Vec<_> = report
             .diagnostics
             .iter()

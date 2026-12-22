@@ -4,6 +4,8 @@
 //! The walk keeps the stack order the range, node-rule and control walks used (a node, then its
 //! children last first), so their records keep their order.
 
+mod wiki;
+
 use super::nodes::{self, ScopedItem as Item};
 use super::{Holder, LazyPath, Range};
 use crate::Arena;
@@ -104,6 +106,7 @@ enum Mode {
 struct Visit<'t, 'a, 's> {
     arena: &'a Arena,
     source: &'s str,
+    labels: Option<wiki::Labels<'t>>,
     walk: Walk<'t, 'a>,
     pending: Vec<Entry<'t, 'a>>,
     /// Per `children` list: the item index and range of the item recorded last. Items are met last
@@ -122,20 +125,39 @@ impl<'t: 'a, 'a> Walk<'t, 'a> {
         }
     }
 
+    pub(super) fn claimed(
+        tree: V<'t>,
+        arena: &'t Arena,
+        source: &str,
+        core: &'t crate::ast::Document<'t>,
+    ) -> Self {
+        let labels = source
+            .contains(":wiki[")
+            .then(|| wiki::Labels::of(core, arena, source));
+        Self::run(tree, arena, source, Mode::Full, labels)
+    }
+
     /// Every record of `tree`.
     pub(super) fn new(tree: V<'t>, arena: &'a Arena, source: &str) -> Self {
-        Self::run(tree, arena, source, Mode::Full)
+        Self::run(tree, arena, source, Mode::Full, None)
     }
 
     /// Keep the group tree cached, but release all scratch paths after one walk.
     pub(super) fn for_writer(tree: V<'t>, arena: &'a Arena, source: &str) -> Self {
-        Self::run(tree, arena, source, Mode::Writer)
+        Self::run(tree, arena, source, Mode::Writer, None)
     }
 
-    fn run(tree: V<'t>, arena: &'a Arena, source: &str, mode: Mode) -> Self {
+    fn run(
+        tree: V<'t>,
+        arena: &'a Arena,
+        source: &str,
+        mode: Mode,
+        labels: Option<wiki::Labels<'t>>,
+    ) -> Self {
         let mut visit = Visit {
             arena,
             source,
+            labels,
             walk: Self::empty(),
             pending: vec![Entry {
                 value: tree,
@@ -157,7 +179,35 @@ impl<'t: 'a, 'a> Walk<'t, 'a> {
 }
 
 impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
+    fn display_runs(&self, entry: &Entry<'t, 'a>) -> Option<&[&'t crate::ast::Node<'t>]> {
+        let labels = self.labels.as_ref()?;
+        let holder = self.walk.holders.get(entry.place.holder? as usize)?;
+        let V::Node(crate::ast::Node::InlineExtension(ext)) =
+            self.walk.values[holder.range? as usize]
+        else {
+            return None;
+        };
+        if ext.name != "carve.wiki" || !matches!(entry.path?.segment, Segment::Key("fallback")) {
+            return None;
+        }
+        labels.get(ext.pos?.start_offset)
+    }
+
     fn array(&mut self, entry: &Entry<'t, 'a>, items: crate::view::Arr<'t>) {
+        if let Some(runs) = self.display_runs(entry) {
+            let path = Some(PathNode::child(self.arena, entry.path, Segment::Index(0)));
+            let published: Vec<_> = runs
+                .iter()
+                .map(|node| Entry {
+                    value: V::Node(node),
+                    path,
+                    rules: entry.rules,
+                    place: entry.place,
+                })
+                .collect();
+            self.pending.extend(published);
+            return;
+        }
         let list = entry.place.children.then(|| {
             self.lists.push(None);
             self.lists.len() - 1

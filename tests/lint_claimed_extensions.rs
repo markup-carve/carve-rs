@@ -305,3 +305,43 @@ fn a_title_keeps_its_paragraph_template_context() {
     );
     assert!(report.contains(r#""diagnostics":[]"#), "{report}");
 }
+
+#[test]
+fn lint_the_wiki_display_at_its_contributing_source_runs() {
+    for (source, offset) in [
+        (r":wiki[Pa\u202ege]", 8),
+        (r":wiki[Page|a\u202eb{% \u202e %}]", 12),
+    ] {
+        let request =
+            r#"{"call":"lint","source":"SOURCE","options":{"extensions":["carve.wiki"]}}"#;
+        let output = carve::api::json::call(&request.replace("SOURCE", source));
+        assert_eq!(
+            output.matches("bidi-control-in-source").count(),
+            1,
+            "{output}"
+        );
+        assert!(
+            output.contains(&format!(r#""startOffset":{offset}"#)),
+            "{output}"
+        );
+    }
+    let tokens = carve::api::json::call(
+        r#"{"call":"lint","source":":wiki[Page|see #123 and @alice]","options":{"extensions":["carve.wiki"],"platforms":["github"]}}"#,
+    );
+    assert!(tokens.contains("platform-issue-reference"), "{tokens}");
+    assert!(tokens.contains("platform-mention-token"), "{tokens}");
+}
+
+#[test]
+fn wiki_text_contributes_to_the_containing_paragraph() {
+    for (source, count) in [(":wiki[Page|a{x}]", 1), ("a{x} :wiki[Page|b{y}]", 0)] {
+        let request =
+            r#"{"call":"lint","source":"SOURCE","options":{"extensions":["carve.wiki"]}}"#;
+        let output = carve::api::json::call(&request.replace("SOURCE", source));
+        assert_eq!(
+            output.matches("unattached-inline-attribute").count(),
+            count,
+            "{output}"
+        );
+    }
+}

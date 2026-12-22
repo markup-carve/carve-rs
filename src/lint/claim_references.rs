@@ -53,10 +53,10 @@ pub(super) fn walk<'a>(
     let Some(tree) = tree else {
         return Walk::empty();
     };
-    let mut walk = Walk::new(tree, arena, source);
     let (V::Doc(selected), Some(original)) = (tree, original) else {
-        return walk;
+        return Walk::new(tree, arena, source);
     };
+    let mut walk = Walk::claimed(tree, arena, source, original);
     // Pre-claim evidence fills gaps only when no active copy survives.
     let mut references = References::default();
     references.record(selected);

@@ -189,7 +189,6 @@ fn check_block_node(item: &Item<'_>, sink: &mut Sink<'_>) {
             bidi(item, sink);
         }
         "math" | "code_block" => bidi(item, sink),
-        "inline_extension" => display_controls(item, sink),
         _ => {}
     }
 }
@@ -460,53 +459,7 @@ fn bidi(item: &Item<'_>, sink: &mut Sink<'_>) {
     }
 }
 
-/// A flattened display (C2-X-057) has no child position. Match its
-/// controls from the end of the label so a hidden target cannot supply
-/// a second finding, even when both contain the same control.
-fn display_controls(item: &Item<'_>, sink: &mut Sink<'_>) {
-    use crate::ast::Node;
-    let V::Node(Node::InlineExtension(ext)) = item.node else {
-        return;
-    };
-    if ext.name != "carve.wiki" {
-        return;
-    }
-    let Some([Node::Text(text)]) = ext.fallback.as_deref() else {
-        return;
-    };
-    if text.pos.is_some() || text.value.is_ascii() {
-        return;
-    }
-    let Some((from, to)) = item.bounds else {
-        return;
-    };
-    let Some((raw, _)) = sink.source.get(from..to).and_then(|s| s.rsplit_once(']')) else {
-        return;
-    };
-    // Without a separator the source contains only target metadata.
-    let Some((target, display)) = raw.split_once('|') else {
-        return;
-    };
-    let from = from + target.len() + 1;
-    let mut before = display.len();
-    for (_, ch) in bidi_controls(text.value).rev() {
-        let Some(at) = display[..before].rfind(ch) else {
-            break;
-        };
-        before = at;
-        let code = format!("{:04X}", ch as u32);
-        sink.emit_range(
-            "bidi-control-in-source",
-            from + at,
-            from + at + ch.len_utf8(),
-            &format!("{}/fallback/0", item.path()),
-            &[("code", &code)],
-            0,
-        );
-    }
-}
-
-fn bidi_controls(raw: &str) -> impl DoubleEndedIterator<Item = (usize, char)> {
+fn bidi_controls(raw: &str) -> impl Iterator<Item = (usize, char)> {
     raw.char_indices()
         .filter(|&(_, ch)| matches!(ch as u32, 0x202a..=0x202e | 0x2066..=0x2069))
 }
