@@ -61,6 +61,15 @@ fn line_facts<'a>(starts: &[usize], raws: &[&str], ranges: &'a [Range<'a>]) -> V
     for range in ranges {
         let kind = range.kind;
         mark_content(&mut facts, range);
+        // A fence position includes its caption. The caption has its own
+        // inline masks, recorded after the parent in this walk.
+        if kind == "caption" {
+            let first = range.start_line.saturating_sub(1);
+            for fact in facts.iter_mut().take(range.end_line).skip(first) {
+                fact.flags &= !OPAQUE;
+                fact.masks.retain(|mask| mask.kind != "code_block");
+            }
+        }
         let flags = range_flags(kind);
         if flags != 0 || kind == "block_quote" {
             let first = range.start_line.max(1) - 1;

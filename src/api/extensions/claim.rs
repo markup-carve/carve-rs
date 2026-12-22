@@ -255,3 +255,31 @@ impl std::fmt::Debug for Matcher {
             .finish_non_exhaustive()
     }
 }
+
+/// The core node moved out of `node` without its attributes, as the one
+/// fallback block of a claim (C2-X-035).
+pub(crate) fn moved_fallback<'a>(
+    node: &mut crate::ast::Node<'a>,
+    arena: &'a crate::Arena,
+    transfer_language: bool,
+) -> &'a mut [crate::ast::Node<'a>] {
+    let placeholder =
+        crate::ast::Node::ThematicBreak(arena.alloc(crate::ast::ThematicBreak::default()));
+    let mut core = std::mem::replace(node, placeholder);
+    match &mut core {
+        crate::ast::Node::CodeBlock(code) => {
+            code.attrs = None;
+            if transfer_language {
+                code.lang = None;
+            }
+        }
+        crate::ast::Node::Paragraph(paragraph) => {
+            paragraph.attrs = None;
+            if transfer_language {
+                paragraph.lang = None;
+            }
+        }
+        _ => {}
+    }
+    arena.one(core)
+}

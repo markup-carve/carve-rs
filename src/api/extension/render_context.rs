@@ -81,9 +81,7 @@ impl RenderContext<'_> {
         let source_line = (self.block && self.host.opts.source_lines)
             .then(|| node.pos().map(|pos| pos.start_line))
             .flatten();
-        if let Some(attrs) = node.attrs() {
-            authored_pairs(attrs, source_line.is_some(), &mut pairs);
-        }
+        authored_pairs(node, source_line.is_some(), &mut pairs);
         if let Some(line) = source_line {
             pairs.push(Attribute::new("data-source-line", line.to_string()));
         }
@@ -93,9 +91,7 @@ impl RenderContext<'_> {
     /// Authored attributes without the block's generated source line.
     pub(crate) fn authored_attributes(node: &Node) -> Vec<Attribute> {
         let mut pairs = Vec::new();
-        if let Some(attrs) = node.attrs() {
-            authored_pairs(attrs, false, &mut pairs);
-        }
+        authored_pairs(node, false, &mut pairs);
         pairs
     }
 
@@ -162,20 +158,22 @@ impl RenderContext<'_> {
 }
 
 /// The authored id, classes and keys of an element as core writer pairs.
-fn authored_pairs(attrs: &crate::ast::owned::Attrs, source_line: bool, pairs: &mut Vec<Attribute>) {
+fn authored_pairs(node: &Node, source_line: bool, pairs: &mut Vec<Attribute>) {
     use crate::html::{attrs::RESERVED, url};
-    if let Some(id) = attrs.id.as_deref() {
-        pairs.push(Attribute::new("id", id));
+    let attrs = node.attrs();
+    if let Some(attrs) = attrs {
+        identity(attrs, pairs);
     }
-    let mut classes: Vec<&str> = Vec::new();
-    for class in attrs.classes.iter().map(String::as_str) {
-        if !url::value_fails(class) && !classes.contains(&class) {
-            classes.push(class);
-        }
+    // C2-H-013: emit the language part before filtering authored keys.
+    let lang = match node {
+        Node::InlineExtension(ext) => ext.lang.as_deref(),
+        Node::BlockExtension(ext) => ext.lang.as_deref(),
+        _ => None,
+    };
+    if let Some(lang) = lang {
+        pairs.push(Attribute::new("lang", url::filter_value("lang", lang)));
     }
-    if !classes.is_empty() {
-        pairs.push(Attribute::new("class", classes.join(" ")));
-    }
+    let Some(attrs) = attrs else { return };
     for (key, value) in &attrs.key_values {
         let (key, value) = (key.as_str(), value.as_str());
         let skipped = url::dropped_name(key)
@@ -193,5 +191,21 @@ fn authored_pairs(attrs: &crate::ast::owned::Attrs, source_line: bool, pairs: &m
             url::filter_value(key, value)
         };
         pairs.push(Attribute::new(key, value));
+    }
+}
+
+fn identity(attrs: &crate::ast::owned::Attrs, pairs: &mut Vec<Attribute>) {
+    use crate::html::url;
+    if let Some(id) = attrs.id.as_deref() {
+        pairs.push(Attribute::new("id", id));
+    }
+    let mut classes: Vec<&str> = Vec::new();
+    for class in attrs.classes.iter().map(String::as_str) {
+        if !url::value_fails(class) && !classes.contains(&class) {
+            classes.push(class);
+        }
+    }
+    if !classes.is_empty() {
+        pairs.push(Attribute::new("class", classes.join(" ")));
     }
 }

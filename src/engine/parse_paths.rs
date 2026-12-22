@@ -7,6 +7,9 @@ use crate::tree_paths::node_paths;
 use crate::{block, diagnostic, source};
 use std::collections::HashSet;
 
+mod claimed;
+pub(crate) use claimed::{IncludePaths, Slot};
+
 /// Parse paths are independent of render-loss paths and diagnostic ranges.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -41,6 +44,18 @@ fn locate(node: &Node<'_>, sites: &mut [Site]) {
 pub(crate) struct Owners(Vec<Site>);
 
 impl Owners {
+    /// Includes already have a unique tree slot when expansion fails.
+    pub(crate) fn include(&mut self, node: &Node<'_>, entry: usize) {
+        if let Some(pos) = node.pos() {
+            self.0.push(Site {
+                start: pos.start_offset,
+                end: pos.end_offset,
+                entry,
+                owner: Some(addr(node)),
+            });
+        }
+    }
+
     pub(crate) fn collect(&mut self, nodes: &[Node<'_>], entries: &[Diagnostic], first: usize) {
         if first >= entries.len() {
             return;

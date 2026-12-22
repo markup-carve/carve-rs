@@ -265,11 +265,21 @@ pub(super) fn scan_lone_brackets<'t>(
     let mut content: Vec<(N<'t>, bool)> = children(e).iter().rev().map(|n| (n, false)).collect();
     while let Some((n, nested)) = content.pop() {
         if kind(n) == NodeKind::Text {
+            let mut saw_closer = false;
             for (at, &b) in text(n).as_bytes().iter().enumerate() {
+                saw_closer |= b == byte::RBRACKET;
                 if !grammar::is_bracket(b) || is_escaped(w, c, n, at) {
                     continue;
                 }
                 if b == byte::LBRACKET {
+                    // A note reference opener inside link text does not take
+                    // the outer link's closing bracket (C2-W-125, row five).
+                    if kind(e) == NodeKind::Link
+                        && text(n).as_bytes().get(at + 1) == Some(&byte::CARET)
+                        && saw_closer
+                    {
+                        continue;
+                    }
                     open.push((n, at, nested));
                 } else if open.pop().is_none() {
                     lone.push((n, at, nested));

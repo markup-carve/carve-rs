@@ -131,7 +131,10 @@ pub fn prepare_lint<'a>(
         lint_source_keeping(input, &stable, (!decoded).then_some(&mut kept));
     let parsed = match kept {
         Some(kept) => kept_parse(input, &parse_opts, kept),
-        None => parse_with_diagnostics(input, &parse_opts.parse_options())?,
+        None if stable.extensions.is_empty() => {
+            parse_with_diagnostics(input, &parse_opts.parse_options())?
+        }
+        None => super::Carve::lint_host(&stable.extensions)?.parse_claiming(input, &parse_opts)?,
     };
     Ok(PreparedLint {
         document: parsed.tree,
@@ -155,6 +158,7 @@ fn kept_parse(input: Input<'_>, opts: &RenderOptions, kept: crate::Kept) -> Pars
     )
     .with_positions(opts.positions);
     let (mut diagnostics, suppressed_diagnostics) = record::cap_includes(&kept.diagnostics);
+    diagnostics.extend(kept.claims);
     input.remap(&mut diagnostics);
     ParseResult {
         tree,

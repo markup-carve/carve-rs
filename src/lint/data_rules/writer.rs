@@ -2,7 +2,7 @@
 //! already parsed by the writer. Neither catalog switches nor controls apply.
 use super::{Expr, Records, Subject, compiled, run_rule};
 use crate::diagnostic::Diagnostic;
-use crate::lint::{TreeNodes, data_model::TreeFacts, lines, walk::Walk};
+use crate::lint::{Ranges, TreeNodes, data_model::TreeFacts, joined_rows, lines, walk::Walk};
 use crate::pair_marks::TextRule;
 use crate::source::Source;
 use crate::view::V;
@@ -101,19 +101,25 @@ pub(crate) fn marks(
         values,
         ..
     } = Walk::for_writer(tree, &arena, source);
-    // Joined rows are block-only records. They cannot be line leaves
-    // or inline text runs (C2-W-150 and C2-A-158).
     let model = lines::lines(source, &ranges);
+    let mut positions = Ranges {
+        all: ranges,
+        holders,
+    };
+    let mut joined = Vec::new();
+    if source.contains('|') && source.contains('+') {
+        joined_rows(source, tree, &mut positions, &values, &mut joined);
+    }
     let nodes = TreeNodes {
         values: &values,
-        joined: Vec::new(),
+        joined,
         made: RefCell::default(),
     };
     let records = Records::new(
         source,
         &parsed,
-        &ranges,
-        &holders,
+        &positions.all,
+        &positions.holders,
         &nodes,
         &model,
         TreeFacts::default(),

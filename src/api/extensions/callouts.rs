@@ -302,7 +302,7 @@ mod arena {
             ..Default::default()
         };
         let ext = arena.alloc(ext);
-        ext.fallback = crate::api::extensions::moved_fallback(node, arena);
+        ext.fallback = crate::api::extensions::moved_fallback(node, arena, false);
         *node = Node::BlockExtension(ext);
     }
 
@@ -324,7 +324,7 @@ mod arena {
             ..Default::default()
         };
         let ext = arena.alloc(ext);
-        ext.fallback = crate::api::extensions::moved_fallback(node, arena);
+        ext.fallback = crate::api::extensions::moved_fallback(node, arena, false);
         *node = Node::BlockExtension(ext);
     }
 

@@ -70,7 +70,7 @@ pub fn resolve<'a>(doc: &mut Document<'a>, opts: &RenderOptions, arena: &'a Aren
 pub fn clear_results(doc: &mut Document<'_>) {
     let _view = view::scope();
     doc.stages = None;
-    walk::visit_mut(doc.children, |node| {
+    walk::visit_mut(doc.children, true, |node| {
         clear_inline_result(node);
         clear_block_result(node);
         true
@@ -183,7 +183,7 @@ pub(crate) fn resolve_files<'a>(
             .unwrap_or(0)
             .saturating_mul(crate::tables::DERIVED_TEXT_FACTOR),
     );
-    walk::visit_mut(doc.children, |node| {
+    walk::visit_mut(doc.children, false, |node| {
         apply(node, &results, &mut abbreviation_remaining)
     });
     doc.stages = Some(&STAGES);
@@ -528,7 +528,7 @@ fn lookups<'a>(
             if needs.headings {
                 let i = heading_ids.len();
                 heading_by_text
-                    .entry(nfc(&fold_label(&plain::text_of(h.children))))
+                    .entry(heading_label(h.children))
                     .or_insert(i);
                 heading_ids.push(*id);
             }
@@ -705,6 +705,11 @@ pub(crate) fn heading_key_plain(key: &str, arena: &Arena) -> String {
         join: crate::inline::Join::Line,
     }];
     let nodes = crate::inline::parse(&env, &pieces, &mut crate::inline::Scratch::default());
+    heading_label(nodes)
+}
+
+/// Fold a heading and a reference key by the same C2-I-084 rules.
+pub(crate) fn heading_label(nodes: &[Node<'_>]) -> String {
     nfc(&fold_label(&plain::text_of(nodes)))
 }
 

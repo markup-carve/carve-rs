@@ -407,7 +407,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             .map(|s| Cow::Borrowed(s.as_str()))
             .or_else(|| n.attrs().and_then(|a| a.id).map(Cow::Borrowed));
         el.id_first = el.id.is_some();
-        let href = match self.note_ids.get(num - 1) {
+        let href = match self.note_target(num - 1) {
             Some(id) => format!("#{id}"),
             None => format!("#fn{num}"),
         };

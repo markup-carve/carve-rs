@@ -20,7 +20,11 @@ pub fn leaf_extension<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: 
     let name = s(node, "name").unwrap_or("");
     escape_label_backticks(w, &kids);
     escape_unpaired_brackets(w, &kids, flags);
-    let mut label = write_inlines(w, &kids, flags);
+    let mut label = w
+        .authored_leaves
+        .get(&super::node::id(node))
+        .cloned()
+        .unwrap_or_else(|| write_inlines(w, &kids, flags));
     // Another escape rule can take one bracket of a pair, as in `[a](b)`; then every text bracket takes one.
     if !closes_label(name, &label) {
         escape_text_brackets(w, &kids);

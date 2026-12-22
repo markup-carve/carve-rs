@@ -12,7 +12,7 @@ use crate::block::line::Cursor;
 use crate::block::shapes::div_opener;
 use crate::syntax::is_claimable_name;
 use crate::view::V;
-use crate::write::grammar::{self, ch};
+use crate::write::grammar;
 use crate::write::node::kind;
 use serde_json::Value;
 use std::cell::RefCell;
@@ -175,11 +175,11 @@ pub fn source_core_equivalent(w: &Writer<'_>, expected: V<'_>, actual: Option<V<
     match kind(expected) {
         // C2-X-023: the inline form reads back as the core inline extension of that name.
         NodeKind::InlineExtension => {
-            core_inline(w, expected).is_some_and(|core| trees_equal(&core, actual))
+            core_inline(w, expected, actual).is_some_and(|core| trees_equal(&core, actual))
         }
         NodeKind::BlockExtension if reads_back_claimed(w, expected) => {
             trees_equal(expected, actual)
-                || with_core_sources(w, expected).is_some_and(|e| trees_equal(&e, actual))
+                || with_core_sources(w, expected, actual).is_some_and(|e| trees_equal(&e, actual))
         }
         NodeKind::BlockExtension => attributed_core_block(w, expected).is_some_and(|core| {
             let name = expected.get("source").and_then(|x| s(x, "name"));
@@ -248,6 +248,9 @@ fn attributed_core_block(w: &Writer<'_>, node: V<'_>) -> Option<Value> {
     if let Some(attrs) = attrs {
         core.as_object_mut()?.insert("attrs".into(), attrs);
     }
+    if let Some(lang) = s(node, "lang") {
+        core.as_object_mut()?.insert("lang".into(), lang.into());
+    }
     if let Some(caption) = list(node, "fallback")
         .and_then(|fallback| fallback.get(0))
         .and_then(caption)
@@ -259,78 +262,138 @@ fn attributed_core_block(w: &Writer<'_>, node: V<'_>) -> Option<Value> {
 }
 
 /// The core node the inline source form of `node` reads back as, with the attributes and the body.
-fn core_inline(w: &Writer<'_>, node: V<'_>) -> Option<Value> {
+fn core_inline(w: &Writer<'_>, node: V<'_>, actual: V<'_>) -> Option<Value> {
     let source = node
         .get("source")
         .filter(|x| s(x, "form") == Some("inline"))?;
     let body = s(source, "body").unwrap_or("");
-    // No block source form has a text without a final line feed, so the keys of the two do not meet.
-    let content = w.core_sources.read(body, || {
-        let parsed = super::parse_in_scope(body, &w.scope().of_text(body))?;
-        match json_kids(&parsed) {
-            [p] if kind(p) == NodeKind::Paragraph => Some(Value::Array(json_kids(p).to_vec())),
-            [] => Some(Value::Array(Vec::new())),
-            _ => None,
-        }
-    })?;
+    // C2-X-023: read the bracketed inline, not a document made from its body.
+    let name = s(source, "name")?;
+    let probe = InlineProbe {
+        name,
+        body,
+        scope: w.scope().of_text(body),
+    };
+    let content = actual.get("children")?;
+    if !probe.matches(w, content.as_array()?) {
+        return None;
+    }
     let mut core = serde_json::Map::new();
     core.insert("type".into(), "inline_extension".into());
-    core.insert("name".into(), s(source, "name")?.into());
+    core.insert("name".into(), name.into());
     if let Some(attrs) = attrs(node) {
         core.insert("attrs".into(), attrs.to_value());
     }
-    core.insert("children".into(), (*content).clone());
+    if let Some(lang) = s(node, "lang") {
+        core.insert("lang".into(), lang.into());
+    }
+    core.insert("children".into(), content.to_value());
     Some(Value::Object(core))
+}
+
+/// C2-I-099: neighboring words can prevent an abbreviation at either
+/// edge. Compare core children, since claims can transform the fallback.
+struct InlineProbe<'a> {
+    name: &'a str,
+    body: &'a str,
+    scope: SourceScope,
+}
+
+impl InlineProbe<'_> {
+    fn matches(&self, w: &Writer<'_>, expected: crate::view::Arr<'_>) -> bool {
+        let contexts = [("", ""), ("*x*", ""), ("", "x"), ("*x*", "x")];
+        let count = if self.scope.abbreviations.is_empty() {
+            1
+        } else {
+            contexts.len()
+        };
+        contexts.into_iter().take(count).any(|(left, right)| {
+            let spelling = format!("{left}:{}[{}]{right}", self.name, self.body);
+            let index = usize::from(!left.is_empty());
+            let cached = w.core_sources.read(&spelling, || {
+                let parsed = super::parse_in_scope(&spelling, &self.scope)?;
+                let [paragraph] = json_kids(&parsed) else {
+                    return None;
+                };
+                let kids = json_kids(paragraph);
+                let inline = kids.get(index)?;
+                if kind(paragraph) != NodeKind::Paragraph
+                    || kind(inline) != NodeKind::InlineExtension
+                    || s(inline, "name") != Some(self.name)
+                    || kids.len() != index + 1 + usize::from(!right.is_empty())
+                {
+                    return None;
+                }
+                let canonical =
+                    crate::api::standard::inline_body(inline.as_object()?, self.name, &self.scope)?;
+                if canonical != self.body {
+                    return None;
+                }
+                inline.get("children").cloned()
+            });
+            cached
+                .as_deref()
+                .and_then(|value| V::Json(value).as_array())
+                .is_some_and(|read| super::node::lists_equal(read, expected))
+        })
+    }
 }
 
 /// Whether the readback of `w` claims `node` (C2-X-005): it claims the enabled tabs, and no other extension.
 fn reads_back_claimed(w: &Writer<'_>, node: V<'_>) -> bool {
-    !w.extensions.is_empty() && matches!(s(node, "name"), Some("carve.tabs" | "carve.tab"))
+    w.extensions.iter().any(|name| name == "carve.tabs")
+        && matches!(s(node, "name"), Some("carve.tabs" | "carve.tab"))
 }
 
 /// `tree` with each extension that has a source form replaced by the core
 /// node it reads back as, or `None` when it has none.
-pub fn with_core_sources(w: &Writer<'_>, tree: V<'_>) -> Option<Value> {
-    fn walk(w: &Writer<'_>, v: &mut Value, changed: &mut bool) {
-        let core = match kind(&*v) {
-            NodeKind::InlineExtension => core_inline(w, V::Json(v)),
-            NodeKind::BlockExtension if !reads_back_claimed(w, V::Json(v)) => {
-                attributed_core_block(w, V::Json(v))
+pub fn with_core_sources(w: &Writer<'_>, tree: V<'_>, actual: V<'_>) -> Option<Value> {
+    let mut result = None;
+    visit_sources(tree, &mut String::new(), &mut |node, path| {
+        let core = match kind(node) {
+            NodeKind::InlineExtension => {
+                let read = super::node::pointer(actual, path).unwrap_or(V::Null);
+                core_inline(w, node, read)
+            }
+            NodeKind::BlockExtension if !reads_back_claimed(w, node) => {
+                attributed_core_block(w, node)
             }
             _ => None,
         };
-        if let Some(core) = core {
-            *v = core;
-            *changed = true;
-            return;
-        }
-        match v {
-            Value::Object(map) => map.values_mut().for_each(|x| walk(w, x, changed)),
-            Value::Array(items) => items.iter_mut().for_each(|x| walk(w, x, changed)),
-            _ => {}
-        }
-    }
-    fn holds_extension(v: V<'_>) -> bool {
-        if let Some(items) = v.as_array() {
-            return items.iter().any(holds_extension);
-        }
-        if !v.is_object() {
+        let Some(core) = core else { return false };
+        let out = result.get_or_insert_with(|| tree.to_value());
+        let Some(target) = out.pointer_mut(path) else {
             return false;
+        };
+        *target = core;
+        true
+    });
+    result
+}
+
+/// C2-A-024: source replacement follows declared child slots. An opaque
+/// property can look exactly like a node without being part of the tree.
+fn visit_sources(node: V<'_>, path: &mut String, replace: &mut impl FnMut(V<'_>, &str) -> bool) {
+    use std::fmt::Write as _;
+    let len = path.len();
+    if let Some(nodes) = node.as_array() {
+        for (index, child) in nodes.iter().enumerate() {
+            let _ = write!(path, "/{index}");
+            visit_sources(child, path, replace);
+            path.truncate(len);
         }
-        let mut found = matches!(
-            kind(v),
-            NodeKind::InlineExtension | NodeKind::BlockExtension
-        );
-        v.each(&mut |_, x| found = found || holds_extension(x));
-        found
+    } else if !replace(node, path) {
+        super::node::for_each_slot(node, false, &mut |nodes, step, single| {
+            for (index, child) in nodes.iter().enumerate() {
+                let _ = write!(path, "/{step}");
+                if !single {
+                    let _ = write!(path, "/{index}");
+                }
+                visit_sources(child, path, replace);
+                path.truncate(len);
+            }
+        });
     }
-    if !holds_extension(tree) {
-        return None;
-    }
-    let mut out = tree.to_value();
-    let mut changed = false;
-    walk(w, &mut out, &mut changed);
-    changed.then_some(out)
 }
 
 /// C2-X-005: the claims of the enabled standard extensions on a parsed chunk,
@@ -340,6 +403,9 @@ pub fn apply_claims(doc: &mut Value, extensions: &[String], source: &str, outer:
         return;
     }
     let scope = outer.with(json_kids(doc).iter().filter_map(Definition::of_json));
+    let scope = scope.for_claim(V::Json(doc), &|_, start| {
+        crate::api::standard::opener_name(source, start)
+    });
     let used = doc
         .get_mut("children")
         .is_some_and(|kids| claim_tree(kids, source, &scope));
@@ -355,25 +421,9 @@ pub fn apply_claims(doc: &mut Value, extensions: &[String], source: &str, outer:
 }
 
 /// The name on the opener of the div `node`: the word behind its colon run.
-fn opener_name<'s>(node: &Value, source: &'s str) -> Option<&'s str> {
+fn opener_name(node: &Value, source: &str) -> Option<String> {
     let (start, end) = super::node::span(node)?;
-    let text = source.get(start..end)?;
-    for line in text.split('\n') {
-        let t = line.trim_start_matches([' ', '\t', ch::QUOTE]);
-        let t = t.trim_start_matches([' ', '\t']);
-        if !t.starts_with(grammar::DIV_FENCE.prefix) {
-            continue;
-        }
-        let rest = t
-            .trim_start_matches(ch::DIV)
-            .trim_start_matches([' ', '\t']);
-        let end = rest
-            .bytes()
-            .position(|b| !(b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
-            .unwrap_or(rest.len());
-        return rest.get(..end).filter(|n| !n.is_empty());
-    }
-    None
+    crate::api::standard::opener_name(source.get(start..end)?, 0)
 }
 
 /// Claims in every block list below `v`, the slots of a claimed group included (C2-X-045).
@@ -383,7 +433,7 @@ fn claim_tree(v: &mut Value, source: &str, scope: &SourceScope) -> bool {
         Value::Array(items) => {
             for item in items.iter_mut() {
                 if kind(&*item) == NodeKind::Div
-                    && opener_name(item, source) == Some("tabs")
+                    && opener_name(item, source).as_deref() == Some("tabs")
                     && let Some(claimed) = tabs(item, source, scope)
                 {
                     *item = claimed;
@@ -488,8 +538,10 @@ fn tab_node(node: &Value, scope: &SourceScope) -> Option<Value> {
         "source": div_source(node, "tab", scope)?,
     });
     if let Some(m) = out.as_object_mut() {
-        if let Some(pos) = node.get("pos") {
-            m.insert("pos".into(), pos.clone());
+        for key in ["pos", "lang"] {
+            if let Some(value) = node.get(key) {
+                m.insert(key.into(), value.clone());
+            }
         }
         if let Some(a) = remaining_attrs(node) {
             m.insert("attrs".into(), a);
@@ -498,11 +550,33 @@ fn tab_node(node: &Value, scope: &SourceScope) -> Option<Value> {
     Some(out)
 }
 
+/// C2-W-039: promoting an anonymous child can complete a claim only
+/// inside a named tabs group consisting entirely of titled tab divs.
+pub(super) fn reserve_tab_members(w: &mut Writer<'_>, group: V<'_>) {
+    use crate::view::Arr;
+    let members = children(group);
+    if !w.div_matchers.iter().any(|name| name == "tabs") {
+        return;
+    }
+    let could_claim = members.iter().all(|node| {
+        kind(node) == NodeKind::Div
+            && classes(node).first() == Some(&"tab")
+            && match list(node, "title") {
+                Some(Arr::Nodes(title)) => !crate::resolve::plain::text_of(title).trim().is_empty(),
+                Some(Arr::Json(title)) => !plain_text(title).trim().is_empty(),
+                _ => false,
+            }
+    });
+    if could_claim {
+        w.tab_members.extend(members.iter().map(super::node::id));
+    }
+}
+
 fn tabs(node: &Value, source: &str, scope: &SourceScope) -> Option<Value> {
     let body = json_kids(node);
     let is_tab = |n: &Value| {
         kind(n) == NodeKind::Div
-            && opener_name(n, source) == Some("tab")
+            && opener_name(n, source).as_deref() == Some("tab")
             && n.get("title")
                 .and_then(Value::as_array)
                 .is_some_and(|t| !plain_text(t).trim().is_empty())
@@ -529,8 +603,10 @@ fn tabs(node: &Value, source: &str, scope: &SourceScope) -> Option<Value> {
         "source": div_source(node, "tabs", scope)?,
     });
     if let Some(m) = out.as_object_mut() {
-        if let Some(pos) = node.get("pos") {
-            m.insert("pos".into(), pos.clone());
+        for key in ["pos", "lang"] {
+            if let Some(value) = node.get(key) {
+                m.insert(key.into(), value.clone());
+            }
         }
         if let Some(a) = remaining_attrs(node) {
             m.insert("attrs".into(), a);
@@ -538,4 +614,19 @@ fn tabs(node: &Value, source: &str, scope: &SourceScope) -> Option<Value> {
         crate::api::extensions::core_fallbacks(m);
     }
     Some(out)
+}
+
+#[test]
+fn source_walk_keeps_opaque_properties_out_of_child_slots() {
+    let node = serde_json::json!({"type": "inline_extension", "children": []});
+    let tree = serde_json::json!({
+        "type": "block_extension", "children": [], "fallback": [],
+        "props": {"sample": node}, "slots": {"a/b": [node]}
+    });
+    let mut visited = Vec::new();
+    visit_sources(V::Json(&tree), &mut String::new(), &mut |_, path| {
+        visited.push(path.to_owned());
+        false
+    });
+    assert_eq!(visited, ["", "/slots/a~1b/0"]);
 }

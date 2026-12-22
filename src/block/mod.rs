@@ -144,8 +144,6 @@ enum Leaf {
     Frontmatter {
         format: String,
         value: String,
-        /// The opener line; attribute lines above it start the block.
-        opener: usize,
     },
     LineBlock {
         len: usize,
@@ -169,8 +167,6 @@ struct LineCommentFence {
     indent: usize,
     start: usize,
     end: usize,
-    /// The end of the blank lines behind `end`, kept when the parent fence closes the body.
-    blank_end: usize,
     lines: Vec<String>,
 }
 
@@ -187,7 +183,6 @@ impl LineCommentFence {
             indent,
             start: k.offset(),
             end,
-            blank_end: end,
             lines: (!first.is_empty())
                 .then(|| first.to_string())
                 .into_iter()
@@ -668,7 +663,6 @@ impl<'a> Parser<'a> {
             leaf: Leaf::Frontmatter {
                 format,
                 value: String::new(),
-                opener: s,
             },
             start,
             opener: s,
@@ -691,7 +685,6 @@ impl<'a> Parser<'a> {
                     leaf: Leaf::Frontmatter {
                         format,
                         value: String::new(),
-                        opener: s,
                     },
                     start,
                     opener: s,
@@ -811,8 +804,9 @@ impl<'a> Parser<'a> {
             } => {
                 // C2-B-113: a blank line is not part of the comment until a later line keeps it.
                 if let Some(fence) = comment {
-                    fence.lines.push(String::new());
-                    fence.blank_end = e;
+                    let mut k = walk.body;
+                    k.strip_to(walk.qbase + fence.indent);
+                    fence.lines.push(k.rest().to_string());
                     return true;
                 }
                 // C2-B-024: a blank line ends the stanza, so no lazy line follows it.
@@ -1192,15 +1186,11 @@ impl<'a> Parser<'a> {
             Leaf::LineBlock { .. } => ("unclosed-container-fence", b':'),
             _ => return,
         };
-        let start = match open.leaf {
-            Leaf::Frontmatter { opener, .. } => opener,
-            _ => open.start,
-        };
         let line_block = matches!(open.leaf, Leaf::LineBlock { .. });
         let f = fence_finding(
             self.src,
             (code, ch),
-            start,
+            open.start,
             open.opener,
             open.end,
             line_block,
@@ -1462,13 +1452,17 @@ fn line_block_comment_line(
     let inner_closes = shapes::bare_run(k, b'%') >= fence.len;
     let parent_closes = owned && shapes::bare_run(k, b':') >= opener_len;
     if inner_closes || parent_closes {
-        entries.push(LineBlockEntry::BlockComment {
-            start: fence.start,
-            end: if inner_closes { end } else { fence.blank_end },
-            value: fence.lines.join("\n"),
-        });
-        if let Some(fence) = comment.take().filter(|_| !inner_closes) {
-            findings.push(unclosed_comment(src, &fence));
+        if let Some(fence) = comment.take() {
+            if inner_closes {
+                entries.push(LineBlockEntry::BlockComment {
+                    start: fence.start,
+                    end,
+                    value: fence.lines.join("\n"),
+                });
+            } else {
+                findings.push(unclosed_comment(src, &fence));
+                entries.push(fence.unclosed());
+            }
         }
         return parent_closes;
     }
@@ -1477,7 +1471,6 @@ fn line_block_comment_line(
     body.strip_to(walk.qbase + fence.indent);
     fence.lines.push(body.rest().to_string());
     fence.end = end;
-    fence.blank_end = end;
     false
 }
 

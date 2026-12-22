@@ -295,7 +295,7 @@ type CellBrace = (
     usize,
 );
 
-fn cell_brace(text: &str, i: usize, end: usize) -> Option<CellBrace> {
+pub(crate) fn cell_brace(text: &str, i: usize, end: usize) -> Option<CellBrace> {
     let b = text.as_bytes();
     let mark = match b.get(i + 1) {
         Some(b'<') => Some("left"),

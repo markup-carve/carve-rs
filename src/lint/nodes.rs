@@ -1,6 +1,6 @@
 //! Checks tied to parsed nodes and their source positions (C2-W-107).
 
-use super::walk::{PathNode, Walk, path_text};
+use super::walk::{PathNode, path_text};
 use super::{LintOptions, active, drop_replaced};
 use super::{braced, data_model};
 use crate::diagnostic::Diagnostic;
@@ -110,30 +110,7 @@ pub(super) fn scan(
     if base_items.is_empty() {
         return;
     }
-    if options.heading_ids == crate::options::HeadingIds::default() {
-        scan_tree(source, options, base_items, references, output);
-        return;
-    }
-    let opts = crate::RenderOptions {
-        heading_ids: options.heading_ids,
-        ..crate::RenderOptions::default()
-    };
-    let (scanned, _) = crate::with_lint_tree(source, &opts, &opts, true, |alternate, arena| {
-        alternate
-            .map(|tree| {
-                scan_tree(
-                    source,
-                    options,
-                    Walk::items(tree, arena),
-                    references,
-                    output,
-                );
-            })
-            .is_some()
-    });
-    if !scanned {
-        scan_tree(source, options, base_items, references, output);
-    }
+    scan_tree(source, options, base_items, references, output);
 }
 
 /// The active rules absent from the data catalog need only these node kinds and source marks.
@@ -147,9 +124,9 @@ pub(super) fn needs_hand_node(kind: &str, raw: &str) -> bool {
         "strike" => raw.contains("~>"),
         "link" => {
             // Both hand-only link labels, "here" and "read more", contain an r.
-            // Inspect only the authored label, before any destination URL.
-            let label = raw.split(']').next().unwrap_or("");
-            label.bytes().any(|byte| matches!(byte, b'r' | b'R'))
+            // A comment or span can contain a closing bracket. Only
+            // reject the candidate if the entire range lacks the letter.
+            raw.bytes().any(|byte| matches!(byte, b'r' | b'R'))
         }
         _ if braced::LEAVES.contains(&kind) => braced::may_hold_opener(raw),
         "document" | "frontmatter" | "list" | "list_item" | "table" | "table_head"
@@ -266,14 +243,14 @@ fn has_descriptive_aria_label(node: V<'_>) -> bool {
 
 fn link_has_image(node: V<'_>) -> bool {
     let mut pending = Vec::new();
-    if let Some(children) = node.at("children").as_array() {
+    if let Some(children) = data_model::label_children(node) {
         pending.extend(children.iter());
     }
     while let Some(child) = pending.pop() {
         if child.ty().as_str() == Some("image") {
             return true;
         }
-        if let Some(children) = child.at("children").as_array() {
+        if let Some(children) = data_model::label_children(child) {
             pending.extend(children.iter());
         }
     }
@@ -288,7 +265,9 @@ fn text_node(item: &Item<'_>, sink: &mut Sink<'_>) {
 /// C2-W-109: the platform rules read the source a host scans, so a token's boundaries and a bare URL
 /// around it are read there, across the edges of the nodes the parse split it into.
 fn platform_tokens(item: &Item<'_>, sink: &mut Sink<'_>) {
-    if !sink.options.platforms.contains(&super::Platform::Github) || unreferenced_footnote(item, sink) {
+    if !sink.options.platforms.contains(&super::Platform::Github)
+        || unreferenced_footnote(item, sink)
+    {
         return;
     }
     let Some((from, to)) = item.bounds else {
@@ -435,6 +414,12 @@ fn bare_urls(source: &str) -> Vec<(usize, usize)> {
 /// value accounts for one source line, regardless of prefixes or CRLF.
 fn bidi_bounds(item: &Item<'_>, source: &str) -> Option<(usize, usize)> {
     let (from, to) = item.bounds?;
+    if item.node.ty() == "code" {
+        let raw = source.get(from..to)?;
+        if raw.starts_with('`') {
+            return Some((from, from + crate::inline::code_span(raw, 0).end));
+        }
+    }
     let V::Node(crate::ast::Node::CodeBlock(block)) = item.node else {
         return Some((from, to));
     };
@@ -461,19 +446,39 @@ fn bidi(item: &Item<'_>, sink: &mut Sink<'_>) {
         return;
     };
     let raw = sink.source.get(from..to).unwrap_or("");
-    for (at, ch) in raw.char_indices() {
-        if matches!(ch as u32, 0x202a..=0x202e | 0x2066..=0x2069) {
-            let code = format!("{:04X}", ch as u32);
-            sink.emit_range(
-                "bidi-control-in-source",
-                from + at,
-                from + at + ch.len_utf8(),
-                item.path(),
-                &[("code", &code)],
-                0,
-            );
-        }
+    for (at, ch) in bidi_controls(raw) {
+        let code = format!("{:04X}", ch as u32);
+        sink.emit_range(
+            "bidi-control-in-source",
+            from + at,
+            from + at + ch.len_utf8(),
+            item.path(),
+            &[("code", &code)],
+            0,
+        );
     }
+}
+
+fn bidi_controls(raw: &str) -> impl Iterator<Item = (usize, char)> {
+    raw.char_indices()
+        .filter(|&(_, ch)| matches!(ch as u32, 0x202a..=0x202e | 0x2066..=0x2069))
+}
+
+/// C2-N-086: a code include is a literal payload, even where it looks
+/// like markup, a lint control or an extension target.
+pub(super) fn code_payload(raw: &str, options: &LintOptions) -> Vec<Diagnostic> {
+    const RULE: &str = "bidi-control-in-source";
+    if !active(RULE, options) || raw.is_ascii() {
+        return Vec::new();
+    }
+    let source = Source::original_text(raw);
+    bidi_controls(raw)
+        .map(|(at, ch)| {
+            let code = format!("{:04X}", ch as u32);
+            let pos = source.pos(at, at + ch.len_utf8());
+            Diagnostic::nth(RULE, 0, &[("code", &code)], None, Some(pos))
+        })
+        .collect()
 }
 
 fn braced_openers(item: &Item<'_>, sink: &mut Sink<'_>) {

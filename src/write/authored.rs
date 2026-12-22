@@ -88,6 +88,14 @@ pub(super) fn take_authored_blocks<'t>(
     if w.sp.losses.len() == reported || w.authored.is_none() || w.lines.is_empty() {
         return;
     }
+    let omitted: HashSet<_> =
+        w.sp.losses
+            .iter()
+            .skip(reported)
+            .filter(|loss| loss.step.as_deref() == Some("/title"))
+            .filter_map(|loss| loss.node)
+            .collect();
+    let titles = OmittedTitles::new(group, omitted);
     let lost: HashSet<usize> =
         w.sp.losses
             .get(reported..)
@@ -95,23 +103,30 @@ pub(super) fn take_authored_blocks<'t>(
             .iter()
             .filter_map(|l| l.node)
             .collect();
-    let failing = authored_leaves(group, Some(&lost));
+    let mut failing = authored_leaves(group, Some(&lost));
+    failing.retain(|n| !titles.owners.contains(&id(*n)));
     if failing.is_empty() {
         return;
     }
     let failing_ids: HashSet<usize> = failing.iter().map(|&n| id(n)).collect();
     let rest: Vec<N<'t>> = authored_leaves(group, None)
         .into_iter()
-        .filter(|&n| !failing_ids.contains(&id(n)))
+        .filter(|&n| !failing_ids.contains(&id(n)) && !titles.owners.contains(&id(n)))
         .collect();
     let lines = w.lines.clone();
     let losses = w.sp.losses.len();
     let mut tested = None;
-    if authored_reads_back(w, (group, first), &failing, &mut tested, cache)
-        || authored_reads_back(w, (group, first), &rest, &mut tested, cache)
-        || authored_group_reads_back(w, (group, first), cache)
+    if authored_reads_back(w, (group, first), &failing, &mut tested, cache, &titles)
+        || authored_reads_back(w, (group, first), &rest, &mut tested, cache, &titles)
+        || authored_group_reads_back(w, (group, first), cache, &titles)
     {
+        let retained: Vec<_> =
+            w.sp.losses
+                .drain(reported..losses)
+                .filter(|loss| loss.step.as_deref() == Some("/title"))
+                .collect();
         w.sp.losses.truncate(reported);
+        w.sp.losses.extend(retained);
     } else {
         w.sp.losses.truncate(losses);
         w.lines = lines;
@@ -121,12 +136,13 @@ pub(super) fn take_authored_blocks<'t>(
 
 /// Writes `leaves` as authored one more at a time, keeping the earlier ones, and tells whether a state reads back;
 /// the lines of that state stay written.
-pub(super) fn authored_reads_back<'t>(
+fn authored_reads_back<'t>(
     w: &mut Writer<'t>,
     (group, first): (Arr<'t>, bool),
     leaves: &[N<'t>],
     tested: &mut Option<Vec<String>>,
     cache: GroupReads<'_>,
+    titles: &OmittedTitles,
 ) -> bool {
     let mut trials = 0;
     for &leaf in leaves {
@@ -146,11 +162,125 @@ pub(super) fn authored_reads_back<'t>(
         *tested = Some(w.lines.clone());
         trials += 1;
         let text = written_text(w, group, first);
-        if cache.read(w, text, |w, doc| reads_as(w, group, doc)) {
+        if cache.read(w, text, |w, doc| titles.reads_back(w, group, doc)) {
             return true;
         }
     }
     false
+}
+
+/// C2-W-040 omits just the title. Track the ancestors once so that
+/// unrelated subtrees retain all the normal writer equivalences.
+struct OmittedTitles {
+    owners: HashSet<usize>,
+    ancestors: HashSet<usize>,
+    quoted: Vec<std::ops::Range<usize>>,
+}
+
+impl OmittedTitles {
+    fn new(group: Arr<'_>, owners: HashSet<usize>) -> Self {
+        let mut titles = Self {
+            owners,
+            ancestors: HashSet::new(),
+            quoted: Vec::new(),
+        };
+        if !titles.owners.is_empty() {
+            for node in group {
+                titles.collect(node);
+            }
+            titles.quoted.sort_unstable_by_key(|r| r.start);
+        }
+        titles
+    }
+
+    fn collect(&mut self, n: N<'_>) -> bool {
+        let mut affected = self.owners.contains(&id(n));
+        if affected
+            && let Some(title) = node::title(n)
+            && let Some((start, _)) = title.first().and_then(span)
+            && let Some((_, end)) = title.last().and_then(span)
+        {
+            self.quoted
+                .push(start.saturating_sub(1)..end.saturating_add(1));
+        }
+        node::for_each_slot(n, false, &mut |kids, _, _| {
+            for child in kids {
+                affected |= self.collect(child);
+            }
+        });
+        if affected {
+            self.ancestors.insert(id(n));
+        }
+        affected
+    }
+
+    fn reads_back(&self, w: &Writer<'_>, group: Arr<'_>, doc: V<'_>) -> bool {
+        if self.owners.is_empty() {
+            return reads_as(w, group, doc);
+        }
+        self.list_equal(w, group, children(doc))
+    }
+
+    fn list_equal(&self, w: &Writer<'_>, expected: Arr<'_>, actual: Arr<'_>) -> bool {
+        expected.len() == actual.len()
+            && expected
+                .iter()
+                .zip(actual)
+                .all(|(a, b)| self.equal(w, a, b))
+    }
+
+    fn equal(&self, w: &Writer<'_>, a: V<'_>, b: V<'_>) -> bool {
+        if !self.ancestors.contains(&id(a)) {
+            return super::compare::writer_equal(w, a, b);
+        }
+        let omitted = self.owners.contains(&id(a));
+        let fields = node::result_fields(a);
+        let mut count = 0;
+        let mut same = true;
+        a.each(&mut |key, value| {
+            if (omitted && key == "title") || node::skipped_in(a, fields, key, false) {
+                return;
+            }
+            count += 1;
+            same = same
+                && b.get(key)
+                    .is_some_and(|other| self.field_equal(w, value, other));
+        });
+        let mut other = 0;
+        let fields = node::result_fields(b);
+        b.each(&mut |key, _| other += usize::from(!node::skipped_in(b, fields, key, false)));
+        same && count == other
+    }
+
+    fn field_equal(&self, w: &Writer<'_>, a: V<'_>, b: V<'_>) -> bool {
+        if let (Some(left), Some(right)) = (a.as_array(), b.as_array())
+            && left.iter().any(|child| self.ancestors.contains(&id(child)))
+        {
+            return self.list_equal(w, left, right);
+        }
+        if a.is_object() && self.ancestors.contains(&id(a)) {
+            return self.equal(w, a, b);
+        }
+        node::trees_equal(a, b)
+    }
+
+    fn source(&self, raw: &str, start: usize, end: usize) -> Option<String> {
+        if self.quoted.len() != self.owners.len() {
+            return None;
+        }
+        let mut at = start;
+        let mut text = String::new();
+        for range in &self.quoted {
+            let quoted = raw.get(range.clone())?;
+            if !quoted.starts_with('"') || !quoted.ends_with('"') {
+                return None;
+            }
+            text.push_str(raw.get(at..range.start)?.trim_end_matches([' ', '\t']));
+            at = range.end;
+        }
+        text.push_str(raw.get(at..end)?);
+        Some(text.replace("\r\n", "\n"))
+    }
 }
 
 /// C2-W-088 (carve-js `authoredGroupReadsBack`): where no state of authored leaf content reads back, as where a
@@ -160,8 +290,9 @@ fn authored_group_reads_back<'t>(
     w: &mut Writer<'t>,
     (group, first): (Arr<'t>, bool),
     cache: GroupReads<'_>,
+    titles: &OmittedTitles,
 ) -> bool {
-    let Some(authored) = authored_group_source(w, group) else {
+    let Some(authored) = authored_group_source(w, group, titles) else {
         return false;
     };
     let lines: Vec<&str> = authored
@@ -179,23 +310,37 @@ fn authored_group_reads_back<'t>(
             authored_group_line(line, written.map(String::as_str))
         })
         .collect();
+    // The authored group may have ended in an unclosed container.
+    // Keep trailing written closers when the restored lines still read back.
+    let extra = previous.get(w.lines.len()..).unwrap_or_default();
+    if !extra.is_empty()
+        && extra.iter().all(|line| {
+            let run = line.trim_start_matches([' ', '\t', '>']);
+            run.len() >= 3 && run.bytes().all(|c| c == b':')
+        })
+    {
+        let len = w.lines.len();
+        w.lines.extend_from_slice(extra);
+        if cache.read(w, group_source(w, first), |w, doc| {
+            titles.reads_back(w, group, doc)
+        }) {
+            return true;
+        }
+        w.lines.truncate(len);
+    }
     let text = group_source(w, first);
-    cache.read(w, text, |w, doc| reads_as(w, group, doc))
+    cache.read(w, text, |w, doc| titles.reads_back(w, group, doc))
 }
 
 /// The source of `group` from its first byte to its last, with CRLF read as LF; `None` where a CR would end a line
 /// (C2-W-016).
-fn authored_group_source(w: &Writer<'_>, group: Arr<'_>) -> Option<String> {
+fn authored_group_source(w: &Writer<'_>, group: Arr<'_>, titles: &OmittedTitles) -> Option<String> {
     let start = span(group.first()?)?.0;
     let end = span(group.last()?)?.1;
     if end <= start {
         return None;
     }
-    let authored = w
-        .authored
-        .as_deref()?
-        .get(start..end)?
-        .replace("\r\n", "\n");
+    let authored = titles.source(w.authored.as_deref()?, start, end)?;
     (!ends_line_in_lone_cr(&authored)).then_some(authored)
 }
 
@@ -252,9 +397,22 @@ pub(super) fn authored_leaves<'t>(group: Arr<'t>, lost: Option<&HashSet<usize>>)
     let mut pending: Vec<(N<'t>, bool)> = group.iter().rev().map(|n| (n, false)).collect();
     while let Some((n, below)) = pending.pop() {
         let inside = below || lost.is_none_or(|l| l.contains(&id(n)));
+        if node::title(n).is_some() && (inside || lost.is_some_and(|l| holds_lost(n, l))) {
+            found.push(n);
+        }
+        if kind(n) == NodeKind::SnippetDefinition
+            && children(n)
+                .last()
+                .is_some_and(|last| kind(last) == NodeKind::HardBreak)
+        {
+            continue;
+        }
         if matches!(
             kind(n),
-            NodeKind::Paragraph
+            NodeKind::Line
+                | NodeKind::SnippetDefinition
+                | NodeKind::LeafExtension
+                | NodeKind::Paragraph
                 | NodeKind::Heading
                 | NodeKind::DefinitionTerm
                 | NodeKind::CellParagraph
@@ -288,7 +446,7 @@ pub(super) fn holds_lost(block: N<'_>, lost: &HashSet<usize>) -> bool {
 /// C2-W-016, C2-W-022, C2-W-079). `None` where it cannot be cut out, and where a lone CR would end a line.
 pub(super) fn authored_content(w: &Writer<'_>, leaf: N<'_>) -> Option<String> {
     let source = w.authored.as_deref()?;
-    let kids = children(leaf);
+    let kids = node::title(leaf).unwrap_or_else(|| children(leaf));
     let from = span(kids.first()?)?.0;
     let to = span(kids.last()?)?.1;
     if to < from {

@@ -12,6 +12,14 @@ use std::collections::HashSet;
 /// A caret escape right behind a literal opening brace moves to that brace,
 /// unless the caret starts an inline note.
 pub(super) fn drop_literal_carets<'t>(w: &Writer<'t>, check: &mut Check<'t>) {
+    // A reported caret kind applies to all of its potential openers.
+    if check
+        .constructs
+        .iter()
+        .any(|(node, at)| text(*node).as_bytes().get(*at) == Some(&byte::CARET))
+    {
+        return;
+    }
     let before_caret: Vec<_> = check
         .escapes
         .iter()
@@ -284,4 +292,19 @@ pub(super) fn capped(group: Arr<'_>) -> Vec<(N<'_>, usize)> {
         });
     }
     out
+}
+
+pub(super) fn confirm_form_repairs(check: &mut Check<'_>, forms: &[N<'_>]) {
+    let mut contents = HashSet::new();
+    for &form in forms {
+        contents.extend(
+            children(form)
+                .iter()
+                .filter(|n| kind(*n) == NodeKind::Text)
+                .map(id),
+        );
+    }
+    check.trials.retain(|(n, at)| {
+        !contents.contains(&id(*n)) || text(*n).as_bytes().get(*at) != Some(&byte::LBRACE)
+    });
 }

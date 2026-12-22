@@ -332,6 +332,8 @@ pub(super) fn compare_regrouped<'t>(
 
 pub(super) fn compare_slots<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
     match (title(e), title(a)) {
+        // C2-W-040: an omitted multiline title is already lost at its field.
+        (Some(t), None) if t.iter().any(|n| super::super::node::is_break(Some(n))) => {}
         (Some(t), parsed) => compare_inlines(w, c, &refs(t), parsed.unwrap_or_else(Arr::empty), e),
         (None, Some(_)) => c.losses.push((e, Some("title".into()))),
         (None, None) => {}

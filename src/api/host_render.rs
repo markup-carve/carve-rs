@@ -15,7 +15,9 @@ use crate::options::RenderOptions;
 pub(super) fn re_resolve_claimed(tree: &mut Tree, opts: &RenderOptions) -> Result<(), Error> {
     let arena = crate::Arena::new();
     let mut doc = tree.document.take().in_arena(&arena);
+    let stages = doc.stages;
     let _ = crate::resolve_tree_unflattened(&mut doc, opts, &arena);
+    doc.stages = stages;
     let top = tree.top.take();
     *tree = Tree::from_owned(doc.owned_in(&arena), top)?;
     Ok(())
@@ -300,6 +302,7 @@ impl Carve {
         }
         early_slots_resolved(early_claims, claimed.as_ref(), &doc)?;
         let shift_override = early_shift_override.or(late_shift_override);
+        crate::parse_paths::IncludePaths::remap(doc.children, &mut found);
         let (mut diagnostics, suppressed) = record::cap_includes(&found);
         let changed = match claimed {
             Ok((entries, changed)) => {

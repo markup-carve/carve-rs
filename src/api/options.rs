@@ -766,6 +766,9 @@ fn smart_quotes_options(v: &Value) -> Result<super::extensions::SmartQuotesOptio
 /// C2-W-109: every rule id is a lint-channel code of `data/lint-rules.json`; the setting
 /// and platform types admit only the values of `data/options.json`.
 pub(crate) fn check_lint(opts: &LintOptions) -> Result<(), Error> {
+    if !opts.extensions.is_empty() {
+        super::Carve::lint_host(&opts.extensions)?;
+    }
     opts.rules.keys().try_for_each(|id| check_rule_id(id))
 }
 

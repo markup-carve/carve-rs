@@ -174,7 +174,9 @@ impl Carve {
                 .extend(members.into_iter().map(|m| (m, name.to_string())));
             return Ok(());
         }
-        self.standard.enable(name, renderer)
+        self.standard.enable(name, renderer)?;
+        self.matchers.tabs = self.standard.tabs;
+        Ok(())
     }
 
     /// Registers a bundle of [`extensions`]: its extensions as
@@ -228,5 +230,12 @@ impl Carve {
             && self.standard.is_empty()
             && self.matchers.is_empty()
             && self.host.is_empty()
+    }
+}
+
+impl extensions::Matchers {
+    pub(super) fn div_names(&self) -> impl Iterator<Item = &str> {
+        self.names(extensions::Form::Div)
+            .chain(self.tabs.then_some("tabs"))
     }
 }

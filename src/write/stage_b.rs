@@ -87,6 +87,7 @@ fn repair_group_stage_b<'t>(
         rescue: false,
     };
     StageB {
+        reported: w.sp.losses.len(),
         w,
         doc,
         group,
@@ -106,6 +107,7 @@ struct Choices<'t> {
 }
 
 struct StageB<'w, 't, 'r> {
+    reported: usize,
     w: &'w mut Writer<'t>,
     doc: N<'t>,
     group: Arr<'t>,
@@ -131,7 +133,7 @@ impl<'t> StageB<'_, 't, '_> {
     /// the parse of that text (carve#7900). A form stands only where that parse reads back or still reports a kind
     /// or a form. `None` when the group may not be parsed again.
     fn bare(&mut self) -> Option<Check<'t>> {
-        let bare = self.compare();
+        let mut bare = self.compare();
         if self.round.equal || self.authored_pair_shortcut() || bare.forms.is_empty() {
             return Some(bare);
         }
@@ -146,9 +148,24 @@ impl<'t> StageB<'_, 't, '_> {
         if !self.may_parse() {
             return None;
         }
-        let formed = self.compare();
+        let mut formed = self.compare();
         if self.round.equal || !formed.constructs.is_empty() || !formed.forms.is_empty() {
+            // The form is now part of the bare spelling. A literal brace in
+            // that pair which reads into its delimiter is a direct repair.
+            brackets::confirm_form_repairs(&mut formed, &bare.forms);
             return Some(formed);
+        }
+        // A form rejected by the bare comparison is not a request for the
+        // bulk candidate to try the same form again.
+        if self.w.authored.is_some()
+            && bare.constructs.is_empty()
+            && bare.forms.iter().any(|pair| {
+                children(*pair)
+                    .iter()
+                    .any(|n| kind(n) == NodeKind::Text && text(n).contains(ch::LBRACE))
+            })
+        {
+            bare.forms.clear();
         }
         unformed.restore(self.w, losses, self.group);
         self.write();
@@ -197,6 +214,26 @@ impl<'t> StageB<'_, 't, '_> {
         false
     }
 
+    /// Check the bare spelling in its required document context before
+    /// drawing any conclusions from the first line (C2-W-099).
+    fn set_first_line_context(&mut self) {
+        if self.first
+            && self.w.lines.first().is_some_and(|line| {
+                line.starts_with('\u{feff}')
+                    || (crate::block::shapes::frontmatter_closer(line)
+                        && self.group.first().is_some_and(|node| {
+                            kind(node) == NodeKind::Paragraph
+                                && children(node)
+                                    .first()
+                                    .is_some_and(|first| kind(first) == NodeKind::SmartPunctuation)
+                        }))
+            })
+        {
+            self.w.blank_first = true;
+            self.first = false;
+        }
+    }
+
     fn run(&mut self) {
         let start_losses = self.w.sp.losses.len();
         self.write();
@@ -217,6 +254,7 @@ impl<'t> StageB<'_, 't, '_> {
         if self.w.lines.is_empty() || !self.may_parse() {
             return;
         }
+        self.set_first_line_context();
         let Some(mut bare) = self.bare() else {
             return;
         };
@@ -233,7 +271,7 @@ impl<'t> StageB<'_, 't, '_> {
         let original = SavedGroup::new(self.w, self.group);
         let original_losses = self.w.sp.losses.len();
         let case_eight = super::check::seed_text_note_closers(self.w, self.group) > 0;
-        move_case_eight_openers(&mut bare, case_eight);
+        move_case_eight_openers(self.w, &mut bare, case_eight);
         let choices = self.prepare(&mut bare);
         self.bulk_and_fallback(&bare, &choices, original, original_losses);
     }
@@ -417,7 +455,7 @@ impl<'t> StageB<'_, 't, '_> {
             verified,
             &fallback,
             self.round.last,
-            losses,
+            self.reported,
         );
         self.prune_dollar_escapes();
     }
@@ -436,6 +474,17 @@ impl<'t> StageB<'_, 't, '_> {
             return false;
         }
         let asked = pairs::asked(self.w, self.group);
+        // A provisional kind repair must not preempt authored leaf
+        // recovery when the source already spells the literal ticks.
+        // Multiline containers still need marker repairs after the
+        // continuation prefixes change.
+        if self.w.lines.len() == 1
+            && asked
+                .iter()
+                .any(|(node, _)| !authored_backticks(self.w, *node).is_empty())
+        {
+            return false;
+        }
         if asked.is_empty() {
             return false;
         }
@@ -508,12 +557,6 @@ fn initial_blank(
     {
         return false;
     }
-    if w.lines
-        .first()
-        .is_some_and(|line| line.starts_with('\u{feff}'))
-    {
-        return true;
-    }
     let first_read = parsed.and_then(|doc| children(doc).first());
     first_read.is_some_and(|node| kind(node) != NodeKind::Paragraph)
         && w.sp.losses.len() == losses
@@ -524,7 +567,7 @@ fn initial_blank(
         && bare.constructs.is_empty()
 }
 
-fn move_case_eight_openers(check: &mut Check<'_>, case_eight: bool) {
+fn move_case_eight_openers(w: &Writer<'_>, check: &mut Check<'_>, case_eight: bool) {
     if check.early_closers == 0 && !case_eight {
         return;
     }
@@ -533,6 +576,15 @@ fn move_case_eight_openers(check: &mut Check<'_>, case_eight: bool) {
         .iter()
         .filter_map(|(node, at)| {
             let value = text(*node).as_bytes();
+            // The depth scan has already selected the outer note's early
+            // closers. Nested bracket pairs balance at their own depth.
+            if case_eight
+                && value.get(*at) == Some(&byte::RBRACKET)
+                && w.has_escapes(*node)
+                && !w.escapes_of(*node).contains(at)
+            {
+                return Some((id(*node), *at));
+            }
             (value.get(*at) == Some(&byte::LBRACKET)
                 && at.checked_sub(1).and_then(|p| value.get(p)) == Some(&byte::CARET))
             .then_some((id(*node), *at))
@@ -575,7 +627,7 @@ fn escape_comment_text<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<'t>
                     && at
                         .checked_sub(1)
                         .and_then(|i| value.get(i))
-                        .is_some_and(u8::is_ascii_whitespace)
+                        .is_some_and(|b| matches!(b, b' ' | b'\t'))
                 {
                     super::check::escape_at(w, check, node, at);
                 }

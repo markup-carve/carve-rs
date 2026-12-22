@@ -113,11 +113,8 @@ pub(crate) fn render_body_parts<'a>(
     let mut r = Renderer::build(doc, opts, true, files, &crate::STANDARD_SPELLER);
     r.src = source.map(SourceView::direct);
     r.hook = hook;
-    if let Some(hook) = hook {
-        let enclosing = hook.enclosing_note_ids();
-        if !enclosing.is_empty() {
-            r.note_ids = enclosing;
-        }
+    if let Some(notes) = hook.and_then(ExtensionHook::enclosing_notes) {
+        r.inherit_notes(notes);
     }
     r.arena = Some(arena);
     if opts.smart_typography && hook.is_some_and(|h| h.quotes().is_some()) {
@@ -320,6 +317,7 @@ pub(crate) struct Renderer<'r, 'a> {
     mark_ids: AddrMap<usize, String>,
     /// The anchor id of each note, in number order (C2-H-202).
     note_ids: Vec<String>,
+    shared_notes: Option<ext_output::SharedNotes>,
     links: HashMap<&'a str, &'r LinkReferenceDefinition<'a>>,
     abbreviation_definitions: HashMap<&'a str, &'a str>,
     hidden_heading_ids: HashSet<&'a str>,
@@ -531,6 +529,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             order: Order::default(),
             mark_ids: AddrMap::default(),
             note_ids: Vec::new(),
+            shared_notes: None,
             links: HashMap::new(),
             abbreviation_definitions: HashMap::new(),
             hidden_heading_ids: HashSet::new(),
@@ -596,8 +595,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         depth: usize,
     ) -> Option<bool> {
         let hook = self.hook?;
-        let _notes = (!self.note_ids.is_empty())
-            .then(|| ext_output::EnclosingNotes::new(hook, &self.note_ids));
+        let _notes = self.share_notes(hook);
         let captioned = self.caption_inner == Some(crate::resolve::order::addr(n));
         let rendered =
             match hook.render_node(n, &self.origin(), &self.mark_ids, block, depth, captioned) {

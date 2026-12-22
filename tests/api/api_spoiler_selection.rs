@@ -11,11 +11,11 @@ fn parse(extension: &str) -> Value {
 }
 
 #[test]
-fn each_spoiler_name_claims_only_its_own_form() {
+fn either_spoiler_name_registers_both_forms() {
     let block = parse("carve.spoilerBlock");
     assert_eq!(
         block["ok"]["tree"]["children"][0]["children"][0]["name"],
-        "spoiler"
+        "carve.spoiler"
     );
     assert_eq!(
         block["ok"]["tree"]["children"][1]["name"],
@@ -27,5 +27,8 @@ fn each_spoiler_name_claims_only_its_own_form() {
         inline["ok"]["tree"]["children"][0]["children"][0]["name"],
         "carve.spoiler"
     );
-    assert_eq!(inline["ok"]["tree"]["children"][1]["type"], "div");
+    assert_eq!(
+        inline["ok"]["tree"]["children"][1]["name"],
+        "carve.spoilerBlock"
+    );
 }

@@ -1,7 +1,7 @@
 fn append_note_ids<'a>(
     range: &Range<'a>,
     value: crate::view::V<'_>,
-    counts: &mut HashMap<u64, usize>,
+    counts: &mut HashMap<u64, std::collections::HashSet<(usize, usize)>>,
     taken: &mut crate::resolve::slug::Taken,
     collisions: bool,
     ids: &mut Vec<IdRec<'a>>,
@@ -10,9 +10,13 @@ fn append_note_ids<'a>(
     if matches!(range.kind, "footnote_ref" | "inline_footnote")
         && let Some(number) = value.at("number").as_u64()
     {
-        let count = counts.entry(number).or_default();
-        *count += 1;
-        if *count == 1 {
+        // An inactive slot and its fallback share an authored mark.
+        let marks = counts.entry(number).or_default();
+        if !marks.insert((range.start, range.end)) {
+            return;
+        }
+        let count = marks.len();
+        if count == 1 {
             let base = format!("fn{number}");
             push_id(
                 ids,
@@ -31,7 +35,7 @@ fn append_note_ids<'a>(
                 },
             );
         }
-        let suffix = if *count == 1 {
+        let suffix = if count == 1 {
             String::new()
         } else {
             format!("-{count}")
@@ -82,7 +86,6 @@ fn reserve_generated_prefixes(
 fn append_tree_node_ids<'a, 'v: 'a>(
     range: &Range<'a>,
     value: crate::view::V<'v>,
-    generated: Option<&HashMap<usize, String>>,
     ids: &mut Vec<IdRec<'a>>,
     seen: &mut HashMap<String, usize>,
 ) {
@@ -95,12 +98,11 @@ fn append_tree_node_ids<'a, 'v: 'a>(
         .and_then(|attrs| attrs.get("id"))
         .and_then(crate::view::V::as_str)
         .map(Cow::Borrowed);
-    let heading = (range.kind == "heading").then(|| match generated {
-        Some(generated) => generated.get(&range.start).cloned().map(Cow::Owned),
-        None => value
+    let heading = (range.kind == "heading").then(|| {
+        value
             .get("generatedId")
             .and_then(crate::view::V::as_str)
-            .map(Cow::Borrowed),
+            .map(Cow::Borrowed)
     });
     for id in [authored, heading.flatten()].into_iter().flatten() {
         push_id(
@@ -110,7 +112,7 @@ fn append_tree_node_ids<'a, 'v: 'a>(
                 id,
                 owner: range.kind,
                 start: range.start,
-                heading_text: (range.kind == "heading").then(|| plain_children(value)),
+                heading_text: (range.kind == "heading").then(|| lookup_text(value)),
                 rendered: range.kind != "frontmatter"
                     && !(range.kind == "raw_block" && value.at("format").as_str() != Some("html")),
                 xref: range.kind == "heading" || numbered_caption(value),
@@ -148,18 +150,16 @@ fn append_anchor_names<'v>(range: &Range<'_>, value: crate::view::V<'v>, out: &m
 }
 
 impl<'a> TreeFacts<'a> {
-    /// `generated`: the heading ids of a parse with other heading id options, by the start of the heading.
     pub fn read<'v: 'a>(
         ranges: &[Range<'a>],
         values: &[crate::view::V<'v>],
         document: Option<crate::view::V<'v>>,
-        generated: Option<&HashMap<usize, String>>,
         source_len: usize,
     ) -> Self {
         let mut seen = HashMap::new();
         let mut ids = Vec::new();
         let mut keyed = std::collections::HashSet::new();
-        let mut footnote_refs = HashMap::<u64, usize>::new();
+        let mut footnote_refs = HashMap::new();
         let mut anchor_names = Vec::new();
         let mut taken = crate::resolve::slug::Taken::default();
         reserve_generated_prefixes(values, &mut taken);
@@ -169,7 +169,7 @@ impl<'a> TreeFacts<'a> {
             if matches!(range.kind, "link" | "image") && value.get("key").is_some() {
                 keyed.insert(at as u32);
             }
-            append_tree_node_ids(range, *value, generated, &mut ids, &mut seen);
+            append_tree_node_ids(range, *value, &mut ids, &mut seen);
             if let Some(id) = admonitions.get(&at) {
                 push_id(
                     &mut ids,

@@ -65,7 +65,46 @@ impl Carve {
         let input = input.into();
         let mut parsed = parse_with_diagnostics_full(input, opts)?;
         self.claim_parsed(input, opts, &mut parsed.tree, &mut parsed.diagnostics)?;
+        if !self.claims_nothing() {
+            remap_includes(&parsed.tree, &mut parsed.diagnostics);
+        }
         Ok(parsed)
+    }
+
+    pub(super) fn lint_host(extensions: &[super::LintExtension]) -> Result<Self, Error> {
+        let mut host = Self::new();
+        for ext in extensions {
+            if let super::LintExtension::Standard(name) = ext {
+                host.enable_standard(*name, false)?;
+            }
+        }
+        Ok(host)
+    }
+
+    /// Lint sees the same standard claims as parse, including the matchers
+    /// that require source records and cannot use the arena render shortcut.
+    pub(crate) fn claim_lint_tree<'a>(
+        input: &str,
+        opts: &RenderOptions,
+        extensions: &[super::LintExtension],
+        doc: &crate::ast::Document<'a>,
+        files: Option<&crate::resolve::files::Files<'_>>,
+        arena: &'a crate::Arena,
+        claims: &mut Vec<Entry>,
+    ) -> Result<Option<crate::ast::Document<'a>>, Error> {
+        let host = Self::lint_host(extensions)?;
+        if host.claims_nothing() || !doc.children.iter().any(|node| lint_candidate(&host, node)) {
+            return Ok(None);
+        }
+        let mut tree = Tree::lazy_view(doc.owned_in(arena), None);
+        if let Some(files) = files {
+            tree.sources = files
+                .sources()
+                .map(|(id, text)| (id.to_owned(), text.to_owned()))
+                .collect();
+        }
+        host.claim_parsed(input.into(), opts, &mut tree, claims)?;
+        Ok(Some(tree.into_document().in_arena(arena)))
     }
 
     fn claim_parsed(
@@ -229,7 +268,7 @@ impl Carve {
         opener: &dyn Fn(Option<&str>, usize) -> Option<String>,
         outer: &dyn Fn(&str) -> bool,
     ) -> Vec<&'static str> {
-        if self.standard.tabs && !standard::claim_tabs(value, opener, outer) {
+        if self.standard.tabs && !standard::claim_tabs(value, opener, outer, &self.matchers) {
             vec!["carve.tabs"]
         } else {
             Vec::new()
@@ -343,4 +382,53 @@ fn failed_claim(name: &str) -> Entry {
         assessment: None,
         included_by: Vec::new(),
     }
+}
+
+fn remap_includes(tree: &Tree, diagnostics: &mut [Entry]) {
+    use crate::parse_paths::IncludePaths;
+    let paths = std::cell::OnceCell::new();
+    for entry in diagnostics {
+        let Some(range) = entry.range else { continue };
+        let Some(path) = entry.path.as_mut() else {
+            continue;
+        };
+        if !IncludePaths::is_failure(entry.code.as_str()) {
+            IncludePaths::owned_owner(&tree.document().children, path);
+            continue;
+        }
+        let index = paths.get_or_init(|| IncludePaths::for_owned(&tree.document().children));
+        let sites = entry
+            .included_by
+            .iter()
+            .map(|s| s.range.start_offset..s.range.end_offset);
+        entry.path = index.lookup(sites, range.start_offset..range.end_offset);
+    }
+}
+
+/// Only these core forms can be claimed by an extension matcher.
+fn lint_candidate(host: &Carve, node: &crate::ast::Node<'_>) -> bool {
+    use crate::ast::Node;
+    use extensions::Form;
+    let matches = match node {
+        Node::Div(_) => host.standard.tabs || host.matchers.has_form(Form::Div),
+        Node::LeafExtension(_) => host.matchers.has_form(Form::Leaf),
+        Node::InlineExtension(_) => {
+            host.matchers.has_form(Form::Inline) || !host.standard.inline_matchers().is_empty()
+        }
+        Node::CodeBlock(_) => {
+            host.matchers.has_form(Form::Fence) || !host.standard.fence_matchers().is_empty()
+        }
+        _ => false,
+    };
+    matches || lint_descendants(host, node)
+}
+
+fn lint_descendants(host: &Carve, node: &crate::ast::Node<'_>) -> bool {
+    use crate::ast::Node;
+    if matches!(node, Node::Text(_)) {
+        return false;
+    }
+    let mut found = false;
+    node.for_each_child(&mut |child| found = found || lint_candidate(host, child));
+    found
 }

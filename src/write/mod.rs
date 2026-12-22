@@ -18,7 +18,7 @@ mod counter;
 mod extension;
 mod facts;
 pub(crate) mod format_fields;
-pub(crate) use facts::locate_wraps;
+pub(crate) use facts::{joined_text_ranges, locate_wraps};
 mod code_loss_alignment;
 mod flatten;
 mod inline;
@@ -104,6 +104,8 @@ pub struct Settings {
     pub align_tables: bool,
     /// The standard extensions the write enables, by name.
     pub extensions: Vec<String>,
+    /// Source names reserved by registered div matchers, including custom ones.
+    pub div_matchers: Vec<String>,
     /// The sidecar facts; `None` writes the defaults of C2-W-083 (C2-W-102, C2-W-127).
     pub layout: Option<Vec<facts::Entry>>,
     /// The source of the tree, for C2-W-144; `None` for a supplied tree.
@@ -192,7 +194,7 @@ pub(crate) fn format_plain(body: &str) -> Option<String> {
 /// [`format_plain`] inside `scope`: an escape, a term or a shortcut reference
 /// in `body` is read as it reads there.
 pub(crate) fn format_in_scope(body: &str, scope: &SourceScope) -> Option<String> {
-    if scope.is_empty() {
+    if scope.is_empty() && scope.div_matchers.is_empty() {
         return format_plain(body);
     }
     let doc = parse_in_scope(body, scope)?;

@@ -100,22 +100,7 @@ pub(crate) struct Made<'a> {
     pub(crate) fallback: &'a mut [crate::ast::Node<'a>],
 }
 
-/// The core node moved out of `node` without its attributes, as the one
-/// fallback block of a claim (C2-X-035).
-pub(crate) fn moved_fallback<'a>(
-    node: &mut crate::ast::Node<'a>,
-    arena: &'a crate::Arena,
-) -> &'a mut [crate::ast::Node<'a>] {
-    let placeholder =
-        crate::ast::Node::ThematicBreak(arena.alloc(crate::ast::ThematicBreak::default()));
-    let mut core = std::mem::replace(node, placeholder);
-    match &mut core {
-        crate::ast::Node::CodeBlock(code) => code.attrs = None,
-        crate::ast::Node::Paragraph(paragraph) => paragraph.attrs = None,
-        _ => {}
-    }
-    arena.one(core)
-}
+pub(crate) use claim::moved_fallback;
 
 /// The registrations of one or more standard extensions.
 #[derive(Debug, Default)]
@@ -246,8 +231,16 @@ fn standard_other(name: &str) -> Option<Bundle> {
         "carve.codeGroup" => Some(code_group(CodeGroupOptions::default())),
         "carve.codeCallouts" => Some(code_callouts(CodeCalloutsOptions::default())),
         "carve.details" => Some(details(DetailsOptions::default())),
-        "carve.spoiler" => Some(details::spoiler_inline()),
-        "carve.spoilerBlock" => Some(details::spoiler_block()),
+        "carve.spoiler" | "carve.spoilerBlock" => {
+            // C2-X-064 registers both matchers. C2-H-123 selects a renderer by name.
+            let mut bundle = spoiler(SpoilerOptions::default());
+            for member in &mut bundle.extensions {
+                if member.declaration.name != name {
+                    member.renderers.clear();
+                }
+            }
+            Some(bundle)
+        }
         "carve.listTable" => Some(list_table(ListTableOptions::default())),
         "carve.colorSwatch" => Some(color_swatch(ColorSwatchOptions::default())),
         "carve.tabNormalize" => tab_normalize(TabNormalizeOptions::default()).ok(),
@@ -278,6 +271,7 @@ fn navigation_standard(name: &str) -> Option<Bundle> {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Matchers {
     list: Vec<Arc<Matcher>>,
+    pub(super) tabs: bool,
 }
 
 impl Matchers {
@@ -289,7 +283,8 @@ impl Matchers {
         opener: &dyn Fn(Option<&str>, usize) -> Option<String>,
         declared: &dyn Fn(&str) -> Option<ExtensionDeclaration>,
     ) -> Result<Vec<Entry>, Error> {
-        let scope = SourceScope::new(doc.children.iter().filter_map(Definition::of_owned));
+        let scope = SourceScope::new(doc.children.iter().filter_map(Definition::of_owned))
+            .with_divs(self.div_names());
         let mut pass = Pass {
             matchers: self,
             opener,
@@ -363,7 +358,8 @@ impl Matchers {
             }
             failure.map_or(Ok(()), Err)
         }
-        let scope = SourceScope::new(doc.children.iter().filter_map(Definition::of_arena));
+        let scope = SourceScope::new(doc.children.iter().filter_map(Definition::of_arena))
+            .with_divs(self.div_names());
         let mut pass = Pass {
             matchers: self,
             opener,
@@ -441,7 +437,7 @@ impl Matchers {
             matchers: self,
             opener,
             declared,
-            scope: SourceScope::new(definitions(doc.get("children"))),
+            scope: SourceScope::new(definitions(doc.get("children"))).with_divs(self.div_names()),
             used: Vec::new(),
             entries: Vec::new(),
         };
@@ -706,7 +702,7 @@ impl Pass<'_> {
         };
         let source = match node {
             Node::CodeBlock(code) => Some(typed_fence_source(&m.name, code)?),
-            _ => super::standard::div_source_typed(node, &m.name, &self.scope),
+            _ => super::standard::div_source_typed(node, &m.name, &self.scope, self.opener),
         };
         let Some(source) = source else {
             self.fail(
@@ -718,9 +714,13 @@ impl Pass<'_> {
             );
             return Ok(Some(false));
         };
-        let (attrs, pos) = match node {
-            Node::CodeBlock(code) => (code.attrs, code.pos),
-            Node::Div(div) => (div.attrs.and_then(|a| remaining_typed(a, arena)), div.pos),
+        let (attrs, lang, pos) = match node {
+            Node::CodeBlock(code) => (code.attrs, code.lang, code.pos),
+            Node::Div(div) => (
+                div.attrs.and_then(|a| remaining_typed(a, arena)),
+                div.lang,
+                div.pos,
+            ),
             _ => return Ok(None),
         };
         let Some(made) = (typed.0)(&m.name, node, arena) else {
@@ -742,6 +742,7 @@ impl Pass<'_> {
             fallback: made.fallback,
             source: Some(&*arena.alloc(source.in_arena(arena))),
             attrs,
+            lang,
             pos,
             ..Default::default()
         };
@@ -833,7 +834,7 @@ impl Pass<'_> {
         node: &Value,
         typed: &OwnedNode,
     ) -> Attempt {
-        let Some(source) = source_record(m.form, &m.name, map, &self.scope) else {
+        let Some(source) = source_record(m.form, &m.name, map, &self.scope, self.opener) else {
             self.fail(
                 "extension-transform-failed",
                 &format!(
@@ -952,8 +953,10 @@ fn finish(
     if let Some(attrs) = attrs {
         out.insert("attrs".into(), attrs);
     }
-    if let Some(pos) = map.get("pos") {
-        out.insert("pos".into(), pos.clone());
+    for key in ["pos", "lang"] {
+        if let Some(value) = map.get(key) {
+            out.insert(key.into(), value.clone());
+        }
     }
     core_fallbacks(&mut out);
     let out = Value::Object(out);
@@ -1034,7 +1037,7 @@ fn own_fallback(mut node: Value) -> Vec<Value> {
             node.get_mut("fallback")
                 .map_or_else(|| json!([]), Value::take),
         );
-        for key in ["attrs", "pos"] {
+        for key in ["attrs", "pos", "lang"] {
             if let Some(value) = node.get(key) {
                 core.insert(key.into(), value.clone());
             }
@@ -1093,8 +1096,10 @@ fn lower_core_extensions(value: &mut Value) {
             span.insert("type".into(), "span".into());
             span.insert("attrs".into(), Value::Object(span_attrs));
             span.insert("children".into(), children);
-            if let Some(pos) = map.remove("pos") {
-                span.insert("pos".into(), pos);
+            for key in ["pos", "lang"] {
+                if let Some(value) = map.remove(key) {
+                    span.insert(key.into(), value);
+                }
             }
             *map = span;
         }
@@ -1132,9 +1137,10 @@ fn source_record(
     name: &str,
     map: &Map<String, Value>,
     scope: &SourceScope,
+    opener: &dyn Fn(Option<&str>, usize) -> Option<String>,
 ) -> Option<Value> {
     match form {
-        Form::Div => super::standard::div_source(&Value::Object(map.clone()), name, scope),
+        Form::Div => super::standard::div_source(&Value::Object(map.clone()), name, scope, opener),
         Form::Inline => Some(json!({
             "form": "inline",
             "name": name,
@@ -1237,6 +1243,7 @@ pub(crate) fn bare_fallback(node: &Value) -> Value {
     let mut copy = node.clone();
     if let Some(map) = copy.as_object_mut() {
         map.remove("attrs");
+        map.remove("lang");
     }
     copy
 }

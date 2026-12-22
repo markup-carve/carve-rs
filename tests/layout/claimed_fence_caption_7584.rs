@@ -173,7 +173,7 @@ fn claimed_fence_keeps_caption_language_and_direction_on_figure() {
 }
 
 #[test]
-fn profile_degrades_other_extensions_from_their_children() {
+fn profile_degrades_other_extensions_from_their_fallback() {
     let tree = api::decode_tree(
         &json!({"type":"document","astVersion":"3.0",
             "extensions":[{"name":"sample.custom","version":"1","required":false,"slots":[]}],
@@ -192,8 +192,7 @@ fn profile_degrades_other_extensions_from_their_children() {
         value
     };
     let output = Carve::new().render_tree(&tree, &options).unwrap();
-    assert!(output.contains("Semantic"), "{output}");
-    assert!(!output.contains("Fallback"), "{output}");
+    assert_eq!(output, "<p>Fallback</p>\n<p>Fallback caption</p>");
 }
 
 #[test]
