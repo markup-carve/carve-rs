@@ -401,9 +401,7 @@ impl<'t> Repair<'_, 't> {
             return escape_after(self.w, self.check, self.nodes, end);
         }
         // The comparison goes on behind this sign, so the text that merges with the next one is escaped here.
-        if kind(self.node) == NodeKind::SmartPunctuation
-            && sign_runs::text_merges_sign(self.w, self.nodes, self.index + 1)
-        {
+        if sign_runs::restored_before_merge(self.w, self.check, self.nodes, self.index) {
             return escape_after(self.w, self.check, self.nodes, self.index);
         }
         matches!(

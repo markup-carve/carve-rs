@@ -473,11 +473,12 @@ impl<'t> Check<'t> {
         if next.starts_with(ch::RBRACKET) && escape_text_note(w, self, es.get(..i).unwrap_or(&[])) {
             return true;
         }
-        // Behind the label of a reference only an attribute block still belongs to it.
+        // Behind the label of a reference only an attribute block still belongs to it. A `]` can close an
+        // earlier note opener, so that text keeps the repair.
         let closed = kind(node) == NodeKind::Link
             && matches!(s(node, "refForm"), Some("collapsed" | "full"));
         kind(node) != NodeKind::Span
-            && (!closed || next.starts_with(ch::LBRACE))
+            && (!closed || next.starts_with(ch::LBRACE) || next.contains(ch::RBRACKET))
             && escape_after(w, self, es, i)
     }
 

@@ -62,6 +62,16 @@ fn a_sign_inside_the_text_before_a_sign_is_no_merge() -> Result<(), Error> {
 }
 
 #[test]
+fn an_escape_before_an_arrow_stays_beside_a_merge_behind_it() -> Result<(), Error> {
+    check_tree(r"x \---->\--->")
+}
+
+#[test]
+fn a_node_behind_a_closed_reference_keeps_its_escape() -> Result<(), Error> {
+    check_tree(r"^\[[[^[]][]\*x*]")
+}
+
+#[test]
 fn every_joined_dash_run_takes_its_escape() -> Result<(), Error> {
     check_tree(r"x ----\> ".repeat(60).trim_end())
 }

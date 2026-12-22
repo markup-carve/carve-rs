@@ -44,25 +44,47 @@ pub(super) fn settled_run(
         text_at(es, end + 1)?
     } else {
         es.get(i).filter(|node| is_sign(**node))?;
-        let sign = i.checked_sub(2)?;
-        let joined = text_at(es, i - 1)?;
         if text_merges_sign(w, es, i + 1) {
             return None;
         }
-        let behind_joined =
-            tail_of(text(joined)) == text(joined) && joined_run_end(w, c, es, sign) == Some(sign);
-        if !behind_joined && !text_merges_sign(w, es, i - 1) {
+        if !stands_behind_joined(w, c, es, i) {
             return None;
         }
-        joined
+        text_at(es, i - 1)?
     };
     let asked = c.marks.get(&id(joined)).and_then(|marks| marks.get(&0));
     is_escaped(w, c, joined, 0).then_some(asked == Some(&true))
 }
 
+/// Whether the sign `es[i]` stands behind text that joins the sign before it or merges with `es[i]`.
+fn stands_behind_joined(w: &mut Writer<'_>, c: &mut Check<'_>, es: &[N<'_>], i: usize) -> bool {
+    let Some(before) = i.checked_sub(1) else {
+        return false;
+    };
+    let joins = before.checked_sub(1).is_some_and(|sign| {
+        text_at(es, before).is_some_and(|joined| tail_of(text(joined)) == text(joined))
+            && joined_run_end(w, c, es, sign) == Some(sign)
+    });
+    joins || text_merges_sign(w, es, before)
+}
+
+/// Whether the backslash of an earlier sign restored the sign `es[i]`, and the text behind it still merges with the
+/// next sign.
+pub(in crate::write) fn restored_before_merge(
+    w: &mut Writer<'_>,
+    c: &mut Check<'_>,
+    es: &[N<'_>],
+    i: usize,
+) -> bool {
+    es.get(i).is_some_and(|node| is_sign(*node))
+        && text_merges_sign(w, es, i + 1)
+        && stands_behind_joined(w, c, es, i)
+        && text_at(es, i - 1).is_some_and(|joined| is_escaped(w, c, joined, 0))
+}
+
 /// Whether the one character `es[i]` reads as one sign with the sign behind it, so that it takes a backslash of its own.
 /// Longer text can merge behind its first character, or hold a sign itself.
-pub(in crate::write) fn text_merges_sign(w: &mut Writer<'_>, es: &[N<'_>], i: usize) -> bool {
+fn text_merges_sign(w: &mut Writer<'_>, es: &[N<'_>], i: usize) -> bool {
     let Some(value) = text_at(es, i).map(text) else {
         return false;
     };
