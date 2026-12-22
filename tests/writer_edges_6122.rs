@@ -99,6 +99,32 @@ fn a_matching_mark_before_a_suffix_still_needs_braces() -> Result<(), Error> {
 }
 
 #[test]
+fn a_mark_that_would_close_the_braces_early_keeps_the_bare_pair() -> Result<(), Error> {
+    let pair =
+        |children: &str| paragraph(&format!(r#"{{"type":"strong","children":[{children}]}}"#));
+    // The closer stands in the raw spelling of the last child.
+    check(
+        &pair(r#"{"type":"abbreviation","key":"x**}b**","namespace":"abbr","lang":"fr"}"#),
+        "*x**}b**{:fr}*\n",
+        &[(STRUCTURE, "/children/0/children/0/children/0")],
+    )?;
+    // The mark and the brace stand in two children.
+    check(
+        &pair(
+            r#"{"type":"citation_group","raw":"x**","children":[]},{"type":"text","value":"}b ","lang":"fr"}"#,
+        ),
+        "*x**}b {:fr}*\n",
+        &[(STRUCTURE, "/children/0/children/0/children/0")],
+    )?;
+    // A repair escapes only some marks of a longer run.
+    check(
+        &pair(r#"{"type":"text","value":"x{***}"},{"type":"text","value":"b ","lang":"fr"}"#),
+        "*x\\{\\***}b {:fr}*\n",
+        &[(STRUCTURE, "/children/0")],
+    )
+}
+
+#[test]
 fn an_invisible_final_sibling_exposes_the_joined_padding() -> Result<(), Error> {
     for wrapper in [
         r#"{"type":"small_caps","children":[]}"#,
