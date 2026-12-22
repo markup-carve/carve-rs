@@ -260,6 +260,8 @@ pub struct Check<'t> {
     pub(super) note_scan: Option<(usize, usize, usize)>,
     /// The run of smart punctuation read last.
     pub(super) sign_run: Option<sign_runs::SignRun>,
+    /// The last text of a list that holds a `]`, with the backing slice and length of the list.
+    pub(super) last_bracket: Option<((usize, usize), Option<usize>)>,
 }
 
 /// What the parse of the inlines under comparison holds.
@@ -478,8 +480,21 @@ impl<'t> Check<'t> {
         let closed = kind(node) == NodeKind::Link
             && matches!(s(node, "refForm"), Some("collapsed" | "full"));
         kind(node) != NodeKind::Span
-            && (!closed || next.starts_with(ch::LBRACE) || next.contains(ch::RBRACKET))
+            && (!closed || next.starts_with(ch::LBRACE) || self.bracket_behind(es, i))
             && escape_after(w, self, es, i)
+    }
+
+    /// Whether a text behind `es[i]` holds a `]`. Each reference of a list asks, so the last such text is kept.
+    fn bracket_behind(&mut self, es: &[N<'t>], i: usize) -> bool {
+        let list = (es.as_ptr() as usize, es.len());
+        let last = match self.last_bracket {
+            Some((known, last)) if known == list => last,
+            _ => es
+                .iter()
+                .rposition(|n| kind(*n) == NodeKind::Text && text(*n).contains(ch::RBRACKET)),
+        };
+        self.last_bracket = Some((list, last));
+        last.is_some_and(|last| last > i)
     }
 
     /// Whether `escapes` holds an escape in the node `node`.

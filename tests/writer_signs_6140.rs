@@ -67,8 +67,16 @@ fn an_escape_before_an_arrow_stays_beside_a_merge_behind_it() -> Result<(), Erro
 }
 
 #[test]
+fn a_joined_sign_keeps_the_repairs_beside_it() -> Result<(), Error> {
+    check_tree(r"x \----\> >=\!")?;
+    check_tree(r"x \----\> y <=\===")?;
+    check_tree(r"x >=\!\----\>")
+}
+
+#[test]
 fn a_node_behind_a_closed_reference_keeps_its_escape() -> Result<(), Error> {
-    check_tree(r"^\[[[^[]][]\*x*]")
+    check_tree(r"^\[[[^[]][]\*x*]")?;
+    check_tree(r"^\[[[^[]][]\*x* --]")
 }
 
 #[test]

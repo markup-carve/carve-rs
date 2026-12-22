@@ -398,11 +398,15 @@ impl<'t> Repair<'_, 't> {
 
     fn text_lengthens_node(&mut self) -> bool {
         if let Some(end) = sign_runs::joined_run_end(self.w, self.check, self.nodes, self.index) {
-            return escape_after(self.w, self.check, self.nodes, end);
-        }
-        // The comparison goes on behind this sign, so the text that merges with the next one is escaped here.
-        if sign_runs::restored_before_merge(self.w, self.check, self.nodes, self.index) {
-            return escape_after(self.w, self.check, self.nodes, self.index);
+            let Some(next) = text_at(self.nodes, end + 1) else {
+                return false;
+            };
+            let asked = escape_after(self.w, self.check, self.nodes, end);
+            if asked {
+                // A direct repair would discard the trials of the other signs in this round.
+                self.check.trials.push((next, 0));
+            }
+            return asked;
         }
         matches!(
             kind(self.node),

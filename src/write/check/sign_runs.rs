@@ -64,34 +64,26 @@ fn stands_behind_joined(w: &mut Writer<'_>, c: &mut Check<'_>, es: &[N<'_>], i: 
     let joins = before.checked_sub(1).is_some_and(|sign| {
         text_at(es, before).is_some_and(|joined| tail_of(text(joined)) == text(joined))
             && joined_run_end(w, c, es, sign) == Some(sign)
+            && !merges(w, es, before, 1)
     });
     joins || text_merges_sign(w, es, before)
-}
-
-/// Whether the backslash of an earlier sign restored the sign `es[i]`, and the text behind it still merges with the
-/// next sign.
-pub(in crate::write) fn restored_before_merge(
-    w: &mut Writer<'_>,
-    c: &mut Check<'_>,
-    es: &[N<'_>],
-    i: usize,
-) -> bool {
-    es.get(i).is_some_and(|node| is_sign(*node))
-        && text_merges_sign(w, es, i + 1)
-        && stands_behind_joined(w, c, es, i)
-        && text_at(es, i - 1).is_some_and(|joined| is_escaped(w, c, joined, 0))
 }
 
 /// Whether the one character `es[i]` reads as one sign with the sign behind it, so that it takes a backslash of its own.
 /// Longer text can merge behind its first character, or hold a sign itself.
 fn text_merges_sign(w: &mut Writer<'_>, es: &[N<'_>], i: usize) -> bool {
-    let Some(value) = text_at(es, i).map(text) else {
+    text_at(es, i).is_some_and(|node| text(node).len() == 1) && merges(w, es, i, 0)
+}
+
+/// Whether the text `es[i]` from the byte `from` on does not stay text before the sign behind it.
+fn merges(w: &mut Writer<'_>, es: &[N<'_>], i: usize, from: usize) -> bool {
+    let Some(value) = text_at(es, i).and_then(|node| text(node).get(from..)) else {
         return false;
     };
     let Some(&sign) = es.get(i + 1).filter(|node| is_sign(**node)) else {
         return false;
     };
-    if value.len() != 1 || tail_of(value) != value {
+    if value.is_empty() || tail_of(value) != value {
         return false;
     }
     let spelled = format!("{value}{}", source(sign));
