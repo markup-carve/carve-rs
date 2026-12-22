@@ -299,7 +299,8 @@ fn text_leaf<'t>(
         std::borrow::Cow::Owned(format!("{}{indent}", " ".repeat(behind)))
     };
     w.lead = Some(w.lead.take().unwrap_or_else(|| prefix.to_string()) + mark);
-    if let Some(authored) = w.authored_leaves.get(&id(node)).cloned() {
+    if let Some(authored) = w.authored_leaves.contents.get(&id(node)).cloned() {
+        w.authored_leaves.starts.insert(id(node), w.lines.len());
         emit_lines(w, prefix, &indent, &authored);
         return;
     }
@@ -505,7 +506,7 @@ fn snippet_definition<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: 
     w.lead = Some(w.lead.take().unwrap_or_else(|| prefix.to_string()) + &marker);
     let nodes = refs(children(node));
     escape_backtick_kind(w, &nodes);
-    if let Some(authored) = w.authored_leaves.get(&id(node)).cloned() {
+    if let Some(authored) = w.authored_leaves.contents.get(&id(node)).cloned() {
         emit(w, prefix, &authored);
         return;
     }
@@ -735,7 +736,7 @@ fn block_quote<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
 
 fn title_tail<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
     let title = list(node, "title").map(|t| {
-        if let Some(authored) = w.authored_leaves.get(&id(node)) {
+        if let Some(authored) = w.authored_leaves.contents.get(&id(node)) {
             return authored.clone();
         }
         let nodes = refs(t);
@@ -926,6 +927,7 @@ fn line_block<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
             let content = super::node::line_inlines(kids);
             let written = w
                 .authored_leaves
+                .contents
                 .get(&id(line))
                 .cloned()
                 .unwrap_or_else(|| line_content(w, &refs(content), flags | BARE_BREAKS));

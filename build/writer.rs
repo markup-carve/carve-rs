@@ -397,24 +397,12 @@ impl Grammar {
         let _ = writeln!(self.chars, "pub const CONTINUATION: char = {plus:?};");
         let caption = literal("caption", 0);
         self.byte("CAPTION", caption);
-        for (name, key, at, prefix) in [
-            ("caption", "CAPTION_START", 1, caption),
-            (
-                "abbreviation_definition",
-                "ABBR_SEPARATOR",
-                3,
-                literal("abbreviation_definition", 2),
-            ),
-        ] {
-            let gap = &shape(name)["sequence"][at];
-            assert_eq!(gap["part"], "space");
-            let n = usize::try_from(gap["min"].as_u64().expect("marker gap")).expect("marker gap");
-            let spelling = format!("{prefix}{}", " ".repeat(n));
-            self.literal(key, &spelling);
-            if name == "caption" {
-                self.caption_start = spelling;
-            }
-        }
+        let gap = &shape("caption")["sequence"][1];
+        assert_eq!(gap["part"], "space");
+        let n = usize::try_from(gap["min"].as_u64().expect("marker gap")).expect("marker gap");
+        self.caption_start = format!("{caption}{}", " ".repeat(n));
+        let spelling = self.caption_start.clone();
+        self.literal("CAPTION_START", &spelling);
     }
 
     fn ordered(&mut self, dir: &Path) {

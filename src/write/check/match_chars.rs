@@ -115,7 +115,9 @@ pub(super) fn closed_early<'t>(
 ) {
     let m = closing_mark(kind(owner));
     if matches!(kind(owner), NodeKind::Emphasis | NodeKind::Strong) && has_other_form(w, c, owner) {
+        // C2-W-125: the parse read the neighbors behind the early closer otherwise; the next round reads them again.
         change_form(c, owner);
+        c.cut = true;
     } else if m.is_some_and(|m| escape_closer(w, c, es, i, vi, m)) {
         c.cut = true;
     } else {
@@ -380,6 +382,23 @@ pub(super) fn after_text_node<'t>(
     false
 }
 
+/// Whether the first or last text of a pair with a braced form left holds the pair's own bare mark at its edge.
+fn mark_at_content_edge(w: &Writer<'_>, c: &Check<'_>, owner: N<'_>) -> bool {
+    if !matches!(kind(owner), NodeKind::Emphasis | NodeKind::Strong) || !has_other_form(w, c, owner)
+    {
+        return false;
+    }
+    let Some(mark) = closing_mark(kind(owner)) else {
+        return false;
+    };
+    let bare = |node: V<'_>, at: usize| {
+        text(node).as_bytes().get(at) == Some(&mark) && !super::is_escaped(w, c, node, at)
+    };
+    let first = children(owner).first();
+    first.is_some_and(|n| kind(n) == NodeKind::Text && bare(n, 0))
+        || last_text(Some(owner)).is_some_and(|n| bare(n, text(n).len().saturating_sub(1)))
+}
+
 fn read_on_past_text<'t>(
     w: &mut Writer<'t>,
     c: &mut Check<'t>,
@@ -392,17 +411,11 @@ fn read_on_past_text<'t>(
     if absorbed_text_field(c, es, read, at, owner, aligned) {
         return;
     }
-    // C2-W-069: a pair that swallowed later markup must try the braced
-    // form before a local repair of a repeated delimiter (C2-I-049).
-    if at.j + 1 < read.len()
-        && matches!(kind(owner), NodeKind::Emphasis | NodeKind::Strong)
-        && has_other_form(w, c, owner)
-        && let Some(mark) = closing_mark(kind(owner))
-        && let Some(last) = last_text(Some(owner))
-        && text(last).as_bytes().last() == Some(&mark)
-        && !super::is_escaped(w, c, last, text(last).len() - 1)
-    {
+    // C2-W-069: a content mark glued to a delimiter of the pair could close it, so the braced form holds it. The
+    // parse took the text behind the pair into it, so nothing there asks this round.
+    if mark_at_content_edge(w, c, owner) {
         change_form(c, owner);
+        c.cut = true;
         return;
     }
     if !escape_reading_brace(w, c, owner)
@@ -492,6 +505,21 @@ pub(super) fn reads_into_closer(owner: V<'_>, n: V<'_>, at: usize) -> bool {
         && at + 1 == text(n).len()
         && last_text(Some(owner)).is_some_and(|t| id(t) == id(n))
         && closing_mark(kind(owner)).is_some_and(|m| m != byte::RBRACKET)
+}
+
+/// C2-I-055: content that ends in a braced opener of its own pair, as `{/` in an emphasis, takes the pair's closer
+/// and a `}` behind it as the closer of that opener.
+pub(super) fn ends_in_own_opener(pair: V<'_>) -> bool {
+    let mark = match kind(pair) {
+        NodeKind::Emphasis => ch::EMPHASIS,
+        NodeKind::Strong => ch::STRONG,
+        _ => return false,
+    };
+    children(pair)
+        .last()
+        .filter(|n| kind(*n) == NodeKind::Text)
+        .and_then(|n| text(n).strip_suffix(mark))
+        .is_some_and(|before| before.ends_with(ch::LBRACE))
 }
 
 /// A note or extension that a lone bracket of its content keeps from forming reads as text.

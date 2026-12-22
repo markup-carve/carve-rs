@@ -1,0 +1,194 @@
+//! The last candidate for a text `^[` that has to stay pending before a collapsed caret label (C2-I-089).
+
+use super::super::check::Check;
+use super::super::node::{N, children, for_each_slot, id, text};
+use super::super::{SavedGroup, state::Writer};
+use super::{StageB, collapsed_reference_texts};
+use crate::ast::NodeKind;
+use crate::view::Arr;
+use crate::write::grammar::{self, byte, ch};
+use crate::write::node::kind;
+use std::collections::HashSet;
+
+/// Rounds that can each expose one more opener of the text before the label.
+const MAX_ROUNDS: usize = 4;
+
+impl<'t> StageB<'_, 't, '_> {
+    /// C2-I-089, C2-W-125 case eight: a collapsed caret label forms only while the text note before it stays pending,
+    /// so the note keeps its bare `^[`. The other openers the parses report take the backslash, and so does each `]`
+    /// that would then close the note. `bare` is the group before any repair. True where the group is settled.
+    pub(super) fn settle_pending_note(&mut self, bare: &SavedGroup<'t>) -> bool {
+        let labels = caret_labels(self.group);
+        if labels.is_empty() {
+            return false;
+        }
+        let failed = SavedGroup::new(self.w, self.group);
+        let parsed = (self.round.last, self.round.source);
+        let losses = self.w.sp.losses.len();
+        let label_ids: HashSet<_> = labels.iter().map(|n| id(*n)).collect();
+        let start = (bare, losses);
+        let mut asked = Vec::new();
+        // A refused parse is the reported loss of the group (C2-W-133), so no later candidate replaces it.
+        if self.try_note(start, &asked, &label_ids).is_none() || self.round.equal {
+            return true;
+        }
+        // With its caret escaped the label reads as text of the note, so this parse reports the openers before it.
+        bare.clone().restore(self.w, losses, self.group);
+        for &label in &labels {
+            self.w.add_escape(label, 0);
+        }
+        let mut found = self.read_candidate();
+        for _ in 0..MAX_ROUNDS {
+            let Some(check) = &found else { return true };
+            if !add_note_openers(self.w, check, &label_ids, &mut asked) {
+                break;
+            }
+            found = self.try_note(start, &asked, &label_ids);
+            if self.round.equal {
+                return true;
+            }
+        }
+        if found.is_none() {
+            return true;
+        }
+        self.round.equal = false;
+        failed.restore(self.w, losses, self.group);
+        (self.round.last, self.round.source) = parsed;
+        false
+    }
+
+    /// The bare group with the openers `asked`, and the closers that then end the note.
+    fn try_note(
+        &mut self,
+        (bare, losses): (&SavedGroup<'t>, usize),
+        asked: &[(N<'t>, usize)],
+        labels: &HashSet<usize>,
+    ) -> Option<Check<'t>> {
+        bare.clone().restore(self.w, losses, self.group);
+        for &(node, at) in asked {
+            self.w.add_escape(node, at);
+        }
+        for (node, at) in pending_note_closers(self.w, self.group, labels) {
+            self.w.add_escape(node, at);
+        }
+        self.read_candidate()
+    }
+
+    fn read_candidate(&mut self) -> Option<Check<'t>> {
+        self.write();
+        self.may_parse().then(|| self.compare())
+    }
+}
+
+/// The texts of the group's collapsed labels that start with a caret.
+fn caret_labels(group: Arr<'_>) -> Vec<N<'_>> {
+    let labels = collapsed_reference_texts(group);
+    let mut found = Vec::new();
+    let mut pending: Vec<_> = group.iter().collect();
+    while let Some(node) = pending.pop() {
+        if labels.contains(&id(node)) && text(node).starts_with(ch::CARET) {
+            found.push(node);
+        }
+        for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
+    }
+    found
+}
+
+/// Adds the openers `check` asks for to `asked`, without the label's own and the bracket of a `^[`.
+fn add_note_openers<'t>(
+    w: &Writer<'_>,
+    check: &Check<'t>,
+    labels: &HashSet<usize>,
+    asked: &mut Vec<(N<'t>, usize)>,
+) -> bool {
+    let before = asked.len();
+    for &(node, at) in &check.escapes {
+        let opens_note = text(node)
+            .get(..=at)
+            .is_some_and(|t| t.ends_with(grammar::INLINE_NOTE));
+        if !labels.contains(&id(node))
+            && !opens_note
+            && w.escapes_of(node).binary_search(&at).is_err()
+        {
+            asked.push((node, at));
+        }
+    }
+    asked.len() > before
+}
+
+/// Each bare `]` before a label that closes the pending text note around it.
+fn pending_note_closers<'t>(
+    w: &Writer<'_>,
+    group: Arr<'t>,
+    labels: &HashSet<usize>,
+) -> Vec<(N<'t>, usize)> {
+    let mut found = Vec::new();
+    let mut leaves: Vec<_> = group.iter().collect();
+    while let Some(leaf) = leaves.pop() {
+        if super::super::node::is_inline_parent(leaf) {
+            NoteScan::default().run(w, children(leaf), labels, &mut found);
+        } else {
+            for_each_slot(leaf, false, &mut |slot, _, _| leaves.extend(slot.iter()));
+        }
+    }
+    found
+}
+
+/// The brackets open since a bare `^[`, and the closers seen at its own depth.
+#[derive(Default)]
+struct NoteScan<'t> {
+    depth: usize,
+    closers: Vec<(N<'t>, usize)>,
+}
+
+impl<'t> NoteScan<'t> {
+    fn run(
+        mut self,
+        w: &Writer<'_>,
+        nodes: Arr<'t>,
+        labels: &HashSet<usize>,
+        found: &mut Vec<(N<'t>, usize)>,
+    ) {
+        let mut pending: Vec<_> = nodes.iter().collect();
+        pending.reverse();
+        while let Some(node) = pending.pop() {
+            match kind(node) {
+                NodeKind::Text => self.text(w, node),
+                NodeKind::Link | NodeKind::Image => {
+                    if children(node)
+                        .first()
+                        .is_some_and(|n| labels.contains(&id(n)))
+                    {
+                        found.append(&mut self.closers);
+                        self.depth = 0;
+                    }
+                }
+                NodeKind::Emphasis | NodeKind::Strong => {
+                    pending.extend(children(node).iter().collect::<Vec<_>>().into_iter().rev());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn text(&mut self, w: &Writer<'_>, node: N<'t>) {
+        let value = text(node).as_bytes();
+        let escapes = w.escapes_of(node);
+        for (at, &b) in value.iter().enumerate() {
+            if escapes.binary_search(&at).is_ok() {
+                continue;
+            }
+            match b {
+                byte::LBRACKET if self.depth > 0 => self.depth += 1,
+                byte::LBRACKET
+                    if at.checked_sub(1).and_then(|k| value.get(k)) == Some(&byte::CARET) =>
+                {
+                    self.depth = 1;
+                }
+                byte::RBRACKET if self.depth == 1 => self.closers.push((node, at)),
+                byte::RBRACKET if self.depth > 1 => self.depth -= 1,
+                _ => {}
+            }
+        }
+    }
+}

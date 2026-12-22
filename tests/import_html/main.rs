@@ -13,6 +13,7 @@ mod html_import_cell_text_join_7723;
 mod html_import_checkbox_case_7099;
 mod html_import_close_ranges_5523;
 mod html_import_content_space_7243;
+mod html_import_edge_delimiter_8499;
 mod html_import_edge_space_source;
 mod html_import_edge_space_source_5743;
 mod html_import_figure_depth_5188;

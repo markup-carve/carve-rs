@@ -178,10 +178,10 @@ impl<'t> RescueSeed<'t> {
     ) -> Self {
         let [_, verified, fallback] = parses;
         let lines = parses.into_iter().flat_map(|check| {
-            check
-                .escapes
-                .iter()
-                .filter(|(node, at)| check.line_escapes.contains(&(id(*node), *at)))
+            check.escapes.iter().filter(|(node, at)| {
+                let key = (id(*node), *at);
+                check.line_escapes.contains(&key) && !check.own_escapes.contains(&key)
+            })
         });
         let kinds = reported
             .iter()
@@ -325,6 +325,10 @@ fn kind_rescue<'t>(
     let losses = w.sp.losses.len();
     let saved = SavedGroup::new(w, group);
     bulk.restore(w, losses, group);
+    // The bare round drops trials it already counted as tried, so each node starts its repair rows again.
+    for node in super::super::repair::group_node_ids(w, group).iter() {
+        w.sp.attempts.remove(node);
+    }
     let mut check = Check::seeded(&seed.kinds);
     escape_kinds(w, &mut check, group);
     for (node, at) in check.escapes.iter().chain(&seed.repairs) {

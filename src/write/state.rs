@@ -105,6 +105,14 @@ pub enum Below {
 /// A group's first and last node and length, and its node ids.
 pub type GroupIds = ((usize, usize, usize), std::rc::Rc<Vec<usize>>);
 
+/// The leaf blocks written with their authored content, by node.
+#[derive(Clone, Default)]
+pub struct AuthoredLeaves {
+    pub contents: AddrMap<usize, String>,
+    /// The place in `lines` where each paragraph of them starts.
+    pub starts: AddrMap<usize, usize>,
+}
+
 #[derive(Clone)]
 #[allow(clippy::struct_excessive_bools)] // Independent switches of one write.
 pub struct Writer<'t> {
@@ -264,7 +272,7 @@ pub struct Writer<'t> {
     /// C2-W-088: the source the tree was read from, for the authored-block fallback; `None` without one.
     pub authored: Option<String>,
     /// C2-W-088: the leaf blocks written with their authored content while that fallback tries them.
-    pub authored_leaves: AddrMap<usize, String>,
+    pub authored_leaves: AuthoredLeaves,
     /// A source-backed paragraph whose authored spelling passed the early readback.
     pub authored_counter_settled: bool,
     /// C2-W-088: the kind rescue of the last group, waiting for its authored-block fallback (carve#7879).
@@ -419,7 +427,7 @@ impl<'t> Writer<'t> {
             capped_runs: Vec::new(),
             group_ids: std::cell::RefCell::default(),
             authored: None,
-            authored_leaves: AddrMap::default(),
+            authored_leaves: AuthoredLeaves::default(),
             authored_counter_settled: false,
             deferred_kind_rescue: None,
             collapsed_reads: AddrMap::default(),

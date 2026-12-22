@@ -30,6 +30,11 @@ mod choices;
 mod forest;
 #[path = "stage_b_losses.rs"]
 mod losses;
+#[path = "stage_b_restart.rs"]
+mod restart;
+use restart::Restart;
+#[path = "stage_b_notes.rs"]
+mod notes;
 #[path = "stage_b_prune.rs"]
 mod prune;
 #[path = "stage_b_rescues.rs"]
@@ -93,6 +98,8 @@ fn repair_group_stage_b<'t>(
         group,
         first,
         round,
+        restart: None,
+        restarted: false,
     }
     .run();
     end
@@ -113,6 +120,8 @@ struct StageB<'w, 't, 'r> {
     group: Arr<'t>,
     first: bool,
     round: Round<'r>,
+    restart: Option<Restart<'t>>,
+    restarted: bool,
 }
 
 impl<'t> StageB<'_, 't, '_> {
@@ -194,7 +203,7 @@ impl<'t> StageB<'_, 't, '_> {
     /// A capped parse can split the leaf's bracket text among inline nodes before its reported
     /// bracket opener. The complete bracket-kind candidate spans those nodes (C2-W-088).
     fn capped_bracket_candidate(&mut self, bare: &Check<'t>) -> bool {
-        let leaves = brackets::capped_bracket_leaves(self.group, &bare.escapes);
+        let leaves = brackets::capped_bracket_leaves(self.group, bare);
         if leaves.is_empty() {
             return false;
         }
@@ -251,6 +260,11 @@ impl<'t> StageB<'_, 't, '_> {
                 return;
             }
         }
+        self.rounds(start_losses);
+    }
+
+    /// The ordered procedure of C2-W-088 on the written group.
+    fn rounds(&mut self, start_losses: usize) {
         if self.w.lines.is_empty() || !self.may_parse() {
             return;
         }
@@ -261,6 +275,7 @@ impl<'t> StageB<'_, 't, '_> {
         if self.round.equal {
             return;
         }
+        self.keep_restart(&bare);
         if self.early_candidate(&bare) {
             return;
         }
@@ -268,9 +283,10 @@ impl<'t> StageB<'_, 't, '_> {
             self.w.blank_first = true;
         }
         self.first &= !self.w.blank_first;
+        // C2-W-125 case eight: the seeded closers stay in the fallback too.
+        let case_eight = super::check::seed_text_note_closers(self.w, self.group) > 0;
         let original = SavedGroup::new(self.w, self.group);
         let original_losses = self.w.sp.losses.len();
-        let case_eight = super::check::seed_text_note_closers(self.w, self.group) > 0;
         move_case_eight_openers(self.w, &mut bare, case_eight);
         let choices = self.prepare(&mut bare);
         self.bulk_and_fallback(&bare, &choices, original, original_losses);
@@ -320,8 +336,10 @@ impl<'t> StageB<'_, 't, '_> {
         // A kind in the candidate can repair its dependent closer.
         if !verified.constructs.is_empty() {
             brackets::drop_behind_except_backticks(&mut verified);
+            super::check::drop_early_trials(&mut verified);
+            super::check::drop_dependent_trials(&mut verified);
         }
-        self.fallback(bare, &verified, choices, original, losses);
+        self.fallback(bare, &verified, choices, &original, losses);
     }
 
     /// C2-W-088: a closer exposed by escaping a potential opener earlier in
@@ -401,12 +419,12 @@ impl<'t> StageB<'_, 't, '_> {
         bare: &Check<'t>,
         verified: &Check<'t>,
         choices: &Choices<'t>,
-        original: SavedGroup<'t>,
+        original: &SavedGroup<'t>,
         losses: usize,
     ) {
         let bulk = SavedGroup::new(self.w, self.group);
         let bulk_losses = self.w.sp.losses.len();
-        original.restore(self.w, losses, self.group);
+        original.clone().restore(self.w, losses, self.group);
         self.apply_fallback(verified, choices);
         self.write();
         if !self.may_parse() {
@@ -416,25 +434,7 @@ impl<'t> StageB<'_, 't, '_> {
         if self.round.equal {
             return;
         }
-        if quote_rescue(
-            self.w,
-            self.doc,
-            self.group,
-            self.first,
-            &mut self.round,
-            &fallback,
-        ) {
-            return;
-        }
-        if depth_rescue(
-            self.w,
-            self.doc,
-            self.group,
-            self.first,
-            &mut self.round,
-            &bulk,
-            bulk_losses,
-        ) {
+        if self.quote_or_depth_rescue(&fallback, &bulk, bulk_losses) {
             return;
         }
         let collapsed = collapsed_reference_texts(self.group);
@@ -445,7 +445,10 @@ impl<'t> StageB<'_, 't, '_> {
         if kind_rescue_now_or_later(self.w, at, &mut self.round, bulk, seed) {
             return;
         }
-        if self.pair_rescue(&fallback) {
+        if self.pair_rescue(&fallback)
+            || self.settle_pending_note(original)
+            || self.restart_behind_definitions()
+        {
             return;
         }
         report_losses(
@@ -458,6 +461,17 @@ impl<'t> StageB<'_, 't, '_> {
             self.reported,
         );
         self.prune_dollar_escapes();
+    }
+
+    fn quote_or_depth_rescue(
+        &mut self,
+        fallback: &Check<'t>,
+        bulk: &SavedGroup<'t>,
+        losses: usize,
+    ) -> bool {
+        let (doc, group, first) = (self.doc, self.group, self.first);
+        quote_rescue(self.w, doc, group, first, &mut self.round, fallback)
+            || depth_rescue(self.w, doc, group, first, &mut self.round, bulk, losses)
     }
 
     /// Combine a pair opener with the repairs the failed fallback parse

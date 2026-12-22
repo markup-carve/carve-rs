@@ -32,6 +32,7 @@ pub(super) fn write_caption<'t>(w: &mut Writer<'t>, node: Option<N<'t>>, prefix:
     escape_backtick_kind(w, &nodes);
     let text = w
         .authored_leaves
+        .contents
         .get(&id(block))
         .cloned()
         .unwrap_or_else(|| write_content(w, &nodes, flags));

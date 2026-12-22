@@ -520,7 +520,7 @@ pub(super) fn match_node<'t>(
     let asked = c.changes();
     compare_inline(w, c, e, a);
     // C2-W-125: a content that read on or ended early was repaired inside; behind it the parse is read again next round.
-    if c.changes() > asked && grammar::bracket_barrier(kind(e)) && extent_differs(w, c, e, a) {
+    if c.changes() > asked && read_on_or_ended_early(w, c, e, a) {
         c.cut = true;
     }
     c.cut |= outer;
@@ -529,8 +529,12 @@ pub(super) fn match_node<'t>(
     true
 }
 
-/// Whether the parse node `a` spans other bytes than the spelling of `e` it was read from, on one line.
-fn extent_differs<'t>(w: &mut Writer<'t>, c: &Check<'t>, e: N<'t>, a: V<'_>) -> bool {
+/// Whether the parse node `a` spans other bytes than the spelling of `e` it was read from, on one line, where `e` is
+/// a bracketed node or a pair that ends in its own opener.
+fn read_on_or_ended_early<'t>(w: &mut Writer<'t>, c: &Check<'t>, e: N<'t>, a: V<'_>) -> bool {
+    if !grammar::bracket_barrier(kind(e)) && !super::match_chars::ends_in_own_opener(e) {
+        return false;
+    }
     let own = write_inlines(w, &[e], c.flags);
     span(a).is_some_and(|(start, end)| !own.contains('\n') && end - start != own.len())
 }
