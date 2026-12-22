@@ -1508,7 +1508,7 @@ fn line_block_comment_line(
         return parent_closes;
     }
     // C2-B-029: stripped by at most the opener's indent, also in a line block (carve#6465).
-    let mut body = walk.cur;
+    let mut body = walk.body;
     body.strip_to(walk.qbase + fence.indent);
     fence.lines.push(body.rest().to_string());
     fence.end = end;

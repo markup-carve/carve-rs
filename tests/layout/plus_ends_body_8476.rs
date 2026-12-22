@@ -172,3 +172,23 @@ fn the_report_counts_the_line_in_the_included_file() {
         assert!(reply.contains(ending), "{reply}");
     }
 }
+
+/// C2-B-029: a comment block in a line block is stripped by at most the column of its opener.
+#[test]
+fn a_comment_in_a_line_block_keeps_spaces_past_its_opener() {
+    for (source, value) in [
+        ("- ::: |\n %%%\n   x\n %%%\n  :::\n", "  x"),
+        ("- ::: |\n  %%%\n   x\n  %%%\n  :::\n", " x"),
+        ("> ::: |\n>  %%%\n>    x\n>  %%%\n> :::\n", "  x"),
+    ] {
+        let tree = carve::tree_json(source, &RenderOptions::default());
+        let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+        let comment = &tree["children"][0]["children"][0]["children"][0]["children"][0];
+        let comment = if comment.is_null() {
+            &tree["children"][0]["children"][0]["children"][0]
+        } else {
+            comment
+        };
+        assert_eq!(comment["value"], value, "{source:?}");
+    }
+}
