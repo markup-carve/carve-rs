@@ -28,6 +28,7 @@ mod error_reply;
 mod merge_source;
 mod reversible;
 mod standard_calls;
+mod table;
 mod writer;
 use standard_calls::{format_call, lint_call, parse_call, tree_call, with_extensions};
 
@@ -164,15 +165,9 @@ fn dispatch(host: &Carve, req: &Value, includes: Option<Includes>) -> Result<Rep
         .get("call")
         .and_then(Value::as_str)
         .ok_or_else(|| Error::option("call", "the request names no call"))?;
-    let writer = writer_call(name, req)?;
-    let mut opts = match writer {
-        Some(call) => super::options::writer_from_json(
-            WriterOperation::Write(call.mode),
-            call.target,
-            req.get("options"),
-        )?,
-        None => call_options(name, req)?,
-    };
+    // The option reader is chosen before the settings are validated.
+    let call = Call::named(name, req)?;
+    let mut opts = call.options(name, req)?;
     host_includes(&mut opts, req, includes)?;
     let enabled;
     let host = if opts.extensions.is_empty() && opts.renderers.is_empty() {
@@ -181,11 +176,42 @@ fn dispatch(host: &Carve, req: &Value, includes: Option<Includes>) -> Result<Rep
         enabled = with_extensions(host, &opts)?;
         &enabled
     };
-    if let Some(call) = writer {
-        let written = call.run(host, &tree(req)?, &opts)?;
-        return Ok(Reply::Value(write_reply(&written)));
+    match call {
+        Call::Write(call) => {
+            let written = call.run(host, &tree(req)?, &opts)?;
+            Ok(Reply::Value(write_reply(&written)))
+        }
+        Call::Table(call) => call.run(host, req, &opts).map(Reply::Value),
+        Call::Other => other_call(host, name, req, &opts),
     }
-    other_call(host, name, req, &opts)
+}
+
+/// The calls with their own option reader, decoded once for it and the run.
+enum Call {
+    Write(writer::Call),
+    Table(table::Call),
+    Other,
+}
+
+impl Call {
+    fn named(name: &str, req: &Value) -> Result<Self, Error> {
+        if let Some(call) = writer_call(name, req)? {
+            return Ok(Self::Write(call));
+        }
+        Ok(table::Call::named(name, req)?.map_or(Self::Other, Self::Table))
+    }
+
+    fn options(&self, name: &str, req: &Value) -> Result<CallOptions, Error> {
+        match self {
+            Self::Write(call) => super::options::writer_from_json(
+                WriterOperation::Write(call.mode),
+                call.target,
+                req.get("options"),
+            ),
+            Self::Table(call) => call.options(req),
+            Self::Other => super::options::from_json(name, req.get("options")),
+        }
+    }
 }
 
 fn other_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Result<Reply, Error> {
@@ -201,7 +227,7 @@ fn other_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Resu
         }
         "importDocument" => import_call(host, req, opts),
         "migrateTree" => migrate_call(req),
-        _ => helper_call(host, name, req, opts),
+        _ => helper_call(name, req, opts),
     }
     .map(Reply::Value)
 }
@@ -215,97 +241,6 @@ struct WriterReply<'a> {
     suppressed_diagnostics: Option<std::num::NonZeroUsize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     preservation: Option<&'a super::TablePreservationReport>,
-}
-
-fn table_preservation_call(
-    host: &Carve,
-    name: &str,
-    req: &Value,
-    opts: &CallOptions,
-) -> Result<Value, Error> {
-    use super::table_preservation::ExportTargetOptions;
-    let (target, mut options) = table_preservation_options(req)?;
-    let export_target = if let Some(kind) = target.export_kind() {
-        let mut options = opts.export_options();
-        if name != "assessTablePreservation" {
-            crate::export::check_write_options(kind, &mut options)?;
-        }
-        ExportTargetOptions::from_flat(kind, &options)
-    } else {
-        ExportTargetOptions::Html
-    };
-    let parse = opts.options.parse_options();
-    options.parse = Some(&parse);
-    options.html = (target == super::PreservationTarget::Html).then_some(&opts.options);
-    options.export = export_target.as_write_options();
-    if name == "assessTablePreservation" {
-        let tree = tree(req)?;
-        return Ok(json!({"report": super::assess_table_preservation(&tree, target, options)?}));
-    }
-    let result = if req.get("tree").is_some() {
-        host.render_with_table_preservation(&tree(req)?, target, options)?
-    } else {
-        let bytes = source(req)?;
-        host.render_with_table_preservation(input(&bytes), target, options)?
-    };
-    Ok(json!(WriterReply {
-        output: &result.output,
-        diagnostics: &result.diagnostics,
-        suppressed_diagnostics: std::num::NonZeroUsize::new(result.suppressed_diagnostics),
-        preservation: Some(&result.preservation),
-    }))
-}
-fn table_preservation_options<'a>(
-    req: &Value,
-) -> Result<
-    (
-        super::PreservationTarget,
-        super::TablePreservationOptions<'a>,
-    ),
-    Error,
-> {
-    let target = req
-        .get("target")
-        .and_then(Value::as_str)
-        .and_then(super::PreservationTarget::from_name)
-        .ok_or_else(|| Error::option("target", "unsupported table target"))?;
-    let mut options = super::TablePreservationOptions::default();
-    if let Some(value) = req.get("options") {
-        let map = value
-            .as_object()
-            .ok_or_else(|| Error::option("options", "not an object"))?;
-        for (key, value) in map {
-            match key.as_str() {
-                "maxDiagnostics" => {
-                    options.max_diagnostics = value
-                        .as_u64()
-                        .filter(|n| *n <= 9_007_199_254_740_991)
-                        .and_then(|n| usize::try_from(n).ok())
-                        .ok_or_else(|| Error::option(key, "not a safe nonnegative integer"))?;
-                }
-                "strictPreservation" => {
-                    options.strict_preservation = value
-                        .as_bool()
-                        .ok_or_else(|| Error::option(key, "not a boolean"))?;
-                }
-                _ => {}
-            }
-        }
-    }
-    Ok((target, options))
-}
-fn table_target_options(
-    operation: WriterOperation,
-    target: super::PreservationTarget,
-    req: &Value,
-) -> Result<CallOptions, Error> {
-    let mut filtered = req.get("options").cloned().unwrap_or_else(|| json!({}));
-    let map = filtered
-        .as_object_mut()
-        .ok_or_else(|| Error::option("options", "not an object"))?;
-    map.remove("maxDiagnostics");
-    map.remove("strictPreservation");
-    super::options::writer_from_json(operation, WriterTarget::from(target), Some(&filtered))
 }
 
 /// The host resolver of [`call_with_includes`] as the `includes` option of every stage.
@@ -331,11 +266,8 @@ fn host_includes(
 
 /// The calls that read no source as a document: the tree calls, the patch
 /// calls, `headingId` and `positionOf`.
-fn helper_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
+fn helper_call(name: &str, req: &Value, opts: &CallOptions) -> Result<Value, Error> {
     match name {
-        "assessTablePreservation" | "renderWithTablePreservation" => {
-            table_preservation_call(host, name, req, opts)
-        }
         "diffTree"
         | "applyPatch"
         | "createReversibleTreePatch"
@@ -347,24 +279,6 @@ fn helper_call(host: &Carve, name: &str, req: &Value, opts: &CallOptions) -> Res
         "positionOf" => position_call(req),
         _ => tree_call(name, req),
     }
-}
-
-/// Select the option reader before validating the request's settings.
-fn call_options(name: &str, req: &Value) -> Result<CallOptions, Error> {
-    let operation = match name {
-        "assessTablePreservation" => WriterOperation::AssessTable,
-        "renderWithTablePreservation" if req.get("tree").is_some() => {
-            WriterOperation::RenderTableTree
-        }
-        "renderWithTablePreservation" => WriterOperation::RenderTableSource,
-        _ => return super::options::from_json(name, req.get("options")),
-    };
-    let target = req
-        .get("target")
-        .and_then(Value::as_str)
-        .and_then(super::PreservationTarget::from_name)
-        .ok_or_else(|| Error::option("target", "unsupported table target"))?;
-    table_target_options(operation, target, req)
 }
 
 fn writer_call(name: &str, req: &Value) -> Result<Option<writer::Call>, Error> {

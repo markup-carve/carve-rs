@@ -11,7 +11,7 @@ mod policy;
 mod writer;
 use catalog::Stage;
 pub(crate) use policy::url_policy;
-pub(crate) use writer::{WriteMode, WriterOperation, WriterTarget};
+pub(crate) use writer::{TableOperation, WriteMode, WriterOperation, WriterTarget};
 
 /// The stages of `read_by` in `data/options.json` that each call runs.
 fn stages(call: &str) -> Option<&'static [Stage]> {
