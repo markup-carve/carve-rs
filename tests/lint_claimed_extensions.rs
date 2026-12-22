@@ -521,3 +521,25 @@ fn a_label_suggestion_reads_the_heading_lookup_text() {
         );
     }
 }
+
+#[test]
+fn a_snippet_use_in_flattened_content_is_a_use() {
+    for (use_, ext) in [
+        (":wiki[{{ $v }}]", "carve.wiki"),
+        (":wiki[P|{{ $v }}]", "carve.wiki"),
+        (":cite[P|{{ $v }}]", "carve.cite"),
+        (
+            r#"::: code-group \"{{ $v }}\"\n```js\ny\n```\n:::"#,
+            "carve.codeGroup",
+        ),
+    ] {
+        let request =
+            r#"{"call":"lint","source":"{$v}: Beta\n\nUSE","options":{"extensions":["EXT"]}}"#;
+        let output = carve::api::json::call(&request.replace("USE", use_).replace("EXT", ext));
+        assert!(output.contains(r#""diagnostics":[]"#), "{use_} {output}");
+    }
+    let output = carve::api::json::call(
+        r#"{"call":"lint","source":"{$v}: Beta\n\n:wiki[P]","options":{"extensions":["carve.wiki"]}}"#,
+    );
+    assert_eq!(output.matches("unused-snippet").count(), 1, "{output}");
+}

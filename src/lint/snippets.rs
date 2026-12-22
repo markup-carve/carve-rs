@@ -232,10 +232,12 @@ impl<'v> Headings<'v> {
     }
 }
 
-pub(super) fn scan<'s>(
+/// `authored` is the tree before extension claims: a claim that flattens its
+/// content drops the snippet uses in it.
+pub(super) fn scan<'s, 'v>(
     source: &'s str,
     positions: &'s Source<'s>,
-    tree: V<'_>,
+    (tree, authored): (V<'v>, V<'v>),
     opts: &LintOptions,
     out: &mut Vec<Diagnostic>,
 ) {
@@ -258,7 +260,7 @@ pub(super) fn scan<'s>(
         heading_ids,
     };
     if unused {
-        used_names(tree, &mut scan.used);
+        used_names(authored, &mut scan.used);
     }
     for index in 0..children.len() {
         if let Some(child) = children.get(index) {

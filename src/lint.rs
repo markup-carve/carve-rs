@@ -334,7 +334,8 @@ fn lint_core<'a>(
                     .iter()
                     .any(|value| value.get("type").and_then(V::as_str) == Some("snippet_use"))))
     {
-        snippets::scan(source, &parsed, tree, opts, &mut out);
+        let authored = original.map_or(tree, V::Doc);
+        snippets::scan(source, &parsed, (tree, authored), opts, &mut out);
     }
     if let Some(tree) = tree {
         out.retain(|finding| !data_rules::modeled_ids().contains(finding.code));
