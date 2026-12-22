@@ -333,7 +333,9 @@ fn lone_mark_closes(value: &str, mark: char) -> bool {
 }
 
 /// C2-I-048: the mark closes the pair before a brace, so a suffix does not
-/// shield it. Behind a literal `{` it closes nothing.
+/// shield it. Directly behind a literal `{` it is a braced opener (C2-I-055), which joins no run.
 fn ends_with_mark(value: &str, mark: char) -> bool {
-    value.ends_with(mark) && !value.trim_end_matches(mark).ends_with(super::ch::LBRACE)
+    value
+        .strip_suffix(mark)
+        .is_some_and(|before| !before.ends_with(super::ch::LBRACE))
 }
