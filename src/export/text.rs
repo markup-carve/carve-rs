@@ -511,7 +511,9 @@ fn panel(s: &mut State<'_, '_>, node: &Value) -> R {
     };
     let line = caption_line(s, caption)?;
     let held = s.uncaptioned.replace(std::ptr::from_ref(node));
+    let first = s.x.loss_count();
     let host = block(s, node);
+    s.x.reported_past_caption(first, std::ptr::from_ref(node));
     s.uncaptioned = held;
     let host = host?;
     let line = if s.ansi {
@@ -816,7 +818,9 @@ fn link(s: &mut State<'_, '_>, node: &Value) -> R {
     let authored = strip_bidi(&s.clean(sv(node, "href").unwrap_or("")));
     let mut out = s.style(&label, &format!("{UNDERLINE}{FG_BLUE}"));
     if !authored.is_empty() && !authored.starts_with('#') && authored != strip_ansi(&label) {
+        let first = s.x.loss_count();
         let dest = s.x.allowed_destination(&authored, node);
+        s.x.reported_behind(first);
         out.push_str(&s.style(&format!(" ({dest})"), DIM));
     }
     Ok(out)

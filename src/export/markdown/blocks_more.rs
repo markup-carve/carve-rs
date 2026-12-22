@@ -265,9 +265,13 @@ pub(super) fn table_cells(
     row: &Value,
     is_header: bool,
     span_sources: &[Option<&Value>],
+    items: &[At],
 ) -> Result<Vec<String>, Error> {
     let mut cells = Vec::new();
     for (column, cell) in children(row).iter().enumerate() {
+        if let Some(item) = items.get(column) {
+            m.x.converting_cell(Some(*item));
+        }
         let source = cell
             .get("span")
             .and_then(|_| span_sources.get(column).copied().flatten());
@@ -337,42 +341,82 @@ pub(super) fn align_cell(column: Option<&Value>, fallback: Option<&str>) -> &'st
 }
 
 pub(super) fn table(m: &mut State<'_, '_>, node: &Value) -> R {
-    table_with_sources(m, node, &[])
+    table_with_sources(m, node, &[], &[])
 }
 
-pub(super) fn table_with_sources(
+/// The table that the list table `node` was converted to.
+pub(super) fn converted_table(m: &mut State<'_, '_>, node: &Value, converted: &Converted<'_>) -> R {
+    if m.x.converting.is_some() {
+        // The items of this list table are copies themselves.
+        return table_with_sources(m, &converted.table, &converted.span_sources, &[]);
+    }
+    m.x.converting = Some(Converting {
+        table: std::ptr::from_ref(node),
+        cell: None,
+    });
+    let table = table_with_sources(
+        m,
+        &converted.table,
+        &converted.span_sources,
+        &converted.items,
+    );
+    m.x.converting = None;
+    table
+}
+
+/// The first header row and the other rows, as the texts of their cells.
+type Rows = (Option<Vec<String>>, Vec<Vec<String>>);
+
+fn written_rows(
     m: &mut State<'_, '_>,
     node: &Value,
     span_sources: &[Vec<Option<&Value>>],
-) -> R {
+    items: &[Vec<At>],
+) -> Result<Rows, Error> {
     let mut header: Option<Vec<String>> = None;
     let mut rows: Vec<Vec<String>> = Vec::new();
-    {
-        for (index, row) in rows_of(node).enumerate() {
-            let cells_of = children(row);
-            let is_header = !cells_of.is_empty()
-                && cells_of
-                    .iter()
-                    .all(|c| flag(c, "header") || c.get("span").is_some());
-            if is_header && (header.is_some() || !rows.is_empty()) {
-                m.x.loss(
-                    row,
-                    "table-header-row-demoted",
-                    "Wrote a header row as an ordinary row in Markdown",
-                );
-            }
-            let cells = table_cells(
-                m,
-                row,
-                is_header,
-                span_sources.get(index).map_or(&[], Vec::as_slice),
-            )?;
-            if is_header && header.is_none() && rows.is_empty() {
-                header = Some(cells);
-            } else {
-                rows.push(cells);
-            }
+    for (index, row) in rows_of(node).enumerate() {
+        let cells_of = children(row);
+        let items = items.get(index).map_or(&[][..], Vec::as_slice);
+        if let Some(item) = items.first() {
+            m.x.converting_cell(Some(*item));
         }
+        let is_header = !cells_of.is_empty()
+            && cells_of
+                .iter()
+                .all(|c| flag(c, "header") || c.get("span").is_some());
+        if is_header && (header.is_some() || !rows.is_empty()) {
+            m.x.loss(
+                row,
+                "table-header-row-demoted",
+                "Wrote a header row as an ordinary row in Markdown",
+            );
+        }
+        let cells = table_cells(
+            m,
+            row,
+            is_header,
+            span_sources.get(index).map_or(&[], Vec::as_slice),
+            items,
+        )?;
+        if is_header && header.is_none() && rows.is_empty() {
+            header = Some(cells);
+        } else {
+            rows.push(cells);
+        }
+    }
+    Ok((header, rows))
+}
+
+fn table_with_sources(
+    m: &mut State<'_, '_>,
+    node: &Value,
+    span_sources: &[Vec<Option<&Value>>],
+    items: &[Vec<At>],
+) -> R {
+    let (header, rows) = written_rows(m, node, span_sources, items)?;
+    if !items.is_empty() {
+        m.x.converting_cell(None);
     }
     let columns = list(node, "columns");
     let width = rows
@@ -690,109 +734,4 @@ pub(super) fn visible_footnotes<'v>(
         }
     }
     found
-}
-
-/// The byte length of a list marker and the blanks after it (`[-+*]` or one
-/// to nine digits and `.` or `)`, then at least one space or tab).
-pub(super) fn fence_list_prefix(content: &str) -> Option<usize> {
-    let bytes = content.as_bytes();
-    let marker = match bytes.first()? {
-        b'-' | b'+' | b'*' => 1,
-        _ => {
-            let digits = bytes.iter().take_while(|b| b.is_ascii_digit()).count();
-            if !(1..=9).contains(&digits) || !matches!(bytes.get(digits), Some(b'.' | b')')) {
-                return None;
-            }
-            digits + 1
-        }
-    };
-    let blanks = bytes
-        .iter()
-        .skip(marker)
-        .take_while(|b| matches!(b, b' ' | b'\t'))
-        .count();
-    (blanks > 0).then_some(marker + blanks)
-}
-
-pub(super) fn advance_column(mut column: usize, prefix: &str) -> usize {
-    for byte in prefix.bytes() {
-        column = if byte == b'\t' {
-            (column / 4 + 1) * 4
-        } else {
-            column + 1
-        };
-    }
-    column
-}
-
-pub(super) fn fence_line(
-    line: &str,
-    allow_list: bool,
-) -> Option<(char, usize, bool, usize, usize)> {
-    let mut content = line;
-    let mut quotes = 0;
-    let mut column = 0;
-    loop {
-        let trimmed = content.trim_start_matches([' ', '\t']);
-        column = advance_column(column, &content[..content.len() - trimmed.len()]);
-        content = trimmed;
-        if let Some(rest) = content.strip_prefix('>') {
-            quotes += 1;
-            column += 1;
-            content = rest;
-        } else if allow_list && let Some(end) = fence_list_prefix(content) {
-            column = advance_column(column, &content[..end]);
-            content = &content[end..];
-        } else {
-            break;
-        }
-    }
-    let marker = content.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let count = content.chars().take_while(|c| *c == marker).count();
-    (count >= 3).then(|| {
-        (
-            marker,
-            count,
-            content[count..].trim().is_empty(),
-            quotes,
-            column,
-        )
-    })
-}
-
-pub(super) fn collapse_blank_lines(text: &str) -> String {
-    if !text.contains("\n\n\n") {
-        return text.to_string();
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut run = 0;
-    let mut open: Option<(char, usize, usize, usize)> = None;
-    for line in text.split_inclusive('\n') {
-        let candidate = line.trim_end_matches('\n');
-        if let Some((marker, width, quotes, max_column)) = open {
-            if let Some((found, count, empty_tail, depth, column)) = fence_line(candidate, false)
-                && found == marker
-                && count >= width
-                && empty_tail
-                && depth == quotes
-                && column <= max_column
-            {
-                open = None;
-            }
-        } else if let Some((marker, width, _, quotes, column)) = fence_line(candidate, true) {
-            open = Some((marker, width, quotes, column + 3));
-        }
-        for c in line.chars() {
-            if c == '\n' {
-                run += 1;
-                if run > 2 && open.is_none() {
-                    continue;
-                }
-            } else {
-                run = 0;
-            }
-            out.push(c);
-        }
-    }
-    out
 }

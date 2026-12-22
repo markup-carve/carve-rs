@@ -7,12 +7,14 @@
 #![allow(clippy::unnecessary_wraps)]
 
 use super::common::{
-    Exporter, children, flag, footnote_definitions, gfm_heading_text, int, is_skipped_break,
-    is_unresolved, key_value, list, plain_inline_text, reference_label, slot, strip_bidi, sv, ty,
+    Converting, Exporter, children, flag, footnote_definitions, gfm_heading_text, int,
+    is_skipped_break, is_unresolved, key_value, list, plain_inline_text, reference_label, slot,
+    strip_bidi, sv, ty,
 };
-use super::list_table::{list_table_as_table, list_table_div_as_table};
+use super::list_table::{Converted, list_table_as_table, list_table_div_as_table};
 use super::markdown_autolinks::{Escapes, autolink_escapes};
 use super::markdown_carriers::{Markers, markers};
+use super::places::At;
 use crate::api::Error;
 use crate::chars::{is_joining, is_word};
 use regex::Regex;
@@ -91,6 +93,7 @@ impl State<'_, '_> {
     }
 }
 
+mod blank_lines;
 mod blocks;
 mod blocks_more;
 mod entry;
@@ -98,11 +101,11 @@ mod escape;
 mod inline;
 mod pairing;
 
+use blank_lines::collapse_blank_lines;
 use blocks::{BlockRun, blocks, captioned, fence, fence_info, paragraph_text, write_block};
 use blocks_more::{
-    code_block, collapse_blank_lines, each_owned_node, footnote_section, frontmatter,
-    heading_slugs, holds_slug_heading, list_block, quote, table, table_with_sources,
-    visible_footnotes, with_marker,
+    code_block, converted_table, each_owned_node, footnote_section, frontmatter, heading_slugs,
+    holds_slug_heading, list_block, quote, table, visible_footnotes, with_marker,
 };
 pub use entry::export_markdown;
 use escape::{

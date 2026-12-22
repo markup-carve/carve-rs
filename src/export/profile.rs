@@ -7,7 +7,15 @@ use crate::tables::{PROFILES, ProfileRow};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
-use super::common::{Around, children, list, sv, ty};
+use super::Target;
+use super::common::{children, list, sv, ty};
+use super::kinds::{
+    is_block_type, is_container_kind, is_structural, is_unwritten, writes_fallback,
+};
+use super::list_table::list_table_div_as_table;
+use super::notes::{live_notes, written_losses};
+use super::order::{Order, Reached};
+use super::places::Around;
 
 enum Step {
     /// Stays as it is, unvisited.
@@ -37,8 +45,10 @@ struct Filter<'a> {
     text: Text<'a>,
     /// The URL policy under `comment`, whose denied links are written as text.
     denied: Option<&'a UrlPolicy>,
-    diagnostics: Vec<Entry>,
+    /// Each loss, with the index in `notes` of the definition that holds it.
+    losses: Vec<(Option<usize>, Reached)>,
     origins: Origins,
+    order: Order,
     /// The JSON pointer of the list or node being filtered.
     path: String,
     around: Around,
@@ -66,7 +76,8 @@ pub(crate) struct Text<'a> {
 /// notes it still writes.
 #[non_exhaustive]
 pub struct Applied {
-    pub diagnostics: Vec<Entry>,
+    /// In the order of the export.
+    pub(super) losses: Vec<Reached>,
     pub live_notes: Option<HashSet<String>>,
     pub origins: Origins,
 }
@@ -76,18 +87,26 @@ pub struct Applied {
 /// in object maps, whose entries do not move when their node does.
 pub type Origins = HashMap<*const Vec<Value>, Vec<usize>>;
 
+/// What the pass degrades a tree for.
+#[derive(Clone, Copy)]
+#[non_exhaustive]
+pub enum Scope {
+    /// The render, which degrades the inline lists itself.
+    Blocks,
+    Export(Target),
+}
+
 /// Degrades, in place, every node of the export's own resolved copy that is
 /// outside `profile`.
-/// With `blocks_only` inline lists are left to the render.
 pub fn apply(
     document: &mut Value,
     profile: Profile,
     text: Text<'_>,
     url_policy: &UrlPolicy,
-    blocks_only: bool,
+    scope: Scope,
 ) -> Applied {
     let none = || Applied {
-        diagnostics: Vec::new(),
+        losses: Vec::new(),
         live_notes: None,
         origins: Origins::new(),
     };
@@ -101,20 +120,25 @@ pub fn apply(
         row,
         text,
         denied: (profile == Profile::Comment).then_some(url_policy),
-        diagnostics: Vec::new(),
+        losses: Vec::new(),
         origins: Origins::new(),
+        order: Order::new(match scope {
+            Scope::Blocks => Target::Markdown,
+            Scope::Export(target) => target,
+        }),
         path: String::new(),
         around: Around::default(),
         live: HashSet::new(),
         notes: Vec::new(),
         owner: None,
-        blocks_only,
+        blocks_only: matches!(scope, Scope::Blocks),
     };
     filter.node(document, 0);
-    let live_notes = Some(live_notes(filter.live, filter.notes));
+    let keys = filter.notes.iter().map(|(key, _)| key.clone()).collect();
+    let live = live_notes(filter.live, filter.notes);
     Applied {
-        diagnostics: filter.diagnostics,
-        live_notes,
+        losses: written_losses(filter.losses, keys, &live),
+        live_notes: Some(live),
         origins: filter.origins,
     }
 }
@@ -138,27 +162,6 @@ pub fn comment_denied_link(node: &Value, policy: &UrlPolicy) -> bool {
         && !crate::html::url::allowed(sv(node, "href").unwrap_or(""), policy)
 }
 
-/// C2-H-094: the notes a reference left by the degraded forms keeps written,
-/// from the body outward; a note without one writes nothing.
-fn live_notes(mut live: HashSet<String>, mut notes: Vec<(String, Vec<String>)>) -> HashSet<String> {
-    // The first definition of a key is the note; a later one is never written.
-    let mut keys = HashSet::new();
-    notes.retain(|(key, _)| keys.insert(key.clone()));
-    loop {
-        let before = notes.len();
-        notes.retain(|(key, refs)| {
-            if !live.contains(key) {
-                return true;
-            }
-            live.extend(refs.iter().cloned());
-            false
-        });
-        if notes.len() == before {
-            return live;
-        }
-    }
-}
-
 impl Filter<'_> {
     fn node(&mut self, node: &mut Value, depth: usize) {
         let parent = Parent::of(ty(node));
@@ -167,6 +170,10 @@ impl Filter<'_> {
 
     fn walk(&mut self, node: &mut Value, parent: Parent, depth: usize) {
         let include = parent.include.then(|| Around::include_site(node)).flatten();
+        let slots = self
+            .order
+            .slots_of(ty(node), || list_table_div_as_table(node).is_some());
+        let mut in_children = 0..0;
         let Some(fields) = node.as_object_mut() else {
             return;
         };
@@ -186,6 +193,8 @@ impl Filter<'_> {
             let len = self.path.len();
             self.path.push('/');
             self.path.push_str(key);
+            let mark = self.order.enter_slot(slots, key);
+            let first = self.losses.len();
             let entered = include
                 .as_ref()
                 .filter(|_| key == "children")
@@ -199,7 +208,16 @@ impl Filter<'_> {
             if let Some(sited) = entered {
                 self.around.leave(sited);
             }
+            if key == "children" {
+                in_children = first..self.losses.len();
+            }
+            self.order.leave(mark);
             self.path.truncate(len);
+        }
+        // C2-X-036: the profile may have emptied the fallback, so this reads what is left of it.
+        let fallback = node.get("fallback").map(|_| list(node, "fallback").len());
+        if writes_fallback(ty(node), sv(node, "name"), fallback) {
+            self.losses.drain(in_children);
         }
     }
 
@@ -219,6 +237,7 @@ impl Filter<'_> {
             let parent = Parent::of(kind);
             let len = self.path.len();
             push_index(&mut self.path, index);
+            let mark = self.order.enter_item(index);
             match step {
                 Step::Keep => {}
                 Step::Drop => replaced.push((index, Vec::new())),
@@ -239,6 +258,7 @@ impl Filter<'_> {
                     replaced.push((index, degraded));
                 }
             }
+            self.order.leave(mark);
             self.path.truncate(len);
         }
         if replaced.is_empty() {
@@ -366,7 +386,7 @@ impl Filter<'_> {
                 end_offset: usize::try_from(pos.get("endOffset")?.as_u64()?).ok()?,
             })
         });
-        self.diagnostics.push(Entry {
+        let entry = Entry {
             code: "profile-construct-degraded".into(),
             severity: "warning".into(),
             channel: "render-loss".into(),
@@ -377,7 +397,9 @@ impl Filter<'_> {
             foreign_type: None,
             assessment: None,
             included_by: self.around.chain.clone(),
-        });
+        };
+        let order = self.order.clone();
+        self.losses.push((self.owner, Reached { entry, order }));
     }
 
     fn degraded_inline(&self, node: &Value) -> Option<Value> {
@@ -673,29 +695,6 @@ fn push_index(path: &mut String, index: usize) {
     }
 }
 
-fn is_block_type(kind: &str) -> bool {
-    matches!(
-        kind,
-        "paragraph"
-            | "heading"
-            | "list"
-            | "list_item"
-            | "block_quote"
-            | "div"
-            | "admonition"
-            | "directive"
-            | "code_block"
-            | "raw_block"
-            | "table"
-            | "line_block"
-            | "definition_list"
-            | "figure_group"
-            | "include"
-            | "block_extension"
-            | "thematic_break"
-    )
-}
-
 fn profile_type(node: &Value, block: bool) -> &str {
     profile_kind(node, ty(node), block)
 }
@@ -711,33 +710,9 @@ fn profile_kind<'k>(node: &Value, kind: &'k str, block: bool) -> &'k str {
     }
 }
 
-fn is_structural(kind: &str) -> bool {
-    matches!(
-        kind,
-        "document" | "section" | "table_group" | "table_row" | "table_cell"
-    )
-}
-
-fn is_container_kind(kind: &str) -> bool {
-    matches!(kind, "list" | "block_quote" | "div" | "admonition")
-}
-
-fn is_unwritten(kind: &str) -> bool {
-    matches!(
-        kind,
-        "comment"
-            | "frontmatter"
-            | "link_reference_definition"
-            | "abbreviation_def"
-            | "snippet_definition"
-            | "citation_definition"
-            | "footnote"
-    )
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Text, apply};
+    use super::{Scope, Target, Text, apply};
     use crate::api::ByteRange;
     use crate::options::Profile;
     use serde_json::json;
@@ -762,7 +737,7 @@ mod tests {
                 }]
             }]
         });
-        let diagnostics = apply(
+        let losses = apply(
             &mut document,
             Profile::Article,
             Text {
@@ -772,9 +747,10 @@ mod tests {
                 heading_shift: 0,
             },
             &crate::options::UrlPolicy::default(),
-            false,
+            Scope::Export(Target::Markdown),
         )
-        .diagnostics;
+        .losses;
+        let diagnostics: Vec<_> = losses.into_iter().map(|loss| loss.entry).collect();
         assert_eq!(diagnostics.len(), 1);
         assert_eq!(
             diagnostics.first().and_then(|entry| entry.file.as_deref()),

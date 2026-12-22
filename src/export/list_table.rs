@@ -2,6 +2,7 @@
 //! already handles (carve#2392, carve-js#5829).
 
 use super::common::{children, list, ty};
+use super::places::At;
 use serde_json::{Map, Value};
 
 const MAX_COUNT: usize = 10_000;
@@ -186,6 +187,7 @@ struct Rows<'a> {
     values: Vec<Value>,
     width: usize,
     span_sources: Vec<Vec<Option<&'a Value>>>,
+    items: Vec<Vec<At>>,
 }
 
 fn rows_of<'a>(outer: &'a Value, attrs: Option<&Value>) -> Option<Rows<'a>> {
@@ -195,6 +197,7 @@ fn rows_of<'a>(outer: &'a Value, attrs: Option<&Value>) -> Option<Rows<'a>> {
     let (head_rows, head_cols) = (count(attrs, "header-rows"), count(attrs, "header-cols"));
     let mut rows = Vec::new();
     let mut span_sources = Vec::new();
+    let mut items = Vec::new();
     let mut width = 0;
     for (index, row) in children(outer).iter().enumerate() {
         let entries = row_entries(row)?;
@@ -212,18 +215,26 @@ fn rows_of<'a>(outer: &'a Value, attrs: Option<&Value>) -> Option<Rows<'a>> {
             .unzip();
         rows.push(node("table_row", vec![("children", Value::Array(cells))]));
         span_sources.push(sources);
+        items.push(
+            entries
+                .iter()
+                .map(|(item, _)| std::ptr::from_ref(*item))
+                .collect(),
+        );
     }
     Some(Rows {
         values: rows,
         width,
         span_sources,
+        items,
     })
 }
 
-/// A temporary table and the original list items of its span mark cells.
+/// A temporary table and the original list items of its span mark cells and of all cells.
 pub(super) struct Converted<'a> {
     pub table: Value,
     pub span_sources: Vec<Vec<Option<&'a Value>>>,
+    pub items: Vec<Vec<At>>,
 }
 
 fn grid_table<'a>(
@@ -235,6 +246,7 @@ fn grid_table<'a>(
         values: rows,
         width,
         span_sources,
+        items,
     } = rows_of(outer, attrs)?;
     let aligns: Vec<&str> = value(attrs, "aligns")
         .map(|a| a.split(',').collect())
@@ -265,6 +277,7 @@ fn grid_table<'a>(
     Some(Converted {
         table: node("table", fields),
         span_sources,
+        items,
     })
 }
 

@@ -18,10 +18,14 @@
 //! ```
 
 mod common;
+mod kinds;
 mod list_table;
 mod markdown;
 mod markdown_autolinks;
 mod markdown_carriers;
+mod notes;
+mod order;
+mod places;
 pub(crate) mod profile;
 mod terminal;
 mod text;
@@ -404,9 +408,8 @@ pub(crate) fn export_to_flat(
             heading_shift: 0,
         },
         &options.url_policy,
-        false,
+        profile::Scope::Export(target),
     );
-    let profile_diagnostics = applied.diagnostics;
     let mut x = common::Exporter::new(target, &value, xref_text, options);
     x.live_notes = applied.live_notes;
     x.origins = applied.origins;
@@ -428,8 +431,7 @@ pub(crate) fn export_to_flat(
         .iter()
         .map(crate::api::Entry::from)
         .collect();
-    diagnostics.extend(profile_diagnostics);
-    diagnostics.extend(x.diagnostics());
+    diagnostics.extend(x.diagnostics(applied.losses));
     let lost = !diagnostics.is_empty();
     let suppressed_diagnostics = cap_losses(&mut diagnostics, options.max_losses);
     if options.strict_losses && lost {
