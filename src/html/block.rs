@@ -509,14 +509,14 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
     /// The one-line form of a quote whose only visible child is `only` (C2-H-006).
     fn compact_quote(&mut self, open: &str, only: &'r Node<'a>) -> Option<String> {
-        if crate::resolve::order::caption_of(only).is_some() {
-            return None;
-        }
         // C2-H-165 with C2-H-006: a block a profile degrades is a paragraph.
         if self.degraded(only).is_some_and(|paras| paras.len() == 1) {
             self.profile_loss(only, true);
             let p = self.degraded_written(only).unwrap_or_default().concat();
             return Some(format!("{open}<p>{p}</p></blockquote>"));
+        }
+        if crate::resolve::order::caption_of(only).is_some() {
+            return None;
         }
         match only {
             // A display math paragraph is a paragraph here; a bare image is not.
