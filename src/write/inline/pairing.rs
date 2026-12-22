@@ -33,24 +33,20 @@ pub(super) fn nested_pairing_mark(w: &mut super::Writer<'_>, node: V<'_>, mark: 
         .filter(|child| kind(*child) != NodeKind::Text)
         .map(|child| (child, false))
         .collect();
+    let mut bare = BareText::default();
     while let Some((child, unrepaired)) = pending.pop() {
         match kind(child) {
             NodeKind::Text => {
                 let value = text(child);
-                let pairs = if unrepaired {
-                    bare_mark_pairs(value, mark, |_| false)
-                } else {
-                    pairing_text(value, mark)
-                };
-                if pairs {
+                if unrepaired {
+                    bare.push(value, mark, |_| false);
+                } else if pairing_text(value, mark) {
                     return true;
                 }
             }
             NodeKind::CitationGroup => {
-                if super::edges::raw_text(child).is_some_and(|raw| {
-                    bare_mark_pairs(raw, mark, |at| crate::pair_marks::escaped(raw, at))
-                }) {
-                    return true;
+                if let Some(raw) = super::edges::raw_text(child) {
+                    bare.push(raw, mark, |at| crate::pair_marks::escaped(raw, at));
                 }
             }
             // C2-A-175: the pairs of a ruby are written as its text.
@@ -67,7 +63,29 @@ pub(super) fn nested_pairing_mark(w: &mut super::Writer<'_>, node: V<'_>, mark: 
             _ => pending.extend(children(child).iter().map(|n| (n, unrepaired))),
         }
     }
-    false
+    bare.pairs && !bare.closes_braces
+}
+
+/// The text below a pair that the writer leaves as it is, visited from its end.
+#[derive(Default)]
+struct BareText {
+    pairs: bool,
+    /// C2-I-047: a mark before a brace would close the braced form of the outer pair early.
+    closes_braces: bool,
+    brace_follows: bool,
+}
+
+impl BareText {
+    fn push(&mut self, value: &str, mark: char, escaped: impl Fn(usize) -> bool) {
+        self.closes_braces |= value
+            .match_indices(mark)
+            .any(|(at, _)| value[at + mark.len_utf8()..].starts_with(ch::RBRACE))
+            || (self.brace_follows && value.ends_with(mark));
+        self.pairs = self.pairs || bare_mark_pairs(value, mark, escaped);
+        if !value.is_empty() {
+            self.brace_follows = value.starts_with(ch::RBRACE);
+        }
+    }
 }
 
 /// C2-I-047 to C2-I-049: a lone mark that the writer leaves bare opens or closes a pair here, or stands

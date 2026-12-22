@@ -1,11 +1,12 @@
 //! C2-W-117: values that a line comment changes where the read-back comparison does not reach them,
 //! because a flattened wrapper or raw text before them leaves the tree and the parse without a common place.
 
+use super::blocks::uses_hard_break_opener;
 use super::node::{children, has, id, s, text};
 use super::state::{Writer, lose, lose_at};
 use crate::ast::NodeKind;
 use crate::hash::AddrSet;
-use crate::view::V;
+use crate::view::{Arr, V};
 use crate::write::node::{for_each_slot, kind};
 
 /// C2-I-024: reports each line comment that takes the content behind it into its value, and each
@@ -23,14 +24,18 @@ pub(super) fn report(w: &mut Writer<'_>, root: V<'_>) {
     let mut scan = Scan {
         lost_nodes,
         comment: None,
+        tail: String::new(),
     };
-    let mut pending = vec![Step::Enter(root)];
+    let mut pending = vec![Step::Enter(root, false)];
     while let Some(step) = pending.pop() {
         match step {
-            Step::Enter(node) => {
-                scan.enter(w, node);
+            Step::Enter(node, bare_breaks) => {
+                scan.enter(w, node, bare_breaks);
                 let from = pending.len();
-                scan.push_content(node, &mut pending);
+                let bare_breaks = bare_breaks
+                    || kind(node) == NodeKind::Line
+                    || (kind(node) == NodeKind::Div && uses_hard_break_opener(w, node));
+                scan.push_content(node, bare_breaks, &mut pending);
                 pending.get_mut(from..).unwrap_or_default().reverse();
             }
             Step::Close(node) => scan.close(node),
@@ -39,7 +44,8 @@ pub(super) fn report(w: &mut Writer<'_>, root: V<'_>) {
 }
 
 enum Step<'t> {
-    Enter(V<'t>),
+    /// The node, and whether a hard break in it is written as a line feed alone.
+    Enter(V<'t>, bool),
     /// The writer ends the content of the node, with a mark of its own or with the line.
     Close(V<'t>),
 }
@@ -55,6 +61,8 @@ enum Comment<'t> {
 struct Scan<'t> {
     lost_nodes: AddrSet<usize>,
     comment: Option<Comment<'t>>,
+    /// The end of the written text before this place, where the marks of a comment can be split.
+    tail: String,
 }
 
 impl<'t> Scan<'t> {
@@ -68,7 +76,7 @@ impl<'t> Scan<'t> {
     }
 
     /// C2-W-124: below a node that does not read back only the node is reported, unless it is written as its content.
-    fn push_content(&self, node: V<'t>, pending: &mut Vec<Step<'t>>) {
+    fn push_content(&self, node: V<'t>, bare_breaks: bool, pending: &mut Vec<Step<'t>>) {
         let transparent = self.is_transparent(node);
         if self.is_lost(node) && !transparent && kind(node) != NodeKind::Ruby {
             return;
@@ -83,16 +91,23 @@ impl<'t> Scan<'t> {
             let written = nodes
                 .iter()
                 .filter(|child| !blocks || kind(*child) != NodeKind::Comment);
-            pending.extend(written.map(Step::Enter));
+            pending.extend(written.map(|child| Step::Enter(child, bare_breaks)));
             if !transparent {
                 pending.push(Step::Close(node));
             }
         });
     }
 
-    fn enter(&mut self, w: &mut Writer<'_>, node: V<'t>) {
+    fn enter(&mut self, w: &mut Writer<'_>, node: V<'t>, bare_breaks: bool) {
+        let before = std::mem::take(&mut self.tail);
         match kind(node) {
-            NodeKind::SoftBreak | NodeKind::HardBreak => self.comment = None,
+            NodeKind::SoftBreak => self.comment = None,
+            NodeKind::HardBreak => {
+                if !bare_breaks {
+                    self.continue_comment(w);
+                }
+                self.comment = None;
+            }
             NodeKind::Text => {
                 let value = text(node);
                 if self.comment.is_some()
@@ -101,15 +116,9 @@ impl<'t> Scan<'t> {
                     lose_at(w, node, Some("value"), Some(at));
                 }
                 self.pass(w, value);
+                self.tail = tail(&before, value);
             }
-            NodeKind::CitationGroup => {
-                let raw = s(node, "raw").unwrap_or("");
-                self.pass(w, raw);
-                let last_line = raw.rsplit('\n').next().unwrap_or(raw);
-                if !crate::inline::line_comment_openers(last_line).is_empty() {
-                    self.comment = Some(Comment::Other);
-                }
-            }
+            NodeKind::CitationGroup => self.raw(w, s(node, "raw").unwrap_or(""), &before),
             NodeKind::Comment if s(node, "form") == Some("line") => {
                 self.continue_comment(w);
                 self.comment = Some(Comment::Node(node));
@@ -117,6 +126,17 @@ impl<'t> Scan<'t> {
             _ if self.is_transparent(node) || writes_nothing(node) => {}
             _ => self.continue_comment(w),
         }
+    }
+
+    /// C2-I-023: raw text can open a comment, also with a percent sign at the end of the text before it.
+    fn raw(&mut self, w: &mut Writer<'_>, raw: &str, before: &str) {
+        self.pass(w, raw);
+        let last_line = raw.rsplit('\n').next().unwrap_or(raw);
+        let opens = |line: &str| !crate::inline::line_comment_openers(line).is_empty();
+        if opens(last_line) || (raw.starts_with('%') && opens(&format!("{before}{last_line}"))) {
+            self.comment = Some(Comment::Other);
+        }
+        self.tail = tail(before, raw);
     }
 
     /// A comment that took content takes the closer of a span too. One at the end of a span ends its line there,
@@ -156,5 +176,16 @@ fn holds_blocks(node: V<'_>) -> bool {
 }
 
 fn writes_nothing(node: V<'_>) -> bool {
-    super::grammar::delimiter(kind(node)).is_some() && children(node).is_empty()
+    match kind(node) {
+        NodeKind::Ruby => super::node::list(node, "pairs").is_none_or(Arr::is_empty),
+        kind => super::grammar::delimiter(kind).is_some() && children(node).is_empty(),
+    }
+}
+
+/// The last characters of `before` and `value` on the line, enough for a blank and a percent sign.
+fn tail(before: &str, value: &str) -> String {
+    let joined: Vec<char> = before.chars().chain(value.chars()).collect();
+    let from = joined.len().saturating_sub(3);
+    let kept: String = joined.iter().skip(from).collect();
+    kept.rsplit('\n').next().unwrap_or("").to_string()
 }

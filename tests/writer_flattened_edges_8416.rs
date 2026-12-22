@@ -312,5 +312,20 @@ fn a_mark_in_a_ruby_pair_or_a_fallback_needs_braces() -> Result<(), Error> {
     assert_eq!(written(citation)?, "{*xb* c*}\n");
     let escaped = r#"{"type":"strong","children":[{"type":"citation_group","raw":"x\\* y**} z","children":[]}]}"#;
     assert_eq!(written(escaped)?, "*x\\* y**} z*\n");
+    // A brace behind a mark would close the braced pair early, also in the next node, so the pair stays bare.
+    for (first, second, expected) in [
+        ("x*", "*} z", "*x**} z*\n"),
+        ("x*", "} z", "*x*} z*\n"),
+        ("x `a*b` y", "**} z", "*x `a*b` y**} z*\n"),
+        ("a*\u{301}b", "**} z", "*a*\u{301}b**} z*\n"),
+    ] {
+        let raw = |raw: &str| format!(r#"{{"type":"citation_group","raw":"{raw}","children":[]}}"#);
+        let strong = format!(
+            r#"{{"type":"strong","children":[{},{}]}}"#,
+            raw(first),
+            raw(second)
+        );
+        assert_eq!(written(&strong)?, expected);
+    }
     Ok(())
 }

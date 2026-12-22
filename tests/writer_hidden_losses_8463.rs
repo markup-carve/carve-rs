@@ -125,3 +125,41 @@ fn a_comment_block_takes_nothing_from_the_next_block() -> Result<(), Error> {
     assert_eq!(paths, [Some("/children/2/children/0")], "{}", result.source);
     Ok(())
 }
+
+#[test]
+fn a_comment_split_over_raw_citations_takes_the_text_behind_it() -> Result<(), Error> {
+    check(
+        r#"{"type":"text","value":"a"},{"type":"citation_group","raw":"abc %","children":[]},{"type":"citation_group","raw":"% ](u)","children":[]},{"type":"text","value":"xy\nz"}"#,
+        "aabc %% ](u)xy\nz\n",
+        &[
+            (STRUCTURE, "/children/0/children/1"),
+            (STRUCTURE, "/children/0/children/2"),
+            (FIELD, "/children/0/children/3/value"),
+        ],
+    )
+}
+
+#[test]
+fn an_empty_ruby_changes_no_comment() -> Result<(), Error> {
+    check(
+        &format!(
+            r#"{{"type":"text","value":"a"}},{NOTE},{{"type":"ruby","pairs":[]}},{{"type":"soft_break"}},{{"type":"text","value":"b"}}"#
+        ),
+        "a %% note\nb\n",
+        &[(STRUCTURE, "/children/0/children/2")],
+    )
+}
+
+#[test]
+fn a_comment_takes_the_backslash_of_a_hard_break() -> Result<(), Error> {
+    check(
+        &format!(
+            r#"{{"type":"inline_extension","name":"ex.e","version":"1","children":[],"fallback":[{{"type":"text","value":"a "}},{NOTE},{{"type":"hard_break"}},{{"type":"text","value":"b"}}]}}"#
+        ),
+        "a  %% note\\\nb\n",
+        &[
+            (STRUCTURE, "/children/0/children/0"),
+            (FIELD, "/children/0/children/0/fallback/1/value"),
+        ],
+    )
+}
