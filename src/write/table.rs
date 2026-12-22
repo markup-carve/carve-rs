@@ -292,7 +292,7 @@ fn cell_content<'t>(w: &mut Writer<'t>, cell: N<'t>, flags: u32) -> String {
     let nodes = refs(children(block));
     super::backtick_kind::escape_backtick_kind(w, &nodes);
     // C2-W-088: the authored-block fallback writes the cell's content as authored.
-    match w.authored_leaves.get(&id(block)) {
+    match w.authored_leaves.contents.get(&id(block)) {
         Some(authored) => authored.clone(),
         None => write_inlines(w, &nodes, flags | IN_CELL),
     }

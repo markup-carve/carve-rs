@@ -38,6 +38,7 @@ mod spans;
 mod stage_b;
 pub(crate) use spans::{RowSlot, table_slots};
 mod authored;
+mod authored_titles;
 mod coalesce;
 mod compare;
 mod entry;

@@ -22,6 +22,7 @@ pub fn leaf_extension<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: 
     escape_unpaired_brackets(w, &kids, flags);
     let mut label = w
         .authored_leaves
+        .contents
         .get(&super::node::id(node))
         .cloned()
         .unwrap_or_else(|| write_inlines(w, &kids, flags));

@@ -28,8 +28,6 @@ pub const IN_NOTE: u32 = 64;
 pub const TICKED_CELL: u32 = 128;
 /// C2-W-125 case one: the list ends at the closing mark of the emphasis or strong around it, not at a nested closer.
 pub const AT_PAIRED_END: u32 = 256;
-/// The flags of content written inside another inline node.
-const INLINE_CONTAINERS: u32 = IN_EMPHASIS | IN_STRONG | IN_BRACKET | IN_NOTE | AT_PAIRED_END;
 
 #[derive(Default)]
 struct BraceQuote {

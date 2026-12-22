@@ -17,7 +17,7 @@ impl<'t> StageB<'_, 't, '_> {
     /// C2-I-089, C2-W-125 case eight: a collapsed caret label forms only while the text note before it stays pending,
     /// so the note keeps its bare `^[`. The other openers the parses report take the backslash, and so does each `]`
     /// that would then close the note. `bare` is the group before any repair.
-    pub(super) fn settle_pending_note(&mut self, bare: SavedGroup<'t>) -> bool {
+    pub(super) fn settle_pending_note(&mut self, bare: &SavedGroup<'t>) -> bool {
         let labels = caret_labels(self.group);
         if labels.is_empty() {
             return false;
@@ -25,7 +25,7 @@ impl<'t> StageB<'_, 't, '_> {
         let failed = SavedGroup::new(self.w, self.group);
         let losses = self.w.sp.losses.len();
         let label_ids: HashSet<_> = labels.iter().map(|n| id(*n)).collect();
-        let start = (&bare, losses);
+        let start = (bare, losses);
         let mut asked = Vec::new();
         self.try_note(start, &asked, &label_ids);
         if self.round.equal {

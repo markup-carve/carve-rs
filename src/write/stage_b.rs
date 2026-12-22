@@ -323,7 +323,7 @@ impl<'t> StageB<'_, 't, '_> {
         if !verified.constructs.is_empty() {
             brackets::drop_behind_except_backticks(&mut verified);
         }
-        self.fallback(bare, &verified, choices, original, losses);
+        self.fallback(bare, &verified, choices, &original, losses);
     }
 
     /// C2-W-088: a closer exposed by escaping a potential opener earlier in
@@ -403,7 +403,7 @@ impl<'t> StageB<'_, 't, '_> {
         bare: &Check<'t>,
         verified: &Check<'t>,
         choices: &Choices<'t>,
-        original: SavedGroup<'t>,
+        original: &SavedGroup<'t>,
         losses: usize,
     ) {
         let bulk = SavedGroup::new(self.w, self.group);
