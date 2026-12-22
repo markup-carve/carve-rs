@@ -30,3 +30,10 @@ fn caret_label_behind_a_definition_like_strong_is_kept() {
     let imported = api::import_document(html, &ImportOptions::default()).unwrap();
     assert_eq!(imported.source, "*\\[a]: x* ^\\[a][\\^](u)\\[a](u)\n");
 }
+
+#[test]
+fn pair_behind_an_edge_delimiter_is_kept() {
+    let html = "<p><em>{//</em> ^[]<em>/x {/</em></p>";
+    let imported = api::import_document(html, &ImportOptions::default()).unwrap();
+    assert!(imported.diagnostics.is_empty(), "{}", imported.source);
+}

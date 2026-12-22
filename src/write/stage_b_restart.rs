@@ -8,6 +8,8 @@ use super::StageB;
 /// The bare state of a group, and the openers inside a first inline node its parse read as definitions.
 pub(super) struct Restart<'t> {
     bare: SavedGroup<'t>,
+    /// The losses reported when it was saved, which stay.
+    losses: usize,
     first: bool,
     openers: Vec<(N<'t>, usize)>,
 }
@@ -31,6 +33,7 @@ impl<'t> StageB<'_, 't, '_> {
         if !openers.is_empty() {
             self.restart = Some(Restart {
                 bare: SavedGroup::new(self.w, self.group),
+                losses: self.w.sp.losses.len(),
                 first: self.first,
                 openers,
             });
@@ -42,6 +45,7 @@ impl<'t> StageB<'_, 't, '_> {
     pub(super) fn restart_behind_definitions(&mut self) -> bool {
         let Some(Restart {
             bare,
+            losses,
             first,
             openers,
         }) = self.restart.take()
@@ -49,13 +53,13 @@ impl<'t> StageB<'_, 't, '_> {
             return false;
         };
         self.restarted = true;
-        bare.restore(self.w, self.reported, self.group);
+        bare.restore(self.w, losses, self.group);
         self.first = first;
         for (node, at) in openers {
             self.w.add_escape(node, at);
         }
         self.write();
-        self.rounds(self.reported);
+        self.rounds(losses);
         true
     }
 }
