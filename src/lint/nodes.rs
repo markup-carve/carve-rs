@@ -538,7 +538,7 @@ fn comment(item: &Item<'_>, sink: &mut Sink<'_>) {
     }
 }
 
-/// C2-I-010, C2-I-072, C2-I-087, C2-I-089: check bracket syntax, not just
+/// C2-I-010, C2-I-072, C2-I-074, C2-I-087, C2-I-089: check bracket syntax, not just
 /// neighboring bytes. In an inline footnote, `[^` is an ordinary bracket.
 fn reference_label_open_before_comment(before: &str) -> bool {
     let bytes = before.as_bytes();
@@ -573,10 +573,7 @@ fn reference_label_open_before_comment(before: &str) -> bool {
 }
 
 fn starts_inline_note(bytes: &[u8], at: usize, in_note: bool) -> bool {
-    !in_note
-        && at
-            .checked_sub(1)
-            .is_some_and(|prev| bytes.get(prev) == Some(&b'^') && !escaped(bytes, prev))
+    !in_note && follows_unescaped(bytes, at, b'^')
 }
 
 fn starts_reference_label(
@@ -587,8 +584,19 @@ fn starts_reference_label(
     last_closer: Option<usize>,
 ) -> bool {
     !note
-        && ((at > 0 && last_closer == Some(at - 1))
-            || (!in_note && bytes.get(at + 1) == Some(&b'^')))
+        // C2-I-078: a label does not start with `@`.
+        && ((at > 0 && last_closer == Some(at - 1) && bytes.get(at + 1) != Some(&b'@'))
+            || (!in_note && bytes.get(at + 1) == Some(&b'^') && !opens_image(bytes, at)))
+}
+
+/// C2-I-074: the caret in `![^` is image content, not a footnote opener.
+fn opens_image(bytes: &[u8], at: usize) -> bool {
+    follows_unescaped(bytes, at, b'!')
+}
+
+fn follows_unescaped(bytes: &[u8], at: usize, mark: u8) -> bool {
+    at.checked_sub(1)
+        .is_some_and(|prev| bytes.get(prev) == Some(&mark) && !escaped(bytes, prev))
 }
 
 fn escaped(text: &[u8], at: usize) -> bool {
