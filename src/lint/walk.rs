@@ -183,7 +183,7 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
         let labels = self.labels.as_ref()?;
         let holder = self.walk.holders.get(entry.place.holder? as usize)?;
         let V::Node(crate::ast::Node::InlineExtension(ext)) =
-            self.walk.values[holder.range? as usize]
+            self.walk.values.get(holder.range? as usize)?
         else {
             return None;
         };
