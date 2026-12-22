@@ -37,3 +37,20 @@ fn pending_note_before_a_caret_label_keeps_its_opener() {
         assert!(written.diagnostics.is_empty(), "{:?}", written.diagnostics);
     }
 }
+
+#[test]
+fn failed_note_repair_reports_the_node_that_is_lost() {
+    let carve = Carve::new();
+    let tree = carve
+        .parse("^[{_\\]_}[^][]\n", &ParseOptions::default())
+        .unwrap();
+    let written = carve
+        .write_with_diagnostics(&tree, &WriteOptions::default())
+        .unwrap();
+    let paths: Vec<_> = written
+        .diagnostics
+        .iter()
+        .map(|d| d.path.as_deref())
+        .collect();
+    assert_eq!(paths, [Some("/children/0/children/2")]);
+}

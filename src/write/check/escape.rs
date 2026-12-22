@@ -116,10 +116,11 @@ fn escape_nested_line_start<'t>(w: &Writer<'t>, c: &mut Check<'t>, root: N<'t>) 
         return false;
     };
     // The comparison and the opener lines can both report the line; one backslash repairs it.
-    let reported = |&(node, at): &(N<'_>, usize)| {
-        id(node) == id(first) && c.own_escapes.contains(&(id(node), at))
-    };
-    if c.escapes.iter().any(reported) {
+    let reported = c.escaped.contains_key(&id(first))
+        && text(first)
+            .char_indices()
+            .any(|(at, _)| c.own_escapes.contains(&(id(first), at)));
+    if reported {
         return true;
     }
     let placed = opener_offsets(text(first))

@@ -23,6 +23,7 @@ impl<'t> StageB<'_, 't, '_> {
             return false;
         }
         let failed = SavedGroup::new(self.w, self.group);
+        let parsed = (self.round.last, self.round.source);
         let losses = self.w.sp.losses.len();
         let label_ids: HashSet<_> = labels.iter().map(|n| id(*n)).collect();
         let start = (bare, losses);
@@ -49,6 +50,7 @@ impl<'t> StageB<'_, 't, '_> {
         }
         self.round.equal = false;
         failed.restore(self.w, losses, self.group);
+        (self.round.last, self.round.source) = parsed;
         false
     }
 
