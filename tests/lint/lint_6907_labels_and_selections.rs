@@ -95,6 +95,40 @@ fn comment_needs_a_real_reference_label_opener() {
 }
 
 #[test]
+fn a_caret_in_image_content_opens_no_footnote_label() {
+    // C2-I-074: `![` takes its content literally, so the pair can carry a label.
+    for source in [
+        "![^][ %%]",
+        "![^a][ %%]",
+        "![^a][k %% b]",
+        "!![^a][ %%]",
+        "![^[a]][k %%]",
+    ] {
+        assert!(
+            findings(source, &[])
+                .iter()
+                .any(|finding| finding.contains("comment-in-reference-label")),
+            "{source:?}"
+        );
+    }
+    // No label forms without the comment: image content, or a footnote reference (C2-I-087).
+    for source in [
+        "![^a %% b]",
+        "[^a][ %%]",
+        "\\![^a][ %%]",
+        "![a [^b][ %%]",
+        "![^a][k][ %%]",
+    ] {
+        assert!(
+            findings(source, &[])
+                .iter()
+                .all(|finding| !finding.contains("comment-in-reference-label")),
+            "{source:?}"
+        );
+    }
+}
+
+#[test]
 fn escaped_and_inline_note_labels_stay_clear_across_1200_surroundings() {
     let cases = ["\\[^a %% b]", "x ^[^a %% b] y", "[x\\][a %% b]"];
     let containers = ["", "> ", "- ", "1. "];
