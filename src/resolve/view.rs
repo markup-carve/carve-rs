@@ -14,20 +14,26 @@ use std::rc::Rc;
 #[derive(Debug, Default)]
 pub(crate) struct Renderers {
     pub(crate) names: Vec<(String, String)>,
+    /// The `names` whose renderer hands its content lists back to the core.
+    pub(crate) forwarding: Vec<(String, String)>,
     pub(crate) block: bool,
     pub(crate) inline: bool,
 }
 
 impl Renderers {
     fn takes(&self, name: &str, version: Option<&str>) -> bool {
-        self.names
-            .iter()
-            .any(|(n, v)| n == name && version.is_none_or(|version| version == v))
+        holds(&self.names, name, version)
     }
 
     const fn admits(&self, block: bool) -> bool {
         if block { self.block } else { self.inline }
     }
+}
+
+fn holds(names: &[(String, String)], name: &str, version: Option<&str>) -> bool {
+    names
+        .iter()
+        .any(|(n, v)| n == name && version.is_none_or(|version| version == v))
 }
 
 /// The renderers of a render and, per resolve, the extension nodes that stand
@@ -115,13 +121,12 @@ pub(crate) fn rendered_slots<'r, 'a>(n: &'r Node<'a>) -> &'r [ExtensionSlot<'a>]
     if slots.is_empty() || !rendered(n) {
         return &[];
     }
-    // C2-X-083: standard content lists go back to core. Only the tabs
-    // renderer consumes nested extension nodes as its own components.
-    if parts.name.starts_with("carve.") && parts.name != "carve.tabs" {
-        return slots;
-    }
     SCOPE.with(|scope| {
-        if let Some(scope) = scope.borrow().as_ref() {
+        // C2-X-083: the core renders forwarded lists, each extension node in
+        // them by its own renderer or fallback.
+        if let Some(scope) = scope.borrow().as_ref()
+            && !holds(&scope.renderers.forwarding, parts.name, parts.version)
+        {
             let mut held = scope.held.borrow_mut();
             for c in slots.iter().flat_map(|slot| &*slot.nodes) {
                 if Parts::of(c).is_some() {
@@ -141,6 +146,7 @@ mod tests {
     fn renderers(block: bool) -> Renderers {
         Renderers {
             names: vec![("carve.tabs".into(), "1".into())],
+            forwarding: Vec::new(),
             block,
             inline: true,
         }

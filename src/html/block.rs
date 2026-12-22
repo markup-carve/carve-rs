@@ -1027,7 +1027,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         // C2-H-206, C2-H-207: the host's HTML, unfiltered, or the default.
         let s = match &self.opts.code_block_renderer {
             Some(host) => {
-                super::code_block_callback::render(host, c, &self.origin(), captioned, kept, &s)
+                super::code_block_callback::render(host, c, &self.origin(), captioned, kept, language, &s)
                     .unwrap_or(s)
             }
             None => s,

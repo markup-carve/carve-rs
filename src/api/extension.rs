@@ -101,6 +101,12 @@ pub(crate) trait ArenaRenderer: Send + Sync {
         };
         self.render_arena(&node.in_arena(&arena), &origin, cx)
     }
+
+    /// Whether the renderer hands its content lists back to the core. Host
+    /// code may read a nested extension node itself.
+    fn forwards(&self) -> bool {
+        true
+    }
 }
 
 struct HostRenderer(Box<dyn Renderer>);
@@ -121,6 +127,10 @@ impl ArenaRenderer for HostRenderer {
         cx: &RenderContext<'_>,
     ) -> Result<Output, Error> {
         self.0.render(node, cx)
+    }
+
+    fn forwards(&self) -> bool {
+        false
     }
 }
 
@@ -303,12 +313,18 @@ impl Registry {
         standard: super::standard::Standard,
     ) -> crate::resolve::view::Renderers {
         let channel = Channel::of(opts.mode);
-        let mut names: Vec<(String, String)> = self
-            .list
-            .iter()
-            .filter(|e| e.renderers.iter().any(|(c, _)| *c == channel))
-            .map(|e| (e.declaration.name.clone(), e.declaration.version.clone()))
-            .collect();
+        let mut names = Vec::new();
+        let mut forwarding = Vec::new();
+        for e in &self.list {
+            let Some((_, renderer)) = e.renderers.iter().find(|(c, _)| *c == channel) else {
+                continue;
+            };
+            let name = (e.declaration.name.clone(), e.declaration.version.clone());
+            if renderer.forwards() {
+                forwarding.push(name.clone());
+            }
+            names.push(name);
+        }
         let standard_names = [
             ("carve.tabs", standard.tabs_renderer),
             ("carve.imgFence.img", standard.renders("carve.imgFence.img")),
@@ -319,11 +335,17 @@ impl Registry {
         ];
         for (name, on) in standard_names {
             if on {
-                names.push((name.to_string(), "1".to_string()));
+                let name = (name.to_string(), "1".to_string());
+                // The tabs renderer reads its tab nodes itself.
+                if name.0 != "carve.tabs" {
+                    forwarding.push(name.clone());
+                }
+                names.push(name);
             }
         }
         crate::resolve::view::Renderers {
             names,
+            forwarding,
             block: crate::html::profile::admits(opts.profile, "block_extension", true),
             inline: crate::html::profile::admits(opts.profile, "inline_extension", false),
         }

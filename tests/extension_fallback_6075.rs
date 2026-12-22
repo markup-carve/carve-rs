@@ -171,3 +171,74 @@ fn inline_content_callbacks_resolve_nested_fallback_links_and_notes() {
     );
     assert_eq!(report.matches("doc-endnotes").count(), 1);
 }
+
+#[test]
+fn a_host_code_renderer_sees_the_language_of_an_unwrapped_fence_fallback() {
+    use carve::api::{Carve, StandardExtension};
+    let mut host = Carve::new();
+    host.enable_standard(StandardExtension::MathBlock, false)
+        .expect("enable matcher");
+    let mut opts = carve::api::RenderOptions::default();
+    opts.code_block_renderer = Some(carve::options::CodeBlockRenderer::new(|request| {
+        Some(format!("<pre>{:?}</pre>", request.node.lang.as_deref()))
+    }));
+    for (source, expected) in [
+        ("{:fr}\n```math\na\n```", r#"<pre>Some("fr")</pre>"#),
+        ("```math\na\n```", "<pre>None</pre>"),
+    ] {
+        assert_eq!(host.render(source, &opts).expect("render"), expected);
+    }
+}
+
+/// C2-X-032: a host renderer may read a nested extension node of its slot
+/// itself, whatever its own name is.
+#[test]
+fn a_host_renderer_reads_resolved_content_of_a_nested_extension() {
+    use carve::api::ast::Node;
+    use carve::api::{
+        Carve, Channel, Error, Extension, ExtensionDeclaration, Output, RenderContext,
+        RenderOptions, Renderer,
+    };
+    struct Direct;
+    impl Renderer for Direct {
+        fn render(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+            let Node::InlineExtension(outer) = node else {
+                return Err(Error::option("renderer", "not inline"));
+            };
+            let Some(Node::InlineExtension(inner)) = outer.slot("text").and_then(|s| s.first())
+            else {
+                return Err(Error::option("renderer", "no nested node"));
+            };
+            Ok(cx.inlines(inner.slot("text").expect("slot")))
+        }
+    }
+    for name in ["carve.custom", "ex.custom"] {
+        let link = serde_json::json!({"type": "link", "key": "k", "namespace": "link",
+            "refForm": "shortcut", "children": [{"type": "text", "value": "k"}]});
+        let inner = serde_json::json!({"type": "inline_extension", "name": "ex.inner",
+            "version": "1", "children": [], "slots": {"text": [link]}, "fallback": []});
+        let tree = serde_json::json!({"type": "document", "astVersion": "3.0",
+            "extensions": [
+                {"name": name, "version": "1", "required": false, "slots": ["text"]},
+                {"name": "ex.inner", "version": "1", "required": false, "slots": ["text"]}],
+            "children": [
+                {"type": "paragraph", "children": [{"type": "inline_extension", "name": name,
+                    "version": "1", "children": [], "slots": {"text": [inner]}, "fallback": []}]},
+                {"type": "link_reference_definition", "key": "k", "namespace": "link",
+                    "href": "/url"}]});
+        let tree =
+            carve::api::decode_tree(&tree.to_string(), &carve::api::TreeReadOptions::default())
+                .expect("tree");
+        let mut declaration = ExtensionDeclaration::new(name, "1");
+        declaration.slots = vec!["text".into()];
+        let mut host = Carve::new();
+        host.register_extension(
+            Extension::new(declaration).with_renderer(Channel::Interactive, Direct),
+        )
+        .expect("register");
+        let result = host
+            .render_tree_with_diagnostics(&tree, &RenderOptions::default())
+            .expect("render");
+        assert_eq!(result.html, r#"<p><a href="/url">k</a></p>"#, "{name}");
+    }
+}

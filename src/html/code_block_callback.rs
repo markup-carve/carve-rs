@@ -9,10 +9,15 @@ pub(super) fn render(
     origin: &super::NodeOrigin<'_, '_>,
     captioned: bool,
     kept: Option<&Attrs<'_>>,
+    language: Option<&str>,
     default_html: &str,
 ) -> Option<String> {
     if !captioned {
-        return host.call(&origin.code_block(node), default_html);
+        let mut block = origin.code_block(node);
+        if node.lang.is_none() {
+            block.lang = language.map(Into::into);
+        }
+        return host.call(&block, default_html);
     }
     // C2-H-206: the callback sees the code block inside the figure. Its
     // caption and figure attributes stay outside the callback's node.
