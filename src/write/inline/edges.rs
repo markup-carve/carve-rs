@@ -248,11 +248,18 @@ pub(super) fn needs_braces(w: &mut Writer<'_>, node: V<'_>, mark: char) -> bool 
     })
 }
 
-/// Between spaces the mark closes nothing.
+/// Before padding, a mark that follows no space can close the pair early, also
+/// the last of a run whose first marks a repair escaped.
 fn closes_before_suffix(value: &str, mark: char) -> bool {
-    let seen = value.trim_end_matches(crate::chars::is_flank_space);
-    let spaced = seen.len() < value.len() && closing_space(seen.trim_end_matches(mark));
-    ends_with_mark(seen, mark) && !spaced
+    if !closing_space(value) {
+        return ends_with_mark(value, mark);
+    }
+    value
+        .chars()
+        .zip(value.chars().skip(1))
+        .any(|(before, ch)| {
+            ch == mark && before != super::ch::LBRACE && !crate::chars::is_flank_space(before)
+        })
 }
 
 /// C2-I-048: the mark closes the pair before a brace, so a suffix does not
