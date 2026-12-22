@@ -479,7 +479,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Whether the open leaf takes the line as a continuation (C2-B-012, C2-B-170).
+    /// Whether the open leaf takes the line as a continuation (C2-B-012, C2-B-024, C2-B-170).
     fn leaf_takes(&self, w: &Walk<'_>) -> bool {
         let Some(open) = &self.leaf else { return false };
         let k = w.cur.after_blanks();
@@ -498,6 +498,7 @@ impl<'a> Parser<'a> {
                     && (shapes::table_row_shape(&k).is_some()
                         || super::open::table_continuation(&k))
             }
+            Leaf::LineBlock { .. } => self.stanza_takes(w),
             _ => false,
         }
     }

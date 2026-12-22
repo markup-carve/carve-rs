@@ -175,6 +175,9 @@ fn c2_b_253_generated_variants_read_as_their_plus_free_form() {
         "- ```\n  - +\n  b\n  ```",
         "> - +\nb",
         "- +\n- +\nb",
+        "> ::: |\n> q\nlazy\n : i",
+        "> ::: |\n> q\n> %%%\n- +\n> %%%",
+        ":: x\n: ::: |\n  q\n %% c\n b",
     ];
     let followers = [
         "",
