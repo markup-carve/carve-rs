@@ -131,8 +131,7 @@ impl<'t: 'a, 'a> Walk<'t, 'a> {
         source: &str,
         core: &'t crate::ast::Document<'t>,
     ) -> Self {
-        let labels = source
-            .contains(":wiki[")
+        let labels = (source.contains(":wiki[") || source.contains(":cite["))
             .then(|| wiki::Labels::of(core, arena, source));
         Self::run(tree, arena, source, Mode::Full, labels)
     }
@@ -187,7 +186,9 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
         else {
             return None;
         };
-        if ext.name != "carve.wiki" || !matches!(entry.path?.segment, Segment::Key("fallback")) {
+        if !matches!(ext.name, "carve.wiki" | "carve.cite")
+            || !matches!(entry.path?.segment, Segment::Key("fallback"))
+        {
             return None;
         }
         labels.get(ext.pos?.start_offset)
@@ -198,11 +199,15 @@ impl<'t: 'a, 'a> Visit<'t, 'a, '_> {
             let path = Some(PathNode::child(self.arena, entry.path, Segment::Index(0)));
             let published: Vec<_> = runs
                 .iter()
-                .map(|node| Entry {
+                .enumerate()
+                .map(|(index, node)| Entry {
                     value: V::Node(node),
                     path,
                     rules: entry.rules,
-                    place: entry.place,
+                    place: Place {
+                        index: u32::try_from(index).ok(),
+                        ..entry.place
+                    },
                 })
                 .collect();
             self.pending.extend(published);

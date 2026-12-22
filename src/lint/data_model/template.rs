@@ -9,7 +9,7 @@ type Masks = HashMap<u32, Vec<usize>>;
 struct Slot {
     run: u32,
     at: usize,
-    bare: bool,
+    bare: Option<usize>,
     glued: bool,
 }
 
@@ -55,8 +55,8 @@ impl Group {
                 [b'\\', ..] => at += 2,
                 [b'{', b'{', ..] => {
                     self.opens.push(self.slots.len());
-                    self.slots.push(Slot { run, at, bare: false, glued: false });
-                    self.slots.push(Slot { run, at: at + 1, bare: false, glued: false });
+                    self.slots.push(Slot { run, at, bare: None, glued: false });
+                    self.slots.push(Slot { run, at: at + 1, bare: None, glued: false });
                     at += 2;
                 }
                 [b'}', b'}', ..] => {
@@ -79,7 +79,7 @@ impl Group {
     fn candidate(&mut self, inline: &InlineRec<'_>, at: usize, last: Option<usize>) -> Option<usize> {
         let run = inline.range;
         if last.is_some_and(|end| at < end) {
-            self.slots.push(Slot { run, at, bare: false, glued: false });
+            self.slots.push(Slot { run, at, bare: None, glued: false });
             return last;
         }
         let slot = slot_end(inline.text, at);
@@ -88,14 +88,17 @@ impl Group {
         if let Some(prev) = self.slots.last_mut().filter(|_| glued) {
             prev.glued = true;
         }
-        let bare = inline.leaf == "paragraph" && slot.is_some();
+        let bare = (inline.leaf == "paragraph" && slot.is_some()).then_some(inline.start + at);
         self.slots.push(Slot { run, at, bare, glued });
         end
     }
 
     fn finish(self, masks: &mut Masks) {
-        if self.slots.iter().filter(|s| s.bare).nth(1).is_some() {
-            for slot in self.slots.into_iter().filter(|s| s.bare && !s.glued) {
+        // Retained and flattened runs can overlap at the same physical opening.
+        let mut offsets = self.slots.iter().filter_map(|s| s.bare);
+        let Some(first) = offsets.next() else { return };
+        if offsets.any(|at| at != first) {
+            for slot in self.slots.into_iter().filter(|s| s.bare.is_some() && !s.glued) {
                 slot.hide(masks);
             }
         }

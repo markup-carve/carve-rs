@@ -345,3 +345,19 @@ fn wiki_text_contributes_to_the_containing_paragraph() {
         );
     }
 }
+
+#[test]
+fn lint_flattened_runs_by_their_plain_text_and_physical_offsets() {
+    for (source, code) in [
+        (r":cite[a\u202eb]", "bidi-control-in-source"),
+        (":cite[see #123]", "platform-issue-reference"),
+        (":wiki[`Page|view` #123 | end]", "platform-issue-reference"),
+        (":wiki[see #123 :index[x|y]]", "platform-issue-reference"),
+        (r":wiki[Page|**bold\ntext**]", "markdown-strong-double-star"),
+        (":spoiler[:wiki[Page|a{x}]]", "unattached-inline-attribute"),
+    ] {
+        let request = r#"{"call":"lint","source":"SOURCE","options":{"extensions":["carve.cite","carve.wiki","carve.spoiler"],"platforms":["github"]}}"#;
+        let output = carve::api::json::call(&request.replace("SOURCE", source));
+        assert_eq!(output.matches(code).count(), 1, "{source} {output}");
+    }
+}
