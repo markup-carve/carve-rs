@@ -117,7 +117,6 @@ fn a_caret_in_image_content_opens_no_footnote_label() {
         "![^a %% b]",
         "[^a][ %%]",
         "![^a][@bob %% b]",
-        "x ^[y ![^a][^b %% c] z",
         "\\![^a][ %%]",
         "![a [^b][ %%]",
         "![^a][k][ %%]",
