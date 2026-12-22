@@ -251,13 +251,22 @@ pub(super) fn needs_braces(w: &mut Writer<'_>, node: V<'_>, mark: char) -> bool 
 /// The last text ends in padding before its suffix. The pair stays bare only
 /// where no text holds the mark, since a repair may escape one mark and leave
 /// the next to close the pair. A lone text whose last mark stands before a
-/// brace gets no escape there, and that brace would close a braced pair.
+/// brace gets no escape there, and that brace would close a braced pair. A mark
+/// alone in braces is literal and would close it as well.
 fn padded_mark(nodes: Arr<'_>, mark: char) -> bool {
+    use super::ch::{LBRACE, RBRACE};
     let lone = nodes.single().is_some();
     nodes.iter().filter_map(bare_text).any(|value| {
-        value
+        let literal =
+            |(before, behind): (&str, &str)| before.ends_with(LBRACE) && behind.starts_with(RBRACE);
+        let ends_at_brace = value
             .rsplit_once(mark)
-            .is_some_and(|(_, behind)| !(lone && behind.starts_with(super::ch::RBRACE)))
+            .is_some_and(|(_, behind)| behind.starts_with(RBRACE));
+        !(lone && ends_at_brace)
+            && value
+                .split(mark)
+                .zip(value.split(mark).skip(1))
+                .any(|around| !literal(around))
     })
 }
 
