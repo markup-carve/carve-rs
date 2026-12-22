@@ -88,29 +88,51 @@ fn a_final_text_trims_the_padding_without_a_loss() -> Result<(), Error> {
     )
 }
 
-#[test]
-fn a_final_text_in_a_cell_leaves_the_padding_to_the_reader() -> Result<(), Error> {
+fn cell_row(children: &str) -> String {
     let cell = |children: &str| {
         format!(
             r#"{{"type":"table_cell","header":false,"children":[{{"type":"cell_paragraph","children":[{children}]}}]}}"#
         )
     };
-    let table = format!(
+    format!(
         r#"{{"type":"table","columns":[{{"type":"table_column"}},{{"type":"table_column"}}],"children":[{{"type":"table_body","children":[{{"type":"table_row","children":[{},{}]}}]}}]}}"#,
-        cell(
-            r#"{"type":"text","value":" a"},{"type":"text","value":" b "},{"type":"small_caps","children":[]},{"type":"text","value":""}"#
-        ),
+        cell(children),
         cell(r#"{"type":"code","value":"c"}"#),
-    );
-    let list = "/children/0/children/0/children/0/children/0/children/0/children";
+    )
+}
+
+const CELL: &str = "/children/0/children/0/children/0/children/0/children/0/children";
+
+#[test]
+fn a_final_text_in_a_cell_leaves_the_padding_to_the_reader() -> Result<(), Error> {
     check(
-        &table,
+        &cell_row(
+            r#"{"type":"text","value":" a"},{"type":"text","value":" b "},{"type":"small_caps","children":[]},{"type":"text","value":""}"#,
+        ),
         "|  a b  | `c` |\n",
         &[
-            (FIELD, &format!("{list}/0/value")),
-            (FIELD, &format!("{list}/1/value")),
-            (STRUCTURE, &format!("{list}/2")),
+            (FIELD, &format!("{CELL}/0/value")),
+            (FIELD, &format!("{CELL}/1/value")),
+            (STRUCTURE, &format!("{CELL}/2")),
         ],
+    )
+}
+
+#[test]
+fn a_dropped_blank_text_passes_its_line_end_on() -> Result<(), Error> {
+    // The position keeps the blank text out of the joined run.
+    let children = r#"{"type":"text","value":" a"},{"type":"text","value":" b "},{"type":"text","value":" ","pos":{"startLine":1,"endLine":1,"startColumn":1,"endColumn":2,"startOffset":0,"endOffset":1}}"#;
+    check(
+        &cell_row(children),
+        "|  a b | `c` |\n",
+        &[(FIELD, &format!("{CELL}/0/value"))],
+    )?;
+    check(
+        &paragraph(&format!(
+            r#"{children},{{"type":"soft_break"}},{{"type":"text","value":"z"}}"#
+        )),
+        " a b\nz\n",
+        &[(FIELD, "/children/0/children/0/value")],
     )
 }
 

@@ -57,7 +57,8 @@ pub(super) fn joined_value_losses(
         let mut position = initial;
         let blanks = std::cell::LazyCell::new(|| {
             let end = lines.pads_line_end(parent);
-            consumed_blanks(nodes, kept, &edges, (initial, end), folded)
+            let dropped = |index| lines.drops_text(&format!("{parent}/{index}"));
+            consumed_blanks(nodes, kept, &edges, (initial, end), folded, dropped)
         });
         for (index, piece) in nodes.iter().enumerate() {
             let before = position;
@@ -109,17 +110,20 @@ fn consumed_blanks(
     edges: &Boundaries,
     (initial, line_end): (Position, bool),
     folded: bool,
+    dropped: impl Fn(usize) -> bool,
 ) -> HashSet<usize> {
     let mut blanks = HashSet::new();
     let mut consumed = line_end;
     let mut end = nodes.len();
+    // What follows a run once the trim pass has dropped the blank texts behind it.
+    let mut follower = end;
     // A physical line end crosses invisible siblings. Only the value
     // directly trimmed or containing the LF gets the exemption, so
     // restart it at each retained index from C2-A-040 coalescing.
     for &start in kept.iter().rev().filter(|&&i| i < nodes.len()) {
         // The writer already trimmed a run that directly ends its line (C2-W-151).
-        let mut exempt = node::is(nodes.get(end), NodeKind::SoftBreak)
-            || (end == nodes.len() && initial != Position::Interior);
+        let mut exempt = node::is(nodes.get(follower), NodeKind::SoftBreak)
+            || (follower == nodes.len() && initial != Position::Interior);
         for index in (start..end).rev() {
             let Some(n) = nodes.get(index) else { continue };
             // Percent signs are literal in a line block (C2-B-135).
@@ -145,6 +149,9 @@ fn consumed_blanks(
             }
         }
         end = start;
+        if !dropped(start) {
+            follower = start;
+        }
     }
     blanks
 }
@@ -200,6 +207,12 @@ fn holds_line(owner: V<'_>) -> bool {
 }
 
 impl WrittenLines<'_, '_> {
+    /// Whether the trim pass removed the text at `path` (C2-W-151).
+    fn drops_text(&self, path: &str) -> bool {
+        self.trimmed
+            .is_some_and(|paths| paths.forward(&self.joined.forward(path)).is_none())
+    }
+
     /// Whether padding written at the end of the list at `parent` ends a source line.
     fn pads_line_end(&self, parent: &str) -> bool {
         let joined = self.joined.forward(parent);
