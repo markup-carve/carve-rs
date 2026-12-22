@@ -660,8 +660,10 @@ impl<'r, 'a> Renderer<'r, 'a> {
         tight: bool,
     ) {
         // C2-H-165 with C2-H-007: a block a profile degrades is paragraphs.
-        if let Some(paras) = self.degraded_written(first) {
+        if self.degrades(first) {
+            // Before its text, whose labels may exhaust the budget (C2-H-205).
             self.profile_loss(first, true);
+            let paras = self.degraded_written(first).unwrap_or_default();
             let mut it = paras.iter();
             let head = it.next().map_or_else(String::new, |p| {
                 if tight {

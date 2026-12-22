@@ -577,3 +577,42 @@ fn c2_h_165_lone_comment_beside_a_visible_child_reports_in_source_order() {
         assert_eq!(positions(source), paths, "{source}");
     }
 }
+
+/// C2-H-165: a captioned block that leaves no text reports beside the one line of its quote.
+#[test]
+fn c2_h_165_empty_captioned_paragraph_reports_beside_a_one_line_quote() {
+    let math = |value: &str| {
+        json!({"type":"paragraph","role":"math","children":[{"type":"math","display":true,"value":value}],
+            "caption":{"type":"caption","children":[{"type":"paragraph","children":[
+                {"type":"comment","form":"braced","value":"c"}]}]}})
+    };
+    let tree = json!({"type":"document","astVersion":"3.0","children":[
+        {"type":"block_quote","children":[math("x"), math("")]}]});
+    let tree = carve::api::decode_tree(&tree.to_string(), &carve::api::TreeReadOptions::default())
+        .unwrap();
+    let opts = {
+        let mut value = RenderOptions::default();
+        value.profile = Profile::Comment;
+        value
+    };
+    let result = Carve::new()
+        .render_tree_with_diagnostics(&tree, &opts)
+        .unwrap();
+    assert_eq!(result.html, "<blockquote><p>x</p></blockquote>");
+    assert_eq!(result.diagnostics.len(), 2, "{:?}", result.diagnostics);
+}
+
+/// C2-H-205: the include of an item is reported before the label in its caption that ends the budget.
+#[test]
+fn c2_h_205_degraded_item_include_reports_before_its_caption_budget() {
+    let request = json!({
+        "call": "renderWithDiagnostics",
+        "source": "{#h}\n= ABC\n\n- {{ f @code }}\n  ^ </#h>",
+        "options": {"profile": "comment"},
+        "host": {"limits": {"derivedTextBytes": 1}},
+    });
+    let answer = carve::api::json::call(&request.to_string());
+    let include = answer.find("does not allow: include").expect("include");
+    let budget = answer.find("derived-text-budget").expect("budget");
+    assert!(include < budget, "{answer}");
+}

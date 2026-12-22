@@ -83,10 +83,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
             if matches!(child, Node::Comment(_)) && !self.profile_allows(child, true) {
                 self.profile_loss(child, true);
             }
-            if let Node::Paragraph(p) = child {
-                if self.only_comments(p.children) {
-                    self.report_empty_paragraph(child);
-                }
+            if matches!(child, Node::Paragraph(p) if self.only_comments(p.children)) {
+                self.report_empty_paragraph(child);
             } else if visible(child) && self.degraded(child).is_some_and(|paras| paras.is_empty()) {
                 self.profile_loss(child, true);
             }
@@ -215,12 +213,17 @@ impl<'r, 'a> Renderer<'r, 'a> {
         paras
     }
 
-    fn degraded_with(&self, n: &Node, cx: Degrade<'_>) -> Option<Vec<String>> {
+    /// Whether [`Self::degraded`] has a degraded form for `n`.
+    pub(super) fn degrades(&self, n: &Node) -> bool {
         if captioned(n) {
-            if !self.figure_outside() {
-                return None;
-            }
-        } else if matches!(n, Node::Paragraph(_)) || self.profile_allows(n, true) {
+            self.figure_outside()
+        } else {
+            !matches!(n, Node::Paragraph(_)) && !self.profile_allows(n, true)
+        }
+    }
+
+    fn degraded_with(&self, n: &Node, cx: Degrade<'_>) -> Option<Vec<String>> {
+        if !self.degrades(n) {
             return None;
         }
         let mut paras = Vec::new();
