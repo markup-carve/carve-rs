@@ -207,3 +207,9 @@ fn keep_a_language_loss_on_text_joined_to_flattened_content() -> Result<(), carv
     );
     Ok(())
 }
+
+#[test]
+fn repeated_literal_attributes_repair_each_opener_once() {
+    let source = r"x\{#a} ".repeat(4096);
+    check(&source, &format!("{}\n", source.trim_end()), &[]);
+}

@@ -392,6 +392,11 @@ impl<'t> Check<'t> {
             return false;
         };
         self.escapes.remove(p);
+        self.removed_escape(node);
+        true
+    }
+
+    fn removed_escape(&mut self, node: usize) {
         // A later note check must revisit a prefix whose opener became bare again.
         self.note_scan = None;
         if let Some(count) = self.escaped.get_mut(&node) {
@@ -400,7 +405,6 @@ impl<'t> Check<'t> {
                 self.escaped.remove(&node);
             }
         }
-        true
     }
 
     /// Takes every escape of `escapes` at byte `at` of the node `node` out.

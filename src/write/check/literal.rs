@@ -46,7 +46,7 @@ pub(super) fn repair<'t>(
         )
     });
     if brace || !c.constructs.is_empty() {
-        repair_attributes(w, c, written);
+        repair_attributes(w, c, written, start);
     }
 }
 
@@ -85,7 +85,45 @@ fn displaced_link<'t>(w: &Writer<'t>, c: &mut Check<'t>, before: N<'t>, link: N<
 
 /// C2-I-035 makes an unattached attribute one atom. The missing
 /// inlines inside it share the row-one repair on its opening brace.
-fn repair_attributes<'t>(w: &Writer<'t>, c: &mut Check<'t>, written: &[N<'t>]) {
+fn repair_attributes<'t>(w: &Writer<'t>, c: &mut Check<'t>, written: &[N<'t>], start: usize) {
+    let repairs = literal_attributes(written);
+    if repairs.is_empty() || start > c.escapes.len() {
+        return;
+    }
+    // One pass over this comparison's escapes. Earlier comparisons may have
+    // many pending repairs unrelated to these siblings.
+    let mut closers: std::collections::HashSet<_> = repairs.iter().map(|r| r.closer).collect();
+    let mut dropped = std::collections::HashSet::new();
+    for (node, at) in c.escapes.split_off(start) {
+        let key = (id(node), at);
+        if closers.remove(&key) {
+            c.removed_escape(key.0);
+            dropped.insert(key);
+        } else {
+            c.escapes.push((node, at));
+        }
+    }
+    for Attribute {
+        first,
+        offset,
+        closer,
+    } in repairs
+    {
+        let trial = c.rowless_trials.remove(&(id(first), offset));
+        if dropped.remove(&closer) || trial || !c.constructs.is_empty() {
+            escape_at(w, c, first, offset);
+        }
+    }
+}
+
+struct Attribute<'t> {
+    first: N<'t>,
+    offset: usize,
+    closer: (usize, usize),
+}
+
+fn literal_attributes<'t>(written: &[N<'t>]) -> Vec<Attribute<'t>> {
+    let mut repairs = Vec::new();
     let mut open = None;
     let mut spelling = String::new();
     let mut swallowed = false;
@@ -107,7 +145,11 @@ fn repair_attributes<'t>(w: &Writer<'t>, c: &mut Check<'t>, written: &[N<'t>]) {
                     && swallowed
                     && complete_attribute(&spelling, tag_end)
                 {
-                    repair_opener(w, c, (first, offset), (node, at));
+                    repairs.push(Attribute {
+                        first,
+                        offset,
+                        closer: (id(node), at),
+                    });
                 }
             }
         } else if open.is_some() && atom_part(node, &mut spelling) {
@@ -119,20 +161,7 @@ fn repair_attributes<'t>(w: &Writer<'t>, c: &mut Check<'t>, written: &[N<'t>]) {
             open = None;
         }
     }
-}
-
-/// A proven case-one opener is no longer a speculative brace, even if a
-/// trial first found the same byte. Retire the closer it replaces.
-fn repair_opener<'t>(
-    w: &Writer<'t>,
-    c: &mut Check<'t>,
-    (first, offset): (N<'t>, usize),
-    (last, at): (N<'t>, usize),
-) {
-    let trial = c.rowless_trials.remove(&(id(first), offset));
-    if c.drop_escape(id(last), at) || trial || !c.constructs.is_empty() {
-        escape_at(w, c, first, offset);
-    }
+    repairs
 }
 
 /// A tag with trailing text takes its own name-tail repair. Only a
