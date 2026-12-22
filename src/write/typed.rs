@@ -202,13 +202,14 @@ pub(crate) fn write_owned_normalized(
     let original_arena = crate::Arena::new();
     let original = tree.document().in_arena(&original_arena);
     let original_view = V::Doc(&original);
-    let lines = super::entry::WrittenLines {
+    let lines = super::joined_losses::WrittenLines {
         edges: *result.boundaries.unwrap_or_default(),
         doc: view,
         trimmed: trimmed.as_ref(),
         joined: &coalesced,
     };
-    let additional = super::entry::joined_value_losses(original_view, &lines, &written, settings);
+    let additional =
+        super::joined_losses::joined_value_losses(original_view, &lines, &written, settings);
     for entry in &mut written {
         if let Some(path) = &entry.path {
             entry.path = Some(coalesced.remap(path));

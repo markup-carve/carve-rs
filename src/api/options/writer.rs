@@ -13,9 +13,14 @@ pub(crate) enum WriteMode {
 #[derive(Clone, Copy)]
 pub(crate) enum WriterOperation {
     Write(WriteMode),
-    AssessTable,
-    RenderTableSource,
-    RenderTableTree,
+    Table(TableOperation),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TableOperation {
+    Assess,
+    RenderSource,
+    RenderTree,
 }
 
 impl WriterOperation {
@@ -23,15 +28,19 @@ impl WriterOperation {
         match self {
             Self::Write(WriteMode::Write) => "write",
             Self::Write(WriteMode::WithDiagnostics) => "writeWithDiagnostics",
-            Self::AssessTable => "assessTablePreservation",
-            Self::RenderTableSource | Self::RenderTableTree => "renderWithTablePreservation",
+            Self::Table(TableOperation::Assess) => "assessTablePreservation",
+            Self::Table(TableOperation::RenderSource | TableOperation::RenderTree) => {
+                "renderWithTablePreservation"
+            }
         }
     }
 
     pub(super) const fn input(self) -> Stage {
         match self {
-            Self::RenderTableSource => Stage::Parse,
-            Self::RenderTableTree | Self::AssessTable | Self::Write(_) => Stage::Tree,
+            Self::Table(TableOperation::RenderSource) => Stage::Parse,
+            Self::Table(TableOperation::Assess | TableOperation::RenderTree) | Self::Write(_) => {
+                Stage::Tree
+            }
         }
     }
 }

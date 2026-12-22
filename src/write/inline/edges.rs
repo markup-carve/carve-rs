@@ -89,6 +89,17 @@ impl InlineEdges<'_, '_> {
         }
     }
 
+    /// The nodes of `nodes` that are written, without their transparent wrappers.
+    fn leaves<'a>(&mut self, nodes: Arr<'a>, out: &mut Vec<V<'a>>) {
+        for (i, node) in nodes.iter().enumerate() {
+            match self.content(node) {
+                Some(items) if !has_suffix(node) => self.leaves(items, out),
+                _ if invisible_at(node, nodes.get(i + 1)) => {}
+                _ => out.push(node),
+            }
+        }
+    }
+
     fn first_content<'a>(&mut self, nodes: Arr<'a>) -> Option<V<'a>> {
         self.edge(nodes, Side::Start)
     }
@@ -236,10 +247,93 @@ pub(super) fn needs_braces(w: &mut Writer<'_>, node: V<'_>, mark: char) -> bool 
             kind(n),
             NodeKind::SoftBreak | NodeKind::HardBreak | NodeKind::NonBreakingSpace
         ) || bare_text(n).is_some_and(|v| {
-            !bare_suffix(n)
-                && (closing_space(v)
-                    || (v.ends_with(mark)
-                        && !v.trim_end_matches(mark).ends_with(super::ch::LBRACE)))
+            if bare_suffix(n) {
+                return nodes.last().is_some_and(|last| id(last) == id(n))
+                    && (ends_with_mark(v, mark) || (closing_space(v) && padded_mark(nodes, mark)))
+                    && !closes_early(&mut edges, nodes, mark);
+            }
+            closing_space(v) || ends_with_mark(v, mark)
         })
     })
+}
+
+/// The last text ends in padding before its suffix. A mark in any text needs
+/// braces, since a repair may escape one mark and leave the next to close the
+/// pair. The marks beside a brace in a lone text get no escape.
+fn padded_mark(nodes: Arr<'_>, mark: char) -> bool {
+    let lone = nodes.len() == 1;
+    nodes.iter().any(|node| {
+        bare_text(node)
+            .filter(|v| v.contains(mark))
+            .is_some_and(|v| !lone || lone_mark_closes(v, mark))
+    })
+}
+
+/// The run of marks at the end of the visible spelling scanned so far.
+#[derive(Clone, Copy, Default)]
+struct MarkRun {
+    len: usize,
+    /// A literal `{` stands before the run, in this text or an earlier one.
+    brace: Option<usize>,
+    /// The run holds a mark of a raw spelling, which no repair can escape.
+    raw: bool,
+}
+
+impl MarkRun {
+    fn push(&mut self, ch: char, mark: char, raw: bool, leaf: usize) {
+        if ch == mark {
+            self.len += 1;
+            self.raw |= raw;
+        } else {
+            *self = Self {
+                brace: (ch == super::ch::LBRACE).then_some(leaf),
+                ..Self::default()
+            };
+        }
+    }
+
+    /// Whether a `}` behind the run closes a braced pair. A repair escapes a
+    /// single mark, but behind a brace only one that stands whole in the last text.
+    fn closes(self, last: usize) -> bool {
+        self.raw || self.len > 1 || (self.len == 1 && self.brace.is_some_and(|leaf| leaf < last))
+    }
+}
+
+/// Whether the joined spelling of `nodes` closes a braced pair before its end,
+/// or ends in marks behind a literal `{`, which close no bare pair.
+fn closes_early(edges: &mut InlineEdges<'_, '_>, nodes: Arr<'_>, mark: char) -> bool {
+    let mut leaves = Vec::new();
+    edges.leaves(nodes, &mut leaves);
+    let last = leaves.len().saturating_sub(1);
+    let mut run = MarkRun::default();
+    for (i, &node) in leaves.iter().enumerate() {
+        let Some(value) = bare_text(node) else {
+            run = MarkRun::default();
+            continue;
+        };
+        let raw = kind(node) != NodeKind::Text;
+        for ch in value.chars() {
+            if ch == super::ch::RBRACE && run.closes(last) {
+                return true;
+            }
+            run.push(ch, mark, raw, i);
+        }
+        if i < last && bare_suffix(node) {
+            run = MarkRun::default();
+        }
+    }
+    run.len > 0 && run.brace.is_some()
+}
+
+fn lone_mark_closes(value: &str, mark: char) -> bool {
+    value.rsplit_once(mark).is_some_and(|(before, behind)| {
+        !behind.starts_with(super::ch::RBRACE)
+            && before.split(mark).any(|v| !v.ends_with(super::ch::LBRACE))
+    })
+}
+
+/// C2-I-048: the mark closes the pair before a brace, so a suffix does not
+/// shield it. Behind a literal `{` it closes nothing.
+fn ends_with_mark(value: &str, mark: char) -> bool {
+    value.ends_with(mark) && !value.trim_end_matches(mark).ends_with(super::ch::LBRACE)
 }

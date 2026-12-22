@@ -23,6 +23,7 @@ mod code_loss_alignment;
 mod flatten;
 mod inline;
 mod joined_code_losses;
+mod joined_losses;
 mod kinds;
 mod leaf;
 mod lint_marks;
@@ -60,10 +61,11 @@ use compare::{
     GroupReads, MAX_KEPT_READ_CHARS, Reads, Round, compare_group, escape_kinds, reads_as,
     writer_equal, written_text,
 };
+use entry::write_trimmed;
 pub use entry::write_value;
-use entry::{append_new_losses, write_trimmed};
 pub(crate) use entry::{write_imported, write_view};
 use groups::{group_end, group_source, reset_lines, write_document};
+use joined_losses::append_new_losses;
 pub(crate) use json_facts::JsonFacts;
 use json_facts::replace_attribute_lines;
 pub(crate) use located::in_document_order;
