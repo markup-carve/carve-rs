@@ -265,6 +265,8 @@ pub struct Writer<'t> {
     pub authored: Option<String>,
     /// C2-W-088: the leaf blocks written with their authored content while that fallback tries them.
     pub authored_leaves: AddrMap<usize, String>,
+    /// The place in `lines` where each of them that is a paragraph starts.
+    pub authored_starts: AddrMap<usize, usize>,
     /// A source-backed paragraph whose authored spelling passed the early readback.
     pub authored_counter_settled: bool,
     /// C2-W-088: the kind rescue of the last group, waiting for its authored-block fallback (carve#7879).
@@ -420,6 +422,7 @@ impl<'t> Writer<'t> {
             group_ids: std::cell::RefCell::default(),
             authored: None,
             authored_leaves: AddrMap::default(),
+            authored_starts: AddrMap::default(),
             authored_counter_settled: false,
             deferred_kind_rescue: None,
             collapsed_reads: AddrMap::default(),

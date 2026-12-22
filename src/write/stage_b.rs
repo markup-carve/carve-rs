@@ -30,6 +30,8 @@ mod choices;
 mod forest;
 #[path = "stage_b_losses.rs"]
 mod losses;
+#[path = "stage_b_notes.rs"]
+mod notes;
 #[path = "stage_b_prune.rs"]
 mod prune;
 #[path = "stage_b_rescues.rs"]
@@ -406,7 +408,7 @@ impl<'t> StageB<'_, 't, '_> {
     ) {
         let bulk = SavedGroup::new(self.w, self.group);
         let bulk_losses = self.w.sp.losses.len();
-        original.restore(self.w, losses, self.group);
+        original.clone().restore(self.w, losses, self.group);
         self.apply_fallback(verified, choices);
         self.write();
         if !self.may_parse() {
@@ -416,25 +418,7 @@ impl<'t> StageB<'_, 't, '_> {
         if self.round.equal {
             return;
         }
-        if quote_rescue(
-            self.w,
-            self.doc,
-            self.group,
-            self.first,
-            &mut self.round,
-            &fallback,
-        ) {
-            return;
-        }
-        if depth_rescue(
-            self.w,
-            self.doc,
-            self.group,
-            self.first,
-            &mut self.round,
-            &bulk,
-            bulk_losses,
-        ) {
+        if self.quote_or_depth_rescue(&fallback, &bulk, bulk_losses) {
             return;
         }
         let collapsed = collapsed_reference_texts(self.group);
@@ -445,7 +429,7 @@ impl<'t> StageB<'_, 't, '_> {
         if kind_rescue_now_or_later(self.w, at, &mut self.round, bulk, seed) {
             return;
         }
-        if self.pair_rescue(&fallback) {
+        if self.pair_rescue(&fallback) || self.settle_pending_note(original) {
             return;
         }
         report_losses(
@@ -458,6 +442,17 @@ impl<'t> StageB<'_, 't, '_> {
             self.reported,
         );
         self.prune_dollar_escapes();
+    }
+
+    fn quote_or_depth_rescue(
+        &mut self,
+        fallback: &Check<'t>,
+        bulk: &SavedGroup<'t>,
+        losses: usize,
+    ) -> bool {
+        let (doc, group, first) = (self.doc, self.group, self.first);
+        quote_rescue(self.w, doc, group, first, &mut self.round, fallback)
+            || depth_rescue(self.w, doc, group, first, &mut self.round, bulk, losses)
     }
 
     /// Combine a pair opener with the repairs the failed fallback parse

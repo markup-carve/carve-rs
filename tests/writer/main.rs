@@ -105,6 +105,7 @@ mod writer_pairs_behind_a_loss;
 mod writer_paragraph_opener_6551;
 mod writer_parsed_tree_fast_5290;
 mod writer_per_node_loss_7342;
+mod writer_plus_form_pending_note_6146;
 mod writer_quoted_footnote_6426;
 mod writer_quoted_footnote_6427;
 mod writer_reference_href_7218;

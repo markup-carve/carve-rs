@@ -118,6 +118,7 @@ pub(super) fn take_authored_blocks<'t>(
     let mut tested = None;
     if authored_reads_back(w, (group, first), &failing, &mut tested, cache, &titles)
         || authored_reads_back(w, (group, first), &rest, &mut tested, cache, &titles)
+        || lazy_lines_read_back(w, (group, first), &[failing, rest].concat(), cache, &titles)
         || authored_group_reads_back(w, (group, first), cache, &titles)
     {
         let retained: Vec<_> =
@@ -132,6 +133,7 @@ pub(super) fn take_authored_blocks<'t>(
         w.lines = lines;
     }
     w.authored_leaves.clear();
+    w.authored_starts.clear();
 }
 
 /// Writes `leaves` as authored one more at a time, keeping the earlier ones, and tells whether a state reads back;
@@ -162,11 +164,82 @@ fn authored_reads_back<'t>(
         *tested = Some(w.lines.clone());
         trials += 1;
         let text = written_text(w, group, first);
-        if cache.read(w, text, |w, doc| titles.reads_back(w, group, doc)) {
+        if titles.read(w, group, text, cache) == Readback::Equal {
             return true;
         }
     }
     false
+}
+
+/// A lazy line of an authored paragraph can start a block at the writer's content column. The authored prefixes of
+/// one more paragraph at a time are kept on the lines the leaf trials left; the lines that read back stay written.
+fn lazy_lines_read_back<'t>(
+    w: &mut Writer<'t>,
+    (group, first): (Arr<'t>, bool),
+    leaves: &[N<'t>],
+    cache: GroupReads<'_>,
+    titles: &OmittedTitles,
+) -> bool {
+    let lazy: Vec<_> = leaves
+        .iter()
+        .filter_map(|&leaf| lazy_lines(w, leaf))
+        .collect();
+    let written = w.lines.clone();
+    for (index, lines) in lazy.iter().enumerate() {
+        for (at, line) in lines {
+            if let Some(place) = w.lines.get_mut(*at) {
+                place.clone_from(line);
+            }
+        }
+        // C2-W-133: the last trial takes all remaining paragraphs.
+        if index + 1 < lazy.len() && index + 1 >= MAX_LAZY_TRIALS {
+            continue;
+        }
+        if titles.read(w, group, group_source(w, first), cache) == Readback::Equal {
+            return true;
+        }
+    }
+    w.lines = written;
+    false
+}
+
+const MAX_LAZY_TRIALS: usize = 8;
+
+/// The lines of an authored paragraph that its source indents less than `w.lines` does, each with its place there.
+fn lazy_lines(w: &Writer<'_>, leaf: N<'_>) -> Option<Vec<(usize, String)>> {
+    let content = w.authored_leaves.get(&id(leaf))?;
+    let kids = children(leaf);
+    // The indentation inside a braced comment is its content, not a prefix of the paragraph.
+    if kind(leaf) != NodeKind::Paragraph || !braced_comment_continuation_lines(kids).is_empty() {
+        return None;
+    }
+    let start = *w.authored_starts.get(&id(leaf))?;
+    let source = w.authored.as_deref()?;
+    let raw = source.get(span(kids.first()?)?.0..span(kids.last()?)?.1)?;
+    let lines: Vec<_> = raw
+        .lines()
+        .zip(content.lines())
+        .enumerate()
+        .skip(1)
+        .filter_map(|(at, (raw, line))| {
+            let raw = raw.trim_end_matches([' ', '\t']);
+            let written = w.lines.get(start + at)?;
+            (!line.is_empty()
+                && raw.len() < written.len()
+                && raw.ends_with(line)
+                && written.ends_with(line))
+            .then(|| (start + at, raw.to_string()))
+        })
+        .collect();
+    (!lines.is_empty()).then_some(lines)
+}
+
+/// How a source candidate reads. C2-W-161: an effective plus form counts only while another spelling remains.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Readback {
+    Equal,
+    PlusForm,
+    Other,
 }
 
 /// C2-W-040 omits just the title. Track the ancestors once so that
@@ -212,6 +285,21 @@ impl OmittedTitles {
             self.ancestors.insert(id(n));
         }
         affected
+    }
+
+    fn read<'t>(
+        &self,
+        w: &mut Writer<'t>,
+        group: Arr<'t>,
+        text: String,
+        cache: GroupReads<'_>,
+    ) -> Readback {
+        let plus = !crate::block::plus::attached(&text).is_empty();
+        match cache.read(w, text, |w, doc| self.reads_back(w, group, doc)) {
+            true if plus => Readback::PlusForm,
+            true => Readback::Equal,
+            false => Readback::Other,
+        }
     }
 
     fn reads_back(&self, w: &Writer<'_>, group: Arr<'_>, doc: V<'_>) -> bool {
@@ -321,15 +409,13 @@ fn authored_group_reads_back<'t>(
     {
         let len = w.lines.len();
         w.lines.extend_from_slice(extra);
-        if cache.read(w, group_source(w, first), |w, doc| {
-            titles.reads_back(w, group, doc)
-        }) {
+        if titles.read(w, group, group_source(w, first), cache) != Readback::Other {
             return true;
         }
         w.lines.truncate(len);
     }
-    let text = group_source(w, first);
-    cache.read(w, text, |w, doc| titles.reads_back(w, group, doc))
+    // Keeping a plus form here still loses less than the tree.
+    titles.read(w, group, group_source(w, first), cache) != Readback::Other
 }
 
 /// The source of `group` from its first byte to its last, with CRLF read as LF; `None` where a CR would end a line

@@ -300,6 +300,7 @@ fn text_leaf<'t>(
     };
     w.lead = Some(w.lead.take().unwrap_or_else(|| prefix.to_string()) + mark);
     if let Some(authored) = w.authored_leaves.get(&id(node)).cloned() {
+        w.authored_starts.insert(id(node), w.lines.len());
         emit_lines(w, prefix, &indent, &authored);
         return;
     }
