@@ -193,7 +193,9 @@ impl Carve {
         };
         let settings = crate::write::Settings {
             align_tables: opts.align_tables,
-            extensions: opts.extensions.iter().map(ToString::to_string).collect(),
+            extensions: extensions::claimed_names(
+                opts.extensions.iter().map(super::WriterExtension::as_str),
+            ),
             div_matchers: host
                 .matchers
                 .names(extensions::Form::Div)

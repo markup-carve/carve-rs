@@ -162,9 +162,7 @@ fn is_enabled(node: V<'_>, extensions: &[String]) -> bool {
     let name = s(node, "name").unwrap_or("");
     is_extension(node)
         && node.get("source").is_some()
-        && extensions
-            .iter()
-            .any(|enabled| enabled == name || (enabled == "carve.tabs" && name == "carve.tab"))
+        && extensions.iter().any(|enabled| enabled == name)
 }
 
 fn is_extension(node: V<'_>) -> bool {

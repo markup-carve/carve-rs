@@ -346,12 +346,9 @@ impl super::Carve {
         // The importer already owns the checked JSON value. The writer reads it
         // directly; the public tree builds its wire form only when requested.
         let settings = crate::write::Settings {
-            extensions: self
-                .standard
-                .tabs
-                .then(|| "carve.tabs".to_string())
-                .into_iter()
-                .collect(),
+            extensions: super::extensions::claimed_names(
+                self.standard.tabs.then_some("carve.tabs").into_iter(),
+            ),
             ..crate::write::Settings::default()
         };
         imported.tree.prepare_projection();
