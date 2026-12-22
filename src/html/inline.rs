@@ -668,9 +668,14 @@ mod attribute_text_tests {
     use super::bare_or_quoted;
 
     #[test]
-    fn c2_h_139_uses_the_model_whitespace_set() {
-        assert_eq!(bare_or_quoted("a\u{feff}b"), "\"a\u{feff}b\"");
-        assert_eq!(bare_or_quoted("a\u{0085}b"), "a\u{0085}b");
+    fn c2_h_139_quotes_only_the_listed_characters_and_whitespace() {
+        for bare in ["\u{feff}", "\u{85}", "\u{a0}", "\u{2000}", "\u{2028}", "\u{c}", "\r"] {
+            assert_eq!(bare_or_quoted(bare), bare);
+        }
+        for quoted in [" ", "\t", "\n", "'", "|", "}"] {
+            assert_eq!(bare_or_quoted(quoted), format!("\"{quoted}\""));
+        }
+        assert_eq!(bare_or_quoted("a\"\\"), "\"a\\\"\\\\\"");
     }
 }
 

@@ -54,6 +54,8 @@ struct Sink<'a> {
     replacing: Vec<usize>,
     /// The footnote keys a `footnote_ref` names.
     references: &'a HashSet<&'a str>,
+    /// The starts of the line comments inside a reference label (C2-I-077).
+    labels: &'a HashSet<usize>,
     /// The bare URLs of the source, sorted, read once by the platform rules (C2-W-109).
     bare_urls: OnceCell<Vec<(usize, usize)>>,
 }
@@ -105,12 +107,13 @@ pub(super) fn scan(
     options: &LintOptions,
     base_items: Vec<Item<'_>>,
     references: &HashSet<&str>,
+    labels: &HashSet<usize>,
     output: &mut Vec<Diagnostic>,
 ) {
     if base_items.is_empty() {
         return;
     }
-    scan_tree(source, options, base_items, references, output);
+    scan_tree(source, options, base_items, references, labels, output);
 }
 
 /// The active rules absent from the data catalog need only these node kinds and source marks.
@@ -141,6 +144,7 @@ fn scan_tree(
     options: &LintOptions,
     mut items: Vec<Item<'_>>,
     references: &HashSet<&str>,
+    labels: &HashSet<usize>,
     output: &mut Vec<Diagnostic>,
 ) {
     items.sort_by_cached_key(|item| item.bounds.map_or(0, |(start, _)| start));
@@ -151,6 +155,7 @@ fn scan_tree(
         output,
         replacing: Vec::new(),
         references,
+        labels,
         bare_urls: OnceCell::new(),
     };
     for item in &items {
@@ -516,87 +521,12 @@ fn strike(item: &Item<'_>, sink: &mut Sink<'_>) {
 }
 
 fn comment(item: &Item<'_>, sink: &mut Sink<'_>) {
-    if item.node.at("form") == "line" {
-        let Some((from, to)) = item.bounds else {
-            return;
-        };
-        let prefix = sink.source.get(..from).unwrap_or("");
-        let line_start = prefix.rfind('\n').map_or(0, |at| at + 1);
-        let before = prefix.get(line_start..).unwrap_or("");
-        let rest = sink.source.get(from..).unwrap_or("");
-        let rest = rest
-            .get(..rest.find('\n').unwrap_or(rest.len()))
-            .unwrap_or("");
-        // C2-I-077: report only when a comment takes a real label's closer.
-        if reference_label_open_before_comment(before)
-            && rest
-                .match_indices(']')
-                .any(|(at, _)| !escaped(rest.as_bytes(), at))
-        {
-            sink.emit_range("comment-in-reference-label", from, to, item.path(), &[], 0);
-        }
+    if item.node.at("form") == "line"
+        && let Some((from, to)) = item.bounds
+        && sink.labels.contains(&from)
+    {
+        sink.emit_range("comment-in-reference-label", from, to, item.path(), &[], 0);
     }
-}
-
-/// C2-I-010, C2-I-072, C2-I-074, C2-I-087, C2-I-089: check bracket syntax, not just
-/// neighboring bytes. In an inline footnote, `[^` is an ordinary bracket.
-fn reference_label_open_before_comment(before: &str) -> bool {
-    let bytes = before.as_bytes();
-    let mut stack: Vec<(bool, bool)> = Vec::new(); // (inline footnote, label candidate)
-    let mut note_depth = 0usize;
-    let mut last_closer = None;
-    for (at, &byte) in bytes.iter().enumerate() {
-        if (byte != b'[' && byte != b']') || escaped(bytes, at) {
-            continue;
-        }
-        // C2-I-076: a label takes its source whole up to its next closer.
-        // Brackets inside it do not start another bracket pair.
-        if stack.last().is_some_and(|(_, candidate)| *candidate) && byte == b'[' {
-            continue;
-        }
-        if byte == b']' {
-            if let Some((note, candidate)) = stack.pop() {
-                note_depth -= usize::from(note);
-                last_closer = (!note && !candidate).then_some(at);
-            }
-            continue;
-        }
-        let in_note = note_depth != 0;
-        let note = starts_inline_note(bytes, at, in_note);
-        stack.push((
-            note,
-            starts_reference_label(bytes, at, in_note, note, last_closer),
-        ));
-        note_depth += usize::from(note);
-    }
-    stack.last().is_some_and(|(_, candidate)| *candidate)
-}
-
-fn starts_inline_note(bytes: &[u8], at: usize, in_note: bool) -> bool {
-    !in_note && follows_unescaped(bytes, at, b'^')
-}
-
-fn starts_reference_label(
-    bytes: &[u8],
-    at: usize,
-    in_note: bool,
-    note: bool,
-    last_closer: Option<usize>,
-) -> bool {
-    !note
-        // C2-I-078: a label does not start with `@`.
-        && ((at > 0 && last_closer == Some(at - 1) && bytes.get(at + 1) != Some(&b'@'))
-            || (!in_note && bytes.get(at + 1) == Some(&b'^') && !opens_image(bytes, at)))
-}
-
-/// C2-I-074: the caret in `![^` is image content, not a footnote opener.
-fn opens_image(bytes: &[u8], at: usize) -> bool {
-    follows_unescaped(bytes, at, b'!')
-}
-
-fn follows_unescaped(bytes: &[u8], at: usize, mark: u8) -> bool {
-    at.checked_sub(1)
-        .is_some_and(|prev| bytes.get(prev) == Some(&mark) && !escaped(bytes, prev))
 }
 
 fn escaped(text: &[u8], at: usize) -> bool {

@@ -379,6 +379,7 @@ impl JoinIndex {
             lifted_attrs: false,
             footnote_key: None,
             form_block: false,
+            form_line: false,
             image_line: false,
             holder: Some(parent),
             index: at,

@@ -1,6 +1,6 @@
 //! A wrapper without source delimiters exposes its content to a surrounding pair.
 
-use carve::api::{Carve, Error, TreeReadOptions, WriteOptions, decode_tree};
+use carve::api::{Carve, Error, RenderOptions, TreeReadOptions, WriteOptions, decode_tree};
 use text_language::check_language;
 
 #[path = "support/text_language.rs"]
@@ -253,5 +253,86 @@ fn a_pair_before_an_extension_sees_the_selected_spelling() -> Result<(), Error> 
             assert_eq!(entry.path.as_deref(), Some(*path));
         }
     }
+    Ok(())
+}
+
+fn written(nodes: &str) -> Result<String, Error> {
+    let source = format!(
+        r#"{{"type":"document","astVersion":"3.0","children":[{{"type":"paragraph","children":[{nodes}]}}],
+        "extensions":[{{"name":"ex.e","version":"1","required":false,"slots":[]}}]}}"#
+    );
+    let tree = decode_tree(&source, &TreeReadOptions::default())?;
+    Ok(Carve::new()
+        .write_with_diagnostics(&tree, &WriteOptions::default())?
+        .source)
+}
+
+#[test]
+fn a_mark_in_a_ruby_pair_or_a_fallback_needs_braces() -> Result<(), Error> {
+    let ruby = |base: &str, annotation: &str| {
+        format!(
+            r#"{{"type":"ruby","pairs":[{{"type":"ruby_pair","base":[{{"type":"text","value":"{base}"}}],"annotation":[{{"type":"text","value":"{annotation}"}}]}}]}}"#
+        )
+    };
+    let fallback = |value: &str, lang: &str| {
+        format!(
+            r#"{{"type":"inline_extension","name":"ex.e","version":"1","children":[],"fallback":[{{"type":"text","value":"{value}"}}]{lang}}}"#
+        )
+    };
+    let french = r#","lang":"fr""#;
+    for (content, expected) in [
+        (ruby("x*", "y"), "{*x*(y)*}\n"),
+        (ruby("x", "y* z"), "{*x(y* z)*}\n"),
+        (ruby("x*.y", "z"), "{*x*.y(z)*}\n"),
+        (ruby("(*a", "z"), "{*(*a(z)*}\n"),
+        (fallback("x*", french), "{*x*{:fr}*}\n"),
+        (fallback("x* y", french), "{*x* y{:fr}*}\n"),
+        (fallback("x*(y)", ""), "{*x*(y)*}\n"),
+        // C2-I-053: a mark between words keeps the bare pair from forming.
+        (ruby("a*b", "y"), "{*a*b(y)*}\n"),
+        // A run neither opens nor closes a pair, and a brace behind one would close the outer pair early.
+        (ruby("x** y**} z", "t"), "*x** y**} z(t)*\n"),
+        (ruby("x**.", "y"), "*x**.(y)*\n"),
+        // The mark of another pair.
+        (ruby("x/", "y"), "*x/(y)*\n"),
+    ] {
+        let strong = format!(r#"{{"type":"strong","children":[{content}]}}"#);
+        assert_eq!(written(&strong)?, expected, "{strong}");
+        let html = Carve::new().render(expected, &RenderOptions::default())?;
+        let html = html.trim_end();
+        assert!(
+            html.starts_with("<p><strong>") && html.ends_with("</strong></p>"),
+            "{html}"
+        );
+    }
+    let emphasis = format!(r#"{{"type":"emphasis","children":[{}]}}"#, ruby("x/", "y"));
+    assert_eq!(written(&emphasis)?, "{/x/(y)/}\n");
+    // A raw citation behind which the pair goes on (carve#8416).
+    let citation = r#"{"type":"strong","children":[{"type":"text","value":"x"},{"type":"citation_group","raw":"b* c","children":[]}]}"#;
+    assert_eq!(written(citation)?, "{*xb* c*}\n");
+    let escaped = r#"{"type":"strong","children":[{"type":"citation_group","raw":"x\\* y**} z","children":[]}]}"#;
+    assert_eq!(written(escaped)?, "*x\\* y**} z*\n");
+    // A brace behind a mark would close the braced pair early, also in the next node, so the pair stays bare.
+    for (first, second, expected) in [
+        ("x*", "*} z", "*x**} z*\n"),
+        ("x*", "} z", "*x*} z*\n"),
+        ("x `a*b` y", "**} z", "*x `a*b` y**} z*\n"),
+        ("a*\u{301}b", "**} z", "*a*\u{301}b**} z*\n"),
+        // An escaped mark closes nothing.
+        ("x* y ", r"\\*} z", "{*x* y \\*} z*}\n"),
+    ] {
+        let raw = |raw: &str| format!(r#"{{"type":"citation_group","raw":"{raw}","children":[]}}"#);
+        let strong = format!(
+            r#"{{"type":"strong","children":[{},{}]}}"#,
+            raw(first),
+            raw(second)
+        );
+        assert_eq!(written(&strong)?, expected);
+    }
+    let apart = r#"{"type":"strong","children":[{"type":"citation_group","raw":"x*","children":[]},{"type":"text","value":" word "},{"type":"citation_group","raw":"} z","children":[]}]}"#;
+    assert_eq!(written(apart)?, "{*x* word } z*}\n");
+    // An empty emphasis writes nothing, so the mark and the brace are adjacent.
+    let empty = r#"{"type":"strong","children":[{"type":"citation_group","raw":"x*","children":[]},{"type":"citation_group","raw":"*","children":[]},{"type":"emphasis","children":[]},{"type":"citation_group","raw":"} z","children":[]}]}"#;
+    assert_eq!(written(empty)?, "*x**} z*\n");
     Ok(())
 }

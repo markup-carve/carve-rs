@@ -44,6 +44,7 @@ mod compare;
 mod entry;
 mod grammar;
 mod groups;
+mod hidden_losses;
 mod json_facts;
 mod located;
 mod repair;

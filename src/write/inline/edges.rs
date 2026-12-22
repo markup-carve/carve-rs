@@ -30,7 +30,7 @@ fn bare_suffix(node: V<'_>) -> bool {
     kind(node) != NodeKind::CitationGroup && text_suffix(node)
 }
 
-fn empty_wrapper(node: V<'_>) -> bool {
+pub(super) fn empty_wrapper(node: V<'_>) -> bool {
     if kind(node) == NodeKind::Ruby {
         return crate::write::node::list(node, "pairs").is_none_or(Arr::is_empty);
     }
@@ -66,6 +66,17 @@ pub(super) fn inline_source(w: &mut Writer<'_>, node: V<'_>) -> Option<String> {
     accepted.then_some(form)
 }
 
+/// C2-X-023: the content of an extension that no source form spells.
+pub(super) fn written_fallback<'a>(w: &mut Writer<'_>, node: V<'a>) -> Option<Arr<'a>> {
+    (s(node, "name").is_some_and(|name| name.contains('.')) && inline_source(w, node).is_none())
+        .then(|| crate::write::node::list(node, "fallback").unwrap_or_else(|| children(node)))
+}
+
+/// The raw spelling of a citation group that forms no bracket pair of its own.
+pub(super) fn raw_text(node: V<'_>) -> Option<&str> {
+    s(node, "raw").filter(|raw| !raw.starts_with('['))
+}
+
 struct InlineEdges<'a, 't> {
     writer: &'a mut Writer<'t>,
 }
@@ -79,12 +90,7 @@ impl InlineEdges<'_, '_> {
             NodeKind::Ruby => crate::write::node::list(node, "pairs")
                 .and_then(Arr::first)
                 .and_then(|pair| crate::write::node::list(pair, "base")),
-            NodeKind::InlineExtension
-                if s(node, "name").is_some_and(|name| name.contains('.'))
-                    && inline_source(self.writer, node).is_none() =>
-            {
-                Some(crate::write::node::list(node, "fallback").unwrap_or_else(|| children(node)))
-            }
+            NodeKind::InlineExtension => written_fallback(self.writer, node),
             _ => None,
         }
     }

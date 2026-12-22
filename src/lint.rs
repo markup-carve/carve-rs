@@ -26,6 +26,7 @@ mod lines;
 mod nodes;
 mod pairs;
 mod plus;
+mod reference_label;
 mod semantic_names;
 mod typed_extensions;
 // The command line (fs feature) and the conformance tests call it.
@@ -325,7 +326,8 @@ fn lint_core<'a>(
             .iter()
             .filter_map(|range| range.footnote_key)
             .collect();
-        nodes::scan(source, opts, items, &references, &mut out);
+        let labels = reference_label::comments_in_labels(source, &positions, &values);
+        nodes::scan(source, opts, items, &references, &labels, &mut out);
     }
     if let Some(tree) = tree
         && (source.contains("{$")
@@ -499,6 +501,7 @@ struct Range<'a> {
     footnote_key: Option<&'a str>,
     /// A comment written as a block.
     form_block: bool,
+    form_line: bool,
     /// A title wrapper borrows its inline span but occupies no physical line.
     synthetic: bool,
     /// A paragraph whose only child is an image.
