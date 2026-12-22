@@ -549,29 +549,35 @@ impl<'a> Parser<'a> {
         if !shapes::comment_only(walk.cur.after_blanks().rest()) {
             return false;
         }
+        let Some((keep, quote)) = self.comment_keeps(walk) else {
+            return false;
+        };
+        self.close_to(keep);
+        // C2-B-147: the comment separates no caption from the quote it closed.
+        if !quote {
+            self.closed = None;
+        }
+        self.comment_only(walk, e)
+    }
+
+    /// How many containers stay open below a comment-only line that ends an
+    /// opaque body, and whether the outermost one it closes is a quote.
+    fn comment_keeps(&self, walk: &Walk<'_>) -> Option<(usize, bool)> {
         let is_body_container = |c: &Container| {
             matches!(
                 c.kind,
                 Kind::Item { .. } | Kind::Desc { .. } | Kind::Footnote { .. } | Kind::Quote
             )
         };
-        let Some(index) = (walk.matched..self.stack.len())
+        let index = (walk.matched..self.stack.len())
             .rev()
-            .find(|&i| i == walk.matched || self.stack.get(i).is_some_and(is_body_container))
-        else {
-            return false;
-        };
+            .find(|&i| i == walk.matched || self.stack.get(i).is_some_and(is_body_container))?;
         let keep = match self.stack.get(index.saturating_sub(1)).map(|c| &c.kind) {
             Some(Kind::List { .. } | Kind::DescList { .. }) => index.saturating_sub(1),
             _ => index,
         };
-        // C2-B-137, C2-B-147: the comment separates no caption from the quote it closed.
         let quote = matches!(self.stack.get(index).map(|c| &c.kind), Some(Kind::Quote));
-        self.close_to(keep);
-        if !quote {
-            self.closed = None;
-        }
-        self.comment_only(walk, e)
+        Some((keep, quote))
     }
 
     fn region_marker(&mut self, walk: &Walk<'a>) -> bool {

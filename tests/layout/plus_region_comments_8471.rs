@@ -83,3 +83,25 @@ fn three_held_blank_lines_end_the_target_list() {
         assert!(out.ends_with("</ul>") && out.contains('y'), "{out}");
     }
 }
+
+/// C2-B-250: the `plus-attach` fix leaves a comment that closes the target outside its range.
+#[test]
+fn the_fix_ends_before_a_comment_that_closes_the_target() {
+    let fixed = |source: &str| {
+        let form = carve::block::scan(&carve::source::Source::new(source)).plus;
+        form.into_iter().next().map(|form| form.outcome)
+    };
+    for (source, plain) in [
+        ("- +\n1. %%%\n%% c\n%% d\n2. y\n", "- 1. %%%"),
+        ("- +\n:: x\n: ```\n%% c\n:: y\n", "- :: x\n  : ```"),
+        ("- +\n> ```\n%% c\nz\n", "- > ```\n  %% c"),
+        ("- +\n1. - ```\n%% c\nz\n", "- 1. - ```\n  %% c"),
+    ] {
+        match fixed(source) {
+            Some(carve::block::plus::Outcome::Attached { text, .. }) => {
+                assert_eq!(text.trim_end(), plain, "{source}");
+            }
+            other => panic!("{source}: {other:?}"),
+        }
+    }
+}

@@ -451,11 +451,21 @@ impl<'a> Parser<'a> {
                 || matches!(open, Some(Leaf::Table { .. }))
                 || matches!(open, Some(Leaf::Para { .. })) && self.interrupts(w);
         }
-        // C2-B-137: a comment closes no open leaf and no container of the target.
         let open = self.leaf.is_some() || self.stack.len() > h + 1;
         (open || captionable)
             && shapes::comment_only(k.rest())
             && !crate::include::is_carve_region_marker(k.rest())
+            && !self.comment_closes_target(h, w)
+    }
+
+    /// C2-B-250: a comment line that ends an opaque body closes the target with
+    /// it, except a quote, which may still take a caption (C2-B-249).
+    fn comment_closes_target(&self, h: usize, w: &Walk<'_>) -> bool {
+        self.opaque_open()
+            && !self.stanza_takes(w)
+            && self
+                .comment_keeps(w)
+                .is_some_and(|(keep, quote)| keep <= h + 1 && !quote)
     }
 
     /// C2-B-249: a line whose prefixed reading places it in the target.
