@@ -1,11 +1,13 @@
 //! C2-X-085: writes the checked output of an extension renderer with no
 //! whitespace of its own, under the core attribute filters.
 
-use super::{CarrierLoss, DestinationLoss, Renderer, TreeParts, attrs, esc, url};
+use super::{DestinationLoss, Renderer, TreeParts, attrs, esc, url};
+use crate::api::extension::Returned;
+use crate::api::{AttributeValue, Content, Element, Output};
 use crate::ast::Node;
-use crate::api::{AttributeValue, Element, Output};
 use crate::options::UrlPolicy;
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 /// A host's extension renderers (C2-X-033, C2-X-052), asked before the
 /// fallback of a qualified extension node is written.
@@ -78,7 +80,10 @@ pub(super) struct EnclosingNotes<'a> {
 
 impl<'a> EnclosingNotes<'a> {
     pub(super) fn new(hook: &'a dyn ExtensionHook, notes: SharedNotes) -> Self {
-        Self { hook, previous: hook.replace_enclosing_notes(Some(notes)) }
+        Self {
+            hook,
+            previous: hook.replace_enclosing_notes(Some(notes)),
+        }
     }
 }
 
@@ -109,11 +114,11 @@ pub(super) struct Sink<'h> {
     /// The attribute values a URL test blanked (`destination-denied`).
     pub denied: Vec<String>,
     /// The core renders of content nodes, with their losses.
-    pub nested: Vec<super::TreeParts>,
+    pub nested: Vec<(&'h Content, TreeParts)>,
 }
 
-impl Sink<'_> {
-    pub(super) fn write(&mut self, output: &Output, out: &mut String) {
+impl<'h> Sink<'h> {
+    pub(super) fn write(&mut self, output: &'h Output, out: &mut String) {
         match output {
             Output::Text(text) => esc::text(text, out),
             Output::Raw(html) if self.raw_as_text => esc::text(html, out),
@@ -126,13 +131,13 @@ impl Sink<'_> {
             Output::Content(content) => {
                 let mut parts = self.hook.content(content);
                 out.push_str(&std::mem::take(&mut parts.html));
-                self.nested.push(parts);
+                self.nested.push((content, parts));
             }
             Output::Element(element) => self.element(element, out),
         }
     }
 
-    fn element(&mut self, element: &Element, out: &mut String) {
+    fn element(&mut self, element: &'h Element, out: &mut String) {
         let name = element.name.as_str();
         out.push('<');
         out.push_str(name);
@@ -203,6 +208,13 @@ impl Sink<'_> {
     }
 }
 
+impl TreeParts {
+    /// The site that stands for entry `at` of `returned`; no node has such an address.
+    pub(crate) const fn returned_site(at: usize) -> usize {
+        usize::MAX - 1 - at
+    }
+}
+
 impl Renderer<'_, '_> {
     /// C2-X-085: the HTML of a renderer's checked output; a URL value the
     /// policy blanks is a `destination-denied` loss on `n`.
@@ -220,8 +232,15 @@ impl Renderer<'_, '_> {
         };
         let mut html = String::new();
         sink.write(&hooked.output, &mut html);
-        for parts in sink.nested {
-            self.nested_losses(parts);
+        let arena = crate::Arena::new();
+        let mut returned = None;
+        for (content, parts) in sink.nested {
+            if !parts.losses.is_empty() {
+                let copy = || &*arena.nodes_from(&[self.origin().node(n)]);
+                let returned = returned.get_or_insert_with(|| Returned::new(copy()));
+                let nodes = &*arena.nodes_from(&content.nodes);
+                self.nested_losses(n, returned.paths(content, nodes, &parts.paths), parts);
+            }
         }
         for value in sink.denied {
             self.losses.push("destination-denied");
@@ -237,29 +256,42 @@ impl Renderer<'_, '_> {
         html
     }
 
-    /// The losses of a content node a renderer returned, which the core
-    /// rendered apart; their sites lie outside this tree, so they carry no path.
-    fn nested_losses(&mut self, mut parts: TreeParts) {
+    /// The losses of a content node a renderer returned, which the core rendered apart: `paths`
+    /// holds the place of each site below `n`, and a site without one gives no path.
+    fn nested_losses(
+        &mut self,
+        n: &Node<'_>,
+        mut paths: HashMap<usize, String>,
+        mut parts: TreeParts,
+    ) {
+        let returned = &mut self.returned_losses;
+        let mut sites = HashMap::new();
+        let mut place = |site: usize| {
+            *sites.entry(site).or_insert_with(|| {
+                returned.push((crate::resolve::order::addr(n), paths.remove(&site)?));
+                Some(TreeParts::returned_site(returned.len() - 1))
+            })
+        };
+        for (site, _) in &mut parts.extension_nodes {
+            *site = place(*site).unwrap_or(usize::MAX);
+        }
+        for loss in &mut parts.profiles {
+            loss.site = place(loss.site).unwrap_or(usize::MAX);
+        }
+        for loss in &mut parts.destinations {
+            loss.site = loss
+                .site
+                .take()
+                .and_then(|(site, field)| Some((place(site)?, field)));
+        }
+        for loss in &mut parts.carriers {
+            loss.site = loss.site.and_then(&mut place);
+        }
         self.losses.append(&mut parts.losses);
-        self.extension_loss_nodes.extend(
-            parts
-                .extension_nodes
-                .into_iter()
-                .map(|(_, name)| (usize::MAX, name)),
-        );
-        self.destination_losses
-            .extend(parts.destinations.into_iter().map(|loss| DestinationLoss {
-                site: None,
-                path: None,
-                ..loss
-            }));
+        self.extension_loss_nodes.append(&mut parts.extension_nodes);
+        self.destination_losses.append(&mut parts.destinations);
         self.profile_losses.append(&mut parts.profiles);
         self.raw_losses.append(&mut parts.raws);
-        self.carrier_losses
-            .extend(parts.carriers.into_iter().map(|loss| CarrierLoss {
-                site: None,
-                path: None,
-                ..loss
-            }));
+        self.carrier_losses.append(&mut parts.carriers);
     }
 }

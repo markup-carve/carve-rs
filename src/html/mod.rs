@@ -83,6 +83,10 @@ pub(crate) struct TreeParts {
     pub raws: Vec<RawLoss>,
     pub carriers: Vec<CarrierLoss>,
     pub spellings: Vec<(usize, SpellingLoss)>,
+    /// The losses of returned content: the extension node of each and its path below that node.
+    pub returned: Vec<(usize, String)>,
+    /// The path of each loss site, for returned content, whose tree is dropped.
+    pub paths: HashMap<usize, String>,
 }
 
 pub(crate) fn render_tree_parts<'a>(
@@ -135,6 +139,8 @@ pub(crate) fn render_body_parts<'a>(
         raws: r.raw_losses,
         carriers: r.carrier_losses,
         spellings: r.spelling_losses,
+        returned: r.returned_losses,
+        paths: HashMap::new(),
     }
 }
 
@@ -358,6 +364,7 @@ pub(crate) struct Renderer<'r, 'a> {
     raw_losses: Vec<RawLoss>,
     carrier_losses: Vec<CarrierLoss>,
     spelling_losses: Vec<(usize, SpellingLoss)>,
+    returned_losses: Vec<(usize, String)>,
     profile_losses: Vec<ProfileLoss>,
     shift_loss: Option<(Option<crate::ast::Pos>, Option<String>)>,
     /// Comments of comment-only lines and the break each takes (C2-H-069).
@@ -558,6 +565,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             raw_losses: Vec::new(),
             carrier_losses: Vec::new(),
             spelling_losses: Vec::new(),
+            returned_losses: Vec::new(),
             profile_losses: Vec::new(),
             shift_loss: None,
             hidden: AddrSet::default(),

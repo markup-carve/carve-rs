@@ -61,10 +61,12 @@ mod harness;
 mod hook;
 mod output;
 mod render_context;
+mod returned;
 pub(crate) use harness::{InsertTransform, SetLevelTransform, SetValueTransform};
 pub(crate) use output::is_void as is_void_element;
 pub use output::{Attribute, AttributeValue, Content, Element, MAX_OUTPUT_DEPTH, Output};
 pub use render_context::{RenderContext, RenderNodes};
+pub(crate) use returned::Returned;
 
 /// A host renderer of extension nodes (C2-X-033, C2-X-034).
 pub trait Renderer: Send + Sync {
@@ -663,7 +665,7 @@ impl<'a> Host<'a> {
         // C2-X-033: the callback received a resolved child list. Resolving
         // that list as a document changes file visibility and note numbers.
         let files = crate::include::content_files(&mut doc, self.opts, &arena);
-        crate::html::render_body_parts(
+        let mut parts = crate::html::render_body_parts(
             &doc,
             &arena,
             self.opts,
@@ -672,7 +674,11 @@ impl<'a> Host<'a> {
             None,
             depth,
             None,
-        )
+        );
+        if !parts.losses.is_empty() {
+            parts.paths = crate::tree_paths::render_paths(doc.children, &parts, files.as_ref());
+        }
+        parts
     }
 }
 
