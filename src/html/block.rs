@@ -472,7 +472,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let Node::BlockQuote(q) = n else { return };
         let el = self.el(q.attrs, q.lang, n);
         let open = format!("<blockquote{}>", el.write(self.filter()));
-        self.report_suppressed(children);
         let mut vis = self.shown(children);
         // C2-H-054: a raw block of another format writes nothing, so it is no visible child.
         vis.retain(|c| !self.dropped_raw(c));
@@ -480,7 +479,12 @@ impl<'r, 'a> Renderer<'r, 'a> {
             // Dropped raw blocks still report `raw-format-dropped`, in source order.
             let at = children.iter().position(|c| std::ptr::eq(c, *only));
             let (head, tail) = children.split_at(at.unwrap_or(children.len()));
-            let saved = (self.losses.len(), self.raw_losses.len());
+            let saved = (
+                self.losses.len(),
+                self.raw_losses.len(),
+                self.profile_losses.len(),
+            );
+            self.report_suppressed(children);
             self.drop_raws(head, depth);
             if let Some(line) = self.compact_quote(&open, only) {
                 self.drop_raws(tail, depth);
@@ -489,6 +493,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             }
             self.losses.truncate(saved.0);
             self.raw_losses.truncate(saved.1);
+            self.profile_losses.truncate(saved.2);
         }
         self.container(&open, "</blockquote>", Vec::new(), children, depth);
     }
@@ -509,14 +514,14 @@ impl<'r, 'a> Renderer<'r, 'a> {
 
     /// The one-line form of a quote whose only visible child is `only` (C2-H-006).
     fn compact_quote(&mut self, open: &str, only: &'r Node<'a>) -> Option<String> {
+        if crate::resolve::order::caption_of(only).is_some() {
+            return None;
+        }
         // C2-H-165 with C2-H-006: a block a profile degrades is a paragraph.
         if self.degraded(only).is_some_and(|paras| paras.len() == 1) {
             self.profile_loss(only, true);
             let p = self.degraded_written(only).unwrap_or_default().concat();
             return Some(format!("{open}<p>{p}</p></blockquote>"));
-        }
-        if crate::resolve::order::caption_of(only).is_some() {
-            return None;
         }
         match only {
             // A display math paragraph is a paragraph here; a bare image is not.

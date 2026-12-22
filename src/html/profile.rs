@@ -80,6 +80,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
             return;
         }
         for child in children {
+            if matches!(child, Node::Comment(_)) && !self.profile_allows(child, true) {
+                self.profile_loss(child, true);
+            }
             if !visible(child) {
                 continue;
             }
