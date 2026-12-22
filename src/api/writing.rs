@@ -133,7 +133,8 @@ impl Carve {
             let extensions = tree.document().extensions.as_deref();
             extensions.is_some_and(|list| list.iter().any(|e| e.name == name))
         };
-        let wiki = self.standard.wiki || self.matchers.claims_wiki();
+        let wiki = self.standard.wiki || self.matchers.claims_inline("wiki");
+        let cite = self.standard.cite || self.matchers.claims_inline("cite");
         for (enabled, name) in [
             (self.standard.tabs, super::StandardExtension::Tabs),
             (
@@ -141,7 +142,7 @@ impl Carve {
                 super::StandardExtension::Wiki,
             ),
             (
-                self.standard.cite && declared("carve.cite"),
+                cite && declared("carve.cite"),
                 super::StandardExtension::Cite,
             ),
         ] {

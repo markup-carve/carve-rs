@@ -1,7 +1,7 @@
 //! C2-W-117: a text and a non-breaking space lose `attrs`, `lang` and `dir` at the field. C2-X-057: the fallback of a
 //! wiki is one text.
 
-use carve::api::{self, Carve, TreeReadOptions, WriteOptions};
+use carve::api::{self, Carve, ParseOptions, StandardExtension, TreeReadOptions, WriteOptions};
 use serde_json::{Value, json};
 
 type Failure = Box<dyn std::error::Error>;
@@ -164,5 +164,54 @@ fn a_text_that_the_writer_does_not_spell_ends_the_write() -> Result<(), Failure>
     let mut titled = paragraph(json!([{"type": "text", "value": "a"}]));
     titled["metadata"] = json!({"title": text});
     assert_eq!(write(&titled, &[])?.0, "a\n");
+    Ok(())
+}
+
+#[test]
+fn a_code_value_behind_a_text_with_a_language_is_repaired() -> Result<(), Failure> {
+    let tree = document(
+        json!([{"type": "list", "marker": {"kind": "bullet", "char": "-"}, "spacing": "tight",
+        "children": [{"type": "list_item", "children": [{"type": "paragraph", "children": [
+            {"type": "text", "value": "a", "lang": "de"}, {"type": "text", "value": "b"}, {"type": "soft_break"},
+            {"type": "text", "value": "1. "}, {"type": "code", "value": "\n1. "}]}]}]}]),
+    );
+    let at = "field-unspellable /children/0/children/0/children/0/children";
+    let losses = vec![format!("{at}/0/lang"), format!("{at}/4/value")];
+    assert_eq!(
+        write(&tree, &[])?,
+        ("- ab\n  1\\. ` 1. `\n".to_string(), losses)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_wiki_with_standard_data_reads_back() -> Result<(), Failure> {
+    let mut tree = wiki(json!([{"type": "text", "value": ""}]));
+    tree["extensions"] = json!([
+        {"name": "carve.source", "version": "1", "required": false, "slots": []},
+        {"name": "carve.wiki", "version": "1", "required": false, "slots": []},
+    ]);
+    tree["children"][0]["children"][1]["data"] = json!({"carve.source": {"format": "html", "locator": {"part": "input"}, "importer": {"name": "x", "version": "1"}}});
+    assert_eq!(
+        write(&tree, &["carve.wiki"])?,
+        ("(:wiki[a|])\n".to_string(), Vec::new())
+    );
+    Ok(())
+}
+
+#[test]
+fn an_unread_fallback_keeps_the_claim_around_it() -> Result<(), Failure> {
+    let mut host = Carve::new();
+    for name in [StandardExtension::Tabs, StandardExtension::Wiki] {
+        host.enable_standard(name, false)?;
+    }
+    let source = "::: tabs\n::: tab \"T\"\n:wiki[a]\n:::\n:::\n";
+    let tree = host.parse(source, &ParseOptions::default())?;
+    let mut tree = serde_json::from_str::<Value>(&api::encode_tree(&tree))?;
+    let tabs = write(&tree, &["carve.tabs"])?;
+    let wiki = "/children/0/slots/tabs/0/slots/body/0/children/0";
+    let text = tree.pointer_mut(&format!("{wiki}/fallback/0"));
+    text.ok_or("no wiki in the tab")?["lang"] = json!("de");
+    assert_eq!(write(&tree, &["carve.tabs"])?, tabs);
     Ok(())
 }

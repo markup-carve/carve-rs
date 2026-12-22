@@ -152,7 +152,8 @@ pub(crate) fn claim_inline(
     failed
 }
 
-fn inline_matcher<'m>(
+/// The one of `matchers` that takes the core node `map`.
+pub(crate) fn inline_matcher<'m>(
     map: &Map<String, Value>,
     matchers: &'m [(&'static str, &'static str)],
 ) -> Option<&'m (&'static str, &'static str)> {

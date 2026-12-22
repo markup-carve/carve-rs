@@ -19,6 +19,16 @@ pub(super) fn holds(node: V<'_>, kind: NodeKind) -> bool {
         && FIELDS.iter().any(|field| node.get(field).is_some())
 }
 
+/// An extension with a source form around a node.
+struct Claim {
+    path: String,
+    /// The claimed caption that the node stands in.
+    caption: Option<String>,
+    /// Without its matcher it is written as its source and its fallback is not read (C2-X-023), which ends the
+    /// effect of a field on the claims around it.
+    enabled: bool,
+}
+
 /// What a tree holds that the writer does not see, by path.
 pub(crate) struct Unhosted {
     texts: HashSet<String>,
@@ -33,25 +43,29 @@ impl Unhosted {
             texts: HashSet::new(),
             unread: HashSet::new(),
         };
-        // The enabled extensions around a node, each with whether the node stands in its claimed caption.
-        let mut claims: Vec<(String, Option<String>)> = Vec::new();
+        let mut claims: Vec<Claim> = Vec::new();
         walk((doc, None), &mut String::new(), &mut |node, path, step| {
-            claims.retain(|(claim, _)| is_below(path, claim));
-            for (_, caption) in &mut claims {
-                if caption.as_ref().is_some_and(|at| !is_below(path, at)) {
-                    *caption = None;
+            claims.retain(|claim| is_below(path, &claim.path));
+            for claim in &mut claims {
+                if claim.caption.as_ref().is_some_and(|at| !is_below(path, at)) {
+                    claim.caption = None;
                 }
-                if step.claimed_caption && caption.is_none() {
-                    *caption = Some(path.to_string());
+                if step.claimed_caption && claim.caption.is_none() {
+                    claim.caption = Some(path.to_string());
                 }
             }
-            if is_enabled(node, extensions) {
-                claims.push((path.to_string(), None));
+            if is_extension(node) && node.get("source").is_some() {
+                claims.push(Claim {
+                    path: path.to_string(),
+                    caption: None,
+                    enabled: is_enabled(node, extensions),
+                });
             }
             if holds(node, kind(node)) {
                 found.texts.insert(path.to_string());
-                let unread = claims.iter().filter(|(_, caption)| caption.is_none());
-                found.unread.extend(unread.map(|(claim, _)| claim.clone()));
+                let outside_caption = claims.iter().rev().filter(|claim| claim.caption.is_none());
+                let unread = outside_caption.take_while(|claim| claim.enabled);
+                found.unread.extend(unread.map(|claim| claim.path.clone()));
             }
             true
         });

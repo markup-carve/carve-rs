@@ -3,7 +3,10 @@
 //! standard extensions a write enables (C2-X-005).
 
 use super::attrs::quoted;
-use super::node::{attrs, caption, children, classes, has, list, s, same_type, trees_equal};
+use super::node::{
+    attrs, caption, children, classes, has, holds_standard_data, list, s, same_type, trees_equal,
+    without_standard_data,
+};
 use super::state::Writer;
 use super::{Definition, SourceScope};
 use crate::api::standard::plain_text;
@@ -191,10 +194,9 @@ pub fn source_core_equivalent(w: &Writer<'_>, expected: V<'_>, actual: Option<V<
 
 /// C2-X-049: with its matcher enabled, the source form of an inline node reads back as the claim of `core`.
 fn is_claimed_again(w: &Writer<'_>, node: V<'_>, core: V<'_>) -> bool {
-    let name = s(node, "name").unwrap_or("");
-    let source = match name {
-        "carve.wiki" => "wiki",
-        "carve.cite" => "cite",
+    let (source, name) = match s(node, "name") {
+        Some("carve.wiki") => ("wiki", "carve.wiki"),
+        Some("carve.cite") => ("cite", "carve.cite"),
         _ => return true,
     };
     if !w.extensions.iter().any(|enabled| enabled == name) || s(core, "name") != Some(source) {
@@ -205,9 +207,16 @@ fn is_claimed_again(w: &Writer<'_>, node: V<'_>, core: V<'_>) -> bool {
         return false;
     }
     let core = core.to_value();
-    core.as_object()
-        .and_then(|core| crate::api::standard::inline_node(core, source, name, &w.scope()))
-        .is_some_and(|claim| trees_equal(node, V::Json(&claim.into())))
+    let claim = core
+        .as_object()
+        .filter(|core| crate::api::standard::inline_matcher(core, &[(source, name)]).is_some())
+        .and_then(|core| crate::api::standard::inline_node(core, source, name, &w.scope()));
+    claim.is_some_and(|claim| {
+        let claim = claim.into();
+        trees_equal(node, V::Json(&claim))
+            || (holds_standard_data(node, w.identity_v1)
+                && trees_equal(&without_standard_data(node, w.identity_v1), V::Json(&claim)))
+    })
 }
 
 fn same_core_node(core: &Value, actual: V<'_>, name: &str) -> bool {

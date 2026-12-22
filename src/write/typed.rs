@@ -6,6 +6,7 @@ use super::{
 };
 use crate::ast::NodeKind;
 use crate::write::node::kind;
+use crate::write::unhosted_fields::Unhosted;
 
 #[path = "owned_normalize.rs"]
 mod owned_normalize;
@@ -28,11 +29,18 @@ impl NormalizedPaths {
         }
         let arena = crate::Arena::new();
         let document = tree.document().in_arena(&arena);
-        let facts = JsonFacts::of_view(V::Doc(&document));
-        if !facts.needs_normalizing() {
+        let mut facts = JsonFacts::of_view(V::Doc(&document));
+        if !facts.unhosted_fields && !facts.needs_normalizing() {
             return Self { state: None };
         }
         let mut normalized = tree.document().clone();
+        if facts.unhosted_fields {
+            Unhosted::of(V::Doc(&document), &[]).strip(&mut normalized);
+            facts = JsonFacts::of_view(V::Doc(&normalized.in_arena(&arena)));
+            if !facts.needs_normalizing() {
+                return Self { state: None };
+            }
+        }
         let (coalesced, _) = owned_normalize::normalize(&mut normalized);
         let trimmed = facts
             .spaced_text
