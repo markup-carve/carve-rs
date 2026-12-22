@@ -335,11 +335,8 @@ pub(crate) fn bare_or_quoted(v: &str) -> String {
 }
 
 fn push_bare_or_quoted(v: &str, out: &mut String) {
-    // Match the model's whitespace trigger: ECMAScript \s includes FEFF but excludes NEL.
-    if !v.chars().any(|c| {
-        (c.is_whitespace() && c != '\u{0085}')
-            || matches!(c, '\u{feff}' | '"' | '\'' | '\\' | '|' | '}')
-    }) {
+    // C2-H-139: whitespace is a space, a tab or a line break, and a lone CR is content (C2-B-010).
+    if !v.contains([' ', '\t', '\n', '"', '\'', '\\', '|', '}']) {
         out.push_str(v);
         return;
     }
