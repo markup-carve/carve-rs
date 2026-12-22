@@ -481,7 +481,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             );
             self.report_unwritten(head, depth);
             if let Some(line) = self.compact_quote(&open, only) {
-                self.report_unwritten(tail, depth);
+                self.report_unwritten(tail.get(1..).unwrap_or_default(), depth);
                 self.line(depth, &line);
                 return;
             }
