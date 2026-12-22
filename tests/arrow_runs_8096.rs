@@ -116,3 +116,12 @@ fn new_arrow_kinds_keep_existing_public_discriminants_stable() {
     assert_eq!(SmartPunctuationKind::EnDash as usize, 18);
     assert_eq!(SmartPunctuationKind::LongRightwardsArrow as usize, 19);
 }
+
+#[test]
+fn a_shaft_of_one_character_leaves_the_comparison_behind_it() {
+    // C2-I-115: `<->` is no run of the table, so the match goes on at its second bracket.
+    let html = carve::api::Carve::new()
+        .render("a <->= b\n", &carve::api::RenderOptions::default())
+        .expect("the source renders");
+    assert_eq!(html.trim_end(), "<p>a &lt;-≥ b</p>");
+}

@@ -348,7 +348,8 @@ fn arrow_run(rest: &str) -> Option<(usize, Option<(&'static str, &'static str)>)
     let end = start + run;
     let right = bytes.get(end) == Some(&b'>');
     let len = end + usize::from(right);
-    if (!left && !right) || len < 3 {
+    // A shaft of one character is no run of the table, so it takes no characters.
+    if (!left && !right) || run < 2 {
         return None;
     }
     let kind = (run <= 3).then_some(()).and_then(|()| {
