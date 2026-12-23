@@ -96,3 +96,17 @@ fn quoted_brackets_behind_a_caret_link_stay_as_they_are() {
         assert!(imported.diagnostics.is_empty(), "{}", imported.source);
     }
 }
+
+/// Brackets that close no pending note keep the source bare: a quoted attribute value in nested formatting, and an
+/// ordinary bracket pair around a later note.
+#[test]
+fn brackets_that_end_no_note_stay_bare() {
+    let source = "^[a\\][^](x)[/{q=\"]\"}/]\n";
+    let formatted = Carve::new()
+        .format(source, &FormatOptions::default())
+        .unwrap();
+    assert_eq!(formatted, source);
+    let html = "<p>^[a] [x ^[b]<a href=\"u\">^</a>]</p>";
+    let imported = api::import_document(html, &ImportOptions::default()).unwrap();
+    assert_eq!(imported.source, "^[a\\] [x ^[b][^](u)]\n");
+}

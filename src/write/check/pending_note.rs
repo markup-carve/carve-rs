@@ -181,6 +181,7 @@ impl<'t> NoteScan<'t> {
                 byte::LBRACKET => {
                     let note = !self.inside
                         && (!self.opaque || self.open.is_empty())
+                        && self.open.last() != Some(&false)
                         && at.checked_sub(1).and_then(|k| b.get(k)) == Some(&byte::CARET);
                     if note && self.kept {
                         self.flush(found);
@@ -212,6 +213,10 @@ impl<'t> NoteScan<'t> {
             return;
         }
         for child in written_inlines(node) {
+            if kind(child) == NodeKind::Text && text(child).contains(ch::LBRACE) {
+                self.reset();
+                return;
+            }
             for b in text(child)
                 .bytes()
                 .filter(|_| kind(child) == NodeKind::Text)
