@@ -37,6 +37,8 @@ mod losses;
 #[path = "stage_b_restart.rs"]
 mod restart;
 use restart::Restart;
+#[path = "stage_b_note_carets.rs"]
+mod note_carets;
 #[path = "stage_b_notes.rs"]
 mod notes;
 #[path = "stage_b_prune.rs"]
@@ -227,8 +229,15 @@ impl<'t> StageB<'_, 't, '_> {
     }
 
     fn run(&mut self) {
+        self.settle();
+        self.bare_note_carets();
+    }
+
+    fn settle(&mut self) {
         let start_losses = self.w.sp.losses.len();
-        self.write();
+        if self.write_first() {
+            return;
+        }
         if table_cert::certifies_plain_rows(self.w, self.group) {
             self.w.group_certificate = GroupCertificate::PlainRows;
             return;
@@ -594,12 +603,12 @@ fn move_case_eight_openers(w: &Writer<'_>, check: &mut Check<'_>, case_eight: bo
 }
 
 fn drop_case_eight_carets(w: &mut Writer<'_>, group: Arr<'_>) {
-    if w.case_eight_links.is_empty() {
+    if w.notes.case_eight.is_empty() {
         return;
     }
     let mut pending: Vec<_> = group.iter().collect();
     while let Some(node) = pending.pop() {
-        if w.case_eight_links.contains(&id(node))
+        if w.notes.case_eight.contains(&id(node))
             && kind(node) == NodeKind::Link
             && let Some(first) = children(node)
                 .first()

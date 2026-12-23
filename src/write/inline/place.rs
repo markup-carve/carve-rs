@@ -244,8 +244,8 @@ pub(super) fn settle_caret_in_note<'t>(w: &mut Writer<'t>, node: N<'t>, before: 
     };
     let opener = text(before).len() - grammar::INLINE_NOTE.len();
     if w.escapes_of(before).iter().any(|&at| at >= opener) {
-        w.case_eight_links.remove(&id(node));
+        w.notes.case_eight.remove(&id(node));
     } else {
-        w.case_eight_links.insert(id(node));
+        w.notes.case_eight.insert(id(node));
     }
 }

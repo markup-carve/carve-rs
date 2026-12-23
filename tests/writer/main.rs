@@ -111,6 +111,7 @@ mod writer_per_node_loss_7342;
 mod writer_plus_form_pending_note_6146;
 mod writer_quoted_footnote_6426;
 mod writer_quoted_footnote_6427;
+mod writer_rare_shapes_php_7729;
 mod writer_reference_href_7218;
 mod writer_reference_rounds_6802;
 mod writer_repair_budget;

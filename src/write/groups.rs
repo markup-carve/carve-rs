@@ -338,9 +338,11 @@ pub(super) fn group_end(w: &mut Writer<'_>, nodes: Arr<'_>, from: usize) -> usiz
 
 pub(super) fn reset_lines(w: &mut Writer<'_>) {
     // The glue depends on the form of the node before, so the next write decides it again (carve#6420).
-    for n in w.glued.drain() {
-        if w.forms.get(&n) == Some(&1) {
-            w.forms.remove(&n);
+    if !w.glued.is_empty() {
+        for n in w.glued.drain() {
+            if w.forms.get(&n) == Some(&1) {
+                w.forms.remove(&n);
+            }
         }
     }
     w.lines.clear();
