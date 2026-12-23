@@ -131,9 +131,8 @@ struct Scanner<'r, 'e, 'a> {
     caption_done: bool,
     images: &'r AltImages,
     alts: AltRead,
-    /// The open images that keep a `%%`, and those that keep one in a label.
+    /// The open images that keep a `%%`.
     keeping: usize,
-    keeping_labels: usize,
     notes: &'r Notes,
     /// Caret pairs read so far that opened.
     carets: usize,
@@ -208,7 +207,6 @@ pub(super) fn scan_pass<'a>(
         images,
         alts: AltRead::default(),
         keeping: 0,
-        keeping_labels: 0,
         notes,
         carets: 0,
         demoting_open: 0,
@@ -907,7 +905,7 @@ impl<'a> Scanner<'_, '_, 'a> {
         };
         if let Label::Unclosed(comment) = l {
             self.cut_label = at..comment;
-            if self.keeping_labels > 0 {
+            if self.keeping > 0 {
                 l = atoms::label(self.t, at, false);
                 if matches!(l, Label::Ok(..)) {
                     self.alts.kept.push(Kept { at: comment, in_label: true });
@@ -971,7 +969,6 @@ impl<'a> Scanner<'_, '_, 'a> {
         if matches!(kind, BKind::Image { .. }) {
             self.alts.openers.push(v1);
             self.keeping += usize::from(self.images.keeps(v1));
-            self.keeping_labels += usize::from(self.images.keeps_in_label(v1));
         }
         let demotes = kind == BKind::Footnote && self.notes.demotes(v0);
         if kind == BKind::Footnote {
@@ -1014,7 +1011,6 @@ impl<'a> Scanner<'_, '_, 'a> {
         }
         if matches!(top.kind, BKind::Image { .. }) {
             self.keeping -= usize::from(self.images.keeps(top.inner));
-            self.keeping_labels -= usize::from(self.images.keeps_in_label(top.inner));
         }
         self.demoting_open -= usize::from(top.demotes);
         self.probes_open -= usize::from(top.probes.is_some());

@@ -129,3 +129,37 @@ fn an_image_hidden_until_the_last_exact_read_keeps_its_labels() {
         "{shown}"
     );
 }
+
+#[test]
+fn an_image_behind_more_comments_than_reads_is_kept() {
+    let comments = "x ![ %% see [d]\n".repeat(48);
+    for (tail, image) in [
+        ("y ![a \\] %% b](u)", "<img src=\"u\" alt=\"a ] %% b\">"),
+        ("y ![a `]` %% b](u)", "<img src=\"u\" alt=\"a `]` %% b\">"),
+        (
+            "y ![a %% b]\n\n[a %% b]: u",
+            "<img src=\"u\" alt=\"a %% b\">",
+        ),
+    ] {
+        let shown = html(&format!("{comments}{tail}"));
+        assert!(shown.ends_with(&format!("\ny {image}</p>")), "{shown}");
+    }
+    let links = "x ![ %% [d](u)\n".repeat(48);
+    let shown = html(&format!(
+        "{links}x ![ %% [d](u) {{%\ny ![a [^ %% b] c](u) end %}}"
+    ));
+    assert!(
+        shown.ends_with(&format!("\ny {IMAGE} end %}}</p>")),
+        "{shown}"
+    );
+    // The unclosed code span of the comment in front hides every second opener.
+    let shown = html(&format!(
+        "{}\n{}x ](u)",
+        "word ".repeat(500),
+        "x ![ %% `\n".repeat(11)
+    ));
+    assert!(
+        shown.ends_with("x <img src=\"u\" alt=\" %% `\nx ![ %% `\nx \"></p>"),
+        "{shown}"
+    );
+}

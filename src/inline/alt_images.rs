@@ -11,7 +11,9 @@ use std::ops::Range;
 const FREE_BYTES: usize = 1 << 14;
 const EXACT_READS: usize = 8;
 const NARROW_READS: usize = 8;
-const LATER_READS: usize = 8;
+const BROAD_READS: usize = 8;
+/// How many openers in front of a `](` may be the one it closes.
+const SPARED: usize = 4;
 
 /// How the reads of one content go on while each shows an opener to refuse.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -24,9 +26,8 @@ enum Stage {
     Reveal,
     /// As `Exact`, for the openers that are left.
     Narrow,
-    /// A `%%` cuts every label but those in the settled images, so that no other label hides an
-    /// opener, and each read refuses every opener that formed no image.
-    Later,
+    /// Each read refuses every opener that formed no image.
+    Broad,
     /// Only the settled images keep a `%%`.
     Settled,
     /// Every `%%` is a comment, which ends the reads.
@@ -57,36 +58,18 @@ pub(super) struct AltImages {
     refused: HashSet<usize>,
     /// The images that formed where an exact read was right.
     formed_exactly: HashSet<usize>,
-    /// The images that formed in the last narrow read and in each read since.
+    /// The images that formed in the last read behind the exact ones.
     settled: HashSet<usize>,
-    /// The images that formed in some pass of the first later read, notes settled or not.
-    formed_early: HashSet<usize>,
 }
 
 impl AltImages {
     /// Whether the open image at `start` keeps a `%%`.
     pub(super) fn keeps(&self, start: usize) -> bool {
         match self.stage {
-            Stage::Exact | Stage::Narrow | Stage::Later => !self.refused.contains(&start),
+            Stage::Exact | Stage::Narrow | Stage::Broad => !self.refused.contains(&start),
             Stage::Reveal => self.formed_exactly.contains(&start),
-            Stage::Settled => self.is_settled(start),
+            Stage::Settled => self.settled.contains(&start) || self.formed_exactly.contains(&start),
             Stage::Ended => false,
-        }
-    }
-
-    /// Whether the open image at `start` keeps a `%%` in a label.
-    pub(super) fn keeps_in_label(&self, start: usize) -> bool {
-        self.keeps(start) && (self.stage != Stage::Later || self.is_settled(start))
-    }
-
-    fn is_settled(&self, start: usize) -> bool {
-        self.settled.contains(&start) || self.formed_exactly.contains(&start)
-    }
-
-    /// Notes the images of a pass that is read again for its notes.
-    pub(super) fn earlier_pass(&mut self, read: &AltRead) {
-        if self.stage == Stage::Later && self.reads == 0 {
-            self.formed_early.extend(starts(read));
         }
     }
 
@@ -115,15 +98,13 @@ impl AltImages {
             Stage::Narrow => {
                 self.refuse_all(read, |start| start > right || formed.contains(&start));
                 if self.reads >= NARROW_READS {
-                    self.settled = formed.difference(&self.refused).copied().collect();
-                    self.next(Stage::Later);
+                    self.next(Stage::Broad);
                 }
             }
-            Stage::Later => {
-                self.settled.retain(|start| formed.contains(start));
-                let early = std::mem::take(&mut self.formed_early);
-                self.refuse_all(read, |start| formed.contains(&start) || early.contains(&start));
-                if self.reads >= LATER_READS {
+            Stage::Broad => {
+                self.refuse_all(read, |start| formed.contains(&start));
+                if self.reads >= BROAD_READS {
+                    self.settled = formed.difference(&self.refused).copied().collect();
                     self.next(Stage::Settled);
                 }
             }
@@ -185,26 +166,27 @@ impl AltImages {
     }
 }
 
-/// The openers that a `](` or `][` may close: for each of these the innermost open one before it.
+/// The openers that a `](` or `][` may close, and those whose own bracket closes, which may be a
+/// shortcut reference.
 fn closable(read: &AltRead, text: &str) -> HashSet<usize> {
-    let openers: HashSet<usize> = read.openers.iter().copied().collect();
-    let mut depth = 0usize;
-    // The open ones among them, each with the brackets open around it.
-    let mut open: Vec<(usize, usize)> = Vec::new();
+    let bytes = text.as_bytes();
+    let mut before = 0;
+    let mut open = Vec::new();
     let mut closable = HashSet::new();
     for (at, bracket) in text.match_indices(['[', ']']) {
         if bracket == "[" {
-            if openers.contains(&(at + 1)) {
-                open.push((at + 1, depth));
-            }
-            depth += 1;
+            let image = read.openers.get(before) == Some(&(at + 1));
+            before += usize::from(image);
+            open.push(image.then_some(at + 1));
             continue;
         }
-        if matches!(text.as_bytes().get(at + 1), Some(b'(' | b'[')) {
-            closable.extend(open.last().map(|&(start, _)| start));
+        if matches!(bytes.get(at + 1), Some(b'(' | b'[')) {
+            let openers = read.openers.get(before.saturating_sub(SPARED)..before);
+            closable.extend(openers.into_iter().flatten().copied());
         }
-        depth = depth.saturating_sub(1);
-        open.pop_if(|&mut (_, around)| around == depth);
+        if at == 0 || bytes.get(at - 1) != Some(&b'\\') {
+            closable.extend(open.pop().flatten());
+        }
     }
     closable
 }

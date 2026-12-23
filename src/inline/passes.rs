@@ -60,7 +60,6 @@ impl<'a> Passes<'_, '_, 'a> {
             if !notes.narrow(pass, &self.c.text) {
                 break;
             }
-            self.images.earlier_pass(&read.alts);
             self.bufs.comments = std::mem::take(&mut read.out.comments);
             (read, pass) = self.pass(read.out.toks, &notes);
         }
