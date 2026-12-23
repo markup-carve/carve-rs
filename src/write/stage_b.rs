@@ -2,7 +2,7 @@
 
 use super::check::Check;
 use super::node::{N, children, id, text};
-use super::state::Writer;
+use super::state::{WaitingRescues, Writer};
 use super::{
     GroupCertificate, GroupReads, Round, SavedGroup, blocks, compare_group, escape_kinds,
     group_end, group_source, pairs, reads_as, refuse_repair, reset_lines,
@@ -14,6 +14,7 @@ use crate::write::node::kind;
 use rescues::{RescueSeed, depth_rescue, kind_rescue_now_or_later, quote_rescue};
 use std::collections::{HashMap, HashSet};
 
+pub(super) use late::{LateRescue, late_rescue};
 pub(super) use rescues::{DeferredKindRescue, deferred_kind_rescue};
 pub(super) use signs::{joined_head, spell_joined_signs};
 
@@ -29,6 +30,8 @@ mod capped;
 mod choices;
 #[path = "stage_b_forest.rs"]
 mod forest;
+#[path = "stage_b_late.rs"]
+mod late;
 #[path = "stage_b_losses.rs"]
 mod losses;
 #[path = "stage_b_restart.rs"]
@@ -76,13 +79,13 @@ fn repair_group_stage_b<'t>(
     w.reported_openers.clear();
     w.reported_stars.clear();
     w.kept_trials.clear();
-    w.table_notes.clear();
+    w.beside_note.table_notes.clear();
     w.kind_failed = false;
     w.kind_keys_only = false;
     w.kind_escapes = true;
     w.closer_kinds = false;
     w.report_behind = true;
-    w.deferred_kind_rescue = None;
+    w.waiting = WaitingRescues::default();
     let end = group_end(w, children(doc), from);
     let group = children(doc).slice(from, end).unwrap_or_else(Arr::empty);
     let round = Round {
@@ -268,7 +271,11 @@ impl<'t> StageB<'_, 't, '_> {
         let original = SavedGroup::new(self.w, self.group);
         let original_losses = self.w.sp.losses.len();
         move_case_eight_openers(self.w, &mut bare, case_eight);
-        let choices = self.prepare(&mut bare);
+        let case_eight_row = case_eight && !self.w.candidates_repair_note();
+        if case_eight_row {
+            notes::keep_label_carets(self.group, &mut bare);
+        }
+        let choices = self.prepare(&mut bare, case_eight_row);
         self.bulk_and_fallback(&bare, &choices, original, original_losses);
     }
 
@@ -422,11 +429,7 @@ impl<'t> StageB<'_, 't, '_> {
         if kind_rescue_now_or_later(self.w, at, &mut self.round, bulk, seed) {
             return;
         }
-        if self.pair_rescue(&fallback)
-            || self.settle_pending_note(original)
-            || self.restart_behind_definitions()
-            || self.escape_caret_links()
-        {
+        if self.rescue_now_or_later(original, &fallback.escapes) {
             return;
         }
         report_losses(
@@ -454,7 +457,7 @@ impl<'t> StageB<'_, 't, '_> {
 
     /// Combine a pair opener with the repairs the failed fallback parse
     /// requested, then keep the candidate only when it reads back.
-    fn pair_rescue(&mut self, fallback: &Check<'t>) -> bool {
+    fn pair_rescue(&mut self, requested: &[(N<'t>, usize)]) -> bool {
         // A root paragraph can keep authored quote markers as literal text.
         // Only container blocks need the pair repair after marker rewriting.
         if self.group.len() == 1
@@ -482,7 +485,7 @@ impl<'t> StageB<'_, 't, '_> {
         }
         let saved = SavedGroup::new(self.w, self.group);
         let losses = self.w.sp.losses.len();
-        for (node, at) in asked.iter().chain(&fallback.escapes) {
+        for (node, at) in asked.iter().chain(requested) {
             self.w.add_escape(*node, *at);
         }
         let mut scanned = HashSet::new();
@@ -631,6 +634,13 @@ fn escape_comment_text<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<'t>
 }
 
 fn collapsed_reference_texts(group: Arr<'_>) -> HashSet<usize> {
+    texts_inside(group, |node| {
+        matches!(kind(node), NodeKind::Link | NodeKind::Image) && grammar::content_label(node)
+    })
+}
+
+/// The texts of the group with an ancestor for which `holds` is true.
+fn texts_inside<'t>(group: Arr<'t>, holds: impl Fn(N<'t>) -> bool) -> HashSet<usize> {
     let mut texts = HashSet::new();
     let mut pending: Vec<_> = group.iter().map(|node| (node, false)).collect();
     while let Some((node, inside)) = pending.pop() {
@@ -640,11 +650,9 @@ fn collapsed_reference_texts(group: Arr<'_>) -> HashSet<usize> {
             }
             continue;
         }
-        let label = inside
-            || matches!(kind(node), NodeKind::Link | NodeKind::Image)
-                && grammar::content_label(node);
+        let inside = inside || holds(node);
         super::node::for_each_slot(node, false, &mut |slot, _, _| {
-            pending.extend(slot.iter().map(|child| (child, label)));
+            pending.extend(slot.iter().map(|child| (child, inside)));
         });
     }
     texts
@@ -768,5 +776,10 @@ pub(super) fn may_parse(w: &mut Writer<'_>, group: Arr<'_>, first: bool) -> bool
 /// C2-W-133: whether the work budget still covers a parse of the written group.
 fn fits_budget(w: &Writer<'_>, first: bool) -> bool {
     let charge = usize::from(!first) + w.lines.iter().map(|line| line.len() + 1).sum::<usize>();
-    w.work_chars.saturating_add(charge) <= w.work_limit.min(w.work_cap)
+    budget_covers(w, charge)
+}
+
+/// C2-W-133: whether the work budget still covers parses of `chars` characters.
+pub(super) fn budget_covers(w: &Writer<'_>, chars: usize) -> bool {
+    w.work_chars.saturating_add(chars) <= w.work_limit.min(w.work_cap)
 }

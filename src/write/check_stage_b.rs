@@ -154,6 +154,9 @@ impl<'t> Repair<'_, 't> {
             .checked_sub(1)
             .and_then(|at| text_at(self.nodes, at))
             .is_some_and(|before| text(before).ends_with(ch::LBRACE));
+        if glued && self.note_beside_text_note() {
+            return self.last_brace_on_line();
+        }
         let across = kind(self.node) != NodeKind::Text && parsed.text_or_breaks();
         // Past another node, a brace this round already escaped reads on into this one too: one overlapping
         // stretch, which needs no row of its own across line breaks either (carve-js#6468).
@@ -163,6 +166,19 @@ impl<'t> Repair<'_, 't> {
             } else {
                 self.escaped_brace_past_node()
             })
+    }
+
+    /// The node is a note whose neighbor text holds a `^[` too. A `{` right before the note takes its caret, so row one
+    /// decides before a later row asks for the bracket of that text.
+    fn note_beside_text_note(&self) -> bool {
+        let before = self
+            .index
+            .checked_sub(1)
+            .and_then(|at| text_at(self.nodes, at));
+        kind(self.node) == NodeKind::InlineFootnote
+            && (before.is_some_and(|before| text(before).contains(grammar::INLINE_NOTE))
+                || text_at(self.nodes, self.index + 1)
+                    .is_some_and(|next| text(next).starts_with(grammar::INLINE_NOTE)))
     }
 
     /// The nearest brace before the node on its line stands past another node and this round escaped it.
@@ -195,6 +211,9 @@ impl<'t> Repair<'_, 't> {
             return is_escaped(self.w, self.check, node, brace);
         }
         let placed = escape_at(self.w, self.check, node, brace);
+        // This row asks for the brace, whatever trial of another node placed it first.
+        self.check.rowless_trials.remove(&(id(node), brace));
+        self.check.bare_rows.insert((id(node), brace));
         let starts_line = at
             .checked_sub(1)
             .is_none_or(|k| is_break(self.nodes.get(k).copied()));

@@ -106,14 +106,18 @@ pub(super) fn take_authored_blocks<'t>(
             .collect();
     let mut failing = authored_leaves(group, Some(&lost));
     failing.retain(|n| !titles.owners.contains(&id(*n)));
-    if failing.is_empty() {
-        return;
-    }
     let failing_ids: HashSet<usize> = failing.iter().map(|&n| id(n)).collect();
     let rest: Vec<N<'t>> = authored_leaves(group, None)
         .into_iter()
         .filter(|&n| !failing_ids.contains(&id(n)) && !titles.owners.contains(&id(n)))
         .collect();
+    // The rounds can report a loss of the bare parse in one block where the last parse misses another one.
+    if failing.is_empty()
+        && (rest.is_empty()
+            || titles.read(w, group, group_source(w, first), cache) != Readback::Other)
+    {
+        return;
+    }
     let lines = w.lines.clone();
     let losses = w.sp.losses.len();
     let mut tested = None;
@@ -222,13 +226,15 @@ fn lazy_lines(w: &Writer<'_>, leaf: N<'_>) -> Option<Vec<(usize, String)>> {
         .enumerate()
         .skip(1)
         .filter_map(|(at, (raw, line))| {
-            let raw = raw.trim_end_matches([' ', '\t']);
-            let written = w.lines.get(start + at)?;
+            // The blanks behind a line comment without text stay in `line`.
+            let raw = without_trailing_blanks(raw);
+            let line = without_trailing_blanks(line);
+            let written = without_trailing_blanks(w.lines.get(start + at)?);
             (!line.is_empty()
                 && raw.len() < written.len()
-                && raw.ends_with(line)
-                && written.ends_with(line))
-            .then(|| (start + at, raw.to_string()))
+                && raw.ends_with(&line)
+                && written.ends_with(&line))
+            .then_some((start + at, raw))
         })
         .collect();
     (!lines.is_empty()).then_some(lines)

@@ -284,7 +284,7 @@ pub(super) fn kind_rescue_now_or_later<'t>(
         return kind_rescue(w, (doc, group, first), round, bulk, &seed) != KindRescue::Failed;
     }
     if let Some(host) = group.first().filter(|_| !seed.is_empty()) {
-        w.deferred_kind_rescue = Some(DeferredKindRescue {
+        w.waiting.kind = Some(DeferredKindRescue {
             host: id(host),
             bulk,
             seed,

@@ -113,6 +113,33 @@ pub struct AuthoredLeaves {
     pub starts: AddrMap<usize, usize>,
 }
 
+/// The rescues of a group that run only where its authored spelling failed.
+#[derive(Clone, Default)]
+pub(super) struct WaitingRescues<'t> {
+    pub kind: Option<super::stage_b::DeferredKindRescue<'t>>,
+    pub late: Option<super::stage_b::LateRescue<'t>>,
+}
+
+/// C2-W-125: how the group in repair treats a node beside a text `^[`.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(super) enum NoteRepair {
+    /// No repair beside a text `^[` was needed so far.
+    #[default]
+    Unused,
+    /// The rows or case eight changed the spelling.
+    Rows,
+    /// The last pass of a group that lost a node with `Rows`: the candidate steps repair it.
+    Candidates,
+}
+
+/// The repair of the group beside a text `^[`.
+#[derive(Clone, Default)]
+pub(super) struct BesideNote {
+    pub repair: NoteRepair,
+    /// Notes the candidate pass repairs by their C2-W-125 rows in every round of the group.
+    pub table_notes: AddrSet<usize>,
+}
+
 #[derive(Clone)]
 #[allow(clippy::struct_excessive_bools)] // Independent switches of one write.
 pub struct Writer<'t> {
@@ -186,8 +213,6 @@ pub struct Writer<'t> {
     pub reported_stars: AddrSet<(usize, usize)>,
     /// Trials kept before later repairs that may become idle once the group settles.
     pub kept_trials: Vec<(N<'t>, usize)>,
-    /// Notes beside a text `^[` that Stage B repairs by its C2-W-125 rows in every round of the group.
-    pub table_notes: AddrSet<usize>,
     /// No text of a JSON tree holds a C2-W-146 mark byte, so no group asks for a pair escape.
     pub no_mark_text: bool,
     /// C2-W-088, C2-W-005: true while a group whose closer repairs gave no kind lost a node is written again with them.
@@ -274,8 +299,9 @@ pub struct Writer<'t> {
     pub authored_leaves: AuthoredLeaves,
     /// A source-backed paragraph whose authored spelling passed the early readback.
     pub authored_counter_settled: bool,
-    /// C2-W-088: the kind rescue of the last group, waiting for its authored-block fallback (carve#7879).
-    pub(super) deferred_kind_rescue: Option<super::stage_b::DeferredKindRescue<'t>>,
+    /// C2-W-088: the rescues of the last group, waiting for its authored-block fallback (carve#7879).
+    pub(super) waiting: WaitingRescues<'t>,
+    pub(super) beside_note: BesideNote,
     /// Whether a candidate content of a collapsed reference reads back as that reference, by node and candidate:
     /// every write of a group asks again, and the answer depends on neither.
     pub collapsed_reads: AddrMap<usize, Vec<(String, bool)>>,
@@ -333,6 +359,14 @@ impl<'t> Writer<'t> {
         self.whole_trials_asked |= whole;
     }
 
+    /// Note a repair beside a text `^[`. True where the candidate steps make it instead of the rows.
+    pub(super) fn candidates_repair_note(&mut self) -> bool {
+        if self.beside_note.repair == NoteRepair::Unused {
+            self.beside_note.repair = NoteRepair::Rows;
+        }
+        self.beside_note.repair == NoteRepair::Candidates
+    }
+
     pub fn new(pool: &'t typed_arena::Arena<Value>, align_tables: bool) -> Self {
         Self {
             pool,
@@ -382,7 +416,6 @@ impl<'t> Writer<'t> {
             reported_openers: AddrSet::default(),
             reported_stars: AddrSet::default(),
             kept_trials: Vec::new(),
-            table_notes: AddrSet::default(),
             no_mark_text: false,
             closer_kinds: false,
             whole_trials: false,
@@ -428,7 +461,8 @@ impl<'t> Writer<'t> {
             authored: None,
             authored_leaves: AuthoredLeaves::default(),
             authored_counter_settled: false,
-            deferred_kind_rescue: None,
+            waiting: WaitingRescues::default(),
+            beside_note: BesideNote::default(),
             collapsed_reads: AddrMap::default(),
             collapsed_candidates: HashMap::new(),
             collapsed_candidate_chars: 0,

@@ -1,8 +1,9 @@
 //! Blank-line groups of blocks: written, reread and repaired as one unit
 //! (C2-W-089).
 
-use super::node::{N, children, has, id};
-use super::state::{GroupCertificate, Writer};
+use super::node::{N, children, for_each_slot, has, id};
+use super::repair::SavedGroup;
+use super::state::{GroupCertificate, NoteRepair, WaitingRescues, Writer};
 use super::{
     GroupReads, MAX_KEPT_READ_CHARS, Reads, blocks, memo, stage_b, state, take_authored_blocks,
     take_verbatim_references,
@@ -10,6 +11,8 @@ use super::{
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use crate::write::node::kind;
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub(super) fn last_block<'t>(
     nodes: Arr<'t>,
@@ -116,8 +119,12 @@ pub(super) fn write_group_rounds<'t>(
     reads: GroupReads<'_>,
 ) -> usize {
     let nodes = children(doc);
+    w.beside_note.repair = NoteRepair::Unused;
     let at = repair_group(w, doc, from, first, reads);
-    let mut deferred = w.deferred_kind_rescue.take();
+    let WaitingRescues {
+        kind: mut deferred,
+        late,
+    } = std::mem::take(&mut w.waiting);
     let group = nodes.slice(from, at).unwrap_or_else(Arr::empty);
     // A refused verification already charged this group its diagnostic.
     // The lint walk would retry the same uncacheable parse.
@@ -144,18 +151,123 @@ pub(super) fn write_group_rounds<'t>(
         && let Some(rescue) = deferred.take()
         && stage_b::deferred_kind_rescue(w, (doc, group, first), reads, rescue)
     {
-        w.sp.losses.truncate(reported);
+        settle_rescued(w, group, (first, reported), reads);
     }
     take_authored_blocks(w, group, (first, reported), reads);
     if let Some(rescue) = deferred.filter(|_| w.sp.losses.len() > reported)
         && stage_b::deferred_kind_rescue(w, (doc, group, first), reads, rescue)
     {
-        w.sp.losses.truncate(reported);
+        settle_rescued(w, group, (first, reported), reads);
+    }
+    if let Some(rescue) = late.filter(|_| w.sp.losses.len() > reported)
+        && stage_b::late_rescue(w, (doc, group, first), reads, rescue)
+    {
+        settle_rescued(w, group, (first, reported), reads);
     }
     if w.sp.losses.len() > reported {
         stage_b::spell_joined_signs(w, (doc, group, first), reported, reads);
     }
+    if !refused {
+        repair_with_candidates(w, (doc, from, group), (first, reported), reads);
+    }
     at
+}
+
+/// C2-W-125: where the repair rows lose a node beside a text `^[`, the candidate steps repair the group from the start.
+/// Their spelling stays only where it loses less.
+fn repair_with_candidates<'t>(
+    w: &mut Writer<'t>,
+    (doc, from, group): (N<'t>, usize, Arr<'t>),
+    (first, reported): (bool, usize),
+    reads: GroupReads<'_>,
+) {
+    if w.beside_note.repair != NoteRepair::Rows || w.sp.losses.len() <= reported {
+        return;
+    }
+    let settled = SavedGroup::new(w, group);
+    let settled_source = group_source(w, first);
+    let losses = w.sp.losses.split_off(reported);
+    SavedGroup::unwritten(w).restore(w, reported, group);
+    w.beside_note.repair = NoteRepair::Candidates;
+    repair_group(w, doc, from, first, reads);
+    w.beside_note.repair = NoteRepair::Unused;
+    w.waiting = WaitingRescues::default();
+    if w.sp.losses.len() > reported {
+        stage_b::spell_joined_signs(w, (doc, group, first), reported, reads);
+    }
+    let retried = w.sp.losses.get(reported..).unwrap_or_default();
+    // A refused parse checked nothing (C2-W-133).
+    let refused = retried.iter().any(|loss| loss.code == "writer-refused");
+    let retried = retried.len();
+    let better = !refused
+        && (retried == 0
+            || loses_less(
+                w,
+                group,
+                (group_source(w, first), retried),
+                (settled_source, losses.len()),
+                reads,
+            ));
+    if !better {
+        settled.restore(w, reported, group);
+        w.sp.losses.extend(losses);
+        return;
+    }
+    super::lint_marks::finish(w, group, first, reads, w.sp.losses.len() > reported);
+}
+
+/// Whether `retried` keeps more of `group` than `settled`, each a spelling and the count of its losses. A comparison
+/// stops at its first loss, so the parses decide before the counts. Without the budget for both parses (C2-W-133) the
+/// settled spelling stays.
+pub(super) fn loses_less(
+    w: &mut Writer<'_>,
+    group: Arr<'_>,
+    (retried, retried_losses): (String, usize),
+    (settled, settled_losses): (String, usize),
+    reads: GroupReads<'_>,
+) -> bool {
+    if retried == settled || !stage_b::budget_covers(w, retried.len().saturating_add(settled.len()))
+    {
+        return false;
+    }
+    let retried = (node_changes(w, group, retried, reads), retried_losses);
+    retried < (node_changes(w, group, settled, reads), settled_losses)
+}
+
+/// How many nodes of `group` the parse of `source` misses or adds. Nodes are the same where their kind and their
+/// strings are, so a link with another key counts as changed.
+fn node_changes(w: &mut Writer<'_>, group: Arr<'_>, source: String, reads: GroupReads<'_>) -> u64 {
+    let count = |nodes: Arr<'_>, step: i64, counts: &mut HashMap<u64, i64>| {
+        let mut pending: Vec<_> = nodes.iter().collect();
+        while let Some(node) = pending.pop() {
+            let mut hasher = DefaultHasher::new();
+            (kind(node) as usize).hash(&mut hasher);
+            node.each(&mut |name, value| {
+                if let Some(value) = value.as_str() {
+                    (name, value).hash(&mut hasher);
+                }
+            });
+            *counts.entry(hasher.finish()).or_default() += step;
+            for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
+        }
+    };
+    let mut counts = HashMap::new();
+    count(group, 1, &mut counts);
+    reads.read(w, source, |_, parsed| {
+        count(children(parsed), -1, &mut counts);
+    });
+    counts.values().map(|count| count.unsigned_abs()).sum()
+}
+
+/// C2-W-146: a rescue that reads back takes the losses of its group back and gets the pair rounds of any other form.
+fn settle_rescued<'t>(
+    w: &mut Writer<'t>,
+    group: Arr<'t>,
+    (first, reported): (bool, usize),
+    reads: GroupReads<'_>,
+) {
+    w.sp.losses.truncate(reported);
+    super::lint_marks::finish(w, group, first, reads, false);
 }
 
 /// Whether `node` is written into one group with the block `before` above it.

@@ -3,7 +3,7 @@
 use super::super::node::{
     N, attrs, children, for_each_slot, id, is_break, s, text, written_inlines,
 };
-use super::super::state::Writer;
+use super::super::state::{NoteRepair, Writer};
 use super::brackets::holds_caret_pair;
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -150,7 +150,11 @@ fn scan_text_note_closers<'t>(
         } else if scan.kept && !is_break(Some(k)) {
             scan.nested(k);
         } else if pair(k) && scan.keep(found) {
-            if !grammar::content_label(k) && bare_authored_caret(w, k) {
+            // Beside such a pair a link that spells a footnote key counts too, but its caret takes a backslash.
+            if !grammar::content_label(k)
+                && bare_authored_caret(w, k)
+                && (w.beside_note.repair == NoteRepair::Candidates || holds_caret_pair(k, false))
+            {
                 links.push(k);
             }
         } else if !is_break(Some(k)) {

@@ -27,9 +27,9 @@ fn fmt(src: &str) -> (String, Vec<String>) {
 #[test]
 fn a_text_note_opener_before_a_footnote_reference_takes_the_backslash() {
     for (src, out) in [
-        ("^[[^[\\^[b][[b]\\]]\n", "^\\[[^[\\^[b]\\[[b]]]\n"),
-        ("^[[^[a\\^[b][[b]\\]]\n", "^\\[[^[a\\^[b]\\[[b]]]\n"),
-        ("^[[^[a\\[^[b][[b]\\]]\n", "^\\[[^[a\\[^[b]\\[[b]]]\n"),
+        ("^[[^[\\^[b][[b]\\]]\n", "^\\[[^[\\^[b][[b]]]\n"),
+        ("^[[^[a\\^[b][[b]\\]]\n", "^\\[[^[a\\^[b][[b]]]\n"),
+        ("^[[^[a\\[^[b][[b]\\]]\n", "^\\[[^[a\\[^[b][[b]]]\n"),
     ] {
         assert_eq!(fmt(src), (out.to_string(), Vec::new()), "{src:?}");
         assert_eq!(fmt(out), (out.to_string(), Vec::new()), "{out:?}");

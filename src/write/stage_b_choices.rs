@@ -1,14 +1,19 @@
 //! Choosing and carrying C2-W-088 kind escapes through the fallback.
 
 use super::{
-    Check, Choices, HashSet, N, StageB, apply_candidate, brackets, collapsed_reference_texts,
-    drop_case_eight_carets, escape_comment_text, escape_kinds, id, mark_reported_line_kinds,
-    repair_before_siblings, repair_bracket_content, text,
+    Arr, Check, Choices, HashSet, N, NodeKind, StageB, apply_candidate, brackets,
+    collapsed_reference_texts, drop_case_eight_carets, escape_comment_text, escape_kinds, id, kind,
+    mark_reported_line_kinds, repair_before_siblings, repair_bracket_content, text, texts_inside,
 };
 use crate::write::grammar::{self, byte};
 
 impl<'t> StageB<'_, 't, '_> {
-    pub(super) fn prepare(&mut self, bare: &mut Check<'t>) -> Choices<'t> {
+    pub(super) fn prepare(&mut self, bare: &mut Check<'t>, case_eight_row: bool) -> Choices<'t> {
+        let stray = if case_eight_row {
+            drop_stray_closers(bare, self.group)
+        } else {
+            Vec::new()
+        };
         if !bare.constructs.is_empty() {
             brackets::drop_behind_except_backticks(bare);
             let holders: HashSet<_> = bare.constructs.iter().map(|(node, _)| id(*node)).collect();
@@ -37,6 +42,14 @@ impl<'t> StageB<'_, 't, '_> {
         escape_comment_text(self.w, bare, self.group);
         mark_reported_line_kinds(self.w, bare, self.group);
         let mut choices = self.initial_choices(bare);
+        let given: HashSet<_> = (choices.direct.iter())
+            .map(|(node, at)| (id(*node), *at))
+            .collect();
+        choices.direct.extend(
+            stray
+                .into_iter()
+                .filter(|(node, at)| !given.contains(&(id(*node), *at))),
+        );
         let before_kinds: HashSet<_> = bare
             .escapes
             .iter()
@@ -171,4 +184,14 @@ impl<'t> StageB<'_, 't, '_> {
             })
             .collect()
     }
+}
+
+/// C2-W-125 case eight: with the early closers of a text note escaped, the brackets of a label behind it pair as in the
+/// tree. The closers the bare parse asked for there wait for the fallback, except inside an inline footnote. A closer
+/// that pairs with nothing gets its backslash back from the bracket repair.
+fn drop_stray_closers<'t>(bare: &mut Check<'t>, group: Arr<'_>) -> Vec<(N<'t>, usize)> {
+    let kept = texts_inside(group, |node| kind(node) == NodeKind::InlineFootnote);
+    let mut stray = bare.closers.clone();
+    stray.retain(|(node, _)| !kept.contains(node));
+    bare.drop_escapes_if(|node, at| stray.contains(&(id(node), at)))
 }

@@ -23,23 +23,11 @@ const HELD: Holds = &[
         "carve#8554: a caret label beside a line-end loss takes other escapes",
     ),
     (
-        "CC-8654",
-        "carve#8535: a caret link behind a text note takes other escapes",
-    ),
-    (
         "CC-8666",
         "carve#8554: a caret label beside a line-end loss takes other escapes",
     ),
     (
         "CC-8667",
-        "carve#8554: a caret label beside a line-end loss takes other escapes",
-    ),
-    (
-        "CC-8668",
-        "carve#8554: a caret label beside a line-end loss takes other escapes",
-    ),
-    (
-        "CC-8669",
         "carve#8554: a caret label beside a line-end loss takes other escapes",
     ),
     (
@@ -69,34 +57,6 @@ const HELD: Holds = &[
     (
         "CC-8679",
         "carve#8564: a strong beside a braced comment stays bare",
-    ),
-    (
-        "CC-8685",
-        "carve#8573: lazy footnote lines above an empty item are rewritten",
-    ),
-    (
-        "CC-8687",
-        "carve-rs#6189: the repairs behind a text note take other escapes",
-    ),
-    (
-        "CC-8688",
-        "carve-rs#6189: the repairs behind a text note take other escapes",
-    ),
-    (
-        "CC-8689",
-        "carve-rs#6189: the repairs behind a text note take other escapes",
-    ),
-    (
-        "CC-8690",
-        "carve-rs#6189: the repairs behind a text note take other escapes",
-    ),
-    (
-        "CC-8691",
-        "carve-rs#6191: a footnote paragraph with lazy lines is rewritten",
-    ),
-    (
-        "CC-8692",
-        "carve-rs#6190: an image with a percent pair in its alt loses its key",
     ),
 ];
 
