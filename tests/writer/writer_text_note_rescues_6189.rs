@@ -1,7 +1,7 @@
 //! carve-rs#6189, #6190 and #6191: the order of the repairs behind a text note (C2-W-088, C2-W-125), the key of an
 //! image with a percent pair in its alt, and the authored lines of a footnote (C2-W-088).
 
-use carve::api::{Carve, FormatOptions};
+use carve::api::{Carve, FormatOptions, ParseOptions, WriteOptions};
 
 fn fmt(source: &str) -> (String, Vec<String>) {
     let written = Carve::new()
@@ -90,4 +90,23 @@ fn a_footnote_paragraph_keeps_its_authored_lines() {
     let nested = "[^f]: {^s^}[l](u){=m=}\n=== ^[note]\\*[[w]] [l](u)word\n$`m`--<https://a.b>{.c}[l](u) [s]{#i}\nterm\n:  $`m`_e_--%% c %%word\n- {.c}--/i/\\**b*{.c}/i/\n- [s]{#i}[s]{#i}*b*\\*[^f]\n";
     let list = "  - %% c %%x`c`![i](u)\n";
     check(&format!("{nested}{list}"), &format!("{nested}\n{list}"));
+}
+
+/// Without a source the authored fallback hides nothing.
+#[test]
+fn a_parsed_tree_behind_a_text_note_is_written_back_unchanged() {
+    for source in [
+        "^[\\][^][]\\^[\\]]{}\n",
+        "^[\\{^[]{#id}`c`\n:n[a]--[]\n",
+        "`c`\n@u{{.c}\\{^[]^[\n",
+    ] {
+        let tree = Carve::new()
+            .parse(source, &ParseOptions::default())
+            .expect("a parse");
+        let written = Carve::new()
+            .write_with_diagnostics(&tree, &WriteOptions::default())
+            .expect("a write");
+        assert_eq!(written.source, source);
+        assert!(written.diagnostics.is_empty(), "{source:?}");
+    }
 }

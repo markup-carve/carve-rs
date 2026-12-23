@@ -143,11 +143,12 @@ fn caret_labels(group: Arr<'_>) -> Vec<N<'_>> {
 /// C2-W-125 case eight: behind the escaped closers of a note a collapsed label that is a lone caret forms as it is,
 /// and a backslash would change its key.
 pub(super) fn keep_label_carets(group: Arr<'_>, check: &mut Check<'_>) {
-    for label in caret_labels(group) {
-        if text(label).len() == ch::CARET.len_utf8() {
-            check.drop_escapes(id(label), 0);
-        }
-    }
+    let lone: HashSet<_> = caret_labels(group)
+        .into_iter()
+        .filter(|label| text(*label).len() == ch::CARET.len_utf8())
+        .map(id)
+        .collect();
+    check.drop_escapes_if(|node, at| at == 0 && lone.contains(&id(node)));
 }
 
 /// The bare carets of the links `check` misses. A leaf block it finds wrong only elsewhere gives all of its links.
