@@ -1675,17 +1675,30 @@ fn loses_last_cr(nodes: &[N<'_>], at: usize, flags: u32) -> bool {
         })
 }
 
-/// Before a soft break, the form of a no-break space that ends the line, or of the CR behind one.
+/// Before a soft break or at the end of the content, the form of a no-break space that ends the line, or of the CR
+/// behind one.
 fn line_end_space(w: &mut Writer<'_>, nodes: &[N<'_>], at: usize, flags: u32) -> Option<String> {
     let &node = nodes.get(at)?;
+    let ends_content = |at: usize| {
+        w.last_space.is_some()
+            && nodes
+                .get(at)
+                .is_some_and(|space| w.last_space == Some(id(*space)))
+    };
     let ends_line = |at: usize| super::node::is(nodes.get(at).copied(), NodeKind::SoftBreak);
     match kind(node) {
         NodeKind::NonBreakingSpace
-            if ends_line(at + 1) || (ends_line(at + 2) && loses_last_cr(nodes, at, flags)) =>
+            if ends_content(at)
+                || ends_line(at + 1)
+                || (ends_line(at + 2) && loses_last_cr(nodes, at, flags)) =>
         {
             Some(unspelled_space(w, node))
         }
-        NodeKind::Text if ends_line(at + 1) && at > 0 && loses_last_cr(nodes, at - 1, flags) => {
+        NodeKind::Text
+            if at > 0
+                && (ends_line(at + 1) || ends_content(at - 1))
+                && loses_last_cr(nodes, at - 1, flags) =>
+        {
             Some(lost_cr(w, node))
         }
         _ => None,
@@ -2194,14 +2207,19 @@ pub fn write_content<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32) -> Str
     let Some(&last) = nodes.last() else {
         return String::new();
     };
-    if kind(last) == NodeKind::NonBreakingSpace {
-        let head = write_inlines(w, nodes.get(..nodes.len() - 1).unwrap_or(&[]), flags);
-        return head + &unspelled_space(w, last);
-    }
-    if let [head @ .., space, _] = nodes
-        && loses_last_cr(nodes, head.len(), flags)
-    {
-        return write_inlines(w, head, flags) + &unspelled_space(w, *space) + &lost_cr(w, last);
+    let space = if kind(last) == NodeKind::NonBreakingSpace {
+        Some(last)
+    } else {
+        match nodes {
+            [head @ .., space, _] if loses_last_cr(nodes, head.len(), flags) => Some(*space),
+            _ => None,
+        }
+    };
+    if let Some(space) = space {
+        w.last_space = Some(id(space));
+        let out = write_inlines(w, nodes, flags);
+        w.last_space = None;
+        return out;
     }
     let out = write_inlines(w, nodes, flags);
     if kind(last) == NodeKind::Text {
