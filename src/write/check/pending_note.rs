@@ -13,7 +13,7 @@ use crate::write::node::kind;
 
 /// C2-I-087, C2-I-089: whether a pending note can let the pair of `kids`, whose text starts with a caret, form. It
 /// cannot where the label behind `[^` is a footnote key: it has content and no `]` before the closer of the pair.
-pub(super) fn forms_in_pending_note(kids: Arr<'_>) -> bool {
+pub fn forms_in_pending_note(kids: Arr<'_>) -> bool {
     is_blank(kids) || !spells_key(kids.iter(), &mut 0)
 }
 
@@ -105,7 +105,7 @@ pub fn seed_text_note_closers<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> usize {
     for link in keys {
         escape_lone_link_brackets(w, link);
     }
-    w.case_eight_links.extend(links.into_iter().map(id));
+    w.notes.case_eight.extend(links.into_iter().map(id));
     count
 }
 

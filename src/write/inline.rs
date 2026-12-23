@@ -507,6 +507,22 @@ pub fn leading_caret(node: V<'_>) -> bool {
     })
 }
 
+/// C2-W-088, C2-I-089: whether the leading caret of the pair stays bare. The first one Stage B meets in a group looks
+/// for the pairs behind a text `^[`, and leaves them bare where all of them form there for certain.
+fn stays_bare<'t>(w: &mut Writer<'t>, pair: N<'t>) -> bool {
+    if let Some(group) = w.notes.group.take() {
+        w.notes.pairs = super::note_pairs::pairs_behind_note(group);
+        let certain =
+            |(pair, _): &(N<'t>, N<'t>)| super::check::forms_in_pending_note(children(*pair));
+        if w.notes.pairs.iter().all(certain) {
+            w.notes
+                .bare
+                .extend(w.notes.pairs.iter().map(|(pair, _)| id(*pair)));
+        }
+    }
+    w.notes.bare.contains(&id(pair))
+}
+
 /// C2-W-125 case five: an unescaped leading caret of link or span text reads as a footnote reference.
 fn escape_leading_caret(w: &mut Writer<'_>, kids: Arr<'_>, flags: u32) {
     if flags & IN_NOTE != 0 {
@@ -646,9 +662,9 @@ fn link_node<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
         return raw;
     }
     // A backslash before the caret would change the key; the check places it only where the link needs it.
-    if !key_is_content(node) {
+    if super::note_pairs::leading_caret_text(node).is_some() && !key_is_content(node) {
         // C2-W-125 case eight: the caret behind a text note whose closers took the backslash stays bare.
-        if !w.case_eight_links.contains(&id(node)) {
+        if !w.notes.case_eight.contains(&id(node)) && !stays_bare(w, node) {
             escape_leading_caret(w, children(node), flags);
         }
     }
@@ -2053,7 +2069,12 @@ fn place_escapes<'t>(
         at.checked_sub(1).and_then(|i| nodes.get(i)).copied(),
     );
     // Behind an unescaped `!` the bracket reads as span text whatever the caret starts.
-    if kind(node) == NodeKind::Span && !after_bang && !w.case_eight_links.contains(&id(node)) {
+    if kind(node) == NodeKind::Span
+        && !after_bang
+        && super::note_pairs::leading_caret_text(node).is_some()
+        && !w.notes.case_eight.contains(&id(node))
+        && !stays_bare(w, node)
+    {
         escape_leading_caret(w, children(node), flags);
     }
     None

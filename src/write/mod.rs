@@ -30,6 +30,7 @@ mod lint_marks;
 mod markers;
 mod memo;
 pub(crate) mod node;
+mod note_pairs;
 mod pairs;
 mod reference_href;
 mod scope;
