@@ -155,8 +155,10 @@ impl<'t> Returned<'t> {
     fn find(&mut self, node: V<'t>, placed: bool) -> Option<&str> {
         let key = key(node);
         let placed = placed && matches!(key, Key::At(_));
-        let same =
-            |found: &V<'_>| placed || (trees_equal(*found, node) && same_indices(*found, node));
+        let same = |found: &V<'_>| {
+            found.ty().as_str() == node.ty().as_str()
+                && (placed || (trees_equal(*found, node) && same_indices(*found, node)))
+        };
         let nodes = self.nodes.get_or_insert_with(|| Self::nodes(self.copy));
         nodes.find(&key, same)
     }

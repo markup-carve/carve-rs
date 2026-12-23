@@ -503,7 +503,10 @@ impl<'v> Exporter<'v> {
         let targets: Vec<_> = nodes.chain(sources).collect();
         let mut copies = Copies::new();
         for (index, loss) in self.losses.iter().enumerate() {
-            if let Some(((source, kind), range)) = loss.source.as_ref().zip(loss.range) {
+            // A span is reported at its item, which is in the tree.
+            if let Some(((source, kind), range)) = loss.source.as_ref().zip(loss.range)
+                && source.cell != Some(loss.node)
+            {
                 let key = (range.start_offset, range.end_offset);
                 let copied = copies.entry(source.table).or_default();
                 let losses = copied.entry(key).or_default();

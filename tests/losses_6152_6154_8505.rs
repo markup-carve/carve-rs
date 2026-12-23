@@ -474,3 +474,56 @@ fn path_of_fallback_loss(children: &Value, fallback: &Value) -> String {
     };
     loss.path.clone().unwrap_or_default()
 }
+
+/// Returns the content of the paragraph in the fallback with another image source.
+struct Changed;
+
+impl api::Renderer for Changed {
+    fn render(
+        &self,
+        node: &api::ast::Node,
+        cx: &api::RenderContext<'_>,
+    ) -> Result<api::Output, api::Error> {
+        let api::ast::Node::BlockExtension(ext) = node else {
+            panic!("not a block extension");
+        };
+        let Some(api::ast::Node::Paragraph(paragraph)) = ext.fallback.first() else {
+            panic!("not a paragraph");
+        };
+        let mut children = paragraph.children.to_vec();
+        for child in &mut children {
+            if let api::ast::Node::Image(image) = child {
+                image.src = Some("javascript:x".into());
+            }
+        }
+        Ok(cx.inlines(&*children))
+    }
+}
+
+/// The paragraph and the image have the same offsets.
+#[test]
+fn a_changed_node_is_found_by_its_type_and_position() {
+    let mut host = api::Carve::new();
+    host.register_extension(
+        api::Extension::new(api::ExtensionDeclaration::new("ex.changed", "1"))
+            .with_renderer(api::Channel::Interactive, Changed),
+    )
+    .unwrap();
+    let request = json!({"call": "parse", "source": "![a](b)\n"}).to_string();
+    let parsed: Value = serde_json::from_str(&api::json::call(&request)).unwrap();
+    let mut tree = parsed["ok"]["tree"].clone();
+    let paragraph = tree["children"][0].clone();
+    tree["extensions"] =
+        json!([{"name": "ex.changed", "version": "1", "required": false, "slots": []}]);
+    tree["children"] = json!([{"type": "block_extension", "name": "ex.changed", "version": "1",
+        "children": [], "fallback": [paragraph]}]);
+    let tree = api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).unwrap();
+    let options = api::RenderOptions::default();
+    let rendered = host.render_tree_with_diagnostics(&tree, &options).unwrap();
+    let paths: Vec<_> = rendered
+        .diagnostics
+        .iter()
+        .map(|l| l.path.as_deref())
+        .collect();
+    assert_eq!(paths, [Some("/children/0/fallback/0/children/0/src")]);
+}
