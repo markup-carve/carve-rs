@@ -8,8 +8,8 @@ use super::{
 use crate::write::grammar::{self, byte};
 
 impl<'t> StageB<'_, 't, '_> {
-    pub(super) fn prepare(&mut self, bare: &mut Check<'t>, case_eight: bool) -> Choices<'t> {
-        let stray = if case_eight && !self.w.note_candidates {
+    pub(super) fn prepare(&mut self, bare: &mut Check<'t>, case_eight_row: bool) -> Choices<'t> {
+        let stray = if case_eight_row {
             drop_stray_closers(bare, self.group)
         } else {
             Vec::new()

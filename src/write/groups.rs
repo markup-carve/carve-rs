@@ -1,9 +1,9 @@
 //! Blank-line groups of blocks: written, reread and repaired as one unit
 //! (C2-W-089).
 
-use super::node::{N, children, has, id};
+use super::node::{N, children, for_each_slot, has, id};
 use super::repair::SavedGroup;
-use super::state::{GroupCertificate, Writer};
+use super::state::{GroupCertificate, NoteRepair, WaitingRescues, Writer};
 use super::{
     GroupReads, MAX_KEPT_READ_CHARS, Reads, blocks, memo, stage_b, state, take_authored_blocks,
     take_verbatim_references,
@@ -11,6 +11,7 @@ use super::{
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use crate::write::node::kind;
+use std::cmp::Ordering;
 
 pub(super) fn last_block<'t>(
     nodes: Arr<'t>,
@@ -117,10 +118,12 @@ pub(super) fn write_group_rounds<'t>(
     reads: GroupReads<'_>,
 ) -> usize {
     let nodes = children(doc);
-    w.rows_beside_note = false;
+    w.note_repair = NoteRepair::Unused;
     let at = repair_group(w, doc, from, first, reads);
-    let mut deferred = w.deferred_kind_rescue.take();
-    let late = w.late_rescue.take();
+    let WaitingRescues {
+        kind: mut deferred,
+        late,
+    } = std::mem::take(&mut w.waiting);
     let group = nodes.slice(from, at).unwrap_or_else(Arr::empty);
     // A refused verification already charged this group its diagnostic.
     // The lint walk would retry the same uncacheable parse.
@@ -177,25 +180,57 @@ fn repair_with_candidates<'t>(
     (first, reported): (bool, usize),
     reads: GroupReads<'_>,
 ) {
-    if !w.rows_beside_note || w.sp.losses.len() <= reported {
+    if w.note_repair != NoteRepair::Rows || w.sp.losses.len() <= reported {
         return;
     }
     let settled = SavedGroup::new(w, group);
+    let settled_source = group_source(w, first);
     let losses = w.sp.losses.split_off(reported);
     SavedGroup::unwritten(w).restore(w, reported, group);
-    w.note_candidates = true;
+    w.note_repair = NoteRepair::Candidates;
     repair_group(w, doc, from, first, reads);
-    w.note_candidates = false;
-    w.deferred_kind_rescue = None;
-    w.late_rescue = None;
+    w.note_repair = NoteRepair::Unused;
+    w.waiting = WaitingRescues::default();
     let retried = w.sp.losses.get(reported..).unwrap_or_default();
     // A refused parse checked nothing (C2-W-133).
-    if retried.len() >= losses.len() || retried.iter().any(|loss| loss.code == "writer-refused") {
+    let refused = retried.iter().any(|loss| loss.code == "writer-refused");
+    let better = !refused
+        && match retried.len().cmp(&losses.len()) {
+            Ordering::Less => true,
+            Ordering::Greater => false,
+            // The losses of a comparison stop at the first one, so the parses decide.
+            Ordering::Equal => {
+                let source = group_source(w, first);
+                source != settled_source
+                    && kind_changes(w, group, source, reads)
+                        < kind_changes(w, group, settled_source, reads)
+            }
+        };
+    if !better {
         settled.restore(w, reported, group);
         w.sp.losses.extend(losses);
         return;
     }
     super::lint_marks::finish(w, group, first, reads, w.sp.losses.len() > reported);
+}
+
+/// How many nodes of `group` the parse of `source` misses or adds, counted by kind.
+fn kind_changes(w: &mut Writer<'_>, group: Arr<'_>, source: String, reads: GroupReads<'_>) -> u64 {
+    let count = |nodes: Arr<'_>, step: i64, counts: &mut [i64; NodeKind::COUNT]| {
+        let mut pending: Vec<_> = nodes.iter().collect();
+        while let Some(node) = pending.pop() {
+            if let Some(count) = counts.get_mut(kind(node) as usize) {
+                *count += step;
+            }
+            for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
+        }
+    };
+    let mut counts = [0; NodeKind::COUNT];
+    count(group, 1, &mut counts);
+    reads.read(w, source, |_, parsed| {
+        count(children(parsed), -1, &mut counts);
+    });
+    counts.iter().map(|count| count.unsigned_abs()).sum()
 }
 
 /// C2-W-146: a rescue that reads back takes the losses of its group back and gets the pair rounds of any other form.

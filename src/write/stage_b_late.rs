@@ -32,7 +32,7 @@ impl<'t> StageB<'_, 't, '_> {
                 || self.restart_behind_definitions()
                 || self.escape_caret_links();
         }
-        self.w.late_rescue = self.group.first().map(|host| LateRescue {
+        self.w.waiting.late = self.group.first().map(|host| LateRescue {
             host: id(host),
             bare: bare.clone(),
             failed: SavedGroup::new(self.w, self.group),

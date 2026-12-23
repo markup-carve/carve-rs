@@ -2,7 +2,7 @@
 
 use super::check::Check;
 use super::node::{N, children, id, text};
-use super::state::Writer;
+use super::state::{WaitingRescues, Writer};
 use super::{
     GroupCertificate, GroupReads, Round, SavedGroup, blocks, compare_group, escape_kinds,
     group_end, group_source, pairs, reads_as, refuse_repair, reset_lines,
@@ -84,8 +84,7 @@ fn repair_group_stage_b<'t>(
     w.kind_escapes = true;
     w.closer_kinds = false;
     w.report_behind = true;
-    w.deferred_kind_rescue = None;
-    w.late_rescue = None;
+    w.waiting = WaitingRescues::default();
     let end = group_end(w, children(doc), from);
     let group = children(doc).slice(from, end).unwrap_or_else(Arr::empty);
     let round = Round {
@@ -271,10 +270,11 @@ impl<'t> StageB<'_, 't, '_> {
         let original = SavedGroup::new(self.w, self.group);
         let original_losses = self.w.sp.losses.len();
         move_case_eight_openers(self.w, &mut bare, case_eight);
-        if case_eight && !self.w.note_candidates {
+        let case_eight_row = case_eight && !self.w.candidates_repair_note();
+        if case_eight_row {
             notes::keep_label_carets(self.group, &mut bare);
         }
-        let choices = self.prepare(&mut bare, case_eight);
+        let choices = self.prepare(&mut bare, case_eight_row);
         self.bulk_and_fallback(&bare, &choices, original, original_losses);
     }
 

@@ -67,8 +67,7 @@ fn candidates_beside_note<'t>(
     if !c.inline_context.text_note_in_list {
         return false;
     }
-    w.rows_beside_note = true;
-    w.note_candidates && sign_runs::joined_run_end(w, c, es, i).is_none()
+    w.candidates_repair_note() && sign_runs::joined_run_end(w, c, es, i).is_none()
 }
 
 /// The legacy candidate path tries one repair of a missing node per round.

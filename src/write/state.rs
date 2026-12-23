@@ -113,6 +113,25 @@ pub struct AuthoredLeaves {
     pub starts: AddrMap<usize, usize>,
 }
 
+/// The rescues of a group that run only where its authored spelling failed.
+#[derive(Clone, Default)]
+pub(super) struct WaitingRescues<'t> {
+    pub kind: Option<super::stage_b::DeferredKindRescue<'t>>,
+    pub late: Option<super::stage_b::LateRescue<'t>>,
+}
+
+/// C2-W-125: how the group in repair treats a node beside a text `^[`.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(super) enum NoteRepair {
+    /// No repair beside a text `^[` was needed so far.
+    #[default]
+    Unused,
+    /// The rows or case eight changed the spelling.
+    Rows,
+    /// The last pass of a group that lost a node with `Rows`: the candidate steps repair it.
+    Candidates,
+}
+
 #[derive(Clone)]
 #[allow(clippy::struct_excessive_bools)] // Independent switches of one write.
 pub struct Writer<'t> {
@@ -272,14 +291,9 @@ pub struct Writer<'t> {
     pub authored_leaves: AuthoredLeaves,
     /// A source-backed paragraph whose authored spelling passed the early readback.
     pub authored_counter_settled: bool,
-    /// C2-W-088: the kind rescue of the last group, waiting for its authored-block fallback (carve#7879).
-    pub(super) deferred_kind_rescue: Option<super::stage_b::DeferredKindRescue<'t>>,
-    /// Set where a repair row was applied beside a text `^[` of the group.
-    pub(super) rows_beside_note: bool,
-    /// C2-W-125: true in the last pass of a group whose rows lost a node beside a text `^[`.
-    pub(super) note_candidates: bool,
-    /// The other rescues of that group, which wait too.
-    pub(super) late_rescue: Option<super::stage_b::LateRescue<'t>>,
+    /// C2-W-088: the rescues of the last group, waiting for its authored-block fallback (carve#7879).
+    pub(super) waiting: WaitingRescues<'t>,
+    pub(super) note_repair: NoteRepair,
     /// Whether a candidate content of a collapsed reference reads back as that reference, by node and candidate:
     /// every write of a group asks again, and the answer depends on neither.
     pub collapsed_reads: AddrMap<usize, Vec<(String, bool)>>,
@@ -335,6 +349,14 @@ impl<'t> Writer<'t> {
             self.closer_kinds_asked.set(true);
         }
         self.whole_trials_asked |= whole;
+    }
+
+    /// Note a repair beside a text `^[`. True where the candidate steps make it instead of the rows.
+    pub(super) fn candidates_repair_note(&mut self) -> bool {
+        if self.note_repair == NoteRepair::Unused {
+            self.note_repair = NoteRepair::Rows;
+        }
+        self.note_repair == NoteRepair::Candidates
     }
 
     pub fn new(pool: &'t typed_arena::Arena<Value>, align_tables: bool) -> Self {
@@ -431,10 +453,8 @@ impl<'t> Writer<'t> {
             authored: None,
             authored_leaves: AuthoredLeaves::default(),
             authored_counter_settled: false,
-            deferred_kind_rescue: None,
-            rows_beside_note: false,
-            note_candidates: false,
-            late_rescue: None,
+            waiting: WaitingRescues::default(),
+            note_repair: NoteRepair::default(),
             collapsed_reads: AddrMap::default(),
             collapsed_candidates: HashMap::new(),
             collapsed_candidate_chars: 0,

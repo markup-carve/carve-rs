@@ -136,3 +136,25 @@ fn a_link_the_repair_rows_lose_beside_a_text_note_is_kept() {
         assert!(written.diagnostics.is_empty(), "{source:?}");
     }
 }
+
+/// Only case eight changes the spelling here, and the candidate steps still repair the group.
+#[test]
+fn a_link_case_eight_loses_behind_a_text_note_is_kept() {
+    let source = "^[[^[^[]][]^[\\][\\^a](u)\\^[a]\n";
+    let tree = Carve::new()
+        .parse(source, &ParseOptions::default())
+        .expect("a parse");
+    let written = Carve::new()
+        .write_with_diagnostics(&tree, &WriteOptions::default())
+        .expect("a write");
+    assert_eq!(written.source, "^[[^[^[]][]^\\[\\][\\^a](u)^\\[a\\]\n");
+    assert!(written.diagnostics.is_empty(), "{:?}", written.diagnostics);
+}
+
+/// The bare CR is lost in every spelling, so the counts of the losses tie.
+#[test]
+fn a_collapsed_link_beside_an_unavoidable_loss_is_kept() {
+    let (source, lost) = fmt("^[\\][^[x]][]\r");
+    assert_eq!(source, "^[\\][^[x]][]\r\n");
+    assert_eq!(lost.len(), 1, "{lost:?}");
+}
