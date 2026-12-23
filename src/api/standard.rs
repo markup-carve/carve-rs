@@ -7,7 +7,7 @@ pub(crate) mod tabs_output;
 use super::extensions::included_scope;
 use crate::ast::owned;
 use crate::view::V;
-use crate::write::{Definition, SourceScope};
+use crate::write::{ClaimLines, Definition, SourceScope, Spelled};
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -242,6 +242,7 @@ pub(crate) fn claim_tabs(
         opener,
         outer,
         failed: RefCell::new(false),
+        lines: RefCell::default(),
     };
     let scope = document_scope(doc).with_divs(matchers.div_names());
     let mut claimed = false;
@@ -258,6 +259,7 @@ struct Claim<'a> {
     opener: &'a dyn Fn(Option<&str>, usize) -> Option<String>,
     outer: &'a dyn Fn(&str) -> bool,
     failed: RefCell<bool>,
+    lines: RefCell<ClaimLines>,
 }
 
 impl Claim<'_> {
@@ -331,13 +333,14 @@ impl Claim<'_> {
         if body.is_empty() || !body.iter().all(|n| self.is_tab(n)) {
             return None;
         }
-        let Some(source) = div_source(node, "tabs", scope, self.opener) else {
+        let lines = &mut *self.lines.borrow_mut();
+        let Some(source) = div_source(node, "tabs", scope, self.opener, lines) else {
             *self.failed.borrow_mut() = true;
             return None;
         };
         let mut tabs = Vec::new();
         for tab in body {
-            let Some(source) = div_source(tab, "tab", scope, self.opener) else {
+            let Some(source) = div_source(tab, "tab", scope, self.opener, lines) else {
                 *self.failed.borrow_mut() = true;
                 return None;
             };
@@ -369,13 +372,13 @@ fn document_scope(doc: &Value) -> SourceScope {
 /// C2-X-026, C2-W-089: the source of a claimed node, written in its context, so
 /// what its document defines for it keeps its form. The engine's own claim input
 /// skips the reader checks and the typed decode (carve-rs#4366).
-fn write_claimed(node: Value, scope: &SourceScope) -> Option<String> {
+fn write_claimed(node: Value, scope: &SourceScope) -> Option<Spelled> {
     let mut doc = json!({"type": "document", "astVersion": "3.0"});
     // `json!` would serialize the node again.
     doc.as_object_mut()?
         .insert("children".into(), Value::Array(vec![node]));
-    let (text, entries) = crate::write::write_value(&doc, &scope.of_tree(V::Json(&doc)).settings());
-    (!crate::write::has_loss(&entries)).then_some(text)
+    let spelled = crate::write::spell_value(&doc, &scope.of_tree(V::Json(&doc)).settings());
+    (!spelled.lost).then_some(spelled)
 }
 
 /// C2-X-026, C2-W-089: the source record of a claimed div, its body written
@@ -385,9 +388,11 @@ pub(crate) fn div_source(
     name: &str,
     scope: &SourceScope,
     opener: &dyn Fn(Option<&str>, usize) -> Option<String>,
+    lines: &mut ClaimLines,
 ) -> Option<Value> {
-    let scope = scope.for_claim(V::Json(node), opener);
-    let text = write_claimed(node.clone(), &scope)?;
+    let text = lines.of(V::Json(node), scope, || {
+        write_claimed(node.clone(), &scope.for_claim(V::Json(node), opener))
+    })?;
     crate::write::div_record(&text, V::Json(node), name)
 }
 
@@ -398,6 +403,7 @@ pub(crate) fn div_source_typed(
     name: &str,
     scope: &SourceScope,
     opener: &dyn Fn(Option<&str>, usize) -> Option<String>,
+    lines: &mut ClaimLines,
 ) -> Option<Value> {
     let children = std::iter::once(node.owned()).collect();
     let arena = crate::Arena::new();
@@ -410,12 +416,12 @@ pub(crate) fn div_source_typed(
     let doc = arena.alloc(doc);
     let node = V::Node(doc.children.first()?);
     let doc = V::Doc(doc);
-    let scope = scope.for_claim(node, opener);
     let pool = crate::write::Pool::new();
-    let (text, entries) = crate::write::write_view(doc, &pool, &scope.of_tree(doc).settings());
-    if crate::write::has_loss(&entries) {
-        return None;
-    }
+    let text = lines.of(node, scope, || {
+        let settings = scope.for_claim(node, opener).of_tree(doc).settings();
+        let spelled = crate::write::spell_view(doc, &pool, &settings);
+        (!spelled.lost).then_some(spelled)
+    })?;
     crate::write::div_record(&text, node, name)
 }
 
@@ -429,7 +435,7 @@ pub(crate) fn inline_body(
     bare.remove("attrs");
     bare.remove("lang");
     let paragraph = json!({"type": "paragraph", "children": [Value::Object(bare)]});
-    let text = write_claimed(paragraph, scope)?;
+    let text = write_claimed(paragraph, scope)?.text;
     text.trim_end_matches('\n')
         .strip_prefix(&format!(":{source}["))?
         .strip_suffix(']')
@@ -443,7 +449,7 @@ pub(crate) fn leaf_body(
     scope: &SourceScope,
 ) -> Option<String> {
     let core = json!({"type": "leaf_extension", "name": source, "children": node.get("children")?});
-    let text = write_claimed(core, scope)?;
+    let text = write_claimed(core, scope)?.text;
     text.trim_end_matches('\n')
         .strip_prefix(&format!("::{source}["))?
         .strip_suffix(']')

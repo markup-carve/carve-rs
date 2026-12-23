@@ -559,6 +559,7 @@ impl<'t> pairs::Requests<'t> {
             pairs::apply(w, &asked);
             let source = written_text(w, group, first);
             if !stage_b::may_parse(w, group, first) {
+                w.settlement.repaired = true;
                 saved.restore(w, w.sp.losses.len(), group);
                 return false;
             }
@@ -576,12 +577,14 @@ impl<'t> pairs::Requests<'t> {
                     .then_some(equal)
             });
             let Some(same) = same else {
+                w.settlement.repaired = true;
                 saved.restore(w, w.sp.losses.len(), group);
                 return false;
             };
             if same {
                 accepted = trial;
             } else {
+                w.settlement.repaired = true;
                 saved.restore(w, losses, group);
                 rejected = trial;
             }
@@ -608,6 +611,7 @@ pub(super) fn finish<'t>(
             return;
         }
     }
+    w.settlement.repaired = true;
 }
 
 /// A fence quotes its whole title, including across adjacent text nodes.

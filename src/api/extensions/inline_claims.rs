@@ -42,6 +42,7 @@ impl InlineClaims {
             scope: scope.clone(),
             used: Vec::new(),
             entries: Vec::new(),
+            lines: crate::write::ClaimLines::default(),
         };
         pass.claim_tree(&mut core);
         core

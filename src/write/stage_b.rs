@@ -75,7 +75,7 @@ fn repair_group_stage_b<'t>(
     first: bool,
     reads: GroupReads<'_>,
 ) -> usize {
-    w.authored_counter_settled = false;
+    w.settlement.authored_counter = false;
     w.group_certificate = GroupCertificate::None;
     w.bracket_kind_reported = false;
     w.reported_openers.clear();
@@ -151,6 +151,7 @@ impl<'t> StageB<'_, 't, '_> {
     /// or a form. `None` when the group may not be parsed again.
     fn bare(&mut self) -> Option<Check<'t>> {
         let mut bare = self.compare();
+        self.w.settlement.repaired |= !self.round.equal;
         if self.round.equal || self.authored_pair_shortcut() || bare.forms.is_empty() {
             return Some(bare);
         }
@@ -203,7 +204,7 @@ impl<'t> StageB<'_, 't, '_> {
             return false;
         };
         self.w.lines = lines;
-        self.w.authored_counter_settled = true;
+        self.w.settlement.authored_counter = true;
         self.round.equal = true;
         true
     }
@@ -223,6 +224,7 @@ impl<'t> StageB<'_, 't, '_> {
                         }))
             })
         {
+            self.w.settlement.repaired = true;
             self.w.blank_first = true;
             self.first = false;
         }
@@ -245,6 +247,7 @@ impl<'t> StageB<'_, 't, '_> {
         if self.w.sp.losses.len() == start_losses {
             let bracket_texts = forest::bracket_texts(self.group);
             if !bracket_texts.is_empty() {
+                self.w.settlement.repaired = true;
                 for text in bracket_texts {
                     self.w.add_escape(text, 0);
                 }

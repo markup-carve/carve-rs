@@ -136,6 +136,49 @@ pub(crate) fn write_view<'t>(
     write_trimmed(doc, pool, settings, None, None)
 }
 
+/// The spelling of a claimed node.
+pub(crate) struct Spelled {
+    pub(crate) text: String,
+    /// The writer reports a loss.
+    pub(crate) lost: bool,
+    /// No repair or refused lint round spelled the group as a whole, so a block in it is written alone the same way.
+    pub(crate) settled: bool,
+}
+
+/// The spelling of the tree `doc`.
+pub(crate) fn spell_value(doc: &Value, settings: &Settings) -> Spelled {
+    let facts = JsonFacts::of(doc);
+    if facts.unhosted_fields || facts.attribute_lines || facts.adjacent_plain_text {
+        let (text, entries) = write_value_with(doc, settings, facts);
+        return Spelled {
+            text,
+            lost: has_loss(&entries),
+            settled: false,
+        };
+    }
+    spell(V::Json(doc), &Pool::new(), settings, Some(&facts))
+}
+
+/// [`spell_value`] of a view; `pool` outlives the tree.
+pub(crate) fn spell_view<'t>(doc: V<'t>, pool: &'t Pool, settings: &Settings) -> Spelled {
+    spell(doc, pool, settings, None)
+}
+
+fn spell<'t>(
+    doc: V<'t>,
+    pool: &'t Pool,
+    settings: &Settings,
+    facts: Option<&JsonFacts>,
+) -> Spelled {
+    let (written, trimmed) = write_with_trim_map(doc, pool, settings, None, facts);
+    let lost = has_loss(&written.entries);
+    Spelled {
+        text: written.source,
+        lost,
+        settled: !lost && written.settled && trimmed.is_none(),
+    }
+}
+
 /// [`write_view`] with the length of the source the tree was read from, which sizes the repair budget.
 /// `facts` are those of `doc` where it is a JSON value.
 pub(super) fn write_trimmed<'t>(
@@ -273,9 +316,10 @@ pub(super) fn write_tree<'t>(
         if left == 0 {
             break;
         }
-        let again = write_tree_once(tree, pool, settings, budget, facts, mode, left);
+        let mut again = write_tree_once(tree, pool, settings, budget, facts, mode, left);
         left = left.saturating_sub(again.spent);
         if !again.lost && formats_to_itself(&again.source, settings) {
+            again.settled = false;
             return again;
         }
     }
@@ -326,6 +370,8 @@ pub(super) struct Written {
     verbatim: bool,
     /// The repair work spent.
     spent: usize,
+    /// See [`Spelled::settled`].
+    settled: bool,
 }
 
 /// Reports the fields written for marker-owned nodes, whether any was lost. A parse gives no term,
@@ -474,6 +520,7 @@ pub(super) fn write_tree_once<'t>(
         entries,
         verbatim,
         spent: w.work_chars,
+        settled: !w.settlement.repaired,
         boundaries: w.boundaries,
     }
 }

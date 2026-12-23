@@ -13,6 +13,7 @@ mod boundaries;
 mod captions;
 mod carets;
 mod check;
+mod claim_lines;
 mod controls;
 mod counter;
 mod extension;
@@ -58,6 +59,7 @@ mod unread;
 use unread::report_unread;
 mod width_data;
 use authored::{read_abbreviations, take_authored_blocks, take_verbatim_references};
+pub(crate) use claim_lines::ClaimLines;
 #[cfg(test)]
 use coalesce::has_adjacent_plain_text;
 use coalesce::{Coalesced, coalesce_plain_text, is_plain_imp_text, is_plain_text};
@@ -67,7 +69,7 @@ use compare::{
 };
 use entry::write_trimmed;
 pub use entry::write_value;
-pub(crate) use entry::{write_imported, write_view};
+pub(crate) use entry::{Spelled, spell_value, spell_view, write_imported, write_view};
 use groups::{group_end, group_source, reset_lines, write_document};
 use joined_losses::append_new_losses;
 pub(crate) use json_facts::JsonFacts;
@@ -346,3 +348,7 @@ mod code_readback_claims_7991;
 #[cfg(test)]
 #[path = "tests/child_pointers.rs"]
 mod child_pointers;
+
+#[cfg(test)]
+#[path = "tests/nested_claim_lines_8602.rs"]
+mod nested_claim_lines_8602;

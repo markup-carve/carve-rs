@@ -91,6 +91,15 @@ pub struct Spelling<'t> {
     pub lost_keys: AddrMap<usize, Vec<String>>,
 }
 
+/// How the groups of a write settled.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Settlement {
+    /// A source-backed paragraph whose authored spelling passed the early readback.
+    pub authored_counter: bool,
+    /// A repair or a refused lint round spelled a group as a whole.
+    pub repaired: bool,
+}
+
 /// The spelling of a typed-opener paragraph below a list, footnote or description list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Below {
@@ -309,8 +318,7 @@ pub struct Writer<'t> {
     pub authored: Option<String>,
     /// C2-W-088: the leaf blocks written with their authored content while that fallback tries them.
     pub authored_leaves: AuthoredLeaves,
-    /// A source-backed paragraph whose authored spelling passed the early readback.
-    pub authored_counter_settled: bool,
+    pub settlement: Settlement,
     /// C2-W-088: the rescues of the last group, waiting for its authored-block fallback (carve#7879).
     pub(super) waiting: WaitingRescues<'t>,
     pub(super) beside_note: BesideNote,
@@ -353,6 +361,7 @@ impl<'t> Writer<'t> {
             link_keys: std::sync::Arc::clone(&self.link_keys),
             div_matchers: self.div_matchers.clone(),
             named_divs: None,
+            occurrence: std::sync::Arc::default(),
         }
     }
 
@@ -472,7 +481,7 @@ impl<'t> Writer<'t> {
             group_ids: std::cell::RefCell::default(),
             authored: None,
             authored_leaves: AuthoredLeaves::default(),
-            authored_counter_settled: false,
+            settlement: Settlement::default(),
             waiting: WaitingRescues::default(),
             beside_note: BesideNote::default(),
             collapsed_reads: AddrMap::default(),

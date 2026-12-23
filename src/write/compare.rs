@@ -257,7 +257,7 @@ pub(super) fn compare_group<'t>(
             },
         ) {
             w.lines = lines;
-            w.authored_counter_settled = true;
+            w.settlement.authored_counter = true;
             round.equal = true;
             return Check::default();
         }
