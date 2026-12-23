@@ -51,9 +51,9 @@ impl<K: Eq + Hash, T, const PARTS: usize> Places<K, T, PARTS> {
 
 pub(crate) struct Returned<'t> {
     nodes: Places<Key<'t>, V<'t>, 2>,
-    /// The node lists, by length and first node. A renderer mostly returns a whole slot, so those are the
-    /// first part.
-    lists: Places<(usize, Key<'t>), Arr<'t>, 3>,
+    /// The node lists, by length and first node. A renderer mostly returns a whole slot, so its own
+    /// slots are the first part and those of nested extensions the second.
+    lists: Places<(usize, Key<'t>), Arr<'t>, 4>,
 }
 
 fn key(node: V<'_>) -> Key<'_> {
@@ -78,10 +78,11 @@ impl<'t> Returned<'t> {
             let part = part.max(usize::from(step == "fallback"));
             if let Some(first) = nodes.iter().next() {
                 let key = (nodes.len(), key(first));
-                let part = if part == 0 {
-                    usize::from(!path.is_empty() && !step.starts_with("slots/"))
-                } else {
-                    2
+                let part = match part {
+                    0 if path.is_empty() => 0,
+                    0 if step.starts_with("slots/") => 1,
+                    0 => 2,
+                    _ => 3,
                 };
                 self.lists.push(part, key, format!("{path}/{step}"), nodes);
             }
@@ -185,7 +186,8 @@ fn same_indices(a: V<'_>, b: V<'_>) -> bool {
 }
 
 fn all_same_indices(a: Arr<'_>, b: Arr<'_>) -> bool {
-    a.len() == b.len() && a.into_iter().zip(b).all(|(a, b)| same_indices(a, b))
+    let same = |(a, b): (V<'_>, V<'_>)| a.ty().as_str() == b.ty().as_str() && same_indices(a, b);
+    a.len() == b.len() && a.into_iter().zip(b).all(same)
 }
 
 /// A path step in tree order: an index by its number.
