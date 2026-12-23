@@ -14,21 +14,29 @@ pub(super) enum Kind {
     /// Written behind its caption as a panel of a figure group.
     Host,
     Group,
+    Div,
     /// A div that the Markdown export writes as a table, with its title as the caption.
     Table,
     Note,
 }
 
 impl Kind {
-    /// `is_table` tells whether the Markdown export writes such a div as a table.
-    pub fn of(kind: &str, target: Target, is_table: impl FnOnce() -> bool) -> Self {
+    pub fn of(kind: &str) -> Self {
         match kind {
             "paragraph" | "code_block" | "block_quote" => Self::Host,
             "figure_group" => Self::Group,
             "footnote" => Self::Note,
-            "div" if target == Target::Markdown && is_table() => Self::Table,
+            "div" => Self::Div,
             _ => Self::Plain,
         }
+    }
+
+    /// The kind in this export; `is_table` tells whether the Markdown export writes such a div as a table.
+    pub fn at(self, target: Target, is_table: impl FnOnce() -> bool) -> Self {
+        if self == Self::Div && target == Target::Markdown && is_table() {
+            return Self::Table;
+        }
+        self
     }
 }
 

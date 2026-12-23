@@ -174,7 +174,7 @@ impl Filter<'_> {
     fn walk(&mut self, node: &mut Value, parent: Parent, depth: usize) {
         let include = parent.include.then(|| Around::include_site(node)).flatten();
         let mut in_children = 0..0;
-        let kind = Kind::of(ty(node), self.target, || is_list_table_div(node));
+        let kind = parent.kind.at(self.target, || is_list_table_div(node));
         let Some(fields) = node.as_object_mut() else {
             return;
         };
@@ -215,6 +215,9 @@ impl Filter<'_> {
             self.path.truncate(len);
         }
         self.kinds.pop();
+        if in_children.is_empty() {
+            return;
+        }
         // C2-X-036: the profile may have emptied the fallback, so this reads what is left of it.
         let fallback = node.get("fallback").map(|_| list(node, "fallback").len());
         if writes_fallback(ty(node), sv(node, "name"), fallback) {
@@ -637,6 +640,7 @@ fn paragraph(text: &str) -> Vec<Value> {
 #[derive(Clone, Copy)]
 struct Parent {
     children: Axis,
+    kind: Kind,
     block_extension: bool,
     container: bool,
     include: bool,
@@ -655,6 +659,7 @@ impl Parent {
                 "table" | "table_group" | "table_row" => Axis::Member,
                 _ => Axis::Block,
             },
+            kind: Kind::of(kind),
             block_extension: kind == "block_extension",
             container,
             include: kind == "include",

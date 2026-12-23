@@ -159,7 +159,7 @@ fn locate(node: &Value, pointer: &mut String, around: &mut Around, seek: &mut Se
     let is_node = node.is_object();
     if is_node {
         seek.kinds
-            .push(Kind::of(ty(node), seek.target, || is_list_table_div(node)));
+            .push(Kind::of(ty(node)).at(seek.target, || is_list_table_div(node)));
     }
     if seek.wanted.contains(&address) {
         seek.place(Sought::Node(address), pointer, around);
