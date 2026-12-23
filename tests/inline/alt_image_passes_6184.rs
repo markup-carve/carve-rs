@@ -140,6 +140,10 @@ fn an_image_behind_more_comments_than_reads_is_kept() {
             "y ![a %% b]\n\n[a %% b]: u",
             "<img src=\"u\" alt=\"a %% b\">",
         ),
+        (
+            "y ![a \\[ %% b]\n\n[a \\[ %% b]: u",
+            "<img src=\"u\" alt=\"a [ %% b\">",
+        ),
     ] {
         let shown = html(&format!("{comments}{tail}"));
         assert!(shown.ends_with(&format!("\ny {image}</p>")), "{shown}");
@@ -162,4 +166,18 @@ fn an_image_behind_more_comments_than_reads_is_kept() {
         shown.ends_with("x <img src=\"u\" alt=\" %% `\nx ![ %% `\nx \"></p>"),
         "{shown}"
     );
+}
+
+#[test]
+fn an_image_among_links_in_comments_is_kept() {
+    let comments = "x ![ %% [d](u) ^[\n".repeat(48);
+    let shown = html(&format!("{comments}y ![[^[] %% ](u)]"));
+    let image = "<img src=\"u\" alt=\"[^[] %% \">";
+    assert!(shown.ends_with(&format!("\ny {image}]</p>")), "{shown}");
+    // The image in front was read before the bound was reached.
+    let comments = "x ![ %% [d](u) {%\n".repeat(48);
+    let tail = "end %}\nx ![ %% ^[\ny ![ %% [^]](u)";
+    let shown = html(&format!("x ![ %% ](z)\n{comments}{tail}"));
+    let image = "<p>x <img src=\"z\" alt=\" %% \">";
+    assert!(shown.starts_with(image), "{shown}");
 }

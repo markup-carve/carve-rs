@@ -13,7 +13,7 @@ const EXACT_READS: usize = 8;
 const NARROW_READS: usize = 8;
 const BROAD_READS: usize = 8;
 /// How many openers in front of a `](` may be the one it closes.
-const SPARED: usize = 4;
+const SPARED: usize = 8;
 
 /// How the reads of one content go on while each shows an opener to refuse.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -30,6 +30,8 @@ enum Stage {
     Broad,
     /// Only the settled images keep a `%%`.
     Settled,
+    /// Only the images in `formed_exactly` keep a `%%`.
+    Confirmed,
     /// Every `%%` is a comment, which ends the reads.
     Ended,
 }
@@ -67,7 +69,7 @@ impl AltImages {
     pub(super) fn keeps(&self, start: usize) -> bool {
         match self.stage {
             Stage::Exact | Stage::Narrow | Stage::Broad => !self.refused.contains(&start),
-            Stage::Reveal => self.formed_exactly.contains(&start),
+            Stage::Reveal | Stage::Confirmed => self.formed_exactly.contains(&start),
             Stage::Settled => self.settled.contains(&start) || self.formed_exactly.contains(&start),
             Stage::Ended => false,
         }
@@ -108,7 +110,8 @@ impl AltImages {
                     self.next(Stage::Settled);
                 }
             }
-            Stage::Reveal | Stage::Settled | Stage::Ended => self.next(Stage::Ended),
+            Stage::Settled => self.next(Stage::Confirmed),
+            Stage::Reveal | Stage::Confirmed | Stage::Ended => self.next(Stage::Ended),
         }
         true
     }
@@ -174,21 +177,32 @@ fn closable(read: &AltRead, text: &str) -> HashSet<usize> {
     let mut open = Vec::new();
     let mut closable = HashSet::new();
     for (at, bracket) in text.match_indices(['[', ']']) {
+        let escaped = text.get(..at).is_some_and(|text| text.ends_with('\\'));
         if bracket == "[" {
             let image = read.openers.get(before) == Some(&(at + 1));
             before += usize::from(image);
-            open.push(image.then_some(at + 1));
+            if !escaped {
+                open.push(image.then_some(at + 1));
+            }
             continue;
         }
-        if matches!(bytes.get(at + 1), Some(b'(' | b'[')) {
+        if matches!(bytes.get(at + 1), Some(b'(' | b'[')) && !closes_plain_link(text, at) {
             let openers = read.openers.get(before.saturating_sub(SPARED)..before);
             closable.extend(openers.into_iter().flatten().copied());
         }
-        if at == 0 || bytes.get(at - 1) != Some(&b'\\') {
+        if !escaped {
             closable.extend(open.pop().flatten());
         }
     }
     closable
+}
+
+/// Whether the `]` at `at` can close only the `[` of a link: nothing between them hides either.
+fn closes_plain_link(text: &str, at: usize) -> bool {
+    let plain = |c: char| c.is_alphanumeric() || c == ' ';
+    let before = text.get(..at).unwrap_or_default().trim_end_matches(plain);
+    let before = before.strip_suffix('[');
+    before.is_some_and(|before| !before.ends_with(['\\', '!']))
 }
 
 fn starts(read: &AltRead) -> impl Iterator<Item = usize> {
