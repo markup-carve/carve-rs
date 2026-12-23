@@ -135,3 +135,8 @@ fn an_image_that_a_later_note_pass_shows_is_kept() {
     let shown = html("x ^[[^`]`]]![^[ %%[^]]](u)`z`");
     assert!(shown.contains("alt=\"^[ %%[^]]\""), "{shown}");
 }
+
+#[test]
+fn a_refused_image_keeps_no_comment_of_a_nested_opener() {
+    assert_eq!(html("x ![[^![[^ %% ]]](u)"), "<p>x ![[^![[^</p>");
+}

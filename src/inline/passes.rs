@@ -90,7 +90,7 @@ impl<'a> Passes<'_, '_, 'a> {
             if !settled || read.capped_image {
                 return Err(read.out.toks);
             }
-            let Some(misread) = first_misread(&read) else {
+            let Some(misread) = first_misread(&read, &refused) else {
                 return Ok(read);
             };
             let formed: HashSet<usize> = read.formed.iter().map(|alt| alt.start).collect();
@@ -220,10 +220,12 @@ fn keep_formed(images: &mut HashSet<usize>, formed: &[Range<usize>]) -> bool {
     images.len() != before
 }
 
-/// The first `%%` kept as alt source where no image formed. The images stand in the order of their
+/// The first `%%` kept as alt source where no image formed, not counting a refused one that closes
+/// at another `]` once the `%%` before it is a comment. The images stand in the order of their
 /// ends, the marks in source order.
-fn first_misread(read: &Read<'_>) -> Option<usize> {
-    let mut alts = read.formed.iter().rev().peekable();
+fn first_misread(read: &Read<'_>, refused: &HashSet<usize>) -> Option<usize> {
+    let alts = read.formed.iter().rev();
+    let mut alts = alts.filter(|alt| !refused.contains(&alt.start)).peekable();
     let mut start = usize::MAX;
     let mut misread = None;
     for &at in read.kept.iter().rev() {
