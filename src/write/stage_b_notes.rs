@@ -58,8 +58,12 @@ impl<'t> StageB<'_, 't, '_> {
     }
 
     /// C2-W-125 case five: the last candidate with the leading caret of each link text escaped, for a group whose
-    /// escaped note no longer keeps the caret pair ordinary. True where it reads back.
+    /// escaped note no longer keeps the caret pair ordinary. True where the group is settled.
     pub(super) fn escape_caret_links(&mut self) -> bool {
+        // With an authored source the fallback of C2-W-088 on it comes next.
+        if self.w.authored.is_some() {
+            return false;
+        }
         let carets = caret_link_texts(self.w, self.group);
         if carets.is_empty() {
             return false;
@@ -72,8 +76,9 @@ impl<'t> StageB<'_, 't, '_> {
         }
         // The restored link can leave an earlier bracket open, which the next parse then reports.
         for _ in 0..MAX_ROUNDS {
+            // As in `settle_pending_note`, a refused parse is the reported loss of the group.
             let Some(check) = self.read_candidate() else {
-                break;
+                return true;
             };
             if self.round.equal {
                 return true;
@@ -130,7 +135,8 @@ fn caret_labels(group: Arr<'_>) -> Vec<N<'_>> {
     found
 }
 
-/// The first texts of the group's links that start with a bare caret. A backslash in a collapsed label changes its key.
+/// The first texts of the links that start with a bare caret. In an inline note the caret is ordinary (C2-I-089), and
+/// in a collapsed label a backslash changes the key.
 fn caret_link_texts<'t>(w: &Writer<'_>, group: Arr<'t>) -> Vec<N<'t>> {
     let labels = collapsed_reference_texts(group);
     let mut found = Vec::new();
@@ -145,7 +151,9 @@ fn caret_link_texts<'t>(w: &Writer<'_>, group: Arr<'t>) -> Vec<N<'t>> {
         {
             found.push(first);
         }
-        for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
+        if kind(node) != NodeKind::InlineFootnote {
+            for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
+        }
     }
     found
 }
