@@ -7,7 +7,7 @@
 use super::events::{ContainerKind, Event};
 use super::line::Cursor;
 use super::shapes;
-use super::{Kind, Leaf, Parser, Walk};
+use super::{Kind, Leaf, LineCommentFence, Parser, Walk};
 use crate::source::Source;
 use crate::tables::LIST_END_BLANK_LINES;
 
@@ -201,7 +201,7 @@ impl<'a> Parser<'a> {
         self.def_tail = None;
         let closer = self.ended_body(host);
         if closer.is_some() {
-            self.close_leaf_at_plus();
+            self.close_body_at_plus();
         }
         let walk = self.virtual_walk(Cursor::new("", s), host, true);
         self.blank_line(&walk, s, s);
@@ -217,7 +217,8 @@ impl<'a> Parser<'a> {
     }
 
     /// C2-B-256: the closing run of the open fence or comment block that stands left of the
-    /// content column of its item, which the plus ends.
+    /// content column of its item, which the plus ends. A comment block may stand in a line block
+    /// (C2-B-123).
     fn ended_body(&self, host: usize) -> Option<Run> {
         let Kind::Item { content_col, .. } = self.stack.get(host)?.kind else {
             return None;
@@ -225,6 +226,10 @@ impl<'a> Parser<'a> {
         let (ch, len, indent) = match self.leaf.as_ref()?.leaf {
             Leaf::Code { len, indent, .. } => ('`', len, indent),
             Leaf::CommentBlock { len, indent, .. } => ('%', len, indent),
+            Leaf::LineBlock {
+                comment: Some(LineCommentFence { len, indent, .. }),
+                ..
+            } => ('%', len, indent),
             _ => return None,
         };
         (indent < content_col).then_some(Run { ch, len })
