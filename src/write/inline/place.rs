@@ -2,11 +2,11 @@
 //! that the parser finds before it decides that, so each list settles its sources while it writes them.
 
 use super::edges::{empty_wrapper, invisible_text, written_fallback};
-use super::{Arr, NodeKind, V, Writer, ch, children, id, kind, s, text};
+use super::{Arr, N, NodeKind, V, Writer, ch, children, id, kind, s, text};
 use crate::chars::{is_flank_space, is_word};
 use crate::hash::{AddrMap, AddrSet};
 use crate::inline::line_comment_openers;
-use crate::write::grammar::LINE_COMMENT;
+use crate::write::grammar::{self, LINE_COMMENT};
 
 /// What the writer knows of the inline source forms of a tree.
 #[derive(Clone, Default)]
@@ -19,6 +19,8 @@ pub struct Sources {
     pub settling: bool,
     /// C2-B-144: whether the content of a line block is written, where `%%` is text.
     pub in_line_block: bool,
+    /// C2-W-022: the no-break space that ends the content being written, which is written as U+00A0.
+    pub(super) last_space: Option<usize>,
     /// Where the next inline list starts.
     pub(super) list_start: Place,
     /// Where the last inline list ended.
@@ -182,4 +184,27 @@ fn first_leaf<'a>(w: &mut Writer<'_>, nodes: impl Iterator<Item = V<'a>>) -> Opt
         }
     }
     None
+}
+
+/// C2-I-089: right behind an unfinished note the bracket parser admits a lone caret as literal content, so it stays bare
+/// for the bare candidate. Where the opener takes a backslash, the caret needs its own (C2-W-125 case five).
+pub(super) fn settle_caret_in_note<'t>(w: &mut Writer<'t>, node: N<'t>, before: Option<N<'t>>) {
+    if !matches!(kind(node), NodeKind::Link | NodeKind::Span)
+        || !children(node)
+            .single()
+            .is_some_and(|n| kind(n) == NodeKind::Text && text(n) == "^")
+    {
+        return;
+    }
+    let Some(before) =
+        before.filter(|n| kind(*n) == NodeKind::Text && text(*n).ends_with(grammar::INLINE_NOTE))
+    else {
+        return;
+    };
+    let opener = text(before).len() - grammar::INLINE_NOTE.len();
+    if w.escapes_of(before).iter().any(|&at| at >= opener) {
+        w.case_eight_links.remove(&id(node));
+    } else {
+        w.case_eight_links.insert(id(node));
+    }
 }

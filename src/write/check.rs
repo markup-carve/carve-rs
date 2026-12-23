@@ -27,6 +27,7 @@ mod match_chars;
 mod match_nodes;
 mod opened_line;
 mod opener_shape;
+mod pending_note;
 mod probe;
 mod probe_chain;
 mod respell;
@@ -64,11 +65,12 @@ use match_chars::{
 use match_nodes::{holds_spelling, match_node, match_text, reads_on, step_over};
 pub use opened_line::place_opened_line_escapes;
 use opener_shape::has_opener_shape;
+use pending_note::every_caret_counts;
+pub use pending_note::seed_text_note_closers;
 use probe::{Site, Takes, probe_escapes};
 pub use probe_chain::count_open_above;
 use probe_chain::{Bracket, ProbeChains, ProbeKinds, advance_probe_chain, oust, probe_round};
 pub(super) use respell::lone_brackets;
-pub use respell::seed_text_note_closers;
 use respell::{
     content_flags, escape_content_opener, escape_key_caret, escape_lone_bracket, escape_text_note,
     has_lone_bracket, respell, scan_lone_brackets, texts_below, written_texts_below,
@@ -250,6 +252,8 @@ pub struct Check<'t> {
     pub early_closers: usize,
     /// C2-W-125 case eight: the text `^[` whose early closer this round already escaped, by node and offset.
     pub notes_done: HashSet<(usize, usize)>,
+    /// The last caret pair of the list searched last, by address, length and first node of the list.
+    pub(super) last_caret_pair: Option<((usize, usize, usize), Option<usize>)>,
     /// C2-W-088: the escapes of the openers of constructs the parse holds and the tree does not.
     pub constructs: Vec<(N<'t>, usize)>,
     /// The tree node where a list comparison first stopped at a difference it could not resync: the constructs

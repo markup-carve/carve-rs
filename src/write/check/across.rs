@@ -8,8 +8,8 @@ use super::super::node::{N, children, has, id, is_break, outer_text, s, span, te
 use super::super::state::Writer;
 use super::{
     Built, Check, Chunk, Site, Takes, closing_mark, content_flags, escape_at, escape_run_opener,
-    exhausted, has_opener_shape, holds_caret_pair, is_escaped, lose_value, probe_escapes, refs,
-    text_at, written_texts_below,
+    every_caret_counts, exhausted, has_opener_shape, holds_caret_pair, is_escaped, lose_value,
+    probe_escapes, refs, text_at, written_texts_below,
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -438,6 +438,24 @@ pub(super) fn escape_opener<'t>(
     }
 }
 
+/// The index of the last node of `es` that holds a caret pair, found once per list to keep many notes linear.
+fn last_caret_pair(c: &mut Check<'_>, es: &[N<'_>]) -> Option<usize> {
+    let key = (
+        es.as_ptr() as usize,
+        es.len(),
+        es.first().map_or(0, |n| id(*n)),
+    );
+    match c.last_caret_pair {
+        Some((known, last)) if known == key => last,
+        _ => {
+            let every = every_caret_counts(es.iter().copied());
+            let last = es.iter().rposition(|n| holds_caret_pair(*n, every));
+            c.last_caret_pair = Some((key, last));
+            last
+        }
+    }
+}
+
 /// C2-W-125 case eight: a text `^[` whose span keeps a caret pair of the tree ordinary (C2-I-089) stays
 /// bare, and the bare `]` that closed it early takes the backslash. Each round reaches the next such `]`.
 pub(super) fn escape_early_note_closer<'t>(
@@ -458,10 +476,9 @@ pub(super) fn escape_early_note_closer<'t>(
     } else {
         b.get(start + 1).copied()
     };
-    let later = es.get(i + 1..).unwrap_or(&[]);
     if b.get(start) != Some(&byte::CARET)
         || bracket != Some(byte::LBRACKET)
-        || !later.iter().any(|n| holds_caret_pair(*n))
+        || last_caret_pair(c, es).is_none_or(|last| last <= i)
     {
         return false;
     }
@@ -498,9 +515,9 @@ pub(super) fn later_note_closers<'t>(
     i: usize,
     from: usize,
 ) {
-    for (k, &t) in es.iter().enumerate().skip(i) {
-        let behind = es.get(k + 1..).unwrap_or(&[]);
-        if kind(t) != NodeKind::Text || !behind.iter().any(|n| holds_caret_pair(*n)) {
+    let last = last_caret_pair(c, es).unwrap_or(0);
+    for (k, &t) in es.iter().enumerate().take(last).skip(i) {
+        if kind(t) != NodeKind::Text {
             continue;
         }
         let b = text(t).as_bytes();

@@ -2,6 +2,7 @@
 
 use super::super::node::{N, children, id, text};
 use super::super::state::Writer;
+use super::pending_note::forms_in_pending_note;
 use super::{Built, Check, escape_at};
 use crate::ast::NodeKind;
 use crate::hash::AddrSet;
@@ -81,15 +82,19 @@ pub(super) fn typed_caret_links<'a>(
     (!json).then_some(false)
 }
 
-/// Whether the parse holds a construct the tree does not hold. In a group with a caret pair, case eight can keep a
-/// text `^[` bare, so there only a construct on another text `[` counts.
-pub(super) fn holds_caret_pair(node: V<'_>) -> bool {
+/// Whether `node` or a node below it is link or span text starting with a caret that a pending text `^[` lets form
+/// (C2-W-125 case eight). `every`: a footnote key label counts too, for siblings with a literal brace.
+pub(super) fn holds_caret_pair(node: V<'_>, every: bool) -> bool {
+    let kids = children(node);
     let leading = matches!(kind(node), NodeKind::Link | NodeKind::Span)
-        && children(node)
-            .first()
-            .is_some_and(|f| kind(f) == NodeKind::Text && text(f).starts_with(ch::CARET));
+        && kids.first().is_some_and(|f| {
+            kind(f) == NodeKind::Text
+                && text(f).starts_with(ch::CARET)
+                && (every || forms_in_pending_note(kids))
+        });
     leading
-        || (kind(node) != NodeKind::InlineFootnote && children(node).iter().any(holds_caret_pair))
+        || (kind(node) != NodeKind::InlineFootnote
+            && kids.iter().any(|k| holds_caret_pair(k, every)))
 }
 
 /// C2-W-125 case eight: the trials of a round that escaped an early note closer read the note it undoes.

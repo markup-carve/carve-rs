@@ -613,7 +613,7 @@ fn scan_link_brackets<'t>(
 
 /// C2-W-125 case five: brackets of text without a partner in this link label
 /// must not take the link's closer, including across a nested link boundary.
-fn escape_lone_link_brackets<'t>(w: &mut Writer<'t>, link: N<'t>) {
+pub(super) fn escape_lone_link_brackets<'t>(w: &mut Writer<'t>, link: N<'t>) {
     if !w.link_escapes.contains_key(&id(link)) {
         let mut scan = BracketScan::default();
         scan_link_brackets(w, children(link), &mut scan);
@@ -1675,17 +1675,30 @@ fn loses_last_cr(nodes: &[N<'_>], at: usize, flags: u32) -> bool {
         })
 }
 
-/// Before a soft break, the form of a no-break space that ends the line, or of the CR behind one.
+/// Before a soft break or at the end of the content, the form of a no-break space that ends the line, or of the CR
+/// behind one.
 fn line_end_space(w: &mut Writer<'_>, nodes: &[N<'_>], at: usize, flags: u32) -> Option<String> {
     let &node = nodes.get(at)?;
+    let ends_content = |at: usize| {
+        w.sources.last_space.is_some()
+            && nodes
+                .get(at)
+                .is_some_and(|space| w.sources.last_space == Some(id(*space)))
+    };
     let ends_line = |at: usize| super::node::is(nodes.get(at).copied(), NodeKind::SoftBreak);
     match kind(node) {
         NodeKind::NonBreakingSpace
-            if ends_line(at + 1) || (ends_line(at + 2) && loses_last_cr(nodes, at, flags)) =>
+            if ends_content(at)
+                || ends_line(at + 1)
+                || (ends_line(at + 2) && loses_last_cr(nodes, at, flags)) =>
         {
             Some(unspelled_space(w, node))
         }
-        NodeKind::Text if ends_line(at + 1) && at > 0 && loses_last_cr(nodes, at - 1, flags) => {
+        NodeKind::Text
+            if at > 0
+                && (ends_line(at + 1) || ends_content(at - 1))
+                && loses_last_cr(nodes, at - 1, flags) =>
+        {
             Some(lost_cr(w, node))
         }
         _ => None,
@@ -2022,20 +2035,11 @@ fn place_escapes<'t>(
         return TrailingBackslash::pending(w, node, nodes.get(end).copied(), flags);
     }
     escape_braced_key(w, node);
-    // In an unfinished note the bracket parser already admits the caret as
-    // literal content (C2-I-089). Let the complete bare candidate decide.
-    if matches!(kind(node), NodeKind::Link | NodeKind::Span)
-        && children(node).len() == 1
-        && children(node)
-            .first()
-            .is_some_and(|n| kind(n) == NodeKind::Text && text(n) == "^")
-        && at
-            .checked_sub(1)
-            .and_then(|i| nodes.get(i))
-            .is_some_and(|n| kind(*n) == NodeKind::Text && text(*n).ends_with(grammar::INLINE_NOTE))
-    {
-        w.case_eight_links.insert(id(node));
-    }
+    place::settle_caret_in_note(
+        w,
+        node,
+        at.checked_sub(1).and_then(|i| nodes.get(i)).copied(),
+    );
     // Behind an unescaped `!` the bracket reads as span text whatever the caret starts.
     if kind(node) == NodeKind::Span && !after_bang && !w.case_eight_links.contains(&id(node)) {
         escape_leading_caret(w, children(node), flags);
@@ -2194,14 +2198,19 @@ pub fn write_content<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32) -> Str
     let Some(&last) = nodes.last() else {
         return String::new();
     };
-    if kind(last) == NodeKind::NonBreakingSpace {
-        let head = write_inlines(w, nodes.get(..nodes.len() - 1).unwrap_or(&[]), flags);
-        return head + &unspelled_space(w, last);
-    }
-    if let [head @ .., space, _] = nodes
-        && loses_last_cr(nodes, head.len(), flags)
-    {
-        return write_inlines(w, head, flags) + &unspelled_space(w, *space) + &lost_cr(w, last);
+    let space = if kind(last) == NodeKind::NonBreakingSpace {
+        Some(last)
+    } else {
+        match nodes {
+            [head @ .., space, _] if loses_last_cr(nodes, head.len(), flags) => Some(*space),
+            _ => None,
+        }
+    };
+    if let Some(space) = space {
+        w.sources.last_space = Some(id(space));
+        let out = write_inlines(w, nodes, flags);
+        w.sources.last_space = None;
+        return out;
     }
     let out = write_inlines(w, nodes, flags);
     if kind(last) == NodeKind::Text {
