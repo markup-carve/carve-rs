@@ -13,6 +13,9 @@ const WORK_PER_BYTE: usize = 8;
 /// A token costs a step, a byte an atom passes over far less.
 const STEP_WORK: usize = 8;
 const BYTES_PER_WORK: usize = 64;
+/// Probes share an arena until it holds this many bytes, or `DRAFT_PER_BYTE` times the content.
+const DRAFT_BYTES: usize = 1 << 16;
+const DRAFT_PER_BYTE: usize = 4;
 
 /// The openers the probes settled.
 #[derive(Default)]
@@ -88,44 +91,49 @@ impl Probes<'_, '_, '_> {
         notes: &Notes,
         demote_until: usize,
     ) -> Vec<(Opener, Outcome)> {
-        if openers.is_empty() {
-            return Vec::new();
-        }
-        let arena = Arena::new();
-        let draft = self.c.in_arena(&arena);
-        let images = AltImages::default();
-        let mut prober = Prober {
-            scanner: Scanner::new(&draft, self.env, Vec::new(), self.bufs, &images, notes),
-            demote_until,
-            outcomes: HashMap::new(),
-            work: self.work,
-        };
+        let full = DRAFT_BYTES.max(DRAFT_PER_BYTE * self.c.text.len());
+        let mut outcomes = HashMap::new();
         let mut unformed = Vec::new();
-        for &opener in openers {
-            match prober.outcome(opener) {
-                Some(outcome) if outcome.formed => {}
-                Some(outcome) => unformed.push((opener, outcome)),
-                None => {
-                    self.probed.undecided.insert(opener.start);
+        let mut left = openers.iter().copied().peekable();
+        while left.peek().is_some() {
+            let arena = Arena::new();
+            let full = full + arena.allocated_bytes();
+            let draft = self.c.in_arena(&arena);
+            let images = AltImages::default();
+            let mut prober = Prober {
+                scanner: Scanner::new(&draft, self.env, Vec::new(), self.bufs, &images, notes),
+                demote_until,
+                outcomes: &mut outcomes,
+                work: self.work,
+            };
+            while arena.allocated_bytes() <= full
+                && let Some(opener) = left.next()
+            {
+                match prober.outcome(opener) {
+                    Some(outcome) if outcome.formed => {}
+                    Some(outcome) => unformed.push((opener, outcome)),
+                    None => {
+                        self.probed.undecided.insert(opener.start);
+                    }
                 }
             }
+            self.work = prober.work;
+            prober.scanner.hand_back(self.bufs);
         }
-        self.work = prober.work;
-        prober.scanner.hand_back(self.bufs);
         unformed
     }
 }
 
 /// The probes of one reading.
-struct Prober<'r, 'e, 'a> {
+struct Prober<'o, 'r, 'e, 'a> {
     scanner: Scanner<'r, 'e, 'a>,
     /// Caret pairs before this offset open nothing.
     demote_until: usize,
-    outcomes: HashMap<usize, Outcome>,
+    outcomes: &'o mut HashMap<usize, Outcome>,
     work: usize,
 }
 
-impl Prober<'_, '_, '_> {
+impl Prober<'_, '_, '_, '_> {
     /// What the opener reads as, or `None` when the work ran out before it was read.
     fn outcome(&mut self, opener: Opener) -> Option<Outcome> {
         let known = self.outcomes.get(&opener.start);
