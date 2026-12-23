@@ -14,6 +14,10 @@ enum Key<'t> {
     Type(&'t str),
 }
 
+/// The parts of the lists: those of nested extensions, and the content of any other node.
+const NESTED_SLOTS: usize = 1;
+const CONTENT: usize = 2;
+
 /// What stands below an extension node, with its path.
 struct Places<K, T, const PARTS: usize> {
     all: Vec<(String, T)>,
@@ -22,6 +26,8 @@ struct Places<K, T, const PARTS: usize> {
     at: [HashMap<K, Vec<usize>>; PARTS],
     /// The entry after the last one found: a renderer mostly returns nodes in their order.
     next: usize,
+    /// The entry behind the last one found and all in it, where the slots of the next extension stand.
+    next_slot: usize,
 }
 
 impl<K: Eq + Hash, T, const PARTS: usize> Places<K, T, PARTS> {
@@ -30,6 +36,7 @@ impl<K: Eq + Hash, T, const PARTS: usize> Places<K, T, PARTS> {
             all: Vec::new(),
             at: std::array::from_fn(|_| HashMap::new()),
             next: 0,
+            next_slot: 0,
         }
     }
 
@@ -42,14 +49,41 @@ impl<K: Eq + Hash, T, const PARTS: usize> Places<K, T, PARTS> {
 
     fn find(&mut self, key: &K, same: impl Fn(&T) -> bool) -> Option<&str> {
         let (all, next) = (&self.all, self.next);
-        let found = self.at.iter().find_map(|at| {
+        let same = |i: &usize| all.get(*i).is_some_and(|(_, value)| same(value));
+        let (part, mut found) = self.at.iter().enumerate().find_map(|(part, at)| {
             let at = at.get(key)?;
+            let next = if part == NESTED_SLOTS {
+                self.next_slot
+            } else {
+                next
+            };
             let (before, after) = at.split_at(at.partition_point(|i| *i < next));
-            let mut near = after.iter().chain(before).copied();
-            near.find(|i| all.get(*i).is_some_and(|(_, value)| same(value)))
+            let found = after.iter().chain(before).copied().find(&same)?;
+            Some((part, found))
         })?;
+        // Equal content on the way to a nested slot is returned first, unless it stands deeper: titles come before bodies.
+        if part == NESTED_SLOTS
+            && let Some(at) = self.at.get(CONTENT).and_then(|at| at.get(key))
+        {
+            let depth = |i: usize| all.get(i).map_or(0, |(path, _)| path.matches('/').count());
+            let from = at.partition_point(|i| *i < next);
+            let mut near = at
+                .iter()
+                .skip(from)
+                .copied()
+                .take_while(|i| found < self.next_slot || *i < found);
+            found = near
+                .find(|i| same(i) && depth(*i) <= depth(found))
+                .unwrap_or(found);
+        }
+        let (path, _) = all.get(found)?;
+        let is_below = |(below, _): &&(String, T)| {
+            let below = below.strip_prefix(path.as_str());
+            below.is_some_and(|rest| rest.starts_with('/'))
+        };
         self.next = found + 1;
-        all.get(found).map(|(path, _)| path.as_str())
+        self.next_slot = self.next + all.iter().skip(self.next).take_while(is_below).count();
+        Some(path)
     }
 }
 

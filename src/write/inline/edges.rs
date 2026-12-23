@@ -30,7 +30,7 @@ fn bare_suffix(node: V<'_>) -> bool {
     kind(node) != NodeKind::CitationGroup && text_suffix(node)
 }
 
-pub(super) fn empty_wrapper(node: V<'_>) -> bool {
+pub(in crate::write) fn empty_wrapper(node: V<'_>) -> bool {
     if kind(node) == NodeKind::Ruby {
         return crate::write::node::list(node, "pairs").is_none_or(Arr::is_empty);
     }
@@ -59,9 +59,9 @@ pub(super) fn inline_source(w: &mut Writer<'_>, node: V<'_>) -> Option<String> {
         let chunk = crate::write::check::Chunk::new(format!("{form}{}\n", plain_block(node)));
         let same = children(chunk.parse(w)).single().is_some_and(|p| {
             kind(p) == NodeKind::Paragraph
-                && children(p).single().is_some_and(|x| {
-                    crate::write::extension::source_core_equivalent(w, node, Some(x))
-                })
+                && children(p)
+                    .single()
+                    .is_some_and(|x| crate::write::extension::may_read_back(w, node, x))
         });
         w.sources.readable.insert(id(node), same);
         same

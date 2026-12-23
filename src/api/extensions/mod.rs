@@ -25,6 +25,7 @@ mod details;
 mod fenced;
 mod glossary;
 mod index_terms;
+mod inline_claims;
 mod list_table;
 mod math;
 mod navigation;
@@ -52,6 +53,7 @@ pub use fenced::{
 };
 pub use glossary::{GlossaryOptions, glossary};
 pub use index_terms::{IndexOptions, index};
+pub(crate) use inline_claims::InlineClaims;
 pub use list_table::{ListTableOptions, list_table};
 pub use math::{MathBlockOptions, MathBuilder, MathFn, MathRequest, math_block};
 pub use navigation::{
@@ -406,6 +408,14 @@ impl Matchers {
             .map(|m| m.name.as_str())
     }
 
+    /// The qualified names that the inline matchers of the standard bundles give.
+    pub(crate) fn inline_extensions(&self) -> impl Iterator<Item = &str> {
+        self.list
+            .iter()
+            .filter(|m| m.form == Form::Inline && m.claimer.engine())
+            .map(|m| m.extension.as_str())
+    }
+
     /// Whether a standard bundle claims the inline `name` (C2-X-057, C2-X-058).
     pub(crate) fn claims_inline(&self, name: &str) -> bool {
         self.list
@@ -463,32 +473,8 @@ impl Matchers {
             used: Vec::new(),
             entries: Vec::new(),
         };
-        let root = pass.scope.clone();
-        let mut pending: Vec<(&mut Value, SourceScope)> = doc
-            .get_mut("children")
-            .into_iter()
-            .map(|children| (children, root.clone()))
-            .collect();
-        while let Some((v, scope)) = pending.pop() {
-            match v {
-                Value::Array(items) => {
-                    pending.extend(items.iter_mut().rev().map(|v| (v, scope.clone())));
-                }
-                Value::Object(map) => {
-                    let scope = included_scope(map, &scope);
-                    pass.scope.clone_from(&scope);
-                    if let Some(next) = pass.claim(map) {
-                        *map = next;
-                    }
-                    let extension = is_extension(map);
-                    pending.extend(
-                        map.iter_mut()
-                            .filter(|(key, _)| descends(key, extension))
-                            .map(|(_, child)| (child, scope.clone())),
-                    );
-                }
-                _ => {}
-            }
+        if let Some(children) = doc.get_mut("children") {
+            pass.claim_tree(children);
         }
         let Pass { used, entries, .. } = pass;
         if !used.is_empty() {
@@ -660,6 +646,32 @@ struct Pass<'a> {
 }
 
 impl Pass<'_> {
+    /// Claims the nodes at and below `tree`, outer nodes first.
+    fn claim_tree(&mut self, tree: &mut Value) {
+        let mut pending = vec![(tree, self.scope.clone())];
+        while let Some((v, scope)) = pending.pop() {
+            match v {
+                Value::Array(items) => {
+                    pending.extend(items.iter_mut().rev().map(|v| (v, scope.clone())));
+                }
+                Value::Object(map) => {
+                    let scope = included_scope(map, &scope);
+                    self.scope.clone_from(&scope);
+                    if let Some(next) = self.claim(map) {
+                        *map = next;
+                    }
+                    let extension = is_extension(map);
+                    pending.extend(
+                        map.iter_mut()
+                            .filter(|(key, _)| descends(key, extension))
+                            .map(|(_, child)| (child, scope.clone())),
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Whether a matcher of `form` claims the source name `name`.
     fn names(&self, form: Form, name: Option<&str>) -> bool {
         name.is_some_and(|name| {
@@ -1082,7 +1094,7 @@ fn core_extension(map: &Map<String, Value>) -> bool {
             .is_some_and(|name| !name.contains('.'))
 }
 
-fn holds_core_extension(value: &Value) -> bool {
+pub(crate) fn holds_core_extension(value: &Value) -> bool {
     match value {
         Value::Array(items) => items.iter().any(holds_core_extension),
         Value::Object(map) => {

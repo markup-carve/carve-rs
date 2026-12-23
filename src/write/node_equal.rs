@@ -3,6 +3,7 @@
 use super::{Value, children, has, result_fields, results, s, skipped_in, text};
 use crate::ast::NodeKind;
 use crate::view::{Arr, JsonTree, V};
+use crate::write::inline::{empty_wrapper, invisible_text};
 use crate::write::node::kind;
 
 /// The compared fields of a node held on the stack; a node with more spills to a vector.
@@ -118,11 +119,17 @@ fn append_items<'a>(
     inside_wrapper: bool,
 ) {
     for item in items {
-        if matches!(mode, Comparison::Written { .. }) && kind(item) == NodeKind::SmallCaps {
-            append_items(out, children(item), mode, true);
-            continue;
+        if matches!(mode, Comparison::Written { .. }) {
+            if kind(item) == NodeKind::SmallCaps {
+                append_items(out, children(item), mode, true);
+                continue;
+            }
+            // C2-W-116: a pair without content is written as nothing.
+            if empty_wrapper(item) {
+                continue;
+            }
         }
-        if inside_wrapper && crate::write::inline::invisible_text(item) {
+        if inside_wrapper && invisible_text(item) {
             continue;
         }
         if let Some(last) = out.last_mut()
@@ -182,7 +189,8 @@ pub fn equal_scalars(a: V<'_>, b: V<'_>) -> bool {
 
 fn equal_arrays(x: Arr<'_>, y: Arr<'_>, span_marks: bool, mode: Comparison) -> bool {
     let flattened = matches!(mode, Comparison::Written { .. })
-        && x.iter().any(|n| kind(n) == NodeKind::SmallCaps);
+        && x.iter()
+            .any(|n| kind(n) == NodeKind::SmallCaps || empty_wrapper(n));
     if !flattened && !has_adjacent_text(x) && !has_adjacent_text(y) {
         return x.len() == y.len()
             && x.iter()
@@ -488,7 +496,7 @@ pub fn unmarked_trees_equal<'a, 'b>(a: impl Into<V<'a>>, b: impl Into<V<'b>>) ->
     equal_values(a.into(), b.into(), false, Comparison::Unmarked)
 }
 
-/// Stage B verification after a small caps loss, without weakening tree equivalence.
+/// Stage B verification after the loss of small caps or an empty pair, without weakening tree equivalence.
 pub(in crate::write) fn written_equal(expected: V<'_>, parsed: V<'_>, unmarked: bool) -> bool {
     equal_values(expected, parsed, false, Comparison::Written { unmarked })
 }
