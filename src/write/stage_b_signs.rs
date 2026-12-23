@@ -7,6 +7,7 @@ use super::super::{GroupReads, Round, SavedGroup, blocks, compare_group, reset_l
 use super::{fits_budget, losses::report_losses, narrow_losses, rescues::add_requested};
 use crate::ast::{Node, NodeKind};
 use crate::view::Arr;
+use std::collections::HashSet;
 
 /// One bar more than the longest arrow has decides whether a run stays text (C2-I-115).
 const HEAD_MAX: usize = 4;
@@ -113,9 +114,16 @@ pub(in crate::write) fn spell_joined_signs<'t>(
 /// A comparison that stops at another loss does not see every field, so a field reported before stays reported. The
 /// value of a text is left out: the lost sign itself can be what moved it.
 fn keep_field_losses(w: &mut Writer<'_>, before: &[Loss], reported: usize) {
+    let again: HashSet<_> =
+        w.sp.losses
+            .iter()
+            .skip(reported)
+            .map(|loss| (loss.node, loss.step.clone()))
+            .collect();
     let kept = before.iter().filter(|loss| {
         loss.code == "field-unspellable"
             && loss.step.as_deref() != Some("/value")
+            && !again.contains(&(loss.node, loss.step.clone()))
             && loss.node.is_some_and(|node| w.sp.lost.insert(node))
     });
     let kept: Vec<_> = kept.cloned().collect();

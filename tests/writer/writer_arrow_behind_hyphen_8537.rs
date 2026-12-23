@@ -125,6 +125,22 @@ fn a_field_lost_beside_the_sign_stays_reported() {
     );
 }
 
+#[test]
+fn an_attribute_lost_beside_the_sign_is_reported_once() {
+    let parsed = api::parse("{aligns=left}\n| \\----> |\n", &ParseOptions::default()).unwrap();
+    let mut tree: serde_json::Value = serde_json::from_str(&api::encode_tree(&parsed)).unwrap();
+    tree["children"][0]["attrs"] = serde_json::json!({"keyValues": [["aligns", "right"]]});
+    let tree = api::decode_tree(&tree.to_string(), &TreeReadOptions::default()).unwrap();
+    let result = Carve::new()
+        .write_with_diagnostics(&tree, &WriteOptions::default())
+        .unwrap();
+    assert!(result.source.contains("\\---->"), "{}", result.source);
+    assert_eq!(
+        paths(&result.diagnostics),
+        ["field-unspellable /children/0/attrs/keyValues/0"]
+    );
+}
+
 /// The signs of one paragraph are found in one pass over its children.
 #[test]
 fn a_long_paragraph_with_a_loss_stays_linear() {
