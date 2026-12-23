@@ -839,7 +839,9 @@ mod backslash;
 mod edges;
 pub(super) use edges::{invisible_text, text_suffix};
 mod image;
+mod place;
 use backslash::TrailingBackslash;
+pub(super) use place::Sources;
 
 fn collapsed_alt(w: &mut Writer<'_>, node: V<'_>, alt: String) -> String {
     let Some(key) = s(node, "key") else {
@@ -1205,7 +1207,9 @@ fn ruby_node<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
 
 /// C2-A-175: remember the origin of text written through a lost wrapper.
 fn mark_lost_content(w: &mut Writer<'_>, node: N<'_>) {
-    for child in written_inlines(node) {
+    let written = super::node::list(node, "fallback")
+        .map_or_else(|| written_inlines(node), |content| content.iter().collect());
+    for child in written {
         if kind(child) == NodeKind::Text {
             w.lost_content.insert(id(child), kind(node));
         }
@@ -1232,6 +1236,7 @@ fn inline_extension<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
         return form;
     }
     lose(w, node, None);
+    mark_lost_content(w, node);
     let kids = super::node::list(node, "fallback").unwrap_or_else(|| children(node));
     write_inlines(w, &refs(kids), flags)
 }
@@ -2080,6 +2085,7 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
     let base = out.len();
     let mut line_start = true;
     let mut last: Option<char> = None;
+    let mut place = std::mem::take(&mut w.sources.list_start);
     let mut pending: Option<TrailingBackslash> = None;
     let mut fragments = super::boundaries::Fragments::default();
     let mut at = 0;
@@ -2102,12 +2108,15 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
             && !out
                 .get(base..out.len().saturating_sub(1))
                 .is_some_and(|o| o.ends_with('\\'));
+        place::settle(w, nodes, at, place);
         let trailing = place_escapes(w, nodes, at, end, flags, after_bang);
+        place::enter(w, node, place);
         let start = out.len();
         inline_part_into(w, nodes, (at, end), flags, (line_start, last), out);
         after_line_end(out, start, flags, last);
         let part = out.get(start..).unwrap_or("");
         let len = part.len();
+        place = place.behind(w, node, part);
         if let Some(c) = part.chars().last() {
             last = Some(c);
         }
@@ -2123,6 +2132,7 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
         at = end;
     }
     fragments.finish(w.boundaries.as_deref_mut(), out, base);
+    w.sources.list_end = place;
 }
 
 /// C2-L-021: the joining space before a fragment is the line break; a hard break before it already ended the line.

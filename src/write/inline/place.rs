@@ -1,0 +1,138 @@
+//! C2-X-023, C2-X-049, C2-W-006: an inline source form is written only where it opens in the output. The character
+//! that the parser finds before it decides that, so each list settles its sources while it writes them.
+
+use super::edges::{invisible_text, written_fallback};
+use super::{Arr, NodeKind, V, Writer, children, id, kind, s, text};
+use crate::chars::is_word;
+use crate::hash::{AddrMap, AddrSet};
+
+/// What the writer knows of the inline source forms of a tree.
+#[derive(Clone, Default)]
+pub struct Sources {
+    /// Whether the form of a node reads back on its own, shared by delimiter lookahead and emission.
+    pub(super) readable: AddrMap<usize, bool>,
+    /// The nodes that the last write of their block put where no source form opens.
+    pub closed: AddrSet<usize>,
+    /// Whether whole blocks are written. A repair probe writes a part of a list, which tells no place.
+    pub settling: bool,
+    /// Where the next inline list starts.
+    pub(super) list_start: Place,
+    /// Where the last inline list ended.
+    pub(super) list_end: Place,
+}
+
+impl Sources {
+    /// Whether the last write gave the fallback of the inline extension `node`. An unqualified one has none.
+    pub fn gives_fallback(&self, node: V<'_>) -> bool {
+        s(node, "name").is_some_and(|name| name.contains('.'))
+            && (self.closed.contains(&id(node)) || self.readable.get(&id(node)) != Some(&true))
+    }
+}
+
+/// Where an inline node stands in the output, as the parser finds it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Place {
+    /// The character before it, past braced comments (C2-I-026).
+    before: Option<char>,
+    /// The character is a colon that no backslash can escape.
+    fixed_colon: bool,
+    /// C2-I-023: a line comment takes everything up to the end of the line.
+    in_comment: bool,
+}
+
+impl Place {
+    /// C2-I-090, C2-I-129: whether the colon of a source form opens nothing here.
+    fn is_closed(self) -> bool {
+        self.in_comment || self.fixed_colon || self.before.is_some_and(is_word)
+    }
+
+    /// The place behind `node`, which was written as `part`.
+    pub(super) fn behind(self, w: &mut Writer<'_>, node: V<'_>, part: &str) -> Self {
+        if is_braced_comment(node) || (self.in_comment && !part.contains('\n')) {
+            return self;
+        }
+        if is_transparent(w, node) {
+            return std::mem::take(&mut w.sources.list_end);
+        }
+        part.chars().next_back().map_or(self, |last| Self {
+            before: Some(last),
+            fixed_colon: last == ':' && kind(node) != NodeKind::Text,
+            in_comment: kind(node) == NodeKind::Comment,
+        })
+    }
+}
+
+/// Decides the form of `nodes[at]`, which stands at `place`, and frees the extension behind it from a colon of text.
+pub(super) fn settle(w: &mut Writer<'_>, nodes: &[V<'_>], at: usize, place: Place) {
+    let Some(&node) = nodes.get(at).filter(|_| w.sources.settling) else {
+        return;
+    };
+    if kind(node) == NodeKind::InlineExtension {
+        if place.is_closed() {
+            w.sources.closed.insert(id(node));
+        } else {
+            w.sources.closed.remove(&id(node));
+        }
+    }
+    if let Some(leaf) = last_text(w, node).filter(|leaf| text(*leaf).ends_with(':'))
+        && first_leaf(w, nodes.get(at + 1..).unwrap_or_default().iter().copied())
+            .is_some_and(|next| kind(next) == NodeKind::InlineExtension)
+    {
+        w.add_escape(leaf, text(leaf).len() - 1);
+    }
+}
+
+/// Gives the list that starts the output of `node` the place of the node, where no mark of the node stands before it.
+pub(super) fn enter(w: &mut Writer<'_>, node: V<'_>, place: Place) {
+    w.sources.list_start = if kind(node) == NodeKind::Ruby || is_transparent(w, node) {
+        place
+    } else {
+        Place::default()
+    };
+}
+
+fn is_transparent(w: &mut Writer<'_>, node: V<'_>) -> bool {
+    content(w, node).is_some()
+}
+
+/// The nodes that `node` writes without a mark of its own.
+fn content<'a>(w: &mut Writer<'_>, node: V<'a>) -> Option<Arr<'a>> {
+    match kind(node) {
+        NodeKind::SmallCaps => Some(children(node)),
+        NodeKind::InlineExtension => written_fallback(w, node),
+        _ => None,
+    }
+}
+
+fn is_braced_comment(node: V<'_>) -> bool {
+    kind(node) == NodeKind::Comment && s(node, "form") == Some("braced")
+}
+
+fn is_unseen(node: V<'_>) -> bool {
+    is_braced_comment(node) || invisible_text(node)
+}
+
+/// The text at the end of what `node` writes.
+fn last_text<'a>(w: &mut Writer<'_>, node: V<'a>) -> Option<V<'a>> {
+    if kind(node) == NodeKind::Text {
+        return Some(node);
+    }
+    let last = content(w, node)?
+        .iter()
+        .rev()
+        .find(|last| !is_unseen(*last))?;
+    last_text(w, last)
+}
+
+/// The first node of `nodes` that the parser sees, out of the wrappers around it.
+fn first_leaf<'a>(w: &mut Writer<'_>, nodes: impl Iterator<Item = V<'a>>) -> Option<V<'a>> {
+    for node in nodes.filter(|node| !is_unseen(*node)) {
+        let Some(inner) = content(w, node) else {
+            return Some(node);
+        };
+        if let Some(leaf) = first_leaf(w, &mut inner.iter() as &mut dyn Iterator<Item = V<'a>>) {
+            return Some(leaf);
+        }
+    }
+    None
+}

@@ -45,12 +45,15 @@ pub(super) fn inline_source(w: &mut Writer<'_>, node: V<'_>) -> Option<String> {
     let source = node
         .get("source")
         .filter(|src| s(*src, "form") == Some("inline"))?;
+    if w.sources.closed.contains(&id(node)) {
+        return None;
+    }
     let form = format!(
         ":{}[{}]",
         s(source, "name").unwrap_or(""),
         s(source, "body").unwrap_or("")
     );
-    let accepted = if let Some(&known) = w.inline_sources.get(&id(node)) {
+    let accepted = if let Some(&known) = w.sources.readable.get(&id(node)) {
         known
     } else {
         let chunk = crate::write::check::Chunk::new(format!("{form}{}\n", plain_block(node)));
@@ -60,7 +63,7 @@ pub(super) fn inline_source(w: &mut Writer<'_>, node: V<'_>) -> Option<String> {
                     crate::write::extension::source_core_equivalent(w, node, Some(x))
                 })
         });
-        w.inline_sources.insert(id(node), same);
+        w.sources.readable.insert(id(node), same);
         same
     };
     accepted.then_some(form)

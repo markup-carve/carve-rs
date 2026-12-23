@@ -1688,6 +1688,7 @@ fn write_siblings<'t>(
 
 /// Writes sibling blocks with the blank lines between them (C2-W-018).
 pub fn write_blocks<'t>(w: &mut Writer<'t>, nodes: Arr<'t>, prefix: &str, flags: u32, tight: bool) {
+    let outer = std::mem::replace(&mut w.sources.settling, true);
     write_siblings(
         w,
         nodes,
@@ -1699,4 +1700,5 @@ pub fn write_blocks<'t>(w: &mut Writer<'t>, nodes: Arr<'t>, prefix: &str, flags:
             Layout::Blocks
         },
     );
+    w.sources.settling = outer;
 }
