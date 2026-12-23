@@ -2,6 +2,7 @@
 
 use super::data_model::quoted_start;
 use super::{Holder, Range, Ranges};
+use crate::block::shapes::leaf_extension;
 use crate::block::table::separators;
 use crate::inline::ContentKind;
 use crate::inline::label_comments::{LabelContent, closers};
@@ -119,6 +120,16 @@ impl Line {
         }
     }
 
+    /// Where the label of a leaf extension starts, or the line when it is none.
+    fn label_start(&self, source: &str) -> usize {
+        let rest = source.get(self.start..).unwrap_or("");
+        let line = rest.split('\n').next().unwrap_or("");
+        let marker = line.trim_start_matches([' ', '\t', '>']);
+        leaf_extension(marker.trim_end()).map_or(self.start, |leaf| {
+            self.start + line.len() - marker.len() + leaf.open + 1
+        })
+    }
+
     /// Where the cell that holds `at` starts.
     fn cell_start(&mut self, source: &str, at: usize) -> usize {
         let bars = self.bars.get_or_insert_with(|| {
@@ -155,9 +166,8 @@ impl Place {
                 let start = row.cell_start(source, comment.start);
                 (start, comment.end, ContentKind::Cell)
             }
-            Leaf::Placed(_) | Leaf::SplitCell(_) | Leaf::Line => {
-                (line, comment.end, ContentKind::Paragraph)
-            }
+            Leaf::Placed(_) | Leaf::SplitCell(_) => (line, comment.end, ContentKind::Paragraph),
+            Leaf::Line => (row.label_start(source), comment.end, ContentKind::Paragraph),
         };
         let quotes = holders(comment, positions)
             .filter(|(_, range)| range.is_some_and(|range| range.kind == "block_quote"))

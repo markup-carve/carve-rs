@@ -63,6 +63,9 @@ fn a_bracket_in_a_note_or_behind_one_is_no_label() {
         // C2-B-138: no atom runs past a line that holds only a comment.
         "^[note [^a %% b] {% ]\n%% remark\nc %}",
         "^[note [^a %% b] `a ]\nend` ] `next`",
+        // The bracket of a leaf extension is no part of its label.
+        "::ext[^[`][^x` %% b]]",
+        "> ::ext[^[`][^x` %% b]]",
         // C2-I-074: the image closes on the next line and takes the brackets as alt text.
         "![[x\ny][[ %% b]\n](u)",
         // C2-B-138: a comment-only line read as text no longer bars the atom around it.
