@@ -21,6 +21,7 @@ mod inline_diff;
 mod inline_footnote_ref_label_4868;
 mod inline_percent_in_image_4623;
 mod inline_slot_block_boundary_7460;
+mod label_in_image_alt_8550;
 mod later_unclosed_note_7956;
 mod link_definition_destination_4742;
 mod link_gap_runs;
