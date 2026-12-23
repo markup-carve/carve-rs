@@ -35,6 +35,7 @@ mod lint_reference_label_6172;
 mod lint_reference_label_6176;
 mod lint_reference_label_8481;
 mod lint_reference_label_8504;
+mod lint_reference_label_8547;
 mod lint_rules;
 mod lint_rulings;
 mod lint_snippet_footnotes_6921;

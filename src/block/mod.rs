@@ -29,6 +29,9 @@ pub struct BlockOutput {
     pub own_starts: Vec<(usize, usize)>,
     /// Each plus form the pass met, effective or refused (C2-B-240 to C2-B-253).
     pub plus: Vec<plus::PlusForm>,
+    /// C2-B-234: offsets of the comments of comment-only lines that would, as text, end the heading,
+    /// term or caption that holds them.
+    pub label_ends: Vec<usize>,
 }
 
 /// A finding of the block pass: its code, which message of the code, its
@@ -282,6 +285,7 @@ pub struct Parser<'a> {
     plus_forms: Vec<plus::PlusForm>,
     /// Offsets of the marker-line `+` in the open region, which its plus-free form may escape.
     region_pluses: Vec<usize>,
+    label_ends: Vec<usize>,
 }
 
 /// An open definition: its event and, for a link, the tail parts its first
@@ -353,6 +357,7 @@ pub(crate) fn scan_with_frontmatter(src: &Source, allow_frontmatter: bool) -> Bl
         marker_merge: None,
         plus_forms: Vec::new(),
         region_pluses: Vec::new(),
+        label_ends: Vec::new(),
     };
     let n = src.line_count();
     for i in 0..n {
@@ -371,6 +376,7 @@ pub(crate) fn scan_with_frontmatter(src: &Source, allow_frontmatter: bool) -> Bl
         findings: p.findings,
         own_starts: p.own_starts.into_iter().collect(),
         plus: p.plus_forms,
+        label_ends: p.label_ends,
     }
 }
 
@@ -993,6 +999,13 @@ impl<'a> Parser<'a> {
             .is_some_and(|open| open.depth <= walk.matched)
     }
 
+    /// Whether the label whose marker is at `marker_col` holds the line (C2-B-234).
+    fn label_holds(&self, walk: &Walk<'_>, marker_col: usize) -> bool {
+        walk.matched == self.stack.len()
+            && walk.missing_quote.is_none()
+            && walk.cur.after_blanks().col - walk.qbase > marker_col
+    }
+
     /// Continues the open paragraph with a lazy line, or a label (heading,
     /// term, caption) with an indented line, unless the line interrupts
     /// (C2-B-012, C2-B-234).
@@ -1003,11 +1016,7 @@ impl<'a> Parser<'a> {
             Leaf::Para { .. } => true,
             Leaf::Heading { marker_col, .. }
             | Leaf::Term { marker_col, .. }
-            | Leaf::Caption { marker_col, .. } => {
-                walk.matched == self.stack.len()
-                    && walk.missing_quote.is_none()
-                    && k.col - walk.qbase > *marker_col
-            }
+            | Leaf::Caption { marker_col, .. } => self.label_holds(walk, *marker_col),
             Leaf::Table { .. } => return self.table_line(walk, e),
             _ => false,
         };
@@ -1036,6 +1045,19 @@ impl<'a> Parser<'a> {
         true
     }
 
+    /// Records the comment at `start` when its line would, as text, end the open label (C2-B-234).
+    fn note_label_end(&mut self, walk: &Walk<'_>, start: usize) {
+        if let Some(
+            Leaf::Heading { marker_col, .. }
+            | Leaf::Term { marker_col, .. }
+            | Leaf::Caption { marker_col, .. },
+        ) = self.leaf.as_ref().map(|open| &open.leaf)
+            && !self.label_holds(walk, *marker_col)
+        {
+            self.label_ends.push(start);
+        }
+    }
+
     /// A comment-only line outside a leaf is skipped by ownership and gives a
     /// comment node of the innermost open container (C2-B-137, C2-B-138).
     fn comment_only(&mut self, walk: &Walk<'a>, e: usize) -> bool {
@@ -1046,6 +1068,7 @@ impl<'a> Parser<'a> {
         let value = shapes::line_comment_value(k.rest());
         let start = k.offset();
         let end = start + k.rest().len();
+        self.note_label_end(walk, start);
         if let Some(OpenLeaf {
             leaf:
                 Leaf::Heading { pieces, .. } | Leaf::Term { pieces, .. } | Leaf::Caption { pieces, .. },

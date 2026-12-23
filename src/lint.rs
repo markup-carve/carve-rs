@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 mod braced;
 mod claim_references;
 mod controls;
+mod content_lines;
 mod copied_notes;
 mod data_attrs;
 mod data_model;
