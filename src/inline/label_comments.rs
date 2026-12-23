@@ -172,11 +172,11 @@ fn labeled<'a>(token: &Tok<'a>, tokens: &[Tok<'a>]) -> Option<Range<usize>> {
 /// Whether an image that formed may form otherwise in a second read. A line comment in the alt text
 /// takes the rest of its line, so it leaves an image that goes on below; or a note there settles
 /// otherwise.
-fn may_read_otherwise(text: &str, image: &Tok<'_>) -> bool {
-    let source = text.get(image.v0..image.v1).unwrap_or("");
-    let mut signs = source.match_indices("%%").map(|(at, _)| at);
-    let comment = signs.find(|&at| comment_start(text, image.v0 + at));
-    comment.is_some_and(|at| source.contains("^[") || source[at..].contains('\n'))
+fn may_read_otherwise(alt: &str) -> bool {
+    // Directly behind the opener a `%%` is text (C2-I-023).
+    let mut signs = alt.match_indices("%%").map(|(at, _)| at);
+    let comment = signs.find(|&at| at > 0 && comment_start(alt, at));
+    comment.is_some_and(|at| alt.contains("^[") || alt[at..].contains('\n'))
 }
 
 /// The offsets of the `]` that no backslash escapes.
@@ -251,9 +251,9 @@ impl Openers {
                     openers.unsettled.get_or_insert(token.v0);
                 }
                 K::Leaf {
-                    node: Node::Image(_),
+                    node: Node::Image(image),
                     ..
-                } if may_read_otherwise(text, token) => {
+                } if image.alt.is_some_and(may_read_otherwise) => {
                     openers.unsettled.get_or_insert(token.v0);
                 }
                 K::Text { val: None, .. } => openers.read_text(text, token, &mut open),
