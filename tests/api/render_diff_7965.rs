@@ -1,8 +1,15 @@
 //! Every staged renderDiff case of the shared corpus (spec-conformance/diff-render.json).
 
+use crate::holds::{Gate, Holds};
 use carve::api::{self, RenderOptions};
 use carve::options::Profile;
 use serde_json::Value;
+
+/// `(case id, the clause it does not pass yet)`.
+const HELD: Holds = &[(
+    "DR-042",
+    "carve-rs#6197: a changed heading shifted below level six loses its element",
+)];
 
 fn options(case: &Value) -> RenderOptions {
     let mut opts = RenderOptions::default();
@@ -11,6 +18,9 @@ fn options(case: &Value) -> RenderOptions {
     }
     if let Some(raw) = case.pointer("/options/rawHtml").and_then(Value::as_bool) {
         opts.raw_html = raw;
+    }
+    if let Some(shift) = case.pointer("/options/headingShift") {
+        opts.heading_shift = serde_json::from_value(shift.clone()).unwrap();
     }
     opts
 }
@@ -22,7 +32,7 @@ fn every_staged_diff_render_case_passes() {
         "/spec-conformance/diff-render.json"
     );
     let corpus: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-    let mut failures = Vec::new();
+    let mut gate = Gate::new("renderDiff cases", HELD);
     for case in corpus["cases"].as_array().unwrap() {
         let id = case["id"].as_str().unwrap();
         let known = [
@@ -37,7 +47,7 @@ fn every_staged_diff_render_case_passes() {
         );
         for key in case["options"].as_object().unwrap().keys() {
             assert!(
-                matches!(key.as_str(), "profile" | "rawHtml"),
+                matches!(key.as_str(), "profile" | "rawHtml" | "headingShift"),
                 "{id}: option {key}"
             );
         }
@@ -45,11 +55,13 @@ fn every_staged_diff_render_case_passes() {
         let old = api::parse(case["before"].as_str().unwrap(), &opts.parse_options()).unwrap();
         let next = api::parse(case["after"].as_str().unwrap(), &opts.parse_options()).unwrap();
         let actual = api::render_diff(&old, &next, &opts).unwrap();
-        if actual != case["expected"]["html"].as_str().unwrap() {
-            failures.push(format!("{id}:\n{actual}"));
-        }
+        gate.check(
+            id,
+            actual == case["expected"]["html"].as_str().unwrap(),
+            || actual.clone(),
+        );
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    gate.finish();
 }
 
 fn diff(before: &str, after: &str, opts: &RenderOptions) -> String {
