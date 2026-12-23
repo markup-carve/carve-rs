@@ -72,6 +72,11 @@ fn the_quote_mark_of_a_lazy_line_is_text() {
             "> a\n+\n| a |\n^ {% ![x\n > %% foo\n %} %% ][\n\t%% b]",
             &[],
         ),
+        // The comment on the first line asks for the content before the lazy line does.
+        (
+            "- > [x][k %% b]\n  > {% ![x\n> %% foo\n%} %% ][\n%% b]",
+            &[9],
+        ),
         ("- > {% ![x\n  > %% foo\n%} %% ][\n%% b]", &[31]),
     ]);
 }

@@ -15,7 +15,7 @@ pub(super) fn comments_in_labels(source: &str, positions: &Ranges<'_>) -> HashSe
     let mut found = HashSet::new();
     let mut open: Option<(Place, LabelContent)> = None;
     let mut line = Line::default();
-    // Read only for a candidate below the first line of its content.
+    // Read only for a candidate in a content of several lines.
     let blocks = OnceCell::new();
     // The comment before.
     let mut before = 0..0;
@@ -34,8 +34,8 @@ pub(super) fn comments_in_labels(source: &str, positions: &Ranges<'_>) -> HashSe
         let Some(place) = Place::of(source, comment, positions, &mut line) else {
             continue;
         };
-        let below = line.start > place.start;
-        let blocks = below.then(|| blocks.get_or_init(|| ContentLines::new(source)));
+        let several = line.start > place.start || comment.end < place.end;
+        let blocks = several.then(|| blocks.get_or_init(|| ContentLines::new(source)));
         if blocks.is_some_and(|blocks| blocks.ends_label(percent_signs(source, comment))) {
             continue;
         }
