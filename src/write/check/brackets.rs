@@ -83,16 +83,18 @@ pub(super) fn typed_caret_links<'a>(
 }
 
 /// Whether `node` or a node below it is link or span text starting with a caret that a pending text `^[` lets form
-/// (C2-W-125 case eight).
-pub(super) fn holds_caret_pair(node: V<'_>) -> bool {
+/// (C2-W-125 case eight). `every`: a footnote key label counts too, for siblings with a literal brace.
+pub(super) fn holds_caret_pair(node: V<'_>, every: bool) -> bool {
     let kids = children(node);
     let leading = matches!(kind(node), NodeKind::Link | NodeKind::Span)
         && kids.first().is_some_and(|f| {
             kind(f) == NodeKind::Text
                 && text(f).starts_with(ch::CARET)
-                && forms_in_pending_note(kids)
+                && (every || forms_in_pending_note(kids))
         });
-    leading || (kind(node) != NodeKind::InlineFootnote && kids.iter().any(holds_caret_pair))
+    leading
+        || (kind(node) != NodeKind::InlineFootnote
+            && kids.iter().any(|k| holds_caret_pair(k, every)))
 }
 
 /// C2-W-125 case eight: the trials of a round that escaped an early note closer read the note it undoes.

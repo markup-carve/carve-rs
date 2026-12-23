@@ -88,6 +88,8 @@ fn quoted_brackets_behind_a_caret_link_stay_as_they_are() {
         "^[a]<a href=\"u\">^</a> {a=\"]\"}",
         "^[a]<a href=\"u\">^b]</a> {a=\"[\"}",
         "^[a] ^[b {q=\"]\"}]<a href=\"u\">^</a>",
+        "[[^[a]<a href=\"u\">^b</a> {a=\"[\"}",
+        "^[a]<a href=\"x\">^</a>] ^[a]<a href=\"u\">^</a> ^[b {a=\"]\"}]",
     ] {
         let html = format!("<p>{content}</p>");
         let imported = api::import_document(&html, &ImportOptions::default()).unwrap();

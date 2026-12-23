@@ -52,6 +52,26 @@ fn spells_key<'t>(nodes: impl IntoIterator<Item = N<'t>>, depth: &mut usize) -> 
     })
 }
 
+/// Whether every caret link among `siblings` counts, and each `]` of the outermost note is a closer. So it is beside a
+/// brace, where a literal attribute block can hold brackets that close nothing (C2-I-033), and where a footnote key
+/// label stands beside a pair that forms.
+pub(super) fn every_caret_counts<'t>(siblings: impl Iterator<Item = N<'t>>) -> bool {
+    let (mut key, mut forms) = (false, false);
+    for k in siblings {
+        if kind(k) == NodeKind::Text && text(k).contains(ch::LBRACE) {
+            return true;
+        }
+        if kind(k) == NodeKind::Link {
+            if holds_caret_pair(k, false) {
+                forms = true;
+            } else {
+                key |= holds_caret_pair(k, true);
+            }
+        }
+    }
+    key && forms
+}
+
 fn attribute_free(node: N<'_>) -> bool {
     attrs(node).is_none() && s(node, "lang").is_none() && s(node, "dir").is_none()
 }
@@ -82,6 +102,9 @@ pub fn seed_text_note_closers<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> usize {
 
 /// The links behind a text note whose label a pending note reads as a footnote key.
 fn footnote_key_links<'t>(kids: Arr<'t>, keys: &mut Vec<N<'t>>) {
+    if every_caret_counts(kids.iter()) {
+        return;
+    }
     let mut noted = false;
     for k in kids {
         noted |= kind(k) == NodeKind::Text && text(k).contains(grammar::INLINE_NOTE);
@@ -103,25 +126,27 @@ fn scan_text_note_closers<'t>(
     found: &mut Vec<(N<'t>, usize)>,
     links: &mut Vec<N<'t>>,
 ) {
-    if !kids
-        .iter()
-        .any(|k| kind(k) == NodeKind::Link && holds_caret_pair(k))
-    {
+    let every = every_caret_counts(kids.iter());
+    let pair = |k| kind(k) == NodeKind::Link && holds_caret_pair(k, every);
+    if !kids.iter().any(pair) {
         return;
     }
-    let mut scan = NoteScan::default();
+    let mut scan = NoteScan {
+        opaque: every,
+        ..NoteScan::default()
+    };
     for k in kids {
         if kind(k) == NodeKind::Text {
             scan.text(k, found);
         } else if scan.kept && !is_break(Some(k)) {
             scan.nested(k);
-        } else if kind(k) == NodeKind::Link && holds_caret_pair(k) && scan.keep(found) {
+        } else if pair(k) && scan.keep(found) {
             if !grammar::content_label(k) && bare_authored_caret(w, k) {
                 links.push(k);
             }
         } else if !is_break(Some(k)) {
             // Another node between the closer and the link leaves case eight to the rounds.
-            scan = NoteScan::default();
+            scan.reset();
         }
     }
     scan.flush(found);
@@ -144,15 +169,13 @@ struct NoteScan<'t> {
     inside: bool,
     /// A caret link stands behind the notes, so they stay pending.
     kept: bool,
-    /// The text has a brace: a literal attribute block can hold brackets that close nothing (C2-I-033), so only the
-    /// outermost note counts.
+    /// `every_caret_counts` holds for the siblings.
     opaque: bool,
 }
 
 impl<'t> NoteScan<'t> {
     fn text(&mut self, node: N<'t>, found: &mut Vec<(N<'t>, usize)>) {
         let b = text(node).as_bytes();
-        self.opaque |= b.contains(&byte::LBRACE);
         for (at, &byte) in b.iter().enumerate() {
             match byte {
                 byte::LBRACKET => {
@@ -205,17 +228,28 @@ impl<'t> NoteScan<'t> {
 
     /// At the first caret link: moves the early closers before it to `found`. False where no note closed early.
     fn keep(&mut self, found: &mut Vec<(N<'t>, usize)>) -> bool {
-        self.kept = !self.closers.is_empty();
+        let kept = !self.closers.is_empty();
         found.append(&mut self.closers);
-        self.kept
+        self.kept = kept && !self.opaque;
+        if kept && self.opaque {
+            self.reset();
+        }
+        kept
     }
 
     /// The closers behind the caret link end the outermost note only where each pending note has one.
     fn flush(&mut self, found: &mut Vec<(N<'t>, usize)>) {
         let notes = self.open.iter().filter(|note| **note).count();
-        if self.kept && !self.opaque && self.closers.len() >= notes {
+        if self.kept && self.closers.len() >= notes {
             found.append(&mut self.closers);
         }
-        *self = Self::default();
+        self.reset();
+    }
+
+    fn reset(&mut self) {
+        *self = Self {
+            opaque: self.opaque,
+            ..Self::default()
+        };
     }
 }

@@ -65,6 +65,7 @@ use match_chars::{
 use match_nodes::{holds_spelling, match_node, match_text, reads_on, step_over};
 pub use opened_line::place_opened_line_escapes;
 use opener_shape::has_opener_shape;
+use pending_note::every_caret_counts;
 pub use pending_note::seed_text_note_closers;
 use probe::{Site, Takes, probe_escapes};
 pub use probe_chain::count_open_above;

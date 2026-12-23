@@ -8,8 +8,8 @@ use super::super::node::{N, children, has, id, is_break, outer_text, s, span, te
 use super::super::state::Writer;
 use super::{
     Built, Check, Chunk, Site, Takes, closing_mark, content_flags, escape_at, escape_run_opener,
-    exhausted, has_opener_shape, holds_caret_pair, is_escaped, lose_value, probe_escapes, refs,
-    text_at, written_texts_below,
+    every_caret_counts, exhausted, has_opener_shape, holds_caret_pair, is_escaped, lose_value,
+    probe_escapes, refs, text_at, written_texts_below,
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -448,7 +448,8 @@ fn last_caret_pair(c: &mut Check<'_>, es: &[N<'_>]) -> Option<usize> {
     match c.last_caret_pair {
         Some((known, last)) if known == key => last,
         _ => {
-            let last = es.iter().rposition(|n| holds_caret_pair(*n));
+            let every = every_caret_counts(es.iter().copied());
+            let last = es.iter().rposition(|n| holds_caret_pair(*n, every));
             c.last_caret_pair = Some((key, last));
             last
         }
