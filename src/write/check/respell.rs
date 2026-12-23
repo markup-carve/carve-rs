@@ -76,7 +76,7 @@ fn candidates_beside_note<'t>(
 /// beside a text `^[` (carve#6565), and keeps it once that `[` is escaped (carve-rs#5596).
 fn table_note<'t>(w: &mut Writer<'t>, c: &Check<'t>, es: &[N<'t>], i: usize) -> bool {
     let Some(&e) = es.get(i) else { return false };
-    if w.table_notes.contains(&id(e)) {
+    if w.beside_note.table_notes.contains(&id(e)) {
         return true;
     }
     let unclosed = kind(e) == NodeKind::InlineFootnote
@@ -84,7 +84,7 @@ fn table_note<'t>(w: &mut Writer<'t>, c: &Check<'t>, es: &[N<'t>], i: usize) -> 
             .iter()
             .any(|&(n, at, _)| text(n).as_bytes().get(at) == Some(&byte::LBRACKET));
     if unclosed {
-        w.table_notes.insert(id(e));
+        w.beside_note.table_notes.insert(id(e));
     }
     unclosed
 }

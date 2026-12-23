@@ -132,6 +132,14 @@ pub(super) enum NoteRepair {
     Candidates,
 }
 
+/// The repair of the group beside a text `^[`.
+#[derive(Clone, Default)]
+pub(super) struct BesideNote {
+    pub repair: NoteRepair,
+    /// Notes the candidate pass repairs by their C2-W-125 rows in every round of the group.
+    pub table_notes: AddrSet<usize>,
+}
+
 #[derive(Clone)]
 #[allow(clippy::struct_excessive_bools)] // Independent switches of one write.
 pub struct Writer<'t> {
@@ -205,8 +213,6 @@ pub struct Writer<'t> {
     pub reported_stars: AddrSet<(usize, usize)>,
     /// Trials kept before later repairs that may become idle once the group settles.
     pub kept_trials: Vec<(N<'t>, usize)>,
-    /// Notes beside a text `^[` that the candidate pass repairs by their C2-W-125 rows in every round of the group.
-    pub table_notes: AddrSet<usize>,
     /// No text of a JSON tree holds a C2-W-146 mark byte, so no group asks for a pair escape.
     pub no_mark_text: bool,
     /// C2-W-088, C2-W-005: true while a group whose closer repairs gave no kind lost a node is written again with them.
@@ -295,7 +301,7 @@ pub struct Writer<'t> {
     pub authored_counter_settled: bool,
     /// C2-W-088: the rescues of the last group, waiting for its authored-block fallback (carve#7879).
     pub(super) waiting: WaitingRescues<'t>,
-    pub(super) note_repair: NoteRepair,
+    pub(super) beside_note: BesideNote,
     /// Whether a candidate content of a collapsed reference reads back as that reference, by node and candidate:
     /// every write of a group asks again, and the answer depends on neither.
     pub collapsed_reads: AddrMap<usize, Vec<(String, bool)>>,
@@ -355,10 +361,10 @@ impl<'t> Writer<'t> {
 
     /// Note a repair beside a text `^[`. True where the candidate steps make it instead of the rows.
     pub(super) fn candidates_repair_note(&mut self) -> bool {
-        if self.note_repair == NoteRepair::Unused {
-            self.note_repair = NoteRepair::Rows;
+        if self.beside_note.repair == NoteRepair::Unused {
+            self.beside_note.repair = NoteRepair::Rows;
         }
-        self.note_repair == NoteRepair::Candidates
+        self.beside_note.repair == NoteRepair::Candidates
     }
 
     pub fn new(pool: &'t typed_arena::Arena<Value>, align_tables: bool) -> Self {
@@ -410,7 +416,6 @@ impl<'t> Writer<'t> {
             reported_openers: AddrSet::default(),
             reported_stars: AddrSet::default(),
             kept_trials: Vec::new(),
-            table_notes: AddrSet::default(),
             no_mark_text: false,
             closer_kinds: false,
             whole_trials: false,
@@ -457,7 +462,7 @@ impl<'t> Writer<'t> {
             authored_leaves: AuthoredLeaves::default(),
             authored_counter_settled: false,
             waiting: WaitingRescues::default(),
-            note_repair: NoteRepair::default(),
+            beside_note: BesideNote::default(),
             collapsed_reads: AddrMap::default(),
             collapsed_candidates: HashMap::new(),
             collapsed_candidate_chars: 0,

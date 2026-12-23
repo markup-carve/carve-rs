@@ -79,7 +79,7 @@ fn repair_group_stage_b<'t>(
     w.reported_openers.clear();
     w.reported_stars.clear();
     w.kept_trials.clear();
-    w.table_notes.clear();
+    w.beside_note.table_notes.clear();
     w.kind_failed = false;
     w.kind_keys_only = false;
     w.kind_escapes = true;

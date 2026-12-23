@@ -119,7 +119,7 @@ pub(super) fn write_group_rounds<'t>(
     reads: GroupReads<'_>,
 ) -> usize {
     let nodes = children(doc);
-    w.note_repair = NoteRepair::Unused;
+    w.beside_note.repair = NoteRepair::Unused;
     let at = repair_group(w, doc, from, first, reads);
     let WaitingRescues {
         kind: mut deferred,
@@ -181,16 +181,16 @@ fn repair_with_candidates<'t>(
     (first, reported): (bool, usize),
     reads: GroupReads<'_>,
 ) {
-    if w.note_repair != NoteRepair::Rows || w.sp.losses.len() <= reported {
+    if w.beside_note.repair != NoteRepair::Rows || w.sp.losses.len() <= reported {
         return;
     }
     let settled = SavedGroup::new(w, group);
     let settled_source = group_source(w, first);
     let losses = w.sp.losses.split_off(reported);
     SavedGroup::unwritten(w).restore(w, reported, group);
-    w.note_repair = NoteRepair::Candidates;
+    w.beside_note.repair = NoteRepair::Candidates;
     repair_group(w, doc, from, first, reads);
-    w.note_repair = NoteRepair::Unused;
+    w.beside_note.repair = NoteRepair::Unused;
     w.waiting = WaitingRescues::default();
     if w.sp.losses.len() > reported {
         stage_b::spell_joined_signs(w, (doc, group, first), reported, reads);
