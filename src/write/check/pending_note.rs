@@ -8,6 +8,7 @@ use super::brackets::holds_caret_pair;
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use crate::write::grammar::{self, byte, ch};
+use crate::write::inline::escape_lone_link_brackets;
 use crate::write::node::kind;
 
 /// C2-I-087, C2-I-089: whether a pending note can let the pair of `kids`, whose text starts with a caret, form. It
@@ -58,10 +59,12 @@ fn attribute_free(node: N<'_>) -> bool {
 pub fn seed_text_note_closers<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> usize {
     let mut found = Vec::new();
     let mut links = Vec::new();
+    let mut keys = Vec::new();
     let mut pending: Vec<N<'t>> = group.iter().collect();
     while let Some(node) = pending.pop() {
         for_each_slot(node, false, &mut |kids, _, _| {
             scan_text_note_closers(w, kids, &mut found, &mut links);
+            footnote_key_links(kids, &mut keys);
             pending.extend(kids.iter());
         });
     }
@@ -69,8 +72,29 @@ pub fn seed_text_note_closers<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> usize {
     for (n, at) in found {
         w.add_escape(n, at);
     }
+    // C2-W-125 case five: the lone brackets of these labels take their backslash in the fallback too.
+    for link in keys {
+        escape_lone_link_brackets(w, link);
+    }
     w.case_eight_links.extend(links.into_iter().map(id));
     count
+}
+
+/// The links behind a text note whose label a pending note reads as a footnote key.
+fn footnote_key_links<'t>(kids: Arr<'t>, keys: &mut Vec<N<'t>>) {
+    let mut noted = false;
+    for k in kids {
+        noted |= kind(k) == NodeKind::Text && text(k).contains(grammar::INLINE_NOTE);
+        if noted
+            && kind(k) == NodeKind::Link
+            && children(k)
+                .first()
+                .is_some_and(|n| kind(n) == NodeKind::Text && text(n).starts_with(ch::CARET))
+            && !forms_in_pending_note(children(k))
+        {
+            keys.push(k);
+        }
+    }
 }
 
 fn scan_text_note_closers<'t>(
@@ -120,15 +144,20 @@ struct NoteScan<'t> {
     inside: bool,
     /// A caret link stands behind the notes, so they stay pending.
     kept: bool,
+    /// The text has a brace: a literal attribute block can hold brackets that close nothing (C2-I-033), so only the
+    /// outermost note counts.
+    opaque: bool,
 }
 
 impl<'t> NoteScan<'t> {
     fn text(&mut self, node: N<'t>, found: &mut Vec<(N<'t>, usize)>) {
         let b = text(node).as_bytes();
+        self.opaque |= b.contains(&byte::LBRACE);
         for (at, &byte) in b.iter().enumerate() {
             match byte {
                 byte::LBRACKET => {
                     let note = !self.inside
+                        && (!self.opaque || self.open.is_empty())
                         && at.checked_sub(1).and_then(|k| b.get(k)) == Some(&byte::CARET);
                     if note && self.kept {
                         self.flush(found);
@@ -184,7 +213,7 @@ impl<'t> NoteScan<'t> {
     /// The closers behind the caret link end the outermost note only where each pending note has one.
     fn flush(&mut self, found: &mut Vec<(N<'t>, usize)>) {
         let notes = self.open.iter().filter(|note| **note).count();
-        if self.kept && self.closers.len() >= notes {
+        if self.kept && !self.opaque && self.closers.len() >= notes {
             found.append(&mut self.closers);
         }
         *self = Self::default();

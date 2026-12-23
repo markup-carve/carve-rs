@@ -80,3 +80,17 @@ fn an_authored_pair_that_the_pending_note_lets_form_is_kept() {
         assert_eq!(formatted, source);
     }
 }
+
+/// C2-I-033: the brackets of a quoted literal attribute value take no backslash, and the link beside it is kept.
+#[test]
+fn quoted_brackets_behind_a_caret_link_stay_as_they_are() {
+    for content in [
+        "^[a]<a href=\"u\">^</a> {a=\"]\"}",
+        "^[a]<a href=\"u\">^b]</a> {a=\"[\"}",
+        "^[a] ^[b {q=\"]\"}]<a href=\"u\">^</a>",
+    ] {
+        let html = format!("<p>{content}</p>");
+        let imported = api::import_document(&html, &ImportOptions::default()).unwrap();
+        assert!(imported.diagnostics.is_empty(), "{}", imported.source);
+    }
+}

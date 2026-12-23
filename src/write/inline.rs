@@ -613,7 +613,7 @@ fn scan_link_brackets<'t>(
 
 /// C2-W-125 case five: brackets of text without a partner in this link label
 /// must not take the link's closer, including across a nested link boundary.
-fn escape_lone_link_brackets<'t>(w: &mut Writer<'t>, link: N<'t>) {
+pub(super) fn escape_lone_link_brackets<'t>(w: &mut Writer<'t>, link: N<'t>) {
     if !w.link_escapes.contains_key(&id(link)) {
         let mut scan = BracketScan::default();
         scan_link_brackets(w, children(link), &mut scan);
