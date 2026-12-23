@@ -1,6 +1,10 @@
 //! The claim of a bundle matcher in a write, and the losses of a tree without positions: C2-X-049, C2-H-205, C2-A-173.
 
-use carve::api::{self, Carve, TreeReadOptions, WriteOptions};
+use carve::api::ast::Node;
+use carve::api::{
+    self, Carve, Channel, Element, Error, Extension, ExtensionDeclaration, Output, RenderContext,
+    RenderOptions, Renderer, TreeReadOptions, WriteOptions,
+};
 use carve::export::{ExportOptions, to_markdown};
 use serde_json::{Value, json};
 
@@ -57,6 +61,17 @@ fn a_node_that_its_enabled_matcher_does_not_give_is_written_as_its_fallback() ->
         let written = write(name, &node, slots, &[])?;
         assert_eq!(written, (format!(":{source}[a]\n"), Vec::new()), "{name}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_source_name_that_the_enabled_matcher_does_not_know_is_lost() -> Result<(), Failure> {
+    let node = json!({"type": "inline_extension", "name": "carve.spoiler", "version": "1",
+        "children": [], "fallback": [{"type": "text", "value": "a"}],
+        "source": {"form": "inline", "name": "other", "body": "a"}});
+    let (written, lost) = write("carve.spoiler", &node, &[], &["carve.spoiler"])?;
+    assert_eq!(written, "a\n");
+    assert_eq!(lost, ["structure-unspellable /children/0/children/0"]);
     Ok(())
 }
 
@@ -237,5 +252,64 @@ fn equal_content_without_positions_is_found_at_its_own_place() -> Result<(), Fai
     article(&format!(
         "::: list-table\n- - ::: details \"{raw}\"\n    {raw}\n    :::\n  - {raw}\n:::\n"
     ))?;
+    Ok(())
+}
+
+/// Returns the content of each paragraph on its own.
+struct Lines;
+
+impl Lines {
+    fn add(mut out: Element, node: &Node, cx: &RenderContext<'_>) -> Element {
+        match node {
+            Node::Paragraph(paragraph) => out.with_child(cx.inlines(&*paragraph.children)),
+            Node::BlockQuote(quote) => {
+                for child in &*quote.children {
+                    out = Self::add(out, child, cx);
+                }
+                out
+            }
+            _ => out,
+        }
+    }
+}
+
+impl Renderer for Lines {
+    fn render(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        let Node::BlockExtension(node) = node else {
+            return Err(Error::option("lines", "not a block extension"));
+        };
+        let out = Element::new("div");
+        let out = node
+            .children
+            .iter()
+            .fold(out, |out, n| Self::add(out, n, cx));
+        Ok(out.into())
+    }
+}
+
+#[test]
+fn equal_paragraphs_at_two_depths_are_both_found() -> Result<(), Failure> {
+    let paragraph = json!({"type": "paragraph", "children": [{"type": "link",
+        "href": "javascript:x", "children": [{"type": "text", "value": "go"}]}]});
+    let tree = json!({"type": "document", "astVersion": "3.0",
+        "extensions": [{"name": "ex.lines", "version": "1", "required": false, "slots": []}],
+        "children": [{"type": "block_extension", "name": "ex.lines", "version": "1",
+            "children": [paragraph, {"type": "block_quote", "children": [paragraph]}],
+            "fallback": []}]});
+    let mut host = Carve::new();
+    host.register_extension(
+        Extension::new(ExtensionDeclaration::new("ex.lines", "1"))
+            .with_renderer(Channel::Interactive, Lines),
+    )?;
+    let tree = api::decode_tree(&tree.to_string(), &TreeReadOptions::default())?;
+    let losses = host.render_tree_with_diagnostics(&tree, &RenderOptions::default())?;
+    let paths = losses.diagnostics.iter().filter_map(|l| l.path.as_deref());
+    assert_eq!(
+        paths.collect::<Vec<_>>(),
+        [
+            "/children/0/children/0/children/0/href",
+            "/children/0/children/1/children/0/children/0/href"
+        ]
+    );
     Ok(())
 }

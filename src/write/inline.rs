@@ -2137,9 +2137,7 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
         if let Some(slash) = pending {
             slash.finish(w, flags, out, boundary, start);
         }
-        place = tail
-            .behind(w, node, (out, len), trailing.as_ref())
-            .unwrap_or(place);
+        place = tail.behind(w, node, (out, len), trailing.as_ref(), place);
         if let Some(edges) = &mut w.boundaries {
             let part = out.get(out.len().saturating_sub(len)..).unwrap_or("");
             fragments.record(edges, node, part, out.len().saturating_sub(base));

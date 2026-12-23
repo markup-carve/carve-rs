@@ -43,7 +43,7 @@ pub(super) struct Place {
     /// The character is a colon that no backslash can escape.
     fixed_colon: bool,
     /// C2-I-023: a line comment takes everything up to the end of the line.
-    in_comment: bool,
+    pub(super) in_comment: bool,
 }
 
 impl Place {
@@ -78,13 +78,6 @@ impl Place {
         Self {
             before: Some(mark),
             fixed_colon: false,
-            ..self
-        }
-    }
-
-    pub(super) fn uncommented(self) -> Self {
-        Self {
-            in_comment: false,
             ..self
         }
     }

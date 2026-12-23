@@ -48,14 +48,23 @@ impl InlineClaims {
             entries: Vec::new(),
         };
         pass.claim_tree(&mut core);
-        (!holds_core_extension(V::Json(&core))).then_some(core)
+        // A root that no matcher claims stays the core node, which is no node of a bundle.
+        let root = V::Json(&core);
+        (is_core_extension(root) || !holds_core_extension(root)).then_some(core)
     }
 }
 
+fn is_core_extension(node: V<'_>) -> bool {
+    kind(node) == NodeKind::InlineExtension && node.get("version").is_none()
+}
+
 fn holds_core_extension(node: V<'_>) -> bool {
-    let mut found = kind(node) == NodeKind::InlineExtension && node.get("version").is_none();
+    let mut found = false;
     for_each_slot(node, false, &mut |nodes, step, _| {
-        found |= step != "fallback" && nodes.iter().any(holds_core_extension);
+        found |= step != "fallback"
+            && nodes
+                .iter()
+                .any(|node| is_core_extension(node) || holds_core_extension(node));
     });
     found
 }

@@ -14,38 +14,41 @@ const MOST_READ: usize = 8;
 pub(super) struct Tail {
     start: usize,
     left: usize,
+    /// Whether the comment itself ends in a comment, whatever stands behind it.
+    in_comment: bool,
 }
 
 impl Tail {
     /// The place that the parser finds behind `node`, whose part is the last `len` bytes of `out`. The backslash that
-    /// ends it is still `pending`.
+    /// ends it is still `pending`, and `place` is the place that the part alone gives.
     pub(super) fn behind(
         &mut self,
         w: &mut Writer<'_>,
         node: V<'_>,
         (out, len): (&str, usize),
         pending: Option<&TrailingBackslash>,
-    ) -> Option<Place> {
+        place: Place,
+    ) -> Place {
         let is_line_comment = kind(node) == NodeKind::Comment && s(node, "form") != Some("braced");
         let part = out.len().saturating_sub(len);
         let ending = out.get(part..).and_then(|part| part.find('\n'));
         if let Some(ending) = ending.filter(|_| is_line_comment && !w.sources.in_line_block) {
             self.start = part + ending + 1;
             self.left = MOST_READ;
+            self.in_comment = place.in_comment;
         }
-        self.left = self.left.checked_sub(1)?;
-        let mut text = out.get(self.start..)?.to_string();
+        if self.left == 0 {
+            return place;
+        }
+        self.left -= 1;
+        let mut text = out.get(self.start..).unwrap_or("").to_string();
         if let Some(slash) = pending {
             slash.double_in(&mut text);
         }
-        // Nothing behind the last node read can end the comment.
-        read(w, &text).map(|place| {
-            if self.left == 0 {
-                place.uncommented()
-            } else {
-                place
-            }
-        })
+        let mut place = read(w, &text).unwrap_or(place);
+        // Behind the last node read nothing tells that a later code span takes in the opener of the comment.
+        place.in_comment &= self.left > 0 || self.in_comment;
+        place
     }
 }
 

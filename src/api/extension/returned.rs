@@ -20,15 +20,18 @@ struct Places<K, T> {
     /// The entries by their key at each depth, the outermost first: a renderer returns what holds a node before the
     /// node. A fallback mostly holds the same nodes, so it is searched last.
     at: [Vec<HashMap<K, Vec<usize>>>; 2],
+    /// The depths that are searched to their end before the deeper ones.
+    own: usize,
     /// The entry behind the last one found and all below it: a renderer mostly returns nodes in their order.
     next: usize,
 }
 
 impl<K: Eq + Hash, T> Places<K, T> {
-    fn new() -> Self {
+    fn new(own: usize) -> Self {
         Self {
             all: Vec::new(),
             at: [Vec::new(), Vec::new()],
+            own,
             next: 0,
         }
     }
@@ -47,11 +50,20 @@ impl<K: Eq + Hash, T> Places<K, T> {
 
     fn find(&mut self, key: &K, same: impl Fn(&T) -> bool) -> Option<&str> {
         let (all, next) = (&self.all, self.next);
-        let found = self.at.iter().flatten().find_map(|at| {
-            let at = at.get(key)?;
-            let (before, after) = at.split_at(at.partition_point(|i| *i < next));
-            let mut near = after.iter().chain(before).copied();
-            near.find(|i| all.get(*i).is_some_and(|(_, value)| same(value)))
+        let find = |depths: &[HashMap<K, Vec<usize>>], behind: bool| {
+            depths.iter().find_map(|at| {
+                let at = at.get(key)?;
+                let (before, after) = at.split_at(at.partition_point(|i| *i < next));
+                let mut near = if behind { after } else { before }.iter().copied();
+                near.find(|i| all.get(*i).is_some_and(|(_, value)| same(value)))
+            })
+        };
+        let found = self.at.iter().find_map(|part| {
+            let (own, nested) = part.split_at(self.own.min(part.len()));
+            // A node already returned is found again only where no other one is left behind it.
+            [own, nested]
+                .into_iter()
+                .find_map(|depths| find(depths, true).or_else(|| find(depths, false)))
         })?;
         let (path, _) = all.get(found)?;
         let is_below = |(below, _): &&(String, T)| {
@@ -130,7 +142,8 @@ fn each_below<'t>(
 impl<'t> Returned<'t> {
     /// `copy` holds the extension node alone.
     pub(crate) fn new(copy: &'t [Node<'t>]) -> Self {
-        let mut lists = Places::new();
+        // A renderer mostly returns a whole slot of its own.
+        let mut lists = Places::new(1);
         for node in copy {
             each_below(
                 V::Node(node),
@@ -153,7 +166,7 @@ impl<'t> Returned<'t> {
     }
 
     fn nodes(copy: &'t [Node<'t>]) -> Places<Key<'t>, V<'t>> {
-        let mut found = Places::new();
+        let mut found = Places::new(0);
         for node in copy {
             each_below(
                 V::Node(node),
