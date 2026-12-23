@@ -30,7 +30,7 @@ fn longer_nested_note_run_still_settles_within_the_pass_cap() {
 }
 
 #[test]
-fn fewer_open_notes_keep_the_bulk_reading() {
+fn fewer_open_notes_read_as_without_the_comment() {
     let source = format!("{}{}^[[^1]![ %%]]", "[*".repeat(98), "^[*".repeat(3));
     let response: Value = serde_json::from_str(&call(
         &json!({"call": "render", "source": source}).to_string(),
@@ -39,7 +39,7 @@ fn fewer_open_notes_keep_the_bulk_reading() {
     let html = response["ok"]["html"]
         .as_str()
         .expect("render returns HTML");
-    assert_eq!(html.matches("role=\"doc-noteref\"").count(), 0, "{html}");
+    assert_eq!(html.matches("role=\"doc-noteref\"").count(), 1, "{html}");
 }
 
 #[test]
