@@ -127,8 +127,9 @@ jobs:
           cargo test --doc
 
   # A required status check. It must run when a needed job fails: GitHub counts a skipped check as passed.
+  # !cancelled() instead of always(): a run cancelled by the concurrency group must not keep this job queued.
   check:
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [lint, tests]
     runs-on: ubuntu-latest
     timeout-minutes: 5
