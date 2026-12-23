@@ -181,3 +181,107 @@ fn a_note_in_a_renderer_slot_stands_behind_the_link() {
     assert!(marks(1) < marks(2), "{out}");
     assert_eq!(out.matches("doc-endnotes").count(), 1, "{out}");
 }
+
+/// The diagnostics of a supplied tree that holds `nodes`, as code and path.
+fn findings(nodes: &Value) -> Vec<(String, String)> {
+    let declared = |name, slots: &[&str]| json!({"name": name, "version": "1", "required": false, "slots": slots});
+    let tree = json!({
+        "type": "document", "astVersion": "3.0", "children": nodes,
+        "stages": ["referenceResolution", "tableAlignment"],
+        "extensions": [declared("carve.term", &["text"]), declared("ex.test", &[])],
+    });
+    let options = json!({"extensions": ["carve.term"], "renderers": {"carve.term": "standard"}});
+    let request = json!({"call": "renderWithDiagnostics", "tree": tree, "options": options});
+    let answer: Value = serde_json::from_str(&call(&request.to_string())).unwrap();
+    let found = answer["ok"]["diagnostics"].as_array().expect("a render");
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    found
+        .iter()
+        .map(|d| (text(&d["code"]), text(&d["path"])))
+        .collect()
+}
+
+fn extension(name: &str, fields: &Value) -> Value {
+    let mut node = json!({"type": "inline_extension", "name": name, "children": []});
+    if name.contains('.') {
+        node["version"] = json!("1");
+    }
+    for (key, value) in fields.as_object().unwrap() {
+        node[key] = value.clone();
+    }
+    node
+}
+
+#[test]
+fn a_finding_in_a_core_copy_names_the_authored_node() {
+    let text = json!({"type": "text", "value": "a"});
+    let link = json!({"type": "link", "href": "javascript:x", "children": [text]});
+    let bare = extension("ex.test", &json!({"fallback": [text, link]}));
+    let classes = json!({"fallback": [link], "attrs": {"classes": ["k"]}});
+    for (definition, paths) in [
+        (json!([text, bare, link]), vec!["1/fallback/1", "2"]),
+        (
+            json!([extension("ex.test", &classes)]),
+            vec!["0/fallback/0"],
+        ),
+        (
+            json!([extension("foo", &json!({"children": [bare]}))]),
+            vec!["0/children/0/fallback/1"],
+        ),
+        (
+            json!([{"type": "strong", "children": [bare, link]}]),
+            vec!["0/children/0/fallback/1", "0/children/1"],
+        ),
+    ] {
+        let snippet = json!({"type": "snippet_use", "mode": "inline", "name": "s"});
+        let nodes = json!([
+            {"type": "snippet_definition", "name": "s", "children": definition},
+            {"type": "paragraph", "children": [extension("ex.test", &json!({"fallback": [snippet]}))]},
+        ]);
+        let denied = findings(&nodes)
+            .into_iter()
+            .filter(|(code, _)| code == "destination-denied");
+        let expected: Vec<_> = paths
+            .iter()
+            .map(|p| format!("/children/0/children/{p}/href"))
+            .collect();
+        assert_eq!(
+            denied.map(|(_, path)| path).collect::<Vec<_>>(),
+            expected,
+            "{definition}"
+        );
+    }
+}
+
+#[test]
+fn an_unresolved_use_in_a_slot_has_a_path() {
+    let snippet = json!({"type": "snippet_use", "mode": "inline", "name": "none"});
+    let term = extension(
+        "carve.term",
+        &json!({"slots": {"text": [snippet]}, "fallback": []}),
+    );
+    let found = findings(&json!([{"type": "paragraph", "children": [term]}]));
+    let path = "/children/0/children/0/slots/text/0";
+    assert_eq!(
+        found,
+        [("snippet-unresolved".to_string(), path.to_string())]
+    );
+}
+
+#[test]
+fn a_note_of_a_copied_extension_names_its_use_behind_the_link() {
+    let source = "{$s}: :term[a[^n]]\n\n[{{ $s }}](/v)\n\n[^n]: Body\n";
+    let options = json!({"extensions": ["carve.term"], "renderers": {"carve.term": "standard"}, "roundtrip": true});
+    let request = json!({"call": "render", "source": source, "options": options});
+    let answer: Value = serde_json::from_str(&call(&request.to_string())).unwrap();
+    let out = answer["ok"]["html"].as_str().expect("a render");
+    assert!(out.contains("</a><a id=\"fnref1\""), "{out}");
+    assert!(
+        out.contains("data-carve-snippet-mark=\"1\"><sup>1</sup>"),
+        "{out}"
+    );
+    let request = json!({"call": "importDocument", "from": "html", "source": out});
+    let answer: Value = serde_json::from_str(&call(&request.to_string())).unwrap();
+    let source = answer["ok"].to_string();
+    assert!(source.contains("[{{ $s }}](/v)\\n"), "{source}");
+}

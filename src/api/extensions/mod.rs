@@ -347,17 +347,22 @@ impl Matchers {
                 _ => false,
             };
             let candidate = !slots && pass.may_claim(node);
+            let authored = node.payload_addr();
             let typed = if candidate {
                 pass.claim_typed(node, arena, depth)?
             } else {
                 None
             };
             match typed {
-                Some(true) => return Ok(()),
+                Some(true) => {
+                    crate::snippet::expand::keep_mark(authored, node);
+                    return Ok(());
+                }
                 None if slots || candidate => {
                     let mut owned = node.owned_in(arena);
                     owned_walk(&mut owned, pass, depth)?;
                     *node = owned.in_arena(arena);
+                    crate::snippet::expand::keep_mark(authored, node);
                     return Ok(());
                 }
                 _ => {}

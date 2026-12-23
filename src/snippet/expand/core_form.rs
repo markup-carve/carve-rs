@@ -6,25 +6,50 @@ use super::owned::{
 };
 use crate::ast::ExtensionForm;
 
-/// A copy for a fallback, and for each of its nodes the definition child it comes from.
-pub(super) struct CoreCopy {
-    pub(super) nodes: Vec<Node>,
-    pub(super) from: Vec<usize>,
+/// `nodes` with each extension in its core form.
+pub(super) fn of(nodes: &[Node]) -> Vec<Node> {
+    let mut lowered = Children::from(nodes.to_vec());
+    lower(&mut lowered);
+    lowered.into_iter().collect()
 }
 
-/// `nodes` with each extension in its core form.
-pub(super) fn of(nodes: &[Node]) -> CoreCopy {
-    let mut out = CoreCopy {
-        nodes: Vec::with_capacity(nodes.len()),
-        from: Vec::with_capacity(nodes.len()),
-    };
-    for (index, node) in nodes.iter().enumerate() {
-        let mut lowered = Children::from(vec![node.clone()]);
-        lower(&mut lowered);
-        out.from.extend(lowered.iter().map(|_| index));
-        out.nodes.extend(lowered);
+/// The list of an extension its core form holds, and the element around it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Shape {
+    pub(crate) field: &'static str,
+    pub(crate) wrap: Wrap,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wrap {
+    Bare,
+    /// The span the renderer writes for an unqualified inline extension (C2-A-124, C2-H-076).
+    Named,
+    /// An element with the attributes, language and direction of the node (C2-X-035).
+    Plain,
+}
+
+/// The core form of an inline extension: its `ext-NAME` span or its own fallback.
+pub(crate) fn inline_shape(ext: &InlineExtension) -> Shape {
+    if !ext.name.contains('.') {
+        return Shape { field: "/children", wrap: Wrap::Named };
     }
-    out
+    let filled = ext.fallback.as_ref().is_some_and(|list| !list.is_empty());
+    let inline = ext.source.as_ref().is_some_and(|s| s.form == ExtensionForm::Inline);
+    let bare = is_bare(ext.attrs.as_deref()) && ext.lang.is_none() && ext.dir.is_none();
+    let wrap = match (inline && filled, bare) {
+        (true, _) => Wrap::Named,
+        (false, true) => Wrap::Bare,
+        (false, false) => Wrap::Plain,
+    };
+    Shape { field: "/fallback", wrap }
+}
+
+/// The core form of a block extension: its fallback, in a div where it has attributes.
+pub(crate) fn block_shape(ext: &BlockExtension) -> Shape {
+    let bare = is_bare(ext.attrs.as_deref()) && ext.lang.is_none() && ext.dir.is_none();
+    let wrap = if bare || is_captioned_fence(ext) { Wrap::Bare } else { Wrap::Plain };
+    Shape { field: "/fallback", wrap }
 }
 
 fn is_extension(node: &Node) -> bool {
@@ -60,8 +85,7 @@ fn lower_metadata(metadata: &mut Metadata) {
         .for_each(lower);
 }
 
-/// What stands for `node`: the span of an inline source form, or its fallback, in an
-/// element where the node has attributes, a language or a direction (C2-X-035).
+/// What stands for `node`.
 fn form(node: Node) -> Children {
     match node {
         Node::InlineExtension(ext) => inline_form(*ext),
@@ -71,24 +95,24 @@ fn form(node: Node) -> Children {
 }
 
 fn inline_form(mut ext: InlineExtension) -> Children {
-    if !ext.name.contains('.') {
-        let (name, children) = (ext.name.clone(), std::mem::take(&mut ext.children));
-        return named_span(&name, ext, children);
-    }
-    let children = ext.fallback.take().unwrap_or_default();
-    match ext.source.take() {
-        Some(source) if source.form == ExtensionForm::Inline && !children.is_empty() => {
-            named_span(&source.name, ext, children)
+    let wrap = inline_shape(&ext).wrap;
+    let name = match ext.source.take() {
+        Some(source) if ext.name.contains('.') => source.name,
+        _ => ext.name.clone(),
+    };
+    let children = if ext.name.contains('.') {
+        ext.fallback.take().unwrap_or_default()
+    } else {
+        std::mem::take(&mut ext.children)
+    };
+    match wrap {
+        Wrap::Bare => return children,
+        Wrap::Plain => {}
+        Wrap::Named => {
+            let attrs = ext.attrs.get_or_insert_default();
+            attrs.classes.insert(0, format!("ext-{name}"));
         }
-        _ if is_bare(ext.attrs.as_deref()) && ext.lang.is_none() && ext.dir.is_none() => children,
-        _ => span(ext, children),
     }
-}
-
-/// The span the renderer writes for an unqualified inline extension (C2-A-124, C2-H-076).
-fn named_span(name: &str, mut ext: InlineExtension, children: Children) -> Children {
-    let attrs = ext.attrs.get_or_insert_default();
-    attrs.classes.insert(0, format!("ext-{name}"));
     span(ext, children)
 }
 
@@ -104,8 +128,7 @@ fn span(ext: InlineExtension, children: Children) -> Children {
 }
 
 fn block_form(ext: BlockExtension) -> Children {
-    let bare = is_bare(ext.attrs.as_deref()) && ext.lang.is_none() && ext.dir.is_none();
-    if bare || is_captioned_fence(&ext) {
+    if block_shape(&ext).wrap == Wrap::Bare {
         return ext.fallback;
     }
     vec![Node::Div(Box::new(Div {

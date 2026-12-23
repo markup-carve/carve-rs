@@ -12,8 +12,9 @@ pub(crate) enum Origin {
     Authored(usize),
     /// The wrapper or spelled text in place of the use at this index.
     Used { index: usize, site: UseSite },
-    /// The child at `k` of the definition at payload address `def` (C2-N-093).
-    Copied { def: usize, k: usize },
+    /// The child at `k` of the definition at payload address `def` (C2-N-093); with `core`, of
+    /// the definition in its core form, as a copy in a fallback has it (C2-X-022).
+    Copied { def: usize, k: usize, core: bool },
     /// Item `k` of the children list at address `list` of the include at index `at` of the
     /// list at address `from`, which the render flattened into this list (C2-N-075).
     Included {
@@ -41,16 +42,17 @@ pub(crate) struct Kept {
 #[derive(Debug)]
 pub(crate) enum ListOrigins {
     Items(Vec<Origin>),
-    Copy { def: usize, len: usize },
+    Copy { def: usize, len: usize, core: bool },
 }
 
 impl ListOrigins {
     pub(crate) fn get(&self, index: usize) -> Option<Origin> {
         match self {
             Self::Items(items) => items.get(index).copied(),
-            Self::Copy { def, len } => (index < *len).then_some(Origin::Copied {
+            Self::Copy { def, len, core } => (index < *len).then_some(Origin::Copied {
                 def: *def,
                 k: index,
+                core: *core,
             }),
         }
     }
@@ -65,7 +67,9 @@ impl ListOrigins {
     pub(crate) fn into_vec(self) -> Vec<Origin> {
         match self {
             Self::Items(items) => items,
-            Self::Copy { def, len } => (0..len).map(|k| Origin::Copied { def, k }).collect(),
+            Self::Copy { def, len, core } => (0..len)
+                .map(|k| Origin::Copied { def, k, core })
+                .collect(),
         }
     }
 }
@@ -104,9 +108,9 @@ impl Kept {
         }
     }
 
-    pub(crate) fn set_copy(&mut self, list: &[Node<'_>], def: usize) {
+    pub(crate) fn set_copy(&mut self, list: &[Node<'_>], def: usize, core: bool) {
         if !list.is_empty() {
-            self.lists.insert(key(list), ListOrigins::Copy { def, len: list.len() });
+            self.lists.insert(key(list), ListOrigins::Copy { def, len: list.len(), core });
         }
     }
 

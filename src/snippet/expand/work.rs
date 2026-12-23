@@ -75,7 +75,7 @@ impl<'a> Pass<'a, '_> {
             return Err(self.refuse_at(u, pos, "snippet-unresolved", None));
         };
         let nodes: Vec<_> = copy.nodes.iter().map(|n| n.in_arena(arena)).collect();
-        let (count, bytes, from) = (copy.count, copy.bytes, copy.from.clone());
+        let (count, bytes) = (copy.count, copy.bytes);
         let Some(entry) = self.entries.get(index) else {
             return Err(self.refuse_at(u, pos, "snippet-unresolved", None));
         };
@@ -98,7 +98,7 @@ impl<'a> Pass<'a, '_> {
         let outer_file = std::mem::replace(&mut self.file, file);
         let mut nodes = self.arena.fill(nodes.into_iter());
         if self.keeps_origins() {
-            self.keep_copy_origins(nodes, def, from);
+            self.side.kept.set_copy(nodes, def, core);
         }
         self.planning = Some(Vec::new());
         let outer_core = std::mem::replace(&mut self.core, core);
@@ -153,7 +153,10 @@ impl<'a> Pass<'a, '_> {
         }
         if matches!(
             node,
-            Node::FootnoteRef(_) | Node::InlineFootnote(_) | Node::Link(_)
+            Node::FootnoteRef(_)
+                | Node::InlineFootnote(_)
+                | Node::Link(_)
+                | Node::InlineExtension(_)
         ) {
             self.side.marks.insert(node.payload_addr(), self.admitted);
         }

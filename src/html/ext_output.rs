@@ -82,6 +82,8 @@ pub(crate) struct Enclosing {
     pub(super) in_link: bool,
     /// Whether it stands in an abbreviation, where no other opens.
     pub(super) in_abbr: bool,
+    /// The use a note mark that leaves the slot for the end of the link names (C2-H-215).
+    pub(super) mark: Option<usize>,
 }
 
 /// Holds the state a hook gives to slots, and puts the one before back when it drops.

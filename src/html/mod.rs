@@ -18,6 +18,7 @@ pub(crate) use ext_output::{ExtensionHook, Hooked};
 mod index;
 mod inline;
 mod reserved;
+mod snippets;
 pub(crate) use index::{document_target_texts, xref_targets_with_quotes};
 pub(crate) use reserved::carrier_attribute_regions;
 mod notes;
@@ -345,6 +346,8 @@ pub(crate) struct Renderer<'r, 'a> {
     /// C2-H-215: `None` when the render holds no snippet carriers (no
     /// `roundtrip` or no expanded use); else the innermost use whose copy holds the open link.
     snippets: Option<Option<usize>>,
+    /// The use around the extension a returned slot belongs to, for the note marks in the slot.
+    slot_mark: Option<usize>,
     in_abbr: usize,
     /// Writing a line of a line block; `true` while its leading text is next (C2-H-043).
     verse: Option<bool>,
@@ -552,6 +555,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             pending: String::new(),
             in_link: 0,
             snippets: None,
+            slot_mark: None,
             in_abbr: 0,
             verse: None,
             level: 0,
@@ -605,7 +609,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         depth: usize,
     ) -> Option<bool> {
         let hook = self.hook?;
-        let _enclosing = self.share_enclosing(hook);
+        let _enclosing = self.share_enclosing(hook, n);
         let captioned = self.caption_inner == Some(crate::resolve::order::addr(n));
         let rendered =
             match hook.render_node(n, &self.origin(), &self.mark_ids, block, depth, captioned) {
@@ -702,42 +706,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
         self.links
             .get(key)
             .map(|d| crate::resolve::files::LinkDefinition::new(d, None))
-    }
-
-    /// C2-H-215: the carriers of the expanded snippet use `n` stands for, under `roundtrip`.
-    #[inline]
-    fn snippet_tail(&self, n: &Node<'_>) -> Option<String> {
-        self.snippets?;
-        Self::snippet_tail_at(n.payload_addr())
-    }
-
-    /// [`Self::snippet_tail`] of a node's own struct.
-    #[inline]
-    fn snippet_tail_of<T>(&self, payload: &T) -> Option<String> {
-        self.snippets?;
-        Self::snippet_tail_at(std::ptr::from_ref(payload).addr())
-    }
-
-    /// C2-H-215: the `N` of the innermost expanded use around a copied note reference or link.
-    fn snippet_mark(&self, n: &Node<'_>) -> Option<usize> {
-        self.snippets?;
-        crate::snippet::expand::with_side(|side| side?.marks.get(&n.payload_addr()).copied())
-    }
-
-    fn snippet_tail_at(addr: usize) -> Option<String> {
-        crate::snippet::expand::with_side(|side| {
-            let c = side?.carriers.get(&addr)?;
-            let mode = if c.block { "block" } else { "inline" };
-            let scope = if c.include {
-                " data-carve-snippet-scope=\"include\""
-            } else {
-                ""
-            };
-            Some(format!(
-                " data-carve-snippet=\"{}:{mode}:${}\"{scope}",
-                c.n, c.name
-            ))
-        })
     }
 
     fn filter(&self) -> Filter<'r> {

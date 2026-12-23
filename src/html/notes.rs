@@ -14,6 +14,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     pub(super) fn share_enclosing<'h>(
         &mut self,
         hook: &'h dyn ExtensionHook,
+        n: &Node<'_>,
     ) -> Option<EnclosingGuard<'h>> {
         let (in_link, in_abbr) = (self.in_link > 0, self.in_abbr > 0);
         if self.note_ids.is_empty() && !in_link && !in_abbr {
@@ -31,6 +32,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             notes,
             in_link,
             in_abbr,
+            mark: in_link.then(|| self.moved_note_mark(n)).flatten(),
         };
         Some(EnclosingGuard::new(hook, enclosing))
     }
@@ -38,6 +40,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     pub(super) fn inherit(&mut self, enclosing: Enclosing) {
         self.in_link = usize::from(enclosing.in_link);
         self.in_abbr = usize::from(enclosing.in_abbr);
+        self.slot_mark = enclosing.mark;
         if let Some(notes) = enclosing.notes {
             self.inherit_notes(notes);
         }

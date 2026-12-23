@@ -6,7 +6,7 @@
 
 mod caption;
 mod copying;
-mod core_form;
+pub(crate) mod core_form;
 mod extension;
 mod fingerprint;
 mod transform;
@@ -45,7 +45,7 @@ pub(crate) struct Budget {
 #[derive(Debug, Default)]
 pub(crate) struct Side {
     pub carriers: AddrMap<usize, Carrier>,
-    /// The `N` of the innermost expanded use around each copied note reference and link.
+    /// The `N` of the innermost expanded use around each copied note reference, link and extension.
     pub marks: AddrMap<usize, usize>,
     /// The root nodes of each copy: the include whose file holds the definition, 0 for the top.
     pub scope: AddrMap<usize, usize>,

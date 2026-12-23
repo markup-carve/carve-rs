@@ -1,7 +1,6 @@
 //! Extension nodes in the expansion: the named slots in declared order (C2-X-020), and
 //! the fallback, where a use gets core content (C2-X-022).
 
-use super::super::origin::Origin;
 use super::{Copy, Node, Pass, SlotMut, ast, copying, core_form, owned};
 use crate::ast::ExtensionSlot;
 
@@ -10,8 +9,6 @@ pub(super) struct Copied {
     pub(super) nodes: Vec<owned::Node>,
     pub(super) count: usize,
     pub(super) bytes: usize,
-    /// For each node of a core copy the definition child it comes from.
-    pub(super) from: Option<Vec<usize>>,
 }
 
 impl<'a> Pass<'a, '_> {
@@ -25,36 +22,20 @@ impl<'a> Pass<'a, '_> {
                 .iter()
                 .map(|child| copying::decode(copy.node(child)))
                 .collect::<Option<_>>()?;
-            entry.copy = Some(Copied::new(nodes, &copy, None));
+            entry.copy = Some(Copied::new(nodes, &copy));
         }
         if !core {
             return entry.copy.as_ref();
         }
         if entry.core_copy.is_none() {
-            let core_form::CoreCopy { nodes, from } = core_form::of(&entry.copy.as_ref()?.nodes);
+            let nodes = core_form::of(&entry.copy.as_ref()?.nodes);
             let mut copy = Copy::default();
             for node in &nodes {
                 copy.node(&owned::to_value(node).ok()?);
             }
-            entry.core_copy = Some(Copied::new(nodes, &copy, Some(from)));
+            entry.core_copy = Some(Copied::new(nodes, &copy));
         }
         entry.core_copy.as_ref()
-    }
-
-    /// Records the definition child each node of a new copy stands for (C2-A-173).
-    pub(super) fn keep_copy_origins(
-        &mut self,
-        nodes: &[Node<'a>],
-        def: usize,
-        from: Option<Vec<usize>>,
-    ) {
-        match from {
-            None => self.side.kept.set_copy(nodes, def),
-            Some(from) => {
-                let origins = from.into_iter().map(|k| Origin::Copied { def, k });
-                self.side.kept.set(nodes, origins.collect());
-            }
-        }
     }
 
     pub(super) fn walk_block_extension(&mut self, e: &mut ast::BlockExtension<'a>) {
@@ -95,12 +76,11 @@ impl<'a> Pass<'a, '_> {
 }
 
 impl Copied {
-    fn new(nodes: Vec<owned::Node>, copy: &Copy, from: Option<Vec<usize>>) -> Self {
+    fn new(nodes: Vec<owned::Node>, copy: &Copy) -> Self {
         Self {
             nodes,
             count: copy.count,
             bytes: copy.bytes,
-            from,
         }
     }
 }
