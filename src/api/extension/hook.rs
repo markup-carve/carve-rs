@@ -2,15 +2,15 @@
 //! check of its output (C2-X-050, C2-X-084).
 
 use super::{Content, Error, Host, Value};
-use crate::html::{Hooked, ext_output::SharedNotes};
+use crate::html::{Hooked, ext_output::Enclosing};
 
 impl crate::html::ExtensionHook for Host<'_> {
-    fn enclosing_notes(&self) -> Option<SharedNotes> {
-        self.notes.borrow().clone()
+    fn enclosing(&self) -> Enclosing {
+        self.enclosing.borrow().clone()
     }
 
-    fn replace_enclosing_notes(&self, notes: Option<SharedNotes>) -> Option<SharedNotes> {
-        self.notes.replace(notes)
+    fn replace_enclosing(&self, enclosing: Enclosing) -> Enclosing {
+        self.enclosing.replace(enclosing)
     }
 
     fn semantic_keys(&self) -> Option<crate::api::extensions::KeyList> {

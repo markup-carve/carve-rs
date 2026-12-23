@@ -63,6 +63,34 @@ pub(crate) fn slot<'r, 'a>(slots: &'r [ExtensionSlot<'a>], name: &str) -> Option
     slots.iter().find(|s| s.name == name).map(|s| &*s.nodes)
 }
 
+/// The slots each extension of a document declares, in order.
+#[derive(Default)]
+pub(crate) struct DeclaredSlots(Vec<crate::api::ExtensionDeclaration>);
+
+impl DeclaredSlots {
+    /// The declarations of the `extensions` field of a document.
+    pub(crate) fn of<'de, D: serde::Deserializer<'de>>(extensions: Option<D>) -> Self {
+        let declared = extensions.and_then(|e| serde::Deserialize::deserialize(e).ok());
+        Self(declared.unwrap_or_default())
+    }
+
+    /// C2-X-020: the slot names of a node of `extension` in the order a walker visits them.
+    pub(crate) fn ordered<'s>(
+        &self,
+        extension: &str,
+        names: impl Iterator<Item = &'s str>,
+    ) -> Vec<&'s str> {
+        let mut names: Vec<_> = names.collect();
+        if names.len() > 1
+            && let Some(declared) = self.0.iter().find(|d| d.name == extension)
+        {
+            let place = |name: &str| declared.slots.iter().position(|slot| slot == name);
+            names.sort_by_key(|name| place(name).unwrap_or(usize::MAX));
+        }
+        names
+    }
+}
+
 macro_rules! slot_accessors {
     ($($ty:ident),*) => {$(
         impl super::owned::$ty {

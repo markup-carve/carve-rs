@@ -1,6 +1,7 @@
 //! Shared document-view operations for glossary, index and citations.
 
 use crate::api::{Error, RenderContext, Tree};
+use crate::ast::extension::DeclaredSlots;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -29,42 +30,79 @@ pub(super) fn written(nodes: &[Value]) -> String {
 /// A mutable document-order visit. A false result leaves the visited subtree
 /// alone, including a newly replaced node. Fallback and metadata are inert.
 pub(super) fn walk(view: &mut Value, visit: &mut impl FnMut(&mut Value) -> bool) {
-    fn descend(node: &mut Value, visit: &mut impl FnMut(&mut Value) -> bool, depth: usize) {
+    let declared = DeclaredSlots::of(view.get("extensions"));
+    if let Some(body) = view.get_mut("children") {
+        Walk { visit, declared }.descend(body, 0);
+    }
+}
+
+/// The node-bearing fields of every node type, in an order that keeps the slot
+/// order of each (C2-A-024). A fallback is left out: only one view is walked.
+const SLOT_FIELDS: &[&str] = &[
+    "children",
+    "title",
+    "base",
+    "annotation",
+    "pairs",
+    "prefix",
+    "locator",
+    "suffix",
+    "caption",
+    "short",
+    "columns",
+    "longDescription",
+    "slots",
+    "metadata",
+];
+
+struct Walk<'v, F> {
+    visit: &'v mut F,
+    declared: DeclaredSlots,
+}
+
+impl<F: FnMut(&mut Value) -> bool> Walk<'_, F> {
+    fn descend(&mut self, node: &mut Value, depth: usize) {
         if depth > crate::resolve::VIEW_WALK_CAP {
             return;
         }
-        match node {
-            Value::Array(nodes) => {
-                for child in nodes {
-                    descend(child, visit, depth + 1);
-                }
+        if let Some(nodes) = node.as_array_mut() {
+            for child in nodes {
+                self.descend(child, depth + 1);
             }
-            Value::Object(map) => {
-                if map.contains_key("type") {
-                    let mut whole = Value::Object(std::mem::take(map));
-                    let go = visit(&mut whole);
-                    let Value::Object(next) = whole else {
-                        return;
-                    };
-                    *map = next;
-                    if !go {
-                        return;
-                    }
-                }
-                for (key, child) in map.iter_mut() {
-                    if !matches!(
-                        key.as_str(),
-                        "fallback" | "source" | "payload" | "props" | "pos" | "attrs" | "data"
-                    ) {
-                        descend(child, visit, depth + 1);
-                    }
-                }
+            return;
+        }
+        if node.get("type").is_none() {
+            // The object of a locator or of metadata.
+            for (_, child) in node.as_object_mut().into_iter().flatten() {
+                self.descend(child, depth + 1);
             }
-            _ => {}
+            return;
+        }
+        if !(self.visit)(node) {
+            return;
+        }
+        for field in SLOT_FIELDS {
+            if *field == "slots" {
+                self.named_slots(node, depth + 1);
+            } else if let Some(child) = node.get_mut(*field) {
+                self.descend(child, depth + 1);
+            }
         }
     }
-    if let Some(body) = view.get_mut("children") {
-        descend(body, visit, 0);
+
+    fn named_slots(&mut self, node: &mut Value, depth: usize) {
+        let names: Vec<String> = {
+            let slots = node.get("slots").and_then(|slots| slots.as_object());
+            let names = slots.into_iter().flat_map(|s| s.keys().map(String::as_str));
+            let extension = node.get("name").and_then(|name| name.as_str());
+            let ordered = self.declared.ordered(extension.unwrap_or_default(), names);
+            ordered.into_iter().map(str::to_string).collect()
+        };
+        for name in names {
+            if let Some(nodes) = node.get_mut("slots").and_then(|s| s.get_mut(&name)) {
+                self.descend(nodes, depth + 1);
+            }
+        }
     }
 }
 

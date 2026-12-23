@@ -6,6 +6,8 @@
 
 mod caption;
 mod copying;
+mod core_form;
+mod extension;
 mod fingerprint;
 mod transform;
 mod work;
@@ -145,8 +147,19 @@ struct Entry {
     file: Option<String>,
     /// The definition's payload address, which its copies stand for (C2-A-173).
     def: usize,
-    /// The copy, its node count and its bytes, made at the first use: every copy of a definition is alike.
-    copy: Option<(Vec<owned::Node>, usize, usize)>,
+    /// The copy, made at the first use: every copy of a definition is alike.
+    copy: Option<Copied>,
+    /// The copy for a use in a fallback (C2-X-022).
+    core_copy: Option<Copied>,
+}
+
+/// The nodes of a copy with their count and their bytes (C2-N-094).
+struct Copied {
+    nodes: Vec<owned::Node>,
+    count: usize,
+    bytes: usize,
+    /// For each node of a core copy the definition child it comes from.
+    from: Option<Vec<usize>>,
 }
 
 /// C2-N-090: the definitions of the expanded tree in document order; a later
@@ -175,10 +188,16 @@ pub(crate) fn registry_walk<'a>(
     }
 }
 
-/// Whether `nodes` hold a snippet use anywhere.
+/// Whether `nodes` hold a snippet use anywhere, the named slots of an extension included.
 pub(crate) fn holds_use(nodes: &[Node<'_>]) -> bool {
     nodes.iter().any(|n| {
-        if matches!(n, Node::SnippetUse(_)) {
+        let slots = match n {
+            Node::SnippetUse(_) => return true,
+            Node::BlockExtension(e) => e.slots.as_deref(),
+            Node::InlineExtension(e) => e.slots.as_deref(),
+            _ => None,
+        };
+        if slots.into_iter().flatten().any(|slot| holds_use(slot.nodes)) {
             return true;
         }
         let mut found = false;
@@ -239,7 +258,11 @@ struct Pass<'a, 'p> {
     total: usize,
     budget: Budget,
     admitted: usize,
-    planning: Option<Vec<ast::SnippetUse<'a>>>,
+    /// The uses of the copy being planned, each with whether it stands in a fallback.
+    planning: Option<Vec<(ast::SnippetUse<'a>, bool)>>,
+    /// Whether the walk is in the fallback of an extension.
+    core: bool,
+    declared: crate::ast::extension::DeclaredSlots,
     ready: std::collections::VecDeque<work::Placement<'a>>,
     settings: Settings,
     captions: AddrMap<usize, caption::Source>,
@@ -292,23 +315,6 @@ impl<'a> Pass<'a, '_> {
             return Err(("snippet-depth", Some(self.depth)));
         }
         Ok(index)
-    }
-
-    /// The copy of the definition at `index` in the arena, with its node count and bytes.
-    fn copy_of(&mut self, index: usize) -> Option<(Vec<Node<'a>>, usize, usize)> {
-        let entry = self.entries.get_mut(index)?;
-        if entry.copy.is_none() {
-            let mut copy = Copy::default();
-            let nodes = entry
-                .children
-                .iter()
-                .map(|child| copying::decode(copy.node(child)))
-                .collect::<Option<_>>()?;
-            entry.copy = Some((nodes, copy.count, copy.bytes));
-        }
-        let (owned, count, bytes) = entry.copy.as_ref()?;
-        let nodes = owned.iter().map(|n| n.in_arena(self.arena)).collect();
-        Some((nodes, *count, *bytes))
     }
 
     /// C2-N-094: whether the node and text budgets admit `count` nodes and `bytes`;
@@ -625,6 +631,8 @@ impl<'a> Pass<'a, '_> {
                 }
                 self.walk_json_field(&mut i.metadata, "include", "metadata");
             }
+            Node::BlockExtension(e) => self.walk_block_extension(e),
+            Node::InlineExtension(e) => self.walk_inline_extension(e),
             _ => {
                 let ty = n.type_name();
                 let addr = n.payload_addr();
@@ -704,6 +712,7 @@ impl Registry {
                 file: file.map(str::to_string),
                 def: std::ptr::from_ref(d).addr(),
                 copy: None,
+                core_copy: None,
             });
         });
         Self {
@@ -759,6 +768,8 @@ pub(crate) fn expand<'a>(
         captions: AddrMap::default(),
         mirrors: caption::Mirrors::default(),
         planning: None,
+        core: false,
+        declared: crate::ast::extension::DeclaredSlots::of(doc.extensions),
         ready: std::collections::VecDeque::new(),
         settings,
         findings,

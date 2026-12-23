@@ -87,6 +87,8 @@ pub(crate) struct TreeParts {
     pub returned: Vec<(usize, String)>,
     /// The path of each loss site, for returned content, whose tree is dropped.
     pub paths: HashMap<usize, String>,
+    /// The note marks of returned content in a link, which stand behind that link.
+    pub pending: String,
 }
 
 pub(crate) fn render_tree_parts<'a>(
@@ -117,8 +119,8 @@ pub(crate) fn render_body_parts<'a>(
     let mut r = Renderer::build(doc, opts, true, files, &crate::STANDARD_SPELLER);
     r.src = source.map(SourceView::direct);
     r.hook = hook;
-    if let Some(notes) = hook.and_then(ExtensionHook::enclosing_notes) {
-        r.inherit_notes(notes);
+    if let Some(hook) = hook {
+        r.inherit(hook.enclosing());
     }
     r.arena = Some(arena);
     if opts.smart_typography && hook.is_some_and(|h| h.quotes().is_some()) {
@@ -141,6 +143,7 @@ pub(crate) fn render_body_parts<'a>(
         spellings: r.spelling_losses,
         returned: r.returned_losses,
         paths: HashMap::new(),
+        pending: r.pending,
     }
 }
 
@@ -603,7 +606,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         depth: usize,
     ) -> Option<bool> {
         let hook = self.hook?;
-        let _notes = self.share_notes(hook);
+        let _enclosing = self.share_enclosing(hook);
         let captioned = self.caption_inner == Some(crate::resolve::order::addr(n));
         let rendered =
             match hook.render_node(n, &self.origin(), &self.mark_ids, block, depth, captioned) {

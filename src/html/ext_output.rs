@@ -47,13 +47,13 @@ pub(crate) trait ExtensionHook {
         None
     }
 
-    /// The document's note targets while rendering a slot.
-    fn enclosing_notes(&self) -> Option<SharedNotes> {
-        None
+    /// What a slot a renderer returns stands in.
+    fn enclosing(&self) -> Enclosing {
+        Enclosing::default()
     }
 
-    fn replace_enclosing_notes(&self, _notes: Option<SharedNotes>) -> Option<SharedNotes> {
-        None
+    fn replace_enclosing(&self, _enclosing: Enclosing) -> Enclosing {
+        Enclosing::default()
     }
 
     /// The core render of the nodes of a content output node (C2-X-083),
@@ -73,23 +73,36 @@ pub(crate) trait ExtensionHook {
 
 pub(crate) type SharedNotes = std::rc::Rc<[String]>;
 
-pub(super) struct EnclosingNotes<'a> {
-    hook: &'a dyn ExtensionHook,
-    previous: Option<SharedNotes>,
+/// The state of a render that the core render of a returned slot goes on with.
+#[derive(Clone, Default)]
+pub(crate) struct Enclosing {
+    /// The document's note targets.
+    pub(super) notes: Option<SharedNotes>,
+    /// Whether the slot stands in link text, where no anchor opens (C2-H-081).
+    pub(super) in_link: bool,
+    /// Whether it stands in an abbreviation, where no other opens.
+    pub(super) in_abbr: bool,
 }
 
-impl<'a> EnclosingNotes<'a> {
-    pub(super) fn new(hook: &'a dyn ExtensionHook, notes: SharedNotes) -> Self {
+/// Holds the state a hook gives to slots, and puts the one before back when it drops.
+pub(super) struct EnclosingGuard<'a> {
+    hook: &'a dyn ExtensionHook,
+    previous: Enclosing,
+}
+
+impl<'a> EnclosingGuard<'a> {
+    pub(super) fn new(hook: &'a dyn ExtensionHook, enclosing: Enclosing) -> Self {
         Self {
             hook,
-            previous: hook.replace_enclosing_notes(Some(notes)),
+            previous: hook.replace_enclosing(enclosing),
         }
     }
 }
 
-impl Drop for EnclosingNotes<'_> {
+impl Drop for EnclosingGuard<'_> {
     fn drop(&mut self) {
-        self.hook.replace_enclosing_notes(self.previous.take());
+        self.hook
+            .replace_enclosing(std::mem::take(&mut self.previous));
     }
 }
 
@@ -234,7 +247,8 @@ impl Renderer<'_, '_> {
         sink.write(&hooked.output, &mut html);
         let arena = crate::Arena::new();
         let mut returned = None;
-        for (content, parts) in sink.nested {
+        for (content, mut parts) in sink.nested {
+            self.pending.push_str(&std::mem::take(&mut parts.pending));
             if !parts.losses.is_empty() {
                 let copy = || &*arena.nodes_from(&[self.origin().node(n)]);
                 let returned = returned.get_or_insert_with(|| Returned::new(copy()));

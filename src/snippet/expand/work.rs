@@ -13,7 +13,7 @@ pub(super) struct Placement<'a> {
 
 struct Frame<'a> {
     nodes: &'a mut [Node<'a>],
-    uses: std::vec::IntoIter<ast::SnippetUse<'a>>,
+    uses: std::vec::IntoIter<(ast::SnippetUse<'a>, bool)>,
     completed: VecDeque<Placement<'a>>,
     carrier: Carrier,
     pos: Option<Pos>,
@@ -31,14 +31,14 @@ impl<'a> Pass<'a, '_> {
             self.placed = done.origins;
             return done.nodes;
         }
-        let mut current = match self.begin(u, None) {
+        let mut current = match self.begin(u, None, self.core) {
             Ok(frame) => frame,
             Err(node) => return vec![node],
         };
         let mut parents = Vec::new();
         loop {
-            if let Some(mut nested) = current.uses.next() {
-                match self.begin(&mut nested, current.origin.as_ref()) {
+            if let Some((mut nested, core)) = current.uses.next() {
+                match self.begin(&mut nested, current.origin.as_ref(), core) {
                     Ok(next) => parents.push(std::mem::replace(&mut current, next)),
                     Err(node) => current.completed.push_back(Placement {
                         nodes: vec![node],
@@ -63,15 +63,19 @@ impl<'a> Pass<'a, '_> {
         &mut self,
         u: &mut ast::SnippetUse<'a>,
         parent: Option<&RenderOrigin>,
+        core: bool,
     ) -> Result<Frame<'a>, Node<'a>> {
         let pos = u.pos.take();
         let block = u.mode == ast::SnippetUseMode::Block;
         let index = self
             .refusal(u.name)
             .map_err(|(code, limit)| self.refuse_at(u, pos, code, limit))?;
-        let Some((nodes, count, bytes)) = self.copy_of(index) else {
+        let arena = self.arena;
+        let Some(copy) = self.copy_of(index, core) else {
             return Err(self.refuse_at(u, pos, "snippet-unresolved", None));
         };
+        let nodes: Vec<_> = copy.nodes.iter().map(|n| n.in_arena(arena)).collect();
+        let (count, bytes, from) = (copy.count, copy.bytes, copy.from.clone());
         let Some(entry) = self.entries.get(index) else {
             return Err(self.refuse_at(u, pos, "snippet-unresolved", None));
         };
@@ -94,10 +98,12 @@ impl<'a> Pass<'a, '_> {
         let outer_file = std::mem::replace(&mut self.file, file);
         let mut nodes = self.arena.fill(nodes.into_iter());
         if self.keeps_origins() {
-            self.side.kept.set_copy(nodes, def);
+            self.keep_copy_origins(nodes, def, from);
         }
         self.planning = Some(Vec::new());
+        let outer_core = std::mem::replace(&mut self.core, core);
         self.walk_list(&mut nodes);
+        self.core = outer_core;
         Ok(Frame {
             nodes,
             uses: self.planning.take().unwrap_or_default().into_iter(),
@@ -135,12 +141,13 @@ impl<'a> Pass<'a, '_> {
     pub(super) fn plan_node(&mut self, node: &mut Node<'a>) {
         if let Node::SnippetUse(u) = node {
             if let Some(uses) = &mut self.planning {
-                uses.push(ast::SnippetUse {
+                let nested = ast::SnippetUse {
                     name: u.name,
                     mode: u.mode,
                     pos: u.pos,
                     ..Default::default()
-                });
+                };
+                uses.push((nested, self.core));
             }
             return;
         }
