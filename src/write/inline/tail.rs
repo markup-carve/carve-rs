@@ -32,6 +32,9 @@ impl Tail {
         place: Place,
     ) -> Place {
         let is_line_comment = kind(node) == NodeKind::Comment && s(node, "form") != Some("braced");
+        if self.left == 0 && !is_line_comment {
+            return place;
+        }
         let part = out.len().saturating_sub(len);
         let ending = out.get(part..).and_then(|part| part.find('\n'));
         if let Some(ending) = ending.filter(|_| is_line_comment && !w.sources.in_line_block) {
