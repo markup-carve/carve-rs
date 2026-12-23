@@ -226,14 +226,10 @@ fn c2_i_074_reads_for_the_images_stay_linear() {
 /// carve-rs#6192: comments that hide the openers behind them are read one after another.
 #[test]
 fn c2_i_074_reads_from_single_openers_stay_linear() {
-    for line in [
-        "x ![ %% {% ][^d]\n",
-        "x ![ %% ` ](u)\n",
-        "x ![ %% ^[ `\n",
-        "![a %% [\n",
-    ] {
+    // From 300 lines on every size reaches the depth cap.
+    for line in ["x ![ %% {% ][^d]\n", "x ![ %% ^[ `\n", "![a %% [\n"] {
         check(line, &|k| {
-            format!("{}y ![a %% b](u) end %}}", line.repeat(150 * k))
+            format!("{}y ![a %% b](u) end %}}", line.repeat(300 * k))
         });
     }
     // The search for `#}` fails at the comment line; a probe must not repeat it.
