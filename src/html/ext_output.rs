@@ -233,18 +233,12 @@ impl Renderer<'_, '_> {
         let mut html = String::new();
         sink.write(&hooked.output, &mut html);
         let arena = crate::Arena::new();
-        let has_losses = |(_, parts): &(_, TreeParts)| !parts.losses.is_empty();
-        let mut returned = sink
-            .nested
-            .iter()
-            .any(has_losses)
-            .then(|| Returned::new(&*arena.nodes_from(&[self.origin().node(n)])));
+        let mut returned = None;
         for (content, parts) in sink.nested {
-            let Some(returned) = &mut returned else { break };
-            let nodes = &*arena.nodes_from(&content.nodes);
-            if parts.losses.is_empty() {
-                returned.pass(nodes);
-            } else {
+            if !parts.losses.is_empty() {
+                let copy = || &*arena.nodes_from(&[self.origin().node(n)]);
+                let returned = returned.get_or_insert_with(|| Returned::new(copy()));
+                let nodes = &*arena.nodes_from(&content.nodes);
                 self.nested_losses(n, returned.paths(content, nodes, &parts.paths), parts);
             }
         }

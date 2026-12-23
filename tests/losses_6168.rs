@@ -80,6 +80,29 @@ fn a_node_that_its_enabled_matcher_gives_keeps_its_source() -> Result<(), Failur
     Ok(())
 }
 
+/// The content of the source reads as an abbreviation in this place, and as text where a letter follows.
+#[test]
+fn a_claim_is_checked_with_the_content_that_its_place_gives() -> Result<(), Failure> {
+    let source = ":spoiler[ABC]x\n\n*[ABC]: meaning\n";
+    let options = json!({"extensions": ["carve.spoiler"]});
+    let parse = json!({"call": "parse", "source": source, "options": options});
+    let mut tree = call(&parse)?["tree"].take();
+    let spoiler = tree["children"][0]["children"][0].take();
+    for before in ["11{%%}", "a "] {
+        let content = json!([{"type": "text", "value": before}, spoiler]);
+        tree["children"][0]["children"] = content;
+        let request = json!({"call": "writeWithDiagnostics", "tree": tree, "options": options});
+        let written = call(&request)?;
+        let losses = written["diagnostics"].as_array().ok_or("no record")?;
+        let below = |loss: &Value| {
+            let path = loss["path"].as_str();
+            path.is_some_and(|path| path.starts_with("/children/0/children/1"))
+        };
+        assert!(!losses.is_empty() && losses.iter().all(below), "{written}");
+    }
+    Ok(())
+}
+
 /// The losses of the Markdown export as `code path`, the same with and without positions.
 fn markdown(source: &str) -> Result<Vec<String>, Failure> {
     let [with, without] = [true, false].map(|positions| {
@@ -180,14 +203,19 @@ fn equal_content_without_positions_is_found_at_its_own_place() -> Result<(), Fai
     let losses = article(&format!(
         "::: list-table\n- - {raw}\n  - ::: details \"{raw}\"\n    b\n    :::\n:::\n"
     ))?;
-    let row = "profile-construct-degraded /children/0/slots/rows/0/children/0/children/0/children";
+    let cells =
+        "profile-construct-degraded /children/0/slots/rows/0/children/0/children/0/children";
     assert_eq!(
         losses,
         [
-            format!("{row}/0/children/0/children/0"),
-            format!("{row}/1/children/0/slots/title/0"),
+            format!("{cells}/0/children/0/children/0"),
+            format!("{cells}/1/children/0/slots/title/0"),
         ]
     );
+    // Beside content without a loss: a cell of two blocks is returned block by block.
+    article(&format!(
+        "::: list-table\n- - {raw}\n  - x\n\n    y\n  - {raw}\n  - x\n:::\n"
+    ))?;
     // Behind content without a loss, and behind a whole slot that holds the same content.
     article(&format!(
         "::: list-table\n- - a\n  - {raw}\n  - a\n- - {raw}\n  - a {raw}\n  - {raw}\n:::\n"

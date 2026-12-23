@@ -1,6 +1,7 @@
 //! C2-I-023: a line comment holds no line ending, so what its value has behind one is read as content (C2-W-006). Only
 //! the parser tells where the line ends up, with the nodes behind the comment on it.
 
+use super::backslash::TrailingBackslash;
 use super::place::Place;
 use super::{NodeKind, V, Writer, children, kind, s};
 use crate::write::check::Chunk;
@@ -8,48 +9,46 @@ use crate::write::check::Chunk;
 /// How many nodes behind the comment are read, so that a long line costs no quadratic work.
 const MOST_READ: usize = 8;
 
-/// The text behind the first line ending of the last line comment of an inline list.
+/// Where the text behind the first line ending of the last line comment starts in the output of an inline list.
 #[derive(Default)]
 pub(super) struct Tail {
-    text: String,
+    start: usize,
     left: usize,
 }
 
 impl Tail {
-    /// The place behind `node`, which was written as `part`: the one that the parser finds, or else `place`.
+    /// The place that the parser finds behind `node`, whose part is the last `len` bytes of `out`. The backslash that
+    /// ends it is still `pending`.
     pub(super) fn behind(
         &mut self,
         w: &mut Writer<'_>,
         node: V<'_>,
-        part: &str,
-        place: Place,
-    ) -> Place {
+        (out, len): (&str, usize),
+        pending: Option<&TrailingBackslash>,
+    ) -> Option<Place> {
         let is_line_comment = kind(node) == NodeKind::Comment && s(node, "form") != Some("braced");
-        if let Some((_, rest)) = part.split_once('\n').filter(|_| is_line_comment) {
-            self.text = rest.to_string();
-            self.left = if w.sources.in_line_block {
-                0
-            } else {
-                MOST_READ
-            };
-        } else if self.left > 0 {
-            self.text.push_str(part);
+        let part = out.len().saturating_sub(len);
+        let ending = out.get(part..).and_then(|part| part.find('\n'));
+        if let Some(ending) = ending.filter(|_| is_line_comment && !w.sources.in_line_block) {
+            self.start = part + ending + 1;
+            self.left = MOST_READ;
         }
-        if self.left == 0 {
-            return place;
+        self.left = self.left.checked_sub(1)?;
+        let mut text = out.get(self.start..)?.to_string();
+        if let Some(slash) = pending {
+            slash.double_in(&mut text);
         }
-        self.left -= 1;
-        self.read(w).unwrap_or(place)
+        read(w, &text)
     }
+}
 
-    fn read(&self, w: &mut Writer<'_>) -> Option<Place> {
-        let chunk = Chunk::new(format!("x\n{}:a[b]\n", self.text));
-        let last = children(chunk.parse(w)).last();
-        let last = children(last.filter(|block| kind(*block) == NodeKind::Paragraph)?).last()?;
-        Some(match kind(last) {
-            NodeKind::InlineExtension => Place::OPEN,
-            NodeKind::Comment => Place::IN_COMMENT,
-            _ => Place::CLOSED,
-        })
-    }
+fn read(w: &mut Writer<'_>, text: &str) -> Option<Place> {
+    let chunk = Chunk::new(format!("x\n{text}:a[b]\n"));
+    let last = children(chunk.parse(w)).last();
+    let last = children(last.filter(|block| kind(*block) == NodeKind::Paragraph)?).last()?;
+    Some(match kind(last) {
+        NodeKind::InlineExtension => Place::OPEN,
+        NodeKind::Comment => Place::IN_COMMENT,
+        _ => Place::CLOSED,
+    })
 }

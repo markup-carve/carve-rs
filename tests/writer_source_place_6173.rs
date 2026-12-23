@@ -135,6 +135,12 @@ fn a_source_behind_the_second_line_of_a_comment_is_lost_where_it_does_not_open()
         children.push(wiki.clone());
         check(&json!(children), source, &[&at])?;
     }
+    // The space that the writer puts before a comment, and the backslash it doubles.
+    let children = json!([text("A"), second("a"), comment("y!"), wiki]);
+    check(&children, "A %% x\na %% y!y\n", &["3"])?;
+    let (written, lost) = write(&json!([text("A"), second("a"), text("\\"), wiki]))?;
+    assert_eq!(written, "A %% x\na\\\\:wiki[a]\n");
+    assert!(!lost.contains(&"3".to_string()), "{lost:?}");
     let (written, lost) = write(&json!([text("A"), second("``a %% b``"), wiki]))?;
     assert_eq!(written, "A %% x\n``a %% b``:wiki[a]\n");
     assert!(!lost.contains(&"2".to_string()), "{lost:?}");

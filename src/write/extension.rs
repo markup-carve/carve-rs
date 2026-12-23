@@ -196,6 +196,27 @@ pub fn source_core_equivalent(w: &Writer<'_>, expected: V<'_>, actual: Option<V<
     }
 }
 
+/// [`source_core_equivalent`] of an inline source read alone as `actual`, for some text beside it: alone, its content can
+/// hold an abbreviation that it does not hold in its place.
+pub(super) fn may_read_back(w: &Writer<'_>, node: V<'_>, actual: V<'_>) -> bool {
+    if source_core_equivalent(w, node, Some(actual)) {
+        return true;
+    }
+    let Some(mut core) = core_inline(w, node, actual).filter(|core| trees_equal(core, actual))
+    else {
+        return false;
+    };
+    InlineProbe::of(w, node).is_some_and(|probe| {
+        let mut contents = probe.contexts().skip(1).filter_map(|at| probe.read(w, at));
+        contents.any(|content| {
+            if let Some(children) = core.get_mut("children") {
+                children.clone_from(&content);
+            }
+            is_claimed_again(w, node, V::Json(&core))
+        })
+    })
+}
+
 /// C2-X-049: with its matcher enabled, the source form of an inline node reads back as the claim of `core`.
 fn is_claimed_again(w: &Writer<'_>, node: V<'_>, core: V<'_>) -> bool {
     let (source, name) = match s(node, "name") {
@@ -229,22 +250,7 @@ fn is_bundle_claim(w: &Writer<'_>, node: V<'_>, core: V<'_>, name: &str) -> bool
     if !claims.gives(name) {
         return true;
     }
-    let scope = w.scope();
-    let gives = |core| is_claim(w, node, V::Json(&claims.claim(core, &scope)));
-    let core = core.to_value();
-    // Alone, the content can hold an abbreviation that it does not hold in its place.
-    let gives_in_a_place = || {
-        let probe = InlineProbe::of(w, node)?;
-        let mut contents = probe.contexts().filter_map(|at| probe.read(w, at));
-        contents.find(|content| {
-            let mut core = core.clone();
-            if let Some(children) = core.get_mut("children") {
-                children.clone_from(content);
-            }
-            gives(core)
-        })
-    };
-    gives(core.clone()) || gives_in_a_place().is_some()
+    is_claim(w, node, V::Json(&claims.claim(core.to_value(), &w.scope())))
 }
 
 fn is_claim(w: &Writer<'_>, node: V<'_>, claim: V<'_>) -> bool {

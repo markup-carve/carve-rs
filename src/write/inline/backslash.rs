@@ -41,6 +41,11 @@ impl TrailingBackslash {
         w.sp.escapes.entry(self.node).or_default().push(self.offset);
     }
 
+    /// Doubles the backslash at the end of `text`, as before a source form.
+    pub(super) fn double_in(&self, text: &mut String) {
+        text.insert(text.len() - self.suffix, '\\');
+    }
+
     pub(super) fn finish(
         self,
         w: &mut Writer<'_>,

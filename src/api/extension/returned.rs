@@ -14,9 +14,6 @@ enum Key<'t> {
     Type(&'t str),
 }
 
-/// How many places are compared with a content without losses, so that many changed ones cost no quadratic work.
-const MOST_PASSED: usize = 64;
-
 /// What stands below an extension node, with its path.
 struct Places<K, T> {
     all: Vec<(String, T)>,
@@ -48,13 +45,12 @@ impl<K: Eq + Hash, T> Places<K, T> {
         self.all.push((path, value));
     }
 
-    /// The path of the first `same` entry among `most` of the key at each depth, those behind the last one found first.
-    fn find(&mut self, key: &K, most: usize, same: impl Fn(&T) -> bool) -> Option<&str> {
+    fn find(&mut self, key: &K, same: impl Fn(&T) -> bool) -> Option<&str> {
         let (all, next) = (&self.all, self.next);
         let found = self.at.iter().flatten().find_map(|at| {
             let at = at.get(key)?;
             let (before, after) = at.split_at(at.partition_point(|i| *i < next));
-            let mut near = after.iter().chain(before).copied().take(most);
+            let mut near = after.iter().chain(before).copied();
             near.find(|i| all.get(*i).is_some_and(|(_, value)| same(value)))
         })?;
         let (path, _) = all.get(found)?;
@@ -183,28 +179,15 @@ impl<'t> Returned<'t> {
                 && (placed || (trees_equal(*found, node) && same_indices(*found, node)))
         };
         let nodes = self.nodes.get_or_insert_with(|| Self::nodes(self.copy));
-        nodes.find(&key, usize::MAX, same)
+        nodes.find(&key, same)
     }
 
     /// The path of the list that `nodes` is an unchanged copy of. Equal nodes without a position can
     /// stand in more than one list.
-    fn find_list(&mut self, nodes: Arr<'t>, most: usize) -> Option<&str> {
+    fn find_list(&mut self, nodes: Arr<'t>) -> Option<&str> {
         let first = key(nodes.iter().next()?);
         let same = |found: &Arr<'_>| lists_equal(*found, nodes) && all_same_indices(*found, nodes);
-        self.lists.find(&(nodes.len(), first), most, same)
-    }
-
-    /// Passes a content without losses, so that an equal one behind it is found at its own place.
-    pub(crate) fn pass(&mut self, nodes: &'t [Node<'t>]) {
-        let nodes = Arr::Nodes(nodes);
-        // Offsets tell equal content apart.
-        if nodes
-            .iter()
-            .next()
-            .is_some_and(|node| node.offsets().is_none())
-        {
-            self.find_list(nodes, MOST_PASSED);
-        }
+        self.lists.find(&(nodes.len(), first), same)
     }
 
     /// The paths below the extension node of the `losses`, given as paths in the tree the core
@@ -222,7 +205,7 @@ impl<'t> Returned<'t> {
         };
         let losses = losses.iter();
         let losses = losses.filter_map(|(site, path)| Some((*site, path.strip_prefix(top)?)));
-        if let Some(list) = self.find_list(Arr::Nodes(nodes), usize::MAX) {
+        if let Some(list) = self.find_list(Arr::Nodes(nodes)) {
             return losses
                 .map(|(site, path)| (site, format!("{list}{path}")))
                 .collect();

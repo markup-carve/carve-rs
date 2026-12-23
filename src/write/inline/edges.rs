@@ -59,9 +59,9 @@ pub(super) fn inline_source(w: &mut Writer<'_>, node: V<'_>) -> Option<String> {
         let chunk = crate::write::check::Chunk::new(format!("{form}{}\n", plain_block(node)));
         let same = children(chunk.parse(w)).single().is_some_and(|p| {
             kind(p) == NodeKind::Paragraph
-                && children(p).single().is_some_and(|x| {
-                    crate::write::extension::source_core_equivalent(w, node, Some(x))
-                })
+                && children(p)
+                    .single()
+                    .is_some_and(|x| crate::write::extension::may_read_back(w, node, x))
         });
         w.sources.readable.insert(id(node), same);
         same
