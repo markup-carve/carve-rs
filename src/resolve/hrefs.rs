@@ -30,7 +30,7 @@ mod tests {
     fn references_to_one_heading_share_their_destination() -> Result<(), Box<dyn std::error::Error>>
     {
         let arena = crate::Arena::new();
-        let source = "= A {#long-id}\n\n[x][A] </#long-id> [y][A] </#long-id>\n";
+        let source = "{#long-id}\n= A\n\n[x][A] </#long-id> [y][A] </#long-id>\n";
         let doc = crate::parse_resolved_in(source, &RenderOptions::default(), &arena)?;
         let hrefs: Vec<&str> = crate::resolve::nodes_where(doc.children, |_| true)
             .into_iter()

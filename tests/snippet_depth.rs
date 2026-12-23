@@ -220,6 +220,31 @@ fn a_render_view_holds_every_admitted_layer() {
     assert_eq!(reply.matches("\"type\":\"span\"").count(), 2 * 16 * depth);
 }
 
+/// Copies also stand in the metadata of a supplied tree.
+#[test]
+fn a_render_view_drops_deep_copies_in_metadata() -> Result<(), api::Error> {
+    let depth = if cfg!(debug_assertions) { 25 } else { 150 };
+    let source = chain(16, depth, "X") + "\n{{ $s0 }} See\n";
+    let tree = api::parse(&source, &api::ParseOptions::default())?;
+    let mut json: serde_json::Value =
+        serde_json::from_str(&api::encode_tree(&tree)).unwrap_or_default();
+    let last = json["children"].as_array_mut().and_then(|c| c.last_mut());
+    let Some(paragraph) = last else {
+        return Err(api::Error::option("tree", "no paragraph"));
+    };
+    let copies = paragraph["children"].take();
+    paragraph["metadata"] = serde_json::json!({"title": copies});
+    paragraph["children"] = serde_json::json!([]);
+    let tree = api::decode_tree(&json.to_string(), &api::TreeReadOptions::default())?;
+    let view = on_default_stack(|| {
+        api::Carve::new()
+            .render_view_tree(&tree, &RenderOptions::default())
+            .map(drop)
+    });
+    assert!(matches!(view, Ok(Ok(()))), "{view:?}");
+    Ok(())
+}
+
 #[test]
 fn the_glossary_and_the_index_reach_every_admitted_layer() -> Result<(), api::Error> {
     use carve::api::extensions;

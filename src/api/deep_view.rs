@@ -3,8 +3,9 @@
 //! 16 nested snippet uses (C2-N-093) reach a multiple of the depth the parser admits.
 
 use super::{Carve, Error, RenderOptions, RenderResult, Tree};
-use crate::ast::owned::Node;
+use crate::ast::owned::{Document, Node};
 use crate::snippet::expand;
+use std::cell::Cell;
 
 /// Lazily committed, as in [`super::import`].
 const STACK: usize = 256 * 1024 * 1024;
@@ -26,18 +27,38 @@ impl Carve {
     }
 }
 
+thread_local! {
+    /// Whether this thread has the deep stack, so nested calls need no second one.
+    static DEEP: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Drops `document` on a deep stack, or on the caller's where there is no room for one.
+pub(super) fn drop_deep(document: Document) {
+    if DEEP.get() {
+        return;
+    }
+    let thread = std::thread::Builder::new().stack_size(STACK);
+    if let Ok(thread) = thread.spawn(move || drop(document)) {
+        // A drop returns nothing, and a panic in it has been reported.
+        let _ = thread.join();
+    }
+}
+
 /// Runs `run` on a stack for every view snippets can expand to.
 pub(crate) fn on_deep_stack<T: Send>(
     run: impl FnOnce() -> Result<T, Error> + Send,
 ) -> Result<T, Error> {
     // wasm has no threads, and the facts of a fragment belong to this one.
-    if cfg!(target_family = "wasm") || crate::resolve::fragment::in_scope() {
+    if cfg!(target_family = "wasm") || DEEP.get() || crate::resolve::fragment::in_scope() {
         return run();
     }
     let limits = expand::limits();
     let mut waiting = Some(run);
     let done = std::thread::scope(|scope| {
-        let run = || Some(expand::with_limits(limits, waiting.take()?));
+        let run = || {
+            DEEP.set(true);
+            Some(expand::with_limits(limits, waiting.take()?))
+        };
         let thread = std::thread::Builder::new().stack_size(STACK);
         let thread = thread.spawn_scoped(scope, run).ok()?;
         thread

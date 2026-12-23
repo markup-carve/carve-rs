@@ -1,6 +1,6 @@
 //! C2-T-054: the transient resolved view before document transforms and HTML.
 
-use super::deep_view::{defines_snippet, on_deep_stack};
+use super::deep_view::{defines_snippet, drop_deep, on_deep_stack};
 use super::{Carve, Error, Input, RenderOptions, Tree};
 use crate::ast::{self, Node};
 use crate::hash::AddrMap;
@@ -57,6 +57,8 @@ pub struct RenderView {
     document: ast::owned::Document,
     /// Origins keyed by the node's structural index, independent of JSON paths.
     origins: BTreeMap<RenderNodeIndex, RenderOrigin>,
+    /// Whether the document defines a snippet, so that its nodes can nest deeper than a parse.
+    copies: bool,
 }
 
 impl RenderView {
@@ -93,37 +95,13 @@ impl RenderView {
     }
 }
 
-/// Nested snippet copies (C2-N-093) can be too deep for a drop that recurses once per
-/// level on the stack of the caller.
+/// Nested snippet copies (C2-N-093), in children or in metadata, can be too deep to drop
+/// on the stack of the caller.
 impl Drop for RenderView {
     fn drop(&mut self) {
-        let mut pending = vec![std::mem::take(&mut self.document.children)];
-        while let Some(mut nodes) = pending.pop() {
-            for node in &mut nodes {
-                take_lists(node, &mut pending);
-            }
+        if self.copies {
+            drop_deep(std::mem::take(&mut self.document));
         }
-    }
-}
-
-/// Moves the node lists of `node` to `out`.
-fn take_lists(node: &mut ast::owned::Node, out: &mut Vec<ast::owned::Children>) {
-    use ast::owned::{Node, SlotMut};
-    node.for_each_slot_mut(&mut |slot| match slot {
-        SlotMut::List(nodes) if !nodes.is_empty() => out.push(std::mem::take(nodes)),
-        SlotMut::One(node) => take_lists(node, out),
-        _ => {}
-    });
-    let slots = match node {
-        Node::BlockExtension(ext) => ext.slots.as_mut(),
-        Node::InlineExtension(ext) => ext.slots.as_mut(),
-        _ => None,
-    };
-    for slot in slots
-        .into_iter()
-        .flat_map(ast::owned::ExtensionSlots::iter_mut)
-    {
-        out.push(std::mem::take(&mut slot.nodes));
     }
 }
 
@@ -260,7 +238,11 @@ impl Carve {
                     }
                     Ok::<(), Error>(())
                 })?;
-                Ok(RenderView { document, origins })
+                Ok(RenderView {
+                    document,
+                    origins,
+                    copies: defines_snippet(&tree.document().children),
+                })
             },
         )
     }
