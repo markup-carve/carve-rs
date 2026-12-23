@@ -66,3 +66,33 @@ fn a_note_does_not_rest_on_an_image_that_does_not_form() {
     assert_eq!(html("x a ^[[^b %%\n](u)"), format!("<p>x a {link}"));
     assert_eq!(html("x ![a ^[[^b %%\n](u)"), format!("<p>x ![a {link}"));
 }
+
+#[test]
+fn an_image_behind_hidden_openers_is_kept() {
+    for count in [1, 6, 20] {
+        let openers = "![a [^".repeat(count);
+        assert_eq!(
+            html(&format!("x {openers}![ %% ](u)")),
+            format!("<p>x {openers}<img src=\"u\" alt=\" %% \"></p>")
+        );
+    }
+}
+
+#[test]
+fn a_note_in_a_comment_before_loses_no_image() {
+    let image = "<img src=\"u\" alt=\"[^[] %% \">";
+    assert_eq!(
+        html("x ![ %% ^[\ny ![[^[] %% ](u)]"),
+        format!("<p>x ![\ny {image}]</p>")
+    );
+}
+
+#[test]
+fn an_image_opener_at_the_depth_cap_loses_no_other_image() {
+    let capped = format!(" {}![", "[".repeat(200));
+    let image = "<img src=\"u\" alt=\"^[ %%[^]]\">";
+    assert_eq!(
+        html(&format!("x ![^[ %%[^]]](u){capped}")),
+        format!("<p>x {image}{capped}</p>")
+    );
+}
