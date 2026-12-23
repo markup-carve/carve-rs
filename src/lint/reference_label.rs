@@ -66,7 +66,9 @@ enum Leaf<'p, 'a> {
     SplitCell(&'p Range<'a>),
     /// The table itself: the comment stands behind the last cell of a row.
     Table,
-    /// A title, a leaf extension or a snippet: its line is read.
+    /// A leaf extension, whose label is the content.
+    Extension(&'p Range<'a>),
+    /// A title or a snippet: its line is read.
     Line,
 }
 
@@ -81,6 +83,7 @@ impl<'p, 'a> Leaf<'p, 'a> {
             match range.kind {
                 "table" if split => return Self::SplitCell(range),
                 "table" => return Self::Table,
+                "leaf_extension" => return Self::Extension(range),
                 "paragraph" | "heading" | "caption" | "definition_term" | "line" | "table_cell"
                 | "cell_paragraph"
                     if !holder.title && !split =>
@@ -120,16 +123,6 @@ impl Line {
         }
     }
 
-    /// Where the label of a leaf extension starts, or the line when it is none.
-    fn label_start(&self, source: &str) -> usize {
-        let rest = source.get(self.start..).unwrap_or("");
-        let line = rest.split('\n').next().unwrap_or("");
-        let marker = line.trim_start_matches([' ', '\t', '>']);
-        leaf_extension(marker.trim_end()).map_or(self.start, |leaf| {
-            self.start + line.len() - marker.len() + leaf.open + 1
-        })
-    }
-
     /// Where the cell that holds `at` starts.
     fn cell_start(&mut self, source: &str, at: usize) -> usize {
         let bars = self.bars.get_or_insert_with(|| {
@@ -166,8 +159,14 @@ impl Place {
                 let start = row.cell_start(source, comment.start);
                 (start, comment.end, ContentKind::Cell)
             }
-            Leaf::Placed(_) | Leaf::SplitCell(_) => (line, comment.end, ContentKind::Paragraph),
-            Leaf::Line => (row.label_start(source), comment.end, ContentKind::Paragraph),
+            Leaf::Extension(leaf) => {
+                let line = leaf_extension(source.get(leaf.start..leaf.end).unwrap_or(""))?;
+                let label = leaf.start + line.open + 1..leaf.start + line.close;
+                (label.start, label.end, ContentKind::Paragraph)
+            }
+            Leaf::Placed(_) | Leaf::SplitCell(_) | Leaf::Line => {
+                (line, comment.end, ContentKind::Paragraph)
+            }
         };
         let quotes = holders(comment, positions)
             .filter(|(_, range)| range.is_some_and(|range| range.kind == "block_quote"))

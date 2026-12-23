@@ -39,6 +39,7 @@ fn a_label_behind_text_notes_and_earlier_lines_is_reported() {
         ("| a | b |\n+ {% | [x][k %} %% b] |", 25),
         // A CRLF ends its line, so the second label is empty.
         ("[x][\r\n][k %% b]", 9),
+        ("- ::ext[[x][k %% b]]{.a}", 13),
         // Offsets behind a NUL count the source bytes.
         ("\0\n\n[x][a %% b]", 8),
         ("a\0 [x][a %% b]", 8),
@@ -66,6 +67,9 @@ fn a_bracket_in_a_note_or_behind_one_is_no_label() {
         // The bracket of a leaf extension is no part of its label.
         "::ext[^[`][^x` %% b]]",
         "> ::ext[^[`][^x` %% b]]",
+        "- ::ext[^[`][^x` %% b]]",
+        "1. ::ext[^[`][^x` %% b]]",
+        "[^a]: ::ext[^[`][^x` %% b]]",
         // C2-I-074: the image closes on the next line and takes the brackets as alt text.
         "![[x\ny][[ %% b]\n](u)",
         // C2-B-138: a comment-only line read as text no longer bars the atom around it.
