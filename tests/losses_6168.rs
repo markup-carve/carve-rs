@@ -324,15 +324,11 @@ impl Renderer for Lines {
     }
 }
 
-#[test]
-fn equal_paragraphs_at_two_depths_are_both_found() -> Result<(), Failure> {
-    let paragraph = json!({"type": "paragraph", "children": [{"type": "link",
-        "href": "javascript:x", "children": [{"type": "text", "value": "go"}]}]});
+fn lines(children: &Value) -> Result<Vec<String>, Failure> {
     let tree = json!({"type": "document", "astVersion": "3.0",
         "extensions": [{"name": "ex.lines", "version": "1", "required": false, "slots": []}],
         "children": [{"type": "block_extension", "name": "ex.lines", "version": "1",
-            "children": [paragraph, {"type": "block_quote", "children": [paragraph]}],
-            "fallback": []}]});
+            "children": children, "fallback": []}]});
     let mut host = Carve::new();
     host.register_extension(
         Extension::new(ExtensionDeclaration::new("ex.lines", "1"))
@@ -340,13 +336,24 @@ fn equal_paragraphs_at_two_depths_are_both_found() -> Result<(), Failure> {
     )?;
     let tree = api::decode_tree(&tree.to_string(), &TreeReadOptions::default())?;
     let losses = host.render_tree_with_diagnostics(&tree, &RenderOptions::default())?;
-    let paths = losses.diagnostics.iter().filter_map(|l| l.path.as_deref());
-    assert_eq!(
-        paths.collect::<Vec<_>>(),
-        [
-            "/children/0/children/0/children/0/href",
-            "/children/0/children/1/children/0/children/0/href"
-        ]
-    );
+    let paths = losses.diagnostics.into_iter().filter_map(|loss| loss.path);
+    Ok(paths.collect())
+}
+
+#[test]
+fn equal_content_of_a_host_renderer_is_found_in_its_order() -> Result<(), Failure> {
+    let link = |value: &str| {
+        json!([{"type": "link", "href": "javascript:x",
+            "children": [{"type": "text", "value": value}]}])
+    };
+    let paragraph = |value: &str| json!({"type": "paragraph", "children": link(value)});
+    let quote = json!({"type": "block_quote", "children": [paragraph("a")]});
+    let losses = lines(&json!([paragraph("a"), quote]))?;
+    let paths = |at: &str| format!("/children/0/children/{at}/children/0/href");
+    assert_eq!(losses, [paths("0"), paths("1/children/0")]);
+    // The renderer leaves the heading out.
+    let heading = json!({"type": "heading", "level": 1, "children": link("a")});
+    let losses = lines(&json!([heading, paragraph("b"), quote]))?;
+    assert_eq!(losses, [paths("1"), paths("2/children/0")]);
     Ok(())
 }

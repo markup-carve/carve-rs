@@ -14,96 +14,67 @@ enum Key<'t> {
     Type(&'t str),
 }
 
-/// The entries of one key at one depth.
-#[derive(Default)]
-struct Bucket {
-    entries: Vec<usize>,
-    /// How many entries at the start are returned.
-    done: usize,
-}
-
-impl Bucket {
-    /// The first entry that is `same`, from `next` on and then from the start, among those returned or not yet returned.
-    fn find(
-        &mut self,
-        returned: &[bool],
-        again: bool,
-        next: usize,
-        same: impl Fn(usize) -> bool,
-    ) -> Option<usize> {
-        let is_returned = |i: &usize| returned.get(*i) == Some(&true);
-        let rest = self.entries.get(self.done..).unwrap_or_default();
-        self.done += rest.iter().take_while(|i| is_returned(i)).count();
-        let from = if again { 0 } else { self.done };
-        let entries = self.entries.get(from..).unwrap_or_default();
-        let (before, after) = entries.split_at(entries.partition_point(|i| *i < next));
-        let mut near = after.iter().chain(before);
-        near.find(|i| is_returned(i) == again && same(**i)).copied()
-    }
-}
+/// The parts of the lists: those of nested extensions, and the content of any other node.
+const NESTED_SLOTS: usize = 1;
+const CONTENT: usize = 2;
 
 /// What stands below an extension node, with its path.
-struct Places<K, T> {
+struct Places<K, T, const PARTS: usize> {
     all: Vec<(String, T)>,
-    /// Whether each entry was found, on its own or in another one.
-    returned: Vec<bool>,
-    /// The entries by their key at each depth, the outermost first: a renderer returns what holds a node before the
-    /// node. A fallback mostly holds the same nodes, so it is searched last.
-    at: [Vec<HashMap<K, Bucket>>; 2],
-    /// The depths that are searched to their end before the deeper ones.
-    own: usize,
-    /// The entry behind the last one found and all below it: a renderer mostly returns nodes in their order.
+    /// The entries by their key, in the parts that are searched one after the other. The last part is
+    /// for a fallback, which mostly holds the same nodes.
+    at: [HashMap<K, Vec<usize>>; PARTS],
+    /// The entry after the last one found: a renderer mostly returns nodes in their order.
     next: usize,
 }
 
-impl<K: Eq + Hash, T> Places<K, T> {
-    fn new(own: usize) -> Self {
+impl<K: Eq + Hash, T, const PARTS: usize> Places<K, T, PARTS> {
+    fn new() -> Self {
         Self {
             all: Vec::new(),
-            returned: Vec::new(),
-            at: [Vec::new(), Vec::new()],
-            own,
+            at: std::array::from_fn(|_| HashMap::new()),
             next: 0,
         }
     }
 
-    fn push(&mut self, at: Depth, key: K, path: String, value: T) {
-        let [slots, fallback] = &mut self.at;
-        let part = if at.fallback { fallback } else { slots };
-        if part.len() <= at.depth {
-            part.resize_with(at.depth + 1, HashMap::new);
-        }
-        if let Some(part) = part.get_mut(at.depth) {
-            part.entry(key).or_default().entries.push(self.all.len());
+    fn push(&mut self, part: usize, key: K, path: String, value: T) {
+        if let Some(at) = self.at.get_mut(part) {
+            at.entry(key).or_default().push(self.all.len());
         }
         self.all.push((path, value));
-        self.returned.push(false);
     }
 
     fn find(&mut self, key: &K, same: impl Fn(&T) -> bool) -> Option<&str> {
         let (all, next) = (&self.all, self.next);
-        let same = |i: usize| all.get(i).is_some_and(|(_, value)| same(value));
-        let find = |depths: &mut [HashMap<K, Bucket>], again: bool| {
-            let mut depths = depths.iter_mut();
-            depths.find_map(|at| at.get_mut(key)?.find(&self.returned, again, next, same))
-        };
-        let found = self.at.iter_mut().find_map(|part| {
-            let own = self.own.min(part.len());
-            let (own, nested) = part.split_at_mut(own);
-            let mut depths = [own, nested].into_iter();
-            depths.find_map(|depths| find(depths, false).or_else(|| find(depths, true)))
+        let same = |i: &usize| all.get(*i).is_some_and(|(_, value)| same(value));
+        let (part, mut found) = self.at.iter().enumerate().find_map(|(part, at)| {
+            let at = at.get(key)?;
+            let (before, after) = at.split_at(at.partition_point(|i| *i < next));
+            let found = after.iter().chain(before).copied().find(|i| same(i))?;
+            Some((part, found))
         })?;
+        // Equal content on the way to a nested slot is returned first, unless it stands deeper: titles come before bodies.
+        if part == NESTED_SLOTS
+            && let Some(at) = self.at.get(CONTENT).and_then(|at| at.get(key))
+        {
+            let depth = |i: usize| all.get(i).map_or(0, |(path, _)| path.matches('/').count());
+            let from = at.partition_point(|i| *i < next);
+            let mut near = at
+                .iter()
+                .skip(from)
+                .copied()
+                .take_while(|i| found < next || *i < found);
+            found = near
+                .find(|i| same(i) && depth(*i) <= depth(found))
+                .unwrap_or(found);
+        }
         let (path, _) = all.get(found)?;
         let is_below = |(below, _): &&(String, T)| {
-            below
-                .strip_prefix(path.as_str())
-                .is_some_and(|rest| rest.starts_with('/'))
+            let below = below.strip_prefix(path.as_str());
+            below.is_some_and(|rest| rest.starts_with('/'))
         };
         let below = all.iter().skip(found + 1).take_while(is_below).count();
         self.next = found + 1 + below;
-        if let Some(returned) = self.returned.get_mut(found..self.next) {
-            returned.fill(true);
-        }
         Some(path)
     }
 }
@@ -111,9 +82,10 @@ impl<K: Eq + Hash, T> Places<K, T> {
 pub(crate) struct Returned<'t> {
     copy: &'t [Node<'t>],
     /// Made for the first content that is no whole list.
-    nodes: Option<Places<Key<'t>, V<'t>>>,
-    /// The node lists, by length and first node.
-    lists: Places<(usize, Key<'t>), Arr<'t>>,
+    nodes: Option<Places<Key<'t>, V<'t>, 2>>,
+    /// The node lists, by length and first node. A renderer mostly returns a whole slot, so its own
+    /// slots are the first part and those of nested extensions the second.
+    lists: Places<(usize, Key<'t>), Arr<'t>, 4>,
 }
 
 /// The offsets of a node, or its type where it has none.
@@ -129,41 +101,33 @@ enum Below<'t> {
     Node(V<'t>),
 }
 
-/// How far below the extension node a slot stands.
-#[derive(Clone, Copy, Default)]
-struct Depth {
-    depth: usize,
-    fallback: bool,
-}
-
-/// Calls `visit` for each node list below `node`, which stands at `depth`, and each node in it, with its path.
+/// Calls `visit` for each node list below `node` and each node in it, with its part and its path.
 fn each_below<'t>(
     node: V<'t>,
     path: &mut String,
-    at: Depth,
-    visit: &mut dyn FnMut(Depth, &str, Below<'t>),
+    fallback: bool,
+    visit: &mut dyn FnMut(usize, &str, Below<'t>),
 ) {
     for_each_slot(node, false, &mut |nodes, step, single| {
-        let at = Depth {
-            depth: at.depth,
-            fallback: at.fallback || step == "fallback",
+        let fallback = fallback || step == "fallback";
+        let part = match (path.is_empty(), step.starts_with("slots/")) {
+            _ if fallback => 3,
+            (true, _) => 0,
+            (_, true) => 1,
+            _ => 2,
         };
         let slot = path.len();
         path.push('/');
         path.push_str(step);
-        visit(at, path, Below::List(nodes));
+        visit(part, path, Below::List(nodes));
         for (i, child) in nodes.into_iter().enumerate() {
             let list = path.len();
             if !single {
                 path.push('/');
                 path.push_str(&i.to_string());
             }
-            visit(at, path, Below::Node(child));
-            let below = Depth {
-                depth: at.depth + 1,
-                ..at
-            };
-            each_below(child, path, below, visit);
+            visit(part, path, Below::Node(child));
+            each_below(child, path, fallback, visit);
             path.truncate(list);
         }
         path.truncate(slot);
@@ -173,18 +137,17 @@ fn each_below<'t>(
 impl<'t> Returned<'t> {
     /// `copy` holds the extension node alone.
     pub(crate) fn new(copy: &'t [Node<'t>]) -> Self {
-        // A renderer mostly returns a whole slot of its own.
-        let mut lists = Places::new(1);
+        let mut lists = Places::new();
         for node in copy {
             each_below(
                 V::Node(node),
                 &mut String::new(),
-                Depth::default(),
-                &mut |at, path, below| {
+                false,
+                &mut |part, path, below| {
                     if let Below::List(nodes) = below
                         && let Some(first) = nodes.iter().next()
                     {
-                        lists.push(at, (nodes.len(), key(first)), path.to_string(), nodes);
+                        lists.push(part, (nodes.len(), key(first)), path.to_string(), nodes);
                     }
                 },
             );
@@ -196,16 +159,16 @@ impl<'t> Returned<'t> {
         }
     }
 
-    fn nodes(copy: &'t [Node<'t>]) -> Places<Key<'t>, V<'t>> {
-        let mut found = Places::new(0);
+    fn nodes(copy: &'t [Node<'t>]) -> Places<Key<'t>, V<'t>, 2> {
+        let mut found = Places::new();
         for node in copy {
             each_below(
                 V::Node(node),
                 &mut String::new(),
-                Depth::default(),
-                &mut |at, path, below| {
+                false,
+                &mut |part, path, below| {
                     if let Below::Node(node) = below {
-                        found.push(at, key(node), path.to_string(), node);
+                        found.push(part / 3, key(node), path.to_string(), node);
                     }
                 },
             );
