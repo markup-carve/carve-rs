@@ -55,6 +55,13 @@ const SLOT_FIELDS: &[&str] = &[
     "metadata",
 ];
 
+/// The [`SLOT_FIELDS`] of `node` as bits: most nodes have one or none, and a lookup hashes.
+fn present_fields(node: &Value) -> u32 {
+    let keys = node.as_object().into_iter().flat_map(|map| map.keys());
+    keys.filter_map(|key| SLOT_FIELDS.iter().position(|field| field == key))
+        .fold(0, |bits, at| bits | (1 << at))
+}
+
 struct Walk<'v, F> {
     visit: &'v mut F,
     declared: DeclaredSlots,
@@ -81,16 +88,27 @@ impl<F: FnMut(&mut Value) -> bool> Walk<'_, F> {
         if !(self.visit)(node) {
             return;
         }
-        for field in SLOT_FIELDS {
-            if *field == "slots" {
+        let mut present = present_fields(node);
+        while present != 0 {
+            let field = SLOT_FIELDS.get(present.trailing_zeros() as usize);
+            present &= present - 1;
+            if field == Some(&"slots") {
                 self.named_slots(node, depth + 1);
-            } else if let Some(child) = node.get_mut(*field) {
+            } else if let Some(child) = field.and_then(|field| node.get_mut(*field)) {
                 self.descend(child, depth + 1);
             }
         }
     }
 
     fn named_slots(&mut self, node: &mut Value, depth: usize) {
+        if let Some(slots) = node.get_mut("slots").and_then(Value::as_object_mut)
+            && slots.len() < 2
+        {
+            slots
+                .values_mut()
+                .for_each(|nodes| self.descend(nodes, depth + 1));
+            return;
+        }
         let names: Vec<String> = {
             let slots = node.get("slots").and_then(|slots| slots.as_object());
             let names = slots.into_iter().flat_map(|s| s.keys().map(String::as_str));
