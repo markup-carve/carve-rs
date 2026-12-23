@@ -320,5 +320,11 @@ fn a_line_comment_stays_within_its_paragraph_and_line_block() -> Result<(), Fail
         &[],
         "A %% x\n%% z!y\n",
         &[value, "structure-unspellable 2"],
+    )?;
+    check(
+        &json!([text("A"), comment("x\n`a %% b`"), y]),
+        &[],
+        "A %% x\n`a %% b`:wiki[a]\n",
+        &[value],
     )
 }

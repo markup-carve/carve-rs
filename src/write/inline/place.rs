@@ -5,7 +5,8 @@ use super::edges::{empty_wrapper, invisible_text, written_fallback};
 use super::{Arr, NodeKind, V, Writer, ch, children, id, kind, s, text};
 use crate::chars::{is_flank_space, is_word};
 use crate::hash::{AddrMap, AddrSet};
-use crate::inline::comment_start;
+use crate::inline::line_comment_openers;
+use crate::write::grammar::LINE_COMMENT;
 
 /// What the writer knows of the inline source forms of a tree.
 #[derive(Clone, Default)]
@@ -58,14 +59,17 @@ impl Place {
         }
     }
 
-    /// Whether the last line of `part` starts a line comment. C2-I-024: `%%` directly after an opener is text.
+    /// Whether the line comment `part` ends in a comment: its own, or one that its last line opens.
     fn ends_in_comment(self, part: &str) -> bool {
-        let line = part.rfind('\n').map_or(0, |end| end + 1);
-        part.match_indices("%%").any(|(at, _)| {
-            at >= line
-                && comment_start(part, at)
-                && (at > 0 || self.before.is_none_or(is_flank_space))
-        })
+        let opens = |line: &str| !line_comment_openers(line).is_empty();
+        if let Some((_, last)) = part.rsplit_once('\n') {
+            return opens(last);
+        }
+        // C2-I-024: `%%` directly after an opener is text.
+        self.before.is_none_or(is_flank_space)
+            || part
+                .strip_prefix(LINE_COMMENT)
+                .is_some_and(|rest| opens(&format!("xx{rest}")))
     }
 
     /// The place behind `node`, which was written as `part`.
