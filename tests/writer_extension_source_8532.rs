@@ -193,7 +193,7 @@ fn a_repair_of_the_paragraph_closes_no_source() -> Result<(), Failure> {
     check(
         &json!([strong, span]),
         &[],
-        "*\\[*[:wiki[a]\\{.k}]]{.s}\n",
+        "*\\[*[:wiki[a]\\{.k}\\]]{.s}\n",
         &[],
     )
 }

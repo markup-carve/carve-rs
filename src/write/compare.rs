@@ -214,15 +214,21 @@ pub(super) fn compare_group<'t>(
     );
     let known = round.reads.equal.borrow().get(&asked).copied();
     round.equal = known.unwrap_or_else(|| {
+        let same = |expected: V<'_>, read_back: V<'_>| {
+            if !w.sp.lost.is_empty() {
+                node::written_equal(expected, read_back, w.unmarked)
+            } else if w.unmarked {
+                node::unmarked_trees_equal(expected, read_back)
+            } else {
+                node::trees_equal(expected, read_back)
+            }
+        };
         let equal = group.len() == actual.len()
             && group.iter().zip(actual).all(|(expected, read_back)| {
-                if !w.sp.lost.is_empty() {
-                    node::written_equal(expected, read_back, w.unmarked)
-                } else if w.unmarked {
-                    node::unmarked_trees_equal(expected, read_back)
-                } else {
-                    node::trees_equal(expected, read_back)
-                }
+                // C2-X-023: a source form reads back as the core node it spells.
+                same(expected, read_back)
+                    || extension::with_core_sources(w, expected, read_back)
+                        .is_some_and(|core| same(V::Json(&core), read_back))
             });
         round.reads.equal.borrow_mut().insert(asked, equal);
         equal

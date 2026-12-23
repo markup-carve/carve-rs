@@ -47,6 +47,22 @@ pub(super) struct Place {
 }
 
 impl Place {
+    /// Behind a character that closes nothing.
+    pub(super) const OPEN: Self = Self::after(' ');
+    pub(super) const CLOSED: Self = Self::after('x');
+    pub(super) const IN_COMMENT: Self = Self {
+        in_comment: true,
+        ..Self::OPEN
+    };
+
+    const fn after(before: char) -> Self {
+        Self {
+            before: Some(before),
+            fixed_colon: false,
+            in_comment: false,
+        }
+    }
+
     /// C2-I-090, C2-I-129: whether the colon of a source form opens nothing here.
     fn is_closed(self) -> bool {
         self.in_comment || self.fixed_colon || self.before.is_some_and(is_word)
@@ -54,8 +70,13 @@ impl Place {
 
     /// The place behind a space that the writer adds.
     pub(super) fn spaced(self) -> Self {
+        self.marked(' ')
+    }
+
+    /// The place behind `mark`, which stands on the same line.
+    pub(super) fn marked(self, mark: char) -> Self {
         Self {
-            before: Some(' '),
+            before: Some(mark),
             fixed_colon: false,
             ..self
         }
@@ -86,15 +107,17 @@ impl Place {
         if is_braced_comment(node) || (self.in_comment && !part.contains('\n')) {
             return self;
         }
+        let end = std::mem::take(&mut w.sources.list_end);
         if is_transparent(w, node) {
-            return std::mem::take(&mut w.sources.list_end);
+            return end;
         }
         part.chars().next_back().map_or(self, |last| Self {
             before: Some(last),
             fixed_colon: kind(node) != NodeKind::Text && ends_in_bare_colon(part),
-            in_comment: kind(node) == NodeKind::Comment
-                && !w.sources.in_line_block
-                && self.ends_in_comment(part),
+            in_comment: end.in_comment
+                || (kind(node) == NodeKind::Comment
+                    && !w.sources.in_line_block
+                    && self.ends_in_comment(part)),
         })
     }
 }
@@ -129,14 +152,11 @@ pub(super) fn settle(w: &mut Writer<'_>, nodes: &[V<'_>], at: usize, place: Plac
 /// Gives the list that starts the output of `node` the place of the node, or the place behind its opener. Any opener
 /// stands for all of them: none is a word character, a colon or a space.
 pub(super) fn enter(w: &mut Writer<'_>, node: V<'_>, place: Place) {
+    w.sources.list_end = Place::default();
     w.sources.list_start = if kind(node) == NodeKind::Ruby || is_transparent(w, node) {
         place
     } else {
-        Place {
-            before: Some(ch::STRONG),
-            fixed_colon: false,
-            in_comment: place.in_comment,
-        }
+        place.marked(ch::STRONG)
     };
 }
 

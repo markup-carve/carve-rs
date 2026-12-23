@@ -1,6 +1,6 @@
 //! Comparing written and read-back inlines and blocks.
 
-use super::super::inline::{IN_CELL, write_inlines};
+use super::super::inline::{IN_CELL, empty_wrapper, write_inlines};
 use super::super::node::{
     N, caption, children, descendants, has, id, is_break, is_inline_parent, pos_field, same_type,
     text, title, written_inlines,
@@ -18,12 +18,13 @@ use crate::view::{Arr, V};
 use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 
-/// C2-A-175, C2-X-023: a lost ruby, small caps or extension, which the writer writes as its content.
+/// C2-A-175, C2-X-023: a lost ruby, small caps or extension, which the writer writes as its content, or a pair without
+/// content, which it writes as nothing (C2-W-116).
 pub fn has_no_spelling(w: &Writer<'_>, node: V<'_>) -> bool {
     let content_alone = match kind(node) {
         NodeKind::Ruby | NodeKind::SmallCaps => true,
         NodeKind::InlineExtension => w.sources.gives_fallback(node),
-        _ => false,
+        _ => empty_wrapper(node),
     };
     content_alone && w.sp.lost.contains(&id(node))
 }

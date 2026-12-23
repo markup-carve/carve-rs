@@ -837,9 +837,10 @@ fn label_char(
 
 mod backslash;
 mod edges;
-pub(super) use edges::{invisible_text, text_suffix};
+pub(super) use edges::{empty_wrapper, invisible_text, text_suffix};
 mod image;
 mod place;
+mod tail;
 use backslash::TrailingBackslash;
 pub(super) use place::Sources;
 
@@ -1186,12 +1187,15 @@ fn ruby_node<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
     lose(w, node, None);
     mark_lost_content(w, node);
     let mut out = String::new();
+    let mut place = std::mem::take(&mut w.sources.list_start);
     for pair in super::node::list(node, "pairs").unwrap_or_else(Arr::empty) {
+        w.sources.list_start = place;
         let base = write_inlines(
             w,
             &refs(super::node::list(pair, "base").unwrap_or_else(Arr::empty)),
             flags,
         );
+        w.sources.list_start = w.sources.list_end.marked('(');
         let annotation = write_inlines(
             w,
             &refs(super::node::list(pair, "annotation").unwrap_or_else(Arr::empty)),
@@ -1201,7 +1205,9 @@ fn ruby_node<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
         out.push('(');
         out.push_str(&annotation);
         out.push(')');
+        place = w.sources.list_end.marked(')');
     }
+    w.sources.list_end = place;
     out
 }
 
@@ -2090,6 +2096,7 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
     let mut line_start = true;
     let mut last: Option<char> = None;
     let mut place = std::mem::take(&mut w.sources.list_start);
+    let mut tail = tail::Tail::default();
     let mut pending: Option<TrailingBackslash> = None;
     let mut fragments = super::boundaries::Fragments::default();
     let mut at = 0;
@@ -2122,7 +2129,8 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
         after_line_end(out, start, flags, last);
         let part = out.get(start..).unwrap_or("");
         let len = part.len();
-        place = place.behind(w, node, part);
+        let behind = place.behind(w, node, part);
+        place = tail.behind(w, node, part, behind);
         if let Some(c) = part.chars().last() {
             last = Some(c);
         }
