@@ -4,15 +4,32 @@ use super::content::Content;
 use super::note_passes::{Notes, PassNotes};
 use super::scan::{Bufs, MAX_PASSES, Read, Scanned, scan_pass};
 use super::token::Tok;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
 
+/// What a pass knows of the images whose alt text keeps a `%%` as source (C2-I-024, C2-I-074), each
+/// by the start of that text.
+#[derive(Clone, Copy)]
+pub(super) enum Images<'r> {
+    /// Nothing: every open one keeps it, except in a label.
+    Unknown,
+    /// Those that formed in the last pass; they too keep it except in a label.
+    Formed(&'r HashSet<usize>),
+    /// The openers that form none. Every other one keeps it, in a label too.
+    Refused(&'r HashSet<usize>),
+}
+
+impl<'r> Images<'r> {
+    fn formed(images: Option<&'r HashSet<usize>>) -> Self {
+        images.map_or(Self::Unknown, Self::Formed)
+    }
+}
+
 /// Runs the scan over one content. A `%%` inside an open image is alt source
-/// only when that image forms, so a scan that met one runs again without the
-/// images that did not, until every one left forms (C2-I-024, C2-I-074).
-/// Caret pairs open in the first pass; a note that closed with one inside
-/// reads it as text in the next, and one that then stays open is text with
-/// its caret pairs ordinary (C2-I-089).
+/// only when that image forms, so a scan that met one runs again (C2-I-024,
+/// C2-I-074). Caret pairs open in the first pass; a note that closed with one
+/// inside reads it as text in the next, and one that then stays open is text
+/// with its caret pairs ordinary (C2-I-089).
 #[must_use]
 pub fn scan<'a>(
     c: &Content<'_, 'a>,
@@ -27,64 +44,173 @@ pub fn scan<'a>(
         bufs,
         known,
     };
-    let narrowed = passes.narrow(toks);
-    if narrowed.settled {
-        narrowed.read.out
-    } else if narrowed.capped {
-        passes.settle_at_cap(narrowed.read)
-    } else {
-        passes.settle(narrowed.read.out.toks).out
+    let first = passes.first(toks);
+    if !first.0.comment_in_image {
+        return passes.narrow(first).0.out;
     }
+    let toks = match passes.read_exactly(first.0.out.toks) {
+        Ok(read) => return read.out,
+        Err(toks) => toks,
+    };
+    let first = passes.first(toks);
+    let (read, formed) = passes.narrow(first);
+    let Some(formed) = formed else {
+        return read.out;
+    };
+    passes.with_lost_images(read.out, formed)
 }
 
-/// What the passes know of the images (C2-I-074).
-#[derive(Default)]
-pub(super) struct Images {
-    /// The openers that form no image, by the start of the text behind them. Theirs keeps no `%%`.
-    refused: HashSet<usize>,
-    /// The openers that formed when the others are looked for: a `%%` cuts a label in an open image
-    /// that is none of these, so the openers that it hid show up in one pass.
-    looking: Option<HashSet<usize>>,
+struct Passes<'r, 'e, 'a> {
+    c: &'r Content<'e, 'a>,
+    env: &'r Env<'e, 'a>,
+    bufs: &'r mut Bufs,
+    known: usize,
 }
 
-impl Images {
-    fn after(read: &Read<'_>) -> Self {
-        let mut images = Self::default();
-        images.refuse(read, usize::MAX);
-        images
+impl<'a> Passes<'_, '_, 'a> {
+    fn first(&mut self, toks: Vec<Tok<'a>>) -> (Read<'a>, PassNotes) {
+        let notes = Notes::default();
+        scan_pass(self.c, self.env, toks, self.bufs, self.known, Images::Unknown, &notes)
     }
 
-    /// Whether the open image keeps a `%%` as alt source, in a `label` or outside one.
-    pub(super) fn keeps(&self, opener: usize, label: bool) -> bool {
-        let looking = self.looking.as_ref().filter(|_| label);
-        looking.map_or(!self.refused.contains(&opener), |formed| formed.contains(&opener))
-    }
-
-    /// Refuses the openers of `read` before `end` that formed no image; returns whether one is new.
-    fn refuse(&mut self, read: &Read<'_>, end: usize) -> bool {
-        let formed = openers_of(&read.formed);
-        let before = self.refused.len();
-        let unformed = read.image_openers.iter().filter(|opener| !formed.contains(opener));
-        self.refused.extend(unformed.copied().filter(|&opener| opener < end));
-        self.refused.len() != before
-    }
-
-    /// Takes in what a pass read. Halfway to the bound the openers that labels hide are looked for.
-    fn advance(&mut self, read: &Read<'_>, end: usize, pass_number: usize) -> bool {
-        let looked = self.looking.take().is_some();
-        let moved = self.refuse(read, end);
-        if moved && pass_number == MAX_PASSES / 2 {
-            self.looking = Some(openers_of(&read.formed));
+    /// C2-I-074: an image forms when its `%%` is read as text and the notes have settled. Up to the
+    /// first `%%` kept where no image formed the read is right, so the openers before it are refused
+    /// and the notes settle anew. Gives the tokens back when that takes too many passes, or when the
+    /// depth cap takes an image opener: there the notes settle together with the images (C2-I-118).
+    fn read_exactly(&mut self, toks: Vec<Tok<'a>>) -> Result<Read<'a>, Vec<Tok<'a>>> {
+        let mut refused = HashSet::new();
+        let mut toks = toks;
+        for _ in 0..=MAX_PASSES {
+            let (read, settled) = self.settle_notes(toks, Images::Refused(&refused));
+            if !settled || read.capped_image {
+                return Err(read.out.toks);
+            }
+            let Some(misread) = first_misread(&read) else {
+                return Ok(read);
+            };
+            let formed: HashSet<usize> = read.formed.iter().map(|alt| alt.start).collect();
+            let openers = read.image_openers.iter().copied();
+            refused.extend(openers.filter(|opener| *opener <= misread && !formed.contains(opener)));
+            toks = read.out.toks;
         }
-        moved || looked
+        Err(toks)
+    }
+
+    /// Narrows the images and the notes in the same passes. Returns the images too when a `%%` was
+    /// read as alt source and a note moved, since an image may then be lost over a note reading that
+    /// did not last.
+    fn narrow(&mut self, first: (Read<'a>, PassNotes)) -> (Read<'a>, Option<HashSet<usize>>) {
+        let mut notes = Notes::default();
+        let (mut read, pass) = first;
+        let mut pct = read.pct_in_image;
+        let mut notes_moved = notes.narrow(pass, &self.c.text, !pct);
+        if !pct && !notes_moved {
+            return (read, None);
+        }
+        let mut any_note_moved = notes_moved;
+        let mut formed: Option<HashSet<usize>> =
+            pct.then(|| read.formed.iter().map(|alt| alt.start).collect());
+        for _ in 0..MAX_PASSES {
+            let (next, pass) = self.again(read.out, Images::formed(formed.as_ref()), &notes);
+            read = next;
+            let images_moved = match formed.as_mut() {
+                Some(images) => keep_formed(images, &read.formed),
+                None if read.pct_in_image && !pct => {
+                    formed = Some(read.formed.iter().map(|alt| alt.start).collect());
+                    true
+                }
+                None => false,
+            };
+            // Advance the note reading even when the image set changes, so the
+            // last bounded pass returns tokens scanned with the settled notes.
+            notes_moved = notes.narrow(pass, &self.c.text, !images_moved);
+            any_note_moved |= notes_moved;
+            pct |= read.pct_in_image;
+            if !notes_moved && !images_moved {
+                break;
+            }
+        }
+        (read, formed.filter(|_| any_note_moved))
+    }
+
+    /// C2-I-074: an image forms when its `%%` is read as text and the notes have settled. One that
+    /// `narrow` lost before they had is read again as an image.
+    fn with_lost_images(&mut self, narrowed: Scanned<'a>, formed: HashSet<usize>) -> Scanned<'a> {
+        // The stacks belong to the read that is returned.
+        let stacks = self.bufs.stacks.take();
+        self.bufs.stacks = stacks.as_ref().map(|_| Vec::new());
+        let text = self.settle_notes(Vec::new(), Images::Unknown).0;
+        let mut lost: HashSet<usize> = pct_images(&text).collect();
+        lost.retain(|image| !formed.contains(image));
+        if lost.is_empty() {
+            self.bufs.stacks = stacks;
+            return narrowed;
+        }
+        let mut images = formed;
+        images.extend(&lost);
+        let mut read = self.settle_notes(text.out.toks, Images::Formed(&images)).0;
+        for _ in 0..MAX_PASSES {
+            if !keep_formed(&mut images, &read.formed) {
+                break;
+            }
+            read = self.settle_notes(read.out.toks, Images::Formed(&images)).0;
+        }
+        if pct_images(&read).any(|image| lost.contains(&image)) {
+            read.out
+        } else {
+            self.bufs.stacks = stacks;
+            narrowed
+        }
+    }
+
+    /// Settles the notes from the start for one set of images; returns whether the passes sufficed.
+    /// `cut_labels` are those of every pass.
+    fn settle_notes(&mut self, toks: Vec<Tok<'a>>, images: Images<'_>) -> (Read<'a>, bool) {
+        let mut notes = Notes::default();
+        let (mut read, pass) = scan_pass(self.c, self.env, toks, self.bufs, self.known, images, &notes);
+        let mut moved = notes.narrow(pass, &self.c.text, true);
+        for _ in 0..MAX_PASSES {
+            if !moved {
+                break;
+            }
+            let mut cut_labels = std::mem::take(&mut read.cut_labels);
+            let (next, pass) = self.again(read.out, images, &notes);
+            read = next;
+            read.cut_labels.append(&mut cut_labels);
+            moved = notes.narrow(pass, &self.c.text, true);
+        }
+        (read, !moved)
+    }
+
+    fn again(
+        &mut self,
+        mut out: Scanned<'a>,
+        images: Images<'_>,
+        notes: &Notes,
+    ) -> (Read<'a>, PassNotes) {
+        self.bufs.comments = std::mem::take(&mut out.comments);
+        scan_pass(self.c, self.env, out.toks, self.bufs, self.known, images, notes)
     }
 }
 
-fn openers_of(images: &[Range<usize>]) -> HashSet<usize> {
-    images.iter().map(|alt| alt.start).collect()
+/// The images with a `%%` in the alt text, except where it cut a label there: read as text, it may
+/// leave the image without its `]`.
+fn pct_images(read: &Read<'_>) -> impl Iterator<Item = usize> {
+    let cuts: BTreeSet<usize> = read.cut_labels.iter().copied().collect();
+    let alts = read.pct_images.iter();
+    alts.filter(move |alt| cuts.range((*alt).clone()).next().is_none())
+        .map(|alt| alt.start)
 }
 
-/// The first `%%` kept as alt source where no image formed. Up to it the read is right.
+/// Keeps the images that formed again; returns whether one did not.
+fn keep_formed(images: &mut HashSet<usize>, formed: &[Range<usize>]) -> bool {
+    let before = images.len();
+    let formed: HashSet<usize> = formed.iter().map(|alt| alt.start).collect();
+    images.retain(|start| formed.contains(start));
+    images.len() != before
+}
+
+/// The first `%%` kept as alt source where no image formed.
 fn first_misread(read: &Read<'_>) -> Option<usize> {
     let mut alts = read.formed.clone();
     alts.sort_unstable_by_key(|alt| alt.start);
@@ -96,114 +222,4 @@ fn first_misread(read: &Read<'_>) -> Option<usize> {
         }
         at >= end
     })
-}
-
-/// The images and the notes narrowed in the same passes.
-struct Narrowed<'a> {
-    read: Read<'a>,
-    /// Not when both moved: a note may rest on an image that did not last, or an image on such a note.
-    settled: bool,
-    /// The depth cap took an image opener as text.
-    capped: bool,
-}
-
-struct Passes<'r, 'e, 'a> {
-    c: &'r Content<'e, 'a>,
-    env: &'r Env<'e, 'a>,
-    bufs: &'r mut Bufs,
-    known: usize,
-}
-
-impl<'a> Passes<'_, '_, 'a> {
-    fn narrow(&mut self, toks: Vec<Tok<'a>>) -> Narrowed<'a> {
-        let mut notes = Notes::default();
-        let (mut read, pass) = scan_pass(self.c, self.env, toks, self.bufs, self.known, None, &notes);
-        let mut notes_moved = notes.narrow(pass, &self.c.text, !read.pct_in_image);
-        let mut any_note_moved = notes_moved;
-        let mut capped = read.capped_image;
-        if !read.pct_in_image && !notes_moved {
-            return Narrowed { read, settled: true, capped };
-        }
-        let mut images = read.pct_in_image.then(|| Images::after(&read));
-        for pass_number in 0..MAX_PASSES {
-            let (next, pass) = self.again(read.out, images.as_ref(), &notes);
-            read = next;
-            let images_moved = match images.as_mut() {
-                Some(images) => images.advance(&read, usize::MAX, pass_number),
-                None if read.pct_in_image => {
-                    images = Some(Images::after(&read));
-                    true
-                }
-                None => false,
-            };
-            // Advance the note reading even when the image set changes, so the
-            // last bounded pass returns tokens scanned with the settled notes.
-            notes_moved = notes.narrow(pass, &self.c.text, !images_moved);
-            any_note_moved |= notes_moved;
-            capped |= read.capped_image;
-            if !notes_moved && !images_moved {
-                break;
-            }
-        }
-        let settled = images.is_none() || !any_note_moved;
-        Narrowed { read, settled, capped }
-    }
-
-    /// At the depth cap the notes settle together with the images (C2-I-118), so the narrowed read
-    /// stays unless it lost an image.
-    fn settle_at_cap(&mut self, narrowed: Read<'a>) -> Scanned<'a> {
-        // The stacks belong to the read that is returned.
-        let stacks = self.bufs.stacks.take();
-        self.bufs.stacks = stacks.as_ref().map(|_| Vec::new());
-        let read = self.settle(Vec::new());
-        let formed = openers_of(&narrowed.formed);
-        if read.formed.iter().any(|alt| !formed.contains(&alt.start)) {
-            return read.out;
-        }
-        self.bufs.stacks = stacks;
-        narrowed.out
-    }
-
-    /// C2-I-074: an image forms when its `%%` is read as text and the notes have settled, so each set
-    /// of refused images settles the notes from the start. What stands behind the first misread `%%`
-    /// may read otherwise once that is a comment, so at first only the openers before it are refused.
-    fn settle(&mut self, toks: Vec<Tok<'a>>) -> Read<'a> {
-        let mut read = self.settle_notes(toks, None);
-        let mut images = Images::default();
-        for pass_number in 0..=MAX_PASSES {
-            let Some(misread) = first_misread(&read) else {
-                break;
-            };
-            let end = if pass_number < MAX_PASSES / 2 { misread } else { usize::MAX };
-            images.advance(&read, end, pass_number);
-            read = self.settle_notes(read.out.toks, Some(&images));
-        }
-        read
-    }
-
-    /// Settles the notes from the start for one state of the images.
-    fn settle_notes(&mut self, toks: Vec<Tok<'a>>, images: Option<&Images>) -> Read<'a> {
-        let mut notes = Notes::default();
-        let (mut read, pass) = scan_pass(self.c, self.env, toks, self.bufs, self.known, images, &notes);
-        let mut moved = notes.narrow(pass, &self.c.text, true);
-        for _ in 0..MAX_PASSES {
-            if !moved {
-                break;
-            }
-            let (next, pass) = self.again(read.out, images, &notes);
-            read = next;
-            moved = notes.narrow(pass, &self.c.text, true);
-        }
-        read
-    }
-
-    fn again(
-        &mut self,
-        mut out: Scanned<'a>,
-        images: Option<&Images>,
-        notes: &Notes,
-    ) -> (Read<'a>, PassNotes) {
-        self.bufs.comments = std::mem::take(&mut out.comments);
-        scan_pass(self.c, self.env, out.toks, self.bufs, self.known, images, notes)
-    }
 }

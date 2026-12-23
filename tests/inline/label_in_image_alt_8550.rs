@@ -96,3 +96,36 @@ fn an_image_opener_at_the_depth_cap_loses_no_other_image() {
         format!("<p>x {image}{capped}</p>")
     );
 }
+
+#[test]
+fn comments_that_hide_the_next_opener_stay_comments() {
+    // More of them than passes: each speculative `{%` hides the next `![`.
+    let lines = "x ![ %% hidden {%\n".repeat(9);
+    let shown = "x ![\n".repeat(9);
+    assert_eq!(
+        html(&format!("{lines}end %}}")),
+        format!("<p>{shown}end %}}</p>")
+    );
+}
+
+#[test]
+fn many_comments_before_lose_no_image() {
+    let image = "<img src=\"u\" alt=\"[^[] %% \">";
+    for count in [4, 20] {
+        let lines = "x ![ %% hi\n".repeat(count);
+        let shown = "x ![\n".repeat(count);
+        assert_eq!(
+            html(&format!("{lines}x ![ %% ^[\ny ![[^[] %% ](u)]")),
+            format!("<p>{shown}x ![\ny {image}]</p>")
+        );
+    }
+}
+
+#[test]
+fn an_image_opener_at_the_depth_cap_makes_no_image() {
+    let capped = format!(" {}![", "[".repeat(200));
+    assert_eq!(
+        html(&format!("x ![a ^[[^b %%\n](u){capped}")),
+        format!("<p>x ![a ^[<a href=\"u\">^b\n</a>{capped}</p>")
+    );
+}

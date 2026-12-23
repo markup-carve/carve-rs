@@ -127,15 +127,16 @@ struct Scanner<'r, 'e, 'a> {
     last_pct: Option<Option<usize>>,
     last_hash: Option<Option<usize>>,
     caption_done: bool,
-    /// What earlier passes know of the images; `None` in the first pass, which
-    /// keeps a `%%` in every open one.
-    images: Option<&'r Images>,
+    images: Images<'r>,
     /// The first pass kept a `%%` inside an open image.
     pct_in_image: bool,
+    comment_in_image: bool,
     kept: Vec<usize>,
     image_openers: Vec<usize>,
     capped_image: bool,
     formed_now: Vec<Range<usize>>,
+    pct_images: Vec<Range<usize>>,
+    cut_labels: Vec<usize>,
     notes: &'r Notes,
     /// Caret pairs read so far that opened.
     carets: usize,
@@ -164,7 +165,9 @@ pub(super) struct Read<'a> {
     pub(super) out: Scanned<'a>,
     /// The pass kept a `%%` inside an open image without knowing whether it forms.
     pub(super) pct_in_image: bool,
-    /// Where an open image kept a `%%`, or a label with one, as alt source.
+    /// A `%%` stood in an open image, also one that cut a label there.
+    pub(super) comment_in_image: bool,
+    /// Where `Images::Refused` kept a `%%`, or a label with one, as alt source.
     pub(super) kept: Vec<usize>,
     /// The `![` that opened a bracket, by the start of the text behind them.
     pub(super) image_openers: Vec<usize>,
@@ -172,6 +175,10 @@ pub(super) struct Read<'a> {
     pub(super) capped_image: bool,
     /// The alt texts of the images that formed.
     pub(super) formed: Vec<Range<usize>>,
+    /// The alt texts that hold a `%%`.
+    pub(super) pct_images: Vec<Range<usize>>,
+    /// Where a label starts that a `%%` left unclosed.
+    pub(super) cut_labels: Vec<usize>,
 }
 
 pub(super) fn scan_pass<'a>(
@@ -180,7 +187,7 @@ pub(super) fn scan_pass<'a>(
     mut toks: Vec<Tok<'a>>,
     bufs: &mut Bufs,
     known: usize,
-    images: Option<&Images>,
+    images: Images<'_>,
     notes: &Notes,
 ) -> (Read<'a>, PassNotes) {
     let t = c.text.as_str();
@@ -218,10 +225,13 @@ pub(super) fn scan_pass<'a>(
         caption_done: env.kind != ContentKind::Caption,
         images,
         pct_in_image: false,
+        comment_in_image: false,
         kept: Vec::new(),
         image_openers: Vec::new(),
         capped_image: false,
         formed_now: Vec::new(),
+        pct_images: Vec::new(),
+        cut_labels: Vec::new(),
         notes,
         carets: 0,
         demoting_open: 0,
@@ -258,10 +268,13 @@ pub(super) fn scan_pass<'a>(
                 comments: s.comments,
             },
             pct_in_image: s.pct_in_image,
+            comment_in_image: s.comment_in_image,
             kept: s.kept,
             image_openers: s.image_openers,
             capped_image: s.capped_image,
             formed: s.formed_now,
+            pct_images: s.pct_images,
+            cut_labels: s.cut_labels,
         },
         s.pass_notes,
     )
@@ -711,16 +724,24 @@ impl<'a> Scanner<'_, '_, 'a> {
     /// alt source.
     fn in_image_alt(&mut self, at: usize, label: bool) -> bool {
         let known = self.images;
-        let keeps = |b: &Bracket| {
-            matches!(b.kind, BKind::Image { .. })
-                && known.is_none_or(|images| images.keeps(b.inner, label))
-        };
-        let kept = self.brackets.iter().rev().any(keeps);
-        if kept {
-            self.pct_in_image |= known.is_none();
-            self.kept.push(at);
+        let open = self.brackets.iter().rev();
+        let mut open = open.filter(|b| matches!(b.kind, BKind::Image { .. })).peekable();
+        self.comment_in_image |= open.peek().is_some();
+        match known {
+            Images::Unknown => {
+                let kept = !label && open.peek().is_some();
+                self.pct_in_image |= kept;
+                kept
+            }
+            Images::Formed(formed) => !label && open.any(|b| formed.contains(&b.inner)),
+            Images::Refused(refused) => {
+                let kept = open.any(|b| !refused.contains(&b.inner));
+                if kept {
+                    self.kept.push(at);
+                }
+                kept
+            }
         }
-        kept
     }
 
     fn angle(&mut self) -> bool {
@@ -919,9 +940,10 @@ impl<'a> Scanner<'_, '_, 'a> {
         };
         if let Label::Unclosed(comment) = l {
             self.cut_label = at..comment;
-            // C2-I-074: the alt text of an image is source, so a `%%` cuts no label there.
             if self.in_image_alt(at, true) {
                 l = atoms::label(self.t, at, false);
+            } else {
+                self.cut_labels.push(at);
             }
         }
         if matches!(l, Label::End) {
@@ -1254,6 +1276,9 @@ impl<'a> Scanner<'_, '_, 'a> {
         self.flush();
         self.formed_now.push(top.inner..i);
         let alt = self.t.get(top.inner..i).unwrap_or("");
+        if alt.contains("%%") {
+            self.pct_images.push(top.inner..i);
+        }
         let alt = if alt.contains('\\') {
             self.c.arena().str(&unescape_alt(alt))
         } else {
