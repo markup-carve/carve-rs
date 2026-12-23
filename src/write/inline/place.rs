@@ -138,15 +138,8 @@ pub(super) fn settle(w: &mut Writer<'_>, nodes: &[V<'_>], at: usize, place: Plac
     if kind(node) == NodeKind::InlineExtension {
         if place.is_closed() {
             w.sources.closed.insert(id(node));
-        } else if w.sources.closed.remove(&id(node)) && w.sp.lost.remove(&id(node)) {
-            // A repair opened the place again; the source is lost anew where it still does not read back.
-            let mut ids = Vec::new();
-            node_ids(node, &mut ids);
-            let unwritten: AddrSet<usize> = ids.into_iter().collect();
-            w.sp.lost.retain(|lost| !unwritten.contains(lost));
-            let is_unwritten = |lost| unwritten.contains(&lost);
-            w.sp.losses
-                .retain(|loss| !loss.node.is_some_and(is_unwritten));
+        } else if w.sources.closed.remove(&id(node)) {
+            drop_losses(w, node);
         }
     }
     if let Some(leaf) = last_text(w, node).filter(|leaf| text(*leaf).ends_with(':'))
@@ -154,6 +147,25 @@ pub(super) fn settle(w: &mut Writer<'_>, nodes: &[V<'_>], at: usize, place: Plac
             .is_some_and(|next| kind(next) == NodeKind::InlineExtension)
     {
         w.add_escape(leaf, text(leaf).len() - 1);
+    }
+}
+
+/// A repair opened the place of `node` again, so the losses of its fallback do not count. It is lost anew where the
+/// source still does not read back.
+fn drop_losses(w: &mut Writer<'_>, node: V<'_>) {
+    let mut ids = Vec::new();
+    node_ids(node, &mut ids);
+    let dropped: AddrSet<usize> = ids.into_iter().filter(|id| w.sp.lost.remove(id)).collect();
+    let mut left = dropped.len();
+    let mut at = w.sp.losses.len();
+    // The last write of the block gave them, so they stand near the end.
+    while left > 0 && at > 0 {
+        at -= 1;
+        let lost = w.sp.losses.get(at).and_then(|loss| loss.node);
+        if lost.is_some_and(|lost| dropped.contains(&lost)) {
+            w.sp.losses.remove(at);
+            left -= 1;
+        }
     }
 }
 
