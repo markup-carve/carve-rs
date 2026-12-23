@@ -54,6 +54,8 @@ pub(super) struct Kept {
 
 #[derive(Default)]
 pub(super) struct AltImages {
+    /// Whether the document defines links, without which a reference forms no image.
+    references: bool,
     stage: Stage,
     /// The reads of the stage so far.
     reads: usize,
@@ -65,6 +67,13 @@ pub(super) struct AltImages {
 }
 
 impl AltImages {
+    pub(super) fn new(references: bool) -> Self {
+        Self {
+            references,
+            ..Self::default()
+        }
+    }
+
     /// Whether the open image at `start` keeps a `%%`.
     pub(super) fn keeps(&self, start: usize) -> bool {
         match self.stage {
@@ -78,7 +87,7 @@ impl AltImages {
     /// Refuses the openers that form no image in `read`; returns whether `text` is to be read again.
     pub(super) fn refuse(&mut self, read: &AltRead, text: &str) -> bool {
         if self.stage == Stage::Reveal {
-            let closable = closable(read, text);
+            let closable = closable(read, text, self.references);
             self.refuse_all(read, |start| closable.contains(&start));
             self.next(Stage::Narrow);
             return true;
@@ -169,15 +178,16 @@ impl AltImages {
     }
 }
 
-/// The openers that a `](` or `][` may close, and those whose own bracket closes, which may be a
-/// shortcut reference.
-fn closable(read: &AltRead, text: &str) -> HashSet<usize> {
+/// The openers that a `](` may close, and with `references` also those that a `][` may close or
+/// whose own bracket closes.
+fn closable(read: &AltRead, text: &str, references: bool) -> HashSet<usize> {
     let bytes = text.as_bytes();
     let mut before = 0;
     let mut open = Vec::new();
     let mut closable = HashSet::new();
     for (at, bracket) in text.match_indices(['[', ']']) {
-        let escaped = text.get(..at).is_some_and(|text| text.ends_with('\\'));
+        let escapes = bytes.iter().take(at).rev().take_while(|&&b| b == b'\\');
+        let escaped = escapes.count() % 2 == 1;
         if bracket == "[" {
             let image = read.openers.get(before) == Some(&(at + 1));
             before += usize::from(image);
@@ -186,12 +196,18 @@ fn closable(read: &AltRead, text: &str) -> HashSet<usize> {
             }
             continue;
         }
-        if matches!(bytes.get(at + 1), Some(b'(' | b'[')) && !closes_plain_link(text, at) {
+        let tail = match bytes.get(at + 1) {
+            Some(b'(') => true,
+            Some(b'[') => references,
+            _ => false,
+        };
+        if tail && !closes_plain_link(text, at) {
             let openers = read.openers.get(before.saturating_sub(SPARED)..before);
             closable.extend(openers.into_iter().flatten().copied());
+            closable.extend(open.iter().rev().take(SPARED).flatten());
         }
         if !escaped {
-            closable.extend(open.pop().flatten());
+            closable.extend(open.pop().flatten().filter(|_| references));
         }
     }
     closable

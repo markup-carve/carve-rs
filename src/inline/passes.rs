@@ -29,7 +29,7 @@ pub fn scan<'a>(
         env,
         bufs,
         known,
-        images: AltImages::default(),
+        images: AltImages::new(!env.link_keys.is_empty()),
         built: 0,
         draft: None,
     };
