@@ -2,6 +2,7 @@
 //! already handles (carve#2392, carve-js#5829).
 
 use super::common::{children, list, ty};
+use super::places::At;
 use serde_json::{Map, Value};
 
 const MAX_COUNT: usize = 10_000;
@@ -186,6 +187,7 @@ struct Rows<'a> {
     values: Vec<Value>,
     width: usize,
     span_sources: Vec<Vec<Option<&'a Value>>>,
+    items: Vec<Vec<At>>,
 }
 
 fn rows_of<'a>(outer: &'a Value, attrs: Option<&Value>) -> Option<Rows<'a>> {
@@ -195,6 +197,7 @@ fn rows_of<'a>(outer: &'a Value, attrs: Option<&Value>) -> Option<Rows<'a>> {
     let (head_rows, head_cols) = (count(attrs, "header-rows"), count(attrs, "header-cols"));
     let mut rows = Vec::new();
     let mut span_sources = Vec::new();
+    let mut items = Vec::new();
     let mut width = 0;
     for (index, row) in children(outer).iter().enumerate() {
         let entries = row_entries(row)?;
@@ -212,18 +215,26 @@ fn rows_of<'a>(outer: &'a Value, attrs: Option<&Value>) -> Option<Rows<'a>> {
             .unzip();
         rows.push(node("table_row", vec![("children", Value::Array(cells))]));
         span_sources.push(sources);
+        items.push(
+            entries
+                .iter()
+                .map(|(item, _)| std::ptr::from_ref(*item))
+                .collect(),
+        );
     }
     Some(Rows {
         values: rows,
         width,
         span_sources,
+        items,
     })
 }
 
-/// A temporary table and the original list items of its span mark cells.
+/// A temporary table and the original list items of its span mark cells and of all cells.
 pub(super) struct Converted<'a> {
     pub table: Value,
     pub span_sources: Vec<Vec<Option<&'a Value>>>,
+    pub items: Vec<Vec<At>>,
 }
 
 fn grid_table<'a>(
@@ -235,6 +246,7 @@ fn grid_table<'a>(
         values: rows,
         width,
         span_sources,
+        items,
     } = rows_of(outer, attrs)?;
     let aligns: Vec<&str> = value(attrs, "aligns")
         .map(|a| a.split(',').collect())
@@ -265,6 +277,7 @@ fn grid_table<'a>(
     Some(Converted {
         table: node("table", fields),
         span_sources,
+        items,
     })
 }
 
@@ -283,17 +296,32 @@ pub(super) fn list_table_as_table(node: &Value) -> Option<Converted<'_>> {
     )
 }
 
+/// Whether [`list_table_div_as_table`] gives a table, without making it: each row has cells and starts with a list.
+pub(super) fn is_list_table_div(node: &Value) -> bool {
+    let named = node.pointer("/attrs/classes/0");
+    let [outer] = children(node) else {
+        return false;
+    };
+    named.is_some_and(|name| name == "list-table")
+        && ty(outer) == "list"
+        && !children(outer).is_empty()
+        && children(outer).iter().all(|row| {
+            let mut found = false;
+            let mut blocks = children(row).iter();
+            blocks.all(|block| {
+                let is_list = ty(block) == "list";
+                found |= is_list && !children(block).is_empty();
+                found || is_list
+            }) && found
+        })
+}
+
 /// A div named `list-table` (C2-W-039) that the extension did not claim, read
 /// as 0.1.17 read it: a row may hold several lists, which C2-X-078 leaves a core div.
 pub(super) fn list_table_div_as_table(node: &Value) -> Option<Converted<'_>> {
-    let attrs = node.get("attrs");
-    if attrs
-        .and_then(|a| a.pointer("/classes/0"))
-        .and_then(Value::as_str)
-        != Some("list-table")
-    {
+    if !is_list_table_div(node) {
         return None;
     }
     let [outer] = children(node) else { return None };
-    grid_table(outer, attrs, list(node, "title"))
+    grid_table(outer, node.get("attrs"), list(node, "title"))
 }

@@ -211,6 +211,21 @@ pub(crate) fn standard(name: &str) -> Option<Bundle> {
         .or_else(|| navigation_standard(name))
 }
 
+/// The names of the nodes that the matchers of the enabled standard extensions claim, with the enabled names.
+/// C2-X-064, C2-X-072: a bundle can claim nodes of other names than its own.
+pub(crate) fn claimed_names<'n>(enabled: impl Iterator<Item = &'n str>) -> Vec<String> {
+    let mut names = Vec::new();
+    for name in enabled {
+        names.push(name.to_string());
+        if name == "carve.tabs" {
+            names.push("carve.tab".into());
+        }
+        let bundle = standard(name).into_iter();
+        names.extend(bundle.flat_map(|b| b.matchers).map(|m| m.extension));
+    }
+    names
+}
+
 fn apparatus_standard(name: &str) -> Option<Bundle> {
     match name {
         "carve.glossary" => Some(glossary(GlossaryOptions::default())),

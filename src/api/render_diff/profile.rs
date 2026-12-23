@@ -41,7 +41,8 @@ impl Carve {
             quotes,
             heading_shift: opts.heading_shift,
         };
-        crate::export::profile::apply(tree, opts.profile, text, &opts.url_policy, true);
+        let scope = crate::export::profile::Scope::Blocks;
+        crate::export::profile::apply(tree, opts.profile, text, &opts.url_policy, scope);
         if !tasks {
             return Ok(TaskLabels::default());
         }

@@ -5,6 +5,7 @@
 
 use crate::ast;
 use crate::hash::AddrMap;
+use crate::html::TreeParts;
 use crate::snippet::origin::{Kept, Origin, UseSite};
 use std::collections::{HashMap, HashSet};
 
@@ -545,7 +546,7 @@ pub(crate) fn locate_losses(
 
 pub(crate) fn render_paths(
     nodes: &[ast::Node<'_>],
-    records: &crate::html::TreeParts,
+    records: &TreeParts,
     files: Option<&crate::resolve::files::Files<'_>>,
 ) -> HashMap<usize, String> {
     let targets: std::collections::HashSet<usize> = records
@@ -561,8 +562,16 @@ pub(crate) fn render_paths(
         .chain(records.carriers.iter().filter_map(|loss| loss.site))
         .chain(records.profiles.iter().map(|loss| loss.site))
         .chain(records.derived)
+        .chain(records.returned.iter().map(|(target, _)| *target))
+        .filter(|target| *target < TreeParts::returned_site(records.returned.len()))
         .collect();
-    node_paths(nodes, &targets, files)
+    let mut paths = node_paths(nodes, &targets, files);
+    for (at, (target, below)) in records.returned.iter().enumerate() {
+        if let Some(path) = paths.get(target).map(|path| format!("{path}{below}")) {
+            paths.insert(TreeParts::returned_site(at), path);
+        }
+    }
+    paths
 }
 
 #[cfg(test)]

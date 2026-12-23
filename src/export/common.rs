@@ -2,8 +2,10 @@
 //! of the tree, the loss record and the text of the nodes whose output does
 //! not depend on the target.
 
+use super::order::{Order, Reached, merged};
+use super::places::{At, Copies, Place, Sought, locations, range_of};
 use super::{ExportOptions, Target};
-use crate::api::{ByteRange, Entry, Error, IncludedBy};
+use crate::api::{ByteRange, Entry, Error};
 use crate::options::UrlPolicy;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -46,8 +48,63 @@ struct Loss {
     code: &'static str,
     severity: &'static str,
     message: String,
-    node: *const Value,
+    node: At,
+    /// The type of a `node` that is not in the tree, and what it was made of.
+    source: Option<(Converting, String)>,
+    stand: Stand,
     range: Option<ByteRange>,
+}
+
+/// What the export wrote of a node before it reported a loss at it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Stand {
+    Nothing,
+    Caption,
+    All,
+}
+
+/// The list table that is written as the table made of it, and the item of the cell being written.
+#[derive(Clone, Copy)]
+pub(super) struct Converting {
+    pub table: At,
+    pub cell: Option<At>,
+}
+
+impl Loss {
+    /// Where the export reported the loss, at the place of its node or, if that is not `known`, of what the node
+    /// was made of.
+    fn order(&self, place: &Place, known: bool) -> Order {
+        let made = self.source.as_ref().filter(|_| !known);
+        if self.code == "markdown-caption-flattened" {
+            place.order.at_caption()
+        } else if made.is_some_and(|(made, kind)| {
+            made.cell.is_some() && !matches!(kind.as_str(), "table_row" | "table_cell")
+        }) {
+            // Content without a position stands behind what the profile lost in its cell.
+            place.order.at_end()
+        } else {
+            match self.stand {
+                Stand::Nothing => place.order.clone(),
+                Stand::Caption => place.order.past_caption(),
+                Stand::All => place.order.at_end(),
+            }
+        }
+    }
+
+    fn entry(&self, place: Option<&Place>) -> Entry {
+        Entry {
+            code: self.code.into(),
+            severity: self.severity.into(),
+            channel: "render-loss".into(),
+            message: self.message.clone(),
+            path: Some(place.map(|p| p.path.clone()).unwrap_or_default()),
+            range: place.and(self.range),
+            file: place.and_then(|p| p.file.clone()),
+            foreign_type: None,
+            assessment: None,
+            included_by: place.map(|p| p.chain.clone()).unwrap_or_default(),
+        }
+    }
 }
 
 /// The state of one export run.
@@ -69,6 +126,7 @@ pub struct Exporter<'v> {
     pub heading_shift: u8,
     pub shift_reported: bool,
     losses: Vec<Loss>,
+    pub converting: Option<Converting>,
     /// Bytes of derived text still allowed in this run.
     pub derived_left: usize,
     pub derived_limit: usize,
@@ -226,6 +284,7 @@ impl<'v> Exporter<'v> {
             heading_shift: options.heading_shift.unwrap_or(0),
             shift_reported: false,
             losses: Vec::new(),
+            converting: None,
             derived_left: derived,
             derived_limit: derived,
             derived_reported: false,
@@ -261,13 +320,34 @@ impl<'v> Exporter<'v> {
             severity,
             message,
             node: std::ptr::from_ref(node),
-            range: node.get("pos").and_then(|pos| {
-                Some(ByteRange {
-                    start_offset: usize::try_from(pos.get("startOffset")?.as_u64()?).ok()?,
-                    end_offset: usize::try_from(pos.get("endOffset")?.as_u64()?).ok()?,
-                })
-            }),
+            source: self.converting.map(|at| (at, ty(node).to_string())),
+            stand: Stand::Nothing,
+            range: range_of(node),
         });
+    }
+
+    /// The losses from `first` on were reported behind the content of their node.
+    pub fn reported_behind(&mut self, first: usize) {
+        for loss in self.losses.iter_mut().skip(first) {
+            loss.stand = Stand::All;
+        }
+    }
+
+    /// The losses at `host` from `first` on were reported behind its caption.
+    pub fn reported_past_caption(&mut self, first: usize, host: At) {
+        let losses = self.losses.iter_mut().skip(first);
+        for loss in losses.filter(|loss| loss.node == host) {
+            if loss.stand == Stand::Nothing {
+                loss.stand = Stand::Caption;
+            }
+        }
+    }
+
+    /// The item that the next losses on a made row or cell stand at.
+    pub fn converting_cell(&mut self, item: Option<At>) {
+        if let Some(converting) = &mut self.converting {
+            converting.cell = item;
+        }
     }
 
     pub fn loss_count(&self) -> usize {
@@ -408,158 +488,43 @@ impl<'v> Exporter<'v> {
 
     /// The losses of the run with their positions (C2-A-173): the pointer of
     /// each node, its byte range and the file an include around it names.
-    pub fn diagnostics(&self) -> Vec<Entry> {
+    /// C2-H-205: the losses of the `profile` stand where the export reaches their nodes.
+    pub fn diagnostics(&self, profile: Vec<Reached>) -> Vec<Entry> {
         if self.losses.is_empty() {
-            return Vec::new();
+            return profile.into_iter().map(|loss| loss.entry).collect();
         }
-        let targets: Vec<_> = self.losses.iter().map(|loss| loss.node).collect();
-        let found = locations(self.document, &targets, &self.origins);
-        self.losses
+        let nodes = self.losses.iter().map(|loss| loss.node);
+        let sources = self
+            .losses
             .iter()
-            .map(|l| {
-                let place = found.get(&l.node);
-                let range = place.and(l.range);
-                Entry {
-                    code: l.code.into(),
-                    severity: l.severity.into(),
-                    channel: "render-loss".into(),
-                    message: l.message.clone(),
-                    path: Some(place.map(|p| p.0.clone()).unwrap_or_default()),
-                    range,
-                    file: place.and_then(|p| p.1.clone()),
-                    foreign_type: None,
-                    assessment: None,
-                    included_by: place.map(|p| p.2.clone()).unwrap_or_default(),
-                }
-            })
-            .collect()
-    }
-}
-
-/// The pointer of a node, the file an include around it read and the include chain (C2-N-087).
-pub(super) type Place = (String, Option<String>, Vec<IncludedBy>);
-
-pub(super) fn locations(
-    document: &Value,
-    targets: &[*const Value],
-    origins: &super::profile::Origins,
-) -> HashMap<*const Value, Place> {
-    let wanted: HashSet<_> = targets.iter().copied().collect();
-    let mut found = HashMap::new();
-    locate(
-        document,
-        &mut String::new(),
-        &mut Around::default(),
-        &mut Seek {
-            wanted: &wanted,
-            origins,
-            found: &mut found,
-        },
-    );
-    found
-}
-
-/// The files the include nodes around a node read, and their sites, innermost last.
-#[derive(Default)]
-pub(super) struct Around {
-    pub files: Vec<String>,
-    pub chain: Vec<IncludedBy>,
-}
-
-impl Around {
-    /// The range and file of an expanded include, whose children another file gives.
-    pub fn include_site(include: &Value) -> Option<(Option<ByteRange>, String)> {
-        if ty(include) != "include" || include.get("children").is_none() {
-            return None;
-        }
-        let file = sv(include, "file")?.to_string();
-        let range = include.get("pos").and_then(|pos| {
-            Some(ByteRange {
-                start_offset: usize::try_from(pos.get("startOffset")?.as_u64()?).ok()?,
-                end_offset: usize::try_from(pos.get("endOffset")?.as_u64()?).ok()?,
-            })
-        });
-        Some((range, file))
-    }
-
-    /// Enters the children of an include that read `file`; `true` when its site was known.
-    fn enter(&mut self, include: &Value, file: &str) -> bool {
-        let range = Self::include_site(include).and_then(|(range, _)| range);
-        self.enter_site(range, file)
-    }
-
-    pub fn enter_site(&mut self, range: Option<ByteRange>, file: &str) -> bool {
-        let site = range.map(|range| IncludedBy {
-            file: self.files.last().cloned(),
-            range,
-        });
-        let sited = site.is_some();
-        self.chain.extend(site);
-        self.files.push(file.to_string());
-        sited
-    }
-
-    pub fn leave(&mut self, sited: bool) {
-        self.files.pop();
-        if sited {
-            self.chain.pop();
-        }
-    }
-}
-
-struct Seek<'a> {
-    wanted: &'a HashSet<*const Value>,
-    origins: &'a super::profile::Origins,
-    found: &'a mut HashMap<*const Value, Place>,
-}
-
-fn locate(node: &Value, pointer: &mut String, around: &mut Around, seek: &mut Seek<'_>) {
-    if seek.found.len() == seek.wanted.len() {
-        return;
-    }
-    let address = std::ptr::from_ref(node);
-    if seek.wanted.contains(&address) {
-        seek.found.entry(address).or_insert_with(|| {
-            (
-                pointer.clone(),
-                around.files.last().cloned(),
-                around.chain.clone(),
-            )
-        });
-    }
-    let Some(map) = node.as_object() else {
-        if let Some(items) = node.as_array() {
-            let origin = seek.origins.get(&std::ptr::from_ref(items));
-            for (at, item) in items.iter().enumerate() {
-                let index = origin.and_then(|o| o.get(at)).copied().unwrap_or(at);
-                let len = pointer.len();
-                pointer.push('/');
-                pointer.push_str(&index.to_string());
-                locate(item, pointer, around, seek);
-                pointer.truncate(len);
+            .filter_map(|loss| Some(loss.source.as_ref()?.0))
+            .flat_map(|made| [Some(made.table), made.cell])
+            .flatten();
+        let targets: Vec<_> = nodes.chain(sources).collect();
+        let mut copies = Copies::new();
+        for (index, loss) in self.losses.iter().enumerate() {
+            // A span is reported at its item, which is in the tree.
+            if let Some(((source, kind), range)) = loss.source.as_ref().zip(loss.range)
+                && source.cell != Some(loss.node)
+            {
+                let key = (range.start_offset, range.end_offset);
+                let copied = copies.entry(source.table).or_default();
+                let losses = copied.entry(key).or_default();
+                losses.push((kind.clone(), index));
             }
         }
-        return;
-    };
-    let read = (ty(node) == "include" && node.get("children").is_some())
-        .then(|| sv(node, "file"))
-        .flatten();
-    for (key, value) in map {
-        if key == "pos" || key == "attrs" || !(value.is_object() || value.is_array()) {
-            continue;
-        }
-        let len = pointer.len();
-        pointer.push('/');
-        pointer.push_str(key);
-        match read.filter(|_| key == "children") {
-            Some(file) => {
-                let sited = around.enter(node, file);
-                locate(value, pointer, around, seek);
-                around.leave(sited);
-            }
-            None => locate(value, pointer, around, seek),
-        }
-        pointer.truncate(len);
+        let found = locations(self.document, &targets, &copies, &self.origins, self.target);
+        let written = self.losses.iter().enumerate().map(|(index, loss)| {
+            let node = |at| found.get(&Sought::Node(at));
+            let place = node(loss.node).or_else(|| found.get(&Sought::Copy(index)));
+            let reached = place.or_else(|| {
+                let made = loss.source.as_ref()?.0;
+                made.cell.and_then(node).or_else(|| node(made.table))
+            });
+            let order = reached.map(|p| loss.order(p, place.is_some()));
+            (loss.entry(place), order)
+        });
+        merged(profile, written)
     }
 }
 

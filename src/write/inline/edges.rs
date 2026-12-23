@@ -209,8 +209,9 @@ fn invisible_at(node: V<'_>, next: Option<V<'_>>) -> bool {
             && super::trim_end(value).is_empty())
 }
 
+/// Whether a transparent wrapper writes text behind its content. An extension writes its fallback alone.
 fn has_suffix(node: V<'_>) -> bool {
-    kind(node) == NodeKind::Ruby || (kind(node) == NodeKind::InlineExtension && text_suffix(node))
+    kind(node) == NodeKind::Ruby
 }
 
 fn opening_space(value: &str) -> bool {

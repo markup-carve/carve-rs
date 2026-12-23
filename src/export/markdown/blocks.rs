@@ -227,10 +227,7 @@ pub(super) fn flatten(
                     .map_or_else(String::new, |l| strong_line(&escape_text(l, false)));
                 write_text(
                     run,
-                    &format!(
-                        "{label}{}",
-                        table_with_sources(m, &converted.table, &converted.span_sources)?
-                    ),
+                    &format!("{label}{}", converted_table(m, node, &converted)?),
                 );
                 return Ok(());
             }
@@ -256,7 +253,7 @@ pub(super) fn flatten(
                     .pointer("/props/label")
                     .and_then(Value::as_str)
                     .map_or_else(String::new, |l| strong_line(&escape_text(l, false)));
-                let table = table_with_sources(m, &converted.table, &converted.span_sources)?;
+                let table = converted_table(m, node, &converted)?;
                 if let Some(notes) = m.inline_note_order.get(before_notes..) {
                     for (id, _, _) in notes {
                         m.inline_notes.remove(id);
@@ -545,11 +542,13 @@ pub(super) fn carried_line_block(m: &mut State<'_, '_>, node: &Value) -> R {
     let body = line_block(m, node)?;
     let markers = carrier_markers(m, node);
     if markers.is_none() && m.admonition_depth > 0 {
+        let first = m.x.loss_count();
         m.x.loss(
             node,
             "markdown-container-flattened",
             "Flattened a container in Markdown",
         );
+        m.x.reported_behind(first);
     }
     Ok(match markers {
         Some(markers) => format!("{}{body}{}", markers.head, markers.tail),
@@ -562,7 +561,7 @@ pub(super) fn carrier_markers(m: &State<'_, '_>, node: &Value) -> Option<Markers
         return None;
     }
     let carries = match ty(node) {
-        "div" => list_table_div_as_table(node).is_none(),
+        "div" => !is_list_table_div(node),
         "admonition" | "directive" | "line_block" | "figure_group" => true,
         _ => false,
     };
@@ -679,7 +678,9 @@ pub(super) fn panel(m: &mut State<'_, '_>, node: &Value) -> R {
     let text = delimited(&caption_text(m, caption)?, "*", "em");
     let text = trim_line(&text);
     let held = m.uncaptioned.replace(std::ptr::from_ref(node));
+    let first = m.x.loss_count();
     let host = block(m, node, None);
+    m.x.reported_past_caption(first, std::ptr::from_ref(node));
     m.uncaptioned = held;
     Ok(format!(
         "{}{}",
@@ -731,7 +732,9 @@ pub(super) fn heading(m: &mut State<'_, '_>, node: &Value) -> R {
             None,
         )
         .message;
+        let first = m.x.loss_count();
         m.x.loss(node, crate::heading_shift::ABOVE_6, message);
+        m.x.reported_behind(first);
     }
     let level = usize::try_from(raw_level.clamp(1, 6)).unwrap_or(1);
     Ok(format!(
