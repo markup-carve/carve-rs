@@ -59,7 +59,8 @@ fn a_caret_behind_an_escaped_opener_takes_a_backslash() {
     ]);
 }
 
-/// C2-I-087: the label behind `[^` is empty, or a `]` in the written content ends it before the closer of the link.
+/// C2-I-077, C2-I-087: the label behind `[^` is no footnote key where it is empty, holds a line comment or ends at a `]`
+/// in the written content.
 #[test]
 fn an_authored_pair_that_the_pending_note_lets_form_is_kept() {
     for source in [
@@ -68,6 +69,10 @@ fn an_authored_pair_that_the_pending_note_lets_form_is_kept() {
         "^[a\\][^*b*{title=]}](u)\n",
         "^[a\\][^\n](u)\n",
         "^[a\\][^`]`](u)\n",
+        "^[a\\][^`x %% y`](u)\n",
+        "^[a\\][^</#x]>](u)\n",
+        "^[a\\][^b{title=]}](u)\n",
+        "::: \\\n^[a\\][^\n](u)\n:::\n",
     ] {
         let formatted = Carve::new()
             .format(source, &FormatOptions::default())

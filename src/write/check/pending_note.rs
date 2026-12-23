@@ -1,7 +1,8 @@
 //! C2-W-125 case eight: the text notes that stay pending before a caret pair, and the closers that would end them.
 
-use super::super::inline::inline_attributes;
-use super::super::node::{N, for_each_slot, id, is_break, s, text, written_inlines};
+use super::super::node::{
+    N, attrs, children, for_each_slot, id, is_break, s, text, written_inlines,
+};
 use super::super::state::Writer;
 use super::brackets::holds_caret_pair;
 use crate::ast::NodeKind;
@@ -9,35 +10,49 @@ use crate::view::{Arr, V};
 use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 
-/// C2-I-087, C2-I-089: the label behind `[^` runs to the next `]`, so in a pending note the pair of `kids`, whose text
-/// starts with a caret, forms only where that label is empty or where the content spells a `]` before its own closer.
+/// C2-I-087, C2-I-089: whether a pending note can let the pair of `kids`, whose text starts with a caret, form. It
+/// cannot where the label behind `[^` is a footnote key: it has content and no `]` before the closer of the pair.
 pub(super) fn forms_in_pending_note(kids: Arr<'_>) -> bool {
+    is_blank(kids) || !spells_key(kids.iter(), &mut 0)
+}
+
+/// Whether the label is a caret alone, with blanks and breaks behind it.
+fn is_blank(kids: Arr<'_>) -> bool {
     let blank = |text: &str| text.trim_matches([' ', '\t', '\n']).is_empty();
-    let empty = kids.iter().enumerate().all(|(at, node)| match kind(node) {
-        NodeKind::SoftBreak => true,
+    kids.iter().enumerate().all(|(at, node)| match kind(node) {
+        NodeKind::SoftBreak | NodeKind::HardBreak => true,
         NodeKind::Text if at == 0 => text(node).strip_prefix(ch::CARET).is_some_and(blank),
         NodeKind::Text => blank(text(node)),
         _ => false,
-    });
-    empty || spells_closer(kids.iter(), &mut 0)
+    })
 }
 
-/// Whether the written content holds a bare `]`. A text `]` without its `[` takes a backslash and does not count.
-fn spells_closer<'t>(nodes: impl IntoIterator<Item = N<'t>>, depth: &mut usize) -> bool {
-    nodes.into_iter().any(|node| {
-        if kind(node) == NodeKind::Text {
-            return text(node).bytes().any(|b| {
-                *depth += usize::from(b == byte::LBRACKET);
-                b == byte::RBRACKET && *depth > 0
-            });
+/// Whether the written content is certain to hold neither a bare `]` nor a line comment, which leaves the label open
+/// (C2-I-077). A text `]` without its `[` takes a backslash, except in a literal attribute block.
+fn spells_key<'t>(nodes: impl IntoIterator<Item = N<'t>>, depth: &mut usize) -> bool {
+    nodes.into_iter().all(|node| {
+        let value = text(node);
+        match kind(node) {
+            _ if value.contains(grammar::LINE_COMMENT) || !attribute_free(node) => false,
+            NodeKind::Text => {
+                !(value.contains(ch::LBRACE) || value.contains(ch::RBRACE))
+                    && value.bytes().all(|b| {
+                        *depth += usize::from(b == byte::LBRACKET);
+                        b != byte::RBRACKET || *depth == 0
+                    })
+            }
+            NodeKind::Code => !value.contains(ch::RBRACKET),
+            NodeKind::SoftBreak
+            | NodeKind::HardBreak
+            | NodeKind::NonBreakingSpace
+            | NodeKind::SmartPunctuation => true,
+            mark => grammar::delimiter(mark).is_some() && spells_key(children(node), depth),
         }
-        grammar::bracket_construct(kind(node))
-            || kind(node) == NodeKind::CitationGroup
-            || text(node).contains(ch::RBRACKET)
-            || s(node, "href").is_some_and(|href| href.contains(ch::RBRACKET))
-            || inline_attributes(node, 0).contains(ch::RBRACKET)
-            || spells_closer(written_inlines(node), depth)
     })
+}
+
+fn attribute_free(node: N<'_>) -> bool {
+    attrs(node).is_none() && s(node, "lang").is_none() && s(node, "dir").is_none()
 }
 
 pub fn seed_text_note_closers<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> usize {

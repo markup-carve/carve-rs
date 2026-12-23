@@ -1544,7 +1544,7 @@ fn append_inline_attributes<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out
     }
 }
 
-pub(super) fn inline_attributes(node: N<'_>, flags: u32) -> String {
+fn inline_attributes(node: N<'_>, flags: u32) -> String {
     brace_block(
         node,
         &BlockParts {
