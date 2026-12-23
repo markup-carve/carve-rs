@@ -13,7 +13,8 @@ pub(super) fn comments_in_labels(source: &str, positions: &Ranges<'_>) -> HashSe
     let mut found = HashSet::new();
     let mut open: Option<(Place, LabelContent)> = None;
     let mut line = Line::default();
-    let mut floor = 0;
+    // The comment before.
+    let mut before = 0..0;
     let mut comments: Vec<_> = positions
         .all
         .iter()
@@ -21,9 +22,9 @@ pub(super) fn comments_in_labels(source: &str, positions: &Ranges<'_>) -> HashSe
         .collect();
     comments.sort_unstable_by_key(|comment| comment.start);
     for comment in comments {
-        let from = std::mem::replace(&mut floor, comment.end);
-        line.advance(source, from, comment.start);
-        if !may_cut_label(source, from, comment) {
+        let before = std::mem::replace(&mut before, comment.start..comment.end);
+        line.advance(source, before.end, comment.start);
+        if !may_cut_label(source, before.start, comment) {
             continue;
         }
         let Some(place) = Place::of(source, comment, positions, &mut line) else {
@@ -44,8 +45,9 @@ pub(super) fn comments_in_labels(source: &str, positions: &Ranges<'_>) -> HashSe
 }
 
 /// Whether the comment holds a `]` and a label could be open in front of it. A label ends at a `]`
-/// and at a line comment, so only what stands behind the last of them counts; `from` ends the
-/// comment before this one.
+/// and at a line comment, so only what stands behind the last of them counts. `from` starts the
+/// comment before this one: the image that this one's text closes takes that one as alt text
+/// (C2-I-074), and the label may open in it.
 fn may_cut_label(source: &str, from: usize, comment: &Range<'_>) -> bool {
     let text = source.get(comment.start..comment.end).unwrap_or("");
     if closers(text).next().is_none() {

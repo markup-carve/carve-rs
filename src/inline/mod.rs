@@ -145,7 +145,7 @@ fn with_resolved_tokens<R>(
     pieces: &[Piece],
     inspect: impl FnOnce(Vec<token::Tok<'_>>, &content::Content<'_, '_>) -> R,
 ) -> R {
-    with_scanned_tokens(&Source::new(source), pieces, ContentKind::Paragraph, |scanned, content, env, scratch| {
+    with_scanned_tokens(&Source::new(source), pieces, ContentKind::Paragraph, scan::Bufs::default(), |scanned, content, env, scratch| {
         let scan::Scanned { mut toks, comments } = scanned;
         let ctx = delim::Ctx {
             t: &content.text,
@@ -162,6 +162,7 @@ fn with_scanned_tokens<R>(
     src: &Source<'_>,
     pieces: &[Piece],
     kind: ContentKind,
+    scan_bufs: scan::Bufs,
     inspect: impl for<'a> FnOnce(scan::Scanned<'a>, &content::Content<'_, 'a>, &Env<'_, 'a>, &mut Scratch<'a>) -> R,
 ) -> R {
     let arena = Arena::new();
@@ -183,6 +184,7 @@ fn with_scanned_tokens<R>(
         depth_cap: crate::tables::INLINE_DEPTH,
     };
     let mut scratch = Scratch::default();
+    scratch.scan = scan_bufs;
     let content = content::Content::new_in(&env, pieces, &mut scratch);
     let scanned = scan::scan(&content, &env, Vec::new(), &mut scratch.scan, 0);
     inspect(scanned, &content, &env, &mut scratch)

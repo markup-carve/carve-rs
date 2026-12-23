@@ -55,6 +55,15 @@ struct DepthMark {
     at: usize,
 }
 
+/// C2-I-118: the entries open behind the form at `at`.
+#[derive(Clone, Copy)]
+pub struct Depth {
+    pub at: usize,
+    pub brackets: usize,
+    /// The delimiters, and the text notes a closing bracket ended.
+    pub marks: usize,
+}
+
 /// The stacks of one scan, kept for the next content.
 #[derive(Default)]
 pub struct Bufs {
@@ -62,9 +71,18 @@ pub struct Bufs {
     open_delims: Vec<DepthMark>,
     barriers: Vec<usize>,
     pub comments: Vec<(usize, usize)>,
+    /// The open entries of the last pass; `None` keeps no log.
+    pub depths: Option<Vec<Depth>>,
 }
 
 impl Bufs {
+    pub fn with_depths() -> Self {
+        Self {
+            depths: Some(Vec::new()),
+            ..Self::default()
+        }
+    }
+
     /// Whether a buffer holds more than `cap` entries.
     pub(super) fn exceeds(&self, cap: usize) -> bool {
         self.brackets.capacity() > cap
@@ -108,9 +126,6 @@ struct Scanner<'r, 'e, 'a> {
     formed_images: Option<&'r HashSet<usize>>,
     /// The first pass kept a `%%` inside an open image.
     pct_in_image: bool,
-    /// An image opener refused at the depth cap can change which note closes
-    /// when its later line comment is read.
-    capped_image: bool,
     formed_now: Vec<usize>,
     notes: &'r Notes,
     /// Caret pairs read so far that opened.
@@ -127,24 +142,13 @@ struct Scanner<'r, 'e, 'a> {
     /// Text notes on `brackets`.
     text_notes_open: usize,
     own: OwnReads,
+    depths: Option<Vec<Depth>>,
     i: usize,
 }
 
 /// Bounds the passes that narrow the images keeping a `%%` (C2-I-074) and
 /// the notes in which a caret pair opens nothing (C2-I-089).
-const MAX_PASSES: usize = 8;
-
-fn note_group_read(pass: &PassNotes, capped_image: bool, text: &str) -> bool {
-    let closed = !pass.caret_closed.is_empty() || !pass.closed.is_empty();
-    capped_image && closed || !capped_image && !pass.read.is_empty() && text.contains("%%")
-}
-
-fn note_modes(pass: &PassNotes, capped_image: bool, text: &str) -> (bool, bool) {
-    let group = note_group_read(pass, capped_image, text);
-    let ordered = group
-        || capped_image && pass.caret_unclosed.len() + pass.unclosed.len() == MAX_PASSES / 2;
-    (group, ordered)
-}
+pub(super) const MAX_PASSES: usize = 8;
 
 /// Runs the scan over one content. A `%%` inside an open image is alt source
 /// only when that image forms, so a scan that met one runs again with the
@@ -161,20 +165,15 @@ pub fn scan<'a>(
     known: usize,
 ) -> Scanned<'a> {
     let mut notes = Notes::default();
-    let (mut out, mut pct, formed_now, pass, capped_image) =
-        scan_pass(c, env, toks, bufs, known, None, &notes);
-    // An ordered retry may take one pass per note plus an image pass. Keep
-    // the bulk reading when that cannot settle within the pass bound.
-    let (group, ordered) = note_modes(&pass, capped_image, &c.text);
-    let mut notes_moved = notes.narrow(pass, ordered, group, !pct);
+    let (mut out, mut pct, formed_now, pass) = scan_pass(c, env, toks, bufs, known, None, &notes);
+    let mut notes_moved = notes.narrow(pass, &c.text, !pct);
     if !pct && !notes_moved {
         return out;
     }
     let mut formed: Option<HashSet<usize>> = pct.then(|| formed_now.into_iter().collect());
     for _ in 0..MAX_PASSES {
         bufs.comments = std::mem::take(&mut out.comments);
-        let (next, p, now, pass, _) =
-            scan_pass(c, env, out.toks, bufs, known, formed.as_ref(), &notes);
+        let (next, p, now, pass) = scan_pass(c, env, out.toks, bufs, known, formed.as_ref(), &notes);
         out = next;
         let images_moved = match formed.as_mut() {
             Some(f) => {
@@ -190,14 +189,7 @@ pub fn scan<'a>(
         };
         // Advance the note reading even when the image set changes, so the
         // last bounded pass returns tokens scanned with the settled notes.
-        let failed_batch = capped_image
-            && pass.failed.len() > 1
-            && pass.closed.is_empty()
-            && pass.caret_closed.is_empty();
-        notes_moved = notes.narrow(pass, ordered, group, !images_moved);
-        if failed_batch {
-            notes.release_inner_retries();
-        }
+        notes_moved = notes.narrow(pass, &c.text, !images_moved);
         pct |= p;
         if !notes_moved && !images_moved {
             break;
@@ -214,7 +206,7 @@ fn scan_pass<'a>(
     known: usize,
     formed_images: Option<&HashSet<usize>>,
     notes: &Notes,
-) -> (Scanned<'a>, bool, Vec<usize>, PassNotes, bool) {
+) -> (Scanned<'a>, bool, Vec<usize>, PassNotes) {
     let t = c.text.as_str();
     toks.clear();
     let mut brackets = std::mem::take(&mut bufs.brackets);
@@ -223,6 +215,10 @@ fn scan_pass<'a>(
     open_delims.clear();
     let mut comments = std::mem::take(&mut bufs.comments);
     comments.clear();
+    let mut depths = bufs.depths.take();
+    if let Some(depths) = &mut depths {
+        depths.clear();
+    }
     let mut barriers = std::mem::take(&mut bufs.barriers);
     comment_only_starts(t, &mut barriers);
     let mut s = Scanner {
@@ -245,7 +241,6 @@ fn scan_pass<'a>(
         caption_done: env.kind != ContentKind::Caption,
         formed_images,
         pct_in_image: false,
-        capped_image: false,
         formed_now: Vec::new(),
         notes,
         carets: 0,
@@ -256,6 +251,7 @@ fn scan_pass<'a>(
         text_notes_gone: 0,
         text_notes_open: 0,
         own: OwnReads::default(),
+        depths,
         i: 0,
     };
     // `known` bytes hold no form start: `step` would be false on each of them.
@@ -274,6 +270,7 @@ fn scan_pass<'a>(
     bufs.brackets = s.brackets;
     bufs.open_delims = s.open_delims;
     bufs.barriers = s.barriers;
+    bufs.depths = s.depths;
     (
         Scanned {
             toks: s.toks,
@@ -282,7 +279,6 @@ fn scan_pass<'a>(
         s.pct_in_image,
         s.formed_now,
         s.pass_notes,
-        s.capped_image,
     )
 }
 
@@ -956,7 +952,7 @@ impl<'a> Scanner<'_, '_, 'a> {
 
     /// C2-I-118: a capped opener is text and takes no closer.
     fn push_bracket(&mut self, v0: usize, v1: usize, kind: BKind) -> bool {
-        let open = self.brackets.len() + self.open_delims.len() + self.text_notes_gone;
+        let open = self.depth();
         let delim_base = self.open_delims.len();
         let probes = (kind == BKind::Plain && self.demoting_open > 0)
             .then(|| v0.wrapping_sub(1))
@@ -974,7 +970,7 @@ impl<'a> Scanner<'_, '_, 'a> {
         }
         // A settled note keeps the depth entry it took when it was pushed.
         if open >= self.env.depth_cap && kind != BKind::TextNote {
-            self.capped_image |= matches!(kind, BKind::Image { .. })
+            self.pass_notes.capped_image |= matches!(kind, BKind::Image { .. })
                 && self
                     .brackets
                     .iter()
@@ -1010,6 +1006,7 @@ impl<'a> Scanner<'_, '_, 'a> {
             last_star: self.last_star.take(),
             last_slash: self.last_slash.take(),
         });
+        self.log_depth();
         true
     }
 
@@ -1066,6 +1063,7 @@ impl<'a> Scanner<'_, '_, 'a> {
             self.last_star = self.last_star.or(top.last_star);
             self.last_slash = self.last_slash.or(top.last_slash);
         }
+        self.log_depth();
         consumed
     }
 
@@ -1425,8 +1423,23 @@ impl<'a> Scanner<'_, '_, 'a> {
         self.brackets.last().map_or(0, |b| b.delim_base)
     }
 
+    /// C2-I-118: the entries open on the bracket and the delimiter stack.
+    fn depth(&self) -> usize {
+        self.brackets.len() + self.open_delims.len() + self.text_notes_gone
+    }
+
     fn depth_room(&self) -> bool {
-        self.brackets.len() + self.open_delims.len() + self.text_notes_gone < self.env.depth_cap
+        self.depth() < self.env.depth_cap
+    }
+
+    fn log_depth(&mut self) {
+        if let Some(depths) = &mut self.depths {
+            depths.push(Depth {
+                at: self.i,
+                brackets: self.brackets.len(),
+                marks: self.open_delims.len() + self.text_notes_gone,
+            });
+        }
     }
 
     fn depth_open(&mut self, mark: char, at: usize) -> bool {
@@ -1437,6 +1450,7 @@ impl<'a> Scanner<'_, '_, 'a> {
                 braced: true,
                 at,
             });
+            self.log_depth();
             true
         } else {
             false
@@ -1459,6 +1473,7 @@ impl<'a> Scanner<'_, '_, 'a> {
             } else {
                 self.open_delims.truncate(base + j);
             }
+            self.log_depth();
             true
         } else {
             false
@@ -1486,6 +1501,7 @@ impl<'a> Scanner<'_, '_, 'a> {
             .and_then(|marks| marks.iter().rposition(|m| m.mark == mark && !m.braced));
         if can_close && let Some(j) = pair {
             self.close_depth_bare(base, j, at, mark);
+            self.log_depth();
             BareRead::Delim
         } else if can_open && self.depth_room() {
             self.own_delim();
@@ -1494,6 +1510,7 @@ impl<'a> Scanner<'_, '_, 'a> {
                 braced: false,
                 at,
             });
+            self.log_depth();
             BareRead::Delim
         } else if can_open && can_close {
             // C2-I-118: at the cap only the closer side is left. The delimiter

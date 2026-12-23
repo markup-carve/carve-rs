@@ -1,6 +1,7 @@
 //! C2-I-077 for lint: whether a line comment starts inside a label that its text would close. The
 //! reader answers it: the content is read again with the comment as text (the ruling on carve#8399).
 
+use super::scan::{Bufs, Depth};
 use super::token::{K, Kind, Sort, Tok};
 use super::content::Content;
 use super::{ContentKind, Join, Piece, with_scanned_tokens};
@@ -8,6 +9,7 @@ use crate::ast::{ImageRefForm, LinkRefForm, Node};
 use crate::chars::{is_blank_line, is_flank_space};
 use crate::pair_marks::escaped;
 use crate::source::Source;
+use crate::tables::{BRACED_MARKS, INLINE_DEPTH};
 use std::ops::Range;
 
 /// The second reads of one content cover at most this many times its length, so the cost stays linear.
@@ -34,12 +36,12 @@ impl LabelContent {
             .iter()
             .map(|line| source.get(line.clone()).unwrap_or(""))
             .collect();
-        scan(&raw.join("\n"), kind, |tokens, content| Self {
+        scan(&raw.join("\n"), kind, Bufs::with_depths(), |tokens, content, depths| Self {
             budget: READS * content.text.len(),
             text: content.text.clone(),
             kind,
             starts: starts(lines, content),
-            openers: Openers::of(tokens, &content.text),
+            openers: Openers::of(tokens, &content.text, depths),
         })
     }
 
@@ -58,24 +60,42 @@ impl LabelContent {
         } else {
             self.openers.window(start, end, self.text.len())
         };
+        let capped = self.may_reach_cap(&window);
+        if capped {
+            window.start = 0;
+        }
+        let mut open = String::new();
         if let Some(rest) = self.budget.checked_sub(window.len()) {
             self.budget = rest;
         } else {
             window = self.openers.near(line.min(start.saturating_sub(NEAR)), end, &window);
+            if capped {
+                open = self.openers.stand_ins(window.start);
+            }
         }
-        self.label_holds_comment(&window, &(start..end))
+        self.label_holds_comment(&open, &window, &(start..end))
     }
 
-    fn label_holds_comment(&self, window: &Range<usize>, comment: &Range<usize>) -> bool {
+    /// C2-I-118: whether the entries open in front of `window` and the marks in it may reach the cap.
+    fn may_reach_cap(&self, window: &Range<usize>) -> bool {
+        let open = self.openers.depth(window.start).map_or(0, |depth| depth.brackets + depth.marks);
+        let part = self.text.get(window.clone()).unwrap_or("");
+        let opens = |byte: &&u8| **byte == b'[' || BRACED_MARKS.as_bytes().contains(byte);
+        open > 0 && open + part.as_bytes().iter().filter(opens).count() >= INLINE_DEPTH
+    }
+
+    /// Reads `window` behind `open`, with the comment as text.
+    fn label_holds_comment(&self, open: &str, window: &Range<usize>, comment: &Range<usize>) -> bool {
         let part = |range: Range<usize>| self.text.get(range).unwrap_or("");
         let text = [
+            open,
             part(window.start..comment.start),
             &as_text(part(comment.clone())),
             part(comment.end..window.end),
         ]
         .concat();
-        let at = comment.start - window.start;
-        scan(&text, self.kind, |tokens, _| {
+        let at = open.len() + comment.start - window.start;
+        scan(&text, self.kind, Bufs::default(), |tokens, _, _| {
             tokens
                 .iter()
                 .filter_map(|token| labeled(token, tokens))
@@ -101,7 +121,12 @@ fn starts(lines: &[Range<usize>], content: &Content<'_, '_>) -> Vec<(usize, usiz
 }
 
 /// Scans `text`, whose lines are the pieces of one content.
-fn scan<R>(text: &str, kind: ContentKind, inspect: impl FnOnce(&[Tok<'_>], &Content<'_, '_>) -> R) -> R {
+fn scan<R>(
+    text: &str,
+    kind: ContentKind,
+    bufs: Bufs,
+    inspect: impl FnOnce(&[Tok<'_>], &Content<'_, '_>, Vec<Depth>) -> R,
+) -> R {
     let mut at = 0;
     let pieces: Vec<_> = text
         .split('\n')
@@ -116,8 +141,8 @@ fn scan<R>(text: &str, kind: ContentKind, inspect: impl FnOnce(&[Tok<'_>], &Cont
         })
         .collect();
     let source = Source::original_text(text);
-    with_scanned_tokens(&source, &pieces, kind, |scanned, content, _, _| {
-        inspect(&scanned.toks, content)
+    with_scanned_tokens(&source, &pieces, kind, bufs, |scanned, content, _, scratch| {
+        inspect(&scanned.toks, content, scratch.scan.depths.take().unwrap_or_default())
     })
 }
 
@@ -174,16 +199,18 @@ struct Openers {
     notes: Vec<Range<usize>>,
     /// Each `![` that is no image, and the last end of a bracket of that kind up to it.
     images: Vec<Range<usize>>,
+    depths: Vec<Depth>,
 }
 
 impl Openers {
-    fn of(tokens: &[Tok<'_>], text: &str) -> Self {
+    fn of(tokens: &[Tok<'_>], text: &str, depths: Vec<Depth>) -> Self {
         let mut openers = Self {
             settled: vec![0],
             spaces: vec![0],
             text_note: None,
             notes: Vec::new(),
             images: Vec::new(),
+            depths,
         };
         // The open brackets, each with its place in `images`.
         let mut open: Vec<Option<usize>> = Vec::new();
@@ -212,6 +239,19 @@ impl Openers {
         }
         openers.images_reach_on();
         openers
+    }
+
+    /// The entries open in front of `at`.
+    fn depth(&self, at: usize) -> Option<&Depth> {
+        let next = self.depths.partition_point(|depth| depth.at < at);
+        next.checked_sub(1).and_then(|last| self.depths.get(last))
+    }
+
+    /// As many openers as stand open in front of `at`, for a read that starts there.
+    fn stand_ins(&self, at: usize) -> String {
+        self.depth(at).map_or_else(String::new, |depth| {
+            "*a ".repeat(depth.marks.min(INLINE_DEPTH)) + &"[ ".repeat(depth.brackets.min(INLINE_DEPTH))
+        })
     }
 
     fn images_reach_on(&mut self) {
