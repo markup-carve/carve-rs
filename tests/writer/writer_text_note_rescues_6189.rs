@@ -1,5 +1,5 @@
 //! carve-rs#6189, #6190 and #6191: the order of the repairs behind a text note (C2-W-088, C2-W-125), the key of an
-//! image with a percent pair in its alt, and the authored lines of a footnote (C2-W-075).
+//! image with a percent pair in its alt, and the authored lines of a footnote (C2-W-088).
 
 use carve::api::{Carve, FormatOptions};
 
@@ -54,10 +54,27 @@ fn a_line_of_colons_behind_a_text_note_stays_bare() {
 }
 
 #[test]
+fn a_caret_before_a_text_note_with_an_early_closer_takes_the_backslash() {
+    check("^ ^[\\][^[{]][]\n", "\\^ ^[\\][^[{]][]\n");
+}
+
+#[test]
 fn a_caret_label_behind_an_early_closer_keeps_its_backslash() {
     let (source, lost) = fmt("^[a\\][\\^b](u)[\\^][x][^][]\r");
     assert_eq!(source, "^[a\\][\\^b](u)[\\^][x][^][]\r\n");
     assert_eq!(lost, ["/children/0/children/4/value"]);
+}
+
+#[test]
+fn unpaired_brackets_behind_an_early_closer_keep_their_backslashes() {
+    let source = "^[a\\][^](u)[x\\]\\]\\[y]{.c}\r";
+    assert_eq!(
+        fmt(source),
+        (
+            format!("{source}\n"),
+            vec!["/children/0/children/3/value".to_string()]
+        )
+    );
 }
 
 #[test]

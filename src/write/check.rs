@@ -442,6 +442,25 @@ impl<'t> Check<'t> {
         while self.drop_escape(node, at) {}
     }
 
+    /// Drop every escape `drop` is true for in one pass and return them.
+    pub(super) fn drop_escapes_if(
+        &mut self,
+        drop: impl Fn(N<'t>, usize) -> bool,
+    ) -> Vec<(N<'t>, usize)> {
+        let escapes = std::mem::take(&mut self.escapes);
+        let (dropped, kept): (Vec<_>, Vec<_>) =
+            escapes.into_iter().partition(|&(node, at)| drop(node, at));
+        self.escapes = kept;
+        for (node, at) in &dropped {
+            self.removed_escape(id(*node));
+            // Without its mark a later repair sees the character as bare again.
+            if let Some(marks) = self.marks.get_mut(&id(*node)) {
+                marks.remove(at);
+            }
+        }
+        dropped
+    }
+
     /// Repair a name that consumes following text before an earlier literal brace.
     fn repair_name_tail(&mut self, w: &Writer<'t>, es: &[N<'t>], i: usize) -> bool {
         let Some(node) = es.get(i).copied() else {

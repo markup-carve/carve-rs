@@ -78,7 +78,12 @@ pub(in crate::write) fn late_rescue<'t>(
     let kept = (stage.pair_rescue(&rescue.asked) || stage.settle_pending_note(&rescue.bare))
         && stage.round.equal;
     if !kept {
+        // A refused parse is a reported loss of the group (C2-W-133), also where the earlier spelling stays.
+        let refused: Vec<_> = (w.sp.losses.drain(losses..))
+            .filter(|loss| loss.code == "writer-refused")
+            .collect();
         settled.restore(w, losses, group);
+        w.sp.losses.extend(refused);
     }
     kept
 }
