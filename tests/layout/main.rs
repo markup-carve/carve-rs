@@ -37,6 +37,7 @@ mod plus_continuation_7679;
 mod plus_ends_body_8476;
 mod plus_region_comments_8471;
 mod plus_region_ownership_6131;
+mod quote_caption_6161_6162;
 mod table_formed_cell_header_5196;
 mod table_group_comment_end_6706;
 mod table_head_foot_6637;

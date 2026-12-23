@@ -473,12 +473,16 @@ impl<'a> Parser<'a> {
     fn caption_member(&self, h: usize, w: &Walk<'_>) -> bool {
         let k = w.cur.after_blanks();
         let captionable = self.closed.is_some_and(|c| c.target && c.depth == h + 1);
-        if matches!(
-            self.leaf.as_ref().map(|l| &l.leaf),
-            Some(Leaf::Caption { .. })
-        ) && self.leaf.as_ref().is_some_and(|l| l.depth > h)
+        if let Some(caption) = self
+            .leaf
+            .as_ref()
+            .filter(|l| l.depth > h && matches!(l.leaf, Leaf::Caption { .. }))
         {
-            return self.leaf_takes(w);
+            // The target can still take its caption behind the caption of a block inside it.
+            let takes = self.leaf_takes(w);
+            if takes || caption.depth == h + 1 {
+                return takes;
+            }
         }
         if shapes::caption(&k).is_some() {
             let open = self.leaf.as_ref().filter(|l| l.depth > h).map(|l| &l.leaf);
