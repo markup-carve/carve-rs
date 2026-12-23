@@ -6,12 +6,13 @@ use super::super::inline::{spelled_end, write_inlines};
 use super::super::node::{
     N, dash_width, for_each_slot, has, id, result_fields, s, same_type, span, text,
 };
+use super::super::stage_b::joined_head;
 use super::super::state::Writer;
 use super::{
-    Check, Cursor, after_text_node, compare_inline, construct_start, differing_field, ended_early,
-    escape_at, escape_opener, is_compared, is_escaped, mark, match_characters, opener_shift,
-    parse_ends_in_text, reads_into_closer, repair_comment_closer, repairs_inside, respell,
-    same_value, text_at,
+    Check, Cursor, RepairProcedure, after_text_node, compare_inline, construct_start,
+    differing_field, ended_early, escape_at, escape_opener, is_compared, is_escaped, mark,
+    match_characters, opener_shift, parse_ends_in_text, reads_into_closer, repair_comment_closer,
+    repairs_inside, respell, same_value, stage_b_table, text_at,
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -491,16 +492,7 @@ pub(super) fn match_node<'t>(
         if c.cut {
             return false;
         }
-        if w.is_lost(e) {
-            return step_over(w, c, es, as_, at);
-        }
-        let losses = c.losses.len();
-        c.attribute_text.look(as_.get(at.j), at.aj);
-        if respell(w, c, es, at.i) {
-            return step_over(w, c, es, as_, at);
-        }
-        // A confirmed loss may still be followed by another node in the same parsed text.
-        return c.losses.len() > losses && step_over(w, c, es, as_, at);
+        return pass_unformed(w, c, es, as_, at);
     }
     if is_lost_code(w, es.get(at.i + 1).copied()) {
         at.i += 1;
@@ -528,6 +520,46 @@ pub(super) fn match_node<'t>(
     at.i += 1;
     at.j += 1;
     true
+}
+
+/// Goes on behind the node `es[at.i]`, which the parse holds as text: with a repair of it, or with its loss.
+pub(super) fn pass_unformed<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    as_: Arr<'_>,
+    at: &mut Cursor,
+) -> bool {
+    if es.get(at.i).is_some_and(|&n| w.is_lost(n)) {
+        return step_over(w, c, es, as_, at);
+    }
+    if let Some(end) = joined_head_run(w, c, es, at.i) {
+        // The backslash before the run restores it (C2-W-090), so no trial escapes the text behind it.
+        for i in at.i..end {
+            stage_b_table::repair(w, c, es, i);
+        }
+        let run = es.get(at.i..end).unwrap_or_default();
+        c.losses.extend(run.iter().map(|&n| (n, None)));
+        return run.iter().all(|_| step_over(w, c, es, as_, at));
+    }
+    let losses = c.losses.len();
+    c.attribute_text.look(as_.get(at.j), at.aj);
+    // A confirmed loss may still be followed by another node in the same parsed text.
+    (respell(w, c, es, at.i) || c.losses.len() > losses) && step_over(w, c, es, as_, at)
+}
+
+/// The end of the run of the sign `es[i]` where the bare text before it joins that run.
+fn joined_head_run(w: &mut Writer<'_>, c: &Check<'_>, es: &[N<'_>], i: usize) -> Option<usize> {
+    if c.procedure != RepairProcedure::StageB || kind(*es.get(i)?) != NodeKind::SmartPunctuation {
+        return None;
+    }
+    let before = text_at(es, i.checked_sub(1)?)?;
+    let last = text(before).len().checked_sub(1)?;
+    if is_escaped(w, c, before, last) {
+        return None;
+    }
+    let signs = es.get(i..).unwrap_or_default().iter().copied();
+    joined_head(w, text(before), signs).map(|count| i + count)
 }
 
 /// Whether the parse node `a` spans other bytes than the spelling of `e` it was read from, on one line, where `e` is

@@ -15,6 +15,7 @@ use rescues::{RescueSeed, depth_rescue, kind_rescue_now_or_later, quote_rescue};
 use std::collections::{HashMap, HashSet};
 
 pub(super) use rescues::{DeferredKindRescue, deferred_kind_rescue};
+pub(super) use signs::{joined_head, spell_joined_signs};
 
 #[path = "stage_b_backticks.rs"]
 mod backticks;
@@ -41,6 +42,8 @@ mod prune;
 mod rescues;
 #[path = "stage_b_siblings.rs"]
 mod siblings;
+#[path = "stage_b_signs.rs"]
+mod signs;
 #[path = "table_cert.rs"]
 mod table_cert;
 use losses::report_losses;
@@ -415,6 +418,7 @@ impl<'t> StageB<'_, 't, '_> {
         let mut seed = RescueSeed::new([bare, verified, &fallback], &choices.reported, repairs);
         let at = (self.doc, self.group, self.first);
         seed.collect_dash_repairs(self.group);
+        seed.heads = signs::head_repairs(self.w, self.group);
         if kind_rescue_now_or_later(self.w, at, &mut self.round, bulk, seed) {
             return;
         }
@@ -752,14 +756,17 @@ fn apply_candidate(w: &mut Writer<'_>, check: &Check<'_>) {
 }
 
 pub(super) fn may_parse(w: &mut Writer<'_>, group: Arr<'_>, first: bool) -> bool {
-    let charge = usize::from(!first) + w.lines.iter().map(|line| line.len() + 1).sum::<usize>();
-    if w.work_chars.saturating_add(charge) <= w.work_limit
-        && w.work_chars.saturating_add(charge) <= w.work_cap
-    {
+    if fits_budget(w, first) {
         return true;
     }
     if let Some(node) = group.first() {
         refuse_repair(w, node);
     }
     false
+}
+
+/// C2-W-133: whether the work budget still covers a parse of the written group.
+fn fits_budget(w: &Writer<'_>, first: bool) -> bool {
+    let charge = usize::from(!first) + w.lines.iter().map(|line| line.len() + 1).sum::<usize>();
+    w.work_chars.saturating_add(charge) <= w.work_limit.min(w.work_cap)
 }

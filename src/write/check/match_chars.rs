@@ -8,7 +8,7 @@ use super::super::state::Writer;
 use super::{
     Check, change_form, closing_mark, ends_line_with_cr, escape_at, escape_end, escape_in_content,
     escape_line_start, has_lone_bracket, has_other_form, holds_spelling, joins_next, last_text,
-    lose_value, past_blanks, refs, respell, step_over, texts_below,
+    lose_value, pass_unformed, past_blanks, refs, texts_below,
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -370,15 +370,7 @@ pub(super) fn after_text_node<'t>(
     {
         closed_early(w, c, es, at.i, 0, owner);
     } else {
-        if es.get(at.i).is_some_and(|&n| w.is_lost(n)) {
-            return step_over(w, c, es, as_, at);
-        }
-        let losses = c.losses.len();
-        c.attribute_text.look(as_.get(at.j), at.aj);
-        if respell(w, c, es, at.i) {
-            return step_over(w, c, es, as_, at);
-        }
-        return c.losses.len() > losses && step_over(w, c, es, as_, at);
+        return pass_unformed(w, c, es, as_, at);
     }
     false
 }
