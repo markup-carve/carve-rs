@@ -26,12 +26,20 @@ pub(in crate::inline) struct Probed {
     pub(in crate::inline) undecided: HashSet<usize>,
 }
 
+/// What became of an opener in a probe.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum End {
+    Image,
+    /// A bracket closed it, but it formed no image.
+    Closed,
+    /// No bracket closed it.
+    Open,
+}
+
 /// What a probe read of an opener.
 #[derive(Clone, Copy)]
 struct Outcome {
-    formed: bool,
-    /// Whether no bracket closed it.
-    open: bool,
+    end: End,
     depth: usize,
     /// Whether an opener met the depth cap in that probe.
     capped: bool,
@@ -65,7 +73,7 @@ pub(in crate::inline) fn probe(
     for (opener, outcome) in probes.read(openers, &open, 0) {
         if !outcome.carets {
             probes.probed.unformed.insert(opener.start);
-        } else if outcome.open {
+        } else if outcome.end == End::Open {
             left.push(opener);
         } else {
             probes.probed.undecided.insert(opener.start);
@@ -76,7 +84,8 @@ pub(in crate::inline) fn probe(
     let settled = Notes::all_text(text);
     for (notes, demote_until) in [(&open, text.len()), (&settled, 0)] {
         let read = probes.read(&left, notes, demote_until);
-        let (open, closed): (Vec<_>, Vec<_>) = read.into_iter().partition(|(_, read)| read.open);
+        let (open, closed): (Vec<_>, Vec<_>) =
+            read.into_iter().partition(|(_, outcome)| outcome.end == End::Open);
         let closed = closed.into_iter().map(|(opener, _)| opener.start);
         probes.probed.undecided.extend(closed);
         left = open.into_iter().map(|(opener, _)| opener).collect();
@@ -123,7 +132,7 @@ impl Probes<'_, '_, '_> {
                 && let Some(opener) = left.next()
             {
                 match prober.outcome(opener) {
-                    Some(outcome) if outcome.formed => {}
+                    Some(outcome) if outcome.end == End::Image => {}
                     Some(outcome) if !outcome.capped => unformed.push((opener, outcome)),
                     _ => {
                         self.probed.undecided.insert(opener.start);
@@ -178,9 +187,15 @@ impl Prober<'_, '_, '_, '_> {
         let open: HashSet<usize> = scanner.brackets.iter().map(|bracket| bracket.inner).collect();
         let carets = scanner.carets > 0;
         self.outcomes.extend(read.openers.iter().map(|opener| {
+            let end = if formed.contains(&opener.start) {
+                End::Image
+            } else if open.contains(&opener.start) {
+                End::Open
+            } else {
+                End::Closed
+            };
             let outcome = Outcome {
-                formed: formed.contains(&opener.start),
-                open: open.contains(&opener.start),
+                end,
                 depth: opener.depth,
                 capped: read.capped,
                 carets,
