@@ -1,11 +1,13 @@
 //! C2-I-077: the line comments that start inside a reference label.
 
+use super::content_lines::ContentLines;
 use super::data_model::quoted_start;
 use super::{Holder, Range, Ranges};
 use crate::block::shapes::leaf_extension;
 use crate::block::table::separators;
 use crate::inline::ContentKind;
 use crate::inline::label_comments::{LabelContent, closers};
+use std::cell::OnceCell;
 use std::collections::HashSet;
 
 /// The start offsets of the line comments that leave a label unclosed.
@@ -13,6 +15,8 @@ pub(super) fn comments_in_labels(source: &str, positions: &Ranges<'_>) -> HashSe
     let mut found = HashSet::new();
     let mut open: Option<(Place, LabelContent)> = None;
     let mut line = Line::default();
+    // Read only for a candidate below the first line of its content.
+    let blocks = OnceCell::new();
     // The comment before.
     let mut before = 0..0;
     let mut comments: Vec<_> = positions
@@ -30,10 +34,15 @@ pub(super) fn comments_in_labels(source: &str, positions: &Ranges<'_>) -> HashSe
         let Some(place) = Place::of(source, comment, positions, &mut line) else {
             continue;
         };
+        let below = line.start > place.start;
+        let blocks = below.then(|| blocks.get_or_init(|| ContentLines::new(source)));
+        if blocks.is_some_and(|blocks| blocks.ends_label(percent_signs(source, comment))) {
+            continue;
+        }
         let (_, content) = match &mut open {
             Some(known) if known.0 == place => known,
             other => {
-                let content = place.content(source);
+                let content = place.content(source, blocks.and_then(|blocks| blocks.around(comment.start)));
                 other.insert((place, content))
             }
         };
@@ -42,6 +51,12 @@ pub(super) fn comments_in_labels(source: &str, positions: &Ranges<'_>) -> HashSe
         }
     }
     found
+}
+
+/// Where the `%%` of a line comment stands: its range may start at the blank before.
+fn percent_signs(source: &str, comment: &Range<'_>) -> usize {
+    let text = source.get(comment.start..comment.end).unwrap_or("");
+    comment.start + text.find("%%").unwrap_or(0)
 }
 
 /// Whether the comment holds a `]` and a label could be open in front of it. A label ends at a `]`
@@ -185,9 +200,15 @@ impl Place {
         })
     }
 
-    fn content(&self, source: &str) -> LabelContent {
+    /// The content, whose lines are `lines` where the block pass gave them.
+    fn content(&self, source: &str, lines: Option<Vec<std::ops::Range<usize>>>) -> LabelContent {
+        let lines = lines.unwrap_or_else(|| self.source_lines(source));
+        LabelContent::new(source, &lines, self.kind)
+    }
+
+    fn source_lines(&self, source: &str) -> Vec<std::ops::Range<usize>> {
         let mut at = self.start;
-        let lines: Vec<_> = source
+        source
             .get(self.start..self.end)
             .unwrap_or("")
             .split('\n')
@@ -197,8 +218,7 @@ impl Place {
                 at += line.len() + 1;
                 piece
             })
-            .collect();
-        LabelContent::new(source, &lines, self.kind)
+            .collect()
     }
 }
 
