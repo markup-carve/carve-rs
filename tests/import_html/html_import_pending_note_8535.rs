@@ -106,7 +106,9 @@ fn brackets_that_end_no_note_stay_bare() {
         .format(source, &FormatOptions::default())
         .unwrap();
     assert_eq!(formatted, source);
-    let html = "<p>^[a] [x ^[b]<a href=\"u\">^</a>]</p>";
-    let imported = api::import_document(html, &ImportOptions::default()).unwrap();
-    assert_eq!(imported.source, "^[a\\] [x ^[b][^](u)]\n");
+    assert_imports(&[
+        ("^[a] [x ^[b]<a href=\"u\">^</a>]", "^[a\\] [x ^[b][^](u)]"),
+        ("^[a]<a href=\"u\">^<br></a>]]", "^\\[a\\][\\^\\\n](u)\\]]"),
+        ("^[a]<a href=\"u\">^a%%b</a>]]", "^\\[a\\][\\^a%%b](u)\\]]"),
+    ]);
 }

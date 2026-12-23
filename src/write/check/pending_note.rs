@@ -54,7 +54,7 @@ fn spells_key<'t>(nodes: impl IntoIterator<Item = N<'t>>, depth: &mut usize) -> 
 
 /// Whether every caret link among `siblings` counts, and each `]` of the outermost note is a closer. So it is beside a
 /// brace, where a literal attribute block can hold brackets that close nothing (C2-I-033), and where a footnote key
-/// label stands beside a pair that forms.
+/// label stands beside a pair that forms, and where the label of a pair may still spell a key.
 pub(super) fn every_caret_counts<'t>(siblings: impl Iterator<Item = N<'t>>) -> bool {
     let (mut key, mut forms) = (false, false);
     for k in siblings {
@@ -63,6 +63,9 @@ pub(super) fn every_caret_counts<'t>(siblings: impl Iterator<Item = N<'t>>) -> b
         }
         if kind(k) == NodeKind::Link {
             if holds_caret_pair(k, false) {
+                if children(k).iter().any(spelling_varies) {
+                    return true;
+                }
                 forms = true;
             } else {
                 key |= holds_caret_pair(k, true);
@@ -70,6 +73,12 @@ pub(super) fn every_caret_counts<'t>(siblings: impl Iterator<Item = N<'t>>) -> b
         }
     }
     key && forms
+}
+
+/// A hard break is a backslash or a space by its place, and `%%` a comment only behind a blank.
+fn spelling_varies(node: N<'_>) -> bool {
+    kind(node) == NodeKind::HardBreak
+        || kind(node) == NodeKind::Text && text(node).contains(grammar::LINE_COMMENT)
 }
 
 fn attribute_free(node: N<'_>) -> bool {
