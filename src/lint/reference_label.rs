@@ -160,8 +160,12 @@ impl Place {
                 (start, comment.end, ContentKind::Cell)
             }
             Leaf::Extension(leaf) => {
-                let line = leaf_extension(source.get(leaf.start..leaf.end).unwrap_or(""))?;
-                let label = leaf.start + line.open + 1..leaf.start + line.close;
+                // The node starts at the attribute lines above the extension.
+                let text = source.get(leaf.start.max(line)..leaf.end)?;
+                let text = text.trim_start_matches([' ', '\t', '>']);
+                let start = leaf.end - text.len();
+                let marks = leaf_extension(text)?;
+                let label = start + marks.open + 1..start + marks.close;
                 (label.start, label.end, ContentKind::Paragraph)
             }
             Leaf::Placed(_) | Leaf::SplitCell(_) | Leaf::Line => {

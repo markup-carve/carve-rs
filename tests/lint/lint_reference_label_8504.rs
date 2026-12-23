@@ -40,6 +40,9 @@ fn a_label_behind_text_notes_and_earlier_lines_is_reported() {
         // A CRLF ends its line, so the second label is empty.
         ("[x][\r\n][k %% b]", 9),
         ("- ::ext[[x][k %% b]]{.a}", 13),
+        ("{.a}\n::ext[[x][k %% b]]", 16),
+        ("- {.a}\n  ::ext[[x][k %% b]]", 20),
+        ("> {.a}\n> ::ext[[x][k %% b]]", 20),
         // Offsets behind a NUL count the source bytes.
         ("\0\n\n[x][a %% b]", 8),
         ("a\0 [x][a %% b]", 8),
