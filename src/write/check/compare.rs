@@ -18,12 +18,17 @@ use crate::view::{Arr, V};
 use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 
-/// C2-A-175: a lost ruby or small caps, which the writer writes as its content.
+/// C2-A-175, C2-X-023: a lost ruby, small caps or extension, which the writer writes as its content.
 pub fn has_no_spelling(w: &Writer<'_>, node: V<'_>) -> bool {
-    matches!(kind(node), NodeKind::Ruby | NodeKind::SmallCaps) && w.sp.lost.contains(&id(node))
+    let content_alone = match kind(node) {
+        NodeKind::Ruby | NodeKind::SmallCaps => true,
+        NodeKind::InlineExtension => w.sources.gives_fallback(node),
+        _ => false,
+    };
+    content_alone && w.sp.lost.contains(&id(node))
 }
 
-/// `es` with each lost ruby or small caps replaced by its content in written order, nested ones too.
+/// `es` with each lost ruby, small caps or extension replaced by its content in written order, nested ones too.
 pub(in crate::write) fn with_lost_content<'t>(w: &mut Writer<'t>, es: &[N<'t>]) -> Vec<N<'t>> {
     let mut out = Vec::new();
     for &node in es {
@@ -39,7 +44,7 @@ pub(in crate::write) fn with_lost_content<'t>(w: &mut Writer<'t>, es: &[N<'t>]) 
 
 pub(super) fn lost_content<'t>(w: &mut Writer<'t>, node: N<'t>) -> Vec<N<'t>> {
     if kind(node) != NodeKind::Ruby {
-        return refs(children(node));
+        return refs(super::super::node::list(node, "fallback").unwrap_or_else(|| children(node)));
     }
     let mut out = Vec::new();
     for pair in super::super::node::list(node, "pairs").unwrap_or_else(Arr::empty) {

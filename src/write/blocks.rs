@@ -893,6 +893,7 @@ fn captioned_code<'t>(
 fn line_block<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
     attribute_line(w, node, prefix, &BlockParts::default());
     fenced(w, node, prefix, " |", false, &mut |w| {
+        w.sources.in_line_block = true;
         for line in children(node) {
             if kind(line) == NodeKind::Comment {
                 comment(w, line, prefix);
@@ -913,6 +914,7 @@ fn line_block<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
                 }
             }
         }
+        w.sources.in_line_block = false;
     });
 }
 
@@ -1688,6 +1690,7 @@ fn write_siblings<'t>(
 
 /// Writes sibling blocks with the blank lines between them (C2-W-018).
 pub fn write_blocks<'t>(w: &mut Writer<'t>, nodes: Arr<'t>, prefix: &str, flags: u32, tight: bool) {
+    let outer = std::mem::replace(&mut w.sources.settling, true);
     write_siblings(
         w,
         nodes,
@@ -1699,4 +1702,5 @@ pub fn write_blocks<'t>(w: &mut Writer<'t>, nodes: Arr<'t>, prefix: &str, flags:
             Layout::Blocks
         },
     );
+    w.sources.settling = outer;
 }
