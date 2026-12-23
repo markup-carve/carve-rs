@@ -229,5 +229,7 @@ fn c2_b_197_image_lines_stay_linear() {
 /// C2-I-066: a failed search for a destination left each parenthesis in it to a search of its own.
 #[test]
 fn c2_i_066_unclosed_destinations_stay_linear() {
-    check("[x](", &|k| "[x](".repeat(4000 * k));
+    for part in ["[x](", "[x](a ", "[x](a \"b"] {
+        check(part, &|k| part.repeat(4000 * k));
+    }
 }

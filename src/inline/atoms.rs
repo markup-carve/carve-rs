@@ -269,6 +269,8 @@ pub fn link_tail(t: &str, i: usize, cell: bool, unclosed: &mut Vec<usize>) -> Op
     let mut dest = String::new();
     let mut open = Vec::new();
     let Some((j, closed)) = link_destination(t, i, cell, &mut dest, &mut open) else {
+        // From the innermost one the space that ended this search may start a title.
+        open.pop();
         *unclosed = open;
         return None;
     };

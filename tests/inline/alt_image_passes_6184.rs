@@ -75,3 +75,29 @@ fn more_comments_than_exact_reads_change_no_image_behind_them() {
         );
     }
 }
+
+#[test]
+fn an_image_that_comments_hide_or_change_past_the_exact_reads_is_kept() {
+    let hidden = format!("x ![ %% {{# {}\n", "a".repeat(120)).repeat(16);
+    let shown = html(&format!("{hidden}x ![ %% {{% #}}\ny ![ %% ](u) end %}}"));
+    assert!(
+        shown.ends_with("\ny <img src=\"u\" alt=\" %% \"> end %}</p>"),
+        "{shown}"
+    );
+    let changed = format!("x ![ %% {{% {}\n", "a".repeat(245)).repeat(8);
+    let shown = html(&format!("{changed}x ![ %% ^[ %}}\ny ![[^[] %% ](u)]"));
+    assert!(
+        shown.ends_with("\ny <img src=\"u\" alt=\"[^[] %% \">]</p>"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn a_titled_link_in_a_failed_destination_is_kept() {
+    let link = "<a href=\"u\" title=\"title\">y</a>";
+    assert_eq!(html("[x]([y](u \"title\")"), format!("<p>[x]({link}</p>"));
+    assert_eq!(
+        html("[w]([x]([y](u \"title\")"),
+        format!("<p>[w]([x]({link}</p>")
+    );
+}

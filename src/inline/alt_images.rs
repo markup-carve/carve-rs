@@ -10,8 +10,8 @@ use std::ops::Range;
 /// `EXACT_READS` times its length, so the cost stays linear in a document of many contents.
 const FREE_BYTES: usize = 1 << 14;
 const EXACT_READS: usize = 8;
-/// Past the exact reads, each of these refuses every opener that formed no image, also one that a
-/// comment before it may have changed.
+/// Past the exact reads, each of these also refuses the openers that a comment before them may have
+/// changed. The first half of them spares those that a later `](` or `][` may close.
 const BROAD_READS: usize = 8;
 /// Past the broad reads; every `%%` is a comment after them, which ends the reads.
 const LATER_READS: usize = 8;
@@ -37,10 +37,11 @@ pub(super) struct Kept {
 struct Later {
     /// Images that formed in the last broad read and in each read since.
     settled: HashSet<usize>,
-    /// The only other openers that may still form an image; `None` in the first later read.
-    allowed: Option<HashSet<usize>>,
-    /// The images that formed in some pass of the first later read, notes settled or not.
-    formed: HashSet<usize>,
+    /// The images that formed in some pass of the first later read, notes settled or not; `None`
+    /// behind that read.
+    formed: Option<HashSet<usize>>,
+    /// Every `%%` is a comment.
+    ended: bool,
 }
 
 #[derive(Default)]
@@ -53,28 +54,19 @@ pub(super) struct AltImages {
 impl AltImages {
     /// Whether the open image at `start` keeps a `%%`.
     pub(super) fn keeps(&self, start: usize) -> bool {
-        self.later.as_ref().map_or_else(
-            || !self.refused.contains(&start),
-            |later| {
-                let allowed = later.allowed.as_ref();
-                later.settled.contains(&start)
-                    || !self.refused.contains(&start) && allowed.is_none_or(|a| a.contains(&start))
-            },
-        )
+        !self.refused.contains(&start) && !self.later.as_ref().is_some_and(|later| later.ended)
     }
 
     /// Whether the open image at `start` keeps a `%%` in a label.
     pub(super) fn keeps_in_label(&self, start: usize) -> bool {
-        self.later.as_ref().map_or_else(
-            || !self.refused.contains(&start),
-            |later| later.settled.contains(&start),
-        )
+        let later = self.later.as_ref();
+        self.keeps(start) && later.is_none_or(|later| later.settled.contains(&start))
     }
 
     /// Notes the images of a pass that is read again for its notes.
     pub(super) fn earlier_pass(&mut self, read: &AltRead) {
-        if let Some(later) = self.later.as_mut().filter(|later| later.allowed.is_none()) {
-            later.formed.extend(starts(read));
+        if let Some(formed) = self.later.as_mut().and_then(|later| later.formed.as_mut()) {
+            formed.extend(starts(read));
         }
     }
 
@@ -83,36 +75,32 @@ impl AltImages {
         let Some(right) = self.right_end(read, text) else {
             return false;
         };
-        let formed: HashSet<usize> = starts(read).collect();
+        let mut formed: HashSet<usize> = starts(read).collect();
         let exact_reads = EXACT_READS.max(FREE_BYTES / text.len().max(1));
-        if self.later.is_none() {
-            let right = if self.reads < exact_reads { right } else { usize::MAX };
-            let openers = read.openers.iter().copied();
-            self.refused
-                .extend(openers.filter(|start| *start <= right && !formed.contains(start)));
+        let last_read = exact_reads + BROAD_READS;
+        let mut spared = HashSet::new();
+        if let Some(later) = &mut self.later {
+            later.settled.retain(|start| formed.contains(start));
+            later.ended = self.reads >= last_read + LATER_READS;
+            formed.extend(later.formed.take().unwrap_or_default());
+        } else if self.reads < exact_reads {
+            spared.extend(read.openers.iter().filter(|start| **start > right));
+        } else if self.reads < exact_reads + BROAD_READS / 2 {
+            spared = closable(read, text);
+            spared.retain(|start| *start > right);
         }
+        let openers = read.openers.iter().copied();
+        self.refused
+            .extend(openers.filter(|start| !formed.contains(start) && !spared.contains(start)));
         self.reads += 1;
-        self.bound(&formed, exact_reads + BROAD_READS);
-        true
-    }
-
-    /// Ends the exact and the broad reads, and then all of them, when the content took too many.
-    fn bound(&mut self, formed: &HashSet<usize>, reads: usize) {
-        match &mut self.later {
-            None if self.reads >= reads => {
-                self.later = Some(Later {
-                    settled: formed.difference(&self.refused).copied().collect(),
-                    allowed: None,
-                    formed: HashSet::new(),
-                });
-            }
-            None => {}
-            Some(later) if self.reads > reads + LATER_READS => {
-                later.settled.clear();
-                later.allowed = Some(HashSet::new());
-            }
-            Some(later) => later.narrow(formed),
+        if self.later.is_none() && self.reads >= last_read {
+            self.later = Some(Later {
+                settled: formed.difference(&self.refused).copied().collect(),
+                formed: Some(HashSet::new()),
+                ended: false,
+            });
         }
+        true
     }
 
     /// Up to where `read` is right, or `None` when all of it is: the first `%%` kept where no image
@@ -155,16 +143,20 @@ impl AltImages {
     }
 }
 
-impl Later {
-    fn narrow(&mut self, formed: &HashSet<usize>) {
-        self.settled.retain(|start| formed.contains(start));
-        if let Some(allowed) = &mut self.allowed {
-            allowed.retain(|start| formed.contains(start));
-        } else {
-            self.formed.extend(formed);
-            self.allowed = Some(std::mem::take(&mut self.formed));
+/// The openers that a `](` or `][` may close, each of these the last one before it that is left.
+fn closable(read: &AltRead, text: &str) -> HashSet<usize> {
+    let mut openers = read.openers.iter().copied().peekable();
+    let mut open = Vec::new();
+    let mut closable = HashSet::new();
+    for (at, _) in text.match_indices(']') {
+        while let Some(start) = openers.next_if(|start| *start <= at) {
+            open.push(start);
+        }
+        if matches!(text.as_bytes().get(at + 1), Some(b'(' | b'[')) {
+            closable.extend(open.pop());
         }
     }
+    closable
 }
 
 fn starts(read: &AltRead) -> impl Iterator<Item = usize> {
