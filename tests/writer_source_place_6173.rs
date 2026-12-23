@@ -156,6 +156,19 @@ fn a_source_behind_the_second_line_of_a_comment_is_lost_where_it_does_not_open()
     // The escape that a later round adds opens the place again.
     let children = json!([text("A"), second("!"), text("11{%%}"), wiki]);
     check(&children, "A %% x\n!11\\{%%}:wiki[a]\n", &[])?;
+    let mut nested = wiki.clone();
+    nested["fallback"] = json!([{"type": "small_caps", "children": [text("y")]}]);
+    let children = json!([text("A"), second("!"), text("11{%%}"), nested]);
+    check(&children, "A %% x\n!11\\{%%}:wiki[a]\n", &[])?;
+    // Text right before the source closes its place, whatever else is read.
+    let mut children = vec![text("A"), second("``a %% b``"), code("c")];
+    children.extend(std::iter::repeat_n(strong(&json!([text("k")])), 5));
+    children.extend([text("x"), wiki.clone()]);
+    let (written, lost) = write(&json!(children))?;
+    assert!(
+        written.ends_with("xy\n") && lost.contains(&"9".to_string()),
+        "{lost:?}"
+    );
     let mut children = vec![text("A"), second("!"), comment("second")];
     children.extend(std::iter::repeat_n(strong(&json!([text("k")])), 9));
     children.push(wiki.clone());

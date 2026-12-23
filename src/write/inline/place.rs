@@ -7,6 +7,7 @@ use crate::chars::{is_flank_space, is_word};
 use crate::hash::{AddrMap, AddrSet};
 use crate::inline::line_comment_openers;
 use crate::write::grammar::{self, LINE_COMMENT};
+use crate::write::repair::node_ids;
 
 /// What the writer knows of the inline source forms of a tree.
 #[derive(Clone, Default)]
@@ -55,7 +56,7 @@ impl Place {
         ..Self::OPEN
     };
 
-    const fn after(before: char) -> Self {
+    pub(super) const fn after(before: char) -> Self {
         Self {
             before: Some(before),
             fixed_colon: false,
@@ -139,7 +140,13 @@ pub(super) fn settle(w: &mut Writer<'_>, nodes: &[V<'_>], at: usize, place: Plac
             w.sources.closed.insert(id(node));
         } else if w.sources.closed.remove(&id(node)) && w.sp.lost.remove(&id(node)) {
             // A repair opened the place again; the source is lost anew where it still does not read back.
-            w.sp.losses.retain(|loss| loss.node != Some(id(node)));
+            let mut ids = Vec::new();
+            node_ids(node, &mut ids);
+            let unwritten: AddrSet<usize> = ids.into_iter().collect();
+            w.sp.lost.retain(|lost| !unwritten.contains(lost));
+            let is_unwritten = |lost| unwritten.contains(&lost);
+            w.sp.losses
+                .retain(|loss| !loss.node.is_some_and(is_unwritten));
         }
     }
     if let Some(leaf) = last_text(w, node).filter(|leaf| text(*leaf).ends_with(':'))

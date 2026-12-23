@@ -49,10 +49,12 @@ impl Tail {
         if let Some(slash) = pending {
             slash.double_in(&mut text);
         }
-        let mut place = read(w, &text).unwrap_or(place);
+        let place = read(w, &text).unwrap_or(place);
         // Behind the last node read nothing tells that a later code span takes in the opener of the comment.
         self.was_in_comment = place.in_comment;
-        place.in_comment &= self.left > 0 || self.in_comment;
+        if place.in_comment && self.left == 0 && !self.in_comment {
+            return out.chars().next_back().map_or(Place::OPEN, Place::after);
+        }
         place
     }
 }
