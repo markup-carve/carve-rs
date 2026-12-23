@@ -13,7 +13,7 @@ use crate::ast::{
 use crate::chars::{ByteSet, fold_label, is_flank_space, is_joining, is_word};
 use crate::tables;
 use super::note_passes::{Notes, OwnReads, PassNotes};
-use std::collections::HashSet;
+use super::passes::Images;
 use std::ops::Range;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +116,8 @@ struct Scanner<'r, 'e, 'a> {
     last_slash: Option<usize>,
     /// No unescaped `]` follows this offset.
     no_label_from: Option<usize>,
+    /// The last label a `%%` cut: from its start to the `%%` no `]` ends one.
+    cut_label: Range<usize>,
     attr_blocks: crate::attr::BlockMemo,
     comments: Vec<(usize, usize)>,
     /// A comment-only line ends an atom opened above it (C2-B-138).
@@ -125,12 +127,13 @@ struct Scanner<'r, 'e, 'a> {
     last_pct: Option<Option<usize>>,
     last_hash: Option<Option<usize>>,
     caption_done: bool,
-    /// C2-I-074: the images that formed in the last pass, whose alt keeps a
-    /// `%%` as source; `None` in the first pass, which keeps it in every one.
-    formed_images: Option<&'r HashSet<usize>>,
+    images: Images<'r>,
     /// The first pass kept a `%%` inside an open image.
     pct_in_image: bool,
-    formed_now: Vec<usize>,
+    kept: Vec<usize>,
+    image_openers: Vec<usize>,
+    capped: bool,
+    formed_now: Vec<Range<usize>>,
     pct_images: Vec<Range<usize>>,
     cut_labels: Vec<usize>,
     notes: &'r Notes,
@@ -161,8 +164,15 @@ pub(super) struct Read<'a> {
     pub(super) out: Scanned<'a>,
     /// The pass kept a `%%` inside an open image without knowing whether it forms.
     pub(super) pct_in_image: bool,
-    /// The images that formed, by the start of their alt text.
-    pub(super) formed: Vec<usize>,
+    /// Where an open image kept a `%%`, or a label with one, as alt source. `Images::Unknown` lists
+    /// the labels that it cut there too, `Images::Formed` nothing.
+    pub(super) kept: Vec<usize>,
+    /// The `![` that opened a bracket, by the start of the text behind them.
+    pub(super) image_openers: Vec<usize>,
+    /// The depth cap took a bracket opener as text (C2-I-118).
+    pub(super) capped: bool,
+    /// The alt texts of the images that formed.
+    pub(super) formed: Vec<Range<usize>>,
     /// The alt texts that hold a `%%`.
     pub(super) pct_images: Vec<Range<usize>>,
     /// Where a label starts that a `%%` left unclosed.
@@ -175,7 +185,7 @@ pub(super) fn scan_pass<'a>(
     mut toks: Vec<Tok<'a>>,
     bufs: &mut Bufs,
     known: usize,
-    formed_images: Option<&HashSet<usize>>,
+    images: Images<'_>,
     notes: &Notes,
 ) -> (Read<'a>, PassNotes) {
     let t = c.text.as_str();
@@ -204,14 +214,18 @@ pub(super) fn scan_pass<'a>(
         last_star: None,
         last_slash: None,
         no_label_from: None,
+        cut_label: 0..0,
         attr_blocks: crate::attr::BlockMemo::default(),
         comments,
         barriers,
         last_pct: None,
         last_hash: None,
         caption_done: env.kind != ContentKind::Caption,
-        formed_images,
+        images,
         pct_in_image: false,
+        kept: Vec::new(),
+        image_openers: Vec::new(),
+        capped: false,
         formed_now: Vec::new(),
         pct_images: Vec::new(),
         cut_labels: Vec::new(),
@@ -251,6 +265,9 @@ pub(super) fn scan_pass<'a>(
                 comments: s.comments,
             },
             pct_in_image: s.pct_in_image,
+            kept: s.kept,
+            image_openers: s.image_openers,
+            capped: s.capped,
             formed: s.formed_now,
             pct_images: s.pct_images,
             cut_labels: s.cut_labels,
@@ -669,7 +686,7 @@ impl<'a> Scanner<'_, '_, 'a> {
         let i = self.i;
         if self.env.kind == ContentKind::LineBlockLine
             || !atoms::comment_start(self.t, i)
-            || self.in_image_alt()
+            || self.in_image_alt(i, false)
         {
             return false;
         }
@@ -699,23 +716,30 @@ impl<'a> Scanner<'_, '_, 'a> {
         true
     }
 
-    /// C2-I-024, C2-I-074: whether an open image keeps a `%%` as alt source.
-    fn in_image_alt(&mut self) -> bool {
-        let formed = self.formed_images;
-        for b in self.brackets.iter().rev() {
-            if !matches!(b.kind, BKind::Image { .. }) {
-                continue;
-            }
-            match formed {
-                None => {
-                    self.pct_in_image = true;
-                    return true;
+    /// C2-I-024, C2-I-074: whether an open image keeps the `%%` at `at`, or in the label there, as
+    /// alt source.
+    fn in_image_alt(&mut self, at: usize, label: bool) -> bool {
+        let known = self.images;
+        let open = self.brackets.iter().rev();
+        let mut open = open.filter(|b| matches!(b.kind, BKind::Image { .. })).peekable();
+        match known {
+            Images::Unknown => {
+                let in_image = open.peek().is_some();
+                if in_image {
+                    self.kept.push(at);
                 }
-                Some(f) if f.contains(&b.inner) => return true,
-                Some(_) => {}
+                self.pct_in_image |= in_image && !label;
+                in_image && !label
+            }
+            Images::Formed(formed) => !label && open.any(|b| formed.contains(&b.inner)),
+            Images::Refused(refused) => {
+                let kept = open.any(|b| !refused.contains(&b.inner));
+                if kept {
+                    self.kept.push(at);
+                }
+                kept
             }
         }
-        false
     }
 
     fn angle(&mut self) -> bool {
@@ -907,12 +931,21 @@ impl<'a> Scanner<'_, '_, 'a> {
         if self.no_label_from.is_some_and(|n| n <= at) {
             return Label::End;
         }
-        let l = atoms::label(self.t, at, self.comments_on());
+        let mut l = if self.cut_label.contains(&at) {
+            Label::Unclosed(self.cut_label.end)
+        } else {
+            atoms::label(self.t, at, self.comments_on())
+        };
+        if let Label::Unclosed(comment) = l {
+            self.cut_label = at..comment;
+            if self.in_image_alt(at, true) {
+                l = atoms::label(self.t, at, false);
+            } else {
+                self.cut_labels.push(at);
+            }
+        }
         if matches!(l, Label::End) {
             self.no_label_from = Some(at);
-        }
-        if matches!(l, Label::Unclosed) {
-            self.cut_labels.push(at);
         }
         l
     }
@@ -951,6 +984,7 @@ impl<'a> Scanner<'_, '_, 'a> {
         }
         // A settled note keeps the depth entry it took when it was pushed.
         if open >= self.env.depth_cap && kind != BKind::TextNote {
+            self.capped = true;
             self.pass_notes.capped_image |= matches!(kind, BKind::Image { .. })
                 && self
                     .brackets
@@ -965,6 +999,9 @@ impl<'a> Scanner<'_, '_, 'a> {
             return true;
         }
         let tok = self.push(v0, v1, K::Pending);
+        if matches!(kind, BKind::Image { .. }) {
+            self.image_openers.push(v1);
+        }
         let demotes = kind == BKind::Footnote && self.notes.demotes(v0);
         if kind == BKind::Footnote {
             self.pass_notes.read.insert(v0, None);
@@ -1234,7 +1271,7 @@ impl<'a> Scanner<'_, '_, 'a> {
     /// An image is one leaf; its alt is the source of the bracket content.
     fn image(&mut self, top: &Bracket, bang: usize, i: usize, end: usize, target: Target) {
         self.flush();
-        self.formed_now.push(top.inner);
+        self.formed_now.push(top.inner..i);
         let alt = self.t.get(top.inner..i).unwrap_or("");
         if alt.contains("%%") {
             self.pct_images.push(top.inner..i);
