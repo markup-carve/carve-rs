@@ -120,6 +120,7 @@ fn c2_w_162_fix_escapes_a_plus_only_behind_an_item_marker() {
             "> a\n+\n::: note\n- +\nb\n:::\n",
             ">\n> ::: note\n> - \\+\n> b\n> :::\n",
         ),
+        ("> - +\n[ ] x\n", "> - [ ] x\n"),
         ("> - +\n[ ] +\nb\n", "> - [ ] \\+\n>   b\n"),
         ("> - +\n[ ] - +\nb\n", "> - [ ] - \\+\n>   b\n"),
     ] {
@@ -127,6 +128,24 @@ fn c2_w_162_fix_escapes_a_plus_only_behind_an_item_marker() {
         let texts: Vec<&str> = fixes.iter().map(|(_, _, text)| text.as_str()).collect();
         assert_eq!(texts, [expected], "{source}");
     }
+}
+
+/// C2-B-046, C2-B-245: a marker-line plus reads as the merged line, so a box that starts
+/// the target's first line stands behind the marker, before a shortcut (C2-I-125).
+#[test]
+fn c2_b_245_a_task_box_below_a_marker_line_plus() {
+    for (source, merged) in [
+        ("- +\n[ ] x\n", "- [ ] x\n"),
+        ("> - +\n[ ] x\n", "> - [ ] x\n"),
+        ("1. +\n[x] x\ny\n", "1. [x] x\n   y\n"),
+        ("- +\n[x] x\n\n[x]: /u\n", "- [x] x\n\n[x]: /u\n"),
+        ("- [ ] +\n[x] x\n", "- [ ] [x] x\n"),
+        ("-  +\n[ ] x\n", "-  [ ] x\n"),
+    ] {
+        assert_eq!(tree(source), tree(merged), "{source}");
+    }
+    let html = carve::api::render("- +\n[ ] x\n", &carve::api::RenderOptions::default());
+    assert!(html.is_ok_and(|html| html.contains("type=\"checkbox\"")));
 }
 
 /// C2-B-251, C2-B-253: reading a region behind the host prefix gives the tree of
@@ -150,9 +169,18 @@ fn c2_b_253_generated_variants_read_as_their_plus_free_form() {
         "- [ ] +\n",
         "> - +\n",
         "- - +\n",
+        "-  +\n",
+        "-{.x} +\n",
+        "A.  +\n",
     ];
     let targets = [
         "text",
+        "[ ] text",
+        "[x] - d\nlazy",
+        "[/] ```\n[ ] x\n```",
+        "[ ]",
+        "[?] ",
+        "[a] text",
         "```\nx\n```",
         "> q",
         "- d",

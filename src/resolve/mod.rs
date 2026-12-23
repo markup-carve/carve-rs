@@ -7,6 +7,7 @@
 
 pub mod files;
 pub(crate) mod fragment;
+mod hrefs;
 pub(crate) mod inactive;
 pub mod order;
 pub mod plain;
@@ -30,6 +31,12 @@ use unicode_normalization::UnicodeNormalization as _;
 /// C2-B-190, C2-I-118: the separate caps can occur on one path, and node
 /// slots can add levels that neither cap counts.
 pub const WALK_CAP: usize = 2 * (crate::tables::BLOCK_DEPTH + crate::tables::INLINE_DEPTH);
+
+/// The cap of a walk over a view with expanded snippets: the innermost copy stands below
+/// the levels of every definition around it (C2-N-093), each in a wrapping span, and
+/// one node takes up to four levels of tree JSON.
+pub const VIEW_WALK_CAP: usize = 4
+    * (WALK_CAP + crate::tables::SNIPPET_DEPTH * (crate::tables::INLINE_DEPTH + 1));
 
 /// An authored id that stood earlier in the tree, and where it stands again.
 /// The last part is the address of its `pos`, for the file it stands in.
@@ -566,6 +573,7 @@ struct Index<'a, 'f> {
     heading_ids: Vec<&'a str>,
     heading_by_text: HashMap<String, usize>,
     targets: HashMap<String, &'a str>,
+    hrefs: hrefs::Hrefs<'a>,
     /// The facts of the whole tree of a diff fragment, read in place of the tables above.
     facts: Option<std::rc::Rc<fragment::Facts>>,
 }
@@ -601,6 +609,7 @@ impl<'a> Index<'a, '_> {
             heading_ids,
             heading_by_text,
             targets,
+            hrefs: hrefs::Hrefs::default(),
             facts,
         }
     }
@@ -616,7 +625,7 @@ impl<'a> Index<'a, '_> {
                 } else if !matches!(l.ref_form, Some(crate::ast::LinkRefForm::Shortcut))
                     && let Some(id) = self.heading_target(key, arena)
                 {
-                    res.insert(a, Res::Href(arena.str(&format!("#{id}"))));
+                    res.insert(a, Res::Href(self.hrefs.of(id, arena)));
                 }
             }
             Node::Image(i) if i.namespace == Some("link") => {
@@ -633,7 +642,7 @@ impl<'a> Index<'a, '_> {
                     .and_then(|facts| facts.target(&key))
                     .or_else(|| self.targets.get(&key).copied());
                 if let Some(id) = id {
-                    res.insert(a, Res::Href(arena.str(&format!("#{id}"))));
+                    res.insert(a, Res::Href(self.hrefs.of(id, arena)));
                 }
             }
             Node::Abbreviation(x) => {
@@ -659,7 +668,7 @@ impl<'a> Index<'a, '_> {
         }
     }
 
-    fn heading_target(&self, key: &str, arena: &'a Arena) -> Option<&'a str> {
+    fn heading_target(&self, key: &str, arena: &'a Arena) -> Option<&str> {
         // The key is parsed as inline content only to look it up, so without a heading nothing is read.
         let any = !self.heading_by_text.is_empty()
             || self.facts.as_ref().is_some_and(|f| f.has_headings());
@@ -679,7 +688,7 @@ impl<'a> Index<'a, '_> {
             .as_ref()
             .and_then(|f| f.heading(plain_key.as_ref()))
         {
-            return Some(arena.str(id));
+            return Some(id);
         }
         self.heading_by_text
             .get(plain_key.as_ref())

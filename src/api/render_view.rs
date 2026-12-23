@@ -1,5 +1,6 @@
 //! C2-T-054: the transient resolved view before document transforms and HTML.
 
+use super::deep_view::{defines_snippet, on_deep_stack};
 use super::{Carve, Error, Input, RenderOptions, Tree};
 use crate::ast::{self, Node};
 use crate::hash::AddrMap;
@@ -80,12 +81,46 @@ impl RenderView {
     /// Takes the typed document and origins out of the transient view.
     #[must_use]
     pub fn into_parts(
-        self,
+        mut self,
     ) -> (
         ast::owned::Document,
         BTreeMap<RenderNodeIndex, RenderOrigin>,
     ) {
-        (self.document, self.origins)
+        (
+            std::mem::take(&mut self.document),
+            std::mem::take(&mut self.origins),
+        )
+    }
+}
+
+/// Nested snippet copies (C2-N-093) can be too deep for a drop that recurses once per
+/// level on the stack of the caller.
+impl Drop for RenderView {
+    fn drop(&mut self) {
+        let mut pending = vec![std::mem::take(&mut self.document.children)];
+        while let Some(mut nodes) = pending.pop() {
+            for node in &mut nodes {
+                take_lists(node, &mut pending);
+            }
+        }
+    }
+}
+
+/// Moves the node lists of `node` to `out`.
+fn take_lists(node: &mut ast::owned::Node, out: &mut Vec<ast::owned::Children>) {
+    use ast::owned::{Node, SlotMut};
+    node.for_each_slot_mut(&mut |slot| match slot {
+        SlotMut::List(nodes) if !nodes.is_empty() => out.push(std::mem::take(nodes)),
+        SlotMut::One(node) => take_lists(node, out),
+        _ => {}
+    });
+    let slots = match node {
+        Node::BlockExtension(ext) => ext.slots.as_mut(),
+        Node::InlineExtension(ext) => ext.slots.as_mut(),
+        _ => None,
+    };
+    for slot in slots.into_iter().flat_map(|slots| slots.iter_mut()) {
+        out.push(std::mem::take(&mut slot.nodes));
     }
 }
 
@@ -146,7 +181,7 @@ impl Carve {
         super::check_length(input.len(), opts)?;
         let source_len = input.len();
         let tree = self.parse_tree_claiming(input, opts)?;
-        self.render_view_tree_inner(&tree, opts, source_len)
+        self.render_view_deep(&tree, opts, source_len)
     }
 
     /// Returns the render view of a validated supplied tree, without changing it.
@@ -157,7 +192,20 @@ impl Carve {
     pub fn render_view_tree(&self, tree: &Tree, opts: &RenderOptions) -> Result<RenderView, Error> {
         super::options::validate_render_options(opts)?;
         let source_len = usize::try_from(tree.document().src_byte_length.unwrap_or(0)).unwrap_or(0);
-        self.render_view_tree_inner(tree, opts, source_len)
+        self.render_view_deep(tree, opts, source_len)
+    }
+
+    fn render_view_deep(
+        &self,
+        tree: &Tree,
+        opts: &RenderOptions,
+        source_len: usize,
+    ) -> Result<RenderView, Error> {
+        if defines_snippet(&tree.document().children) {
+            on_deep_stack(|| self.render_view_tree_inner(tree, opts, source_len))
+        } else {
+            self.render_view_tree_inner(tree, opts, source_len)
+        }
     }
 
     fn render_view_tree_inner(

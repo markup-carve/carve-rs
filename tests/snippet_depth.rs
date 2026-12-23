@@ -190,3 +190,52 @@ fn a_deep_transformed_render_keeps_the_limits_of_its_caller() {
     let reply = api::json::call(&request.to_string());
     assert!(reply.contains("snippet-depth"), "{reply}");
 }
+
+/// Runs `run` on the stack a thread gets by default.
+fn on_default_stack<T: Send>(run: impl FnOnce() -> T + Send) -> std::thread::Result<T> {
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn_scoped(scope, run)
+            .map_err(|e| Box::new(e) as Box<dyn std::any::Any + Send>)?
+            .join()
+    })
+}
+
+/// C2-A-223: the view of CC-8321 is handed out and dropped on the caller's stack.
+#[test]
+fn a_render_view_holds_every_admitted_layer() {
+    // A debug build needs most of the stack to parse 150 levels alone.
+    let depth = if cfg!(debug_assertions) { 25 } else { 150 };
+    let source = chain(16, depth, "X") + "\nSee {{ $s0 }}\n";
+    let origins = on_default_stack(|| {
+        let view = api::render_view(&source, &RenderOptions::default())?;
+        Ok::<_, api::Error>(view.origins().len())
+    });
+    assert!(matches!(origins, Ok(Ok(16))), "{origins:?}");
+    let request = serde_json::json!({"call": "renderView", "source": source}).to_string();
+    let reply = on_default_stack(|| api::json::call(&request)).unwrap_or_default();
+    assert!(reply.starts_with("{\"ok\":"));
+    // The definitions stay in the view next to their copies.
+    assert_eq!(reply.matches("\"type\":\"span\"").count(), 2 * 16 * depth);
+}
+
+#[test]
+fn the_glossary_and_the_index_reach_every_admitted_layer() -> Result<(), api::Error> {
+    use carve::api::extensions;
+    let mut carve = api::Carve::new();
+    carve.register(extensions::glossary(extensions::GlossaryOptions::default()))?;
+    carve.register(extensions::index(extensions::IndexOptions::default()))?;
+    let tail = "\nSee {{ $s0 }}\n\n::: glossary\n:: HTTP\n: Protocol\n:::\n\n::: index\n:::\n";
+    for (length, depth) in [(1, 150), (2, 150), (8, 150), (16, 195)] {
+        let source = chain(length, depth, ":term[HTTP] :index[Web]") + tail;
+        let html = carve.render(&source, &RenderOptions::default())?;
+        assert!(
+            html.contains("<a href=\"#gloss-HTTP\" class=\"term\">HTTP</a>"),
+            "{length} definitions"
+        );
+        // The definition's own use is the first entry of the index.
+        assert!(html.contains("id=\"idx-web-2\""), "{length} definitions");
+    }
+    Ok(())
+}
