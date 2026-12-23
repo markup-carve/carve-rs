@@ -188,7 +188,9 @@ fn repair_with_candidates<'t>(
     w.note_candidates = false;
     w.deferred_kind_rescue = None;
     w.late_rescue = None;
-    if w.sp.losses.len() - reported >= losses.len() {
+    let retried = w.sp.losses.get(reported..).unwrap_or_default();
+    // A refused parse checked nothing (C2-W-133).
+    if retried.len() >= losses.len() || retried.iter().any(|loss| loss.code == "writer-refused") {
         settled.restore(w, reported, group);
         w.sp.losses.extend(losses);
         return;

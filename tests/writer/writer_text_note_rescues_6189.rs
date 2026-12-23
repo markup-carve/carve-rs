@@ -112,3 +112,27 @@ fn a_parsed_tree_behind_a_text_note_is_written_back_unchanged() {
         assert!(written.diagnostics.is_empty(), "{source:?}");
     }
 }
+
+/// The rows lose a link here, so the candidate steps repair the group once more.
+#[test]
+fn a_link_the_repair_rows_lose_beside_a_text_note_is_kept() {
+    for (source, expected) in [
+        (
+            "^[a\\] [^][] ^[x [^](u) [^a[b]]\n",
+            "^[a\\] [^][] ^[x [\\^](u) [^a[b]\\]\n",
+        ),
+        (
+            "{^[a]\\[^[\\] [\\^a](u) [^][]\n",
+            "\\{^[a\\]\\[^[] [^a](u) [^][]\n",
+        ),
+    ] {
+        let tree = Carve::new()
+            .parse(source, &ParseOptions::default())
+            .expect("a parse");
+        let written = Carve::new()
+            .write_with_diagnostics(&tree, &WriteOptions::default())
+            .expect("a write");
+        assert_eq!(written.source, expected);
+        assert!(written.diagnostics.is_empty(), "{source:?}");
+    }
+}

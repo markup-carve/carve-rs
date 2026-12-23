@@ -151,7 +151,9 @@ fn scan_text_note_closers<'t>(
             scan.nested(k);
         } else if pair(k) && scan.keep(found) {
             // Beside such a pair a link that spells a footnote key counts too, but its caret takes a backslash.
-            if !grammar::content_label(k) && bare_authored_caret(w, k) && holds_caret_pair(k, false)
+            if !grammar::content_label(k)
+                && bare_authored_caret(w, k)
+                && (w.note_candidates || holds_caret_pair(k, false))
             {
                 links.push(k);
             }

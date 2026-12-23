@@ -271,7 +271,7 @@ impl<'t> StageB<'_, 't, '_> {
         let original = SavedGroup::new(self.w, self.group);
         let original_losses = self.w.sp.losses.len();
         move_case_eight_openers(self.w, &mut bare, case_eight);
-        if case_eight {
+        if case_eight && !self.w.note_candidates {
             notes::keep_label_carets(self.group, &mut bare);
         }
         let choices = self.prepare(&mut bare, case_eight);
