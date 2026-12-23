@@ -52,6 +52,23 @@ fn call_read(request: &str, includes: Option<Includes>) -> String {
     de.disable_recursion_limit();
     let parsed =
         <Value as serde::Deserialize>::deserialize(&mut de).and_then(|v| de.end().map(|()| v));
+    let view = parsed
+        .as_ref()
+        .is_ok_and(|req| req.get("call").and_then(Value::as_str) == Some("renderView"));
+    let respond = || respond(request, parsed, includes);
+    if view {
+        // The view is also written and dropped once per level.
+        super::deep_view::on_deep_stack(|| Ok(respond())).unwrap_or_else(|e| failed(&e))
+    } else {
+        respond()
+    }
+}
+
+fn failed(e: &Error) -> String {
+    json!({ "error": error_reply::encode(e) }).to_string()
+}
+
+fn respond(request: &str, parsed: serde_json::Result<Value>, includes: Option<Includes>) -> String {
     let response = match (lost_tree_number(request, parsed.as_ref().ok()), parsed) {
         (Some(lost), _) => Err(lost),
         (None, Ok(req)) => match limits(&req) {
@@ -65,7 +82,7 @@ fn call_read(request: &str, includes: Option<Includes>) -> String {
     match response {
         Ok(Reply::Value(result)) => crate::tree_number::to_string(&json!({ "ok": result })),
         Ok(Reply::Tree(fields, tree)) => with_tree(fields, &tree),
-        Err(e) => json!({ "error": error_reply::encode(&e) }).to_string(),
+        Err(e) => failed(&e),
     }
 }
 

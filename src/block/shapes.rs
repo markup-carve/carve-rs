@@ -166,6 +166,22 @@ pub fn list_marker(c: &Cursor<'_>) -> Option<ListMarker> {
     Some(m)
 }
 
+/// The bytes of a task box and the space behind it (C2-B-046).
+pub const TASK_BOX: usize = 4;
+
+/// The state of the task box that starts `line`, read directly behind the item marker
+/// `marker`, which may end in a box of its own.
+#[must_use]
+pub fn merged_task(marker: &str, line: &str) -> Option<char> {
+    if !line.starts_with('[') {
+        return None;
+    }
+    let merged = format!("{marker}{line}");
+    let read = list_marker(&Cursor::new(&merged, 0))?;
+    read.task
+        .filter(|_| read.content == marker.len() + TASK_BOX)
+}
+
 /// C2-B-046: `[`, one of nine characters, `]`, one space, content.
 fn task_box(k: &Cursor<'_>, m: &mut ListMarker) {
     let mut t = *k;
@@ -182,7 +198,7 @@ fn task_box(k: &Cursor<'_>, m: &mut ListMarker) {
     {
         return;
     }
-    t.bump_n(4);
+    t.bump_n(TASK_BOX);
     if t.is_blank() {
         return;
     }

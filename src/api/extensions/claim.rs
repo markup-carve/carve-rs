@@ -71,7 +71,7 @@ fn file_in(
     if std::ptr::eq(node, target) {
         return Some(file);
     }
-    if depth > crate::resolve::WALK_CAP {
+    if depth > crate::resolve::VIEW_WALK_CAP {
         return None;
     }
     let inner = match node {

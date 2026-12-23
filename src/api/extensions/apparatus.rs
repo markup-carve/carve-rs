@@ -30,7 +30,7 @@ pub(super) fn written(nodes: &[Value]) -> String {
 /// alone, including a newly replaced node. Fallback and metadata are inert.
 pub(super) fn walk(view: &mut Value, visit: &mut impl FnMut(&mut Value) -> bool) {
     fn descend(node: &mut Value, visit: &mut impl FnMut(&mut Value) -> bool, depth: usize) {
-        if depth > crate::resolve::WALK_CAP {
+        if depth > crate::resolve::VIEW_WALK_CAP {
             return;
         }
         match node {

@@ -1,5 +1,6 @@
 //! C2-T-054: the transient resolved view before document transforms and HTML.
 
+use super::deep_view::{defines_snippet, drop_deep, on_deep_stack};
 use super::{Carve, Error, Input, RenderOptions, Tree};
 use crate::ast::{self, Node};
 use crate::hash::AddrMap;
@@ -56,6 +57,8 @@ pub struct RenderView {
     document: ast::owned::Document,
     /// Origins keyed by the node's structural index, independent of JSON paths.
     origins: BTreeMap<RenderNodeIndex, RenderOrigin>,
+    /// Whether the document defines a snippet, so that its nodes can nest deeper than a parse.
+    copies: bool,
 }
 
 impl RenderView {
@@ -80,12 +83,25 @@ impl RenderView {
     /// Takes the typed document and origins out of the transient view.
     #[must_use]
     pub fn into_parts(
-        self,
+        mut self,
     ) -> (
         ast::owned::Document,
         BTreeMap<RenderNodeIndex, RenderOrigin>,
     ) {
-        (self.document, self.origins)
+        (
+            std::mem::take(&mut self.document),
+            std::mem::take(&mut self.origins),
+        )
+    }
+}
+
+/// Nested snippet copies (C2-N-093), in children or in metadata, can be too deep to drop
+/// on the stack of the caller.
+impl Drop for RenderView {
+    fn drop(&mut self) {
+        if self.copies {
+            drop_deep(std::mem::take(&mut self.document));
+        }
     }
 }
 
@@ -146,7 +162,7 @@ impl Carve {
         super::check_length(input.len(), opts)?;
         let source_len = input.len();
         let tree = self.parse_tree_claiming(input, opts)?;
-        self.render_view_tree_inner(&tree, opts, source_len)
+        self.render_view_deep(&tree, opts, source_len)
     }
 
     /// Returns the render view of a validated supplied tree, without changing it.
@@ -157,7 +173,20 @@ impl Carve {
     pub fn render_view_tree(&self, tree: &Tree, opts: &RenderOptions) -> Result<RenderView, Error> {
         super::options::validate_render_options(opts)?;
         let source_len = usize::try_from(tree.document().src_byte_length.unwrap_or(0)).unwrap_or(0);
-        self.render_view_tree_inner(tree, opts, source_len)
+        self.render_view_deep(tree, opts, source_len)
+    }
+
+    fn render_view_deep(
+        &self,
+        tree: &Tree,
+        opts: &RenderOptions,
+        source_len: usize,
+    ) -> Result<RenderView, Error> {
+        if defines_snippet(&tree.document().children) {
+            on_deep_stack(|| self.render_view_tree_inner(tree, opts, source_len))
+        } else {
+            self.render_view_tree_inner(tree, opts, source_len)
+        }
     }
 
     fn render_view_tree_inner(
@@ -209,7 +238,11 @@ impl Carve {
                     }
                     Ok::<(), Error>(())
                 })?;
-                Ok(RenderView { document, origins })
+                Ok(RenderView {
+                    document,
+                    origins,
+                    copies: defines_snippet(&tree.document().children),
+                })
             },
         )
     }
