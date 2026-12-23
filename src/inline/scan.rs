@@ -116,6 +116,8 @@ struct Scanner<'r, 'e, 'a> {
     last_slash: Option<usize>,
     /// No unescaped `]` follows this offset.
     no_label_from: Option<usize>,
+    /// What the last failed search for a link destination left open.
+    unclosed_parens: Vec<usize>,
     /// The last label a `%%` cut: from its start to the `%%` no `]` ends one.
     cut_label: Range<usize>,
     attr_blocks: crate::attr::BlockMemo,
@@ -129,6 +131,9 @@ struct Scanner<'r, 'e, 'a> {
     caption_done: bool,
     images: &'r AltImages,
     alts: AltRead,
+    /// The open images that keep a `%%`, and those that keep one in a label.
+    keeping: usize,
+    keeping_labels: usize,
     notes: &'r Notes,
     /// Caret pairs read so far that opened.
     carets: usize,
@@ -192,6 +197,7 @@ pub(super) fn scan_pass<'a>(
         last_star: None,
         last_slash: None,
         no_label_from: None,
+        unclosed_parens: Vec::new(),
         cut_label: 0..0,
         attr_blocks: crate::attr::BlockMemo::default(),
         comments,
@@ -201,6 +207,8 @@ pub(super) fn scan_pass<'a>(
         caption_done: env.kind != ContentKind::Caption,
         images,
         alts: AltRead::default(),
+        keeping: 0,
+        keeping_labels: 0,
         notes,
         carets: 0,
         demoting_open: 0,
@@ -696,17 +704,11 @@ impl<'a> Scanner<'_, '_, 'a> {
 
     /// C2-I-024, C2-I-074: whether an open image keeps the `%%` at `at` as alt source.
     fn in_image_alt(&mut self, at: usize) -> bool {
-        let kept = self.open_images().any(|start| self.images.keeps(start));
+        let kept = self.keeping > 0;
         if kept {
             self.alts.kept.push(Kept { at, in_label: false });
         }
         kept
-    }
-
-    /// The open images, each by the start of its alt text.
-    fn open_images(&self) -> impl Iterator<Item = usize> {
-        let images = self.brackets.iter().rev();
-        images.filter(|b| matches!(b.kind, BKind::Image { .. })).map(|b| b.inner)
     }
 
     fn angle(&mut self) -> bool {
@@ -905,7 +907,7 @@ impl<'a> Scanner<'_, '_, 'a> {
         };
         if let Label::Unclosed(comment) = l {
             self.cut_label = at..comment;
-            if self.open_images().any(|start| self.images.keeps_in_label(start)) {
+            if self.keeping_labels > 0 {
                 l = atoms::label(self.t, at, false);
                 if matches!(l, Label::Ok(..)) {
                     self.alts.kept.push(Kept { at: comment, in_label: true });
@@ -968,6 +970,8 @@ impl<'a> Scanner<'_, '_, 'a> {
         let tok = self.push(v0, v1, K::Pending);
         if matches!(kind, BKind::Image { .. }) {
             self.alts.openers.push(v1);
+            self.keeping += usize::from(self.images.keeps(v1));
+            self.keeping_labels += usize::from(self.images.keeps_in_label(v1));
         }
         let demotes = kind == BKind::Footnote && self.notes.demotes(v0);
         if kind == BKind::Footnote {
@@ -1007,6 +1011,10 @@ impl<'a> Scanner<'_, '_, 'a> {
         let i = self.i;
         if self.own.on {
             self.own.close();
+        }
+        if matches!(top.kind, BKind::Image { .. }) {
+            self.keeping -= usize::from(self.images.keeps(top.inner));
+            self.keeping_labels -= usize::from(self.images.keeps_in_label(top.inner));
         }
         self.demoting_open -= usize::from(top.demotes);
         self.probes_open -= usize::from(top.probes.is_some());
@@ -1109,8 +1117,7 @@ impl<'a> Scanner<'_, '_, 'a> {
     /// C2-I-006: what is glued to the closing bracket decides the construct.
     fn close_pair(&mut self, top: &Bracket, i: usize) {
         match self.at(i + 1) {
-            Some(b'(') => match atoms::link_tail(self.t, i + 1, self.env.kind == ContentKind::Cell)
-            {
+            Some(b'(') => match self.link_tail(i + 1) {
                 Some(tail) => {
                     let target = Target::Direct {
                         href: tail.dest,
@@ -1128,6 +1135,11 @@ impl<'a> Scanner<'_, '_, 'a> {
                 }
             }
         }
+    }
+
+    fn link_tail(&mut self, i: usize) -> Option<atoms::Tail> {
+        let cell = self.env.kind == ContentKind::Cell;
+        atoms::link_tail(self.t, i, cell, &mut self.unclosed_parens)
     }
 
     fn reference(&mut self, top: &Bracket, i: usize) {

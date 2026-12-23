@@ -9,7 +9,7 @@ use crate::Arena;
 
 /// The passes of one content that build nodes in the arena of the document. Each later one is a
 /// draft in an arena of its own, so discarded reads do not pile up in the document.
-const BUILT_PASSES: usize = 2;
+const BUILT_PASSES: usize = 3;
 
 /// Runs the scan over one content. A `%%` inside an open image is alt source
 /// only when that image forms, so a scan that met one runs again (C2-I-024,

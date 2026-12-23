@@ -1685,7 +1685,7 @@ fn paragraph_role(src: &Source, pieces: &[Piece]) -> Option<Role> {
         return None;
     }
     let line = src.slice(first.start, first.end);
-    if open::block_image_line(line) {
+    if open::block_image_line(src, first.start, first.end) {
         return Some(Role::Image);
     }
     if open::display_math_line(line) {

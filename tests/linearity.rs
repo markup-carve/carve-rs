@@ -221,7 +221,13 @@ fn c2_i_074_reads_for_the_images_stay_linear() {
 /// carve#8560: the check for an image line scans a line with markup in the alt text once.
 #[test]
 fn c2_b_197_image_lines_stay_linear() {
-    for part in [":a[", "[^", "{k=\"]\"}", "` ", "{%", "^["] {
+    for part in [":a[", "[^", "{k=\"]\"}", "` ", "{%", "^[", "[x]("] {
         check(part, &|k| format!("![{}](u)", part.repeat(4000 * k)));
     }
+}
+
+/// C2-I-066: a failed search for a destination left each parenthesis in it to a search of its own.
+#[test]
+fn c2_i_066_unclosed_destinations_stay_linear() {
+    check("[x](", &|k| "[x](".repeat(4000 * k));
 }

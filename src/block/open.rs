@@ -7,6 +7,7 @@ use super::table::{self, Pieces, Row};
 use super::{Closed, Container, Kind, Leaf, OpenLeaf, Parser, Pending, Walk};
 use crate::attr::AttrBlock;
 use crate::inline::{Join, Piece};
+use crate::source::Source;
 use crate::tables::{BLOCK_DEPTH, LIST_END_BLANK_LINES};
 
 /// The lists, description lists and marker owners a line can reach:
@@ -1119,21 +1120,22 @@ fn div_diagnostic(
 
 /// C2-B-197: one image form, glued attribute blocks, trailing spaces.
 #[must_use]
-pub fn block_image_line(line: &str) -> bool {
+pub fn block_image_line(src: &Source<'_>, start: usize, end: usize) -> bool {
+    let line = src.slice(start, end);
     if !line.starts_with("![") {
         return false;
     }
     let after = match plain_alt_end(line) {
         Some(close) => plain_image_tail(line, close),
         // C2-I-006, C2-I-074: only the inline scan knows which `]` closes such an image.
-        None => crate::inline::image_end(line).and_then(|end| line.get(end..)),
+        None => crate::inline::image_len(src, start, end).and_then(|len| line.get(len..)),
     };
     after.is_some_and(trailing_attrs)
 }
 
 /// The bytes that may start a construct with a `]` in it, or hide one.
 static ALT_FORM: crate::chars::ByteSet =
-    crate::chars::ByteSet::new(b"\\`!{%<:[^]", b"", None);
+    crate::chars::ByteSet::new(b"\\`{<[]", b"", None);
 
 /// The `]` that closes the image bracket when nothing before it can hold or hide another one.
 fn plain_alt_end(line: &str) -> Option<usize> {

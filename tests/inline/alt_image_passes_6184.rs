@@ -54,3 +54,24 @@ fn a_note_and_a_refused_opener_stay_text_past_the_draft_passes() {
         )
     );
 }
+
+#[test]
+fn more_comments_than_exact_reads_change_no_image_behind_them() {
+    let comments = "x ![ %% ^[ see [d]\n".repeat(40);
+    let shown = "x ![\n".repeat(40);
+    // Long enough that the free reads run out.
+    let filler = "word ".repeat(1000);
+    for (tail, tail_shown) in [
+        ("x ![a [^ %% ](u)", "x ![a [^"),
+        (
+            "x ![ %% hidden {%\ny ![ %% ](u) end %}",
+            "x ![\ny <img src=\"u\" alt=\" %% \"> end %}",
+        ),
+        ("x ![a [^ %% b] c](u)", &format!("x {IMAGE}")),
+    ] {
+        assert_eq!(
+            html(&format!("{filler}\n{comments}{tail}")),
+            format!("<p>{}\n{shown}{tail_shown}</p>", filler.trim_end())
+        );
+    }
+}

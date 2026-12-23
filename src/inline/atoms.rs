@@ -258,12 +258,20 @@ pub struct Tail {
     pub end: usize,
 }
 
-/// Reads a link tail at `i`, which holds `(`. `cell` reads `\|` as `|` (C2-B-224).
+/// Reads a link tail at `i`, which holds `(`. `cell` reads `\|` as `|` (C2-B-224). `unclosed` holds
+/// the parentheses the last failed search left open: from each of them it fails again.
 #[must_use]
-pub fn link_tail(t: &str, i: usize, cell: bool) -> Option<Tail> {
+pub fn link_tail(t: &str, i: usize, cell: bool, unclosed: &mut Vec<usize>) -> Option<Tail> {
+    if unclosed.binary_search(&i).is_ok() {
+        return None;
+    }
     let b = t.as_bytes();
     let mut dest = String::new();
-    let (j, closed) = link_destination(t, i, cell, &mut dest)?;
+    let mut open = Vec::new();
+    let Some((j, closed)) = link_destination(t, i, cell, &mut dest, &mut open) else {
+        *unclosed = open;
+        return None;
+    };
     if closed {
         return Some(Tail {
             dest,
@@ -286,19 +294,21 @@ pub fn link_tail(t: &str, i: usize, cell: bool) -> Option<Tail> {
     })
 }
 
+/// The destination of the tail at `i`; `open`, empty at first, gets the parentheses left open.
 pub(super) fn link_destination(
     t: &str,
     i: usize,
     cell: bool,
     dest: &mut String,
+    open: &mut Vec<usize>,
 ) -> Option<(usize, bool)> {
     let b = t.as_bytes();
-    let mut depth = 0usize;
+    open.push(i);
     let mut j = i + 1;
     loop {
         let c = t.get(j..)?.chars().next()?;
         match c {
-            ' ' | '\t' | '\n' if depth == 0 => break,
+            ' ' | '\t' | '\n' if open.len() == 1 => break,
             ' ' | '\t' | '\n' => return None,
             '\\' => {
                 let n = b.get(j + 1).copied();
@@ -310,14 +320,14 @@ pub(super) fn link_destination(
                 dest.push('\\');
             }
             '(' => {
-                depth += 1;
+                open.push(j);
                 dest.push('(');
             }
-            ')' if depth == 0 => {
+            ')' if open.len() == 1 => {
                 return Some((j, true));
             }
             ')' => {
-                depth -= 1;
+                open.pop();
                 dest.push(')');
             }
             c => dest.push(c),

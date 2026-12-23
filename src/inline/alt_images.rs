@@ -10,7 +10,10 @@ use std::ops::Range;
 /// `EXACT_READS` times its length, so the cost stays linear in a document of many contents.
 const FREE_BYTES: usize = 1 << 14;
 const EXACT_READS: usize = 8;
-/// Past the exact reads; every `%%` is a comment after them, which ends the reads.
+/// Past the exact reads, each of these refuses every opener that formed no image, also one that a
+/// comment before it may have changed.
+const BROAD_READS: usize = 8;
+/// Past the broad reads; every `%%` is a comment after them, which ends the reads.
 const LATER_READS: usize = 8;
 
 /// What one pass read of the images. An image is known by the start of its alt text.
@@ -29,10 +32,10 @@ pub(super) struct Kept {
     pub(super) in_label: bool,
 }
 
-/// Past the exact reads a `%%` cuts every label but those in the settled images, so that no other
+/// Past the broad reads a `%%` cuts every label but those in the settled images, so that no other
 /// label hides an opener.
 struct Later {
-    /// Images that formed in the last exact read and in each read since.
+    /// Images that formed in the last broad read and in each read since.
     settled: HashSet<usize>,
     /// The only other openers that may still form an image; `None` in the first later read.
     allowed: Option<HashSet<usize>>,
@@ -81,21 +84,22 @@ impl AltImages {
             return false;
         };
         let formed: HashSet<usize> = starts(read).collect();
+        let exact_reads = EXACT_READS.max(FREE_BYTES / text.len().max(1));
         if self.later.is_none() {
+            let right = if self.reads < exact_reads { right } else { usize::MAX };
             let openers = read.openers.iter().copied();
             self.refused
                 .extend(openers.filter(|start| *start <= right && !formed.contains(start)));
         }
         self.reads += 1;
-        self.bound(&formed, text.len());
+        self.bound(&formed, exact_reads + BROAD_READS);
         true
     }
 
-    /// Ends the exact reads, and then all of them, when the content took too many.
-    fn bound(&mut self, formed: &HashSet<usize>, len: usize) {
-        let exact_reads = EXACT_READS.max(FREE_BYTES / len.max(1));
+    /// Ends the exact and the broad reads, and then all of them, when the content took too many.
+    fn bound(&mut self, formed: &HashSet<usize>, reads: usize) {
         match &mut self.later {
-            None if self.reads >= exact_reads => {
+            None if self.reads >= reads => {
                 self.later = Some(Later {
                     settled: formed.difference(&self.refused).copied().collect(),
                     allowed: None,
@@ -103,7 +107,7 @@ impl AltImages {
                 });
             }
             None => {}
-            Some(later) if self.reads > exact_reads + LATER_READS => {
+            Some(later) if self.reads > reads + LATER_READS => {
                 later.settled.clear();
                 later.allowed = Some(HashSet::new());
             }

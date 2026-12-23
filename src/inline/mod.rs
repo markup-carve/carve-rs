@@ -26,8 +26,8 @@ pub(crate) use atoms::sigil_name;
 
 /// End of a parsed direct-link tail for source-aware lint facts.
 pub(crate) fn direct_link_tail_end(text: &str, at: usize) -> Option<usize> {
-    atoms::link_tail(text, at, false)
-        .or_else(|| atoms::link_tail(text, at, true))
+    atoms::link_tail(text, at, false, &mut Vec::new())
+        .or_else(|| atoms::link_tail(text, at, true, &mut Vec::new()))
         .map(|tail| tail.end)
 }
 /// C2-W-138 uses the source spelling, including escapes consumed by C2-I-013.
@@ -36,7 +36,7 @@ pub(crate) fn destination_span(text: &str, value: &str) -> Option<std::ops::Rang
     let mut decoded = String::new();
     for cell in [false, true] {
         decoded.clear();
-        if let Some((end, _)) = atoms::link_destination(text, at + 1, cell, &mut decoded)
+        if let Some((end, _)) = atoms::link_destination(text, at + 1, cell, &mut decoded, &mut Vec::new())
             && decoded == value
         {
             return Some(at + 2..end);
@@ -142,15 +142,16 @@ pub(crate) fn line_comment_openers(source: &str) -> Vec<usize> {
     })
 }
 
-/// C2-I-066, C2-I-070: behind the image that `line` starts with, attributes not included.
-pub(crate) fn image_end(line: &str) -> Option<usize> {
+/// C2-I-066, C2-I-070: how long the image at the start of the line `start..end` is, attributes not
+/// included.
+pub(crate) fn image_len(src: &Source<'_>, start: usize, end: usize) -> Option<usize> {
     let piece = Piece {
-        start: 0,
-        end: line.len(),
+        start,
+        end,
         join: Join::Line,
     };
     let bufs = scan::Bufs::default();
-    with_scanned_tokens(&Source::new(line), &[piece], ContentKind::Paragraph, bufs, |scanned, _, _, _| {
+    with_scanned_tokens(src, &[piece], ContentKind::Paragraph, bufs, |scanned, _, _, _| {
         let first = scanned.toks.first()?;
         let token::K::Leaf { node: Node::Image(_), .. } = first.k else {
             return None;
