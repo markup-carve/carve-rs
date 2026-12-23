@@ -29,7 +29,7 @@ pub(super) fn respell<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i
         return asked;
     }
     // C2-W-125 rows apply to emphasis and strong too; their other form is left to the candidate steps.
-    if ordered {
+    if ordered && !candidates_beside_note(w, c, es, i) {
         if stage_b_table::repair(w, c, es, i) {
             return true;
         }
@@ -54,6 +54,21 @@ pub(super) fn respell<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, es: &[N<'t>], i
         return respelled;
     }
     respell_iterative(w, c, es, i)
+}
+
+/// Whether the candidate steps repair the node instead of the rows: beside a text `^[`, in the last pass of a group
+/// that every row lost.
+fn candidates_beside_note<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    i: usize,
+) -> bool {
+    if !c.inline_context.text_note_in_list {
+        return false;
+    }
+    w.rows_beside_note = true;
+    w.note_candidates && sign_runs::joined_run_end(w, c, es, i).is_none()
 }
 
 /// The legacy candidate path tries one repair of a missing node per round.

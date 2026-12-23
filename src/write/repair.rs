@@ -145,6 +145,23 @@ impl<'t> SavedGroup<'t> {
         }
     }
 
+    /// A group no round has written yet.
+    pub(super) fn unwritten(w: &Writer<'t>) -> Self {
+        Self {
+            lines: Vec::new(),
+            ids: None,
+            escapes: Vec::new(),
+            attempts: Vec::new(),
+            lost: Vec::new(),
+            lost_keys: Vec::new(),
+            forms: Vec::new(),
+            round_forms: Vec::new(),
+            glued: Vec::new(),
+            braced_anyway: Vec::new(),
+            blank_first: w.blank_first,
+        }
+    }
+
     pub(super) fn restore(self, w: &mut Writer<'t>, losses: usize, group: Arr<'_>) {
         // Stand-ins made during the rounds belong to the group too.
         let fresh = group_node_ids(w, group);

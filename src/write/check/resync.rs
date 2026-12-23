@@ -1,7 +1,9 @@
 //! Comment closer repairs and the resync of a comparison after a mismatch.
 
 use super::super::inline::without_lost_crs;
-use super::super::node::{N, id, is_break, newlines, s, same_type, source_newlines, span, text};
+use super::super::node::{
+    N, children, id, is_break, newlines, s, same_type, source_newlines, span, text,
+};
 use super::super::state::Writer;
 use super::{
     Check, Cursor, ParsedInlines, ParsedSpan, compare_written, escape_at, has_no_spelling,
@@ -351,8 +353,16 @@ pub(super) fn compare_inlines<'t>(
     };
     let written = kept.as_ref();
     let outer_parsed = c.inline_context.parsed;
+    let outer_text_note_in_list = c.inline_context.text_note_in_list;
     let outer_lines = std::mem::replace(&mut c.parsed_lines, ParsedSpan::of(as_));
     c.inline_context.parsed = ParsedInlines::of(as_, c.parsed_lines.as_deref());
+    c.inline_context.text_note_in_list = written.iter().any(|node| {
+        (kind(*node) == NodeKind::Text && text(*node).contains(grammar::INLINE_NOTE))
+            || (matches!(kind(*node), NodeKind::Link | NodeKind::Span)
+                && children(*node).first().is_some_and(|first| {
+                    kind(first) == NodeKind::Text && text(first).starts_with(ch::CARET)
+                }))
+    });
     if w.sp.lost.is_empty() || !written.iter().any(|&n| has_no_spelling(w, n)) {
         let before = super::literal::Before::of(c);
         compare_written(w, c, written, as_, owner);
@@ -360,6 +370,7 @@ pub(super) fn compare_inlines<'t>(
             super::literal::repair(w, c, written, as_, &before);
         }
         c.inline_context.parsed = outer_parsed;
+        c.inline_context.text_note_in_list = outer_text_note_in_list;
         c.parsed_lines = outer_lines;
         return;
     }
@@ -379,5 +390,6 @@ pub(super) fn compare_inlines<'t>(
         }
     }
     c.inline_context.parsed = outer_parsed;
+    c.inline_context.text_note_in_list = outer_text_note_in_list;
     c.parsed_lines = outer_lines;
 }

@@ -97,6 +97,8 @@ fn a_footnote_paragraph_keeps_its_authored_lines() {
 fn a_parsed_tree_behind_a_text_note_is_written_back_unchanged() {
     for source in [
         "^[\\][^][]\\^[\\]]{}\n",
+        "^[[^][]\\{^[note]\n",
+        "^[[\\^](u)[^][]\n",
         "^[\\{^[]{#id}`c`\n:n[a]--[]\n",
         "`c`\n@u{{.c}\\{^[]^[\n",
     ] {

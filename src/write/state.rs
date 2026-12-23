@@ -274,6 +274,10 @@ pub struct Writer<'t> {
     pub authored_counter_settled: bool,
     /// C2-W-088: the kind rescue of the last group, waiting for its authored-block fallback (carve#7879).
     pub(super) deferred_kind_rescue: Option<super::stage_b::DeferredKindRescue<'t>>,
+    /// Set where a repair row was applied beside a text `^[` of the group.
+    pub(super) rows_beside_note: bool,
+    /// C2-W-125: true in the last pass of a group whose rows lost a node beside a text `^[`.
+    pub(super) note_candidates: bool,
     /// The other rescues of that group, which wait too.
     pub(super) late_rescue: Option<super::stage_b::LateRescue<'t>>,
     /// Whether a candidate content of a collapsed reference reads back as that reference, by node and candidate:
@@ -428,6 +432,8 @@ impl<'t> Writer<'t> {
             authored_leaves: AuthoredLeaves::default(),
             authored_counter_settled: false,
             deferred_kind_rescue: None,
+            rows_beside_note: false,
+            note_candidates: false,
             late_rescue: None,
             collapsed_reads: AddrMap::default(),
             collapsed_candidates: HashMap::new(),

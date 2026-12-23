@@ -2,6 +2,7 @@
 //! (C2-W-089).
 
 use super::node::{N, children, has, id};
+use super::repair::SavedGroup;
 use super::state::{GroupCertificate, Writer};
 use super::{
     GroupReads, MAX_KEPT_READ_CHARS, Reads, blocks, memo, stage_b, state, take_authored_blocks,
@@ -116,6 +117,7 @@ pub(super) fn write_group_rounds<'t>(
     reads: GroupReads<'_>,
 ) -> usize {
     let nodes = children(doc);
+    w.rows_beside_note = false;
     let at = repair_group(w, doc, from, first, reads);
     let mut deferred = w.deferred_kind_rescue.take();
     let late = w.late_rescue.take();
@@ -161,7 +163,37 @@ pub(super) fn write_group_rounds<'t>(
     if w.sp.losses.len() > reported {
         stage_b::spell_joined_signs(w, (doc, group, first), reported, reads);
     }
+    if !refused {
+        repair_with_candidates(w, (doc, from, group), (first, reported), reads);
+    }
     at
+}
+
+/// C2-W-125: where the repair rows lose a node beside a text `^[`, the candidate steps repair the group from the start.
+/// Their spelling stays only where it loses less.
+fn repair_with_candidates<'t>(
+    w: &mut Writer<'t>,
+    (doc, from, group): (N<'t>, usize, Arr<'t>),
+    (first, reported): (bool, usize),
+    reads: GroupReads<'_>,
+) {
+    if !w.rows_beside_note || w.sp.losses.len() <= reported {
+        return;
+    }
+    let settled = SavedGroup::new(w, group);
+    let losses = w.sp.losses.split_off(reported);
+    SavedGroup::unwritten(w).restore(w, reported, group);
+    w.note_candidates = true;
+    repair_group(w, doc, from, first, reads);
+    w.note_candidates = false;
+    w.deferred_kind_rescue = None;
+    w.late_rescue = None;
+    if w.sp.losses.len() - reported >= losses.len() {
+        settled.restore(w, reported, group);
+        w.sp.losses.extend(losses);
+        return;
+    }
+    super::lint_marks::finish(w, group, first, reads, w.sp.losses.len() > reported);
 }
 
 /// C2-W-146: a rescue that reads back takes the losses of its group back and gets the pair rounds of any other form.
