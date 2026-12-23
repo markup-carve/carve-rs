@@ -216,6 +216,11 @@ fn c2_i_074_reads_for_the_images_stay_linear() {
     ] {
         check(line, &|k| format!("x ^[n] {}", line.repeat(150 * k)));
     }
+    let comments = "x ![ %% ^[ a [b]\n".repeat(12);
+    check("[ ](u)", &|k| {
+        let n = 1500 * k;
+        format!("{comments}{}{}", "[".repeat(n), "](u)".repeat(n))
+    });
 }
 
 /// carve#8560: the check for an image line scans a line with markup in the alt text once.

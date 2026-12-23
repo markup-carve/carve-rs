@@ -84,12 +84,14 @@ fn an_image_that_comments_hide_or_change_past_the_exact_reads_is_kept() {
         shown.ends_with("\ny <img src=\"u\" alt=\" %% \"> end %}</p>"),
         "{shown}"
     );
-    let changed = format!("x ![ %% {{% {}\n", "a".repeat(245)).repeat(8);
-    let shown = html(&format!("{changed}x ![ %% ^[ %}}\ny ![[^[] %% ](u)]"));
-    assert!(
-        shown.ends_with("\ny <img src=\"u\" alt=\"[^[] %% \">]</p>"),
-        "{shown}"
-    );
+    for count in [8, 12, 40] {
+        let changed = format!("x ![ %% {{% {}\n", "a".repeat(245)).repeat(count);
+        let shown = html(&format!("{changed}x ![ %% ^[ %}}\ny ![[^[] %% ](u)]"));
+        assert!(
+            shown.ends_with("\ny <img src=\"u\" alt=\"[^[] %% \">]</p>"),
+            "{count}: {shown}"
+        );
+    }
 }
 
 #[test]
@@ -99,5 +101,31 @@ fn a_titled_link_in_a_failed_destination_is_kept() {
     assert_eq!(
         html("[w]([x]([y](u \"title\")"),
         format!("<p>[w]([x]({link}</p>")
+    );
+}
+
+#[test]
+fn no_later_comment_takes_an_image_back() {
+    let image = "<img src=\"u\" alt=\" %% \">";
+    let comments = format!("x ![ %% {{% {}\n", "a".repeat(100)).repeat(25);
+    let shown = html(&format!("x ![ %% ](u)\n{comments}end %}}"));
+    assert!(
+        shown.starts_with(&format!("<p>x {image}\nx ![\n")),
+        "{shown}"
+    );
+    assert!(shown.ends_with("\nend %}</p>"), "{shown}");
+}
+
+#[test]
+fn an_image_hidden_until_the_last_exact_read_keeps_its_labels() {
+    let shown = html(&format!(
+        "{}\n{}{}y ![a [^ %% b] c](u) end %}}",
+        "word ".repeat(1000),
+        "x ![ %% see [d]\n".repeat(12),
+        "x ![ %% {%\n".repeat(7)
+    ));
+    assert!(
+        shown.ends_with(&format!("\ny {IMAGE} end %}}</p>")),
+        "{shown}"
     );
 }
