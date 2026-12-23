@@ -225,8 +225,8 @@ impl<'a> Parser<'a> {
         };
         let (ch, len, indent) = match self.leaf.as_ref()?.leaf {
             Leaf::Code { len, indent, .. } => ('`', len, indent),
-            Leaf::CommentBlock { len, indent, .. } => ('%', len, indent),
-            Leaf::LineBlock {
+            Leaf::CommentBlock { len, indent, .. }
+            | Leaf::LineBlock {
                 comment: Some(LineCommentFence { len, indent, .. }),
                 ..
             } => ('%', len, indent),
