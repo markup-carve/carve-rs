@@ -57,6 +57,42 @@ impl<'t> StageB<'_, 't, '_> {
         false
     }
 
+    /// C2-W-125 case five: the last candidate with the leading caret of each link text escaped, for a group whose
+    /// escaped note no longer keeps the caret pair ordinary. True where it reads back.
+    pub(super) fn escape_caret_links(&mut self) -> bool {
+        let carets = caret_link_texts(self.w, self.group);
+        if carets.is_empty() {
+            return false;
+        }
+        let failed = SavedGroup::new(self.w, self.group);
+        let parsed = (self.round.last, self.round.source);
+        let losses = self.w.sp.losses.len();
+        for node in carets {
+            self.w.add_escape(node, 0);
+        }
+        // The restored link can leave an earlier bracket open, which the next parse then reports.
+        for _ in 0..MAX_ROUNDS {
+            let Some(check) = self.read_candidate() else {
+                break;
+            };
+            if self.round.equal {
+                return true;
+            }
+            let mut asked = check.escapes;
+            asked.retain(|&(node, at)| self.w.escapes_of(node).binary_search(&at).is_err());
+            if asked.is_empty() {
+                break;
+            }
+            for (node, at) in asked {
+                self.w.add_escape(node, at);
+            }
+        }
+        self.round.equal = false;
+        failed.restore(self.w, losses, self.group);
+        (self.round.last, self.round.source) = parsed;
+        false
+    }
+
     /// The bare group with the openers `asked`, and the closers that then end the note.
     fn try_note(
         &mut self,
@@ -88,6 +124,26 @@ fn caret_labels(group: Arr<'_>) -> Vec<N<'_>> {
     while let Some(node) = pending.pop() {
         if labels.contains(&id(node)) && text(node).starts_with(ch::CARET) {
             found.push(node);
+        }
+        for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
+    }
+    found
+}
+
+/// The first texts of the group's links that start with a bare caret. A backslash in a collapsed label changes its key.
+fn caret_link_texts<'t>(w: &Writer<'_>, group: Arr<'t>) -> Vec<N<'t>> {
+    let labels = collapsed_reference_texts(group);
+    let mut found = Vec::new();
+    let mut pending: Vec<_> = group.iter().collect();
+    while let Some(node) = pending.pop() {
+        if kind(node) == NodeKind::Link
+            && let Some(first) = children(node).first()
+            && kind(first) == NodeKind::Text
+            && text(first).starts_with(ch::CARET)
+            && !labels.contains(&id(first))
+            && w.escapes_of(first).first() != Some(&0)
+        {
+            found.push(first);
         }
         for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
     }
