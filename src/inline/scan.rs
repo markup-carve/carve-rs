@@ -130,8 +130,8 @@ struct Scanner<'r, 'e, 'a> {
     /// The first pass kept a `%%` inside an open image.
     pct_in_image: bool,
     image_openers: Vec<usize>,
+    capped_image: bool,
     formed_now: Vec<usize>,
-    pct_images: Vec<usize>,
     notes: &'r Notes,
     /// Caret pairs read so far that opened.
     carets: usize,
@@ -162,10 +162,10 @@ pub(super) struct Read<'a> {
     pub(super) pct_in_image: bool,
     /// The `![` that opened a bracket, by the start of the text behind them.
     pub(super) image_openers: Vec<usize>,
-    /// Those of them that formed an image.
+    /// The depth cap took a `![` as text (C2-I-118).
+    pub(super) capped_image: bool,
+    /// The openers that formed an image.
     pub(super) formed: Vec<usize>,
-    /// The images with a `%%` in the alt text.
-    pub(super) pct_images: Vec<usize>,
 }
 
 pub(super) fn scan_pass<'a>(
@@ -212,8 +212,8 @@ pub(super) fn scan_pass<'a>(
         refused_images,
         pct_in_image: false,
         image_openers: Vec::new(),
+        capped_image: false,
         formed_now: Vec::new(),
-        pct_images: Vec::new(),
         notes,
         carets: 0,
         demoting_open: 0,
@@ -251,8 +251,8 @@ pub(super) fn scan_pass<'a>(
             },
             pct_in_image: s.pct_in_image,
             image_openers: s.image_openers,
+            capped_image: s.capped_image,
             formed: s.formed_now,
-            pct_images: s.pct_images,
         },
         s.pass_notes,
     )
@@ -951,7 +951,9 @@ impl<'a> Scanner<'_, '_, 'a> {
         }
         // A settled note keeps the depth entry it took when it was pushed.
         if open >= self.env.depth_cap && kind != BKind::TextNote {
-            self.pass_notes.capped_image |= matches!(kind, BKind::Image { .. })
+            let image = matches!(kind, BKind::Image { .. });
+            self.capped_image |= image;
+            self.pass_notes.capped_image |= image
                 && self
                     .brackets
                     .iter()
@@ -1239,9 +1241,6 @@ impl<'a> Scanner<'_, '_, 'a> {
         self.flush();
         self.formed_now.push(top.inner);
         let alt = self.t.get(top.inner..i).unwrap_or("");
-        if alt.contains("%%") {
-            self.pct_images.push(top.inner);
-        }
         let alt = if alt.contains('\\') {
             self.c.arena().str(&unescape_alt(alt))
         } else {

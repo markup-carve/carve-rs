@@ -26,11 +26,8 @@ pub fn scan<'a>(
         bufs,
         known,
     };
-    let (read, refused) = passes.narrow(toks);
-    let Some(refused) = refused else {
-        return read.out;
-    };
-    passes.with_lost_images(read, refused)
+    let (read, settled) = passes.narrow(toks);
+    if settled { read.out } else { passes.settle(read.out.toks) }
 }
 
 struct Passes<'r, 'e, 'a> {
@@ -41,17 +38,18 @@ struct Passes<'r, 'e, 'a> {
 }
 
 impl<'a> Passes<'_, '_, 'a> {
-    /// Narrows the images and the notes in the same passes. Returns the images too when a `%%` was
-    /// read as alt source and a note moved, since an image may then be lost over a note reading that
-    /// did not last.
-    fn narrow(&mut self, toks: Vec<Tok<'a>>) -> (Read<'a>, Option<HashSet<usize>>) {
+    /// Narrows the images and the notes in the same passes. Returns whether that settles them: when
+    /// both move, a note may rest on an image that did not last, or an image on such a note. At the
+    /// depth cap the notes settle only together with the images (C2-I-118).
+    fn narrow(&mut self, toks: Vec<Tok<'a>>) -> (Read<'a>, bool) {
         let mut notes = Notes::default();
         let (mut read, pass) = scan_pass(self.c, self.env, toks, self.bufs, self.known, None, &notes);
         let mut notes_moved = notes.narrow(pass, &self.c.text, !read.pct_in_image);
         if !read.pct_in_image && !notes_moved {
-            return (read, None);
+            return (read, true);
         }
         let mut any_note_moved = notes_moved;
+        let mut capped = read.capped_image;
         let mut refused: Option<HashSet<usize>> = read.pct_in_image.then(|| unformed(&read).collect());
         for pass_number in 0..MAX_PASSES {
             let (next, pass) = self.again(read.out, refused.as_ref(), &notes);
@@ -74,44 +72,29 @@ impl<'a> Passes<'_, '_, 'a> {
             // last bounded pass returns tokens scanned with the settled notes.
             notes_moved = notes.narrow(pass, &self.c.text, !images_moved);
             any_note_moved |= notes_moved;
+            capped |= read.capped_image;
             if !notes_moved && !images_moved {
                 break;
             }
         }
-        (read, refused.filter(|_| any_note_moved))
+        (read, refused.is_none() || !any_note_moved || capped)
     }
 
-    /// C2-I-074: an image forms when its `%%` is read as text and the notes have settled. One that
-    /// `narrow` lost before they had is read again as an image.
-    fn with_lost_images(&mut self, narrowed: Read<'a>, mut refused: HashSet<usize>) -> Scanned<'a> {
-        // The stacks belong to the read that is returned.
-        let stacks = self.bufs.stacks.take();
-        self.bufs.stacks = stacks.as_ref().map(|_| Vec::new());
-        let text = self.settle_notes(Vec::new(), None);
-        let kept: HashSet<usize> = narrowed.formed.iter().copied().collect();
-        let mut lost: HashSet<usize> = text.pct_images.iter().copied().collect();
-        lost.retain(|image| refused.contains(image) || !kept.contains(image));
-        if lost.is_empty() {
-            self.bufs.stacks = stacks;
-            return narrowed.out;
-        }
-        refused.retain(|image| !lost.contains(image));
-        let mut read = self.settle_notes(text.out.toks, Some(&refused));
+    /// C2-I-074: an image forms when its `%%` is read as text and the notes have settled, so each set
+    /// of refused images settles the notes from the start.
+    fn settle(&mut self, toks: Vec<Tok<'a>>) -> Scanned<'a> {
+        let mut read = self.settle_notes(toks, None);
+        let mut refused: HashSet<usize> = unformed(&read).collect();
         for pass_number in 0..MAX_PASSES {
+            read = self.settle_notes(read.out.toks, Some(&refused));
             if !refuse(&mut refused, unformed(&read)) {
                 break;
             }
             if pass_number == MAX_PASSES / 2 {
                 self.refuse_unread(&mut refused, &read);
             }
-            read = self.settle_notes(read.out.toks, Some(&refused));
         }
-        if read.pct_images.iter().any(|image| lost.contains(image)) {
-            read.out
-        } else {
-            self.bufs.stacks = stacks;
-            narrowed.out
-        }
+        read.out
     }
 
     /// Refuses every image that did not form in `read`, also the ones no pass has read as an opener,

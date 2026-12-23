@@ -8,12 +8,20 @@ fn html(source: &str) -> String {
 
 fn lint_codes(source: &str) -> Vec<String> {
     let findings = lint(source, &LintOptions::default());
-    findings.iter().map(|finding| finding.code.to_string()).collect()
+    findings
+        .iter()
+        .map(|finding| finding.code.to_string())
+        .collect()
 }
 
 #[test]
 fn a_comment_marker_in_a_label_of_the_alt_text_keeps_the_image() {
-    for alt in ["a [^ %% b] c", "a [x][k[ %% ] c", "a [x][k %% b] c", "a ![x][k[ %% ] c"] {
+    for alt in [
+        "a [^ %% b] c",
+        "a [x][k[ %% ] c",
+        "a [x][k %% b] c",
+        "a ![x][k[ %% ] c",
+    ] {
         let image = format!("<img src=\"u\" alt=\"{alt}\">");
         assert_eq!(html(&format!("![{alt}](u)")), image);
         assert_eq!(html(&format!("x ![{alt}](u)")), format!("<p>x {image}</p>"));
@@ -45,5 +53,16 @@ fn an_opener_in_front_that_forms_no_image_changes_nothing() {
     assert_eq!(html("![a [^![ %% ](u)"), format!("<p>![a [^{image}</p>"));
     // More openers than passes: the comment still starts where no image forms.
     let openers = "![a [^".repeat(20);
-    assert_eq!(html(&format!("{openers} %% b")), format!("<p>{openers}</p>"));
+    assert_eq!(
+        html(&format!("{openers} %% b")),
+        format!("<p>{openers}</p>")
+    );
+}
+
+#[test]
+fn a_note_does_not_rest_on_an_image_that_does_not_form() {
+    // The label is cut, so the note would close only with it open (C2-I-089).
+    let link = "^[<a href=\"u\">^b\n</a></p>";
+    assert_eq!(html("x a ^[[^b %%\n](u)"), format!("<p>x a {link}"));
+    assert_eq!(html("x ![a ^[[^b %%\n](u)"), format!("<p>x ![a {link}"));
 }
