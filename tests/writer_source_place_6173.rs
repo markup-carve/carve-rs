@@ -141,6 +141,10 @@ fn a_source_behind_the_second_line_of_a_comment_is_lost_where_it_does_not_open()
     let (written, lost) = write(&json!([text("A"), second("a"), text("\\"), wiki]))?;
     assert_eq!(written, "A %% x\na\\\\:wiki[a]\n");
     assert!(!lost.contains(&"3".to_string()), "{lost:?}");
+    let mut children = vec![text("A"), second("``a %% b``"), code("c")];
+    children.extend(std::iter::repeat_n(strong(&json!([text("k")])), 9));
+    children.extend([code("`"), wiki.clone()]);
+    assert!(write(&json!(children))?.0.ends_with(":wiki[a]\n"));
     let (written, lost) = write(&json!([text("A"), second("``a %% b``"), wiki]))?;
     assert_eq!(written, "A %% x\n``a %% b``:wiki[a]\n");
     assert!(!lost.contains(&"2".to_string()), "{lost:?}");

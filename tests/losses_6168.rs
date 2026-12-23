@@ -80,6 +80,20 @@ fn a_node_that_its_enabled_matcher_gives_keeps_its_source() -> Result<(), Failur
     Ok(())
 }
 
+/// The citation in the spoiler is claimed by a bundle that the writer knows by the name of its node alone.
+#[test]
+fn a_claim_that_holds_a_node_of_another_bundle_keeps_its_source() -> Result<(), Failure> {
+    let source = ":spoiler[:cite[:term[Hello]] :term[other]]\n";
+    let options = json!({"extensions": ["carve.spoiler", "carve.references", "carve.term"]});
+    let parse = json!({"call": "parse", "source": source, "options": options});
+    let tree = call(&parse)?["tree"].take();
+    let request = json!({"call": "writeWithDiagnostics", "tree": tree, "options": options});
+    let written = call(&request)?;
+    assert_eq!(written["output"], source, "{written}");
+    assert_eq!(written["diagnostics"], json!([]));
+    Ok(())
+}
+
 /// The content of the source reads as an abbreviation in this place, and as text where a letter follows.
 #[test]
 fn a_claim_is_checked_with_the_content_that_its_place_gives() -> Result<(), Failure> {

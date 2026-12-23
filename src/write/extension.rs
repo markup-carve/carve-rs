@@ -250,7 +250,9 @@ fn is_bundle_claim(w: &Writer<'_>, node: V<'_>, core: V<'_>, name: &str) -> bool
     if !claims.gives(name) {
         return true;
     }
-    is_claim(w, node, V::Json(&claims.claim(core.to_value(), &w.scope())))
+    claims
+        .claim(core.to_value(), &w.scope())
+        .is_none_or(|claim| is_claim(w, node, V::Json(&claim)))
 }
 
 fn is_claim(w: &Writer<'_>, node: V<'_>, claim: V<'_>) -> bool {

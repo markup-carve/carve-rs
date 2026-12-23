@@ -109,25 +109,10 @@ pub(crate) fn claim_inline(
     doc: &mut Value,
     matchers: &[(&'static str, &'static str)],
 ) -> Vec<&'static str> {
-    let root = document_scope(doc);
-    let (claimed, failed) = claim_inline_in(doc, matchers, root);
-    let declared: Vec<(&str, Value)> = claimed.into_iter().map(|n| (n, json!([]))).collect();
-    if !declared.is_empty() {
-        declare_names(doc, &declared);
-    }
-    failed
-}
-
-/// [`claim_inline`] of a tree in a document that defines `scope`: the extensions claimed and those whose claim source
-/// could not be written.
-pub(crate) fn claim_inline_in(
-    tree: &mut Value,
-    matchers: &[(&'static str, &'static str)],
-    scope: SourceScope,
-) -> (Vec<&'static str>, Vec<&'static str>) {
     let mut claimed = Vec::new();
     let mut failed = Vec::new();
-    let mut pending = vec![(tree, scope)];
+    let root = document_scope(doc);
+    let mut pending: Vec<(&mut Value, SourceScope)> = vec![(doc, root)];
     while let Some((v, scope)) = pending.pop() {
         match v {
             Value::Array(items) => pending.extend(items.iter_mut().map(|v| (v, scope.clone()))),
@@ -160,7 +145,11 @@ pub(crate) fn claim_inline_in(
             _ => {}
         }
     }
-    (claimed, failed)
+    let declared: Vec<(&str, Value)> = claimed.into_iter().map(|n| (n, json!([]))).collect();
+    if !declared.is_empty() {
+        declare_names(doc, &declared);
+    }
+    failed
 }
 
 /// The one of `matchers` that takes the core node `map`.

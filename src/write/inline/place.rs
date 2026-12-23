@@ -82,6 +82,13 @@ impl Place {
         }
     }
 
+    pub(super) fn uncommented(self) -> Self {
+        Self {
+            in_comment: false,
+            ..self
+        }
+    }
+
     /// Whether the line comment `part` ends in a comment: its own, or one that its last line opens.
     fn ends_in_comment(self, part: &str) -> bool {
         let opens = |line: &str| !line_comment_openers(line).is_empty();

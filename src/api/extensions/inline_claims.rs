@@ -1,20 +1,17 @@
 //! C2-X-005, C2-X-049: what the matchers of the enabled standard extensions make of an inline node.
 
-use super::super::standard;
 use super::{ExtensionDeclaration, Form, Matchers, Pass, standard as bundle};
+use crate::ast::NodeKind;
+use crate::view::V;
 use crate::write::SourceScope;
+use crate::write::node::{for_each_slot, kind};
 use serde_json::Value;
-
-/// C2-X-057, C2-X-058: these give the plain text of their content as fallback.
-const CORE_TEXT_MATCHERS: [(&str, &str); 2] = [("wiki", "carve.wiki"), ("cite", "carve.cite")];
 
 /// The inline matchers of the enabled standard extensions.
 #[derive(Default)]
 pub(crate) struct InlineClaims {
     matchers: Matchers,
     declarations: Vec<ExtensionDeclaration>,
-    /// The enabled core-text matchers: source name and qualified name.
-    plain: Vec<(&'static str, &'static str)>,
 }
 
 impl InlineClaims {
@@ -31,13 +28,6 @@ impl InlineClaims {
                 }
             }
         }
-        claims.plain = CORE_TEXT_MATCHERS
-            .into_iter()
-            .filter(|(source, name)| {
-                enabled.iter().any(|enabled| enabled == name)
-                    && !claims.matchers.names(Form::Inline).any(|n| n == *source)
-            })
-            .collect();
         claims
     }
 
@@ -46,8 +36,9 @@ impl InlineClaims {
         self.matchers.list.iter().any(|m| m.extension == name)
     }
 
-    /// The core node `core` and the nodes in it as the matchers claim them in a document that defines `scope`.
-    pub(crate) fn claim(&self, mut core: Value, scope: &SourceScope) -> Value {
+    /// The core node `core` and the nodes in it as the matchers claim them in a document that defines `scope`, or `None`
+    /// where it holds an extension that only the host can claim.
+    pub(crate) fn claim(&self, mut core: Value, scope: &SourceScope) -> Option<Value> {
         let mut pass = Pass {
             matchers: &self.matchers,
             opener: &|_, _| None,
@@ -57,7 +48,14 @@ impl InlineClaims {
             entries: Vec::new(),
         };
         pass.claim_tree(&mut core);
-        standard::claim_inline_in(&mut core, &self.plain, scope.clone());
-        core
+        (!holds_core_extension(V::Json(&core))).then_some(core)
     }
+}
+
+fn holds_core_extension(node: V<'_>) -> bool {
+    let mut found = kind(node) == NodeKind::InlineExtension && node.get("version").is_none();
+    for_each_slot(node, false, &mut |nodes, step, _| {
+        found |= step != "fallback" && nodes.iter().any(holds_core_extension);
+    });
+    found
 }

@@ -38,7 +38,14 @@ impl Tail {
         if let Some(slash) = pending {
             slash.double_in(&mut text);
         }
-        read(w, &text)
+        // Nothing behind the last node read can end the comment.
+        read(w, &text).map(|place| {
+            if self.left == 0 {
+                place.uncommented()
+            } else {
+                place
+            }
+        })
     }
 }
 
