@@ -169,6 +169,20 @@ fn labeled<'a>(token: &Tok<'a>, tokens: &[Tok<'a>]) -> Option<Range<usize>> {
     Some(token.v0..token.v1)
 }
 
+/// The alt text of an image as written, given the `alt` without its backslashes (C2-I-074).
+fn alt_source<'t>(text: &'t str, image: &Tok<'_>, alt: Option<&str>) -> &'t str {
+    let source = text.get(image.v0 + 2..image.v1).unwrap_or("");
+    let mut chars = source.char_indices().peekable();
+    for _ in alt.unwrap_or("").chars() {
+        let escape = chars.next().is_some_and(|(_, char)| char == '\\');
+        if escape {
+            chars.next_if(|(_, char)| char.is_ascii_punctuation());
+        }
+    }
+    let end = chars.peek().map_or(source.len(), |&(at, _)| at);
+    &source[..end]
+}
+
 /// Whether an image that formed may form otherwise in a second read. A line comment in the alt text
 /// takes the rest of its line, so it leaves an image that goes on below; or a note there settles
 /// otherwise.
@@ -253,7 +267,7 @@ impl Openers {
                 K::Leaf {
                     node: Node::Image(image),
                     ..
-                } if image.alt.is_some_and(may_read_otherwise) => {
+                } if may_read_otherwise(alt_source(text, token, image.alt)) => {
                     openers.unsettled.get_or_insert(token.v0);
                 }
                 K::Text { val: None, .. } => openers.read_text(text, token, &mut open),

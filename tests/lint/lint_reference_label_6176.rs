@@ -34,7 +34,13 @@ fn an_image_that_a_note_in_the_alt_text_may_take_back_decides_the_label() {
 fn an_image_with_percent_signs_on_one_line_leaves_the_later_reads_short() {
     let lines = "[x][k %% b]\n]\n".repeat(16);
     let wrapped = format!("[x][k\n{}\nfoo %% b]", "a ".repeat(170));
-    for image in ["![100%%](u)", "![a %% b](u)", "![a %% b](u \"^[x]\")"] {
+    for image in [
+        "![100%%](u)",
+        "![a %% b](u)",
+        "![a %% b](u \"^[x]\")",
+        r"![a %% b ^\[x\]](u)",
+        r"![\*\é %% b](u '^[x]')",
+    ] {
         assert_eq!(
             starts(&format!("{image}\n{lines}{wrapped}")).len(),
             17,
