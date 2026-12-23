@@ -192,3 +192,45 @@ fn a_comment_in_a_line_block_keeps_spaces_past_its_opener() {
         assert_eq!(comment["value"], value, "{source:?}");
     }
 }
+
+/// carve#8525: a comment block in a line block ends at the plus, and the line block goes on.
+#[test]
+fn a_plus_ends_the_comment_block_of_a_line_block() {
+    let block = |lines: &str| {
+        format!(
+            "<ul>\n  <li>\n    <div class=\"line-block\">\n      <p>{lines}</p>\n    </div>\n  </li>\n</ul>"
+        )
+    };
+    for (source, free, expected) in [
+        // CC-8662
+        (
+            "- ::: |\n %%%\n+\nx\n  :::\n",
+            "- ::: |\n %%%\n  %%%\n\n  x\n    :::\n",
+            block("x"),
+        ),
+        (
+            "- ::: |\n %%%% a\n b\n+\nx\ny\n",
+            "- ::: |\n %%%% a\n b\n  %%%%\n\n  x\n  y\n",
+            block("x<br>\ny"),
+        ),
+    ] {
+        assert_eq!(plus_free(source), free, "{source:?}");
+        assert_eq!(html(source), expected, "{source:?}");
+        assert_eq!(html(free), expected, "{free:?}");
+    }
+    // At the content column the comment goes on, as a comment block on its own does (EQ-84).
+    let kept = "- ::: |\n  %%%\n+\nx\n";
+    assert_eq!(html(kept), html(&plus_free(kept)));
+    assert!(!html(kept).contains('x'));
+}
+
+/// CC-8663.
+#[test]
+fn the_report_of_a_comment_in_a_line_block_names_the_plus() {
+    assert_eq!(
+        unclosed("- ::: |\n %%%\n+\nx\n  :::\n"),
+        [
+            "The %%% comment fence opened here has no closing fence; a continuation marker on line 3 ends it. Add a closing %%% where the comment should stop."
+        ]
+    );
+}

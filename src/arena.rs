@@ -65,6 +65,10 @@ impl Drop for Arena {
 }
 
 impl Arena {
+    pub(crate) fn allocated_bytes(&self) -> usize {
+        self.bump.allocated_bytes()
+    }
+
     /// An empty arena.
     #[must_use]
     pub fn new() -> Self {

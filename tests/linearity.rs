@@ -223,6 +223,23 @@ fn c2_i_074_reads_for_the_images_stay_linear() {
     });
 }
 
+/// carve-rs#6192: comments that hide the openers behind them are read one after another.
+#[test]
+fn c2_i_074_reads_from_single_openers_stay_linear() {
+    // From 300 lines on every size reaches the depth cap.
+    for line in ["x ![ %% {% ][^d]\n", "x ![ %% ^[ `\n", "![a %% [\n"] {
+        check(line, &|k| {
+            format!("{}y ![a %% b](u) end %}}", line.repeat(300 * k))
+        });
+    }
+    // The search for `#}` fails at the comment line; a probe must not repeat it.
+    let hidden = format!("{}x ![ %% {{%\n", "x ![ %% see [d]\n".repeat(10));
+    check("x ] ![ %% {# ]", &|k| {
+        let lines = "x ] ![ %% {# ]\n".repeat(150 * k);
+        format!("{hidden}{lines}end %}}\n%% barrier\nend #}}")
+    });
+}
+
 /// carve#8560: the check for an image line scans a line with markup in the alt text once.
 #[test]
 fn c2_b_197_image_lines_stay_linear() {
