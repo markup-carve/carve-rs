@@ -26,17 +26,19 @@ fn internals_cfg() {
     println!("cargo:rustc-check-cfg=cfg(carve_internal)");
     println!("cargo:rerun-if-env-changed=CARVE_PUBLIC_ONLY");
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
-    if manifest.join("tests").is_dir() && std::env::var_os("CARVE_PUBLIC_ONLY").is_none() {
+    if !manifest.join("tests").is_dir() {
+        return;
+    }
+    merge_clause_cases(&manifest.join("spec-conformance"));
+    if std::env::var_os("CARVE_PUBLIC_ONLY").is_none() {
         println!("cargo:rustc-cfg=carve_internal");
-        merge_clause_cases(&manifest.join("spec-conformance"));
     }
 }
 
 /// The clause cases as one file for `include_str!` in the tests.
 fn merge_clause_cases(conformance: &Path) {
-    let Some(source) = clause_cases::source(conformance) else {
-        return;
-    };
+    let source = clause_cases::source(conformance)
+        .unwrap_or_else(|| panic!("{}: no clause cases", conformance.display()));
     println!("cargo:rerun-if-changed={}", source.display());
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default());
     write(

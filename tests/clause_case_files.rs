@@ -47,7 +47,7 @@ fn split_files_merge_by_case_number_and_keep_each_case_text() {
 }
 
 #[test]
-fn a_package_without_the_corpus_has_no_source() {
+fn a_directory_without_cases_has_no_source() {
     assert_eq!(
         clause_cases::source(&conformance("clause-cases-none", &[])),
         None

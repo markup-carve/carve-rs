@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 type Object<'a> = BTreeMap<String, &'a RawValue>;
 
-/// The path the cases stand at, or `None` in a package that ships no corpus.
+/// The path the cases stand at, or `None` without a corpus.
 pub(super) fn source(conformance: &Path) -> Option<PathBuf> {
     ["clause-cases", "clause-cases.json"]
         .map(|name| conformance.join(name))
