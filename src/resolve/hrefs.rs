@@ -41,7 +41,12 @@ mod tests {
             })
             .collect();
         assert_eq!(hrefs, ["#long-id"; 4]);
-        assert!(hrefs.windows(2).all(|w| std::ptr::eq(w[0], w[1])));
+        assert!(
+            hrefs
+                .iter()
+                .zip(hrefs.iter().skip(1))
+                .all(|(a, b)| std::ptr::eq(*a, *b))
+        );
         Ok(())
     }
 }

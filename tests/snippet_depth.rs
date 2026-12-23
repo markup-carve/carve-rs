@@ -226,8 +226,11 @@ fn a_render_view_drops_deep_copies_in_metadata() -> Result<(), api::Error> {
     let depth = if cfg!(debug_assertions) { 25 } else { 150 };
     let source = chain(16, depth, "X") + "\n{{ $s0 }} See\n";
     let tree = api::parse(&source, &api::ParseOptions::default())?;
-    let mut json: serde_json::Value =
-        serde_json::from_str(&api::encode_tree(&tree)).unwrap_or_default();
+    let encoded = api::encode_tree(&tree);
+    let mut reader = serde_json::Deserializer::from_str(&encoded);
+    reader.disable_recursion_limit();
+    let mut json = <serde_json::Value as serde::Deserialize>::deserialize(&mut reader)
+        .map_err(|e| api::Error::option("tree", e.to_string()))?;
     let last = json["children"].as_array_mut().and_then(|c| c.last_mut());
     let Some(paragraph) = last else {
         return Err(api::Error::option("tree", "no paragraph"));

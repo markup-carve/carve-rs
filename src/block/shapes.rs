@@ -171,6 +171,7 @@ pub const TASK_BOX: usize = 4;
 
 /// The state of the task box that starts `line`, read directly behind the item marker
 /// `marker`, which may end in a box of its own.
+#[must_use]
 pub fn merged_task(marker: &str, line: &str) -> Option<char> {
     if !line.starts_with('[') {
         return None;
