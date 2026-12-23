@@ -570,7 +570,7 @@ pub(crate) fn owned_plain_text(nodes: &[owned::Node], out: &mut String, depth: u
 }
 
 fn owned_plain_text_styled(nodes: &[owned::Node], out: &mut String, depth: usize, smart: bool) {
-    if depth > crate::resolve::WALK_CAP {
+    if depth > crate::resolve::VIEW_WALK_CAP {
         return;
     }
     for node in nodes {

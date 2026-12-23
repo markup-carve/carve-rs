@@ -30,7 +30,7 @@ pub(super) fn render_quote_view(
     quotes: &crate::resolve::plain::QuoteGlyphs,
 ) -> Result<Tree, Error> {
     fn visit(value: &mut Value, quotes: &crate::resolve::plain::QuoteGlyphs, depth: usize) {
-        if depth > crate::resolve::WALK_CAP {
+        if depth > crate::resolve::VIEW_WALK_CAP {
             return;
         }
         match value {

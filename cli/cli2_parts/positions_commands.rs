@@ -332,6 +332,23 @@ fn one(
     }
 }
 
+/// The JSON line of the render view, which is also written and dropped once per level.
+fn render_view_text(
+    host: &Carve,
+    bytes: &[u8],
+    opts: &RenderOptions,
+    positions: bool,
+) -> Result<String, api::Error> {
+    crate::api::deep_view::on_deep_stack(|| {
+        let mut view = serde_json::to_value(host.render_view(bytes, opts)?)
+            .map_err(|error| api::Error::option("renderView", error.to_string()))?;
+        if !positions {
+            omit_view_positions(&mut view);
+        }
+        Ok(format!("{view}\n"))
+    })
+}
+
 fn ast_file(
     args: &Args,
     path: &str,
@@ -341,15 +358,8 @@ fn ast_file(
     include_reports: &mut Vec<Value>,
 ) -> Result<i32, i32> {
     if str_value(args, "view") == Some("render") {
-        let view = host.render_view(bytes, opts).map_err(api_fail)?;
-        let mut view = serde_json::to_value(view).map_err(|error| {
-            eprintln!("carve[ast]: {error}");
-            2
-        })?;
-        if !bool_value(args, "positions", true) {
-            omit_view_positions(&mut view);
-        }
-        output(&format!("{view}\n"))?;
+        let positions = bool_value(args, "positions", true);
+        output(&render_view_text(host, bytes, opts, positions).map_err(api_fail)?)?;
         if str_value(args, "report-includes").is_some() {
             let tree = host.parse(bytes, &opts.parse_options()).map_err(api_fail)?;
             include_reports.push(include_report(path, &tree));

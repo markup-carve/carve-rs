@@ -4,6 +4,7 @@
 //! of it: the walk starts with every container up to the host matched and the
 //! cursor at the prefix column, so no virtual line is built.
 
+use super::events::{ContainerKind, Event};
 use super::line::Cursor;
 use super::shapes;
 use super::{Kind, Leaf, Parser, Walk};
@@ -77,6 +78,7 @@ pub(super) struct MarkerMerge {
     col: usize,
     qbase: usize,
     form: usize,
+    plus: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -322,6 +324,7 @@ impl<'a> Parser<'a> {
             col: plus.col,
             qbase,
             form,
+            plus: plus.offset(),
         });
         true
     }
@@ -356,6 +359,17 @@ impl<'a> Parser<'a> {
         }
         let mut c = cur;
         c.col = m.col;
+        // C2-B-046, C2-B-245: a box that starts the target's first line stands behind the marker.
+        let marker = self.stack.get(m.host).map_or(m.plus, |item| item.start);
+        if let Some(state) = shapes::merged_task(self.src.slice(marker, m.plus), cur.text)
+            && let Some(Event::Enter {
+                kind: ContainerKind::Item { task },
+                ..
+            }) = self.events.last_mut()
+        {
+            *task = Some(state);
+            c.bump_n(shapes::TASK_BOX);
+        }
         self.region = Some(Region {
             host: m.host,
             target: true,
