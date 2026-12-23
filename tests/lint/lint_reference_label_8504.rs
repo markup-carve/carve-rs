@@ -89,6 +89,8 @@ fn many_comments_in_one_content_all_read_alike() {
     assert_eq!(starts(&notes), [0; 0]);
     let long = format!("[x][{}%% b]\n", "word ".repeat(60)).repeat(40);
     assert_eq!(starts(&long).len(), 40);
+    let image = format!("![x][k\n{}%% b]\n]\n", "word ".repeat(60)).repeat(40);
+    assert_eq!(starts(&image).len(), 40);
     let wrapped = "[x\ny][k %% b]\n".repeat(1_000);
     assert_eq!(starts(&wrapped).len(), 1_000);
     let nested = format!(

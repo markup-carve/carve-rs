@@ -6,6 +6,7 @@ use super::content::Content;
 use super::{ContentKind, Join, Piece, with_scanned_tokens};
 use crate::ast::{ImageRefForm, LinkRefForm, Node};
 use crate::chars::{is_blank_line, is_flank_space};
+use crate::pair_marks::escaped;
 use crate::source::Source;
 use std::ops::Range;
 
@@ -21,8 +22,6 @@ pub(crate) struct LabelContent {
     kind: ContentKind,
     /// The content and source offset of each piece.
     starts: Vec<(usize, usize)>,
-    /// Stands for the first percent sign of the comment asked for; no other text holds it.
-    marker: char,
     openers: Openers,
     budget: usize,
 }
@@ -36,9 +35,6 @@ impl LabelContent {
             .map(|line| source.get(line.clone()).unwrap_or(""))
             .collect();
         scan(&raw.join("\n"), kind, |tokens, content| Self {
-            marker: ('\u{fdd0}'..='\u{fdef}')
-                .find(|&mark| !content.text.contains(mark))
-                .unwrap_or('\u{fdd0}'),
             budget: READS * content.text.len(),
             text: content.text.clone(),
             kind,
@@ -62,29 +58,30 @@ impl LabelContent {
         } else {
             self.openers.window(start, end, self.text.len())
         };
-        // C2-I-074: an image that closes behind the comment takes the brackets in it as its alt text.
-        if self.text.get(window.start..start).is_some_and(|text| text.contains("![")) {
-            window.end = self.text.len();
-        }
         if let Some(rest) = self.budget.checked_sub(window.len()) {
             self.budget = rest;
         } else {
             window = self.openers.near(line.min(start.saturating_sub(NEAR)), end, &window);
         }
-        self.key_holds_comment(&window, &(start..end))
+        self.label_holds_comment(&window, &(start..end))
     }
 
-    fn key_holds_comment(&self, window: &Range<usize>, comment: &Range<usize>) -> bool {
+    fn label_holds_comment(&self, window: &Range<usize>, comment: &Range<usize>) -> bool {
         let part = |range: Range<usize>| self.text.get(range).unwrap_or("");
-        let mut text = String::with_capacity(window.len() + self.marker.len_utf8());
-        text.push_str(part(window.start..comment.start));
-        push_as_text(&mut text, part(comment.clone()), self.marker);
-        text.push_str(part(comment.end..window.end));
+        let text = [
+            part(window.start..comment.start),
+            &as_text(part(comment.clone())),
+            part(comment.end..window.end),
+        ]
+        .concat();
+        let at = comment.start - window.start;
         scan(&text, self.kind, |tokens, _| {
             tokens
                 .iter()
-                .filter_map(|token| label_key(&token.k))
-                .any(|key| key.contains(self.marker))
+                .filter_map(|token| labeled(token, tokens))
+                .filter(|label| label.start < at && at < label.end)
+                // A label holds no `]`, so one behind the comment ends the alt text of an image.
+                .any(|label| closers(text.get(at..label.end - 1).unwrap_or("")).next().is_none())
         })
     }
 }
@@ -124,39 +121,45 @@ fn scan<R>(text: &str, kind: ContentKind, inspect: impl FnOnce(&[Tok<'_>], &Cont
     })
 }
 
-/// Adds a line comment such that no line comment starts in it. The second percent sign stays, since
-/// it may be part of a `%}`.
-fn push_as_text(text: &mut String, comment: &str, marker: char) {
+/// A line comment changed such that no line comment starts in it. The second percent sign stays,
+/// since it may be part of a `%}`.
+fn as_text(comment: &str) -> String {
     let mut before = Some(' ');
-    let mut mark = marker;
-    for (at, char) in comment.char_indices() {
-        if comment[at..].starts_with("%%") && before.is_some_and(is_flank_space) {
-            text.push(mark);
-            mark = 'x';
-        } else {
-            text.push(char);
-        }
+    let text = comment.char_indices().map(|(at, char)| {
+        let opens = comment[at..].starts_with("%%") && before.is_some_and(is_flank_space);
         before = Some(char);
-    }
+        if opens { 'x' } else { char }
+    });
+    text.collect()
 }
 
-/// The key of a full reference or a footnote reference.
-fn label_key<'t>(token: &'t K<'_>) -> Option<&'t str> {
-    match token {
+/// The span of a footnote reference, of the end of a link with a full reference from its `]` on, or
+/// of an image with a full reference.
+fn labeled<'a>(token: &Tok<'a>, tokens: &[Tok<'a>]) -> Option<Range<usize>> {
+    let token = match &token.k {
         K::Leaf {
-            node: Node::FootnoteRef(reference),
+            node: Node::FootnoteRef(_),
             ..
-        } => Some(reference.key),
+        } => token,
         K::Leaf {
             node: Node::Image(image),
             ..
-        } if image.ref_form == Some(ImageRefForm::Full) => image.key,
+        } if image.ref_form == Some(ImageRefForm::Full) => token,
         K::Open {
             kind: Kind::Link(link),
+            close,
             ..
-        } if link.form == Some(LinkRefForm::Full) => link.key.as_deref(),
-        _ => None,
-    }
+        } if link.form == Some(LinkRefForm::Full) => tokens.get(*close)?,
+        _ => return None,
+    };
+    Some(token.v0..token.v1)
+}
+
+/// The offsets of the `]` that no backslash escapes.
+pub(crate) fn closers(text: &str) -> impl DoubleEndedIterator<Item = usize> + '_ {
+    text.match_indices(']')
+        .map(|(at, _)| at)
+        .filter(|&at| !escaped(text, at))
 }
 
 /// What stands open in front of a place in the content as the reader read it.
@@ -169,6 +172,8 @@ struct Openers {
     text_note: Option<usize>,
     /// The spans of the notes, in source order.
     notes: Vec<Range<usize>>,
+    /// Each `![` that is no image, and the last end of a bracket of that kind up to it.
+    images: Vec<Range<usize>>,
 }
 
 impl Openers {
@@ -178,8 +183,10 @@ impl Openers {
             spaces: vec![0],
             text_note: None,
             notes: Vec::new(),
+            images: Vec::new(),
         };
-        let mut depth = 0_usize;
+        // The open brackets, each with its place in `images`.
+        let mut open: Vec<Option<usize>> = Vec::new();
         for token in tokens {
             match &token.k {
                 K::Open {
@@ -187,7 +194,7 @@ impl Openers {
                     sort: Sort::Bracket,
                     close,
                 } => {
-                    depth += 1;
+                    open.push(None);
                     if *kind == Kind::InlineFootnote
                         && openers.notes.last().is_none_or(|note| note.end <= token.v0)
                     {
@@ -195,28 +202,50 @@ impl Openers {
                         openers.notes.push(token.v0..end);
                     }
                 }
-                K::Close { .. } => depth = depth.saturating_sub(1),
-                K::Break { .. } => openers.settle(token.v1, depth),
-                K::Text { val: None, .. } => openers.read_text(text, token, &mut depth),
+                K::Close { .. } => {
+                    open.pop();
+                }
+                K::Break { .. } => openers.settle(token.v1, &open),
+                K::Text { val: None, .. } => openers.read_text(text, token, &mut open),
                 _ => {}
             }
         }
+        openers.images_reach_on();
         openers
     }
 
-    fn read_text(&mut self, text: &str, token: &Tok<'_>, depth: &mut usize) {
+    fn images_reach_on(&mut self) {
+        let mut end = 0;
+        for image in &mut self.images {
+            end = end.max(image.end);
+            image.end = end;
+        }
+    }
+
+    fn read_text(&mut self, text: &str, token: &Tok<'_>, open: &mut Vec<Option<usize>>) {
         let source = text.get(token.v0..token.v1).unwrap_or("");
         for (at, char) in source.char_indices() {
             match char {
                 '[' => {
-                    *depth += 1;
-                    if source[..at].ends_with('^') {
-                        self.text_note.get_or_insert(token.v0 + at - 1);
+                    let start = token.v0 + at;
+                    let before = text[..start].chars().next_back();
+                    if before == Some('^') {
+                        self.text_note.get_or_insert(start - 1);
+                    }
+                    let image = before == Some('!');
+                    open.push(image.then_some(self.images.len()));
+                    if image {
+                        self.images.push(start..text.len());
                     }
                 }
-                ']' => *depth = depth.saturating_sub(1),
+                ']' => {
+                    let image = open.pop().flatten().and_then(|at| self.images.get_mut(at));
+                    if let Some(image) = image {
+                        image.end = token.v0 + at;
+                    }
+                }
                 _ if is_flank_space(char) => {
-                    self.settle(token.v0 + at + char.len_utf8(), *depth);
+                    self.settle(token.v0 + at + char.len_utf8(), open);
                 }
                 _ => {}
             }
@@ -224,9 +253,9 @@ impl Openers {
     }
 
     /// Behind a `^[` that is text no place is settled.
-    fn settle(&mut self, at: usize, depth: usize) {
+    fn settle(&mut self, at: usize, open: &[Option<usize>]) {
         self.spaces.push(at);
-        if depth == 0 && self.text_note.is_none() {
+        if open.is_empty() && self.text_note.is_none() {
             self.settled.push(at);
         }
     }
@@ -237,7 +266,11 @@ impl Openers {
         let next = self.notes.partition_point(|note| note.end <= start);
         let in_note = self.notes.get(next).is_some_and(|note| note.start < start)
             || self.text_note.is_some_and(|note| note < start);
-        from..if in_note { content_end } else { end }
+        // C2-I-074: an image that closes behind the comment takes the brackets in it as its alt text.
+        let images = self.images.partition_point(|image| image.start < start);
+        let in_image = images.checked_sub(1).and_then(|at| self.images.get(at));
+        let runs_on = in_note || in_image.is_some_and(|image| start < image.end);
+        from..if runs_on { content_end } else { end }
     }
 
     /// The part of `window` from `start` to a little behind `end`, cut at whitespace.

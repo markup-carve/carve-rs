@@ -4,8 +4,7 @@ use super::data_model::quoted_start;
 use super::{Holder, Range, Ranges};
 use crate::block::table::separators;
 use crate::inline::ContentKind;
-use crate::inline::label_comments::LabelContent;
-use crate::pair_marks::escaped;
+use crate::inline::label_comments::{LabelContent, closers};
 use std::collections::HashSet;
 
 /// The start offsets of the line comments that leave a label unclosed.
@@ -56,13 +55,6 @@ fn may_cut_label(source: &str, from: usize, comment: &Range<'_>) -> bool {
         Some(behind) => behind.starts_with('[') || behind.contains("[^"),
         None => before.contains("[^"),
     }
-}
-
-/// The offsets of the `]` that no backslash escapes.
-fn closers(text: &str) -> impl DoubleEndedIterator<Item = usize> + '_ {
-    text.match_indices(']')
-        .map(|(at, _)| at)
-        .filter(|&at| !escaped(text, at))
 }
 
 /// The node that holds the inline content of a comment.
