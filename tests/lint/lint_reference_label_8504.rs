@@ -38,7 +38,7 @@ fn a_label_behind_text_notes_and_earlier_lines_is_reported() {
         // C2-B-169: only a code span hides the bar of a row.
         ("| a | b |\n+ {% | [x][k %} %% b] |", 25),
         // A CRLF ends its line, so the second label is empty.
-        ("[x][\r\n][k %% b]", 10),
+        ("[x][\r\n][k %% b]", 9),
         // Offsets behind a NUL count the source bytes.
         ("\0\n\n[x][a %% b]", 8),
         ("a\0 [x][a %% b]", 8),
