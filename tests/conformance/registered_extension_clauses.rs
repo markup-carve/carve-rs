@@ -11,7 +11,7 @@ const HELD: Holds = &[];
 #[test]
 fn c2_x_031_038_046_registered_extension_refusals_name_the_node() {
     let mut gate = Gate::new("registered extension refusals", HELD);
-    let text = include_str!("../../spec-conformance/clause-cases.json");
+    let text = include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json"));
     let mut parser = serde_json::Deserializer::from_str(text);
     parser.disable_recursion_limit();
     let corpus = Value::deserialize(&mut parser).expect("clause corpus");
@@ -38,7 +38,7 @@ fn c2_x_031_038_046_registered_extension_refusals_name_the_node() {
 
 #[test]
 fn c2_x_038_rejects_a_slot_outside_the_registered_schema() {
-    let text = include_str!("../../spec-conformance/clause-cases.json");
+    let text = include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json"));
     let mut parser = serde_json::Deserializer::from_str(text);
     parser.disable_recursion_limit();
     let corpus = Value::deserialize(&mut parser).expect("clause corpus");

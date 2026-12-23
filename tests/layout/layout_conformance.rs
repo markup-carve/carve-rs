@@ -14,9 +14,10 @@ const HELD: Holds = &[];
 #[test]
 fn every_layout_clause_has_its_required_sidecar_facts() {
     let mut gate = Gate::new("layout clause cases", HELD);
-    let mut de = serde_json::Deserializer::from_str(include_str!(
-        "../../spec-conformance/clause-cases.json"
-    ));
+    let mut de = serde_json::Deserializer::from_str(include_str!(concat!(
+        env!("OUT_DIR"),
+        "/clause_cases.json"
+    )));
     de.disable_recursion_limit();
     let cases = Value::deserialize(&mut de).unwrap();
     let mut checked = 0;

@@ -37,9 +37,10 @@ const HELD: Holds = &[];
 #[test]
 fn every_clause_case_input_gives_the_reader_tree() {
     let mut gate = Gate::new("clause case inputs", HELD);
-    let mut de = serde_json::Deserializer::from_str(include_str!(
-        "../../spec-conformance/clause-cases.json"
-    ));
+    let mut de = serde_json::Deserializer::from_str(include_str!(concat!(
+        env!("OUT_DIR"),
+        "/clause_cases.json"
+    )));
     de.disable_recursion_limit();
     let cases = <Value as serde::Deserialize>::deserialize(&mut de).unwrap();
     let mut n = 0;

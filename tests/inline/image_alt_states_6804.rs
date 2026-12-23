@@ -89,7 +89,7 @@ fn run(case: &Value) -> Vec<String> {
 
 #[test]
 fn c2_t_034_image_alt_cli_cases() {
-    let corpus: Value = parse_json(include_str!("../../spec-conformance/clause-cases.json"));
+    let corpus: Value = parse_json(include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json")));
     let mut failures = Vec::new();
     let mut seen = 0;
     for case in corpus["cases"].as_array().unwrap() {

@@ -12,7 +12,7 @@ const HELD: Holds = &[];
 
 #[test]
 fn candidate18_cli_clause_cases() {
-    let corpus: Value = parse_json(include_str!("../../spec-conformance/clause-cases.json"));
+    let corpus: Value = parse_json(include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json")));
     let mut gate = Gate::new("candidate 18 CLI cases", HELD);
     for case in corpus["cases"].as_array().unwrap() {
         let id = case["id"].as_str().unwrap_or("");

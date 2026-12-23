@@ -335,10 +335,7 @@ fn c2_x_030_unqualified_extension_fallback_depth_is_bounded() {
 
 #[test]
 fn c2_b_042_ambiguous_first_ordered_marker_uses_next_marker() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/spec-conformance/clause-cases.json"
-    );
+    let path = concat!(env!("OUT_DIR"), "/clause_cases.json");
     let source = std::fs::read_to_string(path).unwrap();
     let mut parser = serde_json::Deserializer::from_str(&source);
     parser.disable_recursion_limit();

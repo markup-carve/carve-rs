@@ -1,4 +1,4 @@
-//! Every `cli` clause case of `spec-conformance/clause-cases.json` through the
+//! Every `cli` clause case of `spec-conformance/` through the
 //! binary. `conformance.rs` leaves the `cli` kind to other gates, which ran only
 //! the extension and `headingShift` cases, so Djot import cases such as CC-2698
 //! and CC-2711 failed unseen (carve-rs#5304, carve-rs#5305).
@@ -156,7 +156,7 @@ fn diagnostics_agree(want: &[Value], text: &str) -> bool {
 
 #[test]
 fn every_cli_clause_case() {
-    let corpus = parse_json(include_str!("../../spec-conformance/clause-cases.json"));
+    let corpus = parse_json(include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json")));
     let mut failures = Vec::new();
     let mut count = 0;
     for case in corpus["cases"].as_array().unwrap() {

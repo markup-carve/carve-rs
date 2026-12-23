@@ -8,7 +8,7 @@ use common::parse_json;
 use serde_json::Value;
 
 fn clause_cases() -> Vec<Value> {
-    parse_json(include_str!("../../spec-conformance/clause-cases.json"))["cases"]
+    parse_json(include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json")))["cases"]
         .as_array()
         .into_iter()
         .flatten()

@@ -13,7 +13,7 @@ const HELD: Holds = &[];
 
 #[test]
 fn fix_clause_cases() {
-    let corpus: Value = parse_json(include_str!("../../spec-conformance/clause-cases.json"));
+    let corpus: Value = parse_json(include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json")));
     let mut ran = 0;
     let mut gate = Gate::new("fix clause cases", HELD);
     for case in corpus["cases"].as_array().unwrap() {

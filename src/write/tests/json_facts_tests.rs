@@ -4,7 +4,7 @@ use super::{
 use serde_json::{Value, json};
 
 fn trees() -> Vec<Value> {
-    let text = include_str!("../../../spec-conformance/clause-cases.json");
+    let text = include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json"));
     let mut de = serde_json::Deserializer::from_str(text);
     de.disable_recursion_limit();
     let cases: Value = serde::Deserialize::deserialize(&mut de).unwrap_or_default();

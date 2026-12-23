@@ -54,7 +54,7 @@ fn host(case: &Value) -> Carve {
 #[test]
 fn c2_x_083_fixed_renderer_output_cases() {
     let mut gate = Gate::new("fixed renderer output", HELD);
-    let text = include_str!("../../spec-conformance/clause-cases.json");
+    let text = include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json"));
     let mut parser = serde_json::Deserializer::from_str(text);
     parser.disable_recursion_limit();
     let corpus = Value::deserialize(&mut parser).expect("clause corpus");

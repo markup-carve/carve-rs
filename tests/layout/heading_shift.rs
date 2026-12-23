@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::process::Command;
 
 fn cases(kind: &str) -> Vec<Value> {
-    parse_json(include_str!("../../spec-conformance/clause-cases.json"))["cases"]
+    parse_json(include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json")))["cases"]
         .as_array()
         .into_iter()
         .flatten()

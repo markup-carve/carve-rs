@@ -125,11 +125,11 @@ fn a_captioned_callback_receives_the_inner_typed_block() {
     );
 }
 
-/// The cases of `clause-cases.json` that name the option, through the
+/// The clause cases that name the option, through the
 /// boundary's harness form; the include case runs above through a resolver.
 #[test]
 fn the_json_boundary_takes_the_harness_function_of_the_clause_cases() {
-    let text = std::fs::read_to_string("spec-conformance/clause-cases.json").unwrap();
+    let text = std::fs::read_to_string(concat!(env!("OUT_DIR"), "/clause_cases.json")).unwrap();
     let mut de = serde_json::Deserializer::from_str(&text);
     de.disable_recursion_limit();
     let all: Value = serde::Deserialize::deserialize(&mut de).unwrap();

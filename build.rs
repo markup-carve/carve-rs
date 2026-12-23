@@ -10,6 +10,8 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "build/clause_cases.rs"]
+mod clause_cases;
 #[path = "build/lint_codegen.rs"]
 mod lint_codegen;
 #[path = "build/slot_codegen.rs"]
@@ -26,7 +28,21 @@ fn internals_cfg() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
     if manifest.join("tests").is_dir() && std::env::var_os("CARVE_PUBLIC_ONLY").is_none() {
         println!("cargo:rustc-cfg=carve_internal");
+        merge_clause_cases(&manifest.join("spec-conformance"));
     }
+}
+
+/// The clause cases as one file for `include_str!` in the tests.
+fn merge_clause_cases(conformance: &Path) {
+    let Some(source) = clause_cases::source(conformance) else {
+        return;
+    };
+    println!("cargo:rerun-if-changed={}", source.display());
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default());
+    write(
+        &out.join("clause_cases.json"),
+        &clause_cases::merged(&source),
+    );
 }
 
 fn main() {
@@ -45,6 +61,7 @@ fn main() {
         "build/ast_fields.rs",
         "build/ast_generated.rs",
         "build/ast_slots.rs",
+        "build/clause_cases.rs",
     ] {
         println!("cargo:rerun-if-changed={file}");
     }

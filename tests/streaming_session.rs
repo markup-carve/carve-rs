@@ -148,7 +148,7 @@ fn generated_siblings_and_containers_match_full_parse() {
 
 #[test]
 fn pinned_clause_sources_with_default_options_match_selected_byte_splits() {
-    let text = include_str!("../spec-conformance/clause-cases.json");
+    let text = include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json"));
     let mut parser = serde_json::Deserializer::from_str(text);
     parser.disable_recursion_limit();
     let corpus: serde_json::Value = serde::Deserialize::deserialize(&mut parser).unwrap();

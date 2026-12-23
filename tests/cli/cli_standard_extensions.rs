@@ -25,7 +25,7 @@ fn carve(dir: &Path, args: &[&str]) -> Output {
 #[test]
 fn c2_t_010_standard_extension_cli_clause_cases() {
     let cases: Vec<Value> =
-        parse_json(include_str!("../../spec-conformance/clause-cases.json"))["cases"]
+        parse_json(include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json")))["cases"]
             .as_array()
             .unwrap()
             .iter()

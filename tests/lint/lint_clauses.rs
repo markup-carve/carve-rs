@@ -118,10 +118,7 @@ const HELD: Holds = &[
 
 #[test]
 fn pinned_lint_clause_cases() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/spec-conformance/clause-cases.json"
-    );
+    let path = concat!(env!("OUT_DIR"), "/clause_cases.json");
     let text = std::fs::read_to_string(path).unwrap();
     let mut parser = serde_json::Deserializer::from_str(&text);
     parser.disable_recursion_limit();
