@@ -1,5 +1,5 @@
 {
-  "description": "Engine rows for catalog rules the spec marks hand_written: carve-rs evaluates them with the lint model. deprecated-continuation-marker keeps its candidate-14 trigger; src/lint/plus.rs drops findings on effective plus forms (C2-W-163).",
+  "description": "Engine rows for catalog rules the spec marks hand_written: carve-rs evaluates them with the lint model. deprecated-continuation-marker keeps its candidate-14 trigger; src/lint/plus.rs drops findings on effective plus forms (C2-W-163). A rule with a pinned id takes the place of the pinned rows of that id: a ruling of the spec that the pin does not carry yet. Drop it when the pin moves; the build stops where both state the same rows.",
   "rules": [
     {
       "id": "deprecated-continuation-marker",
@@ -106,6 +106,618 @@
       },
       "clauses": [
         "C2-B-059"
+      ]
+    },
+    {
+      "id": "bare-html-tag",
+      "over": "line",
+      "when": {
+        "all": [
+          {
+            "any": [
+              {
+                "in": [
+                  {
+                    "f": "leaf"
+                  },
+                  [
+                    "heading",
+                    "paragraph"
+                  ]
+                ]
+              },
+              {
+                "in": [
+                  {
+                    "f": "leaf"
+                  },
+                  "row_leaves"
+                ]
+              }
+            ]
+          },
+          {
+            "contains": [
+              {
+                "f": "text"
+              },
+              "<"
+            ]
+          },
+          {
+            "matches": [
+              {
+                "f": "text"
+              },
+              "^(?:[^<]|(?:<<)*(?:<<(?:[^<]|$)|<(?:[^!<]|$|!(?:[^-]|$)|!-(?:[^-]|$)|!--(?:[^-\\n\\r\\u{2028}\\u{2029}]|-[^-\\n\\r\\u{2028}\\u{2029}]|--+[^->\\n\\r\\u{2028}\\u{2029}])*--+>)))*?<*(?<tag></?[A-Za-z][A-Za-z0-9_:-]*(?:[ \\t][^<>]*)?/?>)"
+            ]
+          }
+        ]
+      },
+      "report": [
+        {
+          "start": {
+            "match": "tag"
+          },
+          "end": {
+            "match": "tag",
+            "at": "end"
+          }
+        }
+      ],
+      "clauses": [
+        "C2-I-073",
+        "C2-I-124",
+        "C2-B-116"
+      ]
+    },
+    {
+      "id": "caption-looking-paragraph",
+      "over": "line",
+      "when": {
+        "all": [
+          {
+            "eq": [
+              {
+                "f": "leaf"
+              },
+              "paragraph"
+            ]
+          },
+          {
+            "matches": [
+              {
+                "f": "body"
+              },
+              "^(?:\\*?[ \\t]*(?:Caption|Table|Tabelle|Figure|Image)(?:[ \\t]+\\d+)?[ \\t]*:|:[ \\t]+[^ \\t])",
+              "i"
+            ]
+          }
+        ]
+      },
+      "report": [
+        {
+          "when": {
+            "any": [
+              {
+                "in": [
+                  {
+                    "f": "next.leaf"
+                  },
+                  "row_leaves"
+                ]
+              },
+              {
+                "in": [
+                  {
+                    "f": "next2.leaf"
+                  },
+                  "row_leaves"
+                ]
+              }
+            ]
+          },
+          "message": 0,
+          "start": {
+            "f": "body_start"
+          },
+          "end": {
+            "add": [
+              {
+                "f": "body_start"
+              },
+              1
+            ]
+          }
+        },
+        {
+          "when": {
+            "any": [
+              {
+                "in": [
+                  {
+                    "f": "prev.leaf"
+                  },
+                  "row_leaves"
+                ]
+              },
+              {
+                "in": [
+                  {
+                    "f": "prev2.leaf"
+                  },
+                  "row_leaves"
+                ]
+              },
+              {
+                "contains": [
+                  {
+                    "f": "prev.text"
+                  },
+                  "!["
+                ]
+              },
+              {
+                "contains": [
+                  {
+                    "f": "prev2.text"
+                  },
+                  "!["
+                ]
+              }
+            ]
+          },
+          "message": 1,
+          "start": {
+            "f": "body_start"
+          },
+          "end": {
+            "add": [
+              {
+                "f": "body_start"
+              },
+              1
+            ]
+          }
+        }
+      ],
+      "clauses": [
+        "C2-B-146",
+        "C2-B-149"
+      ]
+    },
+    {
+      "id": "carve-version-unsupported",
+      "over": "block",
+      "types": [
+        "frontmatter"
+      ],
+      "let": {
+        "numeric_at": {
+          "if": [
+            {
+              "matches": [
+                {
+                  "f": "text"
+                },
+                "(?:^|\\n)[ \\t]*(?:carve|carve-version):[ \\t]*(?<v>0*[1-9][0-9]*(?:\\.[0-9]+)*|0+\\.0*(?:[3-9]|[1-9][0-9]+)(?:\\.[0-9]+)*|0+\\.0*2(?:\\.0+)*\\.0*[1-9][0-9]*(?:\\.[0-9]+)*)[ \\t]*(?:\\r?\\n|$)"
+              ]
+            },
+            {
+              "match": "v"
+            },
+            -1
+          ]
+        }
+      },
+      "when": {
+        "all": [
+          {
+            "eq": [
+              {
+                "f": "parent.type"
+              },
+              "document"
+            ]
+          },
+          {
+            "eq": [
+              {
+                "f": "line.number"
+              },
+              1
+            ]
+          },
+          {
+            "matches": [
+              {
+                "f": "text"
+              },
+              "(?:^|\\n)[ \\t]*(?:carve|carve-version):[ \\t]*(?:(?<v>0*[1-9][0-9]*(?:\\.[0-9]+)*|0+\\.0*(?:[3-9]|[1-9][0-9]+)(?:\\.[0-9]+)*|0+\\.0*2(?:\\.0+)*\\.0*[1-9][0-9]*(?:\\.[0-9]+)*|(?:[0-9.]*[^0-9. \\t\\r\\n]|[0-9.]*\\r+[^ \\t\\r\\n]|(?:[0-9]+\\.)*\\.)[^ \\t\\n]*?|[0-9.]*\\.)[ \\t]*(?:\\r?\\n|$)|(?<cr>[0-9.]*\\r+?)(?:[ \\t]+(?:\\r?\\n|$)|\\r\\n|(?<eof>$)))"
+            ]
+          },
+          {
+            "not": {
+              "lt": [
+                {
+                  "match": "eof"
+                },
+                {
+                  "f": "end"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "report": [
+        {
+          "when": {
+            "eq": [
+              {
+                "v": "numeric_at"
+              },
+              {
+                "match": "v"
+              }
+            ]
+          },
+          "message": 1,
+          "start": {
+            "match": "v"
+          },
+          "end": {
+            "match": "v",
+            "at": "end"
+          },
+          "values": {
+            "version": {
+              "json_escape": {
+                "slice": [
+                  {
+                    "f": "text"
+                  },
+                  {
+                    "sub": [
+                      {
+                        "match": "v"
+                      },
+                      {
+                        "f": "start"
+                      }
+                    ]
+                  },
+                  {
+                    "sub": [
+                      {
+                        "match": "v",
+                        "at": "end"
+                      },
+                      {
+                        "f": "start"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "when": {
+            "ge": [
+              {
+                "match": "cr"
+              },
+              0
+            ]
+          },
+          "start": {
+            "match": "cr"
+          },
+          "end": {
+            "match": "cr",
+            "at": "end"
+          },
+          "values": {
+            "version": {
+              "json_escape": {
+                "slice": [
+                  {
+                    "f": "text"
+                  },
+                  {
+                    "sub": [
+                      {
+                        "match": "cr"
+                      },
+                      {
+                        "f": "start"
+                      }
+                    ]
+                  },
+                  {
+                    "sub": [
+                      {
+                        "match": "cr",
+                        "at": "end"
+                      },
+                      {
+                        "f": "start"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "start": {
+            "match": "v"
+          },
+          "end": {
+            "match": "v",
+            "at": "end"
+          },
+          "values": {
+            "version": {
+              "json_escape": {
+                "slice": [
+                  {
+                    "f": "text"
+                  },
+                  {
+                    "sub": [
+                      {
+                        "match": "v"
+                      },
+                      {
+                        "f": "start"
+                      }
+                    ]
+                  },
+                  {
+                    "sub": [
+                      {
+                        "match": "v",
+                        "at": "end"
+                      },
+                      {
+                        "f": "start"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "clauses": [
+        "C2-B-161",
+        "C2-B-231"
+      ]
+    },
+    {
+      "id": "carve-version-unsupported",
+      "over": "line",
+      "let": {
+        "numeric_at": {
+          "if": [
+            {
+              "matches": [
+                {
+                  "f": "raw_body"
+                },
+                "^%%.*?carve-version:[ \\t]*(?<v>0*[1-9][0-9]*(?:\\.[0-9]+)*|0+\\.0*(?:[3-9]|[1-9][0-9]+)(?:\\.[0-9]+)*|0+\\.0*2(?:\\.0+)*\\.0*[1-9][0-9]*(?:\\.[0-9]+)*)(?:[ \\t;]|$)"
+              ]
+            },
+            {
+              "match": "v"
+            },
+            -1
+          ]
+        }
+      },
+      "when": {
+        "all": [
+          {
+            "starts": [
+              {
+                "f": "raw_body"
+              },
+              "%%"
+            ]
+          },
+          {
+            "not": {
+              "ge": [
+                {
+                  "lookup": {
+                    "over": "line",
+                    "key": {
+                      "not": {
+                        "f": "item.blank"
+                      }
+                    },
+                    "value": true,
+                    "after": true,
+                    "from": {
+                      "f": "start"
+                    },
+                    "field": "start"
+                  }
+                },
+                0
+              ]
+            }
+          },
+          {
+            "not": {
+              "ge": [
+                {
+                  "lookup": {
+                    "over": "block",
+                    "types": [
+                      "frontmatter"
+                    ],
+                    "key": {
+                      "all": [
+                        {
+                          "eq": [
+                            {
+                              "f": "item.line.number"
+                            },
+                            1
+                          ]
+                        },
+                        {
+                          "eq": [
+                            {
+                              "f": "item.parent.type"
+                            },
+                            "document"
+                          ]
+                        },
+                        {
+                          "matches": [
+                            {
+                              "f": "item.text"
+                            },
+                            "(?:^|\\n)[ \\t]*(?:carve|carve-version):[ \\t]*(?<v>[^ \\t\\n]*[^ \\t\\r\\n]|[^ \\t\\n]*?\\r(?:[ \\t]|\\r|(?<eof>$)))[ \\t]*(?:\\r?\\n|$)"
+                          ]
+                        },
+                        {
+                          "not": {
+                            "lt": [
+                              {
+                                "match": "eof"
+                              },
+                              {
+                                "f": "item.end"
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    },
+                    "value": true,
+                    "field": "start"
+                  }
+                },
+                0
+              ]
+            }
+          },
+          {
+            "matches": [
+              {
+                "f": "raw_body"
+              },
+              "^%%.*?carve-version:[ \\t]*(?<v>0*[1-9][0-9]*(?:\\.[0-9]+)*|0+\\.0*(?:[3-9]|[1-9][0-9]+)(?:\\.[0-9]+)*|0+\\.0*2(?:\\.0+)*\\.0*[1-9][0-9]*(?:\\.[0-9]+)*|(?:[0-9.]*[^0-9. \\t;]|(?:[0-9]+\\.)*\\.)[^ \\t;]*|[0-9.]*\\.)(?:[ \\t;]|$)"
+            ]
+          }
+        ]
+      },
+      "report": [
+        {
+          "when": {
+            "eq": [
+              {
+                "v": "numeric_at"
+              },
+              {
+                "match": "v"
+              }
+            ]
+          },
+          "message": 1,
+          "start": {
+            "match": "v"
+          },
+          "end": {
+            "match": "v",
+            "at": "end"
+          },
+          "values": {
+            "version": {
+              "json_escape": {
+                "slice": [
+                  {
+                    "f": "raw_body"
+                  },
+                  {
+                    "sub": [
+                      {
+                        "match": "v"
+                      },
+                      {
+                        "f": "body_start"
+                      }
+                    ]
+                  },
+                  {
+                    "sub": [
+                      {
+                        "match": "v",
+                        "at": "end"
+                      },
+                      {
+                        "f": "body_start"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "start": {
+            "match": "v"
+          },
+          "end": {
+            "match": "v",
+            "at": "end"
+          },
+          "values": {
+            "version": {
+              "json_escape": {
+                "slice": [
+                  {
+                    "f": "raw_body"
+                  },
+                  {
+                    "sub": [
+                      {
+                        "match": "v"
+                      },
+                      {
+                        "f": "body_start"
+                      }
+                    ]
+                  },
+                  {
+                    "sub": [
+                      {
+                        "match": "v",
+                        "at": "end"
+                      },
+                      {
+                        "f": "body_start"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      ],
+      "clauses": [
+        "C2-B-161",
+        "C2-B-231"
       ]
     }
   ]

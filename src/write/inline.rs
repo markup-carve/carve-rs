@@ -1656,6 +1656,55 @@ fn unspelled_space(w: &mut Writer<'_>, node: V<'_>) -> String {
     "\u{a0}".into()
 }
 
+/// C2-W-016, C2-W-022: `nodes[at]` is a no-break space, and only a CR stands between it and the line end, where the CR
+/// has no spelling, so the space ends the line. In a cell the closing pipe follows the CR.
+fn loses_last_cr(nodes: &[N<'_>], at: usize, flags: u32) -> bool {
+    flags & IN_CELL == 0
+        && super::node::is(nodes.get(at).copied(), NodeKind::NonBreakingSpace)
+        && nodes.get(at + 1).is_some_and(|&cr| {
+            kind(cr) == NodeKind::Text && text(cr).trim_matches([' ', '\t']) == "\r"
+        })
+}
+
+/// Before a soft break, the form of a no-break space that ends the line, or of the CR behind one.
+fn line_end_space(w: &mut Writer<'_>, nodes: &[N<'_>], at: usize, flags: u32) -> Option<String> {
+    let &node = nodes.get(at)?;
+    let ends_line = |at: usize| super::node::is(nodes.get(at).copied(), NodeKind::SoftBreak);
+    match kind(node) {
+        NodeKind::NonBreakingSpace
+            if ends_line(at + 1) || (ends_line(at + 2) && loses_last_cr(nodes, at, flags)) =>
+        {
+            Some(unspelled_space(w, node))
+        }
+        NodeKind::Text if ends_line(at + 1) && at > 0 && loses_last_cr(nodes, at - 1, flags) => {
+            Some(lost_cr(w, node))
+        }
+        _ => None,
+    }
+}
+
+fn lost_cr(w: &mut Writer<'_>, node: V<'_>) -> String {
+    lose(w, node, Some("value"));
+    String::new()
+}
+
+/// `nodes` as their spelling reads back: without the text of each CR that [`line_end_space`] left out.
+pub(super) fn without_lost_crs<'n, 't>(
+    nodes: &'n [N<'t>],
+    flags: u32,
+) -> std::borrow::Cow<'n, [N<'t>]> {
+    let lost = |at: usize| {
+        at > 0
+            && super::node::is(nodes.get(at + 1).copied(), NodeKind::SoftBreak)
+            && loses_last_cr(nodes, at - 1, flags)
+    };
+    if !(0..nodes.len()).any(lost) {
+        return nodes.into();
+    }
+    let kept = nodes.iter().enumerate().filter(|&(at, _)| !lost(at));
+    kept.map(|(_, &node)| node).collect()
+}
+
 fn write_part_into<'t>(
     w: &mut Writer<'t>,
     nodes: &[N<'t>],
@@ -1667,8 +1716,8 @@ fn write_part_into<'t>(
         return;
     };
     let next = nodes.get(at + 1).copied();
-    if kind(node) == NodeKind::NonBreakingSpace && super::node::is(next, NodeKind::SoftBreak) {
-        out.push_str(&unspelled_space(w, node));
+    if let Some(ended) = line_end_space(w, nodes, at, flags) {
+        out.push_str(&ended);
         return;
     }
     // C2-W-117, C2-W-124: two line endings make a blank line, so each soft break behind a break is lost.
@@ -2132,6 +2181,11 @@ pub fn write_content<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32) -> Str
     if kind(last) == NodeKind::NonBreakingSpace {
         let head = write_inlines(w, nodes.get(..nodes.len() - 1).unwrap_or(&[]), flags);
         return head + &unspelled_space(w, last);
+    }
+    if let [head @ .., space, _] = nodes
+        && loses_last_cr(nodes, head.len(), flags)
+    {
+        return write_inlines(w, head, flags) + &unspelled_space(w, *space) + &lost_cr(w, last);
     }
     let out = write_inlines(w, nodes, flags);
     if kind(last) == NodeKind::Text {

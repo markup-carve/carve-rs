@@ -45,6 +45,68 @@ fn path_code(path: &str) -> String {
     format!("&[{segments}]")
 }
 
+/// `\s` of the model stands for the whitespace of the clause behind a rule (C2-B-165, C2-W-139): a colon fence is parted
+/// from its word by a space or a tab, and a mark of inline text by a line break or a no-break space too.
+pub(super) fn rule_whitespace(rule: &mut Value) {
+    let spaces = match rule["id"].as_str() {
+        Some("block-marker-as-text") => r" \t",
+        Some("unclosed-inline-emphasis") => r" \t\n\u{a0}",
+        _ => return,
+    };
+    pattern_whitespace(rule, spaces);
+}
+
+fn pattern_whitespace(value: &mut Value, spaces: &str) {
+    match value {
+        Value::Object(fields) => {
+            for (name, field) in fields {
+                match field.get_mut(1) {
+                    Some(Value::String(pattern)) if name == "matches" => {
+                        *pattern = with_spaces(pattern, spaces);
+                    }
+                    _ => {}
+                }
+                pattern_whitespace(field, spaces);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                pattern_whitespace(item, spaces);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `pattern` with `spaces` for each `\s`, inside a character class too.
+fn with_spaces(pattern: &str, spaces: &str) -> String {
+    let mut out = String::with_capacity(pattern.len());
+    let mut in_class = false;
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            in_class = c == '[' || (in_class && c != ']');
+            out.push(c);
+            continue;
+        }
+        match (chars.next(), in_class) {
+            (Some('s'), true) => out.push_str(spaces),
+            (Some('s'), false) => {
+                let _ = write!(out, "[{spaces}]");
+            }
+            (Some('S'), false) => {
+                let _ = write!(out, "[^{spaces}]");
+            }
+            (Some('S'), true) => panic!("\\S in a character class: {pattern}"),
+            (next, _) => {
+                out.push(c);
+                out.extend(next);
+            }
+        }
+    }
+    out
+}
+
 pub(super) fn generate(model: &Value) -> String {
     let mut compiler = Compiler {
         code: String::new(),

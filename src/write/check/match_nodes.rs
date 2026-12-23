@@ -495,6 +495,7 @@ pub(super) fn match_node<'t>(
             return step_over(w, c, es, as_, at);
         }
         let losses = c.losses.len();
+        c.attribute_text.look(as_.get(at.j), at.aj);
         if respell(w, c, es, at.i) {
             return step_over(w, c, es, as_, at);
         }

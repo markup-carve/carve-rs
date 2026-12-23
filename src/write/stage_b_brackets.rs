@@ -5,7 +5,7 @@ use super::super::node::{N, children, id, text};
 use super::super::state::Writer;
 use crate::ast::NodeKind;
 use crate::view::Arr;
-use crate::write::grammar::{byte, ch};
+use crate::write::grammar::byte;
 use crate::write::node::kind;
 use std::collections::HashSet;
 
@@ -176,103 +176,6 @@ pub(super) fn reaches_cap(group: Arr<'_>) -> bool {
         });
     }
     false
-}
-
-/// A formed mark can split a bracket run into several text nodes. The kind shortcut must
-/// span those nodes when a bracket inside the mark contributes to the reported opener.
-fn contains_bracket_mark(group: Arr<'_>) -> bool {
-    let mut pending: Vec<_> = group.iter().collect();
-    while let Some(node) = pending.pop() {
-        if matches!(kind(node), NodeKind::Strong | NodeKind::Emphasis)
-            && children(node)
-                .iter()
-                .all(|child| kind(child) == NodeKind::Text)
-            && children(node)
-                .iter()
-                .any(|child| text(child).contains(ch::LBRACKET))
-        {
-            return true;
-        }
-        super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
-            pending.extend(slot.iter());
-        });
-    }
-    false
-}
-
-fn is_text_leaf(kind: NodeKind) -> bool {
-    matches!(
-        kind,
-        NodeKind::Paragraph
-            | NodeKind::CellParagraph
-            | NodeKind::Heading
-            | NodeKind::Caption
-            | NodeKind::DefinitionTerm
-            | NodeKind::Line
-            | NodeKind::TableCell
-    )
-}
-
-/// Only a leaf containing a reported bracket may take the whole-leaf kind candidate. A group can
-/// contain several paragraphs, and an escape in one does not give a kind to the others.
-pub(super) fn capped_bracket_leaves<'t>(group: Arr<'t>, bare: &Check<'t>) -> Vec<Arr<'t>> {
-    let targets: HashSet<_> = bare
-        .escapes
-        .iter()
-        .filter(|(node, at)| text(*node).as_bytes().get(*at) == Some(&byte::LBRACKET))
-        // C2-W-088: a repair that takes its own escape gives no kind.
-        .filter(|(node, at)| !bare.own_escapes.contains(&(id(*node), *at)))
-        .map(|(node, _)| id(*node))
-        .collect();
-    if targets.is_empty() {
-        return Vec::new();
-    }
-    let mut leaves = Vec::new();
-    let mut seen = HashSet::new();
-    let mut pending: Vec<_> = group.iter().map(|node| (node, None)).collect();
-    while let Some((node, parent)) = pending.pop() {
-        let leaf = if is_text_leaf(kind(node)) {
-            Some(node)
-        } else {
-            parent
-        };
-        if kind(node) == NodeKind::Text
-            && targets.contains(&id(node))
-            && let Some(owner) = leaf
-            && seen.insert(id(owner))
-            && contains_bracket_mark(children(owner))
-        {
-            leaves.push(children(owner));
-        }
-        super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
-            pending.extend(slot.iter().map(|child| (child, leaf)));
-        });
-    }
-    leaves
-}
-
-pub(super) fn escape_all_text_brackets<'t>(w: &mut Writer<'t>, group: Arr<'t>) {
-    let mut pending = vec![(group, false)];
-    while let Some((slot, inside_mark)) = pending.pop() {
-        let mut previous_bracket = false;
-        for node in slot {
-            if kind(node) == NodeKind::Text {
-                for (at, &byte) in text(node).as_bytes().iter().enumerate() {
-                    if byte == byte::LBRACKET && (inside_mark || !previous_bracket) {
-                        w.add_escape(node, at);
-                    }
-                    previous_bracket = byte == byte::LBRACKET;
-                }
-            } else {
-                previous_bracket = false;
-                let nested_mark =
-                    inside_mark || matches!(kind(node), NodeKind::Strong | NodeKind::Emphasis);
-                super::super::node::for_each_slot(node, false, &mut |children, _, _| {
-                    pending.push((children, nested_mark));
-                });
-            }
-        }
-    }
 }
 
 pub(super) fn capped(group: Arr<'_>) -> Vec<(N<'_>, usize)> {

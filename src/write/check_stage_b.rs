@@ -45,6 +45,56 @@ pub(super) fn repair<'t>(
         || repair.brace_across_breaks()
 }
 
+/// C2-I-035: where the missing node stands in a parsed text: inside an unattached attribute block, whose brace took it.
+#[derive(Default)]
+pub(in crate::write) struct AttributeText {
+    holds: bool,
+    /// The parsed text under the cursor, by its address, and how far it was searched for braces.
+    text: usize,
+    searched: usize,
+    /// The last brace found and the end of the block it opens; the two are equal where it opens none.
+    block: (usize, usize),
+}
+
+impl AttributeText {
+    /// Looks at the offset `at` of the parsed node `read`. Each text is walked once, as the cursor moves forward.
+    pub(super) fn look(&mut self, read: Option<V<'_>>, at: usize) {
+        self.holds = false;
+        let Some(read) = read.filter(|read| kind(*read) == NodeKind::Text) else {
+            return;
+        };
+        if self.text != id(read) || at < self.searched {
+            *self = Self {
+                text: id(read),
+                ..Self::default()
+            };
+        }
+        let value = text(read);
+        if at >= self.block.1
+            && let Some(found) = value
+                .get(self.searched..at)
+                .and_then(|passed| passed.rfind(ch::LBRACE))
+        {
+            let brace = self.searched + found;
+            let end = crate::attr::parse_block(value, brace).map_or(brace, |(_, end)| end);
+            self.block = (brace, end);
+        }
+        self.searched = at;
+        self.holds = self.block.0 < at && at < self.block.1;
+    }
+}
+
+/// The brace of the text `nodes[at]`, and whether another node stands behind that text.
+#[derive(Clone, Copy)]
+pub(in crate::write) struct LineBrace {
+    at: usize,
+    brace: usize,
+    crossed: bool,
+}
+
+/// The inline list and index the last search for a brace on the line stopped at, and what it found.
+pub(in crate::write) type LineSearch = ((usize, usize, usize), usize, Option<LineBrace>);
+
 struct Repair<'a, 't> {
     w: &'a mut Writer<'t>,
     check: &'a mut Check<'t>,
@@ -96,6 +146,9 @@ impl<'t> Repair<'_, 't> {
         if parsed.text_only() {
             return self.last_brace_on_line();
         }
+        if self.check.attribute_text.holds && self.check.round != RoundKind::KindRescue {
+            return self.last_brace_on_line();
+        }
         let glued = self
             .index
             .checked_sub(1)
@@ -132,30 +185,68 @@ impl<'t> Repair<'_, 't> {
     /// Row one: the nearest brace before the node on its line. Past another node, only a brace this round already
     /// escaped reads on into both, one overlapping stretch (carve-js#6468).
     fn last_brace_on_line(&mut self) -> bool {
-        let before = self.nodes.get(..self.index).unwrap_or_default();
+        let Some(LineBrace { at, brace, crossed }) = self.find_line_brace() else {
+            return false;
+        };
+        let Some(&node) = self.nodes.get(at) else {
+            return false;
+        };
+        if crossed {
+            return is_escaped(self.w, self.check, node, brace);
+        }
+        let placed = escape_at(self.w, self.check, node, brace);
+        let starts_line = at
+            .checked_sub(1)
+            .is_none_or(|k| is_break(self.nodes.get(k).copied()));
+        // C2-W-088: the backslash of a line-start brace that reads on into the line's inline node gives no kind.
+        if placed && brace == 0 && starts_line {
+            self.check.text_braces.insert((id(node), 0));
+        }
+        placed
+    }
+
+    /// The last brace of the texts before the node on its line. A later node of the list searches only the nodes
+    /// behind the earlier one, so many nodes on one line stay linear.
+    fn find_line_brace(&mut self) -> Option<LineBrace> {
+        let list = self.list_key();
+        let (start, known) = self
+            .check
+            .line_brace
+            .filter(|(key, upto, _)| *key == list && *upto <= self.index)
+            .map_or((0, None), |(_, upto, known)| (upto, known));
+        let between = self.nodes.get(start..self.index).unwrap_or_default();
         let mut crossed = false;
-        for (k, &node) in before.iter().enumerate().rev() {
+        let mut found = None;
+        let mut ended = false;
+        for (k, &node) in between.iter().enumerate().rev() {
             if is_break(Some(node)) {
+                ended = true;
                 break;
             }
             if kind(node) != NodeKind::Text {
                 crossed = true;
-                continue;
+            } else if let Some(brace) = text(node).rfind(ch::LBRACE) {
+                let at = start + k;
+                found = Some(LineBrace { at, brace, crossed });
+                break;
             }
-            let Some(brace) = text(node).rfind(ch::LBRACE) else {
-                continue;
-            };
-            if crossed {
-                return is_escaped(self.w, self.check, node, brace);
-            }
-            let placed = escape_at(self.w, self.check, node, brace);
-            // C2-W-088: the backslash of a line-start brace that reads on into the line's inline node gives no kind.
-            if placed && brace == 0 && (k == 0 || is_break(before.get(k - 1).copied())) {
-                self.check.text_braces.insert((id(node), 0));
-            }
-            return placed;
         }
-        false
+        if found.is_none() && !ended {
+            found = known.map(|known: LineBrace| LineBrace {
+                crossed: known.crossed || crossed,
+                ..known
+            });
+        }
+        self.check.line_brace = Some((list, self.index, found));
+        found
+    }
+
+    fn list_key(&self) -> (usize, usize, usize) {
+        (
+            self.nodes.as_ptr() as usize,
+            self.nodes.len(),
+            self.nodes.first().map_or(0, |n| id(*n)),
+        )
     }
 
     /// Row one across the lines of the leaf block, before any later repair row places a backslash.
@@ -174,11 +265,7 @@ impl<'t> Repair<'_, 't> {
     /// The line each node of the list starts on, counted once per list: counting again for every repair would
     /// write the nodes before it each time.
     fn line_starts(&mut self) -> &[usize] {
-        let key = (
-            self.nodes.as_ptr() as usize,
-            self.nodes.len(),
-            self.nodes.first().map_or(0, |n| id(*n)),
-        );
+        let key = self.list_key();
         if self
             .check
             .node_lines

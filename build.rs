@@ -85,16 +85,35 @@ fn main() {
     );
 }
 
-/// The pinned lint model plus the engine rows of `build/lint-model-engine.json`
-/// for catalog rules the spec leaves to engine code.
+/// The pinned lint model with the rows of `build/lint-model-engine.json`: engine rows for catalog rules the spec
+/// leaves to engine code, and the rows of a spec ruling newer than the pin, which take the place of the pinned ones.
 fn lint_model(dir: &Path) -> Value {
     println!("cargo:rerun-if-changed=build/lint-model-engine.json");
     let mut model = load(dir, "lint-model.json");
     let engine = load(&dir.join("../build"), "lint-model-engine.json");
-    if let (Some(rules), Some(extra)) = (model["rules"].as_array_mut(), engine["rules"].as_array())
-    {
-        rules.extend(extra.iter().cloned());
+    let Some(rules) = model["rules"].as_array_mut() else {
+        return model;
+    };
+    let mut newer: BTreeMap<&str, Vec<&Value>> = BTreeMap::new();
+    for row in arr(&engine, "rules") {
+        newer.entry(s(row, "id")).or_default().push(row);
     }
+    for (id, rows) in newer {
+        let mut pinned: Vec<&mut Value> = rules.iter_mut().filter(|r| r["id"] == id).collect();
+        if pinned.is_empty() {
+            rules.extend(rows.into_iter().cloned());
+            continue;
+        }
+        assert_eq!(pinned.len(), rows.len(), "the pin has other rows for {id}");
+        assert!(
+            pinned.iter().zip(&rows).any(|(pin, row)| **pin != **row),
+            "the pin already states {id}: drop its engine rows"
+        );
+        for (pin, row) in pinned.iter_mut().zip(rows) {
+            **pin = row.clone();
+        }
+    }
+    rules.iter_mut().for_each(lint_codegen::rule_whitespace);
     model
 }
 
