@@ -59,3 +59,30 @@ fn an_opener_whose_comment_shows_a_later_one_forms_no_image() {
         "<p>x^[[![^[[^][^]\n![[^]</p>",
     );
 }
+
+/// The note passes run out before this many notes settle; the images in front of the open ones stay.
+#[test]
+fn more_notes_than_the_passes_settle_lose_no_image_in_front() {
+    let source = "x ^[![^[[^][^] %%]\n![[^] %%](u)\n".repeat(1200);
+    let shown = carve::render(&source, &carve::RenderOptions::default());
+    let image = "x ^[<img src=\"u\" alt=\"^[[^][^] %%]\n![[^] %%\">\n".repeat(600);
+    assert!(shown.starts_with(&format!("<p>{image}")));
+}
+
+#[test]
+fn more_notes_than_the_passes_settle_lose_no_image_behind() {
+    let notes = "x ^[![^[[^][^] aa]\n![[^] aa](u)\n".repeat(800);
+    let source = format!("{notes}x ![ %% ](v)\nx ![ %% hidden");
+    let shown = carve::render(&source, &carve::RenderOptions::default());
+    assert!(shown.ends_with("x <img src=\"v\" alt=\" %% \">\nx ![</p>"));
+}
+
+/// carve-js#6789 and carve-js#6790.
+#[test]
+fn a_refused_opener_is_no_image_and_a_kept_percent_cuts_no_label() {
+    assert_html("![ %%]\n![ %%]](u)", "<p>![\n![</p>");
+    assert_html(
+        "^[![[^][^ %% ][^](v)](u)",
+        "<p>^[<img src=\"u\" alt=\"[^][^ %% ][^](v)\"></p>",
+    );
+}

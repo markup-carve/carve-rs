@@ -81,7 +81,7 @@ pub(super) struct AltImages {
     formed_exactly: HashSet<usize>,
     /// The images that formed in the last read behind the exact ones.
     settled: HashSet<usize>,
-    /// What the passes of this read kept. What an early pass read of the notes rests on it too.
+    /// What the passes of this read kept, by place. What an early pass read of the notes rests on it too.
     kept: Vec<Kept>,
     /// The passes of this read so far.
     passes: usize,
@@ -137,18 +137,32 @@ impl AltImages {
             self.always_kept.extend(self.kept.iter().map(|kept| kept.at));
         }
         let mut misread = false;
+        let mut always = Ascending::new(self.always_kept.iter().copied());
         for kept in Self::shown(read) {
             let new = self.text.insert(kept.at);
-            misread |= new && self.passes > 0 && self.always_kept.binary_search(&kept.at).is_err();
+            misread |= !always.holds(kept.at) && new && self.passes > 0;
         }
         if self.passes > 0 {
-            let now = &read.kept;
-            self.always_kept
-                .retain(|at| now.binary_search_by_key(at, |kept| kept.at).is_ok());
+            let mut now = Ascending::new(read.kept.iter().map(|kept| kept.at));
+            self.always_kept.retain(|&at| now.holds(at));
         }
         self.passes += 1;
-        self.kept.append(&mut read.kept);
+        self.add_kept(std::mem::take(&mut read.kept));
         misread
+    }
+
+    /// Most passes keep what the one before kept, so only the others cost a sort.
+    fn add_kept(&mut self, mut now: Vec<Kept>) {
+        if self.kept.is_empty() {
+            self.kept = now;
+            return;
+        }
+        let mut places = Ascending::new(self.kept.iter().map(|kept| kept.place));
+        now.retain(|kept| !places.holds(kept.place));
+        if !now.is_empty() {
+            self.kept.append(&mut now);
+            self.kept.sort_by_key(|kept| kept.place);
+        }
     }
 
     /// What `read` kept up to the last `%%` in an image.
@@ -177,8 +191,9 @@ impl AltImages {
         if let Some(from) = unsettled.filter(|&from| self.stage == Stage::Exact && from < right) {
             let exact = read.formed.iter().filter(|alt| alt.end < from);
             self.formed_exactly.extend(exact.map(|alt| alt.start));
+            self.settled = starts(read).collect();
             self.text.retain(|&at| at < from);
-            self.next(Stage::Confirmed);
+            self.next(Stage::Settled);
             return true;
         }
         self.reads += 1;
@@ -218,7 +233,7 @@ impl AltImages {
         self.reads = 0;
         // The later stages go by the images alone, but for the `%%` in those that are confirmed.
         self.comments.clear();
-        if stage != Stage::Confirmed {
+        if !matches!(stage, Stage::Settled | Stage::Confirmed) {
             self.text.clear();
         }
     }
@@ -238,7 +253,7 @@ impl AltImages {
         if misread.is_empty() {
             return misread;
         }
-        misread.sort_unstable_by_key(|kept| std::cmp::Reverse(kept.place));
+        misread.reverse();
         let alts = read.formed.iter();
         let mut images = ImageSweep::new(alts.filter(|alt| self.keeps(alt.start)));
         misread.retain(|kept| !images.covers(kept.place));
@@ -266,6 +281,20 @@ fn right_end(misread: &[Kept], text: &str) -> Option<usize> {
         }
     }
     right
+}
+
+/// Tells which offsets stand in an ascending list, for offsets asked in ascending order.
+struct Ascending<I: Iterator>(std::iter::Peekable<I>);
+
+impl<I: Iterator<Item = usize>> Ascending<I> {
+    fn new(offsets: I) -> Self {
+        Self(offsets.peekable())
+    }
+
+    fn holds(&mut self, at: usize) -> bool {
+        while self.0.next_if(|&offset| offset < at).is_some() {}
+        self.0.peek() == Some(&at)
+    }
 }
 
 /// Tells which places stand in one of the images, for places asked from the last to the first.
