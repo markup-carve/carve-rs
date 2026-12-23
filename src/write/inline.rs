@@ -2096,12 +2096,14 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
         if kind(node) == NodeKind::Comment && s(node, "form") != Some("braced") && !line_start {
             out.push(' ');
             last = Some(' ');
+            place = place.spaced();
         }
         // C2-L-021: a fragment of a continuation row starts at this node.
         if wraps_at(w, node, flags) {
             fragment_start(out, base);
             line_start = true;
             last = Some('\n');
+            place = place::Place::default();
         }
         let end = part_end(w, nodes, at);
         let after_bang = last == Some(ch::LITERAL)
@@ -2116,7 +2118,7 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
         after_line_end(out, start, flags, last);
         let part = out.get(start..).unwrap_or("");
         let len = part.len();
-        place = place.behind(w, node, part);
+        place = place.behind(w, node, part, flags);
         if let Some(c) = part.chars().last() {
             last = Some(c);
         }

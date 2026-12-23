@@ -1,9 +1,9 @@
 //! C2-X-023, C2-X-049, C2-W-006: an inline source form is written only where it opens in the output. The character
 //! that the parser finds before it decides that, so each list settles its sources while it writes them.
 
-use super::edges::{invisible_text, written_fallback};
-use super::{Arr, NodeKind, V, Writer, children, id, kind, s, text};
-use crate::chars::is_word;
+use super::edges::{empty_wrapper, invisible_text, written_fallback};
+use super::{Arr, BARE_BREAKS, NodeKind, V, Writer, ch, children, id, kind, s, text};
+use crate::chars::{is_flank_space, is_word};
 use crate::hash::{AddrMap, AddrSet};
 
 /// What the writer knows of the inline source forms of a tree.
@@ -46,8 +46,17 @@ impl Place {
         self.in_comment || self.fixed_colon || self.before.is_some_and(is_word)
     }
 
+    /// The place behind a space that the writer adds.
+    pub(super) fn spaced(self) -> Self {
+        Self {
+            before: Some(' '),
+            fixed_colon: false,
+            ..self
+        }
+    }
+
     /// The place behind `node`, which was written as `part`.
-    pub(super) fn behind(self, w: &mut Writer<'_>, node: V<'_>, part: &str) -> Self {
+    pub(super) fn behind(self, w: &mut Writer<'_>, node: V<'_>, part: &str, flags: u32) -> Self {
         if is_braced_comment(node) || (self.in_comment && !part.contains('\n')) {
             return self;
         }
@@ -56,10 +65,21 @@ impl Place {
         }
         part.chars().next_back().map_or(self, |last| Self {
             before: Some(last),
-            fixed_colon: last == ':' && kind(node) != NodeKind::Text,
-            in_comment: kind(node) == NodeKind::Comment,
+            fixed_colon: kind(node) != NodeKind::Text && ends_in_bare_colon(part),
+            // C2-I-024, C2-B-144: `%%` directly after an opener and in a line block is text.
+            in_comment: kind(node) == NodeKind::Comment
+                && flags & BARE_BREAKS == 0
+                && self.before.is_none_or(is_flank_space)
+                && !part.contains('\n'),
         })
     }
+}
+
+fn ends_in_bare_colon(part: &str) -> bool {
+    part.strip_suffix(':').is_some_and(|rest| {
+        let slashes = rest.len() - rest.trim_end_matches('\\').len();
+        slashes.is_multiple_of(2)
+    })
 }
 
 /// Decides the form of `nodes[at]`, which stands at `place`, and frees the extension behind it from a colon of text.
@@ -82,12 +102,17 @@ pub(super) fn settle(w: &mut Writer<'_>, nodes: &[V<'_>], at: usize, place: Plac
     }
 }
 
-/// Gives the list that starts the output of `node` the place of the node, where no mark of the node stands before it.
+/// Gives the list that starts the output of `node` the place of the node, or the place behind its opener. Any opener
+/// stands for all of them: none is a word character, a colon or a space.
 pub(super) fn enter(w: &mut Writer<'_>, node: V<'_>, place: Place) {
     w.sources.list_start = if kind(node) == NodeKind::Ruby || is_transparent(w, node) {
         place
     } else {
-        Place::default()
+        Place {
+            before: Some(ch::STRONG),
+            fixed_colon: false,
+            in_comment: place.in_comment,
+        }
     };
 }
 
@@ -109,7 +134,7 @@ fn is_braced_comment(node: V<'_>) -> bool {
 }
 
 fn is_unseen(node: V<'_>) -> bool {
-    is_braced_comment(node) || invisible_text(node)
+    is_braced_comment(node) || invisible_text(node) || empty_wrapper(node)
 }
 
 /// The text at the end of what `node` writes.

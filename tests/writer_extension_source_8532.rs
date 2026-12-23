@@ -237,3 +237,44 @@ fn a_lost_fallback_keeps_the_loss_of_its_extension() -> Result<(), Failure> {
     ];
     check(&json!([text("A"), small]), &[], "Ax\n", &losses)
 }
+
+#[test]
+fn a_line_comment_ends_with_its_line_and_reaches_into_marks() -> Result<(), Failure> {
+    let y = wiki(&json!([text("y")]));
+    let comment = |value: &str| json!({"type": "comment", "form": "line", "value": value});
+    let strong = |children: Value| json!({"type": "strong", "children": children});
+    check(
+        &json!([text("A"), comment("note\n"), y]),
+        &[],
+        "A %% note\n:wiki[a]\n",
+        &["field-unspellable 1/value", "structure-unspellable 2"],
+    )?;
+    // C2-I-024: directly after an opener `%%` is text.
+    check(
+        &json!([strong(json!([comment(" x "), text(" "), y]))]),
+        &[],
+        "{*%%  x :wiki[a]*}\n",
+        &["field-unspellable 0/children/0/value"],
+    )?;
+    check(
+        &json!([text("A"), comment("x!"), strong(json!([y]))]),
+        &[],
+        "A %% x!*y*\n",
+        &[
+            "field-unspellable 1/value",
+            "structure-unspellable 2/children/0",
+        ],
+    )
+}
+
+#[test]
+fn a_colon_before_an_empty_mark_takes_the_backslash() -> Result<(), Failure> {
+    let empty = json!({"type": "strong", "children": []});
+    let y = wiki(&json!([text("y")]));
+    check(
+        &json!([text("A"), wiki(&json!([text("x:"), empty])), y]),
+        &[],
+        "Ax\\::wiki[a]\n",
+        &[LOST, "structure-unspellable 1/fallback/1"],
+    )
+}
