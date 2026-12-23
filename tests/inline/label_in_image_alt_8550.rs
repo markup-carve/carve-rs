@@ -129,3 +129,9 @@ fn an_image_opener_at_the_depth_cap_makes_no_image() {
         format!("<p>x ![a ^[<a href=\"u\">^b\n</a>{capped}</p>")
     );
 }
+
+#[test]
+fn an_image_that_a_later_note_pass_shows_is_kept() {
+    let shown = html("x ^[[^`]`]]![^[ %%[^]]](u)`z`");
+    assert!(shown.contains("alt=\"^[ %%[^]]\""), "{shown}");
+}

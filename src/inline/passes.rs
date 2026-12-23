@@ -44,11 +44,16 @@ pub fn scan<'a>(
         bufs,
         known,
     };
-    let first = passes.first(toks);
-    if !first.0.comment_in_image {
-        return passes.narrow(first).0.out;
+    let (mut read, notes) = passes.first(toks);
+    if !read.comment_in_image {
+        let (narrowed, formed) = passes.narrow((read, notes));
+        read = narrowed;
+        // A later note pass may show an image that the first one did not read.
+        if formed.is_none() && !read.comment_in_image {
+            return read.out;
+        }
     }
-    let toks = match passes.read_exactly(first.0.out.toks) {
+    let toks = match passes.read_exactly(read.out.toks) {
         Ok(read) => return read.out,
         Err(toks) => toks,
     };
@@ -111,7 +116,7 @@ impl<'a> Passes<'_, '_, 'a> {
         let mut formed: Option<HashSet<usize>> =
             pct.then(|| read.formed.iter().map(|alt| alt.start).collect());
         for _ in 0..MAX_PASSES {
-            let (next, pass) = self.again(read.out, Images::formed(formed.as_ref()), &notes);
+            let (next, pass) = self.again(read, Images::formed(formed.as_ref()), &notes);
             read = next;
             let images_moved = match formed.as_mut() {
                 Some(images) => keep_formed(images, &read.formed),
@@ -174,7 +179,7 @@ impl<'a> Passes<'_, '_, 'a> {
                 break;
             }
             let mut cut_labels = std::mem::take(&mut read.cut_labels);
-            let (next, pass) = self.again(read.out, images, &notes);
+            let (next, pass) = self.again(read, images, &notes);
             read = next;
             read.cut_labels.append(&mut cut_labels);
             moved = notes.narrow(pass, &self.c.text, true);
@@ -182,14 +187,19 @@ impl<'a> Passes<'_, '_, 'a> {
         (read, !moved)
     }
 
+    /// One more pass; what an earlier one met of the depth cap stays known.
     fn again(
         &mut self,
-        mut out: Scanned<'a>,
+        mut read: Read<'a>,
         images: Images<'_>,
         notes: &Notes,
     ) -> (Read<'a>, PassNotes) {
-        self.bufs.comments = std::mem::take(&mut out.comments);
-        scan_pass(self.c, self.env, out.toks, self.bufs, self.known, images, notes)
+        self.bufs.comments = std::mem::take(&mut read.out.comments);
+        let capped = read.capped_image;
+        let (mut next, pass) =
+            scan_pass(self.c, self.env, read.out.toks, self.bufs, self.known, images, notes);
+        next.capped_image |= capped;
+        (next, pass)
     }
 }
 
@@ -210,16 +220,19 @@ fn keep_formed(images: &mut HashSet<usize>, formed: &[Range<usize>]) -> bool {
     images.len() != before
 }
 
-/// The first `%%` kept as alt source where no image formed.
+/// The first `%%` kept as alt source where no image formed. The images stand in the order of their
+/// ends, the marks in source order.
 fn first_misread(read: &Read<'_>) -> Option<usize> {
-    let mut alts = read.formed.clone();
-    alts.sort_unstable_by_key(|alt| alt.start);
-    let mut alts = alts.into_iter().peekable();
-    let mut end = 0;
-    read.kept.iter().copied().find(|&at| {
-        while let Some(alt) = alts.next_if(|alt| alt.start <= at) {
-            end = end.max(alt.end);
+    let mut alts = read.formed.iter().rev().peekable();
+    let mut start = usize::MAX;
+    let mut misread = None;
+    for &at in read.kept.iter().rev() {
+        while let Some(alt) = alts.next_if(|alt| alt.end > at) {
+            start = start.min(alt.start);
         }
-        at >= end
-    })
+        if at < start {
+            misread = Some(at);
+        }
+    }
+    misread
 }
