@@ -208,7 +208,12 @@ fn c2_i_077_openers_before_a_comment_stay_linear() {
 /// carve-rs#6184: each `%%` behind an opener that forms no image may ask for another read.
 #[test]
 fn c2_i_074_reads_for_the_images_stay_linear() {
-    for line in ["x ![ %% hi\n", "x ![ %% ^[ a [b]\n", "![a [^ %% b\n", "^[n] ![a [^ %% b] c](u)\n"] {
+    for line in [
+        "x ![ %% hi\n",
+        "x ![ %% ^[ a [b]\n",
+        "![a [^ %% b\n",
+        "^[n] ![a [^ %% b] c](u)\n",
+    ] {
         check(line, &|k| format!("x ^[n] {}", line.repeat(150 * k)));
     }
 }

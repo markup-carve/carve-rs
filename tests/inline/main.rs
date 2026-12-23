@@ -1,6 +1,6 @@
+mod alt_image_passes_6184;
 #[path = "../support/cli_stdin.rs"]
 mod cli_stdin;
-mod alt_image_passes_6184;
 mod image_line_scan_8560;
 // Integration tests grouped by area to share one Cargo test executable.
 mod capped_image_note_5917;
