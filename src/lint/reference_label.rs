@@ -2,8 +2,9 @@
 
 use super::data_model::quoted_start;
 use super::{Holder, Range, Ranges};
+use crate::block::table::separators;
 use crate::inline::ContentKind;
-use crate::inline::label_comments::{LabelContent, behind_last_bar};
+use crate::inline::label_comments::LabelContent;
 use crate::pair_marks::escaped;
 use std::collections::HashSet;
 
@@ -11,6 +12,7 @@ use std::collections::HashSet;
 pub(super) fn comments_in_labels(source: &str, positions: &Ranges<'_>) -> HashSet<usize> {
     let mut found = HashSet::new();
     let mut open: Option<(Place, LabelContent)> = None;
+    let mut line = Line::default();
     let mut floor = 0;
     let mut comments: Vec<_> = positions
         .all
@@ -20,10 +22,11 @@ pub(super) fn comments_in_labels(source: &str, positions: &Ranges<'_>) -> HashSe
     comments.sort_unstable_by_key(|comment| comment.start);
     for comment in comments {
         let from = std::mem::replace(&mut floor, comment.end);
+        line.advance(source, from, comment.start);
         if !may_cut_label(source, from, comment) {
             continue;
         }
-        let Some(place) = Place::of(source, comment, positions) else {
+        let Some(place) = Place::of(source, comment, positions, &mut line) else {
             continue;
         };
         let (_, content) = match &mut open {
@@ -108,6 +111,34 @@ fn holders<'p, 'a>(
         .map(|holder| (holder, holder.range.and_then(|at| positions.all.get(at as usize))))
 }
 
+/// The line of the comment asked for last. A row may hold a comment per cell, so its bars are kept.
+#[derive(Default)]
+struct Line {
+    start: usize,
+    bars: Option<Vec<usize>>,
+}
+
+impl Line {
+    /// Moves on from a place on the line to the line of `to`.
+    fn advance(&mut self, source: &str, from: usize, to: usize) {
+        if let Some(feed) = source.get(from..to).and_then(|text| text.rfind('\n')) {
+            self.start = from + feed + 1;
+            self.bars = None;
+        }
+    }
+
+    /// Where the cell that holds `at` starts.
+    fn cell_start(&mut self, source: &str, at: usize) -> usize {
+        let bars = self.bars.get_or_insert_with(|| {
+            let rest = source.get(self.start..).unwrap_or("");
+            separators(rest.split('\n').next().unwrap_or(""))
+        });
+        let next = bars.partition_point(|bar| self.start + bar < at);
+        let bar = next.checked_sub(1).and_then(|last| bars.get(last));
+        bar.map_or(self.start, |bar| self.start + bar + 1)
+    }
+}
+
 /// The source of an inline content.
 #[derive(PartialEq, Eq)]
 struct Place {
@@ -120,9 +151,8 @@ struct Place {
 
 impl Place {
     /// `None` for a comment behind the last cell of a table row.
-    fn of(source: &str, comment: &Range<'_>, positions: &Ranges<'_>) -> Option<Self> {
-        let before = source.get(..comment.start).unwrap_or("");
-        let line = before.rfind('\n').map_or(0, |feed| feed + 1);
+    fn of(source: &str, comment: &Range<'_>, positions: &Ranges<'_>, row: &mut Line) -> Option<Self> {
+        let line = row.start;
         let (start, end, kind) = match Leaf::of(comment, positions) {
             Leaf::Table => return None,
             Leaf::Placed(leaf) if comment.start < leaf.end => {
@@ -130,7 +160,7 @@ impl Place {
             }
             Leaf::Placed(leaf) if leaf.end > line => return None,
             Leaf::SplitCell(table) if comment.start < table.end => {
-                let start = line + behind_last_bar(before.get(line..).unwrap_or(""));
+                let start = row.cell_start(source, comment.start);
                 (start, comment.end, ContentKind::Cell)
             }
             Leaf::Placed(_) | Leaf::SplitCell(_) | Leaf::Line => {

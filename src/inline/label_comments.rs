@@ -2,13 +2,17 @@
 //! reader answers it: the content is read again with the comment as text (the ruling on carve#8399).
 
 use super::token::{K, Kind, Sort, Tok};
+use super::content::Content;
 use super::{ContentKind, Join, Piece, with_scanned_tokens};
 use crate::ast::{ImageRefForm, LinkRefForm, Node};
-use crate::chars::is_flank_space;
+use crate::chars::{is_blank_line, is_flank_space};
+use crate::source::Source;
 use std::ops::Range;
 
 /// The second reads of one content cover at most this many times its length, so the cost stays linear.
 const READS: usize = 16;
+/// Past that limit a comment is read with this much of the content on either side.
+const NEAR: usize = 256;
 
 /// One inline content whose line comments are asked for in source order.
 pub(crate) struct LabelContent {
@@ -26,21 +30,19 @@ pub(crate) struct LabelContent {
 impl LabelContent {
     /// The content that `lines` give, in offsets of `source`.
     pub(crate) fn new(source: &str, lines: &[Range<usize>], kind: ContentKind) -> Self {
-        let (text, starts, openers) =
-            with_scanned_tokens(source, &pieces(lines), kind, |scanned, content, _, _| {
-                let text = content.text.clone();
-                let starts = content.piece_starts().collect();
-                let openers = Openers::of(&scanned.toks, &text);
-                (text, starts, openers)
-            });
-        Self {
-            marker: ('\u{fdd0}'..='\u{fdef}').find(|&mark| !text.contains(mark)),
-            budget: READS * text.len(),
-            text,
+        // Only the lines are copied, so many contents do not index the whole document each.
+        let raw: Vec<_> = lines
+            .iter()
+            .map(|line| source.get(line.clone()).unwrap_or(""))
+            .collect();
+        scan(&raw.join("\n"), kind, |tokens, content| Self {
+            marker: ('\u{fdd0}'..='\u{fdef}').find(|&mark| !content.text.contains(mark)),
+            budget: READS * content.text.len(),
+            text: content.text.clone(),
             kind,
-            starts,
-            openers,
-        }
+            starts: starts(lines, content),
+            openers: Openers::of(tokens, &content.text),
+        })
     }
 
     /// Whether the line comment at `comment` (source offsets) starts inside a label.
@@ -52,11 +54,16 @@ impl LabelContent {
         let start = line + (comment.start - source);
         let line_end = self.starts.get(piece).map_or(self.text.len(), |next| next.0 - 1);
         let end = line_end.min(line + (comment.end - source));
-        let mut window = self.openers.window(start, end, self.text.len());
+        // C2-B-138: no atom runs past a line that holds only a comment; as text it bars none.
+        let mut window = if self.text.get(line..start).is_some_and(is_blank_line) {
+            0..self.text.len()
+        } else {
+            self.openers.window(start, end, self.text.len())
+        };
         if let Some(rest) = self.budget.checked_sub(window.len()) {
             self.budget = rest;
         } else {
-            window = window.start.max(line)..end;
+            window = self.openers.near(start, end, &window);
         }
         self.key_holds_comment(&window, &(start..end))
     }
@@ -70,18 +77,8 @@ impl LabelContent {
         text.push_str(part(window.start..comment.start));
         push_as_text(&mut text, part(comment.clone()), marker);
         text.push_str(part(comment.end..window.end));
-        let mut at = 0;
-        let lines: Vec<_> = text
-            .split('\n')
-            .map(|line| {
-                let start = at;
-                at += line.len() + 1;
-                start..start + line.len()
-            })
-            .collect();
-        with_scanned_tokens(&text, &pieces(&lines), self.kind, |scanned, _, _, _| {
-            scanned
-                .toks
+        scan(&text, self.kind, |tokens, _| {
+            tokens
                 .iter()
                 .filter_map(|token| label_key(&token.k))
                 .any(|key| key.contains(marker))
@@ -89,27 +86,39 @@ impl LabelContent {
     }
 }
 
-/// The offset behind the last `|` of a table line that stands in no atom.
-pub(crate) fn behind_last_bar(line: &str) -> usize {
-    let whole = 0..line.len();
-    with_scanned_tokens(line, &pieces(&[whole]), ContentKind::LineBlockLine, |scanned, _, _, _| {
-        let bar = |token: &Tok<'_>| match token.k {
-            K::Text { val: None, .. } => line.get(token.v0..token.v1)?.rfind('|').map(|at| token.v0 + at + 1),
-            _ => None,
-        };
-        scanned.toks.iter().rev().find_map(bar).unwrap_or(0)
-    })
-}
-
-fn pieces(lines: &[Range<usize>]) -> Vec<Piece> {
+/// The content offset and the source offset of each line, both behind its padding.
+fn starts(lines: &[Range<usize>], content: &Content<'_, '_>) -> Vec<(usize, usize)> {
+    let mut joined = 0;
     lines
         .iter()
-        .map(|line| Piece {
-            start: line.start,
-            end: line.end,
-            join: Join::Line,
+        .zip(content.piece_starts())
+        .map(|(line, (at, raw))| {
+            let source = line.start + (raw - joined);
+            joined += line.len() + 1;
+            (at, source)
         })
         .collect()
+}
+
+/// Scans `text`, whose lines are the pieces of one content.
+fn scan<R>(text: &str, kind: ContentKind, inspect: impl FnOnce(&[Tok<'_>], &Content<'_, '_>) -> R) -> R {
+    let mut at = 0;
+    let pieces: Vec<_> = text
+        .split('\n')
+        .map(|line| {
+            let start = at;
+            at += line.len() + 1;
+            Piece {
+                start,
+                end: start + line.len(),
+                join: Join::Line,
+            }
+        })
+        .collect();
+    let source = Source::original_text(text);
+    with_scanned_tokens(&source, &pieces, kind, |scanned, content, _, _| {
+        inspect(&scanned.toks, content)
+    })
 }
 
 /// Adds a line comment such that no line comment starts in it. The second percent sign stays, since
@@ -151,6 +160,8 @@ fn label_key<'t>(token: &'t K<'_>) -> Option<&'t str> {
 struct Openers {
     /// The ends of the stretches outside every bracket: a second read may start at one of them.
     settled: Vec<usize>,
+    /// The places behind whitespace in text, also inside brackets.
+    spaces: Vec<usize>,
     /// The first `^[` that opened no note; read again it may open one.
     text_note: Option<usize>,
     /// The spans of the notes, in source order.
@@ -161,6 +172,7 @@ impl Openers {
     fn of(tokens: &[Tok<'_>], text: &str) -> Self {
         let mut openers = Self {
             settled: vec![0],
+            spaces: vec![0],
             text_note: None,
             notes: Vec::new(),
         };
@@ -181,7 +193,7 @@ impl Openers {
                     }
                 }
                 K::Close { .. } => depth = depth.saturating_sub(1),
-                K::Break { .. } if depth == 0 => openers.settle(token.v1),
+                K::Break { .. } => openers.settle(token.v1, depth),
                 K::Text { val: None, .. } => openers.read_text(text, token, &mut depth),
                 _ => {}
             }
@@ -200,8 +212,8 @@ impl Openers {
                     }
                 }
                 ']' => *depth = depth.saturating_sub(1),
-                _ if *depth == 0 && is_flank_space(char) => {
-                    self.settle(token.v0 + at + char.len_utf8());
+                _ if is_flank_space(char) => {
+                    self.settle(token.v0 + at + char.len_utf8(), *depth);
                 }
                 _ => {}
             }
@@ -209,19 +221,32 @@ impl Openers {
     }
 
     /// Behind a `^[` that is text no place is settled.
-    fn settle(&mut self, at: usize) {
-        if self.text_note.is_none() {
+    fn settle(&mut self, at: usize, depth: usize) {
+        self.spaces.push(at);
+        if depth == 0 && self.text_note.is_none() {
             self.settled.push(at);
         }
     }
 
     /// The part of the content that decides about the comment from `start` to `end`.
     fn window(&self, start: usize, end: usize, content_end: usize) -> Range<usize> {
-        let settled = self.settled.partition_point(|&at| at <= start);
-        let from = settled.checked_sub(1).and_then(|at| self.settled.get(at)).copied().unwrap_or(0);
+        let from = last_until(&self.settled, start);
         let next = self.notes.partition_point(|note| note.end <= start);
         let in_note = self.notes.get(next).is_some_and(|note| note.start < start)
             || self.text_note.is_some_and(|note| note < start);
         from..if in_note { content_end } else { end }
     }
+
+    /// The part of `window` near the comment, cut at whitespace.
+    fn near(&self, start: usize, end: usize, window: &Range<usize>) -> Range<usize> {
+        let from = last_until(&self.spaces, start.saturating_sub(NEAR)).max(window.start);
+        let to = last_until(&self.spaces, end + NEAR).max(end).min(window.end);
+        from..if end + NEAR < window.end { to } else { window.end }
+    }
+}
+
+/// The last of the ascending `places` that is not behind `at`; 0 when all are.
+fn last_until(places: &[usize], at: usize) -> usize {
+    let next = places.partition_point(|&place| place <= at);
+    next.checked_sub(1).and_then(|last| places.get(last)).copied().unwrap_or(0)
 }

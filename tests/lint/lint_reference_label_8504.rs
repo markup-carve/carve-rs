@@ -35,6 +35,11 @@ fn a_label_behind_text_notes_and_earlier_lines_is_reported() {
         ("^[see [^a %% b] {% ]\n> %% remark\n> c %}", 9),
         ("^[note :s[[^a %% b]][x](a]b)", 13),
         ("^[note [^a %% b][[x][y](a]b)", 10),
+        // C2-B-169: only a code span hides the bar of a row.
+        ("| a | b |\n+ {% | [x][k %} %% b] |", 25),
+        // Offsets behind a NUL count the source bytes.
+        ("\0\n\n[x][a %% b]", 8),
+        ("a\0 [x][a %% b]", 8),
     ] {
         assert_eq!(starts(source), [start], "{source:?}");
     }
@@ -56,6 +61,9 @@ fn a_bracket_in_a_note_or_behind_one_is_no_label() {
         // C2-B-138: no atom runs past a line that holds only a comment.
         "^[note [^a %% b] {% ]\n%% remark\nc %}",
         "^[note [^a %% b] `a ]\nend` ] `next`",
+        // C2-B-138: a comment-only line read as text no longer bars the atom around it.
+        "x {% foo [x][a\n%% b] %}",
+        "x `foo [x][a\n%% b] `",
         // The shapes of carve#8527.
         "^[a [^n [x][q][k\nz %% b]]",
         "^[note [^a %% b] {% ]\n%} [x][a\n[b]]",
@@ -68,12 +76,15 @@ fn a_bracket_in_a_note_or_behind_one_is_no_label() {
 }
 
 #[test]
-fn many_comments_in_one_content_are_read_in_linear_time() {
-    // Behind the first `^[` every comment asks for the whole paragraph; past the limit on second
-    // reads the line of a comment decides alone.
-    let lines = 4_000;
-    let source = "^[see [x][^a %% b]\n".repeat(lines);
-    assert_eq!(starts(&source).len(), lines);
+fn many_comments_in_one_content_all_read_alike() {
+    // Behind a text `^[` every comment asks for the whole paragraph, up to the limit on second
+    // reads; past it a comment is read with the text near it.
+    let text_notes = "^[see [x][^a %% b]\n".repeat(1_000);
+    assert_eq!(starts(&text_notes).len(), 1_000);
+    let notes = "^[note [^foo %% b]\n]\n".repeat(1_000);
+    assert_eq!(starts(&notes), [0; 0]);
+    let wrapped = "[x\ny][k %% b]\n".repeat(1_000);
+    assert_eq!(starts(&wrapped).len(), 1_000);
     let nested = format!(
         "^[note {}[^a %% b{}",
         "[".repeat(50_000),

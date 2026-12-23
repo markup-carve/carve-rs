@@ -145,7 +145,7 @@ fn with_resolved_tokens<R>(
     pieces: &[Piece],
     inspect: impl FnOnce(Vec<token::Tok<'_>>, &content::Content<'_, '_>) -> R,
 ) -> R {
-    with_scanned_tokens(source, pieces, ContentKind::Paragraph, |scanned, content, env, scratch| {
+    with_scanned_tokens(&Source::new(source), pieces, ContentKind::Paragraph, |scanned, content, env, scratch| {
         let scan::Scanned { mut toks, comments } = scanned;
         let ctx = delim::Ctx {
             t: &content.text,
@@ -159,16 +159,15 @@ fn with_resolved_tokens<R>(
 
 /// The scan of one content without definitions, before the delimiter pass.
 fn with_scanned_tokens<R>(
-    source: &str,
+    src: &Source<'_>,
     pieces: &[Piece],
     kind: ContentKind,
     inspect: impl for<'a> FnOnce(scan::Scanned<'a>, &content::Content<'_, 'a>, &Env<'_, 'a>, &mut Scratch<'a>) -> R,
 ) -> R {
-    let src = Source::new(source);
     let arena = Arena::new();
     let keys = HashSet::new();
     let env = Env {
-        src: &src,
+        src,
         arena: &arena,
         link_keys: Keys {
             own: &keys,
