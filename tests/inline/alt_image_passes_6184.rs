@@ -254,3 +254,28 @@ fn comments_that_hide_one_another_change_no_image_behind_them() {
     let image = shown.find("<img").unwrap();
     assert_eq!(shown[..image].matches('\n').count(), 9, "{shown}");
 }
+
+#[test]
+fn a_note_or_the_depth_cap_leaves_the_image_undecided() {
+    let see = |count: usize| "x ![ %% see [d]\n".repeat(count);
+    for (source, end) in [
+        // The note closes with caret pairs as brackets, the reference behind it is one.
+        (
+            format!("{}y ![ %% ^[[^[]]] [^[]](u)", see(48)),
+            "y <img src=\"u\" alt=\" %% ^[[^[]]] [^[]\"></p>",
+        ),
+        // The first image takes its brackets out of the depth in front of the second.
+        (
+            format!("{}y ![ %% ](u)\nz ![a %% [d] t](url)", see(198)),
+            "z <img src=\"url\" alt=\"a %% [d] t\"></p>",
+        ),
+        // Below the cap a destination takes the `{%` that hides the closer at the cap.
+        (
+            format!("{}w ![ %% [\ny ![a %% :e[[b]({{%)] ](url) %}}", see(196)),
+            "y <img src=\"url\" alt=\"a %% :e[[b]({%)] \"> %}</p>",
+        ),
+    ] {
+        let shown = html(&source);
+        assert!(shown.ends_with(end), "{shown}");
+    }
+}

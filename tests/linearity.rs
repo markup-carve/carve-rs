@@ -236,6 +236,12 @@ fn c2_i_074_reads_from_single_openers_stay_linear() {
             format!("{}y ![a %% b](u) end %}}", line.repeat(150 * k))
         });
     }
+    // The search for `#}` fails at the comment line; a probe must not repeat it.
+    let hidden = format!("{}x ![ %% {{%\n", "x ![ %% see [d]\n".repeat(10));
+    check("x ] ![ %% {# ]", &|k| {
+        let lines = "x ] ![ %% {# ]\n".repeat(150 * k);
+        format!("{hidden}{lines}end %}}\n%% barrier\nend #}}")
+    });
 }
 
 /// carve#8560: the check for an image line scans a line with markup in the alt text once.

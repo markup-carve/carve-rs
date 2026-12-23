@@ -10,7 +10,7 @@ use std::ops::Range;
 /// Openers that hide one another take a read each. A content may read this many bytes again, or
 /// `EXACT_READS` times its length, so the cost stays linear in a document of many contents.
 const FREE_BYTES: usize = 1 << 14;
-const EXACT_READS: usize = 8;
+const EXACT_READS: usize = 7;
 const NARROW_READS: usize = 8;
 const BROAD_READS: usize = 8;
 /// How many openers in front of a `](` may be the one it closes.

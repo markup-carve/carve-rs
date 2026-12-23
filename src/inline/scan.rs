@@ -98,6 +98,40 @@ impl Bufs {
     }
 }
 
+/// Finds the closer of a braced atom. What a failed search passed is not searched again, so the
+/// searches stay linear.
+struct CloserSearch {
+    closer: &'static str,
+    /// The last closer of the text, searched when the first opener asks.
+    last: Option<Option<usize>>,
+    without: Range<usize>,
+}
+
+impl CloserSearch {
+    const fn new(closer: &'static str) -> Self {
+        Self {
+            closer,
+            last: None,
+            without: 0..0,
+        }
+    }
+
+    fn find(&mut self, text: &str, range: Range<usize>) -> Option<usize> {
+        let last = *self.last.get_or_insert_with(|| text.rfind(self.closer));
+        if last? < range.start
+            || self.without.contains(&range.start) && range.end <= self.without.end
+        {
+            return None;
+        }
+        let at = range.start;
+        let found = text.get(range.clone())?.find(self.closer);
+        if found.is_none() {
+            self.without = range;
+        }
+        found.map(|k| k + at)
+    }
+}
+
 /// The result of the scan.
 pub struct Scanned<'a> {
     pub toks: Vec<Tok<'a>>,
@@ -126,10 +160,8 @@ struct Scanner<'r, 'e, 'a> {
     comments: Vec<(usize, usize)>,
     /// A comment-only line ends an atom opened above it (C2-B-138).
     barriers: Vec<usize>,
-    /// Last start of `%}` and of `#}`, to keep the closer search linear;
-    /// searched when the first opener asks.
-    last_pct: Option<Option<usize>>,
-    last_hash: Option<Option<usize>>,
+    percent_closers: CloserSearch,
+    hash_closers: CloserSearch,
     caption_done: bool,
     images: &'r AltImages,
     alts: AltRead,
@@ -236,6 +268,7 @@ pub(super) fn comment_text_end(text: &str, at: usize) -> Option<usize> {
 
 impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
     /// A scanner at the start of `c`, with the buffers `hand_back` returns.
+    #[inline]
     fn new(
         c: &'r Content<'e, 'a>,
         env: &'r Env<'e, 'a>,
@@ -269,8 +302,8 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             attr_blocks: crate::attr::BlockMemo::default(),
             comments: Vec::new(),
             barriers,
-            last_pct: None,
-            last_hash: None,
+            percent_closers: CloserSearch::new("%}"),
+            hash_closers: CloserSearch::new("#}"),
             caption_done: env.kind != ContentKind::Caption,
             images,
             alts: AltRead::default(),
@@ -289,10 +322,11 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         }
     }
 
-    fn hand_back(self, bufs: &mut Bufs) {
-        bufs.brackets = self.brackets;
-        bufs.open_delims = self.open_delims;
-        bufs.barriers = self.barriers;
+    #[inline]
+    fn hand_back(&mut self, bufs: &mut Bufs) {
+        bufs.brackets = std::mem::take(&mut self.brackets);
+        bufs.open_delims = std::mem::take(&mut self.open_delims);
+        bufs.barriers = std::mem::take(&mut self.barriers);
     }
 
     /// Starts over at `at` with `depth` constructs open around it. What earlier reads found out
@@ -620,14 +654,8 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
 
     /// The `%}` that closes the braced comment at `i`.
     fn comment_closer(&mut self, i: usize) -> Option<usize> {
-        let t = self.t;
-        let last = (*self.last_pct.get_or_insert_with(|| t.rfind("%}")))?;
-        if last < i + 2 {
-            return None;
-        }
         let limit = self.atom_limit(i);
-        let k = t.get(i + 2..limit)?.find("%}")?;
-        Some(k + i + 2)
+        self.percent_closers.find(self.t, i + 2..limit)
     }
 
     /// The offset behind the braced comments that start at `i` (C2-I-026);
@@ -675,21 +703,8 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
 
     fn editorial(&mut self) -> bool {
         let i = self.i;
-        let t = self.t;
         let limit = self.atom_limit(i);
-        if self
-            .last_hash
-            .get_or_insert_with(|| t.rfind("#}"))
-            .is_none_or(|l| l < i + 2)
-        {
-            return false;
-        }
-        let Some(k) = self
-            .t
-            .get(i + 2..limit)
-            .and_then(|s| s.find("#}"))
-            .map(|k| k + i + 2)
-        else {
+        let Some(k) = self.hash_closers.find(self.t, i + 2..limit) else {
             return false;
         };
         if k == i + 2 {
