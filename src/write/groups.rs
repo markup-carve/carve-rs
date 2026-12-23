@@ -11,7 +11,8 @@ use super::{
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use crate::write::node::kind;
-use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub(super) fn last_block<'t>(
     nodes: Arr<'t>,
@@ -191,21 +192,22 @@ fn repair_with_candidates<'t>(
     repair_group(w, doc, from, first, reads);
     w.note_repair = NoteRepair::Unused;
     w.waiting = WaitingRescues::default();
+    if w.sp.losses.len() > reported {
+        stage_b::spell_joined_signs(w, (doc, group, first), reported, reads);
+    }
     let retried = w.sp.losses.get(reported..).unwrap_or_default();
     // A refused parse checked nothing (C2-W-133).
     let refused = retried.iter().any(|loss| loss.code == "writer-refused");
+    let retried = retried.len();
     let better = !refused
-        && match retried.len().cmp(&losses.len()) {
-            Ordering::Less => true,
-            Ordering::Greater => false,
-            // The losses of a comparison stop at the first one, so the parses decide.
-            Ordering::Equal => {
-                let source = group_source(w, first);
-                source != settled_source
-                    && kind_changes(w, group, source, reads)
-                        < kind_changes(w, group, settled_source, reads)
-            }
-        };
+        && (retried == 0
+            || loses_less(
+                w,
+                group,
+                (group_source(w, first), retried),
+                (settled_source, losses.len()),
+                reads,
+            ));
     if !better {
         settled.restore(w, reported, group);
         w.sp.losses.extend(losses);
@@ -214,23 +216,47 @@ fn repair_with_candidates<'t>(
     super::lint_marks::finish(w, group, first, reads, w.sp.losses.len() > reported);
 }
 
-/// How many nodes of `group` the parse of `source` misses or adds, counted by kind.
-fn kind_changes(w: &mut Writer<'_>, group: Arr<'_>, source: String, reads: GroupReads<'_>) -> u64 {
-    let count = |nodes: Arr<'_>, step: i64, counts: &mut [i64; NodeKind::COUNT]| {
+/// Whether `retried` keeps more of `group` than `settled`, each a spelling and the count of its losses. A comparison
+/// stops at its first loss, so the parses decide before the counts. Without the budget for both parses (C2-W-133) the
+/// settled spelling stays.
+pub(super) fn loses_less(
+    w: &mut Writer<'_>,
+    group: Arr<'_>,
+    (retried, retried_losses): (String, usize),
+    (settled, settled_losses): (String, usize),
+    reads: GroupReads<'_>,
+) -> bool {
+    if retried == settled || !stage_b::budget_covers(w, retried.len().saturating_add(settled.len()))
+    {
+        return false;
+    }
+    let retried = (node_changes(w, group, retried, reads), retried_losses);
+    retried < (node_changes(w, group, settled, reads), settled_losses)
+}
+
+/// How many nodes of `group` the parse of `source` misses or adds. Nodes are the same where their kind and their
+/// strings are, so a link with another key counts as changed.
+fn node_changes(w: &mut Writer<'_>, group: Arr<'_>, source: String, reads: GroupReads<'_>) -> u64 {
+    let count = |nodes: Arr<'_>, step: i64, counts: &mut HashMap<u64, i64>| {
         let mut pending: Vec<_> = nodes.iter().collect();
         while let Some(node) = pending.pop() {
-            if let Some(count) = counts.get_mut(kind(node) as usize) {
-                *count += step;
-            }
+            let mut hasher = DefaultHasher::new();
+            (kind(node) as usize).hash(&mut hasher);
+            node.each(&mut |name, value| {
+                if let Some(value) = value.as_str() {
+                    (name, value).hash(&mut hasher);
+                }
+            });
+            *counts.entry(hasher.finish()).or_default() += step;
             for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
         }
     };
-    let mut counts = [0; NodeKind::COUNT];
+    let mut counts = HashMap::new();
     count(group, 1, &mut counts);
     reads.read(w, source, |_, parsed| {
         count(children(parsed), -1, &mut counts);
     });
-    counts.iter().map(|count| count.unsigned_abs()).sum()
+    counts.values().map(|count| count.unsigned_abs()).sum()
 }
 
 /// C2-W-146: a rescue that reads back takes the losses of its group back and gets the pair rounds of any other form.

@@ -67,7 +67,26 @@ fn candidates_beside_note<'t>(
     if !c.inline_context.text_note_in_list {
         return false;
     }
-    w.candidates_repair_note() && sign_runs::joined_run_end(w, c, es, i).is_none()
+    w.candidates_repair_note()
+        && sign_runs::joined_run_end(w, c, es, i).is_none()
+        && !table_note(w, c, es, i)
+}
+
+/// C2-W-125 case five: a missing note whose content holds a `[` no later `]` closes takes the ordered row repair, even
+/// beside a text `^[` (carve#6565), and keeps it once that `[` is escaped (carve-rs#5596).
+fn table_note<'t>(w: &mut Writer<'t>, c: &Check<'t>, es: &[N<'t>], i: usize) -> bool {
+    let Some(&e) = es.get(i) else { return false };
+    if w.table_notes.contains(&id(e)) {
+        return true;
+    }
+    let unclosed = kind(e) == NodeKind::InlineFootnote
+        && scan_lone_brackets(w, c, e)
+            .iter()
+            .any(|&(n, at, _)| text(n).as_bytes().get(at) == Some(&byte::LBRACKET));
+    if unclosed {
+        w.table_notes.insert(id(e));
+    }
+    unclosed
 }
 
 /// The legacy candidate path tries one repair of a missing node per round.

@@ -205,6 +205,8 @@ pub struct Writer<'t> {
     pub reported_stars: AddrSet<(usize, usize)>,
     /// Trials kept before later repairs that may become idle once the group settles.
     pub kept_trials: Vec<(N<'t>, usize)>,
+    /// Notes beside a text `^[` that the candidate pass repairs by their C2-W-125 rows in every round of the group.
+    pub table_notes: AddrSet<usize>,
     /// No text of a JSON tree holds a C2-W-146 mark byte, so no group asks for a pair escape.
     pub no_mark_text: bool,
     /// C2-W-088, C2-W-005: true while a group whose closer repairs gave no kind lost a node is written again with them.
@@ -408,6 +410,7 @@ impl<'t> Writer<'t> {
             reported_openers: AddrSet::default(),
             reported_stars: AddrSet::default(),
             kept_trials: Vec::new(),
+            table_notes: AddrSet::default(),
             no_mark_text: false,
             closer_kinds: false,
             whole_trials: false,

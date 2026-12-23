@@ -79,6 +79,7 @@ fn repair_group_stage_b<'t>(
     w.reported_openers.clear();
     w.reported_stars.clear();
     w.kept_trials.clear();
+    w.table_notes.clear();
     w.kind_failed = false;
     w.kind_keys_only = false;
     w.kind_escapes = true;
@@ -775,5 +776,10 @@ pub(super) fn may_parse(w: &mut Writer<'_>, group: Arr<'_>, first: bool) -> bool
 /// C2-W-133: whether the work budget still covers a parse of the written group.
 fn fits_budget(w: &Writer<'_>, first: bool) -> bool {
     let charge = usize::from(!first) + w.lines.iter().map(|line| line.len() + 1).sum::<usize>();
-    w.work_chars.saturating_add(charge) <= w.work_limit.min(w.work_cap)
+    budget_covers(w, charge)
+}
+
+/// C2-W-133: whether the work budget still covers parses of `chars` characters.
+pub(super) fn budget_covers(w: &Writer<'_>, chars: usize) -> bool {
+    w.work_chars.saturating_add(chars) <= w.work_limit.min(w.work_cap)
 }

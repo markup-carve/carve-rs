@@ -48,3 +48,31 @@ fn lint_does_not_retry_a_refused_group() {
         Some("writer-refused")
     );
 }
+
+#[test]
+fn a_spent_budget_compares_no_retried_spelling() {
+    let pool = typed_arena::Arena::new();
+    let mut writer = Writer::new(&pool, false);
+    writer.work_limit = 3;
+    writer.work_cap = 3;
+    let (kept, kept_reads) = (typed_arena::Arena::new(), Reads::default());
+    let reads = GroupReads {
+        kept: &kept,
+        reads: &kept_reads,
+    };
+    let group =
+        [serde_json::json!({"type": "paragraph", "children": [{"type": "text", "value": "a"}]})];
+    let group = Arr::Json(&group);
+    let (better, worse) = (("a\n".to_string(), 1), ("b\n".to_string(), 1));
+    assert!(!groups::loses_less(
+        &mut writer,
+        group,
+        better.clone(),
+        worse.clone(),
+        reads
+    ));
+    assert_eq!(writer.work_chars, 0);
+    writer.work_limit = 4;
+    writer.work_cap = 4;
+    assert!(groups::loses_less(&mut writer, group, better, worse, reads));
+}
