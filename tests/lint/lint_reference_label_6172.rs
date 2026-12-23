@@ -68,3 +68,19 @@ fn a_label_that_opens_in_a_comment_before_is_reported() {
     assert_eq!(starts("[[] %%][\n%%]"), [0; 0]);
     assert_eq!(starts("![a %%][k\n\nb %% c]"), [0; 0]);
 }
+
+#[test]
+fn a_read_past_the_budget_keeps_what_decides_the_label() {
+    let open = |marks: usize| "*a ".repeat(marks);
+    let lines = "[x][k %% b]\n]\n".repeat(100);
+    let z = "z".repeat(260);
+    // A label that opened some lines above.
+    let wrapped = format!("{}{lines}[x][k\n{z}\n{z}\nfoo %% b]", open(198));
+    assert_eq!(starts(&wrapped).len(), 101);
+    // A note that closes some lines below, so its caret pair is no reference.
+    let note = format!("{}{lines}^[note [^foo %% b]\n{z}{z}\n]", open(198));
+    assert_eq!(starts(&note).len(), 100);
+    // The star between two letters keeps the slash open that `b/` closes.
+    let word = format!("{}/a x*y {lines}b* *a *a *a *a b/ [x][k %% b]", open(197));
+    assert_eq!(starts(&word).len(), 101);
+}

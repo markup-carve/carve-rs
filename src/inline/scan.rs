@@ -55,16 +55,6 @@ struct DepthMark {
     at: usize,
 }
 
-impl DepthMark {
-    fn reopen(&self, out: &mut String) {
-        if self.braced {
-            out.push('{');
-        }
-        out.push(self.mark);
-        out.push_str("a ");
-    }
-}
-
 /// C2-I-118: the entries open at the start of a line.
 pub struct OpenStack {
     pub at: usize,
@@ -1465,11 +1455,11 @@ impl<'a> Scanner<'_, '_, 'a> {
     /// stands for a text note which is gone.
     fn openers(&self) -> String {
         let mut out = "{=a ".repeat(self.text_notes_gone);
-        let mut marks = self.open_delims.iter().enumerate().peekable();
+        let mut from = 0;
         for bracket in &self.brackets {
-            while let Some((_, mark)) = marks.next_if(|(at, _)| *at < bracket.delim_base) {
-                mark.reopen(&mut out);
-            }
+            let words = [("x*y ", bracket.last_star), ("x/y ", bracket.last_slash)];
+            self.reopen_marks(from..bracket.delim_base, words, &mut out);
+            from = bracket.delim_base;
             out.push_str(match bracket.kind {
                 BKind::Plain => "[a ",
                 BKind::Image { .. } => "![a ",
@@ -1477,8 +1467,33 @@ impl<'a> Scanner<'_, '_, 'a> {
                 BKind::Ext(_) => ":x[a ",
             });
         }
-        marks.for_each(|(_, mark)| mark.reopen(&mut out));
+        let words = [("x*y ", self.last_star), ("x/y ", self.last_slash)];
+        self.reopen_marks(from..self.open_delims.len(), words, &mut out);
         out
+    }
+
+    /// The marks of one bracket. The last mark between two word characters decides which marks a
+    /// closer removes (`close_depth_bare`), so it is written at its place.
+    fn reopen_marks(
+        &self,
+        range: std::ops::Range<usize>,
+        words: [(&str, Option<usize>); 2],
+        out: &mut String,
+    ) {
+        let marks = self.open_delims.get(range).unwrap_or(&[]);
+        for (index, mark) in marks.iter().enumerate() {
+            if mark.braced {
+                out.push('{');
+            }
+            out.push(mark.mark);
+            out.push_str("a ");
+            let next = marks.get(index + 1).map_or(usize::MAX, |next| next.at);
+            for (word, at) in words {
+                if at.is_some_and(|at| mark.at < at && at < next) {
+                    out.push_str(word);
+                }
+            }
+        }
     }
 
     fn depth_open(&mut self, mark: char, at: usize) -> bool {

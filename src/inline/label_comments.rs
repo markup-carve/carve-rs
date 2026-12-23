@@ -61,23 +61,13 @@ impl LabelContent {
             self.openers.window(start, end, self.text.len())
         };
         let capped = self.openers.may_reach_cap(&window);
-        if capped {
-            window.start = 0;
-        }
-        let mut open = "";
-        let near = line.min(start.saturating_sub(NEAR));
+        let mut open = self.openers.reopen(&mut window, capped);
         if let Some(rest) = self.budget.checked_sub(window.len()) {
             self.budget = rest;
-        } else if capped {
-            // A comment ends its line, so one of these reads starts at a line and covers one comment.
-            window = self.openers.near(near, end, &window);
-            window.start = 0;
-            if let Some(stack) = self.openers.stack(near) {
-                window.start = stack.at;
-                open = &stack.openers;
-            }
         } else {
-            window = self.openers.near(near, end, &window);
+            let from = line.min(start.saturating_sub(NEAR));
+            window = self.openers.near(from, end, &window);
+            open = self.openers.reopen(&mut window, capped);
         }
         self.label_holds_comment(open, &window, &(start..end))
     }
@@ -251,6 +241,17 @@ impl Openers {
     fn stack(&self, at: usize) -> Option<&OpenStack> {
         let next = self.stacks.partition_point(|stack| stack.at <= at);
         next.checked_sub(1).and_then(|last| self.stacks.get(last))
+    }
+
+    /// Moves a `capped` window back to the last logged stack and gives the text that opens its
+    /// entries again.
+    fn reopen(&self, window: &mut Range<usize>, capped: bool) -> &str {
+        if !capped {
+            return "";
+        }
+        let stack = self.stack(window.start);
+        window.start = stack.map_or(0, |stack| stack.at);
+        stack.map_or("", |stack| &stack.openers)
     }
 
     /// C2-I-118: whether the entries in front of `window` and in it may reach the cap.
