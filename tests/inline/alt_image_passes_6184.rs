@@ -264,6 +264,14 @@ fn a_note_or_the_depth_cap_leaves_the_image_undecided() {
             format!("{}y ![ %% ^[[^[]]] [^[]](u)", see(48)),
             "y <img src=\"u\" alt=\" %% ^[[^[]]] [^[]\"></p>",
         ),
+        // The `^[` stands in a comment, so the reference behind it is one.
+        (
+            format!(
+                "[ %% %%[d!]^[n](u)\n{}x ![ %% ^[\ny ![[^[]$` %% ](u][d])]",
+                "x ![ %% %%[d!]^[n](u)\n".repeat(30)
+            ),
+            "y <img src=\"u][d]\" alt=\"[^[]$` %% \">]</p>",
+        ),
         // The first image takes its brackets out of the depth in front of the second.
         (
             format!("{}y ![ %% ](u)\nz ![a %% [d] t](url)", see(198)),

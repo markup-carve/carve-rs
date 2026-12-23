@@ -45,12 +45,15 @@ struct Outcome {
     capped: bool,
     /// Whether the probe read a caret pair, so that the notes may change what it read.
     carets: bool,
+    /// Whether the probe opened a caret pair in front of the opener. It may stand in a comment,
+    /// and a note there would turn the caret pairs behind it into brackets (C2-I-089).
+    behind_caret: bool,
 }
 
 impl Outcome {
-    /// Whether the opener reads the same at `depth` (C2-I-118).
+    /// Whether the opener reads the same in a probe of its own at `depth` (C2-I-118).
     fn holds_at(self, depth: usize) -> bool {
-        depth == self.depth || !self.capped && depth < self.depth
+        !self.behind_caret && (depth == self.depth || !self.capped && depth < self.depth)
     }
 }
 
@@ -199,6 +202,7 @@ impl Prober<'_, '_, '_, '_> {
                 depth: opener.depth,
                 capped: read.capped,
                 carets,
+                behind_caret: opener.carets > 0,
             };
             (opener.start, outcome)
         }));

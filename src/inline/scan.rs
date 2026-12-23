@@ -1033,6 +1033,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             self.alts.openers.push(Opener {
                 start: v1,
                 depth: open,
+                carets: self.carets,
             });
             self.keeping += usize::from(self.images.keeps(v1));
         }

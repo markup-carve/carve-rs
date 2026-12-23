@@ -57,6 +57,8 @@ pub(super) struct Opener {
     pub(super) start: usize,
     /// How many constructs were open in front of it.
     pub(super) depth: usize,
+    /// How many caret pairs the read opened in front of it.
+    pub(super) carets: usize,
 }
 
 #[derive(Clone, Copy)]
