@@ -1094,7 +1094,7 @@ fn core_extension(map: &Map<String, Value>) -> bool {
             .is_some_and(|name| !name.contains('.'))
 }
 
-fn holds_core_extension(value: &Value) -> bool {
+pub(crate) fn holds_core_extension(value: &Value) -> bool {
     match value {
         Value::Array(items) => items.iter().any(holds_core_extension),
         Value::Object(map) => {

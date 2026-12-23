@@ -14,8 +14,10 @@ const MOST_READ: usize = 8;
 pub(super) struct Tail {
     start: usize,
     left: usize,
-    /// Whether the comment itself ends in a comment, whatever stands behind it.
+    /// Whether a node opened a comment on its own, whatever stands behind it.
     in_comment: bool,
+    /// Whether the last node read stood in a comment.
+    was_in_comment: bool,
 }
 
 impl Tail {
@@ -35,18 +37,21 @@ impl Tail {
         if let Some(ending) = ending.filter(|_| is_line_comment && !w.sources.in_line_block) {
             self.start = part + ending + 1;
             self.left = MOST_READ;
-            self.in_comment = place.in_comment;
+            self.in_comment = false;
+            self.was_in_comment = false;
         }
         if self.left == 0 {
             return place;
         }
         self.left -= 1;
+        self.in_comment |= place.in_comment && (is_line_comment || !self.was_in_comment);
         let mut text = out.get(self.start..).unwrap_or("").to_string();
         if let Some(slash) = pending {
             slash.double_in(&mut text);
         }
         let mut place = read(w, &text).unwrap_or(place);
         // Behind the last node read nothing tells that a later code span takes in the opener of the comment.
+        self.was_in_comment = place.in_comment;
         place.in_comment &= self.left > 0 || self.in_comment;
         place
     }

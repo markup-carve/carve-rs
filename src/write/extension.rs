@@ -9,7 +9,7 @@ use super::node::{
 };
 use super::state::Writer;
 use super::{Definition, SourceScope};
-use crate::api::extensions::InlineClaims;
+use crate::api::extensions::{InlineClaims, holds_core_extension};
 use crate::api::standard::plain_text;
 use crate::ast::NodeKind;
 use crate::block::line::Cursor;
@@ -250,9 +250,10 @@ fn is_bundle_claim(w: &Writer<'_>, node: V<'_>, core: V<'_>, name: &str) -> bool
     if !claims.gives(name) {
         return true;
     }
-    claims
-        .claim(core.to_value(), &w.scope())
-        .is_none_or(|claim| is_claim(w, node, V::Json(&claim)))
+    let claim = claims.claim(core.to_value(), &w.scope());
+    // Only the host can tell the claim of an extension in it that no bundle claims.
+    is_claim(w, node, V::Json(&claim))
+        || (s(V::Json(&claim), "name") == Some(name) && holds_core_extension(&claim))
 }
 
 fn is_claim(w: &Writer<'_>, node: V<'_>, claim: V<'_>) -> bool {

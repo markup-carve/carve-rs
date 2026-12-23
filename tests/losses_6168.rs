@@ -106,6 +106,15 @@ fn a_claim_that_holds_a_node_of_another_bundle_keeps_its_source() -> Result<(), 
     let written = call(&request)?;
     assert_eq!(written["output"], source, "{written}");
     assert_eq!(written["diagnostics"], json!([]));
+
+    // The matcher of the changed name gives another node, whatever its content is.
+    let parse = json!({"call": "parse", "source": ":spoiler[:other[a]]\n", "options": options});
+    let mut tree = call(&parse)?["tree"].take();
+    tree["children"][0]["children"][0]["source"]["name"] = json!("term");
+    let request = json!({"call": "writeWithDiagnostics", "tree": tree, "options": options});
+    let written = call(&request)?;
+    let lost = &written["diagnostics"][0]["path"];
+    assert_eq!(lost, "/children/0/children/0", "{written}");
     Ok(())
 }
 

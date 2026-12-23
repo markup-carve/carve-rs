@@ -26,6 +26,8 @@ struct Places<K, T, const PARTS: usize> {
     at: [HashMap<K, Vec<usize>>; PARTS],
     /// The entry after the last one found: a renderer mostly returns nodes in their order.
     next: usize,
+    /// The entry behind the last one found and all in it, where the slots of the next extension stand.
+    next_slot: usize,
 }
 
 impl<K: Eq + Hash, T, const PARTS: usize> Places<K, T, PARTS> {
@@ -34,6 +36,7 @@ impl<K: Eq + Hash, T, const PARTS: usize> Places<K, T, PARTS> {
             all: Vec::new(),
             at: std::array::from_fn(|_| HashMap::new()),
             next: 0,
+            next_slot: 0,
         }
     }
 
@@ -49,8 +52,13 @@ impl<K: Eq + Hash, T, const PARTS: usize> Places<K, T, PARTS> {
         let same = |i: &usize| all.get(*i).is_some_and(|(_, value)| same(value));
         let (part, mut found) = self.at.iter().enumerate().find_map(|(part, at)| {
             let at = at.get(key)?;
+            let next = if part == NESTED_SLOTS {
+                self.next_slot
+            } else {
+                next
+            };
             let (before, after) = at.split_at(at.partition_point(|i| *i < next));
-            let found = after.iter().chain(before).copied().find(|i| same(i))?;
+            let found = after.iter().chain(before).copied().find(&same)?;
             Some((part, found))
         })?;
         // Equal content on the way to a nested slot is returned first, unless it stands deeper: titles come before bodies.
@@ -63,7 +71,7 @@ impl<K: Eq + Hash, T, const PARTS: usize> Places<K, T, PARTS> {
                 .iter()
                 .skip(from)
                 .copied()
-                .take_while(|i| found < next || *i < found);
+                .take_while(|i| found < self.next_slot || *i < found);
             found = near
                 .find(|i| same(i) && depth(*i) <= depth(found))
                 .unwrap_or(found);
@@ -73,8 +81,8 @@ impl<K: Eq + Hash, T, const PARTS: usize> Places<K, T, PARTS> {
             let below = below.strip_prefix(path.as_str());
             below.is_some_and(|rest| rest.starts_with('/'))
         };
-        let below = all.iter().skip(found + 1).take_while(is_below).count();
-        self.next = found + 1 + below;
+        self.next = found + 1;
+        self.next_slot = self.next + all.iter().skip(self.next).take_while(is_below).count();
         Some(path)
     }
 }

@@ -137,8 +137,9 @@ pub(super) fn settle(w: &mut Writer<'_>, nodes: &[V<'_>], at: usize, place: Plac
     if kind(node) == NodeKind::InlineExtension {
         if place.is_closed() {
             w.sources.closed.insert(id(node));
-        } else {
-            w.sources.closed.remove(&id(node));
+        } else if w.sources.closed.remove(&id(node)) && w.sp.lost.remove(&id(node)) {
+            // A repair opened the place again; the source is lost anew where it still does not read back.
+            w.sp.losses.retain(|loss| loss.node != Some(id(node)));
         }
     }
     if let Some(leaf) = last_text(w, node).filter(|leaf| text(*leaf).ends_with(':'))

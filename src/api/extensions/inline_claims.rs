@@ -1,10 +1,7 @@
 //! C2-X-005, C2-X-049: what the matchers of the enabled standard extensions make of an inline node.
 
 use super::{ExtensionDeclaration, Form, Matchers, Pass, standard as bundle};
-use crate::ast::NodeKind;
-use crate::view::V;
 use crate::write::SourceScope;
-use crate::write::node::{for_each_slot, kind};
 use serde_json::Value;
 
 /// The inline matchers of the enabled standard extensions.
@@ -36,9 +33,8 @@ impl InlineClaims {
         self.matchers.list.iter().any(|m| m.extension == name)
     }
 
-    /// The core node `core` and the nodes in it as the matchers claim them in a document that defines `scope`, or `None`
-    /// where it holds an extension that only the host can claim.
-    pub(crate) fn claim(&self, mut core: Value, scope: &SourceScope) -> Option<Value> {
+    /// The core node `core` and the nodes in it as the matchers claim them in a document that defines `scope`.
+    pub(crate) fn claim(&self, mut core: Value, scope: &SourceScope) -> Value {
         let mut pass = Pass {
             matchers: &self.matchers,
             opener: &|_, _| None,
@@ -48,23 +44,6 @@ impl InlineClaims {
             entries: Vec::new(),
         };
         pass.claim_tree(&mut core);
-        // A root that no matcher claims stays the core node, which is no node of a bundle.
-        let root = V::Json(&core);
-        (is_core_extension(root) || !holds_core_extension(root)).then_some(core)
+        core
     }
-}
-
-fn is_core_extension(node: V<'_>) -> bool {
-    kind(node) == NodeKind::InlineExtension && node.get("version").is_none()
-}
-
-fn holds_core_extension(node: V<'_>) -> bool {
-    let mut found = false;
-    for_each_slot(node, false, &mut |nodes, step, _| {
-        found |= step != "fallback"
-            && nodes
-                .iter()
-                .any(|node| is_core_extension(node) || holds_core_extension(node));
-    });
-    found
 }
