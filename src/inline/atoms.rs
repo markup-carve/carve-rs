@@ -353,8 +353,8 @@ fn quoted(t: &str, mut i: usize, q: u8) -> Option<(String, usize)> {
 pub enum Label {
     /// The raw label source between the brackets and the end behind `]`.
     Ok(usize, usize),
-    /// A line comment starts in the label (C2-I-077).
-    Unclosed,
+    /// A line comment starts in the label, at this offset (C2-I-077).
+    Unclosed(usize),
     /// No `]` follows in the content.
     End,
 }
@@ -382,7 +382,7 @@ pub fn label(t: &str, i: usize, comments: bool) -> Label {
         match c {
             b'\\' => j += 2,
             b']' => return Label::Ok(j, j + 1),
-            b'%' if comments && comment_start(t, j) => return Label::Unclosed,
+            b'%' if comments && comment_start(t, j) => return Label::Unclosed(j),
             _ => j += 1,
         }
     }

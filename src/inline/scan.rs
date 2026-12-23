@@ -116,6 +116,8 @@ struct Scanner<'r, 'e, 'a> {
     last_slash: Option<usize>,
     /// No unescaped `]` follows this offset.
     no_label_from: Option<usize>,
+    /// The last label a `%%` cut: from its start to the `%%` no `]` ends one.
+    cut_label: Range<usize>,
     attr_blocks: crate::attr::BlockMemo,
     comments: Vec<(usize, usize)>,
     /// A comment-only line ends an atom opened above it (C2-B-138).
@@ -207,6 +209,7 @@ pub(super) fn scan_pass<'a>(
         last_star: None,
         last_slash: None,
         no_label_from: None,
+        cut_label: 0..0,
         attr_blocks: crate::attr::BlockMemo::default(),
         comments,
         barriers,
@@ -909,10 +912,17 @@ impl<'a> Scanner<'_, '_, 'a> {
         if self.no_label_from.is_some_and(|n| n <= at) {
             return Label::End;
         }
-        let mut l = atoms::label(self.t, at, self.comments_on());
-        // C2-I-074: the alt text of an image is source, so a `%%` cuts no label there.
-        if matches!(l, Label::Unclosed) && self.in_image_alt(at, true) {
-            l = atoms::label(self.t, at, false);
+        let mut l = if self.cut_label.contains(&at) {
+            Label::Unclosed(self.cut_label.end)
+        } else {
+            atoms::label(self.t, at, self.comments_on())
+        };
+        if let Label::Unclosed(comment) = l {
+            self.cut_label = at..comment;
+            // C2-I-074: the alt text of an image is source, so a `%%` cuts no label there.
+            if self.in_image_alt(at, true) {
+                l = atoms::label(self.t, at, false);
+            }
         }
         if matches!(l, Label::End) {
             self.no_label_from = Some(at);
