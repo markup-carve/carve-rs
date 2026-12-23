@@ -195,6 +195,9 @@ impl<'t> Repair<'_, 't> {
             return is_escaped(self.w, self.check, node, brace);
         }
         let placed = escape_at(self.w, self.check, node, brace);
+        // This row asks for the brace, whatever trial of another node placed it first.
+        self.check.rowless_trials.remove(&(id(node), brace));
+        self.check.bare_rows.insert((id(node), brace));
         let starts_line = at
             .checked_sub(1)
             .is_none_or(|k| is_break(self.nodes.get(k).copied()));

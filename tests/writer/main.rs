@@ -141,6 +141,7 @@ mod writer_task_term_6512;
 mod writer_text_field_losses;
 mod writer_text_note_closer_link_6557;
 mod writer_text_note_opener_4671;
+mod writer_text_note_rescues_6189;
 mod writer_title_backslashes_6035;
 mod writer_tree_opener_6566_6570_6578;
 mod writer_verbatim_pass_6852;

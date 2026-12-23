@@ -118,6 +118,7 @@ pub(super) fn write_group_rounds<'t>(
     let nodes = children(doc);
     let at = repair_group(w, doc, from, first, reads);
     let mut deferred = w.deferred_kind_rescue.take();
+    let late = w.late_rescue.take();
     let group = nodes.slice(from, at).unwrap_or_else(Arr::empty);
     // A refused verification already charged this group its diagnostic.
     // The lint walk would retry the same uncacheable parse.
@@ -144,18 +145,34 @@ pub(super) fn write_group_rounds<'t>(
         && let Some(rescue) = deferred.take()
         && stage_b::deferred_kind_rescue(w, (doc, group, first), reads, rescue)
     {
-        w.sp.losses.truncate(reported);
+        settle_rescued(w, group, (first, reported), reads);
     }
     take_authored_blocks(w, group, (first, reported), reads);
     if let Some(rescue) = deferred.filter(|_| w.sp.losses.len() > reported)
         && stage_b::deferred_kind_rescue(w, (doc, group, first), reads, rescue)
     {
-        w.sp.losses.truncate(reported);
+        settle_rescued(w, group, (first, reported), reads);
+    }
+    if let Some(rescue) = late.filter(|_| w.sp.losses.len() > reported)
+        && stage_b::late_rescue(w, (doc, group, first), reads, rescue)
+    {
+        settle_rescued(w, group, (first, reported), reads);
     }
     if w.sp.losses.len() > reported {
         stage_b::spell_joined_signs(w, (doc, group, first), reported, reads);
     }
     at
+}
+
+/// C2-W-146: a rescue that reads back takes the losses of its group back and gets the pair rounds of any other form.
+fn settle_rescued<'t>(
+    w: &mut Writer<'t>,
+    group: Arr<'t>,
+    (first, reported): (bool, usize),
+    reads: GroupReads<'_>,
+) {
+    w.sp.losses.truncate(reported);
+    super::lint_marks::finish(w, group, first, reads, false);
 }
 
 /// Whether `node` is written into one group with the block `before` above it.

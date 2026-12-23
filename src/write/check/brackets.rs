@@ -113,7 +113,12 @@ pub fn drop_early_trials(c: &mut Check<'_>) {
 /// A later trial was inferred before the earlier direct repair was written.
 /// Stage B verifies the complete direct candidate before admitting it.
 pub fn drop_dependent_trials(c: &mut Check<'_>) {
-    let trial_keys: HashSet<_> = c.trials.iter().map(|(node, at)| (id(*node), *at)).collect();
+    let trial_keys: HashSet<_> = c
+        .trials
+        .iter()
+        .map(|(node, at)| (id(*node), *at))
+        .filter(|key| !c.bare_rows.contains(key))
+        .collect();
     let direct = |key: &(usize, usize)| !trial_keys.contains(key) && !c.sign_escapes.contains(key);
     if !c.escapes.iter().any(|(node, at)| direct(&(id(*node), *at))) {
         return;

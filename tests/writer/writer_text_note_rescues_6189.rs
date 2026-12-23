@@ -1,0 +1,76 @@
+//! carve-rs#6189, #6190 and #6191: the order of the repairs behind a text note (C2-W-088, C2-W-125), the key of an
+//! image with a percent pair in its alt, and the authored lines of a footnote (C2-W-075).
+
+use carve::api::{Carve, FormatOptions};
+
+fn fmt(source: &str) -> (String, Vec<String>) {
+    let written = Carve::new()
+        .format_with_diagnostics(source, &FormatOptions::default())
+        .expect("a format");
+    let lost = written
+        .diagnostics
+        .iter()
+        .filter(|entry| entry.channel == "render-loss")
+        .filter_map(|entry| entry.path.clone())
+        .collect();
+    (written.source, lost)
+}
+
+fn check(source: &str, expected: &str) {
+    assert_eq!(
+        fmt(source),
+        (expected.to_string(), Vec::new()),
+        "{source:?}"
+    );
+    assert_eq!(fmt(expected).0, expected, "second format of {source:?}");
+}
+
+#[test]
+fn brackets_behind_a_text_note_take_no_needless_backslash() {
+    for source in [
+        "^[^[\\][x][^][]\n",
+        "^[\\[[^[]][]-[]\n",
+        "^[\\][\\^b]()[\\^\\\n][x]\n",
+        "^[ [x]^[x].c}[x] \\]} [^a[(@x)]][].\n",
+    ] {
+        check(source, source);
+    }
+}
+
+#[test]
+fn a_colon_before_a_text_note_takes_the_backslash() {
+    check(
+        ":^[[ [x]][k %% b]\n\\{#id}\n\\:::\n",
+        "\\:^[[ [x]][k %% b]\n\\{#id}\n\\:::\n",
+    );
+}
+
+#[test]
+fn a_line_of_colons_behind_a_text_note_stays_bare() {
+    check(
+        "/[^\n\\:::/[^\\]\n\\{#id}^[%%%%\n",
+        "/\\[^\n:::/\\[^]\n\\{#id}^\\[%%%%\n",
+    );
+}
+
+#[test]
+fn a_caret_label_behind_an_early_closer_keeps_its_backslash() {
+    let (source, lost) = fmt("^[a\\][\\^b](u)[\\^][x][^][]\r");
+    assert_eq!(source, "^[a\\][\\^b](u)[\\^][x][^][]\r\n");
+    assert_eq!(lost, ["/children/0/children/4/value"]);
+}
+
+#[test]
+fn an_image_with_a_percent_pair_keeps_its_key() {
+    let (source, lost) = fmt("![ %%^[[^][^][]\r");
+    assert_eq!(source, "![ %%^[[^][^][]\r\n");
+    assert!(!lost.iter().any(|path| path.ends_with("/key")), "{lost:?}");
+}
+
+#[test]
+fn a_footnote_paragraph_keeps_its_authored_lines() {
+    check("[^f]: *_e_\n- */\n}\\*\n", "[^f]: *_e_\n- */\n}\\*\n");
+    let nested = "[^f]: {^s^}[l](u){=m=}\n=== ^[note]\\*[[w]] [l](u)word\n$`m`--<https://a.b>{.c}[l](u) [s]{#i}\nterm\n:  $`m`_e_--%% c %%word\n- {.c}--/i/\\**b*{.c}/i/\n- [s]{#i}[s]{#i}*b*\\*[^f]\n";
+    let list = "  - %% c %%x`c`![i](u)\n";
+    check(&format!("{nested}{list}"), &format!("{nested}\n{list}"));
+}

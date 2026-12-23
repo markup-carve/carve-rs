@@ -1,14 +1,14 @@
 //! Choosing and carrying C2-W-088 kind escapes through the fallback.
 
 use super::{
-    Check, Choices, HashSet, N, StageB, apply_candidate, brackets, collapsed_reference_texts,
-    drop_case_eight_carets, escape_comment_text, escape_kinds, id, mark_reported_line_kinds,
-    repair_before_siblings, repair_bracket_content, text,
+    Arr, Check, Choices, HashSet, N, NodeKind, StageB, apply_candidate, brackets,
+    collapsed_reference_texts, drop_case_eight_carets, escape_comment_text, escape_kinds, id, kind,
+    mark_reported_line_kinds, repair_before_siblings, repair_bracket_content, text, texts_inside,
 };
 use crate::write::grammar::{self, byte};
 
 impl<'t> StageB<'_, 't, '_> {
-    pub(super) fn prepare(&mut self, bare: &mut Check<'t>) -> Choices<'t> {
+    pub(super) fn prepare(&mut self, bare: &mut Check<'t>, case_eight: bool) -> Choices<'t> {
         if !bare.constructs.is_empty() {
             brackets::drop_behind_except_backticks(bare);
             let holders: HashSet<_> = bare.constructs.iter().map(|(node, _)| id(*node)).collect();
@@ -36,7 +36,13 @@ impl<'t> StageB<'_, 't, '_> {
         repair_before_siblings(self.w, bare, self.group);
         escape_comment_text(self.w, bare, self.group);
         mark_reported_line_kinds(self.w, bare, self.group);
+        let reported_closers = bare.closers.clone();
         let mut choices = self.initial_choices(bare);
+        let without_kind: HashSet<_> = bare
+            .closers
+            .difference(&reported_closers)
+            .copied()
+            .collect();
         let before_kinds: HashSet<_> = bare
             .escapes
             .iter()
@@ -68,6 +74,9 @@ impl<'t> StageB<'_, 't, '_> {
         });
         repair_bracket_content(self.w, bare, self.group);
         brackets::repair_nested_closers(self.w, bare, self.group);
+        if case_eight {
+            drop_stray_closers(bare, self.group, &without_kind);
+        }
         apply_candidate(self.w, bare);
         drop_case_eight_carets(self.w, self.group);
         choices
@@ -170,5 +179,24 @@ impl<'t> StageB<'_, 't, '_> {
                 !skipped
             })
             .collect()
+    }
+}
+
+/// C2-W-125 case eight: with the early closers of a text note escaped, the brackets of a label behind it pair as in the
+/// tree. The closers the bare parse asked for there wait for the fallback, except inside an inline footnote.
+fn drop_stray_closers(
+    bare: &mut Check<'_>,
+    group: Arr<'_>,
+    without_kind: &HashSet<(usize, usize)>,
+) {
+    let kept = texts_inside(group, |node| kind(node) == NodeKind::InlineFootnote);
+    let stray: Vec<_> = bare
+        .closers
+        .difference(without_kind)
+        .copied()
+        .filter(|(node, _)| !kept.contains(node))
+        .collect();
+    for (node, at) in stray {
+        bare.drop_escapes(node, at);
     }
 }
