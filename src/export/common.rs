@@ -3,7 +3,7 @@
 //! not depend on the target.
 
 use super::order::{Order, Reached, merged};
-use super::places::{At, Copies, Place, Sought, locations, range_of};
+use super::places::{At, Place, locations, range_of};
 use super::{ExportOptions, Target};
 use crate::api::{ByteRange, Entry, Error};
 use crate::options::UrlPolicy;
@@ -80,7 +80,7 @@ impl Loss {
         } else if made.is_some_and(|(made, kind)| {
             made.cell.is_some() && !matches!(kind.as_str(), "table_row" | "table_cell")
         }) {
-            // Content without a position stands behind what the profile lost in its cell.
+            // Content made for the cell stands behind what the profile lost in it.
             place.order.at_end()
         } else {
             match self.stand {
@@ -326,6 +326,23 @@ impl<'v> Exporter<'v> {
         });
     }
 
+    /// The losses from `first` on were reported on a temporary tree, whose nodes `originals` finds in the one it was
+    /// copied from.
+    pub fn reported_on_copies(
+        &mut self,
+        first: usize,
+        originals: impl FnOnce(&HashSet<At>) -> HashMap<At, At>,
+    ) {
+        let losses = self.losses.get_mut(first..).unwrap_or_default();
+        if losses.is_empty() {
+            return;
+        }
+        let originals = originals(&losses.iter().map(|loss| loss.node).collect());
+        for loss in losses {
+            loss.node = originals.get(&loss.node).copied().unwrap_or(loss.node);
+        }
+    }
+
     /// The losses from `first` on were reported behind the content of their node.
     pub fn reported_behind(&mut self, first: usize) {
         for loss in self.losses.iter_mut().skip(first) {
@@ -501,22 +518,10 @@ impl<'v> Exporter<'v> {
             .flat_map(|made| [Some(made.table), made.cell])
             .flatten();
         let targets: Vec<_> = nodes.chain(sources).collect();
-        let mut copies = Copies::new();
-        for (index, loss) in self.losses.iter().enumerate() {
-            // A span is reported at its item, which is in the tree.
-            if let Some(((source, kind), range)) = loss.source.as_ref().zip(loss.range)
-                && source.cell != Some(loss.node)
-            {
-                let key = (range.start_offset, range.end_offset);
-                let copied = copies.entry(source.table).or_default();
-                let losses = copied.entry(key).or_default();
-                losses.push((kind.clone(), index));
-            }
-        }
-        let found = locations(self.document, &targets, &copies, &self.origins, self.target);
-        let written = self.losses.iter().enumerate().map(|(index, loss)| {
-            let node = |at| found.get(&Sought::Node(at));
-            let place = node(loss.node).or_else(|| found.get(&Sought::Copy(index)));
+        let found = locations(self.document, &targets, &self.origins, self.target);
+        let written = self.losses.iter().map(|loss| {
+            let node = |at: At| found.get(&at);
+            let place = node(loss.node);
             let reached = place.or_else(|| {
                 let made = loss.source.as_ref()?.0;
                 made.cell.and_then(node).or_else(|| node(made.table))
