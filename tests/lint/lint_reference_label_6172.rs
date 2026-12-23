@@ -83,4 +83,7 @@ fn a_read_past_the_budget_keeps_what_decides_the_label() {
     // The star between two letters keeps the slash open that `b/` closes.
     let word = format!("{}/a x*y {lines}b* *a *a *a *a b/ [x][k %% b]", open(197));
     assert_eq!(starts(&word).len(), 101);
+    // So does one that a failed bracket hands on.
+    let failed = format!("{}/a [x*y\n] b* *a *a [x][k %% b]", open(198));
+    assert_eq!(starts(&failed), [0; 0]);
 }

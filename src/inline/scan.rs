@@ -1480,20 +1480,24 @@ impl<'a> Scanner<'_, '_, 'a> {
         words: [(&str, Option<usize>); 2],
         out: &mut String,
     ) {
-        let marks = self.open_delims.get(range).unwrap_or(&[]);
-        for (index, mark) in marks.iter().enumerate() {
+        let mut from = 0;
+        let mut words_until = |until: usize, out: &mut String| {
+            for (word, at) in words {
+                if at.is_some_and(|at| from <= at && at < until) {
+                    out.push_str(word);
+                }
+            }
+            from = until;
+        };
+        for mark in self.open_delims.get(range).unwrap_or(&[]) {
+            words_until(mark.at, out);
             if mark.braced {
                 out.push('{');
             }
             out.push(mark.mark);
             out.push_str("a ");
-            let next = marks.get(index + 1).map_or(usize::MAX, |next| next.at);
-            for (word, at) in words {
-                if at.is_some_and(|at| mark.at < at && at < next) {
-                    out.push_str(word);
-                }
-            }
         }
+        words_until(usize::MAX, out);
     }
 
     fn depth_open(&mut self, mark: char, at: usize) -> bool {
