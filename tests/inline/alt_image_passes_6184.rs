@@ -152,6 +152,9 @@ fn an_image_behind_more_comments_than_reads_is_kept() {
         let shown = html(&format!("{comments}{tail}"));
         assert!(shown.ends_with(&format!("\ny {image}</p>")), "{shown}");
     }
+    // A reference without a definition keeps its source.
+    let shown = html(&format!("{comments}y ![a %% b][k]"));
+    assert!(shown.ends_with("\ny ![a %% b][k]</p>"), "{shown}");
     let links = "x ![ %% [d](u)\n".repeat(48);
     let shown = html(&format!(
         "{links}x ![ %% [d](u) {{%\ny ![a [^ %% b] c](u) end %}}"

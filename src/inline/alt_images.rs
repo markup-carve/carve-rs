@@ -54,8 +54,8 @@ pub(super) struct Kept {
 
 #[derive(Default)]
 pub(super) struct AltImages {
-    /// Whether the document defines links, without which a reference forms no image.
-    references: bool,
+    /// Whether the document defines links, without which a shortcut reference forms no image.
+    shortcuts: bool,
     stage: Stage,
     /// The reads of the stage so far.
     reads: usize,
@@ -67,9 +67,9 @@ pub(super) struct AltImages {
 }
 
 impl AltImages {
-    pub(super) fn new(references: bool) -> Self {
+    pub(super) fn new(shortcuts: bool) -> Self {
         Self {
-            references,
+            shortcuts,
             ..Self::default()
         }
     }
@@ -87,7 +87,7 @@ impl AltImages {
     /// Refuses the openers that form no image in `read`; returns whether `text` is to be read again.
     pub(super) fn refuse(&mut self, read: &AltRead, text: &str) -> bool {
         if self.stage == Stage::Reveal {
-            let closable = closable(read, text, self.references);
+            let closable = closable(read, text, self.shortcuts);
             self.refuse_all(read, |start| closable.contains(&start));
             self.next(Stage::Narrow);
             return true;
@@ -178,9 +178,9 @@ impl AltImages {
     }
 }
 
-/// The openers that a `](` may close, and with `references` also those that a `][` may close or
-/// whose own bracket closes.
-fn closable(read: &AltRead, text: &str, references: bool) -> HashSet<usize> {
+/// The openers that a `](` or `][` may close, and with `shortcuts` also those whose own bracket
+/// closes.
+fn closable(read: &AltRead, text: &str, shortcuts: bool) -> HashSet<usize> {
     let bytes = text.as_bytes();
     let mut before = 0;
     let mut open = Vec::new();
@@ -196,18 +196,13 @@ fn closable(read: &AltRead, text: &str, references: bool) -> HashSet<usize> {
             }
             continue;
         }
-        let tail = match bytes.get(at + 1) {
-            Some(b'(') => true,
-            Some(b'[') => references,
-            _ => false,
-        };
-        if tail && !closes_plain_link(text, at) {
+        if matches!(bytes.get(at + 1), Some(b'(' | b'[')) && !closes_plain_link(text, at) {
             let openers = read.openers.get(before.saturating_sub(SPARED)..before);
             closable.extend(openers.into_iter().flatten().copied());
             closable.extend(open.iter().rev().take(SPARED).flatten());
         }
         if !escaped {
-            closable.extend(open.pop().flatten().filter(|_| references));
+            closable.extend(open.pop().flatten().filter(|_| shortcuts));
         }
     }
     closable
