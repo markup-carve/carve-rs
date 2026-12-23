@@ -1,11 +1,42 @@
 //! C2-I-089 with C2-I-118: what the note passes of `scan.rs` carry from one
 //! pass to the next, and the own readings of swallowed notes past the cap.
+use super::scan::MAX_PASSES;
 use crate::hash::{AddrMap, AddrSet};
 use std::collections::VecDeque;
+
+/// How the passes settle the notes of one content.
+#[derive(Clone, Copy)]
+struct Mode {
+    /// Every note is a candidate until a pass leaves it open.
+    group: bool,
+    /// The outermost open note is retried first. That may take a pass per note and one for the
+    /// images, so more notes than fit the pass bound are retried together.
+    ordered: bool,
+    capped_image: bool,
+}
+
+impl Mode {
+    fn of(pass: &PassNotes, text: &str) -> Self {
+        let closed = !pass.caret_closed.is_empty() || !pass.closed.is_empty();
+        let group = if pass.capped_image {
+            closed
+        } else {
+            !pass.read.is_empty() && text.contains("%%")
+        };
+        let open = pass.caret_unclosed.len() + pass.unclosed.len();
+        Self {
+            group,
+            ordered: group || pass.capped_image && open == MAX_PASSES / 2,
+            capped_image: pass.capped_image,
+        }
+    }
+}
 
 /// C2-I-089: the notes the passes settled.
 #[derive(Default)]
 pub(super) struct Notes {
+    /// `None` until a pass reads a caret pair inside an open note.
+    mode: Option<Mode>,
     /// Starts of notes that closed with a caret pair inside, and their end.
     pub(super) demote: AddrMap<usize, usize>,
     /// Failed notes being retried, rather than notes that closed in the
@@ -32,6 +63,9 @@ pub(super) struct Notes {
 /// What one pass read of the notes.
 #[derive(Default)]
 pub(super) struct PassNotes {
+    /// An image opener refused at the depth cap can change which note closes
+    /// when its later line comment is read.
+    pub(super) capped_image: bool,
     /// `(start, end)` of notes that closed with a caret pair inside that opened.
     pub(super) caret_closed: Vec<(usize, usize)>,
     /// A note left open while a caret pair inside it opened. Retry it with
@@ -127,7 +161,7 @@ impl Notes {
 
     /// Once a batch of outer retries has become text, later notes must be
     /// read with those outer carets ordinary before they can be retried.
-    pub(super) fn release_inner_retries(&mut self) {
+    fn release_inner_retries(&mut self) {
         let Some(outer) = self.retry.iter().min().copied() else {
             return;
         };
@@ -219,11 +253,30 @@ impl Notes {
         changed | (first && self.narrowed && self.retry_unclosed(unclosed.into_iter(), false))
     }
 
-    /// Takes what a pass read; returns whether the next pass reads otherwise.
-    pub(super) fn narrow(&mut self, pass: PassNotes, ordered: bool, group: bool, settle: bool) -> bool {
-        if group {
+    /// Takes what a pass over `text` read; returns whether the next pass reads otherwise.
+    pub(super) fn narrow(&mut self, pass: PassNotes, text: &str, settle: bool) -> bool {
+        let mode = match self.mode {
+            Some(mode) => mode,
+            // C2-I-074: the passes before may read a `%%` as the alt text of an image that never
+            // forms, which hides or closes notes; nothing they read of the notes is kept.
+            None if pass.caret_closed.is_empty() && pass.caret_unclosed.is_empty() => return false,
+            None => *self.mode.insert(Mode::of(&pass, text)),
+        };
+        if mode.group {
             return self.narrow_ordered(pass, settle);
         }
+        let failed_batch = mode.capped_image
+            && pass.failed.len() > 1
+            && pass.closed.is_empty()
+            && pass.caret_closed.is_empty();
+        let changed = self.narrow_retries(pass, mode.ordered);
+        if failed_batch {
+            self.release_inner_retries();
+        }
+        changed
+    }
+
+    fn narrow_retries(&mut self, pass: PassNotes, ordered: bool) -> bool {
         let first = !self.narrowed;
         self.narrowed |= !pass.caret_closed.is_empty() || !pass.caret_unclosed.is_empty();
         let mut changed = false;
