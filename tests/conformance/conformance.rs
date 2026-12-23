@@ -29,8 +29,6 @@ const CLAUSE_HELD: &[(&str, &str)] = &[
     ("CC-1284", "html"),
     ("CC-1286", "html"),
     ("CC-2228", "html"),
-    // C2-I-074: an image behind an unclosed note loses the percent signs of its alt text (carve#8559).
-    ("CC-8661", "html"),
 ];
 
 /// `(entry id, checked field)` of `c2_t_005_parse_and_render_clause_diagnostics` held.
