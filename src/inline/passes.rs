@@ -31,10 +31,11 @@ pub fn scan<'a>(
         known,
         images: AltImages::new(!env.link_keys.is_empty()),
         built: 0,
+        unsettled: None,
         draft: None,
     };
     let mut read = passes.settle_notes(toks);
-    while passes.images.refuse(&read.alts, &c.text) {
+    while passes.images.refuse(&read.alts, &c.text, passes.unsettled) {
         read = passes.settle_notes(read.out.toks);
     }
     passes.finish(read.out)
@@ -47,23 +48,47 @@ struct Passes<'r, 'e, 'a> {
     known: usize,
     images: AltImages,
     built: usize,
+    /// The first note the last read left open to change when its passes ran out.
+    unsettled: Option<usize>,
     /// The notes the last pass read with, when that was a draft.
     draft: Option<Notes>,
 }
 
 impl<'a> Passes<'_, '_, 'a> {
-    /// Settles the notes from the start for one set of images.
+    /// Settles the notes from the start for one set of images, and once more where that showed
+    /// another `%%` to be alt text.
     fn settle_notes(&mut self, toks: Vec<Tok<'a>>) -> Read<'a> {
+        self.images.start_read();
+        let (read, restart) = self.narrow_notes(toks, true);
+        if restart {
+            return self.narrow_notes(read.out.toks, false).0;
+        }
+        read
+    }
+
+    /// Runs passes until the notes stay, or with `restarts` until a pass after the first shows a
+    /// `%%` in an image that an earlier one read as a comment.
+    fn narrow_notes(&mut self, toks: Vec<Tok<'a>>, restarts: bool) -> (Read<'a>, bool) {
         let mut notes = Notes::default();
         let (mut read, mut pass) = self.pass(toks, &notes);
-        for _ in 0..MAX_PASSES {
+        self.images.settle_kept(&mut read.alts);
+        self.unsettled = None;
+        for pass_number in 1..=MAX_PASSES {
             if !notes.narrow(pass, &self.c.text) {
                 break;
             }
             self.bufs.comments = std::mem::take(&mut read.out.comments);
             (read, pass) = self.pass(read.out.toks, &notes);
+            if self.images.settle_kept(&mut read.alts) && restarts {
+                return (read, true);
+            }
+            if pass_number == MAX_PASSES {
+                let open = pass.failed.iter().min().copied();
+                self.unsettled = open.filter(|_| notes.narrow(pass, &self.c.text));
+                break;
+            }
         }
-        read
+        (read, false)
     }
 
     fn pass(&mut self, toks: Vec<Tok<'a>>, notes: &Notes) -> (Read<'a>, PassNotes) {
