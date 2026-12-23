@@ -255,6 +255,43 @@ fn equal_content_without_positions_is_found_at_its_own_place() -> Result<(), Fai
     Ok(())
 }
 
+/// The standard tabs give all titles before the first body.
+#[test]
+fn equal_content_behind_a_title_that_comes_first_is_found() -> Result<(), Failure> {
+    let raw = |value: &str| json!([{"type": "raw_inline", "format": "html", "value": value}]);
+    let paragraph = json!({"type": "paragraph", "children": raw("<i>")});
+    let tab = |body: &Value| {
+        json!({"type": "block_extension", "name": "carve.tab", "version": "1", "children": [],
+            "slots": {"title": raw("<b>"), "body": [body]}, "fallback": []})
+    };
+    let tabs = [
+        tab(&paragraph),
+        tab(&json!({"type": "block_quote", "children": [paragraph]})),
+    ];
+    let tree = json!({"type": "document", "astVersion": "3.0", "extensions": [
+        {"name": "carve.tab", "version": "1", "required": false, "slots": ["title", "body"]},
+        {"name": "carve.tabs", "version": "1", "required": false, "slots": ["tabs"]}
+    ], "children": [{"type": "block_extension", "name": "carve.tabs", "version": "1",
+        "children": [], "slots": {"tabs": tabs}, "fallback": []}]});
+    let reply = call(
+        &json!({"call": "renderWithDiagnostics", "tree": tree, "options": {
+        "extensions": ["carve.tabs"], "renderers": {"carve.tabs": "standard"},
+        "profile": "article"}}),
+    )?;
+    let losses = reply["diagnostics"].as_array().ok_or("no record")?;
+    let paths = losses.iter().filter_map(|loss| loss["path"].as_str());
+    let paths: Vec<&str> = paths.filter(|path| path.contains("/body/")).collect();
+    let tabs = "/children/0/slots/tabs";
+    assert_eq!(
+        paths,
+        [
+            format!("{tabs}/0/slots/body/0/children/0"),
+            format!("{tabs}/1/slots/body/0/children/0/children/0"),
+        ]
+    );
+    Ok(())
+}
+
 /// Returns the content of each paragraph on its own.
 struct Lines;
 

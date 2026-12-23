@@ -14,12 +14,42 @@ enum Key<'t> {
     Type(&'t str),
 }
 
+/// The entries of one key at one depth.
+#[derive(Default)]
+struct Bucket {
+    entries: Vec<usize>,
+    /// How many entries at the start are returned.
+    done: usize,
+}
+
+impl Bucket {
+    /// The first entry that is `same`, from `next` on and then from the start, among those returned or not yet returned.
+    fn find(
+        &mut self,
+        returned: &[bool],
+        again: bool,
+        next: usize,
+        same: impl Fn(usize) -> bool,
+    ) -> Option<usize> {
+        let is_returned = |i: &usize| returned.get(*i) == Some(&true);
+        let rest = self.entries.get(self.done..).unwrap_or_default();
+        self.done += rest.iter().take_while(|i| is_returned(i)).count();
+        let from = if again { 0 } else { self.done };
+        let entries = self.entries.get(from..).unwrap_or_default();
+        let (before, after) = entries.split_at(entries.partition_point(|i| *i < next));
+        let mut near = after.iter().chain(before);
+        near.find(|i| is_returned(i) == again && same(**i)).copied()
+    }
+}
+
 /// What stands below an extension node, with its path.
 struct Places<K, T> {
     all: Vec<(String, T)>,
+    /// Whether each entry was found, on its own or in another one.
+    returned: Vec<bool>,
     /// The entries by their key at each depth, the outermost first: a renderer returns what holds a node before the
     /// node. A fallback mostly holds the same nodes, so it is searched last.
-    at: [Vec<HashMap<K, Vec<usize>>>; 2],
+    at: [Vec<HashMap<K, Bucket>>; 2],
     /// The depths that are searched to their end before the deeper ones.
     own: usize,
     /// The entry behind the last one found and all below it: a renderer mostly returns nodes in their order.
@@ -30,6 +60,7 @@ impl<K: Eq + Hash, T> Places<K, T> {
     fn new(own: usize) -> Self {
         Self {
             all: Vec::new(),
+            returned: Vec::new(),
             at: [Vec::new(), Vec::new()],
             own,
             next: 0,
@@ -43,27 +74,24 @@ impl<K: Eq + Hash, T> Places<K, T> {
             part.resize_with(at.depth + 1, HashMap::new);
         }
         if let Some(part) = part.get_mut(at.depth) {
-            part.entry(key).or_default().push(self.all.len());
+            part.entry(key).or_default().entries.push(self.all.len());
         }
         self.all.push((path, value));
+        self.returned.push(false);
     }
 
     fn find(&mut self, key: &K, same: impl Fn(&T) -> bool) -> Option<&str> {
         let (all, next) = (&self.all, self.next);
-        let find = |depths: &[HashMap<K, Vec<usize>>], behind: bool| {
-            depths.iter().find_map(|at| {
-                let at = at.get(key)?;
-                let (before, after) = at.split_at(at.partition_point(|i| *i < next));
-                let mut near = if behind { after } else { before }.iter().copied();
-                near.find(|i| all.get(*i).is_some_and(|(_, value)| same(value)))
-            })
+        let same = |i: usize| all.get(i).is_some_and(|(_, value)| same(value));
+        let find = |depths: &mut [HashMap<K, Bucket>], again: bool| {
+            let mut depths = depths.iter_mut();
+            depths.find_map(|at| at.get_mut(key)?.find(&self.returned, again, next, same))
         };
-        let found = self.at.iter().find_map(|part| {
-            let (own, nested) = part.split_at(self.own.min(part.len()));
-            // A node already returned is found again only where no other one is left behind it.
-            [own, nested]
-                .into_iter()
-                .find_map(|depths| find(depths, true).or_else(|| find(depths, false)))
+        let found = self.at.iter_mut().find_map(|part| {
+            let own = self.own.min(part.len());
+            let (own, nested) = part.split_at_mut(own);
+            let mut depths = [own, nested].into_iter();
+            depths.find_map(|depths| find(depths, false).or_else(|| find(depths, true)))
         })?;
         let (path, _) = all.get(found)?;
         let is_below = |(below, _): &&(String, T)| {
@@ -73,6 +101,9 @@ impl<K: Eq + Hash, T> Places<K, T> {
         };
         let below = all.iter().skip(found + 1).take_while(is_below).count();
         self.next = found + 1 + below;
+        if let Some(returned) = self.returned.get_mut(found..self.next) {
+            returned.fill(true);
+        }
         Some(path)
     }
 }
