@@ -9,6 +9,7 @@ use super::node::{
 };
 use super::state::Writer;
 use super::{Definition, SourceScope};
+use crate::api::extensions::InlineClaims;
 use crate::api::standard::plain_text;
 use crate::ast::NodeKind;
 use crate::block::line::Cursor;
@@ -18,7 +19,7 @@ use crate::view::V;
 use crate::write::grammar;
 use crate::write::node::kind;
 use serde_json::Value;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 
 /// The children of a parsed JSON node.
@@ -146,7 +147,10 @@ pub fn canonical_body(node: V<'_>, scope: &SourceScope) -> bool {
 
 /// The last core nodes read from source texts in the scope of one write: a readback asks for one text many times.
 #[derive(Clone, Default)]
-pub struct CoreSources(Rc<RefCell<Vec<CoreSource>>>);
+pub struct CoreSources {
+    recent: Rc<RefCell<Vec<CoreSource>>>,
+    claims: Rc<OnceCell<InlineClaims>>,
+}
 
 /// A source text and what it reads back as.
 type CoreSource = (String, Option<Rc<Value>>);
@@ -154,14 +158,14 @@ type CoreSource = (String, Option<Rc<Value>>);
 impl CoreSources {
     fn read(&self, text: &str, make: impl FnOnce() -> Option<Value>) -> Option<Rc<Value>> {
         let known = self
-            .0
+            .recent
             .borrow()
             .iter()
             .find(|(known, _)| known == text)
             .map(|(_, core)| core.clone());
         known.unwrap_or_else(|| {
             let core = make().map(Rc::new);
-            let mut recent = self.0.borrow_mut();
+            let mut recent = self.recent.borrow_mut();
             if recent.len() == 64 {
                 recent.remove(0);
             }
@@ -197,7 +201,8 @@ fn is_claimed_again(w: &Writer<'_>, node: V<'_>, core: V<'_>) -> bool {
     let (source, name) = match s(node, "name") {
         Some("carve.wiki") => ("wiki", "carve.wiki"),
         Some("carve.cite") => ("cite", "carve.cite"),
-        _ => return true,
+        Some(name) => return is_bundle_claim(w, node, core, name),
+        None => return true,
     };
     if !w.extensions.iter().any(|enabled| enabled == name) {
         return true;
@@ -211,12 +216,41 @@ fn is_claimed_again(w: &Writer<'_>, node: V<'_>, core: V<'_>) -> bool {
         .as_object()
         .filter(|core| crate::api::standard::inline_matcher(core, &[(source, name)]).is_some())
         .and_then(|core| crate::api::standard::inline_node(core, source, name, &w.scope()));
-    claim.is_some_and(|claim| {
-        let claim = claim.into();
-        trees_equal(node, V::Json(&claim))
-            || (holds_standard_data(node, w.identity_v1)
-                && trees_equal(&without_standard_data(node, w.identity_v1), V::Json(&claim)))
-    })
+    claim.is_some_and(|claim| is_claim(w, node, V::Json(&claim.into())))
+}
+
+/// [`is_claimed_again`] for the matcher of a bundle that gives nodes of `name`.
+fn is_bundle_claim(w: &Writer<'_>, node: V<'_>, core: V<'_>, name: &str) -> bool {
+    if w.extensions.is_empty() {
+        return true;
+    }
+    let claims = &w.core_sources.claims;
+    let claims = claims.get_or_init(|| InlineClaims::of(&w.extensions));
+    if !claims.gives(name) {
+        return true;
+    }
+    let scope = w.scope();
+    let gives = |core| is_claim(w, node, V::Json(&claims.claim(core, &scope)));
+    let core = core.to_value();
+    // Alone, the content can hold an abbreviation that it does not hold in its place.
+    let gives_in_a_place = || {
+        let probe = InlineProbe::of(w, node)?;
+        let mut contents = probe.contexts().filter_map(|at| probe.read(w, at));
+        contents.find(|content| {
+            let mut core = core.clone();
+            if let Some(children) = core.get_mut("children") {
+                children.clone_from(content);
+            }
+            gives(core)
+        })
+    };
+    gives(core.clone()) || gives_in_a_place().is_some()
+}
+
+fn is_claim(w: &Writer<'_>, node: V<'_>, claim: V<'_>) -> bool {
+    trees_equal(node, claim)
+        || (holds_standard_data(node, w.identity_v1)
+            && trees_equal(&without_standard_data(node, w.identity_v1), claim))
 }
 
 fn same_core_node(core: &Value, actual: V<'_>, name: &str) -> bool {
@@ -293,31 +327,27 @@ fn attributed_core_block(w: &Writer<'_>, node: V<'_>) -> Option<Value> {
 
 /// The core node the inline source form of `node` reads back as, with the attributes and the body.
 fn core_inline(w: &Writer<'_>, node: V<'_>, actual: V<'_>) -> Option<Value> {
-    let source = node
-        .get("source")
-        .filter(|x| s(x, "form") == Some("inline"))?;
-    let body = s(source, "body").unwrap_or("");
-    // C2-X-023: read the bracketed inline, not a document made from its body.
-    let name = s(source, "name")?;
-    let probe = InlineProbe {
-        name,
-        body,
-        scope: w.scope().of_text(body),
+    let probe = InlineProbe::of(w, node)?;
+    let read = actual.get("children").filter(|content| {
+        content
+            .as_array()
+            .is_some_and(|content| probe.matches(w, content))
+    });
+    // Behind a lost sibling another node stands at the place.
+    let content = match read {
+        Some(content) => content.to_value(),
+        None => (*probe.read(w, ("", ""))?).clone(),
     };
-    let content = actual.get("children")?;
-    if !probe.matches(w, content.as_array()?) {
-        return None;
-    }
     let mut core = serde_json::Map::new();
     core.insert("type".into(), "inline_extension".into());
-    core.insert("name".into(), name.into());
+    core.insert("name".into(), probe.name.into());
     if let Some(attrs) = attrs(node) {
         core.insert("attrs".into(), attrs.to_value());
     }
     if let Some(lang) = s(node, "lang") {
         core.insert("lang".into(), lang.into());
     }
-    core.insert("children".into(), content.to_value());
+    core.insert("children".into(), content);
     Some(Value::Object(core))
 }
 
@@ -329,42 +359,64 @@ struct InlineProbe<'a> {
     scope: SourceScope,
 }
 
-impl InlineProbe<'_> {
-    fn matches(&self, w: &Writer<'_>, expected: crate::view::Arr<'_>) -> bool {
+impl<'a> InlineProbe<'a> {
+    fn of(w: &Writer<'_>, node: V<'a>) -> Option<Self> {
+        let source = node
+            .get("source")
+            .filter(|x| s(*x, "form") == Some("inline"))?;
+        let body = s(source, "body").unwrap_or("");
+        // C2-X-023: read the bracketed inline, not a document made from its body.
+        Some(Self {
+            name: s(source, "name")?,
+            body,
+            scope: w.scope().of_text(body),
+        })
+    }
+
+    /// The texts beside the form that can change what it holds.
+    fn contexts(&self) -> impl Iterator<Item = (&'static str, &'static str)> {
         let contexts = [("", ""), ("*x*", ""), ("", "x"), ("*x*", "x")];
         let count = if self.scope.abbreviations.is_empty() {
             1
         } else {
             contexts.len()
         };
-        contexts.into_iter().take(count).any(|(left, right)| {
-            let spelling = format!("{left}:{}[{}]{right}", self.name, self.body);
-            let index = usize::from(!left.is_empty());
-            let cached = w.core_sources.read(&spelling, || {
-                let parsed = super::parse_in_scope(&spelling, &self.scope)?;
-                let [paragraph] = json_kids(&parsed) else {
-                    return None;
-                };
-                let kids = json_kids(paragraph);
-                let inline = kids.get(index)?;
-                if kind(paragraph) != NodeKind::Paragraph
-                    || kind(inline) != NodeKind::InlineExtension
-                    || s(inline, "name") != Some(self.name)
-                    || kids.len() != index + 1 + usize::from(!right.is_empty())
-                {
-                    return None;
-                }
-                let canonical =
-                    crate::api::standard::inline_body(inline.as_object()?, self.name, &self.scope)?;
-                if canonical != self.body {
-                    return None;
-                }
-                inline.get("children").cloned()
-            });
-            cached
+        contexts.into_iter().take(count)
+    }
+
+    fn matches(&self, w: &Writer<'_>, expected: crate::view::Arr<'_>) -> bool {
+        self.contexts().any(|context| {
+            self.read(w, context)
                 .as_deref()
                 .and_then(|value| V::Json(value).as_array())
                 .is_some_and(|read| super::node::lists_equal(read, expected))
+        })
+    }
+
+    /// The content of the form between two texts, or `None` where it is not canonical.
+    fn read(&self, w: &Writer<'_>, (left, right): (&str, &str)) -> Option<Rc<Value>> {
+        let spelling = format!("{left}:{}[{}]{right}", self.name, self.body);
+        let index = usize::from(!left.is_empty());
+        w.core_sources.read(&spelling, || {
+            let parsed = super::parse_in_scope(&spelling, &self.scope)?;
+            let [paragraph] = json_kids(&parsed) else {
+                return None;
+            };
+            let kids = json_kids(paragraph);
+            let inline = kids.get(index)?;
+            if kind(paragraph) != NodeKind::Paragraph
+                || kind(inline) != NodeKind::InlineExtension
+                || s(inline, "name") != Some(self.name)
+                || kids.len() != index + 1 + usize::from(!right.is_empty())
+            {
+                return None;
+            }
+            let canonical =
+                crate::api::standard::inline_body(inline.as_object()?, self.name, &self.scope)?;
+            if canonical != self.body {
+                return None;
+            }
+            inline.get("children").cloned()
         })
     }
 }
@@ -381,6 +433,12 @@ pub fn with_core_sources(w: &Writer<'_>, tree: V<'_>, actual: V<'_>) -> Option<V
     let mut result = None;
     visit_sources(tree, &mut String::new(), &mut |node, path| {
         let core = match kind(node) {
+            // C2-A-175: written as its content alone, as small caps are.
+            NodeKind::InlineExtension if super::check::has_no_spelling(w, node) => {
+                let content = node.get("fallback").or_else(|| node.get("children"));
+                let content = content.unwrap_or(V::Null).to_value();
+                Some(serde_json::json!({"type": "small_caps", "children": content}))
+            }
             NodeKind::InlineExtension => {
                 let read = super::node::pointer(actual, path).unwrap_or(V::Null);
                 core_inline(w, node, read).filter(|core| is_claimed_again(w, node, V::Json(core)))

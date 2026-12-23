@@ -1,0 +1,199 @@
+//! The claim of a bundle matcher in a write, and the losses of a tree without positions: C2-X-049, C2-H-205, C2-A-173.
+
+use carve::api::{self, Carve, TreeReadOptions, WriteOptions};
+use carve::export::{ExportOptions, to_markdown};
+use serde_json::{Value, json};
+
+type Failure = Box<dyn std::error::Error>;
+
+fn call(request: &Value) -> Result<Value, Failure> {
+    let mut reply: Value = serde_json::from_str(&api::json::call(&request.to_string()))?;
+    if reply["ok"].is_null() {
+        return Err(reply.to_string().into());
+    }
+    Ok(reply["ok"].take())
+}
+
+fn write(
+    name: &str,
+    node: &Value,
+    slots: &[&str],
+    extensions: &[&str],
+) -> Result<(String, Vec<String>), Failure> {
+    let document = json!({"type": "document", "astVersion": "3.0",
+        "extensions": [{"name": name, "version": "1", "required": false, "slots": slots}],
+        "children": [{"type": "paragraph", "children": [node]}]});
+    let tree = api::decode_tree(&document.to_string(), &TreeReadOptions::default())?;
+    let mut options = WriteOptions::default();
+    for name in extensions {
+        options.extensions.push(name.parse()?);
+    }
+    let written = Carve::new().write_with_diagnostics(&tree, &options)?;
+    let losses = written.diagnostics.iter();
+    let losses = losses.map(|l| format!("{} {}", l.code, l.path.as_deref().unwrap_or("-")));
+    Ok((written.source, losses.collect()))
+}
+
+#[test]
+fn a_node_that_its_enabled_matcher_does_not_give_is_written_as_its_fallback() -> Result<(), Failure>
+{
+    let lost = vec!["structure-unspellable /children/0/children/0".to_string()];
+    for (name, source, slots) in [
+        ("carve.spoiler", "spoiler", &[][..]),
+        ("carve.term", "term", &["text"][..]),
+        ("carve.indexTerm", "index", &["term"][..]),
+        ("carve.colorSwatch", "color", &["value"][..]),
+    ] {
+        let content = json!([{"type": "text", "value": "a"}]);
+        let mut node = json!({"type": "inline_extension", "name": name, "version": "1",
+            "children": [], "fallback": [{"type": "text", "value": "wrong"}],
+            "source": {"form": "inline", "name": source, "body": "a"}});
+        for slot in slots {
+            node["slots"] = json!({*slot: content});
+        }
+        let written = write(name, &node, slots, &[name])?;
+        assert_eq!(written, ("wrong\n".to_string(), lost.clone()), "{name}");
+        // Without the matcher the source reads back as the core node.
+        let written = write(name, &node, slots, &[])?;
+        assert_eq!(written, (format!(":{source}[a]\n"), Vec::new()), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_node_that_its_enabled_matcher_gives_keeps_its_source() -> Result<(), Failure> {
+    for (name, source) in [
+        ("carve.spoiler", "a :spoiler[b *c*] :spoiler[]{.x}\n"),
+        ("carve.spoiler", ":spoiler[a :spoiler[b]]\n"),
+        ("carve.term", "a :term[b *c*] :term[x]\n"),
+        ("carve.indexTerm", "a :index[b *c*] :index[x]\n"),
+        ("carve.colorSwatch", "a :color[red] :color[#fff]{.x}\n"),
+    ] {
+        let parse = json!({"call": "parse", "source": source, "options": {"extensions": [name]}});
+        let tree = call(&parse)?["tree"].take();
+        assert!(tree.to_string().contains(name), "{tree}");
+        let written = call(&json!({"call": "writeWithDiagnostics", "tree": tree,
+            "options": {"extensions": [name]}}))?;
+        assert_eq!(written["output"], source, "{written}");
+        assert_eq!(written["diagnostics"], json!([]), "{source}");
+    }
+    Ok(())
+}
+
+/// The losses of the Markdown export as `code path`, the same with and without positions.
+fn markdown(source: &str) -> Result<Vec<String>, Failure> {
+    let [with, without] = [true, false].map(|positions| {
+        let mut parsing = api::ParseOptions::default();
+        parsing.positions = positions;
+        let tree = api::parse(source, &parsing)?;
+        let mut options = ExportOptions::default();
+        options.profile = api::Profile::Article;
+        let written = to_markdown(&tree, &options)?;
+        let losses = written.diagnostics.iter();
+        let losses = losses.map(|l| format!("{} {}", l.code, l.path.as_deref().unwrap_or("-")));
+        Ok::<Vec<String>, Failure>(losses.collect())
+    });
+    let without = without?;
+    assert_eq!(without, with?, "{source}");
+    Ok(without)
+}
+
+#[test]
+fn a_converted_cell_without_positions_names_its_nodes() -> Result<(), Failure> {
+    let losses = markdown("::: list-table\n- - ![a](javascript:x) `<b>`{=html}\n:::\n")?;
+    let [denied, degraded] = &losses[..] else {
+        return Err(format!("{losses:?}").into());
+    };
+    assert!(denied.starts_with("destination-denied /children/0/children/0/"));
+    assert!(degraded.starts_with("profile-construct-degraded /children/0/children/0/"));
+    Ok(())
+}
+
+#[test]
+fn every_shape_of_a_converted_cell_names_its_nodes_without_positions() -> Result<(), Failure> {
+    let image = "![a](javascript:x)";
+    for source in [
+        format!("::: list-table\n- - {image}\n  - {image}\n- - {image}\n:::\n"),
+        format!("::: list-table \"{image} t\"\n- - *{image}* {image}\n:::\n"),
+        format!("::: list-table\n- - a\n\n    - {image}\n    - b {image}\n  - > {image}\n:::\n"),
+        format!("::: list-table\n- - a\n\n    ```\n    c\n    ```\n\n    {image}\n:::\n"),
+        format!("::: list-table\n- - a\n\n    |= a |\n    | {image} |\n:::\n"),
+        format!(":::: list-table\n- - x\n\n    ::: list-table\n    - - {image}\n    :::\n::::\n"),
+        format!("::: list-table {{header-rows=1}}\n- - {image}\n  - <\n- - ^\n  - {image}\n:::\n"),
+    ] {
+        let losses = markdown(&source)?;
+        let code = "destination-denied ";
+        let mut paths: Vec<_> = losses.iter().filter_map(|l| l.strip_prefix(code)).collect();
+        paths.sort_unstable();
+        paths.dedup();
+        assert!(
+            paths.iter().all(|path| path.len() > 1),
+            "{source}{losses:?}"
+        );
+        let images = source.matches(image).count();
+        assert_eq!(paths.len(), images, "{source}{losses:?}");
+    }
+    Ok(())
+}
+
+fn without_positions(node: &mut Value) {
+    match node {
+        Value::Array(items) => items.iter_mut().for_each(without_positions),
+        Value::Object(map) => {
+            map.remove("pos");
+            map.values_mut().for_each(without_positions);
+        }
+        _ => {}
+    }
+}
+
+/// The losses of the standard list table and details in HTML, the same with and without positions.
+fn article(source: &str) -> Result<Vec<String>, Failure> {
+    let extensions = ["carve.listTable", "carve.details"];
+    let [with, without] = [true, false].map(|positions| {
+        let parse =
+            json!({"call": "parse", "source": source, "options": {"extensions": extensions}});
+        let mut tree = call(&parse)?["tree"].take();
+        if !positions {
+            without_positions(&mut tree);
+        }
+        let reply = call(
+            &json!({"call": "renderWithDiagnostics", "tree": tree, "options": {
+            "extensions": extensions, "profile": "article",
+            "renderers": {"carve.listTable": "standard", "carve.details": "standard"}}}),
+        )?;
+        let entries = reply["diagnostics"].as_array().ok_or("no record")?;
+        let losses = entries.iter().map(|entry| {
+            let field = |key: &str| entry[key].as_str().unwrap_or("-").to_string();
+            format!("{} {}", field("code"), field("path"))
+        });
+        Ok::<Vec<String>, Failure>(losses.collect())
+    });
+    let without = without?;
+    assert_eq!(without, with?, "{source}");
+    Ok(without)
+}
+
+#[test]
+fn equal_content_without_positions_is_found_at_its_own_place() -> Result<(), Failure> {
+    let raw = "`<i>`{=html}";
+    let losses = article(&format!(
+        "::: list-table\n- - {raw}\n  - ::: details \"{raw}\"\n    b\n    :::\n:::\n"
+    ))?;
+    let row = "profile-construct-degraded /children/0/slots/rows/0/children/0/children/0/children";
+    assert_eq!(
+        losses,
+        [
+            format!("{row}/0/children/0/children/0"),
+            format!("{row}/1/children/0/slots/title/0"),
+        ]
+    );
+    // Behind content without a loss, and behind a whole slot that holds the same content.
+    article(&format!(
+        "::: list-table\n- - a\n  - {raw}\n  - a\n- - {raw}\n  - a {raw}\n  - {raw}\n:::\n"
+    ))?;
+    article(&format!(
+        "::: list-table\n- - ::: details \"{raw}\"\n    {raw}\n    :::\n  - {raw}\n:::\n"
+    ))?;
+    Ok(())
+}

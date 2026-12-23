@@ -151,6 +151,19 @@ impl Carve {
                 options.to_mut().extensions.push(name);
             }
         }
+        for name in self.matchers.inline_extensions() {
+            if matches!(name, "carve.wiki" | "carve.cite") || !declared(name) {
+                continue;
+            }
+            if let Ok(name) = name.parse::<super::StandardExtension>()
+                && !options
+                    .extensions
+                    .iter()
+                    .any(|e| e.as_str() == name.as_str())
+            {
+                options.to_mut().extensions.push(name.into());
+            }
+        }
         options
     }
 
