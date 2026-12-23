@@ -130,7 +130,6 @@ struct Scanner<'r, 'e, 'a> {
     images: Images<'r>,
     /// The first pass kept a `%%` inside an open image.
     pct_in_image: bool,
-    comment_in_image: bool,
     kept: Vec<usize>,
     image_openers: Vec<usize>,
     capped: bool,
@@ -165,9 +164,8 @@ pub(super) struct Read<'a> {
     pub(super) out: Scanned<'a>,
     /// The pass kept a `%%` inside an open image without knowing whether it forms.
     pub(super) pct_in_image: bool,
-    /// A `%%` stood in an open image, also one that cut a label there.
-    pub(super) comment_in_image: bool,
-    /// Where `Images::Refused` kept a `%%`, or a label with one, as alt source.
+    /// Where an open image kept a `%%`, or a label with one, as alt source. `Images::Unknown` lists
+    /// the labels that it cut there too, `Images::Formed` nothing.
     pub(super) kept: Vec<usize>,
     /// The `![` that opened a bracket, by the start of the text behind them.
     pub(super) image_openers: Vec<usize>,
@@ -225,7 +223,6 @@ pub(super) fn scan_pass<'a>(
         caption_done: env.kind != ContentKind::Caption,
         images,
         pct_in_image: false,
-        comment_in_image: false,
         kept: Vec::new(),
         image_openers: Vec::new(),
         capped: false,
@@ -268,7 +265,6 @@ pub(super) fn scan_pass<'a>(
                 comments: s.comments,
             },
             pct_in_image: s.pct_in_image,
-            comment_in_image: s.comment_in_image,
             kept: s.kept,
             image_openers: s.image_openers,
             capped: s.capped,
@@ -726,12 +722,14 @@ impl<'a> Scanner<'_, '_, 'a> {
         let known = self.images;
         let open = self.brackets.iter().rev();
         let mut open = open.filter(|b| matches!(b.kind, BKind::Image { .. })).peekable();
-        self.comment_in_image |= open.peek().is_some();
         match known {
             Images::Unknown => {
-                let kept = !label && open.peek().is_some();
-                self.pct_in_image |= kept;
-                kept
+                let in_image = open.peek().is_some();
+                if in_image {
+                    self.kept.push(at);
+                }
+                self.pct_in_image |= in_image && !label;
+                in_image && !label
             }
             Images::Formed(formed) => !label && open.any(|b| formed.contains(&b.inner)),
             Images::Refused(refused) => {

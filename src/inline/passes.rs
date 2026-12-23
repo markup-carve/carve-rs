@@ -45,11 +45,11 @@ pub fn scan<'a>(
         known,
     };
     let (mut read, notes) = passes.first(toks);
-    if !read.comment_in_image {
+    if read.kept.is_empty() {
         let (narrowed, formed) = passes.narrow((read, notes));
         read = narrowed;
         // A later note pass may show an image that the first one did not read.
-        if formed.is_none() && !read.comment_in_image {
+        if formed.is_none() && read.kept.is_empty() {
             return read.out;
         }
     }
