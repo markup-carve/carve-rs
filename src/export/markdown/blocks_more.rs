@@ -346,21 +346,21 @@ pub(super) fn table(m: &mut State<'_, '_>, node: &Value) -> R {
 
 /// The table that the list table `node` was converted to.
 pub(super) fn converted_table(m: &mut State<'_, '_>, node: &Value, converted: &Converted<'_>) -> R {
-    if m.x.converting.is_some() {
+    let first = m.x.loss_count();
+    let outer = m.x.converting;
+    let items = if outer.is_some() {
         // The items of this list table are copies themselves.
-        return table_with_sources(m, &converted.table, &converted.span_sources, &[]);
-    }
-    m.x.converting = Some(Converting {
-        table: std::ptr::from_ref(node),
-        cell: None,
-    });
-    let table = table_with_sources(
-        m,
-        &converted.table,
-        &converted.span_sources,
-        &converted.items,
-    );
-    m.x.converting = None;
+        &[]
+    } else {
+        m.x.converting = Some(Converting {
+            table: std::ptr::from_ref(node),
+            cell: None,
+        });
+        converted.items.as_slice()
+    };
+    let table = table_with_sources(m, &converted.table, &converted.span_sources, items);
+    m.x.converting = outer;
+    m.x.reported_on_copies(first, |copies| converted.originals(copies));
     table
 }
 

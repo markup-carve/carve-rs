@@ -1,9 +1,11 @@
 //! A recognized `carve.listTable` extension as the table the Markdown writer
 //! already handles (carve#2392, carve-js#5829).
 
-use super::common::{children, list, ty};
+use super::common::{children, list, sv, ty};
 use super::places::At;
 use serde_json::{Map, Value};
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 const MAX_COUNT: usize = 10_000;
 
@@ -65,7 +67,7 @@ fn span(item: &Value, blocks: &[&Value]) -> Option<&'static str> {
     if ty(only) != "text" || !one_byte(only) {
         return None;
     }
-    match only.get("value").and_then(Value::as_str) {
+    match sv(only, "value") {
         Some("^") => Some("rowspan"),
         Some("<") => Some("colspan"),
         _ => None,
@@ -107,7 +109,10 @@ fn cell<'a>(item: &'a Value, blocks: &[&Value], header: bool) -> (Value, Option<
     )
 }
 
-fn flat_blocks<'v>(blocks: impl IntoIterator<Item = &'v Value>) -> Option<Vec<Value>> {
+/// The inline nodes of a flat cell: those of the list table, and the texts made for the cell.
+type Inlines<'v> = Vec<Cow<'v, Value>>;
+
+fn flat_blocks<'v>(blocks: impl IntoIterator<Item = &'v Value>) -> Option<Inlines<'v>> {
     let mut inlines = Vec::new();
     for block in blocks {
         let part = flat_block(block)?;
@@ -115,38 +120,38 @@ fn flat_blocks<'v>(blocks: impl IntoIterator<Item = &'v Value>) -> Option<Vec<Va
             continue;
         }
         if !inlines.is_empty() {
-            inlines.push(text(" "));
+            inlines.push(Cow::Owned(text(" ")));
         }
         inlines.extend(part);
     }
     Some(inlines)
 }
 
-fn flat_list(block: &Value) -> Option<Vec<Value>> {
+fn flat_list(block: &Value) -> Option<Inlines<'_>> {
     let mut inlines = Vec::new();
     for (index, item) in children(block).iter().enumerate() {
         let part = flat_blocks(children(item))?;
         if index > 0 {
-            inlines.push(text(" "));
+            inlines.push(Cow::Owned(text(" ")));
         }
         inlines.extend(part);
     }
     Some(inlines)
 }
 
-fn flat_block(block: &Value) -> Option<Vec<Value>> {
+fn flat_block(block: &Value) -> Option<Inlines<'_>> {
     match ty(block) {
-        "paragraph" | "heading" => Some(children(block).to_vec()),
+        "paragraph" | "heading" => Some(children(block).iter().map(Cow::Borrowed).collect()),
         "code_block" => {
-            let code = block.get("value").and_then(Value::as_str).unwrap_or("");
+            let code = sv(block, "value").unwrap_or("");
             // The closing line ending writes no space before the next block of the cell, as 0.1.17.
             let code = code
                 .strip_suffix("\r\n")
                 .or_else(|| code.strip_suffix(['\r', '\n']))
                 .unwrap_or(code);
-            Some(vec![text(
+            Some(vec![Cow::Owned(text(
                 &code.replace("\r\n", " ").replace(['\r', '\n'], " "),
-            )])
+            ))])
         }
         "list" => flat_list(block),
         "block_quote" | "div" | "section" => flat_blocks(children(block)),
@@ -154,26 +159,32 @@ fn flat_block(block: &Value) -> Option<Vec<Value>> {
     }
 }
 
+/// The content of the cell of `blocks` as one paragraph, or `None` where it stays blocks.
+fn flat_inlines<'v>(blocks: &[&'v Value]) -> Option<Inlines<'v>> {
+    flat_blocks(blocks.iter().copied()).filter(|inlines| !inlines.is_empty())
+}
+
 fn flat_cell(blocks: &[&Value]) -> Value {
-    match flat_blocks(blocks.iter().copied()) {
-        Some(inlines) if !inlines.is_empty() => Value::Array(vec![node(
-            "cell_paragraph",
-            vec![("children", Value::Array(inlines))],
-        )]),
-        _ => Value::Array(blocks.iter().copied().cloned().collect()),
-    }
+    let Some(inlines) = flat_inlines(blocks) else {
+        return Value::Array(blocks.iter().copied().cloned().collect());
+    };
+    let inlines = inlines.into_iter().map(Cow::into_owned);
+    Value::Array(vec![node(
+        "cell_paragraph",
+        vec![("children", Value::Array(inlines.collect()))],
+    )])
 }
 
 /// The cells of a row: every list in it gives cells, and any other block
 /// joins the cell before it (0.1.17).
 fn row_entries(row: &Value) -> Option<Vec<(&Value, Vec<&Value>)>> {
-    let mut entries: Vec<(&Value, Vec<&Value>)> = Vec::new();
+    let mut entries = Vec::new();
     for block in children(row) {
         if ty(block) == "list" {
             entries.extend(
                 children(block)
                     .iter()
-                    .map(|item| (item, children(item).iter().collect())),
+                    .map(|item| (item, children(item).iter().collect::<Vec<_>>())),
             );
         } else {
             entries.last_mut()?.1.push(block);
@@ -235,12 +246,61 @@ pub(super) struct Converted<'a> {
     pub table: Value,
     pub span_sources: Vec<Vec<Option<&'a Value>>>,
     pub items: Vec<Vec<At>>,
+    outer: &'a Value,
+    title: &'a [Value],
+}
+
+impl Converted<'_> {
+    /// The nodes that those of `copies` in the table were copied from, by the address of the copy.
+    pub fn originals(&self, copies: &HashSet<At>) -> HashMap<At, At> {
+        let mut found = HashMap::new();
+        let caption = self.table.pointer("/caption/children/0");
+        let titles = caption.map_or(&[][..], children);
+        for (copy, original) in titles.iter().zip(self.title) {
+            pair(copy, original, copies, &mut found);
+        }
+        let rows = self.table.pointer("/children/0").map_or(&[][..], children);
+        for (row, original) in rows.iter().zip(children(self.outer)) {
+            let entries = row_entries(original).unwrap_or_default();
+            for (cell, (_, blocks)) in children(row).iter().zip(entries) {
+                let Some(inlines) = flat_inlines(&blocks) else {
+                    for (copy, block) in children(cell).iter().zip(blocks) {
+                        pair(copy, block, copies, &mut found);
+                    }
+                    continue;
+                };
+                let copied = children(cell).first().map_or(&[][..], children);
+                for (copy, inline) in copied.iter().zip(inlines) {
+                    if let Cow::Borrowed(original) = inline {
+                        pair(copy, original, copies, &mut found);
+                    }
+                }
+            }
+        }
+        found
+    }
+}
+
+/// `copy` is a clone of `original`.
+fn pair(copy: &Value, original: &Value, copies: &HashSet<At>, found: &mut HashMap<At, At>) {
+    if copies.contains(&std::ptr::from_ref(copy)) {
+        found.insert(copy, original);
+    }
+    if let Some((copy, original)) = copy.as_array().zip(original.as_array()) {
+        for (copy, original) in copy.iter().zip(original) {
+            pair(copy, original, copies, found);
+        }
+    } else if let Some((copy, original)) = copy.as_object().zip(original.as_object()) {
+        for (copy, original) in copy.values().zip(original.values()) {
+            pair(copy, original, copies, found);
+        }
+    }
 }
 
 fn grid_table<'a>(
     outer: &'a Value,
     attrs: Option<&Value>,
-    title: &[Value],
+    title: &'a [Value],
 ) -> Option<Converted<'a>> {
     let Rows {
         values: rows,
@@ -278,14 +338,14 @@ fn grid_table<'a>(
         table: node("table", fields),
         span_sources,
         items,
+        outer,
+        title,
     })
 }
 
 /// The table a recognized list table writes as; `None` for any other node.
 pub(super) fn list_table_as_table(node: &Value) -> Option<Converted<'_>> {
-    if node.get("name").and_then(Value::as_str) != Some("carve.listTable")
-        || node.get("version").and_then(Value::as_str) != Some("1")
-    {
+    if sv(node, "name") != Some("carve.listTable") || sv(node, "version") != Some("1") {
         return None;
     }
     let slots = node.get("slots")?;

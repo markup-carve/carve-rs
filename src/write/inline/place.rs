@@ -7,6 +7,8 @@ use crate::chars::{is_flank_space, is_word};
 use crate::hash::{AddrMap, AddrSet};
 use crate::inline::line_comment_openers;
 use crate::write::grammar::{self, LINE_COMMENT};
+use crate::write::repair::node_ids;
+use crate::write::state::Loss;
 
 /// What the writer knows of the inline source forms of a tree.
 #[derive(Clone, Default)]
@@ -43,10 +45,26 @@ pub(super) struct Place {
     /// The character is a colon that no backslash can escape.
     fixed_colon: bool,
     /// C2-I-023: a line comment takes everything up to the end of the line.
-    in_comment: bool,
+    pub(super) in_comment: bool,
 }
 
 impl Place {
+    /// Behind a character that closes nothing.
+    pub(super) const OPEN: Self = Self::after(' ');
+    pub(super) const CLOSED: Self = Self::after('x');
+    pub(super) const IN_COMMENT: Self = Self {
+        in_comment: true,
+        ..Self::OPEN
+    };
+
+    pub(super) const fn after(before: char) -> Self {
+        Self {
+            before: Some(before),
+            fixed_colon: false,
+            in_comment: false,
+        }
+    }
+
     /// C2-I-090, C2-I-129: whether the colon of a source form opens nothing here.
     fn is_closed(self) -> bool {
         self.in_comment || self.fixed_colon || self.before.is_some_and(is_word)
@@ -54,8 +72,13 @@ impl Place {
 
     /// The place behind a space that the writer adds.
     pub(super) fn spaced(self) -> Self {
+        self.marked(' ')
+    }
+
+    /// The place behind `mark`, which stands on the same line.
+    pub(super) fn marked(self, mark: char) -> Self {
         Self {
-            before: Some(' '),
+            before: Some(mark),
             fixed_colon: false,
             ..self
         }
@@ -86,15 +109,17 @@ impl Place {
         if is_braced_comment(node) || (self.in_comment && !part.contains('\n')) {
             return self;
         }
+        let end = std::mem::take(&mut w.sources.list_end);
         if is_transparent(w, node) {
-            return std::mem::take(&mut w.sources.list_end);
+            return end;
         }
         part.chars().next_back().map_or(self, |last| Self {
             before: Some(last),
             fixed_colon: kind(node) != NodeKind::Text && ends_in_bare_colon(part),
-            in_comment: kind(node) == NodeKind::Comment
-                && !w.sources.in_line_block
-                && self.ends_in_comment(part),
+            in_comment: end.in_comment
+                || (kind(node) == NodeKind::Comment
+                    && !w.sources.in_line_block
+                    && self.ends_in_comment(part)),
         })
     }
 }
@@ -114,8 +139,8 @@ pub(super) fn settle(w: &mut Writer<'_>, nodes: &[V<'_>], at: usize, place: Plac
     if kind(node) == NodeKind::InlineExtension {
         if place.is_closed() {
             w.sources.closed.insert(id(node));
-        } else {
-            w.sources.closed.remove(&id(node));
+        } else if w.sources.closed.remove(&id(node)) {
+            drop_losses(w, node);
         }
     }
     if let Some(leaf) = last_text(w, node).filter(|leaf| text(*leaf).ends_with(':'))
@@ -126,17 +151,33 @@ pub(super) fn settle(w: &mut Writer<'_>, nodes: &[V<'_>], at: usize, place: Plac
     }
 }
 
+/// A repair opened the place of `node` again, so the losses of its fallback do not count. It is lost anew where the
+/// source still does not read back.
+fn drop_losses(w: &mut Writer<'_>, node: V<'_>) {
+    let mut ids = Vec::new();
+    node_ids(node, &mut ids);
+    let dropped: AddrSet<usize> = ids.into_iter().filter(|id| w.sp.lost.remove(id)).collect();
+    let is_dropped = |loss: &Loss| loss.node.is_some_and(|node| dropped.contains(&node));
+    // The last write of the block gave them, so they stand near the end.
+    let from_end = w.sp.losses.iter().rev().enumerate();
+    let places = from_end.filter(|(_, loss)| is_dropped(loss));
+    let Some((at, _)) = places.take(dropped.len()).last() else {
+        return;
+    };
+    let kept = w.sp.losses.len() - at - 1;
+    let end = w.sp.losses.split_off(kept);
+    let end = end.into_iter().filter(|loss| !is_dropped(loss));
+    w.sp.losses.extend(end);
+}
+
 /// Gives the list that starts the output of `node` the place of the node, or the place behind its opener. Any opener
 /// stands for all of them: none is a word character, a colon or a space.
 pub(super) fn enter(w: &mut Writer<'_>, node: V<'_>, place: Place) {
+    w.sources.list_end = Place::default();
     w.sources.list_start = if kind(node) == NodeKind::Ruby || is_transparent(w, node) {
         place
     } else {
-        Place {
-            before: Some(ch::STRONG),
-            fixed_colon: false,
-            in_comment: place.in_comment,
-        }
+        place.marked(ch::STRONG)
     };
 }
 
