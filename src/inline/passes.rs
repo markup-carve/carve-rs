@@ -5,7 +5,6 @@ use super::note_passes::{Notes, PassNotes};
 use super::scan::{Bufs, MAX_PASSES, Read, Scanned, scan_pass};
 use super::token::Tok;
 use std::collections::{BTreeSet, HashSet};
-use std::ops::Range;
 
 /// Runs the scan over one content. A `%%` inside an open image is alt source
 /// only when that image forms, so a scan that met one runs again with the
@@ -86,7 +85,7 @@ impl<'a> Passes<'_, '_, 'a> {
         let stacks = self.bufs.stacks.take();
         self.bufs.stacks = stacks.as_ref().map(|_| Vec::new());
         let text = self.settle_notes(Vec::new(), None);
-        let mut lost = pct_images(&text);
+        let mut lost: HashSet<usize> = pct_images(&text).collect();
         lost.retain(|image| !formed.contains(image));
         if lost.is_empty() {
             self.bufs.stacks = stacks;
@@ -101,7 +100,7 @@ impl<'a> Passes<'_, '_, 'a> {
             }
             read = self.settle_notes(read.out.toks, Some(&images));
         }
-        if pct_images(&read).iter().any(|image| lost.contains(image)) {
+        if pct_images(&read).any(|image| lost.contains(&image)) {
             read.out
         } else {
             self.bufs.stacks = stacks;
@@ -140,10 +139,11 @@ impl<'a> Passes<'_, '_, 'a> {
 
 /// The images with a `%%` in the alt text, except where it cut a label there: read as text, it may
 /// leave the image without its `]`.
-fn pct_images(read: &Read<'_>) -> Vec<usize> {
+fn pct_images(read: &Read<'_>) -> impl Iterator<Item = usize> {
     let cuts: BTreeSet<usize> = read.cut_labels.iter().copied().collect();
-    let whole = |alt: &&Range<usize>| cuts.range((*alt).clone()).next().is_none();
-    read.pct_images.iter().filter(whole).map(|alt| alt.start).collect()
+    let alts = read.pct_images.iter();
+    alts.filter(move |alt| cuts.range((*alt).clone()).next().is_none())
+        .map(|alt| alt.start)
 }
 
 /// Keeps the images that formed again; returns whether one did not.

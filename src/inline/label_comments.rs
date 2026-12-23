@@ -3,6 +3,7 @@
 
 use super::scan::{Bufs, OpenStack};
 use super::token::{K, Kind, Sort, Tok};
+use super::atoms::comment_start;
 use super::content::Content;
 use super::{ContentKind, Join, Piece, with_scanned_tokens};
 use crate::ast::{CommentForm, ImageRefForm, LinkRefForm, Node};
@@ -168,6 +169,15 @@ fn labeled<'a>(token: &Tok<'a>, tokens: &[Tok<'a>]) -> Option<Range<usize>> {
     Some(token.v0..token.v1)
 }
 
+/// Whether a line comment may have been read in the alt text of an image that formed. It takes the
+/// rest of its line, so such an image goes on below.
+fn holds_comment_line(text: &str, image: &Tok<'_>) -> bool {
+    let source = text.get(image.v0..image.v1).unwrap_or("");
+    let mut signs = source.match_indices("%%").map(|(at, _)| at);
+    let comment = signs.find(|&at| comment_start(text, image.v0 + at));
+    comment.is_some_and(|at| source[at..].contains('\n'))
+}
+
 /// The offsets of the `]` that no backslash escapes.
 pub(crate) fn closers(text: &str) -> impl DoubleEndedIterator<Item = usize> + '_ {
     text.match_indices(']')
@@ -182,8 +192,7 @@ struct Openers {
     /// The places behind whitespace in text, also inside brackets.
     spaces: Vec<usize>,
     /// The first place whose brackets may pair otherwise in a second read, up to the end: a `^[`
-    /// that opened no note, or a `%%` behind a `![`, which a second read may take as alt text or as
-    /// a comment.
+    /// that opened no note, or a comment behind a `![`, which a second read may take as alt text.
     unsettled: Option<usize>,
     /// The spans of the notes, in source order.
     notes: Vec<Range<usize>>,
@@ -243,7 +252,7 @@ impl Openers {
                 K::Leaf {
                     node: Node::Image(_),
                     ..
-                } if text.get(token.v0..token.v1).is_some_and(|image| image.contains("%%")) => {
+                } if holds_comment_line(text, token) => {
                     openers.unsettled.get_or_insert(token.v0);
                 }
                 K::Text { val: None, .. } => openers.read_text(text, token, &mut open),

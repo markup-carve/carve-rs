@@ -23,3 +23,16 @@ fn a_bracket_in_the_comment_before_may_open_the_label() {
     assert_eq!(starts("![a %% [\n] ][k %% b]"), [14]);
     assert_eq!(starts("![a %% x\n] ][k %% b]"), [0; 0]);
 }
+
+#[test]
+fn an_image_with_percent_signs_on_one_line_leaves_the_later_reads_short() {
+    let lines = "[x][k %% b]\n]\n".repeat(16);
+    let wrapped = format!("[x][k\n{}\nfoo %% b]", "a ".repeat(170));
+    for image in ["![100%%](u)", "![a %% b](u)"] {
+        assert_eq!(
+            starts(&format!("{image}\n{lines}{wrapped}")).len(),
+            17,
+            "{image}"
+        );
+    }
+}
