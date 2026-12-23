@@ -13,7 +13,10 @@ fn a_comment_behind_an_open_image_leaves_the_next_line_alone() {
     // Read as alt text, the first comment opens a code span that hides the `^[` below it.
     assert_eq!(html("![ %%`\n^[`![[][^ %%][]^[\n"), "<p>![\n^[`![[][^</p>");
     // Read as alt text, the first comment ends no note.
-    assert_eq!(html("![^[ %%]\n[[][^[ x%]]]\n"), "<p>![^[\n[[][^[ x%]]]</p>");
+    assert_eq!(
+        html("![^[ %%]\n[[][^[ x%]]]\n"),
+        "<p>![^[\n[[][^[ x%]]]</p>"
+    );
     assert_eq!(html("[^[ %%]\n[[][^[ x%]]]\n"), "<p>[^[\n[[][^[ x%]]]</p>");
 }
 

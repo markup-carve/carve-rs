@@ -55,13 +55,15 @@ struct DepthMark {
     at: usize,
 }
 
-/// C2-I-118: the entries open behind the form at `at`.
+/// C2-I-118: a change of the open entries.
 #[derive(Clone, Copy)]
 pub struct Depth {
+    /// The offset of the form that changed them.
     pub at: usize,
-    pub brackets: usize,
-    /// The delimiters, and the text notes a closing bracket ended.
-    pub marks: usize,
+    /// How many are open behind it.
+    pub open: usize,
+    /// The source range of the opener, when one was pushed.
+    pub opener: Option<(usize, usize)>,
 }
 
 /// The stacks of one scan, kept for the next content.
@@ -71,7 +73,7 @@ pub struct Bufs {
     open_delims: Vec<DepthMark>,
     barriers: Vec<usize>,
     pub comments: Vec<(usize, usize)>,
-    /// The open entries of the last pass; `None` keeps no log.
+    /// The changes of the open entries in the last pass; `None` keeps no log.
     pub depths: Option<Vec<Depth>>,
 }
 
@@ -1006,7 +1008,7 @@ impl<'a> Scanner<'_, '_, 'a> {
             last_star: self.last_star.take(),
             last_slash: self.last_slash.take(),
         });
-        self.log_depth();
+        self.log_depth(Some((v0, v1)));
         true
     }
 
@@ -1063,7 +1065,7 @@ impl<'a> Scanner<'_, '_, 'a> {
             self.last_star = self.last_star.or(top.last_star);
             self.last_slash = self.last_slash.or(top.last_slash);
         }
-        self.log_depth();
+        self.log_depth(None);
         consumed
     }
 
@@ -1432,12 +1434,13 @@ impl<'a> Scanner<'_, '_, 'a> {
         self.depth() < self.env.depth_cap
     }
 
-    fn log_depth(&mut self) {
+    fn log_depth(&mut self, opener: Option<(usize, usize)>) {
+        let open = self.depth();
         if let Some(depths) = &mut self.depths {
             depths.push(Depth {
                 at: self.i,
-                brackets: self.brackets.len(),
-                marks: self.open_delims.len() + self.text_notes_gone,
+                open,
+                opener,
             });
         }
     }
@@ -1450,7 +1453,7 @@ impl<'a> Scanner<'_, '_, 'a> {
                 braced: true,
                 at,
             });
-            self.log_depth();
+            self.log_depth(Some((at, at + 2)));
             true
         } else {
             false
@@ -1473,7 +1476,7 @@ impl<'a> Scanner<'_, '_, 'a> {
             } else {
                 self.open_delims.truncate(base + j);
             }
-            self.log_depth();
+            self.log_depth(None);
             true
         } else {
             false
@@ -1501,7 +1504,7 @@ impl<'a> Scanner<'_, '_, 'a> {
             .and_then(|marks| marks.iter().rposition(|m| m.mark == mark && !m.braced));
         if can_close && let Some(j) = pair {
             self.close_depth_bare(base, j, at, mark);
-            self.log_depth();
+            self.log_depth(None);
             BareRead::Delim
         } else if can_open && self.depth_room() {
             self.own_delim();
@@ -1510,7 +1513,7 @@ impl<'a> Scanner<'_, '_, 'a> {
                 braced: false,
                 at,
             });
-            self.log_depth();
+            self.log_depth(Some((at, at + 1)));
             BareRead::Delim
         } else if can_open && can_close {
             // C2-I-118: at the cap only the closer side is left. The delimiter

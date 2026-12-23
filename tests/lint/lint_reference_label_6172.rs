@@ -26,9 +26,21 @@ fn a_label_past_the_depth_cap_is_not_reported() {
 fn many_comments_past_the_depth_cap_read_alike() {
     // Past the limit on second reads a comment is read behind as many openers as stand open.
     let marks = "*a ".repeat(200);
-    assert_eq!(starts(&format!("{marks}{}", "[x][k %% b]\n".repeat(1_000))), [0; 0]);
+    assert_eq!(
+        starts(&format!("{marks}{}", "[x][k %% b]\n".repeat(1_000))),
+        [0; 0]
+    );
     // Each line leaves its `[k` open, which the next `]` closes at the cap.
     assert_eq!(starts(&"[x\ny][k %% b]\n".repeat(1_000)).len(), 1_000);
+    // A read of a comment-only line near its place counts the marks it leaves out.
+    assert_eq!(
+        starts(&format!("{marks}{}", "![a %%][k\n%% c]\n".repeat(40))),
+        [0; 0]
+    );
+    // The slash closes a mark of its own kind, so the last pair opens.
+    let slashes = "/a ".repeat(200);
+    let lines = "[x][k %% b]\n".repeat(100);
+    assert_eq!(starts(&format!("{slashes}{lines}b/[x][k %% b]")), [1_807]);
 }
 
 #[test]
