@@ -20,14 +20,13 @@ fn comments_below_closer(w: &Writer<'_>, node: N<'_>) -> usize {
     ) else {
         return 0;
     };
+    if !is_read_into(w, before, first) {
+        return 0;
+    }
     let lines = kids.from(split).iter().all(|n| {
         kind(n) == NodeKind::Comment && s(n, "form") == Some("line") && !is_region_marker(n)
     });
-    if lines && is_read_into(w, before, first) {
-        late
-    } else {
-        0
-    }
+    if lines { late } else { 0 }
 }
 
 pub(super) fn block_quote<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {

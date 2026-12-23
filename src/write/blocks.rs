@@ -1245,9 +1245,9 @@ fn is_region_marker(node: V<'_>) -> bool {
 
 /// C2-B-138: whether the open container `before` reads in the comment line `node` below it.
 fn is_read_into(w: &Writer<'_>, before: V<'_>, node: V<'_>) -> bool {
-    is_comment_line(Some(node))
+    is_open_container(w, before)
+        && is_comment_line(Some(node))
         && !is_region_marker(node)
-        && is_open_container(w, before)
         && last_fence(w, before, None).is_none()
 }
 
