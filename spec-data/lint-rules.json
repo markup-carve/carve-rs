@@ -164,7 +164,8 @@
       "default": "on",
       "messages": [{"when": "a pipe table starts one or two lines below this paragraph line", "text": "This caption-looking paragraph is above the table. Move it directly below the table and start it with `^ ` to make a caption."}, {"when": "no pipe table starts one or two lines below, and a pipe table row or an image marker `![` occurs in one of the two lines above", "text": "This caption-looking paragraph sits next to a table or image-looking marker; use a ^ caption line."}],
       "message_origin": "engine_0_1",
-      "reports": "a paragraph line whose text, after container prefixes and indent, matches case-insensitively `^(?:\\*?\\s*(?:Caption|Table|Tabelle|Figure|Image)(?:\\s+\\d+)?\\s*:|:\\s+\\S)`; the optional number needs whitespace before its digits, so `Caption 2:` matches and `Caption2:` does not; a match reports when a pipe table row starts one or two lines above or below it or one of the two lines above holds `![`; once per line, the range is the first character of the matched line (C2-B-146, C2-B-149)",
+      "reports": "a paragraph line whose text, after container prefixes and indent, matches case-insensitively `^(?:\\*?[ \\t]*(?:Caption|Table|Tabelle|Figure|Image)(?:[ \\t]+\\d+)?[ \\t]*:|:[ \\t]+[^ \\t])`; the optional number needs a space or a tab before its digits, so `Caption 2:` matches and `Caption2:` does not; a match reports when a pipe table row starts one or two lines above or below it or one of the two lines above holds `![`; once per line, the range is the first character of the matched line (C2-B-146, C2-B-149)",
+      "change": "only a space or a tab counts as a gap; the 0.1 engines did not agree on other whitespace",
       "clauses": ["C2-B-146", "C2-B-149"]
     },
     {
@@ -2338,25 +2339,25 @@
         "The ${marker} fence opened here has no closing fence; ${ending}. Add a closing ${marker} where the code should stop."
       ],
       "message_notes": [
-        "`${ending}` is \"it runs to the end of the document\" or \"it ends at the end of its container on line ${line}\"."
+        "`${ending}` is \"it runs to the end of the document\", \"a continuation marker on line ${line} ends it\" (C2-B-256) or \"it ends at the end of its container on line ${line}\"."
       ],
       "message_origin": "data_file",
-      "channel_reports": "a code fence that runs to the end of its container (C2-B-111)",
-      "change": "severity error; the block ends with its container (C2-B-111)",
-      "reports": "a code fence, a raw fence included, that has no closing fence before its container ends, so it ends with its container or with the document, once per fence; the range is the block (C2-B-111)",
-      "clauses": ["C2-B-111"]
+      "channel_reports": "a code fence that runs to the end of its container (C2-B-111) or to a plus (C2-B-256)",
+      "change": "severity error; the block ends with its container (C2-B-111) or at a plus (C2-B-256)",
+      "reports": "a code fence, a raw fence included, that has no closing fence before its container ends, so it ends with its container, at a plus (C2-B-256) or with the document, once per fence; the range is the block (C2-B-111)",
+      "clauses": ["C2-B-111", "C2-B-256"]
     },
     {
       "id": "unclosed-comment-fence",
       "severity": "error",
       "channel": "parse",
       "status": "kept",
-      "messages": [{"when": "every finding of this code", "text": "The ${opener} comment fence opened here has no closing fence and hides everything to the end of its container (or: the document). Add a closing ${opener} where the comment should stop."}],
+      "messages": [{"when": "no plus ends the block", "text": "The ${opener} comment fence opened here has no closing fence and hides everything to the end of its container (or: the document). Add a closing ${opener} where the comment should stop."}, {"when": "a plus on line `${line}` ends the block (C2-B-256)", "text": "The ${opener} comment fence opened here has no closing fence; a continuation marker on line ${line} ends it. Add a closing ${opener} where the comment should stop."}],
       "message_origin": "engine_0_1",
-      "channel_reports": "a comment block that runs to the end of its container (C2-B-111)",
-      "change": "severity error; the block ends with its container (C2-B-111)",
-      "reports": "a comment block, opened by a run of three or more percent signs, that has no closing run before its container ends, so it ends with its container or with the document, once per block; the range is the block (C2-B-111)",
-      "clauses": ["C2-B-111"]
+      "channel_reports": "a comment block that runs to the end of its container (C2-B-111) or to a plus (C2-B-256)",
+      "change": "severity error; the block ends with its container (C2-B-111) or at a plus (C2-B-256)",
+      "reports": "a comment block, opened by a run of three or more percent signs, that has no closing run before its container ends, so it ends with its container, at a plus (C2-B-256) or with the document, once per block; the range is the block (C2-B-111)",
+      "clauses": ["C2-B-111", "C2-B-256"]
     },
     {
       "id": "unclosed-container-fence",
