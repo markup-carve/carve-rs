@@ -4,7 +4,7 @@ use super::Renderer;
 use super::attrs::El;
 use super::block::visible;
 use super::esc;
-use super::ext_output::{EnclosingGuard, ExtensionHook, SharedNotes};
+use super::ext_output::{Enclosing, EnclosingGuard, ExtensionHook, SharedNotes};
 use crate::ast::Node;
 use crate::resolve::order::addr;
 use std::fmt::Write as _;

@@ -13,6 +13,7 @@ mod transform;
 mod work;
 pub(crate) use copying::copy_cost;
 use copying::{Copy, is_node};
+use extension::Copied;
 pub(crate) use transform::*;
 use work::json_holds_note;
 
@@ -151,15 +152,6 @@ struct Entry {
     copy: Option<Copied>,
     /// The copy for a use in a fallback (C2-X-022).
     core_copy: Option<Copied>,
-}
-
-/// The nodes of a copy with their count and their bytes (C2-N-094).
-struct Copied {
-    nodes: Vec<owned::Node>,
-    count: usize,
-    bytes: usize,
-    /// For each node of a core copy the definition child it comes from.
-    from: Option<Vec<usize>>,
 }
 
 /// C2-N-090: the definitions of the expanded tree in document order; a later

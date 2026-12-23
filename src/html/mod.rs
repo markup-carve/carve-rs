@@ -68,8 +68,6 @@ pub(crate) fn render_with_details(
     (r.out, r.losses, r.derived.failure())
 }
 
-/// [`render_with_details`] of a supplied tree, with the files of its
-/// expanded includes and a host's extension renderers where there are any.
 /// The HTML of a tree render, its losses and the records that name what each loss is about.
 pub(crate) struct TreeParts {
     pub html: String,
@@ -91,6 +89,7 @@ pub(crate) struct TreeParts {
     pub pending: String,
 }
 
+/// [`render_with_details`] of a supplied tree with its include files and host renderers.
 pub(crate) fn render_tree_parts<'a>(
     doc: &Document<'a>,
     arena: &crate::Arena,

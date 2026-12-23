@@ -2,8 +2,17 @@
 //! the fallback, where a use gets core content (C2-X-022).
 
 use super::super::origin::Origin;
-use super::{Copied, Copy, Node, Pass, SlotMut, ast, copying, core_form, owned};
+use super::{Copy, Node, Pass, SlotMut, ast, copying, core_form, owned};
 use crate::ast::ExtensionSlot;
+
+/// The nodes of a copy with their count and their bytes (C2-N-094).
+pub(super) struct Copied {
+    pub(super) nodes: Vec<owned::Node>,
+    pub(super) count: usize,
+    pub(super) bytes: usize,
+    /// For each node of a core copy the definition child it comes from.
+    pub(super) from: Option<Vec<usize>>,
+}
 
 impl<'a> Pass<'a, '_> {
     /// The copy of the definition at `index`, in core form for a use in a fallback.
