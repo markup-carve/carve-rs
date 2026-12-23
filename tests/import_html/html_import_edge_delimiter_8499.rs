@@ -61,3 +61,16 @@ fn caret_link_behind_an_escaped_note_is_kept() {
     let imported = api::import_document(html, &ImportOptions::default()).unwrap();
     assert!(imported.diagnostics.is_empty(), "{}", imported.source);
 }
+
+/// C2-W-003: only the lost link takes the escape; a link in a note that stays pending keeps its caret bare.
+#[test]
+fn caret_link_in_another_item_stays_bare() {
+    let html = "<ul><li>^[a]<a href=\"x\">^b</a></li><li>^[<a href=\"u\">^</a></li></ul>";
+    let imported = api::import_document(html, &ImportOptions::default()).unwrap();
+    assert!(imported.diagnostics.is_empty(), "{}", imported.source);
+    let formatted = api::Carve::new()
+        .format(&imported.source, &api::FormatOptions::default())
+        .unwrap();
+    assert_eq!(imported.source, formatted);
+    assert!(imported.source.ends_with("^[[^](u)\n"), "{formatted}");
+}
