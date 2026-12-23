@@ -165,6 +165,11 @@ impl<'e, 'a> Content<'e, 'a> {
         s.chars = self.chars;
     }
 
+    /// The content offset and the source offset of each piece.
+    pub(super) fn piece_starts(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.segs.iter().map(|seg| (seg.v, seg.s))
+    }
+
     /// Line, column and source offset of a content offset.
     fn point(&self, v: usize) -> (usize, usize, usize) {
         let i = if self.segs.len() == 1 {

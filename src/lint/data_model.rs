@@ -49,7 +49,7 @@ pub(super) fn quote_prefix_end(text: &str, marks: usize) -> usize {
     at
 }
 
-fn quoted_start(text: &str, marks: usize) -> usize {
+pub(super) fn quoted_start(text: &str, marks: usize) -> usize {
     let bytes = text.as_bytes();
     let mut at = 0;
     while bytes.get(at).is_some_and(|b| matches!(b, b' ' | b'\t')) {

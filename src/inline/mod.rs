@@ -49,6 +49,7 @@ mod content;
 mod delim;
 mod direct;
 mod events;
+pub(crate) mod label_comments;
 mod note_passes;
 mod scan;
 mod smart;
@@ -144,6 +145,25 @@ fn with_resolved_tokens<R>(
     pieces: &[Piece],
     inspect: impl FnOnce(Vec<token::Tok<'_>>, &content::Content<'_, '_>) -> R,
 ) -> R {
+    with_scanned_tokens(source, pieces, ContentKind::Paragraph, |scanned, content, env, scratch| {
+        let scan::Scanned { mut toks, comments } = scanned;
+        let ctx = delim::Ctx {
+            t: &content.text,
+            comments: &comments,
+            cap: env.depth_cap,
+        };
+        delim::resolve(&mut toks, &ctx, env.arena, &mut scratch.stacks, false);
+        inspect(toks, content)
+    })
+}
+
+/// The scan of one content without definitions, before the delimiter pass.
+fn with_scanned_tokens<R>(
+    source: &str,
+    pieces: &[Piece],
+    kind: ContentKind,
+    inspect: impl for<'a> FnOnce(scan::Scanned<'a>, &content::Content<'_, 'a>, &Env<'_, 'a>, &mut Scratch<'a>) -> R,
+) -> R {
     let src = Source::new(source);
     let arena = Arena::new();
     let keys = HashSet::new();
@@ -158,22 +178,15 @@ fn with_resolved_tokens<R>(
             own: &[],
             outer: &[],
         },
-        kind: ContentKind::Paragraph,
+        kind,
         hard_breaks: false,
         abbreviation_remaining: None,
         depth_cap: crate::tables::INLINE_DEPTH,
     };
     let mut scratch = Scratch::default();
     let content = content::Content::new_in(&env, pieces, &mut scratch);
-    let scan::Scanned { mut toks, comments } =
-        scan::scan(&content, &env, Vec::new(), &mut scratch.scan, 0);
-    let ctx = delim::Ctx {
-        t: &content.text,
-        comments: &comments,
-        cap: env.depth_cap,
-    };
-    delim::resolve(&mut toks, &ctx, &arena, &mut scratch.stacks, false);
-    inspect(toks, &content)
+    let scanned = scan::scan(&content, &env, Vec::new(), &mut scratch.scan, 0);
+    inspect(scanned, &content, &env, &mut scratch)
 }
 
 fn collect_counter_pairs(mut toks: Vec<token::Tok<'_>>) -> Option<Vec<CounterPair>> {

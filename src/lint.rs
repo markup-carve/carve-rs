@@ -326,7 +326,7 @@ fn lint_core<'a>(
             .iter()
             .filter_map(|range| range.footnote_key)
             .collect();
-        let labels = reference_label::comments_in_labels(source, &positions, &values);
+        let labels = reference_label::comments_in_labels(source, &positions);
         nodes::scan(source, opts, items, &references, &labels, &mut out);
     }
     if let Some(tree) = tree
