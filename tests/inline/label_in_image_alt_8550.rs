@@ -140,3 +140,14 @@ fn an_image_that_a_later_note_pass_shows_is_kept() {
 fn a_refused_image_keeps_no_comment_of_a_nested_opener() {
     assert_eq!(html("x ![[^![[^ %% ]]](u)"), "<p>x ![[^![[^</p>");
 }
+
+#[test]
+fn many_comments_behind_lose_no_image() {
+    let lines = "\nx ![ %% hi".repeat(20);
+    let shown = "\nx ![".repeat(20);
+    let image = "<img src=\"u\" alt=\"a [^ %% b] c\">";
+    assert_eq!(
+        html(&format!("x ![a [^ %% b] c](u){lines}")),
+        format!("<p>x {image}{shown}</p>")
+    );
+}

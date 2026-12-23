@@ -85,6 +85,8 @@ impl<'a> Passes<'_, '_, 'a> {
     fn read_exactly(&mut self, toks: Vec<Tok<'a>>) -> Result<Read<'a>, Vec<Tok<'a>>> {
         let mut refused = HashSet::new();
         let mut toks = toks;
+        // Only a note opener in a comment changes how a later image reads.
+        let notes = self.c.text.contains("^[");
         for _ in 0..=MAX_PASSES {
             let (read, settled) = self.settle_notes(toks, Images::Refused(&refused));
             if !settled || read.capped_image {
@@ -95,7 +97,8 @@ impl<'a> Passes<'_, '_, 'a> {
             };
             let formed: HashSet<usize> = read.formed.iter().map(|alt| alt.start).collect();
             let openers = read.image_openers.iter().copied();
-            refused.extend(openers.filter(|opener| *opener <= misread && !formed.contains(opener)));
+            let end = if notes { misread } else { usize::MAX };
+            refused.extend(openers.filter(|opener| *opener <= end && !formed.contains(opener)));
             toks = read.out.toks;
         }
         Err(toks)
