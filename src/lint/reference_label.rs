@@ -35,7 +35,7 @@ pub(super) fn comments_in_labels(source: &str, positions: &Ranges<'_>) -> HashSe
             continue;
         };
         let several = line.start > place.start || comment.end < place.end;
-        let blocks = several.then(|| blocks.get_or_init(|| ContentLines::new(source)));
+        let blocks = (several && place.prefixed).then(|| blocks.get_or_init(|| ContentLines::new(source)));
         if blocks.is_some_and(|blocks| blocks.ends_label(percent_signs(source, comment))) {
             continue;
         }
@@ -160,6 +160,10 @@ struct Place {
     kind: ContentKind,
     /// The quotes around the content.
     quotes: usize,
+    /// Whether only the block pass tells its lines: a heading, caption or term ends by column, a lazy
+    /// line in a quote keeps its `>`, and attribute lines may stand above the first line. Any other
+    /// line has only blanks in front.
+    prefixed: bool,
 }
 
 impl Place {
@@ -189,14 +193,21 @@ impl Place {
                 (line, comment.end, ContentKind::Paragraph)
             }
         };
-        let quotes = holders(comment, positions)
-            .filter(|(_, range)| range.is_some_and(|range| range.kind == "block_quote"))
-            .count();
+        let mut quotes = 0;
+        let mut prefixed = source.get(start..)?.starts_with('{');
+        for range in holders(comment, positions).filter_map(|(_, range)| range) {
+            quotes += usize::from(range.kind == "block_quote");
+            prefixed |= matches!(
+                range.kind,
+                "block_quote" | "heading" | "caption" | "definition_term"
+            );
+        }
         Some(Self {
             start,
             end,
             kind,
             quotes,
+            prefixed,
         })
     }
 
