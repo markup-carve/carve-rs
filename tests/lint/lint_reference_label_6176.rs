@@ -1,0 +1,25 @@
+//! C2-I-077 with C2-I-074: a comment behind an open image may turn into alt text in the second read,
+//! so the lines below decide the label too.
+use carve::lint::{LintOptions, lint};
+
+fn starts(source: &str) -> Vec<u32> {
+    lint(source, &LintOptions::default())
+        .iter()
+        .filter(|finding| finding.code == "comment-in-reference-label")
+        .map(|finding| finding.pos.expect("position").start_offset)
+        .collect()
+}
+
+#[test]
+fn a_backtick_below_the_comment_may_hide_the_label() {
+    assert_eq!(starts("![ %%`\n]`x`][ %%]\n[`"), [0; 0]);
+    assert_eq!(starts("![ %%`\n][`x`][ %%]\n[`"), [0; 0]);
+    // Nothing closes the last code span here.
+    assert_eq!(starts("![ %%`\n]`x`][ %%]\n["), [13]);
+}
+
+#[test]
+fn a_bracket_in_the_comment_before_may_open_the_label() {
+    assert_eq!(starts("![a %% [\n] ][k %% b]"), [14]);
+    assert_eq!(starts("![a %% x\n] ][k %% b]"), [0; 0]);
+}

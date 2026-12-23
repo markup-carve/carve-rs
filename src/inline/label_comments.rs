@@ -5,7 +5,7 @@ use super::scan::{Bufs, OpenStack};
 use super::token::{K, Kind, Sort, Tok};
 use super::content::Content;
 use super::{ContentKind, Join, Piece, with_scanned_tokens};
-use crate::ast::{ImageRefForm, LinkRefForm, Node};
+use crate::ast::{CommentForm, ImageRefForm, LinkRefForm, Node};
 use crate::chars::{is_blank_line, is_flank_space};
 use crate::pair_marks::escaped;
 use crate::source::Source;
@@ -181,12 +181,16 @@ struct Openers {
     settled: Vec<usize>,
     /// The places behind whitespace in text, also inside brackets.
     spaces: Vec<usize>,
-    /// The first `^[` that opened no note; read again it may open one.
-    text_note: Option<usize>,
+    /// The first place whose brackets may pair otherwise in a second read, up to the end: a `^[`
+    /// that opened no note, or a `%%` behind a `![`, which a second read may take as alt text or as
+    /// a comment.
+    unsettled: Option<usize>,
     /// The spans of the notes, in source order.
     notes: Vec<Range<usize>>,
     /// Each `![` that is no image, and the last end of a bracket of that kind up to it.
     images: Vec<Range<usize>>,
+    /// How many of `images` no `]` has closed so far.
+    open_images: usize,
     stacks: Vec<OpenStack>,
     /// The places that may open an entry, also those in a comment, which a second read may show.
     marks: Vec<usize>,
@@ -197,9 +201,10 @@ impl Openers {
         let mut openers = Self {
             settled: vec![0],
             spaces: vec![0],
-            text_note: None,
+            unsettled: None,
             notes: Vec::new(),
             images: Vec::new(),
+            open_images: 0,
             stacks,
             marks: text
                 .bytes()
@@ -229,6 +234,18 @@ impl Openers {
                     open.pop();
                 }
                 K::Break { .. } => openers.settle(token.v1, &open),
+                K::Leaf {
+                    node: Node::Comment(comment),
+                    ..
+                } if comment.form == CommentForm::Line && openers.open_images > 0 => {
+                    openers.unsettled.get_or_insert(token.v0);
+                }
+                K::Leaf {
+                    node: Node::Image(_),
+                    ..
+                } if text.get(token.v0..token.v1).is_some_and(|image| image.contains("%%")) => {
+                    openers.unsettled.get_or_insert(token.v0);
+                }
                 K::Text { val: None, .. } => openers.read_text(text, token, &mut open),
                 _ => {}
             }
@@ -277,18 +294,20 @@ impl Openers {
                     let start = token.v0 + at;
                     let before = text[..start].chars().next_back();
                     if before == Some('^') {
-                        self.text_note.get_or_insert(start - 1);
+                        self.unsettled.get_or_insert(start - 1);
                     }
                     let image = before == Some('!');
                     open.push(image.then_some(self.images.len()));
                     if image {
                         self.images.push(start..text.len());
+                        self.open_images += 1;
                     }
                 }
                 ']' => {
                     let image = open.pop().flatten().and_then(|at| self.images.get_mut(at));
                     if let Some(image) = image {
                         image.end = token.v0 + at;
+                        self.open_images -= 1;
                     }
                 }
                 _ if is_flank_space(char) => {
@@ -299,10 +318,10 @@ impl Openers {
         }
     }
 
-    /// Behind a `^[` that is text no place is settled.
+    /// Behind an unsettled place none is settled.
     fn settle(&mut self, at: usize, open: &[Option<usize>]) {
         self.spaces.push(at);
-        if open.is_empty() && self.text_note.is_none() {
+        if open.is_empty() && self.unsettled.is_none() {
             self.settled.push(at);
         }
     }
@@ -311,12 +330,12 @@ impl Openers {
     fn window(&self, start: usize, end: usize, content_end: usize) -> Range<usize> {
         let from = last_until(&self.settled, start);
         let next = self.notes.partition_point(|note| note.end <= start);
-        let in_note = self.notes.get(next).is_some_and(|note| note.start < start)
-            || self.text_note.is_some_and(|note| note < start);
+        let unsettled = self.notes.get(next).is_some_and(|note| note.start < start)
+            || self.unsettled.is_some_and(|note| note < start);
         // C2-I-074: an image that closes behind the comment takes the brackets in it as its alt text.
         let images = self.images.partition_point(|image| image.start < start);
         let in_image = images.checked_sub(1).and_then(|at| self.images.get(at));
-        let runs_on = in_note || in_image.is_some_and(|image| start < image.end);
+        let runs_on = unsettled || in_image.is_some_and(|image| start < image.end);
         from..if runs_on { content_end } else { end }
     }
 

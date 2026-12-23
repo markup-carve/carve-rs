@@ -14,6 +14,7 @@ use crate::chars::{ByteSet, fold_label, is_flank_space, is_joining, is_word};
 use crate::tables;
 use super::note_passes::{Notes, OwnReads, PassNotes};
 use std::collections::HashSet;
+use std::ops::Range;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum BKind {
@@ -130,6 +131,8 @@ struct Scanner<'r, 'e, 'a> {
     /// The first pass kept a `%%` inside an open image.
     pct_in_image: bool,
     formed_now: Vec<usize>,
+    pct_images: Vec<Range<usize>>,
+    cut_labels: Vec<usize>,
     notes: &'r Notes,
     /// Caret pairs read so far that opened.
     carets: usize,
@@ -153,55 +156,20 @@ struct Scanner<'r, 'e, 'a> {
 /// the notes in which a caret pair opens nothing (C2-I-089).
 pub(super) const MAX_PASSES: usize = 8;
 
-/// Runs the scan over one content. A `%%` inside an open image is alt source
-/// only when that image forms, so a scan that met one runs again with the
-/// images that formed, until that set stops narrowing (C2-I-024, C2-I-074).
-/// Caret pairs open in the first pass; a note that closed with one inside
-/// reads it as text in the next, and one that then stays open is text with
-/// its caret pairs ordinary (C2-I-089).
-#[must_use]
-pub fn scan<'a>(
-    c: &Content<'_, 'a>,
-    env: &Env<'_, 'a>,
-    toks: Vec<Tok<'a>>,
-    bufs: &mut Bufs,
-    known: usize,
-) -> Scanned<'a> {
-    let mut notes = Notes::default();
-    let (mut out, mut pct, formed_now, pass) = scan_pass(c, env, toks, bufs, known, None, &notes);
-    let mut notes_moved = notes.narrow(pass, &c.text, !pct);
-    if !pct && !notes_moved {
-        return out;
-    }
-    let mut formed: Option<HashSet<usize>> = pct.then(|| formed_now.into_iter().collect());
-    for _ in 0..MAX_PASSES {
-        bufs.comments = std::mem::take(&mut out.comments);
-        let (next, p, now, pass) = scan_pass(c, env, out.toks, bufs, known, formed.as_ref(), &notes);
-        out = next;
-        let images_moved = match formed.as_mut() {
-            Some(f) => {
-                let before = f.len();
-                f.retain(|start| now.contains(start));
-                f.len() != before
-            }
-            None if p && !pct => {
-                formed = Some(now.into_iter().collect());
-                true
-            }
-            None => false,
-        };
-        // Advance the note reading even when the image set changes, so the
-        // last bounded pass returns tokens scanned with the settled notes.
-        notes_moved = notes.narrow(pass, &c.text, !images_moved);
-        pct |= p;
-        if !notes_moved && !images_moved {
-            break;
-        }
-    }
-    out
+/// What one pass read.
+pub(super) struct Read<'a> {
+    pub(super) out: Scanned<'a>,
+    /// The pass kept a `%%` inside an open image without knowing whether it forms.
+    pub(super) pct_in_image: bool,
+    /// The images that formed, by the start of their alt text.
+    pub(super) formed: Vec<usize>,
+    /// The alt texts that hold a `%%`.
+    pub(super) pct_images: Vec<Range<usize>>,
+    /// Where a label starts that a `%%` left unclosed.
+    pub(super) cut_labels: Vec<usize>,
 }
 
-fn scan_pass<'a>(
+pub(super) fn scan_pass<'a>(
     c: &Content<'_, 'a>,
     env: &Env<'_, 'a>,
     mut toks: Vec<Tok<'a>>,
@@ -209,7 +177,7 @@ fn scan_pass<'a>(
     known: usize,
     formed_images: Option<&HashSet<usize>>,
     notes: &Notes,
-) -> (Scanned<'a>, bool, Vec<usize>, PassNotes) {
+) -> (Read<'a>, PassNotes) {
     let t = c.text.as_str();
     toks.clear();
     let mut brackets = std::mem::take(&mut bufs.brackets);
@@ -245,6 +213,8 @@ fn scan_pass<'a>(
         formed_images,
         pct_in_image: false,
         formed_now: Vec::new(),
+        pct_images: Vec::new(),
+        cut_labels: Vec::new(),
         notes,
         carets: 0,
         demoting_open: 0,
@@ -275,12 +245,16 @@ fn scan_pass<'a>(
     bufs.barriers = s.barriers;
     bufs.stacks = s.stacks;
     (
-        Scanned {
-            toks: s.toks,
-            comments: s.comments,
+        Read {
+            out: Scanned {
+                toks: s.toks,
+                comments: s.comments,
+            },
+            pct_in_image: s.pct_in_image,
+            formed: s.formed_now,
+            pct_images: s.pct_images,
+            cut_labels: s.cut_labels,
         },
-        s.pct_in_image,
-        s.formed_now,
         s.pass_notes,
     )
 }
@@ -937,6 +911,9 @@ impl<'a> Scanner<'_, '_, 'a> {
         if matches!(l, Label::End) {
             self.no_label_from = Some(at);
         }
+        if matches!(l, Label::Unclosed) {
+            self.cut_labels.push(at);
+        }
         l
     }
 
@@ -1259,6 +1236,9 @@ impl<'a> Scanner<'_, '_, 'a> {
         self.flush();
         self.formed_now.push(top.inner);
         let alt = self.t.get(top.inner..i).unwrap_or("");
+        if alt.contains("%%") {
+            self.pct_images.push(top.inner..i);
+        }
         let alt = if alt.contains('\\') {
             self.c.arena().str(&unescape_alt(alt))
         } else {

@@ -51,6 +51,7 @@ mod direct;
 mod events;
 pub(crate) mod label_comments;
 mod note_passes;
+mod passes;
 mod scan;
 mod smart;
 mod token;
@@ -186,7 +187,7 @@ fn with_scanned_tokens<R>(
     let mut scratch = Scratch::default();
     scratch.scan = scan_bufs;
     let content = content::Content::new_in(&env, pieces, &mut scratch);
-    let scanned = scan::scan(&content, &env, Vec::new(), &mut scratch.scan, 0);
+    let scanned = passes::scan(&content, &env, Vec::new(), &mut scratch.scan, 0);
     inspect(scanned, &content, &env, &mut scratch)
 }
 
@@ -595,7 +596,7 @@ fn full<'a>(
 ) -> &'a mut [Node<'a>] {
     s.borrow_spare();
     let content = content::Content::new_in(env, pieces, s);
-    let scan::Scanned { mut toks, comments } = scan::scan(
+    let scan::Scanned { mut toks, comments } = passes::scan(
         &content,
         env,
         std::mem::take(&mut s.toks),
