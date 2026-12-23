@@ -228,7 +228,7 @@ fn collect_counter_pairs(mut toks: Vec<token::Tok<'_>>) -> Option<Vec<CounterPai
     Some(pairs)
 }
 
-pub(crate) use atoms::{Angle, Label, angle, code_span, comment_start, label};
+pub(crate) use atoms::{Angle, Label, angle, code_span, label};
 pub(crate) use direct::{Seg, line_segments};
 
 use crate::Arena;

@@ -1292,8 +1292,8 @@ impl<'s> AltScan<'s> {
         }
     }
 
-    /// C2-I-076, C2-I-077: the `]` ending a label that starts at `from`, or
-    /// `None` when a line comment or the end of the line comes first.
+    /// C2-I-076: the `]` ending a label that starts at `from`, or `None` when the
+    /// end of the line comes first. No line comment starts in alt text (C2-I-074).
     fn label_close(&mut self, from: usize) -> Option<usize> {
         if let Some((at, stop, closed)) = self.label_memo
             && at <= from
@@ -1308,7 +1308,6 @@ impl<'s> AltScan<'s> {
                 None => break (j, false),
                 Some(b'\\') => j += 2,
                 Some(b']') => break (j, true),
-                Some(b'%') if crate::inline::comment_start(self.s, j) => break (j, false),
                 Some(_) => j += 1,
             }
         };

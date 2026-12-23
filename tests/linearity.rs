@@ -196,3 +196,11 @@ fn c2_i_072_nested_brackets_without_definitions_stay_linear() {
         vec![pair; 400].join("\n\n")
     });
 }
+
+/// carve#8550: each opener read its label again up to the `%%` that cuts it.
+#[test]
+fn c2_i_077_openers_before_a_comment_stay_linear() {
+    for opener in ["[^ ", "![a [^", "![a [x][ "] {
+        check(opener, &|k| format!("{} %% b", opener.repeat(6000 * k)));
+    }
+}
