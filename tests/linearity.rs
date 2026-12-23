@@ -213,6 +213,7 @@ fn c2_i_074_reads_for_the_images_stay_linear() {
         "x ![ %% ^[ a [b]\n",
         "![a [^ %% b\n",
         "^[n] ![a [^ %% b] c](u)\n",
+        "^[![^[[^][^] %%]\n![[^] %%](u)\n",
     ] {
         check(line, &|k| format!("x ^[n] {}", line.repeat(150 * k)));
     }

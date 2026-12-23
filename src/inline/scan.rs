@@ -702,11 +702,12 @@ impl<'a> Scanner<'_, '_, 'a> {
 
     /// C2-I-024, C2-I-074: whether an open image keeps the `%%` at `at` as alt source.
     fn in_image_alt(&mut self, at: usize) -> bool {
-        let kept = self.keeping > 0;
-        if kept {
-            self.alts.kept.push(Kept { at, in_label: false });
+        let kept = Kept::plain(at);
+        let keeps = self.images.keeps_percent(kept, self.keeping > 0);
+        if keeps {
+            self.alts.kept.push(kept);
         }
-        kept
+        keeps
     }
 
     fn angle(&mut self) -> bool {
@@ -905,10 +906,11 @@ impl<'a> Scanner<'_, '_, 'a> {
         };
         if let Label::Unclosed(comment) = l {
             self.cut_label = at..comment;
-            if self.keeping > 0 {
+            let kept = Kept::in_label(comment, at);
+            if self.images.keeps_percent(kept, self.keeping > 0) {
                 l = atoms::label(self.t, at, false);
                 if matches!(l, Label::Ok(..)) {
-                    self.alts.kept.push(Kept { at: comment, in_label: true });
+                    self.alts.kept.push(kept);
                 }
             }
         }
