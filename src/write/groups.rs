@@ -135,7 +135,9 @@ pub(super) fn write_group_rounds<'t>(
     // Stanza lines have a pinned kind rescue (CC-3478 through CC-3482).
     // Only a line still lost after that pass needs source recovery.
     if w.sp.losses.len() > reported
-        && deferred.is_some()
+        && deferred
+            .as_ref()
+            .is_some_and(|rescue| !rescue.spells_joined_signs())
         && super::authored::authored_leaves(group, None)
             .iter()
             .any(|n| kind(*n) == NodeKind::Line)
@@ -149,6 +151,9 @@ pub(super) fn write_group_rounds<'t>(
         && stage_b::deferred_kind_rescue(w, (doc, group, first), reads, rescue)
     {
         w.sp.losses.truncate(reported);
+    }
+    if w.sp.losses.len() > reported {
+        stage_b::spell_joined_signs(w, (doc, group, first), reported, reads);
     }
     at
 }

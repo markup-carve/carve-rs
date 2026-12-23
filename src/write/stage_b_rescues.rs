@@ -165,6 +165,8 @@ pub(super) struct RescueSeed<'t> {
     repairs: Vec<(N<'t>, usize)>,
     /// The braced forms (C2-W-069, C2-W-070) those parses asked for (carve#7876).
     forms: Vec<N<'t>>,
+    /// The backslashes before the signs that a run of text joins, which no parse reports (C2-W-090).
+    pub(super) heads: Vec<(N<'t>, usize)>,
 }
 
 impl<'t> RescueSeed<'t> {
@@ -194,6 +196,7 @@ impl<'t> RescueSeed<'t> {
             kinds,
             repairs,
             forms: Vec::new(),
+            heads: Vec::new(),
         };
         seed.repairs.extend(requested_escapes(fallback));
         for node in verified.forms.iter().chain(&fallback.forms) {
@@ -225,7 +228,10 @@ impl<'t> RescueSeed<'t> {
     }
 
     fn is_empty(&self) -> bool {
-        self.kinds.is_empty() && self.repairs.is_empty() && self.forms.is_empty()
+        self.kinds.is_empty()
+            && self.repairs.is_empty()
+            && self.forms.is_empty()
+            && self.heads.is_empty()
     }
 }
 
@@ -249,6 +255,13 @@ pub(in crate::write) struct DeferredKindRescue<'t> {
     host: usize,
     bulk: SavedGroup<'t>,
     seed: RescueSeed<'t>,
+}
+
+impl DeferredKindRescue<'_> {
+    /// A sign needs a backslash that no parse reports, so the group tries its authored source first (CC-8484).
+    pub(in crate::write) fn spells_joined_signs(&self) -> bool {
+        !self.seed.heads.is_empty()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -331,7 +344,7 @@ fn kind_rescue<'t>(
     }
     let mut check = Check::seeded(&seed.kinds);
     escape_kinds(w, &mut check, group);
-    for (node, at) in check.escapes.iter().chain(&seed.repairs) {
+    for (node, at) in check.escapes.iter().chain(&seed.repairs).chain(&seed.heads) {
         w.add_escape(*node, *at);
     }
     for node in &seed.forms {

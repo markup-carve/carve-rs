@@ -10,6 +10,7 @@ mod write_cell_title_backtick_7051;
 mod writer_adjacent_bracket_kind_5867;
 mod writer_adjacent_code_5956;
 mod writer_adjacent_lists_6456;
+mod writer_arrow_behind_hyphen_8537;
 mod writer_attribute_line_feed_6542;
 mod writer_authored_blocks_6848;
 mod writer_authored_quote_markers_5681;
