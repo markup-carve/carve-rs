@@ -2,9 +2,10 @@
 //! that the parser finds before it decides that, so each list settles its sources while it writes them.
 
 use super::edges::{empty_wrapper, invisible_text, written_fallback};
-use super::{Arr, BARE_BREAKS, NodeKind, V, Writer, ch, children, id, kind, s, text};
+use super::{Arr, NodeKind, V, Writer, ch, children, id, kind, s, text};
 use crate::chars::{is_flank_space, is_word};
 use crate::hash::{AddrMap, AddrSet};
+use crate::inline::comment_start;
 
 /// What the writer knows of the inline source forms of a tree.
 #[derive(Clone, Default)]
@@ -15,6 +16,8 @@ pub struct Sources {
     pub closed: AddrSet<usize>,
     /// Whether whole blocks are written. A repair probe writes a part of a list, which tells no place.
     pub settling: bool,
+    /// C2-B-144: whether the content of a line block is written, where `%%` is text.
+    pub in_line_block: bool,
     /// Where the next inline list starts.
     pub(super) list_start: Place,
     /// Where the last inline list ended.
@@ -55,8 +58,25 @@ impl Place {
         }
     }
 
+    /// Whether the last line of `part` starts a line comment. C2-I-024: `%%` directly after an opener is text.
+    fn ends_in_comment(self, part: &str) -> bool {
+        let line = part.rfind('\n').map_or(0, |end| end + 1);
+        part.match_indices("%%").any(|(at, _)| {
+            at >= line
+                && comment_start(part, at)
+                && (at > 0 || self.before.is_none_or(is_flank_space))
+        })
+    }
+
     /// The place behind `node`, which was written as `part`.
-    pub(super) fn behind(self, w: &mut Writer<'_>, node: V<'_>, part: &str, flags: u32) -> Self {
+    pub(super) fn behind(self, w: &mut Writer<'_>, node: V<'_>, part: &str) -> Self {
+        w.sources.list_start = Place::default();
+        if kind(node) == NodeKind::Text && !self.in_comment {
+            return part.chars().next_back().map_or(self, |last| Self {
+                before: Some(last),
+                ..Self::default()
+            });
+        }
         if is_braced_comment(node) || (self.in_comment && !part.contains('\n')) {
             return self;
         }
@@ -66,11 +86,9 @@ impl Place {
         part.chars().next_back().map_or(self, |last| Self {
             before: Some(last),
             fixed_colon: kind(node) != NodeKind::Text && ends_in_bare_colon(part),
-            // C2-I-024, C2-B-144: `%%` directly after an opener and in a line block is text.
             in_comment: kind(node) == NodeKind::Comment
-                && flags & BARE_BREAKS == 0
-                && self.before.is_none_or(is_flank_space)
-                && !part.contains('\n'),
+                && !w.sources.in_line_block
+                && self.ends_in_comment(part),
         })
     }
 }

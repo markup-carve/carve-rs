@@ -2118,7 +2118,7 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
         after_line_end(out, start, flags, last);
         let part = out.get(start..).unwrap_or("");
         let len = part.len();
-        place = place.behind(w, node, part, flags);
+        place = place.behind(w, node, part);
         if let Some(c) = part.chars().last() {
             last = Some(c);
         }

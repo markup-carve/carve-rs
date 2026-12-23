@@ -22,9 +22,20 @@ fn check(
     source: &str,
     losses: &[&str],
 ) -> Result<(), Failure> {
+    let paragraph = json!([{"type": "paragraph", "children": children}]);
+    check_blocks(&paragraph, extensions, source, losses)
+}
+
+/// Like `check`, for the blocks of a document.
+fn check_blocks(
+    blocks: &Value,
+    extensions: &[&str],
+    source: &str,
+    losses: &[&str],
+) -> Result<(), Failure> {
     let document = json!({"type": "document", "astVersion": "3.0",
         "extensions": [{"name": "carve.wiki", "version": "1", "required": false, "slots": []}],
-        "children": [{"type": "paragraph", "children": children}]});
+        "children": blocks});
     let tree = api::decode_tree(&document.to_string(), &TreeReadOptions::default())?;
     let mut options = WriteOptions::default();
     for name in extensions {
@@ -276,5 +287,38 @@ fn a_colon_before_an_empty_mark_takes_the_backslash() -> Result<(), Failure> {
         &[],
         "Ax\\::wiki[a]\n",
         &[LOST, "structure-unspellable 1/fallback/1"],
+    )
+}
+
+#[test]
+fn a_line_comment_stays_within_its_paragraph_and_line_block() -> Result<(), Failure> {
+    let y = wiki(&json!([text("y")]));
+    let comment = |value: &str| json!({"type": "comment", "form": "line", "value": value});
+    let paragraph = |children: Value| json!({"type": "paragraph", "children": children});
+    let value = "field-unspellable 1/value";
+    let hard = |children: Value| json!({"type": "div", "attrs": {"classes": ["hardbreaks"]}, "children": children});
+    let commented = paragraph(json!([text("A"), comment("x!"), y, text("b")]));
+    check_blocks(
+        &json!([hard(json!([commented, paragraph(json!([y]))]))]),
+        &[],
+        "::: \\\nA %% x!yb\n\n:wiki[a]\n:::\n",
+        &[
+            "field-unspellable 0/children/1/value",
+            "structure-unspellable 0/children/2",
+        ],
+    )?;
+    let line = json!({"type": "line", "children": [comment(" x "), text(" "), y]});
+    check_blocks(
+        &json!([{"type": "line_block", "children": [line]}]),
+        &[],
+        "::: |\n%%  x :wiki[a]\n:::\n",
+        &["field-unspellable 0/children/0/value"],
+    )?;
+    // The last line of the value opens a comment of its own.
+    check(
+        &json!([text("A"), comment("x\n%% z!"), y]),
+        &[],
+        "A %% x\n%% z!y\n",
+        &[value, "structure-unspellable 2"],
     )
 }
