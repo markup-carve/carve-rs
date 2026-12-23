@@ -15,7 +15,7 @@ fn parsed_and_decoded_trees_write_identically_across_clause_inputs()
 }
 
 fn check_parity() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let text = include_str!("../spec-conformance/clause-cases.json");
+    let text = include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json"));
     let mut reader = serde_json::Deserializer::from_str(text);
     reader.disable_recursion_limit();
     let cases = serde_json::Value::deserialize(&mut reader)?;

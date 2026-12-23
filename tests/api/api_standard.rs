@@ -119,11 +119,8 @@ fn check(case: &Value) -> Option<String> {
 }
 
 fn pinned_cases() -> Vec<Value> {
-    let text = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/spec-conformance/clause-cases.json"
-    ))
-    .unwrap_or_default();
+    let text =
+        std::fs::read_to_string(concat!(env!("OUT_DIR"), "/clause_cases.json")).unwrap_or_default();
     parse_json(&text)["cases"]
         .as_array()
         .into_iter()

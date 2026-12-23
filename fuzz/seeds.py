@@ -32,12 +32,19 @@ def load(name):
     return json.loads((root / "spec-conformance" / name).read_text(encoding="utf-8"))
 
 
+def clause_cases():
+    """The cases of `clause-cases/`, one file per lead clause, or of the single file of an older pin."""
+    split = sorted((root / "spec-conformance" / "clause-cases").glob("*.json"))
+    names = [f"clause-cases/{path.name}" for path in split] or ["clause-cases.json"]
+    return [case for name in names for case in load(name)["cases"]]
+
+
 # Clause cases held in the test suites because carve-rs has not implemented
 # their ruling yet, as id: ticket.
 HELD = {}
 
 carve, html = [], []
-for e in load("examples.json")["examples"] + load("clause-cases.json")["cases"]:
+for e in load("examples.json")["examples"] + clause_cases():
     if e.get("id") in HELD:
         continue
     if isinstance(e.get("input"), str):

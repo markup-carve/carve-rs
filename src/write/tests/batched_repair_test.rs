@@ -16,9 +16,10 @@ fn djot_reference_lines_take_bounded_readbacks() -> Result<(), Box<dyn std::erro
 
 #[test]
 fn dense_superscripts_need_only_a_few_rounds() -> Result<(), Box<dyn std::error::Error>> {
-    let mut de = serde_json::Deserializer::from_str(include_str!(
-        "../../../spec-conformance/clause-cases.json"
-    ));
+    let mut de = serde_json::Deserializer::from_str(include_str!(concat!(
+        env!("OUT_DIR"),
+        "/clause_cases.json"
+    )));
     de.disable_recursion_limit();
     let cases: Value = serde::Deserialize::deserialize(&mut de)?;
     let case = cases

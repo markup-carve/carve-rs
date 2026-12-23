@@ -15,7 +15,7 @@ keywords = ["carve", "markup", "parser", "html", "markdown"]
 categories = ["parser-implementations", "text-processing"]
 # build.rs generates the tables from spec-data/; the tests and their fixtures
 # stay out of the package.
-include = ["/src/**/*", "/cli/**/*", "/build.rs", "/build/ast_fields.rs", "/build/ast_generated.rs", "/build/ast_slots.rs", "/build/names.rs", "/build/api_enums.rs", "/build/lint_codegen.rs", "/build/slot_codegen.rs", "/build/writer.rs", "/build/writer_positions.rs", "/build/lint-model-engine.json", "/spec-data/**/*", "/spec-conformance/writer-escape-tables.json", "/Cargo.toml", "/README.md", "/UPGRADING.md", "/docs/rust-engine-reference.md", "/LICENSE", "/CHANGELOG.md"]
+include = ["/src/**/*", "/cli/**/*", "/build.rs", "/build/ast_fields.rs", "/build/ast_generated.rs", "/build/ast_slots.rs", "/build/clause_cases.rs", "/build/names.rs", "/build/api_enums.rs", "/build/lint_codegen.rs", "/build/slot_codegen.rs", "/build/writer.rs", "/build/writer_positions.rs", "/build/lint-model-engine.json", "/spec-data/**/*", "/spec-conformance/writer-escape-tables.json", "/Cargo.toml", "/README.md", "/UPGRADING.md", "/docs/rust-engine-reference.md", "/LICENSE", "/CHANGELOG.md"]
 
 [features]
 # The filesystem resolver, ON by default. Off, the library carries no code that
@@ -59,7 +59,7 @@ unicode-normalization = "0.1"
 libc = "0.2"
 
 [build-dependencies]
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
 
 [dev-dependencies]
 # The fixture trees nest past serde_json's default recursion limit of 128.

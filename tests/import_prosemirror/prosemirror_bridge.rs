@@ -162,11 +162,15 @@ fn assert_round_trip(id: &str, source: &str) {
 fn conformance_inputs() -> Vec<(String, String)> {
     let dir = format!("{}/spec-conformance", env!("CARGO_MANIFEST_DIR"));
     let mut out = Vec::new();
-    for (file, list) in [
-        ("examples.json", "examples"),
-        ("clause-cases.json", "cases"),
+    let examples = std::fs::read_to_string(format!("{dir}/examples.json")).expect("conformance");
+    for (text, list) in [
+        (examples.as_str(), "examples"),
+        (
+            include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json")),
+            "cases",
+        ),
     ] {
-        let data = deep(&std::fs::read_to_string(format!("{dir}/{file}")).expect("conformance"));
+        let data = deep(text);
         for case in data[list].as_array().expect("cases") {
             let no_options = match case.get("options") {
                 None | Some(Value::Null) => true,

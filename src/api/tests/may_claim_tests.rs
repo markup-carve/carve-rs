@@ -5,7 +5,7 @@ fn inputs() -> Vec<String> {
     let mut out = Vec::new();
     for (text, list) in [
         (
-            include_str!("../../../spec-conformance/clause-cases.json"),
+            include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json")),
             "cases",
         ),
         (

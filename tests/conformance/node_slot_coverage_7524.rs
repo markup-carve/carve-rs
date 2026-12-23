@@ -53,8 +53,15 @@ struct Sample {
 
 fn spec_file(relative: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
-    let text = std::fs::read_to_string(&path).unwrap();
-    let mut de = serde_json::Deserializer::from_str(&text);
+    deep(&std::fs::read_to_string(&path).unwrap())
+}
+
+fn clause_cases() -> Value {
+    deep(include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json")))
+}
+
+fn deep(text: &str) -> Value {
+    let mut de = serde_json::Deserializer::from_str(text);
     de.disable_recursion_limit();
     serde::Deserialize::deserialize(&mut de).unwrap()
 }
@@ -143,21 +150,24 @@ fn json_files(directory: &str) -> Vec<String> {
 fn pinned_trees() -> Vec<Value> {
     let mut found = Vec::new();
     for directory in ["spec-trees", "spec-conformance"] {
-        for file in json_files(directory) {
+        for file in json_files(directory)
+            .into_iter()
+            .filter(|file| file != "spec-conformance/clause-cases.json")
+        {
             collect_documents(&spec_file(&file), &mut found);
         }
     }
+    collect_documents(&clause_cases(), &mut found);
     found
 }
 
 /// The inputs of every example and clause case, parsed on demand.
 fn case_inputs() -> Vec<String> {
     let mut inputs = Vec::new();
-    for (file, list) in [
-        ("spec-conformance/examples.json", "examples"),
-        ("spec-conformance/clause-cases.json", "cases"),
+    for (data, list) in [
+        (spec_file("spec-conformance/examples.json"), "examples"),
+        (clause_cases(), "cases"),
     ] {
-        let data = spec_file(file);
         let entries = data[list].as_array().cloned().unwrap_or_default();
         inputs.extend(
             entries

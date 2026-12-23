@@ -12,10 +12,7 @@ fn reply(request: &Value) -> Value {
 }
 
 fn corpus() -> Value {
-    let path = format!(
-        "{}/spec-conformance/clause-cases.json",
-        env!("CARGO_MANIFEST_DIR")
-    );
+    let path = concat!(env!("OUT_DIR"), "/clause_cases.json");
     let text = std::fs::read_to_string(path).unwrap();
     let mut de = serde_json::Deserializer::from_str(&text);
     de.disable_recursion_limit();

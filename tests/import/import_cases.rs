@@ -228,7 +228,7 @@ fn check_entry(
 
 #[test]
 fn c2_m_import_clause_cases() {
-    let corpus = load("clause-cases.json");
+    let corpus = parse_json(include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json")));
     let mut run = Gate::by_field("import-clause-cases", HELD);
     let mut with_carve = Vec::new();
     for c in corpus["cases"].as_array().into_iter().flatten() {

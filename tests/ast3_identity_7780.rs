@@ -157,8 +157,10 @@ fn migration_loss_escapes_metadata_field_names() {
 
 #[test]
 fn draft_contract_two_shapes_still_migrate() {
-    let mut de =
-        serde_json::Deserializer::from_str(include_str!("../spec-conformance/clause-cases.json"));
+    let mut de = serde_json::Deserializer::from_str(include_str!(concat!(
+        env!("OUT_DIR"),
+        "/clause_cases.json"
+    )));
     de.disable_recursion_limit();
     let corpus = Value::deserialize(&mut de).expect("clause cases");
     for id in ["CC-502", "CC-503", "CC-504"] {

@@ -5,10 +5,7 @@ use serde_json::Value;
 
 /// The quote of CC-1493, whose round now escapes all reported constructs.
 fn heavy_quote() -> String {
-    let path = format!(
-        "{}/spec-conformance/clause-cases.json",
-        env!("CARGO_MANIFEST_DIR")
-    );
+    let path = concat!(env!("OUT_DIR"), "/clause_cases.json");
     let text = std::fs::read_to_string(path).unwrap();
     let mut de = serde_json::Deserializer::from_str(&text);
     de.disable_recursion_limit();

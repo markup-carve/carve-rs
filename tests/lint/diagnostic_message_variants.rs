@@ -4,9 +4,10 @@ use serde_json::Value;
 
 #[test]
 fn catalog_message_variants_follow_their_clause_triggers() {
-    let mut parser = serde_json::Deserializer::from_str(include_str!(
-        "../../spec-conformance/clause-cases.json"
-    ));
+    let mut parser = serde_json::Deserializer::from_str(include_str!(concat!(
+        env!("OUT_DIR"),
+        "/clause_cases.json"
+    )));
     parser.disable_recursion_limit();
     let corpus = Value::deserialize(&mut parser).expect("clause cases");
     let cases = [

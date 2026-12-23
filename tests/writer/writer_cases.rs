@@ -28,9 +28,12 @@ const TREES_HELD: Holds = &[];
 const ROUND_TRIP_HELD: Holds = &[];
 
 fn load(path: &str) -> Value {
-    let text = std::fs::read_to_string(format!("{}/{path}", env!("CARGO_MANIFEST_DIR")))
-        .unwrap_or_default();
-    let mut de = serde_json::Deserializer::from_str(&text);
+    let path = format!("{}/{path}", env!("CARGO_MANIFEST_DIR"));
+    deep(&std::fs::read_to_string(path).unwrap_or_default())
+}
+
+fn deep(text: &str) -> Value {
+    let mut de = serde_json::Deserializer::from_str(text);
     de.disable_recursion_limit();
     serde::Deserialize::deserialize(&mut de).unwrap_or(Value::Null)
 }
@@ -241,7 +244,7 @@ fn include_code_mode_writes_before_selection_and_transform_options() {
 #[test]
 fn writer_clause_cases() {
     let carve = Carve::new();
-    let cases = load("spec-conformance/clause-cases.json");
+    let cases = deep(include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json")));
     let mut gate = Gate::new("write and format cases", HELD);
     for c in cases["cases"].as_array().into_iter().flatten() {
         let id = c["id"].as_str().unwrap_or("");

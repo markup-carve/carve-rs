@@ -525,7 +525,7 @@ mod tests {
             (
                 "clause-cases",
                 "cases",
-                include_str!("../../spec-conformance/clause-cases.json"),
+                include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json")),
             ),
             (
                 "examples",

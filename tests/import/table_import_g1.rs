@@ -17,10 +17,7 @@ const CC_2251_HELD: Holds = &[];
 /// expected HTML carries (carve#6837) taken off.
 #[test]
 fn g1_table_render_cases() {
-    let path = format!(
-        "{}/spec-conformance/clause-cases.json",
-        env!("CARGO_MANIFEST_DIR")
-    );
+    let path = concat!(env!("OUT_DIR"), "/clause_cases.json");
     let corpus = parse_json(&std::fs::read_to_string(path).unwrap_or_default());
     let ids = [2237, 2238, 2239, 2240, 2246, 2248].map(|n| format!("CC-{n}"));
     let mut seen = 0;

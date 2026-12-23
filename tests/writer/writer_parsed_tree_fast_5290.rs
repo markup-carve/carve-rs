@@ -36,7 +36,7 @@ fn parsed_tree_and_wire_tree_write_identically() {
     same_write(&format!("|= A |= B |\n{rows}"));
     for input in [
         include_str!("../../spec-conformance/examples.json"),
-        include_str!("../../spec-conformance/clause-cases.json"),
+        include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json")),
     ] {
         let mut reader = serde_json::Deserializer::from_str(input);
         reader.disable_recursion_limit();

@@ -370,7 +370,7 @@ fn c2_conformance_examples() {
 
 #[test]
 fn c2_conformance_clause_cases() {
-    let corpus = load("clause-cases.json");
+    let corpus = parse_json(include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json")));
     let mut run = run("clause-cases", CLAUSE_HELD);
     for c in corpus["cases"].as_array().into_iter().flatten() {
         if c["kind"].as_str().is_some_and(|kind| LATER.contains(&kind)) || through_host(c) {
@@ -407,7 +407,7 @@ fn c2_conformance_clause_cases() {
 
 #[test]
 fn c2_t_054_render_view_clause_cases() {
-    let corpus = load("clause-cases.json");
+    let corpus = parse_json(include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json")));
     let mut run = run("render-view-clause-cases", &[]);
     let mut seen = 0;
     for c in corpus["cases"].as_array().into_iter().flatten() {
@@ -447,7 +447,7 @@ fn c2_t_054_render_view_clause_cases() {
 
 #[test]
 fn c2_t_005_tree_clause_cases() {
-    let corpus = load("clause-cases.json");
+    let corpus = parse_json(include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json")));
     let mut run = run("tree-clause-cases", TREE_CASES_HELD);
     for c in corpus["cases"].as_array().into_iter().flatten() {
         if c["kind"] != "tree" {
@@ -561,7 +561,7 @@ fn diagnostic_agrees(want: &Value, got: &carve::diagnostic::Diagnostic) -> bool 
 
 #[test]
 fn c2_t_005_parse_and_render_clause_diagnostics() {
-    let corpus = load("clause-cases.json");
+    let corpus = parse_json(include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json")));
     let mut run = run("clause-diagnostics", DIAGNOSTICS_HELD);
     for c in corpus["cases"].as_array().into_iter().flatten() {
         let kind = c["kind"].as_str().unwrap_or("render");
@@ -625,7 +625,7 @@ fn c2_t_005_parse_and_render_clause_diagnostics() {
 
 #[test]
 fn c2_t_005_core_render_refusals() {
-    let corpus = load("clause-cases.json");
+    let corpus = parse_json(include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json")));
     let mut run = run("core-refusals", REFUSALS_HELD);
     for id in ["CC-512", "CC-513", "CC-514"] {
         let c = corpus["cases"]
