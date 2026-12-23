@@ -8,7 +8,11 @@ use crate::write::node::{for_each_slot, lists_equal, trees_equal};
 use std::collections::HashMap;
 use std::hash::Hash;
 
-type Key<'t> = (&'t str, Option<(usize, usize)>);
+#[derive(PartialEq, Eq, Hash)]
+enum Key<'t> {
+    At((usize, usize)),
+    Type(&'t str),
+}
 
 /// What stands below an extension node, with its path.
 struct Places<K, T, const PARTS: usize> {
@@ -50,62 +54,111 @@ impl<K: Eq + Hash, T, const PARTS: usize> Places<K, T, PARTS> {
 }
 
 pub(crate) struct Returned<'t> {
-    nodes: Places<Key<'t>, V<'t>, 2>,
+    copy: &'t [Node<'t>],
+    /// Made for the first content that is no whole list.
+    nodes: Option<Places<Key<'t>, V<'t>, 2>>,
     /// The node lists, by length and first node. A renderer mostly returns a whole slot, so its own
     /// slots are the first part and those of nested extensions the second.
     lists: Places<(usize, Key<'t>), Arr<'t>, 4>,
 }
 
+/// The offsets of a node, or its type where it has none.
 fn key(node: V<'_>) -> Key<'_> {
-    (node.ty().as_str().unwrap_or_default(), node.offsets())
+    match node.offsets() {
+        Some(offsets) => Key::At(offsets),
+        None => Key::Type(node.ty().as_str().unwrap_or_default()),
+    }
+}
+
+enum Below<'t> {
+    List(Arr<'t>),
+    Node(V<'t>),
+}
+
+/// Calls `visit` for each node list below `node` and each node in it, with its part and its path.
+fn each_below<'t>(
+    node: V<'t>,
+    path: &mut String,
+    fallback: bool,
+    visit: &mut dyn FnMut(usize, &str, Below<'t>),
+) {
+    for_each_slot(node, false, &mut |nodes, step, single| {
+        let fallback = fallback || step == "fallback";
+        let part = match (path.is_empty(), step.starts_with("slots/")) {
+            _ if fallback => 3,
+            (true, _) => 0,
+            (_, true) => 1,
+            _ => 2,
+        };
+        let slot = path.len();
+        path.push('/');
+        path.push_str(step);
+        visit(part, path, Below::List(nodes));
+        for (i, child) in nodes.into_iter().enumerate() {
+            let list = path.len();
+            if !single {
+                path.push('/');
+                path.push_str(&i.to_string());
+            }
+            visit(part, path, Below::Node(child));
+            each_below(child, path, fallback, visit);
+            path.truncate(list);
+        }
+        path.truncate(slot);
+    });
 }
 
 impl<'t> Returned<'t> {
     /// `copy` holds the extension node alone.
     pub(crate) fn new(copy: &'t [Node<'t>]) -> Self {
-        let mut found = Self {
-            nodes: Places::new(),
-            lists: Places::new(),
-        };
+        let mut lists = Places::new();
         for node in copy {
-            found.below(V::Node(node), "", 0);
+            each_below(
+                V::Node(node),
+                &mut String::new(),
+                false,
+                &mut |part, path, below| {
+                    if let Below::List(nodes) = below
+                        && let Some(first) = nodes.iter().next()
+                    {
+                        lists.push(part, (nodes.len(), key(first)), path.to_string(), nodes);
+                    }
+                },
+            );
         }
-        found
+        Self {
+            copy,
+            nodes: None,
+            lists,
+        }
     }
 
-    fn below(&mut self, node: V<'t>, path: &str, part: usize) {
-        for_each_slot(node, false, &mut |nodes, step, single| {
-            let part = part.max(usize::from(step == "fallback"));
-            if let Some(first) = nodes.iter().next() {
-                let key = (nodes.len(), key(first));
-                let part = match part {
-                    0 if path.is_empty() => 0,
-                    0 if step.starts_with("slots/") => 1,
-                    0 => 2,
-                    _ => 3,
-                };
-                self.lists.push(part, key, format!("{path}/{step}"), nodes);
-            }
-            for (i, child) in nodes.into_iter().enumerate() {
-                let path = if single {
-                    format!("{path}/{step}")
-                } else {
-                    format!("{path}/{step}/{i}")
-                };
-                self.nodes.push(part, key(child), path.clone(), child);
-                self.below(child, &path, part);
-            }
-        });
+    fn nodes(copy: &'t [Node<'t>]) -> Places<Key<'t>, V<'t>, 2> {
+        let mut found = Places::new();
+        for node in copy {
+            each_below(
+                V::Node(node),
+                &mut String::new(),
+                false,
+                &mut |part, path, below| {
+                    if let Below::Node(node) = below {
+                        found.push(part / 3, key(node), path.to_string(), node);
+                    }
+                },
+            );
+        }
+        found
     }
 
     /// The path of the node that `node` is an unchanged copy of, or with `placed` a copy at the
     /// same position.
     fn find(&mut self, node: V<'t>, placed: bool) -> Option<&str> {
         let key = key(node);
-        let placed = placed && key.1.is_some();
+        let placed = placed && matches!(key, Key::At(_));
         let same =
             |found: &V<'_>| placed || (trees_equal(*found, node) && same_indices(*found, node));
-        self.nodes.find(&key, same)
+        let nodes = self.nodes.get_or_insert_with(|| Self::nodes(self.copy));
+        nodes.find(&key, same)
     }
 
     /// The path of the list that `nodes` is an unchanged copy of. Equal nodes without a position can

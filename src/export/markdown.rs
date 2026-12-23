@@ -11,7 +11,9 @@ use super::common::{
     is_skipped_break, is_unresolved, key_value, list, plain_inline_text, reference_label, slot,
     strip_bidi, sv, ty,
 };
-use super::list_table::{Converted, list_table_as_table, list_table_div_as_table};
+use super::list_table::{
+    Converted, is_list_table_div, list_table_as_table, list_table_div_as_table,
+};
 use super::markdown_autolinks::{Escapes, autolink_escapes};
 use super::markdown_carriers::{Markers, markers};
 use super::places::At;

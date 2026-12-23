@@ -7,64 +7,76 @@ use crate::api::Entry;
 /// The slot of a caption that is written behind the content of its host.
 const BEHIND: usize = 3;
 
+/// What the kind of a node says about the place of its slots.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    Plain,
+    /// Written behind its caption as a panel of a figure group.
+    Host,
+    Group,
+    /// A div that the Markdown export writes as a table, with its title as the caption.
+    Table,
+    Note,
+}
+
+impl Kind {
+    /// `is_table` tells whether the Markdown export writes such a div as a table.
+    pub fn of(kind: &str, target: Target, is_table: impl FnOnce() -> bool) -> Self {
+        match kind {
+            "paragraph" | "code_block" | "block_quote" => Self::Host,
+            "figure_group" => Self::Group,
+            "footnote" => Self::Note,
+            "div" if target == Target::Markdown && is_table() => Self::Table,
+            _ => Self::Plain,
+        }
+    }
+}
+
 /// The place of a node in the order of the export: the slot and the index of each step down to it. The first step
 /// tells the body of the document from its notes, which the export writes last.
 #[derive(Clone)]
 pub(super) struct Order {
-    target: Target,
     steps: Vec<usize>,
-    /// The slot of the caption of the node last entered.
+    /// The slot of the caption of the node.
     caption: usize,
-    /// Whether the list being read holds the panels of a figure group.
-    panels: bool,
-}
-
-/// Where the export writes the slots of one node.
-#[derive(Clone, Copy)]
-pub(super) struct Slots {
-    title: usize,
-    caption: usize,
-    group: bool,
-    note: bool,
-}
-
-/// What [`Order::leave`] puts back.
-#[derive(Clone, Copy)]
-pub(super) struct Mark {
-    len: usize,
-    panels: bool,
-    section: usize,
 }
 
 impl Order {
-    pub fn new(target: Target) -> Self {
-        Self {
-            target,
-            steps: vec![0],
-            caption: BEHIND,
-            panels: false,
+    /// The place of the node at `path`. `kinds` holds the nodes above it, and itself where its own caption matters.
+    pub fn read(target: Target, kinds: &[Kind], path: &str) -> Self {
+        let mut steps = vec![0];
+        let mut kinds = kinds.iter().copied();
+        // Whether the list being read holds the panels of a figure group.
+        let mut panels = false;
+        let caption = |kind: Kind, panels: bool| {
+            let first = (panels && kind == Kind::Host)
+                || (kind == Kind::Group && target != Target::Markdown);
+            if first { 0 } else { BEHIND }
+        };
+        for step in path.split('/').skip(1) {
+            if let Ok(index) = step.parse() {
+                steps.push(index);
+                continue;
+            }
+            let kind = kinds.next().unwrap_or(Kind::Plain);
+            steps.push(match step {
+                "title" | "prefix" | "base" if kind != Kind::Table => 1,
+                "caption" => caption(kind, panels),
+                "title" | "short" | "suffix" | "longDescription" => BEHIND,
+                _ => 2,
+            });
+            panels = kind == Kind::Group && step == "children";
+            if kind == Kind::Note
+                && let Some(section) = steps.first_mut()
+            {
+                *section = 1;
+            }
         }
+        let caption = caption(kinds.next().unwrap_or(Kind::Plain), panels);
+        Self { steps, caption }
     }
 
-    /// Reads where the slots of a node of this kind stand, which the walk enters next. `as_table` tells whether the
-    /// Markdown export writes such a div as a table.
-    pub fn slots_of(&mut self, kind: &str, as_table: impl FnOnce() -> bool) -> Slots {
-        let group = kind == "figure_group";
-        // A panel is written behind its caption, and the text exports write a group that way too.
-        let panel = self.panels && matches!(kind, "paragraph" | "code_block" | "block_quote");
-        let first = panel || (group && self.target != Target::Markdown);
-        let table = kind == "div" && self.target == Target::Markdown && as_table();
-        self.caption = if first { 0 } else { BEHIND };
-        Slots {
-            // The title of such a div is the caption of its table.
-            title: if table { BEHIND } else { 1 },
-            caption: self.caption,
-            group,
-            note: kind == "footnote",
-        }
-    }
-
-    /// Where the caption of the node last entered starts.
+    /// Where the caption of the node starts.
     pub fn at_caption(&self) -> Self {
         let mut at = self.clone();
         at.steps.push(self.caption);
@@ -78,50 +90,11 @@ impl Order {
         at
     }
 
-    /// Behind all content of the node last entered.
+    /// Behind all content of the node.
     pub fn at_end(&self) -> Self {
         let mut at = self.clone();
         at.steps.push(usize::MAX);
         at
-    }
-
-    pub fn enter_slot(&mut self, slots: Slots, key: &str) -> Mark {
-        let mark = self.mark();
-        self.steps.push(match key {
-            "title" | "prefix" | "base" => slots.title,
-            "caption" => slots.caption,
-            "short" | "suffix" | "longDescription" => BEHIND,
-            _ => 2,
-        });
-        self.panels = slots.group && key == "children";
-        if slots.note
-            && let Some(section) = self.steps.first_mut()
-        {
-            *section = 1;
-        }
-        mark
-    }
-
-    pub fn enter_item(&mut self, index: usize) -> Mark {
-        let mark = self.mark();
-        self.steps.push(index);
-        mark
-    }
-
-    pub fn leave(&mut self, mark: Mark) {
-        self.steps.truncate(mark.len);
-        self.panels = mark.panels;
-        if let Some(section) = self.steps.first_mut() {
-            *section = mark.section;
-        }
-    }
-
-    fn mark(&self) -> Mark {
-        Mark {
-            len: self.steps.len(),
-            panels: self.panels,
-            section: self.steps.first().copied().unwrap_or(0),
-        }
     }
 }
 

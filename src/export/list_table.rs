@@ -296,17 +296,32 @@ pub(super) fn list_table_as_table(node: &Value) -> Option<Converted<'_>> {
     )
 }
 
+/// Whether [`list_table_div_as_table`] gives a table, without making it: each row has cells and starts with a list.
+pub(super) fn is_list_table_div(node: &Value) -> bool {
+    let named = node.pointer("/attrs/classes/0");
+    let [outer] = children(node) else {
+        return false;
+    };
+    named.is_some_and(|name| name == "list-table")
+        && ty(outer) == "list"
+        && !children(outer).is_empty()
+        && children(outer).iter().all(|row| {
+            let mut found = false;
+            let mut blocks = children(row).iter();
+            blocks.all(|block| {
+                let is_list = ty(block) == "list";
+                found |= is_list && !children(block).is_empty();
+                found || is_list
+            }) && found
+        })
+}
+
 /// A div named `list-table` (C2-W-039) that the extension did not claim, read
 /// as 0.1.17 read it: a row may hold several lists, which C2-X-078 leaves a core div.
 pub(super) fn list_table_div_as_table(node: &Value) -> Option<Converted<'_>> {
-    let attrs = node.get("attrs");
-    if attrs
-        .and_then(|a| a.pointer("/classes/0"))
-        .and_then(Value::as_str)
-        != Some("list-table")
-    {
+    if !is_list_table_div(node) {
         return None;
     }
     let [outer] = children(node) else { return None };
-    grid_table(outer, attrs, list(node, "title"))
+    grid_table(outer, node.get("attrs"), list(node, "title"))
 }

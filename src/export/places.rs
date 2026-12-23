@@ -2,8 +2,8 @@
 
 use super::Target;
 use super::common::{sv, ty};
-use super::list_table::list_table_div_as_table;
-use super::order::{Order, Slots};
+use super::list_table::is_list_table_div;
+use super::order::{Kind, Order};
 use crate::api::{ByteRange, IncludedBy};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -36,10 +36,10 @@ pub(super) enum Sought {
     Copy(usize),
 }
 
-/// The losses on copies of the nodes below a node of the tree, by type and offsets: a list table is written from
+/// The losses on copies of the nodes below a node of the tree, with their type, by offsets: a list table is written from
 /// such copies.
 pub(super) type Copies = HashMap<At, Copied>;
-type Copied = HashMap<(String, usize, usize), Vec<usize>>;
+pub(super) type Copied = HashMap<(usize, usize), Vec<(String, usize)>>;
 
 pub(super) fn locations(
     document: &Value,
@@ -62,7 +62,8 @@ pub(super) fn locations(
             copied: None,
             origins,
             found: &mut found,
-            order: Order::new(target),
+            target,
+            kinds: Vec::new(),
         },
     );
     found
@@ -120,27 +121,32 @@ struct Seek<'a> {
     copied: Option<&'a Copied>,
     origins: &'a super::profile::Origins,
     found: &'a mut HashMap<Sought, Place>,
-    order: Order,
+    target: Target,
+    /// What the node being read and those around it are.
+    kinds: Vec<Kind>,
 }
 
 impl Seek<'_> {
     /// Places the node, or a copy of it, where the walk stands.
     fn place(&mut self, at: Sought, pointer: &str, around: &Around) {
-        let order = &self.order;
+        let (target, kinds) = (self.target, &self.kinds);
         self.found.entry(at).or_insert_with(|| Place {
             path: pointer.to_string(),
             file: around.files.last().cloned(),
             chain: around.chain.clone(),
-            order: order.clone(),
+            order: Order::read(target, kinds, pointer),
         });
     }
 
     fn place_copies(&mut self, node: &Value, pointer: &str, around: &Around) {
-        let copies = self.copied.zip(range_of(node)).and_then(|(copied, range)| {
-            copied.get(&(ty(node).to_string(), range.start_offset, range.end_offset))
-        });
-        for at in copies.into_iter().flatten() {
-            self.place(Sought::Copy(*at), pointer, around);
+        let copies = self
+            .copied
+            .zip(range_of(node))
+            .and_then(|(copied, range)| copied.get(&(range.start_offset, range.end_offset)));
+        for (kind, at) in copies.into_iter().flatten() {
+            if kind == ty(node) {
+                self.place(Sought::Copy(*at), pointer, around);
+            }
         }
     }
 }
@@ -150,22 +156,30 @@ fn locate(node: &Value, pointer: &mut String, around: &mut Around, seek: &mut Se
         return;
     }
     let address = std::ptr::from_ref(node);
-    let slots = seek
-        .order
-        .slots_of(ty(node), || list_table_div_as_table(node).is_some());
+    let is_node = node.is_object();
+    if is_node {
+        seek.kinds
+            .push(Kind::of(ty(node), seek.target, || is_list_table_div(node)));
+    }
     if seek.wanted.contains(&address) {
         seek.place(Sought::Node(address), pointer, around);
     }
     seek.place_copies(node, pointer, around);
-    let copied = seek.copied;
-    seek.copied = seek.copies.get(&address).or(copied);
-    locate_below(node, slots, pointer, around, seek);
-    seek.copied = copied;
+    let outer = seek.copied;
+    let copied = matches!(ty(node), "div" | "block_extension")
+        .then(|| seek.copies.get(&address))
+        .flatten();
+    seek.copied = copied.or(outer);
+    locate_below(node, copied.is_some(), pointer, around, seek);
+    seek.copied = outer;
+    if is_node {
+        seek.kinds.pop();
+    }
 }
 
 fn locate_below(
     node: &Value,
-    slots: Slots,
+    is_copied: bool,
     pointer: &mut String,
     around: &mut Around,
     seek: &mut Seek<'_>,
@@ -178,9 +192,7 @@ fn locate_below(
                 let len = pointer.len();
                 pointer.push('/');
                 pointer.push_str(&index.to_string());
-                let mark = seek.order.enter_item(index);
                 locate(item, pointer, around, seek);
-                seek.order.leave(mark);
                 pointer.truncate(len);
             }
         }
@@ -189,7 +201,6 @@ fn locate_below(
     let read = (ty(node) == "include" && node.get("children").is_some())
         .then(|| sv(node, "file"))
         .flatten();
-    let is_copied = seek.copies.contains_key(&std::ptr::from_ref(node));
     for (key, value) in map {
         // The copies are made of the slots or the children.
         if is_copied && key == "fallback" {
@@ -201,7 +212,6 @@ fn locate_below(
         let len = pointer.len();
         pointer.push('/');
         pointer.push_str(key);
-        let mark = seek.order.enter_slot(slots, key);
         match read.filter(|_| key == "children") {
             Some(file) => {
                 let sited = around.enter(node, file);
@@ -210,7 +220,6 @@ fn locate_below(
             }
             None => locate(value, pointer, around, seek),
         }
-        seek.order.leave(mark);
         pointer.truncate(len);
     }
 }

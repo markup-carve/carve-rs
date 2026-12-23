@@ -501,25 +501,16 @@ impl<'v> Exporter<'v> {
             .flat_map(|made| [Some(made.table), made.cell])
             .flatten();
         let targets: Vec<_> = nodes.chain(sources).collect();
-        let locate = |copies: &Copies| {
-            locations(self.document, &targets, copies, &self.origins, self.target)
-        };
-        let mut found = locate(&Copies::new());
         let mut copies = Copies::new();
         for (index, loss) in self.losses.iter().enumerate() {
-            if let Some(((source, kind), range)) = loss.source.as_ref().zip(loss.range)
-                && !found.contains_key(&Sought::Node(loss.node))
-            {
-                let key = (kind.clone(), range.start_offset, range.end_offset);
+            if let Some(((source, kind), range)) = loss.source.as_ref().zip(loss.range) {
+                let key = (range.start_offset, range.end_offset);
                 let copied = copies.entry(source.table).or_default();
-                copied.entry(key).or_default().push(index);
+                let losses = copied.entry(key).or_default();
+                losses.push((kind.clone(), index));
             }
         }
-        if !copies.is_empty() {
-            for (at, place) in locate(&copies) {
-                found.entry(at).or_insert(place);
-            }
-        }
+        let found = locations(self.document, &targets, &copies, &self.origins, self.target);
         let written = self.losses.iter().enumerate().map(|(index, loss)| {
             let node = |at| found.get(&Sought::Node(at));
             let place = node(loss.node).or_else(|| found.get(&Sought::Copy(index)));

@@ -12,9 +12,9 @@ use super::common::{children, list, sv, ty};
 use super::kinds::{
     is_block_type, is_container_kind, is_structural, is_unwritten, writes_fallback,
 };
-use super::list_table::list_table_div_as_table;
+use super::list_table::is_list_table_div;
 use super::notes::{live_notes, written_losses};
-use super::order::{Order, Reached};
+use super::order::{Kind, Order, Reached};
 use super::places::Around;
 
 enum Step {
@@ -48,7 +48,9 @@ struct Filter<'a> {
     /// Each loss, with the index in `notes` of the definition that holds it.
     losses: Vec<(Option<usize>, Reached)>,
     origins: Origins,
-    order: Order,
+    target: Target,
+    /// What the nodes around the list or node being filtered are.
+    kinds: Vec<Kind>,
     /// The JSON pointer of the list or node being filtered.
     path: String,
     around: Around,
@@ -122,10 +124,11 @@ pub fn apply(
         denied: (profile == Profile::Comment).then_some(url_policy),
         losses: Vec::new(),
         origins: Origins::new(),
-        order: Order::new(match scope {
+        target: match scope {
             Scope::Blocks => Target::Markdown,
             Scope::Export(target) => target,
-        }),
+        },
+        kinds: Vec::new(),
         path: String::new(),
         around: Around::default(),
         live: HashSet::new(),
@@ -170,13 +173,12 @@ impl Filter<'_> {
 
     fn walk(&mut self, node: &mut Value, parent: Parent, depth: usize) {
         let include = parent.include.then(|| Around::include_site(node)).flatten();
-        let slots = self
-            .order
-            .slots_of(ty(node), || list_table_div_as_table(node).is_some());
         let mut in_children = 0..0;
+        let kind = Kind::of(ty(node), self.target, || is_list_table_div(node));
         let Some(fields) = node.as_object_mut() else {
             return;
         };
+        self.kinds.push(kind);
         for (key, value) in fields.iter_mut() {
             // The declarations in `extensions` are no nodes.
             if matches!(key.as_str(), "pos" | "attrs" | "extensions") {
@@ -193,7 +195,6 @@ impl Filter<'_> {
             let len = self.path.len();
             self.path.push('/');
             self.path.push_str(key);
-            let mark = self.order.enter_slot(slots, key);
             let first = self.losses.len();
             let entered = include
                 .as_ref()
@@ -211,9 +212,9 @@ impl Filter<'_> {
             if key == "children" {
                 in_children = first..self.losses.len();
             }
-            self.order.leave(mark);
             self.path.truncate(len);
         }
+        self.kinds.pop();
         // C2-X-036: the profile may have emptied the fallback, so this reads what is left of it.
         let fallback = node.get("fallback").map(|_| list(node, "fallback").len());
         if writes_fallback(ty(node), sv(node, "name"), fallback) {
@@ -237,7 +238,6 @@ impl Filter<'_> {
             let parent = Parent::of(kind);
             let len = self.path.len();
             push_index(&mut self.path, index);
-            let mark = self.order.enter_item(index);
             match step {
                 Step::Keep => {}
                 Step::Drop => replaced.push((index, Vec::new())),
@@ -258,7 +258,6 @@ impl Filter<'_> {
                     replaced.push((index, degraded));
                 }
             }
-            self.order.leave(mark);
             self.path.truncate(len);
         }
         if replaced.is_empty() {
@@ -398,7 +397,7 @@ impl Filter<'_> {
             assessment: None,
             included_by: self.around.chain.clone(),
         };
-        let order = self.order.clone();
+        let order = Order::read(self.target, &self.kinds, &self.path);
         self.losses.push((self.owner, Reached { entry, order }));
     }
 
