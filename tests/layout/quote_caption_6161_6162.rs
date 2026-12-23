@@ -62,6 +62,24 @@ fn a_second_caption_of_the_quote_ends_the_region() {
 }
 
 #[test]
+fn a_comment_does_not_end_the_caption_of_the_target() {
+    for (source, free) in [
+        (
+            "- a\n+\n> | a |\n> ^ i\n  ^ c\n%% k\n   d\n",
+            "- a\n\n  > | a |\n  > ^ i\n    ^ c\n  %% k\n     d\n",
+        ),
+        (
+            "- a\n+\n| a |\n^ c\n%% k\n  d\n",
+            "- a\n\n  | a |\n  ^ c\n  %% k\n    d\n",
+        ),
+    ] {
+        assert_eq!(plus_free(source), free, "{source:?}");
+        assert_eq!(html(source), html(free), "{source:?}");
+        assert!(!html(source).contains("<p>d</p>"));
+    }
+}
+
+#[test]
 fn a_comment_a_list_would_read_in_is_written_below_the_closer() {
     for source in [
         "::: >\n- x\n:::\n%% k\n^ c\n",
