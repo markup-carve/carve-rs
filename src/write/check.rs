@@ -251,6 +251,8 @@ pub struct Check<'t> {
     pub early_closers: usize,
     /// C2-W-125 case eight: the text `^[` whose early closer this round already escaped, by node and offset.
     pub notes_done: HashSet<(usize, usize)>,
+    /// The last caret pair of the list searched last, by address, length and first node of the list.
+    pub(super) last_caret_pair: Option<((usize, usize, usize), Option<usize>)>,
     /// C2-W-088: the escapes of the openers of constructs the parse holds and the tree does not.
     pub constructs: Vec<(N<'t>, usize)>,
     /// The tree node where a list comparison first stopped at a difference it could not resync: the constructs
