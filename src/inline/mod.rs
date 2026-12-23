@@ -2,6 +2,7 @@
 //! and the builder that turns them into inline nodes.
 
 mod abbr;
+mod alt_images;
 
 /// The parser's whole-word abbreviation matches for an importer text run.
 pub(crate) fn abbreviation_hits(
@@ -138,6 +139,23 @@ pub(crate) fn line_comment_openers(source: &str) -> Vec<usize> {
             }
         }
         openers
+    })
+}
+
+/// C2-I-066, C2-I-070: behind the image that `line` starts with, attributes not included.
+pub(crate) fn image_end(line: &str) -> Option<usize> {
+    let piece = Piece {
+        start: 0,
+        end: line.len(),
+        join: Join::Line,
+    };
+    let bufs = scan::Bufs::default();
+    with_scanned_tokens(&Source::new(line), &[piece], ContentKind::Paragraph, bufs, |scanned, _, _, _| {
+        let first = scanned.toks.first()?;
+        let token::K::Leaf { node: Node::Image(_), .. } = first.k else {
+            return None;
+        };
+        (first.v0 == 0).then_some(first.v1)
     })
 }
 

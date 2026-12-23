@@ -204,3 +204,19 @@ fn c2_i_077_openers_before_a_comment_stay_linear() {
         check(opener, &|k| format!("{} %% b", opener.repeat(6000 * k)));
     }
 }
+
+/// carve-rs#6184: each `%%` behind an opener that forms no image may ask for another read.
+#[test]
+fn c2_i_074_reads_for_the_images_stay_linear() {
+    for line in ["x ![ %% hi\n", "x ![ %% ^[ a [b]\n", "![a [^ %% b\n", "^[n] ![a [^ %% b] c](u)\n"] {
+        check(line, &|k| format!("x ^[n] {}", line.repeat(150 * k)));
+    }
+}
+
+/// carve#8560: the check for an image line scans a line with markup in the alt text once.
+#[test]
+fn c2_b_197_image_lines_stay_linear() {
+    for part in [":a[", "[^", "{k=\"]\"}", "` ", "{%", "^["] {
+        check(part, &|k| format!("![{}](u)", part.repeat(4000 * k)));
+    }
+}

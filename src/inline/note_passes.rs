@@ -33,7 +33,7 @@ impl Mode {
 }
 
 /// C2-I-089: the notes the passes settled.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Notes {
     /// `None` until a pass reads a caret pair inside an open note.
     mode: Option<Mode>,
@@ -149,14 +149,14 @@ impl Notes {
         changed
     }
 
-    fn narrow_ordered(&mut self, pass: PassNotes, settle: bool) -> bool {
+    fn narrow_ordered(&mut self, pass: PassNotes) -> bool {
         if !self.ordered_started {
             self.ordered_started = true;
             self.candidates = pass.read;
             return !self.candidates.is_empty();
         }
         let changed = self.update_candidates(pass.read);
-        changed | (settle && self.settle_swallowed(pass.swallowed, &pass.failed))
+        self.settle_swallowed(pass.swallowed, &pass.failed) || changed
     }
 
     /// Once a batch of outer retries has become text, later notes must be
@@ -254,7 +254,7 @@ impl Notes {
     }
 
     /// Takes what a pass over `text` read; returns whether the next pass reads otherwise.
-    pub(super) fn narrow(&mut self, pass: PassNotes, text: &str, settle: bool) -> bool {
+    pub(super) fn narrow(&mut self, pass: PassNotes, text: &str) -> bool {
         let mode = match self.mode {
             Some(mode) => mode,
             // C2-I-074: the passes before may read a `%%` as the alt text of an image that never
@@ -263,7 +263,7 @@ impl Notes {
             None => *self.mode.insert(Mode::of(&pass, text)),
         };
         if mode.group {
-            return self.narrow_ordered(pass, settle);
+            return self.narrow_ordered(pass);
         }
         let failed_batch = mode.capped_image
             && pass.failed.len() > 1
