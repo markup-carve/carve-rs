@@ -151,3 +151,12 @@ fn many_comments_behind_lose_no_image() {
         format!("<p>x {image}{shown}</p>")
     );
 }
+
+#[test]
+fn brackets_up_to_the_depth_cap_lose_no_later_image() {
+    let shown = html(&format!(
+        "x ![a [^ %% b] {}\ny ![[a] %% ](u)",
+        "[".repeat(198)
+    ));
+    assert!(shown.contains("alt=\"[a] %% \""), "{shown}");
+}

@@ -133,7 +133,7 @@ struct Scanner<'r, 'e, 'a> {
     comment_in_image: bool,
     kept: Vec<usize>,
     image_openers: Vec<usize>,
-    capped_image: bool,
+    capped: bool,
     formed_now: Vec<Range<usize>>,
     pct_images: Vec<Range<usize>>,
     cut_labels: Vec<usize>,
@@ -171,8 +171,8 @@ pub(super) struct Read<'a> {
     pub(super) kept: Vec<usize>,
     /// The `![` that opened a bracket, by the start of the text behind them.
     pub(super) image_openers: Vec<usize>,
-    /// The depth cap took a `![` as text (C2-I-118).
-    pub(super) capped_image: bool,
+    /// The depth cap took a bracket opener as text (C2-I-118).
+    pub(super) capped: bool,
     /// The alt texts of the images that formed.
     pub(super) formed: Vec<Range<usize>>,
     /// The alt texts that hold a `%%`.
@@ -228,7 +228,7 @@ pub(super) fn scan_pass<'a>(
         comment_in_image: false,
         kept: Vec::new(),
         image_openers: Vec::new(),
-        capped_image: false,
+        capped: false,
         formed_now: Vec::new(),
         pct_images: Vec::new(),
         cut_labels: Vec::new(),
@@ -271,7 +271,7 @@ pub(super) fn scan_pass<'a>(
             comment_in_image: s.comment_in_image,
             kept: s.kept,
             image_openers: s.image_openers,
-            capped_image: s.capped_image,
+            capped: s.capped,
             formed: s.formed_now,
             pct_images: s.pct_images,
             cut_labels: s.cut_labels,
@@ -986,9 +986,8 @@ impl<'a> Scanner<'_, '_, 'a> {
         }
         // A settled note keeps the depth entry it took when it was pushed.
         if open >= self.env.depth_cap && kind != BKind::TextNote {
-            let image = matches!(kind, BKind::Image { .. });
-            self.capped_image |= image;
-            self.pass_notes.capped_image |= image
+            self.capped = true;
+            self.pass_notes.capped_image |= matches!(kind, BKind::Image { .. })
                 && self
                     .brackets
                     .iter()

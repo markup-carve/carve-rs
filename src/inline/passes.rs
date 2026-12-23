@@ -81,7 +81,7 @@ impl<'a> Passes<'_, '_, 'a> {
     /// C2-I-074: an image forms when its `%%` is read as text and the notes have settled. Up to the
     /// first `%%` kept where no image formed the read is right, so the openers before it are refused
     /// and the notes settle anew. Gives the tokens back when that takes too many passes, or when the
-    /// depth cap takes an image opener: there the notes settle together with the images (C2-I-118).
+    /// depth cap takes an opener: there the notes settle together with the images (C2-I-118).
     fn read_exactly(&mut self, toks: Vec<Tok<'a>>) -> Result<Read<'a>, Vec<Tok<'a>>> {
         let mut refused = HashSet::new();
         let mut toks = toks;
@@ -89,7 +89,7 @@ impl<'a> Passes<'_, '_, 'a> {
         let notes = self.c.text.contains("^[");
         for _ in 0..=MAX_PASSES {
             let (read, settled) = self.settle_notes(toks, Images::Refused(&refused));
-            if !settled || read.capped_image {
+            if !settled || read.capped {
                 return Err(read.out.toks);
             }
             let Some(misread) = first_misread(&read, &refused) else {
@@ -198,10 +198,10 @@ impl<'a> Passes<'_, '_, 'a> {
         notes: &Notes,
     ) -> (Read<'a>, PassNotes) {
         self.bufs.comments = std::mem::take(&mut read.out.comments);
-        let capped = read.capped_image;
+        let capped = read.capped;
         let (mut next, pass) =
             scan_pass(self.c, self.env, read.out.toks, self.bufs, self.known, images, notes);
-        next.capped_image |= capped;
+        next.capped |= capped;
         (next, pass)
     }
 }
