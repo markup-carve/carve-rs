@@ -39,7 +39,7 @@ fn pair_behind_an_edge_delimiter_is_kept() {
     assert!(imported.diagnostics.is_empty(), "{}", imported.source);
 }
 
-/// C2-W-125 case five: a link whose text starts with a caret is kept behind a note that has to be escaped.
+/// C2-W-125 cases five and eight (carve#8535): a link whose text starts with a caret is kept behind a text note.
 #[test]
 fn caret_link_behind_an_escaped_note_is_kept() {
     for (before, link, behind, expected) in [
@@ -47,10 +47,10 @@ fn caret_link_behind_an_escaped_note_is_kept() {
             "<strong>[a]: x</strong> ",
             "^",
             "]",
-            "*\\[a]: x* ^\\[a\\][\\^](u)\\]\n",
+            "*\\[a]: x* ^[a\\][^](u)\\]\n",
         ),
-        ("", "^", "]", "^\\[a\\][\\^](u)\\]\n"),
-        ("", "^b", "", "^\\[a\\][\\^b](u)\n"),
+        ("", "^", "]", "^[a\\][^](u)\\]\n"),
+        ("", "^b", "", "^\\[a][\\^b](u)\n"),
     ] {
         let html = format!("<p>{before}^[a]<a href=\"u\">{link}</a>{behind}</p>");
         let imported = api::import_document(&html, &ImportOptions::default()).unwrap();

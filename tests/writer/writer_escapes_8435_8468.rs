@@ -127,9 +127,9 @@ fn text_marks_use_the_whitespace_of_the_clauses() {
     ]);
 }
 
-/// C2-I-089, C2-W-088: the caret pair in the note is ordinary, and the authored source reads back.
+/// C2-W-088, carve#8535: the opener of the text note takes the backslash and its closer none.
 #[test]
-fn a_caret_link_inside_a_note_stays_bare() {
+fn a_text_note_behind_a_note_with_a_caret_link_escapes_its_opener() {
     let source = "^[A [^c](x)] ^\\[a\\][\\^b](u)\n";
-    assert_formats(&[(source, source)]);
+    assert_formats(&[(source, "^[A [\\^c](x)] ^\\[a][\\^b](u)\n")]);
 }

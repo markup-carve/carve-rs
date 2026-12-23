@@ -1,0 +1,59 @@
+//! C2-W-125 case eight (carve#8535): a text `^[` stays bare only before a caret pair that its span lets form.
+use carve::api::{self, Carve, FormatOptions, ImportOptions};
+
+fn assert_imports(cases: &[(&str, &str)]) {
+    for (content, expected) in cases {
+        let html = format!("<p>{content}</p>");
+        let imported = api::import_document(&html, &ImportOptions::default()).unwrap();
+        assert_eq!(imported.source, format!("{expected}\n"), "{html}");
+        assert!(imported.diagnostics.is_empty(), "{html}");
+        let formatted = Carve::new()
+            .format(&imported.source, &FormatOptions::default())
+            .unwrap();
+        assert_eq!(formatted, imported.source, "{html}");
+    }
+}
+
+/// CC-8582, CC-8584 to CC-8586: the note opener takes the backslash, and its kind reaches the other brackets.
+#[test]
+fn a_labeled_caret_leaves_the_backslash_at_the_note_opener() {
+    assert_imports(&[
+        ("^[a]<a href=\"u\">^b</a>", "^\\[a][\\^b](u)"),
+        ("^[a]<a href=\"u\">^b</a> [", "^\\[a][\\^b](u) \\["),
+        ("^[a]<a href=\"u\">^b</a>[", "^\\[a][\\^b](u)\\["),
+        ("^[a]<a href=\"u\">^b</a>[a](u)", "^\\[a][\\^b](u)\\[a](u)"),
+        ("^[a]<a href=\"u\">^<em>b</em></a>", "^\\[a][\\^/b/](u)"),
+        ("^[a]<a href=\"u\">^b]</a>", "^\\[a][\\^b\\]](u)"),
+        ("^[a]<span class=\"c\">^b</span>", "^\\[a][\\^b]{.c}"),
+    ]);
+}
+
+/// CC-8583, CC-8587: the closers that would end the pending note take the backslash, also behind the link.
+#[test]
+fn a_lone_caret_moves_the_backslash_to_the_closers() {
+    assert_imports(&[
+        ("^[a]<a href=\"u\">^</a>]", "^[a\\][^](u)\\]"),
+        ("^[a]<a href=\"u\">^</a>]]", "^[a\\][^](u)\\]\\]"),
+        ("^[a]<a href=\"u\">^</a> [x] ]", "^[a\\][^](u) [x] \\]"),
+        ("^[a]<a href=\"u\">^[b]</a>", "^[a\\][^[b]](u)"),
+        ("^[a] ^[c]<a href=\"u\">^</a>]", "^[a\\] ^[c\\][^](u)]"),
+        (
+            "^[a] ^[c]<a href=\"u\">^</a>]]",
+            "^[a\\] ^[c\\][^](u)\\]\\]",
+        ),
+        (
+            "^[a]<a href=\"u\">^</a>] ^[b]<a href=\"u\">^</a>]",
+            "^[a\\][^](u)\\] ^[b\\][^](u)\\]",
+        ),
+    ]);
+}
+
+/// C2-W-088: a caret right behind an opener that takes a backslash needs its own; no closer takes one.
+#[test]
+fn a_caret_behind_an_escaped_opener_takes_a_backslash() {
+    assert_imports(&[
+        ("^[<a href=\"u\">^</a>", "^[[^](u)"),
+        ("^[<a href=\"u\">^</a> [[^[b]", "^\\[[\\^](u) \\[\\[^\\[b]"),
+        ("^[<a href=\"u\">^</a> [b](u)", "^\\[[\\^](u) \\[b](u)"),
+    ]);
+}

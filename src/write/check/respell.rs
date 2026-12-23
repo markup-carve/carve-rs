@@ -334,24 +334,20 @@ pub(super) fn scan_text_note_closers<'t>(
     {
         return;
     }
-    // With its closers escaped the note stays open, so each `]` at its own depth closes it early.
-    let mut depth = 0usize;
-    let mut closers = Vec::new();
+    let mut scan = NoteScan::default();
     for k in kids {
         if kind(k) == NodeKind::Text {
-            scan_note_text(k, &mut depth, &mut closers);
-        } else if kind(k) == NodeKind::Link && holds_caret_pair(k) && !closers.is_empty() {
-            found.append(&mut closers);
+            scan.text(k, found);
+        } else if kind(k) == NodeKind::Link && holds_caret_pair(k) && scan.keep(found) {
             if !grammar::content_label(k) && bare_authored_caret(w, k) {
                 links.push(k);
             }
-            depth = 0;
-        } else if !is_break(Some(k)) {
+        } else if !scan.kept && !is_break(Some(k)) {
             // Another node between the closer and the link leaves case eight to the rounds.
-            closers.clear();
-            depth = 0;
+            scan = NoteScan::default();
         }
     }
+    scan.flush(found);
 }
 
 /// C2-W-075: a reference written as it was authored keeps its caret as spelled, so only a bare one takes case eight.
@@ -360,24 +356,67 @@ pub(super) fn bare_authored_caret(w: &Writer<'_>, link: V<'_>) -> bool {
         .is_none_or(|raw| raw.starts_with(grammar::NOTE_REF))
 }
 
-/// Walks one text node of `scan_text_note_closers`: `depth` counts the brackets of an open `^[`, and each `]` at
-/// depth one is a closer.
-pub(super) fn scan_note_text<'t>(k: N<'t>, depth: &mut usize, closers: &mut Vec<(N<'t>, usize)>) {
-    let b = text(k).as_bytes();
-    let mut at = 0;
-    while at < b.len() {
-        if *depth == 0 && b.get(at..at + 2) == Some(grammar::INLINE_NOTE.as_bytes()) {
-            *depth = 1;
-            closers.clear();
-            at += 1;
-        } else if *depth > 0 && b.get(at) == Some(&byte::LBRACKET) {
-            *depth += 1;
-        } else if *depth == 1 && b.get(at) == Some(&byte::RBRACKET) {
-            closers.push((k, at));
-        } else if *depth > 1 && b.get(at) == Some(&byte::RBRACKET) {
-            *depth -= 1;
+/// The text notes that `scan_text_note_closers` reads. With its closers escaped a note stays open, so each `]` at its own
+/// depth closes it early, also behind the caret link.
+#[derive(Default)]
+struct NoteScan<'t> {
+    /// The brackets open now, true for that of a `^[`.
+    open: Vec<bool>,
+    closers: Vec<(N<'t>, usize)>,
+    /// The last note has not closed yet, so a `^[` in it is an ordinary bracket (C2-I-089).
+    inside: bool,
+    /// A caret link stands behind the notes, so they stay pending.
+    kept: bool,
+}
+
+impl<'t> NoteScan<'t> {
+    fn text(&mut self, node: N<'t>, found: &mut Vec<(N<'t>, usize)>) {
+        let b = text(node).as_bytes();
+        for (at, &byte) in b.iter().enumerate() {
+            match byte {
+                byte::LBRACKET => {
+                    let note = !self.inside
+                        && at.checked_sub(1).and_then(|k| b.get(k)) == Some(&byte::CARET);
+                    if note && self.kept {
+                        self.flush(found);
+                    }
+                    if note || !self.open.is_empty() {
+                        self.open.push(note);
+                        self.inside |= note;
+                    }
+                }
+                byte::RBRACKET => match self.open.last() {
+                    Some(true) => {
+                        self.closers.push((node, at));
+                        self.inside = false;
+                    }
+                    Some(false) => {
+                        self.open.pop();
+                    }
+                    None => {}
+                },
+                _ => {}
+            }
         }
-        at += 1;
+    }
+
+    /// At the first caret link: moves the early closers before it to `found`. False where no note closed early.
+    fn keep(&mut self, found: &mut Vec<(N<'t>, usize)>) -> bool {
+        if self.kept {
+            return false;
+        }
+        self.kept = !self.closers.is_empty();
+        found.append(&mut self.closers);
+        self.kept
+    }
+
+    /// The closers behind the caret link end the outermost note only where each pending note has one.
+    fn flush(&mut self, found: &mut Vec<(N<'t>, usize)>) {
+        let notes = self.open.iter().filter(|note| **note).count();
+        if self.kept && self.closers.len() >= notes {
+            found.append(&mut self.closers);
+        }
+        *self = Self::default();
     }
 }
 
