@@ -169,13 +169,14 @@ fn labeled<'a>(token: &Tok<'a>, tokens: &[Tok<'a>]) -> Option<Range<usize>> {
     Some(token.v0..token.v1)
 }
 
-/// Whether a line comment may have been read in the alt text of an image that formed. It takes the
-/// rest of its line, so such an image goes on below.
-fn holds_comment_line(text: &str, image: &Tok<'_>) -> bool {
+/// Whether an image that formed may form otherwise in a second read. A line comment in the alt text
+/// takes the rest of its line, so it leaves an image that goes on below; or a note there settles
+/// otherwise.
+fn may_read_otherwise(text: &str, image: &Tok<'_>) -> bool {
     let source = text.get(image.v0..image.v1).unwrap_or("");
     let mut signs = source.match_indices("%%").map(|(at, _)| at);
     let comment = signs.find(|&at| comment_start(text, image.v0 + at));
-    comment.is_some_and(|at| source[at..].contains('\n'))
+    comment.is_some_and(|at| source.contains("^[") || source[at..].contains('\n'))
 }
 
 /// The offsets of the `]` that no backslash escapes.
@@ -252,7 +253,7 @@ impl Openers {
                 K::Leaf {
                     node: Node::Image(_),
                     ..
-                } if holds_comment_line(text, token) => {
+                } if may_read_otherwise(text, token) => {
                     openers.unsettled.get_or_insert(token.v0);
                 }
                 K::Text { val: None, .. } => openers.read_text(text, token, &mut open),
