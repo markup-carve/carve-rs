@@ -119,7 +119,10 @@ fn take_lists(node: &mut ast::owned::Node, out: &mut Vec<ast::owned::Children>) 
         Node::InlineExtension(ext) => ext.slots.as_mut(),
         _ => None,
     };
-    for slot in slots.into_iter().flat_map(|slots| slots.iter_mut()) {
+    for slot in slots
+        .into_iter()
+        .flat_map(ast::owned::ExtensionSlots::iter_mut)
+    {
         out.push(std::mem::take(&mut slot.nodes));
     }
 }
