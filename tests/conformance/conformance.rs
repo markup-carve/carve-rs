@@ -29,8 +29,6 @@ const CLAUSE_HELD: &[(&str, &str)] = &[
     ("CC-1284", "html"),
     ("CC-1286", "html"),
     ("CC-2228", "html"),
-    // C2-I-074: an image behind an unclosed note loses the percent signs of its alt text (carve#8559).
-    ("CC-8661", "html"),
     // C2-B-256: a plus does not end a comment block inside a line block yet (carve#8525).
     ("CC-8662", "html"),
 ];

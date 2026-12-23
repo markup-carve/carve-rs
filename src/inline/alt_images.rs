@@ -3,6 +3,7 @@
 //! Whether an image forms shows only behind its alt text. Each read keeps a `%%` in every open
 //! image not refused so far; the first one kept where no image formed shows which openers to
 //! refuse, since up to there the read is right.
+use crate::hash::AddrSet;
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -41,15 +42,31 @@ enum Stage {
 pub(super) struct AltRead {
     /// The `![` that opened a bracket.
     pub(super) openers: Vec<usize>,
-    /// Each `%%` kept as alt text, in source order.
+    /// Each `%%` kept as alt text, in source order; empty once `AltImages` took it over.
     pub(super) kept: Vec<Kept>,
     /// The alt texts of the images that formed, in the order of their ends.
     pub(super) formed: Vec<Range<usize>>,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Kept {
     pub(super) at: usize,
-    pub(super) in_label: bool,
+    /// Two bytes before the label the `%%` would cut, where no `%%` can stand, or else `at`. A `%%`
+    /// that is a comment in one label may still be alt text outside it.
+    pub(super) place: usize,
+}
+
+impl Kept {
+    pub(super) fn plain(at: usize) -> Self {
+        Self { at, place: at }
+    }
+
+    pub(super) fn in_label(at: usize, label: usize) -> Self {
+        Self {
+            at,
+            place: label.saturating_sub(2),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -64,6 +81,17 @@ pub(super) struct AltImages {
     formed_exactly: HashSet<usize>,
     /// The images that formed in the last read behind the exact ones.
     settled: HashSet<usize>,
+    /// What the passes of this read kept, by place. What an early pass read of the notes rests on it too.
+    kept: Vec<Kept>,
+    /// The passes of this read so far.
+    passes: usize,
+    /// The `%%` that every pass of this read kept, in source order. Unset up to the second pass.
+    always_kept: Vec<usize>,
+    /// The `%%` that are text in every pass of an exact read, whichever images are open there
+    /// (C2-I-074).
+    text: AddrSet<usize>,
+    /// The places of the `%%` that the exact reads showed to be comments.
+    comments: AddrSet<usize>,
 }
 
 impl AltImages {
@@ -84,21 +112,96 @@ impl AltImages {
         }
     }
 
+    /// Whether a `%%` is alt text, where `open` tells that an open image keeps one.
+    pub(super) fn keeps_percent(&self, kept: Kept, open: bool) -> bool {
+        (open || self.text.contains(&kept.at)) && !self.comments.contains(&kept.place)
+    }
+
+    pub(super) fn start_read(&mut self) {
+        self.kept.clear();
+        self.passes = 0;
+        if self.stage == Stage::Exact {
+            self.text.clear();
+        }
+    }
+
+    /// Takes over what a pass kept: each `%%` up to the last one in an image is text from here on.
+    /// Returns whether an earlier pass of the read took one of them as a comment.
+    pub(super) fn settle_kept(&mut self, read: &mut AltRead) -> bool {
+        if self.stage != Stage::Exact {
+            self.kept = std::mem::take(&mut read.kept);
+            return false;
+        }
+        if self.passes == 1 {
+            self.always_kept.clear();
+            self.always_kept.extend(self.kept.iter().map(|kept| kept.at));
+        }
+        let mut misread = false;
+        let mut always = Ascending::new(self.always_kept.iter().copied());
+        for kept in Self::shown(read) {
+            let new = self.text.insert(kept.at);
+            misread |= !always.holds(kept.at) && new && self.passes > 0;
+        }
+        if self.passes > 0 {
+            let mut now = Ascending::new(read.kept.iter().map(|kept| kept.at));
+            self.always_kept.retain(|&at| now.holds(at));
+        }
+        self.passes += 1;
+        self.add_kept(std::mem::take(&mut read.kept));
+        misread
+    }
+
+    /// Most passes keep what the one before kept, so only the others cost a sort.
+    fn add_kept(&mut self, mut now: Vec<Kept>) {
+        if self.kept.is_empty() {
+            self.kept = now;
+            return;
+        }
+        let mut places = Ascending::new(self.kept.iter().map(|kept| kept.place));
+        now.retain(|kept| !places.holds(kept.place));
+        if !now.is_empty() {
+            self.kept.append(&mut now);
+            self.kept.sort_by_key(|kept| kept.place);
+        }
+    }
+
+    /// What `read` kept up to the last `%%` in an image.
+    fn shown(read: &AltRead) -> &[Kept] {
+        if read.kept.is_empty() {
+            return &[];
+        }
+        let mut images = ImageSweep::new(read.formed.iter());
+        let last = read.kept.iter().rposition(|kept| images.covers(kept.place));
+        last.and_then(|last| read.kept.get(..=last)).unwrap_or(&[])
+    }
+
     /// Refuses the openers that form no image in `read`; returns whether `text` is to be read again.
-    pub(super) fn refuse(&mut self, read: &AltRead, text: &str) -> bool {
+    /// What stands behind a note at `unsettled` is not read right yet.
+    pub(super) fn refuse(&mut self, read: &AltRead, text: &str, unsettled: Option<usize>) -> bool {
         if self.stage == Stage::Reveal {
             let closable = closable(read, text, self.shortcuts);
             self.refuse_all(read, |start| closable.contains(&start));
             self.next(Stage::Narrow);
             return true;
         }
-        let Some(right) = self.right_end(read, text) else {
+        let misread = self.misread(read);
+        let Some(right) = right_end(&misread, text) else {
             return false;
         };
+        if let Some(from) = unsettled.filter(|&from| self.stage == Stage::Exact && from < right) {
+            let exact = read.formed.iter().filter(|alt| alt.end < from);
+            self.formed_exactly.extend(exact.map(|alt| alt.start));
+            self.settled = starts(read).collect();
+            self.text.retain(|&at| at < from);
+            self.next(Stage::Settled);
+            return true;
+        }
         self.reads += 1;
         let formed: HashSet<usize> = starts(read).collect();
         match self.stage {
             Stage::Exact => {
+                let places = misread.iter().map(|kept| kept.place);
+                self.comments.extend(places.filter(|&at| at <= right));
                 let exact = read.formed.iter().filter(|alt| alt.end < right);
                 self.formed_exactly.extend(exact.map(|alt| alt.start));
                 self.refuse_all(read, |start| start > right || formed.contains(&start));
@@ -128,6 +231,11 @@ impl AltImages {
     fn next(&mut self, stage: Stage) {
         self.stage = stage;
         self.reads = 0;
+        // The later stages go by the images alone, but for the `%%` in those that are confirmed.
+        self.comments.clear();
+        if !matches!(stage, Stage::Settled | Stage::Confirmed) {
+            self.text.clear();
+        }
     }
 
     /// Refuses the openers of `read` that `spared` does not hold for.
@@ -138,43 +246,79 @@ impl AltImages {
             .extend(openers.filter(|&start| !spared(start) && !exact.contains(&start)));
     }
 
-    /// Up to where `read` is right, or `None` when all of it is: the first `%%` kept where no image
-    /// formed that is a comment with more than text in it, or else the last one kept so.
-    fn right_end(&self, read: &AltRead, text: &str) -> Option<usize> {
-        let mut right = None;
-        let mut line_end = 0;
-        for kept in self.misread(read) {
-            right = Some(kept.at);
-            if kept.in_label {
-                break;
-            }
-            if kept.at < line_end {
-                continue;
-            }
-            match super::scan::comment_text_end(text, kept.at) {
-                Some(end) => line_end = end,
-                None => break,
-            }
+    /// Each `%%` that a pass of the read kept where no image formed, in source order. A refused
+    /// opener may still form one, at another `]` once a `%%` is a comment; that one keeps none.
+    fn misread(&mut self, read: &AltRead) -> Vec<Kept> {
+        let mut misread = std::mem::take(&mut self.kept);
+        if misread.is_empty() {
+            return misread;
         }
-        right
+        misread.reverse();
+        let alts = read.formed.iter();
+        let mut images = ImageSweep::new(alts.filter(|alt| self.keeps(alt.start)));
+        misread.retain(|kept| !images.covers(kept.place));
+        misread.reverse();
+        misread
+    }
+}
+
+/// Up to where a read with these misread `%%` is right, or `None` when all of it is: the first one
+/// that is a comment with more than text in it, or else the last one.
+fn right_end(misread: &[Kept], text: &str) -> Option<usize> {
+    let mut right = None;
+    let mut line_end = 0;
+    for kept in misread {
+        right = Some(kept.place);
+        if kept.place != kept.at {
+            break;
+        }
+        if kept.at < line_end {
+            continue;
+        }
+        match super::scan::comment_text_end(text, kept.at) {
+            Some(end) => line_end = end,
+            None => break,
+        }
+    }
+    right
+}
+
+/// Tells which offsets stand in an ascending list, for offsets asked in ascending order.
+struct Ascending<I: Iterator>(std::iter::Peekable<I>);
+
+impl<I: Iterator<Item = usize>> Ascending<I> {
+    fn new(offsets: I) -> Self {
+        Self(offsets.peekable())
     }
 
-    /// Each `%%` that was kept where no image formed, in source order. A refused opener may still
-    /// form one, at another `]` once a `%%` is a comment; that one keeps none.
-    fn misread<'r>(&self, read: &'r AltRead) -> impl Iterator<Item = &'r Kept> {
-        let alts = read.formed.iter().rev();
-        let mut alts = alts.filter(|alt| self.keeps(alt.start)).peekable();
-        let mut outermost = usize::MAX;
-        let mut misread = Vec::new();
-        for kept in read.kept.iter().rev() {
-            while let Some(alt) = alts.next_if(|alt| alt.end > kept.at) {
-                outermost = outermost.min(alt.start);
-            }
-            if kept.at < outermost {
-                misread.push(kept);
-            }
+    fn holds(&mut self, at: usize) -> bool {
+        while self.0.next_if(|&offset| offset < at).is_some() {}
+        self.0.peek() == Some(&at)
+    }
+}
+
+/// Tells which places stand in one of the images, for places asked from the last to the first.
+struct ImageSweep<I: Iterator> {
+    /// The alt texts, from the last end to the first.
+    alts: std::iter::Peekable<I>,
+    outermost: usize,
+}
+
+impl<'r, I: DoubleEndedIterator<Item = &'r Range<usize>>> ImageSweep<std::iter::Rev<I>> {
+    fn new(alts: I) -> Self {
+        Self {
+            alts: alts.rev().peekable(),
+            outermost: usize::MAX,
         }
-        misread.into_iter().rev()
+    }
+}
+
+impl<'r, I: Iterator<Item = &'r Range<usize>>> ImageSweep<I> {
+    fn covers(&mut self, at: usize) -> bool {
+        while let Some(alt) = self.alts.next_if(|alt| alt.end > at) {
+            self.outermost = self.outermost.min(alt.start);
+        }
+        at >= self.outermost
     }
 }
 
