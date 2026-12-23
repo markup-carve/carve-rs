@@ -8,6 +8,7 @@ use crate::hash::{AddrMap, AddrSet};
 use crate::inline::line_comment_openers;
 use crate::write::grammar::{self, LINE_COMMENT};
 use crate::write::repair::node_ids;
+use crate::write::state::Loss;
 
 /// What the writer knows of the inline source forms of a tree.
 #[derive(Clone, Default)]
@@ -156,17 +157,17 @@ fn drop_losses(w: &mut Writer<'_>, node: V<'_>) {
     let mut ids = Vec::new();
     node_ids(node, &mut ids);
     let dropped: AddrSet<usize> = ids.into_iter().filter(|id| w.sp.lost.remove(id)).collect();
-    let mut left = dropped.len();
-    let mut at = w.sp.losses.len();
+    let is_dropped = |loss: &Loss| loss.node.is_some_and(|node| dropped.contains(&node));
     // The last write of the block gave them, so they stand near the end.
-    while left > 0 && at > 0 {
-        at -= 1;
-        let lost = w.sp.losses.get(at).and_then(|loss| loss.node);
-        if lost.is_some_and(|lost| dropped.contains(&lost)) {
-            w.sp.losses.remove(at);
-            left -= 1;
-        }
-    }
+    let from_end = w.sp.losses.iter().rev().enumerate();
+    let places = from_end.filter(|(_, loss)| is_dropped(loss));
+    let Some((at, _)) = places.take(dropped.len()).last() else {
+        return;
+    };
+    let kept = w.sp.losses.len() - at - 1;
+    let end = w.sp.losses.split_off(kept);
+    let end = end.into_iter().filter(|loss| !is_dropped(loss));
+    w.sp.losses.extend(end);
 }
 
 /// Gives the list that starts the output of `node` the place of the node, or the place behind its opener. Any opener
