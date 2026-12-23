@@ -8,7 +8,13 @@ const TERM: &[&str] = &["carve.glossary", "carve.term"];
 const INDEX: &[&str] = &["carve.index", "carve.indexTerm"];
 
 fn ok(name: &str, source: &str, extensions: &[&str]) -> Value {
-    let request = json!({"call": name, "source": source, "options": {"extensions": extensions}});
+    let renderers: serde_json::Map<String, Value> = extensions
+        .iter()
+        .filter(|name| **name != "carve.tab") // written by the renderer of `carve.tabs`
+        .map(|name| ((*name).to_string(), json!("standard")))
+        .collect();
+    let options = json!({"extensions": extensions, "renderers": renderers});
+    let request = json!({"call": name, "source": source, "options": options});
     let answer: Value = serde_json::from_str(&call(&request.to_string())).unwrap();
     assert!(answer.get("ok").is_some(), "{source}: {answer}");
     answer["ok"].clone()
@@ -45,10 +51,7 @@ fn the_fallback_of_a_view_holds_the_core_form_and_the_slot_the_extension() {
         TERM,
     );
     assert_eq!(in_fallbacks(&view, false), 0, "{view}");
-    let node = view
-        .pointer("/children/1/children/0")
-        .or_else(|| view.pointer("/document/children/1/children/0"))
-        .unwrap();
+    let node = view.pointer("/tree/children/1/children/0").unwrap();
     assert_eq!(node["slots"]["text"][1]["name"], "carve.term");
     let span = &node["fallback"][1];
     assert_eq!(span["type"], "span");

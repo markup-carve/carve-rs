@@ -235,3 +235,28 @@ impl crate::api::extension::ArenaRenderer for Body {
         Ok(cx.blocks(body))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::SLOT_FIELDS;
+    use crate::api::render_view::slot_rows;
+
+    #[test]
+    fn c2_a_024_the_walked_fields_keep_the_slot_order_of_every_node_type() {
+        let mut rows = 0;
+        for (ty, slots) in slot_rows()["nodes"].as_object().into_iter().flatten() {
+            let mut last = 0;
+            for path in slots.as_array().into_iter().flatten() {
+                let field = path.as_str().unwrap_or_default().split('.').next();
+                if field == Some("fallback") {
+                    continue;
+                }
+                let at = SLOT_FIELDS.iter().position(|f| Some(*f) == field);
+                assert!(at.is_some_and(|at| at >= last), "{ty}: {path}");
+                last = at.unwrap_or(last);
+                rows += 1;
+            }
+        }
+        assert!(rows > 100);
+    }
+}
