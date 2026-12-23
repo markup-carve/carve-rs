@@ -4,14 +4,14 @@
 use super::super::inline::{
     AT_PAIRED_END, IN_BRACKET, IN_EMPHASIS, IN_NOTE, IN_STRONG, key_is_content,
 };
-use super::super::node::{N, children, has, id, is_break, text, written_inlines};
+use super::super::node::{N, children, has, id, text, written_inlines};
 use super::super::state::{Attempt, Writer};
 use super::{
     CONTENT_OPENER_STEP, Check, RESPELL_STEPS, RepairProcedure, closing_mark, escape_at,
-    escape_mark, holds_caret_pair, is_escaped, refs, respell_step, sign_runs, stage_b_table,
+    escape_mark, is_escaped, refs, respell_step, sign_runs, stage_b_table,
 };
 use crate::ast::NodeKind;
-use crate::view::{Arr, V};
+use crate::view::V;
 use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 
@@ -301,123 +301,6 @@ pub(super) fn scan_lone_brackets<'t>(
     }
     lone.extend(open);
     lone
-}
-
-pub fn seed_text_note_closers<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> usize {
-    let mut found = Vec::new();
-    let mut links = Vec::new();
-    let mut pending: Vec<N<'t>> = group.iter().collect();
-    while let Some(node) = pending.pop() {
-        super::super::node::for_each_slot(node, false, &mut |kids, _, _| {
-            scan_text_note_closers(w, kids, &mut found, &mut links);
-            pending.extend(kids.iter());
-        });
-    }
-    let count = found.len();
-    for (n, at) in found {
-        w.add_escape(n, at);
-    }
-    w.case_eight_links.extend(links.into_iter().map(id));
-    count
-}
-
-/// Whether a link below `doc` has text that starts with a caret.
-pub(super) fn scan_text_note_closers<'t>(
-    w: &Writer<'_>,
-    kids: Arr<'t>,
-    found: &mut Vec<(N<'t>, usize)>,
-    links: &mut Vec<N<'t>>,
-) {
-    if !kids
-        .iter()
-        .any(|k| kind(k) == NodeKind::Link && holds_caret_pair(k))
-    {
-        return;
-    }
-    let mut scan = NoteScan::default();
-    for k in kids {
-        if kind(k) == NodeKind::Text {
-            scan.text(k, found);
-        } else if kind(k) == NodeKind::Link && holds_caret_pair(k) && scan.keep(found) {
-            if !grammar::content_label(k) && bare_authored_caret(w, k) {
-                links.push(k);
-            }
-        } else if !scan.kept && !is_break(Some(k)) {
-            // Another node between the closer and the link leaves case eight to the rounds.
-            scan = NoteScan::default();
-        }
-    }
-    scan.flush(found);
-}
-
-/// C2-W-075: a reference written as it was authored keeps its caret as spelled, so only a bare one takes case eight.
-pub(super) fn bare_authored_caret(w: &Writer<'_>, link: V<'_>) -> bool {
-    w.recorded_raw(link)
-        .is_none_or(|raw| raw.starts_with(grammar::NOTE_REF))
-}
-
-/// The text notes that `scan_text_note_closers` reads. With its closers escaped a note stays open, so each `]` at its own
-/// depth closes it early, also behind the caret link.
-#[derive(Default)]
-struct NoteScan<'t> {
-    /// The brackets open now, true for that of a `^[`.
-    open: Vec<bool>,
-    closers: Vec<(N<'t>, usize)>,
-    /// The last note has not closed yet, so a `^[` in it is an ordinary bracket (C2-I-089).
-    inside: bool,
-    /// A caret link stands behind the notes, so they stay pending.
-    kept: bool,
-}
-
-impl<'t> NoteScan<'t> {
-    fn text(&mut self, node: N<'t>, found: &mut Vec<(N<'t>, usize)>) {
-        let b = text(node).as_bytes();
-        for (at, &byte) in b.iter().enumerate() {
-            match byte {
-                byte::LBRACKET => {
-                    let note = !self.inside
-                        && at.checked_sub(1).and_then(|k| b.get(k)) == Some(&byte::CARET);
-                    if note && self.kept {
-                        self.flush(found);
-                    }
-                    if note || !self.open.is_empty() {
-                        self.open.push(note);
-                        self.inside |= note;
-                    }
-                }
-                byte::RBRACKET => match self.open.last() {
-                    Some(true) => {
-                        self.closers.push((node, at));
-                        self.inside = false;
-                    }
-                    Some(false) => {
-                        self.open.pop();
-                    }
-                    None => {}
-                },
-                _ => {}
-            }
-        }
-    }
-
-    /// At the first caret link: moves the early closers before it to `found`. False where no note closed early.
-    fn keep(&mut self, found: &mut Vec<(N<'t>, usize)>) -> bool {
-        if self.kept {
-            return false;
-        }
-        self.kept = !self.closers.is_empty();
-        found.append(&mut self.closers);
-        self.kept
-    }
-
-    /// The closers behind the caret link end the outermost note only where each pending note has one.
-    fn flush(&mut self, found: &mut Vec<(N<'t>, usize)>) {
-        let notes = self.open.iter().filter(|note| **note).count();
-        if self.kept && self.closers.len() >= notes {
-            found.append(&mut self.closers);
-        }
-        *self = Self::default();
-    }
 }
 
 /// The first write of a group of one paragraph places the backslashes the rounds would reach there, where no other

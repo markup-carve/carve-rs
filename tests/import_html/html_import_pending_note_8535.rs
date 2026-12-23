@@ -36,6 +36,7 @@ fn a_lone_caret_moves_the_backslash_to_the_closers() {
         ("^[a]<a href=\"u\">^</a>]]", "^[a\\][^](u)\\]\\]"),
         ("^[a]<a href=\"u\">^</a> [x] ]", "^[a\\][^](u) [x] \\]"),
         ("^[a]<a href=\"u\">^[b]</a>", "^[a\\][^[b]](u)"),
+        ("^[a]<a href=\"u\">^</a><em>[</em>]", "^[a\\][^](u)/[/]"),
         ("^[a] ^[c]<a href=\"u\">^</a>]", "^[a\\] ^[c\\][^](u)]"),
         (
             "^[a] ^[c]<a href=\"u\">^</a>]]",
@@ -56,4 +57,21 @@ fn a_caret_behind_an_escaped_opener_takes_a_backslash() {
         ("^[<a href=\"u\">^</a> [[^[b]", "^\\[[\\^](u) \\[\\[^\\[b]"),
         ("^[<a href=\"u\">^</a> [b](u)", "^\\[[\\^](u) \\[b](u)"),
     ]);
+}
+
+/// C2-I-087: the label behind `[^` is empty, or a `]` in the written content ends it before the closer of the link.
+#[test]
+fn an_authored_pair_that_the_pending_note_lets_form_is_kept() {
+    for source in [
+        "^[a\\][^[/x]/](u)\n",
+        "^[a\\][^![](x)](u)\n",
+        "^[a\\][^*b*{title=]}](u)\n",
+        "^[a\\][^\n](u)\n",
+        "^[a\\][^`]`](u)\n",
+    ] {
+        let formatted = Carve::new()
+            .format(source, &FormatOptions::default())
+            .unwrap();
+        assert_eq!(formatted, source);
+    }
 }

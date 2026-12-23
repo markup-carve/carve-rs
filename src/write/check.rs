@@ -27,6 +27,7 @@ mod match_chars;
 mod match_nodes;
 mod opened_line;
 mod opener_shape;
+mod pending_note;
 mod probe;
 mod probe_chain;
 mod respell;
@@ -64,11 +65,11 @@ use match_chars::{
 use match_nodes::{holds_spelling, match_node, match_text, reads_on, step_over};
 pub use opened_line::place_opened_line_escapes;
 use opener_shape::has_opener_shape;
+pub use pending_note::seed_text_note_closers;
 use probe::{Site, Takes, probe_escapes};
 pub use probe_chain::count_open_above;
 use probe_chain::{Bracket, ProbeChains, ProbeKinds, advance_probe_chain, oust, probe_round};
 pub(super) use respell::lone_brackets;
-pub use respell::seed_text_note_closers;
 use respell::{
     content_flags, escape_content_opener, escape_key_caret, escape_lone_bracket, escape_text_note,
     has_lone_bracket, respell, scan_lone_brackets, texts_below, written_texts_below,

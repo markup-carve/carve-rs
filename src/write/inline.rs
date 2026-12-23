@@ -1544,7 +1544,7 @@ fn append_inline_attributes<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out
     }
 }
 
-fn inline_attributes(node: N<'_>, flags: u32) -> String {
+pub(super) fn inline_attributes(node: N<'_>, flags: u32) -> String {
     brace_block(
         node,
         &BlockParts {
@@ -1680,10 +1680,10 @@ fn loses_last_cr(nodes: &[N<'_>], at: usize, flags: u32) -> bool {
 fn line_end_space(w: &mut Writer<'_>, nodes: &[N<'_>], at: usize, flags: u32) -> Option<String> {
     let &node = nodes.get(at)?;
     let ends_content = |at: usize| {
-        w.last_space.is_some()
+        w.sources.last_space.is_some()
             && nodes
                 .get(at)
-                .is_some_and(|space| w.last_space == Some(id(*space)))
+                .is_some_and(|space| w.sources.last_space == Some(id(*space)))
     };
     let ends_line = |at: usize| super::node::is(nodes.get(at).copied(), NodeKind::SoftBreak);
     match kind(node) {
@@ -2207,9 +2207,9 @@ pub fn write_content<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32) -> Str
         }
     };
     if let Some(space) = space {
-        w.last_space = Some(id(space));
+        w.sources.last_space = Some(id(space));
         let out = write_inlines(w, nodes, flags);
-        w.last_space = None;
+        w.sources.last_space = None;
         return out;
     }
     let out = write_inlines(w, nodes, flags);

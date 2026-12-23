@@ -19,6 +19,8 @@ pub struct Sources {
     pub settling: bool,
     /// C2-B-144: whether the content of a line block is written, where `%%` is text.
     pub in_line_block: bool,
+    /// C2-W-022: the no-break space that ends the content being written, which is written as U+00A0.
+    pub(super) last_space: Option<usize>,
     /// Where the next inline list starts.
     pub(super) list_start: Place,
     /// Where the last inline list ended.

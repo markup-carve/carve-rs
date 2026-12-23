@@ -1,11 +1,12 @@
 //! Caret links, dropped trials, bracket and backtick runs, and escape chains.
 
-use super::super::node::{N, children, id, s, text};
+use super::super::node::{N, children, id, text};
 use super::super::state::Writer;
+use super::pending_note::forms_in_pending_note;
 use super::{Built, Check, escape_at};
 use crate::ast::NodeKind;
 use crate::hash::AddrSet;
-use crate::view::{Arr, V};
+use crate::view::V;
 use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 use std::collections::HashSet;
@@ -92,40 +93,6 @@ pub(super) fn holds_caret_pair(node: V<'_>) -> bool {
                 && forms_in_pending_note(kids)
         });
     leading || (kind(node) != NodeKind::InlineFootnote && kids.iter().any(holds_caret_pair))
-}
-
-/// C2-I-087, C2-I-089: the label behind `[^` runs to the next `]`, so in a pending note the pair of `kids` forms only
-/// where that label is empty or where the content spells a `]` before its own closer.
-fn forms_in_pending_note(kids: Arr<'_>) -> bool {
-    let lone = kids.len() == 1
-        && kids.first().is_some_and(|f| {
-            text(f)
-                .strip_prefix(ch::CARET)
-                .is_some_and(|label| label.trim_matches([' ', '\t', '\n']).is_empty())
-        });
-    lone || spells_closer(kids)
-}
-
-/// Whether the written content holds a bare `]`. A text `]` without its `[` takes a backslash and does not count.
-fn spells_closer(nodes: Arr<'_>) -> bool {
-    let mut depth = 0usize;
-    nodes.iter().any(|node| {
-        if kind(node) != NodeKind::Text {
-            return node_spells_closer(node);
-        }
-        text(node).bytes().any(|b| {
-            depth += usize::from(b == byte::LBRACKET);
-            b == byte::RBRACKET && depth > 0
-        })
-    })
-}
-
-fn node_spells_closer(node: N<'_>) -> bool {
-    super::closing_mark(kind(node)) == Some(byte::RBRACKET)
-        || kind(node) == NodeKind::FootnoteRef
-        || text(node).contains(ch::RBRACKET)
-        || s(node, "href").is_some_and(|href| href.contains(ch::RBRACKET))
-        || spells_closer(children(node))
 }
 
 /// C2-W-125 case eight: the trials of a round that escaped an early note closer read the note it undoes.

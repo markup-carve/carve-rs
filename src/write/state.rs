@@ -231,8 +231,6 @@ pub struct Writer<'t> {
     /// C2-W-125 case eight: the links whose caret stays bare, as the early closers of a text note before them took
     /// the backslash.
     pub case_eight_links: AddrSet<usize>,
-    /// C2-W-022: the no-break space that ends the content being written, which is written as U+00A0.
-    pub last_space: Option<usize>,
     pub node_ids: AddrMap<usize, usize>,
     pub stand_ins: AddrMap<usize, HashMap<String, N<'t>>>,
     /// C2-A-175: which lost wrapper supplied each piece of text, including ruby parentheses.
@@ -407,7 +405,6 @@ impl<'t> Writer<'t> {
             caret_links: None,
             unmarked: false,
             case_eight_links: AddrSet::default(),
-            last_space: None,
             node_ids: AddrMap::default(),
             stand_ins: AddrMap::default(),
             lost_content: AddrMap::default(),
