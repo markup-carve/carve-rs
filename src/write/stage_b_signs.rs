@@ -2,7 +2,7 @@
 
 use super::super::node::{N, dash_width, for_each_slot, kind, text};
 use super::super::smart::source;
-use super::super::state::Writer;
+use super::super::state::{Loss, Writer};
 use super::super::{GroupReads, Round, SavedGroup, blocks, compare_group, reset_lines};
 use super::{fits_budget, losses::report_losses, narrow_losses, rescues::add_requested};
 use crate::ast::{Node, NodeKind};
@@ -24,7 +24,7 @@ pub(super) fn head_repairs<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> Vec<(N<'t>
             for (at, child) in slot.iter().enumerate() {
                 if kind(child) != NodeKind::Text {
                     pending.push(child);
-                } else if joined_head(w, text(child), slot.iter().skip(at + 1)).is_some() {
+                } else if joined_head(w, text(child), slot.from(at + 1).iter()).is_some() {
                     repairs.push((child, text(child).len() - 1));
                 }
             }
@@ -40,8 +40,8 @@ pub(in crate::write) fn joined_head<'t>(
     mut nodes: impl Iterator<Item = N<'t>>,
 ) -> Option<usize> {
     let head = run_head(value);
-    let first = nodes.next()?;
-    if head.is_empty() || kind(first) != NodeKind::SmartPunctuation {
+    let first = nodes.next().filter(|_| !head.is_empty())?;
+    if kind(first) != NodeKind::SmartPunctuation {
         return None;
     }
     let mut spelled = format!("{head}{}", source(first));
@@ -98,22 +98,37 @@ pub(in crate::write) fn spell_joined_signs<'t>(
     for (node, at) in heads {
         w.add_escape(node, at);
     }
-    if escaped_form(w, (doc, group, first), reported, reads)
-        && w.sp.losses.len() - reported <= before.len()
-    {
-        return;
+    if let Some(reads_back) = escaped_form(w, (doc, group, first), reported, reads) {
+        if !reads_back {
+            keep_field_losses(w, &before, reported);
+        }
+        if w.sp.losses.len() - reported <= before.len() {
+            return;
+        }
     }
     saved.restore(w, reported, group);
     w.sp.losses.extend(before);
 }
 
-/// Writes the group and reports its losses; false where the budget is spent.
+/// A comparison that stops at another loss does not see every field, so a field reported before stays reported. The
+/// value of a text is left out: the lost sign itself can be what moved it.
+fn keep_field_losses(w: &mut Writer<'_>, before: &[Loss], reported: usize) {
+    let kept = before.iter().filter(|loss| {
+        loss.code == "field-unspellable"
+            && loss.step.as_deref() != Some("/value")
+            && loss.node.is_some_and(|node| w.sp.lost.insert(node))
+    });
+    let kept: Vec<_> = kept.cloned().collect();
+    w.sp.losses.splice(reported..reported, kept);
+}
+
+/// Writes the group and reports its losses. Returns whether it reads back, or `None` where the budget is spent.
 fn escaped_form<'t>(
     w: &mut Writer<'t>,
     (doc, group, first): (N<'t>, Arr<'t>, bool),
     reported: usize,
     reads: GroupReads<'_>,
-) -> bool {
+) -> Option<bool> {
     let mut round = Round {
         chunks: reads.kept,
         reads: reads.reads,
@@ -128,7 +143,7 @@ fn escaped_form<'t>(
         reset_lines(w);
         blocks::write_blocks(w, group, "", 0, false);
         if !fits_budget(w, first) {
-            return false;
+            return None;
         }
         let check = compare_group(w, doc, group, first, &mut round);
         if round.equal {
@@ -140,7 +155,7 @@ fn escaped_form<'t>(
             break;
         }
     }
-    true
+    Some(round.equal)
 }
 
 fn roll_back_losses(w: &mut Writer<'_>, reported: usize) {

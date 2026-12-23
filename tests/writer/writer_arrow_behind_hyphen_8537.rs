@@ -103,3 +103,38 @@ fn an_authored_spelling_that_reads_back_stays() {
         assert_eq!(format(source), lossless(source));
     }
 }
+
+#[test]
+fn a_field_lost_beside_the_sign_stays_reported() {
+    let json = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[
+        {"type":"text","value":"-"},
+        {"type":"smart_punctuation","kind":"long_rightwards_arrow","glyph":"⟶","source":"--->"},
+        {"type":"text","value":"x","metadata":{"title":[{"type":"text","value":"t"}]}},
+        {"type":"soft_break"}]}]}"#;
+    let tree = api::decode_tree(json, &TreeReadOptions::default()).unwrap();
+    let result = Carve::new()
+        .write_with_diagnostics(&tree, &WriteOptions::default())
+        .unwrap();
+    assert!(result.source.starts_with("\\---->x\n"));
+    assert_eq!(
+        paths(&result.diagnostics),
+        [
+            "field-unspellable /children/0/children/2",
+            "structure-unspellable /children/0/children/3",
+        ]
+    );
+}
+
+/// The signs of one paragraph are found in one pass over its children.
+#[test]
+fn a_long_paragraph_with_a_loss_stays_linear() {
+    let time = |n: usize| {
+        let source = format!("{}x\r", "a... ".repeat(n));
+        let start = std::time::Instant::now();
+        write(&source);
+        start.elapsed()
+    };
+    let least = |n: usize| (0..3).map(|_| time(n)).min().unwrap();
+    let (small, large) = (least(1000), least(4000));
+    assert!(large < small * 9, "{small:?} {large:?}");
+}
