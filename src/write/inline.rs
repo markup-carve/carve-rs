@@ -837,7 +837,7 @@ fn label_char(
 
 mod backslash;
 mod edges;
-pub(super) use edges::{inline_source, invisible_text, text_suffix};
+pub(super) use edges::{invisible_text, text_suffix};
 mod image;
 use backslash::TrailingBackslash;
 

@@ -1005,16 +1005,11 @@ fn written_caption(node: V<'_>) -> Option<V<'_>> {
     caption(node).or_else(|| claimed_fence(node).and_then(caption))
 }
 
-/// C2-X-023: the source form of a block extension, where it reads back.
-pub(super) fn block_source(w: &mut Writer<'_>, node: V<'_>) -> Option<String> {
-    let spelling = extension_spelling(w, node)?;
-    (super::extension::canonical_body(node, &w.scope())
-        && source_form_reads_back(w, node, &spelling))
-    .then_some(spelling)
-}
-
 fn extension_source(w: &mut Writer<'_>, node: V<'_>, prefix: &str) -> bool {
-    if let Some(spelling) = block_source(w, node) {
+    if let Some(spelling) = extension_spelling(w, node)
+        && super::extension::canonical_body(node, &w.scope())
+        && source_form_reads_back(w, node, &spelling)
+    {
         if !is_leaf_source(node) {
             attribute_line(w, node, prefix, &BlockParts::default());
         }

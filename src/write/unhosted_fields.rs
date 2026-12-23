@@ -2,11 +2,9 @@
 //! out of the tree before the write and reported at their own paths after it.
 
 use super::blocks::claimed_fence;
-use super::entry::source_forms;
 use super::located::{in_document_order, loss_entry};
-use super::node::{caption, for_each_slot, id, kind, list, pointer, s, span, ty};
+use super::node::{caption, for_each_slot, id, kind, list, s, span, ty};
 use super::typed::for_each_owned_node_mut;
-use super::{Pool, Settings};
 use crate::api::{ByteRange, Entry};
 use crate::ast::NodeKind;
 use crate::ast::owned::{Document, Node};
@@ -106,14 +104,8 @@ impl Unhosted {
         }
     }
 
-    /// The losses of the write of the tree `stripped`, with one for each field of a node that it wrote.
-    pub(crate) fn with_losses<'t>(
-        &self,
-        doc: V<'_>,
-        (stripped, pool): (V<'t>, &'t Pool),
-        settings: &Settings,
-        mut entries: Vec<Entry>,
-    ) -> Vec<Entry> {
+    /// The losses of the write of the stripped tree, with one for each field of a node that it wrote.
+    pub(crate) fn with_losses(&self, doc: V<'_>, mut entries: Vec<Entry>) -> Vec<Entry> {
         let paths = |code: &str| -> HashSet<String> {
             entries
                 .iter()
@@ -124,25 +116,8 @@ impl Unhosted {
         let structures = paths("structure-unspellable");
         let fields = paths("field-unspellable");
         let mut losses = Vec::new();
-        let mut is_source = None;
-        // The last extension that was looked at, and whether the write gives its source form.
-        let mut last = (String::new(), false);
-        let mut keeps_source = |path: &str| {
-            if last.0 != path {
-                let is_source =
-                    is_source.get_or_insert_with(|| source_forms(stripped, pool, settings));
-                last = (
-                    path.to_string(),
-                    pointer(stripped, path).is_some_and(is_source),
-                );
-            }
-            last.1
-        };
         walk((doc, None), &mut String::new(), &mut |node, path, step| {
-            if !step.claimed_caption
-                && (!step.is_written(&structures, &fields)
-                    || (is_extension(step.parent) && keeps_source(&step.parent_path)))
-            {
+            if !step.claimed_caption && !step.is_written(&structures, &fields) {
                 return false;
             }
             if self.texts.contains(path) {

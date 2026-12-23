@@ -41,7 +41,7 @@ pub(super) fn empty_wrapper(node: V<'_>) -> bool {
 
 /// C2-X-023: flanking may ask about an extension before it is written.
 /// Charge its readback once, and leave loss reporting to the actual write.
-pub(in crate::write) fn inline_source(w: &mut Writer<'_>, node: V<'_>) -> Option<String> {
+pub(super) fn inline_source(w: &mut Writer<'_>, node: V<'_>) -> Option<String> {
     let source = node
         .get("source")
         .filter(|src| s(*src, "form") == Some("inline"))?;

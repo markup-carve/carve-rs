@@ -54,15 +54,7 @@ pub(crate) fn write_value_with(
         let mut facts = JsonFacts::of(&normalized);
         facts.unhosted_fields = false;
         let (source, entries) = write_value_with(&normalized, settings, facts);
-        return (
-            source,
-            unhosted.with_losses(
-                V::Json(doc),
-                (V::Json(&normalized), &pool),
-                settings,
-                entries,
-            ),
-        );
+        return (source, unhosted.with_losses(V::Json(doc), entries));
     }
     let mut losses = Vec::new();
     let mut kept = std::collections::HashMap::new();
@@ -418,21 +410,6 @@ fn configure_writer(
         }
         _ => read_abbreviations(doc),
     };
-}
-
-/// C2-X-023: tells for a node of `doc` whether a write of `doc` gives the source form of the extension, which holds
-/// nothing of its fallback. A loss of the node does not tell: the form can read back alone and not in its place.
-pub(super) fn source_forms<'t>(
-    doc: V<'t>,
-    pool: &'t Pool,
-    settings: &Settings,
-) -> impl FnMut(V<'t>) -> bool {
-    let mut w = Writer::new(pool, settings.align_tables);
-    configure_writer(&mut w, doc, doc, settings, None);
-    move |node| match kind(node) {
-        NodeKind::InlineExtension => super::inline::inline_source(&mut w, node).is_some(),
-        _ => super::blocks::block_source(&mut w, node).is_some(),
-    }
 }
 
 /// One write of `supplied`, from its copy in `flat` where there is one. With `tree_refs` the rounds write each

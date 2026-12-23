@@ -268,38 +268,24 @@ fn a_bundle_checks_the_claims_of_each_matcher_it_registers() {
 /// The fallback of a lost extension takes nothing of it, and a fallback that is not written has no loss.
 #[test]
 fn a_lost_extension_reports_only_itself() {
-    let wiki = |fallback: Value, attrs: Option<Value>| {
-        let mut node = json!({"type": "inline_extension", "name": "carve.wiki", "version": "1",
+    let wiki = |fallback: Value| {
+        json!({"type": "inline_extension", "name": "carve.wiki", "version": "1",
             "props": {"target": "a"}, "children": [], "fallback": fallback,
-            "source": {"form": "inline", "name": "wiki", "body": "a"}});
-        if let Some(attrs) = attrs {
-            node["attrs"] = attrs;
-        }
-        node
+            "source": {"form": "inline", "name": "wiki", "body": "a"},
+            "attrs": {"classes": ["k"]}})
     };
-    let k = || Some(json!({"classes": ["k"]}));
     let text = |value: &str| json!({"type": "text", "value": value});
-    let mut german = text("different");
-    german["lang"] = json!("de");
-    let matcher = &["carve.wiki"][..];
-    for (children, extensions, source, at) in [
-        (json!([wiki(json!([text("b")]), k())]), matcher, "b\n", 0),
+    for (children, source, at) in [
+        (json!([wiki(json!([text("b")]))]), "b\n", 0),
         (
-            json!([{"type": "code", "value": "c"}, wiki(json!([]), k())]),
-            matcher,
+            json!([{"type": "code", "value": "c"}, wiki(json!([]))]),
             "`c`\n",
-            1,
-        ),
-        (
-            json!([text("A"), wiki(json!([german]), None), text("B")]),
-            &[][..],
-            "A:wiki[a]B\n",
             1,
         ),
     ] {
         let lost = format!("structure-unspellable /children/0/children/{at}");
         assert_eq!(
-            write(&children, extensions),
+            write(&children, &["carve.wiki"]),
             (source.to_string(), vec![lost])
         );
     }
