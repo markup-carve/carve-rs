@@ -1,7 +1,7 @@
 //! C2-I-077 for lint: whether a line comment starts inside a label that its text would close. The
 //! reader answers it: the content is read again with the comment as text (the ruling on carve#8399).
 
-use super::scan::{Bufs, Depth};
+use super::scan::{Bufs, OpenStack};
 use super::token::{K, Kind, Sort, Tok};
 use super::content::Content;
 use super::{ContentKind, Join, Piece, with_scanned_tokens};
@@ -36,12 +36,12 @@ impl LabelContent {
             .iter()
             .map(|line| source.get(line.clone()).unwrap_or(""))
             .collect();
-        scan(&raw.join("\n"), kind, Bufs::with_depths(), |tokens, content, depths| Self {
+        scan(&raw.join("\n"), kind, Bufs::with_stacks(), |tokens, content, stacks| Self {
             budget: READS * content.text.len(),
             text: content.text.clone(),
             kind,
             starts: starts(lines, content),
-            openers: Openers::of(tokens, &content.text, depths),
+            openers: Openers::of(tokens, &content.text, stacks),
         })
     }
 
@@ -60,29 +60,26 @@ impl LabelContent {
         } else {
             self.openers.window(start, end, self.text.len())
         };
-        if self.may_reach_cap(&window, start..end) {
+        let capped = self.openers.may_reach_cap(&window);
+        if capped {
             window.start = 0;
         }
-        let mut open = String::new();
+        let mut open = "";
+        let near = line.min(start.saturating_sub(NEAR));
         if let Some(rest) = self.budget.checked_sub(window.len()) {
             self.budget = rest;
-        } else {
-            window = self.openers.near(line.min(start.saturating_sub(NEAR)), end, &window);
-            if self.may_reach_cap(&window, start..end) {
-                open = self.openers.stand_ins(window.start, &self.text);
+        } else if capped {
+            // A comment ends its line, so one of these reads starts at a line and covers one comment.
+            window = self.openers.near(near, end, &window);
+            window.start = 0;
+            if let Some(stack) = self.openers.stack(near) {
+                window.start = stack.at;
+                open = &stack.openers;
             }
+        } else {
+            window = self.openers.near(near, end, &window);
         }
-        self.label_holds_comment(&open, &window, &(start..end))
-    }
-
-    /// C2-I-118: whether the entries open in front of `window`, those that open in it and the marks
-    /// of the comment may reach the cap.
-    fn may_reach_cap(&self, window: &Range<usize>, comment: Range<usize>) -> bool {
-        let open = self.openers.depth(window.start);
-        let opens = |byte: &&u8| **byte == b'[' || BRACED_MARKS.as_bytes().contains(byte);
-        let text = self.text.get(comment).unwrap_or("");
-        let marks = text.as_bytes().iter().filter(opens).count();
-        open > 0 && open + self.openers.changes(window) + marks >= INLINE_DEPTH
+        self.label_holds_comment(open, &window, &(start..end))
     }
 
     /// Reads `window` behind `open`, with the comment as text.
@@ -126,7 +123,7 @@ fn scan<R>(
     text: &str,
     kind: ContentKind,
     bufs: Bufs,
-    inspect: impl FnOnce(&[Tok<'_>], &Content<'_, '_>, Vec<Depth>) -> R,
+    inspect: impl FnOnce(&[Tok<'_>], &Content<'_, '_>, Vec<OpenStack>) -> R,
 ) -> R {
     let mut at = 0;
     let pieces: Vec<_> = text
@@ -143,7 +140,7 @@ fn scan<R>(
         .collect();
     let source = Source::original_text(text);
     with_scanned_tokens(&source, &pieces, kind, bufs, |scanned, content, _, scratch| {
-        inspect(&scanned.toks, content, scratch.scan.depths.take().unwrap_or_default())
+        inspect(&scanned.toks, content, scratch.scan.stacks.take().unwrap_or_default())
     })
 }
 
@@ -200,18 +197,26 @@ struct Openers {
     notes: Vec<Range<usize>>,
     /// Each `![` that is no image, and the last end of a bracket of that kind up to it.
     images: Vec<Range<usize>>,
-    depths: Vec<Depth>,
+    stacks: Vec<OpenStack>,
+    /// The places that may open an entry, also those in a comment, which a second read may show.
+    marks: Vec<usize>,
 }
 
 impl Openers {
-    fn of(tokens: &[Tok<'_>], text: &str, depths: Vec<Depth>) -> Self {
+    fn of(tokens: &[Tok<'_>], text: &str, stacks: Vec<OpenStack>) -> Self {
         let mut openers = Self {
             settled: vec![0],
             spaces: vec![0],
             text_note: None,
             notes: Vec::new(),
             images: Vec::new(),
-            depths,
+            stacks,
+            marks: text
+                .bytes()
+                .enumerate()
+                .filter(|(_, byte)| *byte == b'[' || BRACED_MARKS.as_bytes().contains(byte))
+                .map(|(at, _)| at)
+                .collect(),
         };
         // The open brackets, each with its place in `images`.
         let mut open: Vec<Option<usize>> = Vec::new();
@@ -242,37 +247,17 @@ impl Openers {
         openers
     }
 
-    /// How many entries stand open in front of `at`.
-    fn depth(&self, at: usize) -> usize {
-        let last = self.changes_until(at).checked_sub(1);
-        last.and_then(|last| self.depths.get(last)).map_or(0, |depth| depth.open)
+    /// The last logged stack that is not behind `at`.
+    fn stack(&self, at: usize) -> Option<&OpenStack> {
+        let next = self.stacks.partition_point(|stack| stack.at <= at);
+        next.checked_sub(1).and_then(|last| self.stacks.get(last))
     }
 
-    /// How often an entry opened or closed in `window`.
-    fn changes(&self, window: &Range<usize>) -> usize {
-        self.changes_until(window.end) - self.changes_until(window.start)
-    }
-
-    fn changes_until(&self, at: usize) -> usize {
-        self.depths.partition_point(|depth| depth.at < at)
-    }
-
-    /// The openers that stand open in front of `at`, for a read that starts there. A star stands in
-    /// for each one that opened too far back to look for.
-    fn stand_ins(&self, at: usize, text: &str) -> String {
-        let mut missing = self.depth(at);
-        let mut openers = Vec::new();
-        let changes = self.depths.get(..self.changes_until(at)).unwrap_or(&[]);
-        for change in changes.iter().rev().take(4 * INLINE_DEPTH) {
-            if let Some((start, end)) = change.opener
-                && change.open == missing
-            {
-                openers.push(text.get(start..end).unwrap_or("*"));
-                missing -= 1;
-            }
-        }
-        openers.extend(std::iter::repeat_n("*", missing));
-        openers.iter().rev().flat_map(|opener| [*opener, "a "]).collect()
+    /// C2-I-118: whether the entries in front of `window` and in it may reach the cap.
+    fn may_reach_cap(&self, window: &Range<usize>) -> bool {
+        let (from, open) = self.stack(window.start).map_or((0, 0), |stack| (stack.at, stack.count));
+        let until = |end: usize| self.marks.partition_point(|&at| at < end);
+        open + until(window.end) - until(from) >= INLINE_DEPTH
     }
 
     fn images_reach_on(&mut self) {

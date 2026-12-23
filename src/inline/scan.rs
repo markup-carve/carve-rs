@@ -55,16 +55,27 @@ struct DepthMark {
     at: usize,
 }
 
-/// C2-I-118: a change of the open entries.
-#[derive(Clone, Copy)]
-pub struct Depth {
-    /// The offset of the form that changed them.
-    pub at: usize,
-    /// How many are open behind it.
-    pub open: usize,
-    /// The source range of the opener, when one was pushed.
-    pub opener: Option<(usize, usize)>,
+impl DepthMark {
+    fn reopen(&self, out: &mut String) {
+        if self.braced {
+            out.push('{');
+        }
+        out.push(self.mark);
+        out.push_str("a ");
+    }
 }
+
+/// C2-I-118: the entries open at the start of a line.
+pub struct OpenStack {
+    pub at: usize,
+    pub count: usize,
+    /// Text that opens the same entries again.
+    pub openers: String,
+}
+
+/// The least distance of two logged stacks. A stack holds at most as many entries as the cap, so
+/// the log stays linear.
+const STACK_GAP: usize = 256;
 
 /// The stacks of one scan, kept for the next content.
 #[derive(Default)]
@@ -73,14 +84,14 @@ pub struct Bufs {
     open_delims: Vec<DepthMark>,
     barriers: Vec<usize>,
     pub comments: Vec<(usize, usize)>,
-    /// The changes of the open entries in the last pass; `None` keeps no log.
-    pub depths: Option<Vec<Depth>>,
+    /// The open entries at line starts in the last pass; `None` keeps no log.
+    pub stacks: Option<Vec<OpenStack>>,
 }
 
 impl Bufs {
-    pub fn with_depths() -> Self {
+    pub fn with_stacks() -> Self {
         Self {
-            depths: Some(Vec::new()),
+            stacks: Some(Vec::new()),
             ..Self::default()
         }
     }
@@ -144,7 +155,7 @@ struct Scanner<'r, 'e, 'a> {
     /// Text notes on `brackets`.
     text_notes_open: usize,
     own: OwnReads,
-    depths: Option<Vec<Depth>>,
+    stacks: Option<Vec<OpenStack>>,
     i: usize,
 }
 
@@ -217,9 +228,9 @@ fn scan_pass<'a>(
     open_delims.clear();
     let mut comments = std::mem::take(&mut bufs.comments);
     comments.clear();
-    let mut depths = bufs.depths.take();
-    if let Some(depths) = &mut depths {
-        depths.clear();
+    let mut stacks = bufs.stacks.take();
+    if let Some(stacks) = &mut stacks {
+        stacks.clear();
     }
     let mut barriers = std::mem::take(&mut bufs.barriers);
     comment_only_starts(t, &mut barriers);
@@ -253,7 +264,7 @@ fn scan_pass<'a>(
         text_notes_gone: 0,
         text_notes_open: 0,
         own: OwnReads::default(),
-        depths,
+        stacks,
         i: 0,
     };
     // `known` bytes hold no form start: `step` would be false on each of them.
@@ -272,7 +283,7 @@ fn scan_pass<'a>(
     bufs.brackets = s.brackets;
     bufs.open_delims = s.open_delims;
     bufs.barriers = s.barriers;
-    bufs.depths = s.depths;
+    bufs.stacks = s.stacks;
     (
         Scanned {
             toks: s.toks,
@@ -438,6 +449,7 @@ impl<'a> Scanner<'_, '_, 'a> {
             },
         };
         self.push(i, i + 1, k);
+        self.log_stack();
         true
     }
 
@@ -1008,7 +1020,6 @@ impl<'a> Scanner<'_, '_, 'a> {
             last_star: self.last_star.take(),
             last_slash: self.last_slash.take(),
         });
-        self.log_depth(Some((v0, v1)));
         true
     }
 
@@ -1065,7 +1076,6 @@ impl<'a> Scanner<'_, '_, 'a> {
             self.last_star = self.last_star.or(top.last_star);
             self.last_slash = self.last_slash.or(top.last_slash);
         }
-        self.log_depth(None);
         consumed
     }
 
@@ -1434,15 +1444,41 @@ impl<'a> Scanner<'_, '_, 'a> {
         self.depth() < self.env.depth_cap
     }
 
-    fn log_depth(&mut self, opener: Option<(usize, usize)>) {
-        let open = self.depth();
-        if let Some(depths) = &mut self.depths {
-            depths.push(Depth {
-                at: self.i,
-                open,
-                opener,
+    fn log_stack(&mut self) {
+        let Some(stacks) = &self.stacks else {
+            return;
+        };
+        if stacks.last().is_some_and(|last| self.i < last.at + STACK_GAP) {
+            return;
+        }
+        let stack = OpenStack {
+            at: self.i,
+            count: self.depth(),
+            openers: self.openers(),
+        };
+        if let Some(stacks) = &mut self.stacks {
+            stacks.push(stack);
+        }
+    }
+
+    /// Text that opens the open entries again, in their order. No closer takes the braced mark that
+    /// stands for a text note which is gone.
+    fn openers(&self) -> String {
+        let mut out = "{=a ".repeat(self.text_notes_gone);
+        let mut marks = self.open_delims.iter().enumerate().peekable();
+        for bracket in &self.brackets {
+            while let Some((_, mark)) = marks.next_if(|(at, _)| *at < bracket.delim_base) {
+                mark.reopen(&mut out);
+            }
+            out.push_str(match bracket.kind {
+                BKind::Plain => "[a ",
+                BKind::Image { .. } => "![a ",
+                BKind::Footnote | BKind::TextNote => "^[a ",
+                BKind::Ext(_) => ":x[a ",
             });
         }
+        marks.for_each(|(_, mark)| mark.reopen(&mut out));
+        out
     }
 
     fn depth_open(&mut self, mark: char, at: usize) -> bool {
@@ -1453,7 +1489,6 @@ impl<'a> Scanner<'_, '_, 'a> {
                 braced: true,
                 at,
             });
-            self.log_depth(Some((at, at + 2)));
             true
         } else {
             false
@@ -1476,7 +1511,6 @@ impl<'a> Scanner<'_, '_, 'a> {
             } else {
                 self.open_delims.truncate(base + j);
             }
-            self.log_depth(None);
             true
         } else {
             false
@@ -1504,7 +1538,6 @@ impl<'a> Scanner<'_, '_, 'a> {
             .and_then(|marks| marks.iter().rposition(|m| m.mark == mark && !m.braced));
         if can_close && let Some(j) = pair {
             self.close_depth_bare(base, j, at, mark);
-            self.log_depth(None);
             BareRead::Delim
         } else if can_open && self.depth_room() {
             self.own_delim();
@@ -1513,7 +1546,6 @@ impl<'a> Scanner<'_, '_, 'a> {
                 braced: false,
                 at,
             });
-            self.log_depth(Some((at, at + 1)));
             BareRead::Delim
         } else if can_open && can_close {
             // C2-I-118: at the cap only the closer side is left. The delimiter

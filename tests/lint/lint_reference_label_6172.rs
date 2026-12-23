@@ -18,6 +18,11 @@ fn a_label_past_the_depth_cap_is_not_reported() {
     // One mark less leaves room for the pair, and so does a mark that closes in front of it.
     assert_eq!(starts(&format!("{}[x][k %% b]", open(199))), [602]);
     assert_eq!(starts(&format!("{}b*[x][k %% b]", open(200))), [607]);
+    // The marks of the first comment turn into alt text.
+    assert_eq!(
+        starts(&format!("{}![a %% *a [x][k\nz %% b]", open(198))),
+        [611]
+    );
     // A footnote reference is no opener.
     assert_eq!(starts(&format!("{}[^k %% b]", open(200))), [603]);
 }
@@ -41,6 +46,17 @@ fn many_comments_past_the_depth_cap_read_alike() {
     let slashes = "/a ".repeat(200);
     let lines = "[x][k %% b]\n".repeat(100);
     assert_eq!(starts(&format!("{slashes}{lines}b/[x][k %% b]")), [1_807]);
+    // So does a bracket that opened far back.
+    let brackets = "[a ".repeat(199);
+    let lines = "[x][k %% b]\n".repeat(500);
+    assert_eq!(
+        starts(&format!("{brackets}{lines}] *a [x][k %% b]")).len(),
+        501
+    );
+    // A bracket that forms nothing leaves the mark in it open.
+    let marks = "*a ".repeat(198);
+    let lines = "[x][k %% b]\n".repeat(40);
+    assert_eq!(starts(&format!("{marks}[*a ] *a {lines}")), [0; 0]);
 }
 
 #[test]
