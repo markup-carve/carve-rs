@@ -852,16 +852,22 @@ fn collapsed_alt(w: &mut Writer<'_>, node: V<'_>, alt: String) -> String {
         return alt;
     }
     let keys = std::iter::once(key.to_string()).collect();
-    let chunk = super::check::Chunk::new(format!("![{key}][]\n"));
-    let ok = children(chunk.parse_keys(w, Some(&keys)))
-        .single()
-        .and_then(|p| children(p).single())
-        .is_some_and(|img| {
-            kind(img) == NodeKind::Image
-                && s(img, "key") == Some(key)
-                && s(img, "alt") == Some(s(node, "alt").unwrap_or(""))
-        });
-    if ok { key.to_string() } else { alt }
+    // The key folds the spaces of the alt text away, so the alt text with the escapes of the key comes first.
+    [escaped_like(&alt, key), Some(key.to_string())]
+        .into_iter()
+        .flatten()
+        .find(|candidate| {
+            let chunk = super::check::Chunk::new(format!("![{candidate}][]\n"));
+            children(chunk.parse_keys(w, Some(&keys)))
+                .single()
+                .and_then(|p| children(p).single())
+                .is_some_and(|img| {
+                    kind(img) == NodeKind::Image
+                        && s(img, "key") == Some(key)
+                        && s(img, "alt") == Some(s(node, "alt").unwrap_or(""))
+                })
+        })
+        .unwrap_or(alt)
 }
 
 /// The end of the code span, braced comment, autolink or cross-reference that opens at `at` of `text` (C2-I-005):
