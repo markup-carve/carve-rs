@@ -473,29 +473,35 @@ impl<'a> Parser<'a> {
     fn caption_member(&self, h: usize, w: &Walk<'_>) -> bool {
         let k = w.cur.after_blanks();
         let captionable = self.closed.is_some_and(|c| c.target && c.depth == h + 1);
-        if matches!(
-            self.leaf.as_ref().map(|l| &l.leaf),
-            Some(Leaf::Caption { .. })
-        ) && self.leaf.as_ref().is_some_and(|l| l.depth > h)
-        {
-            return self.leaf_takes(w);
+        let caption = self
+            .leaf
+            .as_ref()
+            .filter(|l| l.depth > h && matches!(l.leaf, Leaf::Caption { .. }));
+        if caption.is_some() && self.leaf_takes(w) {
+            return true;
         }
-        if shapes::caption(&k).is_some() {
-            let open = self.leaf.as_ref().filter(|l| l.depth > h).map(|l| &l.leaf);
-            let quote = self
-                .stack
-                .get(h + 1)
-                .is_some_and(|c| matches!(c.kind, Kind::Quote));
-            return captionable
-                || quote
-                || matches!(open, Some(Leaf::Table { .. }))
-                || matches!(open, Some(Leaf::Para { .. })) && self.interrupts(w);
+        // Behind the caption of a block inside it the target can still take its own caption.
+        let captioned = caption.is_some_and(|l| l.depth == h + 1);
+        if !captioned && shapes::caption(&k).is_some() {
+            return captionable || self.open_target_takes_caption(h, w);
         }
         let open = self.leaf.is_some() || self.stack.len() > h + 1;
         (open || captionable)
             && shapes::comment_only(k.rest())
             && !crate::include::is_carve_region_marker(k.rest())
             && !self.comment_closes_target(h, w)
+    }
+
+    /// C2-B-249: whether the open target is a quote, or its open leaf is a table or an interrupted paragraph.
+    fn open_target_takes_caption(&self, h: usize, w: &Walk<'_>) -> bool {
+        let quote = self
+            .stack
+            .get(h + 1)
+            .is_some_and(|c| matches!(c.kind, Kind::Quote));
+        let open = self.leaf.as_ref().filter(|l| l.depth > h).map(|l| &l.leaf);
+        quote
+            || matches!(open, Some(Leaf::Table { .. }))
+            || matches!(open, Some(Leaf::Para { .. })) && self.interrupts(w)
     }
 
     /// C2-B-250: a comment line that ends an opaque body closes the target with

@@ -707,33 +707,6 @@ fn fenced<'t>(
     }
 }
 
-fn block_quote<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
-    attribute_line(w, node, prefix, &BlockParts::default());
-    let kids = children(node);
-    if is_fenced(w, node) {
-        fenced(w, node, prefix, " >", false, &mut |w| {
-            write_blocks(w, kids, prefix, flags, false);
-        });
-        write_caption(w, caption(node), prefix, flags);
-        return;
-    }
-    if kids.is_empty() {
-        emit(w, prefix, ">");
-        write_caption(w, caption(node), prefix, flags);
-        return;
-    }
-    w.lead = Some(w.lead.take().unwrap_or_else(|| prefix.to_string()) + "> ");
-    w.lead_skip = w
-        .lead
-        .as_ref()
-        .map_or(0, |l| columns(l).saturating_sub(columns(prefix) + 2));
-    write_blocks(w, kids, &format!("{prefix}> "), flags, false);
-    if w.lead.is_some() {
-        emit(w, prefix, "");
-    }
-    write_caption(w, caption(node), prefix, flags);
-}
-
 fn title_tail<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
     let title = list(node, "title").map(|t| {
         if let Some(authored) = w.authored_leaves.contents.get(&id(node)) {
@@ -848,6 +821,8 @@ fn named_div<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
 
 mod captions;
 use captions::write_caption;
+mod quote;
+use quote::block_quote;
 
 fn trailing_comments(nodes: Arr<'_>) -> usize {
     nodes
@@ -1268,12 +1243,18 @@ fn is_region_marker(node: V<'_>) -> bool {
         && crate::include::lines::is_carve_region_marker(&format!("%% {}", text(node)))
 }
 
+/// C2-B-138: whether the open container `before` reads in the comment line `node` below it.
+fn is_read_into(w: &Writer<'_>, before: V<'_>, node: V<'_>) -> bool {
+    is_open_container(w, before)
+        && is_comment_line(Some(node))
+        && !is_region_marker(node)
+        && last_fence(w, before, None).is_none()
+}
+
 fn blank_lines_before_comment(w: &mut Writer<'_>, before: V<'_>, node: V<'_>) -> usize {
-    if is_comment_line(Some(node)) && !is_region_marker(node) && is_open_container(w, before) {
-        if last_fence(w, before, None).is_none() {
-            lose(w, node, None);
-            w.read_comments.insert(id(node));
-        }
+    if is_read_into(w, before, node) {
+        lose(w, node, None);
+        w.read_comments.insert(id(node));
     } else if is_comment_line(Some(node))
         && !is_region_marker(node)
         && w.read_comments.contains(&id(before))
