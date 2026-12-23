@@ -1,0 +1,170 @@
+//! Which image openers form no image, each read from the opener on with every `%%` in it as alt
+//! text (C2-I-074). What stands in front of an opener changes the read only through the depth cap
+//! and through the notes, so one read also settles the openers inside it.
+use super::super::alt_images::{AltImages, Opener};
+use super::{Bufs, Content, Env, Notes, Scanner};
+use crate::Arena;
+use std::collections::{HashMap, HashSet};
+
+/// The work all probes of a content may take, in bytes of text: this many, or `WORK_PER_BYTE` times
+/// its length, so the cost stays linear in a document of many contents.
+const FREE_WORK: usize = 1 << 14;
+const WORK_PER_BYTE: usize = 8;
+/// A token costs a step, a byte an atom passes over far less.
+const STEP_WORK: usize = 8;
+const BYTES_PER_WORK: usize = 64;
+
+/// The openers the probes settled.
+#[derive(Default)]
+pub(in crate::inline) struct Probed {
+    pub(in crate::inline) unformed: HashSet<usize>,
+    /// The openers that were left when the work ran out.
+    pub(in crate::inline) undecided: HashSet<usize>,
+}
+
+/// What a probe read of an opener.
+#[derive(Clone, Copy)]
+struct Outcome {
+    formed: bool,
+    depth: usize,
+    /// Whether the depth cap may have moved the bracket that closes it.
+    capped: bool,
+    /// Whether the probe read a caret pair, so that the notes may change what it read.
+    carets: bool,
+}
+
+impl Outcome {
+    /// Whether the opener reads the same at `depth` (C2-I-118).
+    fn holds_at(self, depth: usize) -> bool {
+        depth == self.depth || !self.capped && depth < self.depth
+    }
+}
+
+pub(in crate::inline) fn probe(
+    c: &Content<'_, '_>,
+    env: &Env<'_, '_>,
+    bufs: &mut Bufs,
+    openers: &[Opener],
+) -> Probed {
+    let text = c.text.as_str();
+    let mut probes = Probes {
+        c,
+        env,
+        bufs,
+        work: FREE_WORK.max(WORK_PER_BYTE * text.len()),
+        probed: Probed::default(),
+    };
+    let open = Notes::default();
+    let read = probes.read(openers, &open, 0);
+    let (left, alone): (Vec<_>, Vec<_>) = read.into_iter().partition(|(_, read)| read.carets);
+    // C2-I-089: whether a note in the image is one, stands in another or is text shows only once
+    // the notes settle, so such an opener has to form no image in any of these readings.
+    let settled = Notes::all_text(text);
+    let mut left: Vec<Opener> = left.into_iter().map(|(opener, _)| opener).collect();
+    for (notes, demote_until) in [(&open, text.len()), (&settled, 0)] {
+        let read = probes.read(&left, notes, demote_until);
+        left = read.into_iter().map(|(opener, _)| opener).collect();
+    }
+    let mut probed = probes.probed;
+    let alone = alone.into_iter().map(|(opener, _)| opener);
+    probed.unformed.extend(alone.chain(left).map(|opener| opener.start));
+    probed
+}
+
+/// The probes of one content.
+struct Probes<'r, 'e, 'a> {
+    c: &'r Content<'e, 'a>,
+    env: &'r Env<'e, 'a>,
+    bufs: &'r mut Bufs,
+    work: usize,
+    probed: Probed,
+}
+
+impl Probes<'_, '_, '_> {
+    /// The openers that form no image in one reading of the notes.
+    fn read(
+        &mut self,
+        openers: &[Opener],
+        notes: &Notes,
+        demote_until: usize,
+    ) -> Vec<(Opener, Outcome)> {
+        if openers.is_empty() {
+            return Vec::new();
+        }
+        let arena = Arena::new();
+        let draft = self.c.in_arena(&arena);
+        let images = AltImages::default();
+        let mut prober = Prober {
+            scanner: Scanner::new(&draft, self.env, Vec::new(), self.bufs, &images, notes),
+            demote_until,
+            outcomes: HashMap::new(),
+            work: self.work,
+        };
+        let mut unformed = Vec::new();
+        for &opener in openers {
+            match prober.outcome(opener) {
+                Some(outcome) if outcome.formed => {}
+                Some(outcome) => unformed.push((opener, outcome)),
+                None => {
+                    self.probed.undecided.insert(opener.start);
+                }
+            }
+        }
+        self.work = prober.work;
+        prober.scanner.hand_back(self.bufs);
+        unformed
+    }
+}
+
+/// The probes of one reading.
+struct Prober<'r, 'e, 'a> {
+    scanner: Scanner<'r, 'e, 'a>,
+    /// Caret pairs before this offset open nothing.
+    demote_until: usize,
+    outcomes: HashMap<usize, Outcome>,
+    work: usize,
+}
+
+impl Prober<'_, '_, '_> {
+    /// What the opener reads as, or `None` when the work ran out before it was read.
+    fn outcome(&mut self, opener: Opener) -> Option<Outcome> {
+        let known = self.outcomes.get(&opener.start);
+        if !known.is_some_and(|outcome| outcome.holds_at(opener.depth)) {
+            if self.work == 0 {
+                return None;
+            }
+            self.read_from(opener);
+        }
+        self.outcomes.get(&opener.start).copied()
+    }
+
+    /// Reads until the bracket of `opener` closes, or to the end of the content.
+    fn read_from(&mut self, opener: Opener) {
+        let scanner = &mut self.scanner;
+        let bang = opener.start - 2;
+        scanner.restart(bang, opener.depth, self.demote_until);
+        let mut steps = 0;
+        while scanner.advance() {
+            steps += 1;
+            if scanner.brackets.is_empty() {
+                break;
+            }
+        }
+        let passed = scanner.i.saturating_sub(bang);
+        self.work = self.work.saturating_sub(steps * STEP_WORK + passed / BYTES_PER_WORK);
+        let read = std::mem::take(&mut scanner.alts);
+        let formed: HashSet<usize> = read.formed.iter().map(|alt| alt.start).collect();
+        // Less depth in front lets more brackets open inside, so what stays open here stays so.
+        let open: HashSet<usize> = scanner.brackets.iter().map(|bracket| bracket.inner).collect();
+        let carets = scanner.carets > 0;
+        self.outcomes.extend(read.openers.iter().map(|opener| {
+            let outcome = Outcome {
+                formed: formed.contains(&opener.start),
+                depth: opener.depth,
+                capped: read.capped && !open.contains(&opener.start),
+                carets,
+            };
+            (opener.start, outcome)
+        }));
+    }
+}

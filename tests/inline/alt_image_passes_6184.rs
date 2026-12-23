@@ -195,3 +195,62 @@ fn an_image_among_links_in_comments_is_kept() {
     let image = "<p>x <img src=\"z\" alt=\" %% \">";
     assert!(shown.starts_with(image), "{shown}");
 }
+
+/// carve-rs#6192: past the exact reads each opener is read on its own, not guessed from the raw
+/// brackets.
+#[test]
+fn an_image_behind_comments_that_mislead_the_raw_brackets_is_kept() {
+    let see = "x ![ %% see [d]\n".repeat(48);
+    for (source, end) in [
+        // A note opener in a comment changes the brackets behind it.
+        (
+            format!(
+                "{}x ![ %% ^[\ny ![[^[] %% ](u)]",
+                "x ![ %% [d!](u)\n".repeat(48)
+            ),
+            "y <img src=\"u\" alt=\"[^[] %% \">]</p>".to_string(),
+        ),
+        // A closer in a code span, with more openers behind it than a guess may spare.
+        (
+            format!("{see}y ![`]`{} %% b](u)", " ![b]".repeat(8)),
+            format!(
+                "y <img src=\"u\" alt=\"`]`{} %% b\"></p>",
+                " ![b]".repeat(8)
+            ),
+        ),
+        // The image is the last bracket the depth cap lets open.
+        (
+            format!("{see}y {}![a %% [d](u)", "[".repeat(151)),
+            format!("{}<img src=\"u\" alt=\"a %% [d\"></p>", "[".repeat(151)),
+        ),
+        // A label that starts with a caret is no reference.
+        (
+            format!("{}y ![a %% b](u) end %}}", "x ![ %% {% ][^d]\n".repeat(48)),
+            "y <img src=\"u\" alt=\"a %% b\"> end %}</p>".to_string(),
+        ),
+    ] {
+        let shown = html(&source);
+        assert!(shown.ends_with(&end), "{shown}");
+    }
+}
+
+/// carve-rs#6192: comments that hide one another take a read each.
+#[test]
+fn comments_that_hide_one_another_change_no_image_behind_them() {
+    let lines: String = "cacccaaaccaaaaacca"
+        .chars()
+        .map(|line| {
+            if line == 'c' {
+                "x ![ %% `\n"
+            } else {
+                "x ![ %% {#\n"
+            }
+        })
+        .collect();
+    let shown = html(&format!(
+        "{lines}x ![`](u)](u) %% ]\n{}",
+        "word ".repeat(300)
+    ));
+    let image = shown.find("<img").unwrap();
+    assert_eq!(shown[..image].matches('\n').count(), 9, "{shown}");
+}

@@ -3,6 +3,7 @@
 //! Whether an image forms shows only behind its alt text. Each read keeps a `%%` in every open
 //! image not refused so far; the first one kept where no image formed shows which openers to
 //! refuse, since up to there the read is right.
+use super::scan::probe::Probed;
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -22,7 +23,7 @@ enum Stage {
     #[default]
     Exact,
     /// One read takes every `%%` but those in `formed_exactly` as a comment, so that no comment
-    /// hides an opener. The openers that nothing can close are refused by it.
+    /// hides an opener. The openers that form no image are refused by it.
     Reveal,
     /// As `Exact`, for the openers that are left.
     Narrow,
@@ -40,11 +41,21 @@ enum Stage {
 #[derive(Default)]
 pub(super) struct AltRead {
     /// The `![` that opened a bracket.
-    pub(super) openers: Vec<usize>,
+    pub(super) openers: Vec<Opener>,
     /// Each `%%` kept as alt text, in source order.
     pub(super) kept: Vec<Kept>,
     /// The alt texts of the images that formed, in the order of their ends.
     pub(super) formed: Vec<Range<usize>>,
+    /// Whether an opener met the depth cap (C2-I-118).
+    pub(super) capped: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Opener {
+    /// The start of the alt text.
+    pub(super) start: usize,
+    /// How many constructs were open in front of it.
+    pub(super) depth: usize,
 }
 
 pub(super) struct Kept {
@@ -84,14 +95,27 @@ impl AltImages {
         }
     }
 
+    /// Whether the last read was to show every opener, for `refuse_probed`.
+    pub(super) fn reveals(&self) -> bool {
+        self.stage == Stage::Reveal
+    }
+
+    /// Refuses the openers of a read that hid none by what `probed` settled of them.
+    pub(super) fn refuse_probed(&mut self, read: &AltRead, probed: &Probed, text: &str) {
+        let closable = if probed.undecided.is_empty() {
+            HashSet::new()
+        } else {
+            closable(read, text, self.shortcuts)
+        };
+        self.refuse_all(read, |start| {
+            !probed.unformed.contains(&start)
+                && (closable.contains(&start) || !probed.undecided.contains(&start))
+        });
+        self.next(Stage::Narrow);
+    }
+
     /// Refuses the openers that form no image in `read`; returns whether `text` is to be read again.
     pub(super) fn refuse(&mut self, read: &AltRead, text: &str) -> bool {
-        if self.stage == Stage::Reveal {
-            let closable = closable(read, text, self.shortcuts);
-            self.refuse_all(read, |start| closable.contains(&start));
-            self.next(Stage::Narrow);
-            return true;
-        }
         let Some(right) = self.right_end(read, text) else {
             return false;
         };
@@ -133,7 +157,7 @@ impl AltImages {
     /// Refuses the openers of `read` that `spared` does not hold for.
     fn refuse_all(&mut self, read: &AltRead, spared: impl Fn(usize) -> bool) {
         let exact = &self.formed_exactly;
-        let openers = read.openers.iter().copied();
+        let openers = read.openers.iter().map(|opener| opener.start);
         self.refused
             .extend(openers.filter(|&start| !spared(start) && !exact.contains(&start)));
     }
@@ -189,7 +213,8 @@ fn closable(read: &AltRead, text: &str, shortcuts: bool) -> HashSet<usize> {
         let escapes = bytes.iter().take(at).rev().take_while(|&&b| b == b'\\');
         let escaped = escapes.count() % 2 == 1;
         if bracket == "[" {
-            let image = read.openers.get(before) == Some(&(at + 1));
+            let opener = read.openers.get(before);
+            let image = opener.is_some_and(|opener| opener.start == at + 1);
             before += usize::from(image);
             if !escaped {
                 open.push(image.then_some(at + 1));
@@ -198,7 +223,7 @@ fn closable(read: &AltRead, text: &str, shortcuts: bool) -> HashSet<usize> {
         }
         if matches!(bytes.get(at + 1), Some(b'(' | b'[')) && !closes_plain_link(text, at) {
             let openers = read.openers.get(before.saturating_sub(SPARED)..before);
-            closable.extend(openers.into_iter().flatten().copied());
+            closable.extend(openers.into_iter().flatten().map(|opener| opener.start));
             closable.extend(open.iter().rev().take(SPARED).flatten());
         }
         if !escaped {

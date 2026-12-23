@@ -13,8 +13,10 @@ use crate::ast::{
 use crate::chars::{ByteSet, fold_label, is_flank_space, is_joining, is_word};
 use crate::tables;
 use super::note_passes::{Notes, OwnReads, PassNotes};
-use super::alt_images::{AltImages, AltRead, Kept};
+use super::alt_images::{AltImages, AltRead, Kept, Opener};
 use std::ops::Range;
+
+pub(super) mod probe;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum BKind {
@@ -164,88 +166,39 @@ pub(super) struct Read<'a> {
 pub(super) fn scan_pass<'a>(
     c: &Content<'_, 'a>,
     env: &Env<'_, 'a>,
-    mut toks: Vec<Tok<'a>>,
+    toks: Vec<Tok<'a>>,
     bufs: &mut Bufs,
     known: usize,
     images: &AltImages,
     notes: &Notes,
 ) -> (Read<'a>, PassNotes) {
-    let t = c.text.as_str();
-    toks.clear();
-    let mut brackets = std::mem::take(&mut bufs.brackets);
-    brackets.clear();
-    let mut open_delims = std::mem::take(&mut bufs.open_delims);
-    open_delims.clear();
-    let mut comments = std::mem::take(&mut bufs.comments);
-    comments.clear();
     let mut stacks = bufs.stacks.take();
     if let Some(stacks) = &mut stacks {
         stacks.clear();
     }
-    let mut barriers = std::mem::take(&mut bufs.barriers);
-    comment_only_starts(t, &mut barriers);
-    let mut s = Scanner {
-        c,
-        t,
-        b: t.as_bytes(),
-        env,
-        toks,
-        text_from: None,
-        brackets,
-        open_delims,
-        last_star: None,
-        last_slash: None,
-        no_label_from: None,
-        unclosed_parens: Vec::new(),
-        cut_label: 0..0,
-        attr_blocks: crate::attr::BlockMemo::default(),
-        comments,
-        barriers,
-        last_pct: None,
-        last_hash: None,
-        caption_done: env.kind != ContentKind::Caption,
-        images,
-        alts: AltRead::default(),
-        keeping: 0,
-        notes,
-        carets: 0,
-        demoting_open: 0,
-        demote_until: 0,
-        pass_notes: PassNotes::default(),
-        probes_open: 0,
-        text_notes_gone: 0,
-        text_notes_open: 0,
-        own: OwnReads::default(),
-        stacks,
-        i: 0,
-    };
+    let mut s = Scanner::new(c, env, toks, bufs, images, notes);
+    s.comments = std::mem::take(&mut bufs.comments);
+    s.comments.clear();
+    s.stacks = stacks;
     // `known` bytes hold no form start: `step` would be false on each of them.
     if known > 0 && known <= s.b.len() {
         s.text_from = Some(0);
         s.i = known;
     }
-    while s.i < s.b.len() {
-        if !s.step() {
-            s.text_char();
-            s.skip_plain();
-        }
-    }
+    while s.advance() {}
     s.flush();
     s.finish_brackets();
-    bufs.brackets = s.brackets;
-    bufs.open_delims = s.open_delims;
-    bufs.barriers = s.barriers;
-    bufs.stacks = s.stacks;
-    (
-        Read {
-            out: Scanned {
-                toks: s.toks,
-                comments: s.comments,
-            },
-            alts: s.alts,
+    bufs.stacks = s.stacks.take();
+    let read = Read {
+        out: Scanned {
+            toks: std::mem::take(&mut s.toks),
+            comments: std::mem::take(&mut s.comments),
         },
-        s.pass_notes,
-    )
+        alts: std::mem::take(&mut s.alts),
+    };
+    let notes = std::mem::take(&mut s.pass_notes);
+    s.hand_back(bufs);
+    (read, notes)
 }
 
 fn comment_only_starts(text: &str, starts: &mut Vec<usize>) {
@@ -281,7 +234,99 @@ pub(super) fn comment_text_end(text: &str, at: usize) -> Option<usize> {
     }
 }
 
-impl<'a> Scanner<'_, '_, 'a> {
+impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
+    /// A scanner at the start of `c`, with the buffers `hand_back` returns.
+    fn new(
+        c: &'r Content<'e, 'a>,
+        env: &'r Env<'e, 'a>,
+        mut toks: Vec<Tok<'a>>,
+        bufs: &mut Bufs,
+        images: &'r AltImages,
+        notes: &'r Notes,
+    ) -> Self {
+        let t = c.text.as_str();
+        toks.clear();
+        let mut brackets = std::mem::take(&mut bufs.brackets);
+        brackets.clear();
+        let mut open_delims = std::mem::take(&mut bufs.open_delims);
+        open_delims.clear();
+        let mut barriers = std::mem::take(&mut bufs.barriers);
+        comment_only_starts(t, &mut barriers);
+        Self {
+            c,
+            t,
+            b: t.as_bytes(),
+            env,
+            toks,
+            text_from: None,
+            brackets,
+            open_delims,
+            last_star: None,
+            last_slash: None,
+            no_label_from: None,
+            unclosed_parens: Vec::new(),
+            cut_label: 0..0,
+            attr_blocks: crate::attr::BlockMemo::default(),
+            comments: Vec::new(),
+            barriers,
+            last_pct: None,
+            last_hash: None,
+            caption_done: env.kind != ContentKind::Caption,
+            images,
+            alts: AltRead::default(),
+            keeping: 0,
+            notes,
+            carets: 0,
+            demoting_open: 0,
+            demote_until: 0,
+            pass_notes: PassNotes::default(),
+            probes_open: 0,
+            text_notes_gone: 0,
+            text_notes_open: 0,
+            own: OwnReads::default(),
+            stacks: None,
+            i: 0,
+        }
+    }
+
+    fn hand_back(self, bufs: &mut Bufs) {
+        bufs.brackets = self.brackets;
+        bufs.open_delims = self.open_delims;
+        bufs.barriers = self.barriers;
+    }
+
+    /// Starts over at `at` with `depth` constructs open around it. What earlier reads found out
+    /// about the text itself stays.
+    fn restart(&mut self, at: usize, depth: usize, demote_until: usize) {
+        self.i = at;
+        self.text_from = None;
+        self.toks.clear();
+        self.brackets.clear();
+        self.open_delims.clear();
+        self.comments.clear();
+        self.last_star = None;
+        self.last_slash = None;
+        self.keeping = 0;
+        self.carets = 0;
+        self.demote_until = demote_until;
+        self.pass_notes = PassNotes::default();
+        self.text_notes_gone = depth;
+        self.text_notes_open = 0;
+    }
+
+    /// Reads the next form or text; false at the end.
+    #[inline]
+    fn advance(&mut self) -> bool {
+        if self.i >= self.b.len() {
+            return false;
+        }
+        if !self.step() {
+            self.text_char();
+            self.skip_plain();
+        }
+        true
+    }
+
     fn at(&self, i: usize) -> Option<u8> {
         self.b.get(i).copied()
     }
@@ -952,6 +997,7 @@ impl<'a> Scanner<'_, '_, 'a> {
         }
         // A settled note keeps the depth entry it took when it was pushed.
         if open >= self.env.depth_cap && kind != BKind::TextNote {
+            self.alts.capped = true;
             self.pass_notes.capped_image |= matches!(kind, BKind::Image { .. })
                 && self
                     .brackets
@@ -967,7 +1013,10 @@ impl<'a> Scanner<'_, '_, 'a> {
         }
         let tok = self.push(v0, v1, K::Pending);
         if matches!(kind, BKind::Image { .. }) {
-            self.alts.openers.push(v1);
+            self.alts.openers.push(Opener {
+                start: v1,
+                depth: open,
+            });
             self.keeping += usize::from(self.images.keeps(v1));
         }
         let demotes = kind == BKind::Footnote && self.notes.demotes(v0);

@@ -223,6 +223,21 @@ fn c2_i_074_reads_for_the_images_stay_linear() {
     });
 }
 
+/// carve-rs#6192: comments that hide the openers behind them are read one after another.
+#[test]
+fn c2_i_074_reads_from_single_openers_stay_linear() {
+    for line in [
+        "x ![ %% {% ][^d]\n",
+        "x ![ %% ` ](u)\n",
+        "x ![ %% ^[ `\n",
+        "![a %% [\n",
+    ] {
+        check(line, &|k| {
+            format!("{}y ![a %% b](u) end %}}", line.repeat(150 * k))
+        });
+    }
+}
+
 /// carve#8560: the check for an image line scans a line with markup in the alt text once.
 #[test]
 fn c2_b_197_image_lines_stay_linear() {
