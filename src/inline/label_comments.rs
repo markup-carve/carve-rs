@@ -1,6 +1,7 @@
 //! C2-I-077 for lint: whether a line comment starts inside a label that its text would close. The
 //! reader answers it: the content is read again with the comment as text (the ruling on carve#8399).
 
+use super::scan::{Bufs, OpenStack};
 use super::token::{K, Kind, Sort, Tok};
 use super::content::Content;
 use super::{ContentKind, Join, Piece, with_scanned_tokens};
@@ -8,6 +9,7 @@ use crate::ast::{ImageRefForm, LinkRefForm, Node};
 use crate::chars::{is_blank_line, is_flank_space};
 use crate::pair_marks::escaped;
 use crate::source::Source;
+use crate::tables::{BRACED_MARKS, INLINE_DEPTH};
 use std::ops::Range;
 
 /// The second reads of one content cover at most this many times its length, so the cost stays linear.
@@ -34,12 +36,12 @@ impl LabelContent {
             .iter()
             .map(|line| source.get(line.clone()).unwrap_or(""))
             .collect();
-        scan(&raw.join("\n"), kind, |tokens, content| Self {
+        scan(&raw.join("\n"), kind, Bufs::with_stacks(), |tokens, content, stacks| Self {
             budget: READS * content.text.len(),
             text: content.text.clone(),
             kind,
             starts: starts(lines, content),
-            openers: Openers::of(tokens, &content.text),
+            openers: Openers::of(tokens, &content.text, stacks),
         })
     }
 
@@ -58,24 +60,30 @@ impl LabelContent {
         } else {
             self.openers.window(start, end, self.text.len())
         };
+        let capped = self.openers.may_reach_cap(&window);
+        let mut open = self.openers.reopen(&mut window, capped);
         if let Some(rest) = self.budget.checked_sub(window.len()) {
             self.budget = rest;
         } else {
-            window = self.openers.near(line.min(start.saturating_sub(NEAR)), end, &window);
+            let from = line.min(start.saturating_sub(NEAR));
+            window = self.openers.near(from, end, &window);
+            open = self.openers.reopen(&mut window, capped);
         }
-        self.label_holds_comment(&window, &(start..end))
+        self.label_holds_comment(open, &window, &(start..end))
     }
 
-    fn label_holds_comment(&self, window: &Range<usize>, comment: &Range<usize>) -> bool {
+    /// Reads `window` behind `open`, with the comment as text.
+    fn label_holds_comment(&self, open: &str, window: &Range<usize>, comment: &Range<usize>) -> bool {
         let part = |range: Range<usize>| self.text.get(range).unwrap_or("");
         let text = [
+            open,
             part(window.start..comment.start),
             &as_text(part(comment.clone())),
             part(comment.end..window.end),
         ]
         .concat();
-        let at = comment.start - window.start;
-        scan(&text, self.kind, |tokens, _| {
+        let at = open.len() + comment.start - window.start;
+        scan(&text, self.kind, Bufs::default(), |tokens, _, _| {
             tokens
                 .iter()
                 .filter_map(|token| labeled(token, tokens))
@@ -101,7 +109,12 @@ fn starts(lines: &[Range<usize>], content: &Content<'_, '_>) -> Vec<(usize, usiz
 }
 
 /// Scans `text`, whose lines are the pieces of one content.
-fn scan<R>(text: &str, kind: ContentKind, inspect: impl FnOnce(&[Tok<'_>], &Content<'_, '_>) -> R) -> R {
+fn scan<R>(
+    text: &str,
+    kind: ContentKind,
+    bufs: Bufs,
+    inspect: impl FnOnce(&[Tok<'_>], &Content<'_, '_>, Vec<OpenStack>) -> R,
+) -> R {
     let mut at = 0;
     let pieces: Vec<_> = text
         .split('\n')
@@ -116,8 +129,8 @@ fn scan<R>(text: &str, kind: ContentKind, inspect: impl FnOnce(&[Tok<'_>], &Cont
         })
         .collect();
     let source = Source::original_text(text);
-    with_scanned_tokens(&source, &pieces, kind, |scanned, content, _, _| {
-        inspect(&scanned.toks, content)
+    with_scanned_tokens(&source, &pieces, kind, bufs, |scanned, content, _, scratch| {
+        inspect(&scanned.toks, content, scratch.scan.stacks.take().unwrap_or_default())
     })
 }
 
@@ -174,16 +187,26 @@ struct Openers {
     notes: Vec<Range<usize>>,
     /// Each `![` that is no image, and the last end of a bracket of that kind up to it.
     images: Vec<Range<usize>>,
+    stacks: Vec<OpenStack>,
+    /// The places that may open an entry, also those in a comment, which a second read may show.
+    marks: Vec<usize>,
 }
 
 impl Openers {
-    fn of(tokens: &[Tok<'_>], text: &str) -> Self {
+    fn of(tokens: &[Tok<'_>], text: &str, stacks: Vec<OpenStack>) -> Self {
         let mut openers = Self {
             settled: vec![0],
             spaces: vec![0],
             text_note: None,
             notes: Vec::new(),
             images: Vec::new(),
+            stacks,
+            marks: text
+                .bytes()
+                .enumerate()
+                .filter(|(_, byte)| *byte == b'[' || BRACED_MARKS.as_bytes().contains(byte))
+                .map(|(at, _)| at)
+                .collect(),
         };
         // The open brackets, each with its place in `images`.
         let mut open: Vec<Option<usize>> = Vec::new();
@@ -212,6 +235,30 @@ impl Openers {
         }
         openers.images_reach_on();
         openers
+    }
+
+    /// The last logged stack that is not behind `at`.
+    fn stack(&self, at: usize) -> Option<&OpenStack> {
+        let next = self.stacks.partition_point(|stack| stack.at <= at);
+        next.checked_sub(1).and_then(|last| self.stacks.get(last))
+    }
+
+    /// Moves a `capped` window back to the last logged stack and gives the text that opens its
+    /// entries again.
+    fn reopen(&self, window: &mut Range<usize>, capped: bool) -> &str {
+        if !capped {
+            return "";
+        }
+        let stack = self.stack(window.start);
+        window.start = stack.map_or(0, |stack| stack.at);
+        stack.map_or("", |stack| &stack.openers)
+    }
+
+    /// C2-I-118: whether the entries in front of `window` and in it may reach the cap.
+    fn may_reach_cap(&self, window: &Range<usize>) -> bool {
+        let (from, open) = self.stack(window.start).map_or((0, 0), |stack| (stack.at, stack.count));
+        let until = |end: usize| self.marks.partition_point(|&at| at < end);
+        open + until(window.end) - until(from) >= INLINE_DEPTH
     }
 
     fn images_reach_on(&mut self) {
