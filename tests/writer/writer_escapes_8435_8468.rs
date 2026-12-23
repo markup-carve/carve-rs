@@ -126,3 +126,10 @@ fn text_marks_use_the_whitespace_of_the_clauses() {
         (":::\u{c}", "\\:::\u{c}\n"),
     ]);
 }
+
+/// C2-I-089, C2-W-088: the caret pair in the note is ordinary, and the authored source reads back.
+#[test]
+fn a_caret_link_inside_a_note_stays_bare() {
+    let source = "^[A [^c](x)] ^\\[a\\][\\^b](u)\n";
+    assert_formats(&[(source, source)]);
+}

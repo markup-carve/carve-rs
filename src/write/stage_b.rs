@@ -421,6 +421,7 @@ impl<'t> StageB<'_, 't, '_> {
         if self.pair_rescue(&fallback)
             || self.settle_pending_note(original)
             || self.restart_behind_definitions()
+            || self.escape_caret_links()
         {
             return;
         }
