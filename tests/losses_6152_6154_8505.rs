@@ -346,3 +346,94 @@ fn only_a_panel_is_written_behind_its_caption() {
         "{panel:?}"
     );
 }
+
+#[test]
+fn a_converted_cell_without_positions_keeps_the_order_of_its_losses() {
+    let mut parsing = api::ParseOptions::default();
+    parsing.positions = false;
+    let source = "::: list-table\n- - a `<b>`{=html} ![a](javascript:x)\n:::\n";
+    let tree = api::parse(source, &parsing).unwrap();
+    let mut options = carve::export::ExportOptions::default();
+    options.profile = api::Profile::Article;
+    let written = carve::export::to_markdown(&tree, &options).unwrap();
+    let codes: Vec<&str> = written
+        .diagnostics
+        .iter()
+        .map(|l| l.code.as_ref())
+        .collect();
+    assert_eq!(codes, ["profile-construct-degraded", "destination-denied"]);
+}
+
+#[test]
+fn a_nested_title_without_positions_is_not_taken_for_the_body() {
+    let raw = json!([{"type": "raw_inline", "format": "html", "value": "<i>"}]);
+    let body = json!([{"type": "paragraph", "children": raw}]);
+    let div = |class: &str, children: &Value| json!({"type": "div", "attrs": {"classes": [class]}, "children": children});
+    let mut plain = div("tab", &body);
+    plain["title"] = raw.clone();
+    let tab = json!({"type": "block_extension", "name": "carve.tab", "version": "1",
+        "children": [], "slots": {"title": raw, "body": body}, "fallback": [plain]});
+    let tree = json!({"type": "document", "astVersion": "3.0", "extensions": [
+        {"name": "carve.tab", "version": "1", "required": false, "slots": ["title", "body"]},
+        {"name": "carve.tabs", "version": "1", "required": false, "slots": ["tabs"]}
+    ], "children": [{"type": "block_extension", "name": "carve.tabs", "version": "1",
+        "children": [], "slots": {"tabs": [tab]}, "fallback": [div("tabs", &json!([plain]))]}]});
+    let losses = call(
+        &json!({"call": "renderWithDiagnostics", "tree": tree, "options": {
+        "extensions": ["carve.tabs"], "renderers": {"carve.tabs": "standard"},
+        "profile": "article"}}),
+    )
+    .1;
+    let slots = "profile-construct-degraded /children/0/slots/tabs/0/slots";
+    assert_eq!(
+        losses,
+        [
+            format!("{slots}/title/0"),
+            format!("{slots}/body/0/children/0")
+        ]
+    );
+}
+
+/// Returns the fallback.
+struct Fallback;
+
+impl api::Renderer for Fallback {
+    fn render(
+        &self,
+        node: &api::ast::Node,
+        cx: &api::RenderContext<'_>,
+    ) -> Result<api::Output, api::Error> {
+        let api::ast::Node::BlockExtension(ext) = node else {
+            panic!("not a block extension");
+        };
+        Ok(cx.blocks(&*ext.fallback))
+    }
+}
+
+/// The children equal the fallback, but hold its text in one node.
+#[test]
+fn a_loss_behind_split_text_names_a_node_of_the_tree() {
+    let mut host = api::Carve::new();
+    host.register_extension(
+        api::Extension::new(api::ExtensionDeclaration::new("ex.split", "1"))
+            .with_renderer(api::Channel::Interactive, Fallback),
+    )
+    .unwrap();
+    let raw = json!({"type": "raw_inline", "format": "html", "value": "<i>"});
+    let text = |value: &str| json!({"type": "text", "value": value});
+    let tree = json!({"type": "document", "astVersion": "3.0",
+        "extensions": [{"name": "ex.split", "version": "1", "required": false, "slots": []}],
+        "children": [{"type": "block_extension", "name": "ex.split", "version": "1",
+            "children": [{"type": "paragraph", "children": [text("ab"), raw]}],
+            "fallback": [{"type": "paragraph", "children": [text("a"), text("b"), raw]}]}]});
+    let tree = api::decode_tree(&tree.to_string(), &api::TreeReadOptions::default()).unwrap();
+    let mut options = api::RenderOptions::default();
+    options.profile = api::Profile::Article;
+    let rendered = host.render_tree_with_diagnostics(&tree, &options).unwrap();
+    let paths: Vec<_> = rendered
+        .diagnostics
+        .iter()
+        .map(|l| l.path.as_deref())
+        .collect();
+    assert_eq!(paths, [Some("/children/0/fallback/0/children/2")]);
+}

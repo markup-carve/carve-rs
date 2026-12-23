@@ -79,7 +79,7 @@ impl<'t> Returned<'t> {
             if let Some(first) = nodes.iter().next() {
                 let key = (nodes.len(), key(first));
                 let part = if part == 0 {
-                    usize::from(!path.is_empty())
+                    usize::from(!path.is_empty() && !step.starts_with("slots/"))
                 } else {
                     2
                 };
@@ -102,7 +102,8 @@ impl<'t> Returned<'t> {
     fn find(&mut self, node: V<'t>, placed: bool) -> Option<&str> {
         let key = key(node);
         let placed = placed && key.1.is_some();
-        let same = |found: &V<'_>| placed || trees_equal(*found, node);
+        let same =
+            |found: &V<'_>| placed || (trees_equal(*found, node) && same_indices(*found, node));
         self.nodes.find(&key, same)
     }
 
@@ -110,7 +111,7 @@ impl<'t> Returned<'t> {
     /// stand in more than one list.
     fn find_list(&mut self, nodes: Arr<'t>) -> Option<&str> {
         let first = key(nodes.iter().next()?);
-        let same = |found: &Arr<'_>| lists_equal(*found, nodes);
+        let same = |found: &Arr<'_>| lists_equal(*found, nodes) && all_same_indices(*found, nodes);
         self.lists.find(&(nodes.len(), first), same)
     }
 
@@ -168,6 +169,23 @@ impl<'t> Returned<'t> {
         }
         None
     }
+}
+
+/// Whether a path below one of two equal nodes names the same node below the other: equal trees can
+/// split their text into different nodes.
+fn same_indices(a: V<'_>, b: V<'_>) -> bool {
+    let (mut left, mut right) = (Vec::new(), Vec::new());
+    for_each_slot(a, false, &mut |nodes, _, _| left.push(nodes));
+    for_each_slot(b, false, &mut |nodes, _, _| right.push(nodes));
+    left.len() == right.len()
+        && left
+            .into_iter()
+            .zip(right)
+            .all(|(a, b)| all_same_indices(a, b))
+}
+
+fn all_same_indices(a: Arr<'_>, b: Arr<'_>) -> bool {
+    a.len() == b.len() && a.into_iter().zip(b).all(|(a, b)| same_indices(a, b))
 }
 
 /// A path step in tree order: an index by its number.

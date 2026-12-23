@@ -2,7 +2,7 @@
 //! of the tree, the loss record and the text of the nodes whose output does
 //! not depend on the target.
 
-use super::order::{Reached, merged};
+use super::order::{Order, Reached, merged};
 use super::places::{At, Copies, Place, Sought, locations, range_of};
 use super::{ExportOptions, Target};
 use crate::api::{ByteRange, Entry, Error};
@@ -71,6 +71,26 @@ pub(super) struct Converting {
 }
 
 impl Loss {
+    /// Where the export reported the loss, at the place of its node or, if that is not `known`, of what the node
+    /// was made of.
+    fn order(&self, place: &Place, known: bool) -> Order {
+        let made = self.source.as_ref().filter(|_| !known);
+        if self.code == "markdown-caption-flattened" {
+            place.order.at_caption()
+        } else if made.is_some_and(|(made, kind)| {
+            made.cell.is_some() && !matches!(kind.as_str(), "table_row" | "table_cell")
+        }) {
+            // Content without a position stands behind what the profile lost in its cell.
+            place.order.at_end()
+        } else {
+            match self.stand {
+                Stand::Nothing => place.order.clone(),
+                Stand::Caption => place.order.past_caption(),
+                Stand::All => place.order.at_end(),
+            }
+        }
+    }
+
     fn entry(&self, place: Option<&Place>) -> Entry {
         Entry {
             code: self.code.into(),
@@ -507,17 +527,7 @@ impl<'v> Exporter<'v> {
                 let made = loss.source.as_ref()?.0;
                 made.cell.and_then(node).or_else(|| node(made.table))
             });
-            let order = reached.map(|p| {
-                if loss.code == "markdown-caption-flattened" {
-                    p.order.at_caption()
-                } else {
-                    match loss.stand {
-                        Stand::Nothing => p.order.clone(),
-                        Stand::Caption => p.order.past_caption(),
-                        Stand::All => p.order.at_end(),
-                    }
-                }
-            });
+            let order = reached.map(|p| loss.order(p, place.is_some()));
             (loss.entry(place), order)
         });
         merged(profile, written)
