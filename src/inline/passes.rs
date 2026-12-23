@@ -3,6 +3,7 @@ use super::Env;
 use super::alt_images::AltImages;
 use super::content::Content;
 use super::note_passes::{Notes, PassNotes};
+use super::scan::probe::probe;
 use super::scan::{Bufs, MAX_PASSES, Read, Scanned, scan_pass};
 use super::token::Tok;
 use crate::Arena;
@@ -35,7 +36,7 @@ pub fn scan<'a>(
         draft: None,
     };
     let mut read = passes.settle_notes(toks);
-    while passes.images.refuse(&read.alts, &c.text, passes.unsettled) {
+    while passes.refuse_images(&read) {
         read = passes.settle_notes(read.out.toks);
     }
     passes.finish(read.out)
@@ -55,6 +56,17 @@ struct Passes<'r, 'e, 'a> {
 }
 
 impl<'a> Passes<'_, '_, 'a> {
+    /// Whether the images `read` shows ask for another read.
+    fn refuse_images(&mut self, read: &Read<'a>) -> bool {
+        let text = &self.c.text;
+        if !self.images.reveals() {
+            return self.images.refuse(&read.alts, text, self.unsettled);
+        }
+        let probed = probe(self.c, self.env, self.bufs, &read.alts.openers);
+        self.images.refuse_probed(&read.alts, &probed, text);
+        true
+    }
+
     /// Settles the notes from the start for one set of images, and once more where that showed
     /// another `%%` to be alt text.
     fn settle_notes(&mut self, toks: Vec<Tok<'a>>) -> Read<'a> {

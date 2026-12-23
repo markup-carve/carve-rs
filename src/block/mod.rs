@@ -1190,8 +1190,21 @@ impl<'a> Parser<'a> {
         });
     }
 
-    /// Closes the open body at the plus on the current line (C2-B-256).
-    fn close_leaf_at_plus(&mut self) {
+    /// Closes the open body at the plus on the current line (C2-B-256). A line block goes on
+    /// behind the comment block that ends in it, since its content column strips it (C2-B-130).
+    fn close_body_at_plus(&mut self) {
+        if let Some(Leaf::LineBlock {
+            comment, entries, ..
+        }) = self.leaf.as_mut().map(|open| &mut open.leaf)
+        {
+            if let Some(fence) = comment.take() {
+                let mut finding = unclosed_comment(self.src, &fence);
+                entries.push(fence.unclosed());
+                self.name_plus(&mut finding, true);
+                self.findings.push(finding);
+            }
+            return;
+        }
         self.plus_closes = true;
         self.close_leaf();
         self.plus_closes = false;
@@ -1249,17 +1262,22 @@ impl<'a> Parser<'a> {
             line_block,
         );
         if self.plus_closes {
-            let (at, _) = self.src.line_range(self.line_no);
-            let line = self.src.file_line(at);
-            f.message = usize::from(matches!(open.leaf, Leaf::CommentBlock { .. }));
-            f.values.retain(|(name, _)| *name != "ending");
-            f.values.push((
-                "ending",
-                format!("a continuation marker on line {line} ends it"),
-            ));
-            f.values.push(("line", line.to_string()));
+            self.name_plus(&mut f, matches!(open.leaf, Leaf::CommentBlock { .. }));
         }
         self.findings.push(f);
+    }
+
+    /// Names the plus on the current line as what ends the body of an unclosed fence.
+    fn name_plus(&self, finding: &mut Finding, comment: bool) {
+        let (at, _) = self.src.line_range(self.line_no);
+        let line = self.src.file_line(at);
+        finding.message = usize::from(comment);
+        finding.values.retain(|(name, _)| *name != "ending");
+        finding.values.push((
+            "ending",
+            format!("a continuation marker on line {line} ends it"),
+        ));
+        finding.values.push(("line", line.to_string()));
     }
 
     /// C2-B-122: further words after an opener's parts are not read.

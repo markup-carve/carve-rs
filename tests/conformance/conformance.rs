@@ -29,15 +29,10 @@ const CLAUSE_HELD: &[(&str, &str)] = &[
     ("CC-1284", "html"),
     ("CC-1286", "html"),
     ("CC-2228", "html"),
-    // C2-B-256: a plus does not end a comment block inside a line block yet (carve#8525).
-    ("CC-8662", "html"),
 ];
 
 /// `(entry id, checked field)` of `c2_t_005_parse_and_render_clause_diagnostics` held.
-const DIAGNOSTICS_HELD: &[(&str, &str)] = &[
-    // C2-B-256, as CC-8662 (carve#8525).
-    ("CC-8663", "diagnostic:unclosed-comment-fence"),
-];
+const DIAGNOSTICS_HELD: &[(&str, &str)] = &[];
 
 /// `(entry id, checked field)` of `c2_conformance_examples` held.
 const EXAMPLES_HELD: &[(&str, &str)] = &[];

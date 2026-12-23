@@ -84,6 +84,14 @@ pub(super) struct PassNotes {
 }
 
 impl Notes {
+    /// Every `^[` of `text` settled as text.
+    pub(super) fn all_text(text: &str) -> Self {
+        Self {
+            settled: text.match_indices("^[").map(|(at, _)| at).collect(),
+            ..Self::default()
+        }
+    }
+
     pub(super) fn probes(&self, start: usize) -> bool {
         self.demote.contains_key(&start)
             || self.closed.contains_key(&start)
