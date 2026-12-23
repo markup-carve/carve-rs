@@ -37,6 +37,8 @@ fn a_label_behind_text_notes_and_earlier_lines_is_reported() {
         ("^[note [^a %% b][[x][y](a]b)", 10),
         // C2-B-169: only a code span hides the bar of a row.
         ("| a | b |\n+ {% | [x][k %} %% b] |", 25),
+        // A CRLF ends its line, so the second label is empty.
+        ("[x][\r\n][k %% b]", 10),
         // Offsets behind a NUL count the source bytes.
         ("\0\n\n[x][a %% b]", 8),
         ("a\0 [x][a %% b]", 8),
@@ -61,6 +63,8 @@ fn a_bracket_in_a_note_or_behind_one_is_no_label() {
         // C2-B-138: no atom runs past a line that holds only a comment.
         "^[note [^a %% b] {% ]\n%% remark\nc %}",
         "^[note [^a %% b] `a ]\nend` ] `next`",
+        // C2-I-074: the image closes on the next line and takes the brackets as alt text.
+        "![[x\ny][[ %% b]\n](u)",
         // C2-B-138: a comment-only line read as text no longer bars the atom around it.
         "x {% foo [x][a\n%% b] %}",
         "x `foo [x][a\n%% b] `",
@@ -83,6 +87,8 @@ fn many_comments_in_one_content_all_read_alike() {
     assert_eq!(starts(&text_notes).len(), 1_000);
     let notes = "^[note [^foo %% b]\n]\n".repeat(1_000);
     assert_eq!(starts(&notes), [0; 0]);
+    let long = format!("[x][{}%% b]\n", "word ".repeat(60)).repeat(40);
+    assert_eq!(starts(&long).len(), 40);
     let wrapped = "[x\ny][k %% b]\n".repeat(1_000);
     assert_eq!(starts(&wrapped).len(), 1_000);
     let nested = format!(

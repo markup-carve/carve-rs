@@ -11,7 +11,7 @@ use std::ops::Range;
 
 /// The second reads of one content cover at most this many times its length, so the cost stays linear.
 const READS: usize = 16;
-/// Past that limit a comment is read with this much of the content on either side.
+/// Past that limit a comment is read with its line and this much of the content on either side.
 const NEAR: usize = 256;
 
 /// One inline content whose line comments are asked for in source order.
@@ -21,8 +21,8 @@ pub(crate) struct LabelContent {
     kind: ContentKind,
     /// The content and source offset of each piece.
     starts: Vec<(usize, usize)>,
-    /// Stands for the first percent sign of the comment asked for.
-    marker: Option<char>,
+    /// Stands for the first percent sign of the comment asked for; no other text holds it.
+    marker: char,
     openers: Openers,
     budget: usize,
 }
@@ -36,7 +36,9 @@ impl LabelContent {
             .map(|line| source.get(line.clone()).unwrap_or(""))
             .collect();
         scan(&raw.join("\n"), kind, |tokens, content| Self {
-            marker: ('\u{fdd0}'..='\u{fdef}').find(|&mark| !content.text.contains(mark)),
+            marker: ('\u{fdd0}'..='\u{fdef}')
+                .find(|&mark| !content.text.contains(mark))
+                .unwrap_or('\u{fdd0}'),
             budget: READS * content.text.len(),
             text: content.text.clone(),
             kind,
@@ -60,28 +62,29 @@ impl LabelContent {
         } else {
             self.openers.window(start, end, self.text.len())
         };
+        // C2-I-074: an image that closes behind the comment takes the brackets in it as its alt text.
+        if self.text.get(window.start..start).is_some_and(|text| text.contains("![")) {
+            window.end = self.text.len();
+        }
         if let Some(rest) = self.budget.checked_sub(window.len()) {
             self.budget = rest;
         } else {
-            window = self.openers.near(start, end, &window);
+            window = self.openers.near(line.min(start.saturating_sub(NEAR)), end, &window);
         }
         self.key_holds_comment(&window, &(start..end))
     }
 
     fn key_holds_comment(&self, window: &Range<usize>, comment: &Range<usize>) -> bool {
         let part = |range: Range<usize>| self.text.get(range).unwrap_or("");
-        let Some(marker) = self.marker else {
-            return false;
-        };
-        let mut text = String::with_capacity(window.len() + marker.len_utf8());
+        let mut text = String::with_capacity(window.len() + self.marker.len_utf8());
         text.push_str(part(window.start..comment.start));
-        push_as_text(&mut text, part(comment.clone()), marker);
+        push_as_text(&mut text, part(comment.clone()), self.marker);
         text.push_str(part(comment.end..window.end));
         scan(&text, self.kind, |tokens, _| {
             tokens
                 .iter()
                 .filter_map(|token| label_key(&token.k))
-                .any(|key| key.contains(marker))
+                .any(|key| key.contains(self.marker))
         })
     }
 }
@@ -237,9 +240,9 @@ impl Openers {
         from..if in_note { content_end } else { end }
     }
 
-    /// The part of `window` near the comment, cut at whitespace.
+    /// The part of `window` from `start` to a little behind `end`, cut at whitespace.
     fn near(&self, start: usize, end: usize, window: &Range<usize>) -> Range<usize> {
-        let from = last_until(&self.spaces, start.saturating_sub(NEAR)).max(window.start);
+        let from = last_until(&self.spaces, start).max(window.start);
         let to = last_until(&self.spaces, end + NEAR).max(end).min(window.end);
         from..if end + NEAR < window.end { to } else { window.end }
     }

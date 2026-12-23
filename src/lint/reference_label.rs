@@ -186,7 +186,7 @@ impl Place {
             .split('\n')
             .map(|line| {
                 let prefix = if at == self.start { 0 } else { quoted_start(line, self.quotes) };
-                let piece = at + prefix..at + line.len();
+                let piece = at + prefix..at + line.strip_suffix('\r').unwrap_or(line).len();
                 at += line.len() + 1;
                 piece
             })
