@@ -192,12 +192,23 @@ fn starts_with_line_end<J: JsonTree>(node: &J, cell: bool) -> Option<bool> {
             .is_empty(),
         "ruby" => is_empty_list(node, "pairs"),
         _ => {
-            grammar::delimiter(NodeKind::from_name(kind)).is_some()
-                && is_empty_list(node, "children")
-                && !SUFFIXES.iter().any(|field| node.field(field).is_some())
+            holds_nothing(node) && !SUFFIXES.iter().any(|field| node.field(field).is_some())
         }
     };
     (!writes_nothing).then_some(false)
+}
+
+/// `inline::edges::holds_nothing` on either JSON form.
+fn holds_nothing<J: JsonTree>(node: &J) -> bool {
+    let content = || node.field("children").and_then(J::items).unwrap_or_default();
+    match kind(node) {
+        "text" => (node.field("value").and_then(J::string)).is_none_or(str::is_empty),
+        "small_caps" => content().iter().all(holds_nothing),
+        kind => {
+            grammar::delimiter(NodeKind::from_name(kind)).is_some()
+                && content().iter().all(holds_nothing)
+        }
+    }
 }
 
 fn is_empty_list<J: JsonTree>(node: &J, field: &str) -> bool {

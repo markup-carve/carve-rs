@@ -1,10 +1,14 @@
 //! Mutable normalization of an owned AST before the Carve writer reads it.
 
+#[path = "owned_empty_pair.rs"]
+mod empty_pair;
+
 use super::super::{Coalesced, Entry, JsonFacts, Value, facts, loss_entry, table, trim::PathMap};
 use crate::ast::owned::{
     Attrs, Children, CitationLocator, Document, ExtensionPayload, ExtensionSlots, Node,
 };
 use crate::view::V;
+use empty_pair::is_empty_pair;
 use std::collections::HashMap;
 
 trait Visit {
@@ -754,26 +758,6 @@ fn starts_with_line_end(node: &Node, cell: bool) -> Option<bool> {
         _ => is_empty_pair(node),
     };
     (!writes_nothing).then_some(false)
-}
-
-fn is_empty_pair(node: &Node) -> bool {
-    macro_rules! is_empty_pair {
-        ($pair:expr) => {
-            $pair.children.is_empty() && $pair.attrs.is_none() && $pair.lang.is_none()
-        };
-    }
-    match node {
-        Node::Strong(pair) => is_empty_pair!(pair),
-        Node::Emphasis(pair) => is_empty_pair!(pair),
-        Node::Underline(pair) => is_empty_pair!(pair),
-        Node::Highlight(pair) => is_empty_pair!(pair),
-        Node::Superscript(pair) => is_empty_pair!(pair),
-        Node::Subscript(pair) => is_empty_pair!(pair),
-        Node::Insert(pair) => is_empty_pair!(pair),
-        Node::Delete(pair) => is_empty_pair!(pair),
-        Node::Strike(pair) => is_empty_pair!(pair),
-        _ => false,
-    }
 }
 
 fn is_line_holder(node: &Node) -> bool {

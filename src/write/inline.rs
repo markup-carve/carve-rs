@@ -1373,7 +1373,7 @@ fn own_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut String) -
         return true;
     };
     let c = children(node);
-    if c.is_empty() {
+    if edges::holds_nothing(node.into()) {
         lose(w, node, None);
         return true;
     }
@@ -1402,7 +1402,7 @@ fn paired_into<'t>(
     out: &mut String,
 ) -> bool {
     let c = children(node);
-    if c.is_empty() {
+    if edges::holds_nothing(node.into()) {
         lose(w, node, None);
         return true;
     }
