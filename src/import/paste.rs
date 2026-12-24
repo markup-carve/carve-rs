@@ -49,11 +49,10 @@ pub(super) fn set_attrs(dom: &mut Dom, id: Id, attrs: Vec<(String, String)>) {
     }
 }
 
-/// C2-M-102: a declaration compared by `name` and `value`, without comments, and written as `text`.
-/// A comment that stands alone has neither name nor value.
+/// C2-M-102: a declaration compared by `name`, without comments, and written as `text`.
+/// A comment that stands alone has no name.
 pub(super) struct Entry {
     pub name: String,
-    value: String,
     text: String,
 }
 
@@ -61,14 +60,13 @@ pub(super) fn declarations(style: &str) -> Vec<Entry> {
     style_pieces(style)
         .into_iter()
         .filter_map(|piece| {
-            let (name, value) = match piece.bare.split_once(':') {
-                Some(parts) => parts,
-                None if piece.has_comment() => ("", ""),
+            let name = match piece.bare.split_once(':') {
+                Some((name, _)) => name,
+                None if piece.has_comment() => "",
                 None => return None,
             };
             Some(Entry {
                 name: name.trim().to_ascii_lowercase(),
-                value: value.trim().to_string(),
                 text: piece.spaced(),
             })
         })
@@ -76,11 +74,12 @@ pub(super) fn declarations(style: &str) -> Vec<Entry> {
 }
 
 pub(super) fn style(dom: &Dom, id: Id, key: &str) -> Option<String> {
-    declarations(dom.attr(id, "style").unwrap_or(""))
-        .into_iter()
+    style_pieces(dom.attr(id, "style")?)
+        .iter()
         .rev()
-        .find(|entry| entry.name == key)
-        .map(|entry| entry.value)
+        .filter_map(|piece| piece.bare.split_once(':'))
+        .find(|(name, _)| name.trim().eq_ignore_ascii_case(key))
+        .map(|(_, value)| value.trim().to_string())
 }
 
 pub(super) fn css_text(parts: &[Entry]) -> String {
