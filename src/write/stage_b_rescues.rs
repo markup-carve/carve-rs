@@ -367,7 +367,7 @@ fn kind_rescue<'t>(
         }
         match skip.ahead(w, (doc, group, first), round, &failed) {
             capped::Ahead::Kept => return KindRescue::Kept,
-            capped::Ahead::Moved => continue,
+            capped::Ahead::Moved(_) => continue,
             capped::Ahead::Stayed => {}
             capped::Ahead::Refused => return KindRescue::Refused,
         }

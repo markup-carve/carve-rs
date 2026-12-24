@@ -9,7 +9,7 @@
 //! open or close in turn, often a `[` and a `]` by turns (carve-rs#6229). Such rounds repeat with a short period.
 //! Rounds that repair the missing node a literal brace ran into take the braces of its content from the last to the
 //! first (carve#8675), and rounds that repair one level of a nest each go on at the same place of the next level
-//! (carve-rs#6214).
+//! (carve-rs#6214). A walk from node to node may ask for one character at a time at uneven distances (carve#8683).
 
 use super::super::check::Check;
 use super::super::node::{N, id, text};
@@ -17,6 +17,7 @@ use super::super::state::Writer;
 use super::super::{Round, SavedGroup, blocks, compare_group, reset_lines};
 use super::may_parse;
 use super::rescues::add_requested;
+use super::scan::MAX_ROUNDS;
 use super::stride::StrideWalk;
 use super::walk::{BraceWalk, History, Stream};
 use crate::tables::INLINE_DEPTH;
@@ -37,6 +38,9 @@ struct Runs<'t> {
 
 /// A walk whose end the texts do not show, so a jump grows from a short first trial.
 const FIRST_STEP: usize = 2;
+
+/// The fewest rounds a jump saves a parse with.
+const LEAST_JUMP: usize = 2;
 
 impl<'t> Runs<'t> {
     /// The runs behind the escapes `failed` asks for, where all it asks is the escape of capped openers.
@@ -211,8 +215,8 @@ fn placed_escapes(w: &Writer<'_>, group: Arr<'_>) -> usize {
 pub(super) enum Ahead {
     /// The group reads back with the escapes the rounds stop at.
     Kept,
-    /// The escapes of the rounds up to a verified one and that round's own are placed; the rounds go on from there.
-    Moved,
+    /// The escapes of this many rounds are placed, the last one verified; the rounds go on from there.
+    Moved(usize),
     /// Nothing changed; the round adds what it asks as usual.
     Stayed,
     /// A trial ran out of the repair budget, which refused the group.
@@ -226,6 +230,8 @@ pub(super) struct Skip<'t> {
     history: History<'t>,
     braces: BraceWalk<'t>,
     strides: StrideWalk<'t>,
+    /// The last jump met the end of its walk, so the next round takes no walk from the rounds it took.
+    ended: bool,
     wait: usize,
     backoff: usize,
 }
@@ -238,6 +244,7 @@ impl<'t> Skip<'t> {
             history: History::default(),
             braces: BraceWalk::default(),
             strides: StrideWalk::default(),
+            ended: false,
             wait: 0,
             backoff: 1,
         }
@@ -260,10 +267,13 @@ impl<'t> Skip<'t> {
             return Ahead::Stayed;
         };
         let ahead = self.jump(w, at, round, &runs);
-        if matches!(ahead, Ahead::Moved) {
+        if let Ahead::Moved(taken) = ahead {
             self.history = History::default();
             self.braces = BraceWalk::default();
-            self.strides.forget();
+            // The round `failed` itself was the first one taken.
+            for k in taken.saturating_sub(MAX_ROUNDS).max(1)..taken {
+                self.strides.push_taken(runs.round(k));
+            }
         }
         ahead
     }
@@ -281,22 +291,41 @@ impl<'t> Skip<'t> {
                 return capped;
             }
         }
-        let walk = if self.braces.goes_on(failed) {
-            Runs::of_braces(if self.wait == 0 {
-                BraceWalk::streams(w, failed)
-            } else {
-                Vec::new()
-            })
-        } else if let Some(phases) = self.history.walk(w, failed) {
-            Runs::of_brackets(phases, true)
-        } else {
-            Runs::of_strides(self.strides.streams(w, group, failed)?)
-        };
+        let walk = self.walk(w, group, failed)?;
         if self.wait > 0 {
             self.wait -= 1;
             return None;
         }
         walk.asks_round(w, group, failed, round, 0).then_some(walk)
+    }
+
+    /// The walk the round `failed` goes on with.
+    fn walk(&mut self, w: &Writer<'t>, group: Arr<'t>, failed: &Check<'t>) -> Option<Runs<'t>> {
+        if self.braces.goes_on(failed) {
+            let braces = Runs::of_braces(if self.wait == 0 {
+                BraceWalk::streams(w, failed)
+            } else {
+                Vec::new()
+            });
+            // The walk may go on in another node where this one has no brace left.
+            if self.wait > 0 || braces.longest >= LEAST_JUMP {
+                return Some(braces);
+            }
+        }
+        if let Some(phases) = self.history.walk(w, failed) {
+            return Some(Runs::of_brackets(phases, true));
+        }
+        if std::mem::take(&mut self.ended) {
+            return None;
+        }
+        let turns = self.strides.turns(w, group, failed);
+        if let Some(turns) = turns.map(|turns| Runs::of_brackets(turns, true))
+            && turns.longest >= LEAST_JUMP
+        {
+            return Some(turns);
+        }
+        let strides = self.strides.streams(w, group, failed)?;
+        Some(Runs::of_strides(strides))
     }
 
     fn jump(
@@ -317,7 +346,7 @@ impl<'t> Skip<'t> {
         let longest = runs.longest;
         loop {
             let to = (good + step).min(longest);
-            if to < good + 2 {
+            if to < good + LEAST_JUMP {
                 break;
             }
             runs.place(w, good, to);
@@ -353,7 +382,8 @@ impl<'t> Skip<'t> {
         // The parse with rounds `..good` asks for round `good` and nothing else.
         runs.place(w, good, good + 1);
         self.backoff = 1;
-        Ahead::Moved
+        self.ended = good < longest;
+        Ahead::Moved(good + 1)
     }
 }
 
