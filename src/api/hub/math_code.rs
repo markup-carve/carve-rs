@@ -5,18 +5,19 @@ use crate::import::value::{Value, obj};
 use crate::write::visible_attributes;
 
 /// Puts an empty braced comment between two sibling spans whose backtick runs would
-/// join, at any depth.
+/// join, in every slot and at any depth.
 pub(super) fn separate(nodes: &mut [Value]) {
     let mut pending: Vec<&mut Value> = nodes.iter_mut().collect();
     while let Some(node) = pending.pop() {
         match node {
             Value::Object(map) => {
-                if let Some(Value::Array(children)) = map.get_mut("children") {
-                    separate_children(children);
-                }
                 pending.extend(map.values_mut().filter(|v| v.is_object() || v.is_array()));
             }
-            Value::Array(items) => pending.extend(items.iter_mut()),
+            // Every list of inline nodes, a title as much as `children` (carve-js#6813).
+            Value::Array(items) => {
+                separate_children(items);
+                pending.extend(items.iter_mut());
+            }
             _ => {}
         }
     }
