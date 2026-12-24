@@ -68,9 +68,9 @@ fn kept_style(dom: &mut Dom, id: Id, consume_weight: bool, consume_style: bool) 
             }
             let kept: Vec<_> = declarations(value)
                 .into_iter()
-                .filter(|(name, _)| {
-                    !(name == "font-weight" && consume_weight
-                        || name == "font-style" && consume_style)
+                .filter(|entry| {
+                    !(entry.name == "font-weight" && consume_weight
+                        || entry.name == "font-style" && consume_style)
                 })
                 .collect();
             if kept.is_empty() {

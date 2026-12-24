@@ -1,7 +1,7 @@
 //! C2-M-122 to C2-M-124: the page pass of the `word` and `google-docs` adapters, which reads CSS page breaks as page breaks.
 
 use super::attrs::{Treatment, class_list, treatment};
-use super::css::{Comments, style_pieces};
+use super::css::style_pieces;
 use super::declarations::Declaration;
 use super::dom::{Dom, Id};
 use super::notes::is_footnote_section;
@@ -80,7 +80,7 @@ fn breaks_of(dom: &Dom, id: Id) -> Option<Breaks> {
     if !style.as_bytes().windows(6).any(named) {
         return None;
     }
-    let all: Vec<_> = style_pieces(style, Comments::Skipped)
+    let all: Vec<_> = style_pieces(style)
         .iter()
         .filter_map(|piece| Declaration::read_bare(piece.text, &piece.bare))
         .collect();
