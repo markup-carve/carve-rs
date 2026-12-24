@@ -785,13 +785,19 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         if !keeps
             && !self.alts.lines.is_empty()
             && self.images.is_new_comment(at, &self.alts)
-            && comment_text_end(self.t, at).is_none()
+            && self.hides_brackets(at)
         {
-            // An image that is open once a line above is settled may keep it, with the markup
-            // behind it.
+            // An image that is open once a line above is settled may keep it.
             self.alts.lines.forget();
         }
         keeps
+    }
+
+    /// Whether the line behind `at` holds a closer or may open an atom that runs over later ones.
+    fn hides_brackets(&self, at: usize) -> bool {
+        let rest = self.t.get(at..).unwrap_or_default();
+        let line = rest.lines().next().unwrap_or_default();
+        line.contains([']', '`', '{', '<'])
     }
 
     fn entries(&self) -> Depth {

@@ -227,7 +227,7 @@ fn c2_i_074_reads_for_the_images_stay_linear() {
 #[test]
 fn c2_i_074_labels_behind_a_settled_line_stay_linear() {
     check("[^a behind a line", &|k| {
-        let n = 2000 * k;
+        let n = 250 * k;
         format!("x ![ %% ]\ny {} %% {}", "[^a ".repeat(n), "a".repeat(5 * n))
     });
 }

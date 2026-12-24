@@ -19,8 +19,8 @@ const NARROW_READS: usize = 8;
 /// Then each read settles all it shows. After these no `%%` that is left stays text but those in
 /// front of the first one not settled.
 const HASTY_READS: usize = 8;
-/// Those of them that are left where the notes do not settle, so that no read is exact and each
-/// takes all passes.
+/// Those of them that are left in a long content where the notes do not settle, so that no read is
+/// exact and each takes all passes.
 const UNSETTLED_READS: usize = 2;
 
 /// What one pass read of the images.
@@ -150,10 +150,13 @@ impl AltImages {
         self.kept.append(&mut read.kept);
     }
 
-    /// Skips the reads that are of no use where the notes do not settle.
+    /// Skips most reads of a content whose notes do not settle, unless `FREE_BYTES` covers them.
     pub(super) fn shorten(&mut self, text: &str) {
-        let last = exact_reads(text) + NARROW_READS + HASTY_READS;
-        self.reads = self.reads.max(last - UNSETTLED_READS);
+        let exact = exact_reads(text);
+        if exact == EXACT_READS {
+            let last = exact + NARROW_READS + HASTY_READS;
+            self.reads = self.reads.max(last - UNSETTLED_READS);
+        }
     }
 
     /// Settles the leftmost `%%` that stands in no image of `read`, the last pass, and those behind
