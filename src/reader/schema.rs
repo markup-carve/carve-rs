@@ -8,6 +8,7 @@ use std::sync::{Mutex, OnceLock};
 
 const MISSING_FIELD: &str = "required field is missing";
 const FIELD_COUNT: &str = "object field count is outside the schema";
+const ARRAY_LENGTH: &str = "array length is outside the schema";
 const MISSING_SLOT: &str = "required extension slot is missing";
 
 /// The reason code of a schema failure, from the place it names (C2-T-080):
@@ -38,6 +39,8 @@ fn reason_by_place(path: &str, message: &str) -> TreeErrorReason {
         || path.contains("/slots/")
         || path.contains("/props")
         || message == MISSING_SLOT
+        || last == "slots" && message == FIELD_COUNT
+        || matches!(last, "payload" | "resourceIds") && message == ARRAY_LENGTH
     {
         TreeErrorReason::InvalidExtension
     } else if path.starts_with("/vocabulary") {
@@ -396,7 +399,7 @@ fn check_array(
             .as_u64()
             .is_some_and(|n| items.len() > usize::try_from(n).unwrap_or(usize::MAX))
     {
-        return Err(fail(path, "array length is outside the schema"));
+        return Err(fail(path, ARRAY_LENGTH));
     }
     if rule["uniqueItems"] == true {
         for (i, item) in items.iter().enumerate() {
