@@ -188,13 +188,15 @@ pub(super) fn core_nodes(nodes: &[Value]) -> Vec<Value> {
                 );
             }
             let mut span = json!({});
-            for (key, value) in node.as_object().into_iter().flatten() {
-                if key != "children" {
-                    span[key] = value.clone();
-                }
+            if let Some(map) = span.as_object_mut() {
+                let fields = node.as_object().into_iter().flatten();
+                let own = fields.filter(|(key, _)| *key != "children");
+                map.extend(own.map(|(key, value)| (key.clone(), value.clone())));
             }
             super::lower_core_extensions(&mut span);
-            span["children"] = core_nodes(children(node)).into();
+            if let Some(map) = span.as_object_mut() {
+                map.insert("children".into(), core_nodes(children(node)).into());
+            }
             return vec![span];
         }
         let mut copy = node.clone();
