@@ -1,7 +1,7 @@
 //! C2-H-215 to C2-H-217: the snippet carriers of a `roundtrip` render, read
 //! back as snippet uses.
 
-use super::attrs::{Treatment, is_block_element, treatment};
+use super::attrs::is_block_element;
 use super::dom::{Dom, Id};
 use super::value::{Value, obj};
 use super::{Code, Cx};
@@ -31,55 +31,46 @@ fn parse(value: &str) -> Option<Carrier> {
     })
 }
 
-/// Block elements that hold inline content.
-const INLINE_SLOTS: &[&str] = &[
-    "p", "h1", "h2", "h3", "h4", "h5", "h6", "dt", "summary", "legend",
-];
-
-/// Whether the content of an element is read as text, kept as raw HTML or dropped; in inline content a `<pre>` is a
-/// span (C2-M-014).
-fn reads_no_elements(dom: &Dom, id: Id, inline: bool) -> bool {
-    matches!(dom.tag(id), Some("code" | "math"))
-        || dom.is(id, "pre") && !inline
-        || matches!(treatment(dom, id), Treatment::Raw | Treatment::Drop)
-}
-
-/// Whether the children of an element stand in inline content.
-fn holds_inline(dom: &Dom, id: Id) -> bool {
-    dom.is_element(id)
-        && (!is_block_element(dom, id)
-            || dom.tag(id).is_some_and(|tag| INLINE_SLOTS.contains(&tag)))
-}
-
-/// The elements an import reads as a snippet use where they stand; of two with one ordinal, the first in the document.
-/// `leaves` names the paragraphs that a later pass turns into something else.
-pub(super) fn snippet_uses(dom: &Dom, leaves: impl Fn(&Dom, Id) -> bool) -> HashSet<Id> {
+/// The elements whose carrier the import reads as a snippet use. `leaves` names the paragraphs that a later pass turns
+/// into something else. Of carriers with one ordinal only the first the reader comes to is a use, and only the reader
+/// knows which it reaches, so `trial` then imports a copy.
+pub(super) fn snippet_uses(
+    dom: &Dom,
+    leaves: impl Fn(&Dom, Id) -> bool,
+    trial: impl Fn(Dom) -> HashSet<Id>,
+) -> HashSet<Id> {
     let mut uses = HashSet::new();
     let mut ordinals = HashSet::new();
-    let mut pending = vec![(dom.root, false)];
-    while let Some((id, inline)) = pending.pop() {
-        let carrier = dom
-            .attr(id, "data-carve-snippet")
-            .and_then(parse)
-            .filter(|carrier| {
-                if carrier.block {
-                    dom.is(id, "p") && !leaves(dom, id)
-                } else {
-                    !is_block_element(dom, id)
-                }
-            });
-        if carrier.is_some_and(|carrier| ordinals.insert(carrier.n)) {
+    let mut repeats = false;
+    for id in 0..dom.nodes.len() {
+        let Some(carrier) = dom.attr(id, "data-carve-snippet").and_then(parse) else {
+            continue;
+        };
+        let fits = if carrier.block {
+            dom.is(id, "p") && !leaves(dom, id)
+        } else {
+            !is_block_element(dom, id)
+        };
+        if fits {
             uses.insert(id);
-            continue;
         }
-        if reads_no_elements(dom, id, inline) {
-            continue;
-        }
-        let inline = inline || holds_inline(dom, id);
-        pending.extend(dom.node(id).content.map(|content| (content, inline)));
-        pending.extend(dom.children(id).iter().rev().map(|&child| (child, inline)));
+        repeats |= !ordinals.insert(carrier.n);
     }
-    uses
+    if repeats { trial(dom.clone()) } else { uses }
+}
+
+/// The carriers an import of `dom` accepts.
+pub(super) fn accepted_carriers(dom: Dom, raw_html: bool) -> HashSet<Id> {
+    let mut cx = Cx::new(dom, raw_html);
+    let top = cx.kids(cx.dom.root);
+    super::notes::collect(&mut cx, &top);
+    super::template::collect(&mut cx, &top);
+    cx.ranged = super::inline::ranged_comments(&mut cx);
+    cx.accepted_snippet_ids = Some(HashSet::new());
+    if let Some(&first) = top.first() {
+        super::blocks::flow(&mut cx, &top, first, super::blocks::Reader::DocumentChild);
+    }
+    cx.accepted_snippet_ids.unwrap_or_default()
 }
 
 impl Cx {

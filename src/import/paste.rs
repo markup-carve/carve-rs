@@ -4,6 +4,7 @@ use super::adapter::note_pass;
 use super::css::style_pieces;
 use super::dom::{Dom, Id, Kind, NodeData};
 use super::page_breaks;
+use super::snippets::accepted_carriers;
 use crate::api::ImportAdapter;
 use html5ever::LocalName;
 use std::collections::HashMap;
@@ -101,9 +102,19 @@ pub(crate) fn normalize(dom: &mut Dom, adapter: ImportAdapter, raw_html: bool) {
     note_pass(dom);
     if adapter == ImportAdapter::GoogleDocs {
         super::docs_paste::normalize(dom);
-        page_breaks::read(dom, |_, _| false);
+        page_breaks::read(dom, |_, _| false, |copy| accepted_carriers(copy, raw_html));
     } else {
-        page_breaks::read(dom, |dom, id| word_item(dom, id).is_some());
+        page_breaks::read(
+            dom,
+            |dom, id| word_item(dom, id).is_some(),
+            |mut copy| {
+                if clipboard {
+                    let root = copy.root;
+                    visit_word(&mut copy, root, raw_html);
+                }
+                accepted_carriers(copy, raw_html)
+            },
+        );
     }
     if clipboard {
         visit_word(dom, dom.root, raw_html);
