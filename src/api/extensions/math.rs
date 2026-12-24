@@ -95,15 +95,6 @@ fn math_output(node: &crate::ast::owned::Node, cx: &RenderContext<'_>, content: 
 struct Interactive;
 
 impl ArenaRenderer for Interactive {
-    fn render_arena(
-        &self,
-        node: &crate::ast::Node<'_>,
-        origin: &crate::html::NodeOrigin<'_, '_>,
-        cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
-        self.render_owned(&origin.node(node), cx)
-    }
-
     fn render_owned(
         &self,
         node: &crate::ast::owned::Node,
@@ -120,15 +111,6 @@ impl ArenaRenderer for Interactive {
 struct BuildTime(MathBuilder);
 
 impl ArenaRenderer for BuildTime {
-    fn render_arena(
-        &self,
-        node: &crate::ast::Node<'_>,
-        origin: &crate::html::NodeOrigin<'_, '_>,
-        cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
-        self.render_owned(&origin.node(node), cx)
-    }
-
     fn render_owned(
         &self,
         node: &crate::ast::owned::Node,

@@ -81,7 +81,13 @@ impl RenderContext<'_> {
         let source_line = (self.block && self.host.opts.source_lines)
             .then(|| node.pos().map(|pos| pos.start_line))
             .flatten();
-        authored_pairs(node, source_line.is_some(), &mut pairs);
+        // C2-H-013: emit the language part before filtering authored keys.
+        let lang = match node {
+            Node::InlineExtension(ext) => ext.lang.as_deref(),
+            Node::BlockExtension(ext) => ext.lang.as_deref(),
+            _ => None,
+        };
+        authored_pairs(node.attrs(), lang, source_line.is_some(), &mut pairs);
         if let Some(line) = source_line {
             pairs.push(Attribute::new("data-source-line", line.to_string()));
         }
@@ -89,9 +95,16 @@ impl RenderContext<'_> {
     }
 
     /// Authored attributes without the block's generated source line.
-    pub(crate) fn authored_attributes(node: &Node) -> Vec<Attribute> {
+    pub(crate) fn authored_attributes(node: &crate::ast::Node<'_>) -> Vec<Attribute> {
+        use crate::ast::Node;
         let mut pairs = Vec::new();
-        authored_pairs(node, false, &mut pairs);
+        let lang = match node {
+            Node::InlineExtension(ext) => ext.lang,
+            Node::BlockExtension(ext) => ext.lang,
+            _ => None,
+        };
+        let attrs = node.attrs().map(crate::ast::Attrs::owned);
+        authored_pairs(attrs.as_ref(), lang, false, &mut pairs);
         pairs
     }
 
@@ -158,18 +171,16 @@ impl RenderContext<'_> {
 }
 
 /// The authored id, classes and keys of an element as core writer pairs.
-fn authored_pairs(node: &Node, source_line: bool, pairs: &mut Vec<Attribute>) {
+fn authored_pairs(
+    attrs: Option<&crate::ast::owned::Attrs>,
+    lang: Option<&str>,
+    source_line: bool,
+    pairs: &mut Vec<Attribute>,
+) {
     use crate::html::{attrs::RESERVED, url};
-    let attrs = node.attrs();
     if let Some(attrs) = attrs {
         identity(attrs, pairs);
     }
-    // C2-H-013: emit the language part before filtering authored keys.
-    let lang = match node {
-        Node::InlineExtension(ext) => ext.lang.as_deref(),
-        Node::BlockExtension(ext) => ext.lang.as_deref(),
-        _ => None,
-    };
     if let Some(lang) = lang {
         pairs.push(Attribute::new("lang", url::filter_value("lang", lang)));
     }

@@ -1,7 +1,10 @@
 //! The owned copy of a node that host code receives, with the file of each
 //! position (C2-A-142).
 
-use crate::ast::{CodeBlock, Node, owned};
+mod mark_ids;
+
+use crate::ast::{self, CodeBlock, Node, owned};
+use crate::hash::AddrMap;
 use crate::resolve::files::Files;
 
 /// What names the file of a node's position: the arena of a supplied tree,
@@ -12,6 +15,8 @@ pub(crate) struct NodeOrigin<'s, 'a> {
     pub(crate) files: Option<&'s Files<'a>>,
     /// The include file of an extension whose fallback holds the node.
     pub(crate) enclosing: Option<&'s str>,
+    /// The anchor ids of the note marks, which a copy takes with it.
+    pub(crate) mark_ids: Option<&'s AddrMap<usize, String>>,
 }
 
 impl NodeOrigin<'_, '_> {
@@ -25,6 +30,49 @@ impl NodeOrigin<'_, '_> {
             let enclosing = self.enclosing.map(owned::Str::from);
             stamp(&mut out, &mut found.into_iter(), enclosing.as_ref());
         }
+        if let Some(marks) = self.mark_ids.filter(|marks| !marks.is_empty()) {
+            mark_ids::copy(node, marks, &mut out);
+        }
+        out
+    }
+
+    /// The owned extension node without the lists it holds and the source of a block.
+    pub(crate) fn shell(&self, node: &Node<'_>) -> owned::Node {
+        match node {
+            Node::BlockExtension(e) => self.node(&Node::BlockExtension(&mut ast::BlockExtension {
+                attrs: e.attrs,
+                dir: e.dir,
+                id: e.id,
+                lang: e.lang,
+                name: e.name,
+                pos: e.pos,
+                props: e.props,
+                version: e.version,
+                ..Default::default()
+            })),
+            Node::InlineExtension(e) => {
+                self.node(&Node::InlineExtension(&mut ast::InlineExtension {
+                    attrs: e.attrs,
+                    dir: e.dir,
+                    id: e.id,
+                    lang: e.lang,
+                    name: e.name,
+                    pos: e.pos,
+                    props: e.props,
+                    source: e.source,
+                    version: e.version,
+                    ..Default::default()
+                }))
+            }
+            _ => self.node(node),
+        }
+    }
+
+    /// The plain text of inline nodes, as an accessible name reads it.
+    pub(crate) fn plain_text(&self, nodes: &[Node<'_>]) -> String {
+        let nodes: Vec<owned::Node> = nodes.iter().map(|n| self.node(n)).collect();
+        let mut out = String::new();
+        crate::api::standard::owned_plain_text(&nodes, &mut out, 0);
         out
     }
 

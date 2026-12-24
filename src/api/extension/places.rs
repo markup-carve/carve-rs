@@ -1,0 +1,177 @@
+//! The node lists a standard renderer hands back where they stand in the tree,
+//! so the core writes them there and copies none.
+
+use super::{ArenaRenderer, Content, Error, Output, RenderContext};
+use crate::ast::{self, Node, owned};
+use crate::html::NodeOrigin;
+use std::cell::RefCell;
+
+/// One list below the rendered extension node.
+#[derive(Clone, Copy)]
+pub(crate) struct Place<'n, 'a> {
+    pub nodes: &'n [Node<'a>],
+    pub block: bool,
+    pub depth: Option<usize>,
+    /// The bytes of the first and the last text that the output leaves out.
+    pub cut: (usize, usize),
+}
+
+/// The lists of one renderer call; a [`Content`] names its list by index.
+#[derive(Default)]
+pub(crate) struct Places<'n, 'a>(RefCell<Vec<Place<'n, 'a>>>);
+
+impl<'n, 'a> Places<'n, 'a> {
+    /// The blocks as the body of a container at `depth`, or as a body of their own.
+    pub(crate) fn blocks(&self, nodes: &'n [Node<'a>], depth: Option<usize>) -> Output {
+        self.add(Place {
+            nodes,
+            block: true,
+            depth,
+            cut: (0, 0),
+        })
+    }
+
+    pub(crate) fn inlines(&self, nodes: &'n [Node<'a>]) -> Output {
+        self.inlines_cut(nodes, (0, 0))
+    }
+
+    /// The inlines without the first and last bytes of the texts at their ends.
+    pub(crate) fn inlines_cut(&self, nodes: &'n [Node<'a>], cut: (usize, usize)) -> Output {
+        self.add(Place {
+            nodes,
+            block: false,
+            depth: None,
+            cut,
+        })
+    }
+
+    fn add(&self, place: Place<'n, 'a>) -> Output {
+        let mut places = self.0.borrow_mut();
+        places.push(place);
+        Output::Content(Content {
+            nodes: Vec::new(),
+            block: place.block,
+            depth: place.depth,
+            place: Some(places.len() - 1),
+        })
+    }
+
+    pub(crate) fn into_inner(self) -> Vec<Place<'n, 'a>> {
+        self.0.into_inner()
+    }
+}
+
+/// C2-X-084: whether each list holds nodes of its role only.
+pub(super) fn roles_hold(places: &[Place<'_, '_>]) -> bool {
+    places.iter().all(|place| {
+        let role = if place.block {
+            crate::api::info::BLOCK_TYPES
+        } else {
+            crate::api::info::INLINE_TYPES
+        };
+        place.nodes.iter().all(|n| role.contains(&n.type_name()))
+    })
+}
+
+/// A standard renderer that reads its node in the arena.
+pub(crate) trait PlaceRenderer: Send + Sync {
+    fn render<'n, 'a>(
+        &self,
+        node: &'n Node<'a>,
+        origin: &NodeOrigin<'_, '_>,
+        places: &Places<'n, 'a>,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error>;
+}
+
+pub(crate) struct InPlace<R>(pub R);
+
+impl<R: PlaceRenderer> ArenaRenderer for InPlace<R> {
+    fn render_arena<'n, 'a>(
+        &self,
+        node: &'n Node<'a>,
+        origin: &NodeOrigin<'_, '_>,
+        places: &Places<'n, 'a>,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        self.0.render(node, origin, places, cx)
+    }
+
+    fn render_owned(&self, node: &owned::Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+        owned_output(node, |node, origin, places| {
+            self.0.render(node, origin, places, cx)
+        })
+    }
+}
+
+/// The output of a renderer for a node that stands in no tree of the render: its content is owned.
+pub(super) fn owned_output(
+    node: &owned::Node,
+    render: impl for<'n, 'a> FnOnce(
+        &'n Node<'a>,
+        &NodeOrigin<'_, '_>,
+        &Places<'n, 'a>,
+    ) -> Result<Output, Error>,
+) -> Result<Output, Error> {
+    let arena = crate::Arena::new();
+    let origin = NodeOrigin {
+        arena: Some(&arena),
+        ..Default::default()
+    };
+    let node = node.in_arena(&arena);
+    let places = Places::default();
+    let mut output = render(&node, &origin, &places)?;
+    own(&mut output, &places.into_inner(), &origin);
+    Ok(output)
+}
+
+fn own(output: &mut Output, places: &[Place<'_, '_>], origin: &NodeOrigin<'_, '_>) {
+    match output {
+        Output::Element(element) => {
+            for child in &mut element.children {
+                own(child, places, origin);
+            }
+        }
+        Output::Fragment(children) => {
+            for child in children {
+                own(child, places, origin);
+            }
+        }
+        Output::Content(content) => {
+            if let Some(place) = content.place.take().and_then(|at| places.get(at)) {
+                content.nodes = place.nodes.iter().map(|n| origin.node(n)).collect();
+                cut_texts(&mut content.nodes, place.cut);
+            }
+        }
+        Output::Text(_) | Output::Raw(_) => {}
+    }
+}
+
+fn cut_texts(nodes: &mut [owned::Node], (lead, trail): (usize, usize)) {
+    if let Some(owned::Node::Text(first)) = nodes.first_mut() {
+        first.value = first.value.get(lead..).unwrap_or("").to_string().into();
+    }
+    if let Some(owned::Node::Text(last)) = nodes.last_mut() {
+        let end = last.value.len().saturating_sub(trail);
+        last.value = last.value.get(..end).unwrap_or("").to_string().into();
+    }
+}
+
+/// The nodes of slot `name` of an arena extension node.
+pub(crate) fn slot<'n, 'a>(node: &'n Node<'a>, name: &str) -> Option<&'n [Node<'a>]> {
+    let slots: &'n [ast::ExtensionSlot<'a>] = match node {
+        Node::BlockExtension(e) => e.slots.as_deref()?,
+        Node::InlineExtension(e) => e.slots.as_deref()?,
+        _ => return None,
+    };
+    slots.iter().find(|s| s.name == name).map(|s| &*s.nodes)
+}
+
+/// The fallback of an arena extension node.
+pub(crate) fn fallback<'n, 'a>(node: &'n Node<'a>) -> &'n [Node<'a>] {
+    match node {
+        Node::BlockExtension(e) => e.fallback,
+        Node::InlineExtension(e) => e.fallback.as_deref().unwrap_or_default(),
+        _ => &[],
+    }
+}

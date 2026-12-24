@@ -13,22 +13,28 @@ impl<'r, 'a> Renderer<'r, 'a> {
         if key_values {
             self.reserved_attributes(doc.children);
         }
+        self.body(doc.children);
         let depth = self.body_depth.unwrap_or(0);
-        if self.opts.sections && self.body_depth.is_none() {
-            self.sectioned(doc.children);
-        } else {
-            let mut i = 0;
-            while let Some(c) = doc.children.get(i) {
-                if let Some(run) = self.template_run(i, depth) {
-                    i += run;
-                } else {
-                    self.block(c, depth);
-                    i += 1;
-                }
-            }
-        }
         if self.placing.is_none() && self.shown.contains(&true) {
             self.footnote_section(depth, None);
+        }
+    }
+
+    /// The blocks of a document or of a body rendered like one.
+    pub(super) fn body(&mut self, children: &'r [Node<'a>]) {
+        let depth = self.body_depth.unwrap_or(0);
+        if self.opts.sections && self.body_depth.is_none() {
+            self.sectioned(children);
+            return;
+        }
+        let mut i = 0;
+        while let Some(c) = children.get(i) {
+            if let Some(run) = self.template_run(children, i, depth) {
+                i += run;
+            } else {
+                self.block(c, depth);
+                i += 1;
+            }
         }
     }
 
@@ -37,7 +43,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let mut stack: Vec<i64> = Vec::new();
         let mut i = 0;
         while let Some(c) = children.get(i) {
-            if let Some(run) = self.template_run(i, stack.len()) {
+            if let Some(run) = self.template_run(children, i, stack.len()) {
                 i += run;
                 continue;
             }

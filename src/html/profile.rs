@@ -63,12 +63,16 @@ impl<'r, 'a> Renderer<'r, 'a> {
         if !self.profile_allows(n, true) {
             self.profile_loss(n, true);
         } else if let Node::Paragraph(p) = n {
-            for child in p.children.iter() {
-                if matches!(child, Node::CriticComment(_) | Node::Comment(_))
-                    && !self.profile_allows(child, false)
-                {
-                    self.profile_loss(child, false);
-                }
+            self.report_comments(p.children);
+        }
+    }
+
+    pub(super) fn report_comments(&mut self, children: &[Node]) {
+        for child in children {
+            if matches!(child, Node::CriticComment(_) | Node::Comment(_))
+                && !self.profile_allows(child, false)
+            {
+                self.profile_loss(child, false);
             }
         }
     }

@@ -126,7 +126,12 @@ pub(crate) fn keep(nodes: &[Node<'_>]) -> Kept {
 
 /// Finds the kept nodes again in `nodes`, in document order, and makes their
 /// side tables those of the render until the guard drops.
-pub(crate) fn restore(nodes: &[Node<'_>], kept: Kept) -> Option<Guard> {
+pub(crate) fn restore(nodes: &[Node<'_>], mut kept: Kept) -> Option<Guard> {
+    restore_some(nodes, &mut kept)
+}
+
+/// [`restore`] of a part of the view; `kept` keeps the nodes that are not in it.
+pub(crate) fn restore_some(nodes: &[Node<'_>], kept: &mut Kept) -> Option<Guard> {
     let mut side = included_side(nodes).unwrap_or_default();
     side.budget = kept.budget;
     if kept.nodes.is_empty() {
@@ -143,8 +148,9 @@ pub(crate) fn restore(nodes: &[Node<'_>], kept: Kept) -> Option<Guard> {
         found.push(seen);
     });
     let target = match_kept(&kept.nodes, &found);
-    for ((_, carried), at) in kept.nodes.into_iter().zip(target) {
+    for ((seen, carried), at) in std::mem::take(&mut kept.nodes).into_iter().zip(target) {
         let Some(&addr) = at.and_then(|at| addrs.get(at)) else {
+            kept.nodes.push((seen, carried));
             continue;
         };
         if let Some(c) = carried.carrier {
@@ -163,6 +169,12 @@ pub(crate) fn restore(nodes: &[Node<'_>], kept: Kept) -> Option<Guard> {
         }
     }
     install(Some(side))
+}
+
+/// The side tables of the rendered view of `node`, for the copies of its nodes a renderer returns.
+pub(crate) fn keep_rendered(node: &Node<'_>) -> Kept {
+    let _view = crate::resolve::view::scope();
+    keep(std::slice::from_ref(node))
 }
 
 /// Runs the document transforms of a view with its side tables in reach of [`copy_files`].

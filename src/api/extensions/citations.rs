@@ -1,7 +1,7 @@
 //! The citations bundle of the 0.2 reference.
 
 #![allow(clippy::indexing_slicing)]
-use crate::api::extension::ArenaRenderer;
+use crate::api::extension::places::{InPlace, PlaceRenderer, Places, fallback};
 use crate::api::extension::EngineTransform;
 use crate::api::extension::engine_transform;
 use crate::option_names::option_names;
@@ -11,7 +11,8 @@ use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
 use crate::api::{
     Attribute, Channel, DocumentTransform, Element, Error, Extension, Output, RenderContext, Tree,
 };
-use crate::ast::owned::Node;
+use crate::ast::{self, owned::Node};
+use crate::html::NodeOrigin;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -576,18 +577,16 @@ impl Cite {
     }
 }
 
-impl ArenaRenderer for Cite {
-    fn render_arena(
+impl PlaceRenderer for Cite {
+    fn render<'n, 'a>(
         &self,
-        node: &crate::ast::Node<'_>,
-        origin: &crate::html::NodeOrigin<'_, '_>,
+        node: &'n ast::Node<'a>,
+        origin: &NodeOrigin<'_, '_>,
+        places: &Places<'n, 'a>,
         cx: &RenderContext<'_>,
     ) -> Result<Output, Error> {
-        self.render_owned(&origin.node(node), cx)
-    }
-
-    fn render_owned(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
-        let Node::InlineExtension(extension) = node else {
+        let shell = origin.shell(node);
+        let Node::InlineExtension(extension) = &shell else {
             return Err(Error::option(
                 "renderer",
                 "citation needs an inline extension",
@@ -599,10 +598,7 @@ impl ArenaRenderer for Cite {
             .and_then(|props| props.get("refs"))
             .and_then(Value::as_array)
         else {
-            return Ok(extension
-                .fallback
-                .as_ref()
-                .map_or_else(|| Output::fragment([]), |fallback| cx.inlines(fallback)));
+            return Ok(places.inlines(fallback(node)));
         };
         let attrs = extension.attrs.as_deref();
         let parts = self.parts(refs, attrs);
@@ -610,7 +606,7 @@ impl ArenaRenderer for Cite {
         if !integral && !Self::has_own_attrs(attrs) {
             return Ok(Output::fragment(parts));
         }
-        let mut attributes = app::output_attrs(node, cx, &["citation"], OWN);
+        let mut attributes = app::output_attrs(&shell, cx, &["citation"], OWN);
         if integral {
             attributes.retain(|attribute| !attribute.name.eq_ignore_ascii_case("data-cite-mode"));
             attributes.push(Attribute::new("data-cite-mode", "integral"));
@@ -631,8 +627,8 @@ pub fn citations(options: CitationsOptions) -> Bundle {
                 trusted_raw: false,
                 declaration: declaration(CITE, &[]),
                 renderers: vec![
-                    (Channel::Interactive, Box::new(Cite { mode: options.mode })),
-                    (Channel::BuildTime, Box::new(Cite { mode: options.mode })),
+                    (Channel::Interactive, Box::new(InPlace(Cite { mode: options.mode }))),
+                    (Channel::BuildTime, Box::new(InPlace(Cite { mode: options.mode }))),
                 ],
                 transform: None,
             },
@@ -640,8 +636,8 @@ pub fn citations(options: CitationsOptions) -> Bundle {
                 trusted_raw: false,
                 declaration: declaration(REFERENCES, &["body"]),
                 renderers: vec![
-                    (Channel::Interactive, Box::new(Body)),
-                    (Channel::BuildTime, Box::new(Body)),
+                    (Channel::Interactive, Box::new(InPlace(Body))),
+                    (Channel::BuildTime, Box::new(InPlace(Body))),
                 ],
                 transform: Some(engine_transform(Box::new(Transform { options }))),
             },

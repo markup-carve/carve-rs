@@ -1,5 +1,6 @@
 //! Shared document-view operations for glossary, index and citations.
 
+use crate::api::extension::places::{PlaceRenderer, Places, slot};
 use crate::api::{Error, RenderContext, Tree};
 use crate::ast::extension::DeclaredSlots;
 use serde_json::{Value, json};
@@ -230,28 +231,15 @@ pub(super) fn finish(view: &Tree, doc: Value) -> Result<Tree, Error> {
 }
 
 pub(super) struct Body;
-impl crate::api::extension::ArenaRenderer for Body {
-    fn render_arena(
+impl PlaceRenderer for Body {
+    fn render<'n, 'a>(
         &self,
-        node: &crate::ast::Node<'_>,
-        origin: &crate::html::NodeOrigin<'_, '_>,
-        cx: &RenderContext<'_>,
+        node: &'n crate::ast::Node<'a>,
+        _origin: &crate::html::NodeOrigin<'_, '_>,
+        places: &Places<'n, 'a>,
+        _cx: &RenderContext<'_>,
     ) -> Result<crate::api::Output, Error> {
-        self.render_owned(&origin.node(node), cx)
-    }
-
-    fn render_owned(
-        &self,
-        node: &crate::ast::owned::Node,
-        cx: &RenderContext<'_>,
-    ) -> Result<crate::api::Output, Error> {
-        let crate::ast::owned::Node::BlockExtension(extension) = node else {
-            return Err(Error::option("renderer", "body needs a block extension"));
-        };
-        let body = extension
-            .slot("body")
-            .map_or(&[][..], crate::ast::owned::Children::as_slice);
-        Ok(cx.blocks(body))
+        Ok(places.blocks(slot(node, "body").unwrap_or_default(), None))
     }
 }
 

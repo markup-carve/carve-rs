@@ -1,7 +1,7 @@
 //! The glossary bundle of the 0.2 reference.
 
 #![allow(clippy::indexing_slicing)]
-use crate::api::extension::ArenaRenderer;
+use crate::api::extension::places::{InPlace, PlaceRenderer, Places, slot};
 use crate::api::extension::EngineTransform;
 use crate::api::extension::engine_transform;
 
@@ -157,30 +157,19 @@ impl DocumentTransform for Transform {
 impl EngineTransform for Transform {}
 
 struct Term;
-impl ArenaRenderer for Term {
-    fn render_arena(
+impl PlaceRenderer for Term {
+    fn render<'n, 'a>(
         &self,
-        node: &crate::ast::Node<'_>,
+        node: &'n crate::ast::Node<'a>,
         origin: &crate::html::NodeOrigin<'_, '_>,
+        places: &Places<'n, 'a>,
         cx: &RenderContext<'_>,
     ) -> Result<Output, Error> {
-        self.render_owned(&origin.node(node), cx)
-    }
-
-    fn render_owned(
-        &self,
-        node: &crate::ast::owned::Node,
-        cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
-        let crate::ast::owned::Node::InlineExtension(extension) = node else {
+        let crate::ast::Node::InlineExtension(extension) = node else {
             return Err(Error::option("renderer", "term needs an inline extension"));
         };
-        let content = extension
-            .slot("text")
-            .map_or(&[][..], crate::ast::owned::Children::as_slice);
         let href = extension
             .props
-            .as_ref()
             .and_then(|props| props.get("href"))
             .and_then(Value::as_str);
         let mut element = if let Some(href) = href {
@@ -188,8 +177,10 @@ impl ArenaRenderer for Term {
         } else {
             Element::new("span")
         };
-        element = element.with_attributes(output_attrs(node, cx, &["term"], &["href"]));
-        Ok(element.with_child(cx.inlines(content)).into())
+        element =
+            element.with_attributes(output_attrs(&origin.shell(node), cx, &["term"], &["href"]));
+        let content = slot(node, "text").unwrap_or_default();
+        Ok(element.with_child(places.inlines(content)).into())
     }
 }
 
@@ -198,8 +189,8 @@ fn term_extension() -> Extension {
         trusted_raw: false,
         declaration: declaration(TERM, &["text"]),
         renderers: vec![
-            (Channel::Interactive, Box::new(Term)),
-            (Channel::BuildTime, Box::new(Term)),
+            (Channel::Interactive, Box::new(InPlace(Term))),
+            (Channel::BuildTime, Box::new(InPlace(Term))),
         ],
         transform: None,
     }
@@ -239,8 +230,8 @@ pub fn glossary(_options: GlossaryOptions) -> Bundle {
                 trusted_raw: false,
                 declaration: declaration(GLOSSARY, &["body"]),
                 renderers: vec![
-                    (Channel::Interactive, Box::new(Body)),
-                    (Channel::BuildTime, Box::new(Body)),
+                    (Channel::Interactive, Box::new(InPlace(Body))),
+                    (Channel::BuildTime, Box::new(InPlace(Body))),
                 ],
                 transform: Some(engine_transform(Box::new(Transform))),
             },

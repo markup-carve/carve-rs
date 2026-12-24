@@ -1,8 +1,13 @@
 //! The render hook of a host: the renderer of each extension node and the
 //! check of its output (C2-X-050, C2-X-084).
 
-use super::{Content, Error, Host, Value};
-use crate::html::{Hooked, ext_output::Enclosing};
+use super::places::{Place, Places, owned_output};
+use super::{ArenaRenderer, Content, Error, Host, Output, RenderContext};
+use crate::api::standard::tabs_output;
+use crate::ast::{Node, owned};
+use crate::html::{Hooked, NodeOrigin, ext_output::Enclosing};
+use crate::resolve::fragment::suspended;
+use crate::snippet::expand::Kept;
 
 impl crate::html::ExtensionHook for Host<'_> {
     fn enclosing(&self) -> Enclosing {
@@ -24,188 +29,116 @@ impl crate::html::ExtensionHook for Host<'_> {
         self.quotes.as_ref()
     }
 
-    fn content(&self, content: &Content) -> crate::html::TreeParts {
-        Host::content(self, content)
+    fn content(&self, content: &Content, kept: Option<&mut Kept>) -> crate::html::TreeParts {
+        Host::content(self, content, kept)
     }
 
-    fn render(
+    fn render_owned<'n, 'a>(
         &self,
-        node: &Value,
-        typed: Option<&dyn Fn() -> crate::ast::owned::Node>,
+        node: &owned::Node,
         block: bool,
         depth: usize,
         captioned: bool,
-    ) -> Option<Result<Hooked, ()>> {
-        let name = node.get("name").and_then(Value::as_str)?;
-        let version = node.get("version").and_then(Value::as_str);
-        if name == "carve.tabs" && self.standard.tabs_renderer && version == Some("1") {
-            let cx = self.context(block, depth, captioned);
-            let group = || {
-                let count = node
-                    .pointer("/slots/tabs")
-                    .and_then(Value::as_array)
-                    .map_or(0, Vec::len);
-                self.next_tabs_id(count, self.standard.tabs_aria)
-            };
-            let owned = typed.map_or_else(
-                || crate::ast::owned::from_value(node.clone()).ok(),
-                |typed| Some(typed()),
-            )?;
-            let output = crate::api::standard::tabs_output::render(
-                &owned,
-                &cx,
-                &group,
-                self.standard.tabs_aria,
-            );
-            return Some(
-                self.checked(name, output, false)
-                    .map(|output| self.hooked(output)),
-            );
-        }
-        if self.standard.renders(name) && version == Some("1") {
-            let cx = self.context(block, depth, captioned);
-            let owned = typed.map_or_else(
-                || crate::ast::owned::from_value(node.clone()).ok(),
-                |typed| Some(typed()),
-            )?;
-            let output = crate::api::img_fence::render(&owned, &cx)
-                .ok_or_else(|| Error::option("renderer", "imgFence"));
-            return Some(
-                self.checked(name, output, false)
-                    .map(|output| self.hooked(output)),
-            );
-        }
-        // Captioned extensions arrive here as the inner, caption-free node
-        // prepared by the HTML renderer.
-        let (renderer, trusted_raw) = self.renderer(name, version)?;
-        let owned = match typed {
-            Some(typed) => typed(),
-            None => crate::ast::owned::from_value(node.clone()).ok()?,
-        };
-        let cx = self.context(block, depth, captioned);
-        let output = crate::resolve::fragment::suspended(|| renderer.render_owned(&owned, &cx));
-        Some(
-            self.checked(name, output, trusted_raw)
-                .map(|output| self.hooked(output)),
-        )
-    }
-
-    fn render_node(
-        &self,
-        node: &crate::ast::Node<'_>,
-        origin: &crate::html::NodeOrigin<'_, '_>,
-        mark_ids: &crate::hash::AddrMap<usize, String>,
-        block: bool,
-        depth: usize,
-        captioned: bool,
-    ) -> Option<Option<Result<Hooked, ()>>> {
+    ) -> Option<Result<Hooked<'n, 'a>, ()>> {
         let (name, version) = match node {
-            crate::ast::Node::BlockExtension(e) => (e.name, Some(e.version)),
-            crate::ast::Node::InlineExtension(e) => (e.name, e.version),
+            owned::Node::BlockExtension(e) => (e.name.as_str(), Some(e.version.as_str())),
+            owned::Node::InlineExtension(e) => (e.name.as_str(), e.version.as_deref()),
             _ => return None,
         };
-        let standard =
-            (name == "carve.tabs" && self.standard.tabs_renderer) || self.standard.renders(name);
-        if standard && version == Some("1") {
-            if name == "carve.tabs"
-                && let Some(owned) = owned_with_mark_ids(node, origin, mark_ids)
-            {
-                let value = crate::ast::owned::to_value(&owned).ok()?;
-                return Some(crate::html::ExtensionHook::render(
-                    self, &value, None, block, depth, captioned,
-                ));
+        let cx = self.context(block, depth, captioned);
+        let (output, trusted_raw) = match self.selected(name, version)? {
+            Selected::Tabs => {
+                let output = owned_output(node, |node, origin, places| {
+                    self.tabs(node, origin, places, &cx)
+                });
+                (output, false)
             }
-            return None;
-        }
-        let Some((renderer, trusted_raw)) = self.renderer(name, version) else {
-            return Some(None);
+            Selected::ImgFence => (img_fence(node, &cx), false),
+            Selected::Registered(renderer, trusted_raw) => {
+                let output = suspended(|| renderer.render_owned(node, &cx));
+                (output, trusted_raw)
+            }
+        };
+        Some(self.finished(name, output, Vec::new(), trusted_raw))
+    }
+
+    fn render_node<'n, 'a>(
+        &self,
+        node: &'n Node<'a>,
+        origin: &NodeOrigin<'_, '_>,
+        block: bool,
+        depth: usize,
+        captioned: bool,
+    ) -> Option<Result<Hooked<'n, 'a>, ()>> {
+        let (name, version) = match node {
+            Node::BlockExtension(e) => (e.name, Some(e.version)),
+            Node::InlineExtension(e) => (e.name, e.version),
+            _ => return None,
         };
         let cx = self.context(block, depth, captioned);
-        let output = match owned_with_mark_ids(node, origin, mark_ids) {
-            Some(owned) => {
-                crate::resolve::fragment::suspended(|| renderer.render_owned(&owned, &cx))
-            }
-            None => {
-                crate::resolve::fragment::suspended(|| renderer.render_arena(node, origin, &cx))
+        let places = Places::default();
+        let (output, trusted_raw) = match self.selected(name, version)? {
+            Selected::Tabs => (self.tabs(node, origin, &places, &cx), false),
+            Selected::ImgFence => (img_fence(&origin.node(node), &cx), false),
+            Selected::Registered(renderer, trusted_raw) => {
+                let output = suspended(|| renderer.render_arena(node, origin, &places, &cx));
+                (output, trusted_raw)
             }
         };
-        Some(Some(
-            self.checked(name, output, trusted_raw)
-                .map(|output| self.hooked(output)),
-        ))
+        Some(self.finished(name, output, places.into_inner(), trusted_raw))
     }
 }
 
-fn owned_with_mark_ids(
-    node: &crate::ast::Node<'_>,
-    origin: &crate::html::NodeOrigin<'_, '_>,
-    marks: &crate::hash::AddrMap<usize, String>,
-) -> Option<crate::ast::owned::Node> {
-    if marks.is_empty() {
-        return None;
-    }
-    let mut ids = Vec::new();
-    collect_mark_ids(node, marks, &mut ids);
-    if ids.iter().all(Option::is_none) {
-        return None;
-    }
-    let mut owned = origin.node(node);
-    stamp_mark_ids(&mut owned, &mut ids.into_iter());
-    Some(owned)
+/// The renderer that takes a node.
+enum Selected<'h> {
+    Tabs,
+    ImgFence,
+    Registered(&'h dyn ArenaRenderer, bool),
 }
 
-// Core rendering of a callback's owned slot makes another tree, so carry the
-// parent's allocated mark ids on that copy before the callback receives it.
-fn collect_mark_ids(
-    node: &crate::ast::Node<'_>,
-    marks: &crate::hash::AddrMap<usize, String>,
-    ids: &mut Vec<Option<String>>,
-) {
-    if matches!(
-        node,
-        crate::ast::Node::FootnoteRef(_) | crate::ast::Node::InlineFootnote(_)
-    ) {
-        ids.push(marks.get(&crate::resolve::order::addr(node)).cloned());
-    }
-    node.for_each_child(&mut |child| collect_mark_ids(child, marks, ids));
-    let slots = match node {
-        crate::ast::Node::BlockExtension(x) => x.slots.as_deref(),
-        crate::ast::Node::InlineExtension(x) => x.slots.as_deref(),
-        _ => None,
-    };
-    for slot in slots.into_iter().flatten() {
-        for child in slot.nodes.iter() {
-            collect_mark_ids(child, marks, ids);
-        }
-    }
+fn img_fence(node: &owned::Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
+    crate::api::img_fence::render(node, cx).ok_or_else(|| Error::option("renderer", "imgFence"))
 }
 
-fn stamp_mark_ids(
-    node: &mut crate::ast::owned::Node,
-    ids: &mut impl Iterator<Item = Option<String>>,
-) {
-    match node {
-        crate::ast::owned::Node::FootnoteRef(x) => {
-            if let Some(id) = ids.next().flatten() {
-                x.attrs.get_or_insert_with(Default::default).id = Some(id);
+impl Host<'_> {
+    fn selected(&self, name: &str, version: Option<&str>) -> Option<Selected<'_>> {
+        if version == Some("1") {
+            if name == "carve.tabs" && self.standard.tabs_renderer {
+                return Some(Selected::Tabs);
+            }
+            if self.standard.renders(name) {
+                return Some(Selected::ImgFence);
             }
         }
-        crate::ast::owned::Node::InlineFootnote(x) => {
-            if let Some(id) = ids.next().flatten() {
-                x.attrs.get_or_insert_with(Default::default).id = Some(id);
-            }
-        }
-        _ => {}
+        let (renderer, trusted_raw) = self.renderer(name, version)?;
+        Some(Selected::Registered(renderer, trusted_raw))
     }
-    node.for_each_child_mut(&mut |child| stamp_mark_ids(child, ids));
-    let slots = match node {
-        crate::ast::owned::Node::BlockExtension(x) => x.slots.as_mut(),
-        crate::ast::owned::Node::InlineExtension(x) => x.slots.as_mut(),
-        _ => None,
-    };
-    for slot in slots.into_iter().flat_map(|slots| slots.0.iter_mut()) {
-        for child in &mut slot.nodes {
-            stamp_mark_ids(child, ids);
+
+    fn tabs<'n, 'a>(
+        &self,
+        node: &'n Node<'a>,
+        origin: &NodeOrigin<'_, '_>,
+        places: &Places<'n, 'a>,
+        cx: &RenderContext<'_>,
+    ) -> Result<Output, Error> {
+        let aria = self.standard.tabs_aria;
+        tabs_output::Tabs {
+            origin,
+            places,
+            cx,
+            aria,
         }
+        .render(node, &|count| self.next_tabs_id(count, aria))
+    }
+
+    fn finished<'n, 'a>(
+        &self,
+        name: &str,
+        output: Result<Output, Error>,
+        places: Vec<Place<'n, 'a>>,
+        trusted_raw: bool,
+    ) -> Result<Hooked<'n, 'a>, ()> {
+        self.checked(name, output, &places, trusted_raw)
+            .map(|output| self.hooked(output, places))
     }
 }

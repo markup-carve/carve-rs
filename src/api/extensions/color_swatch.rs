@@ -2,6 +2,7 @@
 
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
 use crate::api::extension::ArenaRenderer;
+use crate::api::extension::places::{InPlace, PlaceRenderer, Places, fallback, slot};
 use crate::api::{
     Attribute, AttributeValue, Channel, Element, Error, Extension, Output, RenderContext,
 };
@@ -452,18 +453,16 @@ impl Swatch {
     }
 }
 
-impl ArenaRenderer for Swatch {
-    fn render_arena(
+impl PlaceRenderer for Swatch {
+    fn render<'n, 'a>(
         &self,
-        node: &crate::ast::Node<'_>,
+        node: &'n crate::ast::Node<'a>,
         origin: &crate::html::NodeOrigin<'_, '_>,
+        places: &Places<'n, 'a>,
         cx: &RenderContext<'_>,
     ) -> Result<Output, Error> {
-        self.render_owned(&origin.node(node), cx)
-    }
-
-    fn render_owned(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
-        let Node::InlineExtension(extension) = node else {
+        let shell = &origin.shell(node);
+        let Node::InlineExtension(extension) = shell else {
             return Err(Error::option(
                 "renderer",
                 "swatch needs an inline extension",
@@ -476,17 +475,17 @@ impl ArenaRenderer for Swatch {
             .and_then(Value::as_str)
             .unwrap_or("");
         if safe_color(value).is_none() {
-            let content = extension.slot("value").or(extension.fallback.as_ref());
-            let fallback =
-                content.map_or_else(|| Output::fragment([]), |content| cx.inlines(content));
+            let content = slot(node, "value").unwrap_or_else(|| fallback(node));
+            let fallback = places.inlines(content);
             return Ok(match extension.attrs.as_ref() {
                 None => fallback,
                 Some(_) => Element::new("span")
-                    .with_attributes(cx.attributes(node))
+                    .with_attributes(cx.attributes(shell))
                     .with_child(fallback)
                     .into(),
             });
         }
+        let node = shell;
         let contrast = node
             .attrs()
             .and_then(|attrs| attrs.get("contrast"))
@@ -512,7 +511,7 @@ impl ArenaRenderer for Swatch {
 /// is not a hex color, a color function or a named color writes the fallback.
 #[must_use]
 pub fn color_swatch(options: ColorSwatchOptions) -> Bundle {
-    let swatch = move || Box::new(Swatch(options.clone())) as Box<dyn ArenaRenderer>;
+    let swatch = move || Box::new(InPlace(Swatch(options.clone()))) as Box<dyn ArenaRenderer>;
     Bundle {
         extensions: vec![Extension {
             trusted_raw: false,

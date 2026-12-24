@@ -232,15 +232,6 @@ fn payload(node: &Node) -> &str {
 }
 
 impl ArenaRenderer for Interactive {
-    fn render_arena(
-        &self,
-        node: &crate::ast::Node<'_>,
-        origin: &crate::html::NodeOrigin<'_, '_>,
-        cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
-        self.render_owned(&origin.node(node), cx)
-    }
-
     fn render_owned(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
         Ok(self.0.interactive(node, cx))
     }
@@ -249,15 +240,6 @@ impl ArenaRenderer for Interactive {
 struct BuildTime(Arc<Look>, DiagramBuilder);
 
 impl ArenaRenderer for BuildTime {
-    fn render_arena(
-        &self,
-        node: &crate::ast::Node<'_>,
-        origin: &crate::html::NodeOrigin<'_, '_>,
-        cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
-        self.render_owned(&origin.node(node), cx)
-    }
-
     fn render_owned(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
         let look = &self.0;
         let built = self.1.call(&DiagramRequest {

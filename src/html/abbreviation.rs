@@ -6,17 +6,22 @@ use crate::snippet::origin::Origin;
 
 impl Renderer<'_, '_> {
     /// Returns the number of blocks consumed at this document position.
-    pub(super) fn template_run(&mut self, index: usize, depth: usize) -> Option<usize> {
+    pub(super) fn template_run(
+        &mut self,
+        list: &[Node],
+        index: usize,
+        depth: usize,
+    ) -> Option<usize> {
         if !self.opts.roundtrip {
             return None;
         }
-        let nodes = self.doc.children.get(index..)?;
+        let nodes = list.get(index..)?;
         let first = nodes.first()?;
         match first {
             Node::AbbreviationDef(_) => Some(self.abbreviation_run(nodes, depth)),
             Node::SnippetDefinition(_) => Some(self.snippet_run(nodes, depth)),
             Node::Frontmatter(_) if self.body_depth.is_none() => {
-                let authored = self.frontmatter_index(index, first)?;
+                let authored = self.frontmatter_index(list, index, first)?;
                 self.frontmatter_template(first, authored, depth);
                 Some(1)
             }
@@ -25,8 +30,7 @@ impl Renderer<'_, '_> {
     }
 
     /// Flattened includes retain origins even when the supplied tree has no positions.
-    fn frontmatter_index(&self, index: usize, node: &Node) -> Option<usize> {
-        let list = &*self.doc.children;
+    fn frontmatter_index(&self, list: &[Node], index: usize, node: &Node) -> Option<usize> {
         let origin = self
             .files
             .and_then(|files| files.flat.get(list)?.get(index))

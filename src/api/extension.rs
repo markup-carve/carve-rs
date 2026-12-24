@@ -5,6 +5,7 @@
 use super::{Entry, Error, RenderOptions, Tree};
 use crate::html::Hooked;
 use crate::options::Mode;
+use crate::snippet::expand::Kept;
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -60,12 +61,14 @@ impl Channel {
 mod harness;
 mod hook;
 mod output;
+pub(crate) mod places;
 mod render_context;
 mod returned;
 pub(crate) use harness::{InsertTransform, SetLevelTransform, SetValueTransform};
 pub(crate) use output::is_void as is_void_element;
 pub use output::{Attribute, AttributeValue, Content, Element, MAX_OUTPUT_DEPTH, Output};
 pub use render_context::{RenderContext, RenderNodes};
+use places::{Place, Places};
 pub(crate) use returned::Returned;
 
 /// A host renderer of extension nodes (C2-X-033, C2-X-034).
@@ -81,28 +84,24 @@ pub trait Renderer: Send + Sync {
     fn render(&self, node: &super::ast::Node, cx: &RenderContext<'_>) -> Result<Output, Error>;
 }
 
-/// The renderer a registration holds: host code, which receives the owned
-/// node, or a standard renderer, which reads the arena node in place.
+/// The renderer a registration holds: host code and renderers of leaf nodes
+/// receive the owned node, the others read the arena node in place.
 pub(crate) trait ArenaRenderer: Send + Sync {
-    fn render_arena(
+    fn render_arena<'n, 'a>(
         &self,
-        node: &crate::ast::Node<'_>,
+        node: &'n crate::ast::Node<'a>,
         origin: &crate::html::NodeOrigin<'_, '_>,
+        _places: &Places<'n, 'a>,
         cx: &RenderContext<'_>,
-    ) -> Result<Output, Error>;
+    ) -> Result<Output, Error> {
+        self.render_owned(&origin.node(node), cx)
+    }
 
     fn render_owned(
         &self,
         node: &crate::ast::owned::Node,
         cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
-        let arena = crate::Arena::new();
-        let origin = crate::html::NodeOrigin {
-            arena: Some(&arena),
-            ..Default::default()
-        };
-        self.render_arena(&node.in_arena(&arena), &origin, cx)
-    }
+    ) -> Result<Output, Error>;
 
     /// Whether the renderer hands its content lists back to the core. Host
     /// code may read a nested extension node itself.
@@ -114,15 +113,6 @@ pub(crate) trait ArenaRenderer: Send + Sync {
 struct HostRenderer(Box<dyn Renderer>);
 
 impl ArenaRenderer for HostRenderer {
-    fn render_arena(
-        &self,
-        node: &crate::ast::Node<'_>,
-        origin: &crate::html::NodeOrigin<'_, '_>,
-        cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
-        self.0.render(&origin.node(node), cx)
-    }
-
     fn render_owned(
         &self,
         node: &crate::ast::owned::Node,
@@ -651,6 +641,7 @@ impl<'a> Host<'a> {
         &self,
         children: &[crate::ast::owned::Node],
         depth: Option<usize>,
+        kept: Option<&mut Kept>,
     ) -> crate::html::TreeParts {
         let arena = crate::Arena::new();
         let mut doc = crate::ast::Document {
@@ -659,6 +650,7 @@ impl<'a> Host<'a> {
             extensions: self.declared,
             ..Default::default()
         };
+        let _side = kept.and_then(|kept| crate::snippet::expand::restore_some(doc.children, kept));
         // C2-X-034: a renderer is trusted host code, and its HTML is written
         // unchanged, so the nodes it renders need no reader checks either.
         // Only the HTML is kept, so the loss record is not built.
@@ -715,10 +707,15 @@ impl Host<'_> {
         &self,
         name: &str,
         rendered: Result<Output, Error>,
+        places: &[Place<'_, '_>],
         trusted_raw: bool,
     ) -> Result<Output, ()> {
         match rendered {
-            Ok(output) if output::check(&output, trusted_raw).is_ok() => Ok(output),
+            Ok(output)
+                if output::check(&output, trusted_raw).is_ok() && places::roles_hold(places) =>
+            {
+                Ok(output)
+            }
             _ => {
                 self.failed.borrow_mut().push(name.to_string());
                 Err(())
@@ -727,24 +724,25 @@ impl Host<'_> {
     }
 
     /// C2-H-222: in an old-only diff region a raw node is written as text.
-    const fn hooked(&self, output: Output) -> Hooked {
+    const fn hooked<'n, 'a>(&self, output: Output, places: Vec<Place<'n, 'a>>) -> Hooked<'n, 'a> {
         Hooked {
             output,
+            places,
             raw_as_text: self.escape_opaque,
         }
     }
 
     /// The core render of the nodes of a content output node (C2-X-083).
-    fn content(&self, content: &Content) -> crate::html::TreeParts {
+    fn content(&self, content: &Content, kept: Option<&mut Kept>) -> crate::html::TreeParts {
         if content.block {
-            return self.render_parts(&content.nodes, content.depth);
+            return self.render_parts(&content.nodes, content.depth, kept);
         }
         let paragraph =
             crate::ast::owned::Node::Paragraph(Box::new(crate::ast::owned::Paragraph {
                 children: content.nodes.iter().cloned().collect(),
                 ..Default::default()
             }));
-        let mut parts = self.render_parts(&[paragraph], None);
+        let mut parts = self.render_parts(&[paragraph], None, kept);
         if let Some(inner) = parts
             .html
             .strip_prefix("<p>")

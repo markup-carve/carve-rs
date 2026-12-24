@@ -183,6 +183,8 @@ pub struct Content {
     pub(crate) nodes: Vec<Node>,
     pub(crate) block: bool,
     pub(crate) depth: Option<usize>,
+    /// The list in the tree that stands for `nodes`, in the places of the call.
+    pub(crate) place: Option<usize>,
 }
 
 impl Content {
@@ -194,6 +196,7 @@ impl Content {
             nodes,
             block: true,
             depth,
+            place: None,
         }
     }
 
@@ -204,6 +207,7 @@ impl Content {
             nodes,
             block: false,
             depth: None,
+            place: None,
         }
     }
 
@@ -307,6 +311,7 @@ fn read_content(object: &Map<String, Value>) -> Result<Output, String> {
         nodes,
         block,
         depth: depth.filter(|_| block),
+        place: None,
     }))
 }
 

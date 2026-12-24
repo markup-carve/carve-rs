@@ -3,49 +3,45 @@
 
 use super::{DestinationLoss, Renderer, TreeParts, attrs, esc, url};
 use crate::api::extension::Returned;
+use crate::api::extension::places::Place;
 use crate::api::{AttributeValue, Content, Element, Output};
 use crate::ast::Node;
-use crate::options::UrlPolicy;
+use crate::snippet::expand::Kept;
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-/// A host's extension renderers (C2-X-033, C2-X-052), asked before the
-/// fallback of a qualified extension node is written.
 /// A renderer's checked output; `raw_as_text` writes its raw nodes as text
 /// (C2-H-222).
-pub(crate) struct Hooked {
+pub(crate) struct Hooked<'n, 'a> {
     pub output: crate::api::Output,
+    /// The lists in the tree the output refers to.
+    pub places: Vec<Place<'n, 'a>>,
     pub raw_as_text: bool,
 }
 
+/// A host's extension renderers (C2-X-033, C2-X-052), asked before the
+/// fallback of a qualified extension node is written.
 pub(crate) trait ExtensionHook {
-    /// The checked output of the node, given as its JSON value (and as the
-    /// owned node a host renderer receives, when the caller holds it), and whether
-    /// its raw nodes are written as text (C2-H-222); `None` when no renderer
-    /// of the selected channel takes it, `Some(Err)` when the renderer or the
-    /// check failed (C2-X-050, C2-X-084).
-    fn render(
+    /// The checked output of a node that stands in no tree of the render;
+    /// `None` when no renderer of the selected channel takes it, `Some(Err)`
+    /// when the renderer or the check failed (C2-X-050, C2-X-084).
+    fn render_owned<'n, 'a>(
         &self,
-        node: &serde_json::Value,
-        typed: Option<&dyn Fn() -> crate::ast::owned::Node>,
+        node: &crate::ast::owned::Node,
         block: bool,
         depth: usize,
         captioned: bool,
-    ) -> Option<Result<Hooked, ()>>;
+    ) -> Option<Result<Hooked<'n, 'a>, ()>>;
 
-    /// [`ExtensionHook::render`] of the typed node; `None` when its renderer
-    /// reads the JSON value, `Some(None)` when no renderer takes it.
-    fn render_node(
+    /// [`ExtensionHook::render_owned`] of a node of the tree.
+    fn render_node<'n, 'a>(
         &self,
-        _node: &crate::ast::Node<'_>,
-        _origin: &super::NodeOrigin<'_, '_>,
-        _mark_ids: &crate::hash::AddrMap<usize, String>,
-        _block: bool,
-        _depth: usize,
-        _captioned: bool,
-    ) -> Option<Option<Result<Hooked, ()>>> {
-        None
-    }
+        node: &'n Node<'a>,
+        origin: &super::NodeOrigin<'_, '_>,
+        block: bool,
+        depth: usize,
+        captioned: bool,
+    ) -> Option<Result<Hooked<'n, 'a>, ()>>;
 
     /// What a slot a renderer returns stands in.
     fn enclosing(&self) -> Enclosing {
@@ -57,8 +53,8 @@ pub(crate) trait ExtensionHook {
     }
 
     /// The core render of the nodes of a content output node (C2-X-083),
-    /// with its losses.
-    fn content(&self, content: &crate::api::Content) -> TreeParts;
+    /// with its losses. `kept` holds what its snippet copies carry.
+    fn content(&self, content: &crate::api::Content, kept: Option<&mut Kept>) -> TreeParts;
 
     /// The span keys of a registered `semanticSpan` (C2-H-075).
     fn semantic_keys(&self) -> Option<crate::api::extensions::KeyList> {
@@ -120,20 +116,23 @@ pub(crate) fn filtered_by_host(name: &str) -> bool {
             .any(|(n, _)| n.eq_ignore_ascii_case(name))
 }
 
-/// What one serialization reads besides the output.
-pub(super) struct Sink<'h> {
-    pub hook: &'h dyn ExtensionHook,
-    pub raw_as_text: bool,
-    pub policy: &'h UrlPolicy,
-    pub id_prefix: &'h str,
+/// Writes one checked output with the renderer of the extension node.
+struct Sink<'s, 'o, 'r, 'a> {
+    renderer: &'s mut Renderer<'r, 'a>,
+    hook: &'r dyn ExtensionHook,
+    node: &'o Node<'a>,
+    places: &'o [Place<'r, 'a>],
+    raw_as_text: bool,
     /// The attribute values a URL test blanked (`destination-denied`).
-    pub denied: Vec<String>,
-    /// The core renders of content nodes, with their losses.
-    pub nested: Vec<(&'h Content, TreeParts)>,
+    denied: Vec<String>,
+    /// What the snippet copies below the node carry, for the copies in owned content.
+    kept: Option<Kept>,
+    /// The owned content nodes, with the losses of their core renders.
+    nested: Vec<(&'o Content, TreeParts)>,
 }
 
-impl<'h> Sink<'h> {
-    pub(super) fn write(&mut self, output: &'h Output, out: &mut String) {
+impl<'o> Sink<'_, 'o, '_, '_> {
+    fn write(&mut self, output: &'o Output, out: &mut String) {
         match output {
             Output::Text(text) => esc::text(text, out),
             Output::Raw(html) if self.raw_as_text => esc::text(html, out),
@@ -143,16 +142,25 @@ impl<'h> Sink<'h> {
                     self.write(child, out);
                 }
             }
-            Output::Content(content) => {
-                let mut parts = self.hook.content(content);
-                out.push_str(&std::mem::take(&mut parts.html));
-                self.nested.push((content, parts));
-            }
+            Output::Content(content) => self.content(content, out),
             Output::Element(element) => self.element(element, out),
         }
     }
 
-    fn element(&mut self, element: &'h Element, out: &mut String) {
+    fn content(&mut self, content: &'o Content, out: &mut String) {
+        if let Some(place) = content.place.and_then(|at| self.places.get(at)) {
+            self.renderer.place(place, out);
+            return;
+        }
+        if self.renderer.snippets.is_some() && self.kept.is_none() {
+            self.kept = Some(crate::snippet::expand::keep_rendered(self.node));
+        }
+        let mut parts = self.hook.content(content, self.kept.as_mut());
+        out.push_str(&std::mem::take(&mut parts.html));
+        self.nested.push((content, parts));
+    }
+
+    fn element(&mut self, element: &'o Element, out: &mut String) {
         let name = element.name.as_str();
         out.push('<');
         out.push_str(name);
@@ -191,7 +199,7 @@ impl<'h> Sink<'h> {
     /// C2-H-162; any other value is text and is not tested.
     fn value<'v>(&mut self, name: &str, value: &'v str) -> &'v str {
         if URL_SINKS.iter().any(|s| s.eq_ignore_ascii_case(name)) {
-            if url::value_fails(value) || !url::allowed(value, self.policy) {
+            if url::value_fails(value) || !url::allowed(value, &self.renderer.opts.url_policy) {
                 self.denied.push(value.to_string());
                 return "";
             }
@@ -200,7 +208,7 @@ impl<'h> Sink<'h> {
         if !filtered_by_host(name) {
             return value;
         }
-        let filtered = url::filter_value_in(name, value, Some(self.policy));
+        let filtered = url::filter_value_in(name, value, Some(&self.renderer.opts.url_policy));
         if filtered.is_empty()
             && !value.is_empty()
             && !url::filter_value_in(name, value, None).is_empty()
@@ -213,13 +221,14 @@ impl<'h> Sink<'h> {
     /// C2-H-223: the host maps `idPrefix`; an output `name` is mapped on
     /// every element, as the tabs radio group needs (C2-X-048).
     fn mapped<'v>(&self, element: &str, name: &str, value: &'v str) -> Cow<'v, str> {
-        if self.id_prefix.is_empty() {
+        let prefix = &self.renderer.opts.id_prefix;
+        if prefix.is_empty() {
             return Cow::Borrowed(value);
         }
         if name.eq_ignore_ascii_case("name") {
-            return Cow::Owned(format!("{}{value}", self.id_prefix));
+            return Cow::Owned(format!("{prefix}{value}"));
         }
-        attrs::prefix_value(self.id_prefix, name, value, Some(element))
+        attrs::prefix_value(prefix, name, value, Some(element))
     }
 }
 
@@ -230,26 +239,28 @@ impl TreeParts {
     }
 }
 
-impl Renderer<'_, '_> {
-    /// C2-X-085: the HTML of a renderer's checked output; a URL value the
-    /// policy blanks is a `destination-denied` loss on `n`.
-    pub(super) fn hooked_html(&mut self, n: &Node<'_>, hooked: &Hooked) -> String {
+impl<'r, 'a> Renderer<'r, 'a> {
+    /// C2-X-085: appends the HTML of a renderer's checked output; a URL value
+    /// the policy blanks is a `destination-denied` loss on `n`.
+    pub(super) fn hooked_into(&mut self, n: &Node<'a>, hooked: &Hooked<'r, 'a>, out: &mut String) {
         let Some(hook) = self.hook else {
-            return String::new();
+            return;
         };
         let mut sink = Sink {
+            renderer: self,
             hook,
+            node: n,
+            places: &hooked.places,
             raw_as_text: hooked.raw_as_text,
-            policy: &self.opts.url_policy,
-            id_prefix: &self.opts.id_prefix,
             denied: Vec::new(),
+            kept: None,
             nested: Vec::new(),
         };
-        let mut html = String::new();
-        sink.write(&hooked.output, &mut html);
+        sink.write(&hooked.output, out);
+        let (nested, denied) = (sink.nested, sink.denied);
         let arena = crate::Arena::new();
         let mut returned = None;
-        for (content, mut parts) in sink.nested {
+        for (content, mut parts) in nested {
             self.pending.push_str(&std::mem::take(&mut parts.pending));
             if !parts.losses.is_empty() {
                 let copy = || &*arena.nodes_from(&[self.origin().node(n)]);
@@ -258,7 +269,7 @@ impl Renderer<'_, '_> {
                 self.nested_losses(n, returned.paths(content, nodes, &parts.paths), parts);
             }
         }
-        for value in sink.denied {
+        for value in denied {
             self.losses.push("destination-denied");
             self.destination_losses.push(DestinationLoss {
                 image: false,
@@ -269,7 +280,57 @@ impl Renderer<'_, '_> {
                 path: None,
             });
         }
-        html
+    }
+
+    /// Writes a list of the tree as the core renders it in a body of its own.
+    fn place(&mut self, place: &Place<'r, 'a>, out: &mut String) {
+        // The bounds of a profile and the state of a verse line start again in a slot.
+        let (profile_depth, verse) = (self.profile_depth, self.verse.take());
+        self.profile_depth = 0;
+        self.reserved_attributes(place.nodes);
+        if place.block {
+            self.block_place(place, out);
+        } else {
+            self.inline_place(place, out);
+        }
+        (self.profile_depth, self.verse) = (profile_depth, verse);
+    }
+
+    fn block_place(&mut self, place: &Place<'r, 'a>, out: &mut String) {
+        std::mem::swap(&mut self.out, out);
+        let started = std::mem::replace(&mut self.started, false);
+        let described = std::mem::take(&mut self.long_desc);
+        let body_depth = std::mem::replace(&mut self.body_depth, place.depth);
+        self.body(place.nodes);
+        self.body_depth = body_depth;
+        self.long_desc = described;
+        self.started = started;
+        std::mem::swap(&mut self.out, out);
+    }
+
+    fn inline_place(&mut self, place: &Place<'r, 'a>, out: &mut String) {
+        if self.only_comments(place.nodes) {
+            self.report_comments(place.nodes);
+            return;
+        }
+        let start = out.len();
+        self.leaf_into(place.nodes, out);
+        let text = |node: Option<&Node<'a>>| match node {
+            Some(Node::Text(text)) => text.value,
+            _ => "",
+        };
+        let (lead, trail) = place.cut;
+        let first = text(place.nodes.first()).get(..lead).unwrap_or("");
+        let last = text(place.nodes.last());
+        let last = last.get(last.len().saturating_sub(trail)..).unwrap_or("");
+        let last = esc::text_str(last);
+        if !last.is_empty() && out.get(start..).is_some_and(|html| html.ends_with(&last)) {
+            out.truncate(out.len() - last.len());
+        }
+        let first = esc::text_str(first);
+        if !first.is_empty() && out.get(start..).is_some_and(|html| html.starts_with(&first)) {
+            out.replace_range(start..start + first.len(), "");
+        }
     }
 
     /// The losses of a content node a renderer returned, which the core rendered apart: `paths`

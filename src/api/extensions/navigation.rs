@@ -1,5 +1,6 @@
 //! Opt-in navigation and link transforms carried forward from the 0.1 host.
 
+use crate::api::extension::places::InPlace;
 use super::{Bundle, declaration};
 use crate::api::extension::EngineTransform;
 use crate::api::extension::engine_transform;
@@ -783,8 +784,8 @@ fn toc_bundle(name: &str, transform: impl EngineTransform + 'static, placed: boo
                 },
             ),
             renderers: vec![
-                (Channel::Interactive, Box::new(TocRenderer { placed })),
-                (Channel::BuildTime, Box::new(TocRenderer { placed })),
+                (Channel::Interactive, Box::new(InPlace(TocRenderer { placed }))),
+                (Channel::BuildTime, Box::new(InPlace(TocRenderer { placed }))),
             ],
             transform: Some(engine_transform(Box::new(transform))),
         }],

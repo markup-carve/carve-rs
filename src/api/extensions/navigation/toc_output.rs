@@ -1,13 +1,11 @@
 //! Structured output of generated and placed tables of contents.
 
 use super::TocRenderer;
-use crate::api::extension::ArenaRenderer;
+use crate::api::extension::places::{PlaceRenderer, Places, slot};
 use crate::api::{Attribute, Element, Error, Output, RenderContext};
-use crate::ast::owned::{BlockExtension, Children, Node};
-
-fn slot<'a>(node: &'a BlockExtension, name: &str) -> &'a [Node] {
-    node.slot(name).map_or(&[], Children::as_slice)
-}
+use crate::ast;
+use crate::ast::owned::{BlockExtension, Node};
+use crate::html::NodeOrigin;
 
 fn nav_name(node: &Node, cx: &RenderContext<'_>) -> Vec<Attribute> {
     let authored = node.attrs().is_some_and(|attrs| {
@@ -32,11 +30,21 @@ fn props_true(node: &BlockExtension, key: &str) -> bool {
         .is_some_and(|value| value.as_bool() == Some(true))
 }
 
-fn plain_toc(node: &Node, extension: &BlockExtension, cx: &RenderContext<'_>) -> Output {
+/// A placed or generated contents list: the node in the tree and its shell.
+struct Toc<'s, 'n, 'a> {
+    tree: &'n ast::Node<'a>,
+    places: &'s Places<'n, 'a>,
+    node: &'s Node,
+    extension: &'s BlockExtension,
+}
+
+fn plain_toc(toc: &Toc<'_, '_, '_>, cx: &RenderContext<'_>) -> Output {
+    let (node, extension) = (toc.node, toc.extension);
     let depth = cx.block_depth();
     let close = format!("\n{}", "  ".repeat(depth));
     let mut attrs = cx.attributes(node);
-    let list = cx.blocks_at(slot(extension, "list"), depth + 1);
+    let list = slot(toc.tree, "list").unwrap_or_default();
+    let list = toc.places.blocks(list, Some(depth + 1));
     if props_true(extension, "collapsible") {
         if props_true(extension, "open") {
             if let Some(authored) = attrs
@@ -72,13 +80,13 @@ fn plain_toc(node: &Node, extension: &BlockExtension, cx: &RenderContext<'_>) ->
 }
 
 fn placement_head(
-    node: &Node,
-    extension: &BlockExtension,
+    toc: &Toc<'_, '_, '_>,
     cx: &RenderContext<'_>,
 ) -> (Vec<Output>, Vec<Attribute>) {
+    let (node, extension) = (toc.node, toc.extension);
     let mut head = Vec::new();
     let mut name = nav_name(node, cx);
-    let title = slot(extension, "title");
+    let title = slot(toc.tree, "title").unwrap_or_default();
     if !title.is_empty() {
         let id = if name.is_empty() {
             String::new()
@@ -92,7 +100,7 @@ fn placement_head(
         if !id.is_empty() {
             paragraph = paragraph.with_attribute("id", id);
         }
-        head.push(paragraph.with_child(cx.inlines(title)).into());
+        head.push(paragraph.with_child(toc.places.inlines(title)).into());
     }
     if let Some(label) = props_string(extension, "label").filter(|label| !label.is_empty()) {
         head.push(
@@ -105,60 +113,64 @@ fn placement_head(
     (head, name)
 }
 
-fn placed_toc(node: &Node, extension: &BlockExtension, cx: &RenderContext<'_>) -> Output {
+fn placed_toc(toc: &Toc<'_, '_, '_>, cx: &RenderContext<'_>) -> Output {
     let depth = cx.block_depth();
     let inner = "  ".repeat(depth + 1);
     let close = "  ".repeat(depth);
-    let (head, name) = placement_head(node, extension, cx);
+    let (head, name) = placement_head(toc, cx);
     let mut children = Vec::new();
     for line in head {
         children.push(Output::text(format!("\n{inner}")));
         children.push(line);
     }
-    let list = slot(extension, "list");
+    let list = slot(toc.tree, "list").unwrap_or_default();
     if !list.is_empty() {
         children.push(Output::text("\n"));
-        children.push(cx.blocks_at(list, depth + 1));
+        children.push(toc.places.blocks(list, Some(depth + 1)));
     }
     if !children.is_empty() {
         children.push(Output::text(format!("\n{close}")));
     }
-    let mut attrs = cx.attributes(node);
+    let mut attrs = cx.attributes(toc.node);
     attrs.extend(name);
     let nav: Output = Element::new("nav")
         .with_attributes(attrs)
         .with_children(children)
         .into();
-    let body = slot(extension, "body");
+    let body = slot(toc.tree, "body").unwrap_or_default();
     if body.is_empty() {
         nav
     } else {
         Output::fragment([
-            cx.blocks_at(body, depth),
+            toc.places.blocks(body, Some(depth)),
             Output::text(format!("\n{close}")),
             nav,
         ])
     }
 }
 
-impl ArenaRenderer for TocRenderer {
-    fn render_arena(
+impl PlaceRenderer for TocRenderer {
+    fn render<'n, 'a>(
         &self,
-        node: &crate::ast::Node<'_>,
-        origin: &crate::html::NodeOrigin<'_, '_>,
+        node: &'n ast::Node<'a>,
+        origin: &NodeOrigin<'_, '_>,
+        places: &Places<'n, 'a>,
         cx: &RenderContext<'_>,
     ) -> Result<Output, Error> {
-        self.render_owned(&origin.node(node), cx)
-    }
-
-    fn render_owned(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
-        let Node::BlockExtension(extension) = node else {
+        let shell = origin.shell(node);
+        let Node::BlockExtension(extension) = &shell else {
             return Err(Error::option("renderer", "toc needs a block extension"));
         };
+        let toc = Toc {
+            tree: node,
+            places,
+            node: &shell,
+            extension,
+        };
         Ok(if self.placed {
-            placed_toc(node, extension, cx)
+            placed_toc(&toc, cx)
         } else {
-            plain_toc(node, extension, cx)
+            plain_toc(&toc, cx)
         })
     }
 }

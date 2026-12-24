@@ -603,7 +603,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     /// when it failed and the fallback follows without its own loss.
     fn hooked(
         &mut self,
-        n: &Node<'_>,
+        n: &'r Node<'a>,
         block: bool,
         out: Option<&mut String>,
         depth: usize,
@@ -611,24 +611,15 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let hook = self.hook?;
         let _enclosing = self.share_enclosing(hook, n);
         let captioned = self.caption_inner == Some(crate::resolve::order::addr(n));
-        let rendered =
-            match hook.render_node(n, &self.origin(), &self.mark_ids, block, depth, captioned) {
-                Some(rendered) => rendered?,
-                None => hook.render(
-                    &serde_json::to_value(n).ok()?,
-                    None,
-                    block,
-                    depth,
-                    captioned,
-                )?,
-            };
-        let Ok(hooked) = rendered else {
+        let Ok(hooked) = hook.render_node(n, &self.origin(), block, depth, captioned)? else {
             return Some(false);
         };
-        let html = self.hooked_html(n, &hooked);
         match out {
-            Some(out) => out.push_str(&html),
-            None => self.line(depth, &html),
+            Some(out) => self.hooked_into(n, &hooked, out),
+            None => self.line_with(depth, |r, out| {
+                r.hooked_into(n, &hooked, out);
+                true
+            }),
         }
         Some(true)
     }
@@ -640,11 +631,12 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 
     /// What names the files of the positions host callbacks receive.
-    const fn origin(&self) -> NodeOrigin<'r, 'a> {
+    const fn origin(&self) -> NodeOrigin<'_, 'a> {
         NodeOrigin {
             arena: self.arena,
             files: self.files,
             enclosing: self.fallback_file,
+            mark_ids: Some(&self.mark_ids),
         }
     }
 

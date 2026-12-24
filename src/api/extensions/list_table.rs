@@ -2,9 +2,10 @@
 //! written as a table.
 
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
-use crate::api::extension::ArenaRenderer;
+use crate::api::extension::places::{InPlace, PlaceRenderer, Places, fallback, slot};
 use crate::api::{Attribute, Channel, Element, Error, Extension, Output, RenderContext};
-use crate::ast::owned::{self, BlockExtension, Node};
+use crate::ast::{self, Attrs, Node};
+use crate::html::NodeOrigin;
 use serde_json::{Value, json};
 
 const MAX_ROWS: usize = 10_000;
@@ -16,8 +17,8 @@ enum Mark {
     Up,
 }
 
-struct Cell {
-    item: Node,
+struct Cell<'n, 'a> {
+    item: &'n Node<'a>,
     mark: Option<Mark>,
     rowspan: usize,
     colspan: usize,
@@ -115,17 +116,17 @@ fn js_number(value: &str) -> Option<f64> {
     None
 }
 
-fn mark(item: &Node) -> Option<Mark> {
+fn mark(item: &Node<'_>) -> Option<Mark> {
     if item.attrs().is_some() {
         return None;
     }
     let Node::ListItem(item) = item else {
         return None;
     };
-    let [Node::Paragraph(para)] = item.children.as_slice() else {
+    let [Node::Paragraph(para)] = &*item.children else {
         return None;
     };
-    let [Node::Text(text)] = para.children.as_slice() else {
+    let [Node::Text(text)] = &*para.children else {
         return None;
     };
     match text.value.trim() {
@@ -171,7 +172,7 @@ fn group_ids(count: usize, head: usize, foot: usize, boundaries: &[usize]) -> Ve
 /// Merges `<` cells into the cell on their left and `^` cells into the cell
 /// above in the same row group. Every index is a row or cell already walked.
 #[allow(clippy::indexing_slicing)]
-fn resolve_spans(rows: &mut [Vec<Cell>], groups: &[usize]) {
+fn resolve_spans(rows: &mut [Vec<Cell<'_, '_>>], groups: &[usize]) {
     let mut above: Vec<(usize, usize)> = Vec::new();
     for row in 0..rows.len() {
         let same_group = row > 0 && groups[row] == groups[row - 1];
@@ -206,21 +207,22 @@ fn resolve_spans(rows: &mut [Vec<Cell>], groups: &[usize]) {
     }
 }
 
-struct Table<'a> {
-    rows: Vec<Vec<Cell>>,
+struct Table<'s, 'n, 'a> {
+    places: &'s Places<'n, 'a>,
+    rows: Vec<Vec<Cell<'n, 'a>>>,
     row_heads: Vec<bool>,
-    attrs: Option<&'a owned::Attrs>,
+    attrs: Option<&'n Attrs<'a>>,
     head: usize,
     head_cols: usize,
     width: usize,
 }
 
-fn attr<'a>(attrs: Option<&'a owned::Attrs>, key: &str) -> Option<&'a str> {
+fn attr<'a>(attrs: Option<&Attrs<'a>>, key: &str) -> Option<&'a str> {
     attrs.and_then(|attrs| attrs.get(key))
 }
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn count(attrs: Option<&owned::Attrs>, key: &str) -> usize {
+fn count(attrs: Option<&Attrs<'_>>, key: &str) -> usize {
     attr(attrs, key)
         .and_then(js_number)
         .filter(|n| n.fract() == 0.0 && (0.0..=10_000.0).contains(n))
@@ -254,7 +256,7 @@ const TABLE_KEYS: &[&str] = &[
 ];
 
 fn author_attrs(
-    node: &Node,
+    node: &Node<'_>,
     drop: &[&str],
     omit_source_line: bool,
     cx: &RenderContext<'_>,
@@ -267,7 +269,7 @@ fn author_attrs(
     attrs
 }
 
-fn source_attrs(node: Option<&Node>, cx: &RenderContext<'_>) -> Vec<Attribute> {
+fn source_attrs(node: Option<&Node<'_>>, cx: &RenderContext<'_>) -> Vec<Attribute> {
     if !cx.source_lines() {
         return Vec::new();
     }
@@ -302,25 +304,24 @@ fn style_after(attrs: &mut Vec<Attribute>, declarations: &[String]) {
     }
 }
 
-fn cell_content(item: &Node, cx: &RenderContext<'_>) -> Output {
-    let Node::ListItem(item) = item else {
-        return Output::fragment([]);
-    };
-    if let [Node::Paragraph(para)] = item.children.as_slice() {
-        return cx.inlines(&para.children);
-    }
-    Output::fragment(item.children.iter().enumerate().flat_map(|(at, node)| {
-        let mut parts = Vec::new();
-        if at > 0 {
-            parts.push(Output::text("\n"));
+impl<'n, 'a> Table<'_, 'n, 'a> {
+    fn cell_content(&self, item: &'n Node<'a>, cx: &RenderContext<'_>) -> Output {
+        let Node::ListItem(item) = item else {
+            return Output::fragment([]);
+        };
+        if let [Node::Paragraph(para)] = &*item.children {
+            return self.places.inlines(para.children);
         }
-        parts.push(cx.blocks_at(&[node.clone()][..], cx.block_depth()));
-        parts
-    }))
-}
+        let blocks = item.children.iter().enumerate();
+        Output::fragment(blocks.flat_map(|(at, node)| {
+            let line = (at > 0).then(|| Output::text("\n"));
+            let one = std::slice::from_ref(node);
+            let block = self.places.blocks(one, Some(cx.block_depth()));
+            line.into_iter().chain([block])
+        }))
+    }
 
-impl Table<'_> {
-    fn cell_style(&self, cell: &Cell, col: usize) -> Vec<String> {
+    fn cell_style(&self, cell: &Cell<'n, 'a>, col: usize) -> Vec<String> {
         use crate::ast::TableColumnAlign;
         use crate::tree::table::{column_list, valigns_entry};
         let aligns = attr(self.attrs, "aligns")
@@ -343,7 +344,7 @@ impl Table<'_> {
             .collect()
     }
 
-    fn cell(&self, cell: &Cell, col: usize, row: usize, cx: &RenderContext<'_>) -> Option<Output> {
+    fn cell(&self, cell: &Cell<'n, 'a>, col: usize, row: usize, cx: &RenderContext<'_>) -> Option<Output> {
         if cell.skip {
             return None;
         }
@@ -368,13 +369,13 @@ impl Table<'_> {
         if cell.colspan > 1 {
             attrs.push(Attribute::new("colspan", cell.colspan.to_string()));
         }
-        let mut authored = author_attrs(&cell.item, CELL_KEYS, false, cx);
+        let mut authored = author_attrs(cell.item, CELL_KEYS, false, cx);
         style_after(&mut authored, &self.cell_style(cell, col));
         attrs.extend(authored);
         Some(
             Element::new(if heading { "th" } else { "td" })
                 .with_attributes(attrs)
-                .with_child(cell_content(&cell.item, cx))
+                .with_child(self.cell_content(cell.item, cx))
                 .into(),
         )
     }
@@ -389,7 +390,7 @@ impl Table<'_> {
             .filter_map(|(col, cell)| self.cell(cell, col, row, cx))
             .chain((cells.len()..self.width).map(|_| Element::new("td").into()));
         Element::new("tr")
-            .with_attributes(source_attrs(cells.first().map(|c| &c.item), cx))
+            .with_attributes(source_attrs(cells.first().map(|c| c.item), cx))
             .with_children(content)
             .into()
     }
@@ -422,7 +423,7 @@ impl Table<'_> {
                     self.rows
                         .get(start)
                         .and_then(|r| r.first())
-                        .map(|c| &c.item),
+                        .map(|c| c.item),
                     cx,
                 ))
                 .with_children(children)
@@ -431,7 +432,7 @@ impl Table<'_> {
     }
 }
 
-fn columns(attrs: Option<&owned::Attrs>, count: usize, cx: &RenderContext<'_>) -> Option<Output> {
+fn columns(attrs: Option<&Attrs<'_>>, count: usize, cx: &RenderContext<'_>) -> Option<Output> {
     let widths = attr(attrs, "widths")
         .and_then(|v| crate::tree::table::column_list(v, crate::tree::table::width))?;
     if count == 0 {
@@ -456,44 +457,42 @@ fn columns(attrs: Option<&owned::Attrs>, count: usize, cx: &RenderContext<'_>) -
     Some(Element::new("colgroup").with_children(children).into())
 }
 
-fn row_cells_owned(row: &Node) -> Option<&[Node]> {
+fn row_items<'n, 'a>(row: &'n Node<'a>) -> Option<&'n [Node<'a>]> {
     let Node::ListItem(row) = row else {
         return None;
     };
-    let [Node::List(list)] = row.children.as_slice() else {
+    let [Node::List(list)] = &*row.children else {
         return None;
     };
-    Some(list.children.as_slice())
+    Some(list.children)
 }
 
-fn extract(list: &Node) -> Option<(Vec<Vec<Cell>>, Vec<bool>)> {
+type Rows<'n, 'a> = Vec<Vec<Cell<'n, 'a>>>;
+
+fn extract<'n, 'a>(list: &'n Node<'a>) -> Option<(Rows<'n, 'a>, Vec<bool>)> {
     let Node::List(list) = list else {
         return None;
     };
     let mut rows = Vec::new();
     let mut row_heads = Vec::new();
-    for row in &list.children {
-        let items = row_cells_owned(row)?;
+    for row in &*list.children {
+        let items = row_items(row)?;
         row_heads.push(attr(items.first().and_then(Node::attrs), "header-row").is_some());
-        rows.push(
-            items
-                .iter()
-                .map(|item| Cell {
-                    mark: mark(item),
-                    item: item.clone(),
-                    rowspan: 1,
-                    colspan: 1,
-                    skip: false,
-                })
-                .collect(),
-        );
+        let cells = items.iter().map(|item| Cell {
+            mark: mark(item),
+            item,
+            rowspan: 1,
+            colspan: 1,
+            skip: false,
+        });
+        rows.push(cells.collect());
     }
     Some((rows, row_heads))
 }
 
-fn table_children(
-    table: &Table<'_>,
-    caption: &[Node],
+fn table_children<'n, 'a>(
+    table: &Table<'_, 'n, 'a>,
+    caption: &'n [Node<'a>],
     boundaries: &[usize],
     body_end: usize,
     cx: &RenderContext<'_>,
@@ -504,7 +503,7 @@ fn table_children(
         children.push(Output::text(format!("\n{indent}  ")));
         children.push(
             Element::new("caption")
-                .with_child(cx.inlines(caption))
+                .with_child(table.places.inlines(caption))
                 .into(),
         );
     }
@@ -532,8 +531,13 @@ fn table_children(
 struct ListTable;
 
 impl ListTable {
-    fn table(node: &Node, extension: &BlockExtension, cx: &RenderContext<'_>) -> Option<Output> {
-        let list = extension.slot("rows")?.first()?;
+    fn table<'n, 'a>(
+        node: &'n Node<'a>,
+        extension: &ast::BlockExtension<'a>,
+        places: &Places<'n, 'a>,
+        cx: &RenderContext<'_>,
+    ) -> Option<Output> {
+        let list = slot(node, "rows")?.first()?;
         let (mut rows, row_heads) = extract(list)?;
         let attrs = node.attrs();
         let row_count = rows.len();
@@ -544,6 +548,7 @@ impl ListTable {
         let boundaries = body_boundaries(&row_heads, head, body_end);
         resolve_spans(&mut rows, &group_ids(row_count, head, foot, &boundaries));
         let table = Table {
+            places,
             rows,
             row_heads,
             attrs,
@@ -552,9 +557,7 @@ impl ListTable {
             width,
         };
         let indent = "  ".repeat(cx.block_depth());
-        let caption: &[Node] = extension
-            .slot("caption")
-            .map_or(&[], owned::Children::as_slice);
+        let caption = slot(node, "caption").unwrap_or_default();
         let children = table_children(&table, caption, &boundaries, body_end, cx);
         let mut attrs = author_attrs(node, TABLE_KEYS, true, cx);
         attrs.extend(source_attrs(Some(node), cx));
@@ -564,7 +567,6 @@ impl ListTable {
             .into();
         let label = extension
             .props
-            .as_ref()
             .and_then(|p| p.get("label"))
             .and_then(Value::as_str);
         Some(match label.filter(|label| !label.is_empty()) {
@@ -581,24 +583,22 @@ impl ListTable {
     }
 }
 
-impl ArenaRenderer for ListTable {
-    fn render_arena(
+impl PlaceRenderer for ListTable {
+    fn render<'n, 'a>(
         &self,
-        node: &crate::ast::Node<'_>,
-        origin: &crate::html::NodeOrigin<'_, '_>,
+        node: &'n ast::Node<'a>,
+        _origin: &NodeOrigin<'_, '_>,
+        places: &Places<'n, 'a>,
         cx: &RenderContext<'_>,
     ) -> Result<Output, Error> {
-        self.render_owned(&origin.node(node), cx)
-    }
-
-    fn render_owned(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
         let Node::BlockExtension(extension) = node else {
             return Err(Error::option(
                 "renderer",
                 "list table needs a block extension",
             ));
         };
-        Ok(Self::table(node, extension, cx).unwrap_or_else(|| cx.blocks(&extension.fallback)))
+        Ok(Self::table(node, extension, places, cx)
+            .unwrap_or_else(|| places.blocks(fallback(node), None)))
     }
 }
 
@@ -615,8 +615,8 @@ pub fn list_table(_options: ListTableOptions) -> Bundle {
             trusted_raw: false,
             declaration: declaration("carve.listTable", &["rows", "caption"]),
             renderers: vec![
-                (Channel::Interactive, Box::new(ListTable)),
-                (Channel::BuildTime, Box::new(ListTable)),
+                (Channel::Interactive, Box::new(InPlace(ListTable))),
+                (Channel::BuildTime, Box::new(InPlace(ListTable))),
             ],
             transform: None,
         }],
