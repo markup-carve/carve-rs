@@ -292,3 +292,34 @@ fn an_em_space_text_line_stays_in_its_heading() {
         assert!(html.contains(part), "{source:?}\n{html}");
     }
 }
+
+/// carve#8682 point 3: a first and a last line that write nothing leave a closing tag alone.
+#[test]
+fn a_heading_with_empty_first_and_last_lines_keeps_its_lines_in_place() {
+    let mut opts = RenderOptions::default();
+    opts.heading_shift = 1;
+    let source = "====== `x`{=tex}\n       *b*\n       `y`{=tex}\n";
+    let html = diff("p\n", source, &opts);
+    assert!(
+        html.contains(
+            "\n    <div role=\"heading\" aria-level=\"7\">\n<strong>b</strong>\n</div>\n  </ins>"
+        ),
+        "{html}"
+    );
+    let html = diff(
+        "p\n",
+        &format!("> {}", source.replace("\n ", "\n>  ")),
+        &opts,
+    );
+    assert!(
+        html.contains("aria-level=\"7\" id=\"b\">\n<strong>b</strong>\n</div>\n"),
+        "{html}"
+    );
+    opts.raw_html = true;
+    let container = "{role=heading aria-level=7}\n:::\n``` =html\n<b>r</b>\n```\n\n*b*\n:::\n";
+    let html = diff("p\n", container, &opts);
+    assert!(
+        html.contains("\n    <p><strong>b</strong></p>\n  </div>\n</ins>"),
+        "{html}"
+    );
+}

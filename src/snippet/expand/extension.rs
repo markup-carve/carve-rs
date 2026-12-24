@@ -28,7 +28,7 @@ impl<'a> Pass<'a, '_> {
             return entry.copy.as_ref();
         }
         if entry.core_copy.is_none() {
-            let nodes = core_form::of(&entry.copy.as_ref()?.nodes);
+            let nodes = core_form::of(&entry.copy.as_ref()?.nodes, &self.scope);
             let mut copy = Copy::default();
             for node in &nodes {
                 copy.node(&owned::to_value(node).ok()?);

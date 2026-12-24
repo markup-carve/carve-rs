@@ -447,9 +447,10 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
             return Some(Located { path, stand_in });
         }
         let (at, _) = self.definitions.get(&place.anchor)?;
-        let entry = indexed
-            .get(&(place.anchor, place.core))
-            .and_then(|nodes| nodes.get(&path));
+        // Content read from a source record has no authored node, so the extension stands for it.
+        let entry = indexed.get(&(place.anchor, place.core)).and_then(|nodes| {
+            std::iter::successors(Some(path.as_str()), |at| parent(at)).find_map(|at| nodes.get(at))
+        });
         let (path, stand_in) = match entry {
             Some((authored, node)) => (authored.as_str(), StandIn::Node(node)),
             None => (path.as_str(), StandIn::Itself),
@@ -572,6 +573,13 @@ pub(crate) fn render_paths(
         }
     }
     paths
+}
+
+/// The JSON pointer above `path`, none above a top-level field.
+fn parent(path: &str) -> Option<&str> {
+    path.rsplit_once('/')
+        .map(|(above, _)| above)
+        .filter(|above| !above.is_empty())
 }
 
 #[cfg(test)]

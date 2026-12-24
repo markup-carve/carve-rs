@@ -28,3 +28,42 @@ fn an_attribute_counts_as_written_and_a_dropped_one_not_at_all() {
     let dropped = render(&format!("[a]{{data-marker={}}}", "v".repeat(12_000)));
     assert_eq!(dropped.matches("class=\"index-backref\"").count(), 200);
 }
+
+/// carve#8682 point 1: the language shorthand is written as `lang`, whatever node carries it.
+#[test]
+fn a_language_shorthand_counts_as_a_lang_pair_does() {
+    let long = "l".repeat(12_000);
+    let pair = render(&format!("[a]{{lang={long}}}"));
+    assert_eq!(render(&format!("[a]{{:{long}}}")), pair);
+    for term in [":foo[a]", "`a`", "/a/"] {
+        let html = render(&format!("{term}{{:{long}}}"));
+        assert!(
+            (900_000..1_050_000).contains(&html.len()),
+            "{term}: {}",
+            html.len()
+        );
+    }
+}
+
+/// carve#8682 point 2: a pair that another attribute of the element replaces is not written.
+#[test]
+fn a_replaced_pair_is_not_counted() {
+    let long = "v".repeat(12_000);
+    for term in [
+        format!("[a](/u){{href={long}}}"),
+        format!("[a](/u \"t\"){{title={long}}}"),
+        format!("![a](/u){{src={long} alt={long}}}"),
+        format!("[a]{{lang={long} :de}}"),
+        format!("[a]{{kbd={long}}}"),
+    ] {
+        let html = render(&term);
+        assert_eq!(
+            html.matches("class=\"index-backref\"").count(),
+            200,
+            "{term:.20}"
+        );
+        assert!(!html.contains(&long), "{term:.20}");
+    }
+    let title = render(&format!("[a](/u){{title={long}}}"));
+    assert!(title.len() < 1_050_000, "{}", title.len());
+}

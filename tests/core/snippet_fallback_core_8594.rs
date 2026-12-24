@@ -310,3 +310,57 @@ fn a_copied_index_entry_in_a_claimed_caption_reads_as_written() {
         "{marked}"
     );
 }
+
+/// carve#8682 point 4: a wiki link and a citation keep their text in the source record only.
+#[test]
+fn a_copied_wiki_link_in_a_claimed_caption_reads_as_written() {
+    let extensions = [
+        INDEX,
+        &["carve.fencedRender.mermaid", "carve.wiki", "carve.cite"],
+    ]
+    .concat();
+    let fence = "```mermaid\ngraph\n```\n^ Cap ";
+    let defs = "\n\n[k]: /k\n\n[^z]: Note\n\n*[HTML]: Hyper\n";
+    let wiki = html(
+        &format!("{{$s}}: :index[:wiki[P|*T*]]\n\n{fence}{{{{ $s }}}} z\n"),
+        &extensions,
+    );
+    assert!(
+        wiki.contains("<figcaption>Cap <span class=\"ext-index\"><span class=\"ext-wiki\">P|<strong>T</strong></span></span> z</figcaption>"),
+        "{wiki}"
+    );
+    for inline in [
+        ":wiki[P|*T*]{.k :fr}",
+        ":wiki[a\\|b]",
+        ":wiki[[k][k]|a[^z]]",
+        ":wiki[HTML|:wiki[Q|R]]",
+        ":cite[*a* p. 3]",
+        ":index[*:wiki[|x]* :foo[:wiki[P|T]]]",
+    ] {
+        assert_eq!(
+            html(
+                &format!("{{$s}}: {inline}\n\n{fence}{{{{ $s }}}} z{defs}"),
+                &extensions
+            ),
+            html(&format!("{fence}{inline} z{defs}"), &extensions),
+            "{inline}"
+        );
+    }
+}
+
+#[test]
+fn a_loss_in_a_copied_wiki_text_names_the_wiki_link() {
+    let source = "{$s}: a *:wiki[[x](javascript:a)|y]*\n\n```mermaid\ngraph\n```\n^ {{ $s }}\n";
+    let result = ok(
+        "renderWithDiagnostics",
+        source,
+        &["carve.fencedRender.mermaid", "carve.wiki"],
+    );
+    let paths: Vec<_> = result["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["path"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(paths, ["/children/0/children/1/children/0/href"]);
+}
