@@ -406,6 +406,8 @@ impl ParsedSpan {
 pub(super) struct InlineContext {
     pub(super) parsed: ParsedInlines,
     pub(super) text_note_in_list: bool,
+    /// The block whose inline children are under comparison; None in a caption and other slots.
+    pub(super) leaf: Option<NodeKind>,
     /// C2-W-088: the parse of the leaf block holds a code span the tree does not; its opener is reported.
     pub(super) unheld_code: bool,
     /// C2-W-022: a line lost the space and the CR at its end, so the group cannot equal its parse.

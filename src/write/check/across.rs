@@ -237,25 +237,32 @@ pub(super) fn escape_content_line<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: 
         return false;
     }
     let nodes = refs(children(e));
+    let mut asked = false;
     for (at, &node) in nodes.iter().enumerate() {
-        if has(node, "children") && escape_content_line(w, c, node) {
+        if !asked && has(node, "children") && escape_content_line(w, c, node) {
             return true;
         }
-        let Some(&next) = nodes.get(at + 1) else {
-            continue;
-        };
-        if !is_break(Some(node))
-            || kind(next) != NodeKind::Text
-            || !has_opener_shape(&nodes, at + 1)
-            || !interrupts_in_container(w, c, &nodes, at + 1)
-        {
+        if !is_break(Some(node)) {
             continue;
         }
-        if escape_run_opener(w, c, &nodes, at + 1) {
+        let from = at + 1;
+        let opens = nodes.get(from).is_some_and(|n| kind(*n) == NodeKind::Text)
+            && has_opener_shape(&nodes, from)
+            && if asked {
+                interrupts(w, c, &nodes, from, "")
+            } else {
+                interrupts_in_container(w, c, &nodes, from)
+            };
+        asked |= opens && escape_run_opener(w, c, &nodes, from);
+        // Behind a row or a heading the next line starts a block of its own, which the bare parse reports as well.
+        let goes_on = c.inline_context.leaf == Some(NodeKind::Paragraph)
+            && opens
+            && ends_with_its_line(w, c, &nodes, from);
+        if asked && !goes_on {
             return true;
         }
     }
-    false
+    asked
 }
 
 /// C2-W-092: whether the line that starts at `nodes[from]`, as a later line of a paragraph, interrupts it.
@@ -268,6 +275,9 @@ pub(super) fn interrupts_paragraph<'t>(
     interrupts(w, c, nodes, from, "x\n")
 }
 
+/// A paragraph in an item, up to the start of its second line.
+const IN_ITEM: &str = "- x\n  ";
+
 /// [`interrupts_paragraph`] in the container under comparison: at a content column a list marker interrupts too.
 fn interrupts_in_container<'t>(
     w: &mut Writer<'t>,
@@ -276,7 +286,7 @@ fn interrupts_in_container<'t>(
     from: usize,
 ) -> bool {
     let before = match c.body {
-        Body::AtContentColumn => "- x\n  ",
+        Body::AtContentColumn => IN_ITEM,
         Body::AtMargin => "x\n",
     };
     interrupts(w, c, nodes, from, before)
@@ -289,33 +299,53 @@ fn interrupts<'t>(
     from: usize,
     before: &str,
 ) -> bool {
+    let line = before.to_owned() + &first_written_line(w, c, nodes, from);
+    probe_line(w, line, before == IN_ITEM, |body| {
+        body.single()
+            .is_none_or(|only| kind(only) != NodeKind::Paragraph)
+    })
+}
+
+/// Whether the block that the line at `nodes[from]` opens takes no text line behind it.
+fn ends_with_its_line<'t>(w: &mut Writer<'t>, c: &Check<'t>, nodes: &[N<'t>], from: usize) -> bool {
+    let line = first_written_line(w, c, nodes, from) + "\nx";
+    probe_line(w, line, false, |body| body.single().is_none())
+}
+
+fn first_written_line<'t>(
+    w: &mut Writer<'t>,
+    c: &Check<'t>,
+    nodes: &[N<'t>],
+    from: usize,
+) -> String {
     let mut end = from;
     while nodes.get(end).is_some_and(|n| !is_break(Some(*n))) {
         end += 1;
     }
     let written = write_inlines(w, nodes.get(from..end).unwrap_or(&[]), c.flags);
     // A node of the line may hold later lines, which are not the ones asked about.
-    let line = before.to_owned() + written.split('\n').next().unwrap_or("");
-    if let Some(&known) = w.line_opens.get(&line) {
+    written.split('\n').next().unwrap_or("").to_owned()
+}
+
+/// What `test` says of the blocks `source` parses to, of those in its item with `in_item`.
+fn probe_line(
+    w: &mut Writer<'_>,
+    source: String,
+    in_item: bool,
+    test: fn(Arr<'_>) -> bool,
+) -> bool {
+    if let Some(&known) = w.line_opens.get(&source) {
         return known;
     }
     if exhausted(w) {
         return false;
     }
-    let chunk = Chunk::new(line.clone());
-    let mut body = children(chunk.parse(w));
-    // The single block of each container around the paragraph.
-    while let Some(only) = body
-        .single()
-        .filter(|only| matches!(kind(*only), NodeKind::List | NodeKind::ListItem))
-    {
-        body = children(only);
-    }
-    let opens = body
-        .single()
-        .is_none_or(|only| kind(only) != NodeKind::Paragraph);
-    w.line_opens.insert(line, opens);
-    opens
+    let chunk = Chunk::new(source.clone());
+    let blocks = children(chunk.parse(w));
+    let item = blocks.single().and_then(|list| children(list).single());
+    let holds = test(item.filter(|_| in_item).map_or(blocks, children));
+    w.line_opens.insert(source, holds);
+    holds
 }
 
 pub(super) fn opener_shift(a: V<'_>) -> usize {

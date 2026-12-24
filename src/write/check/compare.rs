@@ -517,6 +517,7 @@ pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
         let outer_code = c.inline_context.unheld_code;
         let stage_b = c.procedure == RepairProcedure::StageB && is_leaf_block(e);
         c.inline_context.unheld_code = stage_b && code_spans(a) > code_spans(e);
+        let outer_leaf = c.inline_context.leaf.replace(kind(e));
         let expected = refs(children(e));
         let consumed =
             consumed + lose_blank_cr_lines(w, c, e, expected.get(consumed..).unwrap_or_default());
@@ -534,6 +535,7 @@ pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
         }
         locate_stanza_losses(c, e, prior_losses);
         c.inline_context.unheld_code = outer_code;
+        c.inline_context.leaf = outer_leaf;
         c.stop_node = outer_node.or(c.stop_node);
     } else {
         compare_children(w, c, e, a);

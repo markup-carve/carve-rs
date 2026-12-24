@@ -1,4 +1,4 @@
-//! C2-W-088 (carve-rs#6240): a line of a paragraph takes a backslash only where its bare text would interrupt it.
+//! C2-W-088 (carve-rs#6240): a line of a paragraph takes a backslash only where the bare text starts a block.
 use carve::api::{self, Carve, FormatOptions, ImportOptions};
 
 fn import(html: &str) -> String {
@@ -16,16 +16,29 @@ fn a_heading_sign_inside_a_paragraph_stays_bare() {
     assert_eq!(import(html), "[\n# h\n\\| x |\n/e/\n\\[\\[\\]\\]]{.k}\n");
 }
 
-/// A `|` row interrupts the paragraph, in either order with a line that does not.
+/// A `|` row interrupts the paragraph, the line before it does not.
 #[test]
 fn only_the_line_that_interrupts_takes_the_backslash() {
     for line in ["# h", "## h", "- r", "1. r", "> q"] {
-        let before = format!("<span class=k>a\n{line}\n| x |\n[[]]</span>");
+        let html = format!("<span class=k>a\n{line}\n| x |\n[[]]</span>");
         let expected = format!("[a\n{line}\n\\| x |\n\\[\\[\\]\\]]{{.k}}\n");
-        assert_eq!(import(&before), expected);
-        let behind = format!("<span class=k>a\n| x |\n{line}\n[[]]</span>");
-        let expected = format!("[a\n\\| x |\n{line}\n\\[\\[\\]\\]]{{.k}}\n");
-        assert_eq!(import(&behind), expected);
+        assert_eq!(import(&html), expected);
+    }
+}
+
+/// Behind a row the next line starts a block of its own, so the bare parse reports it as well.
+#[test]
+fn the_line_behind_a_row_takes_the_backslash() {
+    for (lines, written) in [
+        ("| x |\n# h", "\\| x |\n\\# h"),
+        ("- r\n| x |\n- s", "- r\n\\| x |\n\\- s"),
+        ("| x |\n# h\n- r", "\\| x |\n\\# h\n\\- r"),
+        ("| x |\n> q\n# h", "\\| x |\n\\> q\n# h"),
+        ("| x |\ny\n# h", "\\| x |\ny\n# h"),
+    ] {
+        let html = format!("<span class=k>a\n{lines}\n[[]]</span>");
+        let expected = format!("[a\n{written}\n\\[\\[\\]\\]]{{.k}}\n");
+        assert_eq!(import(&html), expected);
     }
 }
 

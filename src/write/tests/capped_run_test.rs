@@ -161,12 +161,16 @@ fn a_walk_past_the_depth_cap_stops_where_the_nest_reads_back()
     Ok(())
 }
 
-/// A jump that does not hold leaves no count of its trials behind: the `>` stays bare, as the rounds write it.
+/// A jump that does not hold leaves no count of its trials behind: a `>` that interrupts nothing stays bare, as the
+/// rounds write it. Directly behind the row it starts a quote in the bare parse and takes the backslash.
 #[test]
 fn a_rejected_jump_changes_no_later_line() -> Result<(), Box<dyn std::error::Error>> {
-    let src = "<span class=\"a\">[[[x]]]]\n||\n> a</span>";
-    let (source, _, _) = import(src, ImportFormat::Html)?;
-    assert_eq!(source, "[\\[\\[\\[x\\]\\]\\]\\]\n\\||\n> a]{.a}\n");
+    for (lines, written) in [("||\ny\n> a", "\\||\ny\n> a"), ("||\n> a", "\\||\n\\> a")] {
+        let src = format!("<span class=\"a\">[[[x]]]]\n{lines}</span>");
+        let (source, _, _) = import(&src, ImportFormat::Html)?;
+        let expected = format!("[\\[\\[\\[x\\]\\]\\]\\]\n{written}]{{.a}}\n");
+        assert_eq!(source, expected);
+    }
     Ok(())
 }
 
