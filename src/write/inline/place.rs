@@ -49,25 +49,21 @@ pub(super) struct Place {
 }
 
 impl Place {
-    /// Behind a character that closes nothing.
-    pub(super) const OPEN: Self = Self::after(' ');
-    pub(super) const CLOSED: Self = Self::after('x');
-    pub(super) const IN_COMMENT: Self = Self {
-        in_comment: true,
-        ..Self::OPEN
+    /// Behind an opener. Any opener stands for all of them: none is a word character, a colon or a space.
+    pub(super) const ENCLOSED: Self = Self {
+        before: Some(ch::STRONG),
+        fixed_colon: false,
+        in_comment: false,
     };
-
-    pub(super) const fn after(before: char) -> Self {
-        Self {
-            before: Some(before),
-            fixed_colon: false,
-            in_comment: false,
-        }
-    }
 
     /// C2-I-090, C2-I-129: whether the colon of a source form opens nothing here.
     fn is_closed(self) -> bool {
         self.in_comment || self.fixed_colon || self.before.is_some_and(is_word)
+    }
+
+    /// C2-I-023: whether a line comment that starts a list here needs no space before it.
+    pub(super) fn starts_comment(self) -> bool {
+        self.before.is_none_or(|c| matches!(c, ' ' | '\t' | '\n'))
     }
 
     /// The place behind a space that the writer adds.
@@ -84,12 +80,9 @@ impl Place {
         }
     }
 
-    /// Whether the line comment `part` ends in a comment: its own, or one that its last line opens.
+    /// Whether the line comment `part` ends in a comment: its own, or one that opens inside it.
     fn ends_in_comment(self, part: &str) -> bool {
         let opens = |line: &str| !line_comment_openers(line).is_empty();
-        if let Some((_, last)) = part.rsplit_once('\n') {
-            return opens(last);
-        }
         // C2-I-024: `%%` directly after an opener is text.
         self.before.is_none_or(is_flank_space)
             || part
@@ -170,8 +163,7 @@ fn drop_losses(w: &mut Writer<'_>, node: V<'_>) {
     w.sp.losses.extend(end);
 }
 
-/// Gives the list that starts the output of `node` the place of the node, or the place behind its opener. Any opener
-/// stands for all of them: none is a word character, a colon or a space.
+/// Gives the list that starts the output of `node` the place of the node, or the place behind its opener.
 pub(super) fn enter(w: &mut Writer<'_>, node: V<'_>, place: Place) {
     w.sources.list_end = Place::default();
     w.sources.list_start = if kind(node) == NodeKind::Ruby || is_transparent(w, node) {
@@ -186,7 +178,7 @@ fn is_transparent(w: &mut Writer<'_>, node: V<'_>) -> bool {
 }
 
 /// The nodes that `node` writes without a mark of its own.
-fn content<'a>(w: &mut Writer<'_>, node: V<'a>) -> Option<Arr<'a>> {
+pub(super) fn content<'a>(w: &mut Writer<'_>, node: V<'a>) -> Option<Arr<'a>> {
     match kind(node) {
         NodeKind::SmallCaps => Some(children(node)),
         NodeKind::InlineExtension => written_fallback(w, node),

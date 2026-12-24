@@ -3,7 +3,7 @@
 
 use super::attrs::{BlockParts, brace_block, plain_block};
 use super::grammar::fragment_key;
-use super::inline::{IN_CELL, TICKED_CELL, line_comment_text, refs, write_inlines};
+use super::inline::{TICKED_CELL, line_comment_text, refs, write_cell_inlines};
 use super::node::{N, children, has, id, int, kind, list, s, text, width};
 use super::state::{Writer, emit, lose, lose_key};
 use super::width_data::{GCB, INCB_CONSONANT, INCB_EXTEND, INCB_LINKER, PICT, WIDE};
@@ -294,7 +294,7 @@ fn cell_content<'t>(w: &mut Writer<'t>, cell: N<'t>, flags: u32) -> String {
     // C2-W-088: the authored-block fallback writes the cell's content as authored.
     match w.authored_leaves.contents.get(&id(block)) {
         Some(authored) => authored.clone(),
-        None => write_inlines(w, &nodes, flags | IN_CELL),
+        None => write_cell_inlines(w, &nodes, flags),
     }
 }
 

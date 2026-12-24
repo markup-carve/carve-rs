@@ -2,7 +2,7 @@
 //! opener.
 
 use super::super::inline::{
-    IN_BRACKET, IN_EMPHASIS, IN_NOTE, IN_STRONG, escape_offsets, write_inlines,
+    IN_BRACKET, IN_EMPHASIS, IN_NOTE, IN_STRONG, escape_offsets, write_enclosed, write_inlines,
 };
 use super::super::node::{N, children, has, id, is_break, outer_text, s, span, text};
 use super::super::state::Writer;
@@ -201,7 +201,7 @@ pub(super) fn escape_across_closer<'t>(
     }
     let outer = c.flags;
     let spelled = write_inlines(w, &[e], outer);
-    let content = write_inlines(w, &refs(children(e)), flags);
+    let content = write_enclosed(w, &refs(children(e)), flags);
     let tail = match kind(e) {
         NodeKind::Link | NodeKind::Span => spelled.len().saturating_sub(1 + content.len()),
         NodeKind::InlineFootnote => spelled.len().saturating_sub(2 + content.len()),

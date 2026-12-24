@@ -7,9 +7,9 @@ use super::{
     control_url, definition_items, dialect, drop_repeated_notes, enclosing, escape,
     flatten_nested_links, gfm_directives, keep_image_notes, label_fold, lazy_html, lf_endings,
     list_cap, mapped_shields, mark_tight, markdown_body_options, node_id, note_definition_labels,
-    numeric_refs, orphan_thematic, paired_abbreviation_tags, placeholder, read_document, recovery,
-    reference_tasks, rewrite_math, scope_task, semantic_tags, split_frontmatter, tabbed_break,
-    text_emails, title_positions, www_hosts,
+    numeric_refs, orphan_thematic, placeholder, read_document, recovery, reference_tasks,
+    rewrite_math, scope_task, semantic_tags, split_frontmatter, tabbed_break, text_emails,
+    title_positions, www_hosts,
 };
 
 /// `CommonMark` has no notes, so only a definition, an autolink or an empty title
@@ -563,12 +563,7 @@ pub(super) fn transform_markdown_nodes<'a>(
     } else {
         Vec::new()
     };
-    let mut semantic = if gfm && input.contains('<') {
-        semantic_tags::paired(&nodes, &source_lines)
-    } else {
-        std::collections::HashSet::new()
-    };
-    semantic.extend(paired_abbreviation_tags(&nodes, gfm));
+    let semantic = semantic_tags::markup(&nodes, input, &source_lines, gfm);
     let input_lines: Vec<&str> = if notes.is_empty() {
         Vec::new()
     } else {
@@ -601,7 +596,7 @@ pub(super) fn transform_markdown_nodes<'a>(
 }
 
 /// GFM rewrites read source lines; `CommonMark` reads them only for a thematic break after a definition.
-fn wants_source_lines(input: &str, gfm: bool) -> bool {
+pub(super) fn wants_source_lines(input: &str, gfm: bool) -> bool {
     input.contains('[') && (gfm || input.contains("]:")) || gfm && input.contains("\t ")
 }
 
@@ -713,7 +708,7 @@ pub(super) fn keep_alt_breaks(root: comrak::nodes::Node<'_>) {
     }
 }
 
-pub(super) fn is_image(node: comrak::nodes::Node<'_>) -> bool {
+pub(in crate::api) fn is_image(node: comrak::nodes::Node<'_>) -> bool {
     matches!(node.data.borrow().value, comrak::nodes::NodeValue::Image(_))
 }
 
@@ -724,21 +719,30 @@ pub(super) fn trimmed_raw_span<'t>(
     text: &'t str,
     line: usize,
 ) -> std::borrow::Cow<'t, str> {
+    let trimmed = without_line_end_space(text);
+    if matches!(trimmed, std::borrow::Cow::Owned(_)) {
+        for (at, (written, kept)) in text.split('\n').zip(trimmed.split('\n')).enumerate() {
+            if kept.len() < written.len() {
+                sink.trimmed_raw_lines.push(sink.body_line + line + at);
+            }
+        }
+    }
+    trimmed
+}
+
+/// The text a raw span keeps: its lines but the last without spaces and tabs at the end.
+pub(in crate::api) fn without_line_end_space(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.contains(" \n") && !text.contains("\t\n") {
         return text.into();
     }
     let mut out = String::with_capacity(text.len());
-    for (at, part) in text.split_inclusive('\n').enumerate() {
-        let Some(content) = part.strip_suffix('\n') else {
+    for part in text.split_inclusive('\n') {
+        if let Some(content) = part.strip_suffix('\n') {
+            out.push_str(content.trim_end_matches([' ', '\t']));
+            out.push('\n');
+        } else {
             out.push_str(part);
-            continue;
-        };
-        let kept = content.trim_end_matches([' ', '\t']);
-        if kept.len() < content.len() {
-            sink.trimmed_raw_lines.push(sink.body_line + line + at);
         }
-        out.push_str(kept);
-        out.push('\n');
     }
     out.into()
 }

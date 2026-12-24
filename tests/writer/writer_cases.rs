@@ -39,14 +39,6 @@ const HELD: Holds = &[
         "carve#8524: a strong around a flattened mark stays bare",
     ),
     (
-        "CC-8672",
-        "carve#8523: a split-off line feed is not reported",
-    ),
-    (
-        "CC-8673",
-        "carve#8519: joined texts behind a comment are reported once",
-    ),
-    (
         "CC-8675",
         "carve#8542: the dash behind a hyphen run loses its backslash",
     ),

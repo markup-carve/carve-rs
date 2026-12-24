@@ -95,13 +95,18 @@ fn an_inline_delimiter_does_not_start_a_physical_line() -> Result<(), Error> {
     ]}"#;
     check(
         wire,
-        "{*%% hixy\nz*}\n",
-        &["/children/0/children/0/children/3/value"],
+        "{* %% hixy\nz*}\n",
+        &[
+            "/children/0/children/0/children/0/value",
+            "/children/0/children/0/children/1/value",
+            "/children/0/children/0/children/2/value",
+            "/children/0/children/0/children/3/value",
+        ],
     )
 }
 
 #[test]
-fn the_final_line_of_a_multiline_comment_can_open_another() -> Result<(), Error> {
+fn a_comment_with_a_line_ending_takes_the_text_behind_it() -> Result<(), Error> {
     let wire = r#"{"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","children":[
             {"type":"text","value":"a"},{"type":"comment","form":"line","value":"hi\n%% next"},
@@ -111,7 +116,7 @@ fn the_final_line_of_a_multiline_comment_can_open_another() -> Result<(), Error>
     ]}"#;
     check(
         wire,
-        "a %% hi\n%% nextx y\nz\n",
+        "a %% hi %% nextx y\nz\n",
         &[
             "/children/0/children/1/value",
             "/children/0/children/2/value",
@@ -122,10 +127,11 @@ fn the_final_line_of_a_multiline_comment_can_open_another() -> Result<(), Error>
         let input = wire.replace("%% next", &last.replace('\\', "\\\\"));
         check(
             &input,
-            &format!("a %% hi\n{last}x y\nz\n"),
+            &format!("a %% hi {last}x y\nz\n"),
             &[
                 "/children/0/children/1/value",
                 "/children/0/children/2/value",
+                "/children/0/children/3/value",
             ],
         )?;
     }
@@ -178,9 +184,9 @@ fn a_literal_initial_pair_does_not_hide_the_next_opener() -> Result<(), Error> {
     ]}"#;
     check(
         wire,
-        "{*%% hi %% hix y\nz*}\n",
+        "{* %% hi %% hix y\nz*}\n",
         &[
-            "/children/0/children/0/children/1/value",
+            "/children/0/children/0/children/0/value",
             "/children/0/children/0/children/2/value",
             "/children/0/children/0/children/3/value",
         ],
@@ -231,7 +237,7 @@ fn an_initial_heading_comment_prevents_an_opaque_atom_from_opening() -> Result<(
     ]}"#;
     check(
         wire,
-        "= %% `a\n  b %% c`x y\n",
+        "= %% `a b %% c`x y\n",
         &[
             "/children/0/children/0/value",
             "/children/0/children/1/value",
@@ -286,7 +292,7 @@ fn an_exposed_break_consumes_padding_but_a_direct_break_normalizes_it() -> Resul
     )
 }
 
-fn check_exposed_end(tail: &str, source: &str) -> Result<(), Error> {
+fn check_exposed_end(tail: &str, source: &str, below: &[&str]) -> Result<(), Error> {
     let wire = r#"{"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","children":[
             {"type":"text","value":" a"},{"type":"text","value":" b "},TAIL
@@ -296,9 +302,13 @@ fn check_exposed_end(tail: &str, source: &str) -> Result<(), Error> {
         &wire.replace("TAIL", tail),
         source,
         &[
-            "/children/0/children/0/value",
-            "/children/0/children/1/value",
-        ],
+            &[
+                "/children/0/children/0/value",
+                "/children/0/children/1/value",
+            ],
+            below,
+        ]
+        .concat(),
     )
 }
 
@@ -307,6 +317,7 @@ fn an_empty_wrapper_interrupts_the_direct_soft_break_trim() -> Result<(), Error>
     check_exposed_end(
         r#"{"type":"small_caps","children":[]},{"type":"soft_break"},{"type":"text","value":"z"}"#,
         " a b \nz\n",
+        &[],
     )
 }
 
@@ -315,6 +326,7 @@ fn padding_before_a_wrapped_line_feed_still_ends_the_line() -> Result<(), Error>
     check_exposed_end(
         r#"{"type":"small_caps","children":[{"type":"text","value":" \nz"}]}"#,
         " a b  \nz\n",
+        &["/children/0/children/2/children/0/value"],
     )
 }
 
@@ -341,6 +353,7 @@ fn the_soft_break_trim_stops_at_the_empty_wrapper() -> Result<(), Error> {
     check_exposed_end(
         r#"{"type":"small_caps","children":[]},{"type":"text","value":" "},{"type":"soft_break"},{"type":"text","value":"z"}"#,
         " a b \nz\n",
+        &[],
     )
 }
 

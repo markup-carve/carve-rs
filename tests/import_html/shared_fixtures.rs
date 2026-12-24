@@ -264,9 +264,24 @@ fn loss_problems(expected: &Expected, imported: api::Imported) -> Vec<String> {
 }
 
 /// Pinned fixtures whose expected bytes a later fix moved, as carve-js and carve main already have them. Each entry
-/// gives the bytes that replace the pinned `carve` and drops its losses; drop the entry once the fixture at the pin
-/// agrees.
-const CORRECTED_AHEAD_OF_PIN: &[(&str, &str)] = &[];
+/// gives the bytes that replace the pinned `carve` and drops its tree and losses; drop the entry once the fixture at
+/// the pin agrees.
+const CORRECTED_AHEAD_OF_PIN: &[(&str, &str)] = &[
+    // carve#8604: a braced comment parts a code or math span from the raw span behind it.
+    ("test-gfm-0233ab4105", "\\![l](/u) `c`{%%}`<b>`{=html}\n"),
+    ("test-gfm-3d9afcef27", "\\$`c`{%%}`<b>`{=html}\n"),
+    ("test-gfm-5caf2d879f", "a\\^[l](/u) `c`{%%}`<b>`{=html}\n"),
+    (
+        "test-gfm-662ab9bfd1",
+        "|= ID |= Text |\n| A | See \\[Page]\\[]. |\n\n|= ID |= Text |\n| B | a -\\--\\-\\--\\--\\--\\- b |\n\n|= ID |= What you wrote |= 0.1 |= 0.2 now and tool |\n| U-368 | Under C2-B-118, a backtick in the info string of a backtick fence: `` ```js ` `` above ` ``` ` *SILENT* | A code block with the language: `<pre><code class=\"language-js\"></code></pre>`. | The line is no opener and is paragraph text, and the next run opens a code block to the end of its container: `<p>```js `{%%}`</p>`{=html}`and`{%%}`<pre>`{=html}`<code>`{=html}`</code>`{=html}`</pre>`{=html}\\`. Remove the backtick from the info string, ` ```js`; rewrite |\n",
+    ),
+    (
+        "test-gfm-edfd8d8f05",
+        "$$`x`{%%}`<b>`{=html}`<b>`{=html}\\$5\\$`x`\\$1\\$$`x`\\$y z\n",
+    ),
+    ("test-gfm-f004f76fa3", "\\$`c`\n\n`d`{%%}`<b>`{=html}\n"),
+    ("test-gfm-f42725d1b9", "\\$`c` and `d`{%%}`<b>`{=html}\n"),
+];
 
 fn check_case(case: &Case, format: ImportFormat) -> Vec<String> {
     if let Some((_, carve)) = CORRECTED_AHEAD_OF_PIN.iter().find(|(id, _)| *id == case.id) {
@@ -276,7 +291,7 @@ fn check_case(case: &Case, format: ImportFormat) -> Vec<String> {
             case.id
         );
         let corrected = Expected {
-            tree: case.expected.tree.clone(),
+            tree: None,
             refusal: None,
             carve: Some((*carve).to_owned()),
             losses: Vec::new(),

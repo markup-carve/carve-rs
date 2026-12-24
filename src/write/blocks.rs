@@ -231,10 +231,10 @@ fn comment(w: &mut Writer<'_>, node: V<'_>, prefix: &str) {
     let value = text(node);
     attribute_line(w, node, prefix, &BlockParts::default());
     if s(node, "form") != Some("block") {
-        if value.contains('\n') {
-            lose(w, node, Some("value"));
-        }
         let line = if s(node, "form") == Some("braced") {
+            if value.contains('\n') {
+                lose(w, node, Some("value"));
+            }
             braced_comment(value)
         } else {
             line_comment_text(w, node, value)
@@ -932,10 +932,7 @@ fn lazy_comment(w: &mut Writer<'_>, node: V<'_>, prefix: &str) {
         lose(w, node, None);
         return;
     }
-    if text(node).contains('\n') {
-        lose(w, node, Some("value"));
-    }
-    let line = line_comment_text(w, node, &text(node).replace('\n', " "));
+    let line = line_comment_text(w, node, text(node));
     emit(w, "", &line);
 }
 

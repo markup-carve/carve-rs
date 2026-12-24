@@ -226,7 +226,11 @@ fn a_line_comment_and_a_ruby_base_close_a_source() -> Result<(), Failure> {
         &json!([text("A"), comment, other]),
         &[],
         "A %% note!other\n",
-        &[value, "structure-unspellable 2"],
+        &[
+            value,
+            "structure-unspellable 2",
+            "field-unspellable 2/fallback/0/value",
+        ],
     )?;
     let ruby = json!({"type": "ruby", "pairs": [{"type": "ruby_pair", "base": [other], "annotation": [text("y")]}]});
     check(
@@ -257,15 +261,24 @@ fn a_line_comment_ends_with_its_line_and_reaches_into_marks() -> Result<(), Fail
     check(
         &json!([text("A"), comment("note\n"), y]),
         &[],
-        "A %% note\n:wiki[a]\n",
-        &["field-unspellable 1/value", "structure-unspellable 2"],
+        "A %% note y\n",
+        &[
+            "field-unspellable 1/value",
+            "structure-unspellable 2",
+            "field-unspellable 2/fallback/0/value",
+        ],
     )?;
-    // C2-I-024: directly after an opener `%%` is text.
+    // C2-I-023: directly after an opener `%%` is text, so the writer puts a space before the comment.
     check(
         &json!([strong(json!([comment(" x "), text(" "), y]))]),
         &[],
-        "{*%%  x :wiki[a]*}\n",
-        &["field-unspellable 0/children/0/value"],
+        "{* %%  x y*}\n",
+        &[
+            "field-unspellable 0/children/0/value",
+            "field-unspellable 0/children/1/value",
+            "structure-unspellable 0/children/2",
+            "field-unspellable 0/children/2/fallback/0/value",
+        ],
     )?;
     check(
         &json!([text("A"), comment("x!"), strong(json!([y]))]),
@@ -274,6 +287,7 @@ fn a_line_comment_ends_with_its_line_and_reaches_into_marks() -> Result<(), Fail
         &[
             "field-unspellable 1/value",
             "structure-unspellable 2/children/0",
+            "field-unspellable 2/children/0/fallback/0/value",
         ],
     )
 }
@@ -305,6 +319,8 @@ fn a_line_comment_stays_within_its_paragraph_and_line_block() -> Result<(), Fail
         &[
             "field-unspellable 0/children/1/value",
             "structure-unspellable 0/children/2",
+            "field-unspellable 0/children/2/fallback/0/value",
+            "field-unspellable 0/children/3/value",
         ],
     )?;
     let line = json!({"type": "line", "children": [comment(" x "), text(" "), y]});
@@ -314,17 +330,21 @@ fn a_line_comment_stays_within_its_paragraph_and_line_block() -> Result<(), Fail
         "::: |\n%%  x :wiki[a]\n:::\n",
         &["field-unspellable 0/children/0/value"],
     )?;
-    // The last line of the value opens a comment of its own.
-    check(
-        &json!([text("A"), comment("x\n%% z!"), y]),
-        &[],
-        "A %% x\n%% z!y\n",
-        &[value, "structure-unspellable 2"],
-    )?;
-    check(
-        &json!([text("A"), comment("x\n`a %% b`"), y]),
-        &[],
-        "A %% x\n`a %% b`:wiki[a]\n",
-        &[value],
-    )
+    // A line ending in the value is written as a space, so the comment goes on.
+    for (last, source) in [
+        ("%% z!", "A %% x %% z!y\n"),
+        ("`a %% b`", "A %% x `a %% b`y\n"),
+    ] {
+        check(
+            &json!([text("A"), comment(&format!("x\n{last}")), y]),
+            &[],
+            source,
+            &[
+                value,
+                "structure-unspellable 2",
+                "field-unspellable 2/fallback/0/value",
+            ],
+        )?;
+    }
+    Ok(())
 }
