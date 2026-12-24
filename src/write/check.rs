@@ -268,7 +268,7 @@ pub struct Check<'t> {
     /// its kind (C2-W-088).
     pub bare_rows: HashSet<(usize, usize)>,
     /// The note openers seen in the inline list under comparison.
-    pub(super) note_scan: note_scan::NoteScan,
+    pub(super) note_scan: Option<Box<note_scan::NoteScan>>,
     /// Each byte whose backslash a repair took out again, by node, in the order of the repairs.
     pub(super) bared: Vec<(usize, usize)>,
     /// The run of smart punctuation read last.
@@ -452,10 +452,10 @@ impl<'t> Check<'t> {
         &mut self,
         mut take: impl FnMut(N<'t>, usize) -> bool,
     ) -> Vec<(N<'t>, usize)> {
-        let escapes = std::mem::take(&mut self.escapes);
-        let (taken, kept): (Vec<_>, Vec<_>) =
-            escapes.into_iter().partition(|&(node, at)| take(node, at));
-        self.escapes = kept;
+        let taken: Vec<_> = self
+            .escapes
+            .extract_if(.., |(node, at)| take(*node, *at))
+            .collect();
         for (node, _) in &taken {
             self.removed_escape(id(*node));
         }

@@ -47,6 +47,9 @@ pub(super) fn drop_literal_carets<'t>(w: &Writer<'t>, check: &mut Check<'t>) {
 /// A backtick behind a reported opener keeps the case-six escape; otherwise
 /// the next comparison decides whether the dependent repair is still needed.
 pub(super) fn drop_behind_except_backticks(check: &mut Check<'_>) {
+    if check.behind.is_empty() {
+        return;
+    }
     let tick_construct = check
         .constructs
         .iter()
@@ -101,9 +104,12 @@ fn holds_text(root: N<'_>, texts: &HashSet<usize>) -> bool {
     false
 }
 
-/// The texts whose bracket or line opener takes a repair.
-pub(super) fn repaired_texts(check: &Check<'_>) -> HashSet<usize> {
-    check
+/// The forms `check` asks for, without those of a node with a text whose bracket or line opener takes a repair.
+pub(super) fn unrepaired_forms<'t>(check: &Check<'t>) -> Vec<N<'t>> {
+    if check.forms.is_empty() {
+        return Vec::new();
+    }
+    let repaired: HashSet<_> = check
         .escapes
         .iter()
         .filter(|(node, at)| {
@@ -111,11 +117,14 @@ pub(super) fn repaired_texts(check: &Check<'_>) -> HashSet<usize> {
                 || check.line_escapes.contains(&(id(*node), *at))
         })
         .map(|(node, _)| id(*node))
-        .collect()
+        .collect();
+    let mut forms = check.forms.clone();
+    forms.retain(|node| !holds_repaired(*node, &repaired));
+    forms
 }
 
 /// Whether a text below `root` is one of `repaired`.
-pub(super) fn holds_repaired(root: N<'_>, repaired: &HashSet<usize>) -> bool {
+fn holds_repaired(root: N<'_>, repaired: &HashSet<usize>) -> bool {
     if repaired.is_empty() {
         return false;
     }

@@ -128,7 +128,7 @@ pub(super) fn compare_written<'t>(
 ) {
     let outer = c.owner.replace(owner);
     // The lists below this one have their own.
-    let outer_scan = std::mem::take(&mut c.note_scan);
+    let outer_scan = c.note_scan.take();
     let mut at = behind_box(c, es);
     let mut done = false;
     while at.i < es.len() {

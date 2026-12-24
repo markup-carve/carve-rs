@@ -21,8 +21,10 @@ pub(in crate::write) struct NoteScan {
     /// The backing slice of the list and its first node: the slice alone can be the reused allocation of another list.
     list: (usize, usize),
     end: usize,
-    /// The index of each scanned text that holds a `^[`.
-    holders: AddrMap<usize, usize>,
+    /// Each scanned text that holds a `^[`, with its index.
+    holders: Vec<(usize, usize)>,
+    /// The entries of `holders` by text, filled up once a backslash was taken out.
+    indexed: AddrMap<usize, usize>,
     /// How many entries of `Check::bared` were read.
     read: usize,
     /// The openers in front of `end` to look at again, by index and byte.
@@ -32,30 +34,40 @@ pub(in crate::write) struct NoteScan {
 impl NoteScan {
     /// Takes over the backslashes taken out since the last call.
     fn read_bared(&mut self, bared: &[(usize, usize)]) {
-        for (node, at) in bared.get(self.read..).unwrap_or_default() {
-            if let Some(&index) = self.holders.get(node) {
+        let new = bared.get(self.read..).unwrap_or_default();
+        self.read = bared.len();
+        if new.is_empty() {
+            return;
+        }
+        self.indexed.extend(self.holders.drain(..));
+        for (node, at) in new {
+            if let Some(&index) = self.indexed.get(node) {
                 // The byte is the caret of an opener or its bracket.
                 self.reopened.push((index, *at));
                 self.reopened
                     .extend(at.checked_sub(1).map(|at| (index, at)));
             }
         }
-        self.read = bared.len();
+    }
+
+    /// The openers of `before` that are bare again, in written order.
+    fn take_reopened<'t>(&mut self, before: &[N<'t>]) -> Vec<(N<'t>, usize)> {
+        let mut again: Vec<_> = self
+            .reopened
+            .extract_if(.., |(index, _)| *index < before.len())
+            .collect();
+        again.sort_unstable();
+        again.dedup();
+        again
+            .into_iter()
+            .filter_map(|(index, at)| Some((*before.get(index)?, at)))
+            .filter(|&(node, at)| opens_note(node, at))
+            .collect()
     }
 
     /// The openers of `before` to look at, in written order.
     fn openers<'t>(&mut self, before: &[N<'t>]) -> Vec<(N<'t>, usize)> {
-        let (mut again, later) = std::mem::take(&mut self.reopened)
-            .into_iter()
-            .partition::<Vec<_>, _>(|(index, _)| *index < before.len());
-        self.reopened = later;
-        again.sort_unstable();
-        again.dedup();
-        let mut found: Vec<_> = again
-            .into_iter()
-            .filter_map(|(index, at)| Some((*before.get(index)?, at)))
-            .filter(|&(node, at)| opens_note(node, at))
-            .collect();
+        let mut found = self.take_reopened(before);
         for (index, &node) in before.iter().enumerate().skip(self.end) {
             #[cfg(test)]
             NODES_READ.with(|read| read.set(read.get() + 1));
@@ -66,7 +78,7 @@ impl NoteScan {
             let openers = text(node).match_indices(grammar::INLINE_NOTE);
             found.extend(openers.map(|(at, _)| (node, at)));
             if found.len() > known {
-                self.holders.insert(id(node), index);
+                self.holders.push((id(node), index));
             }
         }
         self.end = self.end.max(before.len());
@@ -89,14 +101,14 @@ pub(super) fn escape_text_note<'t>(w: &Writer<'t>, c: &mut Check<'t>, before: &[
         return false;
     };
     let list = (before.as_ptr() as usize, id(*first));
-    let mut scan = std::mem::take(&mut c.note_scan);
-    if scan.list != list {
-        scan = NoteScan {
+    let same_list = c.note_scan.take().filter(|scan| scan.list == list);
+    let mut scan = same_list.unwrap_or_else(|| {
+        Box::new(NoteScan {
             list,
             read: c.bared.len(),
             ..NoteScan::default()
-        };
-    }
+        })
+    });
     scan.read_bared(&c.bared);
     let mut asked = false;
     for (node, at) in scan.openers(before) {
@@ -104,6 +116,6 @@ pub(super) fn escape_text_note<'t>(w: &Writer<'t>, c: &mut Check<'t>, before: &[
             asked |= escape_at(w, c, node, at + 1);
         }
     }
-    c.note_scan = scan;
+    c.note_scan = Some(scan);
     asked
 }

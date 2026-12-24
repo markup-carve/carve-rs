@@ -157,11 +157,8 @@ impl<'t> StageB<'_, 't, '_> {
         }
         let losses = self.w.sp.losses.len();
         let unformed = SavedGroup::new(self.w, self.group);
-        let repaired = brackets::repaired_texts(&bare);
-        for node in &bare.forms {
-            if !brackets::holds_repaired(*node, &repaired) {
-                self.w.add_form(id(*node));
-            }
+        for node in brackets::unrepaired_forms(&bare) {
+            self.w.add_form(id(node));
         }
         self.write();
         if !self.may_parse() {
@@ -751,11 +748,8 @@ fn repair_bracket_content<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<
 }
 
 fn apply_candidate(w: &mut Writer<'_>, check: &Check<'_>) {
-    let repaired = brackets::repaired_texts(check);
-    for node in &check.forms {
-        if !brackets::holds_repaired(*node, &repaired) {
-            w.add_form(id(*node));
-        }
+    for node in brackets::unrepaired_forms(check) {
+        w.add_form(id(node));
     }
     for (node, at) in &check.retracted {
         if let Some(offsets) = w.sp.escapes.get_mut(&id(*node)) {
