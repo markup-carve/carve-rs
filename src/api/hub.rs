@@ -49,7 +49,7 @@ mod title_positions;
 mod www_hosts;
 
 use super::Error;
-use enclosing::enclosing;
+pub(super) use enclosing::enclosing;
 pub(super) use numeric_refs::character_reference;
 
 mod destinations;
@@ -81,17 +81,17 @@ pub(crate) use finish::{finish, resolve_abbreviations};
 use frontmatter::{
     lf_endings, mapped_shields, mark_tight, rewrite_math, split_frontmatter, yaml_mapping_shape,
 };
+use markdown::markdown_html;
 pub(super) use markdown::markdown_options;
-use markdown::{is_image, markdown_html};
-use markdown_tasks::{
-    alert_eligible, node_id, orphan_thematic, paired_abbreviation_tags, reference_tasks,
-    scope_task, tabbed_break,
-};
+pub(super) use markdown::{is_image, without_line_end_space};
+pub(super) use markdown_tasks::node_id;
+use markdown_tasks::{alert_eligible, orphan_thematic, reference_tasks, scope_task, tabbed_break};
 use notes::{
     drop_repeated_notes, flatten_nested_links, keep_image_notes, label_fold,
     note_definition_labels, read_document,
 };
 use raw_blocks::{attach_list_comments, fill_empty_items, restore, restore_djot_notes};
+pub(super) use semantic_tags::markup_tags;
 use std::collections::HashMap;
 
 /// The input formats of `importDocument` (C2-M-001, carve-js#5074).
@@ -184,6 +184,8 @@ pub(crate) struct Sink {
     fence_line_base: usize,
     /// The construct assessments of a GFM import (carve#7059).
     pub(crate) assessments: Vec<assess::Assessed>,
+    /// The input can hold a code span or math.
+    has_code: bool,
     /// Dollar math is read, with the 0.1 rules (carve#7155).
     math: Math,
     /// The other 0.1 dialect switches.
@@ -270,6 +272,7 @@ fn placeholder(sink: &mut Sink, format: &str, value: &str) -> String {
 /// [`Error::ImportInput`] when the library fails.
 pub(crate) fn to_html(input: &str, format: ImportFormat, sink: &mut Sink) -> Result<String, Error> {
     sink.gfm = format == ImportFormat::Gfm;
+    sink.has_code = input.contains(['`', '$']);
     let taken = input
         .match_indices(PLACEHOLDER)
         .map(|(at, _)| {

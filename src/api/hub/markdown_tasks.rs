@@ -272,7 +272,7 @@ pub(super) fn orphan_thematic(node: comrak::nodes::Node<'_>, lines: &[&str]) -> 
     count >= 3
 }
 
-pub(super) fn node_id(node: comrak::nodes::Node<'_>) -> usize {
+pub(in crate::api) fn node_id(node: comrak::nodes::Node<'_>) -> usize {
     std::ptr::from_ref(node) as usize
 }
 

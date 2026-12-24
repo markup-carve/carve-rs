@@ -84,9 +84,9 @@ pub(crate) use blocks::include_spelling;
 pub(crate) use extension::div_record;
 pub(crate) use table::display_width;
 
-/// The visible Carve spelling of an inline attribute run, for export fallbacks.
-pub(crate) fn visible_attributes(node: &serde_json::Value) -> String {
-    attrs::plain_block(V::from(node))
+/// The visible Carve spelling of an inline attribute run, empty when there is nothing to write.
+pub(crate) fn visible_attributes<'a>(node: impl Into<V<'a>>) -> String {
+    attrs::plain_block(node.into())
 }
 
 use crate::api::Entry;

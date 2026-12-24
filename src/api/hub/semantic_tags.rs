@@ -1,14 +1,48 @@
 //! Inline HTML tag pairs a GFM import reads as markup, and the pairs an
 //! authored abbreviation definition line keeps raw (carve-js `pairedSemanticTags`).
 
+use super::markdown::wants_source_lines;
+use super::markdown_tasks::paired_abbreviation_tags;
+use std::collections::HashSet;
+
+/// The inline tags the import reads as markup; it keeps every other tag raw.
+pub(in crate::api) fn markup_tags(
+    root: comrak::nodes::Node<'_>,
+    input: &str,
+    gfm: bool,
+) -> HashSet<usize> {
+    if !gfm || !input.contains('<') {
+        return HashSet::new();
+    }
+    let nodes: Vec<_> = root.descendants().collect();
+    let lines: Vec<_> = if wants_source_lines(input, gfm) {
+        input.lines().collect()
+    } else {
+        Vec::new()
+    };
+    markup(&nodes, input, &lines, gfm)
+}
+
+/// [`markup_tags`] of nodes already listed in document order.
+pub(super) fn markup(
+    nodes: &[comrak::nodes::Node<'_>],
+    input: &str,
+    lines: &[&str],
+    gfm: bool,
+) -> HashSet<usize> {
+    if !gfm || !input.contains('<') {
+        return HashSet::new();
+    }
+    let mut tags = paired(nodes, lines);
+    tags.extend(paired_abbreviation_tags(nodes, gfm));
+    tags
+}
+
 /// Only paired known HTML tags can enter the native HTML mapping. An unmatched
 /// tag remains literal source rather than changing the structure of later text.
-pub(super) fn paired(
-    nodes: &[comrak::nodes::Node<'_>],
-    lines: &[&str],
-) -> std::collections::HashSet<usize> {
+fn paired(nodes: &[comrak::nodes::Node<'_>], lines: &[&str]) -> HashSet<usize> {
     use comrak::nodes::NodeValue;
-    let mut pairs = std::collections::HashSet::new();
+    let mut pairs = HashSet::new();
     let mut open: Vec<(String, comrak::nodes::Node<'_>)> = Vec::new();
     let mut run = DefinitionRun::default();
     for &node in nodes {
@@ -54,11 +88,11 @@ pub(super) fn paired(
 struct DefinitionRun<'a> {
     start: Option<(usize, usize)>,
     tags: Vec<(comrak::nodes::Node<'a>, comrak::nodes::Node<'a>)>,
-    strong_lines: std::collections::HashSet<usize>,
+    strong_lines: HashSet<usize>,
 }
 
 impl DefinitionRun<'_> {
-    fn flush(&mut self, pairs: &mut std::collections::HashSet<usize>, lines: &[&str]) {
+    fn flush(&mut self, pairs: &mut HashSet<usize>, lines: &[&str]) {
         for (open, close) in std::mem::take(&mut self.tags) {
             if !self.authored(open, lines) && !self.authored(close, lines) {
                 pairs.insert(super::node_id(open));
