@@ -42,7 +42,6 @@ pub(super) fn report<'r>(w: &mut Writer<'_>, root: V<'_>, readback: &dyn Fn() ->
         tail: String::new(),
         behind_cr: BehindCr::No,
         end_breaks: Vec::new(),
-        in_cell: false,
         delimited_cells: AddrSet::default(),
         quoted: Vec::new(),
     };
@@ -173,8 +172,6 @@ struct Scan<'t> {
     behind_cr: BehindCr<'t>,
     /// The breaks with nothing written behind them yet, which the end of the content takes.
     end_breaks: Vec<V<'t>>,
-    /// Whether the last node entered stands in a joined cell.
-    in_cell: bool,
     /// The cells of the delimited tables entered.
     delimited_cells: AddrSet<usize>,
     /// The texts with a line feed in these cells.
@@ -277,7 +274,6 @@ impl<'t> Scan<'t> {
 
     fn enter(&mut self, w: &mut Writer<'_>, node: V<'t>, line: Line) {
         let before = std::mem::take(&mut self.tail);
-        self.in_cell = line.within == Within::Cell;
         self.pass_cr(node);
         self.pass_break(w, node, line);
         if is_unopened_list(node) {
@@ -503,8 +499,8 @@ impl<'t> Scan<'t> {
             }
         }
         if closes {
-            // The breaks of a cell hide the pair from the read-back comparison.
-            if self.in_cell && self.comment.is_some() {
+            // C2-I-024: the pair is gone too, which a loss inside it hides from the read-back comparison.
+            if self.comment.is_some() {
                 lose(w, node, None);
             }
             self.continue_comment(w);
@@ -606,7 +602,7 @@ fn writes_nothing(node: V<'_>) -> bool {
     match kind(node) {
         NodeKind::Ruby => super::node::list(node, "pairs").is_none_or(Arr::is_empty),
         NodeKind::CitationGroup => s(node, "raw").is_none_or(str::is_empty),
-        kind => super::grammar::delimiter(kind).is_some() && children(node).is_empty(),
+        _ => super::inline::holds_nothing(node),
     }
 }
 

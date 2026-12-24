@@ -692,7 +692,7 @@ mod backslash;
 pub(super) mod collapsed;
 mod content_end;
 mod edges;
-pub(super) use edges::{empty_wrapper, invisible_text, placed_form, source_form, text_suffix};
+pub(super) use edges::{empty_wrapper, holds_nothing, invisible_text, placed_form, source_form, text_suffix};
 mod image;
 mod line_comment;
 mod line_end;
@@ -1373,7 +1373,7 @@ fn own_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut String) -
         return true;
     };
     let c = children(node);
-    if edges::holds_nothing(node.into()) {
+    if holds_nothing(node) {
         lose(w, node, None);
         return true;
     }
@@ -1402,7 +1402,7 @@ fn paired_into<'t>(
     out: &mut String,
 ) -> bool {
     let c = children(node);
-    if edges::holds_nothing(node.into()) {
+    if holds_nothing(node) {
         lose(w, node, None);
         return true;
     }
