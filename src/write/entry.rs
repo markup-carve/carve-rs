@@ -382,7 +382,7 @@ pub(super) fn report_marker_fields(
     settings: &Settings,
     facts: Option<&JsonFacts>,
 ) -> bool {
-    if settings.parsed_source || facts.is_some_and(|f| !f.marker_nodes) {
+    if settings.origin == super::Origin::Format || facts.is_some_and(|f| !f.marker_nodes) {
         return false;
     }
     let before = w.sp.losses.len();
@@ -441,7 +441,7 @@ fn configure_writer(
                 .collect(),
         ),
     };
-    w.track_reference_hrefs = !settings.parsed_source;
+    w.origin = settings.origin;
     w.abbreviations = match &settings.scope {
         Some(scope) if !scope.abbreviations.is_empty() => {
             std::sync::Arc::clone(&scope.abbreviations)
@@ -497,7 +497,7 @@ pub(super) fn write_tree_once<'t>(
     }
     lost |= report_marker_fields(&mut w, supplied, settings, facts);
     joined_code_losses::suppress_carrier_losses(&mut w, supplied);
-    if !settings.parsed_source {
+    if settings.origin != super::Origin::Format {
         hidden_losses::report(&mut w, supplied);
     }
     let entries = located(supplied, &w, settings.text_at);

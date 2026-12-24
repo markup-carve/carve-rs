@@ -24,8 +24,13 @@ impl CollapsedForms {
 
     fn keep(&mut self, node: usize, content: &str, form: Option<&String>) {
         let retained = content.len() + form.map_or(0, String::len);
-        if self.chars.saturating_add(retained) > MAX_COLLAPSED_FORM_CHARS {
+        if retained > MAX_COLLAPSED_FORM_CHARS {
             return;
+        }
+        if self.chars.saturating_add(retained) > MAX_COLLAPSED_FORM_CHARS {
+            // The earlier rounds fill it, and the later ones ask for their own spellings.
+            self.by_node.clear();
+            self.chars = 0;
         }
         self.chars += retained;
         let entry = (content.to_string(), form.cloned());
@@ -33,11 +38,11 @@ impl CollapsedForms {
     }
 }
 
-/// Bounds the kept spellings; a larger or later one is worked out again.
+/// Bounds the kept spellings, which start over where it is reached.
 const MAX_COLLAPSED_FORM_CHARS: usize = 1 << 22;
 
 /// C2-W-075: the content of a collapsed reference folds to its key (C2-I-079).
-pub(super) fn collapsed_content(
+pub(in crate::write) fn collapsed_content(
     w: &mut Writer<'_>,
     node: V<'_>,
     content: String,
@@ -76,6 +81,8 @@ pub struct CollapsedCandidates {
     pub by_key: HashMap<String, HashMap<String, Option<Value>>>,
     /// The candidate and key characters retained in `by_key`.
     chars: usize,
+    /// The characters and parses of the kept candidates, which no later group draws again (C2-W-133).
+    pub work: (usize, usize),
 }
 
 /// Bounds the parsed candidate cache; a larger or later candidate is still parsed normally.
@@ -104,6 +111,7 @@ fn reads_as_collapsed(w: &mut Writer<'_>, node: V<'_>, candidate: &str, key: &st
         let text = format!("[{candidate}][]\n");
         let keys = std::iter::once(key.to_string()).collect();
         let chunk = Chunk::new(text);
+        let before = (w.work_chars, w.parses);
         let parsed = children(chunk.parse_keys(w, Some(&keys)))
             .single()
             .and_then(|p| children(p).single())
@@ -112,6 +120,8 @@ fn reads_as_collapsed(w: &mut Writer<'_>, node: V<'_>, candidate: &str, key: &st
         let retained = candidate.len().saturating_add(key.len());
         if w.collapsed_candidates.chars.saturating_add(retained) <= MAX_COLLAPSED_CANDIDATE_CHARS {
             w.collapsed_candidates.chars += retained;
+            w.collapsed_candidates.work.0 += w.work_chars - before.0;
+            w.collapsed_candidates.work.1 += w.parses - before.1;
             w.collapsed_candidates
                 .by_key
                 .entry(key.to_string())

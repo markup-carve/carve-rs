@@ -196,6 +196,7 @@ pub struct Check<'t> {
     pub(super) line_brace: Option<stage_b_table::LineSearch>,
     /// Structural alignment of an inline run in this readback round, keyed by owner and parsed list.
     pub(super) inline_structure: HashMap<(usize, usize, usize, usize, usize), bool>,
+    pub(super) node_structure: match_nodes::NodeStructure,
     /// C2-W-088: the escapes a line that opened a block asks for, placed after the round's line openers.
     pub(super) opened_lines: Vec<opened_line::OpenedEscape<'t>>,
     pub escapes: Vec<(N<'t>, usize)>,

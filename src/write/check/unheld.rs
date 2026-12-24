@@ -46,6 +46,7 @@ pub(super) const MAP_DEPTH: usize = 64;
 mod children;
 mod lines;
 mod spellings;
+use super::super::inline::AT_PAIRED_END;
 use children::{content_spelling_flags, written_children};
 use lines::{content_lines, to_content};
 #[cfg(test)]
@@ -63,10 +64,11 @@ fn map_level<'t>(
 ) {
     let mut at = from;
     for &n in nodes {
-        let recorded = w
-            .inline_spellings
-            .as_mut()
-            .and_then(|s| s.remove(&(id(n), flags)));
+        // The end of a pair reaches the nodes of its own list alone, so a deeper level is recorded without it.
+        let recorded = w.inline_spellings.as_mut().and_then(|s| {
+            s.remove(&(id(n), flags))
+                .or_else(|| s.remove(&(id(n), flags & !AT_PAIRED_END)))
+        });
         let spelled = if let Some(spelled) = recorded {
             spelled
         } else {

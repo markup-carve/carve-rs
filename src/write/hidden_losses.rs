@@ -2,6 +2,7 @@
 //! because another loss before them leaves the tree and the parse without a common place.
 
 use super::blocks::uses_hard_break_opener;
+use super::claim_lines::class_breaks;
 use super::node::{children, has, id, s, text};
 use super::state::{Writer, lose, lose_at};
 use crate::ast::NodeKind;
@@ -26,6 +27,7 @@ pub(super) fn report(w: &mut Writer<'_>, root: V<'_>) {
         comment: None,
         blanks: Vec::new(),
         tail: String::new(),
+        behind_cr: BehindCr::No,
     };
     let mut pending = vec![Step::Enter(root, Line::default())];
     while let Some(step) = pending.pop() {
@@ -37,7 +39,8 @@ pub(super) fn report(w: &mut Writer<'_>, root: V<'_>) {
                 let line = Line {
                     bare_breaks: line.bare_breaks
                         || of_block
-                        || (kind(node) == NodeKind::Div && uses_hard_break_opener(w, node)),
+                        || (kind(node) == NodeKind::Div
+                            && (uses_hard_break_opener(w, node) || class_breaks(w, node) != 0)),
                     of_block: line.of_block || of_block,
                     inline: line.inline || super::node::is_inline_parent(node),
                 };
@@ -77,6 +80,13 @@ enum Comment<'t> {
     Other,
 }
 
+/// Whether the written line ends in a lone CR, and the soft break behind it that nothing follows yet.
+enum BehindCr<'t> {
+    No,
+    Line,
+    Break(V<'t>),
+}
+
 struct Scan<'t> {
     lost_nodes: AddrSet<usize>,
     comment: Option<Comment<'t>>,
@@ -84,6 +94,8 @@ struct Scan<'t> {
     blanks: Vec<V<'t>>,
     /// The end of the written text before this place, where the marks of a comment can be split.
     tail: String,
+    /// C2-W-016: a CR takes the soft break at the end of the content into its line ending.
+    behind_cr: BehindCr<'t>,
 }
 
 impl<'t> Scan<'t> {
@@ -101,14 +113,46 @@ impl<'t> Scan<'t> {
         kind(node) == NodeKind::InlineExtension && has(node, "source") && !self.is_lost(node)
     }
 
+    /// The first child of `node` that holds a line comment open up to the closer of the node.
+    fn open_comment(&self, node: V<'t>) -> Option<usize> {
+        let kids = children(node);
+        let mut open = None;
+        for (at, child) in (0..kids.len()).rev().zip(kids.iter().rev()) {
+            let opens = match kind(child) {
+                NodeKind::Comment => s(child, "form") == Some("line") && !self.is_lost(child),
+                NodeKind::CitationGroup => {
+                    let last_line = s(child, "raw").and_then(|raw| raw.rsplit('\n').next());
+                    last_line
+                        .is_some_and(|raw| !crate::inline::line_comment_openers(raw).is_empty())
+                }
+                _ => self.open_comment(child).is_some(),
+            };
+            if opens {
+                open = Some(at);
+            }
+            if ends_line(child) {
+                break;
+            }
+        }
+        open
+    }
+
     /// C2-W-124: below a node that does not read back only the node is reported, unless it is written as its content or
     /// a comment takes it in.
     fn push_content(&self, node: V<'t>, line: Line, pending: &mut Vec<Step<'t>>) {
         let transparent = self.is_transparent(node);
         let stands_for_content =
             !transparent && kind(node) != NodeKind::Ruby && self.comment.is_none();
-        let unwritten = writes_nothing(node) || (self.is_lost(node) && stands_for_content);
-        if self.is_source(node) || unwritten {
+        if self.is_source(node) || writes_nothing(node) {
+            return;
+        }
+        if self.is_lost(node) && stands_for_content {
+            // C2-I-024: the comment at its end takes the closer, so the content from there on is not what is written.
+            if let Some(from) = self.open_comment(node) {
+                let behind = children(node).iter().skip(from);
+                pending.extend(behind.map(|child| Step::Enter(child, line)));
+                pending.push(Step::Close(node));
+            }
             return;
         }
         let falls_back = transparent && has(node, "fallback");
@@ -130,39 +174,67 @@ impl<'t> Scan<'t> {
 
     fn enter(&mut self, w: &mut Writer<'_>, node: V<'t>, line: Line) {
         let before = std::mem::take(&mut self.tail);
+        self.pass_cr(node);
         match kind(node) {
             NodeKind::SoftBreak => self.end_line(),
             NodeKind::HardBreak => {
                 if !line.bare_breaks {
-                    self.continue_comment(w);
+                    self.take_node(w, node);
                 }
                 self.end_line();
             }
             NodeKind::Text => {
                 self.text(w, node);
-                self.tail = tail(&before, text(node));
+                // The writer escapes a percent sign of a text that would open a comment with what follows it.
+                self.tail = tail(&before, &text(node).replace('%', "x"));
             }
             NodeKind::CitationGroup => self.raw(w, s(node, "raw").unwrap_or(""), &before, line),
             NodeKind::Comment if s(node, "form") == Some("line") && !line.of_block => {
                 if self.comment.is_some() {
-                    self.continue_comment(w);
-                    // The open comment holds the marks of this one, so the node is gone.
-                    lose(w, node, None);
+                    self.take_node(w, node);
                 } else {
                     self.comment = Some(Comment::Node(node));
                 }
             }
             _ if self.is_transparent(node) || writes_nothing(node) => self.tail = before,
-            _ => {
-                self.continue_comment(w);
-                if self.holds_line_feed(node) {
-                    self.end_line();
-                }
-                if line.inline {
-                    self.tail.push(FILLED);
-                }
-            }
+            _ => self.enter_written(w, node, line),
         }
+    }
+
+    fn enter_written(&mut self, w: &mut Writer<'_>, node: V<'t>, line: Line) {
+        if line.inline {
+            self.take_node(w, node);
+        } else {
+            self.continue_comment(w);
+        }
+        if self.holds_line_feed(node) {
+            self.end_line();
+        }
+        if line.inline {
+            self.tail.push(FILLED);
+        }
+    }
+
+    /// An open comment takes the marks of `node`, so the node is gone.
+    fn take_node(&mut self, w: &mut Writer<'_>, node: V<'t>) {
+        if self.comment.is_some() {
+            self.continue_comment(w);
+            lose(w, node, None);
+        }
+    }
+
+    fn pass_cr(&mut self, node: V<'t>) {
+        self.behind_cr = match (kind(node), &self.behind_cr) {
+            (NodeKind::Text, _) if text(node).trim_end_matches([' ', '\t']).ends_with('\r') => {
+                BehindCr::Line
+            }
+            (NodeKind::Text, _) if !text(node).is_empty() => BehindCr::No,
+            (NodeKind::SoftBreak, BehindCr::Line) => BehindCr::Break(node),
+            (NodeKind::SoftBreak, BehindCr::Break(_)) => return,
+            _ if self.is_transparent(node) || writes_nothing(node) => return,
+            (NodeKind::Text, _) => return,
+            _ => BehindCr::No,
+        };
     }
 
     fn text(&mut self, w: &mut Writer<'_>, node: V<'t>) {
@@ -210,9 +282,14 @@ impl<'t> Scan<'t> {
         let k = kind(node);
         if super::grammar::delimiter(k).is_some() || super::grammar::bracket_barrier(k) {
             self.continue_comment(w);
+            self.behind_cr = BehindCr::No;
         } else if k == NodeKind::Ruby {
+            self.behind_cr = BehindCr::No;
             self.comment = self.comment.take().map(|_| Comment::Other);
         } else {
+            if let BehindCr::Break(node) = std::mem::replace(&mut self.behind_cr, BehindCr::No) {
+                lose(w, node, None);
+            }
             self.end_line();
         }
         self.tail = FILLED.into();
@@ -245,6 +322,15 @@ impl<'t> Scan<'t> {
     }
 }
 
+/// Whether the source of the inline `node` holds a line end.
+fn ends_line(node: V<'_>) -> bool {
+    matches!(kind(node), NodeKind::SoftBreak | NodeKind::HardBreak)
+        || ["value", "raw"]
+            .iter()
+            .any(|field| s(node, field).is_some_and(|value| value.contains('\n')))
+        || children(node).iter().any(ends_line)
+}
+
 /// The slots with no place in the source, and the content of an include, which its target holds.
 fn is_written_slot(node: V<'_>, path: &str) -> bool {
     let unwritten = path.starts_with("metadata") || path == "longDescription" || path == "short";
@@ -265,6 +351,7 @@ fn holds_blocks(node: V<'_>) -> bool {
 fn writes_nothing(node: V<'_>) -> bool {
     match kind(node) {
         NodeKind::Ruby => super::node::list(node, "pairs").is_none_or(Arr::is_empty),
+        NodeKind::CitationGroup => s(node, "raw").is_none_or(str::is_empty),
         kind => super::grammar::delimiter(kind).is_some() && children(node).is_empty(),
     }
 }

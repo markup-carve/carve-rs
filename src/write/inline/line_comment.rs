@@ -1,7 +1,10 @@
 //! The line comment, whose value is written on one line, and the places it takes a space at.
 
 use super::place::Place;
-use super::{Arr, IN_CELL, N, NodeKind, V, Writer, kind, lose, s, text, trim_end, write_inlines};
+use super::{
+    Arr, BARE_BREAKS, CLASS_BREAKS, IN_CELL, N, NodeKind, V, Writer, kind, lose, s, text, trim_end,
+    write_inlines,
+};
 use crate::write::grammar::LINE_COMMENT;
 
 /// C2-W-022, C2-W-117: a line comment. A space stands in place of each line feed (carve#8620), and a value that ends
@@ -66,4 +69,21 @@ pub(in crate::write) fn write_cell_inlines<'t>(
         out.truncate(trim_end(&out).len());
     }
     out
+}
+
+/// The spelling of the hard break `nodes[at]` where its place decides it.
+pub(super) fn placed_break(
+    nodes: &[N<'_>],
+    at: usize,
+    flags: u32,
+    (line_start, last): (bool, Option<char>),
+) -> Option<&'static str> {
+    nodes.get(at).filter(|&&n| kind(n) == NodeKind::HardBreak)?;
+    // C2-I-102: in a hard-break block a line ending alone at the start of a line is a blank line.
+    if line_start || (flags & BARE_BREAKS != 0 && matches!(last, Some(' ' | '\t'))) {
+        return Some("\\\n");
+    }
+    let before = at.checked_sub(1).and_then(|before| nodes.get(before))?;
+    let bare = flags & CLASS_BREAKS != 0 && is_line_comment(*before) && at + 1 < nodes.len();
+    bare.then_some("\n")
 }

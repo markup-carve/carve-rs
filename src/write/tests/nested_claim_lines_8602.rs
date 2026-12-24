@@ -138,8 +138,11 @@ fn a_div_is_written_alone_where_the_div_around_it_changes_its_spelling() {
     }
 }
 
+/// carve#8629, C2-X-026: the heading stands outside the inner div, whose reference is resolved in the document.
 #[test]
-fn a_heading_reference_is_checked_in_the_div_alone() {
+fn a_reference_to_a_heading_of_the_outer_div_keeps_the_claim() {
     let source = ":::: details\n= Hello\n\n::: details\n[see][Hello]\n:::\n::::\n";
-    assert_eq!(details(source).0.len(), 1);
+    let inner = "[see][Hello]\n";
+    let outer = format!("= Hello\n\n::: details\n{inner}:::\n");
+    assert_eq!(details(source).0, [outer, inner.to_owned()]);
 }

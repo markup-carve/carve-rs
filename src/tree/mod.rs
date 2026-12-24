@@ -361,18 +361,15 @@ impl<'a> Builder<'_, 'a> {
                 ..Default::default()
             })),
             ContainerKind::Div { info, sigil } => {
-                let bare_hard = sigil.is_none()
-                    && info.name.is_none()
-                    && info.title.is_none()
-                    && info.label.is_none()
-                    && attrs
-                        .as_ref()
-                        .and_then(|a| a.classes.last())
-                        .is_some_and(|c| c == "hardbreaks");
-                return (
-                    self.div(*info, sigil, attrs, lang),
-                    sigil == Some('\\') || bare_hard,
-                );
+                let node = self.div(*info, sigil, attrs, lang);
+                // C2-A-068: every line end is a hard break in a div with the class, however the class is written.
+                let hard = match &node {
+                    Node::Div(div) => div
+                        .attrs
+                        .is_some_and(|a| a.classes.contains(&"hardbreaks")),
+                    _ => false,
+                };
+                return (node, hard);
             }
         };
         (node, false)

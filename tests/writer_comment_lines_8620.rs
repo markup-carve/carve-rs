@@ -222,8 +222,8 @@ fn a_soft_break_in_a_line_of_a_line_block_is_the_loss() -> Result<(), Error> {
     check(
         LINE,
         &format!("{},{small},{z}", text("a ")),
-        "::: |\na \nz\n:::\n",
-        &[(FIELD, "0/value"), (NODE, "1"), (NODE, "1/children/0")],
+        "::: |\na\nz\n:::\n",
+        &[(NODE, "1"), (NODE, "1/children/0")],
     )
 }
 
@@ -275,7 +275,7 @@ fn a_block_behind_a_line_comment_changes_no_loss_before_it() -> Result<(), Error
     let blank = format!(r#"{{"type":"small_caps","children":[{}]}}"#, text(" "));
     let alone = r#"{"type":"paragraph","children":[CHILDREN]}"#;
     let behind = r#"{"type":"paragraph","children":[CHILDREN]},{"type":"paragraph","children":[{"type":"text","value":"b"}]}"#;
-    for (block, source) in [(alone, "%% hi \n"), (behind, "%% hi \n\nb\n")] {
+    for (block, source) in [(alone, "%% hi\n"), (behind, "%% hi\n\nb\n")] {
         let children = format!("{HI},{blank}");
         check(
             (block, PARAGRAPH.1),

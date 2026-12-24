@@ -416,7 +416,7 @@ pub(super) fn trim(doc: &mut Document, layout: Option<&[facts::Entry]>) -> PathM
     let mut visitor = Trimmer {
         layout,
         paths: PathMap::default(),
-        line_end: false,
+        content: Content::default(),
         skip: None,
     };
     visit_document_json(doc, &mut visitor);
@@ -580,8 +580,15 @@ impl Visit for AttributeLines {
 struct Trimmer<'a> {
     layout: Option<&'a [facts::Entry]>,
     paths: PathMap,
-    line_end: bool,
+    content: Content,
     skip: Option<String>,
+}
+
+/// The slot of the node being visited whose content can end a source line.
+#[derive(Clone, Copy, Default)]
+struct Content {
+    slot: &'static str,
+    line_end: bool,
 }
 
 impl Trimmer<'_> {
@@ -655,23 +662,27 @@ impl Visit for Trimmer<'_> {
         }
         let original_len = nodes.len();
         let mut removed = vec![false; original_len];
-        let mut next_is_soft = None;
-        let line_end = self.line_end && path.ends_with("/children");
+        let Content { slot, line_end } = self.content;
+        let mut behind = line_end && path.rsplit('/').next() == Some(slot);
         for (index, node) in nodes.iter_mut().enumerate().rev() {
-            let kept = trimmable_text(node, next_is_soft, line_end);
-            if let Some(kept) = kept {
+            if let Some(kept) = trimmable_text(node, behind) {
                 if kept == 0 {
-                    if let Some(slot) = removed.get_mut(index) {
-                        *slot = true;
+                    if let Some(gone) = removed.get_mut(index) {
+                        *gone = true;
                     }
                     continue;
                 } else if let Node::Text(text) = node {
                     text.value = text.value.as_str().get(..kept).unwrap_or_default().into();
                 }
             } else if !matches!(node, Node::Text(_)) {
+                self.content = Content {
+                    slot: unwritten_wrapper(node).map_or("", |(slot, _)| slot),
+                    line_end: behind,
+                };
                 self.node(node, &format!("{path}/{index}"));
+                self.content = Content { slot, line_end };
             }
-            next_is_soft = Some(matches!(node, Node::SoftBreak(_)));
+            behind = starts_with_line_end(node).unwrap_or(behind);
         }
         if removed.contains(&true) {
             let kept = removed
@@ -686,14 +697,72 @@ impl Visit for Trimmer<'_> {
     }
 
     fn node(&mut self, node: &mut Node, path: &str) {
-        let prior = self.line_end;
-        self.line_end = is_line_holder(node);
+        let prior = self.content;
+        if is_line_holder(node) {
+            self.content = Content {
+                slot: "children",
+                line_end: true,
+            };
+        } else if unwritten_wrapper(node).is_none() {
+            self.content = Content::default();
+        }
         if matches!(node, Node::Table(_)) {
             self.table(node, path);
         } else {
             visit_fields(node, path, self);
         }
-        self.line_end = prior;
+        self.content = prior;
+    }
+}
+
+/// C2-A-175, C2-X-023: the slot whose content stands for `node`, which has no spelling of its own.
+fn unwritten_wrapper(node: &Node) -> Option<(&'static str, &Children)> {
+    match node {
+        Node::SmallCaps(caps) => Some(("children", &caps.children)),
+        Node::InlineExtension(extension)
+            if extension.name.contains('.') && extension.source.is_none() =>
+        {
+            Some(match &extension.fallback {
+                Some(fallback) => ("fallback", fallback),
+                None => ("children", &extension.children),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Whether `node` starts with a line end, or `None` where it writes nothing.
+fn starts_with_line_end(node: &Node) -> Option<bool> {
+    if let Some((_, content)) = unwritten_wrapper(node) {
+        return content.iter().find_map(starts_with_line_end);
+    }
+    let writes_nothing = match node {
+        Node::SoftBreak(_) => return Some(true),
+        Node::Text(text) => text.value.is_empty(),
+        Node::CitationGroup(group) => group.raw.is_empty(),
+        Node::Ruby(ruby) => ruby.pairs.is_empty(),
+        _ => is_empty_pair(node),
+    };
+    (!writes_nothing).then_some(false)
+}
+
+fn is_empty_pair(node: &Node) -> bool {
+    macro_rules! is_empty_pair {
+        ($pair:expr) => {
+            $pair.children.is_empty() && $pair.attrs.is_none() && $pair.lang.is_none()
+        };
+    }
+    match node {
+        Node::Strong(pair) => is_empty_pair!(pair),
+        Node::Emphasis(pair) => is_empty_pair!(pair),
+        Node::Underline(pair) => is_empty_pair!(pair),
+        Node::Highlight(pair) => is_empty_pair!(pair),
+        Node::Superscript(pair) => is_empty_pair!(pair),
+        Node::Subscript(pair) => is_empty_pair!(pair),
+        Node::Insert(pair) => is_empty_pair!(pair),
+        Node::Delete(pair) => is_empty_pair!(pair),
+        Node::Strike(pair) => is_empty_pair!(pair),
+        _ => false,
     }
 }
 
@@ -709,7 +778,7 @@ fn is_line_holder(node: &Node) -> bool {
     )
 }
 
-fn trimmable_text(node: &Node, next_is_soft: Option<bool>, line_end: bool) -> Option<usize> {
+fn trimmable_text(node: &Node, ends: bool) -> Option<usize> {
     let Node::Text(text) = node else {
         return None;
     };
@@ -721,6 +790,5 @@ fn trimmable_text(node: &Node, next_is_soft: Option<bool>, line_end: bool) -> Op
     {
         return None;
     }
-    let ends = next_is_soft.unwrap_or(line_end);
     super::super::trim::trimmed_length(&text.value, ends)
 }

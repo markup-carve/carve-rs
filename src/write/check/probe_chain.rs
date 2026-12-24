@@ -468,13 +468,14 @@ pub(super) fn escape_probe_kinds<'t>(
     expected: &[N<'t>],
     blocks: &mut Option<KindBlocks<'t>>,
 ) {
+    let trials: HashSet<(usize, usize)> = c.trials.iter().map(|&(n, at)| (id(n), at)).collect();
     let reported: Vec<(N<'t>, usize)> = c
         .escapes
         .iter()
         .filter(|&&(n, at)| {
             !c.closers.contains(&(id(n), at))
                 && !c.own_escapes.contains(&(id(n), at))
-                && !c.trials.iter().any(|&(t, a)| a == at && id(t) == id(n))
+                && !trials.contains(&(id(n), at))
         })
         .copied()
         .collect();

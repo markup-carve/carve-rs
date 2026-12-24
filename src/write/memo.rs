@@ -320,9 +320,18 @@ pub fn pending<'t>(
         group,
         ids,
         before,
-        work: (w.work_chars, w.parses),
+        work: replayed_work(w),
         losses: w.sp.losses.len(),
     })
+}
+
+/// The repair work so far that an equal group would draw again: a kept candidate is parsed once in a write.
+fn replayed_work(w: &Writer<'_>) -> (usize, usize) {
+    let kept = w.collapsed_candidates.work;
+    (
+        w.work_chars.saturating_sub(kept.0),
+        w.parses.saturating_sub(kept.1),
+    )
 }
 
 impl<'t> GroupMemo<'t> {
@@ -383,6 +392,7 @@ impl<'t> GroupMemo<'t> {
             };
             losses.push((loss.clone(), at));
         }
+        let work = replayed_work(w);
         let list = self.taken.entry(p.key).or_default();
         if list.len() >= MAX_TAKEN_PER_TEXT
             || list
@@ -402,7 +412,7 @@ impl<'t> GroupMemo<'t> {
                 .unwrap_or_default(),
             lines: w.lines.clone(),
             losses,
-            work: (w.work_chars - p.work.0, w.parses - p.work.1),
+            work: (work.0 - p.work.0, work.1 - p.work.1),
             certificate: w.group_certificate,
             links: (w.link_bracket_fallback, w.saw_link),
         });

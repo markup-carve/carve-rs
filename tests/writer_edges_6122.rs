@@ -86,10 +86,9 @@ fn an_invisible_final_sibling_exposes_the_joined_padding() -> Result<(), Error> 
             &paragraph(&format!(
                 r#"{{"type":"text","value":" a"}},{{"type":"text","value":" b "}},{wrapper}"#
             )),
-            " a b \n",
+            " a b\n",
             &[
                 (FIELD, "/children/0/children/0/value"),
-                (FIELD, "/children/0/children/1/value"),
                 (STRUCTURE, "/children/0/children/2"),
             ],
         )?;
@@ -128,15 +127,14 @@ fn cell_row(children: &str) -> String {
 const CELL: &str = "/children/0/children/0/children/0/children/0/children/0/children";
 
 #[test]
-fn a_final_text_in_a_cell_leaves_the_padding_to_the_reader() -> Result<(), Error> {
+fn a_final_text_in_a_cell_drops_the_padding() -> Result<(), Error> {
     check(
         &cell_row(
             r#"{"type":"text","value":" a"},{"type":"text","value":" b "},{"type":"small_caps","children":[]},{"type":"text","value":""}"#,
         ),
-        "|  a b  | `c` |\n",
+        "|  a b | `c` |\n",
         &[
             (FIELD, &format!("{CELL}/0/value")),
-            (FIELD, &format!("{CELL}/1/value")),
             (STRUCTURE, &format!("{CELL}/2")),
         ],
     )
@@ -168,24 +166,22 @@ fn a_line_block_drops_padding_before_a_wrapped_line_feed() -> Result<(), Error> 
         )
     };
     let first = (FIELD, "/children/0/children/0/children/0/value");
-    let second = (FIELD, "/children/0/children/0/children/1/value");
     let wrapper = (STRUCTURE, "/children/0/children/0/children/2");
     check(
         &line(
             r#"{"type":"small_caps","children":[{"type":"soft_break"}]},{"type":"text","value":"z"}"#,
         ),
-        "::: |\na\r\nb c \nz\n:::\n",
+        "::: |\na\r\nb c\nz\n:::\n",
         &[
             first,
-            second,
             wrapper,
             (STRUCTURE, "/children/0/children/0/children/2/children/0"),
         ],
     )?;
     check(
         &line(r#"{"type":"small_caps","children":[]}"#),
-        "::: |\na\r\nb c \n:::\n",
-        &[first, second, wrapper],
+        "::: |\na\r\nb c\n:::\n",
+        &[first, wrapper],
     )?;
     // C2-B-135: percent signs are literal here, so the space before them stays.
     check(

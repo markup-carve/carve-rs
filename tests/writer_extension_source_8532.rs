@@ -286,6 +286,7 @@ fn a_line_comment_ends_with_its_line_and_reaches_into_marks() -> Result<(), Fail
         "A %% x!*y*\n",
         &[
             "field-unspellable 1/value",
+            "structure-unspellable 2",
             "structure-unspellable 2/children/0",
             "field-unspellable 2/children/0/fallback/0/value",
         ],

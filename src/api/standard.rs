@@ -390,7 +390,7 @@ fn write_claimed(node: Value, scope: &SourceScope) -> Option<Spelled> {
     // `json!` would serialize the node again.
     doc.as_object_mut()?
         .insert("children".into(), Value::Array(vec![node]));
-    let spelled = crate::write::spell_value(&doc, &scope.of_tree(V::Json(&doc)).settings());
+    let spelled = crate::write::spell_value(&doc, &scope.of_tree(V::Json(&doc)).claim_settings());
     (!spelled.lost).then_some(spelled)
 }
 
@@ -431,7 +431,7 @@ pub(crate) fn div_source_typed(
     let doc = V::Doc(doc);
     let pool = crate::write::Pool::new();
     let text = lines.of(node, scope, || {
-        let settings = scope.for_claim(node, opener).of_tree(doc).settings();
+        let settings = scope.for_claim(node, opener).of_tree(doc).claim_settings();
         let spelled = crate::write::spell_view(doc, &pool, &settings);
         (!spelled.lost).then_some(spelled)
     })?;

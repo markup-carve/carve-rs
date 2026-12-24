@@ -294,6 +294,15 @@ impl Boundaries {
             .map_or(position, |edge| position.after(edge, initial))
     }
 
+    /// Percent signs are literal in a line block (C2-B-135).
+    pub(super) fn start_at(&self, n: V<'_>, initial: Position, folded: bool) -> Start {
+        if initial == Position::LineBlock {
+            self.start(n)
+        } else {
+            self.comment_start(n, initial, folded)
+        }
+    }
+
     pub(super) fn comment_start(&self, n: V<'_>, initial: Position, folded: bool) -> Start {
         if folded
             && self
