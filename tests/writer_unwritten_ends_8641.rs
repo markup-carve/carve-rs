@@ -81,6 +81,26 @@ fn paragraph(children: &[Value]) -> Value {
     node("paragraph", children)
 }
 
+/// carve#8644: the line feed behind a text that ends in CR is part of that CRLF, so the soft break is gone.
+#[test]
+fn a_soft_break_behind_a_carriage_return_is_reported() -> Checked {
+    let cr = (FIELD, "/children/0/children/0/value");
+    written(
+        &json!([paragraph(&[text("a\r"), soft()])]),
+        "a\r\n",
+        &[cr, (STRUCTURE, "/children/0/children/1")],
+    )?;
+    written(
+        &json!([paragraph(&[text("a\r"), soft(), soft()])]),
+        "a\r\n",
+        &[
+            cr,
+            (STRUCTURE, "/children/0/children/1"),
+            (STRUCTURE, "/children/0/children/2"),
+        ],
+    )
+}
+
 /// carve#8641: a blank that ends the written line is dropped, whatever stands unwritten behind it.
 #[test]
 fn a_blank_behind_which_nothing_is_written_is_dropped() -> Checked {
