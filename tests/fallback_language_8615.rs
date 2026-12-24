@@ -83,6 +83,9 @@ fn a_value_that_is_no_color_keeps_its_language_and_direction() {
         report["html"],
         "<p><span lang=\"fr\">nope</span> <span lang=\"\">nope</span> nope</p>"
     );
+    // The element stays where every attribute on it has a reserved name.
+    let report = render(&json!(":color[nope]{data-marker=1}"), &options);
+    assert_eq!(report["html"], "<p><span>nope</span></p>");
     let nope = json!([{"type": "text", "value": "nope"}]);
     let tree = json!({"type": "document", "astVersion": "3.0",
         "extensions": [{"name": "carve.colorSwatch", "version": "1", "required": false, "slots": ["value"]}],

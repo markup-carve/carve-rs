@@ -114,7 +114,7 @@ impl RenderContext<'_> {
     }
 
     /// C2-X-035: the attributes of the element around the fallback of an inline extension
-    /// that a renderer writes. An empty list adds no element.
+    /// that a renderer writes.
     pub(crate) fn fallback_attributes(node: &crate::ast::owned::InlineExtension) -> Vec<Attribute> {
         let mut pairs = Vec::new();
         let language = (
