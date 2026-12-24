@@ -108,7 +108,7 @@ fn brackets_that_end_no_note_stay_bare() {
     assert_eq!(formatted, source);
     assert_imports(&[
         ("^[a] [x ^[b]<a href=\"u\">^</a>]", "^[a\\] [x ^[b][^](u)]"),
-        ("^[a]<a href=\"u\">^<br></a>]]", "^\\[a\\][\\^\\\n](u)\\]]"),
-        ("^[a]<a href=\"u\">^a%%b</a>]]", "^\\[a\\][\\^a%%b](u)\\]]"),
+        ("^[a]<a href=\"u\">^<br></a>]]", "^\\[a][\\^\\\n](u)]]"),
+        ("^[a]<a href=\"u\">^a%%b</a>]]", "^\\[a][\\^a%%b](u)]]"),
     ]);
 }
