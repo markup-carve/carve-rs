@@ -37,25 +37,29 @@ static TAG: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"<(/?)([A-Za-z][\w-]*)\b[^>]*?(/?)>").expect("fixed tag regex")
 });
 
-static LOW_HEADING: LazyLock<regex::Regex> = LazyLock::new(|| {
-    #[allow(clippy::expect_used)]
-    regex::Regex::new(r#" role="heading" aria-level="(?:[7-9]|[1-9]\d+)""#).expect("fixed regex")
-});
-
-static DIV_TAG: LazyLock<regex::Regex> = LazyLock::new(|| {
-    #[allow(clippy::expect_used)]
-    regex::Regex::new(r"(?i)<(/?)div\b[^>]*>").expect("fixed div regex")
-});
+/// Whether `tag` is the `div` of a heading below level six (C2-H-021).
+fn is_low_heading(tag: &str) -> bool {
+    const LEVEL: &str = " role=\"heading\" aria-level=\"";
+    tag.find(LEVEL)
+        .and_then(|at| tag.get(at + LEVEL.len()..))
+        .and_then(|rest| rest.split_once('"'))
+        .and_then(|(level, _)| level.parse::<u32>().ok())
+        .is_some_and(|level| level >= 7)
+}
 
 /// For each line that a `div` tag ends, the line that holds its balanced closing tag.
 fn closing_lines(lines: &[&str]) -> HashMap<Option<usize>, usize> {
     let mut open: Vec<Option<usize>> = Vec::new();
     let mut closing = HashMap::new();
     for (at, line) in lines.iter().enumerate() {
-        for caps in DIV_TAG.captures_iter(line) {
-            let (Some(tag), Some(slash)) = (caps.get(0), caps.get(1)) else {
+        for caps in TAG.captures_iter(line) {
+            let (Some(tag), Some(slash), Some(name)) = (caps.get(0), caps.get(1), caps.get(2))
+            else {
                 continue;
             };
+            if !name.as_str().eq_ignore_ascii_case("div") {
+                continue;
+            }
             if slash.as_str().is_empty() {
                 open.push((tag.end() == line.len()).then_some(at));
             } else {
@@ -142,7 +146,7 @@ impl<'h> OpenElements<'h> {
     /// An authored `role` gives a block container the same name, but its content starts on the next line.
     fn opens_heading(&mut self, tag: &str, at: usize, ends_line: bool) -> bool {
         tag.contains(" role=\"heading\"")
-            && (!ends_line || (LOW_HEADING.is_match(tag) && self.holds_text(at)))
+            && (!ends_line || (is_low_heading(tag) && self.holds_text(at)))
     }
 
     /// Whether the `div` that ends line `at` is a heading whose first line writes nothing. The

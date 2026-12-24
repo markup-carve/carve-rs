@@ -79,55 +79,44 @@ fn index_line(entry: &Entry, label: &str, budget: &mut i64) -> Vec<Value> {
     line
 }
 
-/// What the authored classes and pairs of `display` add to each index that shows it.
-fn attribute_bytes(display: &[Value]) -> usize {
-    let mut bytes = 0;
-    let mut pending: Vec<&Value> = display.iter().collect();
-    while let Some(value) = pending.pop() {
-        match value {
-            Value::Array(items) => pending.extend(items),
-            Value::Object(fields) => {
-                for (key, field) in fields {
-                    if key == "attrs" {
-                        bytes += written_attribute_bytes(field);
-                    } else {
-                        pending.push(field);
+impl Entry {
+    /// Counts what the authored classes and pairs of `display` add to each index that shows it.
+    fn with_attribute_bytes(mut self) -> Self {
+        let escaped = |text: &str| {
+            let mut out = String::new();
+            crate::html::esc::attr(text, &mut out);
+            out.len()
+        };
+        let mut pending: Vec<_> = self.display.iter().collect();
+        while let Some(value) = pending.pop() {
+            pending.extend(value.as_array().into_iter().flatten());
+            for (key, field) in value.as_object().into_iter().flatten() {
+                if key != "attrs" {
+                    pending.push(field);
+                    continue;
+                }
+                for name in field["classes"].as_array().into_iter().flatten() {
+                    self.attribute_bytes += name.as_str().map_or(0, |name| escaped(name) + 1);
+                }
+                for pair in field["keyValues"].as_array().into_iter().flatten() {
+                    if let (Some(key), Some(value)) = (pair[0].as_str(), pair[1].as_str())
+                        && written(key)
+                    {
+                        self.attribute_bytes += key.len() + escaped(value) + 4;
                     }
                 }
             }
-            _ => {}
         }
+        self
     }
-    bytes
 }
 
-fn written_attribute_bytes(attrs: &Value) -> usize {
-    let escaped = |text: &str| {
-        let mut out = String::new();
-        crate::html::esc::attr(text, &mut out);
-        out.len()
-    };
-    let classes = attrs
-        .get("classes")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(|name| escaped(name) + 1);
-    let pairs = attrs
-        .get("keyValues")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|pair| Some((pair.get(0)?.as_str()?, pair.get(1)?.as_str()?)))
-        .filter(|(key, _)| {
-            !crate::html::url::dropped_name(key)
-                && !crate::html::attrs::RESERVED
-                    .iter()
-                    .any(|name| name.eq_ignore_ascii_case(key))
-        })
-        .map(|(key, value)| key.len() + escaped(value) + 4);
-    classes.chain(pairs).sum()
+/// Whether the HTML writer writes an authored attribute of this name (C2-H-116, C2-H-161).
+fn written(key: &str) -> bool {
+    !crate::html::url::dropped_name(key)
+        && !crate::html::attrs::RESERVED
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(key))
 }
 
 fn index_list(entries: &BTreeMap<String, Entry>, label: &str, budget: &mut i64) -> Option<Value> {
@@ -171,12 +160,12 @@ impl DocumentTransform for Transform {
             let slug = crate::resolve::slug::slug(&app::plain(term), HeadingIds::Lower);
             // C2-N-092: an entry is a copy of its term, which keeps its ids.
             let entry = entries.entry(slug.clone()).or_insert_with(|| {
-                let display = app::without_ids(app::core_nodes(term));
                 Entry {
-                    attribute_bytes: attribute_bytes(&display),
-                    display,
+                    display: app::without_ids(app::core_nodes(term)),
+                    attribute_bytes: 0,
                     ids: Vec::new(),
                 }
+                .with_attribute_bytes()
             });
             let id = app::fresh_id(&format!("idx-{slug}-{}", entry.ids.len() + 1), &mut taken);
             entry.ids.push(id.clone());
