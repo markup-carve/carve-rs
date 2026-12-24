@@ -136,13 +136,13 @@ fn an_isolated_citation_may_have_a_plain_fallback_for_an_abbreviation() {
 }
 
 #[test]
-fn unwrapped_fence_keeps_its_language_on_the_code_block() {
+fn the_language_of_a_fence_stands_on_the_element_around_its_fallback() {
     let output = call(
         r#"{"call":"render","source":"{:fr}\n```math\na\n```","options":{"extensions":["carve.mathBlock"]}}"#,
     );
     assert!(
         output.contains(
-            r#""html":"<pre lang=\"fr\"><code class=\"language-math\">a\n</code></pre>""#
+            r#""html":"<div lang=\"fr\">\n  <pre><code class=\"language-math\">a\n</code></pre>\n</div>""#
         ),
         "{output}"
     );
@@ -208,7 +208,7 @@ fn inline_content_callbacks_resolve_nested_fallback_links_and_notes() {
 }
 
 #[test]
-fn a_host_code_renderer_sees_the_language_of_an_unwrapped_fence_fallback() {
+fn a_host_code_renderer_writes_a_fence_fallback_inside_the_element_with_its_language() {
     use carve::api::{Carve, StandardExtension};
     let mut host = Carve::new();
     host.enable_standard(StandardExtension::MathBlock, false)
@@ -218,7 +218,10 @@ fn a_host_code_renderer_sees_the_language_of_an_unwrapped_fence_fallback() {
         Some(format!("<pre>{:?}</pre>", request.node.lang.as_deref()))
     }));
     for (source, expected) in [
-        ("{:fr}\n```math\na\n```", r#"<pre>Some("fr")</pre>"#),
+        (
+            "{:fr}\n```math\na\n```",
+            "<div lang=\"fr\">\n  <pre>None</pre>\n</div>",
+        ),
         ("```math\na\n```", "<pre>None</pre>"),
     ] {
         assert_eq!(host.render(source, &opts).expect("render"), expected);

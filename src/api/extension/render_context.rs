@@ -87,7 +87,12 @@ impl RenderContext<'_> {
             Node::BlockExtension(ext) => ext.lang.as_deref(),
             _ => None,
         };
-        authored_pairs(node.attrs(), lang, source_line.is_some(), &mut pairs);
+        authored_pairs(
+            node.attrs(),
+            (lang, None),
+            source_line.is_some(),
+            &mut pairs,
+        );
         if let Some(line) = source_line {
             pairs.push(Attribute::new("data-source-line", line.to_string()));
         }
@@ -104,7 +109,19 @@ impl RenderContext<'_> {
             _ => None,
         };
         let attrs = node.attrs().map(crate::ast::Attrs::owned);
-        authored_pairs(attrs.as_ref(), lang, false, &mut pairs);
+        authored_pairs(attrs.as_ref(), (lang, None), false, &mut pairs);
+        pairs
+    }
+
+    /// C2-X-035: the attributes of the element around the fallback of an inline extension
+    /// that a renderer writes.
+    pub(crate) fn fallback_attributes(node: &crate::ast::owned::InlineExtension) -> Vec<Attribute> {
+        let mut pairs = Vec::new();
+        let language = (
+            node.lang.as_deref(),
+            node.dir.as_deref().map(|dir| dir.as_str()),
+        );
+        authored_pairs(node.attrs.as_deref(), language, false, &mut pairs);
         pairs
     }
 
@@ -173,7 +190,7 @@ impl RenderContext<'_> {
 /// The authored id, classes and keys of an element as core writer pairs.
 fn authored_pairs(
     attrs: Option<&crate::ast::owned::Attrs>,
-    lang: Option<&str>,
+    (lang, dir): (Option<&str>, Option<&str>),
     source_line: bool,
     pairs: &mut Vec<Attribute>,
 ) {
@@ -183,6 +200,9 @@ fn authored_pairs(
     }
     if let Some(lang) = lang {
         pairs.push(Attribute::new("lang", url::filter_value("lang", lang)));
+    }
+    if let Some(dir) = dir {
+        pairs.push(Attribute::new("dir", url::filter_value("dir", dir)));
     }
     let Some(attrs) = attrs else { return };
     for (key, value) in &attrs.key_values {

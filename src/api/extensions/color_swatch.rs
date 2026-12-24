@@ -477,13 +477,18 @@ impl PlaceRenderer for Swatch {
         if safe_color(value).is_none() {
             let content = slot(node, "value").unwrap_or_else(|| fallback(node));
             let fallback = places.inlines(content);
-            return Ok(match extension.attrs.as_ref() {
-                None => fallback,
-                Some(_) => Element::new("span")
-                    .with_attributes(cx.attributes(shell))
-                    .with_child(fallback)
-                    .into(),
-            });
+            // The core wraps by the authored fields too, before it drops a reserved name.
+            let bare = extension.attrs.as_ref().is_none_or(|a| a.is_empty())
+                && extension.lang.is_none()
+                && extension.dir.is_none();
+            if bare {
+                return Ok(fallback);
+            }
+            let attributes = RenderContext::fallback_attributes(extension);
+            return Ok(Element::new("span")
+                .with_attributes(attributes)
+                .with_child(fallback)
+                .into());
         }
         let node = shell;
         let contrast = node
