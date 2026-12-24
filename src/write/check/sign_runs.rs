@@ -166,6 +166,7 @@ fn tail_behind(es: &[N<'_>], from: usize) -> String {
     if tail.is_empty() || tail.len() < value.len() {
         return tail;
     }
+    let mut taken = 0;
     for &next in es.get(from + 1..).unwrap_or_default() {
         if dash_width(next).is_some() {
             tail.push_str(source(next));
@@ -178,8 +179,13 @@ fn tail_behind(es: &[N<'_>], from: usize) -> String {
         };
         let piece = tail_of(value);
         tail.push_str(piece);
+        taken += piece.len();
         // C2-A-040: adjacent texts read as one, so the tail goes on while a text is all tail.
-        if kind(next) != NodeKind::Text || piece.is_empty() || piece.len() < value.len() {
+        if kind(next) != NodeKind::Text
+            || piece.is_empty()
+            || piece.len() < value.len()
+            || taken >= TAIL_MAX
+        {
             break;
         }
     }

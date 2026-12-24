@@ -262,7 +262,11 @@ fn a_tail_split_over_several_texts_reads_as_one_behind_a_sign() -> Checked {
     });
     for tail in [vec!["=", "=", "=]"], vec!["=", "=", "=", "=", "]"]] {
         let mut children = vec![text("x { "), sign.clone()];
-        children.extend(tail.iter().map(|value| text(value)));
+        // The `data` keeps the texts apart in the tree the writer reads.
+        children.extend(
+            tail.iter()
+                .map(|value| json!({"type": "text", "value": value, "data": {}})),
+        );
         let joined = tail.concat();
         let expected = format!("x {{ <=\\{joined}\n");
         assert_eq!(paragraph(&json!(children))?, (expected, Vec::new()));
@@ -272,6 +276,13 @@ fn a_tail_split_over_several_texts_reads_as_one_behind_a_sign() -> Checked {
 
 #[test]
 fn a_bracket_that_nothing_closes_bounds_no_pending_note() -> Checked {
+    // The texts stay apart, and the `]` of the second one closes its own bracket.
+    let apart = |value: &str| json!({"type": "text", "value": value, "data": {}});
+    let link = json!({"type": "link", "href": "u", "children": [text("^")]});
+    assert_eq!(
+        paragraph(&json!([apart("^[a] [x "), apart("^[b]"), link]))?,
+        ("^[a\\] [x ^[b\\][^](u)\n".to_owned(), Vec::new())
+    );
     assert_eq!(
         imported(r#"<p>^[a] [x ^[b]<a href="u">^</a></p>"#)?,
         "^[a\\] [x ^[b\\][^](u)\n"

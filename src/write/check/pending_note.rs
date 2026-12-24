@@ -10,6 +10,7 @@ use crate::view::{Arr, V};
 use crate::write::grammar::{self, byte, ch};
 use crate::write::inline::escape_lone_link_brackets;
 use crate::write::node::kind;
+use std::collections::HashSet;
 
 /// C2-I-087, C2-I-089: whether a pending note can let the pair of `kids`, whose text starts with a caret, form. It
 /// cannot where the label behind `[^` is a footnote key: it has content and no `]` before the closer of the pair.
@@ -148,12 +149,12 @@ fn scan_text_note_closers<'t>(
     }
     let mut scan = NoteScan {
         opaque: every,
+        lone: lone_openers(kids).into_iter().collect(),
         ..NoteScan::default()
     };
-    let last_closer = kids.iter().rposition(holds_closer);
-    for (at, k) in kids.iter().enumerate() {
+    for k in kids {
         if kind(k) == NodeKind::Text {
-            scan.text(k, last_closer.is_some_and(|last| last > at), found);
+            scan.text(k, found);
         } else if kind(k) == NodeKind::Code {
             // A code span holds no bracket of the note and bounds none.
         } else if scan.kept && !is_break(Some(k)) {
@@ -174,25 +175,30 @@ fn scan_text_note_closers<'t>(
     scan.flush(found);
 }
 
-/// Whether a text of `node` holds a `]`, also in a pair behind it, whose brackets pair with those around it.
-fn holds_closer(node: N<'_>) -> bool {
-    if kind(node) == NodeKind::Text {
-        return text(node).contains(ch::RBRACKET);
-    }
-    !grammar::bracket_construct(kind(node)) && written_inlines(node).into_iter().any(holds_closer)
-}
-
-/// The `[` of `value` that no `]` behind them closes.
-fn lone_openers(value: &[u8]) -> Vec<usize> {
+/// The `[` in the texts of `kids` that no `]` behind them closes, in document order. The brackets in a pair, as an
+/// emphasis, pair with those around it.
+fn lone_openers<'t>(kids: Arr<'t>) -> Vec<(usize, usize)> {
     let mut open = Vec::new();
-    for (at, &b) in value.iter().enumerate() {
-        if b == byte::LBRACKET {
-            open.push(at);
-        } else if b == byte::RBRACKET {
-            open.pop();
-        }
+    for kid in kids {
+        pair_brackets(kid, &mut open);
     }
     open
+}
+
+fn pair_brackets(node: N<'_>, open: &mut Vec<(usize, usize)>) {
+    if kind(node) == NodeKind::Text {
+        for (at, &b) in text(node).as_bytes().iter().enumerate() {
+            if b == byte::LBRACKET {
+                open.push((id(node), at));
+            } else if b == byte::RBRACKET {
+                open.pop();
+            }
+        }
+    } else if !grammar::bracket_construct(kind(node)) {
+        for kid in written_inlines(node) {
+            pair_brackets(kid, open);
+        }
+    }
 }
 
 /// C2-W-075: a reference written as it was authored keeps its caret as spelled, so only a bare one takes case eight.
@@ -214,25 +220,18 @@ struct NoteScan<'t> {
     kept: bool,
     /// `every_caret_counts` holds for the siblings.
     opaque: bool,
+    /// The brackets that nothing closes, each by its text and offset.
+    lone: HashSet<(usize, usize)>,
 }
 
 impl<'t> NoteScan<'t> {
-    /// `closed_later`: a text behind this one holds a `]`, which may close a bracket this one leaves open.
-    fn text(&mut self, node: N<'t>, closed_later: bool, found: &mut Vec<(N<'t>, usize)>) {
+    fn text(&mut self, node: N<'t>, found: &mut Vec<(N<'t>, usize)>) {
         let b = text(node).as_bytes();
-        let mut lone = if closed_later {
-            Vec::new()
-        } else {
-            lone_openers(b)
-        }
-        .into_iter()
-        .peekable();
         for (at, &byte) in b.iter().enumerate() {
             let caret = at.checked_sub(1).and_then(|k| b.get(k)) == Some(&byte::CARET);
-            let alone = lone.next_if_eq(&at).is_some();
             match byte {
                 // An ordinary bracket that nothing closes pairs with no `]`, so it bounds no note.
-                byte::LBRACKET if !caret && alone => {}
+                byte::LBRACKET if !caret && self.lone.contains(&(id(node), at)) => {}
                 byte::LBRACKET => self.opener(caret, found),
                 byte::RBRACKET => self.closer(node, at),
                 _ => {}
