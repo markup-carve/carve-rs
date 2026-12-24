@@ -1,8 +1,8 @@
 //! Writing a block quote, with `>` lines or as a fence.
 use super::{
-    BlockParts, N, NodeKind, Writer, attribute_line, caption, children, columns, comment, emit,
-    fenced, has_caption, is_fenced, is_read_into, is_region_marker, kind, s, trailing_comments,
-    write_blocks, write_caption,
+    BlockParts, N, NodeKind, Writer, attribute_line, caption, children, columns_past, comment,
+    emit, fenced, has_caption, is_fenced, is_read_into, is_region_marker, kind, s,
+    trailing_comments, write_blocks, write_caption,
 };
 
 /// C2-A-082: how many comments at the end of a fenced quote stand between its closer and its caption, because a
@@ -53,7 +53,7 @@ pub(super) fn block_quote<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, fla
     w.lead_skip = w
         .lead
         .as_ref()
-        .map_or(0, |l| columns(l).saturating_sub(columns(prefix) + 2));
+        .map_or(0, |l| columns_past(l, prefix).saturating_sub(2));
     write_blocks(w, kids, &format!("{prefix}> "), flags, false);
     if w.lead.is_some() {
         emit(w, prefix, "");
