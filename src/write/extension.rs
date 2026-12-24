@@ -252,7 +252,7 @@ fn is_bundle_claim(w: &Writer<'_>, node: V<'_>, core: V<'_>, name: &str) -> bool
     // Only the host can tell the claim of an extension in it that no bundle claims.
     with_bundle_claim(w, core, name, |claim| {
         is_claim(w, node, claim)
-            || (holds_core_extension(claim)
+            || (matches!(claim, V::Json(claim) if holds_core_extension(claim))
                 && is_claim_by(w, node, claim, super::host_claims::agree))
     })
     .unwrap_or(true)
