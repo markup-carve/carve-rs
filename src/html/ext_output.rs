@@ -365,6 +365,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
         for loss in &mut parts.carriers {
             loss.site = loss.site.and_then(&mut place);
         }
+        for loss in &mut parts.raws {
+            loss.site = place(loss.site).unwrap_or(usize::MAX);
+        }
         self.losses.append(&mut parts.losses);
         self.extension_loss_nodes.append(&mut parts.extension_nodes);
         self.destination_losses.append(&mut parts.destinations);

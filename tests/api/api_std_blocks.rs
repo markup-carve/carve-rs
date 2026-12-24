@@ -522,6 +522,10 @@ fn wikilinks_write_lang_and_dir_after_the_class() {
         html(":wiki[P]{#i dir=rtl x=y}", wiki()),
         r#"<p><a href="p" id="i" class="wikilink" dir="rtl" data-wikilink="P" x="y">P</a></p>"#
     );
+    assert_eq!(
+        html(":wiki[P]{x=y lang=fr dir=rtl}", wiki()),
+        r#"<p><a href="p" class="wikilink" lang="fr" dir="rtl" data-wikilink="P" x="y">P</a></p>"#
+    );
 }
 
 /// carve#8658 (ruled option 2): a dropped attribute keeps the element of the fallback.

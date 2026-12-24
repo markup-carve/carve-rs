@@ -44,3 +44,18 @@ fn nested_raw_loss_names_its_path() {
         one("/children/0/children/1/children/1/children/0")
     );
 }
+
+#[test]
+fn raw_loss_in_returned_renderer_content_names_its_path() {
+    let request = serde_json::json!({
+        "call": "renderWithDiagnostics",
+        "source": "::: code-group\n```js\na\n```\n^ Cap `x`{=tex}\n:::\n",
+        "options": {"extensions": ["carve.codeGroup"], "renderers": {"carve.codeGroup": "standard"}},
+    });
+    let answer: serde_json::Value =
+        serde_json::from_str(&carve::api::json::call(&request.to_string())).unwrap();
+    assert_eq!(
+        answer["ok"]["diagnostics"][0]["path"],
+        "/children/0/slots/panels/0/caption/children/0/children/1"
+    );
+}

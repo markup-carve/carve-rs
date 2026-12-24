@@ -152,7 +152,7 @@ impl<'h> OpenElements<'h> {
         if self
             .lines
             .get(at + 1)
-            .is_none_or(|next| next.starts_with(char::is_whitespace))
+            .is_none_or(|next| next.starts_with(' '))
         {
             return false;
         }
@@ -167,11 +167,12 @@ impl<'h> OpenElements<'h> {
         end.is_none_or(|end| end == at + 1 || self.lines[end] != format!("{indent}</div>"))
     }
 
-    /// Whether block layout can follow line `at`: text of a heading behind a raw `div` starts at column 0.
+    /// Whether block layout can follow line `at`: text of a heading behind a raw `div` starts at
+    /// column 0, where it may lead with an em space (C2-H-005); block indents are spaces.
     fn ends_block(&self, at: usize) -> bool {
         self.lines
             .get(at + 1)
-            .is_none_or(|next| next.starts_with(char::is_whitespace) || next.starts_with("</"))
+            .is_none_or(|next| next.starts_with(' ') || next.starts_with("</"))
     }
 
     fn close(&mut self, name: &str, ends_block: bool) {

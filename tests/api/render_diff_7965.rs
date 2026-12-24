@@ -270,3 +270,25 @@ fn a_heading_with_empty_lines_and_raw_divs_keeps_its_text_lines_in_place() {
         assert!(html.contains(part), "{source:?}\n{html}");
     }
 }
+
+/// A text line that leads with an em space is not block layout, behind a
+/// balanced raw div or behind an empty first line.
+#[test]
+fn an_em_space_text_line_stays_in_its_heading() {
+    let mut opts = RenderOptions::default();
+    opts.heading_shift = 1;
+    opts.raw_html = true;
+    for (source, part) in [
+        (
+            "====== a `<div>y</div>`{=html}\n       \u{2003}*b*\n",
+            "</div>\n\u{2003}<strong>b</strong></div>\n  </ins>",
+        ),
+        (
+            "====== `x`{=tex}\n       \u{2003}*b*\n",
+            "aria-level=\"7\">\n\u{2003}<strong>b</strong></div>\n  </ins>",
+        ),
+    ] {
+        let html = diff("p\n", source, &opts);
+        assert!(html.contains(part), "{source:?}\n{html}");
+    }
+}
