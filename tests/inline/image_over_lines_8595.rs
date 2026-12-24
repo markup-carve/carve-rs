@@ -86,3 +86,24 @@ fn a_refused_opener_is_no_image_and_a_kept_percent_cuts_no_label() {
         "<p>^[<img src=\"u\" alt=\"[^][^ %% ][^](v)\"></p>",
     );
 }
+
+/// carve#8600: a label that one pass cut at a `%%` counts as misread once that `%%` is text.
+#[test]
+fn a_label_cut_in_an_earlier_pass_is_read_again() {
+    for (source, html) in [
+        (
+            "^[![^[^][^][[^][^ %%]\n![[^] %%](u)",
+            "<p>^[![^[^][^][[^][^\n<img src=\"u\" alt=\"[^] %%\"></p>",
+        ),
+        (
+            "^[![[^][^ %% ][^](v)](u)",
+            "<p>^[<img src=\"u\" alt=\"[^][^ %% ][^](v)\"></p>",
+        ),
+        (
+            "^[![[^][![  %% a]](u)",
+            "<p>^[<img src=\"u\" alt=\"[^][![  %% a]\"></p>",
+        ),
+    ] {
+        assert_html(source, html);
+    }
+}

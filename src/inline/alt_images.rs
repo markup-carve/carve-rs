@@ -45,6 +45,8 @@ pub(super) struct AltRead {
     pub(super) openers: Vec<Opener>,
     /// Each `%%` kept as alt text, in source order; empty once `AltImages` took it over.
     pub(super) kept: Vec<Kept>,
+    /// Each `%%` that cut a label, in source order.
+    pub(super) cutting: Vec<Kept>,
     /// The alt texts of the images that formed, in the order of their ends.
     pub(super) formed: Vec<Range<usize>>,
     /// Whether an opener met the depth cap (C2-I-118).
@@ -98,7 +100,7 @@ pub(super) struct AltImages {
     kept: Vec<Kept>,
     /// The passes of this read so far.
     passes: usize,
-    /// The `%%` that every pass of this read kept, in source order. Unset up to the second pass.
+    /// The `%%` that every pass of this read kept and that cut no label, in source order.
     always_kept: Vec<usize>,
     /// The `%%` that are text in every pass of an exact read, whichever images are open there
     /// (C2-I-074).
@@ -164,23 +166,32 @@ impl AltImages {
             self.kept = std::mem::take(&mut read.kept);
             return false;
         }
-        if self.passes == 1 {
-            self.always_kept.clear();
-            self.always_kept.extend(self.kept.iter().map(|kept| kept.at));
-        }
         let mut misread = false;
         let mut always = Ascending::new(self.always_kept.iter().copied());
         for kept in Self::shown(read) {
             let new = self.text.insert(kept.at);
             misread |= !always.holds(kept.at) && new && self.passes > 0;
         }
-        if self.passes > 0 {
-            let mut now = Ascending::new(read.kept.iter().map(|kept| kept.at));
-            self.always_kept.retain(|&at| now.holds(at));
-        }
+        self.narrow_always_kept(read);
         self.passes += 1;
         self.add_kept(std::mem::take(&mut read.kept));
         misread
+    }
+
+    /// A `%%` that cut a label was read as a comment there, unless a read showed that it is one.
+    fn narrow_always_kept(&mut self, read: &AltRead) {
+        let now = read.kept.iter().map(|kept| kept.at);
+        if self.passes == 0 {
+            self.always_kept.clear();
+            self.always_kept.extend(now);
+        } else {
+            let mut now = Ascending::new(now);
+            self.always_kept.retain(|&at| now.holds(at));
+        }
+        let cutting = read.cutting.iter();
+        let misread = cutting.filter(|kept| !self.comments.contains(&kept.place));
+        let mut cutting = Ascending::new(misread.map(|kept| kept.at));
+        self.always_kept.retain(|&at| !cutting.holds(at));
     }
 
     /// Most passes keep what the one before kept, so only the others cost a sort.

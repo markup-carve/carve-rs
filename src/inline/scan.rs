@@ -972,6 +972,8 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
                 if matches!(l, Label::Ok(..)) {
                     self.alts.kept.push(kept);
                 }
+            } else {
+                self.alts.cutting.push(kept);
             }
         }
         if matches!(l, Label::End) {
