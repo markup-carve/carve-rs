@@ -45,3 +45,24 @@ fn a_later_line_inside_a_node_says_nothing_about_its_first_line() {
     let source = import(html);
     assert!(source.contains("\n> q\n- r [\\[\\[ w\n\\| x |"), "{source}");
 }
+
+/// A term and a caption keep the content column of the item around them; a quote and a div start their own.
+#[test]
+fn a_block_inside_an_item_keeps_its_column() {
+    for (html, expected) in [
+        (
+            "<ul><li><dl><dt><b>a\n- r</b></dt><dd>b</dd></dl></li></ul>",
+            "- :: *a\n     \\- r*\n  : b\n",
+        ),
+        (
+            "<ul><li><table><caption><b>a\n- r</b></caption><tr><td>x</td></tr></table></li></ul>",
+            "- | x |\n  ^ *a\n    \\- r*\n",
+        ),
+        (
+            "<ul><li><blockquote><b>a\n- r\n| x |\n[[]]</b></blockquote></li></ul>",
+            "- > *a\n  > - r\n  > \\| x |\n  > [[]]*\n",
+        ),
+    ] {
+        assert_eq!(import(html), expected);
+    }
+}

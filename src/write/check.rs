@@ -296,12 +296,14 @@ pub(super) enum Body {
 }
 
 impl Body {
-    pub(super) const fn of(container: NodeKind) -> Self {
+    /// Inside `container`. A block that sets no column of its own keeps that of the container around it.
+    pub(super) const fn inside(self, container: NodeKind) -> Self {
         match container {
             NodeKind::ListItem | NodeKind::Footnote | NodeKind::DefinitionDescription => {
                 Self::AtContentColumn
             }
-            _ => Self::AtMargin,
+            NodeKind::BlockQuote | NodeKind::Div => Self::AtMargin,
+            _ => self,
         }
     }
 }

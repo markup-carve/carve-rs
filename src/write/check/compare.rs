@@ -7,7 +7,7 @@ use super::super::node::{
 };
 use super::super::state::Writer;
 use super::{
-    Body, Check, Cursor, RepairProcedure, RoundKind, change_form, compare_blocks, compare_inlines,
+    Check, Cursor, RepairProcedure, RoundKind, change_form, compare_blocks, compare_inlines,
     content_flags, differing_field, ends_line_with_cr, escape_at, escape_line_start,
     has_other_form, is_blank, lone_brackets, lose_value, match_node, match_text, past_blanks, refs,
     report_unheld, resync, resync_next_line, resync_rescue_line, scan_lone_brackets, set_anchor,
@@ -483,7 +483,8 @@ pub(super) fn compare_children<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'
     {
         return;
     }
-    let outer = std::mem::replace(&mut c.body, Body::of(kind(e)));
+    let inner = c.body.inside(kind(e));
+    let outer = std::mem::replace(&mut c.body, inner);
     compare_blocks(w, c, children(e), children(a), e);
     c.body = outer;
 }
