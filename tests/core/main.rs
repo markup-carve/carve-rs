@@ -71,6 +71,7 @@ mod r01_social_resolvers;
 mod ranged_comment_dropped_6827;
 mod ranged_comment_dropped_empty_6834;
 mod reader_role_comments;
+mod reference_language_8749;
 mod render_entry_parity_5801_5802;
 mod revision_metadata_6788;
 mod rs_tr_notes_comments_metadata;

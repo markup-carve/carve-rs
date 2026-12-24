@@ -192,9 +192,11 @@ impl Shown<'_> {
             classes: &classes,
             key_values: &key_values,
         };
-        let lang = self
-            .lang
-            .or_else(|| definition.and_then(|d| d.lang.as_deref()));
+        // C2-H-141: a `lang` key of the reference replaces the definition's language too.
+        let mut own = self.attrs.key_values.iter();
+        let keyed = own.any(|(key, _)| key.eq_ignore_ascii_case("lang"));
+        let given = definition.filter(|_| !keyed);
+        let lang = self.lang.or_else(|| given.and_then(|d| d.lang.as_deref()));
         let mut el = El::new(Some(&attrs), lang).with_dir(self.dir);
         el.structural = self.own_attributes();
         if self.kind == "image" && self.href.is_some() {
