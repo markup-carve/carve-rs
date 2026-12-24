@@ -54,9 +54,15 @@ fn a_label_counts_the_tags_the_import_keeps_raw() {
 }
 
 #[test]
-fn a_tag_paired_across_the_label_edge_is_markup() {
-    let got = source("<b>[x</b>][ref]", ImportFormat::Gfm);
-    assert!(got.contains("][ref]"), "{got}");
+fn a_link_split_by_a_tag_takes_no_reference_of_a_later_link() {
+    for split in ["<b>[x</b>y][one]", "[x<b>y][one]</b>"] {
+        let input = format!("{split} [xy][two]\n\n[one]: /u \"one\"\n[two]: /u \"two\"\n");
+        let got = Carve::new()
+            .import_document(&input, &ImportOptions::new(ImportFormat::Gfm))
+            .expect("import")
+            .source;
+        assert!(got.contains("[xy][two]"), "{input:?}: {got}");
+    }
 }
 
 #[test]

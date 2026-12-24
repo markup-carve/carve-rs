@@ -5,6 +5,7 @@ use crate::import::value::{Value, obj};
 use comrak::arena_tree::NodeEdge;
 use comrak::nodes::{Node, NodeValue, Sourcepos};
 use std::borrow::Cow;
+use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 mod cell_keys;
@@ -210,7 +211,7 @@ pub(super) fn collect<'a>(
     let lines: Vec<_> = source.lines().collect();
     let sets = LineSets::of(noted.unwrap_or(root), &lines);
     let cells = CellKeys::of(root, source, &starts, stand_in);
-    let markup = markup_tags(root, source, gfm);
+    let markup = LazyCell::new(|| markup_tags(root, source, gfm));
     evidence.media = outer_media(root)
         .filter_map(|outer| media_entry(&outer, source, &starts, shields, &cells, &markup))
         .collect();
@@ -325,7 +326,7 @@ fn media_entry(
     starts: &[usize],
     shields: &[usize],
     cells: &CellKeys<'_>,
-    markup: &HashSet<usize>,
+    markup: &LazyCell<HashSet<usize>, impl FnOnce() -> HashSet<usize>>,
 ) -> Option<Media> {
     let node = outer.node;
     let data = node.data.borrow();
@@ -738,17 +739,26 @@ fn spelled_as_autolink(raw: &str, label: &str) -> bool {
 }
 
 /// The label text the imported link is matched by. A tag outside `markup` is raw HTML: text in a
-/// link, as the imported `raw_inline` is, and nothing in alt text.
-fn visible_label(node: Node<'_>, markup: &HashSet<usize>) -> String {
+/// link, as the imported `raw_inline` is, and nothing in alt text. A closing tag of a pair
+/// that opens before the label splits the link, so it stays in the text and nothing matches.
+fn visible_label(
+    node: Node<'_>,
+    markup: &LazyCell<HashSet<usize>, impl FnOnce() -> HashSet<usize>>,
+) -> String {
     let mut out = String::new();
+    let mut open = 0usize;
     for (child, image) in enclosing(node, is_image).skip(1) {
         match &child.data.borrow().value {
             NodeValue::Text(value) => out.push_str(value),
             NodeValue::Code(value) => out.push_str(&value.literal),
             NodeValue::Math(value) => out.push_str(&value.literal),
-            NodeValue::HtmlInline(tag) if image.is_none() && !markup.contains(&node_id(child)) => {
+            NodeValue::HtmlInline(_) if image.is_some() => {}
+            NodeValue::HtmlInline(tag) if !markup.contains(&node_id(child)) => {
                 out.push_str(&without_line_end_space(tag));
             }
+            NodeValue::HtmlInline(tag) if !tag.starts_with("</") => open += 1,
+            NodeValue::HtmlInline(tag) if open == 0 => out.push_str(tag),
+            NodeValue::HtmlInline(_) => open -= 1,
             NodeValue::SoftBreak | NodeValue::LineBreak => out.push('\n'),
             _ => {}
         }

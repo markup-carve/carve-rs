@@ -72,6 +72,10 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink, losses: &mut Vec<super::super
             attach_list_comments(children);
         }
         super::super::gfm::restore(children, &sink.references, sink.reading(), losses);
+        // An abbreviation can take these nodes into its expansion text.
+        if sink.has_code {
+            math_code::separate(children);
+        }
         abbreviations::restore(children, &sink.abbreviations, &sink.references);
         fill_empty_items(children);
         if let Some(mark) = &sink.djot_break {
@@ -85,9 +89,6 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink, losses: &mut Vec<super::super
         }
         if let Some(marker) = &sink.djot_space {
             djot_space::restore(children, marker, true);
-        }
-        if sink.has_code {
-            math_code::separate(children);
         }
         if let Some((format, value)) = &sink.frontmatter {
             children.insert(

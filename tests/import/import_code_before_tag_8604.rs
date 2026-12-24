@@ -87,3 +87,9 @@ fn math_and_djot_runs_part_and_written_attributes_need_no_comment() {
         assert_clean(input, ImportFormat::Djot, false, source);
     }
 }
+
+#[test]
+fn an_abbreviation_expansion_keeps_math_and_code_apart() {
+    let got = import("A\n\n*[A]: $x$`c`&#9;\n", ImportFormat::Gfm, true);
+    assert!(got.source.contains("$`x`{%%}`c`"), "{}", got.source);
+}
