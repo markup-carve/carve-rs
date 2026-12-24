@@ -10,6 +10,7 @@ pub(crate) mod core_form;
 mod extension;
 mod fingerprint;
 mod matching;
+mod scopes;
 mod transform;
 mod work;
 pub(crate) use copying::copy_cost;
@@ -22,7 +23,6 @@ use super::origin::{Origin, UseSite};
 use crate::Arena;
 use crate::ast::{self, Node, Pos, SlotMut, owned};
 use crate::hash::AddrMap;
-use crate::write::SourceScope;
 use serde_json::{Map, Value};
 use std::cell::{Cell, RefCell};
 
@@ -257,7 +257,7 @@ struct Pass<'a, 'p> {
     /// Whether the walk is in the fallback of an extension.
     core: bool,
     declared: crate::ast::extension::DeclaredSlots,
-    scope: SourceScope,
+    scopes: scopes::Scopes,
     ready: std::collections::VecDeque<work::Placement<'a>>,
     settings: Settings,
     captions: AddrMap<usize, caption::Source>,
@@ -765,7 +765,7 @@ pub(crate) fn expand<'a>(
         planning: None,
         core: false,
         declared: crate::ast::extension::DeclaredSlots::of(doc.extensions),
-        scope: core_form::scope(doc.children),
+        scopes: scopes::Scopes::collect(doc.children),
         ready: std::collections::VecDeque::new(),
         settings,
         findings,

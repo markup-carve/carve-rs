@@ -7,19 +7,12 @@ use super::owned::{
 };
 use super::{Copy, copying};
 use crate::ast::ExtensionForm;
-use crate::write::{Definition, SourceScope};
+use crate::write::SourceScope;
 
 /// The field of a [`Shape`] whose content is read from the source record.
 const SOURCE: &str = "/source";
 
-/// What the expanded tree defines, its included files too.
-pub(super) fn scope(nodes: &[crate::ast::Node<'_>]) -> SourceScope {
-    let defines = |node: &crate::ast::Node<'_>| Definition::of_arena(node).is_some();
-    let found = crate::resolve::nodes_where(nodes, defines);
-    SourceScope::new(found.into_iter().filter_map(Definition::of_arena))
-}
-
-/// `nodes` with each extension in its core form; `scope` is what the document defines.
+/// `nodes` with each extension in its core form; `scope` is what the file of the definition sees.
 pub(super) fn of(nodes: &[Node], scope: &SourceScope) -> Vec<Node> {
     let mut lowered = Children::from(nodes.to_vec());
     lower_lists(&mut lowered, &|nodes| forms(nodes, scope));

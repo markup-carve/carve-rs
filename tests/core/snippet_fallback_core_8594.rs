@@ -381,3 +381,116 @@ fn an_unknown_use_in_a_copied_wiki_text_has_no_range_of_its_own() {
         assert!(start.is_none_or(|at| at >= authored as u64), "{entry}");
     }
 }
+
+/// The captions of `files["doc.crv"]`, whose includes read the other files.
+fn captions_with_files(files: &[(&'static str, String)]) -> Vec<String> {
+    use carve::include::{Cause, Includes, Request};
+    let texts: std::collections::HashMap<_, _> = files.iter().cloned().collect();
+    let doc = texts["doc.crv"].clone();
+    let resolver = std::sync::Arc::new(move |request: &Request<'_>| {
+        let text = texts.get(request.path).ok_or(Cause::NotFound)?;
+        Ok(carve::api::IncludeAnswer::new(
+            text.clone().into_bytes(),
+            request.path.to_string(),
+        ))
+    });
+    let options = json!({
+        "extensions": ["carve.wiki", "carve.fencedRender.mermaid"],
+        "renderers": {"carve.wiki": "standard", "carve.fencedRender.mermaid": "standard"},
+    });
+    let request = json!({"call": "render", "source": doc, "options": options}).to_string();
+    let answer = carve::api::json::call_with_includes(&request, Includes::new(resolver));
+    let answer: Value = serde_json::from_str(&answer).unwrap();
+    let html = answer["ok"]["html"].as_str().expect("a render");
+    html.split("<figcaption>")
+        .skip(1)
+        .filter_map(|part| part.split("</figcaption>").next())
+        .map(str::to_string)
+        .collect()
+}
+
+/// carve-rs#6255: C2-N-092 reads a copy in the file of its definition, then outward.
+#[test]
+fn a_copied_wiki_text_reads_the_definitions_of_the_file_of_its_snippet() {
+    const FENCE: &str = "```mermaid\ngraph\n```\n^ ";
+    const DEFS: &str = "*[HTML]: Other\n\n[k]: /other\n";
+    for text in ["P|HTML", "P|[k]", "[k][]|HTML", "P|*HTML [x][k]*"] {
+        let wiki = format!(":wiki[{text}]");
+        let snippet = format!("{{$s}}: {wiki}\n\n");
+        let used = format!("{FENCE}{{{{ $s }}}}\n\n");
+        let direct = format!("{FENCE}{wiki}\n\n");
+        let own = "*[HTML]: Own\n\n[k]: /own\n\n";
+        let cases: &[&[(&'static str, String)]] = &[
+            // An unrelated include, before and after the use, and in a container.
+            &[
+                (
+                    "doc.crv",
+                    format!("{snippet}{{{{ b.crv }}}}\n\n{used}{direct}"),
+                ),
+                ("b.crv", DEFS.into()),
+            ],
+            &[
+                (
+                    "doc.crv",
+                    format!("{snippet}{used}{direct}> {{{{ b.crv }}}}\n"),
+                ),
+                ("b.crv", DEFS.into()),
+            ],
+            // The document's own definition wins over the include's, in either order.
+            &[
+                (
+                    "doc.crv",
+                    format!("{{{{ b.crv }}}}\n\n{snippet}{used}{direct}{own}"),
+                ),
+                ("b.crv", DEFS.into()),
+            ],
+            // The snippet stands in an include beside another one.
+            &[
+                (
+                    "doc.crv",
+                    format!("{{{{ b.crv }}}}\n\n{{{{ a.crv }}}}\n\n{used}"),
+                ),
+                ("a.crv", format!("{snippet}{direct}")),
+                ("b.crv", DEFS.into()),
+            ],
+            // Its own file defines the names, and the document defines them too.
+            &[
+                ("doc.crv", format!("{used}{{{{ a.crv }}}}\n\n{DEFS}")),
+                ("a.crv", format!("{snippet}{direct}{own}")),
+            ],
+            // Only a file around it defines them.
+            &[
+                ("doc.crv", format!("{used}{{{{ a.crv }}}}\n\n{own}")),
+                ("a.crv", "{{ c.crv }}\n\n{{ b.crv }}\n".into()),
+                ("b.crv", DEFS.into()),
+                ("c.crv", format!("{snippet}{direct}")),
+            ],
+            // A file it includes never reaches outward.
+            &[
+                ("doc.crv", format!("{used}{{{{ a.crv }}}}\n")),
+                ("a.crv", format!("{snippet}{direct}{{{{ b.crv }}}}\n")),
+                ("b.crv", DEFS.into()),
+            ],
+        ];
+        for files in cases {
+            let found = captions_with_files(files);
+            assert_eq!(found.len(), 2, "{files:?}: {found:?}");
+            assert_eq!(found[0], found[1], "{files:?}");
+        }
+    }
+}
+
+#[test]
+fn an_unrelated_include_leaves_a_copied_wiki_text_as_written() {
+    let fence = "```mermaid\ngraph\n```\n^ Cap ";
+    let found = captions_with_files(&[
+        (
+            "doc.crv",
+            format!(
+                "{{$s}}: :wiki[P|HTML]\n\n{{{{ b.crv }}}}\n\n{fence}{{{{ $s }}}}\n\n{fence}:wiki[P|HTML]\n"
+            ),
+        ),
+        ("b.crv", "*[HTML]: Other\n".into()),
+    ]);
+    assert_eq!(found, ["Cap <span class=\"ext-wiki\">P|HTML</span>"; 2]);
+}
