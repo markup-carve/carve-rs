@@ -295,6 +295,17 @@ pub(super) fn parse_ends_in_text<'t>(
         lose_value(c, t, past_blanks(text(t), at.vi));
         return false;
     }
+    // C2-W-117: line feeds that end a content are a loss of the text that holds them.
+    let only_line_feeds =
+        |t: &N<'t>| (text(*t).get(at.vi..)).is_some_and(|rest| rest.bytes().all(|b| b == b'\n'));
+    if at.vi > 0
+        && at.i + 1 == es.len()
+        && super::compare::is_leaf_block(owner)
+        && let Some(t) = cur.filter(only_line_feeds)
+    {
+        lose_value(c, t, at.vi);
+        return false;
+    }
     let prev = at.i.checked_sub(1).and_then(|p| es.get(p)).copied();
     if at.vi == 0
         && let (Some(p), Some(t)) = (prev, cur)
