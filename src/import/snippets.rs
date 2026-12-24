@@ -31,10 +31,24 @@ fn parse(value: &str) -> Option<Carrier> {
     })
 }
 
-/// Whether the content of an element is read as text, kept as raw HTML or dropped.
-fn reads_no_elements(dom: &Dom, id: Id) -> bool {
-    matches!(dom.tag(id), Some("pre" | "code" | "math"))
+/// Block elements that hold inline content.
+const INLINE_SLOTS: &[&str] = &[
+    "p", "h1", "h2", "h3", "h4", "h5", "h6", "dt", "summary", "legend",
+];
+
+/// Whether the content of an element is read as text, kept as raw HTML or dropped; in inline content a `<pre>` is a
+/// span (C2-M-014).
+fn reads_no_elements(dom: &Dom, id: Id, inline: bool) -> bool {
+    matches!(dom.tag(id), Some("code" | "math"))
+        || dom.is(id, "pre") && !inline
         || matches!(treatment(dom, id), Treatment::Raw | Treatment::Drop)
+}
+
+/// Whether the children of an element stand in inline content.
+fn holds_inline(dom: &Dom, id: Id) -> bool {
+    dom.is_element(id)
+        && (!is_block_element(dom, id)
+            || dom.tag(id).is_some_and(|tag| INLINE_SLOTS.contains(&tag)))
 }
 
 /// The elements an import reads as a snippet use where they stand; of two with one ordinal, the first in the document.
@@ -42,8 +56,8 @@ fn reads_no_elements(dom: &Dom, id: Id) -> bool {
 pub(super) fn snippet_uses(dom: &Dom, leaves: impl Fn(&Dom, Id) -> bool) -> HashSet<Id> {
     let mut uses = HashSet::new();
     let mut ordinals = HashSet::new();
-    let mut pending = vec![dom.root];
-    while let Some(id) = pending.pop() {
+    let mut pending = vec![(dom.root, false)];
+    while let Some((id, inline)) = pending.pop() {
         let carrier = dom
             .attr(id, "data-carve-snippet")
             .and_then(parse)
@@ -58,11 +72,12 @@ pub(super) fn snippet_uses(dom: &Dom, leaves: impl Fn(&Dom, Id) -> bool) -> Hash
             uses.insert(id);
             continue;
         }
-        if reads_no_elements(dom, id) {
+        if reads_no_elements(dom, id, inline) {
             continue;
         }
-        pending.extend(dom.node(id).content);
-        pending.extend(dom.children(id).iter().rev());
+        let inline = inline || holds_inline(dom, id);
+        pending.extend(dom.node(id).content.map(|content| (content, inline)));
+        pending.extend(dom.children(id).iter().rev().map(|&child| (child, inline)));
     }
     uses
 }
