@@ -1,22 +1,45 @@
-//! C2-I-036, C2-W-117: `attrs`, `lang` and `dir` of a text or a non-breaking space have no spelling. They are taken
-//! out of the tree before the write and reported at their own paths after it.
+//! C2-I-036, C2-W-117: `attrs`, `lang` and `dir` of a text or a non-breaking space have no spelling, nor have the
+//! `data` (C2-A-193) and `metadata` of a text. They are taken out of the tree before the write and reported at their
+//! own paths after it.
 
 use super::blocks::claimed_fence;
 use super::located::{in_document_order, loss_entry};
-use super::node::{caption, for_each_slot, id, kind, list, s, span, ty};
+use super::node::{
+    caption, declares_identity, for_each_slot, holds_foreign_data, id, kind, list, s, span, ty,
+};
 use super::typed::for_each_owned_node_mut;
 use crate::api::{ByteRange, Entry};
 use crate::ast::NodeKind;
 use crate::ast::owned::{Document, Node};
 use crate::view::V;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 const FIELDS: [&str; 3] = ["attrs", "lang", "dir"];
+/// Without them a text joins the text beside it, which the readback cannot tell from a lost node.
+const TEXT_FIELDS: [&str; 2] = ["data", "metadata"];
 
-/// Whether `node` carries a field that only an attribute block spells, and hosts none.
+/// Whether `node` may carry a field without a spelling: the `data` of a text can hold standard namespaces only.
 pub(super) fn holds(node: V<'_>, kind: NodeKind) -> bool {
-    matches!(kind, NodeKind::Text | NodeKind::NonBreakingSpace)
-        && FIELDS.iter().any(|field| node.get(field).is_some())
+    let has = |fields: &[&str]| fields.iter().any(|field| node.get(field).is_some());
+    match kind {
+        NodeKind::Text => has(&FIELDS) || has(&TEXT_FIELDS),
+        NodeKind::NonBreakingSpace => has(&FIELDS),
+        _ => false,
+    }
+}
+
+/// The fields of `node` without a spelling, in the order of their losses.
+fn unspelled(node: V<'_>, identity_v1: bool) -> Vec<&'static str> {
+    let (all, text): (&[_], &[_]) = match kind(node) {
+        NodeKind::Text => (&FIELDS, &TEXT_FIELDS),
+        NodeKind::NonBreakingSpace => (&FIELDS, &[]),
+        _ => (&[], &[]),
+    };
+    let held = |field: &&str| match *field {
+        "data" => holds_foreign_data(node, identity_v1),
+        field => node.get(field).is_some(),
+    };
+    all.iter().chain(text).copied().filter(held).collect()
 }
 
 /// An extension with a source form around a node.
@@ -31,7 +54,7 @@ struct Claim {
 
 /// What a tree holds that the writer does not see, by path.
 pub(crate) struct Unhosted {
-    texts: HashSet<String>,
+    texts: HashMap<String, Vec<&'static str>>,
     /// C2-X-049: the extensions whose matcher is enabled. No claim gives such a field, so their source does not
     /// read back.
     unread: HashSet<String>,
@@ -40,9 +63,10 @@ pub(crate) struct Unhosted {
 impl Unhosted {
     pub(crate) fn of(doc: V<'_>, extensions: &[String]) -> Self {
         let mut found = Self {
-            texts: HashSet::new(),
+            texts: HashMap::new(),
             unread: HashSet::new(),
         };
+        let identity = declares_identity(doc);
         let mut claims: Vec<Claim> = Vec::new();
         walk((doc, None), &mut String::new(), &mut |node, path, step| {
             if step.is_resolved() {
@@ -66,8 +90,9 @@ impl Unhosted {
                     enabled: is_enabled(node, extensions),
                 });
             }
-            if holds(node, kind(node)) {
-                found.texts.insert(path.to_string());
+            let fields = unspelled(node, identity);
+            if !fields.is_empty() {
+                found.texts.insert(path.to_string(), fields);
                 let outside_caption = claims.iter().rev().filter(|claim| claim.caption.is_none());
                 let unread = outside_caption.take_while(|claim| claim.enabled);
                 found.unread.extend(unread.map(|claim| claim.path.clone()));
@@ -80,10 +105,16 @@ impl Unhosted {
     pub(crate) fn strip(&self, doc: &mut Document) {
         for_each_owned_node_mut(doc, &mut |node, path| {
             match node {
-                Node::Text(n) if self.texts.contains(path) => {
-                    (n.attrs, n.lang, n.dir) = (None, None, None);
+                Node::Text(n) => {
+                    let Some(fields) = self.texts.get(path) else {
+                        return false;
+                    };
+                    (n.attrs, n.lang, n.dir, n.metadata) = (None, None, None, None);
+                    if fields.contains(&"data") {
+                        n.data = None;
+                    }
                 }
-                Node::NonBreakingSpace(n) if self.texts.contains(path) => {
+                Node::NonBreakingSpace(n) if self.texts.contains_key(path) => {
                     (n.attrs, n.lang, n.dir) = (None, None, None);
                 }
                 Node::BlockExtension(n) if self.unread.contains(path) => n.source = None,
@@ -96,8 +127,8 @@ impl Unhosted {
 
     /// [`Unhosted::strip`] of the JSON form: calls `remove` with the path of each node and its fields to take out.
     pub(super) fn for_each_removal(&self, mut remove: impl FnMut(&str, &[&str])) {
-        for path in &self.texts {
-            remove(path, &FIELDS);
+        for (path, fields) in &self.texts {
+            remove(path, fields);
         }
         for path in &self.unread {
             remove(path, &["source"]);
@@ -120,8 +151,8 @@ impl Unhosted {
             if !step.claimed_caption && !step.is_written(&structures, &fields) {
                 return false;
             }
-            if self.texts.contains(path) {
-                losses.extend(field_losses(node, path));
+            if let Some(fields) = self.texts.get(path) {
+                losses.extend(field_losses(node, path, fields));
             }
             true
         });
@@ -130,26 +161,23 @@ impl Unhosted {
     }
 }
 
-fn field_losses(node: V<'_>, path: &str) -> impl Iterator<Item = Entry> {
+fn field_losses(node: V<'_>, path: &str, fields: &[&str]) -> impl Iterator<Item = Entry> {
     let range = span(node).map(|(start_offset, end_offset)| ByteRange {
         start_offset,
         end_offset,
     });
-    FIELDS
-        .into_iter()
-        .filter(move |field| node.get(field).is_some())
-        .map(move |field| {
-            let message = format!(
-                "Carve source cannot spell field {field} of a {} node here",
-                ty(node)
-            );
-            loss_entry(
-                "field-unspellable",
-                message,
-                format!("{path}/{field}"),
-                range,
-            )
-        })
+    fields.iter().map(move |field| {
+        let message = format!(
+            "Carve source cannot spell field {field} of a {} node here",
+            ty(node)
+        );
+        loss_entry(
+            "field-unspellable",
+            message,
+            format!("{path}/{field}"),
+            range,
+        )
+    })
 }
 
 fn is_below(path: &str, above: &str) -> bool {

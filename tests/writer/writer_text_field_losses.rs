@@ -33,11 +33,8 @@ fn paragraph(children: &[Value]) -> Value {
     json!({ "type": "document", "astVersion": "3.0", "children": [{ "type": "paragraph", "children": children }] })
 }
 
-/// C2-W-117: `lang` and `dir` are lost at the field.
+/// C2-W-117: each field is lost at its own path.
 fn second_text_loss(name: &str) -> String {
-    if name == "metadata" {
-        return "structure-unspellable /children/0".to_string();
-    }
     format!("field-unspellable /children/0/children/1/{name}")
 }
 

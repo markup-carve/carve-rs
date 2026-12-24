@@ -584,17 +584,7 @@ fn is_compared(c: &Check<'_>, node: V<'_>, fields: Option<&Fields>, name: &str) 
     if matches!(name, "children" | "caption" | "id") {
         return false;
     }
-    if name == "data"
-        && node.get("data").filter(|d| d.is_object()).is_some_and(|d| {
-            let mut standard = true;
-            d.each(&mut |k, _| {
-                standard = standard
-                    && (matches!(k, "carve.source" | "carve.style" | "carve.annotation")
-                        || (c.identity_v1.is_some() && k == "carve.identity"));
-            });
-            standard
-        })
-    {
+    if name == "data" && !super::node::holds_foreign_data(node, c.identity_v1.is_some()) {
         return false;
     }
     if name == "title" {
