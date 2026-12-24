@@ -215,7 +215,7 @@ pub fn edge_comment(node: V<'_>) -> bool {
 
 /// Whether emphasis (bit 1) and strong (bit 2) occur below `node` (C2-W-070).
 pub fn kinds_below(w: &mut Writer<'_>, node: V<'_>) -> u8 {
-    if let Some(&k) = w.kinds_below.get(&id(node)) {
+    if let Some(&k) = w.below.kinds.get(&id(node)) {
         return k;
     }
     let mut kinds = 0;
@@ -231,7 +231,7 @@ pub fn kinds_below(w: &mut Writer<'_>, node: V<'_>) -> u8 {
             kinds |= kinds_below(w, c);
         }
     }
-    w.kinds_below.insert(id(node), kinds);
+    w.below.kinds.insert(id(node), kinds);
     kinds
 }
 

@@ -268,7 +268,7 @@ fn node_facts(
             let line = opener(node, src, quote_depth);
             facts.fenced = Some(line.is_some_and(|o| o.starts_with(ch::DIV)));
         }
-        NodeKind::Div if classes(node).contains(&super::blocks::HARD_BREAKS_CLASS) => {
+        NodeKind::Div if classes(node).contains(&super::hard_break_div::HARD_BREAKS_CLASS) => {
             facts.hard_break_opener = opener(node, src, quote_depth).map(|o| {
                 o.trim_start_matches(ch::DIV)
                     .trim_start_matches([' ', '\t'])

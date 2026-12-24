@@ -30,7 +30,7 @@ fn a_block_with_only_empty_content_is_left_out() -> Result<(), Error> {
         check(
             &[block("definition_list", &list)],
             ": z\n",
-            &[(NODE, "/0/0")],
+            &[(NODE, "/0"), (NODE, "/0/0")],
         )?;
     }
     let quote = block("block_quote", &json!([heading(&json!([text("")])), z()]));

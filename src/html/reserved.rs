@@ -1,6 +1,6 @@
 //! Reserved attributes and denied destinations (C2-H-116).
 use super::{
-    CarrierLoss, DestinationLoss, DestinationOrigin, Node, Renderer, attrs, destination, url,
+    CarrierLoss, DestinationLoss, DestinationOrigin, Node, OwnSource, Renderer, attrs, destination, url,
 };
 
 impl Renderer<'_, '_> {
@@ -68,7 +68,8 @@ impl Reserved<'_, '_> {
             self.carriers.push(CarrierLoss {
                 key: key.to_string(),
                 pos: node.pos().copied(),
-                regions: carrier_attribute_regions(node),
+                value: value.to_string(),
+                own: OwnSource::of(node),
                 file: self.file_of(node),
                 site: Some(site),
                 path: None,
@@ -88,29 +89,4 @@ impl Reserved<'_, '_> {
             });
         }
     }
-}
-
-pub(crate) fn carrier_attribute_regions(node: &Node<'_>) -> Vec<(u32, u32)> {
-    let Some(span) = node.pos() else {
-        return Vec::new();
-    };
-    let mut children = Vec::new();
-    node.for_each_child(&mut |child| {
-        if let Some(pos) = child.pos() {
-            children.push(*pos);
-        }
-    });
-    children.sort_by_key(|pos| pos.start_offset);
-    let mut regions = Vec::new();
-    let mut cursor = span.start_offset;
-    for child in children {
-        if cursor < child.start_offset {
-            regions.push((cursor, child.start_offset));
-        }
-        cursor = cursor.max(child.end_offset);
-    }
-    if cursor < span.end_offset {
-        regions.push((cursor, span.end_offset));
-    }
-    regions
 }

@@ -103,6 +103,14 @@ pub struct Settlement {
     pub(super) terminal_cr: Option<(usize, usize)>,
 }
 
+/// What the nodes read so far hold below them.
+#[derive(Clone, Default)]
+pub struct ContentMemo {
+    pub kinds: AddrMap<usize, u8>,
+    /// C2-W-081: whether each hard-break div holds a soft break.
+    pub soft_break_divs: std::cell::RefCell<AddrMap<usize, bool>>,
+}
+
 /// The spelling of a typed-opener paragraph below a list, footnote or description list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Below {
@@ -204,7 +212,7 @@ pub struct Writer<'t> {
     pub align_tables: bool,
     pub blank_first: bool,
     pub colon_runs: AddrMap<usize, usize>,
-    pub kinds_below: AddrMap<usize, u8>,
+    pub below: ContentMemo,
     pub abbreviations: super::scope::Terms,
     pub link_keys: super::scope::LinkKeys,
     /// The core readbacks of the extension sources, shared with the probe writers.
@@ -421,7 +429,7 @@ impl<'t> Writer<'t> {
             align_tables,
             blank_first: false,
             colon_runs: AddrMap::default(),
-            kinds_below: AddrMap::default(),
+            below: ContentMemo::default(),
             abbreviations: std::sync::Arc::default(),
             link_keys: std::sync::Arc::default(),
             core_sources: super::extension::CoreSources::default(),
