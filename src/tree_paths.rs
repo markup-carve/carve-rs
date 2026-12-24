@@ -3,7 +3,9 @@
 //! origins it kept, and a copied node is placed at the definition node it
 //! came from (C2-N-093).
 
-use crate::ast;
+mod definition;
+
+use crate::ast::{self, ExtensionSlot};
 use crate::hash::AddrMap;
 use crate::html::TreeParts;
 use crate::snippet::origin::{Kept, Origin, UseSite};
@@ -11,8 +13,10 @@ use std::collections::{HashMap, HashSet};
 
 /// One step of a path: a field name with its slash, or an index.
 #[derive(Clone, Copy)]
-enum Seg {
+enum Seg<'a> {
     Name(&'static str),
+    /// The name of an extension slot.
+    Slot(&'a str),
     Index(usize),
 }
 
@@ -22,10 +26,10 @@ const TOP: usize = usize::MAX;
 /// Every step a walk made, each below the step at its first field. A walk
 /// writes a string only for the places it reports.
 #[derive(Default)]
-struct Steps(Vec<(usize, Seg)>);
+struct Steps<'a>(Vec<(usize, Seg<'a>)>);
 
-impl Steps {
-    fn push(&mut self, up: usize, seg: Seg) -> usize {
+impl<'a> Steps<'a> {
+    fn push(&mut self, up: usize, seg: Seg<'a>) -> usize {
         self.0.push((up, seg));
         self.0.len() - 1
     }
@@ -40,6 +44,10 @@ impl Steps {
         for seg in segs.into_iter().rev() {
             match seg {
                 Seg::Name(name) => path.push_str(name),
+                Seg::Slot(name) => {
+                    path.push('/');
+                    path.push_str(name);
+                }
                 Seg::Index(i) => {
                     path.push('/');
                     path.push_str(&i.to_string());
@@ -55,6 +63,8 @@ impl Steps {
 #[derive(Clone, Copy)]
 struct Place {
     anchor: usize,
+    /// Whether the path is one of the definition in its core form (C2-X-022).
+    core: bool,
     step: usize,
     /// The use a wrapper or spelled text stands in place of.
     used: Option<UseSite>,
@@ -64,13 +74,14 @@ struct Place {
 #[derive(Default)]
 struct Pending<'n, 'a> {
     items: Vec<PathItem<'n, 'a>>,
-    steps: Steps,
+    steps: Steps<'a>,
 }
 
 impl<'n, 'a> Pending<'n, 'a> {
-    fn place(&mut self, at: &Place, seg: Seg) -> Place {
+    fn place(&mut self, at: &Place, seg: Seg<'a>) -> Place {
         Place {
             anchor: at.anchor,
+            core: at.core,
             step: self.steps.push(at.step, seg),
             used: None,
         }
@@ -79,6 +90,14 @@ impl<'n, 'a> Pending<'n, 'a> {
     fn list(&mut self, nodes: &'n [ast::Node<'a>], at: &Place, name: &'static str) {
         let place = self.place(at, Seg::Name(name));
         self.items.push(PathItem::Array(nodes, place));
+    }
+
+    fn slots(&mut self, slots: Option<&'n [ExtensionSlot<'a>]>, at: &Place) {
+        for slot in slots.unwrap_or_default() {
+            let named = self.place(at, Seg::Name("/slots"));
+            let place = self.place(&named, Seg::Slot(slot.name));
+            self.items.push(PathItem::Array(slot.nodes, place));
+        }
     }
 
     fn one(&mut self, node: &'n ast::Node<'a>, at: &Place, name: &'static str) {
@@ -122,8 +141,12 @@ fn secondary_node_paths<'n, 'a>(
                 pending.list(title, path, "/title");
             }
         }
-        ast::Node::BlockExtension(e) => pending.list(e.fallback, path, "/fallback"),
+        ast::Node::BlockExtension(e) => {
+            pending.slots(e.slots.as_deref(), path);
+            pending.list(e.fallback, path, "/fallback");
+        }
         ast::Node::InlineExtension(e) => {
+            pending.slots(e.slots.as_deref(), path);
             if let Some(fallback) = e.fallback.as_deref() {
                 pending.list(fallback, path, "/fallback");
             }
@@ -298,6 +321,7 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
         let mut pending = Pending::default();
         let top = Place {
             anchor: 0,
+            core: false,
             step: TOP,
             used: None,
         };
@@ -331,17 +355,16 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
                 }
             }
         }
-        let referenced: HashSet<usize> = found
+        let referenced: HashSet<(usize, bool)> = found
             .values()
-            .map(|place| place.anchor)
-            .filter(|a| *a != 0)
+            .map(|place| (place.anchor, place.core))
+            .filter(|(anchor, _)| *anchor != 0)
             .collect();
         let indexed: HashMap<_, _> = referenced
             .into_iter()
-            .filter_map(|anchor| {
-                self.definitions
-                    .get(&anchor)
-                    .map(|(_, node)| (anchor, descendants(node)))
+            .filter_map(|(anchor, core)| {
+                let (_, node) = self.definitions.get(&anchor)?;
+                Some(((anchor, core), definition::index(node, core)))
             })
             .collect();
         found
@@ -382,9 +405,10 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
                 place.used = Some(site);
                 place
             }
-            Origin::Copied { def, k } => {
+            Origin::Copied { def, k, core } => {
                 let definition = Place {
                     anchor: def,
+                    core,
                     step: TOP,
                     used: None,
                 };
@@ -408,8 +432,8 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
     fn resolve(
         &self,
         place: Place,
-        steps: &Steps,
-        indexed: &HashMap<usize, HashMap<String, &'n ast::Node<'a>>>,
+        steps: &Steps<'_>,
+        indexed: &HashMap<(usize, bool), definition::Index<'n, 'a>>,
     ) -> Option<Located<'n, 'a>> {
         let path = steps.path(place.step);
         if place.anchor == 0 {
@@ -423,47 +447,18 @@ impl<'k, 'n, 'a> Walk<'k, 'n, 'a> {
             return Some(Located { path, stand_in });
         }
         let (at, _) = self.definitions.get(&place.anchor)?;
-        let stand_in = indexed
-            .get(&place.anchor)
-            .and_then(|nodes| nodes.get(&path).copied())
-            .map_or(StandIn::Itself, StandIn::Node);
+        let entry = indexed
+            .get(&(place.anchor, place.core))
+            .and_then(|nodes| nodes.get(&path));
+        let (path, stand_in) = match entry {
+            Some((authored, node)) => (authored.as_str(), StandIn::Node(node)),
+            None => (path.as_str(), StandIn::Itself),
+        };
         Some(Located {
             path: format!("{}{path}", steps.path(at.step)),
             stand_in,
         })
     }
-}
-
-/// Nodes below an authored definition, indexed once for all copied findings.
-fn descendants<'n, 'a>(root: &'n ast::Node<'a>) -> HashMap<String, &'n ast::Node<'a>> {
-    use PathItem::{Array, One};
-    let mut pending = Pending::default();
-    let top = Place {
-        anchor: 0,
-        step: TOP,
-        used: None,
-    };
-    pending.items.push(One(root, top));
-    let mut found = HashMap::new();
-    while let Some(item) = pending.items.pop() {
-        match item {
-            Array(nodes, prefix) => {
-                for (i, node) in nodes.iter().enumerate() {
-                    let place = pending.place(&prefix, Seg::Index(i));
-                    pending.items.push(One(node, place));
-                }
-            }
-            One(node, place) => {
-                let at = pending.steps.path(place.step);
-                found.insert(at, node);
-                if let Some(children) = node.children() {
-                    pending.list(children, &place, "/children");
-                }
-                secondary_node_paths(node, &place, &mut pending);
-            }
-        }
-    }
-    found
 }
 
 /// C2-A-173: the tree paths of the render losses that name a node of `nodes`;

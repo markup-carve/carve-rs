@@ -4,27 +4,49 @@ use super::Renderer;
 use super::attrs::El;
 use super::block::visible;
 use super::esc;
-use super::ext_output::{EnclosingNotes, ExtensionHook, SharedNotes};
+use super::ext_output::{Enclosing, EnclosingGuard, ExtensionHook, SharedNotes};
 use crate::ast::Node;
 use crate::resolve::order::addr;
 use std::fmt::Write as _;
 
 impl<'r, 'a> Renderer<'r, 'a> {
-    /// Share the document targets with every renderer callback.
-    pub(super) fn share_notes<'h>(
+    /// Share the document targets and the open link with every renderer callback.
+    pub(super) fn share_enclosing<'h>(
         &mut self,
         hook: &'h dyn ExtensionHook,
-    ) -> Option<EnclosingNotes<'h>> {
-        if self.note_ids.is_empty() {
+        n: &Node<'_>,
+    ) -> Option<EnclosingGuard<'h>> {
+        let (in_link, in_abbr) = (self.in_link > 0, self.in_abbr > 0);
+        if self.note_ids.is_empty() && !in_link && !in_abbr {
             return None;
         }
-        let notes = self
-            .shared_notes
-            .get_or_insert_with(|| self.note_ids.as_slice().into());
-        Some(EnclosingNotes::new(hook, notes.clone()))
+        let notes = if self.note_ids.is_empty() {
+            self.shared_notes.clone()
+        } else {
+            let notes = self
+                .shared_notes
+                .get_or_insert_with(|| self.note_ids.as_slice().into());
+            Some(notes.clone())
+        };
+        let enclosing = Enclosing {
+            notes,
+            in_link,
+            in_abbr,
+            mark: in_link.then(|| self.moved_note_mark(n)).flatten(),
+        };
+        Some(EnclosingGuard::new(hook, enclosing))
     }
 
-    pub(super) fn inherit_notes(&mut self, notes: SharedNotes) {
+    pub(super) fn inherit(&mut self, enclosing: Enclosing) {
+        self.in_link = usize::from(enclosing.in_link);
+        self.in_abbr = usize::from(enclosing.in_abbr);
+        self.slot_mark = enclosing.mark;
+        if let Some(notes) = enclosing.notes {
+            self.inherit_notes(notes);
+        }
+    }
+
+    fn inherit_notes(&mut self, notes: SharedNotes) {
         // Each resolved mark carries its document number. A fragment's
         // order would restart at one, and authored ids need not be unique.
         self.order.number.clear();

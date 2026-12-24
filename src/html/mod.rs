@@ -18,6 +18,7 @@ pub(crate) use ext_output::{ExtensionHook, Hooked};
 mod index;
 mod inline;
 mod reserved;
+mod snippets;
 pub(crate) use index::{document_target_texts, xref_targets_with_quotes};
 pub(crate) use reserved::carrier_attribute_regions;
 mod notes;
@@ -68,8 +69,6 @@ pub(crate) fn render_with_details(
     (r.out, r.losses, r.derived.failure())
 }
 
-/// [`render_with_details`] of a supplied tree, with the files of its
-/// expanded includes and a host's extension renderers where there are any.
 /// The HTML of a tree render, its losses and the records that name what each loss is about.
 pub(crate) struct TreeParts {
     pub html: String,
@@ -87,8 +86,11 @@ pub(crate) struct TreeParts {
     pub returned: Vec<(usize, String)>,
     /// The path of each loss site, for returned content, whose tree is dropped.
     pub paths: HashMap<usize, String>,
+    /// The note marks of returned content in a link, which stand behind that link.
+    pub pending: String,
 }
 
+/// [`render_with_details`] of a supplied tree with its include files and host renderers.
 pub(crate) fn render_tree_parts<'a>(
     doc: &Document<'a>,
     arena: &crate::Arena,
@@ -117,8 +119,8 @@ pub(crate) fn render_body_parts<'a>(
     let mut r = Renderer::build(doc, opts, true, files, &crate::STANDARD_SPELLER);
     r.src = source.map(SourceView::direct);
     r.hook = hook;
-    if let Some(notes) = hook.and_then(ExtensionHook::enclosing_notes) {
-        r.inherit_notes(notes);
+    if let Some(hook) = hook {
+        r.inherit(hook.enclosing());
     }
     r.arena = Some(arena);
     if opts.smart_typography && hook.is_some_and(|h| h.quotes().is_some()) {
@@ -141,6 +143,7 @@ pub(crate) fn render_body_parts<'a>(
         spellings: r.spelling_losses,
         returned: r.returned_losses,
         paths: HashMap::new(),
+        pending: r.pending,
     }
 }
 
@@ -343,6 +346,8 @@ pub(crate) struct Renderer<'r, 'a> {
     /// C2-H-215: `None` when the render holds no snippet carriers (no
     /// `roundtrip` or no expanded use); else the innermost use whose copy holds the open link.
     snippets: Option<Option<usize>>,
+    /// The use around the extension a returned slot belongs to, for the note marks in the slot.
+    slot_mark: Option<usize>,
     in_abbr: usize,
     /// Writing a line of a line block; `true` while its leading text is next (C2-H-043).
     verse: Option<bool>,
@@ -550,6 +555,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             pending: String::new(),
             in_link: 0,
             snippets: None,
+            slot_mark: None,
             in_abbr: 0,
             verse: None,
             level: 0,
@@ -603,7 +609,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         depth: usize,
     ) -> Option<bool> {
         let hook = self.hook?;
-        let _notes = self.share_notes(hook);
+        let _enclosing = self.share_enclosing(hook, n);
         let captioned = self.caption_inner == Some(crate::resolve::order::addr(n));
         let rendered =
             match hook.render_node(n, &self.origin(), &self.mark_ids, block, depth, captioned) {
@@ -700,42 +706,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
         self.links
             .get(key)
             .map(|d| crate::resolve::files::LinkDefinition::new(d, None))
-    }
-
-    /// C2-H-215: the carriers of the expanded snippet use `n` stands for, under `roundtrip`.
-    #[inline]
-    fn snippet_tail(&self, n: &Node<'_>) -> Option<String> {
-        self.snippets?;
-        Self::snippet_tail_at(n.payload_addr())
-    }
-
-    /// [`Self::snippet_tail`] of a node's own struct.
-    #[inline]
-    fn snippet_tail_of<T>(&self, payload: &T) -> Option<String> {
-        self.snippets?;
-        Self::snippet_tail_at(std::ptr::from_ref(payload).addr())
-    }
-
-    /// C2-H-215: the `N` of the innermost expanded use around a copied note reference or link.
-    fn snippet_mark(&self, n: &Node<'_>) -> Option<usize> {
-        self.snippets?;
-        crate::snippet::expand::with_side(|side| side?.marks.get(&n.payload_addr()).copied())
-    }
-
-    fn snippet_tail_at(addr: usize) -> Option<String> {
-        crate::snippet::expand::with_side(|side| {
-            let c = side?.carriers.get(&addr)?;
-            let mode = if c.block { "block" } else { "inline" };
-            let scope = if c.include {
-                " data-carve-snippet-scope=\"include\""
-            } else {
-                ""
-            };
-            Some(format!(
-                " data-carve-snippet=\"{}:{mode}:${}\"{scope}",
-                c.n, c.name
-            ))
-        })
     }
 
     fn filter(&self) -> Filter<'r> {

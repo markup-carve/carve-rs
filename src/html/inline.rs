@@ -418,9 +418,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 .push(("data-carve-footnote-label", Some(r.key.into())));
         }
         if self.in_link > 0
-            && let Some(mark) = self
-                .snippet_mark(n)
-                .filter(|m| self.snippets != Some(Some(*m)))
+            && let Some(mark) = self.moved_note_mark(n)
         {
             el.carriers
                 .push(("data-carve-snippet-mark", Some(mark.to_string().into())));

@@ -83,6 +83,7 @@ mod rulings_fc2;
 mod semantic_key_fold_6713;
 mod smart_off_generated_7132;
 mod snippet_block_source_line_7420;
+mod snippet_fallback_core_8594;
 mod snippet_followups_6865;
 mod snippet_use_attr_line_6896;
 mod snippets_6395;

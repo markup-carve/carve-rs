@@ -1,0 +1,156 @@
+//! C2-X-022: a fallback holds core content only, so the copy of a snippet in one
+//! holds the core form of each extension. The slot of the same node keeps the extension.
+
+use super::owned::{
+    Attrs, BlockExtension, Children, Div, InlineExtension, Metadata, Node, SlotMut, Span,
+};
+use crate::ast::ExtensionForm;
+
+/// `nodes` with each extension in its core form.
+pub(super) fn of(nodes: &[Node]) -> Vec<Node> {
+    let mut lowered = Children::from(nodes.to_vec());
+    lower(&mut lowered);
+    lowered.into_iter().collect()
+}
+
+/// The list of an extension its core form holds, and the element around it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Shape {
+    pub(crate) field: &'static str,
+    pub(crate) wrap: Wrap,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wrap {
+    Bare,
+    /// The span the renderer writes for an unqualified inline extension (C2-A-124, C2-H-076).
+    Named,
+    /// An element with the attributes, language and direction of the node (C2-X-035).
+    Plain,
+}
+
+/// The core form of an inline extension: its `ext-NAME` span or its own fallback.
+pub(crate) fn inline_shape(ext: &InlineExtension) -> Shape {
+    if !ext.name.contains('.') {
+        return Shape { field: "/children", wrap: Wrap::Named };
+    }
+    let filled = ext.fallback.as_ref().is_some_and(|list| !list.is_empty());
+    let inline = ext.source.as_ref().is_some_and(|s| s.form == ExtensionForm::Inline);
+    let bare = is_bare(ext.attrs.as_deref()) && ext.lang.is_none() && ext.dir.is_none();
+    let wrap = match (inline && filled, bare) {
+        (true, _) => Wrap::Named,
+        (false, true) => Wrap::Bare,
+        (false, false) => Wrap::Plain,
+    };
+    Shape { field: "/fallback", wrap }
+}
+
+/// The core form of a block extension: its fallback, in a div where it has attributes.
+pub(crate) fn block_shape(ext: &BlockExtension) -> Shape {
+    let bare = is_bare(ext.attrs.as_deref()) && ext.lang.is_none() && ext.dir.is_none();
+    let wrap = if bare || is_captioned_fence(ext) { Wrap::Bare } else { Wrap::Plain };
+    Shape { field: "/fallback", wrap }
+}
+
+fn is_extension(node: &Node) -> bool {
+    matches!(node, Node::InlineExtension(_) | Node::BlockExtension(_))
+}
+
+fn lower(nodes: &mut Children) {
+    while nodes.iter().any(is_extension) {
+        *nodes = std::mem::take(nodes).into_iter().flat_map(form).collect();
+    }
+    nodes.iter_mut().for_each(lower_slots);
+}
+
+fn lower_slots(node: &mut Node) {
+    node.for_each_slot_mut(&mut |slot| match slot {
+        SlotMut::List(nodes) => lower(nodes),
+        SlotMut::One(node) => lower_slots(node),
+        SlotMut::Locator(locator) => lower(&mut locator.children),
+        SlotMut::Metadata(metadata) => lower_metadata(metadata),
+        SlotMut::Json(..) => {}
+    });
+}
+
+/// The titles of a node; the other node lists of metadata belong to a document.
+fn lower_metadata(metadata: &mut Metadata) {
+    let bibliography = metadata.bibliography.as_mut();
+    let [title, container] = bibliography.map_or([None, None], |b| {
+        [b.title.as_mut(), b.container_title.as_mut()]
+    });
+    [metadata.title.as_mut(), metadata.subtitle.as_mut(), title, container]
+        .into_iter()
+        .flatten()
+        .for_each(lower);
+}
+
+/// What stands for `node`.
+fn form(node: Node) -> Children {
+    match node {
+        Node::InlineExtension(ext) => inline_form(*ext),
+        Node::BlockExtension(ext) => block_form(*ext),
+        other => vec![other].into(),
+    }
+}
+
+fn inline_form(mut ext: InlineExtension) -> Children {
+    let wrap = inline_shape(&ext).wrap;
+    let name = match ext.source.take() {
+        Some(source) if ext.name.contains('.') => source.name,
+        _ => ext.name.clone(),
+    };
+    let children = if ext.name.contains('.') {
+        ext.fallback.take().unwrap_or_default()
+    } else {
+        std::mem::take(&mut ext.children)
+    };
+    match wrap {
+        Wrap::Bare => return children,
+        Wrap::Plain => {}
+        Wrap::Named => {
+            let attrs = ext.attrs.get_or_insert_default();
+            attrs.classes.insert(0, format!("ext-{name}"));
+        }
+    }
+    span(ext, children)
+}
+
+fn span(ext: InlineExtension, children: Children) -> Children {
+    vec![Node::Span(Box::new(Span {
+        attrs: ext.attrs,
+        children,
+        lang: ext.lang,
+        dir: ext.dir,
+        ..Default::default()
+    }))]
+    .into()
+}
+
+fn block_form(ext: BlockExtension) -> Children {
+    if block_shape(&ext).wrap == Wrap::Bare {
+        return ext.fallback;
+    }
+    vec![Node::Div(Box::new(Div {
+        attrs: ext.attrs,
+        children: ext.fallback,
+        lang: ext.lang,
+        dir: ext.dir,
+        ..Default::default()
+    }))]
+    .into()
+}
+
+/// Whether an element with `attrs` would carry none: a copy has no id (C2-N-092).
+fn is_bare(attrs: Option<&Attrs>) -> bool {
+    attrs.is_none_or(|a| a.classes.is_empty() && a.key_values.is_empty())
+}
+
+/// C2-X-082, as `resolve::order::captioned_fence` tells it of an arena node.
+fn is_captioned_fence(ext: &BlockExtension) -> bool {
+    let claimed = ext.source.as_ref().map_or_else(
+        || ext.children.is_empty() && ext.slots.is_none(),
+        |source| source.form == ExtensionForm::Fence,
+    );
+    claimed && matches!(&*ext.fallback, [Node::CodeBlock(code)] if code.caption.is_some())
+}

@@ -2,7 +2,7 @@
 
 use super::fingerprint::Fingerprints;
 use super::{
-    AddrMap, Arena, Budget, Carrier, Finding, Guard, Node, SlotMut, TRANSFORMING, ast, copy_scope,
+    AddrMap, Arena, Budget, Carrier, Finding, Guard, Node, SIDE, SlotMut, TRANSFORMING, ast, copy_scope,
     included_side, install, owned, registry_walk, spelled, with_side,
 };
 use std::collections::{HashMap, VecDeque};
@@ -269,6 +269,16 @@ fn definition_key(d: &ast::SnippetDefinition<'_>) -> String {
         Some(p) => format!("{}:{}:{}", p.start_line, p.start_offset, p.end_offset),
         None => serde_json::to_string(d).unwrap_or_default(),
     }
+}
+
+/// Gives the node a claim put in place of the one at `from` its mark (C2-H-215).
+pub(crate) fn keep_mark(from: usize, claimed: &Node<'_>) {
+    SIDE.with_borrow_mut(|side| {
+        let Some(side) = side else { return };
+        if let Some(mark) = side.marks.get(&from).copied() {
+            side.marks.insert(claimed.payload_addr(), mark);
+        }
+    });
 }
 
 /// The keys of the definitions a document transform receives.
