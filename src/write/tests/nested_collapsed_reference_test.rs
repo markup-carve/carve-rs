@@ -96,3 +96,16 @@ fn a_full_cache_keeps_the_later_forms() {
     }
     assert_eq!(folded(padded((1 << 20) + 4)), 0);
 }
+
+/// carve-rs#6214: past the depth cap the kind rescue settled one level of the nest per parse of the group, 125 in all.
+#[test]
+fn the_levels_of_a_nest_take_a_few_rescue_rounds() {
+    let before = REPAIR_PARSES.with(std::cell::Cell::get);
+    let losses = with_tree(200, |w, doc| {
+        write_document(w, doc);
+        w.sp.losses.iter().map(|loss| loss.code).collect::<Vec<_>>()
+    });
+    let parses = REPAIR_PARSES.with(std::cell::Cell::get) - before;
+    assert!(parses < 60, "{parses} read-back parses");
+    assert_eq!(losses, ["structure-unspellable"]);
+}

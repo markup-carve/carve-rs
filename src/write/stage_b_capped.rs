@@ -8,7 +8,8 @@
 //! Below the cap a nest of literal brackets walks the same way where each escape lets the next bracket of the nest
 //! open or close in turn, often a `[` and a `]` by turns (carve-rs#6229). Such rounds repeat with a short period.
 //! Rounds that repair the missing node a literal brace ran into take the braces of its content from the last to the
-//! first (carve#8675).
+//! first (carve#8675), and rounds that repair one level of a nest each go on at the same place of the next level
+//! (carve-rs#6214).
 
 use super::super::check::Check;
 use super::super::node::{N, id, text};
@@ -16,6 +17,7 @@ use super::super::state::Writer;
 use super::super::{Round, SavedGroup, blocks, compare_group, reset_lines};
 use super::may_parse;
 use super::rescues::add_requested;
+use super::stride::StrideWalk;
 use super::walk::{BraceWalk, History, Stream};
 use crate::tables::INLINE_DEPTH;
 use crate::view::Arr;
@@ -98,6 +100,17 @@ impl<'t> Runs<'t> {
         Self {
             phases,
             predicted,
+            longest,
+            step: FIRST_STEP,
+        }
+    }
+
+    /// No round is behind the shortest stream, whose end its texts need not show.
+    fn of_strides(streams: Vec<Stream<'t>>) -> Self {
+        let longest = streams.iter().map(Vec::len).min().unwrap_or(0);
+        Self {
+            phases: vec![streams],
+            predicted: true,
             longest,
             step: FIRST_STEP,
         }
@@ -212,6 +225,7 @@ pub(super) struct Skip<'t> {
     on: bool,
     history: History<'t>,
     braces: BraceWalk<'t>,
+    strides: StrideWalk<'t>,
     wait: usize,
     backoff: usize,
 }
@@ -223,6 +237,7 @@ impl<'t> Skip<'t> {
             on,
             history: History::default(),
             braces: BraceWalk::default(),
+            strides: StrideWalk::default(),
             wait: 0,
             backoff: 1,
         }
@@ -240,6 +255,7 @@ impl<'t> Skip<'t> {
         let runs = self.runs(w, at.1, round, failed);
         self.history.push(failed);
         self.braces.push(failed);
+        self.strides.push(at.1, failed);
         let Some(runs) = runs else {
             return Ahead::Stayed;
         };
@@ -247,6 +263,7 @@ impl<'t> Skip<'t> {
         if matches!(ahead, Ahead::Moved) {
             self.history = History::default();
             self.braces = BraceWalk::default();
+            self.strides.forget();
         }
         ahead
     }
@@ -270,8 +287,10 @@ impl<'t> Skip<'t> {
             } else {
                 Vec::new()
             })
+        } else if let Some(phases) = self.history.walk(w, failed) {
+            Runs::of_brackets(phases, true)
         } else {
-            Runs::of_brackets(self.history.walk(w, failed)?, true)
+            Runs::of_strides(self.strides.streams(w, group, failed)?)
         };
         if self.wait > 0 {
             self.wait -= 1;
