@@ -450,6 +450,23 @@ fn configure_writer(
     };
 }
 
+/// The losses of a write that gave `source`, which is read back at most once.
+fn loss_entries(
+    w: &mut Writer<'_>,
+    supplied: V<'_>,
+    source: &str,
+    settings: &Settings,
+) -> Vec<Entry> {
+    let parsed = std::cell::LazyCell::new(|| parse_plain(source));
+    let readback = || parsed.as_ref().map(V::Json);
+    joined_code_losses::suppress_carrier_losses(w, supplied);
+    if settings.origin != super::Origin::Format {
+        hidden_losses::report(w, supplied, &readback);
+    }
+    let entries = located(supplied, w, settings.text_at);
+    super::code_loss_alignment::reconcile(supplied, source, entries, &readback)
+}
+
 /// One write of `supplied`, from its copy in `flat` where there is one. With `tree_refs` the rounds write each
 /// reference from the tree and each group takes the verbatim texts after them; with `report` they report the
 /// constructs behind a stop.
@@ -496,12 +513,7 @@ pub(super) fn write_tree_once<'t>(
         captions::report(&mut w);
     }
     lost |= report_marker_fields(&mut w, supplied, settings, facts);
-    joined_code_losses::suppress_carrier_losses(&mut w, supplied);
-    if settings.origin != super::Origin::Format {
-        hidden_losses::report(&mut w, supplied);
-    }
-    let entries = located(supplied, &w, settings.text_at);
-    let entries = super::code_loss_alignment::reconcile(supplied, &source, entries);
+    let entries = loss_entries(&mut w, supplied, &source, settings);
     Written {
         source,
         lost: if flat.is_some() {

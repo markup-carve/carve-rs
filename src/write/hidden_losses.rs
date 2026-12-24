@@ -7,15 +7,17 @@ use super::hard_break_div::uses_hard_break_opener;
 use super::inline::is_line_comment;
 use super::node::{children, has, id, s, text};
 use super::state::{Writer, lose, lose_at};
+use super::table::writes_delimited;
 use crate::ast::NodeKind;
 use crate::hash::AddrSet;
 use crate::view::{Arr, V};
 use crate::write::node::{for_each_slot, kind};
+use std::collections::HashMap;
 
 /// Reports each line comment that takes the content behind it into its value, each text that such a comment takes
 /// (C2-I-024), each text that holds a line feed, which reads back as two nodes, and each break that the written source
-/// holds as a space, as another line or not at all.
-pub(super) fn report(w: &mut Writer<'_>, root: V<'_>) {
+/// holds as a space, as another line or not at all. `readback` gives the tree that the written source reads back as.
+pub(super) fn report<'r>(w: &mut Writer<'_>, root: V<'_>, readback: &dyn Fn() -> Option<V<'r>>) {
     if w.sp.losses.is_empty() {
         return;
     }
@@ -41,6 +43,7 @@ pub(super) fn report(w: &mut Writer<'_>, root: V<'_>) {
         behind_cr: BehindCr::No,
         end_breaks: Vec::new(),
         in_cell: false,
+        quoted: Vec::new(),
     };
     let mut pending = vec![Step::Enter(root, Line::default())];
     while let Some(step) = pending.pop() {
@@ -53,6 +56,7 @@ pub(super) fn report(w: &mut Writer<'_>, root: V<'_>) {
                     NodeKind::TableCell if w.sources.joined_cells.contains(&id(node)) => {
                         Within::Cell
                     }
+                    NodeKind::Table if writes_delimited(node, None) => Within::Delimited,
                     _ => line.within,
                 };
                 let line = Line {
@@ -69,6 +73,33 @@ pub(super) fn report(w: &mut Writer<'_>, root: V<'_>) {
                 pending.get_mut(from..).unwrap_or_default().reverse();
             }
             Step::Close(node) => scan.close(w, node),
+        }
+    }
+    lose_unread(w, &scan.quoted, readback);
+}
+
+/// C2-W-117: reports the `quoted` texts of each value that the written source does not give as often as the tree.
+fn lose_unread<'r>(w: &mut Writer<'_>, quoted: &[V<'_>], readback: &dyn Fn() -> Option<V<'r>>) {
+    if quoted.is_empty() {
+        return;
+    }
+    let mut missing: HashMap<&str, usize> = HashMap::new();
+    for node in quoted {
+        *missing.entry(text(*node)).or_default() += 1;
+    }
+    let mut pending: Vec<V<'_>> = readback().into_iter().collect();
+    while let Some(node) = pending.pop() {
+        if kind(node) == NodeKind::Text
+            && let Some(count) = missing.get_mut(text(node))
+        {
+            *count = count.saturating_sub(1);
+        }
+        for_each_slot(node, false, &mut |nodes, _, _| pending.extend(nodes.iter()));
+    }
+    for node in quoted {
+        let value = text(*node);
+        if missing.get(value).is_some_and(|count| *count > 0) {
+            lose_at(w, *node, Some("value"), value.find('\n'));
         }
     }
 }
@@ -94,6 +125,8 @@ enum Within {
     LineBlock,
     /// C2-W-067: a table cell of one line, where a break is a space.
     Cell,
+    /// C2-W-066: a delimited table, where a quoted cell keeps its line feeds.
+    Delimited,
 }
 
 /// Stands in a tail for a node or a character that is neither blank nor a percent sign.
@@ -137,6 +170,8 @@ struct Scan<'t> {
     end_breaks: Vec<V<'t>>,
     /// Whether the last node entered stands in a joined cell.
     in_cell: bool,
+    /// The texts with a line feed in delimited tables.
+    quoted: Vec<V<'t>>,
 }
 
 impl<'t> Scan<'t> {
@@ -229,7 +264,7 @@ impl<'t> Scan<'t> {
         match kind(node) {
             NodeKind::SoftBreak | NodeKind::HardBreak => self.enter_break(w, node, line),
             NodeKind::Text => {
-                self.text(w, node);
+                self.text(w, node, line);
                 // The writer escapes a percent sign of a text that would open a comment with what follows it.
                 self.tail = tail(&before, &text(node).replace('%', "x"));
             }
@@ -390,11 +425,15 @@ impl<'t> Scan<'t> {
         };
     }
 
-    fn text(&mut self, w: &mut Writer<'_>, node: V<'t>) {
+    fn text(&mut self, w: &mut Writer<'_>, node: V<'t>, line: Line) {
         let value = text(node);
         let in_comment = self.comment.is_some();
         if let Some(at) = value.find('\n') {
-            lose_at(w, node, Some("value"), Some(at));
+            if line.within == Within::Delimited {
+                self.quoted.push(node);
+            } else {
+                lose_at(w, node, Some("value"), Some(at));
+            }
         } else if in_comment && crate::chars::is_blank_line(value) {
             self.blanks.push(node);
             return;

@@ -1,14 +1,20 @@
 //! Attribute losses and missing boundaries in a supplied run of empty code.
 
 use super::node::{for_each_slot, kind, pointer, span, text, trees_equal};
-use super::{Entry, V, in_document_order, loss_entry, parse_plain};
+use super::{Entry, V, in_document_order, loss_entry};
 use crate::api::ByteRange;
 use crate::ast::NodeKind;
 use crate::view::Arr;
 use crate::write::grammar::ch;
 use std::collections::HashSet;
 
-pub(super) fn reconcile(doc: V<'_>, source: &str, entries: Vec<Entry>) -> Vec<Entry> {
+/// `readback` gives the tree that `source` reads back as.
+pub(super) fn reconcile<'r>(
+    doc: V<'_>,
+    source: &str,
+    entries: Vec<Entry>,
+    readback: &dyn Fn() -> Option<V<'r>>,
+) -> Vec<Entry> {
     if !entries
         .iter()
         .any(|entry| entry.code == "structure-unspellable" || entry.code == "field-unspellable")
@@ -16,10 +22,9 @@ pub(super) fn reconcile(doc: V<'_>, source: &str, entries: Vec<Entry>) -> Vec<En
     {
         return entries;
     }
-    let Some(readback) = parse_plain(source) else {
+    let Some(read) = readback() else {
         return entries;
     };
-    let read = V::Json(&readback);
     let mut pending = vec![(doc, String::new())];
     let mut replaced = HashSet::new();
     let mut added = Vec::new();
