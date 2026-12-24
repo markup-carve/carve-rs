@@ -13,32 +13,34 @@ pub(crate) struct Declaration {
 
 /// C2-M-041: the `style` split at each `;`, an empty piece skipped.
 pub(crate) fn declarations(style: &str) -> Vec<Declaration> {
-    style
-        .split(';')
-        .filter_map(|part| {
-            let text = part.trim_matches(css_space);
-            if text.is_empty() {
-                return None;
-            }
-            let (name, raw) = text.split_once(':').unwrap_or(("", ""));
-            let raw = raw.trim_matches(css_space);
-            let lower = raw.to_ascii_lowercase();
-            let mark = lower
-                .rfind('!')
-                .filter(|&at| lower[at + 1..].trim_matches(css_space) == "important");
-            let value = raw
-                .get(..mark.unwrap_or(raw.len()))
-                .unwrap_or(raw)
-                .trim_matches(css_space)
-                .to_ascii_lowercase();
-            Some(Declaration {
-                name: name.trim_matches(css_space).to_ascii_lowercase(),
-                value,
-                important: mark.is_some(),
-                text: text.to_string(),
-            })
+    style.split(';').filter_map(Declaration::read).collect()
+}
+
+impl Declaration {
+    /// One piece of a `style`; an empty piece gives `None`.
+    pub(crate) fn read(part: &str) -> Option<Self> {
+        let text = part.trim_matches(css_space);
+        if text.is_empty() {
+            return None;
+        }
+        let (name, raw) = text.split_once(':').unwrap_or(("", ""));
+        let raw = raw.trim_matches(css_space);
+        let lower = raw.to_ascii_lowercase();
+        let mark = lower
+            .rfind('!')
+            .filter(|&at| lower[at + 1..].trim_matches(css_space) == "important");
+        let value = raw
+            .get(..mark.unwrap_or(raw.len()))
+            .unwrap_or(raw)
+            .trim_matches(css_space)
+            .to_ascii_lowercase();
+        Some(Self {
+            name: name.trim_matches(css_space).to_ascii_lowercase(),
+            value,
+            important: mark.is_some(),
+            text: text.to_string(),
         })
-        .collect()
+    }
 }
 
 /// C2-M-041: the declaration of `property` that applies is the last one marked

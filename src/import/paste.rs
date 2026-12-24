@@ -1,6 +1,8 @@
 //! Producer-specific clipboard HTML normalization before generic mapping.
 
+use super::adapter::note_pass;
 use super::dom::{Dom, Id, Kind, NodeData};
+use super::page_breaks;
 use crate::api::ImportAdapter;
 use html5ever::LocalName;
 use std::collections::HashMap;
@@ -48,7 +50,7 @@ pub(super) fn set_attrs(dom: &mut Dom, id: Id, attrs: Vec<(String, String)>) {
 
 // A CSS declaration ends only outside strings and parentheses. Clipboard styles
 // often contain data URLs with semicolons, so a plain split would corrupt them.
-pub(super) fn declarations(style: &str) -> Vec<(String, String)> {
+pub(super) fn declaration_parts(style: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut start = 0;
     let mut depth = 0usize;
@@ -78,6 +80,10 @@ pub(super) fn declarations(style: &str) -> Vec<(String, String)> {
     }
     parts.push(&style[start..]);
     parts
+}
+
+pub(super) fn declarations(style: &str) -> Vec<(String, String)> {
+    declaration_parts(style)
         .into_iter()
         .filter_map(|part| {
             let (key, value) = part.split_once(':')?;
@@ -102,11 +108,29 @@ pub(super) fn css_text(parts: &[(String, String)]) -> String {
         .join("; ")
 }
 
+/// The passes of `word` and `google-docs`, C2-M-102 and C2-M-122. The page pass stands behind the note pass and in front of
+/// the Word lists. Input without a page break has its lists built first, so a note in a Word list keeps the items below it.
 pub(crate) fn normalize(dom: &mut Dom, adapter: ImportAdapter, raw_html: bool) {
-    match adapter {
-        ImportAdapter::Word => word(dom, raw_html),
-        ImportAdapter::GoogleDocs => super::docs_paste::normalize(dom),
-        _ => {}
+    if !adapter.runs_note_pass() {
+        return;
+    }
+    // Read first: the other passes can drop the paragraph that marks the clipboard.
+    let clipboard = adapter == ImportAdapter::Word && is_word_clipboard(dom);
+    let breaks = page_breaks::declared(dom);
+    if breaks {
+        note_pass(dom);
+    }
+    if adapter == ImportAdapter::GoogleDocs {
+        super::docs_paste::normalize(dom);
+    }
+    if breaks {
+        page_breaks::read(dom);
+    }
+    if clipboard {
+        visit_word(dom, dom.root, raw_html);
+    }
+    if !breaks {
+        note_pass(dom);
     }
 }
 
@@ -603,18 +627,15 @@ fn visit_word(dom: &mut Dom, parent: Id, raw_html: bool) {
     }
 }
 
-fn word(dom: &mut Dom, raw_html: bool) {
+fn is_word_clipboard(dom: &Dom) -> bool {
     let mut pending = vec![dom.root];
-    let mut recognized = false;
     while let Some(id) = pending.pop() {
-        recognized |= word_item(dom, id).is_some()
-            || matches!(&dom.node(id).kind, Kind::Comment(text) if text.contains("StartFragment"));
-        if recognized {
-            break;
+        if word_item(dom, id).is_some()
+            || matches!(&dom.node(id).kind, Kind::Comment(text) if text.contains("StartFragment"))
+        {
+            return true;
         }
         pending.extend(dom.children(id));
     }
-    if recognized {
-        visit_word(dom, dom.root, raw_html);
-    }
+    false
 }
