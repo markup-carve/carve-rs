@@ -22,15 +22,10 @@ fn an_image_is_kept_over_a_note_that_settles_late() {
 }
 
 #[test]
-fn a_comment_in_a_label_of_the_alt_text_brings_no_image_back() {
-    // With other text in its place the label takes the `]` that would close the image.
+fn a_comment_in_the_alt_text_leaves_its_opener_an_image() {
+    // The first `%%` is a comment and takes the `^[`, so the opener closes at the last `]`
+    // (carve#8616).
     let children = paragraph("![ %%^[\n[^ %%][^][]");
-    assert!(
-        children
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|node| node["type"] != "image"),
-        "{children}"
-    );
+    assert_eq!(children.as_array().unwrap().len(), 1, "{children}");
+    assert_eq!(children[0]["alt"], " %%^[\n[^ %%][^");
 }

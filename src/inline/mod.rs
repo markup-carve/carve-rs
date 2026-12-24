@@ -3,6 +3,7 @@
 
 mod abbr;
 mod alt_images;
+mod closed_lines;
 
 /// The parser's whole-word abbreviation matches for an importer text run.
 pub(crate) fn abbreviation_hits(
