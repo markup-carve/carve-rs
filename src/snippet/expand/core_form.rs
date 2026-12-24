@@ -14,17 +14,9 @@ const SOURCE: &str = "/source";
 
 /// What the expanded tree defines, its included files too.
 pub(super) fn scope(nodes: &[crate::ast::Node<'_>]) -> SourceScope {
-    let mut found = Vec::new();
-    let mut pending = vec![nodes];
-    while let Some(nodes) = pending.pop() {
-        for node in nodes {
-            found.extend(Definition::of_arena(node));
-            if let crate::ast::Node::Include(include) = node {
-                pending.extend(include.children.as_deref());
-            }
-        }
-    }
-    SourceScope::new(found)
+    let defines = |node: &crate::ast::Node<'_>| Definition::of_arena(node).is_some();
+    let found = crate::resolve::nodes_where(nodes, defines);
+    SourceScope::new(found.into_iter().filter_map(Definition::of_arena))
 }
 
 /// `nodes` with each extension in its core form; `scope` is what the document defines.
@@ -88,7 +80,17 @@ fn keeps_only_source(ext: &InlineExtension) -> bool {
 fn source_content(ext: &InlineExtension, scope: &SourceScope) -> Option<Children> {
     let source = ext.source.as_ref()?;
     let text = format!(":{}[{}]", source.name, source.body);
-    let tree = crate::write::parse_in_scope(&text, &scope.of_text(&text))?;
+    let mut tree = crate::write::parse_in_scope(&text, &scope.of_text(&text))?;
+    // The places in `text` are none of the document.
+    let mut pending = vec![&mut tree];
+    while let Some(value) = pending.pop() {
+        if value.is_array() {
+            pending.extend(value.as_array_mut().into_iter().flatten());
+        } else if let Some(fields) = value.as_object_mut() {
+            fields.remove("pos");
+            pending.extend(fields.values_mut());
+        }
+    }
     let [paragraph] = tree.get("children")?.as_array()?.as_slice() else {
         return None;
     };

@@ -364,3 +364,20 @@ fn a_loss_in_a_copied_wiki_text_names_the_wiki_link() {
         .collect();
     assert_eq!(paths, ["/children/0/children/1/children/0/href"]);
 }
+
+/// The text read from a source record has no place in the document.
+#[test]
+fn an_unknown_use_in_a_copied_wiki_text_has_no_range_of_its_own() {
+    let source = "intro\n\n{$s}: :wiki[P|{{ $unknown }}]\n\n```mermaid\ngraph\n```\n^ {{ $s }}\n";
+    let result = ok(
+        "renderWithDiagnostics",
+        source,
+        &["carve.fencedRender.mermaid", "carve.wiki"],
+    );
+    let found = result["diagnostics"].as_array().unwrap();
+    let authored = source.find("{{ $unknown").unwrap();
+    for entry in found {
+        let start = entry.pointer("/range/startOffset").and_then(Value::as_u64);
+        assert!(start.is_none_or(|at| at >= authored as u64), "{entry}");
+    }
+}

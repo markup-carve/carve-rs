@@ -3,8 +3,21 @@
 //! Only block lines move. Inline text lines, `<pre>` content included, stay at
 //! column 0 as render writes them, so a diff never changes the code it shows.
 
+use crate::scoped;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::LazyLock;
+
+thread_local! {
+    /// Whether a compared tree has an authored `role=heading`, whose container can hold raw HTML only.
+    static AUTHORED_ROLE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Notes for the layout of one diff whether the encoded `trees` have an authored `role=heading`.
+pub(super) fn heading_roles(trees: [&str; 2]) -> scoped::RestoreCell<bool> {
+    let authored = |tree: &str| tree.contains(r#"["role","heading"]"#);
+    scoped::set(&AUTHORED_ROLE, trees.into_iter().any(authored))
+}
 
 /// Elements whose content lines are all block lines.
 const BLOCK_PARENTS: &[&str] = &[
@@ -175,7 +188,7 @@ impl<'h> OpenElements<'h> {
         end.is_none_or(|end| {
             end == at + 1
                 || self.lines[end] != format!("{indent}</div>")
-                || (indent.is_empty() && !self.holds_indented(at, end))
+                || (indent.is_empty() && !AUTHORED_ROLE.get() && !self.holds_indented(at, end))
         })
     }
 

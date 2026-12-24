@@ -122,3 +122,34 @@ fn the_duplicate_ids_of_a_file_included_twice_keep_their_paths() {
         [1, 2].map(|at| format!("/children/{at}/children/0/children/0/slots/text/0"))
     );
 }
+
+/// The title of a rendered details block comes before its body, as in its source.
+#[test]
+fn a_duplicate_id_in_a_rendered_body_is_the_later_one() {
+    use carve::api::{Carve, RenderOptions, extensions};
+    let source = "::: details \"*a*{#i}\"\n*b*{#i}\n:::\n";
+    let expected = "/children/0/slots/body/0/children/0";
+    assert_eq!(
+        duplicates("renderWithDiagnostics", source, "carve.details", true),
+        [expected]
+    );
+    let resolver = std::sync::Arc::new(|request: &carve::include::Request<'_>| {
+        Ok(carve::api::IncludeAnswer::new(
+            b"x\n".to_vec(),
+            request.path.to_string(),
+        ))
+    });
+    let mut opts = RenderOptions::default();
+    opts.includes = Some(carve::include::Includes::new(resolver));
+    let mut host = Carve::new();
+    host.register(extensions::details(extensions::DetailsOptions::default()))
+        .unwrap();
+    let result = host.render_with_diagnostics(source, &opts).unwrap();
+    let paths: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter(|entry| entry.code.as_str() == "duplicate-id")
+        .map(|entry| entry.path.as_deref())
+        .collect();
+    assert_eq!(paths, [Some(expected)]);
+}

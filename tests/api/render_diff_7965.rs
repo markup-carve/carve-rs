@@ -322,4 +322,11 @@ fn a_heading_with_empty_first_and_last_lines_keeps_its_lines_in_place() {
         html.contains("\n    <p><strong>b</strong></p>\n  </div>\n</ins>"),
         "{html}"
     );
+    let raw = "{role=heading aria-level=7}\n:::\n``` =html\n<b>r</b>\n```\n:::\n";
+    let html = diff("p\n", raw, &opts);
+    assert!(
+        html.contains("\n  <div role=\"heading\" aria-level=\"7\">\n")
+            && html.contains("\n  </div>\n</ins>"),
+        "{html}"
+    );
 }

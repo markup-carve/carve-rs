@@ -67,9 +67,9 @@ impl Moved {
 }
 
 fn sites(doc: &Document<'_>) -> impl Iterator<Item = (Site, String)> {
-    let duplicates = crate::resolve::duplicates_of(doc);
     let files = crate::include::has_expanded(doc.children)
         .then(|| Files::build(doc, HashMap::new()));
+    let duplicates = crate::resolve::duplicates_of(doc, files.as_ref());
     let mut paths = super::id_paths(doc, &duplicates);
     duplicates.into_iter().filter_map(move |(id, pos, at, _)| {
         let pos = pos?;

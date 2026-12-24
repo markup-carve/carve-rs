@@ -67,3 +67,17 @@ fn a_replaced_pair_is_not_counted() {
     let title = render(&format!("[a](/u){{title={long}}}"));
     assert!(title.len() < 1_050_000, "{}", title.len());
 }
+
+/// A reference without a target is written as its source, so its attribute block counts.
+#[test]
+fn an_unresolved_reference_counts_its_attribute_block() {
+    let long = "v".repeat(12_000);
+    for term in [
+        format!("![a][missing]{{src={long}}}"),
+        format!("[a][missing]{{href={long}}}"),
+    ] {
+        let html = render(&term);
+        assert!(html.len() < 4_000_000, "{term:.20}: {}", html.len());
+        assert!(html.matches("class=\"index-backref\"").count() < 200);
+    }
+}

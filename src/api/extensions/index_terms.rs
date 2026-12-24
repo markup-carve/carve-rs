@@ -109,6 +109,9 @@ struct Shown<'a> {
     attrs: ShownAttrs<'a>,
     lang: Option<&'a str>,
     dir: Option<&'a str>,
+    /// A reference without a target is written as its source, its attribute block included.
+    #[serde(alias = "src")]
+    href: Option<&'a str>,
     tooltip: Option<&'a str>,
 }
 
@@ -145,6 +148,7 @@ impl Shown<'_> {
     /// The attributes the node writes from its own fields, which win over an authored pair (C2-H-013).
     fn own_attributes(&self) -> &'static [&'static str] {
         match (self.kind, self.tooltip) {
+            _ if self.href.is_none() => &[],
             ("link", None) => &["href"],
             ("link", Some(_)) => &["href", "title"],
             ("image", None) => &["src", "alt"],
