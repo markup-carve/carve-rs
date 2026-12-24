@@ -127,6 +127,9 @@ pub struct Settings {
     pub text_at: bool,
     /// The tree was just parsed from the source by `format`, so its resolved hrefs are current.
     pub parsed_source: bool,
+    /// The tree is the engine's own claim input. Its hrefs are resolved in the document around it, whose headings the
+    /// nested write cannot see (C2-X-026).
+    pub claim_input: bool,
 }
 
 /// Separates the offset of a lost text value from its path while joined texts are mapped back.

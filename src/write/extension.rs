@@ -655,7 +655,7 @@ fn div_source(
         let doc = serde_json::json!({"type": "document", "astVersion": "3.0", "children": [node]});
         Some(super::spell_value(
             &doc,
-            &scope.of_tree(V::Json(node)).settings(),
+            &scope.of_tree(V::Json(node)).claim_settings(),
         ))
     })?;
     div_record(&text, V::Json(node), name)

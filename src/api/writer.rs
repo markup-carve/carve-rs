@@ -336,6 +336,7 @@ impl CarveWriter {
             fallback_source: None,
             text_at: false,
             parsed_source: false,
+            claim_input: false,
         }
         .with_layout(opts.layout.as_ref().map(super::SourceLayout::as_value));
         // A tree from this engine's parse is already normalized. Its typed

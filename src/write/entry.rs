@@ -441,7 +441,7 @@ fn configure_writer(
                 .collect(),
         ),
     };
-    w.track_reference_hrefs = !settings.parsed_source;
+    w.track_reference_hrefs = !settings.parsed_source && !settings.claim_input;
     w.abbreviations = match &settings.scope {
         Some(scope) if !scope.abbreviations.is_empty() => {
             std::sync::Arc::clone(&scope.abbreviations)

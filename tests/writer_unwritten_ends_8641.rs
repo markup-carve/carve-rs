@@ -81,6 +81,104 @@ fn paragraph(children: &[Value]) -> Value {
     node("paragraph", children)
 }
 
+/// The types and names of the blocks that `source` parses to with the standard matchers of details and spoiler.
+fn claimed(source: &str) -> Result<Vec<Value>, Box<dyn std::error::Error>> {
+    let ok = call(&json!({
+        "call": "parse",
+        "source": source,
+        "options": {"extensions": ["carve.details", "carve.spoilerBlock"]},
+    }))?;
+    let blocks = ok.pointer("/tree/children").and_then(Value::as_array);
+    Ok(blocks.ok_or("no blocks")?.clone())
+}
+
+fn source_body(block: Option<&Value>) -> Option<&str> {
+    block?.pointer("/source/body")?.as_str()
+}
+
+/// carve#8629, C2-X-026: a reference to a heading outside the div is resolved in the document, so the div is claimed.
+#[test]
+fn a_div_that_refers_to_a_heading_outside_is_claimed() -> Checked {
+    for (body, heading) in [
+        ("[see][Hello]\n", "= Hello\n\n"),
+        ("[Hello][]\n", "= Hello\n\n"),
+        ("[see][Hello]\n", "{#x}\n= Hello\n\n"),
+    ] {
+        let blocks = claimed(&format!("{heading}::: details\n{body}:::\n"))?;
+        assert_eq!(source_body(blocks.last()), Some(body), "{blocks:?}");
+    }
+    Ok(())
+}
+
+/// carve#8629, C2-A-068: `hardbreaks` counts at any place among the classes, so the body of a named or titled div holds
+/// hard breaks. A body records the opener form where it can (C2-W-081); `fmt` keeps the class form (C2-L-018).
+#[test]
+fn a_named_div_with_hard_breaks_is_claimed_with_its_body() -> Checked {
+    let blocks = claimed(":::: spoiler\n{.hardbreaks}\n::: details\na\nb\n:::\n::::\n")?;
+    assert_eq!(
+        source_body(blocks.first()),
+        Some("{.details}\n::: \\\na\nb\n:::\n")
+    );
+    let blocks = claimed("{.hardbreaks}\n::: spoiler \"t\"\na\nb\n:::\n")?;
+    assert_eq!(source_body(blocks.first()), Some("a\\\nb\n"));
+    for opener in ["::: box", "::: box \"t\"", "::: box [g]"] {
+        formatted(
+            &format!("{{.hardbreaks}}\n{opener}\na\nb\n:::\n"),
+            &format!("{{.hardbreaks}}\n{opener}\na\\\nb\n:::\n"),
+        )?;
+    }
+    Ok(())
+}
+/// carve#8637, C2-B-024: a line comment takes the rest of its line, so the pair around it, the comment and each node
+/// behind it on that line are reported.
+#[test]
+fn an_open_line_comment_reports_what_it_takes() -> Checked {
+    let pair = [
+        (STRUCTURE, "/children/0/children/0"),
+        (FIELD, "/children/0/children/0/children/1/value"),
+        (STRUCTURE, "/children/0/children/1"),
+    ];
+    written(
+        &json!([paragraph(&[
+            node("strong", &[text("q"), comment("hi")]),
+            code("x")
+        ])]),
+        "{*q %% hi*}`x`\n",
+        &pair,
+    )?;
+    let link = json!({"type": "link", "href": "u", "children": [text("q"), comment("hi")]});
+    written(
+        &json!([paragraph(&[link, code("x")])]),
+        "[q %% hi](u)`x`\n",
+        &pair,
+    )?;
+    written(
+        &json!([paragraph(&[text("a"), comment("x"), hard(), text("b")])]),
+        "a %% x\\\nb\n",
+        &[
+            (FIELD, "/children/0/children/1/value"),
+            (STRUCTURE, "/children/0/children/2"),
+        ],
+    )?;
+    // The comment ends at its own line, so nothing behind that line is taken.
+    written(
+        &json!([paragraph(&[
+            node("strong", &[text("q"), comment("hi"), soft(), text("z")]),
+            code("x")
+        ])]),
+        "*q %% hi\nz*`x`\n",
+        &[],
+    )?;
+    written(
+        &json!([paragraph(&[node("strong", &[comment("hi")])])]),
+        "{* %% hi*}\n",
+        &[
+            (STRUCTURE, "/children/0/children/0"),
+            (FIELD, "/children/0/children/0/children/0/value"),
+        ],
+    )
+}
+
 /// carve#8644: the line feed behind a text that ends in CR is part of that CRLF, so the soft break is gone.
 #[test]
 fn a_soft_break_behind_a_carriage_return_is_reported() -> Checked {

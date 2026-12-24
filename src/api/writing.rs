@@ -220,6 +220,7 @@ impl Carve {
             fallback_source: None,
             text_at: false,
             parsed_source: valid,
+            claim_input: false,
         };
         if valid && let Some(written) = format_arena(&host, input, &opts, &parse_opts, &settings)? {
             return Ok(written);

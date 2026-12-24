@@ -190,6 +190,14 @@ impl SourceScope {
             ..super::Settings::default()
         }
     }
+
+    /// [`Self::settings`] for a write of the engine's own claim input.
+    pub fn claim_settings(&self) -> super::Settings {
+        super::Settings {
+            claim_input: true,
+            ..self.settings()
+        }
+    }
 }
 
 /// Whether an abbreviation stands below `root`, and whether a bracket does that a link key decides.
