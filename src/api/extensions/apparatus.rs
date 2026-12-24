@@ -187,11 +187,10 @@ pub(super) fn core_nodes(nodes: &[Value]) -> Vec<Value> {
                         .map_or(&[], Vec::as_slice),
                 );
             }
-            let name = node.get("name").and_then(Value::as_str).unwrap_or("");
-            return vec![
-                json!({"type": "span", "attrs": {"classes": [format!("ext-{name}")]},
-                "children": core_nodes(children(node))}),
-            ];
+            let mut span = node.clone();
+            span["children"] = core_nodes(children(node)).into();
+            super::lower_core_extensions(&mut span);
+            return vec![span];
         }
         let mut copy = node.clone();
         if let Some(body) = copy.get_mut("children").and_then(Value::as_array_mut) {

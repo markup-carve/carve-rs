@@ -1099,7 +1099,7 @@ fn own_fallback(mut node: Value) -> Vec<Value> {
             node.get_mut("fallback")
                 .map_or_else(|| json!([]), Value::take),
         );
-        for key in ["attrs", "pos", "lang"] {
+        for key in ["attrs", "pos", "lang", "dir"] {
             if let Some(value) = node.get(key) {
                 core.insert(key.into(), value.clone());
             }
@@ -1136,7 +1136,8 @@ pub(crate) fn holds_core_extension(value: &Value) -> bool {
     }
 }
 
-fn lower_core_extensions(value: &mut Value) {
+/// The unqualified inline extensions of `value` as the spans that the renderer writes for them (C2-A-124).
+pub(crate) fn lower_core_extensions(value: &mut Value) {
     match value {
         Value::Array(items) => items.iter_mut().for_each(lower_core_extensions),
         Value::Object(map) if core_extension(map) => {
@@ -1158,7 +1159,7 @@ fn lower_core_extensions(value: &mut Value) {
             span.insert("type".into(), "span".into());
             span.insert("attrs".into(), Value::Object(span_attrs));
             span.insert("children".into(), children);
-            for key in ["pos", "lang"] {
+            for key in ["pos", "lang", "dir"] {
                 if let Some(value) = map.remove(key) {
                     span.insert(key.into(), value);
                 }

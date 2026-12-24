@@ -34,10 +34,14 @@ pub(crate) fn inline_shape(ext: &InlineExtension) -> Shape {
     if !ext.name.contains('.') {
         return Shape { field: "/children", wrap: Wrap::Named };
     }
+    // An index entry has a text and no fallback: it shows nothing. An extension without a text shows an empty span.
     let filled = ext.fallback.as_ref().is_some_and(|list| !list.is_empty());
-    let inline = ext.source.as_ref().is_some_and(|s| s.form == ExtensionForm::Inline);
+    let inline = ext
+        .source
+        .as_ref()
+        .is_some_and(|s| s.form == ExtensionForm::Inline && (filled || s.body.is_empty()));
     let bare = is_bare(ext.attrs.as_deref()) && ext.lang.is_none() && ext.dir.is_none();
-    let wrap = match (inline && filled, bare) {
+    let wrap = match (inline, bare) {
         (true, _) => Wrap::Named,
         (false, true) => Wrap::Bare,
         (false, false) => Wrap::Plain,
@@ -127,7 +131,10 @@ fn span(ext: InlineExtension, children: Children) -> Children {
     .into()
 }
 
-fn block_form(ext: BlockExtension) -> Children {
+fn block_form(mut ext: BlockExtension) -> Children {
+    if is_captioned_fence(&ext) {
+        move_block(&mut ext);
+    }
     if block_shape(&ext).wrap == Wrap::Bare {
         return ext.fallback;
     }
@@ -139,6 +146,22 @@ fn block_form(ext: BlockExtension) -> Children {
         ..Default::default()
     }))]
     .into()
+}
+
+/// C2-X-082: the figure of a claimed fence takes the attributes, language and direction of the extension.
+fn move_block(ext: &mut BlockExtension) {
+    let Some(Node::CodeBlock(code)) = ext.fallback.iter_mut().next() else {
+        return;
+    };
+    if ext.attrs.is_some() {
+        code.attrs = ext.attrs.take();
+    }
+    if ext.lang.is_some() {
+        code.lang = ext.lang.take();
+    }
+    if ext.dir.is_some() {
+        code.dir = ext.dir.take();
+    }
 }
 
 /// Whether an element with `attrs` would carry none: a copy has no id (C2-N-092).
