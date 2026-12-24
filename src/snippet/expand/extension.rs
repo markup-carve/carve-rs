@@ -1,8 +1,7 @@
 //! Extension nodes in the expansion: the named slots in declared order (C2-X-020), and
 //! the fallback, where a use gets core content (C2-X-022).
 
-use super::scopes::FileScope;
-use super::{Copy, Entry, Node, Pass, SlotMut, ast, copying, core_form, owned};
+use super::{Copy, Node, Pass, SlotMut, ast, copying, core_form, owned};
 use crate::ast::ExtensionSlot;
 
 /// The nodes of a copy with their count and their bytes (C2-N-094).
@@ -15,25 +14,28 @@ pub(super) struct Copied {
 impl<'a> Pass<'a, '_> {
     /// The copy of the definition at `index`, in core form for a use in a fallback.
     pub(super) fn copy_of(&mut self, index: usize, core: bool) -> Option<&Copied> {
+        let entry = self.entries.get_mut(index)?;
+        if entry.copy.is_none() {
+            let mut copy = Copy::default();
+            let nodes = entry
+                .children
+                .iter()
+                .map(|child| copying::decode(copy.node(child)))
+                .collect::<Option<_>>()?;
+            entry.copy = Some(Copied::new(nodes, &copy));
+        }
         if !core {
-            return self.entries.get_mut(index)?.plain();
+            return entry.copy.as_ref();
         }
-        let entry = self.entries.get(index)?;
         if entry.core_copy.is_none() {
-            self.make_core_copies(entry.include);
-        }
-        self.entries.get(index)?.core_copy.as_ref()
-    }
-
-    /// The core copies of every snippet of one file, so that its scope is built once.
-    fn make_core_copies(&mut self, include: usize) {
-        let indexes = self.scopes.take_entries(include);
-        let scope = self.scopes.of(include);
-        for index in indexes {
-            if let Some(entry) = self.entries.get_mut(index) {
-                entry.core_copy = entry.core(&scope);
+            let nodes = core_form::of(&entry.copy.as_ref()?.nodes, self.scopes.of(entry.include));
+            let mut copy = Copy::default();
+            for node in &nodes {
+                copy.node(&owned::to_value(node).ok()?);
             }
+            entry.core_copy = Some(Copied::new(nodes, &copy));
         }
+        entry.core_copy.as_ref()
     }
 
     pub(super) fn walk_block_extension(&mut self, e: &mut ast::BlockExtension<'a>) {
@@ -70,30 +72,6 @@ impl<'a> Pass<'a, '_> {
         let outer = std::mem::replace(&mut self.core, true);
         self.walk_list(fallback);
         self.core = outer;
-    }
-}
-
-impl Entry {
-    fn plain(&mut self) -> Option<&Copied> {
-        if self.copy.is_none() {
-            let mut copy = Copy::default();
-            let nodes = self
-                .children
-                .iter()
-                .map(|child| copying::decode(copy.node(child)))
-                .collect::<Option<_>>()?;
-            self.copy = Some(Copied::new(nodes, &copy));
-        }
-        self.copy.as_ref()
-    }
-
-    fn core(&mut self, scope: &FileScope<'_>) -> Option<Copied> {
-        let nodes = core_form::of(&self.plain()?.nodes, scope);
-        let mut copy = Copy::default();
-        for node in &nodes {
-            copy.node(&owned::to_value(node).ok()?);
-        }
-        Some(Copied::new(nodes, &copy))
     }
 }
 

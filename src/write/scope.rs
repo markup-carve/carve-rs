@@ -29,7 +29,6 @@ pub(crate) struct SourceScope {
 }
 
 /// A definition that decides how the content of other nodes is read.
-#[derive(Clone)]
 pub(crate) enum Definition {
     Link(String),
     Term(String, String),

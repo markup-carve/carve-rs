@@ -348,7 +348,7 @@ mod tests {
                 arena: &arena,
                 link_keys: Keys {
                     own: &keys,
-                    outer: None,
+                    outer: &[],
                 },
                 abbreviations: Terms {
                     own: &[],

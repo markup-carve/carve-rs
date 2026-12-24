@@ -194,7 +194,7 @@ fn with_scanned_tokens<R>(
         arena: &arena,
         link_keys: Keys {
             own: &keys,
-            outer: None,
+            outer: &[],
         },
         abbreviations: Terms {
             own: &[],
@@ -323,23 +323,26 @@ pub(crate) struct Env<'e, 'a> {
     pub depth_cap: usize,
 }
 
+/// The link keys of each document around one, in no order.
+pub(crate) type KeyLayers<'e> = &'e [&'e HashSet<String>];
+
 /// The link keys of a document and of the documents around it, read in
 /// place so that a small parse inside a large scope copies none of them.
 #[derive(Clone, Copy)]
 pub(crate) struct Keys<'e> {
     pub own: &'e HashSet<String>,
-    pub outer: Option<&'e HashSet<String>>,
+    pub outer: KeyLayers<'e>,
 }
 
 impl Keys<'_> {
     #[must_use]
     pub(crate) fn is_empty(&self) -> bool {
-        self.own.is_empty() && self.outer.is_none_or(HashSet::is_empty)
+        self.own.is_empty() && self.outer.iter().all(|layer| layer.is_empty())
     }
 
     #[must_use]
     pub(crate) fn contains(&self, key: &str) -> bool {
-        self.own.contains(key) || self.outer.is_some_and(|o| o.contains(key))
+        self.own.contains(key) || self.outer.iter().any(|layer| layer.contains(key))
     }
 }
 
@@ -520,7 +523,7 @@ pub fn parse<'a>(
         arena: env.arena,
         link_keys: Keys {
             own: env.link_keys,
-            outer: None,
+            outer: &[],
         },
         abbreviations: Terms {
             own: env.abbreviations,

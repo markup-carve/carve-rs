@@ -1,40 +1,42 @@
 //! What each file of the expanded tree defines for a source text read again
 //! in a copy: its own definitions, then those of the files around it (C2-N-054, C2-N-092).
 
-use super::Entry;
 use crate::ast::Node;
 use crate::hash::AddrMap;
-use crate::write::{Definition, SourceScope};
-use std::cell::{LazyCell, OnceCell};
+use crate::write::Definition;
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 
 /// The include that read a file, by [`Node::payload_addr`]; the top-level document has [`TOP`].
 type FileId = usize;
 const TOP: FileId = 0;
 
-/// The scope of one file, built when the first text is read in it.
-pub(super) type FileScope<'s> = LazyCell<SourceScope, Box<dyn FnOnce() -> SourceScope + 's>>;
-
 #[derive(Default)]
 struct File {
     /// The including file, `None` for the top-level document.
     parent: Option<FileId>,
-    definitions: Vec<Definition>,
-    /// The snippets of the file whose core copies are not made yet, as places in the registry.
-    entries: Vec<usize>,
+    links: HashSet<String>,
+    terms: HashMap<String, String>,
 }
 
 pub(super) struct Scopes {
     files: AddrMap<FileId, File>,
-    top: OnceCell<SourceScope>,
+}
+
+/// One file with the files around it.
+#[derive(Clone, Copy)]
+pub(super) struct FileScope<'s> {
+    scopes: &'s Scopes,
+    file: FileId,
 }
 
 impl Scopes {
-    pub(super) fn collect(nodes: &[Node<'_>], entries: &[Entry]) -> Self {
+    pub(super) fn collect(nodes: &[Node<'_>]) -> Self {
         let mut files: AddrMap<FileId, File> = AddrMap::default();
         let mut walk = crate::resolve::walk::Slots::new(nodes, TOP);
         while let Some((node, file)) = walk.next() {
             if let Some(definition) = Definition::of_arena(node) {
-                files.entry(file).or_default().definitions.push(definition);
+                files.entry(file).or_default().define(definition);
             }
             let mut inner = file;
             if let Node::Include(_) = node {
@@ -43,38 +45,50 @@ impl Scopes {
             }
             walk.descend(node, inner);
         }
-        for (index, entry) in entries.iter().enumerate() {
-            files.entry(entry.include).or_default().entries.push(index);
-        }
-        Self { files, top: OnceCell::new() }
+        Self { files }
     }
 
-    /// The snippets of the file of `include`, once: a later call gives none.
-    pub(super) fn take_entries(&mut self, include: FileId) -> Vec<usize> {
-        let file = self.files.get_mut(&include);
-        file.map(|file| std::mem::take(&mut file.entries)).unwrap_or_default()
-    }
-
-    /// What a text in the file of `include` sees. Only the scope of the top-level document is
-    /// kept: a merged scope per include would hold its definitions once for each of them.
+    /// The scope of the file that `include` read; 0 is the top-level document.
     pub(super) fn of(&self, include: FileId) -> FileScope<'_> {
-        LazyCell::new(Box::new(move || self.merged(include)))
+        FileScope { scopes: self, file: include }
+    }
+}
+
+impl File {
+    /// The first definition of a term wins (C2-B-085).
+    fn define(&mut self, definition: Definition) {
+        match definition {
+            Definition::Link(key) => {
+                self.links.insert(key);
+            }
+            Definition::Term(term, expansion) => {
+                self.terms.entry(term).or_insert(expansion);
+            }
+        }
+    }
+}
+
+impl<'s> FileScope<'s> {
+    /// The file, then the files around it outward.
+    fn files(self) -> impl Iterator<Item = &'s File> + Clone {
+        let get = move |id| self.scopes.files.get(&id);
+        std::iter::successors(get(self.file), move |file| file.parent.and_then(get))
     }
 
-    fn merged(&self, include: FileId) -> SourceScope {
-        let mut inner = Vec::new();
-        let mut at = include;
-        while at != TOP {
-            let Some(file) = self.files.get(&at) else { break };
-            inner.push(file);
-            at = file.parent.unwrap_or(TOP);
-        }
-        let top = self.top.get_or_init(|| {
-            let file = self.files.get(&TOP);
-            SourceScope::new(file.into_iter().flat_map(|file| file.definitions.iter().cloned()))
-        });
-        inner.into_iter().rev().fold(top.clone(), |scope, file| {
-            if file.definitions.is_empty() { scope } else { scope.with(file.definitions.iter().cloned()) }
-        })
+    /// The tree of `text` as this file reads it. Merging the definitions of the
+    /// files instead would copy the outer ones for each include.
+    pub(super) fn parse(self, text: &str) -> Option<Value> {
+        let links: Vec<_> = self.files().map(|f| &f.links).filter(|l| !l.is_empty()).collect();
+        // C2-B-084: a term is a run of ASCII letters and digits.
+        let mut words: Vec<_> = text.split(|c: char| !c.is_ascii_alphanumeric()).collect();
+        words.sort_unstable();
+        words.dedup();
+        let term = |word: &str| self.files().find_map(|f| f.terms.get_key_value(word));
+        let terms: Vec<_> = words
+            .into_iter()
+            .filter_map(term)
+            .map(|(term, expansion)| (term.clone(), expansion.clone()))
+            .collect();
+        crate::write::parse_in_layers(text, &links, &terms)
     }
 }

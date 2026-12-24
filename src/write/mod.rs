@@ -223,10 +223,20 @@ pub(crate) fn format_in_scope(body: &str, scope: &SourceScope) -> Option<String>
 
 /// [`parse_plain`] of a part of a document that defines `scope`.
 pub(crate) fn parse_in_scope(body: &str, scope: &SourceScope) -> Option<Value> {
-    if scope.is_empty() {
+    let keys = (!scope.link_keys.is_empty()).then_some(&*scope.link_keys);
+    parse_in_layers(body, keys.as_slice(), &scope.abbreviations)
+}
+
+/// [`parse_plain`] with the link keys of `layers` and `terms`, sorted by term, defined around it.
+pub(crate) fn parse_in_layers(
+    body: &str,
+    layers: crate::inline::KeyLayers<'_>,
+    terms: &[(String, String)],
+) -> Option<Value> {
+    if layers.is_empty() && terms.is_empty() {
         return parse_plain(body);
     }
-    crate::tree_value_in_context(body, &scope.link_keys, &scope.abbreviations)
+    crate::tree_value_in_context(body, layers, terms)
 }
 
 pub(crate) fn parse_plain(body: &str) -> Option<Value> {

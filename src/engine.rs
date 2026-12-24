@@ -649,14 +649,14 @@ pub(crate) fn parse_diagnostics(input: &str, opts: &RenderOptions) -> Vec<diagno
 #[allow(clippy::implicit_hasher)] // the inline pass reads a `HashSet<String>`
 pub(crate) fn tree_value_in_context(
     input: &str,
-    keys: &std::collections::HashSet<String>,
+    keys: crate::inline::KeyLayers<'_>,
     terms: &[(String, String)],
 ) -> Option<serde_json::Value> {
     check_source_length(input.len()).ok()?;
     let arena = Arena::for_input(input);
     let src = source::Source::new(input);
     let out = block::scan(&src);
-    let (mut doc, _) = tree::build_layered(&src, &arena, out.events, Some(keys), terms);
+    let (mut doc, _) = tree::build_layered(&src, &arena, out.events, keys, terms);
     resolve::resolve_files(&mut doc, &RenderOptions::default(), &arena, None, &mut Vec::new());
     Some(tree_value(&doc))
 }

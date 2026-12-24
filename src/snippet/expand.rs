@@ -744,7 +744,6 @@ pub(crate) fn expand<'a>(
         names,
         included_defs,
     } = Registry::collect(doc.children);
-    let scopes = scopes::Scopes::collect(doc.children, &entries);
     let budget = budget_of(settings.source_len);
     let limits = LIMITS.with(Cell::get);
     let mut pass = Pass {
@@ -766,7 +765,7 @@ pub(crate) fn expand<'a>(
         planning: None,
         core: false,
         declared: crate::ast::extension::DeclaredSlots::of(doc.extensions),
-        scopes,
+        scopes: scopes::Scopes::collect(doc.children),
         ready: std::collections::VecDeque::new(),
         settings,
         findings,
