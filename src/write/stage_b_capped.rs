@@ -4,6 +4,9 @@
 //! escapes that opener and the next round reads the same construct one bracket later, a full parse per bracket
 //! (carve-rs#5816). `Skip` places the escapes of many such rounds at once and keeps a jump only where the parse
 //! behind it asks for what the skipped rounds would have asked next, so the escapes are the ones the rounds place.
+//!
+//! Below the cap a nest of literal brackets walks the same way where each escape lets the next bracket of the nest
+//! open or close in turn, often a `[` and a `]` by turns (carve-rs#6229). Such rounds repeat with a short period.
 
 use super::super::check::Check;
 use super::super::node::{N, id, text};
@@ -11,12 +14,15 @@ use super::super::state::Writer;
 use super::super::{Round, SavedGroup, blocks, compare_group, reset_lines};
 use super::may_parse;
 use super::rescues::add_requested;
+use super::walk::{History, Stream};
 use crate::view::Arr;
 use crate::write::grammar::byte;
 
-/// The bare `[` of each capped run, the opener the round asked for first.
+/// The brackets the coming rounds ask for. Round `k` takes the next bracket of each stream of phase `k % phases`.
 struct Runs<'t> {
-    runs: Vec<(N<'t>, Vec<usize>)>,
+    phases: Vec<Vec<Stream<'t>>>,
+    /// Predicted from earlier rounds, so the round before a read-back must ask as predicted too.
+    predicted: bool,
 }
 
 impl<'t> Runs<'t> {
@@ -59,22 +65,33 @@ impl<'t> Runs<'t> {
                 (node, std::iter::once(opener).chain(behind).collect())
             })
             .collect();
-        Some(Self { runs })
+        Some(Self {
+            phases: vec![runs],
+            predicted: false,
+        })
     }
 
+    /// The rounds before the first that has no bracket left.
     fn longest(&self) -> usize {
-        self.runs
+        let period = self.phases.len();
+        self.phases
             .iter()
-            .map(|(_, run)| run.len())
-            .max()
+            .enumerate()
+            .map(|(phase, streams)| {
+                phase + period * streams.iter().map(|(_, run)| run.len()).max().unwrap_or(0)
+            })
+            .min()
             .unwrap_or(0)
     }
 
-    /// The escapes round `k` asks for: the `k`th bracket of each run that has one.
+    /// The escapes round `k` asks for.
     fn round(&self, k: usize) -> impl Iterator<Item = (N<'t>, usize)> + '_ {
-        self.runs
-            .iter()
-            .filter_map(move |(node, run)| run.get(k).map(|&at| (*node, at)))
+        let period = self.phases.len();
+        self.phases
+            .get(k % period)
+            .into_iter()
+            .flatten()
+            .filter_map(move |(node, run)| run.get(k / period).map(|&at| (*node, at)))
     }
 
     /// Moves the placed escapes from those of rounds `..from` to those of rounds `..to`.
@@ -148,40 +165,76 @@ pub(super) enum Ahead {
 
 /// The jump state of one kind rescue. After a jump that did not hold, the next attempts wait twice as many rounds,
 /// so a run the rounds do not walk costs a bounded share of extra parses.
-pub(super) struct Skip {
+pub(super) struct Skip<'t> {
     on: bool,
+    history: History<'t>,
     wait: usize,
     backoff: usize,
 }
 
-impl Skip {
+impl<'t> Skip<'t> {
     /// `on` where the group holds enough `[` for the reader to reach its depth cap.
     pub(super) fn new(on: bool) -> Self {
         Self {
             on,
+            history: History::default(),
             wait: 0,
             backoff: 1,
         }
     }
 
-    /// Takes the rounds of a capped run several at once, where the round `failed` asks only for capped openers.
-    pub(super) fn ahead<'t>(
+    /// Takes several rounds at once, where the round `failed` asks only for capped openers or for the next brackets
+    /// of a walk the rounds before it started.
+    pub(super) fn ahead(
+        &mut self,
+        w: &mut Writer<'t>,
+        at: (N<'t>, Arr<'t>, bool),
+        round: &mut Round<'_>,
+        failed: &Check<'t>,
+    ) -> Ahead {
+        let runs = self.runs(w, at.1, round, failed);
+        self.history.push(failed);
+        let Some(runs) = runs else {
+            return Ahead::Stayed;
+        };
+        let ahead = self.jump(w, at, round, &runs);
+        if matches!(ahead, Ahead::Moved) {
+            self.history = History::default();
+        }
+        ahead
+    }
+
+    fn runs(
+        &mut self,
+        w: &mut Writer<'t>,
+        group: Arr<'t>,
+        round: &Round<'_>,
+        failed: &Check<'t>,
+    ) -> Option<Runs<'t>> {
+        if self.on && self.wait == 0 {
+            let capped = Runs::of(w, failed);
+            if capped.is_some() {
+                return capped;
+            }
+        }
+        let walk = Runs {
+            phases: self.history.walk(w, failed)?,
+            predicted: true,
+        };
+        if self.wait > 0 {
+            self.wait -= 1;
+            return None;
+        }
+        walk.asks_round(w, group, failed, round, 0).then_some(walk)
+    }
+
+    fn jump(
         &mut self,
         w: &mut Writer<'t>,
         (doc, group, first): (N<'t>, Arr<'t>, bool),
         round: &mut Round<'_>,
-        failed: &Check<'t>,
+        runs: &Runs<'t>,
     ) -> Ahead {
-        if !self.on {
-            return Ahead::Stayed;
-        }
-        if self.wait > 0 {
-            self.wait -= 1;
-            return Ahead::Stayed;
-        }
-        let Some(runs) = Runs::of(w, failed) else {
-            return Ahead::Stayed;
-        };
         let (last, source) = (round.last, round.source);
         let at = (doc, group, first);
         // Rounds `..good` are placed and the parse with them asks for round `good`, as the rounds would.
@@ -198,7 +251,8 @@ impl Skip {
                 return Ahead::Refused;
             };
             if round.equal {
-                match settle(w, at, round, &runs, good, to) {
+                match settle(w, at, round, runs, good, to) {
+                    Ahead::Stayed if runs.predicted => {}
                     Ahead::Stayed => break,
                     settled => return settled,
                 }
@@ -237,6 +291,17 @@ fn settle<'t>(
     let Some(keep) = first_read_back(w, at, round, runs, good, to) else {
         return Ahead::Refused;
     };
+    if runs.predicted && keep > good + 1 {
+        runs.place(w, to, keep - 1);
+        let Some(before) = trial(w, at, round) else {
+            return Ahead::Refused;
+        };
+        let asked = runs.asks_round(w, at.1, &before, round, keep - 1);
+        runs.place(w, keep - 1, to);
+        if !asked {
+            return Ahead::Stayed;
+        }
+    }
     for count in [keep, to] {
         runs.place(w, to, count);
         if trial(w, at, round).is_none() {
