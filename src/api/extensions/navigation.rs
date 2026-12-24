@@ -761,7 +761,7 @@ pub struct TocPlacementOptions {}
 /// Creates the `toc_placement` extension bundle.
 #[must_use]
 pub fn toc_placement(_options: TocPlacementOptions) -> Bundle {
-    toc_bundle("carve.tocPlacement", TocPlacement, true)
+    toc_bundle(tree::PLACEMENT, TocPlacement, true)
 }
 
 struct TocRenderer {
@@ -776,11 +776,10 @@ fn toc_bundle(name: &str, transform: impl EngineTransform + 'static, placed: boo
     Bundle {
         extensions: vec![Extension {
             trusted_raw: false,
-            // C2-X-053: a placed table also has the directive's title and body.
             declaration: declaration(
                 name,
                 if placed {
-                    &["title", "body", "list"]
+                    tree::PLACEMENT_SLOTS
                 } else {
                     &["list"]
                 },

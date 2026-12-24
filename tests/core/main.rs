@@ -95,6 +95,7 @@ mod task_label_empty_text_6599;
 mod task_line_block_strip_6670;
 mod toc_abbreviation_entry_5199;
 mod toc_placement_budget;
+mod toc_title_notes_6244;
 mod unattached_block_after_failed_run_6611;
 mod unicode_clauses;
 mod url_whitespace_7509;

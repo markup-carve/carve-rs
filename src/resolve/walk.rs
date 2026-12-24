@@ -59,7 +59,7 @@ impl<'r, 'a, C: Copy> Slots<'r, 'a, C> {
             }
             return;
         }
-        if !matches!(n, Node::BlockExtension(e) if matches!(e.name, "carve.details" | "carve.spoilerBlock" | "carve.tab"))
+        if !matches!(n, Node::BlockExtension(e) if matches!(e.name, "carve.details" | "carve.spoilerBlock" | "carve.tab" | "carve.tocPlacement"))
         {
             self.descend(n, ctx);
             return;
