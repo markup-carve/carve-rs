@@ -167,8 +167,8 @@ struct Scanner<'r, 'e, 'a> {
     alts: AltRead,
     /// The open images that keep a `%%`.
     keeping: usize,
-    /// The outermost of them.
-    outermost: Option<usize>,
+    /// The open notes in which a caret pair opens for now.
+    notes_open: usize,
     notes: &'r Notes,
     /// Caret pairs read so far that opened.
     carets: usize,
@@ -310,7 +310,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             images,
             alts: AltRead::default(),
             keeping: 0,
-            outermost: None,
+            notes_open: 0,
             notes,
             carets: 0,
             demoting_open: 0,
@@ -344,7 +344,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         self.last_star = None;
         self.last_slash = None;
         self.keeping = 0;
-        self.outermost = None;
+        self.notes_open = 0;
         self.carets = 0;
         self.demote_until = demote_until;
         self.pass_notes = PassNotes::default();
@@ -766,12 +766,15 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
 
     /// C2-I-024, C2-I-074: whether an open image keeps the `%%` at `at` as alt source.
     fn in_image_alt(&mut self, at: usize) -> bool {
-        let mut kept = Kept::plain(at, self.outermost);
-        let keeps = self.images.keeps_percent(&mut kept);
+        let keeps = self.keeps_percent(at);
         if keeps {
-            self.alts.kept.push(kept);
+            self.alts.kept.push(Kept { at, in_label: false });
         }
         keeps
+    }
+
+    fn keeps_percent(&self, at: usize) -> bool {
+        self.images.keeps_percent(at, self.keeping > 0, &self.alts, self.t)
     }
 
     fn angle(&mut self) -> bool {
@@ -906,7 +909,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
     fn open_bracket(&mut self) -> bool {
         let i = self.i;
         if self.at(i + 1) == Some(b'^') && !self.caret_demoted(i) {
-            self.carets += 1;
+            self.open_caret(i);
             return self.footnote_ref(i);
         }
         self.push_bracket(i, i + 1, BKind::Plain)
@@ -935,8 +938,15 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         if self.notes.settled.contains(&i) {
             return self.push_bracket(i, i + 2, BKind::TextNote);
         }
-        self.carets += 1;
+        self.open_caret(i);
         self.push_bracket(i, i + 2, BKind::Footnote)
+    }
+
+    fn open_caret(&mut self, i: usize) {
+        self.carets += 1;
+        if self.notes_open > 0 {
+            self.alts.caret_in_note.get_or_insert(i);
+        }
     }
 
     /// C2-I-087: `[^label]`; with no label the `[` is text.
@@ -970,14 +980,13 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         };
         if let Label::Unclosed(comment) = l {
             self.cut_label = at..comment;
-            let mut kept = Kept::in_label(comment, at, self.outermost);
-            if self.images.keeps_percent(&mut kept) {
+            if self.keeps_percent(comment) {
                 l = atoms::label(self.t, at, false);
                 if matches!(l, Label::Ok(..)) {
-                    self.alts.kept.push(kept);
+                    self.alts.kept.push(Kept { at: comment, in_label: true });
                 }
-            } else if !self.images.is_comment(kept) {
-                self.alts.cut_labels.push(kept.place);
+            } else {
+                self.alts.cut.insert(comment);
             }
         }
         if matches!(l, Label::End) {
@@ -1008,7 +1017,6 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         });
         if self.images.keeps(start) {
             self.keeping += 1;
-            self.outermost.get_or_insert(start);
         }
     }
 
@@ -1052,6 +1060,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         }
         let demotes = kind == BKind::Footnote && self.notes.demotes(v0);
         if kind == BKind::Footnote {
+            self.notes_open += 1;
             self.pass_notes.read.insert(v0, None);
         }
         if demotes && self.demoting_open == 0 {
@@ -1091,8 +1100,8 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         }
         if matches!(top.kind, BKind::Image { .. }) {
             self.keeping -= usize::from(self.images.keeps(top.inner));
-            self.outermost = self.outermost.filter(|_| self.keeping > 0);
         }
+        self.notes_open -= usize::from(top.kind == BKind::Footnote);
         self.demoting_open -= usize::from(top.demotes);
         self.probes_open -= usize::from(top.probes.is_some());
         if top.demotes && self.demoting_open == 0 {
@@ -1116,7 +1125,11 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
                 true
             }
             BKind::Plain | BKind::Image { .. } | BKind::TextNote => {
+                let kept = self.alts.kept.last();
+                self.alts.closing = matches!(top.kind, BKind::Image { .. })
+                    && kept.is_some_and(|kept| kept.at > top.inner);
                 self.close_pair(&top, i);
+                self.alts.closing = false;
                 true
             }
         };

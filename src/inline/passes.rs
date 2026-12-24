@@ -67,23 +67,12 @@ impl<'a> Passes<'_, '_, 'a> {
         true
     }
 
-    /// Settles the notes from the start for one set of images, and once more where that showed
-    /// another `%%` to be alt text.
+    /// Settles the notes from the start for one set of images: runs passes until the notes stay.
     fn settle_notes(&mut self, toks: Vec<Tok<'a>>) -> Read<'a> {
         self.images.start_read();
-        let (read, restart) = self.narrow_notes(toks, true);
-        if restart {
-            return self.narrow_notes(read.out.toks, false).0;
-        }
-        read
-    }
-
-    /// Runs passes until the notes stay, or with `restarts` until a pass after the first shows a
-    /// `%%` in an image that an earlier one read as a comment.
-    fn narrow_notes(&mut self, toks: Vec<Tok<'a>>, restarts: bool) -> (Read<'a>, bool) {
         let mut notes = Notes::default();
         let (mut read, mut pass) = self.pass(toks, &notes);
-        self.images.settle_kept(&mut read.alts);
+        self.images.end_pass(&mut read.alts);
         self.unsettled = None;
         for pass_number in 1..=MAX_PASSES {
             if !notes.narrow(pass, &self.c.text) {
@@ -91,16 +80,14 @@ impl<'a> Passes<'_, '_, 'a> {
             }
             self.bufs.comments = std::mem::take(&mut read.out.comments);
             (read, pass) = self.pass(read.out.toks, &notes);
-            if self.images.settle_kept(&mut read.alts) && restarts {
-                return (read, true);
-            }
+            self.images.end_pass(&mut read.alts);
             if pass_number == MAX_PASSES {
                 let open = pass.failed.iter().min().copied();
                 self.unsettled = open.filter(|_| notes.narrow(pass, &self.c.text));
                 break;
             }
         }
-        (read, false)
+        read
     }
 
     fn pass(&mut self, toks: Vec<Tok<'a>>, notes: &Notes) -> (Read<'a>, PassNotes) {

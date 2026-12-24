@@ -77,10 +77,13 @@ fn more_notes_than_the_passes_settle_lose_no_image_behind() {
     assert!(shown.ends_with("x <img src=\"v\" alt=\" %% \">\nx ![</p>"));
 }
 
-/// carve-js#6789 and carve-js#6790.
+/// carve-js#6789 and carve-js#6790, the first with the ruling on carve#8616.
 #[test]
-fn a_refused_opener_is_no_image_and_a_kept_percent_cuts_no_label() {
-    assert_html("![ %%]\n![ %%]](u)", "<p>![\n![</p>");
+fn a_comment_refuses_no_opener_and_a_kept_percent_cuts_no_label() {
+    assert_html(
+        "![ %%]\n![ %%]](u)",
+        "<p><img src=\"u\" alt=\" %%]\n![ %%]\"></p>",
+    );
     assert_html(
         "^[![[^][^ %% ][^](v)](u)",
         "<p>^[<img src=\"u\" alt=\"[^][^ %% ][^](v)\"></p>",

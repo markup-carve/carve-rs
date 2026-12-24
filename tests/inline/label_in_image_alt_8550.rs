@@ -47,10 +47,10 @@ fn a_comment_cuts_the_own_label_of_the_image() {
 }
 
 #[test]
-fn an_opener_in_front_that_forms_no_image_changes_nothing() {
-    let image = "<img src=\"u\" alt=\" %% \">";
-    assert_eq!(html("x [^![ %% ](u)"), format!("<p>x [^{image}</p>"));
-    assert_eq!(html("![a [^![ %% ](u)"), format!("<p>![a [^{image}</p>"));
+fn a_label_in_front_takes_the_percent_signs() {
+    // With other text for the `%%` the label is a footnote reference and no image forms (carve#8616).
+    assert_eq!(html("x [^![ %% ](u)"), "<p>x [^![</p>");
+    assert_eq!(html("![a [^![ %% ](u)"), "<p>![a [^![</p>");
     // More openers than passes: the comment still starts where no image forms.
     let openers = "![a [^".repeat(20);
     assert_eq!(
@@ -68,12 +68,12 @@ fn a_note_does_not_rest_on_an_image_that_does_not_form() {
 }
 
 #[test]
-fn an_image_behind_hidden_openers_is_kept() {
+fn a_comment_behind_openers_whose_label_takes_the_last_one() {
     for count in [1, 6, 20] {
         let openers = "![a [^".repeat(count);
         assert_eq!(
             html(&format!("x {openers}![ %% ](u)")),
-            format!("<p>x {openers}<img src=\"u\" alt=\" %% \"></p>")
+            format!("<p>x {openers}![</p>")
         );
     }
 }
