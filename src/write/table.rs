@@ -3,7 +3,7 @@
 
 use super::attrs::{BlockParts, brace_block, plain_block};
 use super::grammar::fragment_key;
-use super::inline::{IN_CELL, TICKED_CELL, line_comment_text, refs, write_cell_inlines};
+use super::inline::{TICKED_CELL, line_comment_text, refs, write_cell_inlines};
 use super::node::{N, children, has, id, int, kind, list, s, text, width};
 use super::state::{Writer, emit, lose, lose_key};
 use super::width_data::{GCB, INCB_CONSONANT, INCB_EXTEND, INCB_LINKER, PICT, WIDE};
