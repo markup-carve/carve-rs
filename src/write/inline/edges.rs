@@ -38,7 +38,7 @@ pub(in crate::write) fn empty_wrapper(node: V<'_>) -> bool {
 }
 
 /// C2-W-117: a pair whose content writes nothing. Its two delimiters alone would be text, so the pair is left out.
-pub(super) fn holds_nothing(node: V<'_>) -> bool {
+pub(in crate::write) fn holds_nothing(node: V<'_>) -> bool {
     super::grammar::delimiter(kind(node)).is_some() && children(node).iter().all(writes_nothing)
 }
 
@@ -396,11 +396,23 @@ fn closes_early(edges: &mut InlineEdges<'_, '_>, nodes: Arr<'_>, mark: char) -> 
             continue;
         };
         let raw = kind(node) != NodeKind::Text;
+        // C2-I-055: a braced pair inside a raw value takes the first closer behind it.
+        let mut inner = false;
+        let mut before = None;
         for ch in value.chars() {
-            if ch == super::ch::RBRACE && run.closes(last) {
-                return true;
+            if raw && ch == mark && before == Some(super::ch::LBRACE) {
+                inner = true;
+                run = MarkRun::default();
+            } else if ch == super::ch::RBRACE && run.closes(last) {
+                if !inner {
+                    return true;
+                }
+                inner = false;
+                run = MarkRun::default();
+            } else {
+                run.push(ch, mark, raw, i);
             }
-            run.push(ch, mark, raw, i);
+            before = Some(ch);
         }
         if i < last && bare_suffix(node) {
             run = MarkRun::default();
