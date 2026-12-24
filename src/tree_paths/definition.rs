@@ -29,7 +29,7 @@ pub(super) fn index<'n, 'a>(root: &'n ast::Node<'a>, core: bool) -> Index<'n, 'a
     let mut found = HashMap::new();
     while let Some(item) = todo.pop() {
         for (field, held) in fields(item.node) {
-            let (copy, authored) = match item.shape {
+            let (copy, authored) = match &item.shape {
                 None => (
                     format!("{}{field}", item.copy),
                     format!("{}{field}", item.authored),
@@ -93,7 +93,7 @@ fn items<'n, 'a>(
         };
         let authored = format!("{prefix}/{i}");
         let shape = if core { shape_of(node) } else { None };
-        if shape.is_some_and(|shape| shape.wrap == Wrap::Bare) {
+        if shape.as_ref().is_some_and(|shape| shape.wrap == Wrap::Bare) {
             lists.push((
                 fallback(node).iter().enumerate(),
                 format!("{authored}/fallback"),

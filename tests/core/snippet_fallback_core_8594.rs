@@ -285,3 +285,28 @@ fn a_note_of_a_copied_extension_names_its_use_behind_the_link() {
     let source = answer["ok"].to_string();
     assert!(source.contains("[{{ $s }}](/v)\\n"), "{source}");
 }
+
+/// carve#8661 (ruled A, C2-N-091): a copied index entry in the caption of a
+/// claimed code block reads as the text written there.
+#[test]
+fn a_copied_index_entry_in_a_claimed_caption_reads_as_written() {
+    let fences = [INDEX, &["carve.fencedRender.mermaid"]].concat();
+    let source = "{$s}: :index[a]\n\n```mermaid\ngraph\n```\n^ Cap {{ $s }} z\n\n```mermaid\ngraph\n```\n^ Cap :index[a] z\n";
+    let out = html(source, &fences);
+    assert_eq!(
+        out.matches("<figcaption>Cap <span class=\"ext-index\">a</span> z</figcaption>")
+            .count(),
+        2,
+        "{out}"
+    );
+    let marked = html(
+        "{$s}: x :index[*a*]{.k} y\n\n```mermaid\ngraph\n```\n^ Cap {{ $s }}\n",
+        &fences,
+    );
+    assert!(
+        marked.contains(
+            "<figcaption>Cap x <span class=\"ext-index k\"><strong>a</strong></span> y</figcaption>"
+        ),
+        "{marked}"
+    );
+}
