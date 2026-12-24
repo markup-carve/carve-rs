@@ -1,31 +1,36 @@
 //! What each file of the expanded tree defines for a source text read again
 //! in a copy: its own definitions, then those of the files around it (C2-N-054, C2-N-092).
 
+use super::Entry;
 use crate::ast::Node;
 use crate::hash::AddrMap;
 use crate::write::{Definition, SourceScope};
+use std::cell::{LazyCell, OnceCell};
 
 /// The include that read a file, by [`Node::payload_addr`]; the top-level document has [`TOP`].
 type FileId = usize;
 const TOP: FileId = 0;
+
+/// The scope of one file, built when the first text is read in it.
+pub(super) type FileScope<'s> = LazyCell<SourceScope, Box<dyn FnOnce() -> SourceScope + 's>>;
 
 #[derive(Default)]
 struct File {
     /// The including file, `None` for the top-level document.
     parent: Option<FileId>,
     definitions: Vec<Definition>,
-    /// Made at the first copy that needs it, from `definitions`.
-    scope: Option<SourceScope>,
+    /// The snippets of the file whose core copies are not made yet, as places in the registry.
+    entries: Vec<usize>,
 }
 
 pub(super) struct Scopes {
     files: AddrMap<FileId, File>,
+    top: OnceCell<SourceScope>,
 }
 
 impl Scopes {
-    pub(super) fn collect(nodes: &[Node<'_>]) -> Self {
+    pub(super) fn collect(nodes: &[Node<'_>], entries: &[Entry]) -> Self {
         let mut files: AddrMap<FileId, File> = AddrMap::default();
-        files.insert(TOP, File::default());
         let mut walk = crate::resolve::walk::Slots::new(nodes, TOP);
         while let Some((node, file)) = walk.next() {
             if let Some(definition) = Definition::of_arena(node) {
@@ -38,29 +43,38 @@ impl Scopes {
             }
             walk.descend(node, inner);
         }
-        Self { files }
+        for (index, entry) in entries.iter().enumerate() {
+            files.entry(entry.include).or_default().entries.push(index);
+        }
+        Self { files, top: OnceCell::new() }
     }
 
-    /// What a text in the file that `include` read sees; 0 is the top-level document.
-    pub(super) fn of(&mut self, include: FileId) -> SourceScope {
-        let mut missing = Vec::new();
-        let mut scope = SourceScope::default();
-        let mut at = Some(include);
-        while let Some(id) = at {
-            let Some(file) = self.files.get(&id) else { break };
-            if let Some(known) = &file.scope {
-                scope = known.clone();
-                break;
-            }
-            missing.push(id);
-            at = file.parent;
+    /// The snippets of the file of `include`, once: a later call gives none.
+    pub(super) fn take_entries(&mut self, include: FileId) -> Vec<usize> {
+        let file = self.files.get_mut(&include);
+        file.map(|file| std::mem::take(&mut file.entries)).unwrap_or_default()
+    }
+
+    /// What a text in the file of `include` sees. Only the scope of the top-level document is
+    /// kept: a merged scope per include would hold its definitions once for each of them.
+    pub(super) fn of(&self, include: FileId) -> FileScope<'_> {
+        LazyCell::new(Box::new(move || self.merged(include)))
+    }
+
+    fn merged(&self, include: FileId) -> SourceScope {
+        let mut inner = Vec::new();
+        let mut at = include;
+        while at != TOP {
+            let Some(file) = self.files.get(&at) else { break };
+            inner.push(file);
+            at = file.parent.unwrap_or(TOP);
         }
-        for id in missing.into_iter().rev() {
-            if let Some(file) = self.files.get_mut(&id) {
-                scope = scope.with(std::mem::take(&mut file.definitions));
-                file.scope = Some(scope.clone());
-            }
-        }
-        scope
+        let top = self.top.get_or_init(|| {
+            let file = self.files.get(&TOP);
+            SourceScope::new(file.into_iter().flat_map(|file| file.definitions.iter().cloned()))
+        });
+        inner.into_iter().rev().fold(top.clone(), |scope, file| {
+            if file.definitions.is_empty() { scope } else { scope.with(file.definitions.iter().cloned()) }
+        })
     }
 }

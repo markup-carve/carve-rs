@@ -494,3 +494,33 @@ fn an_unrelated_include_leaves_a_copied_wiki_text_as_written() {
     ]);
     assert_eq!(found, ["Cap <span class=\"ext-wiki\">P|HTML</span>"; 2]);
 }
+
+/// Each file keeps its own scope when the uses of its snippets alternate with another file's.
+#[test]
+fn copied_wiki_texts_of_two_includes_keep_their_scopes_in_any_order() {
+    let file = |name: &str| {
+        format!(
+            "{{${name}}}: :wiki[P|HTML]\n\n{{${name}2}}: :wiki[Q|[k] CSS]\n\n*[HTML]: {name}\n\n[k]: /{name}\n"
+        )
+    };
+    let uses: String = ["a", "b", "a2", "b2"]
+        .iter()
+        .map(|name| format!("```mermaid\ngraph\n```\n^ {{{{ ${name} }}}}\n\n"))
+        .collect();
+    let found = captions_with_files(&[
+        (
+            "doc.crv",
+            format!("{uses}{{{{ a.crv }}}}\n\n{{{{ b.crv }}}}\n\n*[CSS]: Root\n"),
+        ),
+        ("a.crv", file("a")),
+        ("b.crv", file("b")),
+    ]);
+    let html =
+        |name| format!("<span class=\"ext-wiki\">P|<abbr title=\"{name}\">HTML</abbr></span>");
+    let link = |name| {
+        format!(
+            "<span class=\"ext-wiki\">Q|<a href=\"/{name}\">k</a> <abbr title=\"Root\">CSS</abbr></span>"
+        )
+    };
+    assert_eq!(found, [html("a"), html("b"), link("a"), link("b")]);
+}
