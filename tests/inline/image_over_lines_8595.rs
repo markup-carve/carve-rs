@@ -103,6 +103,10 @@ fn a_label_cut_in_an_earlier_pass_is_read_again() {
             "^[![[^][![  %% a]](u)",
             "<p>^[<img src=\"u\" alt=\"[^][![  %% a]\"></p>",
         ),
+        (
+            "^[![[^][![ %%](v)](u)",
+            "<p>^[<img src=\"u\" alt=\"[^][![ %%](v)\"></p>",
+        ),
     ] {
         assert_html(source, html);
     }
