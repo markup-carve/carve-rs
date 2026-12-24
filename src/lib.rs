@@ -137,6 +137,7 @@ mod labels;
 mod option_names;
 mod owned_str;
 mod pair_marks;
+mod quote_rule;
 mod render_service;
 mod scoped;
 pub(crate) mod shared_value;
