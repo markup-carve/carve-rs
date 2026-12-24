@@ -177,7 +177,7 @@ fn scan_text_note_closers<'t>(
 
 /// The `[` in the texts of `kids` that no `]` behind them closes, in document order. The brackets in a pair, as an
 /// emphasis, pair with those around it.
-fn lone_openers<'t>(kids: Arr<'t>) -> Vec<(usize, usize)> {
+fn lone_openers(kids: Arr<'_>) -> Vec<(usize, usize)> {
     let mut open = Vec::new();
     for kid in kids {
         pair_brackets(kid, &mut open);
