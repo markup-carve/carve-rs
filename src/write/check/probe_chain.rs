@@ -367,7 +367,8 @@ pub(super) fn isolated_probe_writer<'t>(w: &Writer<'t>, probe: &Spelling<'t>) ->
     trial.collapsed_reads.clone_from(&w.collapsed_reads);
     trial
         .collapsed_candidates
-        .clone_from(&w.collapsed_candidates);
+        .by_key
+        .clone_from(&w.collapsed_candidates.by_key);
     trial
 }
 

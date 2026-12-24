@@ -248,6 +248,7 @@ thread_local! {
     static PROBE_SORTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static INLINE_BUFFERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static INLINE_WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static FOLDED_CHARS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static READ_CHARS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -354,3 +355,7 @@ mod child_pointers;
 #[cfg(test)]
 #[path = "tests/nested_claim_lines_8602.rs"]
 mod nested_claim_lines_8602;
+
+#[cfg(test)]
+#[path = "tests/nested_collapsed_reference_test.rs"]
+mod nested_collapsed_reference_test;
