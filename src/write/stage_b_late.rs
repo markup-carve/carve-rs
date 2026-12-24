@@ -74,6 +74,7 @@ pub(in crate::write) fn late_rescue<'t>(
         round,
         restart: None,
         restarted: false,
+        context_blank: false,
     };
     let kept = (stage.pair_rescue(&rescue.asked) || stage.settle_pending_note(&rescue.bare))
         && stage.round.equal;

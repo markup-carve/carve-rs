@@ -28,6 +28,8 @@ mod cap_openers;
 mod capped;
 #[path = "stage_b_choices.rs"]
 mod choices;
+#[path = "stage_b_first_line.rs"]
+mod first_line;
 #[path = "stage_b_forest.rs"]
 mod forest;
 #[path = "stage_b_late.rs"]
@@ -108,6 +110,7 @@ fn repair_group_stage_b<'t>(
         round,
         restart: None,
         restarted: false,
+        context_blank: false,
     }
     .run();
     end
@@ -130,6 +133,8 @@ struct StageB<'w, 't, 'r> {
     round: Round<'r>,
     restart: Option<Restart<'t>>,
     restarted: bool,
+    /// C2-W-099: the bare first line asked for the blank line above it.
+    context_blank: bool,
 }
 
 impl<'t> StageB<'_, 't, '_> {
@@ -207,30 +212,10 @@ impl<'t> StageB<'_, 't, '_> {
         true
     }
 
-    /// Check the bare spelling in its required document context before
-    /// drawing any conclusions from the first line (C2-W-099).
-    fn set_first_line_context(&mut self) {
-        if self.first
-            && self.w.lines.first().is_some_and(|line| {
-                line.starts_with('\u{feff}')
-                    || (crate::block::shapes::frontmatter_closer(line)
-                        && self.group.first().is_some_and(|node| {
-                            kind(node) == NodeKind::Paragraph
-                                && children(node)
-                                    .first()
-                                    .is_some_and(|first| kind(first) == NodeKind::SmartPunctuation)
-                        }))
-            })
-        {
-            self.w.settlement.repaired = true;
-            self.w.blank_first = true;
-            self.first = false;
-        }
-    }
-
     fn run(&mut self) {
         self.settle();
         self.bare_note_carets();
+        self.drop_context_blank();
     }
 
     fn settle(&mut self) {
