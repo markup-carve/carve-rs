@@ -5,17 +5,17 @@
 
 use super::node::{has, list as node_list, s};
 use crate::ast::NodeKind;
+use crate::shared_value::{Map, Value};
 use crate::view::{Arr, V};
 use crate::write::node::kind;
-use serde_json::{Value, json};
 
 /// The copy of the tree with the marks, and how its rows map back to the supplied ones.
-pub struct Spans {
-    pub doc: Value,
+pub(super) struct Spans {
+    pub(super) doc: Value,
     /// For each changed row, by its path: the path in the supplied tree of each cell of the copy.
     rows: Vec<(String, Vec<String>)>,
     /// The paths of the cells whose row span has no spelling.
-    pub unspelled: Vec<String>,
+    pub(super) unspelled: Vec<String>,
 }
 
 /// A row span from above that holds a column: its cell path, the rows it still takes, and its width.
@@ -42,7 +42,12 @@ fn span_of(cell: Option<V<'_>>) -> Option<&str> {
 }
 
 fn mark(span: &str) -> Value {
-    json!({ "type": "table_cell", "header": false, "span": span, "children": [] })
+    let mut cell = Map::with_capacity(4);
+    cell.insert("children".into(), Value::Array(Vec::new()));
+    cell.insert("header".into(), false.into());
+    cell.insert("span".into(), span.into());
+    cell.insert("type".into(), "table_cell".into());
+    Value::Object(cell)
 }
 
 fn has_counts(table: V<'_>) -> bool {
@@ -197,15 +202,27 @@ fn is_slot(node: V<'_>) -> bool {
     matches!(kind(node), NodeKind::TableCell | NodeKind::Caption)
 }
 
+const fn nests(value: &Value) -> bool {
+    matches!(value, Value::Object(_) | Value::Array(_))
+}
+
+/// The tree `node` as a value the writer reads through its prepared projection.
+fn copy_of(node: V<'_>) -> Value {
+    match node {
+        V::Imp(value) => value.clone(),
+        _ => node.to_value().into(),
+    }
+}
+
 fn mark_tables(
     node: &mut Value,
-    path: &str,
+    path: &mut String,
     rows_out: &mut Vec<(String, Vec<String>)>,
     unspelled: &mut Vec<String>,
 ) {
-    if node.get("type").and_then(Value::as_str) == Some("table") && has_counts(V::Json(node)) {
+    if kind(V::Imp(node)) == NodeKind::Table && has_counts(V::Imp(node)) {
         let mut changes = Vec::new();
-        for (g, group) in groups(V::Json(node)) {
+        for (g, group) in groups(V::Imp(node)) {
             let mut marks = GroupMarks::default();
             for (r, row) in rows(group) {
                 let row_path = format!("{path}/children/{g}/children/{r}");
@@ -214,7 +231,7 @@ fn mark_tables(
                     let cells: Vec<Value> = slots
                         .iter()
                         .map(|slot| match slot {
-                            Slot::Given(k) => given.get(*k).map_or(Value::Null, V::to_value),
+                            Slot::Given(k) => given.get(*k).map_or(Value::Null, copy_of),
                             Slot::Mark(span) => mark(span),
                         })
                         .collect();
@@ -230,18 +247,25 @@ fn mark_tables(
             rows_out.push((row_path, from));
         }
     }
-    if is_slot(V::Json(node)) {
+    if is_slot(V::Imp(node)) {
         return;
     }
+    let base = path.len();
     match node {
         Value::Object(map) => {
-            for (key, value) in map.iter_mut() {
-                mark_tables(value, &format!("{path}/{key}"), rows_out, unspelled);
+            for (key, value) in map.iter_mut().filter(|(_, value)| nests(value)) {
+                path.push('/');
+                path.push_str(key);
+                mark_tables(value, path, rows_out, unspelled);
+                path.truncate(base);
             }
         }
         Value::Array(items) => {
-            for (k, value) in items.iter_mut().enumerate() {
-                mark_tables(value, &format!("{path}/{k}"), rows_out, unspelled);
+            for (k, value) in items.iter_mut().enumerate().filter(|(_, v)| nests(v)) {
+                path.push('/');
+                path.push_str(&k.to_string());
+                mark_tables(value, path, rows_out, unspelled);
+                path.truncate(base);
             }
         }
         _ => {}
@@ -324,14 +348,15 @@ fn table_needs_marks(table: V<'_>) -> bool {
 
 /// The tree with the marks of C2-W-145, or `None` where no count lacks them. `counts` is
 /// [`has_any_counts`] of `doc` where the caller already knows it.
-pub fn add(doc: V<'_>, counts: Option<bool>) -> Option<Spans> {
+pub(super) fn add(doc: V<'_>, counts: Option<bool>) -> Option<Spans> {
     if !counts.unwrap_or_else(|| has_any_counts(doc)) || !needs_marks(doc) {
         return None;
     }
-    let mut copy = doc.to_value();
+    let mut copy = copy_of(doc);
     let mut rows_out = Vec::new();
     let mut unspelled = Vec::new();
-    mark_tables(&mut copy, "", &mut rows_out, &mut unspelled);
+    mark_tables(&mut copy, &mut String::new(), &mut rows_out, &mut unspelled);
+    copy.prepare_projection();
     rows_out.sort_by_key(|(row, _)| std::cmp::Reverse(row.len()));
     (!rows_out.is_empty() || !unspelled.is_empty()).then_some(Spans {
         doc: copy,
@@ -380,7 +405,7 @@ fn has_any_counts(node: V<'_>) -> bool {
 }
 
 /// [`has_any_counts`] of a JSON value, walked without the view.
-pub(super) fn json_has_counts(value: &Value) -> bool {
+pub(super) fn json_has_counts(value: &serde_json::Value) -> bool {
     crate::view::json_any(
         value,
         &|(cell, counted): &mut (bool, bool), key, v| match key {
@@ -395,7 +420,7 @@ pub(super) fn json_has_counts(value: &Value) -> bool {
 impl Spans {
     /// The path in the supplied tree of a path of the copy: a cell behind an added mark moves back,
     /// and an added mark names its covering cell.
-    pub fn remap(&self, path: &str) -> String {
+    pub(super) fn remap(&self, path: &str) -> String {
         // A table in a cell: the inner row first, then the row around it.
         let mut out = path.to_string();
         for (row, from) in &self.rows {
