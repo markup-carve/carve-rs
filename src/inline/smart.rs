@@ -3,7 +3,8 @@
 //! `smart-punctuation.json`.
 
 use super::delim::Ctx;
-use crate::chars::{is_flank_space, is_word};
+use crate::chars::is_word;
+use crate::quote_rule::{Next, opens_behind, reads_next};
 use crate::tables;
 
 /// What stands before the current position for the quote rules.
@@ -32,6 +33,8 @@ pub enum Out {
 /// The state kept per content (C2-I-109).
 pub struct Smart {
     pub prev: Prev,
+    /// The end of the text being read and what stands behind it, for a quote at that end.
+    behind: (usize, Next),
 }
 
 fn quote_row(kind: &str) -> (&'static str, &'static str) {
@@ -51,7 +54,15 @@ fn dash_row(kind: &str) -> (&'static str, &'static str, usize) {
 impl Smart {
     #[must_use]
     pub const fn new() -> Self {
-        Self { prev: Prev::Start }
+        Self {
+            prev: Prev::Start,
+            behind: (0, Next::End),
+        }
+    }
+
+    /// Enters the text that ends at `end`, with `next` behind it.
+    pub const fn enter(&mut self, end: usize, next: Next) {
+        self.behind = (end, next);
     }
 
     /// Splits the plain text `v0..v1` of `ctx.t` into text and punctuation.
@@ -187,7 +198,7 @@ impl Smart {
         {
             return "apostrophe";
         }
-        let open = self.quote_opens();
+        let open = self.quote_opens(ctx, p + 1);
         if !single {
             return if open {
                 "left_double_quote"
@@ -202,16 +213,28 @@ impl Smart {
         }
     }
 
-    fn quote_opens(&self) -> bool {
+    /// Whether the quote that ends at `end` opens.
+    fn quote_opens(&self, ctx: &Ctx<'_>, end: usize) -> bool {
         match self.prev {
             Prev::Start => true,
             Prev::Word => false,
             Prev::Char(c) => {
-                is_flank_space(c)
-                    || tables::QUOTE_OPENS_AFTER_CHARS.contains(c)
-                    || matches!(c, '\u{201c}' | '\u{2018}')
+                let next = if reads_next(c) {
+                    self.next(ctx, end)
+                } else {
+                    Next::End
+                };
+                opens_behind(c, next)
             }
         }
+    }
+
+    fn next(&self, ctx: &Ctx<'_>, end: usize) -> Next {
+        let (text_end, behind) = self.behind;
+        ctx.t
+            .get(end..text_end)
+            .and_then(|s| s.chars().next())
+            .map_or(behind, Next::Char)
     }
 }
 
