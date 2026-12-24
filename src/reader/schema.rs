@@ -6,6 +6,10 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+const MISSING_FIELD: &str = "required field is missing";
+const FIELD_COUNT: &str = "object field count is outside the schema";
+const MISSING_SLOT: &str = "required extension slot is missing";
+
 /// The reason code of a schema failure, from the place it names (C2-T-080):
 /// the root type, the version, an unknown field, a node type out of place, a
 /// field of an extension or the envelope; any other failure is `invalid-value`.
@@ -30,7 +34,11 @@ pub(super) fn reason_at(path: &str, message: &str) -> TreeErrorReason {
 /// An extension or envelope field, a node type out of place, or any other value.
 fn reason_by_place(path: &str, message: &str) -> TreeErrorReason {
     let last = path.rsplit('/').next().unwrap_or("");
-    if path.starts_with("/extensions") || path.contains("/slots/") || path.contains("/props") {
+    if path.starts_with("/extensions")
+        || path.contains("/slots/")
+        || path.contains("/props")
+        || message == MISSING_SLOT
+    {
         TreeErrorReason::InvalidExtension
     } else if path.starts_with("/vocabulary") {
         TreeErrorReason::InvalidEnvelope
@@ -273,13 +281,34 @@ fn check_conditionals(
     if let Some(condition) = rule.get("if") {
         if check(value, condition, root, path, regexes).is_ok() {
             if let Some(consequence) = rule.get("then") {
-                check(value, consequence, root, path, regexes)?;
+                check(value, consequence, root, path, regexes)
+                    .map_err(|failure| {
+                        let empty = value["slots"].as_object().is_some_and(serde_json::Map::is_empty);
+                        missing_slot(failure, path, empty)
+                    })?;
             }
         } else if let Some(otherwise) = rule.get("else") {
             check(value, otherwise, root, path, regexes)?;
         }
     }
     Ok(())
+}
+
+/// C2-X-038, C2-X-046: a missing required slot is refused at its extension
+/// node, and an empty `slots` at that field (C2-A-058).
+fn missing_slot(failure: Failure, path: &str, empty_slots: bool) -> Failure {
+    let place = failure.0.strip_prefix(path).unwrap_or("");
+    let slot = place.strip_prefix("/slots").and_then(|rest| {
+        rest.strip_prefix('/')
+            .map_or(rest.is_empty().then_some(rest), Some)
+    });
+    if failure.1 != MISSING_FIELD || slot.is_none_or(|slot| slot.contains('/')) {
+        return failure;
+    }
+    if empty_slots {
+        return fail(&format!("{path}/slots"), FIELD_COUNT);
+    }
+    fail(path, MISSING_SLOT)
 }
 
 fn check_string(
@@ -432,7 +461,7 @@ fn check_object(
             .as_u64()
             .is_some_and(|n| object.len() > usize::try_from(n).unwrap_or(usize::MAX))
     {
-        return Err(fail(path, "object field count is outside the schema"));
+        return Err(fail(path, FIELD_COUNT));
     }
     for required in rule["required"]
         .as_array()
@@ -443,7 +472,7 @@ fn check_object(
         if !object.contains_key(required) {
             return Err(fail(
                 &format!("{path}/{required}"),
-                "required field is missing",
+                MISSING_FIELD,
             ));
         }
     }

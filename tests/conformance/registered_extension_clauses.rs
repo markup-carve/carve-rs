@@ -1,5 +1,6 @@
 use crate::holds;
 
+use carve::api::TreeErrorReason;
 use carve::reader::{TreeError, read_tree_value};
 use holds::{Gate, Holds};
 use serde::Deserialize as _;
@@ -67,4 +68,50 @@ fn c2_x_038_rejects_a_slot_outside_the_registered_schema() {
         matches!(&result, Err(TreeError { path, .. }) if path == "/children/0/slots/extra"),
         "{result:?}"
     );
+}
+
+/// carve#8679: a missing slot is refused at its node, an empty `slots` at that field.
+#[test]
+fn c2_x_046_a_missing_slot_of_tabs_and_a_tab_names_the_node() {
+    let extension = |name: &str, slots: Option<Value>| {
+        let mut node = serde_json::json!({"type": "block_extension", "name": name, "version": "1",
+            "children": [], "fallback": [{"type": "paragraph", "children": [{"type": "text", "value": "x"}]}]});
+        if let Some(slots) = slots {
+            node["slots"] = slots;
+        }
+        node
+    };
+    let tab = |slots| extension("carve.tab", slots);
+    let title = serde_json::json!({"title": [{"type": "text", "value": "A"}]});
+    let empty = serde_json::json!({});
+    let tabs = |tab: Value| Some(serde_json::json!({"tabs": [tab]}));
+    for (slots, expected, reason) in [
+        (None, "/children/0", TreeErrorReason::InvalidExtension),
+        (
+            Some(empty),
+            "/children/0/slots",
+            TreeErrorReason::InvalidValue,
+        ),
+        (
+            tabs(tab(None)),
+            "/children/0/slots/tabs/0",
+            TreeErrorReason::InvalidExtension,
+        ),
+        (
+            tabs(tab(Some(title))),
+            "/children/0/slots/tabs/0",
+            TreeErrorReason::InvalidExtension,
+        ),
+    ] {
+        let tree = serde_json::json!({"type": "document", "astVersion": "3.0", "extensions": [
+            {"name": "carve.tab", "version": "1", "required": false, "slots": ["title", "body"]},
+            {"name": "carve.tabs", "version": "1", "required": false, "slots": ["tabs"]},
+        ], "children": [extension("carve.tabs", slots)]});
+        let result = read_tree_value(tree);
+        assert!(
+            matches!(&result, Err(TreeError { path, reason: code, .. })
+                if path == expected && *code == reason),
+            "{expected}: {result:?}"
+        );
+    }
 }
