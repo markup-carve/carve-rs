@@ -1,5 +1,5 @@
 //! Losses around a line comment, a line feed and a line block, each at the node that does not read back (C2-W-124).
-use carve::api::{Carve, Error, TreeReadOptions, WriteOptions, decode_tree};
+use carve::api::{Carve, Error, ParseOptions, TreeReadOptions, WriteOptions, decode_tree};
 
 const FIELD: &str = "field-unspellable";
 const NODE: &str = "structure-unspellable";
@@ -18,7 +18,7 @@ fn check(
     let found: Vec<_> = written
         .diagnostics
         .iter()
-        .map(|loss| (loss.code.clone(), loss.path.clone().unwrap_or_default()))
+        .map(|loss| (loss.code.to_string(), loss.path.clone().unwrap_or_default()))
         .collect();
     let wanted: Vec<_> = losses
         .iter()
@@ -113,7 +113,7 @@ fn a_line_comment_first_in_a_pair_or_a_bracket_keeps_its_space() -> Result<(), E
         "a^[ %% hi\nz]\n",
         ":wiki[ %% hi\nz]\n",
     ] {
-        let tree = carve.parse(source)?;
+        let tree = carve.parse(source, &ParseOptions::default())?;
         let written = carve.write_with_diagnostics(&tree, &WriteOptions::default())?;
         assert_eq!(written.source, source);
         assert!(written.diagnostics.is_empty(), "{source}");
