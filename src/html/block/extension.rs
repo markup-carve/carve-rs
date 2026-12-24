@@ -1,5 +1,6 @@
 //! Rendering a block extension and its unwrapped core fallback.
 use super::{Node, Renderer, addr, ast};
+use crate::html::wraps_fallback;
 
 impl<'r, 'a> Renderer<'r, 'a> {
     pub(super) fn extension_block(
@@ -17,9 +18,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                     .push((addr(n), e.name.to_string()));
             }
         }
-        // C2-X-035: an empty `lang` counts.
-        let wrapped =
-            e.attrs.is_some_and(|attrs| !attrs.is_empty()) || e.lang.is_some() || e.dir.is_some();
+        let wrapped = wraps_fallback(n);
         if wrapped {
             let el = self.el(e.attrs, e.lang, n);
             self.line(depth, &format!("<div{}>", el.write(self.filter())));

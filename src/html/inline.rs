@@ -602,10 +602,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                         .push((crate::resolve::order::addr(n), e.name.to_string()));
                 }
             }
-            // C2-X-035: an empty `lang` counts.
-            let wrapped = e.attrs.is_some_and(|attrs| !attrs.is_empty())
-                || e.lang.is_some()
-                || e.dir.is_some();
+            let wrapped = super::wraps_fallback(n);
             if wrapped {
                 let el = El::new(e.attrs, e.lang).with_dir(e.dir);
                 let _ = write!(out, "<span{}>", el.write(self.filter()));

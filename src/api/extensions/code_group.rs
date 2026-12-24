@@ -110,6 +110,12 @@ fn code_of(node: &Node) -> Option<Cow<'_, owned::CodeBlock>> {
             if let Some(attrs) = &extension.attrs {
                 code.attrs = Some(attrs.clone());
             }
+            if extension.lang.is_some() {
+                code.lang.clone_from(&extension.lang);
+            }
+            if extension.dir.is_some() {
+                code.dir.clone_from(&extension.dir);
+            }
             Some(Cow::Owned(code))
         }
         _ => None,
@@ -242,7 +248,7 @@ impl Look {
             ));
         };
         let panels = panels(extension, cx);
-        let group = cx.next_id(&self.prefix);
+        let group = cx.next_group_id(&self.prefix);
         let mut children = Vec::new();
         for (index, panel) in panels.iter().enumerate() {
             let id = format!("{group}-tab-{}", index + 1);
@@ -284,7 +290,7 @@ impl Look {
             ));
         };
         let panels = panels(extension, cx);
-        let group = cx.next_id(&self.prefix);
+        let group = cx.next_group_id(&self.prefix);
         let mut children = Vec::new();
         for (index, panel) in panels.iter().enumerate() {
             let tab = format!("{group}-tab-{}", index + 1);

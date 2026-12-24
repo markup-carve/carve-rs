@@ -2,7 +2,7 @@
 
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
 use crate::api::extension::ArenaRenderer;
-use crate::api::extension::places::{InPlace, PlaceRenderer, Places, fallback, slot};
+use crate::api::extension::places::{InPlace, PlaceRenderer, Places, fallback, slot, wrapped};
 use crate::api::{
     Attribute, AttributeValue, Channel, Element, Error, Extension, Output, RenderContext,
 };
@@ -475,20 +475,9 @@ impl PlaceRenderer for Swatch {
             .and_then(Value::as_str)
             .unwrap_or("");
         if safe_color(value).is_none() {
+            // Resolution visits the slot of a claimed node and not its fallback (C2-X-032).
             let content = slot(node, "value").unwrap_or_else(|| fallback(node));
-            let fallback = places.inlines(content);
-            // The core wraps by the authored fields too, before it drops a reserved name.
-            let bare = extension.attrs.as_ref().is_none_or(|a| a.is_empty())
-                && extension.lang.is_none()
-                && extension.dir.is_none();
-            if bare {
-                return Ok(fallback);
-            }
-            let attributes = RenderContext::fallback_attributes(extension);
-            return Ok(Element::new("span")
-                .with_attributes(attributes)
-                .with_child(fallback)
-                .into());
+            return Ok(wrapped(node, content, origin, places, cx));
         }
         let node = shell;
         let contrast = node

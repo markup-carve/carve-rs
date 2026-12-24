@@ -81,7 +81,7 @@ impl RenderContext<'_> {
         let source_line = (self.block && self.host.opts.source_lines)
             .then(|| node.pos().map(|pos| pos.start_line))
             .flatten();
-        // C2-H-013: emit the language part before filtering authored keys.
+        // C2-H-013: emit the language and direction before filtering authored keys.
         let lang = match node {
             Node::InlineExtension(ext) => ext.lang.as_deref(),
             Node::BlockExtension(ext) => ext.lang.as_deref(),
@@ -89,7 +89,7 @@ impl RenderContext<'_> {
         };
         authored_pairs(
             node.attrs(),
-            (lang, None),
+            (lang, node.dir()),
             source_line.is_some(),
             &mut pairs,
         );
@@ -106,22 +106,11 @@ impl RenderContext<'_> {
         let lang = match node {
             Node::InlineExtension(ext) => ext.lang,
             Node::BlockExtension(ext) => ext.lang,
+            Node::ListItem(item) => item.lang,
             _ => None,
         };
         let attrs = node.attrs().map(crate::ast::Attrs::owned);
-        authored_pairs(attrs.as_ref(), (lang, None), false, &mut pairs);
-        pairs
-    }
-
-    /// C2-X-035: the attributes of the element around the fallback of an inline extension
-    /// that a renderer writes.
-    pub(crate) fn fallback_attributes(node: &crate::ast::owned::InlineExtension) -> Vec<Attribute> {
-        let mut pairs = Vec::new();
-        let language = (
-            node.lang.as_deref(),
-            node.dir.as_deref().map(|dir| dir.as_str()),
-        );
-        authored_pairs(node.attrs.as_deref(), language, false, &mut pairs);
+        authored_pairs(attrs.as_ref(), (lang, node.dir()), false, &mut pairs);
         pairs
     }
 
@@ -131,6 +120,11 @@ impl RenderContext<'_> {
     #[must_use]
     pub fn next_id(&self, prefix: &str) -> String {
         self.host.next_id(prefix)
+    }
+
+    /// The next group id of a standard scheme, which counts apart from every other prefix (C2-X-048).
+    pub(crate) fn next_group_id(&self, prefix: &str) -> String {
+        self.host.next_group_id(prefix)
     }
 
     /// The `labels` render option (C2-H-125).

@@ -3,7 +3,7 @@
 #![allow(clippy::indexing_slicing)]
 use crate::api::extension::EngineTransform;
 use crate::api::extension::engine_transform;
-use crate::api::extension::places::{InPlace, PlaceRenderer, Places, fallback};
+use crate::api::extension::places::{InPlace, PlaceRenderer, Places, node_fallback};
 use crate::option_names::option_names;
 
 use super::apparatus::{self as app, Body};
@@ -15,6 +15,7 @@ use crate::ast::{self, owned::Node};
 use crate::html::NodeOrigin;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 const CITE: &str = "carve.cite";
 const REFERENCES: &str = "carve.references";
@@ -71,7 +72,8 @@ impl From<Value> for CslItem {
 }
 
 struct Entry {
-    blocks: Vec<Value>,
+    /// Terms that share a description share its blocks.
+    blocks: Rc<Vec<Value>>,
     author: Option<String>,
     year: Option<String>,
 }
@@ -132,12 +134,13 @@ fn list_entries(list: &Value, entries: &mut HashMap<String, Entry>, keys: &mut V
             }
             "definition_description" => {
                 open = true;
+                let blocks = Rc::new(app::children(item).to_vec());
                 for key in &terms {
                     if !key.is_empty() {
                         entries.insert(
                             key.clone(),
                             Entry {
-                                blocks: app::children(item).to_vec(),
+                                blocks: Rc::clone(&blocks),
                                 author: facts.0.clone(),
                                 year: facts.1.clone(),
                             },
@@ -216,7 +219,7 @@ fn csl_entry(csl: &Value) -> Entry {
         .and_then(Value::as_str)
         .map(str::to_string);
     Entry {
-        blocks,
+        blocks: Rc::new(blocks),
         author,
         year: (!year.is_empty()).then_some(year),
     }
@@ -373,8 +376,11 @@ fn backlinks(ids: &[String]) -> Vec<Value> {
         .collect()
 }
 
-fn list_item(entry: &Entry, id: &str, uses: &[String]) -> Value {
+fn list_item(entry: &Entry, id: &str, uses: &[String], repeated: bool) -> Value {
     let mut blocks = app::core_nodes(&entry.blocks);
+    if repeated {
+        blocks = app::without_ids(blocks);
+    }
     let mut links = backlinks(uses);
     if blocks.len() == 1 && app::ty(&blocks[0]) == "paragraph" {
         if let Some(children) = blocks[0].get_mut("children").and_then(Value::as_array_mut) {
@@ -397,13 +403,17 @@ fn reference_list(uses: &Uses<'_>, mut keys: Vec<String>, source_order: bool) ->
                 .cmp(uses.entries[b].author.as_deref().unwrap_or(b))
         });
     }
+    // Each term of a shared description writes it, and its ids stay on the first one.
+    let mut written = HashSet::new();
     let items: Vec<Value> = keys
         .iter()
         .map(|key| {
+            let entry = &uses.entries[key];
             list_item(
-                &uses.entries[key],
+                entry,
                 &uses.ref_ids[key],
                 uses.use_ids.get(key).map_or(&[], Vec::as_slice),
+                !written.insert(Rc::as_ptr(&entry.blocks)),
             )
         })
         .collect();
@@ -598,12 +608,13 @@ impl PlaceRenderer for Cite {
             .and_then(|props| props.get("refs"))
             .and_then(Value::as_array)
         else {
-            return Ok(places.inlines(fallback(node)));
+            return Ok(node_fallback(node, origin, places, cx));
         };
         let attrs = extension.attrs.as_deref();
         let parts = self.parts(refs, attrs);
         let integral = attrs.and_then(|attrs| attrs.get("mode")) == Some("author-in-text");
-        if !integral && !Self::has_own_attrs(attrs) {
+        let own = Self::has_own_attrs(attrs) || extension.lang.is_some() || extension.dir.is_some();
+        if !integral && !own {
             return Ok(Output::fragment(parts));
         }
         let mut attributes = app::output_attrs(&shell, cx, &["citation"], OWN);

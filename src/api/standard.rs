@@ -10,7 +10,7 @@ use crate::view::V;
 use crate::write::{ClaimLines, Definition, SourceScope, Spelled};
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// The standard extensions a host enables, and whether their standard
 /// renderers are registered.
@@ -217,7 +217,7 @@ pub(crate) fn inline_node(
         "source".into(),
         json!({"form": "inline", "name": source, "body": body}),
     );
-    for key in ["pos", "lang"] {
+    for key in ["pos", "lang", "dir"] {
         if let Some(value) = node.get(key) {
             out.insert(key.into(), value.clone());
         }
@@ -280,9 +280,18 @@ impl Claim<'_> {
                 .as_array()
                 .is_some_and(|t| !plain_text(t).trim().is_empty())
         };
+        // A claimed inline keeps what its author wrote, where its fallback may be empty. An index
+        // term shows no text (C2-H-143).
+        let written = |node: &Value| {
+            at(node, "/source/form") == "inline"
+                && at(node, "/source/name") != "index"
+                && at(node, "/source/body")
+                    .as_str()
+                    .is_some_and(|body| !body.trim().is_empty())
+        };
         self.name(node).as_deref() == Some("tab")
             && node.get("title").is_some_and(|title| {
-                has_text(title) || {
+                has_text(title) || title.as_array().is_some_and(|t| t.iter().any(written)) || {
                     // The text of a node that is already claimed stands in its fallback.
                     let mut title = title.clone();
                     super::extensions::unclaim(&mut title);
@@ -434,6 +443,7 @@ pub(crate) fn inline_body(
     let mut bare = node.clone();
     bare.remove("attrs");
     bare.remove("lang");
+    bare.remove("dir");
     let paragraph = json!({"type": "paragraph", "children": [Value::Object(bare)]});
     let text = write_claimed(paragraph, scope)?.text;
     text.trim_end_matches('\n')
@@ -483,7 +493,7 @@ fn tab_node(node: &Value, source: Value) -> Value {
 
 /// The position and the attributes left after the source name (C2-X-009).
 fn finish(out: &mut Map<String, Value>, node: &Value) {
-    for key in ["pos", "lang"] {
+    for key in ["pos", "lang", "dir"] {
         if let Some(value) = node.get(key) {
             out.insert(key.into(), value.clone());
         }
@@ -670,7 +680,30 @@ pub(crate) fn opener_name(source: &str, at: usize) -> Option<String> {
 #[derive(Debug, Default)]
 pub(crate) struct UsedIds {
     ids: HashSet<String>,
+    /// Every request, of a host and of a standard scheme.
     count: usize,
+    groups: HashMap<String, Groups>,
+}
+
+/// The numbers of one standard scheme, which counts its groups from 1 (C2-X-048).
+#[derive(Debug, Default)]
+struct Groups {
+    last: usize,
+    taken: HashSet<usize>,
+}
+
+impl Groups {
+    /// The scheme `prefix`, with the numbers whose ids stand in `ids`.
+    fn of(prefix: &str, ids: &HashSet<String>) -> Self {
+        let number = |id: &String| {
+            let rest = id.strip_prefix(prefix)?.strip_prefix('-')?;
+            rest.split('-').next()?.parse().ok()
+        };
+        Self {
+            last: 0,
+            taken: ids.iter().filter_map(number).collect(),
+        }
+    }
 }
 
 impl UsedIds {
@@ -718,10 +751,29 @@ impl UsedIds {
         }
     }
 
-    pub(crate) fn next_tabs(&mut self, count: usize, aria: bool) -> String {
+    /// The next id of the standard scheme `prefix`, whose groups have their own count.
+    pub(crate) fn next_group(&mut self, prefix: &str) -> String {
+        self.count += 1;
+        let ids = &self.ids;
+        let groups = self
+            .groups
+            .entry(prefix.to_string())
+            .or_insert_with(|| Groups::of(prefix, ids));
         loop {
-            self.count += 1;
-            let group = format!("tabs-{}", self.count);
+            groups.last += 1;
+            let id = format!("{prefix}-{}", groups.last);
+            if !groups.taken.contains(&groups.last) && self.ids.insert(id.clone()) {
+                return id;
+            }
+        }
+    }
+
+    pub(crate) fn next_tabs(&mut self, count: usize, aria: bool) -> String {
+        self.count += 1;
+        let groups = self.groups.entry("tabs".to_string()).or_default();
+        loop {
+            groups.last += 1;
+            let group = format!("tabs-{}", groups.last);
             let controls = (0..count).map(|i| format!("{group}-{i}"));
             let panels = (0..count).map(|i| format!("{group}-{i}-panel"));
             if controls.clone().all(|id| !self.ids.contains(&id))
