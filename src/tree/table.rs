@@ -415,7 +415,8 @@ impl<'a> Builder<'_, 'a> {
             if nodes.is_empty() {
                 continue;
             }
-            if !out.is_empty() {
+            // No space stands behind a fragment that ends in a hard break.
+            if !matches!(out.last(), None | Some(Node::HardBreak(_))) {
                 append_text(&mut out, self.arena, " ");
             }
             for node in nodes {

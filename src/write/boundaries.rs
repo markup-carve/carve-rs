@@ -282,7 +282,8 @@ impl Boundaries {
         } else {
             self.inline(n)?
         };
-        if folded && edge.has_lf {
+        // C2-L-035: a hard break ends its row of a cell.
+        if folded && edge.has_lf && node::kind(n) != NodeKind::HardBreak {
             edge.has_lf = false;
             edge.transition = if edge.folds_to_blank {
                 Transition::Preserve

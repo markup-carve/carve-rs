@@ -31,7 +31,7 @@ fn the_three_fixture_shapes_join() {
         ),
         ("<table><tr><td><b>a\nb</b></td></tr></table>", "a b"),
         (
-            "<table><tr><td>a<br title=\"x\">b<em>c<br class=\"z\">d</em></td></tr></table>",
+            "<table><tr><td>a<br>b<em>c\nd</em></td></tr></table>",
             "c d",
         ),
         ("<table><tr><td><del>\nx</del></td></tr></table>", " x"),

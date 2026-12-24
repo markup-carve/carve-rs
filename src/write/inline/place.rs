@@ -6,6 +6,7 @@ use super::{Arr, N, NodeKind, V, Writer, ch, children, id, kind, s, text};
 use crate::chars::{is_flank_space, is_word};
 use crate::hash::{AddrMap, AddrSet};
 use crate::inline::line_comment_openers;
+use crate::write::cell_rows::CellRows;
 use crate::write::grammar::{self, LINE_COMMENT};
 use crate::write::hidden_losses::is_written_slot;
 use crate::write::node::for_each_slot;
@@ -29,8 +30,10 @@ pub struct Sources {
     pub(super) last_space: Option<usize>,
     /// C2-W-016, C2-W-022: the no-break spaces and the CRs that ended a line, where neither has a spelling.
     pub(in crate::write) line_ends: AddrSet<usize>,
-    /// The cells of pipe tables written on one line, where a break is a space.
-    pub joined_cells: AddrSet<usize>,
+    /// The rows of each cell of a pipe table whose content is not one line of its own.
+    pub cell_rows: AddrMap<usize, CellRows>,
+    /// C2-W-117: the hard breaks inside a form of a cell that no row crosses, where they have no spelling.
+    pub held_breaks: AddrSet<usize>,
     /// Where the next inline list starts.
     pub(super) list_start: Place,
     /// Where the last inline list ended.

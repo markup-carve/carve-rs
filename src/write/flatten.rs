@@ -17,6 +17,12 @@ use crate::view::{Arr, V};
 use crate::write::node::kind;
 use serde_json::{Map, Value, json};
 
+mod cell_marks;
+use cell_marks::has_split_mark;
+pub(super) use cell_marks::holds_break;
+mod spelled;
+use spelled::{spelled, with_children};
+
 /// A node of the paragraph that stands in a slot.
 enum Out<'t> {
     /// Text of the pass's own, whose loss is that of the block around it.
@@ -28,11 +34,19 @@ enum Out<'t> {
     Raw(N<'t>),
     /// An inline node of the tree with its content as a parse gives it.
     Parent(N<'t>, Vec<Out<'t>>),
+    /// One side of a mark around a hard break of a cell. An id names one element, so only the first part keeps it.
+    Part {
+        node: N<'t>,
+        content: Vec<Out<'t>>,
+        first: bool,
+    },
 }
 
 struct Slot<'t> {
     node: N<'t>,
     content: Vec<Out<'t>>,
+    /// The block of the slot stays, and only marks in it are split.
+    split: bool,
 }
 
 /// The node of the tree a node of the copy stands for; `same` where it is that node rather than one made for it.
@@ -40,6 +54,18 @@ struct Slot<'t> {
 struct Origin<'t> {
     node: Option<N<'t>>,
     same: bool,
+    /// The node of the copy is one side of `node`, a mark around a hard break.
+    part: bool,
+}
+
+impl<'t> Origin<'t> {
+    const fn of(node: Option<N<'t>>, same: bool) -> Self {
+        Self {
+            node,
+            same,
+            part: false,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -122,7 +148,7 @@ fn is_blank_out(node: &Out<'_>) -> bool {
         Out::Text(value) => is_blank_text(value),
         Out::Break => true,
         Out::Kept(node) | Out::Parent(node, _) => is_blank(*node),
-        Out::Raw(_) => false,
+        Out::Raw(_) | Out::Part { .. } => false,
     }
 }
 
@@ -152,9 +178,14 @@ fn is_spelled(slot: V<'_>) -> bool {
     }
 }
 
-/// Whether `node`, read off in a walk of the whole tree, is a slot with blocks that source cannot hold.
+/// Whether the pass changes the content of `slot`.
+fn is_rewritten(slot: V<'_>) -> bool {
+    !is_spelled(slot) || has_split_mark(slot)
+}
+
+/// Whether `node`, read off in a walk of the whole tree, is a slot with content that source cannot hold.
 pub(super) fn is_block_slot(node: V<'_>, k: NodeKind) -> bool {
-    matches!(k, NodeKind::TableCell | NodeKind::Caption) && !is_spelled(node)
+    matches!(k, NodeKind::TableCell | NodeKind::Caption) && is_rewritten(node)
 }
 
 /// Every caption and cell below `doc` that holds content of the document itself.
@@ -165,7 +196,7 @@ fn slots(doc: N<'_>) -> Vec<N<'_>> {
         let mut push = |child| match kind(child) {
             // A slot that source can hold has one leaf of inline content, so nothing below it is a slot.
             NodeKind::Caption | NodeKind::TableCell => {
-                if !is_spelled(child) {
+                if is_rewritten(child) {
                     found.push(child);
                 }
             }
@@ -400,6 +431,22 @@ impl<'t> Flat<'t> {
     }
 
     fn add(&mut self, slot: N<'t>) {
+        let split = is_spelled(slot);
+        let content = if split {
+            self.split_cell(slot)
+        } else {
+            self.block_content(slot)
+        };
+        self.index.insert(id(slot), self.slots.len());
+        self.slots.push(Slot {
+            node: slot,
+            content,
+            split,
+        });
+    }
+
+    /// The text of the blocks of `slot` as the content of one paragraph.
+    fn block_content(&mut self, slot: N<'t>) -> Vec<Out<'t>> {
         // Flattening replaces block content with one text run. Keep losses of
         // original text fields that cannot survive that replacement.
         if !is_table_cell(slot) {
@@ -427,11 +474,7 @@ impl<'t> Flat<'t> {
             self.lose_blanks(&content);
             content.clear();
         }
-        self.index.insert(id(slot), self.slots.len());
-        self.slots.push(Slot {
-            node: slot,
-            content,
-        });
+        content
     }
 
     /// Reports the nodes of a caption that is left out because all of it is blank.
@@ -455,6 +498,10 @@ impl<'t> Flat<'t> {
     /// The copy of `value` with the text of the slots in their place.
     fn copy(&self, value: V<'t>) -> Value {
         if let Some(slot) = self.slot(value) {
+            if let Some(block) = children(value).single().filter(|_| slot.split) {
+                let block = with_children(block, spelled(&slot.content));
+                return with_children(value, json!([block]));
+            }
             let paragraph = if is_table_cell(value) {
                 "cell_paragraph"
             } else {
@@ -486,13 +533,7 @@ impl<'t> Flat<'t> {
         let mut pending = vec![(copy, doc)];
         while let Some((copy, node)) = pending.pop() {
             let same = Some(node);
-            f(
-                copy,
-                Origin {
-                    node: same,
-                    same: true,
-                },
-            );
+            f(copy, Origin::of(same, true));
             if let Some(slot) = self.slot(node) {
                 slot.each_origin(copy, f, &mut pending);
                 continue;
@@ -543,16 +584,31 @@ impl<'t> Flat<'t> {
             }
         });
         let at = |path: &str| nodes.get(&id(facts::node_at(doc, path)?)).copied();
-        let wanted: AddrSet<usize> = layout.iter().filter_map(|e| at(&e.path)).map(id).collect();
+        let wraps = layout.iter().filter_map(|e| e.facts.wraps.as_ref());
+        let paths = layout
+            .iter()
+            .map(|e| &e.path)
+            .chain(wraps.flatten().map(|wrap| &wrap.path));
+        let wanted: AddrSet<usize> = paths.filter_map(|path| at(path)).map(id).collect();
         let places = super::node::places(copy, &wanted);
         layout
             .iter()
             .filter_map(|entry| {
                 let (path, _) = places.get(&id(at(&entry.path)?))?;
-                Some(facts::Entry {
+                let mut entry = facts::Entry {
                     path: path.clone(),
                     ..entry.clone()
-                })
+                };
+                if let Some(wraps) = &mut entry.facts.wraps {
+                    wraps.retain_mut(|wrap| {
+                        let place = at(&wrap.path).and_then(|node| places.get(&id(node)));
+                        if let Some((path, _)) = place {
+                            wrap.path.clone_from(path);
+                        }
+                        place.is_some()
+                    });
+                }
+                Some(entry)
             })
             .collect()
     }
@@ -562,8 +618,15 @@ impl<'t> Flat<'t> {
         let mut origins: AddrMap<usize, Option<Origin<'t>>> = AddrMap::default();
         let reported = w.sp.losses.iter().filter_map(|loss| loss.node);
         let images = w.unknown_alts.iter().chain(&w.unknown_srcs).copied();
-        let joined = w.sources.joined_cells.iter().copied();
-        origins.extend(reported.chain(images).chain(joined).map(|n| (n, None)));
+        let cells = w.sources.cell_rows.keys().copied();
+        let starts = w.wrap_starts.iter().flatten().copied();
+        let points = w
+            .wrap_points
+            .iter()
+            .flat_map(|points| points.keys().copied());
+        let held = w.sources.held_breaks.iter().copied();
+        let rows = cells.chain(held).chain(starts).chain(points);
+        origins.extend(reported.chain(images).chain(rows).map(|n| (n, None)));
         if let Some(edges) = &w.boundaries {
             origins.extend(edges.keys().map(|n| (n, None)));
         }
@@ -582,18 +645,40 @@ impl<'t> Flat<'t> {
         w.sp.lost = (w.sp.lost.iter())
             .filter_map(|&n| moved(n).filter(|origin| origin.same)?.node.map(id))
             .collect();
+        let mut of_parts = Vec::new();
         w.sp.losses.retain_mut(|loss| {
             // A loss of the copy with no node in it stays at the document.
             let Some(origin) = loss.node.and_then(moved) else {
                 return true;
             };
+            if let Some(mark) = origin.node.filter(|_| origin.part) {
+                of_parts.push((mark, loss.step.take()));
+                return false;
+            }
             loss.node = origin.node.map(id);
             loss.node.is_some()
         });
+        // A mark is lost once for all its parts.
+        for (mark, step) in of_parts {
+            let field = step.as_deref().and_then(|step| step.strip_prefix('/'));
+            lose(w, mark, field);
+        }
         w.unknown_alts = w.unknown_alts.iter().copied().filter_map(to).collect();
         w.unknown_srcs = w.unknown_srcs.iter().copied().filter_map(to).collect();
-        let joined = w.sources.joined_cells.iter().copied();
-        w.sources.joined_cells = joined.filter_map(to).collect();
+        let cells = std::mem::take(&mut w.sources.cell_rows);
+        w.sources.cell_rows = (cells.into_iter())
+            .filter_map(|(cell, rows)| Some((to(cell)?, rows)))
+            .collect();
+        let held = std::mem::take(&mut w.sources.held_breaks);
+        w.sources.held_breaks = held.into_iter().filter_map(to).collect();
+        if let Some(starts) = &mut w.wrap_starts {
+            *starts = starts.iter().copied().filter_map(to).collect();
+        }
+        if let Some(points) = &mut w.wrap_points {
+            *points = (points.drain())
+                .filter_map(|(text, points)| Some((to(text)?, points)))
+                .collect();
+        }
         for &(node, field) in &self.lost {
             lose(w, node, field);
         }
@@ -612,12 +697,13 @@ impl<'t> Slot<'t> {
             return;
         };
         // The paragraph of a caption stands for its first block.
-        let node = if is_table_cell(self.node) {
+        let node = if is_table_cell(self.node) && !self.split {
             Some(self.node)
         } else {
             children(self.node).first()
         };
-        f(paragraph, Origin { node, same: false });
+        let same = self.split;
+        f(paragraph, Origin::of(node, same));
         let mut lists = vec![(children(paragraph), &self.content)];
         while let Some((copies, content)) = lists.pop() {
             for (copy, out) in copies.iter().zip(content) {
@@ -626,42 +712,24 @@ impl<'t> Slot<'t> {
                         pending.push((copy, *node));
                         continue;
                     }
-                    Out::Parent(node, inner) => {
+                    Out::Parent(node, inner)
+                    | Out::Part {
+                        node,
+                        content: inner,
+                        ..
+                    } => {
                         lists.push((children(copy), inner));
                         Some(*node)
                     }
                     Out::Raw(node) => Some(*node),
                     Out::Text(_) | Out::Break => None,
                 };
-                f(copy, Origin { node, same: false });
+                let origin = Origin::of(node, false);
+                let part = matches!(out, Out::Part { .. });
+                f(copy, Origin { part, ..origin });
             }
         }
     }
-}
-
-fn with_children(node: V<'_>, nodes: Value) -> Value {
-    let mut map = Map::new();
-    node.each(&mut |key, field| {
-        if key != "children" {
-            map.insert(key.to_string(), field.to_value());
-        }
-    });
-    map.insert("children".into(), nodes);
-    Value::Object(map)
-}
-
-fn spelled(content: &[Out<'_>]) -> Value {
-    let node = |out: &Out<'_>| match out {
-        Out::Text(value) => json!({ "type": "text", "value": value }),
-        Out::Break => json!({ "type": "soft_break" }),
-        Out::Kept(node) => node.to_value(),
-        Out::Raw(node) => {
-            let format = s(*node, "format").unwrap_or("");
-            json!({ "type": "raw_inline", "format": format, "value": one_line(text(*node)) })
-        }
-        Out::Parent(node, inner) => with_children(*node, spelled(inner)),
-    };
-    Value::Array(content.iter().map(node).collect())
 }
 
 /// The text of the blocks of every caption and cell of `doc` that source cannot hold, with the copy of the tree that

@@ -14,7 +14,11 @@ use serde_json::{Value, json};
 const HELD: &[(&str, &str)] = &[];
 
 /// `(entry id, checked field)` of the import examples held.
-const EXAMPLES_HELD: &[(&str, &str)] = &[];
+const EXAMPLES_HELD: &[(&str, &str)] = &[
+    // carve#8724: the pinned example reads a <br> of a cell as a space.
+    ("import-html-17", "carve"),
+    ("import-html-17", "children"),
+];
 
 /// The import entries that carry an expected `carve` source.
 const WITH_CARVE_CLAUSE: &[&str] = &[
