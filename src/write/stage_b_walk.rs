@@ -81,15 +81,26 @@ fn behind<'w, 't>(
         .filter(move |k| held.binary_search(k).is_err())
 }
 
-/// Whether each of `asked` is the next bare bracket behind one of `before`.
+/// Whether each of `asked` is the next bare bracket behind one of `before`. Each search goes back to the nearest bare
+/// bracket at most, so those of one round never read a bracket twice.
 fn follows<'t>(w: &Writer<'t>, before: &Brackets<'t>, asked: &Brackets<'t>) -> bool {
-    let next: HashSet<_> = before
-        .iter()
-        .filter_map(|&(node, at)| Some((id(node), behind(w, node, at, usize::MAX).next()?)))
-        .collect();
-    asked
-        .iter()
-        .all(|(node, at)| next.contains(&(id(*node), *at)))
+    let before: HashSet<_> = before.iter().map(|(node, at)| (id(*node), *at)).collect();
+    asked.iter().all(|&(node, at)| {
+        let held = w.escapes_of(node);
+        (0..at)
+            .rev()
+            .filter_map(|k| Some((k, bracket(node, k)?)))
+            .find_map(|(k, found)| {
+                if Some(found) != bracket(node, at) {
+                    Some(false)
+                } else if before.contains(&(id(node), k)) {
+                    Some(true)
+                } else {
+                    held.binary_search(&k).is_err().then_some(false)
+                }
+            })
+            .unwrap_or(false)
+    })
 }
 
 /// One phase per round of `starts`. A stream ends at the next start in its text, so no two share a bracket. The first

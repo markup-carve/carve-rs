@@ -142,3 +142,30 @@ fn a_walk_stops_at_the_end_of_its_nest() -> Result<(), Box<dyn std::error::Error
     assert!(source.contains(&"[".repeat(100)), "{source}");
     Ok(())
 }
+
+/// Past the depth cap a nest reads back where its bare `[` come down to the cap, so no jump goes past that place.
+#[test]
+fn a_walk_past_the_depth_cap_stops_where_the_nest_reads_back()
+-> Result<(), Box<dyn std::error::Error>> {
+    for (open, close, n) in [("[a", "]", 800), ("[*", "*]", 230), ("[*", "*]", 420)] {
+        let src = format!(
+            "<span class=\"a\">x</span> <span class=\"b\">{}v{}</span>",
+            open.repeat(n),
+            close.repeat(n)
+        );
+        let (source, _, parses) = import(&src, ImportFormat::Html)?;
+        assert!(parses < 160, "{parses} read-back parses for {open} at {n}");
+        assert_eq!(source.matches("\\[").count(), n - 200, "{open} at {n}");
+        assert_eq!(source.matches("\\]").count(), n - 199, "{open} at {n}");
+    }
+    Ok(())
+}
+
+/// A jump that does not hold leaves no count of its trials behind: the `>` stays bare, as the rounds write it.
+#[test]
+fn a_rejected_jump_changes_no_later_line() -> Result<(), Box<dyn std::error::Error>> {
+    let src = "<span class=\"a\">[[[x]]]]\n||\n> a</span>";
+    let (source, _, _) = import(src, ImportFormat::Html)?;
+    assert_eq!(source, "[\\[\\[\\[x\\]\\]\\]\\]\n\\||\n> a]{.a}\n");
+    Ok(())
+}

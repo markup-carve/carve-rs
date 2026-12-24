@@ -15,6 +15,7 @@ use super::super::{Round, SavedGroup, blocks, compare_group, reset_lines};
 use super::may_parse;
 use super::rescues::add_requested;
 use super::walk::{History, Stream};
+use crate::tables::INLINE_DEPTH;
 use crate::view::Arr;
 use crate::write::grammar::byte;
 
@@ -71,17 +72,19 @@ impl<'t> Runs<'t> {
         })
     }
 
-    /// The rounds before the first that has no bracket left.
+    /// The rounds before the first that has no bracket left, or that takes a predicted walk to the depth cap.
     fn longest(&self) -> usize {
         let period = self.phases.len();
-        self.phases
+        let ends = self.phases.iter().enumerate().map(|(phase, streams)| {
+            phase + period * streams.iter().map(|(_, run)| run.len()).max().unwrap_or(0)
+        });
+        let caps = self
+            .phases
             .iter()
-            .enumerate()
-            .map(|(phase, streams)| {
-                phase + period * streams.iter().map(|(_, run)| run.len()).max().unwrap_or(0)
-            })
-            .min()
-            .unwrap_or(0)
+            .flatten()
+            .filter(|_| self.predicted)
+            .filter_map(|stream| Some(period * rounds_to_cap(stream)?));
+        ends.chain(caps).min().unwrap_or(0)
     }
 
     /// The escapes round `k` asks for.
@@ -139,6 +142,18 @@ impl<'t> Runs<'t> {
         saved.restore(w, w.sp.losses.len(), group);
         exact
     }
+}
+
+/// C2-I-118: a nest of more `[` than the reader pushes may read back only where its bare ones come down to the cap.
+/// The brackets of `stream` a jump may take before that place, which is left to the rounds; `None` below it.
+fn rounds_to_cap((node, run): &Stream<'_>) -> Option<usize> {
+    /// Room for the brackets of the nodes around the nest, which take entries too.
+    const MARGIN: usize = 4;
+    let opens = run
+        .first()
+        .is_some_and(|&at| text(*node).as_bytes().get(at) == Some(&byte::LBRACKET));
+    (opens && run.len() + MARGIN >= INLINE_DEPTH)
+        .then(|| run.len().saturating_sub(INLINE_DEPTH + MARGIN))
 }
 
 fn placed_escapes(w: &Writer<'_>, group: Arr<'_>) -> usize {
@@ -240,6 +255,9 @@ impl<'t> Skip<'t> {
         // Rounds `..good` are placed and the parse with them asks for round `good`, as the rounds would.
         let mut good = 0;
         let mut step = 2;
+        // The comparison of a rejected trial counts attempts too, and the next rounds repair by them.
+        let state = |w: &Writer<'t>| runs.predicted.then(|| SavedGroup::new(w, group));
+        let mut kept = state(w);
         let longest = runs.longest();
         loop {
             let to = (good + step).min(longest);
@@ -259,10 +277,15 @@ impl<'t> Skip<'t> {
             }
             if runs.asks_round(w, group, &parsed, round, to) {
                 good = to;
+                kept = state(w);
                 step *= 2;
                 continue;
             }
-            runs.place(w, to, good);
+            if let Some(kept) = &kept {
+                kept.clone().restore(w, w.sp.losses.len(), group);
+            } else {
+                runs.place(w, to, good);
+            }
             step = (to - good) / 2;
         }
         if good == 0 {
@@ -288,19 +311,25 @@ fn settle<'t>(
     good: usize,
     to: usize,
 ) -> Ahead {
-    let Some(keep) = first_read_back(w, at, round, runs, good, to) else {
+    let Some(mut keep) = first_read_back(w, at, round, runs, good, to) else {
         return Ahead::Refused;
     };
-    if runs.predicted && keep > good + 1 {
+    // The search took whole periods; a round inside the last one may read back before it.
+    while runs.predicted && keep > good + 1 {
         runs.place(w, to, keep - 1);
         let Some(before) = trial(w, at, round) else {
             return Ahead::Refused;
         };
-        let asked = runs.asks_round(w, at.1, &before, round, keep - 1);
+        let equal = round.equal;
+        let asked = equal || runs.asks_round(w, at.1, &before, round, keep - 1);
         runs.place(w, keep - 1, to);
         if !asked {
             return Ahead::Stayed;
         }
+        if !equal {
+            break;
+        }
+        keep -= 1;
     }
     for count in [keep, to] {
         runs.place(w, to, count);
@@ -345,11 +374,15 @@ fn first_read_back<'t>(
     good: usize,
     to: usize,
 ) -> Option<usize> {
-    let (mut low, mut high, mut placed) = (good + 1, to, to);
+    // A walk by turns reads back only behind whole periods, so the search takes the counts that many rounds apart.
+    let period = runs.phases.len();
+    let least = to - (to - good - 1) / period * period;
+    let (mut low, mut high, mut placed) = (0, (to - least) / period, to);
     while low < high {
         let middle = low + (high - low) / 2;
-        runs.place(w, placed, middle);
-        placed = middle;
+        let count = least + middle * period;
+        runs.place(w, placed, count);
+        placed = count;
         trial(w, at, round)?;
         if round.equal {
             high = middle;
@@ -358,5 +391,5 @@ fn first_read_back<'t>(
         }
     }
     runs.place(w, placed, to);
-    Some(high)
+    Some(least + high * period)
 }
