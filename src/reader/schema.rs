@@ -282,7 +282,10 @@ fn check_conditionals(
         if check(value, condition, root, path, regexes).is_ok() {
             if let Some(consequence) = rule.get("then") {
                 check(value, consequence, root, path, regexes)
-                    .map_err(|failure| missing_slot(value, path, failure))?;
+                    .map_err(|failure| {
+                        let empty = value["slots"].as_object().is_some_and(serde_json::Map::is_empty);
+                        missing_slot(failure, path, empty)
+                    })?;
             }
         } else if let Some(otherwise) = rule.get("else") {
             check(value, otherwise, root, path, regexes)?;
@@ -293,7 +296,7 @@ fn check_conditionals(
 
 /// C2-X-038, C2-X-046: a missing required slot is refused at its extension
 /// node, and an empty `slots` at that field (C2-A-058).
-fn missing_slot(node: &Value, path: &str, failure: Failure) -> Failure {
+fn missing_slot(failure: Failure, path: &str, empty_slots: bool) -> Failure {
     let place = failure.0.strip_prefix(path).unwrap_or("");
     let slot = place.strip_prefix("/slots").and_then(|rest| {
         rest.strip_prefix('/')
@@ -302,7 +305,7 @@ fn missing_slot(node: &Value, path: &str, failure: Failure) -> Failure {
     if failure.1 != MISSING_FIELD || slot.is_none_or(|slot| slot.contains('/')) {
         return failure;
     }
-    if node["slots"].as_object().is_some_and(serde_json::Map::is_empty) {
+    if empty_slots {
         return fail(&format!("{path}/slots"), FIELD_COUNT);
     }
     fail(path, MISSING_SLOT)
