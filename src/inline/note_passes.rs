@@ -1,419 +1,191 @@
-//! C2-I-089 with C2-I-118: what the note passes of `scan.rs` carry from one
-//! pass to the next, and the own readings of swallowed notes past the cap.
-use super::scan::MAX_PASSES;
-use crate::hash::{AddrMap, AddrSet};
-use std::collections::VecDeque;
+//! C2-I-089: what the passes of `scan.rs` settle of the notes. Inside a note that closes a caret
+//! pair is an ordinary bracket. The notes that close while every caret pair opens are tried first;
+//! one that closed only because a caret pair in it opened, or never, is text.
+use super::note_record::{BracketReading, NoteRecord};
+use crate::hash::AddrMap;
 
-/// How the passes settle the notes of one content.
-#[derive(Clone, Copy)]
-struct Mode {
-    /// Every note is a candidate until a pass leaves it open.
-    group: bool,
-    /// The outermost open note is retried first. That may take a pass per note and one for the
-    /// images, so more notes than fit the pass bound are retried together.
-    ordered: bool,
-    capped_image: bool,
+/// The bytes the notes of one content may be read on their own: this many, and this many times its
+/// length.
+const FREE_OWN: usize = 1 << 16;
+const READS_OWN: usize = 8;
+
+/// What is left of them.
+#[derive(Clone, Copy, Default)]
+pub(super) struct OwnReads {
+    left: usize,
+    half: usize,
 }
 
-impl Mode {
-    fn of(pass: &PassNotes, has_percents: bool) -> Self {
-        let closed = !pass.caret_closed.is_empty() || !pass.closed.is_empty();
-        let group = if pass.capped_image {
-            closed
-        } else {
-            !pass.read.is_empty() && has_percents
-        };
-        let open = pass.caret_unclosed.len() + pass.unclosed.len();
-        Self {
-            group,
-            ordered: group || pass.capped_image && open == MAX_PASSES / 2,
-            capped_image: pass.capped_image,
-        }
+impl OwnReads {
+    pub(super) const fn new(length: usize) -> Self {
+        let left = FREE_OWN + READS_OWN * length;
+        Self { left, half: left / 2 }
+    }
+
+    pub(super) const fn spend(&mut self, bytes: usize) {
+        self.left = self.left.saturating_sub(bytes);
+    }
+
+    pub(super) const fn is_spent(self) -> bool {
+        self.left == 0
+    }
+
+    pub(super) const fn is_half_spent(self) -> bool {
+        self.left <= self.half
     }
 }
 
-/// C2-I-089: the notes the passes settled.
-#[derive(Default, Clone)]
+struct TextNote {
+    start: usize,
+    /// The end of the span in which its caret pairs are ordinary; `None` where it never closed.
+    end: Option<usize>,
+    /// The furthest end of the spans up to this one.
+    reach: usize,
+}
+
+/// Notes that are text, in source order.
+#[derive(Default)]
+struct TextNotes(Vec<TextNote>);
+
+impl TextNotes {
+    fn push(&mut self, start: usize, end: Option<usize>) {
+        let reach = self.0.last().map_or(0, |note| note.reach).max(end.unwrap_or(0));
+        self.0.push(TextNote { start, end, reach });
+    }
+
+    fn get(&self, start: usize) -> Option<&TextNote> {
+        let number = self.0.binary_search_by_key(&start, |note| note.start).ok()?;
+        self.0.get(number)
+    }
+
+    /// Whether `at` stands inside a span.
+    fn covers(&self, at: usize) -> bool {
+        let behind = self.0.partition_point(|note| note.start < at);
+        let last = behind.checked_sub(1).and_then(|number| self.0.get(number));
+        last.is_some_and(|note| note.reach > at)
+    }
+}
+
+/// How a pass reads the `^[` of a settled note.
+pub(super) enum TextForm {
+    /// It never closed: it keeps the depth entry it took when it was pushed (C2-I-118).
+    Unclosed,
+    Closed,
+}
+
+/// The notes the passes over one content settled.
+#[derive(Default)]
 pub(super) struct Notes {
-    /// `None` until a pass reads a caret pair inside an open note.
-    mode: Option<Mode>,
-    /// Starts of notes that closed with a caret pair inside, and their end.
-    pub(super) demote: AddrMap<usize, usize>,
-    /// Failed notes being retried, rather than notes that closed in the
-    /// opener-first pass and therefore may need the tie-break.
-    pub(super) retry: AddrSet<usize>,
-    /// A failed retry must not be attempted again on a later pass.
-    pub(super) settled: AddrSet<usize>,
-    /// Starts of `^[` that close only when a caret pair inside opens: text,
-    /// and caret pairs before the end open nothing.
-    pub(super) tie: AddrMap<usize, usize>,
-    /// Notes that closed with no caret pair inside, and their end. Swallowed
-    /// by a demoting note, each is read on its own (`OwnReads`).
-    pub(super) closed: AddrMap<usize, usize>,
-    /// A pass has read a caret pair inside a note.
-    pub(super) narrowed: bool,
-    /// Notes released from a capped-image retry batch may be retried once
-    /// they become visible under their own reading.
-    released: Vec<(usize, usize)>,
-    /// Ordered capped-image reads keep each note's last known closing span.
-    ordered_started: bool,
-    pub(super) candidates: AddrMap<usize, Option<usize>>,
+    /// The notes that may close, with their end once they have; `None` in the first pass, in which
+    /// every caret pair opens.
+    candidates: Option<AddrMap<usize, Option<usize>>>,
+    /// Those of the passes before, and those of the current one.
+    texts: TextNotes,
+    added: TextNotes,
+    pub(super) record: NoteRecord,
+    pub(super) own: OwnReads,
+    /// Whether the last pass is only read once more, so that nothing is left to settle.
+    replays: bool,
 }
 
 /// What one pass read of the notes.
 #[derive(Default)]
 pub(super) struct PassNotes {
-    /// An image opener refused at the depth cap can change which note closes
-    /// when its later line comment is read.
-    pub(super) capped_image: bool,
-    /// `(start, end)` of notes that closed with a caret pair inside that opened.
-    pub(super) caret_closed: Vec<(usize, usize)>,
-    /// A note left open while a caret pair inside it opened. Retry it with
-    /// those pairs ordinary before deciding it is text.
-    pub(super) caret_unclosed: Vec<(usize, usize)>,
-    /// A note left open with no caret pair inside that opened.
-    pub(super) unclosed: Vec<(usize, usize)>,
-    /// Starts of demoting notes that did not close.
-    pub(super) failed: Vec<usize>,
-    /// `(start, end)` of notes that closed with no caret pair inside.
-    pub(super) closed: Vec<(usize, usize)>,
-    /// Every note opened in this pass, with its closer when it found one.
-    pub(super) read: AddrMap<usize, Option<usize>>,
-    /// Candidate notes whose caret was swallowed by an enclosing note.
-    pub(super) swallowed: Vec<usize>,
+    /// Every note opened in this pass in source order, with its end when it closed.
+    pub(super) read: Vec<(usize, Option<usize>)>,
+    pub(super) caret_in_note: bool,
+    /// Whether a note closed with a caret pair inside that opened.
+    pub(super) nested: bool,
+    /// What the note that stayed open reads.
+    pub(super) reading: Option<BracketReading>,
 }
 
 impl Notes {
-    pub(super) fn probes(&self, start: usize) -> bool {
-        self.demote.contains_key(&start)
-            || self.closed.contains_key(&start)
-            || self.candidates.contains_key(&start)
+    pub(super) fn new(own: OwnReads) -> Self {
+        Self {
+            own,
+            ..Self::default()
+        }
     }
 
-    pub(super) fn demotes(&self, start: usize) -> bool {
-        self.demote.contains_key(&start) || self.candidates.contains_key(&start)
+    pub(super) const fn is_first_pass(&self) -> bool {
+        self.candidates.is_none()
     }
 
-    fn update_candidates(&mut self, read: AddrMap<usize, Option<usize>>) -> bool {
-        let prior = std::mem::take(&mut self.candidates);
+    pub(super) fn may_close(&self, start: usize) -> bool {
+        self.candidates.as_ref().is_some_and(|notes| notes.contains_key(&start))
+    }
+
+    /// Whether the record may tell of the note at `start`.
+    pub(super) fn can_settle(&self, start: usize) -> bool {
+        !self.replays
+            && !self.record.is_empty()
+            && self.may_close(start)
+            && self.text_form(start).is_none()
+            && !self.covers(start)
+    }
+
+    pub(super) fn text_form(&self, start: usize) -> Option<TextForm> {
+        let note = self.texts.get(start).or_else(|| self.added.get(start))?;
+        Some(note.end.map_or(TextForm::Unclosed, |_| TextForm::Closed))
+    }
+
+    /// Whether the caret pair at `at` stands in the span of a note that is text.
+    pub(super) fn covers(&self, at: usize) -> bool {
+        self.texts.covers(at) || self.added.covers(at)
+    }
+
+    /// The note at `start` does not close. A pass tells so in source order.
+    pub(super) fn keep_as_text(&mut self, start: usize) {
+        let end = self.candidates.as_mut().and_then(|notes| notes.remove(&start)).flatten();
+        self.added.push(start, end);
+    }
+
+    /// Takes what a pass read; returns whether the next pass reads otherwise.
+    pub(super) fn narrow(&mut self, pass: PassNotes) -> bool {
+        let Some(candidates) = &mut self.candidates else {
+            if pass.caret_in_note {
+                self.candidates = Some(pass.read.into_iter().collect());
+            }
+            return pass.caret_in_note;
+        };
         let mut changed = false;
-        for (start, end) in prior {
-            match read.get(&start) {
-                Some(&None) => {
-                    if let Some(end) = end {
-                        self.tie.insert(start, end);
-                    } else {
-                        self.settled.insert(start);
-                    }
+        let mut failed = Vec::new();
+        for (start, end) in pass.read {
+            match (candidates.get_mut(&start), end) {
+                (Some(before), Some(_)) => *before = before.or(end),
+                (Some(_), None) => failed.push(start),
+                (None, Some(_)) => {
+                    candidates.insert(start, end);
                     changed = true;
                 }
-                Some(&Some(now)) => {
-                    self.candidates.insert(start, Some(end.unwrap_or(now)));
-                }
-                None => {
-                    self.candidates.insert(start, end);
-                }
+                (None, None) => {}
             }
         }
-        for (start, end) in read {
-            if end.is_some() && !self.candidates.contains_key(&start)
-                && !self.tie.contains_key(&start) && !self.settled.contains(&start)
-            {
-                self.candidates.insert(start, end);
-                changed = true;
-            }
+        changed |= !failed.is_empty();
+        self.settle(&failed);
+        if let Some(reading) = pass.reading {
+            self.record.finish(reading);
         }
         changed
     }
 
-    fn settle_swallowed(&mut self, swallowed: Vec<usize>, failed: &[usize]) -> bool {
-        let unclosed: AddrSet<usize> = failed.iter().copied().collect();
-        let mut reach = 0;
-        let mut changed = false;
-        for start in swallowed {
-            if start < reach || !unclosed.contains(&start)
-                || self.tie.contains_key(&start) || self.settled.contains(&start)
-            {
-                continue;
-            }
-            let Some(end) = self.candidates.remove(&start) else { continue };
-            if let Some(end) = end {
-                self.tie.insert(start, end);
-                reach = end;
-            } else {
-                self.settled.insert(start);
-                reach = start + 1;
-            }
-            changed = true;
+    /// Ends a pass that left the notes at `failed` open.
+    fn settle(&mut self, failed: &[usize]) {
+        let mut all: Vec<_> = std::mem::take(&mut self.texts).0;
+        all.append(&mut self.added.0);
+        for start in failed {
+            self.keep_as_text(*start);
         }
-        changed
-    }
-
-    fn narrow_ordered(&mut self, pass: PassNotes) -> bool {
-        if !self.ordered_started {
-            self.ordered_started = true;
-            self.candidates = pass.read;
-            return !self.candidates.is_empty();
-        }
-        let changed = self.update_candidates(pass.read);
-        self.settle_swallowed(pass.swallowed, &pass.failed) || changed
-    }
-
-    /// Once a batch of outer retries has become text, later notes must be
-    /// read with those outer carets ordinary before they can be retried.
-    fn release_inner_retries(&mut self) {
-        let Some(outer) = self.retry.iter().min().copied() else {
-            return;
-        };
-        let inner: Vec<_> = self.retry.iter().filter(|&&start| start != outer).copied().collect();
-        for start in inner {
-            self.retry.remove(&start);
-            if let Some(end) = self.demote.remove(&start) {
-                self.released.push((start, end));
-            }
+        all.append(&mut self.added.0);
+        all.sort_by_key(|note| note.start);
+        for note in all {
+            self.texts.push(note.start, note.end);
         }
     }
 
-    /// Once the last outer retry fails, the earliest released note can be
-    /// retried using the end already found by its earlier own reading.
-    fn promote_released(&mut self) -> bool {
-        if self.released.is_empty() || !self.retry.is_empty() || !self.demote.is_empty() {
-            return false;
-        }
-        while let Some((index, &(start, end))) = self.released.iter().enumerate().min_by_key(|(_, pair)| pair.0) {
-            self.released.swap_remove(index);
-            if self.closed.contains_key(&start) || self.tie.contains_key(&start) || self.settled.contains(&start) {
-                continue;
-            }
-            self.demote.insert(start, end);
-            self.retry.insert(start);
-            return true;
-        }
-        false
-    }
-
-    /// Retry the outermost unclosed note before those it may have swallowed.
-    fn retry_unclosed(&mut self, unclosed: impl Iterator<Item = (usize, usize)>, ordered: bool) -> bool {
-        if ordered {
-            let candidate = unclosed.filter(|(start, _)| {
-                !self.demote.contains_key(start)
-                    && !self.tie.contains_key(start)
-                    && !self.settled.contains(start)
-            }).min_by_key(|(start, _)| *start);
-            if let Some((start, end)) = candidate {
-                self.demote.insert(start, end);
-                self.retry.insert(start);
-                return true;
-            }
-            return false;
-        }
-        let mut changed = false;
-        for (start, end) in unclosed {
-            if !self.demote.contains_key(&start)
-                && !self.tie.contains_key(&start)
-                && !self.settled.contains(&start)
-            {
-                self.demote.insert(start, end);
-                self.retry.insert(start);
-                changed = true;
-            }
-        }
-        changed
-    }
-
-    fn retry_open_notes(
-        &mut self,
-        caret_unclosed: Vec<(usize, usize)>,
-        unclosed: Vec<(usize, usize)>,
-        first: bool,
-        ordered: bool,
-    ) -> bool {
-        if ordered && self.narrowed {
-            // A capped image can expose a closer on a later pass. Settle the
-            // outer note before deciding which inner caret pairs are openers.
-            return self.retry_unclosed(caret_unclosed.into_iter().chain(unclosed), true);
-        }
-        let candidates = if first {
-            caret_unclosed
-        } else {
-            let next = caret_unclosed
-                .into_iter()
-                .filter(|(start, _)| self.released.iter().any(|(released, _)| released == start))
-                .min_by_key(|(start, _)| *start);
-            if let Some((start, end)) = next {
-                if let Some(index) = self.released.iter().position(|&(released, _)| released == start) {
-                    self.released.swap_remove(index);
-                }
-                vec![(start, end)]
-            } else {
-                Vec::new()
-            }
-        };
-        let changed = self.retry_unclosed(candidates.into_iter(), false);
-        changed | (first && self.narrowed && self.retry_unclosed(unclosed.into_iter(), false))
-    }
-
-    /// Takes what a pass read of a content with or without `%%`; returns whether the next pass reads otherwise.
-    pub(super) fn narrow(&mut self, pass: PassNotes, has_percents: bool) -> bool {
-        let mode = match self.mode {
-            Some(mode) => mode,
-            // C2-I-074: the passes before may read a `%%` as the alt text of an image that never
-            // forms, which hides or closes notes; nothing they read of the notes is kept.
-            None if pass.caret_closed.is_empty() && pass.caret_unclosed.is_empty() => return false,
-            None => *self.mode.insert(Mode::of(&pass, has_percents)),
-        };
-        if mode.group {
-            return self.narrow_ordered(pass);
-        }
-        let failed_batch = mode.capped_image
-            && pass.failed.len() > 1
-            && pass.closed.is_empty()
-            && pass.caret_closed.is_empty();
-        let changed = self.narrow_retries(pass, mode.ordered);
-        if failed_batch {
-            self.release_inner_retries();
-        }
-        changed
-    }
-
-    fn narrow_retries(&mut self, pass: PassNotes, ordered: bool) -> bool {
-        let first = !self.narrowed;
-        self.narrowed |= !pass.caret_closed.is_empty() || !pass.caret_unclosed.is_empty();
-        let mut changed = false;
-        for (start, end) in pass.caret_closed {
-            if !self.demote.contains_key(&start) && !self.tie.contains_key(&start) {
-                self.demote.insert(start, end);
-                changed = true;
-            }
-        }
-        changed |= self.retry_open_notes(pass.caret_unclosed, pass.unclosed, first, ordered);
-        for start in pass.failed {
-            if let Some(end) = self.demote.remove(&start) {
-                if self.retry.remove(&start) {
-                    if let Some(closed_end) = self.closed.remove(&start) {
-                        self.tie.insert(start, closed_end);
-                    } else {
-                        self.settled.insert(start);
-                    }
-                } else {
-                    self.tie.insert(start, end);
-                }
-                changed = true;
-            } else if let Some(end) = self.closed.remove(&start) {
-                // Read on its own it stays open: text over the span it closed.
-                self.tie.insert(start, end);
-                changed = true;
-            }
-        }
-        for (start, end) in pass.closed {
-            if !self.tie.contains_key(&start) {
-                self.closed.entry(start).or_insert(end);
-            }
-        }
-        changed | self.promote_released()
-    }
-}
-
-/// C2-I-089 with C2-I-118: the swallowed notes of the outermost demoting
-/// note, each read as it would read on its own, opening where the demoting
-/// note opened. The cap leaves that reading more room than the swallowed one,
-/// so a closer that pops a swallowed `[` may not pop it there. Each note
-/// keeps the count of brackets above its `[`; counts that meet the cap merge,
-/// so the groups stay sorted (lowest first) and share one shift.
-#[derive(Default)]
-pub(super) struct OwnReads {
-    pub(super) on: bool,
-    /// Open entries below the demoting note.
-    pub(super) base: usize,
-    pub(super) cap: usize,
-    /// `(count - shift, first, last)` of each group; members are linked in `next`.
-    pub(super) groups: VecDeque<(isize, usize, usize)>,
-    pub(super) shift: isize,
-    pub(super) starts: Vec<usize>,
-    pub(super) next: Vec<usize>,
-}
-
-impl OwnReads {
-    pub(super) fn start(&mut self, base: usize, cap: usize) {
-        self.on = true;
-        self.base = base;
-        self.cap = cap;
-        self.drop_groups();
-    }
-
-    pub(super) fn drop_groups(&mut self) {
-        self.groups.clear();
-        self.shift = 0;
-        self.starts.clear();
-        self.next.clear();
-    }
-
-    /// The most brackets above a note's `[` before an opener is text.
-    pub(super) fn ceiling(&self) -> isize {
-        isize::try_from(self.cap.saturating_sub(self.base + 1)).unwrap_or(0)
-    }
-
-    /// Links member `id` behind the last member of a group ending at `last`.
-    pub(super) fn link(&mut self, last: usize, id: usize) {
-        if let Some(n) = self.next.get_mut(last) {
-            *n = id;
-        }
-    }
-
-    pub(super) fn add(&mut self, start: usize) {
-        let id = self.starts.len();
-        self.starts.push(start);
-        self.next.push(usize::MAX);
-        let shift = self.shift;
-        match self.groups.front().copied() {
-            Some((level, _, last)) if level + shift == 0 => {
-                self.link(last, id);
-                if let Some(g) = self.groups.front_mut() {
-                    g.2 = id;
-                }
-            }
-            _ => self.groups.push_front((-shift, id, id)),
-        }
-    }
-
-    pub(super) fn open(&mut self) {
-        self.shift += 1;
-        let top = self.ceiling() - self.shift;
-        let Some(last) = self.groups.back_mut() else {
-            return;
-        };
-        if last.0 <= top {
-            return;
-        }
-        last.0 = top;
-        let (_, first, end) = *last;
-        let n = self.groups.len();
-        if let Some(&(level, _, below_last)) = n.checked_sub(2).and_then(|i| self.groups.get(i))
-            && level == top
-        {
-            self.groups.pop_back();
-            self.link(below_last, first);
-            if let Some(below) = self.groups.back_mut() {
-                below.2 = end;
-            }
-        }
-    }
-
-    pub(super) fn close(&mut self) {
-        if self.groups.front().is_some_and(|g| g.0 + self.shift == 0) {
-            self.groups.pop_front();
-        }
-        self.shift -= 1;
-    }
-
-    /// The notes whose `[` no closer popped.
-    pub(super) fn unclosed(&self, out: &mut Vec<usize>) {
-        for &(_, first, _) in &self.groups {
-            let mut id = first;
-            while let Some(&start) = self.starts.get(id) {
-                out.push(start);
-                id = self.next.get(id).copied().unwrap_or(usize::MAX);
-            }
-        }
+    /// The next pass reads as the last one did.
+    pub(super) const fn replay(&mut self) {
+        self.replays = true;
     }
 }

@@ -53,6 +53,7 @@ mod direct;
 mod events;
 pub(crate) mod label_comments;
 mod note_passes;
+mod note_record;
 mod passes;
 mod scan;
 mod smart;

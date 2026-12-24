@@ -65,7 +65,7 @@ impl Scanner<'_, '_, '_> {
     }
 
     fn notes_undecided(&self) -> bool {
-        self.notes_open > 0 || self.text_notes_open > 0 || self.i < self.demote_until
+        self.notes_open > 0 || self.text_notes_open > 0 || self.notes.covers(self.i)
     }
 
     pub(super) fn mark(&self) -> Mark {

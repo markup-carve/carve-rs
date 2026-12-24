@@ -68,6 +68,7 @@ pub(super) struct AltRead {
     pub(super) met_percent: bool,
     /// Each `%%` that cut a label, which is a comment behind it too.
     pub(super) cut: AddrSet<usize>,
+    last_cut: Option<usize>,
     /// The first caret pair in an open note. The notes may turn it into a bracket (C2-I-089), and
     /// an opener in its label then opens an image.
     pub(super) caret_in_note: Option<usize>,
@@ -83,6 +84,23 @@ pub(super) struct AltRead {
 }
 
 impl AltRead {
+    /// What a scan that reads a note at `start` ahead of `read` knows: it takes each `%%` as that
+    /// one does.
+    pub(super) fn ahead(read: &Self, start: usize) -> Self {
+        Self {
+            last_kept: read.last_kept,
+            // Each label that runs past `start` is cut at the first `%%` behind it.
+            cut: read.last_cut.filter(|&at| at > start).into_iter().collect(),
+            caret_in_note: read.caret_in_note,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn cut_label(&mut self, at: usize) {
+        self.cut.insert(at);
+        self.last_cut = self.last_cut.max(Some(at));
+    }
+
     pub(super) fn keep(&mut self, at: usize, in_label: bool) {
         self.kept.push(Kept { at, in_label });
         self.last_kept = Some(at);
