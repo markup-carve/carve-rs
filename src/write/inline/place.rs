@@ -27,6 +27,8 @@ pub struct Sources {
     pub(super) last_space: Option<usize>,
     /// C2-W-016, C2-W-022: the no-break spaces and the CRs that ended a line, where neither has a spelling.
     pub(in crate::write) line_ends: AddrSet<usize>,
+    /// The cells of pipe tables written on one line, where a break is a space.
+    pub joined_cells: AddrSet<usize>,
     /// Where the next inline list starts.
     pub(super) list_start: Place,
     /// Where the last inline list ended.

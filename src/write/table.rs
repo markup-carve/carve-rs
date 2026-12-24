@@ -480,6 +480,12 @@ fn written_cell<'t>(
         .map_or(0, Vec::len);
     let skip = usize::from(wraps == parts.len() - 1 && parts.first().is_some_and(String::is_empty));
     let joined = parts.get(skip..).unwrap_or(&[]).join(" ");
+    w.sources.joined_cells.insert(id(cell));
+    for node in super::authored::line_breaks(children(cell)) {
+        if kind(node) == NodeKind::SoftBreak {
+            lose(w, node, None);
+        }
+    }
     if let Some(edges) = &mut w.boundaries {
         edges.record_joined_cell(cell);
     }
