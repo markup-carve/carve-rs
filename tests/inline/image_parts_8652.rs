@@ -89,7 +89,7 @@ fn an_image_behind_a_note_that_stays_open() {
 fn an_extension_that_closes_behind_many_parts() {
     let source = format!(":note[ a\n{}b]", FRONT.repeat(60));
     let html = format!(
-        "<p><span class=\"note\"> a\n{}b</span></p>",
+        "<p><span class=\"ext-note\"> a\n{}b</span></p>",
         FRONT_HTML.repeat(60)
     );
     assert_eq!(render(&source), html);
