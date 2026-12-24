@@ -161,11 +161,43 @@ fn a_walk_past_the_depth_cap_stops_where_the_nest_reads_back()
     Ok(())
 }
 
-/// A jump that does not hold leaves no count of its trials behind: the `>` stays bare, as the rounds write it.
+/// A jump that does not hold leaves no count of its trials behind: a `>` that interrupts nothing stays bare, as the
+/// rounds write it. Directly behind the row it starts a quote in the bare parse and takes the backslash.
 #[test]
 fn a_rejected_jump_changes_no_later_line() -> Result<(), Box<dyn std::error::Error>> {
-    let src = "<span class=\"a\">[[[x]]]]\n||\n> a</span>";
-    let (source, _, _) = import(src, ImportFormat::Html)?;
-    assert_eq!(source, "[\\[\\[\\[x\\]\\]\\]\\]\n\\||\n> a]{.a}\n");
+    for (lines, written) in [("||\ny\n> a", "\\||\ny\n> a"), ("||\n> a", "\\||\n\\> a")] {
+        let src = format!("<span class=\"a\">[[[x]]]]\n{lines}</span>");
+        let (source, _, _) = import(&src, ImportFormat::Html)?;
+        let expected = format!("[\\[\\[\\[x\\]\\]\\]\\]\n{written}]{{.a}}\n");
+        assert_eq!(source, expected);
+    }
+    Ok(())
+}
+
+/// carve#8675: `n` literal braces before strongs, in the content of a span that a brace of its own ran past.
+fn braces(n: usize, piece: &dyn Fn(usize) -> String) -> String {
+    let line: String = (0..n).map(piece).collect();
+    format!("|=<a|\nSee </#fig-x-a>.\n{line}\n|= A |= B |\n|={{>^}} A |\n\n> ![a](a.png)")
+}
+
+/// The rescue asked for one `{` per parse, from the last text of the span to the first.
+#[test]
+fn literal_braces_take_a_few_rescue_rounds() -> Result<(), Box<dyn std::error::Error>> {
+    for open in ["{=x", "{^a", "{*b", "{--", "a {.k", "{_u", "{=x {^a"] {
+        let piece = |k: usize| format!("{}{open} <b>q</b> ", "w".repeat(k * 7 % 5));
+        let (_, _, few) = import(&braces(320, &piece), ImportFormat::Html)?;
+        let (source, losses, many) = import(&braces(1280, &piece), ImportFormat::Html)?;
+        // Marks that nest reach the depth cap, and the jump bisects its way to that place.
+        assert!(few < 40, "{few} read-back parses for {open}");
+        assert!(many <= few + 8, "{few} parses, then {many} for {open}");
+        let line = source.lines().nth(1).unwrap_or("");
+        assert_eq!(line.matches('{').count(), line.matches("\\{").count());
+        assert_eq!(losses, import(&braces(2, &piece), ImportFormat::Html)?.1);
+    }
+    let (source, _, _) = import(&braces(2, &|_| "{=x <b>q</b> ".into()), ImportFormat::Html)?;
+    assert_eq!(
+        source,
+        "\\|=[.\n\\{=x *q* \\{=x *q*\n\\|= A |= B |\n\\|=\\{>^} A |\n\\> !\\[a\\](a.png)]{see}\n"
+    );
     Ok(())
 }

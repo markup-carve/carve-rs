@@ -26,19 +26,25 @@ pub(super) fn is_escaped(w: &Writer<'_>, c: &Check<'_>, node: V<'_>, at: usize) 
 /// Asks for a backslash before the byte `at` of the text node. False where that character takes none.
 pub fn escape_at<'t>(w: &Writer<'t>, c: &mut Check<'t>, node: N<'t>, at: usize) -> bool {
     let b = text(node).as_bytes();
-    if !b.get(at).is_some_and(u8::is_ascii_punctuation) || is_escaped(w, c, node, at) {
-        return false;
-    }
-    // C2-A-175: only ruby pair text is restricted to bracket repairs.
-    // Small caps write their actual children, including any C2-W-088 escapes.
-    if w.lost_content.get(&id(node)) == Some(&NodeKind::Ruby)
-        && !b.get(at).is_some_and(|&b| grammar::is_bracket(b))
+    if !b.get(at).is_some_and(u8::is_ascii_punctuation)
+        || is_escaped(w, c, node, at)
+        || !takes_backslash(w, node, at)
     {
         return false;
     }
     c.add_escape(node, at);
     mark(c, node, at, true);
     true
+}
+
+/// C2-A-175: only ruby pair text is restricted to bracket repairs.
+/// Small caps write their actual children, including any C2-W-088 escapes.
+pub(super) fn takes_backslash(w: &Writer<'_>, node: N<'_>, at: usize) -> bool {
+    w.lost_content.get(&id(node)) != Some(&NodeKind::Ruby)
+        || text(node)
+            .as_bytes()
+            .get(at)
+            .is_some_and(|&b| grammar::is_bracket(b))
 }
 
 pub(super) fn escape_at_opt<'t>(

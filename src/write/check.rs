@@ -18,6 +18,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 mod across;
+mod brace_stream;
 mod brackets;
 mod broken_lines;
 mod caret_label;
@@ -45,6 +46,7 @@ use across::{
     escape_across_closer, escape_content_construct, escape_content_line, escape_opener,
     opener_shift, run_offset,
 };
+pub use brace_stream::BraceStream;
 #[cfg(test)]
 pub use brackets::holds_caret_link;
 pub use brackets::{drop_dependent_trials, drop_early_trials, extend_chains};
@@ -208,6 +210,8 @@ pub struct Check<'t> {
     pub behind: HashMap<(usize, usize), N<'t>>,
     /// A trailing text repair before a tree node; a construct in that text can replace it.
     pub before_node: Vec<(N<'t>, usize)>,
+    /// The rows that placed the brace escapes of a kind rescue round, by node and offset.
+    pub brace_streams: HashMap<(usize, usize), BraceStream<'t>>,
     /// C2-W-125: escapes an earlier case placed in the text a brace of case one now repairs; they come
     /// out when the text reads back without them.
     pub ousted: Vec<(N<'t>, usize)>,
@@ -227,6 +231,8 @@ pub struct Check<'t> {
     pub span_marks: bool,
     pub identity_v1: Option<()>,
     pub owner: Option<N<'t>>,
+    /// Where the lines of the blocks under comparison stand.
+    pub(super) body: Body,
     pub chains: Vec<(N<'t>, usize, Built)>,
     pub source: Option<String>,
     /// C2-W-088: the escapes that make a line opener text, by node and offset.
@@ -278,6 +284,28 @@ pub struct Check<'t> {
     pub(super) sign_run: Option<sign_runs::SignRun>,
     /// The last text of a list that holds a `]`, with the backing slice and first node of the list.
     pub(super) last_bracket: Option<((usize, usize), Option<usize>)>,
+}
+
+/// Where the lines of a container stand.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Body {
+    #[default]
+    AtMargin,
+    /// At a content column, where a list marker interrupts a paragraph.
+    AtContentColumn,
+}
+
+impl Body {
+    /// Inside `container`. A block that sets no column of its own keeps that of the container around it.
+    pub(super) const fn inside(self, container: NodeKind) -> Self {
+        match container {
+            NodeKind::ListItem | NodeKind::Footnote | NodeKind::DefinitionDescription => {
+                Self::AtContentColumn
+            }
+            NodeKind::BlockQuote | NodeKind::Div => Self::AtMargin,
+            _ => self,
+        }
+    }
 }
 
 /// What the parse of the inlines under comparison holds.
@@ -378,6 +406,8 @@ impl ParsedSpan {
 pub(super) struct InlineContext {
     pub(super) parsed: ParsedInlines,
     pub(super) text_note_in_list: bool,
+    /// The block whose inline children are under comparison; None in a caption and other slots.
+    pub(super) leaf: Option<NodeKind>,
     /// C2-W-088: the parse of the leaf block holds a code span the tree does not; its opener is reported.
     pub(super) unheld_code: bool,
     /// C2-W-022: a line lost the space and the CR at its end, so the group cannot equal its parse.

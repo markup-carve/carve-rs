@@ -52,6 +52,8 @@ mod rescues;
 mod siblings;
 #[path = "stage_b_signs.rs"]
 mod signs;
+#[path = "stage_b_stride.rs"]
+mod stride;
 #[path = "table_cert.rs"]
 mod table_cert;
 #[path = "stage_b_walk.rs"]
