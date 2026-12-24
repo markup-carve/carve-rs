@@ -159,9 +159,9 @@ impl<'n, 'a> Tabs<'_, 'n, 'a> {
                 Some(
                     Element::new("div")
                         .with_attribute("class", "tab-panel")
+                        .with_attributes(locale(tab))
                         .with_attribute("role", "group")
                         .with_attribute("aria-label", label)
-                        .with_attributes(locale(tab))
                         .with_child(self.body(tab))
                         .into(),
                 )

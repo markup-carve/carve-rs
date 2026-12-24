@@ -10,6 +10,7 @@ mod identity;
 mod items;
 mod layout;
 mod lcs;
+mod link;
 mod old_identity;
 mod profile;
 mod resolution;
@@ -19,6 +20,7 @@ use compare::{Source, compatible, equal, results_differ};
 use fragment_context::{FragmentContext, fragment_base};
 use identity::stable_fragment_positions;
 use layout::indent_html;
+use link::Pair;
 use old_identity::map_live_tags;
 
 use super::{Carve, Error, RenderOptions, Tree};
@@ -66,6 +68,8 @@ struct Diff<'a> {
     changed: compare::ChangedDefinitions,
     old_admonition_ranks: HashMap<usize, usize>,
     next_admonition_ranks: HashMap<usize, usize>,
+    /// Set while the text of a changed link renders.
+    link_notes: std::cell::RefCell<Option<link::LinkNotes>>,
 }
 /// Renders the change from `before` to `after` as a safe HTML fragment.
 /// The trees are left unchanged and ordinary render options apply.
@@ -158,6 +162,7 @@ impl Carve {
             old_internal_positions,
             next_internal_positions,
             nested: std::cell::Cell::new(0),
+            link_notes: std::cell::RefCell::default(),
         };
         let a = children(&old);
         let b = children(&next);
@@ -656,9 +661,8 @@ impl Diff<'_> {
         })
     }
 
-    fn inline_fragment(&self, doc: &Value, node: &Value, deleted: bool) -> Result<String, Error> {
-        let para = json!({"type":"paragraph", "children": [node]});
-        Ok(inside(&self.fragment(doc, &para, deleted)?).to_string())
+    fn inline_fragment(&self, source: Source, node: &Value) -> Result<String, Error> {
+        Ok(self.inline_html(source, node)?.html)
     }
 
     fn text_diff(&self, a: &str, b: &str) -> Result<String, Error> {
@@ -679,22 +683,13 @@ impl Diff<'_> {
                     out.push_str(&marker(Kind::New, &added));
                     removed.clear();
                     added.clear();
-                    out.push_str(&self.inline_fragment(
-                        self.next,
-                        step.next.expect("same"),
-                        false,
-                    )?);
+                    out.push_str(&self.inline_fragment(Source::Next, step.next.expect("same"))?);
                 }
-                Kind::Old => removed.push_str(&self.inline_fragment(
-                    self.old,
-                    step.old.expect("old"),
-                    true,
-                )?),
-                Kind::New => added.push_str(&self.inline_fragment(
-                    self.next,
-                    step.next.expect("new"),
-                    false,
-                )?),
+                Kind::Old => removed
+                    .push_str(&self.inline_fragment(Source::Deleted, step.old.expect("old"))?),
+                Kind::New => {
+                    added.push_str(&self.inline_fragment(Source::Next, step.next.expect("new"))?)
+                }
                 Kind::Pair => {}
             }
         }
@@ -707,42 +702,45 @@ impl Diff<'_> {
         let mut out = String::new();
         for step in align(old, next, Some(compatible)) {
             let html = match step.kind {
-                Kind::Old => marker(
-                    Kind::Old,
-                    &self.inline_fragment(self.old, step.old.expect("old"), true)?,
-                ),
-                Kind::New => marker(
-                    Kind::New,
-                    &self.inline_fragment(self.next, step.next.expect("new"), false)?,
-                ),
+                Kind::Old => self.marked_inline(Kind::Old, step.old.expect("old"))?,
+                Kind::New => self.marked_inline(Kind::New, step.next.expect("new"))?,
                 Kind::Same => self.same_inline(step)?,
-                Kind::Pair => {
-                    self.paired_inline(step.old.expect("pair"), step.next.expect("pair"))?
-                }
+                Kind::Pair => self.paired_inline(Pair {
+                    old: step.old.expect("pair"),
+                    next: step.next.expect("pair"),
+                })?,
             };
             out.push_str(&html);
         }
         Ok(out)
     }
 
-    fn paired_inline(&self, a: &Value, b: &Value) -> Result<String, Error> {
+    fn paired_inline(&self, pair: Pair<'_>) -> Result<String, Error> {
+        let Pair { old: a, next: b } = pair;
         if kind(a) == "text" {
             return self.text_diff(
                 a["value"].as_str().unwrap_or(""),
                 b["value"].as_str().unwrap_or(""),
             );
         }
-        if a.get("children").is_some() && b.get("children").is_some() {
-            let after = self.inline_fragment(self.next, b, false)?;
-            return Ok(with_inside(
-                &after,
-                &self.inlines(children(a), children(b))?,
-            ));
+        // Its body stands in the endnotes; its place writes a note mark alone.
+        if kind(a) == "inline_footnote" && kind(b) == "inline_footnote" {
+            return self.same_inline(Step {
+                kind: Kind::Same,
+                old: Some(a),
+                next: Some(b),
+            });
         }
-        Ok(format!(
-            "{}{}",
-            marker(Kind::Old, &self.inline_fragment(self.old, a, true)?),
-            marker(Kind::New, &self.inline_fragment(self.next, b, false)?)
+        if a.get("children").is_none() || b.get("children").is_none() {
+            return self.replaced_inline(pair);
+        }
+        if kind(b) == "link" {
+            return self.paired_link(pair);
+        }
+        let after = self.inline_fragment(Source::Next, b)?;
+        Ok(with_inside(
+            &after,
+            &self.inlines(children(a), children(b))?,
         ))
     }
 }
