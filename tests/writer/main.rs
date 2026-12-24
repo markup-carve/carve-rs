@@ -109,6 +109,7 @@ mod writer_note_caret_before_closer_5468;
 mod writer_note_escape_rs_wr;
 mod writer_note_heading_continuation_6502;
 mod writer_note_lone_brackets_6454;
+mod writer_other_backslashes_8737;
 mod writer_paired_span_parity;
 mod writer_pairs;
 mod writer_pairs_behind_a_loss;
@@ -156,3 +157,5 @@ mod writer_title_break_8455;
 mod writer_tree_opener_6566_6570_6578;
 mod writer_verbatim_pass_6852;
 mod writer_verbatim_quote_4755;
+#[path = "../support/written_source.rs"]
+mod written_source;

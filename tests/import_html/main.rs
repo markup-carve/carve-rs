@@ -1,6 +1,7 @@
 #[path = "../support/cli_stdin.rs"]
 mod cli_stdin;
 mod clipboard_comments_8687;
+mod clipboard_finds_8718;
 // Integration tests grouped by area to share one Cargo test executable.
 #[path = "../support/common.rs"]
 mod common;

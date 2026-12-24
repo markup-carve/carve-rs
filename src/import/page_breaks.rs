@@ -226,24 +226,23 @@ impl FlowOutput {
     }
 }
 
-struct PagePass<'a, L> {
+struct PagePass<'a> {
     dom: &'a mut Dom,
     contents: HashMap<Id, Content>,
     /// The breaks this pass wrote in front of an element.
     leading: HashSet<Id>,
-    /// The paragraphs that become list items after this pass, where no snippet carrier is read.
-    leaves: L,
-    uses: Option<HashSet<Id>>,
+    /// The elements that stand for a snippet use.
+    uses: HashSet<Id>,
 }
 
-impl<L: Fn(&Dom, Id) -> bool> PagePass<'_, L> {
-    /// Read at the first carrier: the pass drops only elements that stand for no use, so the walk then finds the same ones.
-    fn is_snippet_use(&mut self, id: Id) -> bool {
-        self.dom.has(id, "data-carve-snippet")
-            && self
-                .uses
-                .get_or_insert_with(|| snippet_uses(self.dom, &self.leaves))
-                .contains(&id)
+impl<'a> PagePass<'a> {
+    fn new(dom: &'a mut Dom, uses: HashSet<Id>) -> Self {
+        Self {
+            dom,
+            contents: HashMap::new(),
+            leading: HashSet::new(),
+            uses,
+        }
     }
 
     fn content_of(&mut self, id: Id) -> Content {
@@ -256,7 +255,7 @@ impl<L: Fn(&Dom, Id) -> bool> PagePass<'_, L> {
     }
 
     fn read_content(&mut self, id: Id) -> Content {
-        if self.dom.has(id, "id") || self.dom.has(id, "name") || self.is_snippet_use(id) {
+        if self.dom.has(id, "id") || self.dom.has(id, "name") || self.uses.contains(&id) {
             return Content::Filled;
         }
         let breaks = breaks_of(self.dom, id).is_some();
@@ -451,17 +450,21 @@ fn declared(dom: &Dom) -> bool {
 }
 
 /// `leaves` names the paragraphs that become list items after this pass.
-pub(super) fn read(dom: &mut Dom, leaves: impl Fn(&Dom, Id) -> bool) {
+pub(super) fn read(
+    dom: &mut Dom,
+    leaves: impl Fn(&Dom, Id) -> bool,
+    accepted: impl Fn(Dom) -> HashSet<Id>,
+) {
     if !declared(dom) {
         return;
     }
     let root = dom.root;
-    PagePass {
-        dom,
-        contents: HashMap::new(),
-        leading: HashSet::new(),
-        leaves,
-        uses: None,
+    let (mut uses, repeats) = snippet_uses(dom, leaves);
+    if repeats {
+        // Only the reader knows which carrier of an ordinal it comes to first, so it reads a copy with its breaks.
+        let mut copy = dom.clone();
+        PagePass::new(&mut copy, uses).flow(root);
+        uses = accepted(copy);
     }
-    .flow(root);
+    PagePass::new(dom, uses).flow(root);
 }

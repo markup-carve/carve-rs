@@ -9,7 +9,7 @@ use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 
 /// The braces of `owner` its repair row searches.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum BraceRow {
     /// Every brace of the content.
     Content,
@@ -24,6 +24,14 @@ pub struct BraceStream<'t> {
     row: BraceRow,
 }
 
+/// What a brace of a stream could open: the stream and the byte behind the brace.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct BraceSort {
+    owner: usize,
+    row: BraceRow,
+    behind: Option<u8>,
+}
+
 impl<'t> BraceStream<'t> {
     pub(super) const fn new(owner: N<'t>, row: BraceRow) -> Self {
         Self { owner, row }
@@ -31,6 +39,14 @@ impl<'t> BraceStream<'t> {
 
     pub fn continues(&self, earlier: &Self) -> bool {
         id(self.owner) == id(earlier.owner) && self.row == earlier.row
+    }
+
+    pub fn sort(&self, node: N<'_>, at: usize) -> BraceSort {
+        BraceSort {
+            owner: id(self.owner),
+            row: self.row,
+            behind: text(node).as_bytes().get(at + 1).copied(),
+        }
     }
 
     /// The bare braces of the stream, the last one first.

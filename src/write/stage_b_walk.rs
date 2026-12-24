@@ -1,7 +1,7 @@
 //! The rounds of a kind rescue (C2-W-088) that walk nested brackets or the braces of a missing node, and what the
 //! coming rounds ask for.
 
-use super::super::check::{BraceStream, Check};
+use super::super::check::{BraceSort, BraceStream, Check};
 use super::super::node::{N, id, text};
 use super::super::state::Writer;
 use crate::write::grammar::byte;
@@ -142,11 +142,27 @@ fn streams<'t>(w: &Writer<'t>, starts: &[&Brackets<'t>]) -> Vec<Vec<Stream<'t>>>
 #[derive(Default)]
 pub(super) struct BraceWalk<'t> {
     rows: Vec<BraceStream<'t>>,
+    /// The sorts of braces a parsed round asked for, each in its own stream.
+    asked: HashSet<BraceSort>,
 }
 
 impl<'t> BraceWalk<'t> {
     pub(super) fn push(&mut self, failed: &Check<'t>) {
         self.rows = rows(failed).unwrap_or_default();
+        self.ask(failed);
+    }
+
+    fn ask(&mut self, failed: &Check<'t>) {
+        for &(node, at) in &failed.escapes {
+            if let Some(stream) = failed.brace_streams.get(&(id(node), at)) {
+                self.asked.insert(stream.sort(node, at));
+            }
+        }
+    }
+
+    /// Forgets the last round behind a jump, but not the sorts of braces the rounds asked for.
+    pub(super) fn restart(&mut self) {
+        self.rows.clear();
     }
 
     /// Whether the round `failed` asks for the next braces of the rows of the round before it.
@@ -161,13 +177,12 @@ impl<'t> BraceWalk<'t> {
     }
 
     /// The braces each row of `failed` takes in the coming rounds, up to the round in which one has none left. A
-    /// brace two rows search goes to the first, as in the comparison.
-    pub(super) fn streams(w: &Writer<'t>, failed: &Check<'t>) -> Vec<Stream<'t>> {
-        let mut searches: Vec<_> = rows(failed)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|row| row.braces(w))
-            .collect();
+    /// brace two rows search goes to the first, as in the comparison. The round that comes to a new sort of brace may
+    /// ask for more than that brace, and no later round repeats it, so the walk ends before it (carve#8709).
+    pub(super) fn streams(&mut self, w: &Writer<'t>, failed: &Check<'t>) -> Vec<Stream<'t>> {
+        self.ask(failed);
+        let rows = rows(failed).unwrap_or_default();
+        let mut searches: Vec<_> = rows.iter().map(|row| row.braces(w)).collect();
         let mut streams: Vec<Stream<'t>> = vec![Vec::new(); searches.len()];
         let mut taken = HashSet::new();
         while let Some(round) = searches
@@ -175,6 +190,10 @@ impl<'t> BraceWalk<'t> {
             .map(|search| search.find(|&(node, at)| taken.insert((id(node), at))))
             .collect::<Option<Vec<_>>>()
             .filter(|round| !round.is_empty())
+            .filter(|round| {
+                let mut sorts = rows.iter().zip(round);
+                sorts.all(|(row, &(node, at))| self.asked.contains(&row.sort(node, at)))
+            })
         {
             for (stream, brace) in streams.iter_mut().zip(round) {
                 stream.push(brace);
