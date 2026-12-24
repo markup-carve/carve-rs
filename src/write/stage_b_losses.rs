@@ -51,9 +51,9 @@ pub(super) fn report_losses<'t>(
 
 /// Whether every loss behind `before` is a line end, which no spelling keeps and which says nothing about the round.
 fn only_line_ends_lost(w: &Writer<'_>, group: Arr<'_>, before: usize) -> bool {
-    let last = super::super::check::last_text(group.last())
+    let last = super::super::check::line_end_text(group.last())
         .filter(|last| super::super::node::text(last).ends_with('\r'))
-        .map(|last| id(last));
+        .map(id);
     let losses = w.sp.losses.get(before..).unwrap_or_default();
     losses.iter().all(|loss| {
         loss.node

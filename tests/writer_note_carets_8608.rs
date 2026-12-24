@@ -166,7 +166,7 @@ fn an_empty_link_that_opens_late_escapes_every_bracket() -> Checked {
 /// carve-rs#6160: a caret that only read on because of a later opener, and the lazy line behind a braced comment.
 #[test]
 fn a_caret_and_a_lazy_line_beside_another_repair() -> Checked {
-    let html = r#"<p><strong>[a]: x</strong> ^<em>^[</em>[a](u)</p>"#;
+    let html = "<p><strong>[a]: x</strong> ^<em>^[</em>[a](u)</p>";
     assert_eq!(imported(html)?.0, "*\\[a]: x* ^/^\\[/\\[a](u)\n");
     let lazy = format("[^a]: *a \\----> {% b\n  c %}\n{*\n- (*\n\n  - +\nx\n")?;
     assert!(lazy.0.ends_with("\n\n  - x\n"), "{lazy:?}");
@@ -234,5 +234,53 @@ fn a_mark_run_behind_a_brace_stays_in_its_pair() -> Checked {
         strong(&json!([{"type": "text", "value": "x{"}, text]))?,
         "{*x\\{****}\n"
     );
+    Ok(())
+}
+
+/// The caret pairs, line ends and lazy lines beside the rows above, each right before those were.
+#[test]
+fn the_neighbors_of_the_repaired_shapes_keep_their_nodes() -> Checked {
+    // A CR in front of a closing mark is no line end.
+    let source = "^[\\][^][][]^[\\]*x\r*\n";
+    assert_eq!(format(source)?, clean(source));
+    // A footnote key label beside labels that a pending note lets form.
+    for key in ["^%%", "^ab"] {
+        let source = std::format!("^[\\][{key}]()[^\\]][]\\][^][]");
+        let expected = std::format!("^[\\][\\{key}]()[^\\]][]\\][^][]\n");
+        assert_eq!(rewritten(&source)?, clean(&expected));
+    }
+    // The key of a collapsed reference behind an arrow run.
+    let source = "^[\\][^][]\\---->\n";
+    assert_eq!(rewritten(source)?, clean(source));
+    assert_eq!(
+        format(&std::format!("\r\r\n{source}"))?.0,
+        std::format!("\r\n{source}")
+    );
+    // The tag takes its backslash on the first pass, also behind a lost line end.
+    let (written, lost) = format("- <u>\\ \r\r\n- \\---->\n")?;
+    assert_eq!(written, "- \\<u>\u{a0}\n- \\---->\n");
+    assert_eq!(lost.len(), 2);
+    Ok(())
+}
+
+/// C2-W-091: an imported note keeps its escapes on the next format.
+#[test]
+fn an_imported_note_before_a_caret_link_is_stable() -> Checked {
+    for html in [
+        r#"<p>^[a] [x ^[[b]<a href="u">^</a> [z]</p>"#,
+        r#"<p>^[a] [x] [y b]<a href="u">^</a></p>"#,
+        r#"<p>^[a] [ [ ^[b]<a href="u">^</a>]</p>"#,
+    ] {
+        let written = imported(html)?.0;
+        assert_eq!(format(&written)?, clean(&written));
+    }
+    Ok(())
+}
+
+/// C2-I-033: the scan of a caret label for quoted brackets takes one pass over a run of open blocks.
+#[test]
+fn a_run_of_open_blocks_in_a_caret_label_is_scanned_once() -> Checked {
+    let source = std::format!("^[a [\\^{}\\]](u)", "{k=".repeat(20_000));
+    assert_eq!(format(&source)?.1, Vec::<String>::new());
     Ok(())
 }

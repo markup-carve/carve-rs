@@ -15,6 +15,7 @@ use rescues::{RescueSeed, depth_rescue, kind_rescue_now_or_later, quote_rescue};
 use std::collections::{HashMap, HashSet};
 
 pub(super) use late::{LateRescue, late_rescue};
+pub(super) use note_carets::keep_lost_pairs;
 pub(super) use rescues::{DeferredKindRescue, deferred_kind_rescue};
 pub(super) use signs::{joined_head, spell_joined_signs};
 

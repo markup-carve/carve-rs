@@ -516,7 +516,7 @@ pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
         c.inline_context.unheld_code = stage_b && code_spans(a) > code_spans(e);
         let expected = refs(children(e));
         let consumed =
-            consumed + lose_blank_cr_lines(c, e, expected.get(consumed..).unwrap_or_default());
+            consumed + lose_blank_cr_lines(w, c, e, expected.get(consumed..).unwrap_or_default());
         compare_inlines(
             w,
             c,
@@ -543,7 +543,12 @@ pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
 
 /// C2-W-016: a line of one CR at the start of the paragraph `e` is written as a blank line, so the CR is the one loss of
 /// that line. Returns the number of children those lines span.
-fn lose_blank_cr_lines<'t>(c: &mut Check<'t>, e: N<'t>, nodes: &[N<'t>]) -> usize {
+fn lose_blank_cr_lines<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    e: N<'t>,
+    nodes: &[N<'t>],
+) -> usize {
     if kind(e) != NodeKind::Paragraph || has(e, "attrs") {
         return 0;
     }
@@ -556,7 +561,8 @@ fn lose_blank_cr_lines<'t>(c: &mut Check<'t>, e: N<'t>, nodes: &[N<'t>]) -> usiz
         {
             break;
         }
-        lose_value(c, *cr, past_blanks(text(*cr), 0));
+        w.sources.line_ends.insert(id(*cr));
+        c.inline_context.lost_line_end = true;
         lines += 1;
     }
     2 * lines

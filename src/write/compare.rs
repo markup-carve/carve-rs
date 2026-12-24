@@ -270,7 +270,7 @@ pub(super) fn compare_group<'t>(
 
 /// Whether the candidate misses nothing but line ends, which no spelling keeps.
 fn misses_only_line_ends<'t>(w: &mut Writer<'t>, c: &Check<'t>, group: Arr<'t>) -> bool {
-    (c.lost_line_end && c.asks_nothing()) || reads_back_but_for_cr(w, c, group)
+    (c.inline_context.lost_line_end && c.asks_nothing()) || reads_back_but_for_cr(w, c, group)
 }
 
 /// C2-W-016: a lone CR that ends the group has no spelling, so a candidate that misses nothing else reads back as far

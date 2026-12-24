@@ -1,7 +1,7 @@
 //! The readback of an authored-source candidate, with the titles C2-W-040 omits and the CR no line end keeps left out of
 //! the comparison.
 
-use super::check::last_text;
+use super::check::line_end_text;
 use super::node::{N, children, id, kind, span, text};
 use super::state::Writer;
 use super::{GroupReads, node, reads_as};
@@ -43,7 +43,7 @@ impl OmittedTitles {
             owners,
             ancestors: HashSet::new(),
             quoted: Vec::new(),
-            lost_cr: last_text(group.last())
+            lost_cr: line_end_text(group.last())
                 .and_then(|last| Some((id(last), last_cr(text(last))?))),
         };
         if !titles.owners.is_empty() || titles.lost_cr.is_some() {

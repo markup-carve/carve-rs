@@ -348,7 +348,7 @@ pub(super) fn compare_inlines<'t>(
     owner: N<'t>,
 ) {
     let kept = with_read_line_ends(w, written);
-    c.lost_line_end |= matches!(kept, std::borrow::Cow::Owned(_));
+    c.inline_context.lost_line_end |= matches!(kept, std::borrow::Cow::Owned(_));
     let written = kept.as_ref();
     let outer_parsed = c.inline_context.parsed;
     let outer_text_note_in_list = c.inline_context.text_note_in_list;

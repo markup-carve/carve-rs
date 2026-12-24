@@ -61,7 +61,7 @@ use escape::{
     escape_in_content, escape_line_start, escape_owner_mark, has_other_form, is_escaped,
     joins_next, lose_value, opener_offsets, past_blanks, respell_step, text_at,
 };
-pub(super) use escape::{closing_mark, last_text, terminal_cr_loss};
+pub(super) use escape::{closing_mark, last_text, line_end_text, terminal_cr_loss};
 use match_chars::{
     Cursor, after_text_node, construct_start, ended_early, escape_closer, escape_mark, is_blank,
     match_characters, parse_ends_in_text, reads_into_closer, repairs_inside,
@@ -243,8 +243,6 @@ pub struct Check<'t> {
     pub own_escapes: HashSet<(usize, usize)>,
     /// C2-W-088: line-start braces the parse holds as text; their escapes give no kind.
     pub text_braces: HashSet<(usize, usize)>,
-    /// C2-W-022: a line lost the space and the CR at its end, so the group cannot equal its parse.
-    pub lost_line_end: bool,
     /// The text whose start the parse read as a task box (`escape_task_box`).
     pub boxed: Option<usize>,
     /// C2-W-125: a closer inside the content under comparison took a backslash because it ended the content early.
@@ -382,6 +380,8 @@ pub(super) struct InlineContext {
     pub(super) text_note_in_list: bool,
     /// C2-W-088: the parse of the leaf block holds a code span the tree does not; its opener is reported.
     pub(super) unheld_code: bool,
+    /// C2-W-022: a line lost the space and the CR at its end, so the group cannot equal its parse.
+    pub(in crate::write) lost_line_end: bool,
 }
 
 /// Which comparison a check makes: an ordinary round, or a round of the C2-W-088 kind rescue.

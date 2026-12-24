@@ -86,11 +86,12 @@ fn quotes_closer(value: &str) -> bool {
     if !value.contains(ch::RBRACKET) {
         return false;
     }
+    let mut blocks = crate::attr::BlockMemo::default();
     let mut at = 0;
     while let Some(found) = value.get(at..).and_then(|rest| rest.find(ch::LBRACE)) {
         let start = at + found;
         at = start + 1;
-        if let Some((_, end)) = crate::attr::parse_block(value, start) {
+        if let Some((_, end)) = blocks.parse(value, start) {
             if value
                 .get(start..end)
                 .is_some_and(|block| block.contains(ch::RBRACKET))

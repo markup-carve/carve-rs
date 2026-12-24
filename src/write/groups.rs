@@ -128,6 +128,7 @@ pub(super) fn write_group_rounds<'t>(
         late,
     } = std::mem::take(&mut w.waiting);
     let group = nodes.slice(from, at).unwrap_or_else(Arr::empty);
+    report_line_ends(w, group, reported);
     // A refused verification already charged this group its diagnostic.
     // The lint walk would retry the same uncacheable parse.
     let refused =
@@ -171,6 +172,11 @@ pub(super) fn write_group_rounds<'t>(
         repair_with_candidates(w, (doc, from, group), (first, reported), reads);
         w.authored = authored;
     }
+    if w.sp.losses.len() > reported
+        && stage_b::keep_lost_pairs(w, (doc, group, first), reported, reads)
+    {
+        settle_rescued(w, group, (first, reported), reads);
+    }
     report_terminal_cr(w, group, reported);
     report_line_ends(w, group, reported);
     w.settlement.terminal_cr = None;
@@ -202,20 +208,19 @@ fn take_waiting_rescues<'t>(
 }
 
 /// C2-W-016, C2-W-117: a rescue that reads back but for the lone CR at the end of the group takes the losses of the
-/// group back, and the CR is still lost. True where the group has that loss.
-fn report_terminal_cr(w: &mut Writer<'_>, group: Arr<'_>, reported: usize) -> bool {
+/// group back, and the CR is still lost.
+fn report_terminal_cr(w: &mut Writer<'_>, group: Arr<'_>, reported: usize) {
     let Some((lost, at)) = w.settlement.terminal_cr else {
-        return false;
+        return;
     };
     let Some(text) = super::check::last_text(group.last()).filter(|text| id(*text) == lost) else {
-        return false;
+        return;
     };
     let losses = w.sp.losses.get(reported..).unwrap_or_default();
     if losses.iter().all(|loss| loss.node != Some(id(text))) {
         w.sp.lost.remove(&id(text));
         state::lose_at(w, text, Some("value"), Some(at));
     }
-    true
 }
 
 /// C2-W-125: where the repair rows lose a node beside a text `^[`, the candidate steps repair the group from the start.
@@ -251,6 +256,7 @@ fn repair_with_candidates<'t>(
     let refused = retried.iter().any(|loss| loss.code == "writer-refused");
     let retried = retried.len();
     let better = !refused
+        && !super::authored::differs_in_escapes(w, group)
         && (retried == 0
             || loses_less(
                 w,
@@ -318,9 +324,9 @@ fn settle_rescued<'t>(
     reads: GroupReads<'_>,
 ) {
     w.sp.losses.truncate(reported);
-    let lost_cr = report_terminal_cr(w, group, reported);
+    report_terminal_cr(w, group, reported);
     report_line_ends(w, group, reported);
-    super::lint_marks::finish(w, group, first, reads, lost_cr);
+    super::lint_marks::finish(w, group, first, reads, w.sp.losses.len() > reported);
 }
 
 /// Whether `node` is written into one group with the block `before` above it.

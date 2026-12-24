@@ -211,6 +211,16 @@ pub(in crate::write) fn last_text(node: Option<V<'_>>) -> Option<V<'_>> {
     }
 }
 
+/// The text that ends the last line of `node`, with no closing mark behind it.
+pub(in crate::write) fn line_end_text(node: Option<V<'_>>) -> Option<V<'_>> {
+    let mut at = node?;
+    while !super::compare::is_leaf_block(at) {
+        at = children(at).last()?;
+    }
+    let last = children(at).last()?;
+    (kind(at) != NodeKind::CellParagraph && kind(last) == NodeKind::Text).then_some(last)
+}
+
 pub(super) fn ends_line_with_cr(value: &str, at: usize) -> bool {
     value.as_bytes().get(past_blanks(value, at)) == Some(&b'\r')
 }

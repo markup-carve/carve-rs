@@ -2,9 +2,11 @@
 
 use super::super::check::forms_in_pending_note;
 use super::super::node::{N, children, descendants, for_each_slot, id, text};
+use super::super::note_pairs::pairs_behind_note;
 use super::super::{SavedGroup, group_node_ids};
-use super::{StageB, Writer, fits_budget};
+use super::{GroupReads, Round, StageB, Writer, fits_budget};
 use crate::ast::NodeKind;
+use crate::view::Arr;
 use crate::write::grammar::{self, byte};
 use crate::write::node::kind;
 use std::collections::HashSet;
@@ -91,7 +93,7 @@ impl<'t> StageB<'_, 't, '_> {
 
     /// C2-W-125 case eight: with its early closers escaped, a text `^[` before a caret pair needs no backslash of its
     /// own. The carets that are `certain` lose theirs with it where the group reads back so.
-    fn write_bare_openers(&mut self, pairs: &[(N<'t>, N<'t>)], certain: &[(N<'t>, N<'t>)]) {
+    fn write_bare_openers(&mut self, pairs: &[(N<'t>, N<'t>)], certain: &[(N<'t>, N<'t>)]) -> bool {
         let carets = pairs.iter().map(|(pair, _)| id(*pair)).collect();
         let mut before = Vec::new();
         for node in self.group {
@@ -99,14 +101,12 @@ impl<'t> StageB<'_, 't, '_> {
         }
         let escaped = |(_, first): &(N<'t>, N<'t>)| self.w.escapes_of(*first).contains(&0);
         if !pairs.iter().any(escaped) || !holds_opener(self.w, &before) {
-            return;
+            return false;
         }
         let kept = Kept::NoOpeners(before);
-        for bare in [certain, &[]] {
-            if fits_budget(self.w, self.first) && self.write_bare(bare, &kept) {
-                return;
-            }
-        }
+        [certain, &[]]
+            .into_iter()
+            .any(|bare| fits_budget(self.w, self.first) && self.write_bare(bare, &kept))
     }
 
     /// C2-W-088: a pair that needs its backslash does not keep that of the others, so the first remaining pairs lose
@@ -202,6 +202,59 @@ impl<'t> StageB<'_, 't, '_> {
         }
         equal
     }
+}
+
+/// C2-W-125 case eight: an escaped note opener lets a pair behind it read as a footnote. Where every rescue lost a node
+/// so, the group is written once more with the openers bare. True where it reads back; the caller takes the losses of
+/// the group back.
+pub(in crate::write) fn keep_lost_pairs<'t>(
+    w: &mut Writer<'t>,
+    (doc, group, first): (N<'t>, Arr<'t>, bool),
+    reported: usize,
+    reads: GroupReads<'_>,
+) -> bool {
+    // A collapsed reference counts here too: its key is its text, so the write looked for no pair.
+    let pairs = pairs_behind_note(group);
+    if pairs.is_empty() {
+        return false;
+    }
+    let lost = w.sp.losses.get(reported..).unwrap_or_default().iter();
+    let nodes: Vec<_> = lost
+        .filter_map(|loss| loss.node)
+        .filter(|node| !w.sources.line_ends.contains(node))
+        .collect();
+    if nodes.is_empty() {
+        return false;
+    }
+    for node in &nodes {
+        w.sp.lost.remove(node);
+    }
+    let round = Round {
+        chunks: reads.kept,
+        reads: reads.reads,
+        last: None,
+        try_authored: false,
+        source: None,
+        equal: false,
+        rescue: false,
+    };
+    let mut stage = StageB {
+        reported,
+        w,
+        doc,
+        group,
+        first,
+        round,
+        restart: None,
+        restarted: false,
+        context_blank: false,
+    };
+    let certain = stage.certain_pairs(&pairs);
+    let kept = stage.holds_closer(&pairs) && stage.write_bare_openers(&pairs, &certain);
+    if !kept {
+        w.sp.lost.extend(nodes);
+    }
+    kept
 }
 
 /// Which texts of an inline list count for the pair in it.

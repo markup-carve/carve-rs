@@ -191,6 +191,7 @@ fn lazy_lines_read_back<'t>(
     let lazy: Vec<_> = leaves
         .iter()
         .filter_map(|&leaf| lazy_lines(w, leaf))
+        .filter(|lines| !lines.is_empty())
         .collect();
     let written = w.lines.clone();
     for (index, lines) in lazy.iter().enumerate() {
@@ -215,18 +216,16 @@ const MAX_LAZY_TRIALS: usize = 8;
 
 /// The lines of an authored paragraph that its source indents less than `w.lines` does, each with its place there.
 fn lazy_lines(w: &Writer<'_>, leaf: N<'_>) -> Option<Vec<(usize, String)>> {
-    let content = w.authored_leaves.contents.get(&id(leaf))?;
+    let paragraph = Some(id(leaf)).filter(|_| kind(leaf) == NodeKind::Paragraph)?;
+    let content = w.authored_leaves.contents.get(&paragraph)?;
     let kids = children(leaf);
-    if kind(leaf) != NodeKind::Paragraph {
-        return None;
-    }
     // The indentation inside a braced comment is its content, not a prefix of the paragraph. Where such a line is lazy
     // itself, no state keeps the paragraph as authored.
     let continuation = braced_comment_continuation_lines(kids);
     let first_line = node::pos_field(kids.first()?, "startLine")?;
     let start = *w.authored_leaves.starts.get(&id(leaf))?;
     let source = w.authored.as_deref()?;
-    let raw = source.get(span(kids.first()?)?.0..span(kids.last()?)?.1)?;
+    let raw = source.get(paragraph_span(kids)?)?;
     let mut lines = Vec::new();
     for (at, (raw, line)) in raw.lines().zip(content.lines()).enumerate().skip(1) {
         let written = w.lines.get(start + at);
@@ -238,7 +237,11 @@ fn lazy_lines(w: &Writer<'_>, leaf: N<'_>) -> Option<Vec<(usize, String)>> {
         }
         lines.push((start + at, lazy));
     }
-    (!lines.is_empty()).then_some(lines)
+    Some(lines)
+}
+
+fn paragraph_span(kids: Arr<'_>) -> Option<std::ops::Range<usize>> {
+    Some(span(kids.first()?)?.0..span(kids.last()?)?.1)
 }
 
 /// The `raw` line of the source where it holds the same content `line` as the `written` one, behind fewer blanks.
@@ -306,6 +309,17 @@ fn authored_group_source(w: &Writer<'_>, group: Arr<'_>, titles: &OmittedTitles)
     }
     let authored = titles.source(w.authored.as_deref()?, start, end)?;
     (!loses_inner_cr(&authored)).then_some(authored)
+}
+
+/// Whether the written lines of `group` hold the characters of its source, but for backslashes. The source then has its
+/// turn first: where it reads back, it keeps the escapes of its author (C2-W-088).
+pub(super) fn differs_in_escapes(w: &Writer<'_>, group: Arr<'_>) -> bool {
+    let authored = || {
+        let span = span(group.first()?)?.0..span(group.last()?)?.1;
+        w.authored.as_deref()?.get(span)
+    };
+    let bare = |text: &str| text.trim_end().replace(['\\', '\r'], "");
+    authored().is_some_and(|source| bare(source) == bare(&w.lines.join("\n")))
 }
 
 /// One line of an authored group beside the line the writer wrote at its place, if the counts agree.
