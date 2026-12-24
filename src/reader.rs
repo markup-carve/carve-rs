@@ -372,6 +372,7 @@ fn schema_include(node: &Value, path: &str) -> Result<(), TreeError> {
 /// # Errors
 ///
 /// A typed syntax, schema, reader or owned-type error.
+#[cfg(carve_internal)]
 pub fn read_tree_json(input: &str) -> Result<ReadTree, TreeError> {
     read_tree_json_with(input, &[])
 }
