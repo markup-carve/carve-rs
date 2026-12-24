@@ -127,7 +127,8 @@ pub(super) fn compare_written<'t>(
     owner: N<'t>,
 ) {
     let outer = c.owner.replace(owner);
-    c.note_scan = None;
+    // The lists below this one have their own.
+    let outer_scan = c.note_scan.take();
     let mut at = behind_box(c, es);
     let mut done = false;
     while at.i < es.len() {
@@ -161,6 +162,7 @@ pub(super) fn compare_written<'t>(
         }
     }
     c.owner = outer;
+    c.note_scan = outer_scan;
 }
 
 pub(super) fn compare_raw<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {

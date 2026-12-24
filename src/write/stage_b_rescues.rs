@@ -11,6 +11,7 @@ use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use crate::write::grammar::{byte, ch};
 use crate::write::node::kind;
+use std::collections::HashSet;
 
 pub(super) fn quote_rescue<'t>(
     w: &mut Writer<'t>,
@@ -199,8 +200,9 @@ impl<'t> RescueSeed<'t> {
             heads: Vec::new(),
         };
         seed.repairs.extend(requested_escapes(fallback));
+        let mut held = HashSet::new();
         for node in verified.forms.iter().chain(&fallback.forms) {
-            if !seed.forms.iter().any(|held| id(*held) == id(*node)) {
+            if held.insert(id(*node)) {
                 seed.forms.push(*node);
             }
         }
@@ -237,7 +239,7 @@ impl<'t> RescueSeed<'t> {
 
 /// The repairs a failed parse asks for, without the escapes of its constructs, which give a kind.
 fn requested_escapes<'c, 't>(check: &'c Check<'t>) -> impl Iterator<Item = (N<'t>, usize)> + 'c {
-    let constructs: Vec<_> = check
+    let constructs: HashSet<_> = check
         .constructs
         .iter()
         .map(|(node, at)| (id(*node), *at))

@@ -157,10 +157,8 @@ impl<'t> StageB<'_, 't, '_> {
         }
         let losses = self.w.sp.losses.len();
         let unformed = SavedGroup::new(self.w, self.group);
-        for node in &bare.forms {
-            if !brackets::repaired_below(&bare, *node) {
-                self.w.add_form(id(*node));
-            }
+        for node in brackets::unrepaired_forms(&bare) {
+            self.w.add_form(id(node));
         }
         self.write();
         if !self.may_parse() {
@@ -597,9 +595,7 @@ fn move_case_eight_openers(w: &Writer<'_>, check: &mut Check<'_>, case_eight: bo
             .then_some((id(*node), *at))
         })
         .collect();
-    for (node, at) in &moved {
-        check.drop_escapes(*node, *at);
-    }
+    check.take_escapes_if(|node, at| moved.contains(&(id(node), at)));
     check
         .constructs
         .retain(|(node, at)| !moved.contains(&(id(*node), *at)));
@@ -752,10 +748,8 @@ fn repair_bracket_content<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<
 }
 
 fn apply_candidate(w: &mut Writer<'_>, check: &Check<'_>) {
-    for node in &check.forms {
-        if !brackets::repaired_below(check, *node) {
-            w.add_form(id(*node));
-        }
+    for node in brackets::unrepaired_forms(check) {
+        w.add_form(id(node));
     }
     for (node, at) in &check.retracted {
         if let Some(offsets) = w.sp.escapes.get_mut(&id(*node)) {

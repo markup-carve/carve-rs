@@ -35,16 +35,21 @@ pub(super) fn drop_literal_carets<'t>(w: &Writer<'t>, check: &mut Check<'t>) {
                 .map(|prev| (node, at, prev))
         })
         .collect();
+    let mut literal = HashSet::new();
     for (node, at, prev) in before_caret {
         if escape_at(w, check, node, prev) {
-            check.drop_escapes(id(node), at);
+            literal.insert((id(node), at));
         }
     }
+    check.take_escapes_if(|node, at| literal.contains(&(id(node), at)));
 }
 
 /// A backtick behind a reported opener keeps the case-six escape; otherwise
 /// the next comparison decides whether the dependent repair is still needed.
 pub(super) fn drop_behind_except_backticks(check: &mut Check<'_>) {
+    if check.behind.is_empty() {
+        return;
+    }
     let tick_construct = check
         .constructs
         .iter()
@@ -62,12 +67,14 @@ pub(super) fn drop_behind_except_backticks(check: &mut Check<'_>) {
         .filter(|(node, at)| text(*node).as_bytes().get(*at) != Some(&byte::LBRACE))
         .map(|(node, _)| id(*node))
         .collect();
-    for ((node, at), owner) in check.behind.clone() {
-        let backtick = check.escapes.iter().any(|(entry, offset)| {
-            id(*entry) == node
-                && *offset == at
-                && text(*entry).as_bytes().get(at) == Some(&byte::TICK)
-        });
+    let backticks: HashSet<_> = check
+        .escapes
+        .iter()
+        .filter(|(node, at)| text(*node).as_bytes().get(*at) == Some(&byte::TICK))
+        .map(|(node, at)| (id(*node), *at))
+        .collect();
+    let mut fixed = HashSet::new();
+    for (&key, &owner) in &check.behind {
         // A kind reported elsewhere, such as a line kind on another line, leaves the node missing: its case-six
         // escape stays (carve-js#6456). Only a kind that opens inside the node repairs it in bulk (carve#7701).
         // A mark opened inside a deletion does not repair the deletion's later closer.
@@ -78,10 +85,11 @@ pub(super) fn drop_behind_except_backticks(check: &mut Check<'_>) {
         } else {
             holds_text(owner, &reported_in)
         };
-        if (!tick_construct || !backtick) && fixes_owner {
-            check.drop_escapes(node, at);
+        if (!tick_construct || !backticks.contains(&key)) && fixes_owner {
+            fixed.insert(key);
         }
     }
+    check.take_escapes_if(|node, at| fixed.contains(&(id(node), at)));
 }
 
 /// Whether `root` is one of the texts `texts` or holds one.
@@ -96,8 +104,12 @@ fn holds_text(root: N<'_>, texts: &HashSet<usize>) -> bool {
     false
 }
 
-pub(super) fn repaired_below(check: &Check<'_>, root: N<'_>) -> bool {
-    let escaped: HashSet<_> = check
+/// The forms `check` asks for, without those of a node with a text whose bracket or line opener takes a repair.
+pub(super) fn unrepaired_forms<'t>(check: &Check<'t>) -> Vec<N<'t>> {
+    if check.forms.is_empty() {
+        return Vec::new();
+    }
+    let repaired: HashSet<_> = check
         .escapes
         .iter()
         .filter(|(node, at)| {
@@ -106,12 +118,19 @@ pub(super) fn repaired_below(check: &Check<'_>, root: N<'_>) -> bool {
         })
         .map(|(node, _)| id(*node))
         .collect();
-    if escaped.is_empty() {
+    let mut forms = check.forms.clone();
+    forms.retain(|node| !holds_repaired(*node, &repaired));
+    forms
+}
+
+/// Whether a text below `root` is one of `repaired`.
+fn holds_repaired(root: N<'_>, repaired: &HashSet<usize>) -> bool {
+    if repaired.is_empty() {
         return false;
     }
     let mut pending: Vec<_> = children(root).iter().collect();
     while let Some(node) = pending.pop() {
-        if kind(node) == NodeKind::Text && escaped.contains(&id(node)) {
+        if kind(node) == NodeKind::Text && repaired.contains(&id(node)) {
             return true;
         }
         super::super::node::for_each_slot(node, false, &mut |slot, _, _| {

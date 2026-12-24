@@ -177,38 +177,6 @@ pub(super) fn written_texts_below(node: V<'_>) -> Vec<V<'_>> {
     out
 }
 
-/// C2-I-089, C2-W-125: a text `^[` before the node that reads as a note closing only through a caret
-/// pair in it is text, and its caret pairs are ordinary brackets, so the node in its span does not
-/// form. Its bracket takes the backslash (C2-W-090); escaping one can make the next `^[` such a note,
-/// so each of them takes one.
-pub(super) fn escape_text_note<'t>(w: &Writer<'t>, c: &mut Check<'t>, before: &[N<'t>]) -> bool {
-    let base = before.as_ptr() as usize;
-    let from = c.note_scan.map_or(0, |(nodes, end, retracted)| {
-        if nodes == base && end <= before.len() && retracted == c.retracted.len() {
-            end
-        } else {
-            0
-        }
-    });
-    let mut asked = false;
-    for &t in before.iter().skip(from) {
-        if kind(t) != NodeKind::Text {
-            continue;
-        }
-        let b = text(t).as_bytes();
-        for at in 0..b.len().saturating_sub(1) {
-            if b.get(at..at + 2) == Some(grammar::INLINE_NOTE.as_bytes())
-                && !is_escaped(w, c, t, at)
-                && !is_escaped(w, c, t, at + 1)
-            {
-                asked |= escape_at(w, c, t, at + 1);
-            }
-        }
-    }
-    c.note_scan = Some((base, before.len(), c.retracted.len()));
-    asked
-}
-
 /// C2-W-125 case five: the leading caret of a reference whose key is its content is written bare,
 /// and takes the backslash only where the bare caret keeps the link from forming.
 pub(super) fn escape_key_caret<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>) -> bool {
