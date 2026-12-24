@@ -3,6 +3,7 @@
 use super::super::SavedGroup;
 use super::super::node::text;
 use super::StageB;
+use crate::hash::AddrSet;
 use crate::write::grammar;
 
 /// C2-W-133: each turn writes and reads the whole group, so their number does not grow with the group.
@@ -12,9 +13,10 @@ impl StageB<'_, '_, '_> {
     /// An image takes another spelling of its alt text only where the one C2-W-097 names does not read back in the
     /// document. The write tested it without the open note in front, so a settled group tries the named form again.
     pub(super) fn clause_alts(&mut self) {
+        // Each write of the group adds its images in document order.
+        let mut seen = AddrSet::default();
         let mut images = std::mem::take(&mut self.w.notes.other_alts);
-        images.sort_unstable();
-        images.dedup();
+        images.retain(|image| seen.insert(*image));
         if images.is_empty()
             || self.w.sp.losses.len() > self.reported
             || !self

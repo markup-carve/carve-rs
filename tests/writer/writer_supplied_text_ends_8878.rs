@@ -22,6 +22,17 @@ fn a_blank_before_a_line_feed_in_a_text_is_dropped() -> Result<(), Error> {
         &[paragraph(&json!([inner]))],
         "*b\nz*\n",
         &[(FIELD, "/0/0/0/value")],
+    )?;
+    // Only the piece that holds the line feed is lost.
+    check(
+        &[paragraph(&json!([text("a "), text("b \nz"), text(" \nq")]))],
+        "a b\nz\nq\n",
+        &[(FIELD, "/0/1/value"), (FIELD, "/0/2/value")],
+    )?;
+    check(
+        &[paragraph(&json!([text("a "), text("\nz")]))],
+        "a\nz\n",
+        &[(FIELD, "/0/1/value")],
     )
 }
 

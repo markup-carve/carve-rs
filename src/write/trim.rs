@@ -4,6 +4,7 @@
 //! mapped back to the supplied tree. A wrapper that is not written does not count as something behind
 //! the text (C2-W-022, carve#8641).
 
+use super::TEXT_AT;
 use super::facts::Entry;
 use super::grammar;
 use super::node::slot_paths;
@@ -36,6 +37,21 @@ pub struct Trimmed {
 #[derive(Default)]
 pub(super) struct PathMap {
     pub(super) kept: HashMap<String, Vec<usize>>,
+    /// The cuts inside the value of each text, by its pointer in the supplied tree.
+    pub(super) cuts: HashMap<String, Vec<Cut>>,
+}
+
+/// Bytes removed inside a text: `len` of them before the byte `at` of the trimmed value.
+#[derive(Clone, Copy)]
+pub(super) struct Cut {
+    at: usize,
+    len: usize,
+}
+
+/// The value of a text without its line-end spaces and tabs.
+pub(super) struct TrimmedText {
+    pub(super) value: String,
+    pub(super) cuts: Vec<Cut>,
 }
 
 /// The copy without line-end spaces and tabs of text, or `None` where the tree has none.
@@ -56,14 +72,15 @@ pub fn trim_with(
         return None;
     }
     let mut copy = doc.clone();
-    let mut removed: HashMap<String, Vec<usize>> = HashMap::new();
     let mut run = Run {
         delimited,
-        removed: &mut removed,
+        removed: HashMap::new(),
+        cuts: HashMap::new(),
         cell: false,
     };
     trim_node(&mut copy, "", false, &mut run);
-    let kept = removed
+    let cuts = run.cuts;
+    let kept = (run.removed)
         .into_iter()
         .map(|(list, gone)| {
             let keep = (0..len_at(doc, &list))
@@ -74,7 +91,7 @@ pub fn trim_with(
         .collect();
     Some(Trimmed {
         doc: copy,
-        paths: PathMap { kept },
+        paths: PathMap { kept, cuts },
     })
 }
 
@@ -267,7 +284,8 @@ fn ty(v: &Value) -> &str {
 
 struct Run<'a> {
     delimited: &'a dyn Fn(&Value, &str) -> bool,
-    removed: &'a mut HashMap<String, Vec<usize>>,
+    removed: HashMap<String, Vec<usize>>,
+    cuts: HashMap<String, Vec<Cut>>,
     /// The content stands in a table cell.
     cell: bool,
 }
@@ -291,10 +309,11 @@ fn trim_cells(table: &mut Value, path: &[String], at: &str, run: &mut Run<'_>) {
         return;
     }
     let saved = table.get("children").cloned();
-    let mut removed = HashMap::new();
     let mut cells = Run {
         delimited: run.delimited,
-        removed: &mut removed,
+        removed: HashMap::new(),
+        // A line feed in a cell is a space, so no text of it is cut.
+        cuts: HashMap::new(),
         cell: true,
     };
     trim_path(table, path, at, false, &mut cells);
@@ -304,7 +323,7 @@ fn trim_cells(table: &mut Value, path: &[String], at: &str, run: &mut Run<'_>) {
         }
         return;
     }
-    run.removed.extend(removed);
+    run.removed.extend(cells.removed);
 }
 
 fn escaped(key: &str) -> String {
@@ -344,7 +363,7 @@ fn trim_path(v: &mut Value, parts: &[String], at: &str, line_end: bool, run: &mu
 }
 
 /// The text `item` without its line-end spaces and tabs, or `None` where it has none.
-fn line_end_text<J: JsonTree>(item: &J, ends: bool, cell: bool) -> Option<String> {
+fn line_end_text<J: JsonTree>(item: &J, ends: bool, cell: bool) -> Option<TrimmedText> {
     // The attribute block of a text follows it, so its spaces end no line; a field dropped with the node is a loss.
     if kind(item) != "text"
         || ["attrs", "data", "lang", "dir", "metadata"]
@@ -360,7 +379,7 @@ fn line_end_text<J: JsonTree>(item: &J, ends: bool, cell: bool) -> Option<String
 /// C2-W-151, C2-W-022: `value` without the spaces and tabs before its line feeds and, where a line `ends` behind it,
 /// at its end; `None` where that changes nothing. The line feed itself stays a loss of the text. In a table cell it is
 /// written as a space, so it ends no line. A text node is removed only when trimming leaves nothing of it.
-pub(super) fn trimmed_text(value: &str, ends: bool, cell: bool) -> Option<String> {
+pub(super) fn trimmed_text(value: &str, ends: bool, cell: bool) -> Option<TrimmedText> {
     let blanks = [' ', '\t'];
     let kept = if ends {
         value.trim_end_matches(blanks)
@@ -368,8 +387,12 @@ pub(super) fn trimmed_text(value: &str, ends: bool, cell: bool) -> Option<String
         value
     };
     if cell || !spaced_line(kept) {
-        return (kept.len() < value.len()).then(|| kept.to_string());
+        return (kept.len() < value.len()).then(|| TrimmedText {
+            value: kept.to_string(),
+            cuts: Vec::new(),
+        });
     }
+    let mut cuts = Vec::new();
     let mut out = String::with_capacity(kept.len());
     let mut lines = kept.split('\n').peekable();
     while let Some(line) = lines.next() {
@@ -381,10 +404,17 @@ pub(super) fn trimmed_text(value: &str, ends: bool, cell: bool) -> Option<String
             Some(text) => (text, "\r\n"),
             None => (line, "\n"),
         };
-        out.push_str(text.trim_end_matches(blanks));
+        let written = text.trim_end_matches(blanks);
+        out.push_str(written);
+        if written.len() < text.len() {
+            cuts.push(Cut {
+                at: out.len(),
+                len: text.len() - written.len(),
+            });
+        }
         out.push_str(end);
     }
-    Some(out)
+    Some(TrimmedText { value: out, cuts })
 }
 
 /// Right to left, so a text before a dropped text sees what follows it then.
@@ -402,7 +432,10 @@ fn trim_list(list: &mut Value, at: &str, line_end: bool, run: &mut Run<'_>) {
             behind = starts_with_line_end(&*item, run.cell).unwrap_or(behind);
             continue;
         }
-        if let Some(kept) = line_end_text(&*item, behind, run.cell) {
+        if let Some(TrimmedText { value: kept, cuts }) = line_end_text(&*item, behind, run.cell) {
+            if !cuts.is_empty() {
+                run.cuts.insert(format!("{at}/{i}"), cuts);
+            }
             if kept.is_empty() {
                 items.remove(i);
                 run.removed.entry(at.to_string()).or_default().push(i);
@@ -417,8 +450,27 @@ fn trim_list(list: &mut Value, at: &str, line_end: bool, run: &mut Run<'_>) {
 }
 
 impl PathMap {
-    /// The path in the supplied tree of a path of the copy.
+    /// The path in the supplied tree of a path of the copy, with the offset behind [`TEXT_AT`] in the supplied value.
     pub fn remap(&self, path: &str) -> String {
+        let (path, at) = match path.split_once(TEXT_AT) {
+            Some((path, at)) => (path, at.parse::<usize>().ok()),
+            None => (path, None),
+        };
+        let path = self.remap_path(path);
+        let Some(at) = at else {
+            return path;
+        };
+        let cuts = path
+            .strip_suffix("/value")
+            .and_then(|text| self.cuts.get(text));
+        let gone: usize = (cuts.into_iter().flatten())
+            .take_while(|cut| cut.at <= at)
+            .map(|cut| cut.len)
+            .sum();
+        format!("{path}{TEXT_AT}{}", at + gone)
+    }
+
+    fn remap_path(&self, path: &str) -> String {
         if self.kept.is_empty() {
             return path.to_string();
         }

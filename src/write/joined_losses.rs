@@ -250,12 +250,12 @@ impl WrittenLines<'_, '_> {
             return false;
         }
         // Ordinary adjacent pieces are still in this run. A following
-        // nonblank byte cannot be removed by line-end trimming.
+        // nonblank byte cannot be removed by line-end trimming, which takes the blanks between the CR and an LF.
         if let Some(next) = next.filter(|n| kind(*n) == NodeKind::Text)
             && let Some(byte) = node::text(next).as_bytes().first()
             && !matches!(byte, b' ' | b'\t')
         {
-            return *byte == b'\n' && end.len() == value.len();
+            return *byte == b'\n';
         }
         let joined = self.joined.forward(path);
         let written;

@@ -3,7 +3,9 @@
 #[path = "owned_empty_pair.rs"]
 mod empty_pair;
 
-use super::super::{Coalesced, Entry, JsonFacts, Value, facts, loss_entry, table, trim::PathMap};
+use super::super::{
+    Coalesced, Entry, JsonFacts, Value, facts, loss_entry, table, trim::PathMap, trim::TrimmedText,
+};
 use crate::ast::owned::{
     Attrs, Children, CitationLocator, Document, ExtensionPayload, ExtensionSlots, Node,
 };
@@ -622,6 +624,9 @@ impl Trimmer<'_> {
         for (at, kept) in paths.kept {
             self.paths.kept.insert(format!("{parent}{at}"), kept);
         }
+        for (at, cuts) in paths.cuts {
+            self.paths.cuts.insert(format!("{parent}{at}"), cuts);
+        }
     }
 
     fn recorded(&self, path: &str) -> Option<&str> {
@@ -672,7 +677,11 @@ impl Visit for Trimmer<'_> {
         let Content { slot, line_end } = self.content;
         let mut behind = line_end && path.rsplit('/').next() == Some(slot);
         for (index, node) in nodes.iter_mut().enumerate().rev() {
-            if let Some(kept) = trimmable_text(node, behind, self.cell) {
+            if let Some(TrimmedText { value: kept, cuts }) = trimmable_text(node, behind, self.cell)
+            {
+                if !cuts.is_empty() {
+                    self.paths.cuts.insert(format!("{path}/{index}"), cuts);
+                }
                 if kept.is_empty() {
                     if let Some(gone) = removed.get_mut(index) {
                         *gone = true;
@@ -772,7 +781,7 @@ fn is_line_holder(node: &Node) -> bool {
     )
 }
 
-fn trimmable_text(node: &Node, ends: bool, cell: bool) -> Option<String> {
+fn trimmable_text(node: &Node, ends: bool, cell: bool) -> Option<TrimmedText> {
     let Node::Text(text) = node else {
         return None;
     };
