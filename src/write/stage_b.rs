@@ -19,6 +19,8 @@ pub(super) use note_carets::keep_lost_pairs;
 pub(super) use rescues::{DeferredKindRescue, deferred_kind_rescue};
 pub(super) use signs::{joined_head, spell_joined_signs};
 
+#[path = "stage_b_alts.rs"]
+mod alts;
 #[path = "stage_b_backticks.rs"]
 mod backticks;
 #[path = "stage_b_brackets.rs"]
@@ -224,10 +226,12 @@ impl<'t> StageB<'_, 't, '_> {
     fn run(&mut self) {
         self.settle();
         self.bare_note_carets();
+        self.clause_alts();
         self.drop_context_blank();
     }
 
     fn settle(&mut self) {
+        self.w.notes.other_alts.clear();
         let start_losses = self.w.sp.losses.len();
         if self.write_first() {
             return;
@@ -754,11 +758,14 @@ fn apply_candidate(w: &mut Writer<'_>, check: &Check<'_>) {
         }
     }
     for (node, at) in &check.escapes {
-        // C2-W-088: a speculative brace outside the repair rows belongs
+        // C2-W-088: a speculative brace or caret outside the repair rows belongs
         // to kind rescue, after the authored block has had its turn.
         if w.authored.is_some()
             && check.rowless_trials.contains(&(id(*node), *at))
-            && text(*node).as_bytes().get(*at) == Some(&byte::LBRACE)
+            && matches!(
+                text(*node).as_bytes().get(*at),
+                Some(&(byte::LBRACE | byte::CARET))
+            )
         {
             continue;
         }
