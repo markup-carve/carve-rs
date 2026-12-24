@@ -1,6 +1,6 @@
 # carve-rs
 
-[![CI](https://github.com/markup-carve/carve-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/markup-carve/carve-rs/actions/workflows/ci.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/markup-carve/carve-rs/engine.yml?branch=main&label=CI)](https://github.com/markup-carve/carve-rs/actions/workflows/engine.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![crates.io](https://img.shields.io/crates/v/carve-lang)](https://crates.io/crates/carve-lang)
 [![docs.rs](https://img.shields.io/docsrs/carve-lang)](https://docs.rs/carve-lang)
