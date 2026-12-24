@@ -169,6 +169,56 @@ fn the_text_of_an_unwritten_wrapper_is_escaped_in_its_place() -> Checked {
     Ok(())
 }
 
+/// carve#8645: only a source form that reads back in its place stands, whatever else the document holds.
+#[test]
+fn a_source_that_does_not_open_in_its_place_gives_its_fallback() -> Checked {
+    let source = |body: &str, fallback: &str| {
+        json!({
+            "type": "inline_extension", "name": "x.w", "version": "1.0", "children": [],
+            "source": {"form": "inline", "name": "wiki", "body": body},
+            "fallback": [text(fallback)],
+        })
+    };
+    let wiki = json!({"type": "inline_extension", "name": "wiki", "children": [text("`a")]});
+    let first = [(STRUCTURE, "/children/0/children/0")];
+    written(
+        &json!([
+            paragraph(&[source("`a", "f"), code("c")]),
+            paragraph(&[wiki])
+        ]),
+        "f`c`\n\n:wiki[`a]\n",
+        &first,
+    )?;
+    written(
+        &json!([
+            paragraph(&[source("`a", "!"), source("d", "f"), code("c")]),
+            paragraph(&[source("`a", "!")]),
+        ]),
+        "!:wiki[d]`c`\n\n:wiki[`a]\n",
+        &first,
+    )?;
+    let mut lines = Vec::new();
+    for i in 0..9 {
+        if i > 0 {
+            lines.push(soft());
+        }
+        lines.extend([source("`a", "f"), code("c")]);
+    }
+    let long = "word ".repeat(840) + "end";
+    let paths: Vec<_> = (0..9)
+        .map(|i| format!("/children/0/children/{}", 3 * i))
+        .collect();
+    let losses: Vec<_> = paths
+        .iter()
+        .map(|path| (STRUCTURE, path.as_str()))
+        .collect();
+    written(
+        &json!([paragraph(&lines), paragraph(&[text(&long)])]),
+        &format!("{}\n\n{long}\n", ["f`c`"; 9].join("\n")),
+        &losses,
+    )
+}
+
 /// carve#8649: a line of a line block that holds a line comment alone writes as an empty line and keeps the block.
 #[test]
 fn a_comment_alone_on_a_line_of_a_line_block_is_reported() -> Checked {
