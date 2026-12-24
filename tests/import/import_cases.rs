@@ -3,6 +3,7 @@
 //! trees and records, and the written `carve` source where an entry has one.
 use crate::common;
 use crate::holds;
+use crate::written_source::{conforms, reports_exactly};
 
 use carve::api::{self, Entry, Error, ImportOptions, Imported};
 use common::{parse_json, sorted};
@@ -200,7 +201,18 @@ fn check_entry(
     }
     // The shared oracle of the import writer: the source `import_document` writes.
     if let Some(want) = expected["carve"].as_str() {
-        run.check_field(id, "carve", imported.source == want, || {
+        let stated = expected["diagnostics"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        let same_losses = reports_exactly(&imported.diagnostics, stated, |d, g| {
+            agrees(d, g, html)
+                && d["path"]
+                    .as_str()
+                    .is_none_or(|path| g.path.as_deref() == Some(path))
+        });
+        let options = api::FormatOptions::default();
+        let ok = conforms(want, &imported.source, same_losses, &options);
+        run.check_field(id, "carve", ok, || {
             format!("{html}\n--- expected\n{want}\n--- got\n{}", imported.source)
         });
     }

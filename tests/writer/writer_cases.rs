@@ -4,6 +4,7 @@
 //! A case this engine cannot pass is held below with its reason; a held case
 //! that passes, or that its runner never sees, fails the run (`support/holds.rs`).
 use crate::holds;
+use crate::written_source::{conforms, is_loss, reports_exactly, strip};
 
 use carve::api::{
     self, Carve, EncodeOptions, Entry, Error, FormatOptions, ParseOptions, WriteOptions,
@@ -152,11 +153,28 @@ fn boundary_refusal(case: &Value, input: &str, out: &mut Vec<String>) {
     }
 }
 
-fn written(expected: &Value, result: &Result<WriteResult, Error>, out: &mut Vec<String>) {
+fn written(
+    expected: &Value,
+    result: &Result<WriteResult, Error>,
+    options: &Value,
+    out: &mut Vec<String>,
+) {
     match result {
         Ok(w) => {
+            let stated: Vec<&Value> = expected["diagnostics"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|want| is_loss(want.as_str().or(want["code"].as_str()).unwrap_or("")))
+                .collect();
+            let losses: Vec<&Entry> = w
+                .diagnostics
+                .iter()
+                .filter(|entry| is_loss(entry.code.as_str()))
+                .collect();
+            let same_losses = reports_exactly(&losses, &stated, |a, b| entry_agrees(a, b));
             if let Some(carve) = expected["carve"].as_str()
-                && w.source != carve
+                && !conforms(carve, &w.source, same_losses, &format_options(options))
             {
                 out.push(format!("--- expected\n{carve}--- got\n{}", w.source));
             }
@@ -177,19 +195,6 @@ fn bare_tree(src: &str) -> Value {
     .unwrap_or_default();
     strip(&mut v);
     v
-}
-
-fn strip(v: &mut Value) {
-    match v {
-        Value::Object(m) => {
-            m.remove("pos");
-            m.remove("segments");
-            m.remove("srcByteLength");
-            m.values_mut().for_each(strip);
-        }
-        Value::Array(a) => a.iter_mut().for_each(strip),
-        _ => {}
-    }
 }
 
 #[test]
@@ -269,6 +274,7 @@ fn writer_clause_cases() {
                             written(
                                 expected,
                                 &carve.write_with_diagnostics(&tree, &opts),
+                                &c["options"],
                                 &mut problems,
                             );
                         }
@@ -293,6 +299,7 @@ fn writer_clause_cases() {
                     written(
                         expected,
                         &carve.format_with_diagnostics(input, &format_options(&c["options"])),
+                        &c["options"],
                         &mut problems,
                     );
                 }
@@ -321,6 +328,7 @@ fn writer_examples() {
         written(
             &e["expected"],
             &carve.format_with_diagnostics(input, &format_options(&e["options"])),
+            &e["options"],
             &mut problems,
         );
         if let Some(carve) = e["expected"]["carve"].as_str()
