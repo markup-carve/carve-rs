@@ -154,34 +154,32 @@ pub(super) fn loss_entry(
     }
 }
 
+/// C2-A-193, C2-W-117: the fields of the document node, none of which has a spelling.
 pub(super) fn root_metadata_losses(doc: V<'_>, out: &mut Vec<Entry>) {
-    let metadata = doc.get("metadata");
-    for name in ["headers", "footers", "abstract", "keywords"] {
-        if metadata.and_then(|m| m.get(name)).is_some() {
-            out.push(loss_entry(
-                "field-unspellable",
-                format!("Carve source cannot spell root metadata.{name}"),
-                format!("/metadata/{name}"),
-                None,
-            ));
-        }
+    let mut lose = |path: String| {
+        let name = path.replacen('/', ".", 1);
+        let message = format!("Carve source cannot spell the document {name}");
+        out.push(loss_entry(
+            "field-unspellable",
+            message,
+            format!("/{path}"),
+            None,
+        ));
+    };
+    if let Some(metadata) = doc.get("metadata") {
+        metadata.each(&mut |name, _| lose(format!("metadata/{name}")));
     }
     for name in ["lang", "dir"] {
         if doc.get(name).is_some() {
-            out.push(loss_entry(
-                "field-unspellable",
-                format!("Carve source cannot spell the document {name}"),
-                format!("/{name}"),
-                None,
-            ));
+            lose(name.to_string());
         }
     }
-    if metadata.and_then(|m| m.get("fields")).is_some() {
-        out.push(loss_entry(
-            "field-unspellable",
-            "Carve source cannot spell root metadata.fields".into(),
-            "/metadata/fields".into(),
-            None,
-        ));
+    let identity = node::declares_identity(doc);
+    if let Some(data) = doc.get("data") {
+        data.each(&mut |name, _| {
+            if !node::is_standard_data(name, identity) {
+                lose(format!("data/{}", node::escaped_key(name)));
+            }
+        });
     }
 }

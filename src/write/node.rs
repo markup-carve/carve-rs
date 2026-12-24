@@ -346,7 +346,7 @@ fn join_step<'a>(step: &str, name: &'a str) -> Cow<'a, str> {
     }
 }
 
-fn escaped_key(name: &str) -> Cow<'_, str> {
+pub(super) fn escaped_key(name: &str) -> Cow<'_, str> {
     if name.contains(['~', '/']) {
         Cow::Owned(name.replace('~', "~0").replace('/', "~1"))
     } else {
@@ -462,6 +462,24 @@ mod equal;
 pub use equal::{equal_scalars, lists_equal, trees_equal, unmarked_trees_equal};
 pub(super) use equal::{joinable_texts, written_equal};
 
+const STANDARD_DATA: [&str; 3] = ["carve.source", "carve.style", "carve.annotation"];
+const IDENTITY: &str = "carve.identity";
+
+/// Whether the writer ignores the namespace `name` of a `data` object (C2-A-193).
+pub(super) fn is_standard_data(name: &str, identity_v1: bool) -> bool {
+    STANDARD_DATA.contains(&name) || (identity_v1 && name == IDENTITY)
+}
+
+/// Whether the document `doc` declares version 1 of `carve.identity`.
+pub(super) fn declares_identity(doc: V<'_>) -> bool {
+    let entries = doc.get("extensions").and_then(V::as_array);
+    entries.is_some_and(|items| {
+        items
+            .iter()
+            .any(|entry| s(entry, "name") == Some(IDENTITY) && s(entry, "version") == Some("1"))
+    })
+}
+
 /// Whether [`without_standard_data`] changes `n`: an object below it holds a `data` object that is empty or
 /// holds a standard namespace.
 pub fn holds_standard_data(n: V<'_>, identity_v1: bool) -> bool {
@@ -480,14 +498,8 @@ pub fn holds_standard_data(n: V<'_>, identity_v1: bool) -> bool {
         let mut empty = true;
         d.each(&mut |_, _| empty = false);
         if empty
-            || [
-                "carve.source",
-                "carve.style",
-                "carve.annotation",
-                if identity_v1 { "carve.identity" } else { "" },
-            ]
-            .iter()
-            .any(|k| d.get(k).is_some())
+            || STANDARD_DATA.iter().any(|k| d.get(k).is_some())
+            || (identity_v1 && d.get(IDENTITY).is_some())
         {
             return true;
         }
@@ -557,12 +569,7 @@ fn strip_data(v: &mut Value, identity_v1: bool) {
                 m.remove("id");
             }
             if let Some(Value::Object(d)) = m.get_mut("data") {
-                d.retain(|k, _| {
-                    !(matches!(
-                        k.as_str(),
-                        "carve.source" | "carve.style" | "carve.annotation"
-                    ) || (identity_v1 && k == "carve.identity"))
-                });
+                d.retain(|k, _| !is_standard_data(k, identity_v1));
                 if d.is_empty() {
                     m.remove("data");
                 }

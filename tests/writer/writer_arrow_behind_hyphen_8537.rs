@@ -119,7 +119,7 @@ fn a_field_lost_beside_the_sign_stays_reported() {
     assert_eq!(
         paths(&result.diagnostics),
         [
-            "field-unspellable /children/0/children/2",
+            "field-unspellable /children/0/children/2/metadata",
             "structure-unspellable /children/0/children/3",
         ]
     );

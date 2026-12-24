@@ -420,15 +420,7 @@ fn configure_writer(
     facts: Option<&JsonFacts>,
 ) {
     w.boundaries = settings.text_at.then(Box::default);
-    w.identity_v1 = supplied
-        .get("extensions")
-        .and_then(V::as_array)
-        .is_some_and(|items| {
-            items.iter().any(|entry| {
-                entry.get("name").and_then(V::as_str) == Some("carve.identity")
-                    && entry.get("version").and_then(V::as_str) == Some("1")
-            })
-        });
+    w.identity_v1 = node::declares_identity(supplied);
     w.no_mark_text = match facts {
         Some(f) => !f.mark_text,
         None => matches!(doc, V::Json(value) if !pairs::json_has_mark_text(value)),

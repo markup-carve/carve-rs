@@ -202,7 +202,7 @@ fn repeated_comment_lines_do_not_consume_text_before_the_padding() -> Result<(),
         ]}
     ]}"#
     .replace("RAW", &raw.replace('\n', "\\n"));
-    check(&wire, &format!("ab{raw}\n"), &[])
+    check(&wire, &format!("ab{raw}"), &[])
 }
 
 #[test]

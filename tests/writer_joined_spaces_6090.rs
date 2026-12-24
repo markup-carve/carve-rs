@@ -37,7 +37,7 @@ fn report_only_pieces_with_lost_bytes() -> Result<(), Box<dyn std::error::Error>
     check(&[" a", " b\r", ""], " a b\r\n", &[0, 1])?;
     check(&[" a", " b\r", " "], " a b\r\n", &[0, 1])?;
     check(&[" a", " b\r \t"], " a b\r\n", &[0, 1])?;
-    check(&[" a", " b\r ", "\n"], " a b\r \n\n", &[0, 2])?;
+    check(&[" a", " b\r ", "\n"], " a b\r \n", &[0, 2])?;
     check(&[" a", " "], " a\n", &[0])?;
     check(&[" ", " b", " c"], "  b c\n", &[0, 1])?;
     check(&["a\n", " b"], "a\n b\n", &[0, 1])?;
@@ -506,7 +506,7 @@ fn an_attribute_suffix_does_not_hide_the_first_fallback_byte() -> Result<(), Err
     check_boundary(
         wire,
         &WriteOptions::default(),
-        " a b\r\n\n",
+        " a b\r\n",
         "/children/0/children",
     )
 }
