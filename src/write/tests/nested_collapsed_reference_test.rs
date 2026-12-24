@@ -72,13 +72,17 @@ fn a_taken_group_is_not_charged_for_a_kept_candidate() {
 fn a_full_cache_keeps_the_later_forms() {
     let src = "[a][]\n\n[a]: /u\n";
     let arena = crate::Arena::for_input(src);
-    let doc = crate::parse_resolved_in(src, &crate::RenderOptions::default(), &arena)
-        .unwrap_or_default();
+    let doc =
+        crate::parse_resolved_in(src, &crate::RenderOptions::default(), &arena).unwrap_or_default();
     let reference = children(V::Doc(&doc))
         .iter()
         .next()
         .and_then(|paragraph| children(paragraph).iter().next())
-        .expect("the paragraph holds the reference");
+        .unwrap_or(V::Doc(&doc));
+    assert_eq!(
+        crate::write::node::kind(reference),
+        crate::ast::NodeKind::Link
+    );
     let pool = Pool::new();
     let mut w = Writer::new(&pool, false);
     let mut folded = |content: String| {

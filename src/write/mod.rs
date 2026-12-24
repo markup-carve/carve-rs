@@ -125,11 +125,19 @@ pub struct Settings {
     /// The paths of the record carry the offset of a lost text value behind [`TEXT_AT`], for
     /// [`Coalesced::remap`]; only the write of joined texts asks for it and takes it out.
     pub text_at: bool,
+    pub origin: Origin,
+}
+
+/// Where the written tree comes from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Origin {
+    #[default]
+    Supplied,
     /// The tree was just parsed from the source by `format`, so its resolved hrefs are current.
-    pub parsed_source: bool,
+    Format,
     /// The tree is the engine's own claim input. Its hrefs are resolved in the document around it, whose headings the
     /// nested write cannot see (C2-X-026).
-    pub claim_input: bool,
+    ClaimInput,
 }
 
 /// Separates the offset of a lost text value from its path while joined texts are mapped back.

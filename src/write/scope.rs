@@ -194,7 +194,7 @@ impl SourceScope {
     /// [`Self::settings`] for a write of the engine's own claim input.
     pub fn claim_settings(&self) -> super::Settings {
         super::Settings {
-            claim_input: true,
+            origin: super::Origin::ClaimInput,
             ..self.settings()
         }
     }

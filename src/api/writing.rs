@@ -219,8 +219,11 @@ impl Carve {
             scope: None,
             fallback_source: None,
             text_at: false,
-            parsed_source: valid,
-            claim_input: false,
+            origin: if valid {
+                crate::write::Origin::Format
+            } else {
+                crate::write::Origin::Supplied
+            },
         };
         if valid && let Some(written) = format_arena(&host, input, &opts, &parse_opts, &settings)? {
             return Ok(written);

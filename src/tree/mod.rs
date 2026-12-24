@@ -366,7 +366,7 @@ impl<'a> Builder<'_, 'a> {
                 let hard = match &node {
                     Node::Div(div) => div
                         .attrs
-                        .is_some_and(|a| a.classes.iter().any(|class| *class == "hardbreaks")),
+                        .is_some_and(|a| a.classes.contains(&"hardbreaks")),
                     _ => false,
                 };
                 return (node, hard);
