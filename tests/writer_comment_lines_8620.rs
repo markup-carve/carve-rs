@@ -73,6 +73,25 @@ fn a_line_comment_reports_every_text_it_takes() -> Result<(), Error> {
     )
 }
 
+/// C2-W-124: the comment that another one takes is gone, and an empty pair behind a comment is not in it.
+#[test]
+fn a_line_comment_that_another_one_takes_is_lost() -> Result<(), Error> {
+    let first = r#"{"type":"comment","form":"line","value":"x\ny"}"#;
+    let empty = r#"{"type":"strong","children":[]}"#;
+    check(
+        PARAGRAPH,
+        &format!("{first},{HI},{}", text("z")),
+        "%% x y %% hiz\n",
+        &[(FIELD, "0/value"), (NODE, "1"), (FIELD, "2/value")],
+    )?;
+    check(
+        PARAGRAPH,
+        &format!("{},{HI},{empty}", text("a")),
+        "a %% hi\n",
+        &[(NODE, "2")],
+    )
+}
+
 /// carve#8523
 #[test]
 fn a_text_with_a_line_feed_that_a_flattened_node_splits_is_reported() -> Result<(), Error> {

@@ -133,7 +133,7 @@ fn a_source_behind_a_comment_with_a_line_ending_is_lost() -> Result<(), Failure>
         children.extend(between.map(code));
         let at = children.len().to_string();
         children.push(wiki.clone());
-        check(&json!(children), source, &["1/value", &at])?;
+        check(&json!(children), source, &[&at])?;
     }
     let children = json!([text("A"), second("a"), comment("y!"), wiki]);
     check(&children, "A %% x a %% y!y\n", &["3"])?;

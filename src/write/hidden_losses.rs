@@ -101,7 +101,8 @@ impl<'t> Scan<'t> {
         let transparent = self.is_transparent(node);
         let stands_for_content =
             !transparent && kind(node) != NodeKind::Ruby && self.comment.is_none();
-        if self.is_source(node) || (self.is_lost(node) && stands_for_content) {
+        let unwritten = writes_nothing(node) || (self.is_lost(node) && stands_for_content);
+        if self.is_source(node) || unwritten {
             return;
         }
         let falls_back = transparent && has(node, "fallback");
@@ -137,8 +138,13 @@ impl<'t> Scan<'t> {
             }
             NodeKind::CitationGroup => self.raw(w, s(node, "raw").unwrap_or(""), &before),
             NodeKind::Comment if s(node, "form") == Some("line") && !line.of_block => {
-                self.continue_comment(w);
-                self.comment = Some(Comment::Node(node));
+                if self.comment.is_some() {
+                    self.continue_comment(w);
+                    // The open comment holds the marks of this one, so the node is gone.
+                    lose(w, node, None);
+                } else {
+                    self.comment = Some(Comment::Node(node));
+                }
             }
             _ if self.is_transparent(node) || writes_nothing(node) => {}
             _ => self.continue_comment(w),
