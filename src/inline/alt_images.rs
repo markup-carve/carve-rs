@@ -108,7 +108,7 @@ pub(super) struct AltImages {
     passes: usize,
     /// The labels that some pass of this read cut.
     cut_labels: AddrSet<usize>,
-    /// The `%%` that every pass of this read kept, in source order.
+    /// The `%%` that every pass of this read kept, in source order. Unset up to the second pass.
     always_kept: Vec<usize>,
     /// The `%%` that are text in every pass of an exact read, whichever images are open there
     /// (C2-I-074), with the outermost image that kept each. They cut a label in front of it.
@@ -186,6 +186,10 @@ impl AltImages {
             self.kept = std::mem::take(&mut read.kept);
             return false;
         }
+        if self.passes == 1 {
+            self.always_kept.clear();
+            self.always_kept.extend(self.kept.iter().map(|kept| kept.at));
+        }
         let mut misread = false;
         let mut always = Ascending::new(self.always_kept.iter().copied());
         for kept in Self::shown(read) {
@@ -193,22 +197,14 @@ impl AltImages {
             let comment = !always.holds(kept.at) && before.is_none() && self.passes > 0;
             misread |= comment || self.cut_labels.contains(&kept.place);
         }
-        self.narrow_always_kept(read);
+        if self.passes > 0 {
+            let mut now = Ascending::new(read.kept.iter().map(|kept| kept.at));
+            self.always_kept.retain(|&at| now.holds(at));
+        }
         self.cut_labels.extend(read.cut_labels.iter());
         self.passes += 1;
         self.add_kept(std::mem::take(&mut read.kept));
         misread
-    }
-
-    fn narrow_always_kept(&mut self, read: &AltRead) {
-        let now = read.kept.iter().map(|kept| kept.at);
-        if self.passes == 0 {
-            self.always_kept.clear();
-            self.always_kept.extend(now);
-        } else {
-            let mut now = Ascending::new(now);
-            self.always_kept.retain(|&at| now.holds(at));
-        }
     }
 
     /// Most passes keep what the one before kept, so only the others cost a sort.
