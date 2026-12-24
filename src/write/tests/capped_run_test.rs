@@ -201,3 +201,58 @@ fn literal_braces_take_a_few_rescue_rounds() -> Result<(), Box<dyn std::error::E
     );
     Ok(())
 }
+
+/// carve#8683: the rescue goes from strong to strong, one literal brace per parse, over line breaks and words at uneven
+/// places. Each strong asks for its last brace first, and the tags and the braces per tag may change on the way.
+#[test]
+fn a_walk_from_node_to_node_takes_a_few_rescue_rounds() -> Result<(), Box<dyn std::error::Error>> {
+    let shapes: [&[&str]; 5] = [
+        &["{=x <b>*}</b>"],
+        &["{=x <b>*} {=y</b>"],
+        &["{=x <b>{=y {^z</b>"],
+        &["[<b>_} {=y {^z</b>", "{--<sub>{=y</sub>"],
+        &["{=x <s>[{=y</s>", "{_u <b>{=y {^z</b>", "x <i>]</i>"],
+    ];
+    for items in shapes {
+        let piece = |k: usize| {
+            let uneven = (k * k * 7 + k * 3) % 11;
+            let item = items.get(uneven % items.len()).unwrap_or(&"");
+            let gap = ["\n", " ", " w ", "\nxy "].get(uneven % 4).unwrap_or(&"");
+            format!("{item}{gap}")
+        };
+        let (_, _, few) = import(&braces(60, &piece), ImportFormat::Html)?;
+        let (source, _, many) = import(&braces(240, &piece), ImportFormat::Html)?;
+        assert!(few < 80, "{few} read-back parses for {items:?}");
+        assert!(many <= few + 24, "{few} parses, then {many} for {items:?}");
+        let braces = source.matches("{=y").count();
+        assert_eq!(source.matches("\\{=y").count(), braces, "{items:?}");
+    }
+    let items = ["\n", " ", ""].map(|gap| format!("{{=x <b>*}}</b>{gap}"));
+    let (source, _, _) = import(
+        &braces(3, &|k| items.get(k).cloned().unwrap_or_default()),
+        ImportFormat::Html,
+    )?;
+    let expected = "\\|=[.\n\\{=x {*\\*}*}\n\\{=x {*\\*}*} \\{=x {*\\*}*}\n\\|= A |= B |\n\\|=\\{>^} A |\n\\> !\\[a\\](a.png)]{see}\n";
+    assert_eq!(source, expected);
+    Ok(())
+}
+
+/// A character no round asks for stays bare inside such a walk: a backslash too many would read back as well.
+#[test]
+fn a_walk_leaves_other_characters_bare() -> Result<(), Box<dyn std::error::Error>> {
+    let item = "{=x <b>*}</b> ";
+    for loose in ["*", "* *", "<b>q * r</b>", "a*b"] {
+        for (before, behind) in [(3, 2), (7, 9), (20, 20)] {
+            let src = format!(
+                "<span class=k>.\n{}{loose} {}\n||\nx</span>",
+                item.repeat(before),
+                item.repeat(behind)
+            );
+            let (source, _, _) = import(&src, ImportFormat::Html)?;
+            let asked = source.matches("{*\\*}*}").count();
+            assert_eq!(asked, before + behind, "{source}");
+            assert_eq!(source.matches("\\*").count(), asked, "{source}");
+        }
+    }
+    Ok(())
+}

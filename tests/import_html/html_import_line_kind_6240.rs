@@ -79,3 +79,23 @@ fn a_block_inside_an_item_keeps_its_column() {
         assert_eq!(import(html), expected);
     }
 }
+
+/// C2-W-088 (carve#8698): a line that starts a block behind a row reports its kind, which reaches the lines before it.
+#[test]
+fn the_kind_of_a_line_behind_a_row_reaches_the_lines_before_it() {
+    for (lines, written) in [
+        ("# h\n| x |\n# t", "\\# h\n\\| x |\n\\# t"),
+        ("- r\n# h\n| x |\n# t", "- r\n\\# h\n\\| x |\n\\# t"),
+        ("- r\n| x |\n- s", "\\- r\n\\| x |\n\\- s"),
+        ("# h\n| x |\ny\n# t", "# h\n\\| x |\ny\n# t"),
+        ("# h\n| x |\n- s", "# h\n\\| x |\n\\- s"),
+    ] {
+        let html = format!("<span class=k>a\n{lines}</span>");
+        assert_eq!(import(&html), format!("[a\n{written}]{{.k}}\n"));
+    }
+    // The spelling of a strong or an emphasis keeps the earlier line bare, as in carve-js.
+    assert_eq!(
+        import("<b>a\n# h\n| x |\n# t</b>"),
+        "*a\n# h\n\\| x |\n\\# t*\n"
+    );
+}

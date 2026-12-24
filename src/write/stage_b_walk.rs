@@ -8,7 +8,7 @@ use crate::write::grammar::byte;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 /// The most rounds after which a walk may ask for the next bracket of the same stream.
-const MAX_PERIOD: usize = 4;
+pub(super) const MAX_PERIOD: usize = 4;
 
 /// The characters that rounds one period apart ask for, in that order.
 pub(super) type Stream<'t> = Vec<(N<'t>, usize)>;

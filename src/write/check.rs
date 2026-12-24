@@ -237,6 +237,9 @@ pub struct Check<'t> {
     pub source: Option<String>,
     /// C2-W-088: the escapes that make a line opener text, by node and offset.
     pub line_escapes: HashSet<(usize, usize)>,
+    /// C2-W-088: the escapes of lines behind a row or a heading. The bare parse starts a block there, so they report
+    /// their line kind although a trial placed them. The other openers of that kind join them.
+    pub line_kinds: HashSet<(usize, usize)>,
     /// Escapes of a closer that ended a node early (C2-W-125 case five): a
     /// probe round gives them no kind (C2-W-088, CC-1568).
     pub closers: HashSet<(usize, usize)>,

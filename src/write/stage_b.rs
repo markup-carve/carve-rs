@@ -48,6 +48,8 @@ mod notes;
 mod prune;
 #[path = "stage_b_rescues.rs"]
 mod rescues;
+#[path = "stage_b_scan.rs"]
+mod scan;
 #[path = "stage_b_siblings.rs"]
 mod siblings;
 #[path = "stage_b_signs.rs"]

@@ -550,7 +550,18 @@ pub(super) fn respell_step<'t>(
         6 | 13 => escape_inside(w, c, es, i),
         7 => escape_closer_before_brace(w, c, es, i),
         8 => c.repair_note_or_tail(w, es, i),
-        9 => escape_content_line(w, c, e),
+        9 => {
+            let before = c.escapes.len();
+            let placed = escape_content_line(w, c, e);
+            // The first line interrupts the paragraph; those behind it start blocks of the bare parse. As in carve-js,
+            // a pair with a braced form reports no kind here.
+            if !matches!(kind(e), NodeKind::Strong | NodeKind::Emphasis) {
+                let behind = c.escapes.iter().skip(before + 1);
+                c.line_kinds
+                    .extend(behind.map(|(line, at)| (id(*line), *at)));
+            }
+            placed
+        }
         18 => escape_attribute_key(w, c, es.get(i..).unwrap_or(&[])),
         _ => late_respell_step(w, c, es.get(..i).unwrap_or(&[]), e, step, attempt),
     }
