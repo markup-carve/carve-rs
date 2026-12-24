@@ -2,7 +2,7 @@
 
 use super::dialect::Reading;
 use super::{
-    ImportFormat, Math, Sink, abbreviations, admonition_carriers, attach_list_comments,
+    ImportFormat, Sink, abbreviations, admonition_carriers, attach_list_comments,
     definition_carriers, dialect, djot_heading_refs, djot_space, fill_empty_items, math_code,
     note_keys, restore, restore_djot_notes, to_html,
 };
@@ -72,9 +72,6 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink, losses: &mut Vec<super::super
             attach_list_comments(children);
         }
         super::super::gfm::restore(children, &sink.references, sink.reading(), losses);
-        if sink.math == Math::On {
-            math_code::separate(children);
-        }
         abbreviations::restore(children, &sink.abbreviations, &sink.references);
         fill_empty_items(children);
         if let Some(mark) = &sink.djot_break {
@@ -88,6 +85,9 @@ pub(crate) fn finish(mut tree: Value, sink: &Sink, losses: &mut Vec<super::super
         }
         if let Some(marker) = &sink.djot_space {
             djot_space::restore(children, marker, true);
+        }
+        if sink.has_code {
+            math_code::separate(children);
         }
         if let Some((format, value)) = &sink.frontmatter {
             children.insert(

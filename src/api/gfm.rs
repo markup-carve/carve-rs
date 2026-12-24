@@ -1,5 +1,6 @@
 //! GFM source forms that Comrak's HTML no longer carries (carve#7070).
 
+use super::hub::{enclosing, is_image, markup_tags, node_id, without_line_end_space};
 use crate::import::value::{Value, obj};
 use comrak::arena_tree::NodeEdge;
 use comrak::nodes::{Node, NodeValue, Sourcepos};
@@ -209,8 +210,9 @@ pub(super) fn collect<'a>(
     let lines: Vec<_> = source.lines().collect();
     let sets = LineSets::of(noted.unwrap_or(root), &lines);
     let cells = CellKeys::of(root, source, &starts, stand_in);
+    let markup = markup_tags(root, source, gfm);
     evidence.media = outer_media(root)
-        .filter_map(|outer| media_entry(&outer, source, &starts, shields, &cells))
+        .filter_map(|outer| media_entry(&outer, source, &starts, shields, &cells, &markup))
         .collect();
     if gfm {
         evidence.notes = note_labels(noted.unwrap_or(root), &lines);
@@ -323,6 +325,7 @@ fn media_entry(
     starts: &[usize],
     shields: &[usize],
     cells: &CellKeys<'_>,
+    markup: &HashSet<usize>,
 ) -> Option<Media> {
     let node = outer.node;
     let data = node.data.borrow();
@@ -332,7 +335,7 @@ fn media_entry(
         _ => return None,
     };
     let raw = node_source(source, starts, data.sourcepos)?;
-    let label = visible_label(node);
+    let label = visible_label(node, markup);
     let autolink = kind == "link" && spelled_as_autolink(raw, &label);
     let (key, form) = if outer.in_cell && cells.inline(raw) {
         (None, None)
@@ -734,74 +737,23 @@ fn spelled_as_autolink(raw: &str, label: &str) -> bool {
             Some(crate::inline::Angle::Autolink { end, .. }) if end == raw.len())
 }
 
-/// The label text the imported link is matched by. A raw tag counts as its text, as the imported
-/// `raw_inline` does, unless it is a paired semantic tag (carve-js `preserveRawLabelTags`).
-fn visible_label(node: Node<'_>) -> String {
-    let paired = paired_label_tags(node);
+/// The label text the imported link is matched by. A tag outside `markup` is raw HTML: text in a
+/// link, as the imported `raw_inline` is, and nothing in alt text.
+fn visible_label(node: Node<'_>, markup: &HashSet<usize>) -> String {
     let mut out = String::new();
-    for child in node.descendants().skip(1) {
+    for (child, image) in enclosing(node, is_image).skip(1) {
         match &child.data.borrow().value {
             NodeValue::Text(value) => out.push_str(value),
             NodeValue::Code(value) => out.push_str(&value.literal),
             NodeValue::Math(value) => out.push_str(&value.literal),
-            NodeValue::HtmlInline(tag)
-                if html_tag_name(tag).is_some() && !paired.contains(&std::ptr::from_ref(child)) =>
-            {
-                out.push_str(tag);
+            NodeValue::HtmlInline(tag) if image.is_none() && !markup.contains(&node_id(child)) => {
+                out.push_str(&without_line_end_space(tag));
             }
             NodeValue::SoftBreak | NodeValue::LineBreak => out.push('\n'),
             _ => {}
         }
     }
     out
-}
-
-const SEMANTIC_LABEL_TAGS: &[&str] = &[
-    "abbr", "b", "del", "em", "i", "ins", "mark", "s", "strike", "strong", "sub", "sup", "u",
-];
-
-/// The name and closing flag of a whole start or end tag, as `<b>`, `</b>` or `<img src="x">`.
-fn html_tag_name(tag: &str) -> Option<(String, bool)> {
-    let inner = tag.strip_prefix('<')?.strip_suffix('>')?;
-    let (closing, inner) = inner
-        .strip_prefix('/')
-        .map_or((false, inner), |rest| (true, rest));
-    let end = inner
-        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-        .unwrap_or(inner.len());
-    let (name, rest) = inner.split_at(end);
-    let well_formed = name.starts_with(|c: char| c.is_ascii_alphabetic())
-        && (rest.trim().is_empty() || rest.starts_with(char::is_whitespace))
-        && !rest.contains(['<', '>']);
-    well_formed.then(|| (name.to_ascii_lowercase(), closing))
-}
-
-/// The semantic tags of a label that close in order, which render as markup rather than text.
-fn paired_label_tags<'a>(node: Node<'a>) -> HashSet<*const comrak::nodes::AstNode<'a>> {
-    let mut paired = HashSet::new();
-    let mut open: Vec<(String, Node<'a>)> = Vec::new();
-    for child in node.descendants().skip(1) {
-        let NodeValue::HtmlInline(tag) = &child.data.borrow().value else {
-            continue;
-        };
-        let Some((name, closing)) = html_tag_name(tag) else {
-            continue;
-        };
-        if !SEMANTIC_LABEL_TAGS.contains(&name.as_str()) {
-            continue;
-        }
-        if !closing {
-            open.push((name, child));
-        } else if open.last().is_some_and(|(last, _)| *last == name) {
-            if let Some((_, opener)) = open.pop() {
-                paired.insert(std::ptr::from_ref(opener));
-                paired.insert(std::ptr::from_ref(child));
-            }
-        } else {
-            open.clear();
-        }
-    }
-    paired
 }
 
 /// An inline link or image source ending in an empty title: `""`, `''` or `()`
