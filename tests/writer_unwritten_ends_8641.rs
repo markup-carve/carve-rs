@@ -111,13 +111,13 @@ fn a_div_that_refers_to_a_heading_outside_is_claimed() -> Checked {
 }
 
 /// carve#8629, C2-A-068: `hardbreaks` counts at any place among the classes, so the body of a named or titled div holds
-/// hard breaks. A body records the opener form where it can (C2-W-081); `fmt` keeps the class form (C2-L-018).
+/// hard breaks. C2-W-081: a div with a name keeps it on its opener in the body too.
 #[test]
 fn a_named_div_with_hard_breaks_is_claimed_with_its_body() -> Checked {
     let blocks = claimed(":::: spoiler\n{.hardbreaks}\n::: details\na\nb\n:::\n::::\n")?;
     assert_eq!(
         source_body(blocks.first()),
-        Some("{.details}\n::: \\\na\nb\n:::\n")
+        Some("{.hardbreaks}\n::: details\na\\\nb\n:::\n")
     );
     let blocks = claimed("{.hardbreaks}\n::: spoiler \"t\"\na\nb\n:::\n")?;
     assert_eq!(source_body(blocks.first()), Some("a\\\nb\n"));
@@ -137,9 +137,9 @@ fn a_named_div_with_hard_breaks_is_claimed_with_its_body() -> Checked {
 #[test]
 fn a_claimed_div_with_hard_breaks_keeps_its_source() -> Checked {
     for (opener, body, kept) in [
-        ("spoiler", "a\nb", "a\nb"),
+        ("spoiler", "a\nb", "a\\\nb"),
         ("spoiler", "a %% hi\nb", "a %% hi\nb"),
-        ("details", "a\nb", "a\nb"),
+        ("details", "a\nb", "a\\\nb"),
         ("spoiler \"t\"", "a\nb", "a\\\nb"),
         ("spoiler \"t\"", "a %% hi\nb", "a %% hi\nb"),
     ] {
@@ -149,11 +149,15 @@ fn a_claimed_div_with_hard_breaks_keeps_its_source() -> Checked {
             json!({"call": "formatWithDiagnostics", "source": source(body), "options": options});
         check(&request, &source(kept), &[])?;
     }
-    // The body of the outer div holds the bare line endings of its opener form, also in a div that has a title.
-    let nest = "{.hardbreaks}\n:::: details\n{.hardbreaks}\n::: box \"t\"\na\nb\n:::\n::::\n";
+    // C2-W-079: the body of the outer div is written in the class form, so a line in it ends with a backslash.
+    let nest = |end| {
+        format!(
+            "{{.hardbreaks}}\n:::: details\n{{.hardbreaks}}\n::: box \"t\"\na{end}\nb\n:::\n::::\n"
+        )
+    };
     let options = json!({"extensions": ["carve.details", "carve.spoiler"]});
-    let request = json!({"call": "formatWithDiagnostics", "source": nest, "options": options});
-    check(&request, nest, &[])
+    let request = json!({"call": "formatWithDiagnostics", "source": nest(""), "options": options});
+    check(&request, &nest("\\"), &[])
 }
 
 /// carve#8637, C2-B-024: a line comment takes the rest of its line, so the pair around it, the comment and each node

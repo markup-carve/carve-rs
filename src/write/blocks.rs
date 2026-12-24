@@ -750,17 +750,16 @@ fn div_name<'n>(w: &Writer<'_>, node: V<'n>) -> Option<&'n str> {
     w.allows_div_name(node, first).then_some(first)
 }
 
-/// C2-W-081: the opener of a hard-break block stands for the class, which it adds last.
+/// C2-W-081: the opener of a hard-break block stands for the class, which it adds last. It has no place for a name, so
+/// without a fact a div that has one keeps it on its opener.
 pub(super) fn uses_hard_break_opener(w: &Writer<'_>, node: V<'_>) -> bool {
-    if classes(node).last() != Some(&HARD_BREAKS_CLASS)
-        || has(node, "title")
-        || has(node, "groupLabel")
-    {
+    let classes = classes(node);
+    if classes.last() != Some(&HARD_BREAKS_CLASS) || has(node, "title") || has(node, "groupLabel") {
         return false;
     }
     w.fact(node)
         .and_then(|f| f.hard_break_opener)
-        .unwrap_or(true)
+        .unwrap_or_else(|| classes.len() == 1 || div_name(w, node).is_none())
 }
 
 fn skip_first() -> BlockParts {
@@ -802,7 +801,7 @@ fn div<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
         super::extension::reserve_tab_members(w, node);
     }
     let opener = name.map_or(String::new(), |n| format!(" {n}")) + &title_tail(w, node, flags);
-    let flags = flags | super::claim_lines::class_breaks(w, node);
+    let flags = flags | super::claim_lines::class_breaks(node);
     fenced(w, node, prefix, &opener, true, &mut |w| {
         write_blocks(w, children(node), prefix, flags, false);
     });

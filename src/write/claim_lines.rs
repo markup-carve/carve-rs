@@ -4,7 +4,6 @@
 use super::entry::Spelled;
 use super::node::{children, classes, for_each_slot, has, is_inline_parent, kind, pos_field, text};
 use super::scope::SourceScope;
-use super::state::Writer;
 use crate::ast::NodeKind;
 use crate::tables::BLOCK_DEPTH;
 use crate::view::{Arr, V};
@@ -297,12 +296,10 @@ impl ClaimLines {
     }
 }
 
-/// [`CLASS_BREAKS`](super::inline::CLASS_BREAKS) for the content of `node`. Only a claim asks for it: elsewhere a hard
-/// break in the class form keeps its backslash (C2-W-079).
-pub(super) fn class_breaks(w: &Writer<'_>, node: V<'_>) -> u32 {
-    if w.origin == super::Origin::ClaimInput
-        && classes(node).contains(&super::blocks::HARD_BREAKS_CLASS)
-    {
+/// [`CLASS_BREAKS`](super::inline::CLASS_BREAKS) for the content of `node`: a line comment would take the backslash of
+/// the hard break behind it.
+pub(super) fn class_breaks(node: V<'_>) -> u32 {
+    if classes(node).contains(&super::blocks::HARD_BREAKS_CLASS) {
         super::inline::CLASS_BREAKS
     } else {
         0

@@ -56,7 +56,7 @@ pub(super) fn report(w: &mut Writer<'_>, root: V<'_>) {
                     bare_breaks: line.bare_breaks
                         || within == Within::LineBlock
                         || (kind(node) == NodeKind::Div
-                            && (uses_hard_break_opener(w, node) || class_breaks(w, node) != 0)),
+                            && (uses_hard_break_opener(w, node) || class_breaks(node) != 0)),
                     within,
                     inline: line.inline || super::node::is_inline_parent(node),
                 };

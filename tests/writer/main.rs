@@ -98,6 +98,7 @@ mod writer_list_comment_opener_6673;
 mod writer_loss_followers;
 mod writer_marker_openers_6450_6451;
 mod writer_multiline_opener_5797;
+mod writer_named_hard_break_div_8684;
 mod writer_nested_link_brackets_6544;
 mod writer_nested_mark_4746;
 mod writer_nested_mark_4761;

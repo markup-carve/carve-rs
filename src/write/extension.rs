@@ -147,21 +147,27 @@ pub fn canonical_body(node: V<'_>, scope: &SourceScope) -> bool {
 }
 
 fn is_canonical_source(node: V<'_>, source: V<'_>, spelling: &str, scope: &SourceScope) -> bool {
-    is_canonical(source, spelling, scope)
-        || opener_spelling(node, source).is_some_and(|text| is_canonical_text(&text, scope))
+    let Some(text) = hard_break_form(node, source, spelling) else {
+        return is_canonical(source, spelling, scope);
+    };
+    super::format_in_scope(&text, &scope.of_text(spelling))
+        .is_some_and(|written| below_the_run(&written) == below_the_run(&text))
 }
 
-/// C2-W-081: the claim of a div whose last class is `hardbreaks` wrote its body below the opener that stands for the
-/// class, where line endings are bare in the divs inside too (C2-W-080).
-fn opener_spelling(node: V<'_>, source: V<'_>) -> Option<String> {
-    let opener = s(source, "form") == Some("div")
-        && !has(source, "title")
-        && !has(source, "groupLabel")
-        && classes(node).last() == Some(&super::blocks::HARD_BREAKS_CLASS);
-    let body = opener.then(|| s(source, "body")).flatten()?;
-    let run = grammar::DIV_FENCE.around(source_lines(body));
-    let name = s(source, "name")?;
-    Some(format!("{{.{name}}}\n{run} \\\n{body}{run}\n"))
+/// C2-A-068: the class `hardbreaks` of a div decides how the line ends of its body read, so its source form is read
+/// below that class.
+fn hard_break_form(node: V<'_>, source: V<'_>, spelling: &str) -> Option<String> {
+    let class = super::blocks::HARD_BREAKS_CLASS;
+    (s(source, "form") == Some("div") && classes(node).contains(&class))
+        .then(|| format!("{{.{class}}}\n{spelling}"))
+}
+
+/// The div `text` below its attribute line without its colon runs: a source form can have longer ones than the writer
+/// gives.
+fn below_the_run(text: &str) -> Option<&str> {
+    let (_, div) = text.split_once('\n')?;
+    let (content, _) = div.trim_end().rsplit_once('\n')?;
+    Some(content.trim_start_matches(char::from(grammar::DIV_FENCE.mark)))
 }
 
 /// The last core nodes read from source texts in the scope of one write: a readback asks for one text many times.
@@ -343,13 +349,7 @@ fn same_core_node(core: &Value, actual: V<'_>, name: &str) -> bool {
 fn core_block(w: &Writer<'_>, node: V<'_>) -> Option<Rc<Value>> {
     let source = node.get("source")?;
     let spelling = source_spelling(source)?;
-    // C2-A-068: the class of the div decides how the line ends of its body read.
-    let class = super::blocks::HARD_BREAKS_CLASS;
-    let text = if s(source, "form") == Some("div") && classes(node).contains(&class) {
-        format!("{{.{class}}}\n{spelling}")
-    } else {
-        spelling.clone()
-    };
+    let text = hard_break_form(node, source, &spelling).unwrap_or_else(|| spelling.clone());
     w.core_sources.read(&text, || {
         let scope = w.scope().of_text(&spelling);
         if !is_canonical_source(node, source, &spelling, &scope) {
