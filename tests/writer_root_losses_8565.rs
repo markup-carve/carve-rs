@@ -15,7 +15,7 @@ fn paragraph(children: &Value) -> Value {
 
 /// Writes a document of `blocks` with the root fields `fields`.
 fn write(blocks: &Value, fields: &Value) -> Result<(String, Vec<String>), Failure> {
-    let declared = ["x.y", "x/z", "ex.e", "carve.style"];
+    let declared = ["x.y", "ex.e", "carve.style"];
     let declared =
         declared.map(|name| json!({"name": name, "version": "1", "required": false, "slots": []}));
     let mut document = json!({"type": "document", "astVersion": "3.0", "extensions": declared, "children": blocks});
