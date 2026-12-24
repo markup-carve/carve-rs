@@ -87,7 +87,11 @@ impl Scanner<'_, '_, '_> {
     }
 
     /// A `]` closed a bracket of this kind, or none.
+    #[inline]
     pub(super) fn record_closer(&mut self, kind: Option<BKind>) {
+        if self.recording.is_none() {
+            return;
+        }
         let next = self.at(self.i + 1);
         let has_shortcuts = !self.env.link_keys.is_empty();
         if let Some(recording) = &mut self.recording {

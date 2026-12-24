@@ -120,7 +120,10 @@ impl<'a> Passes<'_, '_, 'a> {
             self.images.end_pass(&mut read.alts);
         }
         self.own = notes.own;
-        self.last_notes = notes;
+        // Only a content that ended on a draft is read once more with them.
+        if self.drafted {
+            self.last_notes = notes;
+        }
         read
     }
 
