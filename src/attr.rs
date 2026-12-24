@@ -62,6 +62,52 @@ pub fn parse_block(s: &str, at: usize) -> Option<(AttrBlock, usize)> {
     }
 }
 
+/// A part of an attribute block that gives a key a value, and its place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct KeyPart {
+    pub key: String,
+    pub value: String,
+    pub at: std::ops::Range<usize>,
+}
+
+/// The key parts of the block at byte `at` of `s`, which [`parse_block`] accepts.
+pub(crate) fn key_parts(s: &str, at: usize) -> Vec<KeyPart> {
+    key_parts_from(s, at + 1).0
+}
+
+/// The key parts from byte `from` of `s` up to the first part that is none, and the end of the block where they
+/// reach its closing brace.
+pub(crate) fn key_parts_from(s: &str, from: usize) -> (Vec<KeyPart>, Option<usize>) {
+    let b = s.as_bytes();
+    let mut parts = Vec::new();
+    let mut from = run(b, from, |c| c == b' ');
+    while b.get(from).is_some_and(|c| *c != b'}') {
+        let mut part = AttrBlock::default();
+        let Some(end) = parse_part(s, from, &mut part) else {
+            return (parts, None);
+        };
+        let written = part.attrs.key_values.pop();
+        parts.extend(written.map(|(key, value)| KeyPart {
+            key,
+            value,
+            at: from..end,
+        }));
+        from = run(b, end, |c| c == b' ');
+    }
+    (parts, (from < b.len()).then_some(from + 1))
+}
+
+/// C2-B-182: the length of the alignment marks behind the brace at `at` that starts a cell prefix: a horizontal mark
+/// with an optional vertical one, or `?` before a vertical one.
+pub(crate) fn cell_marks(b: &[u8], at: usize) -> usize {
+    let vertical = usize::from(matches!(b.get(at + 2), Some(b'^' | b'~' | b'v')));
+    match b.get(at + 1) {
+        Some(b'<' | b'>' | b'~') => 1 + vertical,
+        Some(b'?') if vertical == 1 => 2,
+        _ => 0,
+    }
+}
+
 /// `parse_block` with a memo that keeps a scan of one text linear: a failed
 /// block whose first part is `key=value` fails behind the end of that
 /// unquoted run, so every block that starts inside the run and ends its

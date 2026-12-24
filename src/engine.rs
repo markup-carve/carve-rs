@@ -180,7 +180,7 @@ pub fn render_tree_with_diagnostics(
     let _snippets = expand_tree(&mut doc, opts, &arena, &mut expanded);
     let files = resolve::fragment::resolve_for_render(&mut doc, opts, &arena);
     let mut parts = html::render_tree_parts(&doc, &arena, opts, files.as_ref(), None, None, None);
-    let losses = tree_losses::collect(&doc, &mut parts, files.as_ref(), opts, None);
+    let losses = tree_losses::collect(&doc, &mut parts, files.as_ref(), opts, None, None);
     let lost = !losses.is_empty();
     let mut diagnostics = expanded;
     diagnostics.extend(losses);
@@ -314,7 +314,7 @@ pub(crate) fn render_arena_hooked<'a>(
         shift_override.cloned(),
         source,
     );
-    let mut diagnostics = tree_losses::collect(doc, &mut parts, files, opts, shift_override);
+    let mut diagnostics = tree_losses::collect(doc, &mut parts, files, opts, shift_override, source);
     let html = parts.html;
     if opts.strict_losses {
         for diagnostic in &mut diagnostics {
@@ -1267,7 +1267,7 @@ fn render_loss_position(
         .or_else(|| {
             record
                 .carrier
-                .and_then(|c| carrier_loss_position(loss_source, c, &mut locations.carriers))
+                .and_then(|c| locations.carriers.position(c, loss_source))
         })
         .or_else(|| record.carrier.and_then(|c| c.pos))
         .or_else(|| {
@@ -1281,7 +1281,7 @@ fn render_loss_position(
 
 #[derive(Default)]
 struct LossLocations {
-    carriers: std::collections::HashMap<CursorKey, usize>,
+    carriers: html::DroppedAttributes,
     definitions: std::collections::HashMap<(Option<String>, u32), Option<ast::Pos>>,
 }
 
@@ -1296,38 +1296,6 @@ impl LossLocations {
         let key = (loss.file.clone(), loss.pos?.start_offset);
         *self.definitions.entry(key).or_insert_with(|| loss.position(source))
     }
-}
-
-/// A carrier search cursor: the file, range and slot address of the node.
-type CursorKey = (Option<String>, u32, u32, Option<usize>);
-
-fn carrier_loss_position(
-    source: &source::Source<'_>,
-    loss: &html::CarrierLoss,
-    cursors: &mut std::collections::HashMap<CursorKey, usize>,
-) -> Option<ast::Pos> {
-    let node = loss.pos?;
-    // Each copy of a definition node searches its source anew.
-    let id = (loss.file.clone(), node.start_offset, node.end_offset, loss.site);
-    let cursor = cursors.get(&id).copied().unwrap_or(0);
-    let at = loss.regions.iter().find_map(|(from, to)| {
-        let start = usize::try_from(*from).ok()?.max(cursor);
-        let end = usize::try_from(*to).ok()?;
-        source
-            .text()
-            .get(start..end)?
-            .find(&loss.key)
-            .map(|at| at + start)
-    })?;
-    let end = usize::try_from(node.end_offset).ok()?;
-    let tail = source.text().get(at..end)?;
-    let length = if tail.get(loss.key.len()..)?.starts_with('=') {
-        tail.find([' ', '\t', '\n', '}']).unwrap_or(tail.len())
-    } else {
-        loss.key.len()
-    };
-    cursors.insert(id, at + length);
-    Some(source.pos(at, at + length))
 }
 
 fn loss_message(
@@ -1377,15 +1345,6 @@ fn loss_position(
 ) -> Option<ast::Pos> {
     let text = source.text();
     let span = match code {
-        "carrier-attribute-dropped" => {
-            let start = text.find("data-carve-")?;
-            let len = text
-                .get(start..)?
-                .bytes()
-                .take_while(|b| !matches!(b, b' ' | b'\t' | b'}'))
-                .count();
-            (start, start + len)
-        }
         "destination-denied" => {
             let start = text.find("](")? + 2;
             let end = start + text.get(start..)?.find(')')?;

@@ -7,7 +7,7 @@ mod definition;
 
 use crate::ast::{self, ExtensionSlot};
 use crate::hash::AddrMap;
-use crate::html::TreeParts;
+use crate::html::{OwnSource, TreeParts};
 use crate::snippet::origin::{Kept, Origin, UseSite};
 use std::collections::{HashMap, HashSet};
 
@@ -532,12 +532,12 @@ pub(crate) fn locate_losses(
             StandIn::Itself => {}
             StandIn::Use { pos, ref file } => {
                 loss.pos = pos;
-                loss.regions.clear();
+                loss.own = OwnSource::default();
                 loss.file.clone_from(file);
             }
             StandIn::Node(node) => {
                 loss.pos = node.pos().copied();
-                loss.regions = crate::html::carrier_attribute_regions(node);
+                loss.own = OwnSource::of(node);
                 loss.file = file_of(node);
             }
         }
