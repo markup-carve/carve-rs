@@ -511,6 +511,19 @@ fn wikilinks_slug_and_anchor() {
     );
 }
 
+/// carve-rs#6235, C2-H-009: lang and dir follow id and class, before `data-wikilink`.
+#[test]
+fn wikilinks_write_lang_and_dir_after_the_class() {
+    assert_eq!(
+        html(":wiki[P]{:fr .k}", wiki()),
+        r#"<p><a href="p" class="wikilink k" lang="fr" data-wikilink="P">P</a></p>"#
+    );
+    assert_eq!(
+        html(":wiki[P]{#i dir=rtl x=y}", wiki()),
+        r#"<p><a href="p" id="i" class="wikilink" dir="rtl" data-wikilink="P" x="y">P</a></p>"#
+    );
+}
+
 #[test]
 fn wikilinks_options_and_url_policy() {
     let opts = || {
@@ -531,7 +544,7 @@ fn wikilinks_options_and_url_policy() {
             ":wiki[P]{rel=opener TARGET=x data-wikilink=y HREF=/evil lang=de}",
             opts()
         ),
-        r#"<p><a href="/w/P" class="a b" data-wikilink="P" lang="de" target="_blank" rel="noopener">P</a></p>"#
+        r#"<p><a href="/w/P" class="a b" lang="de" data-wikilink="P" target="_blank" rel="noopener">P</a></p>"#
     );
     let evil = extensions::wikilinks({
         let mut value = WikilinksOptions::default();

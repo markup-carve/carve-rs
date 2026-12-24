@@ -163,9 +163,12 @@ impl PlaceRenderer for Link {
             &["href", "data-wikilink"][..]
         };
         let mut attrs = output_attrs(&shell, cx, &base, drop);
+        // C2-H-009: id, class, lang and dir come first.
         let at = attrs
             .iter()
-            .take_while(|attribute| matches!(attribute.name.as_str(), "id" | "class"))
+            .take_while(|attribute| {
+                matches!(attribute.name.as_str(), "id" | "class" | "lang" | "dir")
+            })
             .count();
         attrs.insert(at, Attribute::new("data-wikilink", &page));
         if self.new_window {
