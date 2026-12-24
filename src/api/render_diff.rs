@@ -332,14 +332,21 @@ fn with_inside(html: &str, body: &str) -> String {
 }
 
 fn replace_text_element(html: &str, body: &str) -> String {
-    let re = regex::Regex::new(r"<(p|h[1-6]|li|dt|dd)\b[^>]*>").expect("fixed regex");
-    let Some(found) = re.captures(html) else {
+    // C2-H-021: a heading below level six is a `div` with the heading role.
+    static ELEMENT: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r#"<(?:(p|h[1-6]|li|dt|dd)\b[^>]*|div\b[^>]*\srole="heading"[^>]*)>"#)
+            .expect("fixed regex")
+    });
+    let Some(found) = ELEMENT.captures(html) else {
         return with_inside(html, body);
     };
-    let tag = found.get(1).expect("tag").as_str();
-    let open = found.get(0).expect("open");
-    let start = open.end();
-    let Some(close) = html[start..].find(&format!("</{tag}>")) else {
+    let start = found.get(0).expect("open").end();
+    let close = match found.get(1) {
+        Some(tag) => html[start..].find(&format!("</{}>", tag.as_str())),
+        // Raw HTML in the heading can hold a `div` of its own.
+        None => html[start..].rfind("</div>"),
+    };
+    let Some(close) = close else {
         return html.to_string();
     };
     format!("{}{}{}", &html[..start], body, &html[start + close..])

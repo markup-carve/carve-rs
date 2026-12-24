@@ -6,10 +6,7 @@ use carve::options::Profile;
 use serde_json::Value;
 
 /// `(case id, the clause it does not pass yet)`.
-const HELD: Holds = &[(
-    "DR-042",
-    "carve-rs#6197: a changed heading shifted below level six loses its element",
-)];
+const HELD: Holds = &[];
 
 fn options(case: &Value) -> RenderOptions {
     let mut opts = RenderOptions::default();
@@ -164,4 +161,42 @@ fn a_later_duplicate_does_not_hide_the_changed_first_definition() {
         ),
         "<p>A <del class=\"carve-diff\"><a href=\"/url\" class=\"c\">text</a></del><ins class=\"carve-diff\"><a href=\"/url\">text</a></ins> b</p>",
     );
+}
+
+/// C2-H-208, C2-H-021: a changed heading below level six keeps its `div` in every place a heading has (carve-rs#6197).
+#[test]
+fn a_changed_heading_below_level_six_keeps_its_element() {
+    let raw = "`<div>r</div>`{=html}";
+    for (before, after, sections, expected) in [
+        (
+            "====== Old\n",
+            "====== New\n",
+            false,
+            r#"<div role="heading" aria-level="7" id="New"><del class="carve-diff">Old</del><ins class="carve-diff">New</ins></div>"#.to_owned(),
+        ),
+        (
+            "> ====== Old\n",
+            "> ====== New\n",
+            true,
+            "<blockquote>\n  <div role=\"heading\" aria-level=\"7\" id=\"New\"><del class=\"carve-diff\">Old</del><ins class=\"carve-diff\">New</ins></div>\n</blockquote>".to_owned(),
+        ),
+        (
+            &format!("====== Old {raw}\n"),
+            &format!("====== New {raw}\n"),
+            false,
+            r#"<div role="heading" aria-level="7" id="New"><del class="carve-diff">Old</del><ins class="carve-diff">New</ins> <div>r</div></div>"#.to_owned(),
+        ),
+        (
+            "===== Old\n",
+            "===== New\n",
+            false,
+            r#"<h6 id="New"><del class="carve-diff">Old</del><ins class="carve-diff">New</ins></h6>"#.to_owned(),
+        ),
+    ] {
+        let mut opts = RenderOptions::default();
+        opts.heading_shift = 1;
+        opts.raw_html = true;
+        opts.sections = sections;
+        assert_eq!(diff(before, after, &opts), expected);
+    }
 }
