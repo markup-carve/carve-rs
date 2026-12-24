@@ -619,6 +619,17 @@ fn c2_t_005_parse_and_render_clause_diagnostics() {
                 || format!("expected {wanted} findings; got {:?}", out.diagnostics),
             );
         }
+        if expected["diagnosticsOrdered"] == true {
+            let wanted = expected["diagnostics"].as_array().into_iter().flatten();
+            run.check(
+                id,
+                "diagnosticsOrdered",
+                wanted
+                    .zip(&out.diagnostics)
+                    .all(|(d, got)| diagnostic_agrees(d, got)),
+                || format!("findings out of order: {:?}", out.diagnostics),
+            );
+        }
     }
     run.finish("clause-diagnostics");
 }
