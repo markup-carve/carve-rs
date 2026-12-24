@@ -226,7 +226,7 @@ pub(crate) fn parse_in_scope(body: &str, scope: &SourceScope) -> Option<Value> {
     if scope.is_empty() {
         return parse_plain(body);
     }
-    crate::tree_value_in_context(body, &scope.link_keys, &scope.abbreviations)
+    crate::tree_value_in_context(body, &[&scope.link_keys], &scope.abbreviations)
 }
 
 pub(crate) fn parse_plain(body: &str) -> Option<Value> {

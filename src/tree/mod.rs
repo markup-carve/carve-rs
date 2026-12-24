@@ -46,11 +46,12 @@ pub fn build_scoped<'a>(
     events: Vec<Event>,
     outer: Option<&Scope>,
 ) -> (ast::Document<'a>, Scope) {
+    let outer_keys = outer.map(|o| &o.link_keys);
     let (doc, mut scope) = build_layered(
         src,
         arena,
         events,
-        outer.map(|o| &o.link_keys),
+        outer_keys.as_slice(),
         outer.map_or(&[], |o| &o.abbreviations),
     );
     if let Some(outer) = outer {
@@ -77,7 +78,7 @@ pub fn build_layered<'a>(
     src: &Source<'a>,
     arena: &'a Arena,
     events: Vec<Event>,
-    outer_keys: Option<&HashSet<String>>,
+    outer_keys: inline::KeyLayers<'_>,
     outer_abbreviations: &[(String, String)],
 ) -> (ast::Document<'a>, Scope) {
     build_nested(
@@ -91,7 +92,7 @@ pub fn build_layered<'a>(
 
 /// Normal parsing adds local definitions. A writer trial has the document's fixed keys (C2-W-088).
 pub(crate) enum LinkScope<'a> {
-    Layered(Option<&'a HashSet<String>>),
+    Layered(inline::KeyLayers<'a>),
     Fixed(&'a HashSet<String>),
 }
 
@@ -105,9 +106,9 @@ pub(crate) fn build_nested<'a>(
     (links, outer_abbreviations): (LinkScope<'_>, &[(String, String)]),
     open_above: usize,
 ) -> (ast::Document<'a>, Scope) {
-    let (outer_keys, collect_links) = match links {
-        LinkScope::Layered(keys) => (keys, true),
-        LinkScope::Fixed(keys) => (Some(keys), false),
+    let (outer_keys, collect_links) = match &links {
+        LinkScope::Layered(keys) => (*keys, true),
+        LinkScope::Fixed(keys) => (std::slice::from_ref(keys), false),
     };
     let (link_keys, abbreviations) = definitions(&events, collect_links);
     let mut b = Builder {
@@ -188,7 +189,7 @@ struct Builder<'s, 'a> {
     arena: &'a Arena,
     link_keys: HashSet<String>,
     abbreviations: Vec<(String, String)>,
-    outer_keys: Option<&'s HashSet<String>>,
+    outer_keys: inline::KeyLayers<'s>,
     outer_abbreviations: &'s [(String, String)],
     stack: Vec<Frame<'a>>,
     root: Vec<Node<'a>>,

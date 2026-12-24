@@ -144,7 +144,7 @@ impl Chunk {
         let source = crate::source::Source::new(&self.text);
         let out = crate::block::scan(&source);
         let links = keys.map_or(
-            crate::tree::LinkScope::Layered(None),
+            crate::tree::LinkScope::Layered(&[]),
             crate::tree::LinkScope::Fixed,
         );
         let (doc, _) = crate::tree::build_nested(
