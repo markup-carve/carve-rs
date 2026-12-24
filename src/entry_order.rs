@@ -1,30 +1,67 @@
-//! C2-W-164: the entries of a lint record in source order.
+//! The source order of C2-W-164, for a lint record and for the parse findings of a format call (C2-W-165).
 
+use crate::api::Entry;
 use crate::diagnostic::Diagnostic;
+use std::cmp::Ordering;
 
-/// The start of each include site from the input inward, then the entry's own start. `Vec`
-/// order puts a key that is the beginning of another first, so an include's own entries come
-/// before the entries of the file it reads; an entry without a range comes after the ranged
-/// entries of its file.
-fn key(entry: &Diagnostic) -> (Vec<u64>, &'static str, u64) {
-    let mut starts: Vec<u64> = entry
-        .included_by
-        .iter()
-        .map(|site| site.start_offset as u64)
-        .collect();
-    starts.push(
-        entry
-            .pos
-            .map_or(u64::MAX, |pos| u64::from(pos.start_offset)),
-    );
-    let end = entry.pos.map_or(0, |pos| u64::from(pos.end_offset));
-    (starts, entry.code, end)
+/// An entry of a record that has a place in the source.
+pub(crate) trait Placed {
+    /// The start of each include site from the input inward.
+    fn sites(&self) -> impl Iterator<Item = usize>;
+    fn code(&self) -> &str;
+    /// The start and end of the entry's own range.
+    fn range(&self) -> Option<(usize, usize)>;
+}
+
+impl Placed for Diagnostic {
+    fn sites(&self) -> impl Iterator<Item = usize> {
+        self.included_by.iter().map(|site| site.start_offset)
+    }
+
+    fn code(&self) -> &str {
+        self.code
+    }
+
+    fn range(&self) -> Option<(usize, usize)> {
+        self.pos.map(|pos| (pos.start(), pos.end()))
+    }
+}
+
+impl Placed for Entry {
+    fn sites(&self) -> impl Iterator<Item = usize> {
+        self.included_by.iter().map(|site| site.range.start_offset)
+    }
+
+    fn code(&self) -> &str {
+        self.code.as_str()
+    }
+
+    fn range(&self) -> Option<(usize, usize)> {
+        self.range
+            .map(|range| (range.start_offset, range.end_offset))
+    }
+}
+
+/// The include sites, then the entry's own start. A chain that is the beginning of another
+/// comes first, so an include's own entries come before the entries of the file it reads; an
+/// entry without a range comes after the ranged entries of its file.
+fn starts(entry: &impl Placed) -> impl Iterator<Item = usize> {
+    let own = entry.range().map_or(usize::MAX, |(start, _)| start);
+    entry.sites().chain(std::iter::once(own))
+}
+
+fn compare<E: Placed>(a: &E, b: &E) -> Ordering {
+    let end = |entry: &E| entry.range().map_or(0, |(_, end)| end);
+    starts(a)
+        .cmp(starts(b))
+        .then_with(|| a.code().cmp(b.code()))
+        .then_with(|| end(a).cmp(&end(b)))
 }
 
 /// Sorts by start, then code, then end; the sort is stable, so entries alike in all of these
 /// keep the order of the run.
-pub(crate) fn sort(entries: &mut [Diagnostic]) {
-    entries.sort_by_cached_key(key);
+pub(crate) fn sort<E: Placed>(entries: &mut [E]) {
+    entries.sort_by(compare);
 }
 
 #[cfg(test)]

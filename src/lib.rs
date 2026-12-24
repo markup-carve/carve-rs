@@ -126,6 +126,7 @@ engine_modules! {
 mod arena;
 mod canonical_json;
 mod canonical_speller;
+mod entry_order;
 mod fast_plain;
 mod fence_line_options;
 mod heading_shift;

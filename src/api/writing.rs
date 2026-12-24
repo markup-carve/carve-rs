@@ -313,13 +313,14 @@ fn format_arena(
     Ok(Some(written_with(diagnostics, output, written)))
 }
 
-/// The result of `format`: the parse record, then the writer's.
+/// The result of `format`: the parse record in source order, then the writer's (C2-W-165).
 fn written_with(parsed: Vec<Entry>, source: String, written: Vec<Entry>) -> WriteResult {
     // C2-N-005: a processor whose output is Carve source expands nothing.
     let mut diagnostics: Vec<Entry> = parsed
         .into_iter()
         .filter(|e| e.code != "include-no-resolver")
         .collect();
+    crate::entry_order::sort(&mut diagnostics);
     diagnostics.extend(written);
     WriteResult {
         source,
