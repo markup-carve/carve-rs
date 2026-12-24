@@ -29,6 +29,8 @@ mod cap_openers;
 mod capped;
 #[path = "stage_b_choices.rs"]
 mod choices;
+#[path = "stage_b_crowded.rs"]
+mod crowded;
 #[path = "stage_b_first_line.rs"]
 mod first_line;
 #[path = "stage_b_forest.rs"]

@@ -3,6 +3,7 @@
 
 pub(super) mod suffix;
 
+use crate::attr::cell_marks;
 use crate::view::V;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -327,17 +328,6 @@ fn block_end(b: &[u8], at: usize, end: usize) -> Option<usize> {
         i += 1;
     }
     None
-}
-
-/// C2-B-182: the alignment marks at the start of the first block of a cell prefix: a horizontal
-/// mark with an optional vertical one, or `?` before a vertical one.
-fn cell_marks(b: &[u8], at: usize) -> usize {
-    let vertical = usize::from(matches!(byte(b, at + 2), b'^' | b'~' | b'v'));
-    match byte(b, at + 1) {
-        b'<' | b'>' | b'~' => 1 + vertical,
-        b'?' if vertical == 1 => 2,
-        _ => 0,
-    }
 }
 
 /// The run of glued valid blocks at `from`, its parts taken; returns where the run ends.

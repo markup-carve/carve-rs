@@ -1,4 +1,5 @@
 // Integration tests grouped by area to share one Cargo test executable.
+mod dropped_attribute_ranges_6260;
 mod html_admonition_authored_name_5193;
 mod html_anchor_image_7343;
 mod html_br_attributes_7250;

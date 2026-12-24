@@ -157,7 +157,7 @@ fn is_canonical_source(node: V<'_>, source: V<'_>, spelling: &str, scope: &Sourc
 /// C2-A-068: the class `hardbreaks` of a div decides how the line ends of its body read, so its source form is read
 /// below that class.
 fn hard_break_form(node: V<'_>, source: V<'_>, spelling: &str) -> Option<String> {
-    let class = super::blocks::HARD_BREAKS_CLASS;
+    let class = super::hard_break_div::HARD_BREAKS_CLASS;
     (s(source, "form") == Some("div") && classes(node).contains(&class))
         .then(|| format!("{{.{class}}}\n{spelling}"))
 }

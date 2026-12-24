@@ -1,6 +1,7 @@
-//! Supplied-tree losses retain the template writer's message and field pointer.
+//! The losses of a tree render. They retain the template writer's message and field pointer, and the losses of a run on
+//! source have their range there.
 
-use super::{RenderOptions, ast, diagnostic, heading_shift, html, resolve};
+use super::{LossLocations, RenderOptions, ast, diagnostic, heading_shift, html, resolve, source};
 
 pub(super) fn collect(
     doc: &ast::Document<'_>,
@@ -8,9 +9,13 @@ pub(super) fn collect(
     files: Option<&resolve::files::Files<'_>>,
     opts: &RenderOptions,
     shift: Option<&heading_shift::Found>,
+    source: Option<&str>,
 ) -> Vec<diagnostic::Diagnostic> {
     let codes = std::mem::take(&mut parts.losses);
     let mut entries = super::tree_loss_diagnostics(doc, codes, parts, files, opts, shift);
+    if let Some(text) = source.filter(|_| !entries.is_empty()) {
+        locate(&mut entries, doc, parts, files, &source::Source::new(text));
+    }
     // Ordinals refer to the unfiltered record, including losses the host allows.
     for (index, spelling) in parts.spellings.drain(..) {
         if let Some(entry) = entries.get_mut(index) {
@@ -22,6 +27,49 @@ pub(super) fn collect(
         entries.retain(|entry| !opts.allows_code(entry.code));
     }
     entries
+}
+
+/// C2-W-138: gives the losses about an attribute, a destination or raw content the range of that place. The text of an
+/// included file is not known here, so its losses get none.
+fn locate(
+    entries: &mut [diagnostic::Diagnostic],
+    doc: &ast::Document<'_>,
+    parts: &mut html::TreeParts,
+    files: Option<&resolve::files::Files<'_>>,
+    source: &source::Source<'_>,
+) {
+    let mut losses = html::LossDetails {
+        destinations: std::mem::take(&mut parts.destinations),
+        raws: std::mem::take(&mut parts.raws),
+        carriers: std::mem::take(&mut parts.carriers),
+        ..html::LossDetails::default()
+    };
+    crate::tree_paths::locate_losses(doc.children, &mut losses, files);
+    let mut locations = LossLocations::default();
+    let mut destinations = losses.destinations.iter();
+    let mut raws = losses.raws.iter();
+    let mut carriers = losses.carriers.iter();
+    for entry in entries {
+        let pos = match entry.code {
+            "destination-denied" => destinations
+                .next()
+                .filter(|loss| loss.file.is_none())
+                .and_then(|loss| locations.destination(loss, source).or(loss.pos)),
+            "raw-format-dropped" => raws
+                .next()
+                .filter(|loss| loss.file.is_none())
+                .and_then(|loss| loss.pos),
+            "carrier-attribute-dropped" => carriers
+                .next()
+                .filter(|loss| loss.file.is_none())
+                .and_then(|loss| locations.carriers.position(loss, source).or(loss.pos)),
+            _ => None,
+        };
+        entry.pos = entry.pos.or(pos);
+    }
+    parts.destinations = losses.destinations;
+    parts.raws = losses.raws;
+    parts.carriers = losses.carriers;
 }
 
 /// C2-H-205: keeps the first `max_losses` render-loss entries and returns

@@ -6,7 +6,7 @@ use super::super::state::Writer;
 use super::super::{
     GroupReads, Round, SavedGroup, blocks, compare_group, escape_kinds, reset_lines,
 };
-use super::{brackets, cap_openers, capped, may_parse};
+use super::{brackets, cap_openers, capped, crowded, may_parse};
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use crate::write::grammar::{byte, ch};
@@ -372,6 +372,49 @@ fn kind_rescue<'t>(
             capped::Ahead::Refused => return KindRescue::Refused,
         }
         if !add_requested(w, group, &failed, round.last) {
+            break;
+        }
+    }
+    saved.restore(w, losses, group);
+    crowded_rescue(w, (doc, group, first), round)
+}
+
+/// C2-I-118: the last rescue, the reported-openers-only candidate with the openers of [`crowded::openers`] escaped. The
+/// kind rescue also escapes the `^[` that a caret label of the tree needs open (C2-I-089), so it fails there.
+fn crowded_rescue<'t>(
+    w: &mut Writer<'t>,
+    (doc, group, first): (N<'t>, Arr<'t>, bool),
+    round: &mut Round<'_>,
+) -> KindRescue {
+    let openers = crowded::openers(w, group);
+    if openers.is_empty() {
+        return KindRescue::Failed;
+    }
+    let losses = w.sp.losses.len();
+    let saved = SavedGroup::new(w, group);
+    for (node, at) in openers {
+        w.add_escape(node, at);
+    }
+    loop {
+        reset_lines(w);
+        blocks::write_blocks(w, group, "", 0, false);
+        if !may_parse(w, group, first) {
+            return KindRescue::Refused;
+        }
+        round.rescue = true;
+        let failed = compare_group(w, doc, group, first, round);
+        round.rescue = false;
+        if round.equal {
+            return KindRescue::Kept;
+        }
+        let mut added = false;
+        for &(node, at) in &failed.escapes {
+            if w.escapes_of(node).binary_search(&at).is_err() {
+                w.add_escape(node, at);
+                added = true;
+            }
+        }
+        if !added {
             break;
         }
     }

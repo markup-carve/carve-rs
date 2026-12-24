@@ -11,6 +11,7 @@ pub(crate) use host_node::{NodeOrigin, wraps_fallback};
 mod derived;
 mod destination;
 mod document;
+mod dropped_attribute;
 pub(crate) use destination::{DestinationLoss, DestinationOrigin};
 pub mod esc;
 pub(crate) mod ext_output;
@@ -20,7 +21,7 @@ mod inline;
 mod reserved;
 mod snippets;
 pub(crate) use index::{document_target_texts, xref_targets_with_quotes};
-pub(crate) use reserved::carrier_attribute_regions;
+pub(crate) use dropped_attribute::{DroppedAttributes, OwnSource};
 mod notes;
 pub(crate) mod profile;
 mod table;
@@ -249,8 +250,9 @@ pub(crate) struct RawLoss {
 
 pub(crate) struct CarrierLoss {
     pub key: String,
+    pub value: String,
     pub pos: Option<crate::ast::Pos>,
-    pub regions: Vec<(u32, u32)>,
+    pub own: OwnSource,
     pub file: Option<String>,
     /// The node the carrier was on, by slot address, and its tree path (C2-A-173).
     pub site: Option<usize>,

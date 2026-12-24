@@ -19,6 +19,10 @@ impl<'a> SourceView<'a> {
         }
     }
 
+    pub(crate) const fn text(self) -> &'a str {
+        self.text
+    }
+
     pub(crate) fn decoded_offset(self, original: usize) -> usize {
         let before = self
             .replacements

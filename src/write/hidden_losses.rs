@@ -1,8 +1,9 @@
 //! C2-W-117: values that a line comment or a line feed changes where the read-back comparison does not reach them,
 //! because another loss before them leaves the tree and the parse without a common place.
 
-use super::blocks::uses_hard_break_opener;
+use super::blocks::is_unopened_list;
 use super::claim_lines::class_breaks;
+use super::hard_break_div::uses_hard_break_opener;
 use super::inline::is_line_comment;
 use super::node::{children, has, id, s, text};
 use super::state::{Writer, lose, lose_at};
@@ -222,6 +223,9 @@ impl<'t> Scan<'t> {
         self.in_cell = line.within == Within::Cell;
         self.pass_cr(node);
         self.pass_break(w, node, line);
+        if is_unopened_list(node) {
+            lose(w, node, None);
+        }
         match kind(node) {
             NodeKind::SoftBreak | NodeKind::HardBreak => self.enter_break(w, node, line),
             NodeKind::Text => {
@@ -306,33 +310,70 @@ impl<'t> Scan<'t> {
         }
     }
 
-    /// A pair or a bracket over two lines of a line block, or in a cell, is gone, and so are its breaks.
+    /// A pair or a bracket over two lines of a line block, or in a cell, is gone, and so are its breaks. In a line block
+    /// each pair in it that holds a break is gone too (C2-W-124).
     fn lost_wrapper(&self, w: &mut Writer<'_>, node: V<'t>, line: Line) {
-        if line.within != Within::Flow
-            && line.inline
-            && self.is_lost(node)
-            && !self.is_transparent(node)
+        if line.within == Within::Flow
+            || !line.inline
+            || !self.is_lost(node)
+            || self.is_transparent(node)
         {
-            self.lose_breaks_below(w, node);
+            return;
+        }
+        let in_line_block = line.within == Within::LineBlock;
+        // The pairs around the current place, `None` where a pair is reported.
+        let mut around: Vec<Option<V<'t>>> = Vec::new();
+        let mut escaped = AddrSet::default();
+        let mut pending = vec![Some(node)];
+        while let Some(step) = pending.pop() {
+            let Some(node) = step else {
+                around.pop();
+                continue;
+            };
+            if super::node::is_break(Some(node)) {
+                if !in_line_block {
+                    lose(w, node, None);
+                    continue;
+                }
+                let unreported = around.iter_mut().rev().map_while(Option::take);
+                unreported.for_each(|pair| lose(w, pair, None));
+                // C2-A-069: a hard break that keeps its backslash reads back at the end of its line.
+                if !escaped.contains(&id(node)) {
+                    lose(w, node, None);
+                }
+                continue;
+            }
+            if is_marked(node) {
+                around.push(Some(node));
+                pending.push(None);
+            }
+            self.push_written(node, &mut pending, &mut escaped);
         }
     }
 
-    fn lose_breaks_below(&self, w: &mut Writer<'_>, node: V<'t>) {
-        let mut pending = vec![node];
-        while let Some(node) = pending.pop() {
-            if matches!(kind(node), NodeKind::SoftBreak | NodeKind::HardBreak) {
-                lose(w, node, None);
-            }
-            if self.is_source(node) {
-                continue;
-            }
-            let falls_back = self.is_transparent(node) && has(node, "fallback");
-            for_each_slot(node, false, &mut |nodes, path, _| {
-                if path.starts_with("fallback") == falls_back && self.is_written(node, path) {
-                    pending.extend(nodes.iter());
-                }
-            });
+    /// Adds the inline content that the source of `node` holds, and its hard breaks with a backslash to `escaped`.
+    fn push_written(
+        &self,
+        node: V<'t>,
+        pending: &mut Vec<Option<V<'t>>>,
+        escaped: &mut AddrSet<usize>,
+    ) {
+        if self.is_source(node) {
+            return;
         }
+        let from = pending.len();
+        let falls_back = self.is_transparent(node) && has(node, "fallback");
+        for_each_slot(node, false, &mut |nodes, path, _| {
+            if path.starts_with("fallback") == falls_back && self.is_written(node, path) {
+                pending.extend(nodes.iter().map(Some));
+                let breaks = nodes.iter().enumerate();
+                let kept = breaks.filter(|&(at, n)| {
+                    kind(n) == NodeKind::HardBreak && keeps_backslash(nodes, at)
+                });
+                escaped.extend(kept.map(|(_, n)| id(n)));
+            }
+        });
+        pending.get_mut(from..).unwrap_or_default().reverse();
     }
 
     fn pass_cr(&mut self, node: V<'t>) {
@@ -470,6 +511,34 @@ pub(super) fn is_written_slot(node: V<'_>, path: &str) -> bool {
 fn holds_blocks(node: V<'_>) -> bool {
     !super::node::is_inline_parent(node)
         && !matches!(kind(node), NodeKind::Ruby | NodeKind::RubyPair)
+}
+
+/// Whether a hard break at `at` of a line block is written with its backslash: a blank or the start of the content
+/// stands before it (C2-I-102).
+fn keeps_backslash(nodes: Arr<'_>, at: usize) -> bool {
+    let before = (0..at)
+        .rev()
+        .filter_map(|i| nodes.get(i))
+        .find(|n| kind(*n) != NodeKind::Text || !text(*n).is_empty());
+    before.is_none_or(|n| match kind(n) {
+        NodeKind::Text => text(n).ends_with([' ', '\t']),
+        NodeKind::SmallCaps => keeps_backslash(children(n), children(n).len()),
+        NodeKind::NonBreakingSpace => true,
+        NodeKind::Comment => super::inline::is_line_comment(n),
+        _ => super::node::is_break(Some(n)),
+    })
+}
+
+/// Whether the source of the inline `node` has marks of its own around its content.
+fn is_marked(node: V<'_>) -> bool {
+    !matches!(
+        kind(node),
+        NodeKind::Text
+            | NodeKind::Comment
+            | NodeKind::SmallCaps
+            | NodeKind::Ruby
+            | NodeKind::RubyPair
+    )
 }
 
 fn writes_nothing(node: V<'_>) -> bool {

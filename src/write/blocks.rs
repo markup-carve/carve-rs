@@ -7,6 +7,7 @@ use super::attrs::{
     quoted, same_list_kind,
 };
 use super::backtick_kind::escape_backtick_kind;
+use super::hard_break_div::uses_hard_break_opener;
 use super::inline::{
     BARE_BREAKS, IN_FIGURE_GROUP, braced_comment, is_blank_content, label_text, line_comment_text,
     write_content, write_inlines, write_title,
@@ -27,7 +28,6 @@ use serde_json::Value;
 const MAX_HEADING_LEVEL: i64 = 6;
 /// C2-W-028: the blank lines that keep two lists of one kind apart.
 const LIST_BOUNDARY_BLANKS: usize = 3;
-pub const HARD_BREAKS_CLASS: &str = "hardbreaks";
 
 fn refs(nodes: Arr<'_>) -> Vec<V<'_>> {
     nodes.iter().collect()
@@ -677,6 +677,15 @@ fn write_list<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
     }
 }
 
+/// C2-B-067: whether `node` is a definition list whose terms all write nothing, so no line opens the list.
+pub(super) fn is_unopened_list(node: V<'_>) -> bool {
+    kind(node) == NodeKind::DefinitionList
+        && children(node)
+            .iter()
+            .filter(|entry| kind(*entry) == NodeKind::DefinitionTerm)
+            .all(|term| is_blank_content(children(term)))
+}
+
 fn definition_list<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
     if children(node).is_empty() {
         lose(w, node, None);
@@ -742,24 +751,12 @@ fn title_quotes(spelled: &str) -> String {
 }
 
 /// C2-W-039: the name of a plain div is its first class, where that class can be a name with no other meaning.
-fn div_name<'n>(w: &Writer<'_>, node: V<'n>) -> Option<&'n str> {
+pub(super) fn div_name<'n>(w: &Writer<'_>, node: V<'n>) -> Option<&'n str> {
     let first = classes(node).into_iter().next()?;
     if !is_name(first) || div_kind(first).is_some() {
         return None;
     }
     w.allows_div_name(node, first).then_some(first)
-}
-
-/// C2-W-081: the opener of a hard-break block stands for the class, which it adds last. It has no place for a name, so
-/// without a fact a div that has one keeps it on its opener.
-pub(super) fn uses_hard_break_opener(w: &Writer<'_>, node: V<'_>) -> bool {
-    let classes = classes(node);
-    if classes.last() != Some(&HARD_BREAKS_CLASS) || has(node, "title") || has(node, "groupLabel") {
-        return false;
-    }
-    w.fact(node)
-        .and_then(|f| f.hard_break_opener)
-        .unwrap_or_else(|| classes.len() == 1 || div_name(w, node).is_none())
 }
 
 fn skip_first() -> BlockParts {

@@ -185,12 +185,26 @@ fn a_carriage_return_before_a_backslash_is_kept() -> Checked {
     Ok(())
 }
 
-/// The paths of the losses below the paragraph of a supplied div.
-fn losses(classes: &[&str], content: &[Value]) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+/// The reply for a supplied div that holds one paragraph.
+fn reply(classes: &[&str], content: &[Value]) -> Result<Value, Box<dyn std::error::Error>> {
     let paragraph = json!({"type": "paragraph", "children": content});
     let div = json!({"type": "div", "attrs": {"classes": classes}, "children": [paragraph]});
     let tree = json!({"type": "document", "astVersion": "3.0", "children": [div]});
-    let ok = call(&json!({"call": "writeWithDiagnostics", "tree": tree, "options": {}}))?;
+    call(&json!({"call": "writeWithDiagnostics", "tree": tree, "options": {}}))
+}
+
+fn source_of(classes: &[&str], content: &[Value]) -> Result<String, Box<dyn std::error::Error>> {
+    let ok = reply(classes, content)?;
+    let source = ok.get("source").or_else(|| ok.get("output"));
+    Ok(source
+        .and_then(Value::as_str)
+        .ok_or("no source")?
+        .to_owned())
+}
+
+/// The paths of the losses below the paragraph of a supplied div.
+fn losses(classes: &[&str], content: &[Value]) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let ok = reply(classes, content)?;
     let diagnostics = ok.get("diagnostics").and_then(Value::as_array);
     let paths = diagnostics
         .into_iter()
@@ -201,4 +215,33 @@ fn losses(classes: &[&str], content: &[Value]) -> Result<Vec<String>, Box<dyn st
                 .to_owned()
         });
     Ok(paths.collect())
+}
+
+/// C2-L-034: the opener makes every line break hard, so a div that holds a soft break keeps its class.
+#[test]
+fn a_div_with_a_soft_break_takes_the_class_form() -> Checked {
+    let content = [text("a"), json!({"type": "soft_break"}), text("b")];
+    for (classes, expected) in [
+        (&["hardbreaks"][..], "::: hardbreaks\na\nb\n:::\n"),
+        (
+            &["note", "hardbreaks"],
+            "{.note .hardbreaks}\n:::\na\nb\n:::\n",
+        ),
+    ] {
+        assert_eq!(losses(classes, &content)?, ["1"], "{classes:?}");
+        assert_eq!(source_of(classes, &content)?, expected);
+    }
+    let mixed = [
+        text("a"),
+        json!({"type": "hard_break"}),
+        text("b"),
+        json!({"type": "soft_break"}),
+        text("c"),
+    ];
+    assert_eq!(losses(&["hardbreaks"], &mixed)?, ["3"]);
+    assert_eq!(
+        source_of(&["hardbreaks"], &mixed)?,
+        "::: hardbreaks\na\\\nb\nc\n:::\n"
+    );
+    Ok(())
 }
