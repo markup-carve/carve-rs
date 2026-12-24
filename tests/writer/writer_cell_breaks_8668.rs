@@ -1,5 +1,5 @@
 //! Breaks that a table cell or a line block writes as something else (carve#8668).
-use crate::tree_losses::{FIELD, NODE, block, check, comment, hard, row, soft, text};
+use crate::tree_losses::{FIELD, NODE, block, check, comment, extension, hard, row, soft, text};
 use carve::api::Error;
 use serde_json::json;
 
@@ -31,7 +31,7 @@ fn every_break_in_a_cell_is_reported() -> Result<(), Error> {
         ),
         // The strong reads back, so only its break is lost (C2-W-124).
         (
-            vec![json!([block("strong", json!([a, soft(), b]))])],
+            vec![json!([block("strong", &json!([a, soft(), b]))])],
             "| *a b* |\n",
             vec![(NODE, "/0/1")],
         ),
@@ -66,10 +66,10 @@ fn every_break_in_a_cell_is_reported() -> Result<(), Error> {
 #[test]
 fn a_strong_over_lines_of_a_line_block_reports_its_breaks() -> Result<(), Error> {
     for between in [soft(), hard()] {
-        let strong = block("strong", json!([text("a"), between, text("b")]));
-        let line = block("line", json!([strong]));
+        let strong = block("strong", &json!([text("a"), between, text("b")]));
+        let line = block("line", &json!([strong]));
         check(
-            &[block("line_block", json!([line]))],
+            &[block("line_block", &json!([line]))],
             "::: |\n*a\nb*\n:::\n",
             &[(NODE, "/0/0/0"), (NODE, "/0/0/0/1")],
         )?;
@@ -80,10 +80,39 @@ fn a_strong_over_lines_of_a_line_block_reports_its_breaks() -> Result<(), Error>
 /// An empty text beside the comment is equal to no text (C2-A-161).
 #[test]
 fn an_empty_text_behind_a_comment_in_a_line_block_is_no_loss() -> Result<(), Error> {
-    let line = block("line", json!([text("a"), comment("line", "x"), text("")]));
+    let line = block("line", &json!([text("a"), comment("line", "x"), text("")]));
     check(
-        &[block("line_block", json!([line]))],
+        &[block("line_block", &json!([line]))],
         "::: |\na %% x\n:::\n",
         &[(NODE, "/0/0/1")],
+    )
+}
+
+#[test]
+fn a_flattened_cell_beside_it_hides_no_break() -> Result<(), Error> {
+    let mut table = row(&[
+        json!([text("a"), soft(), text("b"), hard(), text("c")]),
+        json!([]),
+    ]);
+    let paragraphs = [text("a"), text("b")].map(|node| block("paragraph", &json!([node])));
+    table["children"][0]["children"][0]["children"][1]["children"] = json!(paragraphs);
+    check(
+        &[table],
+        "| a b\\ c | a b |\n",
+        &[
+            (NODE, "/0/0/0/0/0/1"),
+            (NODE, "/0/0/0/0/0/3"),
+            (NODE, "/0/0/0/1"),
+        ],
+    )
+}
+
+#[test]
+fn a_break_in_an_unwritten_slot_is_no_loss_of_its_own() -> Result<(), Error> {
+    let lost = extension(&json!([text("a"), soft(), text("b")]), &json!([text("z")]));
+    check(
+        &[row(&[json!([text("a"), soft(), text("b"), lost])])],
+        "| a bz |\n",
+        &[(NODE, "/0/0/0/0/0/1"), (NODE, "/0/0/0/0/0/3")],
     )
 }

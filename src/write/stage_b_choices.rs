@@ -6,7 +6,9 @@ use super::{
     mark_reported_line_kinds, repair_before_siblings, repair_bracket_content, text, texts_inside,
 };
 use crate::write::grammar::{self, byte};
-use crate::write::node::s;
+use crate::write::inline::written_slots;
+use crate::write::node::{has, s};
+use crate::write::state::Writer;
 
 impl<'t> StageB<'_, 't, '_> {
     pub(super) fn prepare(&mut self, bare: &mut Check<'t>, case_eight_row: bool) -> Choices<'t> {
@@ -129,7 +131,7 @@ impl<'t> StageB<'_, 't, '_> {
     pub(super) fn apply_fallback(&mut self, verified: &Check<'t>, choices: &Choices<'t>) {
         let mut offsets = HashSet::new();
         let collapsed = collapsed_reference_texts(self.group);
-        let commented = commented_texts(self.group);
+        let commented = commented_texts(self.w, self.group);
         for (node, at) in choices
             .reported
             .iter()
@@ -200,7 +202,7 @@ fn drop_stray_closers<'t>(bare: &mut Check<'t>, group: Arr<'_>) -> Vec<(N<'t>, u
 }
 
 /// The texts that a line comment before them on their line takes (C2-I-024), where a backslash only changes the comment.
-fn commented_texts(group: Arr<'_>) -> HashSet<usize> {
+fn commented_texts(w: &mut Writer<'_>, group: Arr<'_>) -> HashSet<usize> {
     let mut texts = HashSet::new();
     let mut in_comment = false;
     // `None` ends the line of a content.
@@ -227,20 +229,23 @@ fn commented_texts(group: Arr<'_>) -> HashSet<usize> {
                 }
             }
             _ => {
-                let from = pending.len();
-                let inline = grammar::delimiter(kind(node)).is_some()
-                    || grammar::bracket_barrier(kind(node))
-                    || kind(node) == NodeKind::SmallCaps;
+                let inline = continues_line(node);
                 in_comment &= inline;
-                super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
-                    pending.extend(slot.iter().map(Some));
+                for slot in written_slots(w, node).into_iter().rev() {
                     if !inline {
                         pending.push(None);
                     }
-                });
-                pending.get_mut(from..).unwrap_or_default().reverse();
+                    pending.extend(slot.iter().rev().map(Some));
+                }
             }
         }
     }
     texts
+}
+
+/// Whether a comment before the inline `node` on its line goes on into its content and behind it.
+fn continues_line(node: N<'_>) -> bool {
+    grammar::delimiter(kind(node)).is_some()
+        || (grammar::bracket_barrier(kind(node)) && !has(node, "source"))
+        || kind(node) == NodeKind::SmallCaps
 }

@@ -1,5 +1,5 @@
 //! A pipe in a comment of a table cell takes a backslash, so the row keeps its cells (carve#8671).
-use crate::tree_losses::{FIELD, check, comment, row, text};
+use crate::tree_losses::{FIELD, NODE, block, check, comment, extension, row, soft, text};
 use carve::api::Error;
 use serde_json::json;
 
@@ -36,4 +36,24 @@ fn a_pipe_that_separates_no_cells_is_written_as_it_is() -> Result<(), Error> {
         )?;
     }
     Ok(())
+}
+
+#[test]
+fn a_code_span_over_two_comments_protects_the_pipe() -> Result<(), Error> {
+    let cell = json!([comment("braced", "`a"), comment("braced", "a|b`")]);
+    check(
+        &[row(&[cell, json!([text("x")])])],
+        "| {% `a %}{% a|b` %} | x |\n",
+        &[],
+    )
+}
+
+#[test]
+fn a_comment_in_an_unwritten_slot_takes_no_text() -> Result<(), Error> {
+    let lost = extension(&json!([comment("line", "c")]), &json!([text("z")]));
+    check(
+        &[block("paragraph", &json!([lost, text(" *x*"), soft()]))],
+        "z \\*x*\n",
+        &[(NODE, "/0/0"), (NODE, "/0/2")],
+    )
 }

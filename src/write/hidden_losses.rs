@@ -302,9 +302,25 @@ impl<'t> Scan<'t> {
             && self.is_lost(node)
             && !self.is_transparent(node)
         {
-            for node in super::authored::line_breaks(children(node)) {
+            self.lose_breaks_below(w, node);
+        }
+    }
+
+    fn lose_breaks_below(&self, w: &mut Writer<'_>, node: V<'t>) {
+        let mut pending = vec![node];
+        while let Some(node) = pending.pop() {
+            if matches!(kind(node), NodeKind::SoftBreak | NodeKind::HardBreak) {
                 lose(w, node, None);
             }
+            if self.is_source(node) {
+                continue;
+            }
+            let falls_back = self.is_transparent(node) && has(node, "fallback");
+            for_each_slot(node, false, &mut |nodes, path, _| {
+                if path.starts_with("fallback") == falls_back && self.is_written(node, path) {
+                    pending.extend(nodes.iter());
+                }
+            });
         }
     }
 
@@ -428,7 +444,7 @@ fn ends_line(node: V<'_>) -> bool {
 }
 
 /// The slots with no place in the source, and the content of an include, which its target holds.
-fn is_written_slot(node: V<'_>, path: &str) -> bool {
+pub(super) fn is_written_slot(node: V<'_>, path: &str) -> bool {
     let unwritten = path.starts_with("metadata") || path == "longDescription" || path == "short";
     !unwritten
         && match kind(node) {

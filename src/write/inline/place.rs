@@ -7,6 +7,8 @@ use crate::chars::{is_flank_space, is_word};
 use crate::hash::{AddrMap, AddrSet};
 use crate::inline::line_comment_openers;
 use crate::write::grammar::{self, LINE_COMMENT};
+use crate::write::hidden_losses::is_written_slot;
+use crate::write::node::for_each_slot;
 use crate::write::repair::node_ids;
 use crate::write::state::Loss;
 
@@ -195,6 +197,35 @@ pub(super) fn content<'a>(w: &mut Writer<'_>, node: V<'a>) -> Option<Arr<'a>> {
         NodeKind::InlineExtension => written_fallback(w, node),
         _ => None,
     }
+}
+
+/// The slots of `node` that stand in the output. C2-X-023: a fallback replaces the other slots, a source form all.
+pub(in crate::write) fn written_slots<'t>(w: &mut Writer<'_>, node: V<'t>) -> Vec<Arr<'t>> {
+    if kind(node) == NodeKind::InlineExtension
+        && s(node, "name").is_some_and(|name| name.contains('.'))
+    {
+        return written_fallback(w, node).into_iter().collect();
+    }
+    let mut slots = Vec::new();
+    for_each_slot(node, true, &mut |slot, path, _| {
+        if is_written_slot(node, path) {
+            slots.push(slot);
+        }
+    });
+    slots
+}
+
+/// The soft and hard breaks below `nodes` that stand in the output.
+pub(in crate::write) fn written_breaks<'t>(w: &mut Writer<'_>, nodes: Arr<'t>) -> Vec<V<'t>> {
+    let mut breaks = Vec::new();
+    let mut pending: Vec<_> = nodes.iter().collect();
+    while let Some(node) = pending.pop() {
+        if matches!(kind(node), NodeKind::SoftBreak | NodeKind::HardBreak) {
+            breaks.push(node);
+        }
+        pending.extend(written_slots(w, node).into_iter().flatten());
+    }
+    breaks
 }
 
 fn is_braced_comment(node: V<'_>) -> bool {

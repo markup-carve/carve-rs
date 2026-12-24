@@ -31,6 +31,8 @@ pub const AT_PAIRED_END: u32 = 256;
 /// C2-A-068: the class of the div makes each line end a hard break, so a break behind a line comment needs no backslash,
 /// which the comment would take.
 pub const CLASS_BREAKS: u32 = 512;
+/// C2-B-169: a cell of a row that a pipe in a comment splits; each such pipe is escaped.
+pub const PIPED_CELL: u32 = 1024;
 
 #[derive(Default)]
 struct BraceQuote {
@@ -705,7 +707,7 @@ use line_comment::{
 pub(super) use line_comment::{line_comment_text, write_cell_inlines, write_enclosed};
 use line_end::{line_end_space, loses_last_cr};
 pub(super) use line_end::{report_line_ends, with_read_line_ends};
-pub(super) use place::Sources;
+pub(super) use place::{Sources, written_breaks, written_slots};
 
 /// The end of the code span, braced comment, autolink or cross-reference that opens at `at` of `text` (C2-I-005):
 /// `Some(0)` if none opens, `None` if a code span or comment has no closer.

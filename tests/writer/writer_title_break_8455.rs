@@ -4,7 +4,7 @@ use carve::api::{Carve, Error, FormatOptions, WriteOptions};
 use serde_json::{Value, json};
 
 fn div(title: &Value) -> Value {
-    json!({"type": "div", "title": title, "children": [block("paragraph", json!([text("a")]))]})
+    json!({"type": "div", "title": title, "children": [block("paragraph", &json!([text("a")]))]})
 }
 
 #[test]
@@ -15,7 +15,7 @@ fn a_last_hard_break_of_a_title_is_written() -> Result<(), Error> {
         (json!([x, hard()]), r"x\ "),
         (json!([text(r"x\"), hard()]), r"x\\\ "),
         (json!([text("x\""), hard()]), "x\\\"\\ "),
-        (json!([block("strong", json!([x])), hard()]), r"*x*\ "),
+        (json!([block("strong", &json!([x])), hard()]), r"*x*\ "),
     ] {
         check(&[div(&title)], &format!("::: \"{source}\"\na\n:::\n"), &[])?;
     }

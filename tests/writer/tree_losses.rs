@@ -21,8 +21,14 @@ pub(crate) fn comment(form: &str, value: &str) -> Value {
     json!({"type": "comment", "form": form, "value": value})
 }
 
-pub(crate) fn block(kind: &str, children: Value) -> Value {
+pub(crate) fn block(kind: &str, children: &Value) -> Value {
     json!({"type": kind, "children": children})
+}
+
+/// An extension with no source form, which is written as its fallback.
+pub(crate) fn extension(children: &Value, fallback: &Value) -> Value {
+    json!({"type": "inline_extension", "name": "x.y", "version": "1", "props": {"k": "v"},
+        "children": children, "fallback": fallback})
 }
 
 /// A pipe table of one row.
@@ -34,16 +40,18 @@ pub(crate) fn row(cells: &[Value]) -> Value {
     let cells: Vec<_> = cells
         .iter()
         .map(|content| {
-            json!({"type": "table_cell", "header": false, "children": [block("cell_paragraph", content.clone())]})
+            json!({"type": "table_cell", "header": false, "children": [block("cell_paragraph", content)]})
         })
         .collect();
-    let body = block("table_body", json!([block("table_row", json!(cells))]));
+    let body = block("table_body", &json!([block("table_row", &json!(cells))]));
     json!({"type": "table", "columns": columns, "children": [body]})
 }
 
 /// Writes the document `blocks`. The paths of `losses` leave out each `children` step.
 pub(crate) fn check(blocks: &[Value], source: &str, losses: &[(&str, &str)]) -> Result<(), Error> {
-    let tree = json!({"type": "document", "astVersion": "3.0", "children": blocks});
+    let tree = json!({"type": "document", "astVersion": "3.0",
+        "extensions": [{"name": "x.y", "version": "1", "required": false, "slots": []}],
+        "children": blocks});
     let tree = decode_tree(&tree.to_string(), &TreeReadOptions::default())?;
     let written = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
     let found: Vec<_> = written

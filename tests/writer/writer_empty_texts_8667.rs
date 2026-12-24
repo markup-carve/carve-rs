@@ -3,37 +3,37 @@ use crate::tree_losses::{FIELD, NODE, block, check, comment, hard, soft, text};
 use carve::api::Error;
 use serde_json::{Value, json};
 
-fn heading(children: Value) -> Value {
+fn heading(children: &Value) -> Value {
     json!({"type": "heading", "level": 1, "children": children})
 }
 
 fn z() -> Value {
-    block("paragraph", json!([text("z")]))
+    block("paragraph", &json!([text("z")]))
 }
 
 /// C2-W-117: a marker without content reads back as text, so the block is left out.
 #[test]
 fn a_block_with_only_empty_content_is_left_out() -> Result<(), Error> {
-    let small = block("small_caps", json!([text("")]));
+    let small = block("small_caps", &json!([text("")]));
     for content in [
         json!([text("")]),
         json!([soft()]),
         json!([text(""), soft(), text("")]),
         json!([small]),
-        json!([block("strong", json!([]))]),
+        json!([block("strong", &json!([]))]),
     ] {
-        check(&[heading(content.clone()), z()], "z\n", &[(NODE, "/0")])?;
+        check(&[heading(&content), z()], "z\n", &[(NODE, "/0")])?;
         let list = json!([
-            block("definition_term", content),
-            block("definition_description", json!([z()]))
+            block("definition_term", &content),
+            block("definition_description", &json!([z()]))
         ]);
         check(
-            &[block("definition_list", list)],
+            &[block("definition_list", &list)],
             ": z\n",
             &[(NODE, "/0/0")],
         )?;
     }
-    let quote = block("block_quote", json!([heading(json!([text("")])), z()]));
+    let quote = block("block_quote", &json!([heading(&json!([text("")])), z()]));
     check(&[quote], "> z\n", &[(NODE, "/0/0")])
 }
 
@@ -57,13 +57,13 @@ fn a_break_at_the_end_leaves_no_second_blank_line() -> Result<(), Error> {
             gone(&["/0/1", "/0/2"]),
         ),
         (
-            json!([a, block("small_caps", json!([soft()]))]),
+            json!([a, block("small_caps", &json!([soft()]))]),
             "a\n\nz\n",
             gone(&["/0/1", "/0/1/0"]),
         ),
     ] {
-        check(&[block("paragraph", content.clone()), z()], source, &losses)?;
-        check(&[heading(content), z()], &format!("= {source}"), &losses)?;
+        check(&[block("paragraph", &content), z()], source, &losses)?;
+        check(&[heading(&content), z()], &format!("= {source}"), &losses)?;
     }
     Ok(())
 }
@@ -71,9 +71,9 @@ fn a_break_at_the_end_leaves_no_second_blank_line() -> Result<(), Error> {
 /// C2-I-024: a backslash before the text that a comment takes would only change the comment.
 #[test]
 fn a_text_that_a_comment_takes_is_written_bare() -> Result<(), Error> {
-    let content = json!([block("strong", json!([comment("line", "x")])), text("*a")]);
+    let content = json!([block("strong", &json!([comment("line", "x")])), text("*a")]);
     check(
-        &[block("paragraph", content)],
+        &[block("paragraph", &content)],
         "{* %% x*}*a\n",
         &[
             (NODE, "/0/0"),
