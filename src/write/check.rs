@@ -46,7 +46,7 @@ use across::{
     escape_across_closer, escape_content_construct, escape_content_line, escape_opener,
     opener_shift, run_offset,
 };
-pub use brace_stream::BraceStream;
+pub use brace_stream::{BraceSort, BraceStream};
 #[cfg(test)]
 pub use brackets::holds_caret_link;
 pub use brackets::{drop_dependent_trials, drop_early_trials, extend_chains};
