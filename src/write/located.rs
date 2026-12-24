@@ -158,7 +158,7 @@ pub(super) fn loss_entry(
 pub(super) fn root_metadata_losses(doc: V<'_>, out: &mut Vec<Entry>) {
     let mut lose = |path: String| {
         let name = path.replacen('/', ".", 1);
-        let message = format!("Carve source cannot spell the document field {name}");
+        let message = format!("Carve source cannot spell the document {name}");
         out.push(loss_entry(
             "field-unspellable",
             message,
