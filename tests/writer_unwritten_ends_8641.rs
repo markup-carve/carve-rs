@@ -133,6 +133,29 @@ fn a_named_div_with_hard_breaks_is_claimed_with_its_body() -> Checked {
     Ok(())
 }
 
+/// carve#8629, C2-X-023: the class above a claimed div decides how its body reads back, so `fmt` keeps the div.
+#[test]
+fn a_claimed_div_with_hard_breaks_keeps_its_source() -> Checked {
+    for (opener, body, kept) in [
+        ("spoiler", "a\nb", "a\nb"),
+        ("spoiler", "a %% hi\nb", "a %% hi\nb"),
+        ("details", "a\nb", "a\nb"),
+        ("spoiler \"t\"", "a\nb", "a\\\nb"),
+        ("spoiler \"t\"", "a %% hi\nb", "a %% hi\nb"),
+    ] {
+        let source = |body| format!("{{.hardbreaks}}\n::: {opener}\n{body}\n:::\n");
+        let options = json!({"extensions": ["carve.details", "carve.spoiler"]});
+        let request =
+            json!({"call": "formatWithDiagnostics", "source": source(body), "options": options});
+        check(&request, &source(kept), &[])?;
+    }
+    // The body of the outer div holds the bare line endings of its opener form, also in a div that has a title.
+    let nest = "{.hardbreaks}\n:::: details\n{.hardbreaks}\n::: box \"t\"\na\nb\n:::\n::::\n";
+    let options = json!({"extensions": ["carve.details", "carve.spoiler"]});
+    let request = json!({"call": "formatWithDiagnostics", "source": nest, "options": options});
+    check(&request, nest, &[])
+}
+
 /// carve#8637, C2-B-024: a line comment takes the rest of its line, so the pair around it, the comment and each node
 /// behind it on that line are reported.
 #[test]
