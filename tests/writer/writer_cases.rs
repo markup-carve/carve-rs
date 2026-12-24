@@ -34,10 +34,6 @@ const HELD: Holds = &[
         "CC-8675",
         "carve#8542: the dash behind a hyphen run loses its backslash",
     ),
-    (
-        "CC-8679",
-        "carve#8564: blank lines stay behind the empty last paragraph",
-    ),
 ];
 
 /// `(example id, reason)` of the `write` examples.
