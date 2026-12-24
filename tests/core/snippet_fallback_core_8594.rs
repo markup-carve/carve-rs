@@ -503,10 +503,9 @@ fn copied_wiki_texts_of_two_includes_keep_their_scopes_in_any_order() {
             "{{${name}}}: :wiki[P|HTML]\n\n{{${name}2}}: :wiki[Q|[k] CSS]\n\n*[HTML]: {name}\n\n[k]: /{name}\n"
         )
     };
-    let uses: String = ["a", "b", "a2", "b2"]
-        .iter()
+    let uses = ["a", "b", "a2", "b2"]
         .map(|name| format!("```mermaid\ngraph\n```\n^ {{{{ ${name} }}}}\n\n"))
-        .collect();
+        .concat();
     let found = captions_with_files(&[
         (
             "doc.crv",
