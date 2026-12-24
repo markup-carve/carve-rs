@@ -137,7 +137,7 @@ fn read_wraps<'t>(
                 return false;
             }
             let fits = if at == 0 {
-                points.is_empty()
+                points.is_empty() && starts_fragment(doc, cell, &wrap.path)
             } else {
                 at > points.last().copied().unwrap_or(0)
                     && value.as_bytes().get(at - 1) == Some(&b' ')

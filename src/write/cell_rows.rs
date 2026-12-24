@@ -3,9 +3,9 @@
 
 use super::Writer;
 use super::grammar::LINE_COMMENT;
-use super::inline::written_breaks;
-use super::node::{N, children, for_each_slot, id, kind, list, s};
-use super::state::lose;
+use super::inline::{is_line_comment, written_breaks};
+use super::node::{N, children, for_each_slot, id, kind, list, s, text};
+use super::state::{lose, lose_at};
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 
@@ -73,6 +73,37 @@ pub(super) fn lose_soft_breaks(w: &mut Writer<'_>, cell: N<'_>, content: &str) -
         }
     }
     lost
+}
+
+/// C2-W-117: reports each text of `cell` whose leading spaces end up as the padding of a continuation row.
+pub(super) fn lose_leading_blanks(w: &mut Writer<'_>, cell: N<'_>) {
+    let nodes = children(cell).first().map_or_else(Arr::empty, children);
+    let mut before = None;
+    let mut ends_row = false;
+    for node in nodes {
+        if ends_row
+            && let Some(first) = first_leaf(node)
+            && text(first).starts_with([' ', '\t'])
+        {
+            lose_at(w, first, Some("value"), Some(0));
+        }
+        ends_row = kind(node) == NodeKind::HardBreak && !before.is_some_and(ends_in_backslash);
+        before = Some(node);
+    }
+}
+
+/// The first text written for `node`, also through small caps, which are written as their content (C2-A-175).
+fn first_leaf(mut node: V<'_>) -> Option<V<'_>> {
+    while kind(node) == NodeKind::SmallCaps {
+        node = children(node).first()?;
+    }
+    (kind(node) == NodeKind::Text).then_some(node)
+}
+
+/// Whether `node` is a line comment whose last backslash pairs with the one of a hard break behind it.
+pub(super) fn ends_in_backslash(node: V<'_>) -> bool {
+    is_line_comment(node)
+        && s(node, "value").is_some_and(|value| crate::pair_marks::escaped(value, value.len()))
 }
 
 /// C2-I-102: a hard break that ends the cell is its backslash before the closing pad. A cell holding only a hard break

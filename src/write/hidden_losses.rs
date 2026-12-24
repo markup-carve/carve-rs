@@ -2,7 +2,7 @@
 //! because another loss before them leaves the tree and the parse without a common place.
 
 use super::blocks::is_unopened_list;
-use super::cell_rows::CellRows;
+use super::cell_rows::{CellRows, ends_in_backslash};
 use super::claim_lines::class_breaks;
 use super::flatten::holds_break;
 use super::hard_break_div::uses_hard_break_opener;
@@ -302,8 +302,7 @@ impl<'t> Scan<'t> {
             _ => self.enter_written(w, node, line),
         }
         self.behind_comment = is_line_comment(node);
-        self.behind_slash = self.behind_comment
-            && s(node, "value").is_some_and(|value| crate::pair_marks::escaped(value, value.len()));
+        self.behind_slash = ends_in_backslash(node);
     }
 
     /// A comment takes the backslash of a hard break, and ends with the line that the break ends.

@@ -2,7 +2,9 @@
 //! a pipe table, with the continuation rows the sidecar records, or a delimited table.
 
 use super::attrs::{BlockParts, brace_block, plain_block};
-use super::cell_rows::{CellRows, broken_rows, lose_soft_breaks, note_held_breaks, terminal_break};
+use super::cell_rows::{
+    CellRows, broken_rows, lose_leading_blanks, lose_soft_breaks, note_held_breaks, terminal_break,
+};
 use super::grammar::fragment_key;
 use super::inline::{
     BARE_BREAKS, CLASS_BREAKS, PIPED_CELL, TICKED_CELL, line_comment_text, refs, write_cell_inlines,
@@ -442,6 +444,9 @@ fn written_cell<'t>(
         .then(|| fragment_places(w, row, cell, parts.len() - 1))
         .flatten();
     let count = parts.len();
+    if count > 1 {
+        lose_leading_blanks(w, cell);
+    }
     let is_recorded = recorded.is_some();
     let (mut rows, places) = match recorded {
         Some(places) => (parts, places),

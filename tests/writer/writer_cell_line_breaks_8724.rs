@@ -246,6 +246,12 @@ fn a_break_that_no_row_can_hold_is_reported() -> Result<(), Error> {
             "| a\\ |\n+ b |\n",
             vec![(FIELD, "2/value")],
         ),
+        // The soft break before it does not hide the lost space.
+        (
+            json!([a, soft(), c, hard(), text(" b")]),
+            "| a c\\ |\n+ b |\n",
+            vec![(NODE, "1"), (FIELD, "4/value")],
+        ),
     ] {
         lossy(&content, source, &losses)?;
     }
@@ -363,6 +369,21 @@ fn the_record_behind_a_break_names_the_next_node() {
         assert_eq!(wraps, Some(&json!(expected)), "{source}");
         assert_eq!(format(source), source);
     }
+}
+
+/// C2-L-006: the record of a row behind a hard break is dropped once the break is gone. The row keeps its line count.
+#[test]
+fn a_record_without_its_break_is_dropped() {
+    let parsed = parse_with_layout("| a\\ |\n+ b |\n", &ParseOptions::default()).unwrap();
+    let edited = encode_tree(&parsed.tree).replace("\"hard_break\"", "\"code\",\"value\":\"x\"");
+    let tree = decode_tree(&edited, &TreeReadOptions::default()).unwrap();
+    let mut options = WriteOptions::default();
+    options.layout = Some(parsed.layout);
+    let written = Carve::new()
+        .write_with_diagnostics(&tree, &options)
+        .unwrap();
+    assert_eq!(written.source, "| a`x`b |\n+ |\n");
+    assert!(written.diagnostics.is_empty(), "{:?}", written.diagnostics);
 }
 
 #[test]
