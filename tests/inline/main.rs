@@ -30,6 +30,7 @@ mod link_definition_destination_4742;
 mod link_gap_runs;
 mod lost_images_8544;
 mod percent_left_to_right_8616;
+mod percent_reopens_note_8672;
 mod r6750_cite_render;
 mod reference_attribute_brackets_5366;
 mod reference_form_readback_7358;
