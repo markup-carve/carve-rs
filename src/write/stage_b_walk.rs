@@ -1,6 +1,7 @@
-//! The rounds of a kind rescue (C2-W-088) that walk nested brackets, and the brackets the coming rounds ask for.
+//! The rounds of a kind rescue (C2-W-088) that walk nested brackets or the braces of a missing node, and what the
+//! coming rounds ask for.
 
-use super::super::check::Check;
+use super::super::check::{BraceStream, Check};
 use super::super::node::{N, id, text};
 use super::super::state::Writer;
 use crate::write::grammar::byte;
@@ -9,8 +10,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 /// The most rounds after which a walk may ask for the next bracket of the same stream.
 const MAX_PERIOD: usize = 4;
 
-/// The brackets of one text in the order the rounds ask for them.
-pub(super) type Stream<'t> = (N<'t>, Vec<usize>);
+/// The characters that rounds one period apart ask for, in that order.
+pub(super) type Stream<'t> = Vec<(N<'t>, usize)>;
 
 type Brackets<'t> = Vec<(N<'t>, usize)>;
 
@@ -130,9 +131,63 @@ fn streams<'t>(w: &Writer<'t>, starts: &[&Brackets<'t>]) -> Vec<Vec<Stream<'t>>>
                 .map(|&(node, at)| {
                     let own = (phase == 0).then_some(at);
                     let rest = behind(w, node, at, stop(node, at));
-                    (node, own.into_iter().chain(rest).collect())
+                    own.into_iter().chain(rest).map(|at| (node, at)).collect()
                 })
                 .collect()
         })
         .collect()
+}
+
+/// The rows that placed the braces of the last round, where it asked for nothing else.
+#[derive(Default)]
+pub(super) struct BraceWalk<'t> {
+    rows: Vec<BraceStream<'t>>,
+}
+
+impl<'t> BraceWalk<'t> {
+    pub(super) fn push(&mut self, failed: &Check<'t>) {
+        self.rows = rows(failed).unwrap_or_default();
+    }
+
+    /// Whether the round `failed` asks for the next braces of the rows of the round before it.
+    pub(super) fn goes_on(&self, failed: &Check<'t>) -> bool {
+        rows(failed).is_some_and(|now| {
+            now.len() == self.rows.len()
+                && now
+                    .iter()
+                    .zip(&self.rows)
+                    .all(|(row, before)| row.continues(before))
+        })
+    }
+
+    /// The braces each row of `failed` takes in the coming rounds, up to the round in which one has none left. A
+    /// brace two rows search goes to the first, as in the comparison.
+    pub(super) fn streams(w: &Writer<'t>, failed: &Check<'t>) -> Vec<Stream<'t>> {
+        let mut searches: Vec<_> = rows(failed)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| row.braces(w))
+            .collect();
+        let mut streams: Vec<Stream<'t>> = vec![Vec::new(); searches.len()];
+        let mut taken = HashSet::new();
+        while let Some(round) = searches
+            .iter_mut()
+            .map(|search| search.find(|&(node, at)| taken.insert((id(node), at))))
+            .collect::<Option<Vec<_>>>()
+            .filter(|round| !round.is_empty())
+        {
+            for (stream, brace) in streams.iter_mut().zip(round) {
+                stream.push(brace);
+            }
+        }
+        streams
+    }
+}
+
+fn rows<'t>(failed: &Check<'t>) -> Option<Vec<BraceStream<'t>>> {
+    if failed.escapes.is_empty() || !failed.forms.is_empty() || !failed.retracted.is_empty() {
+        return None;
+    }
+    let row = |&(node, at): &(N<'t>, usize)| failed.brace_streams.get(&(id(node), at)).copied();
+    failed.escapes.iter().map(row).collect()
 }

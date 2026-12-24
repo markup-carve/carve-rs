@@ -7,6 +7,8 @@
 //!
 //! Below the cap a nest of literal brackets walks the same way where each escape lets the next bracket of the nest
 //! open or close in turn, often a `[` and a `]` by turns (carve-rs#6229). Such rounds repeat with a short period.
+//! Rounds that repair the missing node a literal brace ran into take the braces of its content from the last to the
+//! first (carve#8675).
 
 use super::super::check::Check;
 use super::super::node::{N, id, text};
@@ -14,17 +16,25 @@ use super::super::state::Writer;
 use super::super::{Round, SavedGroup, blocks, compare_group, reset_lines};
 use super::may_parse;
 use super::rescues::add_requested;
-use super::walk::{History, Stream};
+use super::walk::{BraceWalk, History, Stream};
 use crate::tables::INLINE_DEPTH;
 use crate::view::Arr;
 use crate::write::grammar::byte;
+use std::collections::HashSet;
 
 /// The brackets the coming rounds ask for. Round `k` takes the next bracket of each stream of phase `k % phases`.
 struct Runs<'t> {
     phases: Vec<Vec<Stream<'t>>>,
     /// Predicted from earlier rounds, so the round before a read-back must ask as predicted too.
     predicted: bool,
+    /// The rounds a jump may take.
+    longest: usize,
+    /// The rounds the first trial takes.
+    step: usize,
 }
+
+/// A walk whose end the texts do not show, so a jump grows from a short first trial.
+const FIRST_STEP: usize = 2;
 
 impl<'t> Runs<'t> {
     /// The runs behind the escapes `failed` asks for, where all it asks is the escape of capped openers.
@@ -63,28 +73,46 @@ impl<'t> Runs<'t> {
                 let behind = (opener + 1..stop.min(value.len())).filter(|&at| {
                     value.get(at) == Some(&byte::LBRACKET) && held.binary_search(&at).is_err()
                 });
-                (node, std::iter::once(opener).chain(behind).collect())
+                std::iter::once(opener)
+                    .chain(behind)
+                    .map(|at| (node, at))
+                    .collect()
             })
             .collect();
-        Some(Self {
-            phases: vec![runs],
-            predicted: false,
-        })
+        Some(Self::of_brackets(vec![runs], false))
     }
 
-    /// The rounds before the first that has no bracket left, or that takes a predicted walk to the depth cap.
-    fn longest(&self) -> usize {
-        let period = self.phases.len();
-        let ends = self.phases.iter().enumerate().map(|(phase, streams)| {
-            phase + period * streams.iter().map(|(_, run)| run.len()).max().unwrap_or(0)
+    /// A jump over brackets stops before the first round that has none left, or that takes a predicted walk to the
+    /// depth cap.
+    fn of_brackets(phases: Vec<Vec<Stream<'t>>>, predicted: bool) -> Self {
+        let period = phases.len();
+        let ends = phases.iter().enumerate().map(|(phase, streams)| {
+            phase + period * streams.iter().map(Vec::len).max().unwrap_or(0)
         });
-        let caps = self
-            .phases
+        let caps = phases
             .iter()
             .flatten()
-            .filter(|_| self.predicted)
+            .filter(|_| predicted)
             .filter_map(|stream| Some(period * rounds_to_cap(stream)?));
-        ends.chain(caps).min().unwrap_or(0)
+        let longest = ends.chain(caps).min().unwrap_or(0);
+        Self {
+            phases,
+            predicted,
+            longest,
+            step: FIRST_STEP,
+        }
+    }
+
+    /// The streams of a brace walk are of one length. A jump leaves the last round out, which the parse behind the
+    /// jump then has to ask for.
+    fn of_braces(streams: Vec<Stream<'t>>) -> Self {
+        let longest = streams.first().map_or(0, |s| s.len().saturating_sub(1));
+        Self {
+            phases: vec![streams],
+            predicted: true,
+            longest,
+            step: longest,
+        }
     }
 
     /// The escapes round `k` asks for.
@@ -94,7 +122,7 @@ impl<'t> Runs<'t> {
             .get(k % period)
             .into_iter()
             .flatten()
-            .filter_map(move |(node, run)| run.get(k / period).map(|&at| (*node, at)))
+            .filter_map(move |stream| stream.get(k / period).copied())
     }
 
     /// Moves the placed escapes from those of rounds `..from` to those of rounds `..to`.
@@ -121,7 +149,7 @@ impl<'t> Runs<'t> {
         round: &Round<'_>,
         k: usize,
     ) -> bool {
-        let wanted: Vec<_> = self.round(k).map(|(node, at)| (id(node), at)).collect();
+        let wanted: HashSet<_> = self.round(k).map(|(node, at)| (id(node), at)).collect();
         let asked: Vec<_> = failed
             .escapes
             .iter()
@@ -146,12 +174,12 @@ impl<'t> Runs<'t> {
 
 /// C2-I-118: a nest of more `[` than the reader pushes may read back only where its bare ones come down to the cap.
 /// The brackets of `stream` a jump may take before that place, which is left to the rounds; `None` below it.
-fn rounds_to_cap((node, run): &Stream<'_>) -> Option<usize> {
+fn rounds_to_cap(run: &Stream<'_>) -> Option<usize> {
     /// Room for the brackets of the nodes around the nest, which take entries too.
     const MARGIN: usize = 4;
     let opens = run
         .first()
-        .is_some_and(|&at| text(*node).as_bytes().get(at) == Some(&byte::LBRACKET));
+        .is_some_and(|&(node, at)| text(node).as_bytes().get(at) == Some(&byte::LBRACKET));
     (opens && run.len() + MARGIN >= INLINE_DEPTH)
         .then(|| run.len().saturating_sub(INLINE_DEPTH + MARGIN))
 }
@@ -183,6 +211,7 @@ pub(super) enum Ahead {
 pub(super) struct Skip<'t> {
     on: bool,
     history: History<'t>,
+    braces: BraceWalk<'t>,
     wait: usize,
     backoff: usize,
 }
@@ -193,6 +222,7 @@ impl<'t> Skip<'t> {
         Self {
             on,
             history: History::default(),
+            braces: BraceWalk::default(),
             wait: 0,
             backoff: 1,
         }
@@ -209,12 +239,14 @@ impl<'t> Skip<'t> {
     ) -> Ahead {
         let runs = self.runs(w, at.1, round, failed);
         self.history.push(failed);
+        self.braces.push(failed);
         let Some(runs) = runs else {
             return Ahead::Stayed;
         };
         let ahead = self.jump(w, at, round, &runs);
         if matches!(ahead, Ahead::Moved) {
             self.history = History::default();
+            self.braces = BraceWalk::default();
         }
         ahead
     }
@@ -232,9 +264,14 @@ impl<'t> Skip<'t> {
                 return capped;
             }
         }
-        let walk = Runs {
-            phases: self.history.walk(w, failed)?,
-            predicted: true,
+        let walk = if self.braces.goes_on(failed) {
+            Runs::of_braces(if self.wait == 0 {
+                BraceWalk::streams(w, failed)
+            } else {
+                Vec::new()
+            })
+        } else {
+            Runs::of_brackets(self.history.walk(w, failed)?, true)
         };
         if self.wait > 0 {
             self.wait -= 1;
@@ -254,11 +291,11 @@ impl<'t> Skip<'t> {
         let at = (doc, group, first);
         // Rounds `..good` are placed and the parse with them asks for round `good`, as the rounds would.
         let mut good = 0;
-        let mut step = 2;
+        let mut step = runs.step;
         // The comparison of a rejected trial counts attempts too, and the next rounds repair by them.
         let state = |w: &Writer<'t>| runs.predicted.then(|| SavedGroup::new(w, group));
         let mut kept = state(w);
-        let longest = runs.longest();
+        let longest = runs.longest;
         loop {
             let to = (good + step).min(longest);
             if to < good + 2 {

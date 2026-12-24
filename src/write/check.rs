@@ -18,6 +18,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 mod across;
+mod brace_stream;
 mod brackets;
 mod broken_lines;
 mod caret_label;
@@ -45,6 +46,7 @@ use across::{
     escape_across_closer, escape_content_construct, escape_content_line, escape_opener,
     opener_shift, run_offset,
 };
+pub use brace_stream::BraceStream;
 #[cfg(test)]
 pub use brackets::holds_caret_link;
 pub use brackets::{drop_dependent_trials, drop_early_trials, extend_chains};
@@ -208,6 +210,8 @@ pub struct Check<'t> {
     pub behind: HashMap<(usize, usize), N<'t>>,
     /// A trailing text repair before a tree node; a construct in that text can replace it.
     pub before_node: Vec<(N<'t>, usize)>,
+    /// The rows that placed the brace escapes of a kind rescue round, by node and offset.
+    pub brace_streams: HashMap<(usize, usize), BraceStream<'t>>,
     /// C2-W-125: escapes an earlier case placed in the text a brace of case one now repairs; they come
     /// out when the text reads back without them.
     pub ousted: Vec<(N<'t>, usize)>,

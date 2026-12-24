@@ -1,5 +1,7 @@
 //! Ordered, parse-free repairs for a missing Stage B inline node (C2-W-125).
 
+use super::brace_stream::{BraceRow, BraceStream, opens_braced};
+use super::escape::escape_at_opt;
 use super::{
     Check, N, ParsedInlines, ParsedSpan, RoundKind, Writer, children, closing_mark, escape_after,
     escape_at, escape_attribute_key, escape_before, escape_before_extension,
@@ -406,7 +408,9 @@ impl<'t> Repair<'_, 't> {
             let value = text(node);
             for (at, _) in value.match_indices(ch::LBRACE).rev() {
                 if (rescue || brace_opens(value, at)) && escape_at(self.w, self.check, node, at) {
-                    if !rescue {
+                    if rescue {
+                        self.record_stream(self.node, BraceRow::Content, (id(node), at));
+                    } else {
                         self.check.bare_rows.insert((id(node), at));
                     }
                     return true;
@@ -425,20 +429,22 @@ impl<'t> Repair<'_, 't> {
         let Some(last) = last else {
             return false;
         };
-        let value = text(last).as_bytes();
-        let closer = closing_mark(kind(node));
-        for at in (0..value.len()).rev() {
-            if value.get(at) != Some(&byte::LBRACE) {
-                continue;
-            }
-            let next = value.get(at + 1).copied().or(closer);
-            if next.is_some_and(grammar::is_braced_mark)
-                && !is_escaped(self.w, self.check, last, at)
-            {
-                return escape_at(self.w, self.check, last, at);
-            }
+        let found = (0..text(last).len())
+            .rev()
+            .filter(|&at| opens_braced(node, last, at))
+            .find(|&at| !is_escaped(self.w, self.check, last, at));
+        let placed = escape_at_opt(self.w, self.check, last, found);
+        if let Some(at) = found.filter(|_| placed) {
+            self.record_stream(node, BraceRow::Opening, (id(last), at));
         }
-        false
+        placed
+    }
+
+    fn record_stream(&mut self, owner: N<'t>, row: BraceRow, asked: (usize, usize)) {
+        if self.check.round == RoundKind::KindRescue {
+            let stream = BraceStream::new(owner, row);
+            self.check.brace_streams.insert(asked, stream);
+        }
     }
 
     fn smart_quote_right_neighbor(&mut self) -> bool {
