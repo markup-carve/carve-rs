@@ -4,6 +4,7 @@
 use super::token::{K, Kind, Tok};
 use crate::ast::Node;
 use crate::attr::AttrBlock;
+use crate::quote_rule::Next;
 
 #[derive(Debug, PartialEq)]
 pub enum Ev<'a> {
@@ -53,6 +54,60 @@ pub enum Ev<'a> {
         node: Node<'a>,
         transparent: bool,
     },
+}
+
+/// The events still to come, read for what stands behind a quote at the end of a text run.
+pub trait Lookahead {
+    /// The neighbor behind the event given out last (C2-I-104); `t` is the content.
+    fn behind(&self, t: &str) -> Next;
+}
+
+impl Ev<'_> {
+    /// What a quote directly before this event sees; `None` for a comment or empty text (C2-I-026).
+    fn neighbor(&self, t: &str) -> Option<Next> {
+        Some(match self {
+            Self::Text { v0, v1, val, .. } => Next::Char(
+                val.as_deref()
+                    .or_else(|| t.get(*v0..*v1))
+                    .and_then(|s| s.chars().next())?,
+            ),
+            Self::DetachedAttr { v0, .. } => Next::Char(t.get(*v0..)?.chars().next()?),
+            Self::Leaf {
+                transparent: true, ..
+            } => return None,
+            // A line comment takes the whitespace before it and runs to its line end.
+            Self::Nbsp { .. }
+            | Self::Break { .. }
+            | Self::CellJoin { .. }
+            | Self::Leaf {
+                node: Node::Comment(_),
+                ..
+            } => Next::Char(' '),
+            Self::Leaf { .. } | Self::Enter { .. } => Next::Node,
+            Self::Exit { .. } => Next::End,
+        })
+    }
+}
+
+impl Lookahead for std::vec::Drain<'_, Ev<'_>> {
+    fn behind(&self, t: &str) -> Next {
+        self.as_slice()
+            .iter()
+            .find_map(|ev| ev.neighbor(t))
+            .unwrap_or_default()
+    }
+}
+
+impl Lookahead for Stream<'_, '_> {
+    /// A content read as a stream has no braced comment, so the next event decides: a line comment ends its line.
+    fn behind(&self, t: &str) -> Next {
+        let run = self.run.map(|(v0, v1)| plain_text(v0, v1));
+        self.held
+            .as_ref()
+            .or(run.as_ref())
+            .and_then(|ev| ev.neighbor(t))
+            .unwrap_or_default()
+    }
 }
 
 /// Turns the settled tokens into events (into `out`, `toks` emptied);

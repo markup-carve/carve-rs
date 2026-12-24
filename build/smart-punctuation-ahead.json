@@ -1,0 +1,9 @@
+{
+ "quote_opens_after": {
+  "closes_before": {
+   "after_chars": [":", "="],
+   "positions": ["content_end", "closing_mark_or_bracket", "whitespace", "no_break_space", "hard_break"],
+   "chars": ["!", ")", ",", ".", ":", ";", "?", "]"]
+  }
+ }
+}

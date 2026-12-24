@@ -4,7 +4,7 @@
 
 use super::content::Content;
 use super::delim::Ctx;
-use super::events::Ev;
+use super::events::{Ev, Lookahead};
 use super::smart::{Out, Prev, Smart};
 use super::token::{Kind, LinkTarget};
 use super::{Env, Scratch, abbr};
@@ -14,6 +14,7 @@ use crate::ast::{
     NonBreakingSpace, Pos, SmartPunctuation, SoftBreak, Span, Text,
 };
 use crate::attr::AttrBlock;
+use crate::quote_rule::Next;
 
 pub(super) struct Frame<'a> {
     kind: Kind,
@@ -57,7 +58,7 @@ pub(super) fn build<'a>(
     ctx: &Ctx<'_>,
     env: &Env<'_, 'a>,
     s: &mut Scratch<'a>,
-    evs: impl Iterator<Item = Ev<'a>>,
+    mut evs: impl Iterator<Item = Ev<'a>> + Lookahead,
     next_flow: &[Option<char>],
     plain_to: usize,
 ) -> &'a mut [Node<'a>] {
@@ -78,8 +79,14 @@ pub(super) fn build<'a>(
         outs: std::mem::take(&mut s.outs),
         plain_to,
     };
-    for (i, ev) in evs.enumerate() {
-        b.event(ev, next_flow.get(i).copied().flatten());
+    let mut next_flow = next_flow.iter();
+    while let Some(ev) = evs.next() {
+        if let Ev::Text { v1, plain: true, .. } = ev {
+            let quoted = ctx.t.get(..v1).is_some_and(|s| s.ends_with(['"', '\'']));
+            let behind = if quoted { evs.behind(ctx.t) } else { Next::End };
+            b.smart.enter(v1, behind);
+        }
+        b.event(ev, next_flow.next().copied().flatten());
     }
     b.flush();
     while let Some(f) = b.frames.pop() {

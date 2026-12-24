@@ -8,6 +8,7 @@ use super::extensions::{QuoteCharacters, quote_glyphs_for_locale};
 use super::{Error, Tree, TreeReadOptions};
 use crate::ast::owned::{Node, SlotMut};
 use crate::ast::{CommentForm, SmartPunctuationKind};
+use crate::quote_rule::Next;
 use prose::{Context, Previous};
 
 /// The options of [`smart_typography_tree`].
@@ -59,7 +60,7 @@ fn transform_list(children: &mut [Node], quotes: &QuoteCharacters) {
             index += 1;
             continue;
         }
-        let next = following.get(end - 1).copied().flatten();
+        let next = following.get(end - 1).copied().unwrap_or_default();
         if let Some(run) = children.get_mut(index..end) {
             transform_text_run(run, quotes, &mut context, next);
             for node in run {
@@ -82,7 +83,7 @@ fn transform_text_run(
     run: &mut [Node],
     quotes: &QuoteCharacters,
     context: &mut Context,
-    following: Option<char>,
+    following: Next,
 ) {
     let mut joined = String::new();
     let mut cuts = Vec::with_capacity(run.len().saturating_sub(1));
@@ -112,27 +113,37 @@ fn transform_text_run(
     }
 }
 
-/// The first character of the next text sibling of each child, past braced comments and empty
-/// text; none when the next sibling is another node or the slot ends.
-fn following_characters(children: &[Node]) -> Vec<Option<char>> {
+/// What a quote sees behind each child, past braced comments and empty text (C2-I-104).
+fn following_characters(children: &[Node]) -> Vec<Next> {
     let mut following = Vec::with_capacity(children.len());
-    let mut next = None;
+    let mut next = Next::End;
     for child in children.iter().rev() {
         following.push(next);
-        match child {
-            Node::Comment(comment) if comment.form == CommentForm::Braced => {}
-            Node::Text(text) if text.value.is_empty() => {}
-            Node::Text(text) => next = text.value.chars().next(),
-            _ => next = None,
-        }
+        next = neighbor(child).unwrap_or(next);
     }
     following.reverse();
     following
 }
 
+/// What a quote directly before `node` sees, as the parser reads its source; none for a transparent node.
+fn neighbor(node: &Node) -> Option<Next> {
+    match node {
+        Node::Comment(comment) if comment.form == CommentForm::Braced => None,
+        Node::Text(text) => text.value.chars().next().map(Next::Char),
+        // Only a line comment gets here: it takes the whitespace before it and runs to its line end.
+        Node::NonBreakingSpace(_) | Node::SoftBreak(_) | Node::HardBreak(_) | Node::Comment(_) => {
+            Some(Next::Char(' '))
+        }
+        Node::SmartPunctuation(mark) => {
+            Some(mark.source.chars().next().map_or(Next::Node, Next::Char))
+        }
+        _ => Some(Next::Node),
+    }
+}
+
 fn transform_node(node: &mut Node, quotes: &QuoteCharacters, context: &mut Context) {
     if let Node::Text(text) = node {
-        let rewritten = prose::rewrite(&text.value, &[], quotes, context, None);
+        let rewritten = prose::rewrite(&text.value, &[], quotes, context, Next::End);
         if *text.value != rewritten.text {
             text.value = rewritten.text.into();
         }

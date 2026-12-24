@@ -24,6 +24,7 @@ mod import_source_format_6054;
 mod include_region_7844;
 mod incremental_error_kinds;
 mod node_decode_routes_5520;
+mod quote_behind_colon_8728;
 mod render_diff_5660;
 mod render_diff_5715;
 mod render_diff_5725;
