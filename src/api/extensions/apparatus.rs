@@ -187,9 +187,14 @@ pub(super) fn core_nodes(nodes: &[Value]) -> Vec<Value> {
                         .map_or(&[], Vec::as_slice),
                 );
             }
-            let mut span = node.clone();
-            span["children"] = core_nodes(children(node)).into();
+            let mut span = json!({});
+            for (key, value) in node.as_object().into_iter().flatten() {
+                if key != "children" {
+                    span[key] = value.clone();
+                }
+            }
             super::lower_core_extensions(&mut span);
+            span["children"] = core_nodes(children(node)).into();
             return vec![span];
         }
         let mut copy = node.clone();

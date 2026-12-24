@@ -139,9 +139,16 @@ impl DocumentTransform for Transform {
             {
                 return true;
             }
-            let Some(list) = index_list(&entries, &self.backref_label, &mut budget) else {
+            let Some(mut list) = index_list(&entries, &self.backref_label, &mut budget) else {
                 return false;
             };
+            // C2-N-092: an entry is a copy of its term, which keeps its ids.
+            app::walk(&mut list, &mut |copy| {
+                if let Some(attrs) = copy.get_mut("attrs").and_then(|a| a.as_object_mut()) {
+                    attrs.remove("id");
+                }
+                true
+            });
             let mut body = node.clone();
             if let Some(parts) = body.get_mut("children").and_then(Value::as_array_mut) {
                 parts.push(list);

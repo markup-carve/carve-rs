@@ -70,3 +70,21 @@ fn a_copied_captioned_fence_keeps_the_attributes_of_its_figure() {
         "{html}"
     );
 }
+
+/// The entry of an index is a second copy of the term, so it takes no id of it (C2-N-092).
+#[test]
+fn an_index_entry_keeps_the_details_of_an_extension_but_no_id() {
+    let options = json!({"extensions": ["carve.index"], "renderers": {"carve.index": "standard"}});
+    for (term, entry) in [
+        (
+            ":b[x]{:fr #i .c}",
+            r#"<li><span class="ext-b c" lang="fr">x</span> "#,
+        ),
+        ("*x*{#i}", "<li><strong>x</strong> "),
+    ] {
+        let source = format!(":index[{term}]\n\n::: index\n:::\n");
+        let html =
+            html(&json!({"call": "renderWithDiagnostics", "source": source, "options": options}));
+        assert!(html.contains(entry), "{html}");
+    }
+}
