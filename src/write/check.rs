@@ -25,6 +25,7 @@ mod escape;
 mod literal;
 mod match_chars;
 mod match_nodes;
+mod note_scan;
 mod opened_line;
 mod opener_shape;
 mod pending_note;
@@ -63,6 +64,7 @@ use match_chars::{
     match_characters, parse_ends_in_text, reads_into_closer, repairs_inside,
 };
 use match_nodes::{holds_spelling, match_node, match_text, pass_unformed, reads_on};
+use note_scan::escape_text_note;
 pub use opened_line::place_opened_line_escapes;
 use opener_shape::has_opener_shape;
 use pending_note::every_caret_counts;
@@ -73,8 +75,8 @@ pub use probe_chain::count_open_above;
 use probe_chain::{Bracket, ProbeChains, ProbeKinds, advance_probe_chain, oust, probe_round};
 pub(super) use respell::lone_brackets;
 use respell::{
-    content_flags, escape_content_opener, escape_key_caret, escape_lone_bracket, escape_text_note,
-    has_lone_bracket, respell, scan_lone_brackets, texts_below, written_texts_below,
+    content_flags, escape_content_opener, escape_key_caret, escape_lone_bracket, has_lone_bracket,
+    respell, scan_lone_brackets, texts_below, written_texts_below,
 };
 use resync::{
     compare_inlines, repair_comment_closer, resync, resync_next_line, resync_rescue_line,
@@ -265,8 +267,10 @@ pub struct Check<'t> {
     /// Escapes C2-W-125 rows one and five place in the bare round (carve#7900): a construct reported there keeps
     /// its kind (C2-W-088).
     pub bare_rows: HashSet<(usize, usize)>,
-    /// Text already scanned for note openers in this comparison: backing slice, end, and retraction count.
-    pub(super) note_scan: Option<(usize, usize, usize)>,
+    /// The note openers seen in the inline list under comparison.
+    pub(super) note_scan: note_scan::NoteScan,
+    /// Each byte whose backslash a repair took out again, by node, in the order of the repairs.
+    pub(super) bared: Vec<(usize, usize)>,
     /// The run of smart punctuation read last.
     pub(super) sign_run: Option<sign_runs::SignRun>,
     /// The last text of a list that holds a `]`, with the backing slice and first node of the list.
@@ -348,9 +352,10 @@ impl ParsedSpan {
         Some(spans)
     }
 
-    /// What the parse holds on the lines `start..=end`.
+    /// What the parse holds on the lines `start..=end`. The spans are those of siblings, so they stand in line order.
     pub(super) fn on_lines(spans: &[Self], start: i64, end: i64) -> ParsedInlines {
-        let held = spans.iter().filter(|s| s.start <= end && s.end >= start);
+        let from = spans.partition_point(|s| s.end < start);
+        let held = spans.iter().skip(from).take_while(|s| s.start <= end);
         let mut breaks = false;
         for span in held {
             if !span.is_break {
@@ -429,8 +434,6 @@ impl<'t> Check<'t> {
     }
 
     fn removed_escape(&mut self, node: usize) {
-        // A later note check must revisit a prefix whose opener became bare again.
-        self.note_scan = None;
         if let Some(count) = self.escaped.get_mut(&node) {
             *count -= 1;
             if *count == 0 {
@@ -444,23 +447,39 @@ impl<'t> Check<'t> {
         while self.drop_escape(node, at) {}
     }
 
-    /// Drop every escape `drop` is true for in one pass and return them.
-    pub(super) fn drop_escapes_if(
+    /// Take every escape `take` is true for out in one pass and return them. Their marks stay.
+    pub(super) fn take_escapes_if(
         &mut self,
-        drop: impl Fn(N<'t>, usize) -> bool,
+        mut take: impl FnMut(N<'t>, usize) -> bool,
     ) -> Vec<(N<'t>, usize)> {
         let escapes = std::mem::take(&mut self.escapes);
-        let (dropped, kept): (Vec<_>, Vec<_>) =
-            escapes.into_iter().partition(|&(node, at)| drop(node, at));
+        let (taken, kept): (Vec<_>, Vec<_>) =
+            escapes.into_iter().partition(|&(node, at)| take(node, at));
         self.escapes = kept;
-        for (node, at) in &dropped {
+        for (node, _) in &taken {
             self.removed_escape(id(*node));
-            // Without its mark a later repair sees the character as bare again.
-            if let Some(marks) = self.marks.get_mut(&id(*node)) {
-                marks.remove(at);
-            }
+        }
+        taken
+    }
+
+    /// Drop every escape `drop` is true for with its mark, in one pass, and return them.
+    pub(super) fn drop_escapes_if(
+        &mut self,
+        drop: impl FnMut(N<'t>, usize) -> bool,
+    ) -> Vec<(N<'t>, usize)> {
+        let dropped = self.take_escapes_if(drop);
+        for &(node, at) in &dropped {
+            self.unmark(node, at);
         }
         dropped
+    }
+
+    /// Without its mark a later repair sees the character as bare again.
+    fn unmark(&mut self, node: N<'t>, at: usize) {
+        if let Some(marks) = self.marks.get_mut(&id(node)) {
+            marks.remove(&at);
+            self.bared.push((id(node), at));
+        }
     }
 
     /// Repair a name that consumes following text before an earlier literal brace.
@@ -698,6 +717,9 @@ fn change_form<'t>(c: &mut Check<'t>, node: N<'t>) {
 
 fn mark(c: &mut Check<'_>, node: V<'_>, at: usize, escaped: bool) {
     c.marks.entry(id(node)).or_default().insert(at, escaped);
+    if !escaped {
+        c.bared.push((id(node), at));
+    }
 }
 
 #[cfg(test)]

@@ -9,7 +9,7 @@ use crate::hash::AddrSet;
 use crate::view::V;
 use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Whether a link below `doc` has text that starts with a caret.
 #[cfg(test)]
@@ -102,11 +102,18 @@ pub fn drop_early_trials(c: &mut Check<'_>) {
     if c.early_closers == 0 {
         return;
     }
-    for (n, at) in std::mem::take(&mut c.trials) {
-        c.drop_escape(id(n), at);
-        if let Some(m) = c.marks.get_mut(&id(n)) {
-            m.remove(&at);
-        }
+    let trials = std::mem::take(&mut c.trials);
+    let mut asked: HashMap<_, usize> = HashMap::new();
+    for (node, at) in &trials {
+        *asked.entry((id(*node), *at)).or_default() += 1;
+    }
+    // Each trial takes one escape out.
+    c.take_escapes_if(|node, at| {
+        let left = asked.get_mut(&(id(node), at)).filter(|left| **left > 0);
+        left.map(|left| *left -= 1).is_some()
+    });
+    for (node, at) in trials {
+        c.unmark(node, at);
     }
 }
 
@@ -123,14 +130,7 @@ pub fn drop_dependent_trials(c: &mut Check<'_>) {
     if !c.escapes.iter().any(|(node, at)| direct(&(id(*node), *at))) {
         return;
     }
-    for (node, at) in c.escapes.clone() {
-        if trial_keys.contains(&(id(node), at)) {
-            c.drop_escape(id(node), at);
-            if let Some(marks) = c.marks.get_mut(&id(node)) {
-                marks.remove(&at);
-            }
-        }
-    }
+    c.drop_escapes_if(|node, at| trial_keys.contains(&(id(node), at)));
 }
 
 pub(super) fn sigil_of(b: &[u8], at: usize) -> u8 {

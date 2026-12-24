@@ -157,8 +157,9 @@ impl<'t> StageB<'_, 't, '_> {
         }
         let losses = self.w.sp.losses.len();
         let unformed = SavedGroup::new(self.w, self.group);
+        let repaired = brackets::repaired_texts(&bare);
         for node in &bare.forms {
-            if !brackets::repaired_below(&bare, *node) {
+            if !brackets::holds_repaired(*node, &repaired) {
                 self.w.add_form(id(*node));
             }
         }
@@ -597,9 +598,7 @@ fn move_case_eight_openers(w: &Writer<'_>, check: &mut Check<'_>, case_eight: bo
             .then_some((id(*node), *at))
         })
         .collect();
-    for (node, at) in &moved {
-        check.drop_escapes(*node, *at);
-    }
+    check.take_escapes_if(|node, at| moved.contains(&(id(node), at)));
     check
         .constructs
         .retain(|(node, at)| !moved.contains(&(id(*node), *at)));
@@ -752,8 +751,9 @@ fn repair_bracket_content<'t>(w: &Writer<'t>, check: &mut Check<'t>, group: Arr<
 }
 
 fn apply_candidate(w: &mut Writer<'_>, check: &Check<'_>) {
+    let repaired = brackets::repaired_texts(check);
     for node in &check.forms {
-        if !brackets::repaired_below(check, *node) {
+        if !brackets::holds_repaired(*node, &repaired) {
             w.add_form(id(*node));
         }
     }

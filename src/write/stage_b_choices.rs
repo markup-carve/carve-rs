@@ -25,11 +25,11 @@ impl<'t> StageB<'_, 't, '_> {
                 bare.trials
                     .retain(|(n, at)| !confirmed.contains(&(id(*n), *at)));
             }
-            for (node, at) in bare.before_node.clone() {
-                if holders.contains(&id(node)) {
-                    bare.drop_escapes(id(node), at);
-                }
-            }
+            let before: HashSet<_> = (bare.before_node.iter())
+                .map(|(node, at)| (id(*node), *at))
+                .filter(|(node, _)| holders.contains(node))
+                .collect();
+            bare.take_escapes_if(|node, at| before.contains(&(id(node), at)));
         }
         crate::write::check::drop_early_trials(bare);
         repair_bracket_content(self.w, bare, self.group);
