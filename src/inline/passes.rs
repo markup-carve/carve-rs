@@ -3,6 +3,7 @@ use super::Env;
 use super::alt_images::AltImages;
 use super::content::Content;
 use super::note_passes::{Notes, OwnReads, PassNotes};
+use super::rest_record::RestRecord;
 use super::scan::{Bufs, MAX_PASSES, Mark, Read, Scanned, Span, scan_pass};
 use super::token::Tok;
 use super::ContentKind;
@@ -49,6 +50,7 @@ pub fn scan<'a>(
         drafted: false,
         last_notes: Notes::default(),
         unsettled: false,
+        rest: None,
     };
     let start = Mark::default();
     let mut in_parts = env.kind == ContentKind::Cell;
@@ -80,6 +82,8 @@ struct Passes<'r, 'e, 'a> {
     last_notes: Notes,
     /// Whether the last read ran out of passes before the notes stayed.
     unsettled: bool,
+    /// What the last read of a part that came to the end of the content tells of the parts behind.
+    rest: Option<RestRecord>,
 }
 
 impl<'a> Passes<'_, '_, 'a> {
@@ -134,6 +138,8 @@ impl<'a> Passes<'_, '_, 'a> {
             from: start,
             goal: usize::MAX,
             known: self.known,
+            records: false,
+            rest: None,
         }
     }
 
@@ -145,8 +151,7 @@ impl<'a> Passes<'_, '_, 'a> {
         let (read, pass) = scan_pass(&c, self.env, Vec::new(), self.bufs, &span, &self.images, notes);
         let comments = read.out.comments;
         let out = Scanned { toks, comments };
-        let (alts, end) = (read.alts, read.end);
-        (Read { out, alts, end }, pass)
+        (Read { out, ..read }, pass)
     }
 
     /// Settles the content part by part (C2-I-074), so that the bound on the reads of one part
@@ -199,20 +204,30 @@ impl<'a> Passes<'_, '_, 'a> {
     where
         'a: 'd,
     {
-        let mut span = Span {
-            from: &part.from,
-            goal,
-            known: 0,
-        };
+        let mut goal = goal;
         let mut first_end = None;
         let mut same_end = true;
         let mut spent = 0;
         let read = self.narrow_notes(toks, |passes, toks, notes| {
-            let (read, found) = scan_pass(c, passes.env, toks, passes.bufs, &span, &passes.images, notes);
-            spent += read.end.at - span.from.at;
+            let span = Span {
+                from: &part.from,
+                goal,
+                known: 0,
+                records: first_end.is_none() && passes.images.may_record(),
+                rest: passes.rest.as_ref(),
+            };
+            let (mut read, found) = scan_pass(c, passes.env, toks, passes.bufs, &span, &passes.images, notes);
+            spent += read.end.at - part.from.at;
+            if let Some(rest) = read.rest.take()
+                && read.end.at == c.text.len()
+                && !found.caret_in_note
+            {
+                passes.rest = Some(rest.finish());
+                passes.images.start_record();
+            }
             // The later passes read the part that the first one found.
-            span.goal = *first_end.get_or_insert(read.end.at);
-            same_end &= read.end.at == span.goal;
+            goal = *first_end.get_or_insert(read.end.at);
+            same_end &= read.end.at == goal;
             (read, found)
         });
         part.spent += spent;

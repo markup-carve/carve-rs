@@ -55,6 +55,7 @@ pub(crate) mod label_comments;
 mod note_passes;
 mod note_record;
 mod passes;
+mod rest_record;
 mod scan;
 mod smart;
 mod text_memo;

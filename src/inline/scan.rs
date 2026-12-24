@@ -14,6 +14,7 @@ use crate::chars::{ByteSet, fold_label, is_flank_space, is_joining, is_word};
 use crate::{Arena, tables};
 use super::note_passes::{Notes, PassNotes};
 use super::note_record::BracketReading;
+use super::rest_record::{RestReading, RestRecord};
 use super::alt_images::{AltImages, AltRead};
 use super::closed_lines::Depth;
 use super::text_memo::TextMemo;
@@ -142,6 +143,9 @@ struct Scanner<'r, 'e, 'a> {
     /// Where the scan ends, and from where on it may end in front of that.
     end: usize,
     goal: usize,
+    /// What stands behind this read, and what an earlier one found of it.
+    recording: Option<RestReading>,
+    rest: Option<&'r RestRecord>,
 }
 
 /// Bounds the passes that narrow the notes in which a caret pair opens nothing (C2-I-089).
@@ -152,6 +156,7 @@ pub(super) struct Read<'a> {
     pub(super) out: Scanned<'a>,
     pub(super) alts: AltRead,
     pub(super) end: Mark,
+    pub(super) rest: Option<RestReading>,
 }
 
 /// Where a pass starts, and from where on it stops at the end of a part.
@@ -160,6 +165,9 @@ pub(super) struct Span<'m> {
     pub(super) goal: usize,
     /// This many bytes from the start on hold no form start: `step` would be false on each.
     pub(super) known: usize,
+    /// Whether the read keeps what it finds of the brackets, and what an earlier one found.
+    pub(super) records: bool,
+    pub(super) rest: Option<&'m RestRecord>,
 }
 
 pub(super) fn scan_pass<'a>(
@@ -181,6 +189,8 @@ pub(super) fn scan_pass<'a>(
     s.comments = comments;
     s.stacks = stacks;
     s.goal = span.goal;
+    s.recording = span.records.then(RestReading::default);
+    s.rest = span.rest;
     s.start_at(span.from);
     if span.known > 0 && span.known <= s.b.len() {
         s.text_from = Some(0);
@@ -201,13 +211,20 @@ pub(super) fn scan_pass<'a>(
         brackets,
         open_delims,
         stacks,
+        recording: rest,
         ..
     } = s;
     bufs.brackets = brackets;
     bufs.open_delims = open_delims;
     bufs.stacks = stacks;
     let out = Scanned { toks, comments };
-    (Read { out, alts, end }, pass_notes)
+    let read = Read {
+        out,
+        alts,
+        end,
+        rest,
+    };
+    (read, pass_notes)
 }
 
 /// The first bytes `Scanner::step` reads a form at.
@@ -274,6 +291,8 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             i: 0,
             end: t.len(),
             goal: usize::MAX,
+            recording: None,
+            rest: None,
         }
     }
 
@@ -424,6 +443,9 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         };
         self.push(i, i + 1, k);
         self.log_stack();
+        if let Some(recording) = &mut self.recording {
+            recording.line(i + 1);
+        }
         self.end_part();
         true
     }
@@ -701,6 +723,12 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         let in_image = self.open_images > 0;
         let keeps = self.images.keeps(at, in_image, &self.alts, self.t);
         if !keeps
+            && self.images.is_new_comment(at, &self.alts)
+            && let Some(recording) = &mut self.recording
+        {
+            recording.vary(at);
+        }
+        if !keeps
             && !self.alts.lines.is_empty()
             && self.images.is_new_comment(at, &self.alts)
             && self.hides_brackets(at)
@@ -928,11 +956,20 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             let at = v0 - usize::from(matches!(kind, BKind::Image { .. }));
             reading.open(at, self.brackets.len());
         }
+        if let Some(recording) = &mut self.recording {
+            recording.open();
+        }
         // A settled note keeps the depth entry it took when it was pushed.
         if open >= self.env.depth_cap && kind != BKind::TextNote {
             self.alts.capped.get_or_insert(v0);
             if kind == BKind::Ext && let Some(reading) = &mut self.reading {
                 reading.refuse_extension();
+            }
+            if matches!(kind, BKind::Ext | BKind::Footnote { .. })
+                && let Some(recording) = &mut self.recording
+            {
+                // The closer it lacks takes a tail here.
+                recording.vary(self.b.len());
             }
             self.flush();
             self.text_from = Some(v0);
@@ -967,6 +1004,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         // A `]` that closes no bracket leaves the text notes and their
         // bounds on the stack, as in carve-js.
         if self.brackets.len() == self.text_notes_open {
+            self.record_closer(None);
             self.alts.lines.close(None);
             return false;
         }
@@ -974,6 +1012,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         let Some(top) = self.brackets.pop() else {
             return false;
         };
+        self.record_closer(Some(top.kind));
         self.alts.lines.close(Some(self.brackets.len()));
         let i = self.i;
         if let Some(reading) = &mut self.reading {
@@ -1365,6 +1404,9 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         let has_room = open < self.env.depth_cap;
         if has_room {
             self.open_delims.push(delim);
+        }
+        if let Some(recording) = &mut self.recording {
+            recording.delimiter(self.open_delims.len(), has_room);
         }
         if let Some(reading) = &mut self.reading {
             if has_room {

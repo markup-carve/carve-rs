@@ -1,5 +1,5 @@
 //! C2-I-074: how a `%%` behind an image opener reads does not depend on the number of lines in
-//! front of it (carve#8652, carve#8681).
+//! front of it (carve#8652, carve#8681, carve#8707).
 
 const FRONT: &str = "x ![ %% ]\ny ]\n";
 const FRONT_HTML: &str = "x ![\ny ]\n";
@@ -93,4 +93,29 @@ fn an_extension_that_closes_behind_many_parts() {
         FRONT_HTML.repeat(60)
     );
     assert_eq!(render(&source), html);
+}
+
+/// Each group leaves an opener open, so only the end of the content tells that none covers a `%%`.
+#[test]
+fn an_image_behind_groups_that_each_leave_an_opener_open() {
+    let group = ("![ %% ]\nx [k][ %%\ny []\n", "![\nx [k][\ny []\n");
+    check("", group, &[1, 75, 100, 150, 300, 3000], OVER_COMMENT);
+    check("[*a [*a\n", group, &[60, 150, 300], OVER_COMMENT);
+    // The last line closes one of the brackets, but forms no image.
+    let closing = ("![ %% ]\nx [k][ %%\ny []\nz ]\n", "![\nx [k][\ny []\nz ]\n");
+    check("", closing, &[1, 60, 100], OVER_COMMENT);
+}
+
+#[test]
+fn an_open_image_takes_the_groups_that_leave_an_opener_open() {
+    let group = "![ %% ]\nx [k][ %%\ny []\n";
+    for count in [10, 150] {
+        let groups = group.repeat(count);
+        let source = format!("{}x ![\n{groups}](u)", group.repeat(20));
+        let html = render(&source);
+        assert!(
+            html.ends_with(&format!("x <img src=\"u\" alt=\"\n{groups}\"></p>")),
+            "{html}"
+        );
+    }
 }
