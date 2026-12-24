@@ -420,6 +420,7 @@ fn tree_loss_diagnostics(
                 "profile-construct-degraded" => profile.and_then(|loss| node_path(loss.site)),
                 "derived-text-budget" => derived.and_then(node_path),
                 "carrier-attribute-dropped" => carrier.and_then(|loss| loss.site).and_then(node_path),
+                "raw-format-dropped" => raw.and_then(|loss| node_path(loss.site)),
                 _ => None,
             };
             finding
@@ -1198,7 +1199,8 @@ fn loss_diagnostics(
             diagnostic.path = destination
                 .and_then(|d| d.path.clone())
                 .or_else(|| carrier.and_then(|c| c.path.clone()))
-                .or_else(|| profile.and_then(|p| p.path.clone()));
+                .or_else(|| profile.and_then(|p| p.path.clone()))
+                .or_else(|| raw.and_then(|r| r.path.clone()));
             let at = record.recorded().or_else(|| shift.and_then(|s| s.0));
             diagnostic.included_by = details.chain(file.as_deref(), at);
             finish_loss(diagnostic, opts)

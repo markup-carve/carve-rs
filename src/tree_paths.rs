@@ -474,6 +474,7 @@ pub(crate) fn locate_losses(
         .filter_map(|loss| loss.site.as_ref().map(|(addr, _)| *addr))
         .chain(losses.profiles.iter().map(|loss| loss.site))
         .chain(losses.carriers.iter().filter_map(|loss| loss.site))
+        .chain(losses.raws.iter().map(|loss| loss.site))
         .collect();
     let found = locate(
         nodes,
@@ -490,6 +491,9 @@ pub(crate) fn locate_losses(
             .map(str::to_string)
     };
     for loss in &mut losses.profiles {
+        loss.path = found.get(&loss.site).map(|located| located.path.clone());
+    }
+    for loss in &mut losses.raws {
         loss.path = found.get(&loss.site).map(|located| located.path.clone());
     }
     for loss in &mut losses.destinations {
@@ -556,6 +560,7 @@ pub(crate) fn render_paths(
         )
         .chain(records.carriers.iter().filter_map(|loss| loss.site))
         .chain(records.profiles.iter().map(|loss| loss.site))
+        .chain(records.raws.iter().map(|loss| loss.site))
         .chain(records.derived)
         .chain(records.returned.iter().map(|(target, _)| *target))
         .filter(|target| *target < TreeParts::returned_site(records.returned.len()))

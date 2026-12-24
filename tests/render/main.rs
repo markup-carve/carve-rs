@@ -23,6 +23,7 @@ mod html_text_span_7333;
 mod id_prefix_7301;
 mod image_definition_merge_5533;
 mod include_id_note_5663;
+mod raw_format_dropped_path_6233;
 mod render_loss_included_by_4862;
 mod snippet_finding_paths_7791;
 mod supplied_span_counts_7738;
