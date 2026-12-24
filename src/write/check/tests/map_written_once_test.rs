@@ -51,3 +51,12 @@ fn a_map_writes_each_nested_link_once() {
         assert_eq!(source_map_writes(&nest("[")), depth + 1, "depth {depth}");
     }
 }
+
+/// carve-rs#6227: a brace at the end of the innermost link takes its spelling from the write too.
+#[test]
+fn a_map_writes_nested_links_around_a_brace_once() {
+    for depth in [1, 8, 60] {
+        let src = format!("*{}a{{{}*\n", "[".repeat(depth), "](u)".repeat(depth));
+        assert_eq!(source_map_writes(&src), depth + 2, "depth {depth}");
+    }
+}

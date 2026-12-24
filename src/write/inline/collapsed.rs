@@ -76,6 +76,8 @@ pub struct CollapsedCandidates {
     pub by_key: HashMap<String, HashMap<String, Option<Value>>>,
     /// The candidate and key characters retained in `by_key`.
     chars: usize,
+    /// The characters and parses of the kept candidates, which no later group draws again (C2-W-133).
+    pub work: (usize, usize),
 }
 
 /// Bounds the parsed candidate cache; a larger or later candidate is still parsed normally.
@@ -104,6 +106,7 @@ fn reads_as_collapsed(w: &mut Writer<'_>, node: V<'_>, candidate: &str, key: &st
         let text = format!("[{candidate}][]\n");
         let keys = std::iter::once(key.to_string()).collect();
         let chunk = Chunk::new(text);
+        let before = (w.work_chars, w.parses);
         let parsed = children(chunk.parse_keys(w, Some(&keys)))
             .single()
             .and_then(|p| children(p).single())
@@ -112,6 +115,8 @@ fn reads_as_collapsed(w: &mut Writer<'_>, node: V<'_>, candidate: &str, key: &st
         let retained = candidate.len().saturating_add(key.len());
         if w.collapsed_candidates.chars.saturating_add(retained) <= MAX_COLLAPSED_CANDIDATE_CHARS {
             w.collapsed_candidates.chars += retained;
+            w.collapsed_candidates.work.0 += w.work_chars - before.0;
+            w.collapsed_candidates.work.1 += w.parses - before.1;
             w.collapsed_candidates
                 .by_key
                 .entry(key.to_string())
