@@ -159,26 +159,29 @@ fn tail_of(value: &str) -> &str {
     value.get(..len).unwrap_or_default()
 }
 
-/// The characters behind a sign that can change how it reads, across the hyphen run behind the first of them.
+/// The characters behind a sign that can change how it reads, across the hyphen runs and the texts they fill.
 fn tail_behind(es: &[N<'_>], from: usize) -> String {
     let value = text_at(es, from).map_or("", text);
     let mut tail = tail_of(value).to_string();
     if tail.is_empty() || tail.len() < value.len() {
         return tail;
     }
-    let mut rest = es.get(from + 1..).unwrap_or_default();
-    while let [dash, behind @ ..] = rest
-        && dash_width(*dash).is_some()
-    {
-        tail.push_str(source(*dash));
-        rest = behind;
-    }
-    if let Some(&next) = rest.first() {
-        tail.push_str(tail_of(match kind(next) {
+    for &next in es.get(from + 1..).unwrap_or_default() {
+        if dash_width(next).is_some() {
+            tail.push_str(source(next));
+            continue;
+        }
+        let value = match kind(next) {
             NodeKind::Text => text(next),
             NodeKind::SmartPunctuation => source(next),
             _ => "",
-        }));
+        };
+        let piece = tail_of(value);
+        tail.push_str(piece);
+        // C2-A-040: adjacent texts read as one, so the tail goes on while a text is all tail.
+        if kind(next) != NodeKind::Text || piece.is_empty() || piece.len() < value.len() {
+            break;
+        }
     }
     tail
 }
