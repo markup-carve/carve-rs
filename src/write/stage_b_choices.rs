@@ -64,9 +64,11 @@ impl<'t> StageB<'_, 't, '_> {
             .iter()
             .copied()
             .filter(|(node, at)| {
+                let key = (id(*node), *at);
                 self.w.authored.is_none()
-                    && text(*node).as_bytes().get(*at) == Some(&byte::LBRACE)
-                    && !before_kinds.contains(&(id(*node), *at))
+                    && (text(*node).as_bytes().get(*at) == Some(&byte::LBRACE)
+                        || bare.line_kinds.contains(&key))
+                    && !before_kinds.contains(&key)
             })
             .collect();
         brackets::drop_literal_carets(self.w, bare);
@@ -121,6 +123,7 @@ impl<'t> StageB<'_, 't, '_> {
             if !kinds.contains(&(id(*node), *at))
                 && !task_kind
                 && !bare.line_escapes.contains(&(id(*node), *at))
+                && !bare.line_kinds.contains(&(id(*node), *at))
             {
                 bare.closers.insert((id(*node), *at));
             }

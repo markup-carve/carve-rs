@@ -307,7 +307,9 @@ fn kind_escapes<'t>(w: &Writer<'t>, c: &Check<'t>) -> Vec<(N<'t>, usize)> {
         .iter()
         .filter(|(n, at)| {
             let key = (id(n), *at);
-            (!trials.contains(&key) || text(*n).as_bytes().get(*at) == Some(&byte::TICK))
+            (!trials.contains(&key)
+                || text(*n).as_bytes().get(*at) == Some(&byte::TICK)
+                || c.line_kinds.contains(&key))
                 && !c.own_escapes.contains(&key)
                 && !c.text_braces.contains(&key)
                 && (!c.closers.contains(&key) || {
@@ -339,7 +341,10 @@ pub(super) fn escape_kinds<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, group: Arr
             c.drop_escapes(id(node), at);
             continue;
         }
-        let line = c.line_escapes.contains(&(id(node), at)) || blocks.starts_line_brace(node, at);
+        let behind_row = c.line_kinds.contains(&(id(node), at));
+        let line = behind_row
+            || c.line_escapes.contains(&(id(node), at))
+            || blocks.starts_line_brace(node, at);
         let Some(key) = blocks.key(node, at, line) else {
             continue;
         };
@@ -353,7 +358,9 @@ pub(super) fn escape_kinds<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, group: Arr
             if star {
                 w.reported_stars.insert((id(n), offset));
             }
-            escape_at(w, c, n, offset);
+            if escape_at(w, c, n, offset) && behind_row {
+                c.line_kinds.insert((id(n), offset));
+            }
         }
     }
     w.bracket_kind_reported |= bracket_reported;
