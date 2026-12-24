@@ -249,19 +249,24 @@ fn is_claimed_again(w: &Writer<'_>, node: V<'_>, core: V<'_>) -> bool {
 
 /// [`is_claimed_again`] for the matcher of a bundle that gives nodes of `name`.
 fn is_bundle_claim(w: &Writer<'_>, node: V<'_>, core: V<'_>, name: &str) -> bool {
-    if w.extensions.is_empty() {
+    let Some(claim) = bundle_claim(w, core, name) else {
         return true;
-    }
-    let claims = &w.core_sources.claims;
-    let claims = claims.get_or_init(|| InlineClaims::of(&w.extensions));
-    if !claims.gives(name) {
-        return true;
-    }
-    let claim = claims.claim(core.to_value(), &w.scope());
+    };
     // Only the host can tell the claim of an extension in it that no bundle claims.
     is_claim(w, node, V::Json(&claim))
         || (holds_core_extension(&claim)
             && is_claim_by(w, node, V::Json(&claim), super::host_claims::agree))
+}
+
+/// The claim of `core` where an enabled bundle gives nodes of `name`.
+pub(super) fn bundle_claim(w: &Writer<'_>, core: V<'_>, name: &str) -> Option<Value> {
+    if w.extensions.is_empty() {
+        return None;
+    }
+    let claims = &w.core_sources.claims;
+    let claims = claims.get_or_init(|| InlineClaims::of(&w.extensions));
+    let gives = claims.gives(name);
+    gives.then(|| claims.claim(core.to_value(), &w.scope()))
 }
 
 fn is_claim(w: &Writer<'_>, node: V<'_>, claim: V<'_>) -> bool {

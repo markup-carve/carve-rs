@@ -2,7 +2,8 @@
 //! as a core node, so the comparison with the supplied node steps over it.
 
 use super::extension::same_nodes;
-use super::node::{classes, s};
+use super::node::{N, classes, for_each_slot, s};
+use super::state::Writer;
 use crate::api::standard::plain_text;
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -13,6 +14,40 @@ pub(super) fn agree(node: V<'_>, claim: V<'_>) -> bool {
     let mut names = Vec::new();
     collect_unclaimed(claim, &mut names);
     same(node, claim, &names)
+}
+
+/// C2-W-124: the first node in a slot of `node` that the claim of its source form `actual` gives otherwise, with the
+/// field that differs.
+pub(super) fn lost_in_slot<'t>(
+    w: &Writer<'_>,
+    node: N<'t>,
+    actual: V<'_>,
+) -> Option<(N<'t>, Option<String>)> {
+    if kind(node) != NodeKind::InlineExtension || kind(actual) != NodeKind::InlineExtension {
+        return None;
+    }
+    let name = s(node, "name").filter(|name| name.contains('.'))?;
+    let claim = super::extension::bundle_claim(w, actual, name)?;
+    if s(&claim, "name") != Some(name) {
+        return None;
+    }
+    let mut lost = None;
+    for_each_slot(node, false, &mut |nodes, slot, _| {
+        if lost.is_some() || !slot.starts_with("slots/") {
+            return;
+        }
+        for_each_slot(V::Json(&claim), false, &mut |read, other, _| {
+            if other == slot {
+                let differs = |(at, own): &(usize, V<'t>)| {
+                    read.get(*at).is_none_or(|read| !same_nodes(*own, read))
+                };
+                lost = nodes.iter().enumerate().find(differs);
+            }
+        });
+    });
+    let (_, lost) = lost?;
+    let field = (kind(lost) == NodeKind::Text).then(|| "value".to_string());
+    Some((lost, field))
 }
 
 /// The name of the core extension `node`, which a claim leaves for the host.
