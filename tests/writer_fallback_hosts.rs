@@ -53,13 +53,13 @@ fn keep_bare_emphasis_after_a_retained_byte_order_mark() {
 }
 
 #[test]
-fn report_an_omitted_title_only_at_its_field() {
-    check("::: \"\\ \"", ":::\n\n:::\n", &["/children/0/title"]);
+fn keep_a_title_of_one_hard_break() {
+    check("::: \"\\ \"", "::: \"\\ \"\n\n:::\n", &[]);
 }
 
 #[test]
-fn keep_an_unspellable_title_out_of_nonempty_divs() {
-    check("::: \"\\ \"\na", ":::\na\n:::\n", &["/children/0/title"]);
+fn keep_a_title_of_one_hard_break_on_nonempty_divs() {
+    check("::: \"\\ \"\na", "::: \"\\ \"\na\n:::\n", &[]);
 }
 
 #[test]
@@ -99,11 +99,11 @@ fn keep_required_container_closers_on_lazy_source_recovery() {
 }
 
 #[test]
-fn recover_body_content_even_when_the_title_is_omitted() {
+fn recover_body_content_below_a_title_with_a_hard_break() {
     check(
         "::: \"\\ \"\n\\---->\n:::",
-        ":::\n\\---->\n:::\n",
-        &["/children/0/title"],
+        "::: \"\\ \"\n\\---->\n:::\n",
+        &[],
     );
 }
 
@@ -117,11 +117,11 @@ fn a_hard_break_protects_the_preceding_carriage_return() {
 }
 
 #[test]
-fn keep_lazy_group_lines_when_only_the_title_is_lost() {
+fn keep_lazy_group_lines_below_a_title_with_a_hard_break() {
     check(
         "::: \"\\ \"\n> - [\n- ][]\n:::",
-        ":::\n> - [\n- ][]\n:::\n",
-        &["/children/0/title"],
+        "::: \"\\ \"\n> - [\n- ][]\n:::\n",
+        &[],
     );
 }
 

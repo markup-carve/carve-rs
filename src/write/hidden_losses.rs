@@ -11,7 +11,8 @@ use crate::view::{Arr, V};
 use crate::write::node::{for_each_slot, kind};
 
 /// Reports each line comment that takes the content behind it into its value, each text that such a comment takes
-/// (C2-I-024), and each text that holds a line feed, which reads back as two nodes.
+/// (C2-I-024), each text that holds a line feed, which reads back as two nodes, and each break that the written source
+/// holds as a space, as another line or not at all.
 pub(super) fn report(w: &mut Writer<'_>, root: V<'_>) {
     if w.sp.losses.is_empty() {
         return;
@@ -22,12 +23,21 @@ pub(super) fn report(w: &mut Writer<'_>, root: V<'_>) {
             .filter(|loss| loss.code == "structure-unspellable")
             .filter_map(|loss| loss.node)
             .collect();
+    let lost_titles =
+        w.sp.losses
+            .iter()
+            .filter(|loss| loss.step.as_deref() == Some("/title"))
+            .filter_map(|loss| loss.node)
+            .collect();
     let mut scan = Scan {
         lost_nodes,
+        lost_titles,
         comment: None,
         blanks: Vec::new(),
         tail: String::new(),
         behind_cr: BehindCr::No,
+        end_breaks: Vec::new(),
+        in_cell: false,
     };
     let mut pending = vec![Step::Enter(root, Line::default())];
     while let Some(step) = pending.pop() {
@@ -35,15 +45,22 @@ pub(super) fn report(w: &mut Writer<'_>, root: V<'_>) {
             Step::Enter(node, line) => {
                 scan.enter(w, node, line);
                 let from = pending.len();
-                let of_block = kind(node) == NodeKind::Line;
+                let within = match kind(node) {
+                    NodeKind::Line => Within::LineBlock,
+                    NodeKind::TableCell if w.sources.joined_cells.contains(&id(node)) => {
+                        Within::Cell
+                    }
+                    _ => line.within,
+                };
                 let line = Line {
                     bare_breaks: line.bare_breaks
-                        || of_block
+                        || within == Within::LineBlock
                         || (kind(node) == NodeKind::Div
                             && (uses_hard_break_opener(w, node) || class_breaks(w, node) != 0)),
-                    of_block: line.of_block || of_block,
+                    within,
                     inline: line.inline || super::node::is_inline_parent(node),
                 };
+                scan.lost_wrapper(w, node, line);
                 scan.push_content(node, line, &mut pending);
                 pending.get_mut(from..).unwrap_or_default().reverse();
             }
@@ -57,10 +74,20 @@ pub(super) fn report(w: &mut Writer<'_>, root: V<'_>) {
 struct Line {
     /// A hard break is written as a line feed alone.
     bare_breaks: bool,
-    /// C2-B-135: a line of a line block, where percent signs are text.
-    of_block: bool,
+    within: Within,
     /// The node stands in inline content, so what is behind it does not start the line.
     inline: bool,
+}
+
+/// What a line stands in where a break is no break.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Within {
+    #[default]
+    Flow,
+    /// C2-B-135: a line block, where percent signs are text and a soft break starts another line.
+    LineBlock,
+    /// C2-W-067: a table cell of one line, where a break is a space.
+    Cell,
 }
 
 /// Stands in a tail for a node or a character that is neither blank nor a percent sign.
@@ -89,6 +116,8 @@ enum BehindCr<'t> {
 
 struct Scan<'t> {
     lost_nodes: AddrSet<usize>,
+    /// The nodes whose title is left out, with all it holds.
+    lost_titles: AddrSet<usize>,
     comment: Option<Comment<'t>>,
     /// Blank texts in the comment, which it takes only with content behind them (C2-I-002).
     blanks: Vec<V<'t>>,
@@ -96,6 +125,10 @@ struct Scan<'t> {
     tail: String,
     /// C2-W-016: a CR takes the soft break at the end of the content into its line ending.
     behind_cr: BehindCr<'t>,
+    /// The breaks with nothing written behind them yet, which the end of the content takes.
+    end_breaks: Vec<V<'t>>,
+    /// Whether the last node entered stands in a joined cell.
+    in_cell: bool,
 }
 
 impl<'t> Scan<'t> {
@@ -111,6 +144,11 @@ impl<'t> Scan<'t> {
     /// C2-X-023: whether `node` is written as its source form, which holds none of its slots.
     fn is_source(&self, node: V<'t>) -> bool {
         kind(node) == NodeKind::InlineExtension && has(node, "source") && !self.is_lost(node)
+    }
+
+    fn is_written(&self, node: V<'t>, slot: &str) -> bool {
+        is_written_slot(node, slot)
+            && !(slot.starts_with("title") && self.lost_titles.contains(&id(node)))
     }
 
     /// The first child of `node` that holds a line comment open up to the closer of the node.
@@ -157,7 +195,7 @@ impl<'t> Scan<'t> {
         }
         let falls_back = transparent && has(node, "fallback");
         for_each_slot(node, false, &mut |nodes, path, _| {
-            if path.starts_with("fallback") != falls_back || !is_written_slot(node, path) {
+            if path.starts_with("fallback") != falls_back || !self.is_written(node, path) {
                 return;
             }
             // A comment of its own block takes nothing from the block behind it.
@@ -174,22 +212,20 @@ impl<'t> Scan<'t> {
 
     fn enter(&mut self, w: &mut Writer<'_>, node: V<'t>, line: Line) {
         let before = std::mem::take(&mut self.tail);
+        self.in_cell = line.within == Within::Cell;
         self.pass_cr(node);
+        self.pass_break(w, node, line);
         match kind(node) {
-            NodeKind::SoftBreak => self.end_line(),
-            NodeKind::HardBreak => {
-                if !line.bare_breaks {
-                    self.take_node(w, node);
-                }
-                self.end_line();
-            }
+            NodeKind::SoftBreak | NodeKind::HardBreak => self.enter_break(w, node, line),
             NodeKind::Text => {
                 self.text(w, node);
                 // The writer escapes a percent sign of a text that would open a comment with what follows it.
                 self.tail = tail(&before, &text(node).replace('%', "x"));
             }
             NodeKind::CitationGroup => self.raw(w, s(node, "raw").unwrap_or(""), &before, line),
-            NodeKind::Comment if s(node, "form") == Some("line") && !line.of_block => {
+            NodeKind::Comment
+                if s(node, "form") == Some("line") && line.within != Within::LineBlock =>
+            {
                 if self.comment.is_some() {
                     self.take_node(w, node);
                 } else {
@@ -198,6 +234,18 @@ impl<'t> Scan<'t> {
             }
             _ if self.is_transparent(node) || writes_nothing(node) => self.tail = before,
             _ => self.enter_written(w, node, line),
+        }
+    }
+
+    /// A comment takes the backslash of a hard break, and ends with the line that the break ends.
+    fn enter_break(&mut self, w: &mut Writer<'_>, node: V<'t>, line: Line) {
+        if kind(node) == NodeKind::HardBreak && !line.bare_breaks {
+            self.take_node(w, node);
+        }
+        if line.within == Within::Cell {
+            self.tail = " ".into();
+        } else {
+            self.end_line();
         }
     }
 
@@ -220,6 +268,59 @@ impl<'t> Scan<'t> {
         if self.comment.is_some() {
             self.continue_comment(w);
             lose(w, node, None);
+        }
+    }
+
+    /// Reports a break that the written line holds as a space (C2-W-067) or as a new line of a line block (C2-W-124).
+    /// A soft break at the end of the content writes nothing. A hard break there reads back in a cell too (C2-I-102).
+    fn pass_break(&mut self, w: &mut Writer<'_>, node: V<'t>, line: Line) {
+        match kind(node) {
+            NodeKind::SoftBreak if line.within != Within::Flow => lose(w, node, None),
+            NodeKind::SoftBreak => self.end_breaks.push(node),
+            NodeKind::HardBreak if line.within == Within::Cell => {
+                self.lose_cell_break(w);
+                self.end_breaks.push(node);
+            }
+            NodeKind::Text if crate::chars::is_blank_line(text(node)) => {}
+            _ if self.is_transparent(node) || writes_nothing(node) => {}
+            _ if line.within == Within::Cell => self.lose_cell_break(w),
+            _ => self.end_breaks.clear(),
+        }
+    }
+
+    /// The hard break of a cell has content behind it.
+    fn lose_cell_break(&mut self, w: &mut Writer<'_>) {
+        for node in std::mem::take(&mut self.end_breaks) {
+            lose(w, node, None);
+        }
+    }
+
+    /// A pair or a bracket over two lines of a line block, or in a cell, is gone, and so are its breaks.
+    fn lost_wrapper(&self, w: &mut Writer<'_>, node: V<'t>, line: Line) {
+        if line.within != Within::Flow
+            && line.inline
+            && self.is_lost(node)
+            && !self.is_transparent(node)
+        {
+            self.lose_breaks_below(w, node);
+        }
+    }
+
+    fn lose_breaks_below(&self, w: &mut Writer<'_>, node: V<'t>) {
+        let mut pending = vec![node];
+        while let Some(node) = pending.pop() {
+            if matches!(kind(node), NodeKind::SoftBreak | NodeKind::HardBreak) {
+                lose(w, node, None);
+            }
+            if self.is_source(node) {
+                continue;
+            }
+            let falls_back = self.is_transparent(node) && has(node, "fallback");
+            for_each_slot(node, false, &mut |nodes, path, _| {
+                if path.starts_with("fallback") == falls_back && self.is_written(node, path) {
+                    pending.extend(nodes.iter());
+                }
+            });
         }
     }
 
@@ -271,7 +372,7 @@ impl<'t> Scan<'t> {
             .map_or((before, raw), |(_, last)| ("", last));
         let openers = crate::inline::line_comment_openers(&format!("{before}{last_line}"));
         // Both percent signs of an opener inside `before` are text.
-        if !line.of_block && openers.iter().any(|at| at + 1 >= before.len()) {
+        if line.within != Within::LineBlock && openers.iter().any(|at| at + 1 >= before.len()) {
             self.comment = Some(Comment::Other);
         }
         self.tail = tail(before, raw);
@@ -280,7 +381,18 @@ impl<'t> Scan<'t> {
     /// A comment takes the closer of a span too, and what follows it. The marks of a ruby are part of its loss.
     fn close(&mut self, w: &mut Writer<'_>, node: V<'t>) {
         let k = kind(node);
-        if super::grammar::delimiter(k).is_some() || super::grammar::bracket_barrier(k) {
+        let breaks = std::mem::take(&mut self.end_breaks);
+        let closes = super::grammar::delimiter(k).is_some() || super::grammar::bracket_barrier(k);
+        for node in breaks {
+            if closes == (kind(node) == NodeKind::HardBreak) {
+                lose(w, node, None);
+            }
+        }
+        if closes {
+            // The breaks of a cell hide the pair from the read-back comparison.
+            if self.in_cell && self.comment.is_some() {
+                lose(w, node, None);
+            }
             self.continue_comment(w);
             self.behind_cr = BehindCr::No;
         } else if k == NodeKind::Ruby {
@@ -332,7 +444,7 @@ fn ends_line(node: V<'_>) -> bool {
 }
 
 /// The slots with no place in the source, and the content of an include, which its target holds.
-fn is_written_slot(node: V<'_>, path: &str) -> bool {
+pub(super) fn is_written_slot(node: V<'_>, path: &str) -> bool {
     let unwritten = path.starts_with("metadata") || path == "longDescription" || path == "short";
     !unwritten
         && match kind(node) {

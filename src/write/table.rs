@@ -3,7 +3,9 @@
 
 use super::attrs::{BlockParts, brace_block, plain_block};
 use super::grammar::fragment_key;
-use super::inline::{TICKED_CELL, line_comment_text, refs, write_cell_inlines};
+use super::inline::{
+    PIPED_CELL, TICKED_CELL, line_comment_text, refs, write_cell_inlines, written_breaks,
+};
 use super::node::{N, children, has, id, int, kind, list, s, text, width};
 use super::state::{Writer, emit, lose, lose_key};
 use super::width_data::{GCB, INCB_CONSONANT, INCB_EXTEND, INCB_LINKER, PICT, WIDE};
@@ -480,6 +482,12 @@ fn written_cell<'t>(
         .map_or(0, Vec::len);
     let skip = usize::from(wraps == parts.len() - 1 && parts.first().is_some_and(String::is_empty));
     let joined = parts.get(skip..).unwrap_or(&[]).join(" ");
+    w.sources.joined_cells.insert(id(cell));
+    for node in written_breaks(w, children(cell)) {
+        if kind(node) == NodeKind::SoftBreak {
+            lose(w, node, None);
+        }
+    }
     if let Some(edges) = &mut w.boundaries {
         edges.record_joined_cell(cell);
     }
@@ -536,15 +544,19 @@ fn row_lines(cells: &[WrittenCell], count: usize) -> Vec<Vec<String>> {
     lines
 }
 
-/// C2-B-169: a backtick of a quoted title can pair with one in a later cell, so a written line splits otherwise.
-fn splits_otherwise(cells: &[WrittenCell], count: usize) -> bool {
-    let ticked = cells
+fn has_fragment(cells: &[WrittenCell], holds: impl Fn(&str) -> bool) -> bool {
+    cells
         .iter()
-        .any(|c| c.first.contains(ch::TICK) || c.extra.iter().any(|e| e.contains(ch::TICK)));
-    ticked
+        .any(|c| holds(&c.first) || c.extra.iter().any(|e| holds(e)))
+}
+
+/// C2-B-169: a pipe of a comment separates cells, and a backtick of a quoted title can pair with one in a later cell,
+/// so a written line splits otherwise.
+fn splits_otherwise(cells: &[WrittenCell], count: usize) -> bool {
+    has_fragment(cells, |text| text.contains([ch::TICK, ch::PIPE]))
         && row_lines(cells, count).iter().any(|line| {
             let joined = ["|", &line.join("|"), "|"].concat();
-            joined.contains(ch::TICK) && separators(&joined).len() != line.len() + 1
+            separators(&joined).len() != line.len() + 1
         })
 }
 
@@ -557,8 +569,13 @@ fn written_row<'t>(
 ) -> WrittenRow {
     let mut cells = written_cells(w, row, flags, head, bare);
     let mut count = line_count(w, row, &cells);
-    if splits_otherwise(&cells, count) {
-        cells = written_cells(w, row, flags | TICKED_CELL, head, bare);
+    let piped = has_fragment(&cells, |text| !separators(text).is_empty());
+    let retries = [piped.then_some(PIPED_CELL), Some(PIPED_CELL | TICKED_CELL)];
+    for retry in retries.into_iter().flatten() {
+        if !splits_otherwise(&cells, count) {
+            break;
+        }
+        cells = written_cells(w, row, flags | retry, head, bare);
         count = line_count(w, row, &cells);
     }
     let attribute = plain_block(row);

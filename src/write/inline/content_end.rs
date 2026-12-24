@@ -1,0 +1,110 @@
+//! The content of a leaf block or a title, whose last nodes stand at a line end.
+
+use super::{
+    Arr, BARE_BREAKS, CLASS_BREAKS, N, NodeKind, V, Writer, children, empty_wrapper,
+    ends_with_fold, id, invisible_text, kind, loses_last_cr, trim_end, write_inlines,
+};
+
+/// The source of the content of a text leaf: no space or tab of text stands at its end (C2-W-022).
+pub(in crate::write) fn write_content<'t>(
+    w: &mut Writer<'t>,
+    nodes: &[N<'t>],
+    flags: u32,
+) -> String {
+    let Some(&last) = nodes.last() else {
+        return String::new();
+    };
+    let space = if kind(last) == NodeKind::NonBreakingSpace {
+        Some(last)
+    } else {
+        match nodes {
+            [head @ .., space, _] if loses_last_cr(nodes, head.len(), flags) => Some(*space),
+            _ => None,
+        }
+    };
+    if let Some(space) = space {
+        w.sources.last_space = Some(id(space));
+        let out = write_inlines(w, nodes, flags);
+        w.sources.last_space = None;
+        return out;
+    }
+    let mut out = write_inlines(w, nodes, flags);
+    // C2-W-124: in a line block a soft break starts a new line, also at the end.
+    let in_line_block = w.sources.in_line_block;
+    let kept = if in_line_block {
+        nodes
+    } else {
+        without_end_breaks(nodes)
+    };
+    drop_end_breaks(&mut out, nodes.get(kept.len()..).unwrap_or_default());
+    let Some(&last) = kept.last() else {
+        return out;
+    };
+    if kind(last) != NodeKind::HardBreak {
+        if kind(last) == NodeKind::Text || ends_with_fold(w, last) {
+            out.truncate(trim_end(&out).len());
+        } else if !in_line_block {
+            // The breaks at the end of a lost wrapper.
+            out.truncate(out.trim_end_matches('\n').len());
+        }
+        return out;
+    }
+    end_in_hard_break(out, flags)
+}
+
+/// Drops the line that each soft break of `behind` starts at the end of `out` (C2-W-020).
+fn drop_end_breaks(out: &mut String, behind: &[N<'_>]) {
+    for _ in behind.iter().filter(|n| kind(**n) == NodeKind::SoftBreak) {
+        out.truncate(out.strip_suffix('\n').unwrap_or(out).len());
+    }
+}
+
+/// The content `out`, which ends in a hard break, without the line ending behind it (C2-I-102).
+fn end_in_hard_break(out: String, flags: u32) -> String {
+    if !out.ends_with('\n') {
+        return out;
+    }
+    let b = out.as_bytes();
+    let before = b.len().checked_sub(3).and_then(|i| b.get(i)).copied();
+    let spelled =
+        out.ends_with("\\\n") && (out.len() == 2 || matches!(before, Some(b'\n' | b' ' | b'\t')));
+    let trimmed = out.get(..out.len() - 1).unwrap_or("");
+    if flags & BARE_BREAKS != 0 && !spelled {
+        format!("{trimmed}\\")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// `nodes` without the soft breaks and the empty texts at their end, which write nothing that reads back.
+fn without_end_breaks<'a, 'v>(nodes: &'a [V<'v>]) -> &'a [V<'v>] {
+    let kept = nodes
+        .iter()
+        .rposition(|n| kind(*n) != NodeKind::SoftBreak && !invisible_text(*n));
+    nodes.get(..kept.map_or(0, |at| at + 1)).unwrap_or(nodes)
+}
+
+/// Whether `nodes` write nothing but line ends, so a marker before them would stand alone and read as text.
+pub(in crate::write) fn is_blank_content(nodes: Arr<'_>) -> bool {
+    nodes.iter().all(|node| match kind(node) {
+        NodeKind::Text => invisible_text(node),
+        NodeKind::SoftBreak => true,
+        NodeKind::SmallCaps => is_blank_content(children(node)),
+        _ => empty_wrapper(node),
+    })
+}
+
+/// The source of the quoted title `nodes`. C2-I-102: a hard break that ends it is a backslash and one space, which
+/// needs no line ending.
+pub(in crate::write) fn write_title<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32) -> String {
+    let mut out = write_inlines(w, nodes, flags & !(BARE_BREAKS | CLASS_BREAKS));
+    let ends_in_break = nodes
+        .iter()
+        .rfind(|node| !invisible_text(**node))
+        .is_some_and(|last| kind(*last) == NodeKind::HardBreak);
+    if ends_in_break && out.ends_with('\n') {
+        out.pop();
+        out.push(' ');
+    }
+    out
+}

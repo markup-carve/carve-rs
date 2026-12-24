@@ -31,6 +31,8 @@ pub const AT_PAIRED_END: u32 = 256;
 /// C2-A-068: the class of the div makes each line end a hard break, so a break behind a line comment needs no backslash,
 /// which the comment would take.
 pub const CLASS_BREAKS: u32 = 512;
+/// C2-B-169: a cell of a row that a pipe in a comment splits; each such pipe is escaped.
+pub const PIPED_CELL: u32 = 1024;
 
 #[derive(Default)]
 struct BraceQuote {
@@ -688,6 +690,7 @@ fn link_node<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
 
 mod backslash;
 pub(super) mod collapsed;
+mod content_end;
 mod edges;
 pub(super) use edges::{empty_wrapper, invisible_text, placed_form, source_form, text_suffix};
 mod image;
@@ -697,11 +700,14 @@ mod place;
 use backslash::TrailingBackslash;
 pub(super) use collapsed::{CollapsedCandidates, CollapsedForms};
 use collapsed::{collapsed_alt, collapsed_content, is_label_space};
-use line_comment::{ends_with_fold, is_line_comment, open_line_comment, placed_break};
+pub(super) use content_end::{is_blank_content, write_content, write_title};
+use line_comment::{
+    cell_comment, ends_with_fold, is_line_comment, open_line_comment, placed_break,
+};
 pub(super) use line_comment::{line_comment_text, write_cell_inlines, write_enclosed};
 use line_end::{line_end_space, loses_last_cr};
 pub(super) use line_end::{report_line_ends, with_read_line_ends};
-pub(super) use place::Sources;
+pub(super) use place::{Sources, written_breaks, written_slots};
 
 /// The end of the code span, braced comment, autolink or cross-reference that opens at `at` of `text` (C2-I-005):
 /// `Some(0)` if none opens, `None` if a code span or comment has no closer.
@@ -987,7 +993,7 @@ fn mention_node(w: &mut Writer<'_>, node: V<'_>) -> String {
 }
 
 fn comment_node(w: &mut Writer<'_>, node: V<'_>, flags: u32) -> String {
-    let value = cell_value(w, node, text(node), flags);
+    let value = cell_comment(w, node, flags);
     // C2-W-005, C2-A-074: where a padded line reads as a block opener, the value stands glued to the marks.
     let glued = w.form(node) > 0 && !value.starts_with(' ') && !value.ends_with(' ');
     if s(node, "form") == Some("braced") {
@@ -1083,7 +1089,7 @@ fn own<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
             "\\\n"
         }
         .into(),
-        NodeKind::CriticComment => format!("{{#{}#}}", cell_value(w, node, text(node), flags)),
+        NodeKind::CriticComment => format!("{{#{}#}}", cell_comment(w, node, flags)),
         NodeKind::Span => format!("[{}]", write_inlines(w, &refs(children(node)), flags)),
         _ => return own_links(w, node, flags),
     })
@@ -1967,43 +1973,5 @@ fn inline_part_into<'t>(
         out.push_str(form);
     } else {
         glued_part_into(w, nodes, (at, end), flags, (last, seen), out);
-    }
-}
-
-/// The source of the content of a text leaf: no space or tab of text stands at its end (C2-W-022).
-pub fn write_content<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32) -> String {
-    let Some(&last) = nodes.last() else {
-        return String::new();
-    };
-    let space = if kind(last) == NodeKind::NonBreakingSpace {
-        Some(last)
-    } else {
-        match nodes {
-            [head @ .., space, _] if loses_last_cr(nodes, head.len(), flags) => Some(*space),
-            _ => None,
-        }
-    };
-    if let Some(space) = space {
-        w.sources.last_space = Some(id(space));
-        let out = write_inlines(w, nodes, flags);
-        w.sources.last_space = None;
-        return out;
-    }
-    let out = write_inlines(w, nodes, flags);
-    if kind(last) == NodeKind::Text || ends_with_fold(w, last) {
-        return trim_end(&out).to_string();
-    }
-    if kind(last) != NodeKind::HardBreak || !out.ends_with('\n') {
-        return out;
-    }
-    let b = out.as_bytes();
-    let before = b.len().checked_sub(3).and_then(|i| b.get(i)).copied();
-    let spelled =
-        out.ends_with("\\\n") && (out.len() == 2 || matches!(before, Some(b'\n' | b' ' | b'\t')));
-    let trimmed = out.get(..out.len() - 1).unwrap_or("");
-    if flags & BARE_BREAKS != 0 && !spelled {
-        format!("{trimmed}\\")
-    } else {
-        trimmed.to_string()
     }
 }
