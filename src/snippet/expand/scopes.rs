@@ -3,8 +3,8 @@
 
 use crate::ast::Node;
 use crate::hash::AddrMap;
+use crate::inline::KeyLayers;
 use crate::write::Definition;
-use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 /// The include that read a file, by [`Node::payload_addr`]; the top-level document has [`TOP`].
@@ -75,9 +75,13 @@ impl<'s> FileScope<'s> {
         std::iter::successors(get(self.file), move |file| file.parent.and_then(get))
     }
 
-    /// The tree of `text` as this file reads it. Merging the definitions of the
-    /// files instead would copy the outer ones for each include.
-    pub(super) fn parse(self, text: &str) -> Option<Value> {
+    /// Runs `read` with the link keys of each file and the terms, sorted, that are words of
+    /// `text`. Merging the definitions of the files would copy the outer ones for each include.
+    pub(super) fn read<R>(
+        self,
+        text: &str,
+        read: impl FnOnce(KeyLayers<'_>, &[(String, String)]) -> R,
+    ) -> R {
         let links: Vec<_> = self.files().map(|f| &f.links).filter(|l| !l.is_empty()).collect();
         // C2-B-084: a term is a run of ASCII letters and digits.
         let mut words: Vec<_> = text.split(|c: char| !c.is_ascii_alphanumeric()).collect();
@@ -89,6 +93,6 @@ impl<'s> FileScope<'s> {
             .filter_map(term)
             .map(|(term, expansion)| (term.clone(), expansion.clone()))
             .collect();
-        crate::write::parse_in_layers(text, &links, &terms)
+        read(&links, &terms)
     }
 }

@@ -73,7 +73,7 @@ fn keeps_only_source(ext: &InlineExtension) -> bool {
 fn source_content(ext: &InlineExtension, scope: FileScope<'_>) -> Option<Children> {
     let source = ext.source.as_ref()?;
     let text = format!(":{}[{}]", source.name, source.body);
-    let mut tree = scope.parse(&text)?;
+    let mut tree = scope.read(&text, |links, terms| crate::tree_value_in_context(&text, links, terms))?;
     // The places in `text` are none of the document.
     let mut pending = vec![&mut tree];
     while let Some(value) = pending.pop() {
