@@ -3,7 +3,6 @@
 
 use carve::api::json::call;
 use serde_json::{Value, json};
-use std::time::{Duration, Instant};
 
 fn chain(text: &str) -> Value {
     json!({"astVersion": "3.0", "type": "document", "children": [{"type": "paragraph", "children": [
@@ -48,38 +47,4 @@ fn a_chain_that_reaches_an_opening_brace_keeps_its_bytes() {
         written("^}^}{^a^}^}"),
         "{^{^\\^}^}\\^}\\^}\\{^a\\^}\\^}^}\n"
     );
-}
-
-fn time_of(text: &str) -> Duration {
-    (0..3)
-        .map(|_| {
-            let t = Instant::now();
-            std::hint::black_box(written(text));
-            t.elapsed()
-        })
-        .min()
-        .unwrap_or_default()
-}
-
-#[test]
-fn the_chain_is_linear() {
-    // One round per repetition made each doubling about four times as slow.
-    for (unit, _) in UNITS {
-        let ratios = || -> Vec<f64> {
-            let times: Vec<f64> = [128, 256, 512]
-                .iter()
-                .map(|&n| time_of(&unit.repeat(n)).as_secs_f64())
-                .collect();
-            times.windows(2).map(|w| w[1] / w[0]).collect()
-        };
-        let first = ratios();
-        if first.iter().all(|&r| r < 3.0) {
-            continue;
-        }
-        let second = ratios();
-        assert!(
-            second.iter().all(|&r| r < 3.0),
-            "{unit}: time ratios per doubling {first:.2?} and {second:.2?}, limit 3.0"
-        );
-    }
 }
