@@ -72,7 +72,7 @@ pub(crate) fn write_value_with(
         trimmed: trimmed.as_ref().map(|t| &t.paths),
         joined: &coalesced,
     };
-    let later_text_losses = joined_value_losses(V::Json(doc), &lines, &written_losses, settings);
+    let later_text_losses = joined_value_losses(V::Json(doc), &lines, &written_losses);
     for entry in &mut written_losses {
         if let Some(path) = &entry.path {
             entry.path = Some(coalesced.remap(path));

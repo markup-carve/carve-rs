@@ -126,6 +126,8 @@ pub(super) struct Boundaries(pub(super) AddrMap<usize, Recorded>);
 pub(super) enum Recorded {
     Inline(Boundary),
     JoinedCell,
+    /// A div written with the hard-break opener.
+    HardBreakOpener,
 }
 
 struct Fragment {
@@ -254,10 +256,18 @@ impl Boundaries {
         matches!(self.0.get(&node::id(block)), Some(Recorded::JoinedCell))
     }
 
+    pub(super) fn record_hard_break_opener(&mut self, div: V<'_>) {
+        self.0.insert(node::id(div), Recorded::HardBreakOpener);
+    }
+
+    pub(super) fn has_hard_break_opener(&self, div: V<'_>) -> bool {
+        matches!(self.0.get(&node::id(div)), Some(Recorded::HardBreakOpener))
+    }
+
     fn inline(&self, n: V<'_>) -> Option<Boundary> {
         match self.0.get(&node::id(n))? {
             Recorded::Inline(edge) => Some(*edge),
-            Recorded::JoinedCell => None,
+            Recorded::JoinedCell | Recorded::HardBreakOpener => None,
         }
     }
 
