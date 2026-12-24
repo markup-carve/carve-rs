@@ -17,7 +17,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
                     .push((addr(n), e.name.to_string()));
             }
         }
-        let wrapped = e.attrs.is_some_and(|attrs| !attrs.is_empty());
+        // C2-X-035: an empty `lang` counts.
+        let wrapped =
+            e.attrs.is_some_and(|attrs| !attrs.is_empty()) || e.lang.is_some() || e.dir.is_some();
         if wrapped {
             let el = self.el(e.attrs, e.lang, n);
             self.line(depth, &format!("<div{}>", el.write(self.filter())));
@@ -25,13 +27,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
         self.in_fallback_of(n, |r| {
             if wrapped {
                 r.container_children("</div>", Vec::new(), &*e.fallback, depth);
-            } else if let [core @ Node::CodeBlock(_)] = &*e.fallback
-                && e.source
-                    .as_ref()
-                    .is_some_and(|s| s.form == ast::ExtensionForm::Fence)
-            {
-                // The language transferred to the claim has no wrapper to carry it.
-                r.block_with_language(core, depth, e.lang);
             } else {
                 for child in e.fallback.iter() {
                     r.block(child, depth);

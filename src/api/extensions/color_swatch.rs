@@ -477,13 +477,14 @@ impl PlaceRenderer for Swatch {
         if safe_color(value).is_none() {
             let content = slot(node, "value").unwrap_or_else(|| fallback(node));
             let fallback = places.inlines(content);
-            return Ok(match extension.attrs.as_ref() {
-                None => fallback,
-                Some(_) => Element::new("span")
-                    .with_attributes(cx.attributes(shell))
-                    .with_child(fallback)
-                    .into(),
-            });
+            let attributes = RenderContext::fallback_attributes(extension);
+            if attributes.is_empty() {
+                return Ok(fallback);
+            }
+            return Ok(Element::new("span")
+                .with_attributes(attributes)
+                .with_child(fallback)
+                .into());
         }
         let node = shell;
         let contrast = node

@@ -54,7 +54,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         };
         let line = self.caption_inner_line(n);
         self.in_fallback_of(n, |r| {
-            r.code_block_with(core, depth, Some(&kept), line, None);
+            r.code_block_with(core, depth, Some(&kept), line);
         });
     }
 }

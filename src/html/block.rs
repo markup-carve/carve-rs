@@ -85,10 +85,6 @@ struct ItemRest<'s, 'r, 'a> {
 impl<'r, 'a> Renderer<'r, 'a> {
     /// Renders one block at `depth`.
     pub(super) fn block(&mut self, n: &'r Node<'a>, depth: usize) {
-        self.block_with_language(n, depth, None);
-    }
-
-    fn block_with_language(&mut self, n: &'r Node<'a>, depth: usize, language: Option<&str>) {
         // C2-H-178: an abbreviation definition is never degraded nor reported.
         if matches!(n, Node::AbbreviationDef(_)) {
             return;
@@ -124,7 +120,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
         self.level += 1;
         self.profile_depth += usize::from(super::profile::profile_container(n));
-        self.block_inner(n, depth, language);
+        self.block_inner(n, depth);
         self.profile_depth -= usize::from(super::profile::profile_container(n));
         self.level -= 1;
         self.long_descriptions(depth);
@@ -139,7 +135,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         }
     }
 
-    fn block_inner(&mut self, n: &'r Node<'a>, depth: usize, language: Option<&str>) {
+    fn block_inner(&mut self, n: &'r Node<'a>, depth: usize) {
         match n {
             Node::Paragraph(_) => {
                 self.line_with(depth, |r, out| r.paragraph_into(n, false, out));
@@ -150,7 +146,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             Node::BlockQuote(q) => self.quote(n, &*q.children, depth),
             Node::Div(_) | Node::Admonition(_) | Node::Directive(_) => self.div_like(n, depth),
             Node::LineBlock(_) => self.line_block(n, depth),
-            Node::CodeBlock(_) => self.code_block_with(n, depth, None, None, language),
+            Node::CodeBlock(_) => self.code_block_with(n, depth, None, None),
             Node::RawBlock(_) => self.raw_block(n, depth),
             _ => self.block_inner_other(n, depth),
         }
@@ -1013,7 +1009,6 @@ impl<'r, 'a> Renderer<'r, 'a> {
         depth: usize,
         inner: Option<&Attrs<'_>>,
         source_line: Option<u32>,
-        language: Option<&str>,
     ) {
         let Node::CodeBlock(c) = n else { return };
         let captioned = inner.is_some() || self.caption_inner == Some(addr(n));
@@ -1027,7 +1022,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             key_values: &keys,
         };
         let kept = inner.or_else(|| (!kept.is_empty()).then_some(&kept));
-        let mut el = self.el(c.attrs, c.lang.or(language), n);
+        let mut el = self.el(c.attrs, c.lang, n);
         if self.opts.source_lines && source_line.is_some() {
             el.source_line = source_line;
         }
@@ -1056,7 +1051,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         // C2-H-206, C2-H-207: the host's HTML, unfiltered, or the default.
         let s = match &self.opts.code_block_renderer {
             Some(host) => {
-                super::code_block_callback::render(host, c, &self.origin(), captioned, kept, language, &s)
+                super::code_block_callback::render(host, c, &self.origin(), captioned, kept, &s)
                     .unwrap_or(s)
             }
             None => s,
@@ -1134,7 +1129,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         } else if matches!(n, Node::Paragraph(_)) {
             self.line_with(depth + 1, |r, out| r.paragraph_into(n, false, out));
         } else {
-            self.block_inner(n, depth + 1, None);
+            self.block_inner(n, depth + 1);
         }
         self.caption_inner = None;
         self.caption(c, "figcaption", depth + 1);
