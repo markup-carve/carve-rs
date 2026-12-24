@@ -2,8 +2,8 @@
 
 use super::place::Place;
 use super::{
-    Arr, BARE_BREAKS, CLASS_BREAKS, IN_CELL, N, NodeKind, V, Writer, kind, lose, s, text, trim_end,
-    write_inlines,
+    Arr, BARE_BREAKS, CLASS_BREAKS, IN_CELL, N, NodeKind, TICKED_CELL, V, Writer, cell_value, ch,
+    kind, lose, s, text, trim_end, write_inlines,
 };
 use crate::write::grammar::LINE_COMMENT;
 
@@ -25,6 +25,27 @@ pub(super) fn open_line_comment(w: &mut Writer<'_>, node: V<'_>, value: &str) ->
     } else {
         format!("%% {}", written.replace('\n', " "))
     }
+}
+
+/// The value of a comment node. C2-B-169: a pipe that separates cells takes a backslash, which stays in the value.
+pub(super) fn cell_comment(w: &mut Writer<'_>, node: V<'_>, flags: u32) -> String {
+    let mut value = cell_value(w, node, text(node), flags);
+    if flags & IN_CELL == 0 || !value.contains(ch::PIPE) {
+        return value;
+    }
+    // A backtick of another cell can pair with one in this value, so no code span of its own protects a pipe.
+    let separators = if flags & TICKED_CELL == 0 {
+        crate::block::table::separators(&value)
+    } else {
+        crate::block::table::separators(&value.replace(ch::TICK, " "))
+    };
+    if !separators.is_empty() {
+        lose(w, node, Some("value"));
+    }
+    for at in separators.into_iter().rev() {
+        value.insert(at, '\\');
+    }
+    value
 }
 
 /// Whether the last line feed of a comment value has only blanks behind it.

@@ -991,7 +991,7 @@ fn mention_node(w: &mut Writer<'_>, node: V<'_>) -> String {
 }
 
 fn comment_node(w: &mut Writer<'_>, node: V<'_>, flags: u32) -> String {
-    let value = cell_value(w, node, text(node), flags);
+    let value = cell_comment(w, node, flags);
     // C2-W-005, C2-A-074: where a padded line reads as a block opener, the value stands glued to the marks.
     let glued = w.form(node) > 0 && !value.starts_with(' ') && !value.ends_with(' ');
     if s(node, "form") == Some("braced") {
@@ -1087,7 +1087,7 @@ fn own<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
             "\\\n"
         }
         .into(),
-        NodeKind::CriticComment => format!("{{#{}#}}", cell_value(w, node, text(node), flags)),
+        NodeKind::CriticComment => format!("{{#{}#}}", cell_comment(w, node, flags)),
         NodeKind::Span => format!("[{}]", write_inlines(w, &refs(children(node)), flags)),
         _ => return own_links(w, node, flags),
     })

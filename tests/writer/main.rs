@@ -42,6 +42,7 @@ mod writer_caption_losses_5380;
 mod writer_caret_lines_6585;
 mod writer_cases;
 mod writer_cell_breaks_8668;
+mod writer_cell_comment_pipes_8671;
 mod writer_cell_destination_7061;
 mod writer_cell_wrap_text_brace_5185;
 mod writer_closer_chain_8023;
