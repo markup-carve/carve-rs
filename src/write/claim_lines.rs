@@ -25,7 +25,7 @@ fn writes_plain(node: V<'_>) -> bool {
             | NodeKind::BlockQuote
             | NodeKind::DefinitionList
             | NodeKind::DefinitionDescription
-    ) && !classes(node).contains(&super::blocks::HARD_BREAKS_CLASS)
+    ) && !classes(node).contains(&super::hard_break_div::HARD_BREAKS_CLASS)
 }
 
 fn child_lists(node: V<'_>) -> Vec<Arr<'_>> {
@@ -299,7 +299,7 @@ impl ClaimLines {
 /// [`CLASS_BREAKS`](super::inline::CLASS_BREAKS) for the content of `node`: a line comment would take the backslash of
 /// the hard break behind it.
 pub(super) fn class_breaks(node: V<'_>) -> u32 {
-    if classes(node).contains(&super::blocks::HARD_BREAKS_CLASS) {
+    if classes(node).contains(&super::hard_break_div::HARD_BREAKS_CLASS) {
         super::inline::CLASS_BREAKS
     } else {
         0

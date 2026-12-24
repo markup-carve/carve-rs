@@ -2,7 +2,7 @@
 //! kind in the leaf block that holds it. Adjacent text nodes are read as one
 //! run of text, as the parser reads them.
 
-use super::blocks::uses_hard_break_opener;
+use super::hard_break_div::uses_hard_break_opener;
 use super::node::{N, children, has, id, is_break, is_inline_parent, outer_text, text};
 use super::state::Writer;
 use crate::ast::NodeKind;

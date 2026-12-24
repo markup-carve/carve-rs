@@ -177,7 +177,7 @@ fn snapshot(w: &Writer<'_>, ids: &[usize]) -> Option<Snapshot> {
         glued: members(&w.glued, ids),
         braced_anyway: members(&w.braced_anyway, ids),
         colon_runs: entries(&w.colon_runs, ids),
-        kinds_below: entries(&w.kinds_below, ids),
+        kinds_below: entries(&w.below.kinds, ids),
         below_list: entries(&w.below_list, ids),
         indented: entries(&w.indented, ids),
         read_comments: members(&w.read_comments, ids),
@@ -239,7 +239,7 @@ fn restore<'t>(w: &mut Writer<'t>, ids: &[usize], nodes: &[N<'t>], s: Snapshot) 
     put_set(&mut w.glued, ids, s.glued);
     put_set(&mut w.braced_anyway, ids, s.braced_anyway);
     put(&mut w.colon_runs, ids, s.colon_runs);
-    put(&mut w.kinds_below, ids, s.kinds_below);
+    put(&mut w.below.kinds, ids, s.kinds_below);
     put(&mut w.below_list, ids, s.below_list);
     put(&mut w.indented, ids, s.indented);
     put_set(&mut w.read_comments, ids, s.read_comments);

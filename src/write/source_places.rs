@@ -51,7 +51,7 @@ pub(super) fn write_group_at_place<'t>(
             }
         }
         // The form of a pair depends on what the extensions in it write.
-        w.kinds_below.clear();
+        w.below.kinds.clear();
         unwritten.clone().restore(w, reported, group);
         round += 1;
     }
