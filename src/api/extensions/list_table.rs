@@ -2,7 +2,7 @@
 //! written as a table.
 
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
-use crate::api::extension::places::{InPlace, PlaceRenderer, Places, fallback, slot};
+use crate::api::extension::places::{InPlace, PlaceRenderer, Places, node_fallback, slot};
 use crate::api::{Attribute, Channel, Element, Error, Extension, Output, RenderContext};
 use crate::ast::{self, Attrs, Node};
 use crate::html::NodeOrigin;
@@ -590,7 +590,7 @@ impl PlaceRenderer for ListTable {
     fn render<'n, 'a>(
         &self,
         node: &'n ast::Node<'a>,
-        _origin: &NodeOrigin<'_, '_>,
+        origin: &NodeOrigin<'_, '_>,
         places: &Places<'n, 'a>,
         cx: &RenderContext<'_>,
     ) -> Result<Output, Error> {
@@ -601,7 +601,7 @@ impl PlaceRenderer for ListTable {
             ));
         };
         Ok(Self::table(node, extension, places, cx)
-            .unwrap_or_else(|| places.blocks(fallback(node), None)))
+            .unwrap_or_else(|| node_fallback(node, origin, places, cx)))
     }
 }
 

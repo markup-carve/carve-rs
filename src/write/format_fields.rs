@@ -3,7 +3,8 @@
 use super::node::{descendants, kind, pointer, s, span};
 use crate::api::{ByteRange, Entry};
 use crate::ast::NodeKind;
-use crate::block::shapes::{abbr_def, link_def};
+use crate::block::line::Cursor;
+use crate::block::shapes::{abbr_def, link_def, list_marker};
 use crate::view::V;
 use crate::write::grammar::{self, byte, ch};
 use std::collections::HashMap;
@@ -61,6 +62,7 @@ fn field_offsets(node: V<'_>, field: &str, raw: &str) -> Option<(usize, usize)> 
     let value = match (kind(node), field) {
         (NodeKind::LinkReferenceDefinition, "href") => return destination(raw),
         (NodeKind::AbbreviationDef, "expansion") => return expansion(raw),
+        (NodeKind::ListItem, "task") => return task_box(raw),
         (
             NodeKind::Comment
             | NodeKind::Code
@@ -118,6 +120,15 @@ fn expansion(raw: &str) -> Option<(usize, usize)> {
         offset += line.len();
     }
     None
+}
+
+/// C2-B-046: the brackets of the task box behind the marker that starts `raw`.
+fn task_box(raw: &str) -> Option<(usize, usize)> {
+    let marker = list_marker(&Cursor::new(raw.split('\n').next()?, 0))?;
+    marker.task?;
+    // The content starts one space behind the box.
+    let end = marker.content.checked_sub(1)?;
+    Some((end.checked_sub("[x]".len())?, end))
 }
 
 fn body_start(text: &str) -> Option<usize> {

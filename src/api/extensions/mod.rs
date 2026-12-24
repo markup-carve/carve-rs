@@ -20,6 +20,7 @@ mod citations;
 mod claim;
 mod code_group;
 mod color_swatch;
+mod core_fallback;
 mod declarations;
 mod details;
 mod fenced;
@@ -763,11 +764,12 @@ impl Pass<'_> {
             );
             return Ok(Some(false));
         };
-        let (attrs, lang, pos) = match node {
-            Node::CodeBlock(code) => (code.attrs, code.lang, code.pos),
+        let (attrs, lang, dir, pos) = match node {
+            Node::CodeBlock(code) => (code.attrs, code.lang, code.dir, code.pos),
             Node::Div(div) => (
                 div.attrs.and_then(|a| remaining_typed(a, arena)),
                 div.lang,
+                div.dir,
                 div.pos,
             ),
             _ => return Ok(None),
@@ -792,6 +794,7 @@ impl Pass<'_> {
             source: Some(&*arena.alloc(source.in_arena(arena))),
             attrs,
             lang,
+            dir,
             pos,
             ..Default::default()
         };
@@ -1015,7 +1018,7 @@ fn finish(
     if let Some(attrs) = attrs {
         out.insert("attrs".into(), attrs);
     }
-    for key in ["pos", "lang"] {
+    for key in ["pos", "lang", "dir"] {
         if let Some(value) = map.get(key) {
             out.insert(key.into(), value.clone());
         }
@@ -1251,6 +1254,7 @@ pub(crate) fn bare_fallback(node: &Value) -> Value {
     if let Some(map) = copy.as_object_mut() {
         map.remove("attrs");
         map.remove("lang");
+        map.remove("dir");
     }
     copy
 }

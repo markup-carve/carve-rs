@@ -296,11 +296,12 @@ impl<'r, 'a> Renderer<'r, 'a> {
         (self.profile_depth, self.verse) = (profile_depth, verse);
     }
 
+    /// No block of a slot is a top-level block, so no heading of it opens a section (C2-H-026).
     fn block_place(&mut self, place: &Place<'r, 'a>, out: &mut String) {
         std::mem::swap(&mut self.out, out);
         let started = std::mem::replace(&mut self.started, false);
         let described = std::mem::take(&mut self.long_desc);
-        let body_depth = std::mem::replace(&mut self.body_depth, place.depth);
+        let body_depth = self.body_depth.replace(place.depth.unwrap_or(0));
         self.body(place.nodes);
         self.body_depth = body_depth;
         self.long_desc = described;

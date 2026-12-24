@@ -7,7 +7,7 @@ pub mod attrs;
 mod block;
 mod code_block_callback;
 mod host_node;
-pub(crate) use host_node::NodeOrigin;
+pub(crate) use host_node::{NodeOrigin, wraps_fallback};
 mod derived;
 mod destination;
 mod document;

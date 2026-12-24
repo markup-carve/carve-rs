@@ -187,6 +187,7 @@ fn node(code: &Map<String, Value>, qualified: &str) -> Map<String, Value> {
     let mut fallback = code.clone();
     fallback.remove("attrs");
     fallback.remove("lang");
+    fallback.remove("dir");
     let mut out = Map::new();
     out.insert("type".into(), "block_extension".into());
     out.insert("name".into(), qualified.into());
@@ -202,7 +203,7 @@ fn node(code: &Map<String, Value>, qualified: &str) -> Map<String, Value> {
         "source".into(),
         json!({"form": "fence", "name": syntax, "body": body}),
     );
-    for key in ["pos", "attrs", "lang"] {
+    for key in ["pos", "attrs", "lang", "dir"] {
         if let Some(v) = code.get(key) {
             out.insert(key.into(), v.clone());
         }

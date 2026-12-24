@@ -4,6 +4,7 @@
 
 use super::references::{frozen_xref, marked_data};
 use super::{CrossrefStyle, HeadingNumbersOptions, count_heading, nest};
+use crate::api::extensions::core_fallback;
 use crate::api::standard::owned_plain_text as plain_text;
 use crate::ast::owned::{self, Attrs, Node};
 use crate::ast::{DirectiveKind, XrefDisplay, XrefNamespace};
@@ -591,12 +592,17 @@ impl Placer<'_> {
         }
         fallback.extend(fallback_body);
         fallback.extend(list);
+        let mut fallback = owned::Children::from(fallback);
+        core_fallback::lower(&mut fallback);
         Node::BlockExtension(Box::new(owned::BlockExtension {
             name: "carve.tocPlacement".into(),
             version: "1".into(),
             attrs: Some(Box::new(attrs)),
             slots: Some(slots),
-            fallback: fallback.into(),
+            fallback,
+            lang: d.lang.take(),
+            dir: d.dir.take(),
+            pos: d.pos.take(),
             props: d
                 .group_label
                 .take()

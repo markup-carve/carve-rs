@@ -88,7 +88,7 @@ fn placement_head(toc: &Toc<'_, '_, '_>, cx: &RenderContext<'_>) -> (Vec<Output>
         let id = if name.is_empty() {
             String::new()
         } else {
-            cx.next_id("toc-title")
+            cx.next_group_id("toc-title", &[String::new()])
         };
         if !id.is_empty() {
             name = vec![Attribute::new("aria-labelledby", &id)];

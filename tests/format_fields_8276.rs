@@ -119,3 +119,37 @@ fn original_bytes_survive_decoding_and_trimming() {
         assert_eq!(loss.range, Some(ByteRange::new(start, end)), "{source:?}");
     }
 }
+
+/// carve#8634: a lost `task` has the range of its box, not of the list item (C2-W-138).
+#[test]
+fn a_lost_task_has_the_range_of_its_box() {
+    for (prefix, box_) in [
+        ("- ", "[ ]"),
+        ("1. ", "[x]"),
+        ("> - ", "[-]"),
+        ("é\n\n-{k=\"[ ]\"} ", "[X]"),
+        ("- - ", "[?]"),
+    ] {
+        let source = format!("{prefix}{box_} \r");
+        let result = Carve::new()
+            .format_with_diagnostics(source.as_str(), &FormatOptions::default())
+            .expect("format");
+        let start = prefix.len();
+        let losses: Vec<_> = result
+            .diagnostics
+            .iter()
+            .map(|entry| {
+                let path = entry.path.as_deref().unwrap_or_default();
+                (path.rsplit('/').next().unwrap_or_default(), entry.range)
+            })
+            .collect();
+        assert_eq!(
+            losses,
+            [
+                ("task", Some(ByteRange::new(start, start + 3))),
+                ("value", Some(ByteRange::new(start + 4, start + 5))),
+            ],
+            "{source:?}"
+        );
+    }
+}

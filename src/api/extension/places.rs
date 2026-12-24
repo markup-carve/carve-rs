@@ -1,9 +1,9 @@
 //! The node lists a standard renderer hands back where they stand in the tree,
 //! so the core writes them there and copies none.
 
-use super::{ArenaRenderer, Content, Error, Output, RenderContext};
+use super::{ArenaRenderer, Content, Element, Error, Output, RenderContext};
 use crate::ast::{self, Node, owned};
-use crate::html::NodeOrigin;
+use crate::html::{NodeOrigin, wraps_fallback};
 use std::cell::RefCell;
 
 /// One list below the rendered extension node.
@@ -174,6 +174,48 @@ pub(crate) fn slot<'n, 'a>(node: &'n Node<'a>, name: &str) -> Option<&'n [Node<'
         _ => return None,
     };
     slots.iter().find(|s| s.name == name).map(|s| &*s.nodes)
+}
+
+/// C2-X-035: the fallback that a renderer chooses for its node, as the core writes it for a node
+/// without a renderer.
+pub(crate) fn node_fallback<'n, 'a>(
+    node: &'n Node<'a>,
+    origin: &NodeOrigin<'_, '_>,
+    places: &Places<'n, 'a>,
+    cx: &RenderContext<'_>,
+) -> Output {
+    wrapped(node, fallback(node), origin, places, cx)
+}
+
+/// `content` in the element of C2-X-035, which carries the attributes of `node`.
+pub(crate) fn wrapped<'n, 'a>(
+    node: &'n Node<'a>,
+    content: &'n [Node<'a>],
+    origin: &NodeOrigin<'_, '_>,
+    places: &Places<'n, 'a>,
+    cx: &RenderContext<'_>,
+) -> Output {
+    let block = matches!(node, Node::BlockExtension(_));
+    // C2-X-082: the figure of a captioned node takes its attributes.
+    if cx.captioned() || !wraps_fallback(node) {
+        return if block {
+            places.blocks(content, None)
+        } else {
+            places.inlines(content)
+        };
+    }
+    let attributes = cx.attributes(&origin.shell(node));
+    if !block {
+        let span = Element::new("span").with_attributes(attributes);
+        return span.with_child(places.inlines(content)).into();
+    }
+    let depth = cx.block_depth();
+    Element::new("div")
+        .with_attributes(attributes)
+        .with_child(Output::text("\n"))
+        .with_child(places.blocks(content, Some(depth + 1)))
+        .with_child(Output::text(format!("\n{}", "  ".repeat(depth))))
+        .into()
 }
 
 /// The fallback of an arena extension node.
