@@ -53,6 +53,8 @@ mod siblings;
 mod signs;
 #[path = "table_cert.rs"]
 mod table_cert;
+#[path = "stage_b_walk.rs"]
+mod walk;
 use losses::report_losses;
 use siblings::{authored_backticks, repair_before_siblings};
 
