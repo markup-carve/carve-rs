@@ -35,7 +35,7 @@ pub(super) struct ClosedLines {
     /// open brackets.
     most: usize,
     fewest: usize,
-    /// Whether a note closed on the open line since its first kept `%%`: where a comment takes that
+    /// Whether a note with a kept `%%` in it closed on the open line: where a comment takes that
     /// bracket, the caret pairs on later lines read in another way.
     closes_note: bool,
 }
@@ -86,7 +86,7 @@ impl ClosedLines {
         }
     }
 
-    /// A note closed on the open line.
+    /// A note with a kept `%%` in it closed on the open line.
     pub(super) fn close_note(&mut self) {
         self.closes_note = true;
     }

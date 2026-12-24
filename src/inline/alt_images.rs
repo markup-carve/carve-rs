@@ -6,32 +6,64 @@
 use super::closed_lines::ClosedLines;
 use crate::hash::AddrSet;
 use std::cell::OnceCell;
-use std::collections::HashSet;
 use std::ops::Range;
 
-/// A content may read this many bytes again, or `EXACT_READS` times its length, so the cost stays
-/// linear in a document of many contents.
-const FREE_BYTES: usize = 1 << 14;
+/// A part of a content may be read this often, or as often as `FREE_BYTES` allow, one leftmost `%%`
+/// at a time, so the cost stays linear in a document of many contents.
 const EXACT_READS: usize = 8;
-/// The reads behind the exact ones: these settle as much as an exact one, without the openers that
-/// form no image.
-const NARROW_READS: usize = 8;
+const FREE_BYTES: usize = 1 << 14;
 /// Then each read settles all it shows. After these no `%%` that is left stays text but those in
 /// front of the first one not settled.
 const HASTY_READS: usize = 8;
-/// Those of them that are left in a long content where the notes do not settle, so that no read is
+/// Those of them that are left in a long part where the notes do not settle, so that no read is
 /// exact and each takes all passes.
 const UNSETTLED_READS: usize = 2;
+
+/// The reads of one part so far.
+#[derive(Default)]
+struct Budget {
+    reads: usize,
+    spent: usize,
+    /// Those of the reads that settled all they showed.
+    hasty: usize,
+}
+
+impl Budget {
+    /// Whether a part may not be read once more within its bound.
+    fn is_last(&self, charge: usize) -> bool {
+        self.reads + 1 >= EXACT_READS && self.spent + 2 * charge > FREE_BYTES
+    }
+
+    /// Counts a read; returns whether it is exact.
+    fn take(&mut self, charge: usize, notes_settled: bool) -> bool {
+        if !notes_settled && EXACT_READS * charge > FREE_BYTES {
+            self.hasty = self.hasty.max(HASTY_READS - UNSETTLED_READS);
+        }
+        let exact = self.hasty == 0 && !self.is_last(charge);
+        self.reads += 1;
+        self.spent += charge;
+        self.hasty += usize::from(!exact);
+        exact
+    }
+}
+
+/// What a read of `text` counts. The space behind a `%%` is not counted: the writer adds one
+/// (C2-A-074), and what it wrote gets as many reads as the source had.
+fn charge(text: &str) -> usize {
+    text.len() - text.matches("%% ").count()
+}
 
 /// What one pass read of the images.
 #[derive(Default)]
 pub(super) struct AltRead {
-    /// The `![` that opened a bracket.
-    pub(super) openers: Vec<Opener>,
-    /// The start of the alt text of each `![` that a bracket closed, and the place of that bracket.
-    pub(super) closed: Vec<(usize, usize)>,
     /// Each `%%` kept as text, in source order; empty once `AltImages` took it over.
-    pub(super) kept: Vec<Kept>,
+    kept: Vec<Kept>,
+    /// The last `%%` kept so far, also in a part in front.
+    pub(super) last_kept: Option<usize>,
+    /// The first `%%` kept that no image covers so far.
+    pub(super) loose: Option<usize>,
+    /// Whether the pass met a `%%` at all.
+    pub(super) met_percent: bool,
     /// Each `%%` that cut a label, which is a comment behind it too.
     pub(super) cut: AddrSet<usize>,
     /// The first caret pair in an open note. The notes may turn it into a bracket (C2-I-089), and
@@ -40,7 +72,7 @@ pub(super) struct AltRead {
     /// Whether an opener with a kept `%%` behind it closes now: its image rests on its label.
     pub(super) closing: bool,
     /// The alt texts of the images that formed, in the order of their ends.
-    pub(super) formed: Vec<Range<usize>>,
+    formed: Vec<Range<usize>>,
     pub(super) lines: ClosedLines,
     /// The most entries that were open where an opener was read.
     pub(super) peak: usize,
@@ -48,34 +80,41 @@ pub(super) struct AltRead {
     pub(super) capped: Option<usize>,
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct Opener {
-    /// The start of the alt text.
-    pub(super) start: usize,
-    /// How many constructs were open in front of it.
-    pub(super) depth: usize,
-    /// How many caret pairs the read opened in front of it.
-    pub(super) carets: usize,
+impl AltRead {
+    pub(super) fn keep(&mut self, at: usize, in_label: bool) {
+        self.kept.push(Kept { at, in_label });
+        self.last_kept = Some(at);
+        self.loose.get_or_insert(at);
+    }
+
+    /// Whether a `%%` was kept behind `start`.
+    pub(super) fn kept_behind(&self, start: usize) -> bool {
+        self.last_kept.is_some_and(|at| at > start)
+    }
+
+    /// An image formed with this alt text.
+    pub(super) fn form(&mut self, alt: Range<usize>) {
+        if self.loose.is_some_and(|loose| loose >= alt.start) {
+            // One in the label behind the alt text is not covered.
+            self.loose = self.last_kept.filter(|&at| at > alt.end);
+        }
+        self.formed.push(alt);
+    }
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Kept {
-    pub(super) at: usize,
-    pub(super) in_label: bool,
+struct Kept {
+    at: usize,
+    in_label: bool,
 }
 
 #[derive(Default)]
 pub(super) struct AltImages {
     /// The `%%` that the reads so far settled as comments.
     comments: AddrSet<usize>,
-    /// The `%%` that are text while all others are comments: past the last read, and in the read
-    /// that shows the openers for `refuse`.
+    /// Past the last read: the `%%` that are text while all others are comments.
     texts: Option<AddrSet<usize>>,
-    /// Whether the last read was to show the openers, which text behind a `%%` hides.
-    reveals: bool,
-    /// The openers that form no image, known behind the exact reads.
-    refused: HashSet<usize>,
-    reads: usize,
+    budget: Budget,
     /// What the passes of this read kept, as each settles the notes for the next.
     kept: Vec<Kept>,
     /// The first caret pair in an open note that a pass of this read met.
@@ -92,30 +131,6 @@ impl AltImages {
     /// Whether a pass meets the `%%` at `at` as a comment for the first time.
     pub(super) fn is_new_comment(&self, at: usize, read: &AltRead) -> bool {
         !self.is_comment(at) && !read.cut.contains(&at)
-    }
-
-    /// Whether an image may form from the opener with the alt text at `start`.
-    pub(super) fn may_form(&self, start: usize) -> bool {
-        !self.refused.contains(&start)
-    }
-
-    pub(super) fn reveals(&self) -> bool {
-        self.reveals
-    }
-
-    /// The images of a first read with the comments settled so far.
-    pub(super) fn settled(&self) -> Self {
-        Self {
-            comments: self.comments.clone(),
-            ..Self::default()
-        }
-    }
-
-    /// Goes on without the openers that form no image.
-    pub(super) fn refuse(&mut self, unformed: HashSet<usize>) {
-        self.refused = unformed;
-        self.reveals = false;
-        self.texts = None;
     }
 
     /// Whether the `%%` at `at` is text for now, inside an open image or not. Where none is open,
@@ -150,18 +165,44 @@ impl AltImages {
         self.kept.append(&mut read.kept);
     }
 
-    /// Skips most reads of a content whose notes do not settle, unless `FREE_BYTES` covers them.
-    pub(super) fn shorten(&mut self, text: &str) {
-        let exact = exact_reads(text);
-        if exact == EXACT_READS {
-            let last = exact + NARROW_READS + HASTY_READS;
-            self.reads = self.reads.max(last - UNSETTLED_READS);
-        }
+    /// Whether some pass of the read kept a `%%`, so that `settle` has to look at it.
+    pub(super) fn is_unsettled(&self) -> bool {
+        !self.kept.is_empty()
     }
 
-    /// Settles the leftmost `%%` that stands in no image of `read`, the last pass, and those behind
-    /// it that do not depend on it. Returns whether `text` is to be read again.
-    pub(super) fn settle(&mut self, read: &AltRead, text: &str, depth_cap: usize) -> bool {
+    /// Whether a read of `text` is the last one within the bound.
+    pub(super) fn is_last_read(&self, text: &str) -> bool {
+        self.budget.is_last(charge(text))
+    }
+
+    /// Goes on with a part that has a bound of its own.
+    pub(super) fn start_part(&mut self) {
+        self.budget = Budget::default();
+        self.texts = None;
+    }
+
+    /// The part `part` is settled; `read` is its last pass. A `%%` behind it that cut a label in
+    /// it is a comment there too.
+    pub(super) fn end_part(&mut self, part: &Range<usize>, read: &AltRead, text: &str) {
+        let behind = read.cut.iter().copied().filter(|&at| at >= part.end);
+        self.comments.extend(behind);
+        if let Some(texts) = self.texts.take() {
+            let percents = text.get(part.clone()).unwrap_or_default().match_indices("%%");
+            let percents = percents.map(|(at, _)| part.start + at);
+            self.comments.extend(percents.filter(|at| !texts.contains(at)));
+        }
+        self.start_part();
+    }
+
+    /// Settles the leftmost `%%` that stands in no image of `read`, the last pass over `part`, and
+    /// those behind it that do not depend on it. Returns whether the part is to be read again.
+    pub(super) fn settle(
+        &mut self,
+        read: &AltRead,
+        notes_settled: bool,
+        part: &Range<usize>,
+        (text, depth_cap): (&str, usize),
+    ) -> bool {
         if self.kept.is_empty() {
             return false;
         }
@@ -174,16 +215,13 @@ impl AltImages {
             texts.clear();
             return !settled;
         }
-        self.reads += 1;
-        let exact = exact_reads(text);
-        let narrow = exact + NARROW_READS;
-        if self.reads <= narrow {
+        let charge = charge(text.get(part.clone()).unwrap_or_default());
+        if self.budget.take(charge, notes_settled) {
             self.settle_run(&misread, read, text, depth_cap);
         } else {
             self.settle_all(&misread, read);
         }
-        self.reveals = self.reads == exact;
-        if self.reveals || self.reads > narrow + HASTY_READS {
+        if self.budget.hasty > HASTY_READS {
             let kept = self.kept.iter().map(|kept| kept.at);
             self.texts = Some(kept.filter(|&at| at < first.at).collect());
         }
@@ -245,14 +283,16 @@ impl AltImages {
         }
     }
 
-    /// Makes each `%%` of `misread` a comment, but those behind a capped opener, which a comment may
-    /// let in.
+    /// Makes each `%%` of `misread` a comment, but those that a comment in front of them may bring
+    /// into an image: behind a capped opener, or in a label that such a comment takes the opener of.
     fn settle_all(&mut self, misread: &[Kept], read: &AltRead) {
         let capped = read.capped.unwrap_or(usize::MAX);
         let before = misread.partition_point(|kept| kept.at < capped);
         let count = if before > 0 { before } else { misread.len() };
-        let settled = misread.iter().take(count);
-        self.comments.extend(settled.map(|kept| kept.at));
+        let settled = || misread.iter().take(count);
+        let all_in_labels = settled().all(|kept| kept.in_label);
+        let free = settled().enumerate().filter(|(n, kept)| *n == 0 || all_in_labels || !kept.in_label);
+        self.comments.extend(free.map(|(_, kept)| kept.at));
     }
 
     /// Each `%%` that some pass of the read kept and that stands in no image of `read`, the last
@@ -274,11 +314,4 @@ impl AltImages {
         misread.dedup_by_key(|kept| kept.at);
         misread
     }
-}
-
-/// How often a content may be read exactly. The space behind a `%%` is not counted: the writer adds
-/// one (C2-A-074), and what it wrote gets as many reads as the source had.
-fn exact_reads(text: &str) -> usize {
-    let length = text.len() - text.matches("%% ").count();
-    EXACT_READS.max(FREE_BYTES / length.max(1))
 }

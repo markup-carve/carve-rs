@@ -56,6 +56,7 @@ mod note_passes;
 mod passes;
 mod scan;
 mod smart;
+mod text_memo;
 mod token;
 
 /// The bracket behind an inline extension name whose colon is at `i` (C2-I-094).

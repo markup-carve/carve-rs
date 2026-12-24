@@ -3,14 +3,26 @@ use super::Env;
 use super::alt_images::AltImages;
 use super::content::Content;
 use super::note_passes::{Notes, PassNotes};
-use super::scan::probe::unformed;
-use super::scan::{Bufs, MAX_PASSES, Read, Scanned, scan_pass};
+use super::scan::{Bufs, MAX_PASSES, Mark, Read, Scanned, Span, scan_pass};
 use super::token::Tok;
+use super::ContentKind;
 use crate::Arena;
 
 /// The passes of one content that build nodes in the arena of the document. Each later one is a
 /// draft in an arena of its own, so discarded reads do not pile up in the document.
 const BUILT_PASSES: usize = 3;
+
+/// The passes may read each byte of a part this often. What a part takes beyond that, where an
+/// opener looks far ahead for its closer and then ends near, comes out of an allowance of the
+/// content: this many bytes, and this many times its length. Then the rest is one part.
+const READS_OF_PART: usize = 64;
+const FREE_AHEAD: usize = 1 << 14;
+const READS_AHEAD: usize = 8;
+
+/// The reads of the parts share an arena until it holds this many bytes, or this many times the
+/// content.
+const DRAFT_BYTES: usize = 1 << 16;
+const DRAFT_PER_BYTE: usize = 4;
 
 /// Runs the scan over one content. A `%%` inside an open image is alt source
 /// only when that image forms, so a scan that met one runs again (C2-I-024,
@@ -25,6 +37,7 @@ pub fn scan<'a>(
     bufs: &mut Bufs,
     known: usize,
 ) -> Scanned<'a> {
+    bufs.memo.start(&c.text);
     let mut passes = Passes {
         c,
         env,
@@ -35,9 +48,18 @@ pub fn scan<'a>(
         draft: None,
         unsettled: false,
     };
-    let mut read = passes.settle_notes(toks);
-    while passes.reads_again(&read) {
-        read = passes.settle_notes(read.out.toks);
+    let start = Mark::default();
+    let mut in_parts = env.kind == ContentKind::Cell;
+    let mut read = passes.settle_notes(toks, &start);
+    while passes.images.is_unsettled() {
+        if !in_parts && passes.images.is_last_read(&c.text) {
+            in_parts = true;
+            passes.read_parts();
+        } else if !passes.reads_again(&read, 0) {
+            break;
+        }
+        // Behind the parts this builds the tokens with every comment in place.
+        read = passes.settle_notes(read.out.toks, &start);
     }
     passes.finish(read.out)
 }
@@ -56,69 +78,176 @@ struct Passes<'r, 'e, 'a> {
 }
 
 impl<'a> Passes<'_, '_, 'a> {
-    /// Whether the images `read` shows ask for another read.
-    fn reads_again(&mut self, read: &Read<'a>) -> bool {
-        if !self.images.reveals() {
-            let (text, depth_cap) = (&self.c.text, self.env.depth_cap);
-            if self.unsettled {
-                self.images.shorten(text);
-            }
-            return self.images.settle(&read.alts, text, depth_cap);
-        }
-        let images = self.images.settled();
-        let unformed = unformed(self.c, self.env, self.bufs, &images, &read.alts.openers);
-        self.images.refuse(unformed);
-        true
+    /// Whether the images `read` shows from `from` on ask for another read.
+    fn reads_again(&mut self, read: &Read<'_>, from: usize) -> bool {
+        let part = from..read.end.at;
+        let content = (self.c.text.as_str(), self.env.depth_cap);
+        self.images.settle(&read.alts, !self.unsettled, &part, content)
     }
 
-    /// Settles the notes from the start for one set of images: runs passes until the notes stay.
-    fn settle_notes(&mut self, toks: Vec<Tok<'a>>) -> Read<'a> {
+    /// Settles the notes from the start for one set of images.
+    fn settle_notes(&mut self, toks: Vec<Tok<'a>>, start: &Mark) -> Read<'a> {
+        self.narrow_notes(toks, |passes, toks, notes| passes.pass(toks, start, notes))
+    }
+
+    /// Runs passes from no known note on until the notes stay.
+    fn narrow_notes<'d>(
+        &mut self,
+        toks: Vec<Tok<'d>>,
+        mut pass: impl FnMut(&mut Self, Vec<Tok<'d>>, &Notes) -> (Read<'d>, PassNotes),
+    ) -> Read<'d> {
         self.images.start_read();
         let mut notes = Notes::default();
-        let (mut read, mut pass) = self.pass(toks, &notes);
+        let (mut read, mut found) = pass(self, toks, &notes);
         self.images.end_pass(&mut read.alts);
         self.unsettled = true;
         for _ in 0..MAX_PASSES {
-            if !notes.narrow(pass, &self.c.text) {
+            if !notes.narrow(found, &self.c.text) {
                 self.unsettled = false;
                 break;
             }
             self.bufs.comments = std::mem::take(&mut read.out.comments);
-            (read, pass) = self.pass(read.out.toks, &notes);
+            (read, found) = pass(self, read.out.toks, &notes);
             self.images.end_pass(&mut read.alts);
         }
         read
     }
 
-    fn pass(&mut self, toks: Vec<Tok<'a>>, notes: &Notes) -> (Read<'a>, PassNotes) {
+    fn pass(&mut self, toks: Vec<Tok<'a>>, start: &Mark, notes: &Notes) -> (Read<'a>, PassNotes) {
         if self.built == BUILT_PASSES {
             self.draft = Some(notes.clone());
-            return self.draft_pass(toks, notes);
+            return self.draft_pass(toks, start, notes);
         }
         self.built += 1;
-        scan_pass(self.c, self.env, toks, self.bufs, self.known, &self.images, notes)
+        scan_pass(self.c, self.env, toks, self.bufs, &self.whole(start), &self.images, notes)
+    }
+
+    const fn whole<'m>(&self, start: &'m Mark) -> Span<'m> {
+        Span {
+            from: start,
+            goal: usize::MAX,
+            known: self.known,
+        }
     }
 
     /// A pass whose tokens are dropped; it hands `toks` back.
-    fn draft_pass(&mut self, toks: Vec<Tok<'a>>, notes: &Notes) -> (Read<'a>, PassNotes) {
+    fn draft_pass(&mut self, toks: Vec<Tok<'a>>, start: &Mark, notes: &Notes) -> (Read<'a>, PassNotes) {
         let arena = Arena::new();
         let c = self.c.in_arena(&arena);
-        let (read, pass) =
-            scan_pass(&c, self.env, Vec::new(), self.bufs, self.known, &self.images, notes);
+        let span = self.whole(start);
+        let (read, pass) = scan_pass(&c, self.env, Vec::new(), self.bufs, &span, &self.images, notes);
         let comments = read.out.comments;
         let out = Scanned { toks, comments };
-        let alts = read.alts;
-        (Read { out, alts }, pass)
+        let (alts, end) = (read.alts, read.end);
+        (Read { out, alts, end }, pass)
+    }
+
+    /// Settles the content part by part (C2-I-074), so that the bound on the reads of one part
+    /// does not depend on what stands in front of it. What is settled by then stays.
+    fn read_parts(&mut self) {
+        let length = self.c.text.len();
+        let full = DRAFT_BYTES.max(DRAFT_PER_BYTE * length);
+        let mut part = Part::new(length);
+        self.images.start_part();
+        while part.from.at < length {
+            let arena = Arena::new();
+            let c = self.c.in_arena(&arena);
+            let full = full + arena.allocated_bytes();
+            let mut toks = Vec::new();
+            while part.from.at < length && arena.allocated_bytes() <= full {
+                toks = self.read_part(&c, toks, &mut part);
+            }
+        }
+        self.images.start_part();
+    }
+
+    /// Reads the part once, and goes on to the next one when nothing in it is left to settle.
+    fn read_part<'d>(&mut self, c: &Content<'_, 'd>, toks: Vec<Tok<'d>>, part: &mut Part) -> Vec<Tok<'d>>
+    where
+        'a: 'd,
+    {
+        let goal = if part.ahead == 0 { usize::MAX } else { part.from.goal() };
+        let (mut read, same_end) = self.scan_part(c, toks, part, goal);
+        if !same_end {
+            // Most often a note is left open: the part takes the rest of the content.
+            (read, _) = self.scan_part(c, read.out.toks, part, usize::MAX);
+        }
+        self.bufs.comments = std::mem::take(&mut read.out.comments);
+        if !self.reads_again(&read, part.from.at) {
+            let range = part.from.at..read.end.at;
+            self.images.end_part(&range, &read.alts, &self.c.text);
+            part.end(read.end);
+        }
+        read.out.toks
+    }
+
+    /// One read of a part; tells whether each pass ended where the first one did.
+    fn scan_part<'d>(
+        &mut self,
+        c: &Content<'_, 'd>,
+        toks: Vec<Tok<'d>>,
+        part: &mut Part,
+        goal: usize,
+    ) -> (Read<'d>, bool)
+    where
+        'a: 'd,
+    {
+        let mut span = Span {
+            from: &part.from,
+            goal,
+            known: 0,
+        };
+        let mut first_end = None;
+        let mut same_end = true;
+        let mut spent = 0;
+        let read = self.narrow_notes(toks, |passes, toks, notes| {
+            let (read, found) = scan_pass(c, passes.env, toks, passes.bufs, &span, &passes.images, notes);
+            spent += read.end.at - span.from.at;
+            // The later passes read the part that the first one found.
+            span.goal = *first_end.get_or_insert(read.end.at);
+            same_end &= read.end.at == span.goal;
+            (read, found)
+        });
+        part.spent += spent;
+        (read, same_end)
     }
 
     /// Reads a content that ended on a draft once more, for its nodes.
     fn finish(self, out: Scanned<'a>) -> Scanned<'a> {
-        let Some(notes) = self.draft else {
+        let Some(notes) = &self.draft else {
             return out;
         };
         self.bufs.comments = out.comments;
-        scan_pass(self.c, self.env, out.toks, self.bufs, self.known, &self.images, &notes)
+        let start = Mark::default();
+        let span = self.whole(&start);
+        scan_pass(self.c, self.env, out.toks, self.bufs, &span, &self.images, notes)
             .0
             .out
+    }
+}
+
+/// The part that is read, and what its reads may still take.
+struct Part {
+    from: Mark,
+    /// The bytes its passes read so far.
+    spent: usize,
+    ahead: usize,
+}
+
+impl Part {
+    fn new(length: usize) -> Self {
+        Self {
+            from: Mark::default(),
+            spent: 0,
+            ahead: FREE_AHEAD + READS_AHEAD * length,
+        }
+    }
+
+    /// Goes on behind the part, which ended at `end`.
+    fn end(&mut self, end: Mark) {
+        let covered = READS_OF_PART * (end.at - self.from.at);
+        self.ahead = self.ahead.saturating_sub(self.spent.saturating_sub(covered));
+        self.spent = 0;
+        self.from = end;
     }
 }
