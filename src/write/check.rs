@@ -584,7 +584,8 @@ fn is_compared(c: &Check<'_>, node: V<'_>, fields: Option<&Fields>, name: &str) 
     if matches!(name, "children" | "caption" | "id") {
         return false;
     }
-    if name == "data" && !super::node::holds_foreign_data(node, c.identity_v1.is_some()) {
+    if name == "data" && !super::unhosted_fields::holds_foreign_data(node, c.identity_v1.is_some())
+    {
         return false;
     }
     if name == "title" {

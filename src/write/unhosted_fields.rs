@@ -5,7 +5,7 @@
 use super::blocks::claimed_fence;
 use super::located::{in_document_order, loss_entry};
 use super::node::{
-    caption, declares_identity, for_each_slot, holds_foreign_data, id, kind, list, s, span, ty,
+    caption, declares_identity, for_each_slot, id, is_standard_data, kind, list, s, span, ty,
 };
 use super::typed::for_each_owned_node_mut;
 use crate::api::{ByteRange, Entry};
@@ -286,4 +286,13 @@ fn walk_caption<'t>(code: V<'t>, path: &mut String, visit: &mut Visit<'_, 't>) {
         walk((found, Some(code)), path, visit);
     }
     path.truncate(len);
+}
+
+/// Whether `node` holds `data` that the writer does not ignore.
+pub(super) fn holds_foreign_data(node: V<'_>, identity_v1: bool) -> bool {
+    let mut foreign = false;
+    if let Some(data) = node.get("data") {
+        data.each(&mut |name, _| foreign |= !is_standard_data(name, identity_v1));
+    }
+    foreign
 }

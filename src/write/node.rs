@@ -470,15 +470,6 @@ pub(super) fn is_standard_data(name: &str, identity_v1: bool) -> bool {
     STANDARD_DATA.contains(&name) || (identity_v1 && name == IDENTITY)
 }
 
-/// Whether `node` holds `data` that the writer does not ignore.
-pub(super) fn holds_foreign_data(node: V<'_>, identity_v1: bool) -> bool {
-    let mut foreign = false;
-    if let Some(data) = node.get("data") {
-        data.each(&mut |name, _| foreign |= !is_standard_data(name, identity_v1));
-    }
-    foreign
-}
-
 /// Whether the document `doc` declares version 1 of `carve.identity`.
 pub(super) fn declares_identity(doc: V<'_>) -> bool {
     let entries = doc.get("extensions").and_then(V::as_array);
