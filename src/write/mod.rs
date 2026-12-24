@@ -340,6 +340,10 @@ mod coalesced_path_tests;
 mod comment_kind_test;
 
 #[cfg(test)]
+#[path = "tests/repair_work_growth_test.rs"]
+mod repair_work_growth_test;
+
+#[cfg(test)]
 #[path = "tests/authored_fallback_test.rs"]
 mod authored_fallback_test;
 
