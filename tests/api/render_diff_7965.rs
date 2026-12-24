@@ -222,3 +222,73 @@ fn a_heading_below_level_six_keeps_its_soft_break_lines_in_place() {
         );
     }
 }
+
+/// carve#8656 point 2, C2-H-005: a first line that writes nothing does not
+/// indent the line break behind it.
+#[test]
+fn a_heading_below_level_six_with_an_empty_first_line_keeps_its_break_in_place() {
+    let mut opts = RenderOptions::default();
+    opts.heading_shift = 1;
+    let html = diff("p\n", "====== `x`{=tex}\n       *New*\n", &opts);
+    assert_eq!(
+        html,
+        "<del class=\"carve-diff\">\n  <p>p</p>\n</del>\n<section id=\"New\">\n  <ins class=\"carve-diff\">\n    <div role=\"heading\" aria-level=\"7\">\n<strong>New</strong></div>\n  </ins>\n</section>"
+    );
+}
+
+/// carve#8656 point 2: several empty lines, raw divs in the heading, and an
+/// authored heading container whose content starts with raw HTML.
+#[test]
+fn a_heading_with_empty_lines_and_raw_divs_keeps_its_text_lines_in_place() {
+    let mut opts = RenderOptions::default();
+    opts.heading_shift = 1;
+    opts.raw_html = true;
+    let inserted = |source: &str| diff("p\n", source, &opts);
+    for (source, part) in [
+        (
+            "====== `x`{=tex}\n       `y`{=tex}\n       *a*\n",
+            "aria-level=\"7\">\n\n<strong>a</strong></div>\n  </ins>",
+        ),
+        (
+            "====== `x`{=tex}\n       `<div>`{=html}\n",
+            "aria-level=\"7\">\n<div></div>\n  </ins>",
+        ),
+        (
+            "====== a `</div>`{=html} c\n       *b*\n",
+            "\n<strong>b</strong></div>\n  </ins>",
+        ),
+        (
+            "====== a `<div>y</div>`{=html}\n       *b*\n",
+            "</div>\n<strong>b</strong></div>\n  </ins>",
+        ),
+        (
+            "{role=heading aria-level=7}\n:::\n``` =html\nabc\n```\n\n*b*\n:::\n",
+            "\nabc\n    <p><strong>b</strong></p>\n  </div>\n</ins>",
+        ),
+    ] {
+        let html = inserted(source);
+        assert!(html.contains(part), "{source:?}\n{html}");
+    }
+}
+
+/// A text line that leads with an em space is not block layout, behind a
+/// balanced raw div or behind an empty first line.
+#[test]
+fn an_em_space_text_line_stays_in_its_heading() {
+    let mut opts = RenderOptions::default();
+    opts.heading_shift = 1;
+    opts.raw_html = true;
+    for (source, part) in [
+        (
+            "====== a `<div>y</div>`{=html}\n       \u{2003}*b*\n",
+            "</div>\n\u{2003}<strong>b</strong></div>\n  </ins>",
+        ),
+        (
+            "====== `x`{=tex}\n       \u{2003}*b*\n",
+            "aria-level=\"7\">\n\u{2003}<strong>b</strong></div>\n  </ins>",
+        ),
+    ] {
+        let html = diff("p\n", source, &opts);
+        assert!(html.contains(part), "{source:?}\n{html}");
+    }
+}

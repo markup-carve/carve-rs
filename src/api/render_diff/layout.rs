@@ -3,6 +3,7 @@
 //! Only block lines move. Inline text lines, `<pre>` content included, stay at
 //! column 0 as render writes them, so a diff never changes the code it shows.
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 /// Elements whose content lines are all block lines.
@@ -36,19 +37,42 @@ static TAG: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"<(/?)([A-Za-z][\w-]*)\b[^>]*?(/?)>").expect("fixed tag regex")
 });
 
-/// An element open at the start of a line.
-struct Open {
-    name: String,
-    /// A heading below level six (C2-H-021): a `div` whose lines are inline text.
-    heading: bool,
+/// Whether `tag` is the `div` of a heading below level six (C2-H-021).
+fn is_low_heading(tag: &str) -> bool {
+    const LEVEL: &str = " role=\"heading\" aria-level=\"";
+    tag.find(LEVEL)
+        .and_then(|at| tag.get(at + LEVEL.len()..))
+        .and_then(|rest| rest.split_once('"'))
+        .and_then(|(level, _)| level.parse::<u32>().ok())
+        .is_some_and(|level| level >= 7)
+}
+
+/// For each line that a `div` tag ends, the line that holds its balanced closing tag.
+fn closing_lines(lines: &[&str]) -> HashMap<Option<usize>, usize> {
+    let mut open: Vec<Option<usize>> = Vec::new();
+    let mut closing = HashMap::new();
+    for (at, line) in lines.iter().enumerate() {
+        for caps in TAG.captures_iter(line) {
+            let (Some(tag), Some(slash), Some(name)) = (caps.get(0), caps.get(1), caps.get(2))
+            else {
+                continue;
+            };
+            if !name.as_str().eq_ignore_ascii_case("div") {
+                continue;
+            }
+            if slash.as_str().is_empty() {
+                open.push((tag.end() == line.len()).then_some(at));
+            } else {
+                closing.insert(open.pop().flatten(), at);
+            }
+        }
+    }
+    closing
 }
 
 /// Whether `line`, opened inside `parent`, is block layout rather than inline text or `<pre>` content.
-fn is_block_line(line: &str, parent: Option<&Open>) -> bool {
-    if parent.is_some_and(|parent| parent.heading) {
-        return false;
-    }
-    match parent.map(|parent| parent.name.as_str()) {
+fn is_block_line(line: &str, parent: Option<&str>) -> bool {
+    match parent {
         None => line.trim_start().starts_with('<'),
         Some(parent) if BLOCK_PARENTS.contains(&parent) => line.trim_start().starts_with('<'),
         Some(parent) if MIXED_PARENTS.contains(&parent) => {
@@ -63,26 +87,111 @@ fn is_block_line(line: &str, parent: Option<&Open>) -> bool {
     }
 }
 
-/// Follows the open elements through `line`; the generated `<ins>` and `<del>` belong to their parent.
-fn track_elements(line: &str, open: &mut Vec<Open>) {
-    for caps in TAG.captures_iter(line) {
-        let name = caps
-            .get(2)
-            .map_or(String::new(), |m| m.as_str().to_ascii_lowercase());
-        let self_closing = caps.get(3).is_some_and(|m| !m.as_str().is_empty());
-        if name == "ins" || name == "del" || VOID_ELEMENTS.contains(&name.as_str()) || self_closing
-        {
-            continue;
+/// The elements open at a line; the generated `<ins>` and `<del>` belong to their parent.
+struct OpenElements<'h> {
+    lines: Vec<&'h str>,
+    names: Vec<String>,
+    /// Where the `div` of a heading below level six stands (C2-H-021), which holds inline text.
+    heading: Option<usize>,
+    closing: Option<HashMap<Option<usize>, usize>>,
+}
+
+impl<'h> OpenElements<'h> {
+    fn new(html: &'h str) -> Self {
+        Self {
+            lines: html.split('\n').collect(),
+            names: Vec::new(),
+            heading: None,
+            closing: None,
         }
-        if caps.get(1).is_none_or(|m| m.as_str().is_empty()) {
-            // A container with an authored role ends its line behind the tag; a heading does not.
-            let heading = name == "div"
-                && caps.get(0).is_some_and(|tag| {
-                    tag.end() < line.len() && tag.as_str().contains(" role=\"heading\"")
-                });
-            open.push(Open { name, heading });
-        } else if let Some(at) = open.iter().rposition(|tag| tag.name == name) {
-            open.truncate(at);
+    }
+
+    fn is_block_line(&self, line: &str) -> bool {
+        let top = self.names.len().checked_sub(1);
+        (top.is_none() || top != self.heading)
+            && is_block_line(line, self.names.last().map(String::as_str))
+    }
+
+    fn follow(&mut self, at: usize) {
+        let line = self.lines[at];
+        for caps in TAG.captures_iter(line) {
+            let name = caps
+                .get(2)
+                .map_or(String::new(), |m| m.as_str().to_ascii_lowercase());
+            let self_closing = caps.get(3).is_some_and(|m| !m.as_str().is_empty());
+            if name == "ins"
+                || name == "del"
+                || VOID_ELEMENTS.contains(&name.as_str())
+                || self_closing
+            {
+                continue;
+            }
+            let Some(tag) = caps.get(0) else { continue };
+            let ends_line = tag.end() == line.len();
+            if caps.get(1).is_some_and(|m| !m.as_str().is_empty()) {
+                let ends_block = ends_line && self.ends_block(at);
+                self.close(&name, ends_block);
+            } else {
+                if self.heading.is_none()
+                    && name == "div"
+                    && self.opens_heading(tag.as_str(), at, ends_line)
+                {
+                    self.heading = Some(self.names.len());
+                }
+                self.names.push(name);
+            }
+        }
+    }
+
+    /// An authored `role` gives a block container the same name, but its content starts on the next line.
+    fn opens_heading(&mut self, tag: &str, at: usize, ends_line: bool) -> bool {
+        tag.contains(" role=\"heading\"")
+            && (!ends_line || (is_low_heading(tag) && self.holds_text(at)))
+    }
+
+    /// Whether the `div` that ends line `at` is a heading whose first line writes nothing. The
+    /// blocks of a container are indented, except raw HTML, and its closing tag stands alone at
+    /// the indent of the opening one.
+    fn holds_text(&mut self, at: usize) -> bool {
+        if self
+            .lines
+            .get(at + 1)
+            .is_none_or(|next| next.starts_with(' '))
+        {
+            return false;
+        }
+        let lines = &self.lines;
+        let end = self
+            .closing
+            .get_or_insert_with(|| closing_lines(lines))
+            .get(&Some(at))
+            .copied();
+        let line = self.lines[at];
+        let indent = &line[..line.len() - line.trim_start_matches(' ').len()];
+        end.is_none_or(|end| end == at + 1 || self.lines[end] != format!("{indent}</div>"))
+    }
+
+    /// Whether block layout can follow line `at`: text of a heading behind a raw `div` starts at
+    /// column 0, where it may lead with an em space (C2-H-005); block indents are spaces.
+    fn ends_block(&self, at: usize) -> bool {
+        self.lines
+            .get(at + 1)
+            .is_none_or(|next| next.starts_with(' ') || next.starts_with("</"))
+    }
+
+    fn close(&mut self, name: &str, ends_block: bool) {
+        // The heading ends its line, and raw HTML in it can leave a div of its own open.
+        let at = match self.heading {
+            Some(heading) if name == "div" && ends_block => Some(heading),
+            _ => self.names.iter().rposition(|open| open == name),
+        };
+        let Some(at) = at else { return };
+        if Some(at) == self.heading && !ends_block {
+            return;
+        }
+        self.names.truncate(at);
+        if self.heading.is_some_and(|heading| at <= heading) {
+            self.heading = None;
         }
     }
 }
@@ -94,14 +203,15 @@ pub(super) fn indent_html(html: &str, level: i32) -> String {
     }
     let pad = "  ".repeat(usize::try_from(level).unwrap_or(0));
     let strip = usize::try_from(-2 * level).unwrap_or(0);
-    let mut open: Vec<Open> = Vec::new();
+    let mut open = OpenElements::new(html);
     let mut out = String::with_capacity(html.len() + 16);
-    for (i, line) in html.split('\n').enumerate() {
-        if i > 0 {
+    for at in 0..open.lines.len() {
+        let line = open.lines[at];
+        if at > 0 {
             out.push('\n');
         }
-        let block = is_block_line(line, open.last());
-        track_elements(line, &mut open);
+        let block = open.is_block_line(line);
+        open.follow(at);
         if !block {
             out.push_str(line);
         } else if level > 0 {

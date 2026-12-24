@@ -511,6 +511,40 @@ fn wikilinks_slug_and_anchor() {
     );
 }
 
+/// carve-rs#6235, C2-H-009: lang and dir follow id and class, before `data-wikilink`.
+#[test]
+fn wikilinks_write_lang_and_dir_after_the_class() {
+    assert_eq!(
+        html(":wiki[P]{:fr .k}", wiki()),
+        r#"<p><a href="p" class="wikilink k" lang="fr" data-wikilink="P">P</a></p>"#
+    );
+    assert_eq!(
+        html(":wiki[P]{#i dir=rtl x=y}", wiki()),
+        r#"<p><a href="p" id="i" class="wikilink" dir="rtl" data-wikilink="P" x="y">P</a></p>"#
+    );
+    assert_eq!(
+        html(":wiki[P]{x=y lang=fr dir=rtl}", wiki()),
+        r#"<p><a href="p" class="wikilink" lang="fr" dir="rtl" data-wikilink="P" x="y">P</a></p>"#
+    );
+}
+
+/// carve#8658 (ruled option 2): a dropped attribute keeps the element of the fallback.
+#[test]
+fn wikilinks_fallback_keeps_its_element_when_every_attribute_is_dropped() {
+    for source in [":wiki[|x]{onclick=x}", ":wiki[|x]{data-marker=x}"] {
+        assert_eq!(html(source, wiki()), "<p><span>x</span></p>", "{source}");
+    }
+}
+
+/// carve#8656 point 1, C2-X-035: a chosen fallback at the start of a line-block line keeps its space.
+#[test]
+fn wikilinks_chosen_fallback_keeps_a_leading_space_in_a_line_block() {
+    assert_eq!(
+        html("::: |\n:wiki[| x]{.k}\n:::\n", wiki()),
+        "<div class=\"line-block\">\n  <p><span class=\"k\"> x</span></p>\n</div>"
+    );
+}
+
 #[test]
 fn wikilinks_options_and_url_policy() {
     let opts = || {
@@ -531,7 +565,7 @@ fn wikilinks_options_and_url_policy() {
             ":wiki[P]{rel=opener TARGET=x data-wikilink=y HREF=/evil lang=de}",
             opts()
         ),
-        r#"<p><a href="/w/P" class="a b" data-wikilink="P" lang="de" target="_blank" rel="noopener">P</a></p>"#
+        r#"<p><a href="/w/P" class="a b" lang="de" data-wikilink="P" target="_blank" rel="noopener">P</a></p>"#
     );
     let evil = extensions::wikilinks({
         let mut value = WikilinksOptions::default();

@@ -2,7 +2,8 @@
 //! holds the core form of each extension. The slot of the same node keeps the extension.
 
 use super::owned::{
-    Attrs, BlockExtension, Children, Div, InlineExtension, Metadata, Node, SlotMut, Span,
+    Attrs, BlockExtension, Children, Div, ExtensionSlot, InlineExtension, Metadata, Node, SlotMut,
+    Span,
 };
 use crate::ast::ExtensionForm;
 
@@ -14,9 +15,9 @@ pub(super) fn of(nodes: &[Node]) -> Vec<Node> {
 }
 
 /// The list of an extension its core form holds, and the element around it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Shape {
-    pub(crate) field: &'static str,
+    pub(crate) field: std::borrow::Cow<'static, str>,
     pub(crate) wrap: Wrap,
 }
 
@@ -32,10 +33,13 @@ pub(crate) enum Wrap {
 /// The core form of an inline extension: its `ext-NAME` span or its own fallback.
 pub(crate) fn inline_shape(ext: &InlineExtension) -> Shape {
     if !ext.name.contains('.') {
-        return Shape { field: "/children", wrap: Wrap::Named };
+        return Shape { field: "/children".into(), wrap: Wrap::Named };
     }
-    // An index entry has a text and no fallback: it shows nothing. An extension without a text shows an empty span.
     let filled = ext.fallback.as_ref().is_some_and(|list| !list.is_empty());
+    // carve#8661: a text with no fallback, such as an index entry, reads as it is written there.
+    if let Some(slot) = written_slot(ext).filter(|_| !filled) {
+        return Shape { field: format!("/slots/{}", slot.name()).into(), wrap: Wrap::Named };
+    }
     let inline = ext
         .source
         .as_ref()
@@ -46,14 +50,23 @@ pub(crate) fn inline_shape(ext: &InlineExtension) -> Shape {
         (false, true) => Wrap::Bare,
         (false, false) => Wrap::Plain,
     };
-    Shape { field: "/fallback", wrap }
+    Shape { field: "/fallback".into(), wrap }
+}
+
+/// The one slot that holds the text of an inline-form extension, when it has a text.
+fn written_slot(ext: &InlineExtension) -> Option<&ExtensionSlot> {
+    let source = ext.source.as_ref()?;
+    let mut slots = ext.slots.iter().flatten();
+    let slot = slots.next()?;
+    (source.form == ExtensionForm::Inline && !source.body.is_empty() && slots.next().is_none())
+        .then_some(slot)
 }
 
 /// The core form of a block extension: its fallback, in a div where it has attributes.
 pub(crate) fn block_shape(ext: &BlockExtension) -> Shape {
     let bare = is_bare(ext.attrs.as_deref()) && ext.lang.is_none() && ext.dir.is_none();
     let wrap = if bare || is_captioned_fence(ext) { Wrap::Bare } else { Wrap::Plain };
-    Shape { field: "/fallback", wrap }
+    Shape { field: "/fallback".into(), wrap }
 }
 
 pub(crate) fn is_extension(node: &Node) -> bool {
@@ -110,15 +123,20 @@ fn form(node: Node) -> Children {
 }
 
 fn inline_form(mut ext: InlineExtension) -> Children {
-    let wrap = inline_shape(&ext).wrap;
+    let Shape { field, wrap } = inline_shape(&ext);
     let name = match ext.source.take() {
         Some(source) if ext.name.contains('.') => source.name,
         _ => ext.name.clone(),
     };
-    let children = if ext.name.contains('.') {
-        ext.fallback.take().unwrap_or_default()
-    } else {
-        std::mem::take(&mut ext.children)
+    let children = match field.strip_prefix("/slots/") {
+        Some(slot) => ext
+            .slots
+            .as_mut()
+            .and_then(|slots| slots.get_mut(slot))
+            .map(std::mem::take)
+            .unwrap_or_default(),
+        None if ext.name.contains('.') => ext.fallback.take().unwrap_or_default(),
+        None => std::mem::take(&mut ext.children),
     };
     match wrap {
         Wrap::Bare => return children,

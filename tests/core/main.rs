@@ -34,6 +34,7 @@ mod holds_gate;
 mod image_opener_comment_6442;
 mod img_fence;
 mod img_fence_namespace;
+mod index_budget_attributes_8656;
 mod json_call_with_includes;
 mod labels_6508;
 mod leaf_extension_7287;

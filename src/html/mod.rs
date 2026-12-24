@@ -242,6 +242,9 @@ pub(crate) struct RawLoss {
     pub format: String,
     pub pos: Option<crate::ast::Pos>,
     pub file: Option<String>,
+    /// The raw node by slot address, and its tree path (C2-A-173).
+    pub site: usize,
+    pub path: Option<String>,
 }
 
 pub(crate) struct CarrierLoss {

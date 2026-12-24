@@ -188,7 +188,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 }
                 self.wrap_span(s.attrs, s.lang, s.dir, &inner, out);
             }
-            Node::RawInline(r) => self.raw_inline(r, out),
+            Node::RawInline(r) => self.raw_inline(n, r, out),
             Node::InlineExtension(e) => self.inline_extension(n, e, out, work),
             Node::Ruby(r) => self.ruby(r, out, work),
             _ => self.wrapper(n, out, work),
@@ -557,7 +557,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 
     /// C2-H-051, C2-H-053, C2-H-054.
-    fn raw_inline(&mut self, r: &ast::RawInline, out: &mut String) {
+    fn raw_inline(&mut self, n: &Node<'_>, r: &ast::RawInline, out: &mut String) {
         if r.format != "html" {
             self.losses.push("raw-format-dropped");
             self.raw_losses.push(super::RawLoss {
@@ -565,6 +565,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 format: r.format.to_string(),
                 pos: r.pos,
                 file: self.file_of(r.pos.as_ref()),
+                site: crate::resolve::order::addr(n),
+                path: None,
             });
             return;
         }

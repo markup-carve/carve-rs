@@ -40,6 +40,8 @@ fn claim_marker(claim: &Claim<'_>) -> Option<Value> {
 
 struct Entry {
     display: Vec<Value>,
+    /// What the attributes of `display` add to each index that shows it.
+    attribute_bytes: usize,
     ids: Vec<String>,
 }
 struct Transform {
@@ -77,10 +79,51 @@ fn index_line(entry: &Entry, label: &str, budget: &mut i64) -> Vec<Value> {
     line
 }
 
+impl Entry {
+    /// Counts what the authored classes and pairs of `display` add to each index that shows it.
+    fn with_attribute_bytes(mut self) -> Self {
+        let escaped = |text: &str| {
+            let mut out = String::new();
+            crate::html::esc::attr(text, &mut out);
+            out.len()
+        };
+        let mut pending: Vec<_> = self.display.iter().collect();
+        while let Some(value) = pending.pop() {
+            pending.extend(value.as_array().into_iter().flatten());
+            for (key, field) in value.as_object().into_iter().flatten() {
+                if key != "attrs" {
+                    pending.push(field);
+                    continue;
+                }
+                for name in field["classes"].as_array().into_iter().flatten() {
+                    self.attribute_bytes += name.as_str().map_or(0, |name| escaped(name) + 1);
+                }
+                for pair in field["keyValues"].as_array().into_iter().flatten() {
+                    if let (Some(key), Some(value)) = (pair[0].as_str(), pair[1].as_str())
+                        && written(key)
+                    {
+                        self.attribute_bytes += key.len() + escaped(value) + 4;
+                    }
+                }
+            }
+        }
+        self
+    }
+}
+
+/// Whether the HTML writer writes an authored attribute of this name (C2-H-116, C2-H-161).
+fn written(key: &str) -> bool {
+    !crate::html::url::dropped_name(key)
+        && !crate::html::attrs::RESERVED
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(key))
+}
+
 fn index_list(entries: &BTreeMap<String, Entry>, label: &str, budget: &mut i64) -> Option<Value> {
     let mut items = Vec::new();
     for entry in entries.values() {
-        *budget -= i64::try_from(app::plain(&entry.display).len() + 10).unwrap_or(i64::MAX);
+        *budget -= i64::try_from(app::plain(&entry.display).len() + entry.attribute_bytes + 10)
+            .unwrap_or(i64::MAX);
         if *budget < 0 {
             break;
         }
@@ -116,9 +159,13 @@ impl DocumentTransform for Transform {
                 .map_or(&[][..], Vec::as_slice);
             let slug = crate::resolve::slug::slug(&app::plain(term), HeadingIds::Lower);
             // C2-N-092: an entry is a copy of its term, which keeps its ids.
-            let entry = entries.entry(slug.clone()).or_insert_with(|| Entry {
-                display: app::without_ids(app::core_nodes(term)),
-                ids: Vec::new(),
+            let entry = entries.entry(slug.clone()).or_insert_with(|| {
+                Entry {
+                    display: app::without_ids(app::core_nodes(term)),
+                    attribute_bytes: 0,
+                    ids: Vec::new(),
+                }
+                .with_attribute_bytes()
             });
             let id = app::fresh_id(&format!("idx-{slug}-{}", entry.ids.len() + 1), &mut taken);
             entry.ids.push(id.clone());

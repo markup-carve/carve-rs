@@ -1069,6 +1069,8 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 format: r.format.to_string(),
                 pos: r.pos,
                 file: self.file_of(r.pos.as_ref()),
+                site: crate::resolve::order::addr(n),
+                path: None,
             });
             return;
         }
