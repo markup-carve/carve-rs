@@ -25,6 +25,10 @@ impl IncludePaths {
     pub(crate) fn remap(nodes: &[Node<'_>], diagnostics: &mut [Diagnostic]) {
         let paths = std::cell::OnceCell::new();
         for entry in diagnostics {
+            // `Duplicates` places these.
+            if entry.code == super::duplicates::CODE {
+                continue;
+            }
             let Some(pos) = entry.pos else { continue };
             let Some(path) = entry.path.as_mut() else {
                 continue;

@@ -10,6 +10,7 @@ use super::{
     render_with_diagnostics, standard,
 };
 use crate::options::RenderOptions;
+use crate::parse_paths::duplicates::Duplicates;
 
 /// Claims change heading plain text and can invalidate resolved references.
 pub(super) fn re_resolve_claimed(tree: &mut Tree, opts: &RenderOptions) -> Result<(), Error> {
@@ -292,7 +293,11 @@ impl Carve {
         let (mut doc, _, _) = prepared.ok()?;
         let mut late_shift_override = None;
         if !early_claims {
+            let before = Duplicates::reported(&doc, &found);
             claimed = self.claim_arena(&mut doc, &arena, text);
+            if let Some(before) = before {
+                before.in_claimed(&doc).apply(&mut found);
+            }
             let shifted = crate::heading_shift::apply(doc.children, opts.heading_shift);
             late_shift_override = crate::heading_shift::shifted_fact(
                 shifted,

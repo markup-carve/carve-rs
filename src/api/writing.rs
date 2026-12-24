@@ -1,5 +1,7 @@
 //! Stage-specific tree writing, source formatting, HTML rendering, and export.
 
+use crate::parse_paths::duplicates::Duplicates;
+
 use super::{
     Arena, Carve, Entry, Error, FormatOptions, Input, RenderOptions, Tree, WriteOptions,
     WriteResult, WriteTargetOptions, WriterResult, check_length, extensions, record, refuse_losses,
@@ -303,9 +305,13 @@ fn format_arena(
     let Ok((mut doc, _, None)) = crate::prepare(&text, parse_opts, &arena, &mut found) else {
         return Ok(None);
     };
+    let before = Duplicates::reported(&doc, &found);
     let (claims, changed) = host.claim_arena(&mut doc, &arena, &text)?;
     if changed {
         let _ = crate::resolve_tree_unflattened(&mut doc, parse_opts, &arena);
+        if let Some(before) = before {
+            before.in_claimed(&doc).apply(&mut found);
+        }
         crate::parse_paths::IncludePaths::remap(doc.children, &mut found);
     }
     let doc = crate::view::V::Doc(arena.alloc(doc));

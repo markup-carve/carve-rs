@@ -7,6 +7,7 @@ mod apostrophe_kind_7152;
 mod ast03rs_extensions;
 mod bare_paragraph_image_run_6832;
 mod callback_pos_file_5800;
+mod claimed_duplicate_ids_6243;
 mod code_block_renderer;
 mod comment_after_open_colon_fence_7044;
 mod comment_line_container_6430;

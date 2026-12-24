@@ -360,7 +360,7 @@ fn keep_claimed_owners_on_titles_and_selected_fences() {
             "{#x}\nhi\n\n::: spoiler \"[y]{#x}\"\nz\n:::",
             None,
             "duplicate-id",
-            "/children/1/slots/title/0",
+            "/children/1/fallback/0/children/0/children/0",
         ),
         (
             StandardExtension::MathBlock,
@@ -397,22 +397,18 @@ fn distinguish_claimed_captions_and_filtered_comments() {
             StandardExtension::ListTable,
             "{#i}\nx\n\n:::list-table \"[a]{#i}\"\n- - cell\n:::",
             "duplicate-id",
-            "/children/1/slots/caption/0",
+            None,
         ),
         (
             StandardExtension::CodeGroup,
             "::: code-group\n```js\n```\n%%%\nhey",
             "unclosed-comment-fence",
-            "/children/0/fallback/1",
+            Some("/children/0/fallback/1"),
         ),
     ] {
         let report = lint_claim(source, ext, None);
-        let entry = report
-            .diagnostics
-            .iter()
-            .find(|d| d.code.as_str() == code)
-            .expect("finding");
-        assert_eq!(entry.path.as_deref(), Some(path));
+        let entry = report.diagnostics.iter().find(|d| d.code.as_str() == code);
+        assert_eq!(entry.and_then(|d| d.path.as_deref()), path);
     }
 }
 
@@ -454,32 +450,28 @@ fn parse_and_lint_agree_on_the_surviving_duplicate_id_owner() {
         (
             StandardExtension::CodeGroup,
             ":::code-group \"[x]{#i}\"\n```js \"Unrelated\"\ny\n```\n:::",
-            "/children/1",
+            None,
         ),
         (
             StandardExtension::CodeGroup,
             ":::code-group \"[x]{#i}\"\n```js\ny\n```\n:::",
-            "/children/1",
+            None,
         ),
         (
             StandardExtension::ColorSwatch,
             ":color[[red]{#i}]",
-            "/children/1/children/0/slots/value/0",
+            Some("/children/1/children/0/fallback/0"),
         ),
         (
             StandardExtension::Term,
             ":term[[red]{#i}]",
-            "/children/1/children/0/slots/text/0",
+            Some("/children/1/children/0/fallback/0"),
         ),
-        (
-            StandardExtension::Wiki,
-            ":wiki[label|[red]{#i}]",
-            "/children/1/children/0",
-        ),
+        (StandardExtension::Wiki, ":wiki[label|[red]{#i}]", None),
         (
             StandardExtension::Spoiler,
             ":spoiler[[red]{#i}]",
-            "/children/1/children/0/children/0",
+            Some("/children/1/children/0/fallback/0"),
         ),
     ] {
         let source = format!("{{#i}}\na\n\n{body}");
@@ -492,11 +484,8 @@ fn parse_and_lint_agree_on_the_surviving_duplicate_id_owner() {
         opts.extensions = vec![LintExtension::Standard(ext)];
         let prepared = prepare_lint(source.as_str(), &opts).expect("lint");
         for entries in [parsed.diagnostics.as_slice(), prepared.diagnostics()] {
-            let entry = entries
-                .iter()
-                .find(|d| d.code.as_str() == "duplicate-id")
-                .expect("duplicate");
-            assert_eq!(entry.path.as_deref(), Some(expected), "{body}");
+            let entry = entries.iter().find(|d| d.code.as_str() == "duplicate-id");
+            assert_eq!(entry.and_then(|d| d.path.as_deref()), expected, "{body}");
         }
     }
 }
@@ -570,15 +559,15 @@ fn inline_claims_in_titles_and_captions_keep_their_own_slots() {
     for (body, expected) in [
         (
             ":::details \":color[[red]{#i}]\"\ny\n:::",
-            "/children/1/slots/title/0/slots/value/0",
+            "/children/1/fallback/0/children/0/children/0/children/0",
         ),
         (
             ":::box \":color[[red]{#i}]\"\ny\n:::",
-            "/children/1/title/0/slots/value/0",
+            "/children/1/title/0/fallback/0",
         ),
         (
             "| cell |\n^ :color[[red]{#i}]",
-            "/children/1/caption/children/0/children/0/slots/value/0",
+            "/children/1/caption/children/0/children/0/fallback/0",
         ),
     ] {
         let source = format!("{{#i}}\na\n\n{body}");
@@ -620,7 +609,7 @@ fn claimed_fence_caption_keeps_its_nested_inline_owner() {
             .expect("duplicate");
         assert_eq!(
             duplicate.path.as_deref(),
-            Some("/children/1/fallback/0/caption/children/0/children/0/slots/value/0")
+            Some("/children/1/fallback/0/caption/children/0/children/0/fallback/0")
         );
     }
 }

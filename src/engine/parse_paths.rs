@@ -8,6 +8,7 @@ use crate::{block, diagnostic, source};
 use std::collections::HashSet;
 
 mod claimed;
+pub(crate) mod duplicates;
 pub(crate) use claimed::{IncludePaths, Slot};
 
 /// Parse paths are independent of render-loss paths and diagnostic ranges.
@@ -140,7 +141,7 @@ pub(super) fn duplicate_ids(
             super::key_range(src, &id, pos, key).or(pos)
         };
         let mut diagnostic =
-            diagnostic::Diagnostic::new("duplicate-id", &[("explicit", &id)], file, pos);
+            diagnostic::Diagnostic::new(duplicates::CODE, &[("explicit", &id)], file, pos);
         diagnostic.path = id_paths.as_ref().and_then(|map| map.get(&at)).cloned();
         if file.is_some() {
             diagnostic.included_by = files.map(|f| f.chain_at(at)).unwrap_or_default();
