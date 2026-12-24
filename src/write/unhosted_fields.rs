@@ -18,11 +18,11 @@ const FIELDS: [&str; 3] = ["attrs", "lang", "dir"];
 /// Without them a text joins the text beside it, which the readback cannot tell from a lost node.
 const TEXT_FIELDS: [&str; 2] = ["data", "metadata"];
 
-/// Whether `node` may carry a field without a spelling: the `data` of a text can hold standard namespaces only.
+/// Whether `node` may carry a field without a spelling: whether `carve.identity` has one depends on the document.
 pub(super) fn holds(node: V<'_>, kind: NodeKind) -> bool {
     let has = |fields: &[&str]| fields.iter().any(|field| node.get(field).is_some());
     match kind {
-        NodeKind::Text => has(&FIELDS) || has(&TEXT_FIELDS),
+        NodeKind::Text => has(&FIELDS) || has(&["metadata"]) || holds_foreign_data(node, false),
         NodeKind::NonBreakingSpace => has(&FIELDS),
         _ => false,
     }
