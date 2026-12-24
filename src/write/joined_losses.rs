@@ -3,7 +3,7 @@
 
 use super::boundaries::{Boundaries, Position, Start};
 use super::node::{children, kind};
-use super::{Coalesced, Settings, TEXT_AT, node, trim};
+use super::{Coalesced, TEXT_AT, node, trim};
 use crate::api::{DiagnosticCode, Entry, RecordCode};
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -35,13 +35,11 @@ pub(super) fn joined_value_losses(
     doc: V<'_>,
     lines: &WrittenLines<'_, '_>,
     losses: &[Entry],
-    settings: &Settings,
 ) -> Vec<Entry> {
     let fields = field_losses(losses);
     if fields.is_empty() {
         return Vec::new();
     }
-    let openers = hard_break_openers(settings);
     let edges = lines.edges.mapped(lines.doc, doc, |path| {
         let trimmed = lines.trimmed.map(|paths| paths.remap(path));
         lines.joined.remap(trimmed.as_deref().unwrap_or(path))
@@ -52,7 +50,7 @@ pub(super) fn joined_value_losses(
         let Some(nodes) = node::pointer(doc, parent).and_then(V::as_array) else {
             continue;
         };
-        let form = break_form(doc, parent, &openers, &edges);
+        let form = break_form(doc, parent, &edges);
         let folded = form == BreakForm::JoinedCell;
         let (initial, nodes) = line_nodes(doc, parent, nodes, form);
         let mut position = initial;
@@ -92,19 +90,6 @@ pub(super) fn joined_value_losses(
         }
     }
     additional
-}
-
-fn hard_break_openers(settings: &Settings) -> HashMap<&str, bool> {
-    settings
-        .layout
-        .iter()
-        .flatten()
-        .filter_map(|e| {
-            e.facts
-                .hard_break_opener
-                .map(|bare| (e.path.as_str(), bare))
-        })
-        .collect()
 }
 
 // A comment or exposed line end consumes preceding blanks across joined
@@ -306,26 +291,14 @@ enum BreakForm {
     Escaped,
 }
 
-fn break_form(
-    doc: V<'_>,
-    parent: &str,
-    openers: &HashMap<&str, bool>,
-    edges: &Boundaries,
-) -> BreakForm {
+fn break_form(doc: V<'_>, parent: &str, edges: &Boundaries) -> BreakForm {
     let mut path = parent.strip_suffix("/children").unwrap_or(parent);
     while let Some(node) = node::pointer(doc, path) {
         match kind(node) {
             NodeKind::CellParagraph if edges.joined_cell(node) => return BreakForm::JoinedCell,
             NodeKind::CellParagraph => return BreakForm::Cell,
             NodeKind::Line => return BreakForm::LineBlock,
-            NodeKind::Div
-                if node::classes(node).last() == Some(&super::blocks::HARD_BREAKS_CLASS)
-                    && !node::has(node, "title")
-                    && !node::has(node, "groupLabel")
-                    && openers.get(path).copied().unwrap_or(true) =>
-            {
-                return BreakForm::Bare;
-            }
+            NodeKind::Div if edges.has_hard_break_opener(node) => return BreakForm::Bare,
             _ => {}
         }
         let Some((parent, _)) = path.rsplit_once("/children/") else {

@@ -3,6 +3,7 @@
 
 use super::blocks::uses_hard_break_opener;
 use super::claim_lines::class_breaks;
+use super::inline::is_line_comment;
 use super::node::{children, has, id, s, text};
 use super::state::{Writer, lose, lose_at};
 use crate::ast::NodeKind;
@@ -33,6 +34,7 @@ pub(super) fn report(w: &mut Writer<'_>, root: V<'_>) {
         lost_nodes,
         lost_titles,
         comment: None,
+        behind_comment: false,
         blanks: Vec::new(),
         tail: String::new(),
         behind_cr: BehindCr::No,
@@ -55,8 +57,9 @@ pub(super) fn report(w: &mut Writer<'_>, root: V<'_>) {
                 let line = Line {
                     bare_breaks: line.bare_breaks
                         || within == Within::LineBlock
-                        || (kind(node) == NodeKind::Div
-                            && (uses_hard_break_opener(w, node) || class_breaks(node) != 0)),
+                        || (kind(node) == NodeKind::Div && uses_hard_break_opener(w, node)),
+                    class_breaks: line.class_breaks
+                        || (kind(node) == NodeKind::Div && class_breaks(node) != 0),
                     within,
                     inline: line.inline || super::node::is_inline_parent(node),
                 };
@@ -74,6 +77,8 @@ pub(super) fn report(w: &mut Writer<'_>, root: V<'_>) {
 struct Line {
     /// A hard break is written as a line feed alone.
     bare_breaks: bool,
+    /// C2-A-068: a hard break directly behind a line comment is written as a line feed alone.
+    class_breaks: bool,
     within: Within,
     /// The node stands in inline content, so what is behind it does not start the line.
     inline: bool,
@@ -119,6 +124,8 @@ struct Scan<'t> {
     /// The nodes whose title is left out, with all it holds.
     lost_titles: AddrSet<usize>,
     comment: Option<Comment<'t>>,
+    /// Whether the node before this place is a line comment.
+    behind_comment: bool,
     /// Blank texts in the comment, which it takes only with content behind them (C2-I-002).
     blanks: Vec<V<'t>>,
     /// The end of the written text before this place, where the marks of a comment can be split.
@@ -235,11 +242,15 @@ impl<'t> Scan<'t> {
             _ if self.is_transparent(node) || writes_nothing(node) => self.tail = before,
             _ => self.enter_written(w, node, line),
         }
+        self.behind_comment = is_line_comment(node);
     }
 
     /// A comment takes the backslash of a hard break, and ends with the line that the break ends.
     fn enter_break(&mut self, w: &mut Writer<'_>, node: V<'t>, line: Line) {
-        if kind(node) == NodeKind::HardBreak && !line.bare_breaks {
+        if kind(node) == NodeKind::HardBreak
+            && !line.bare_breaks
+            && !(line.class_breaks && self.behind_comment)
+        {
             self.take_node(w, node);
         }
         if line.within == Within::Cell {
@@ -380,6 +391,7 @@ impl<'t> Scan<'t> {
 
     /// A comment takes the closer of a span too, and what follows it. The marks of a ruby are part of its loss.
     fn close(&mut self, w: &mut Writer<'_>, node: V<'t>) {
+        self.behind_comment = false;
         let k = kind(node);
         let breaks = std::mem::take(&mut self.end_breaks);
         let closes = super::grammar::delimiter(k).is_some() || super::grammar::bracket_barrier(k);

@@ -2,7 +2,8 @@
 
 use super::{
     Arr, BARE_BREAKS, CLASS_BREAKS, N, NodeKind, V, Writer, children, empty_wrapper,
-    ends_with_fold, id, invisible_text, kind, loses_last_cr, trim_end, write_inlines,
+    ends_with_fold, id, invisible_text, is_behind_comment, kind, loses_last_cr, trim_end,
+    write_inlines,
 };
 
 /// The source of the content of a text leaf: no space or tab of text stands at its end (C2-W-022).
@@ -49,7 +50,9 @@ pub(in crate::write) fn write_content<'t>(
         }
         return out;
     }
-    end_in_hard_break(out, flags)
+    // C2-I-102: no line ending stands behind the last break of the content.
+    let bare = flags & BARE_BREAKS != 0 || is_behind_comment(kept, kept.len() - 1, flags);
+    end_in_hard_break(out, bare)
 }
 
 /// Drops the line that each soft break of `behind` starts at the end of `out` (C2-W-020).
@@ -60,7 +63,7 @@ fn drop_end_breaks(out: &mut String, behind: &[N<'_>]) {
 }
 
 /// The content `out`, which ends in a hard break, without the line ending behind it (C2-I-102).
-fn end_in_hard_break(out: String, flags: u32) -> String {
+fn end_in_hard_break(out: String, bare: bool) -> String {
     if !out.ends_with('\n') {
         return out;
     }
@@ -69,7 +72,7 @@ fn end_in_hard_break(out: String, flags: u32) -> String {
     let spelled =
         out.ends_with("\\\n") && (out.len() == 2 || matches!(before, Some(b'\n' | b' ' | b'\t')));
     let trimmed = out.get(..out.len() - 1).unwrap_or("");
-    if flags & BARE_BREAKS != 0 && !spelled {
+    if bare && !spelled {
         format!("{trimmed}\\")
     } else {
         trimmed.to_string()

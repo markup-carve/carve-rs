@@ -148,3 +148,57 @@ fn a_record_is_compared_below_the_class_of_its_div() -> Checked {
         &["structure-unspellable"],
     )
 }
+
+/// A closer behind the break stands on the next line, so the comment ends in front of it.
+#[test]
+fn a_break_behind_a_comment_at_the_end_of_a_pair_stays() -> Checked {
+    for content in ["[a %% hi\n](url)", "{*a %% hi\n*}", "a[b %% hi\n]{.k} c"] {
+        let source = format!("{{.hardbreaks}}\n::: details\n{content}\n:::\n");
+        formatted(&source, &["carve.details"], &source)?;
+    }
+    Ok(())
+}
+
+/// C2-W-117: a comment takes the text behind it and the backslash of the break at the end.
+#[test]
+fn a_break_that_a_comment_takes_is_reported() -> Checked {
+    for classes in [&["box", "hardbreaks"][..], &["box", "hardbreaks", "y"]] {
+        let comment = json!({"type": "comment", "form": "line", "value": "hi"});
+        let content = [text("a"), comment, text("b"), json!({"type": "hard_break"})];
+        let paths = losses(classes, &content)?;
+        assert_eq!(paths, ["1/value", "2/value", "3"], "{classes:?}");
+    }
+    Ok(())
+}
+
+/// The backslash stands between the carriage return and the line feed, so the second text keeps its value.
+#[test]
+fn a_carriage_return_before_a_backslash_is_kept() -> Checked {
+    let content = [
+        text(" a"),
+        text(" b\r"),
+        json!({"type": "hard_break"}),
+        text("z"),
+    ];
+    assert_eq!(losses(&["box", "hardbreaks"], &content)?, ["0/value"]);
+    assert_eq!(losses(&["hardbreaks"], &content)?, ["0/value", "1/value"]);
+    Ok(())
+}
+
+/// The paths of the losses below the paragraph of a supplied div.
+fn losses(classes: &[&str], content: &[Value]) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let paragraph = json!({"type": "paragraph", "children": content});
+    let div = json!({"type": "div", "attrs": {"classes": classes}, "children": [paragraph]});
+    let tree = json!({"type": "document", "astVersion": "3.0", "children": [div]});
+    let ok = call(&json!({"call": "writeWithDiagnostics", "tree": tree, "options": {}}))?;
+    let diagnostics = ok.get("diagnostics").and_then(Value::as_array);
+    let paths = diagnostics
+        .into_iter()
+        .flatten()
+        .filter_map(|d| d.get("path")?.as_str())
+        .map(|path| {
+            path.trim_start_matches("/children/0/children/0/children/")
+                .to_owned()
+        });
+    Ok(paths.collect())
+}

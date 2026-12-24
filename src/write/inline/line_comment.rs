@@ -72,7 +72,7 @@ pub(super) fn ends_with_fold(w: &mut Writer<'_>, node: V<'_>) -> bool {
         .is_some_and(|last| ends_with_fold(w, last))
 }
 
-pub(super) fn is_line_comment(node: V<'_>) -> bool {
+pub(in crate::write) fn is_line_comment(node: V<'_>) -> bool {
     kind(node) == NodeKind::Comment && s(node, "form") != Some("braced")
 }
 
@@ -111,7 +111,15 @@ pub(super) fn placed_break(
     if line_start || (flags & BARE_BREAKS != 0 && matches!(last, Some(' ' | '\t'))) {
         return Some("\\\n");
     }
-    let before = at.checked_sub(1).and_then(|before| nodes.get(before))?;
-    let bare = flags & CLASS_BREAKS != 0 && is_line_comment(*before) && at + 1 < nodes.len();
+    // A cell has one line, so nothing behind its last break ends the comment.
+    let bare =
+        is_behind_comment(nodes, at, flags) && (flags & IN_CELL == 0 || at + 1 < nodes.len());
     bare.then_some("\n")
+}
+
+/// Whether the hard break `nodes[at]` is a bare line end in the class form, as the line comment before it would take a
+/// backslash.
+pub(super) fn is_behind_comment(nodes: &[N<'_>], at: usize, flags: u32) -> bool {
+    let before = at.checked_sub(1).and_then(|before| nodes.get(before));
+    flags & CLASS_BREAKS != 0 && before.is_some_and(|&node| is_line_comment(node))
 }

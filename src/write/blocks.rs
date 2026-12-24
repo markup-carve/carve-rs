@@ -772,6 +772,9 @@ fn skip_first() -> BlockParts {
 fn div<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
     let count = classes(node).len();
     if uses_hard_break_opener(w, node) {
+        if let Some(edges) = &mut w.boundaries {
+            edges.record_hard_break_opener(node);
+        }
         let parts = BlockParts {
             skip_classes: vec![count.saturating_sub(1)],
             ..BlockParts::default()

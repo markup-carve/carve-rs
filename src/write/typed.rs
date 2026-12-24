@@ -216,8 +216,7 @@ pub(crate) fn write_owned_normalized(
         trimmed: trimmed.as_ref(),
         joined: &coalesced,
     };
-    let additional =
-        super::joined_losses::joined_value_losses(original_view, &lines, &written, settings);
+    let additional = super::joined_losses::joined_value_losses(original_view, &lines, &written);
     for entry in &mut written {
         if let Some(path) = &entry.path {
             entry.path = Some(coalesced.remap(path));
