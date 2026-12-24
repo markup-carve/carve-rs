@@ -1,9 +1,11 @@
 //! C2-W-151: spaces and tabs that would end a source line in text are insignificant. The writer
 //! writes a copy of a supplied tree without them, before a soft break and at the end of the content
 //! of a line holder, and without the text nodes that hold nothing else; a loss path of the copy is
-//! mapped back to the supplied tree.
+//! mapped back to the supplied tree. A wrapper that is not written does not count as something behind
+//! the text (C2-W-022, carve#8641).
 
 use super::facts::Entry;
+use super::grammar;
 use super::node::slot_paths;
 use crate::ast::NodeKind;
 use crate::view::JsonTree;
@@ -19,6 +21,9 @@ const LINE_HOLDERS: &[&str] = &[
     "line",
     "citation_definition",
 ];
+
+/// The fields that an inline node writes behind its content.
+const SUFFIXES: &[&str] = &["attrs", "lang"];
 
 /// The copy of the tree, and for each list it removed nodes from, by its pointer in the supplied
 /// tree, the supplied index of each node it keeps.
@@ -56,7 +61,7 @@ pub fn trim_with(
         delimited,
         removed: &mut removed,
     };
-    trim_node(&mut copy, "", &mut run);
+    trim_node(&mut copy, "", false, &mut run);
     let kept = removed
         .into_iter()
         .map(|(list, gone)| {
@@ -85,21 +90,99 @@ pub(super) fn has_spaced_text(value: &Value) -> bool {
 
 /// Check the same line positions that `trim_list` can change before copying a tree.
 pub(super) fn has_trim_target<J: JsonTree>(node: &J) -> bool {
+    has_target(node, false)
+}
+
+/// [`has_trim_target`], where `line_end` tells whether a line ends behind `node`.
+fn has_target<J: JsonTree>(node: &J, line_end: bool) -> bool {
     let kind = kind(node);
-    let holder = LINE_HOLDERS.contains(&kind);
-    slot_paths(NodeKind::from_name(kind)).iter().any(|path| {
-        let children = matches!(path.as_slice(), [only] if only == "children");
-        has_trim_target_path(node, path, holder && children)
-    })
+    let slots = Slots::of(node, line_end);
+    slot_paths(NodeKind::from_name(kind))
+        .iter()
+        .any(|path| has_trim_target_path(node, path, slots.ends_line(path)))
+}
+
+/// Whether the line ends behind the content of each slot of a node.
+#[derive(Clone, Copy)]
+enum Slots {
+    /// No slot, or only the children of a line holder.
+    Block(bool),
+    /// C2-A-175: the slot that a node without a spelling is written as.
+    Transparent(&'static str, bool),
+}
+
+impl Slots {
+    fn of<J: JsonTree>(node: &J, line_end: bool) -> Self {
+        match unwritten_wrapper(node) {
+            Some(slot) => Self::Transparent(slot, line_end),
+            None => Self::Block(LINE_HOLDERS.contains(&kind(node))),
+        }
+    }
+
+    fn ends_line(self, path: &[String]) -> bool {
+        let [only] = path else {
+            return false;
+        };
+        match self {
+            Self::Block(holder) => holder && only == "children",
+            Self::Transparent(slot, line_end) => line_end && only == slot,
+        }
+    }
+}
+
+/// C2-A-175, C2-X-023: the slot whose content stands for `node`, which has no spelling of its own.
+fn unwritten_wrapper<J: JsonTree>(node: &J) -> Option<&'static str> {
+    match kind(node) {
+        "small_caps" => Some("children"),
+        "inline_extension" => {
+            let name = node.field("name").and_then(J::string)?;
+            (name.contains('.') && node.field("source").is_none()).then(|| {
+                if node.field("fallback").is_some() {
+                    "fallback"
+                } else {
+                    "children"
+                }
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Whether `node` starts with a line end, or `None` where it writes nothing.
+fn starts_with_line_end<J: JsonTree>(node: &J) -> Option<bool> {
+    if let Some(slot) = unwritten_wrapper(node) {
+        let content = node.field(slot).and_then(J::items).unwrap_or_default();
+        return content.iter().find_map(starts_with_line_end);
+    }
+    let kind = kind(node);
+    let writes_nothing = match kind {
+        "soft_break" => return Some(true),
+        "text" => node.field("value").and_then(J::string) == Some(""),
+        "citation_group" => node
+            .field("raw")
+            .and_then(J::string)
+            .unwrap_or("")
+            .is_empty(),
+        "ruby" => is_empty_list(node, "pairs"),
+        _ => {
+            grammar::delimiter(NodeKind::from_name(kind)).is_some()
+                && is_empty_list(node, "children")
+                && !SUFFIXES.iter().any(|field| node.field(field).is_some())
+        }
+    };
+    (!writes_nothing).then_some(false)
+}
+
+fn is_empty_list<J: JsonTree>(node: &J, field: &str) -> bool {
+    node.field(field)
+        .and_then(J::items)
+        .is_none_or(<[J]>::is_empty)
 }
 
 fn has_trim_target_path<J: JsonTree>(value: &J, parts: &[String], line_end: bool) -> bool {
     let Some((first, rest)) = parts.split_first() else {
         if let Some(items) = value.items() {
-            return items.iter().enumerate().any(|(i, item)| {
-                line_end_text(items, i, line_end).is_some()
-                    || (kind(item) != "text" && has_trim_target(item))
-            });
+            return has_list_target(items, line_end);
         }
         return value.field("type").is_some() && kind(value) != "text" && has_trim_target(value);
     };
@@ -118,6 +201,19 @@ fn has_trim_target_path<J: JsonTree>(value: &J, parts: &[String], line_end: bool
         .is_some_and(|inner| has_trim_target_path(inner, rest, line_end))
 }
 
+fn has_list_target<J: JsonTree>(items: &[J], line_end: bool) -> bool {
+    let mut behind = line_end;
+    items.iter().rev().any(|item| {
+        if line_end_text(item, behind).is_some()
+            || (kind(item) != "text" && has_target(item, behind))
+        {
+            return true;
+        }
+        behind = starts_with_line_end(item).unwrap_or(behind);
+        false
+    })
+}
+
 /// [`ty`] of either JSON form.
 fn kind<J: JsonTree>(v: &J) -> &str {
     v.field("type").and_then(J::string).unwrap_or("")
@@ -134,15 +230,14 @@ struct Run<'a> {
     removed: &'a mut HashMap<String, Vec<usize>>,
 }
 
-fn trim_node(node: &mut Value, at: &str, run: &mut Run<'_>) {
+fn trim_node(node: &mut Value, at: &str, line_end: bool, run: &mut Run<'_>) {
     let kind = ty(node).to_string();
-    let holder = LINE_HOLDERS.contains(&kind.as_str());
+    let slots = Slots::of(node, line_end);
     for path in slot_paths(NodeKind::from_name(&kind)) {
-        let children = matches!(path.as_slice(), [only] if only == "children");
-        if kind == "table" && children {
+        if kind == "table" && matches!(path.as_slice(), [only] if only == "children") {
             trim_cells(node, path, at, run);
         } else {
-            trim_path(node, path, at, holder && children, run);
+            trim_path(node, path, at, slots.ends_line(path), run);
         }
     }
 }
@@ -178,7 +273,7 @@ fn trim_path(v: &mut Value, parts: &[String], at: &str, line_end: bool, run: &mu
         if v.is_array() {
             trim_list(v, at, line_end, run);
         } else if v.get("type").is_some() && NodeKind::from_name(ty(v)) != NodeKind::Text {
-            trim_node(v, at, run);
+            trim_node(v, at, false, run);
         }
         return;
     };
@@ -205,9 +300,8 @@ fn trim_path(v: &mut Value, parts: &[String], at: &str, line_end: bool, run: &mu
     }
 }
 
-/// The text `items[i]` with its line-end spaces and tabs, or `None` where it ends no line or has none.
-fn line_end_text<J: JsonTree>(items: &[J], i: usize, line_end: bool) -> Option<usize> {
-    let item = items.get(i)?;
+/// The length of the text `item` without its line-end spaces and tabs, or `None` where it ends no line or has none.
+fn line_end_text<J: JsonTree>(item: &J, ends: bool) -> Option<usize> {
     // The attribute block of a text follows it, so its spaces end no line; a field dropped with the node is a loss.
     if kind(item) != "text"
         || ["attrs", "data", "lang", "dir", "metadata"]
@@ -216,9 +310,6 @@ fn line_end_text<J: JsonTree>(items: &[J], i: usize, line_end: bool) -> Option<u
     {
         return None;
     }
-    let ends = items
-        .get(i + 1)
-        .map_or(line_end, |next| kind(next) == "soft_break");
     let value = item.field("value").and_then(J::string)?;
     trimmed_length(value, ends)
 }
@@ -234,27 +325,28 @@ fn trim_list(list: &mut Value, at: &str, line_end: bool, run: &mut Run<'_>) {
     let Some(items) = list.as_array_mut() else {
         return;
     };
+    let mut behind = line_end;
     for i in (0..items.len()).rev() {
-        let kept = line_end_text(items, i, line_end);
         let Some(item) = items.get_mut(i) else {
             continue;
         };
         if NodeKind::from_name(ty(item)) != NodeKind::Text {
-            trim_node(item, &format!("{at}/{i}"), run);
+            trim_node(item, &format!("{at}/{i}"), behind, run);
+            behind = starts_with_line_end(&*item).unwrap_or(behind);
             continue;
         }
-        match kept {
-            None => {}
-            Some(0) => {
-                items.remove(i);
-                run.removed.entry(at.to_string()).or_default().push(i);
-            }
-            Some(kept) => {
-                if let Some(Value::String(value)) = item.get_mut("value") {
-                    value.truncate(kept);
-                }
-            }
+        let kept = line_end_text(&*item, behind);
+        if kept == Some(0) {
+            items.remove(i);
+            run.removed.entry(at.to_string()).or_default().push(i);
+            continue;
         }
+        if let Some(kept) = kept
+            && let Some(Value::String(value)) = item.get_mut("value")
+        {
+            value.truncate(kept);
+        }
+        behind = starts_with_line_end(&*item).unwrap_or(behind);
     }
 }
 

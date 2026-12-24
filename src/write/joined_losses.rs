@@ -57,8 +57,8 @@ pub(super) fn joined_value_losses(
         let mut position = initial;
         let blanks = std::cell::LazyCell::new(|| {
             let end = lines.pads_line_end(parent);
-            let dropped = |index| lines.drops_text(&format!("{parent}/{index}"));
-            consumed_blanks(nodes, kept, &edges, (initial, end), folded, dropped)
+            let written = |index| lines.run_end(&format!("{parent}/{index}"));
+            consumed_blanks(nodes, kept, &edges, (initial, end), folded, written)
         });
         for (index, piece) in nodes.iter().enumerate() {
             let before = position;
@@ -110,7 +110,7 @@ fn consumed_blanks(
     edges: &Boundaries,
     (initial, line_end): (Position, bool),
     folded: bool,
-    dropped: impl Fn(usize) -> bool,
+    written: impl Fn(usize) -> RunEnd,
 ) -> HashSet<usize> {
     let mut blanks = HashSet::new();
     let mut consumed = line_end;
@@ -121,8 +121,10 @@ fn consumed_blanks(
     // directly trimmed or containing the LF gets the exemption, so
     // restart it at each retained index from C2-A-040 coalescing.
     for &start in kept.iter().rev().filter(|&&i| i < nodes.len()) {
-        // The writer already trimmed a run that directly ends its line (C2-W-151).
-        let mut exempt = node::is(nodes.get(follower), NodeKind::SoftBreak)
+        // The writer trimmed the blanks of a run that ends its written line without a loss (C2-W-151).
+        let run_end = written(start);
+        let mut exempt = run_end == RunEnd::Trimmed
+            || node::is(nodes.get(follower), NodeKind::SoftBreak)
             || (follower == nodes.len() && initial != Position::Interior);
         for index in (start..end).rev() {
             let Some(n) = nodes.get(index) else { continue };
@@ -149,11 +151,21 @@ fn consumed_blanks(
             }
         }
         end = start;
-        if !dropped(start) {
+        if run_end != RunEnd::Dropped {
             follower = start;
         }
     }
     blanks
+}
+
+/// What is left of a joined text after the trim pass.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RunEnd {
+    /// It still ends as the pieces do.
+    Kept,
+    /// It ends in no blank.
+    Trimmed,
+    Dropped,
 }
 
 fn ends_in_blanks(node: V<'_>) -> bool {
@@ -207,10 +219,18 @@ fn holds_line(owner: V<'_>) -> bool {
 }
 
 impl WrittenLines<'_, '_> {
-    /// Whether the trim pass removed the text at `path` (C2-W-151).
-    fn drops_text(&self, path: &str) -> bool {
-        self.trimmed
-            .is_some_and(|paths| paths.forward(&self.joined.forward(path)).is_none())
+    /// What the trim pass left of the joined text at `path` (C2-W-151).
+    fn run_end(&self, path: &str) -> RunEnd {
+        let Some(paths) = self.trimmed else {
+            return RunEnd::Kept;
+        };
+        let Some(path) = paths.forward(&self.joined.forward(path)) else {
+            return RunEnd::Dropped;
+        };
+        match node::pointer(self.doc, &path) {
+            Some(text) if kind(text) == NodeKind::Text && !ends_in_blanks(text) => RunEnd::Trimmed,
+            _ => RunEnd::Kept,
+        }
     }
 
     /// Whether padding written at the end of the list at `parent` ends a source line.

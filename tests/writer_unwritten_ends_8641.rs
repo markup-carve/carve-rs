@@ -81,6 +81,74 @@ fn paragraph(children: &[Value]) -> Value {
     node("paragraph", children)
 }
 
+/// carve#8641: a blank that ends the written line is dropped, whatever stands unwritten behind it.
+#[test]
+fn a_blank_behind_which_nothing_is_written_is_dropped() -> Checked {
+    let caps = |children: &[Value]| node("small_caps", children);
+    let lost = [(STRUCTURE, "/children/0/children/1")];
+    for (behind, source) in [
+        (vec![caps(&[soft()]), text("z")], "b\nz\n"),
+        (vec![caps(&[])], "b\n"),
+        (vec![caps(&[]), text("")], "b\n"),
+        (vec![caps(&[text(" ")])], "b\n"),
+        (vec![node("strong", &[])], "b\n"),
+        (
+            vec![json!({"type": "citation_group", "raw": "", "children": []})],
+            "b\n",
+        ),
+        (vec![caps(&[text("c")]), soft(), text("z")], "b c\nz\n"),
+        (
+            vec![json!({"type": "ruby", "pairs": []}), soft(), text("z")],
+            "b\nz\n",
+        ),
+        (
+            vec![
+                json!({"type": "inline_extension", "name": "x.w", "version": "1.0", "children": [], "fallback": []}),
+                soft(),
+                text("z"),
+            ],
+            "b\nz\n",
+        ),
+    ] {
+        let mut children = vec![text("b ")];
+        children.extend(behind);
+        written(&json!([paragraph(&children)]), source, &lost)?;
+    }
+    written(
+        &json!([paragraph(&[caps(&[text("b ")]), soft(), text("z")])]),
+        "b\nz\n",
+        &[(STRUCTURE, "/children/0/children/0")],
+    )?;
+    written(
+        &json!([{"type": "heading", "level": 1, "children": [text("b "), caps(&[])]}]),
+        "= b\n",
+        &lost,
+    )
+}
+
+/// carve#8612: the text of an unwritten wrapper takes the escapes it needs in its place.
+#[test]
+fn the_text_of_an_unwritten_wrapper_is_escaped_in_its_place() -> Checked {
+    let caps = |value: &str| node("small_caps", &[text(value)]);
+    for (children, source, at) in [
+        (vec![caps("*b*")], "\\*b*\n", 0),
+        (vec![text("a "), caps(":wiki[x]")], "a \\:wiki[x]\n", 1),
+        (
+            vec![text("q#"), caps(":wiki[x]"), text("z")],
+            "q#\\:wiki[x]z\n",
+            1,
+        ),
+    ] {
+        let path = format!("/children/0/children/{at}");
+        written(
+            &json!([paragraph(&children)]),
+            source,
+            &[(STRUCTURE, &path)],
+        )?;
+    }
+    Ok(())
+}
+
 /// carve#8649: a line of a line block that holds a line comment alone writes as an empty line and keeps the block.
 #[test]
 fn a_comment_alone_on_a_line_of_a_line_block_is_reported() -> Checked {
