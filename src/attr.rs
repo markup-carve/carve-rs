@@ -2,6 +2,7 @@
 //! shared by attribute lines, marker attributes, cell prefixes and inline hosts.
 
 use crate::ast::owned::Attrs;
+use crate::hash::AddrSet;
 
 /// One parsed brace block.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -33,6 +34,15 @@ pub(crate) const fn name_char(b: u8) -> bool {
 /// line break (C2-I-028).
 #[must_use]
 pub fn parse_block(s: &str, at: usize) -> Option<(AttrBlock, usize)> {
+    parse_block_while(s, at, |_| true)
+}
+
+/// [`parse_block`] that gives up where `go_on` refuses the end of a part.
+fn parse_block_while(
+    s: &str,
+    at: usize,
+    mut go_on: impl FnMut(usize) -> bool,
+) -> Option<(AttrBlock, usize)> {
     let b = s.as_bytes();
     if b.get(at) != Some(&b'{') {
         return None;
@@ -58,6 +68,9 @@ pub fn parse_block(s: &str, at: usize) -> Option<(AttrBlock, usize)> {
             return None;
         }
         i = parse_part(s, i, &mut block)?;
+        if !go_on(i) {
+            return None;
+        }
         parts += 1;
     }
 }
@@ -112,11 +125,17 @@ pub(crate) fn cell_marks(b: &[u8], at: usize) -> usize {
 /// block whose first part is `key=value` fails behind the end of that
 /// unquoted run, so every block that starts inside the run and ends its
 /// first value there fails too (`{k={k={k=...`). A block whose value starts
-/// at the end of the run is read in full (`{v={k="a"}`).
+/// at the end of the run is read in full (`{v={k="a"}`). What follows a part
+/// does not depend on the parts before it, so a block fails too at the end of
+/// a part that a failed block reached (`{k=a k={k=a k=...`).
 #[derive(Debug, Default)]
 pub(crate) struct BlockMemo {
     /// An unquoted value run behind which attribute blocks fail.
     failed: Option<(usize, usize)>,
+    /// The ends of the parts of failed blocks.
+    failed_parts: AddrSet<usize>,
+    /// The ends of the parts of the block that is read.
+    parts: Vec<usize>,
 }
 
 impl BlockMemo {
@@ -129,13 +148,18 @@ impl BlockMemo {
         {
             return None;
         }
-        let block = parse_block(s, at);
-        if block.is_none()
-            && let Some(value) = value
-        {
-            let end = run(b, value, unquoted_char);
-            if end > value {
-                self.failed = Some((value, end));
+        self.parts.clear();
+        let block = parse_block_while(s, at, |end| {
+            self.parts.push(end);
+            !self.failed_parts.contains(&end)
+        });
+        if block.is_none() {
+            self.failed_parts.extend(self.parts.drain(..));
+            if let Some(value) = value {
+                let end = run(b, value, unquoted_char);
+                if end > value {
+                    self.failed = Some((value, end));
+                }
             }
         }
         block

@@ -106,7 +106,7 @@ fn failing_braces_stay_linear() -> Checked {
         false,
         &["8 data-marker=x"],
     )?;
-    let at = braces.len() + 9;
+    let at = braces.len() + 10;
     check(
         &format!("[a](u \"{braces}\"){{data-marker=x}}\n"),
         false,
