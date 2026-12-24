@@ -326,9 +326,7 @@ pub struct Writer<'t> {
     /// every write of a group asks again, and the answer depends on neither.
     pub collapsed_reads: AddrMap<usize, Vec<(String, bool)>>,
     /// Parsed collapsed-reference candidates shared by nodes; each node still tests its own children.
-    pub collapsed_candidates: HashMap<String, HashMap<String, Option<Value>>>,
-    /// Sum of the candidate and key characters retained by `collapsed_candidates`.
-    pub collapsed_candidate_chars: usize,
+    pub collapsed_candidates: super::inline::CollapsedCandidates,
     /// The spelling each content of a collapsed reference took (carve-rs#6214).
     pub collapsed_forms: super::inline::CollapsedForms,
     /// C2-W-091: the results of earlier groups that an equal later group takes.
@@ -487,8 +485,7 @@ impl<'t> Writer<'t> {
             waiting: WaitingRescues::default(),
             beside_note: BesideNote::default(),
             collapsed_reads: AddrMap::default(),
-            collapsed_candidates: HashMap::new(),
-            collapsed_candidate_chars: 0,
+            collapsed_candidates: super::inline::CollapsedCandidates::default(),
             collapsed_forms: super::inline::CollapsedForms::default(),
             group_memo: super::memo::GroupMemo::default(),
         }

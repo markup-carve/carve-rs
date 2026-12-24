@@ -4,6 +4,8 @@ use super::{IN_CELL, NodeKind, V, Writer, children, id, kind, s};
 use crate::hash::AddrMap;
 use crate::write::check::Chunk;
 use crate::write::node::lists_equal;
+use serde_json::Value;
+use std::collections::HashMap;
 
 /// The spelling each content of a collapsed reference took, by node: every write of a nested reference asks again
 /// for each reference around it. Derived from the node and the content alone.
@@ -68,6 +70,14 @@ fn collapsed_form(w: &mut Writer<'_>, node: V<'_>, content: &str, key: &str) -> 
         .find(|candidate| reads_as_collapsed(w, node, candidate, key))
 }
 
+/// Parsed candidates by key and source.
+#[derive(Clone, Default)]
+pub struct CollapsedCandidates {
+    pub by_key: HashMap<String, HashMap<String, Option<Value>>>,
+    /// The candidate and key characters retained in `by_key`.
+    chars: usize,
+}
+
 /// Bounds the parsed candidate cache; a larger or later candidate is still parsed normally.
 const MAX_COLLAPSED_CANDIDATE_CHARS: usize = 1 << 18;
 
@@ -83,6 +93,7 @@ fn reads_as_collapsed(w: &mut Writer<'_>, node: V<'_>, candidate: &str, key: &st
     }
     let cached = w
         .collapsed_candidates
+        .by_key
         .get(key)
         .and_then(|by_source| by_source.get(candidate));
     let reads = if let Some(parsed) = cached {
@@ -99,9 +110,10 @@ fn reads_as_collapsed(w: &mut Writer<'_>, node: V<'_>, candidate: &str, key: &st
             .filter(|link| kind(*link) == NodeKind::Link && s(*link, "key") == Some(key));
         let reads = parsed.is_some_and(|link| lists_equal(children(link), children(node)));
         let retained = candidate.len().saturating_add(key.len());
-        if w.collapsed_candidate_chars.saturating_add(retained) <= MAX_COLLAPSED_CANDIDATE_CHARS {
-            w.collapsed_candidate_chars += retained;
+        if w.collapsed_candidates.chars.saturating_add(retained) <= MAX_COLLAPSED_CANDIDATE_CHARS {
+            w.collapsed_candidates.chars += retained;
             w.collapsed_candidates
+                .by_key
                 .entry(key.to_string())
                 .or_default()
                 .insert(candidate.to_string(), parsed.map(V::to_value));

@@ -691,10 +691,10 @@ mod image;
 mod line_comment;
 mod place;
 use backslash::TrailingBackslash;
+pub(super) use collapsed::{CollapsedCandidates, CollapsedForms};
+use collapsed::{collapsed_alt, collapsed_content, is_label_space};
 use line_comment::{ends_with_fold, is_line_comment, open_line_comment};
 pub(super) use line_comment::{line_comment_text, write_cell_inlines, write_enclosed};
-pub(super) use collapsed::CollapsedForms;
-use collapsed::{collapsed_alt, collapsed_content, is_label_space};
 pub(super) use place::Sources;
 
 /// The end of the code span, braced comment, autolink or cross-reference that opens at `at` of `text` (C2-I-005):
