@@ -241,6 +241,19 @@ pub(super) fn following(w: &mut Writer<'_>, nodes: &[V<'_>]) -> Option<char> {
     None
 }
 
+pub(super) fn braced_comment(node: V<'_>) -> bool {
+    kind(node) == NodeKind::Comment && crate::write::node::s(node, "form") == Some("braced")
+}
+
+/// `nodes` behind the braced comments they start with.
+pub(super) fn past_comments<'a, 'v>(nodes: &'a [V<'v>]) -> &'a [V<'v>] {
+    let comments = nodes
+        .iter()
+        .take_while(|node| braced_comment(**node))
+        .count();
+    nodes.get(comments..).unwrap_or_default()
+}
+
 fn invisible_at(node: V<'_>, next: Option<V<'_>>) -> bool {
     if empty_wrapper(node) {
         return true;

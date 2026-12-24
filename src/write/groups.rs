@@ -171,7 +171,26 @@ pub(super) fn write_group_rounds<'t>(
     if !refused {
         repair_with_candidates(w, (doc, from, group), (first, reported), reads);
     }
+    report_terminal_cr(w, group, reported);
+    w.settlement.terminal_cr = None;
     at
+}
+
+/// C2-W-016, C2-W-117: a rescue that reads back but for the lone CR at the end of the group takes the losses of the
+/// group back, and the CR is still lost. True where the group has that loss.
+fn report_terminal_cr(w: &mut Writer<'_>, group: Arr<'_>, reported: usize) -> bool {
+    let Some((lost, at)) = w.settlement.terminal_cr else {
+        return false;
+    };
+    let Some(text) = super::check::last_text(group.last()).filter(|text| id(*text) == lost) else {
+        return false;
+    };
+    let losses = w.sp.losses.get(reported..).unwrap_or_default();
+    if losses.iter().all(|loss| loss.node != Some(id(text))) {
+        w.sp.lost.remove(&id(text));
+        state::lose_at(w, text, Some("value"), Some(at));
+    }
+    true
 }
 
 /// C2-W-125: where the repair rows lose a node beside a text `^[`, the candidate steps repair the group from the start.
@@ -268,7 +287,8 @@ fn settle_rescued<'t>(
     reads: GroupReads<'_>,
 ) {
     w.sp.losses.truncate(reported);
-    super::lint_marks::finish(w, group, first, reads, false);
+    let lost_cr = report_terminal_cr(w, group, reported);
+    super::lint_marks::finish(w, group, first, reads, lost_cr);
 }
 
 /// Whether `node` is written into one group with the block `before` above it.

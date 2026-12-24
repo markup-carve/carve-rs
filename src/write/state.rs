@@ -98,6 +98,9 @@ pub struct Settlement {
     pub authored_counter: bool,
     /// A repair or a refused lint round spelled a group as a whole.
     pub repaired: bool,
+    /// C2-W-016: the last text of the current group and the offset of the lone CR that ends it, where a candidate
+    /// read back but for that CR.
+    pub(super) terminal_cr: Option<(usize, usize)>,
 }
 
 /// The spelling of a typed-opener paragraph below a list, footnote or description list.

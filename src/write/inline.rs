@@ -1595,7 +1595,7 @@ fn glued_part_into<'t>(
     nodes: &[N<'t>],
     (at, end): (usize, usize),
     flags: u32,
-    before: Option<char>,
+    (before, seen): (Option<char>, Option<char>),
     out: &mut String,
 ) {
     let Some(&node) = nodes.get(at) else {
@@ -1608,6 +1608,12 @@ fn glued_part_into<'t>(
     let after = mark.and_then(|_| edges::following(w, rest));
     if let Some(m) = mark {
         mark_form(w, node, m, after, before);
+        // C2-I-026: a braced comment counts as nothing, so the word character past it keeps the mark from pairing.
+        let past = edges::past_comments(rest);
+        if seen != before || past.len() != rest.len() {
+            let after = edges::following(w, past).filter(|c| *c != m);
+            mark_form(w, node, m, after, seen);
+        }
     } else if matches!(kind(node), NodeKind::SmallCaps | NodeKind::InlineExtension) {
         edges::flank_wrapper(w, node, before, rest);
     }
@@ -1924,6 +1930,8 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
     let base = out.len();
     let mut line_start = true;
     let mut last: Option<char> = None;
+    // C2-I-026: the character a delimiter has before it, which a braced comment leaves as it was.
+    let mut seen: Option<char> = None;
     let mut place = std::mem::take(&mut w.sources.list_start);
     let mut pending: Option<TrailingBackslash> = None;
     let mut fragments = super::boundaries::Fragments::default();
@@ -1935,6 +1943,7 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
         if is_line_comment(node) && !(line_start && (last.is_some() || place.starts_comment())) {
             out.push(' ');
             last = Some(' ');
+            seen = last;
             place = place.spaced();
         }
         // C2-L-021: a fragment of a continuation row starts at this node.
@@ -1942,6 +1951,7 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
             fragment_start(out, base);
             line_start = true;
             last = Some('\n');
+            seen = last;
             place = place::Place::default();
         }
         let end = part_end(w, nodes, at);
@@ -1953,13 +1963,16 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
         let trailing = place_escapes(w, nodes, at, end, flags, after_bang);
         place::enter(w, node, place);
         let start = out.len();
-        inline_part_into(w, nodes, (at, end), flags, (line_start, last), out);
+        inline_part_into(w, nodes, (at, end), flags, (line_start, last, seen), out);
         after_line_end(out, start, flags, last);
         let part = out.get(start..).unwrap_or("");
         let len = part.len();
         place = place.behind(w, node, part);
         if let Some(c) = part.chars().last() {
             last = Some(c);
+            if !edges::braced_comment(node) {
+                seen = last;
+            }
         }
         line_start = last == Some('\n') || (line_start && part.is_empty());
         if let Some(slash) = pending {
@@ -2008,7 +2021,7 @@ fn inline_part_into<'t>(
     nodes: &[N<'t>],
     (at, end): (usize, usize),
     flags: u32,
-    (line_start, last): (bool, Option<char>),
+    (line_start, last, seen): (bool, Option<char>, Option<char>),
     out: &mut String,
 ) {
     let Some(&node) = nodes.get(at) else {
@@ -2024,7 +2037,7 @@ fn inline_part_into<'t>(
         lose_atom_attributes(w, node);
         out.push_str("\\\n");
     } else {
-        glued_part_into(w, nodes, (at, end), flags, last, out);
+        glued_part_into(w, nodes, (at, end), flags, (last, seen), out);
     }
 }
 

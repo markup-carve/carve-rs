@@ -11,7 +11,7 @@ use super::{
     escape_text_note, mark, refs, scan_lone_brackets,
 };
 use crate::ast::NodeKind;
-use crate::view::V;
+use crate::view::{Arr, V};
 use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 
@@ -213,6 +213,31 @@ pub(in crate::write) fn last_text(node: Option<V<'_>>) -> Option<V<'_>> {
 
 pub(super) fn ends_line_with_cr(value: &str, at: usize) -> bool {
     value.as_bytes().get(past_blanks(value, at)) == Some(&b'\r')
+}
+
+/// C2-W-016: the last text of `group` where the lone CR that ends it is all the parse of `c` misses. That CR has no
+/// spelling at a line end, so such a candidate reads back as far as any can.
+pub(in crate::write) fn terminal_cr_loss<'t>(
+    c: &Check<'t>,
+    group: Arr<'t>,
+) -> Option<(N<'t>, usize)> {
+    let [(lost, field)] = c.losses.as_slice() else {
+        return None;
+    };
+    if c.changes() > 0
+        || c.misaligned
+        || !(c.trials.is_empty() && c.constructs.is_empty() && c.opened_lines.is_empty())
+        || field.as_deref() != Some("value")
+        || last_text(group.last()).map(id) != Some(id(*lost))
+    {
+        return None;
+    }
+    let value = text(*lost);
+    let cr = past_blanks(value, *c.value_at.get(&id(*lost))?);
+    let tail = value.get(cr..)?.strip_prefix('\r')?;
+    tail.bytes()
+        .all(|b| matches!(b, b' ' | b'\t'))
+        .then_some((*lost, cr))
 }
 
 pub(super) fn past_blanks(value: &str, at: usize) -> usize {

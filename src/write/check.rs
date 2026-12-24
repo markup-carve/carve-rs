@@ -59,7 +59,7 @@ use escape::{
     escape_in_content, escape_line_start, escape_owner_mark, has_other_form, is_escaped,
     joins_next, lose_value, opener_offsets, past_blanks, respell_step, text_at,
 };
-pub(super) use escape::{closing_mark, last_text};
+pub(super) use escape::{closing_mark, last_text, terminal_cr_loss};
 use match_chars::{
     Cursor, after_text_node, construct_start, ended_early, escape_closer, escape_mark, is_blank,
     match_characters, parse_ends_in_text, reads_into_closer, repairs_inside,

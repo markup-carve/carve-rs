@@ -26,6 +26,7 @@ impl<'t> StageB<'_, 't, '_> {
         let parsed = (self.round.last, self.round.source);
         let losses = self.w.sp.losses.len();
         let label_ids: HashSet<_> = labels.iter().map(|n| id(*n)).collect();
+        let beside = label_block_nodes(self.group, &label_ids);
         let start = (bare, losses);
         let mut asked = Vec::new();
         // A refused parse is the reported loss of the group (C2-W-133), so no later candidate replaces it.
@@ -40,7 +41,7 @@ impl<'t> StageB<'_, 't, '_> {
         let mut found = self.read_candidate();
         for _ in 0..MAX_ROUNDS {
             let Some(check) = &found else { return true };
-            if !add_note_openers(self.w, check, &label_ids, &mut asked) {
+            if !add_note_openers(self.w, check, (&label_ids, &beside), &mut asked) {
                 break;
             }
             found = self.try_note(start, &asked, &label_ids);
@@ -208,11 +209,34 @@ fn caret_link_nodes(node: N<'_>) -> Vec<(N<'_>, N<'_>)> {
     found
 }
 
-/// Adds the openers `check` asks for to `asked`, without the label's own and the bracket of a `^[`.
+/// The nodes of the leaf blocks that hold one of `labels`.
+fn label_block_nodes(group: Arr<'_>, labels: &HashSet<usize>) -> HashSet<usize> {
+    let mut found = HashSet::new();
+    let mut leaves: Vec<_> = group.iter().collect();
+    while let Some(leaf) = leaves.pop() {
+        if !super::super::node::is_inline_parent(leaf) {
+            for_each_slot(leaf, false, &mut |slot, _, _| leaves.extend(slot.iter()));
+            continue;
+        }
+        let mut below = Vec::new();
+        let mut pending = vec![leaf];
+        while let Some(node) = pending.pop() {
+            below.push(id(node));
+            for_each_slot(node, false, &mut |slot, _, _| pending.extend(slot.iter()));
+        }
+        if below.iter().any(|node| labels.contains(node)) {
+            found.extend(below);
+        }
+    }
+    found
+}
+
+/// Adds the openers `check` asks for to `asked`, without the label's own and the bracket of a `^[` in a block
+/// `beside` a label: only that note stays pending for the label.
 fn add_note_openers<'t>(
     w: &Writer<'_>,
     check: &Check<'t>,
-    labels: &HashSet<usize>,
+    (labels, beside): (&HashSet<usize>, &HashSet<usize>),
     asked: &mut Vec<(N<'t>, usize)>,
 ) -> bool {
     let before = asked.len();
@@ -220,8 +244,8 @@ fn add_note_openers<'t>(
         let opens_note = text(node)
             .get(..=at)
             .is_some_and(|t| t.ends_with(grammar::INLINE_NOTE));
-        if !labels.contains(&id(node))
-            && !opens_note
+        let pending = opens_note && beside.contains(&id(node));
+        if !(labels.contains(&id(node)) || pending)
             && w.escapes_of(node).binary_search(&at).is_err()
         {
             asked.push((node, at));

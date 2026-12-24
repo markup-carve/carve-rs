@@ -58,7 +58,7 @@ fn spells_key<'t>(nodes: impl IntoIterator<Item = N<'t>>, depth: &mut usize) -> 
 pub(super) fn every_caret_counts<'t>(siblings: impl Iterator<Item = N<'t>>) -> bool {
     let (mut key, mut forms) = (false, false);
     for k in siblings {
-        if kind(k) == NodeKind::Text && text(k).contains(ch::LBRACE) {
+        if kind(k) == NodeKind::Text && may_quote_brackets(text(k)) {
             return true;
         }
         if kind(k) == NodeKind::Link {
@@ -73,6 +73,12 @@ pub(super) fn every_caret_counts<'t>(siblings: impl Iterator<Item = N<'t>>) -> b
         }
     }
     key && forms
+}
+
+/// C2-I-033: only a value of an attribute block holds brackets that close nothing, so a text with no brace, or with
+/// neither a quote nor the `=` of a bare value, has none.
+fn may_quote_brackets(value: &str) -> bool {
+    value.contains(ch::LBRACE) && value.contains(['"', '\'', '='])
 }
 
 /// A hard break is a backslash or a space by its place, and `%%` a comment only behind a blank.
@@ -147,6 +153,8 @@ fn scan_text_note_closers<'t>(
     for k in kids {
         if kind(k) == NodeKind::Text {
             scan.text(k, found);
+        } else if kind(k) == NodeKind::Code {
+            // A code span holds no bracket of the note and bounds none.
         } else if scan.kept && !is_break(Some(k)) {
             scan.nested(k);
         } else if pair(k) && scan.keep(found) {
@@ -226,7 +234,7 @@ impl<'t> NoteScan<'t> {
             return;
         }
         for child in written_inlines(node) {
-            if kind(child) == NodeKind::Text && text(child).contains(ch::LBRACE) {
+            if kind(child) == NodeKind::Text && may_quote_brackets(text(child)) {
                 self.reset();
                 return;
             }

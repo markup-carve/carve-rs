@@ -264,7 +264,19 @@ pub(super) fn compare_group<'t>(
     }
     escape_openers(w, &mut c, parsed, if first { 1 } else { 2 });
     check::place_opened_line_escapes(w, &mut c);
+    round.equal = round.equal || reads_back_but_for_cr(w, &c, group);
     c
+}
+
+/// C2-W-016: a lone CR that ends the group has no spelling, so a candidate that misses nothing else reads back as far
+/// as any can. The CR is reported once.
+fn reads_back_but_for_cr<'t>(w: &mut Writer<'t>, c: &Check<'t>, group: Arr<'t>) -> bool {
+    let Some((text, at)) = check::terminal_cr_loss(c, group) else {
+        return false;
+    };
+    super::state::lose_at(w, text, Some("value"), Some(at));
+    w.settlement.terminal_cr = Some((id(text), at));
+    true
 }
 
 pub(super) fn written_text<'t>(w: &mut Writer<'t>, group: Arr<'t>, first: bool) -> String {
