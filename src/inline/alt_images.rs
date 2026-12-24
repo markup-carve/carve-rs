@@ -13,8 +13,11 @@ use std::ops::Range;
 /// linear in a document of many contents.
 const FREE_BYTES: usize = 1 << 14;
 const EXACT_READS: usize = 8;
-/// The reads behind the exact ones, each of which settles all it shows. After them no `%%` that is
-/// left stays text but those in front of the first one not settled.
+/// The reads behind the exact ones: these settle as much as an exact one, without the openers that
+/// form no image.
+const NARROW_READS: usize = 8;
+/// Then each read settles all it shows. After these no `%%` that is left stays text but those in
+/// front of the first one not settled.
 const HASTY_READS: usize = 8;
 
 /// What one pass read of the images.
@@ -22,6 +25,8 @@ const HASTY_READS: usize = 8;
 pub(super) struct AltRead {
     /// The `![` that opened a bracket.
     pub(super) openers: Vec<Opener>,
+    /// The start of the alt text of each `![` that a bracket closed, and the place of that bracket.
+    pub(super) closed: Vec<(usize, usize)>,
     /// Each `%%` kept as text, in source order; empty once `AltImages` took it over.
     pub(super) kept: Vec<Kept>,
     /// Each `%%` that cut a label, which is a comment behind it too.
@@ -65,7 +70,7 @@ pub(super) struct AltImages {
     texts: Option<AddrSet<usize>>,
     /// Whether the last read was to show the openers, which text behind a `%%` hides.
     reveals: bool,
-    /// The openers that no bracket closes, known behind the exact reads.
+    /// The openers that form no image, known behind the exact reads.
     refused: HashSet<usize>,
     reads: usize,
     /// What the passes of this read kept, as each settles the notes for the next.
@@ -90,9 +95,17 @@ impl AltImages {
         self.reveals
     }
 
-    /// Goes on without the openers that no bracket closes.
-    pub(super) fn refuse(&mut self, unclosed: HashSet<usize>) {
-        self.refused = unclosed;
+    /// The images of a first read with the comments settled so far.
+    pub(super) fn settled(&self) -> Self {
+        Self {
+            comments: self.comments.clone(),
+            ..Self::default()
+        }
+    }
+
+    /// Goes on without the openers that form no image.
+    pub(super) fn refuse(&mut self, unformed: HashSet<usize>) {
+        self.refused = unformed;
         self.reveals = false;
         self.texts = None;
     }
@@ -146,13 +159,14 @@ impl AltImages {
         }
         self.reads += 1;
         let exact = exact_reads(text);
-        if self.reads <= exact {
+        let narrow = exact + NARROW_READS;
+        if self.reads <= narrow {
             self.settle_run(&misread, read, text, depth_cap);
         } else {
             self.settle_all(&misread, read);
         }
         self.reveals = self.reads == exact;
-        if self.reveals || self.reads > exact + HASTY_READS {
+        if self.reveals || self.reads > narrow + HASTY_READS {
             let kept = self.kept.iter().map(|kept| kept.at);
             self.texts = Some(kept.filter(|&at| at < first.at).collect());
         }

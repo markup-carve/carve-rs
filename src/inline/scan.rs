@@ -1122,6 +1122,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             self.own.close();
         }
         if matches!(top.kind, BKind::Image { .. }) {
+            self.alts.closed.push((top.inner, i));
             self.open_images -= usize::from(self.images.may_form(top.inner));
         }
         self.notes_open -= usize::from(top.kind == BKind::Footnote);

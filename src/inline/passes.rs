@@ -3,7 +3,7 @@ use super::Env;
 use super::alt_images::AltImages;
 use super::content::Content;
 use super::note_passes::{Notes, PassNotes};
-use super::scan::probe::unclosed;
+use super::scan::probe::unformed;
 use super::scan::{Bufs, MAX_PASSES, Read, Scanned, scan_pass};
 use super::token::Tok;
 use crate::Arena;
@@ -59,8 +59,9 @@ impl<'a> Passes<'_, '_, 'a> {
             let (text, depth_cap) = (&self.c.text, self.env.depth_cap);
             return self.images.settle(&read.alts, text, depth_cap);
         }
-        let unclosed = unclosed(self.c, self.env, self.bufs, &read.alts.openers);
-        self.images.refuse(unclosed);
+        let images = self.images.settled();
+        let unformed = unformed(self.c, self.env, self.bufs, &images, &read.alts.openers);
+        self.images.refuse(unformed);
         true
     }
 
