@@ -807,18 +807,6 @@ impl Pass<'_> {
         claim::json_source_name(node, self.opener)
     }
 
-    fn source_record(
-        &mut self,
-        m: &Matcher,
-        map: &Map<String, Value>,
-        node: &Value,
-    ) -> Option<Value> {
-        if m.form != Form::Div {
-            return claim::source_record(m.form, &m.name, map, &self.scope);
-        }
-        super::standard::div_source(node, &m.name, &self.scope, self.opener, &mut self.lines)
-    }
-
     fn fail(&mut self, code: &str, message: &str) {
         self.entries.push(entry(code, message));
     }
@@ -895,7 +883,17 @@ impl Pass<'_> {
         node: &Value,
         typed: &OwnedNode,
     ) -> Attempt {
-        let Some(source) = self.source_record(m, map, node) else {
+        let source = match m.form {
+            Form::Div => super::standard::div_source(
+                node,
+                &m.name,
+                &self.scope,
+                self.opener,
+                &mut self.lines,
+            ),
+            form => claim::source_record(form, &m.name, map, &self.scope),
+        };
+        let Some(source) = source else {
             self.fail(
                 "extension-transform-failed",
                 &format!(
