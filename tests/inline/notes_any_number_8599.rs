@@ -79,3 +79,11 @@ fn notes_go_on_forming_past_the_cap() {
     let html = render(&"^[^[*[^]".repeat(230));
     assert_eq!(html.matches(NOTE).count(), 131, "{html}");
 }
+
+/// The record cannot tell of the last note, whose extension has no room in those in front, and
+/// their own reads use up what the notes may take.
+#[test]
+fn a_note_that_only_its_own_read_tells_of_is_not_text() {
+    let html = render(&format!("x{} ^[[^x[] ^[a :n[b](])\n", " ^[".repeat(197)));
+    assert_eq!(html.matches(NOTE).count(), 1, "{html}");
+}

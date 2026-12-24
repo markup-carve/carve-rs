@@ -11,7 +11,7 @@ use crate::ast::{
     LinkRefForm, LiteralInline, Math, Mention, Node, RawInline, Symbol, Tag, Xref, XrefNamespace,
 };
 use crate::chars::{ByteSet, fold_label, is_flank_space, is_joining, is_word};
-use crate::{Arena, tables};
+use crate::tables;
 use super::note_passes::{Notes, PassNotes};
 use super::note_record::BracketReading;
 use super::rest_record::{RestReading, RestRecord};
@@ -1040,6 +1040,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
                     matches!(top.kind, BKind::Image { .. }) && self.alts.kept_behind(top.inner);
                 self.close_pair(&top, i);
                 self.alts.closing = false;
+                self.record_tail(i);
                 true
             }
         };

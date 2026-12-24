@@ -45,9 +45,13 @@ pub(super) struct BracketReading {
     delimiters: usize,
     /// The delimiters that found no room. A later note may have it.
     refused: usize,
-    /// Whether an extension found no room, so that its closer took a link tail. In a later note
-    /// that has the room the closer takes none.
+    /// Whether an extension found no room.
     refused_extension: bool,
+    /// Whether a later closer took a tail that holds a form. In a later note that closer may be the
+    /// one of the extension, which takes none.
+    tail_in_doubt: bool,
+    /// The last closer that took such a tail.
+    last_tail: Option<usize>,
 }
 
 impl BracketReading {
@@ -60,6 +64,8 @@ impl BracketReading {
             delimiters: 0,
             refused: 0,
             refused_extension: false,
+            tail_in_doubt: false,
+            last_tail: None,
         };
         reading.write(note_bracket, Step::Opens, 0);
         reading
@@ -89,6 +95,12 @@ impl BracketReading {
     pub(super) fn close(&mut self, at: usize, place: usize) {
         self.write(at, Step::Closes, place + 1);
         self.extensions.pop_if(|last| *last == place);
+    }
+
+    /// The closer at `at` took a tail that holds more than plain text.
+    pub(super) const fn tail(&mut self, at: usize) {
+        self.last_tail = Some(at);
+        self.tail_in_doubt |= self.refused_extension;
     }
 
     /// A delimiter opened, and `open` of them are open.
@@ -127,7 +139,9 @@ impl BracketReading {
     fn join(&mut self, rest: &Self, at: usize) {
         self.delimiters = self.delimiters.max(rest.delimiters);
         self.refused += rest.refused;
+        self.tail_in_doubt |= rest.tail_in_doubt || self.refused_extension && rest.last_tail >= Some(at);
         self.refused_extension |= rest.refused_extension;
+        self.last_tail = self.last_tail.max(rest.last_tail);
         let row = rest.number(at).and_then(|number| rest.rows.get(number));
         self.end(row.map_or(rest.rest, |row| row.course));
     }
@@ -142,7 +156,7 @@ impl BracketReading {
 
     /// See `NoteRecord::closes`; `None` too where the reading holds no such note.
     fn closes(&self, note_bracket: usize, room: usize, likely: bool) -> Option<bool> {
-        if self.refused_extension && !likely {
+        if self.tail_in_doubt {
             return None;
         }
         let number = self.number(note_bracket)?;
@@ -217,7 +231,7 @@ impl NoteRecord {
     /// Whether the note at `start` closes when `room` more entries may be open, itself included, or
     /// `None` where only reading it tells. Past the room an opener is text and its closer pops one
     /// in front of it, so a fall by the whole room from any later point closes the note too. A
-    /// `likely` answer leaves out what found no room.
+    /// `likely` answer leaves out the delimiters that found no room.
     pub(super) fn closes(&self, start: usize, room: usize, likely: bool) -> Option<bool> {
         let bracket = start + 1;
         self.joined

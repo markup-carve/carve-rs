@@ -2,7 +2,7 @@
 use super::super::alt_images::AltRead;
 use super::super::note_passes::TextForm;
 use super::super::note_record::{Ahead, BracketReading};
-use super::{Arena, BKind, Bufs, K, Kind, Node, Scanner};
+use super::{BKind, Bufs, FORM_START, K, Kind, Node, Scanner};
 
 impl Scanner<'_, '_, '_> {
     /// A caret pair here opens nothing: it stands in a note that may close, or in the span of one
@@ -60,6 +60,16 @@ impl Scanner<'_, '_, '_> {
         }
     }
 
+    /// The closer at `closer` took what stands between it and the scan as its tail.
+    pub(super) fn record_tail(&mut self, closer: usize) {
+        if let Some(reading) = &mut self.reading {
+            let tail = self.b.get(closer + 2..self.i.saturating_sub(1)).unwrap_or_default();
+            if FORM_START.find(tail).is_some() {
+                reading.tail(closer);
+            }
+        }
+    }
+
     /// Makes the note at `i` text when it does not close, where the record of a note in front of it
     /// can tell.
     fn settle_note(&mut self, i: usize) {
@@ -104,13 +114,11 @@ impl Scanner<'_, '_, '_> {
     /// end of the content or, unless it is to be read `whole`, to where the record reads alike.
     fn read_ahead(&mut self, start: usize, whole: bool) -> Ahead {
         let in_front = self.depth();
-        let arena = Arena::new();
-        let c = self.c.in_arena(&arena);
         let mut bufs = Bufs {
             memo: std::mem::take(self.memo),
             ..Bufs::default()
         };
-        let mut ahead = Scanner::new(&c, self.env, Vec::new(), &mut bufs, self.images, self.notes);
+        let mut ahead = Scanner::new(self.c, self.env, Vec::new(), &mut bufs, self.images, self.notes);
         // The entries in front only take room.
         ahead.text_notes_gone = in_front;
         ahead.open_images = self.open_images;
