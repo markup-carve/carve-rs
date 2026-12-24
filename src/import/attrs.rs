@@ -2,6 +2,7 @@
 //! mapping of C2-M-052.
 
 use super::dom::{Dom, Id};
+use super::sections::heading_level;
 use super::value::{Map, Value};
 use super::{Code, Cx};
 use std::collections::HashMap;
@@ -444,7 +445,8 @@ impl Cx {
         let styled = align_styled && align_style(self.dom.attr(id, "style")).is_some();
         let mut entries = Vec::new();
         for (name, value) in list {
-            if is_carrier(&name) && !reads_carrier(&tag, &name, || self.heading_level(id).is_some())
+            if is_carrier(&name)
+                && !reads_carrier(&tag, &name, || heading_level(&self.dom, id).is_some())
             {
                 let why = if name == SOURCE_LEVEL || name.ends_with("-id") {
                     "the element is no heading"

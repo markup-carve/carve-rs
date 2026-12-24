@@ -3,6 +3,7 @@
 use super::dom::Id;
 use super::inline::ty;
 use super::notes::is_footnote_section;
+use super::sections::section_heading;
 use super::value::Value;
 use super::{Code, Cx};
 use crate::ast::NodeKind;
@@ -146,7 +147,7 @@ pub(crate) fn collect(cx: &mut Cx, nodes: &[Id]) {
         } else if matches!(cx.dom.tag(n), Some("html" | "body"))
             || (cx.dom.is(n, "section")
                 && !is_footnote_section(&cx.dom, n)
-                && cx.section_heading(n).is_some())
+                && section_heading(&cx.dom, n).is_some())
         {
             pending.extend(cx.dom.children(n).iter().rev());
         }

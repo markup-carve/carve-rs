@@ -1,10 +1,14 @@
 //! C2-M-122 to C2-M-124: the page pass of the `word` and `google-docs` adapters, which reads CSS page breaks as page breaks.
 
 use super::attrs::{Treatment, class_list, treatment};
+use super::css::{Comments, style_pieces};
 use super::declarations::Declaration;
 use super::dom::{Dom, Id};
-use super::paste::{declaration_parts, element, replace, set_attrs};
-use std::collections::HashMap;
+use super::notes::is_footnote_section;
+use super::paste::{element, replace, set_attrs};
+use super::sections::section_heading;
+use super::snippets::snippet_uses;
+use std::collections::{HashMap, HashSet};
 
 const PAGE_BREAK: &str = "page-break";
 
@@ -72,16 +76,13 @@ fn gives_break(all: &[Declaration], side: Side) -> bool {
 
 fn breaks_of(dom: &Dom, id: Id) -> Option<Breaks> {
     let style = dom.attr(id, "style")?;
-    if !style
-        .as_bytes()
-        .windows(6)
-        .any(|w| w.eq_ignore_ascii_case(b"break-"))
-    {
+    let named = |w: &[u8]| w.eq_ignore_ascii_case(b"break-") || w.starts_with(b"/*");
+    if !style.as_bytes().windows(6).any(named) {
         return None;
     }
-    let all: Vec<_> = declaration_parts(style)
-        .into_iter()
-        .filter_map(Declaration::read)
+    let all: Vec<_> = style_pieces(style, Comments::Skipped)
+        .iter()
+        .filter_map(|piece| Declaration::read_bare(piece.text, &piece.bare))
         .collect();
     let sides = Sides {
         before: gives_break(&all, Side::Before),
@@ -225,12 +226,26 @@ impl FlowOutput {
     }
 }
 
-struct PagePass<'a> {
+struct PagePass<'a, L> {
     dom: &'a mut Dom,
     contents: HashMap<Id, Content>,
+    /// The breaks this pass wrote in front of an element.
+    leading: HashSet<Id>,
+    /// The paragraphs that become list items after this pass, where no snippet carrier is read.
+    leaves: L,
+    uses: Option<HashSet<Id>>,
 }
 
-impl PagePass<'_> {
+impl<L: Fn(&Dom, Id) -> bool> PagePass<'_, L> {
+    /// Read at the first carrier: the pass drops only elements that stand for no use, so the walk then finds the same ones.
+    fn is_snippet_use(&mut self, id: Id) -> bool {
+        self.dom.has(id, "data-carve-snippet")
+            && self
+                .uses
+                .get_or_insert_with(|| snippet_uses(self.dom, &self.leaves))
+                .contains(&id)
+    }
+
     fn content_of(&mut self, id: Id) -> Content {
         if let Some(&known) = self.contents.get(&id) {
             return known;
@@ -241,7 +256,7 @@ impl PagePass<'_> {
     }
 
     fn read_content(&mut self, id: Id) -> Content {
-        if self.dom.has(id, "id") || self.dom.has(id, "name") {
+        if self.dom.has(id, "id") || self.dom.has(id, "name") || self.is_snippet_use(id) {
             return Content::Filled;
         }
         let breaks = breaks_of(self.dom, id).is_some();
@@ -296,10 +311,11 @@ impl PagePass<'_> {
 
     fn page_break(&mut self, side: Side) -> (Id, Mark) {
         let class = vec![("class".to_string(), PAGE_BREAK.to_string())];
-        (
-            element(self.dom, "hr", class, Vec::new()),
-            Mark::Break(side),
-        )
+        let rule = element(self.dom, "hr", class, Vec::new());
+        if side == Side::Before {
+            self.leading.insert(rule);
+        }
+        (rule, Mark::Break(side))
     }
 
     /// The breaks and comments an empty element leaves in its place.
@@ -332,24 +348,68 @@ impl PagePass<'_> {
 
     /// What stands in the place of a child of a flow.
     fn place(&mut self, id: Id) -> Vec<(Id, Mark)> {
-        match self.content_of(id) {
-            Content::Breaks => return self.leavings(id),
-            Content::Filled => self.enter(id),
-            Content::Empty => {}
+        let held = self.content_of(id);
+        if held == Content::Breaks {
+            return self.leavings(id);
         }
+        let lifted = held == Content::Filled && self.enter_and_lift(id);
         let own = (id, Mark::Content);
-        if takes_no_break(self.dom, id) {
-            return vec![own];
-        }
-        let Some(Breaks { sides, rest }) = breaks_of(self.dom, id) else {
-            return vec![own];
+        let breaks = if takes_no_break(self.dom, id) {
+            None
+        } else {
+            breaks_of(self.dom, id)
+        };
+        let Some(Breaks { mut sides, rest }) = breaks else {
+            let front = lifted.then_some(Sides {
+                before: true,
+                after: false,
+            });
+            return self.around(front, vec![own]);
         };
         take_out(self.dom, id, rest);
         if self.dom.is(id, "hr") {
             mark_rule(self.dom, id);
             return vec![(id, Mark::Rule(sides))];
         }
+        sides.before |= lifted;
         self.around(Some(sides), vec![own])
+    }
+
+    /// Enters an element and gives whether a break moves from its start to its front.
+    fn enter_and_lift(&mut self, id: Id) -> bool {
+        let opening = if self.dom.is(id, "section") {
+            let mut children = self.dom.children(id).iter().copied();
+            children.find(|&child| !self.dom.is_blank(child))
+        } else {
+            None
+        };
+        self.enter(id);
+        opening.is_some_and(|opening| self.lift_break(id, opening))
+    }
+
+    /// C2-M-123: takes the break in front of the first node out of a section that opens at a heading.
+    fn lift_break(&mut self, section: Id, opening: Id) -> bool {
+        let nodes = self.dom.children(section).to_vec();
+        let Some(at) = nodes
+            .iter()
+            .position(|&node| node == opening)
+            .and_then(|at| at.checked_sub(1))
+            .filter(|&at| {
+                nodes
+                    .get(at)
+                    .is_some_and(|rule| self.leading.contains(rule))
+            })
+        else {
+            return false;
+        };
+        let mut without = nodes.clone();
+        without.remove(at);
+        self.dom.set_children(section, without);
+        if section_heading(self.dom, section).is_some() && !is_footnote_section(self.dom, section) {
+            return true;
+        }
+        self.dom.set_children(section, nodes);
+        false
     }
 
     /// C2-M-123: the flows below a child of a flow.
@@ -379,7 +439,7 @@ impl PagePass<'_> {
 }
 
 /// Whether any `style` gives a page break.
-pub(super) fn declared(dom: &Dom) -> bool {
+fn declared(dom: &Dom) -> bool {
     let mut pending = vec![dom.root];
     while let Some(id) = pending.pop() {
         if breaks_of(dom, id).is_some() {
@@ -390,11 +450,18 @@ pub(super) fn declared(dom: &Dom) -> bool {
     false
 }
 
-pub(super) fn read(dom: &mut Dom) {
+/// `leaves` names the paragraphs that become list items after this pass.
+pub(super) fn read(dom: &mut Dom, leaves: impl Fn(&Dom, Id) -> bool) {
+    if !declared(dom) {
+        return;
+    }
     let root = dom.root;
     PagePass {
         dom,
         contents: HashMap::new(),
+        leading: HashSet::new(),
+        leaves,
+        uses: None,
     }
     .flow(root);
 }

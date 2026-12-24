@@ -19,11 +19,16 @@ pub(crate) fn declarations(style: &str) -> Vec<Declaration> {
 impl Declaration {
     /// One piece of a `style`; an empty piece gives `None`.
     pub(crate) fn read(part: &str) -> Option<Self> {
-        let text = part.trim_matches(css_space);
+        Self::read_bare(part, part)
+    }
+
+    /// C2-M-122: a piece as written, compared by its text without comments.
+    pub(super) fn read_bare(text: &str, bare: &str) -> Option<Self> {
+        let text = text.trim_matches(css_space);
         if text.is_empty() {
             return None;
         }
-        let (name, raw) = text.split_once(':').unwrap_or(("", ""));
+        let (name, raw) = bare.split_once(':').unwrap_or(("", ""));
         let raw = raw.trim_matches(css_space);
         let lower = raw.to_ascii_lowercase();
         let mark = lower
