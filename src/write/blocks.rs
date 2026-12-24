@@ -8,8 +8,8 @@ use super::attrs::{
 };
 use super::backtick_kind::escape_backtick_kind;
 use super::inline::{
-    BARE_BREAKS, IN_FIGURE_GROUP, braced_comment, label_text, line_comment_text, write_content,
-    write_inlines,
+    BARE_BREAKS, IN_FIGURE_GROUP, braced_comment, is_blank_content, label_text, line_comment_text,
+    write_content, write_inlines,
 };
 use super::node::{
     N, caption, children, classes, has, id, int, list, marker, marker_start, s, task, task_mark,
@@ -287,7 +287,9 @@ fn text_leaf<'t>(
     mark: &str,
     indent: &str,
 ) {
-    if children(node).is_empty() {
+    // C2-W-117: a marker without content reads back as text.
+    let blank = kind(node) != NodeKind::Paragraph && is_blank_content(children(node));
+    if children(node).is_empty() || blank {
         lose(w, node, None);
         return;
     }

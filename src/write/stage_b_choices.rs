@@ -6,6 +6,7 @@ use super::{
     mark_reported_line_kinds, repair_before_siblings, repair_bracket_content, text, texts_inside,
 };
 use crate::write::grammar::{self, byte};
+use crate::write::node::s;
 
 impl<'t> StageB<'_, 't, '_> {
     pub(super) fn prepare(&mut self, bare: &mut Check<'t>, case_eight_row: bool) -> Choices<'t> {
@@ -128,6 +129,7 @@ impl<'t> StageB<'_, 't, '_> {
     pub(super) fn apply_fallback(&mut self, verified: &Check<'t>, choices: &Choices<'t>) {
         let mut offsets = HashSet::new();
         let collapsed = collapsed_reference_texts(self.group);
+        let commented = commented_texts(self.group);
         for (node, at) in choices
             .reported
             .iter()
@@ -140,8 +142,9 @@ impl<'t> StageB<'_, 't, '_> {
                     .filter(|(node, at)| !choices.rowless.contains(&(id(*node), *at))),
             )
         {
-            if collapsed.contains(&id(*node))
-                && text(*node).as_bytes().get(*at) == Some(&byte::LBRACKET)
+            if commented.contains(&id(*node))
+                || (collapsed.contains(&id(*node))
+                    && text(*node).as_bytes().get(*at) == Some(&byte::LBRACKET))
             {
                 continue;
             }
@@ -150,7 +153,7 @@ impl<'t> StageB<'_, 't, '_> {
             }
         }
         for (node, at) in self.verified_repairs(verified, &collapsed) {
-            if offsets.insert((id(node), at)) {
+            if !commented.contains(&id(node)) && offsets.insert((id(node), at)) {
                 self.w.add_escape(node, at);
             }
         }
@@ -194,4 +197,50 @@ fn drop_stray_closers<'t>(bare: &mut Check<'t>, group: Arr<'_>) -> Vec<(N<'t>, u
     let mut stray = bare.closers.clone();
     stray.retain(|(node, _)| !kept.contains(node));
     bare.drop_escapes_if(|node, at| stray.contains(&(id(node), at)))
+}
+
+/// The texts that a line comment before them on their line takes (C2-I-024), where a backslash only changes the comment.
+fn commented_texts(group: Arr<'_>) -> HashSet<usize> {
+    let mut texts = HashSet::new();
+    let mut in_comment = false;
+    // `None` ends the line of a content.
+    let mut pending: Vec<_> = group.iter().rev().map(Some).collect();
+    while let Some(step) = pending.pop() {
+        let Some(node) = step else {
+            in_comment = false;
+            continue;
+        };
+        match kind(node) {
+            NodeKind::SoftBreak | NodeKind::HardBreak => in_comment = false,
+            // C2-B-135: percent signs are text in a line block.
+            NodeKind::LineBlock => {}
+            NodeKind::Comment if s(node, "form") == Some("line") => in_comment = true,
+            _ if ["value", "raw"]
+                .iter()
+                .any(|field| s(node, field).is_some_and(|value| value.contains('\n'))) =>
+            {
+                in_comment = false;
+            }
+            NodeKind::Text => {
+                if in_comment {
+                    texts.insert(id(node));
+                }
+            }
+            _ => {
+                let from = pending.len();
+                let inline = grammar::delimiter(kind(node)).is_some()
+                    || grammar::bracket_barrier(kind(node))
+                    || kind(node) == NodeKind::SmallCaps;
+                in_comment &= inline;
+                super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
+                    pending.extend(slot.iter().map(Some));
+                    if !inline {
+                        pending.push(None);
+                    }
+                });
+                pending.get_mut(from..).unwrap_or_default().reverse();
+            }
+        }
+    }
+    texts
 }

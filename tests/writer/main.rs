@@ -57,6 +57,7 @@ mod writer_diagnostics_order_6619;
 mod writer_edge_space_6482;
 mod writer_empty_caption_7345;
 mod writer_empty_text_4609;
+mod writer_empty_texts_8667;
 mod writer_escape_rounds_7196;
 mod writer_escape_table_6579;
 mod writer_escapes_8435_8468;
