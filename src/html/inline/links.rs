@@ -302,7 +302,7 @@ fn push_definition_attrs(el: &mut El<'_>, def: Option<&crate::resolve::files::Li
 }
 
 /// C2-H-139: an attribute block as text, in the fixed order, unescaped.
-fn block_text(attrs: Option<&Attrs>, lang: Option<&str>) -> String {
+pub(crate) fn block_text(attrs: Option<&Attrs>, lang: Option<&str>) -> String {
     let mut out = String::new();
     let part = |out: &mut String, sigil: &str, text: &str| {
         out.push(if out.is_empty() { '{' } else { ' ' });

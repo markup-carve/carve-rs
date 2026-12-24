@@ -29,7 +29,7 @@ mod task;
 pub(crate) use table::percent;
 pub mod url;
 pub(crate) use inline::CORE_SEMANTIC_KEYS;
-pub(crate) use inline::bare_or_quoted;
+pub(crate) use inline::{bare_or_quoted, block_text};
 
 use crate::ast::{Document, LinkReferenceDefinition, Node, XrefDisplay};
 use crate::hash::{AddrMap, AddrSet};

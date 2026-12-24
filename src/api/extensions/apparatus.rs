@@ -32,9 +32,20 @@ pub(super) fn written(nodes: &[Value]) -> String {
 /// A mutable document-order visit. A false result leaves the visited subtree
 /// alone, including a newly replaced node. Fallback and metadata are inert.
 pub(super) fn walk(view: &mut Value, visit: &mut impl FnMut(&mut Value) -> bool) {
+    walk_files(view, &mut |node, _| visit(node));
+}
+
+/// [`walk`] with the file of each node: 0 is the document, and each include that the walk enters is the next number.
+pub(super) fn walk_files(view: &mut Value, visit: &mut impl FnMut(&mut Value, usize) -> bool) {
     let declared = DeclaredSlots::of(view.get("extensions"));
     if let Some(body) = view.get_mut("children") {
-        Walk { visit, declared }.descend(body, 0);
+        let mut walk = Walk {
+            visit,
+            declared,
+            file: 0,
+            includes: 0,
+        };
+        walk.descend(body, 0);
     }
 }
 
@@ -66,9 +77,11 @@ fn present_fields<'k>(keys: impl Iterator<Item = &'k String>) -> u32 {
 struct Walk<'v, F> {
     visit: &'v mut F,
     declared: DeclaredSlots,
+    file: usize,
+    includes: usize,
 }
 
-impl<F: FnMut(&mut Value) -> bool> Walk<'_, F> {
+impl<F: FnMut(&mut Value, usize) -> bool> Walk<'_, F> {
     fn descend(&mut self, node: &mut Value, depth: usize) {
         if depth > crate::resolve::VIEW_WALK_CAP {
             return;
@@ -86,9 +99,19 @@ impl<F: FnMut(&mut Value) -> bool> Walk<'_, F> {
             }
             return;
         }
-        if !(self.visit)(node) {
+        if !(self.visit)(node, self.file) {
             return;
         }
+        let outer = self.file;
+        if ty(node) == "include" {
+            self.includes += 1;
+            self.file = self.includes;
+        }
+        self.fields(node, depth);
+        self.file = outer;
+    }
+
+    fn fields(&mut self, node: &mut Value, depth: usize) {
         let mut present = node.as_object().map_or(0, |map| present_fields(map.keys()));
         while present != 0 {
             let field = SLOT_FIELDS.get(present.trailing_zeros() as usize);
