@@ -24,7 +24,7 @@ pub(super) fn take_verbatim_references<'t>(
     (first, reported): (bool, usize),
     cache: GroupReads<'_>,
 ) {
-    if w.authored_counter_settled {
+    if w.settlement.authored_counter {
         return;
     }
     if !w.tree_refs || w.lines.is_empty() {

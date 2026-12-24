@@ -77,7 +77,7 @@ pub use transforms::{
 pub use wikilinks::{UrlFn, UrlGenerator, WikilinkRequest, WikilinksOptions, wikilinks};
 
 use super::{Entry, Error, Extension, ExtensionDeclaration};
-use crate::write::{Definition, SourceScope};
+use crate::write::{ClaimLines, Definition, SourceScope};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
@@ -309,6 +309,7 @@ impl Matchers {
             scope,
             used: Vec::new(),
             entries: Vec::new(),
+            lines: ClaimLines::default(),
         };
         for node in &mut doc.children {
             owned_walk(node, &mut pass, 0)?;
@@ -389,6 +390,7 @@ impl Matchers {
             scope,
             used: Vec::new(),
             entries: Vec::new(),
+            lines: ClaimLines::default(),
         };
         for node in doc.children.iter_mut() {
             walk(node, arena, &mut pass, 0)?;
@@ -477,6 +479,7 @@ impl Matchers {
             scope: SourceScope::new(definitions(doc.get("children"))).with_divs(self.div_names()),
             used: Vec::new(),
             entries: Vec::new(),
+            lines: ClaimLines::default(),
         };
         if let Some(children) = doc.get_mut("children") {
             pass.claim_tree(children);
@@ -648,6 +651,7 @@ struct Pass<'a> {
     scope: SourceScope,
     used: Vec<ExtensionDeclaration>,
     entries: Vec<Entry>,
+    lines: ClaimLines,
 }
 
 impl Pass<'_> {
@@ -740,8 +744,14 @@ impl Pass<'_> {
             return Ok(None);
         };
         let source = match node {
-            Node::CodeBlock(code) => Some(typed_fence_source(&m.name, code)?),
-            _ => super::standard::div_source_typed(node, &m.name, &self.scope, self.opener),
+            Node::CodeBlock(code) => Some(claim::typed_fence_source(&m.name, code)?),
+            _ => super::standard::div_source_typed(
+                node,
+                &m.name,
+                &self.scope,
+                self.opener,
+                &mut self.lines,
+            ),
         };
         let Some(source) = source else {
             self.fail(
@@ -873,7 +883,17 @@ impl Pass<'_> {
         node: &Value,
         typed: &OwnedNode,
     ) -> Attempt {
-        let Some(source) = source_record(m.form, &m.name, map, &self.scope, self.opener) else {
+        let source = match m.form {
+            Form::Div => super::standard::div_source(
+                node,
+                &m.name,
+                &self.scope,
+                self.opener,
+                &mut self.lines,
+            ),
+            form => claim::source_record(form, &m.name, map, &self.scope),
+        };
+        let Some(source) = source else {
             self.fail(
                 "extension-transform-failed",
                 &format!(
@@ -927,6 +947,9 @@ impl Pass<'_> {
             );
             return Attempt::Retained;
         };
+        if !m.claimer.engine() {
+            self.lines.clear();
+        }
         if !self.used.iter().any(|d| d.name == decl.name) {
             self.used.push(decl);
         }
@@ -1169,62 +1192,6 @@ fn reads_back(node: &Value, decl: &ExtensionDeclaration, form: Form) -> bool {
         "children": [child],
     });
     crate::reader::read_tree_json(&doc.to_string()).is_ok()
-}
-
-fn source_record(
-    form: Form,
-    name: &str,
-    map: &Map<String, Value>,
-    scope: &SourceScope,
-    opener: &dyn Fn(Option<&str>, usize) -> Option<String>,
-) -> Option<Value> {
-    match form {
-        Form::Div => super::standard::div_source(&Value::Object(map.clone()), name, scope, opener),
-        Form::Inline => Some(json!({
-            "form": "inline",
-            "name": name,
-            "body": super::standard::inline_body(map, name, scope)?,
-        })),
-        Form::Leaf => Some(json!({
-            "form": "leaf",
-            "name": name,
-            "body": super::standard::leaf_body(map, name, scope)?,
-        })),
-        Form::Fence => {
-            let mut source = Map::new();
-            source.insert("form".into(), "fence".into());
-            source.insert("name".into(), name.into());
-            source.insert(
-                "body".into(),
-                map.get("value").cloned().unwrap_or_else(|| "".into()),
-            );
-            if let Some(title) = map.get("title").and_then(Value::as_array) {
-                source.insert("title".into(), super::standard::plain_text(title).into());
-            }
-            if let Some(label) = map.get("groupLabel") {
-                source.insert("groupLabel".into(), label.clone());
-            }
-            Some(Value::Object(source))
-        }
-    }
-}
-
-/// [`source_record`] of a claimed fence.
-fn typed_fence_source(name: &str, code: &crate::ast::CodeBlock<'_>) -> Result<Value, Error> {
-    let mut source = Map::new();
-    source.insert("form".into(), "fence".into());
-    source.insert("name".into(), name.into());
-    source.insert("body".into(), code.value.into());
-    if let Some(title) = &code.title {
-        let title = serde_json::to_value(&**title)
-            .map_err(|e| Error::option("extensions", e.to_string()))?;
-        let title = title.as_array().map_or(&[][..], Vec::as_slice);
-        source.insert("title".into(), super::standard::plain_text(title).into());
-    }
-    if let Some(label) = code.group_label {
-        source.insert("groupLabel".into(), label.into());
-    }
-    Ok(Value::Object(source))
 }
 
 /// [`remaining_attrs`] of typed attributes.

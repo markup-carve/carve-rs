@@ -8,7 +8,7 @@ use super::node::{
     without_standard_data,
 };
 use super::state::Writer;
-use super::{Definition, SourceScope};
+use super::{ClaimLines, Definition, SourceScope};
 use crate::api::extensions::{InlineClaims, holds_core_extension};
 use crate::api::standard::plain_text;
 use crate::ast::NodeKind;
@@ -505,7 +505,7 @@ pub fn apply_claims(doc: &mut Value, extensions: &[String], source: &str, outer:
     });
     let used = doc
         .get_mut("children")
-        .is_some_and(|kids| claim_tree(kids, source, &scope));
+        .is_some_and(|kids| claim_tree(kids, source, &scope, &mut ClaimLines::default()));
     if used && let Some(m) = doc.as_object_mut() {
         m.insert(
                 "extensions".into(),
@@ -524,19 +524,19 @@ fn opener_name(node: &Value, source: &str) -> Option<String> {
 }
 
 /// Claims in every block list below `v`, the slots of a claimed group included (C2-X-045).
-fn claim_tree(v: &mut Value, source: &str, scope: &SourceScope) -> bool {
+fn claim_tree(v: &mut Value, source: &str, scope: &SourceScope, lines: &mut ClaimLines) -> bool {
     let mut used = false;
     match v {
         Value::Array(items) => {
             for item in items.iter_mut() {
                 if kind(&*item) == NodeKind::Div
                     && opener_name(item, source).as_deref() == Some("tabs")
-                    && let Some(claimed) = tabs(item, source, scope)
+                    && let Some(claimed) = tabs(item, source, scope, lines)
                 {
                     *item = claimed;
                     used = true;
                 }
-                used |= claim_tree(item, source, scope);
+                used |= claim_tree(item, source, scope, lines);
             }
         }
         Value::Object(map) => {
@@ -548,7 +548,7 @@ fn claim_tree(v: &mut Value, source: &str, scope: &SourceScope) -> bool {
                 if (extension && key == "fallback") || key == "source" || key == "pos" {
                     continue;
                 }
-                used |= claim_tree(child, source, scope);
+                used |= claim_tree(child, source, scope, lines);
             }
         }
         _ => {}
@@ -612,13 +612,23 @@ pub(crate) fn div_record(text: &str, node: V<'_>, name: &str) -> Option<Value> {
 }
 
 /// The source record of a div, written in its context.
-fn div_source(node: &Value, name: &str, scope: &SourceScope) -> Option<Value> {
-    let doc = serde_json::json!({"type": "document", "astVersion": "3.0", "children": [node]});
-    let text = super::write_value(&doc, &scope.of_tree(V::Json(node)).settings()).0;
+fn div_source(
+    node: &Value,
+    name: &str,
+    scope: &SourceScope,
+    lines: &mut ClaimLines,
+) -> Option<Value> {
+    let text = lines.of(V::Json(node), scope, || {
+        let doc = serde_json::json!({"type": "document", "astVersion": "3.0", "children": [node]});
+        Some(super::spell_value(
+            &doc,
+            &scope.of_tree(V::Json(node)).settings(),
+        ))
+    })?;
     div_record(&text, V::Json(node), name)
 }
 
-fn tab_node(node: &Value, scope: &SourceScope) -> Option<Value> {
+fn tab_node(node: &Value, scope: &SourceScope, lines: &mut ClaimLines) -> Option<Value> {
     let title = node
         .get("title")
         .and_then(Value::as_array)
@@ -632,7 +642,7 @@ fn tab_node(node: &Value, scope: &SourceScope) -> Option<Value> {
     let mut out = serde_json::json!({
         "type": "block_extension", "name": "carve.tab", "version": "1", "children": [],
         "slots": {"title": title, "body": json_kids(node)}, "fallback": fallback,
-        "source": div_source(node, "tab", scope)?,
+        "source": div_source(node, "tab", scope, lines)?,
     });
     if let Some(m) = out.as_object_mut() {
         for key in ["pos", "lang"] {
@@ -669,7 +679,7 @@ pub(super) fn reserve_tab_members(w: &mut Writer<'_>, group: V<'_>) {
     }
 }
 
-fn tabs(node: &Value, source: &str, scope: &SourceScope) -> Option<Value> {
+fn tabs(node: &Value, source: &str, scope: &SourceScope, lines: &mut ClaimLines) -> Option<Value> {
     let body = json_kids(node);
     let is_tab = |n: &Value| {
         kind(n) == NodeKind::Div
@@ -681,9 +691,11 @@ fn tabs(node: &Value, source: &str, scope: &SourceScope) -> Option<Value> {
     if body.is_empty() || !body.iter().all(is_tab) {
         return None;
     }
+    // The write of the group holds the lines of its tabs.
+    let group = div_source(node, "tabs", scope, lines)?;
     let tabs: Vec<Value> = body
         .iter()
-        .map(|t| tab_node(t, scope))
+        .map(|t| tab_node(t, scope, lines))
         .collect::<Option<_>>()?;
     let fallback: Vec<Value> = tabs
         .iter()
@@ -697,7 +709,7 @@ fn tabs(node: &Value, source: &str, scope: &SourceScope) -> Option<Value> {
     let mut out = serde_json::json!({
         "type": "block_extension", "name": "carve.tabs", "version": "1", "children": [],
         "slots": {"tabs": tabs}, "fallback": fallback,
-        "source": div_source(node, "tabs", scope)?,
+        "source": group,
     });
     if let Some(m) = out.as_object_mut() {
         for key in ["pos", "lang"] {

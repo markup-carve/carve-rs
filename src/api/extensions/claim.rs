@@ -3,7 +3,8 @@
 use super::Form;
 use crate::api::Error;
 use crate::api::ast::{BlockExtension, InlineExtension, Node};
-use serde_json::{Map, Value};
+use crate::write::SourceScope;
+use serde_json::{Map, Value, json};
 
 /// What a claimer receives: the core node and its source record.
 #[non_exhaustive]
@@ -282,4 +283,69 @@ pub(crate) fn moved_fallback<'a>(
         _ => {}
     }
     arena.one(core)
+}
+
+/// The source record of a claimed node that is no div.
+pub(super) fn source_record(
+    form: Form,
+    name: &str,
+    map: &Map<String, Value>,
+    scope: &SourceScope,
+) -> Option<Value> {
+    match form {
+        Form::Div => None,
+        Form::Inline => Some(json!({
+            "form": "inline",
+            "name": name,
+            "body": crate::api::standard::inline_body(map, name, scope)?,
+        })),
+        Form::Leaf => Some(json!({
+            "form": "leaf",
+            "name": name,
+            "body": crate::api::standard::leaf_body(map, name, scope)?,
+        })),
+        Form::Fence => {
+            let mut source = Map::new();
+            source.insert("form".into(), "fence".into());
+            source.insert("name".into(), name.into());
+            source.insert(
+                "body".into(),
+                map.get("value").cloned().unwrap_or_else(|| "".into()),
+            );
+            if let Some(title) = map.get("title").and_then(Value::as_array) {
+                source.insert(
+                    "title".into(),
+                    crate::api::standard::plain_text(title).into(),
+                );
+            }
+            if let Some(label) = map.get("groupLabel") {
+                source.insert("groupLabel".into(), label.clone());
+            }
+            Some(Value::Object(source))
+        }
+    }
+}
+
+/// [`source_record`] of a claimed fence.
+pub(super) fn typed_fence_source(
+    name: &str,
+    code: &crate::ast::CodeBlock<'_>,
+) -> Result<Value, Error> {
+    let mut source = Map::new();
+    source.insert("form".into(), "fence".into());
+    source.insert("name".into(), name.into());
+    source.insert("body".into(), code.value.into());
+    if let Some(title) = &code.title {
+        let title = serde_json::to_value(&**title)
+            .map_err(|e| Error::option("extensions", e.to_string()))?;
+        let title = title.as_array().map_or(&[][..], Vec::as_slice);
+        source.insert(
+            "title".into(),
+            crate::api::standard::plain_text(title).into(),
+        );
+    }
+    if let Some(label) = code.group_label {
+        source.insert("groupLabel".into(), label.into());
+    }
+    Ok(Value::Object(source))
 }

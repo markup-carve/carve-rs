@@ -24,6 +24,8 @@ pub(crate) struct SourceScope {
     pub link_keys: LinkKeys,
     pub div_matchers: Vec<String>,
     pub named_divs: Option<Arc<HashSet<usize>>>,
+    /// One use of one file: an include read twice gives two.
+    pub occurrence: Arc<()>,
 }
 
 /// A definition that decides how the content of other nodes is read.
@@ -114,6 +116,7 @@ impl SourceScope {
     /// The first definition of a term wins (C2-B-085), and one in the file wins over this scope.
     pub fn with(&self, definitions: impl IntoIterator<Item = Definition>) -> Self {
         let mut out = self.clone();
+        out.occurrence = Arc::default();
         let mut keys = Vec::new();
         let mut terms: Vec<(String, String)> = Vec::new();
         for definition in definitions {
@@ -165,6 +168,7 @@ impl SourceScope {
         Self {
             div_matchers: self.div_matchers.clone(),
             named_divs: self.named_divs.clone(),
+            occurrence: Arc::clone(&self.occurrence),
             abbreviations: if terms {
                 Arc::clone(&self.abbreviations)
             } else {
