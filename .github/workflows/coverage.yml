@@ -35,7 +35,9 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: "0"
           CARGO_PROFILE_TEST_DEBUG: "0"
           RUST_MIN_STACK: "33554432"
-        run: cargo llvm-cov --no-fail-fast --lcov --output-path lcov.info -- --test-threads=4
+        run: |
+          cargo llvm-cov --no-fail-fast --lcov --output-path lcov.info -- --test-threads=4
+          test -s lcov.info
       - name: Upload to Codecov
         if: github.event_name != 'pull_request'
         uses: codecov/codecov-action@v7
