@@ -52,7 +52,7 @@ pub fn scan<'a>(
     let mut in_parts = env.kind == ContentKind::Cell;
     let mut read = passes.settle_notes(toks, &start);
     while passes.images.is_unsettled() {
-        if !in_parts && passes.images.is_last_read(&c.text) {
+        if !in_parts && passes.images.exceeds_whole(&c.text) {
             in_parts = true;
             passes.read_parts();
         } else if !passes.reads_again(&read, 0) {
@@ -102,7 +102,7 @@ impl<'a> Passes<'_, '_, 'a> {
         self.images.end_pass(&mut read.alts);
         self.unsettled = true;
         for _ in 0..MAX_PASSES {
-            if !notes.narrow(found, &self.c.text) {
+            if !notes.narrow(found, self.bufs.memo.has_percents) {
                 self.unsettled = false;
                 break;
             }

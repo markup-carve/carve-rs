@@ -10,7 +10,9 @@ use std::ops::Range;
 
 /// A part of a content may be read this often, or as often as `FREE_BYTES` allow, one leftmost `%%`
 /// at a time, so the cost stays linear in a document of many contents.
-const EXACT_READS: usize = 8;
+const EXACT_READS: usize = 16;
+/// After this many reads, or as many as `FREE_BYTES` allow, a content goes on in parts.
+const WHOLE_READS: usize = 8;
 const FREE_BYTES: usize = 1 << 14;
 /// Then each read settles all it shows. After these no `%%` that is left stays text but those in
 /// front of the first one not settled.
@@ -29,17 +31,17 @@ struct Budget {
 }
 
 impl Budget {
-    /// Whether a part may not be read once more within its bound.
-    fn is_last(&self, charge: usize) -> bool {
-        self.reads + 1 >= EXACT_READS && self.spent + 2 * charge > FREE_BYTES
+    /// Whether the read that counts `charge` is past this many reads and the free bytes.
+    const fn exceeds(&self, reads: usize, charge: usize) -> bool {
+        self.reads >= reads && self.spent + charge > FREE_BYTES
     }
 
     /// Counts a read; returns whether it is exact.
     fn take(&mut self, charge: usize, notes_settled: bool) -> bool {
-        if !notes_settled && EXACT_READS * charge > FREE_BYTES {
+        if !notes_settled && WHOLE_READS * charge > FREE_BYTES {
             self.hasty = self.hasty.max(HASTY_READS - UNSETTLED_READS);
         }
-        let exact = self.hasty == 0 && !self.is_last(charge);
+        let exact = self.hasty == 0 && !self.exceeds(EXACT_READS, charge);
         self.reads += 1;
         self.spent += charge;
         self.hasty += usize::from(!exact);
@@ -170,9 +172,9 @@ impl AltImages {
         !self.kept.is_empty()
     }
 
-    /// Whether a read of `text` is the last one within the bound.
-    pub(super) fn is_last_read(&self, text: &str) -> bool {
-        self.budget.is_last(charge(text))
+    /// Whether `text` took the reads that it may take in one.
+    pub(super) fn exceeds_whole(&self, text: &str) -> bool {
+        self.budget.reads >= WHOLE_READS && self.budget.exceeds(WHOLE_READS, charge(text))
     }
 
     /// Goes on with a part that has a bound of its own.

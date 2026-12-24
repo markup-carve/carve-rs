@@ -39,6 +39,7 @@ impl CloserSearch {
 }
 
 pub(super) struct TextMemo {
+    pub(super) has_percents: bool,
     /// A comment-only line ends an atom opened above it (C2-B-138).
     barriers: Vec<usize>,
     pub(super) percent_closers: CloserSearch,
@@ -55,6 +56,7 @@ pub(super) struct TextMemo {
 impl Default for TextMemo {
     fn default() -> Self {
         Self {
+            has_percents: false,
             barriers: Vec::new(),
             percent_closers: CloserSearch::new("%}"),
             hash_closers: CloserSearch::new("#}"),
@@ -70,8 +72,13 @@ impl TextMemo {
     /// Forgets the last content and takes over `text`.
     pub(super) fn start(&mut self, text: &str) {
         let mut barriers = std::mem::take(&mut self.barriers);
-        comment_only_starts(text, &mut barriers);
+        barriers.clear();
+        let has_percents = text.contains("%%");
+        if has_percents {
+            comment_only_starts(text, &mut barriers);
+        }
         *self = Self {
+            has_percents,
             barriers,
             ..Self::default()
         };
@@ -106,10 +113,6 @@ impl TextMemo {
 }
 
 fn comment_only_starts(text: &str, starts: &mut Vec<usize>) {
-    starts.clear();
-    if !text.contains("%%") {
-        return;
-    }
     let mut at = 0;
     for line in text.split_inclusive('\n') {
         if crate::syntax::comment_only(line.trim_start_matches([' ', '\t'])) {

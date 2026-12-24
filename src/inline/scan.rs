@@ -21,7 +21,7 @@ mod part;
 
 pub(super) use part::Mark;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BKind {
     Plain,
     /// `![`; `bang` is the token of the `!`.
@@ -32,7 +32,8 @@ enum BKind {
     /// C2-I-089: a settled `^[` that never closes, read as text. It keeps
     /// its depth and delimiter floor (C2-I-118) but no `]` closes it.
     TextNote,
-    Ext(String),
+    /// The name stands between the `:` and the `[`.
+    Ext,
 }
 
 #[derive(Clone)]
@@ -121,7 +122,7 @@ struct Scanner<'r, 'e, 'a> {
     open_delims: Vec<DepthMark>,
     last_star: Option<usize>,
     last_slash: Option<usize>,
-    memo: TextMemo,
+    memo: &'r mut TextMemo,
     comments: Vec<(usize, usize)>,
     caption_done: bool,
     images: &'r AltImages,
@@ -182,9 +183,10 @@ pub(super) fn scan_pass<'a>(
     if let Some(stacks) = &mut stacks {
         stacks.clear();
     }
+    let mut comments = std::mem::take(&mut bufs.comments);
+    comments.clear();
     let mut s = Scanner::new(c, env, toks, bufs, images, notes);
-    s.comments = std::mem::take(&mut bufs.comments);
-    s.comments.clear();
+    s.comments = comments;
     s.stacks = stacks;
     s.goal = span.goal;
     s.start_at(span.from);
@@ -196,18 +198,21 @@ pub(super) fn scan_pass<'a>(
     s.flush();
     let end = s.mark();
     s.finish_brackets();
-    bufs.stacks = s.stacks.take();
-    let read = Read {
-        out: Scanned {
-            toks: std::mem::take(&mut s.toks),
-            comments: std::mem::take(&mut s.comments),
-        },
-        alts: std::mem::take(&mut s.alts),
-        end,
-    };
-    let notes = std::mem::take(&mut s.pass_notes);
-    s.hand_back(bufs);
-    (read, notes)
+    let Scanner {
+        toks,
+        comments,
+        alts,
+        pass_notes,
+        brackets,
+        open_delims,
+        stacks,
+        ..
+    } = s;
+    bufs.brackets = brackets;
+    bufs.open_delims = open_delims;
+    bufs.stacks = stacks;
+    let out = Scanned { toks, comments };
+    (Read { out, alts, end }, pass_notes)
 }
 
 /// The first bytes `Scanner::step` reads a form at.
@@ -230,13 +235,13 @@ pub(super) fn comment_text_end(text: &str, at: usize) -> Option<usize> {
 }
 
 impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
-    /// A scanner at the start of `c`, with the buffers `hand_back` returns.
+    /// A scanner at the start of `c`, with the buffers of the last one.
     #[inline]
     fn new(
         c: &'r Content<'e, 'a>,
         env: &'r Env<'e, 'a>,
         mut toks: Vec<Tok<'a>>,
-        bufs: &mut Bufs,
+        bufs: &'r mut Bufs,
         images: &'r AltImages,
         notes: &'r Notes,
     ) -> Self {
@@ -257,7 +262,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             open_delims,
             last_star: None,
             last_slash: None,
-            memo: std::mem::take(&mut bufs.memo),
+            memo: &mut bufs.memo,
             comments: Vec::new(),
             caption_done: env.kind != ContentKind::Caption,
             images,
@@ -278,13 +283,6 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             end: t.len(),
             goal: usize::MAX,
         }
-    }
-
-    #[inline]
-    fn hand_back(&mut self, bufs: &mut Bufs) {
-        bufs.brackets = std::mem::take(&mut self.brackets);
-        bufs.open_delims = std::mem::take(&mut self.open_delims);
-        bufs.memo = std::mem::take(&mut self.memo);
     }
 
     /// Reads the next form or text; false at the end.
@@ -834,8 +832,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         if (self.char_before(i) != Some(':') || self.escaped_colon_before(i))
             && let Some(br) = atoms::extension(self.t, i)
         {
-            let name = self.t.get(i + 1..br).unwrap_or("").to_string();
-            return self.push_bracket(i, br + 1, BKind::Ext(name));
+            return self.push_bracket(i, br + 1, BKind::Ext);
         }
         false
     }
@@ -1055,7 +1052,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             self.own.on = false;
             self.own.drop_groups();
         }
-        let consumed = match top.kind.clone() {
+        let consumed = match top.kind {
             BKind::Footnote => {
                 if self.alts.kept_behind(top.start) {
                     self.alts.lines.close_note();
@@ -1069,7 +1066,8 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
                 self.form(&top, i, i + 1, Kind::InlineFootnote, None);
                 true
             }
-            BKind::Ext(name) => {
+            BKind::Ext => {
+                let name = self.t.get(top.start + 1..top.inner - 1).unwrap_or("").to_string();
                 self.form(&top, i, i + 1, Kind::Extension(name), None);
                 true
             }
@@ -1497,7 +1495,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
                 BKind::Plain => "[a ",
                 BKind::Image { .. } => "![a ",
                 BKind::Footnote | BKind::TextNote => "^[a ",
-                BKind::Ext(_) => ":x[a ",
+                BKind::Ext => ":x[a ",
             });
         }
         let words = [("x*y ", self.last_star), ("x/y ", self.last_slash)];
