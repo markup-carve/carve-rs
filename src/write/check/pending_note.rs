@@ -150,9 +150,10 @@ fn scan_text_note_closers<'t>(
         opaque: every,
         ..NoteScan::default()
     };
-    for k in kids {
+    let last_closer = kids.iter().rposition(holds_closer);
+    for (at, k) in kids.iter().enumerate() {
         if kind(k) == NodeKind::Text {
-            scan.text(k, found);
+            scan.text(k, last_closer.is_some_and(|last| last > at), found);
         } else if kind(k) == NodeKind::Code {
             // A code span holds no bracket of the note and bounds none.
         } else if scan.kept && !is_break(Some(k)) {
@@ -171,6 +172,27 @@ fn scan_text_note_closers<'t>(
         }
     }
     scan.flush(found);
+}
+
+/// Whether a text of `node` holds a `]`, also in a pair behind it, whose brackets pair with those around it.
+fn holds_closer(node: N<'_>) -> bool {
+    if kind(node) == NodeKind::Text {
+        return text(node).contains(ch::RBRACKET);
+    }
+    !grammar::bracket_construct(kind(node)) && written_inlines(node).into_iter().any(holds_closer)
+}
+
+/// The `[` of `value` that no `]` behind them closes.
+fn lone_openers(value: &[u8]) -> Vec<usize> {
+    let mut open = Vec::new();
+    for (at, &b) in value.iter().enumerate() {
+        if b == byte::LBRACKET {
+            open.push(at);
+        } else if b == byte::RBRACKET {
+            open.pop();
+        }
+    }
+    open
 }
 
 /// C2-W-075: a reference written as it was authored keeps its caret as spelled, so only a bare one takes case eight.
@@ -195,35 +217,54 @@ struct NoteScan<'t> {
 }
 
 impl<'t> NoteScan<'t> {
-    fn text(&mut self, node: N<'t>, found: &mut Vec<(N<'t>, usize)>) {
+    /// `closed_later`: a text behind this one holds a `]`, which may close a bracket this one leaves open.
+    fn text(&mut self, node: N<'t>, closed_later: bool, found: &mut Vec<(N<'t>, usize)>) {
         let b = text(node).as_bytes();
+        let mut lone = if closed_later {
+            Vec::new()
+        } else {
+            lone_openers(b)
+        }
+        .into_iter()
+        .peekable();
         for (at, &byte) in b.iter().enumerate() {
+            let caret = at.checked_sub(1).and_then(|k| b.get(k)) == Some(&byte::CARET);
+            let alone = lone.next_if_eq(&at).is_some();
             match byte {
-                byte::LBRACKET => {
-                    let note = !self.inside
-                        && (!self.opaque || self.open.is_empty())
-                        && self.open.last() != Some(&false)
-                        && at.checked_sub(1).and_then(|k| b.get(k)) == Some(&byte::CARET);
-                    if note && self.kept {
-                        self.flush(found);
-                    }
-                    if note || !self.open.is_empty() {
-                        self.open.push(note);
-                        self.inside |= note;
-                    }
-                }
-                byte::RBRACKET => match self.open.last() {
-                    Some(true) => {
-                        self.closers.push((node, at));
-                        self.inside = false;
-                    }
-                    Some(false) => {
-                        self.open.pop();
-                    }
-                    None => {}
-                },
+                // An ordinary bracket that nothing closes pairs with no `]`, so it bounds no note.
+                byte::LBRACKET if !caret && alone => {}
+                byte::LBRACKET => self.opener(caret, found),
+                byte::RBRACKET => self.closer(node, at),
                 _ => {}
             }
+        }
+    }
+
+    /// A `[`, behind a caret or not.
+    fn opener(&mut self, caret: bool, found: &mut Vec<(N<'t>, usize)>) {
+        let note = caret
+            && !self.inside
+            && (!self.opaque || self.open.is_empty())
+            && self.open.last() != Some(&false);
+        if note && self.kept {
+            self.flush(found);
+        }
+        if note || !self.open.is_empty() {
+            self.open.push(note);
+            self.inside |= note;
+        }
+    }
+
+    fn closer(&mut self, node: N<'t>, at: usize) {
+        match self.open.last() {
+            Some(true) => {
+                self.closers.push((node, at));
+                self.inside = false;
+            }
+            Some(false) => {
+                self.open.pop();
+            }
+            None => {}
         }
     }
 
