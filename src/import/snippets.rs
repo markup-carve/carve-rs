@@ -1,9 +1,11 @@
 //! C2-H-215 to C2-H-217: the snippet carriers of a `roundtrip` render, read
 //! back as snippet uses.
 
-use super::dom::Id;
+use super::attrs::is_block_element;
+use super::dom::{Dom, Id};
 use super::value::{Value, obj};
 use super::{Code, Cx};
+use std::collections::HashSet;
 
 struct Carrier {
     n: String,
@@ -27,6 +29,33 @@ fn parse(value: &str) -> Option<Carrier> {
         block,
         name: name.to_string(),
     })
+}
+
+/// The elements an import reads as a snippet use where they stand; of two with one ordinal, the first in the document.
+/// `leaves` names the paragraphs that a later pass turns into something else.
+pub(super) fn snippet_uses(dom: &Dom, leaves: impl Fn(&Dom, Id) -> bool) -> HashSet<Id> {
+    let mut uses = HashSet::new();
+    let mut ordinals = HashSet::new();
+    let mut pending = vec![dom.root];
+    while let Some(id) = pending.pop() {
+        let carrier = dom
+            .attr(id, "data-carve-snippet")
+            .and_then(parse)
+            .filter(|carrier| {
+                if carrier.block {
+                    dom.is(id, "p") && !leaves(dom, id)
+                } else {
+                    !is_block_element(dom, id)
+                }
+            });
+        if carrier.is_some_and(|carrier| ordinals.insert(carrier.n)) {
+            uses.insert(id);
+            continue;
+        }
+        pending.extend(dom.node(id).content);
+        pending.extend(dom.children(id).iter().rev());
+    }
+    uses
 }
 
 impl Cx {

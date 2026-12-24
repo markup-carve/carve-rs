@@ -12,6 +12,7 @@ use super::inline::{coalesce, footnote_key, paragraph, soft_text, ty};
 use super::line_ends::{LineEnds, Part, parts_at_breaks};
 use super::node_kind::{NodeKind, node, parent, with, with_role};
 use super::notes::{has_footnote_marker, is_footnote_section};
+use super::sections::{heading_level, section_heading};
 use super::value::{Map, Value, arr, obj};
 use super::{Code, Cx};
 
@@ -21,7 +22,7 @@ pub(crate) enum Reader {
     DocumentChild,
 }
 
-fn html_integer(value: Option<&str>) -> Option<i64> {
+pub(super) fn html_integer(value: Option<&str>) -> Option<i64> {
     let v = value?;
     let rest = v.trim_start_matches([' ', '\t', '\n', '\r']);
     let (sign, digits) = match rest.as_bytes().first() {
@@ -581,22 +582,6 @@ impl Cx {
         }
     }
 
-    pub(super) fn heading_level(&self, id: Id) -> Option<u64> {
-        let tag = self.dom.tag(id)?;
-        if let Some(d) = tag.strip_prefix('h')
-            && d.len() == 1
-            && let Some(n) = d.bytes().next().filter(|b| (b'1'..=b'6').contains(b))
-        {
-            return Some(u64::from(n - b'0'));
-        }
-        if tag != "div" || self.dom.attr(id, "role") != Some("heading") {
-            return None;
-        }
-        html_integer(self.dom.attr(id, "aria-level"))
-            .filter(|&l| l > 6)
-            .and_then(|l| u64::try_from(l).ok())
-    }
-
     /// C2-M-027: a render writes no attribute but the id on the section it opens.
     fn section_attributes(&mut self, id: Id) {
         for (name, value) in self.dom.attrs(id).to_vec() {
@@ -619,7 +604,7 @@ impl Cx {
         }
         let marked = has_footnote_marker(&self.dom, id);
         let kids = self.kids(id);
-        let Some((first, level, index)) = self.section_heading(id) else {
+        let Some((first, level, index)) = section_heading(&self.dom, id) else {
             for name in ["data-carve-explicit-id", "data-carve-generated-id"] {
                 if self.dom.has(id, name) {
                     self.ignored_carrier(id, name, "the section opens with no heading");
@@ -644,19 +629,6 @@ impl Cx {
         let mut out = vec![self.heading(first, level, chosen)];
         out.extend(self.flow_of(&rest, id, reader));
         out
-    }
-
-    /// The heading a section opens at, its level and index, so it reads back as the heading and its blocks.
-    pub(super) fn section_heading(&self, id: Id) -> Option<(Id, u64, usize)> {
-        let kids = self.dom.children(id);
-        let first = self.dom.elements(id).first().copied()?;
-        let level = self.heading_level(first)?;
-        let index = kids.iter().position(|&k| k == first)?;
-        kids.get(..index)
-            .unwrap_or(&[])
-            .iter()
-            .all(|&k| self.dom.is_blank(k))
-            .then_some((first, level, index))
     }
 
     /// A marked section without a list has ordinary blocks, not footnotes.
@@ -748,7 +720,7 @@ impl Cx {
         {
             before.remove(last);
         }
-        before.retain(|&c| self.heading_level(c).is_none());
+        before.retain(|&c| heading_level(&self.dom, c).is_none());
         let after = parts.rest.get(index + 1..).unwrap_or(&[]).to_vec();
         let mut out = self.flow_of(&before, id, Reader::Block);
         out.extend(self.notes_directive(id, &parts));
@@ -802,7 +774,7 @@ impl Cx {
             }
             if !self.dom.is(parent, "section")
                 || is_footnote_section(&self.dom, parent)
-                || self.section_heading(parent).is_none()
+                || section_heading(&self.dom, parent).is_none()
             {
                 return None;
             }
@@ -874,7 +846,7 @@ impl Cx {
         if !self.dom.is(id, "div") {
             return None;
         }
-        if let Some(level) = self.heading_level(id) {
+        if let Some(level) = heading_level(&self.dom, id) {
             return Some(vec![self.heading(id, level, None)]);
         }
         let fault = self.line_block_fault(id);

@@ -1,6 +1,7 @@
 //! Producer-specific clipboard HTML normalization before generic mapping.
 
 use super::adapter::note_pass;
+use super::css::{Comments, style_pieces};
 use super::dom::{Dom, Id, Kind, NodeData};
 use super::page_breaks;
 use crate::api::ImportAdapter;
@@ -48,45 +49,11 @@ pub(super) fn set_attrs(dom: &mut Dom, id: Id, attrs: Vec<(String, String)>) {
     }
 }
 
-// A CSS declaration ends only outside strings and parentheses. Clipboard styles
-// often contain data URLs with semicolons, so a plain split would corrupt them.
-pub(super) fn declaration_parts(style: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut start = 0;
-    let mut depth = 0usize;
-    let mut quote = None;
-    let mut escaped = false;
-    for (at, ch) in style.char_indices() {
-        if let Some(q) = quote {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == q {
-                quote = None;
-            }
-            continue;
-        }
-        match ch {
-            '\'' | '"' => quote = Some(ch),
-            '(' => depth += 1,
-            ')' => depth = depth.saturating_sub(1),
-            ';' if depth == 0 => {
-                parts.push(&style[start..at]);
-                start = at + 1;
-            }
-            _ => {}
-        }
-    }
-    parts.push(&style[start..]);
-    parts
-}
-
 pub(super) fn declarations(style: &str) -> Vec<(String, String)> {
-    declaration_parts(style)
+    style_pieces(style, Comments::Text)
         .into_iter()
-        .filter_map(|part| {
-            let (key, value) = part.split_once(':')?;
+        .filter_map(|piece| {
+            let (key, value) = piece.text.split_once(':')?;
             Some((key.trim().to_ascii_lowercase(), value.trim().to_string()))
         })
         .collect()
@@ -108,29 +75,23 @@ pub(super) fn css_text(parts: &[(String, String)]) -> String {
         .join("; ")
 }
 
-/// The passes of `word` and `google-docs`, C2-M-102 and C2-M-122. The page pass stands behind the note pass and in front of
-/// the Word lists. Input without a page break has its lists built first, so a note in a Word list keeps the items below it.
+/// The passes of `word` and `google-docs`, C2-M-102 and C2-M-122: the page pass stands behind the note pass and in front of the
+/// Word lists.
 pub(crate) fn normalize(dom: &mut Dom, adapter: ImportAdapter, raw_html: bool) {
     if !adapter.runs_note_pass() {
         return;
     }
     // Read first: the other passes can drop the paragraph that marks the clipboard.
     let clipboard = adapter == ImportAdapter::Word && is_word_clipboard(dom);
-    let breaks = page_breaks::declared(dom);
-    if breaks {
-        note_pass(dom);
-    }
+    note_pass(dom);
     if adapter == ImportAdapter::GoogleDocs {
         super::docs_paste::normalize(dom);
-    }
-    if breaks {
-        page_breaks::read(dom);
+        page_breaks::read(dom, |_, _| false);
+    } else {
+        page_breaks::read(dom, |dom, id| word_item(dom, id).is_some());
     }
     if clipboard {
         visit_word(dom, dom.root, raw_html);
-    }
-    if !breaks {
-        note_pass(dom);
     }
 }
 
