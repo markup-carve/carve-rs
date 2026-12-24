@@ -21,7 +21,6 @@ mod fix_heading_ids;
 pub use fix_heading_ids::apply as fix_heading_ids;
 pub(crate) mod data_rules;
 mod data_runtime;
-mod entry_order;
 mod includes;
 mod lines;
 mod nodes;
@@ -270,7 +269,7 @@ pub(crate) fn lint_keeping(
     if includes {
         finish_includes(source, opts, &mut out, scanned, walk);
     }
-    entry_order::sort(&mut out);
+    crate::entry_order::sort(&mut out);
     out
 }
 
