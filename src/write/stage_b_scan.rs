@@ -93,10 +93,12 @@ impl<'a, 't> Scan<'a, 't> {
             .map_while(move |k| Some((k, texts.get(k)?)))
             .flat_map(move |(k, node)| {
                 let value = text(node).as_bytes();
-                let (first, end) = match offsets_forward {
-                    _ if k != start => (0, value.len()),
-                    true => (at + 1, value.len()),
-                    false => (0, at),
+                let (first, end) = if k != start {
+                    (0, value.len())
+                } else if offsets_forward {
+                    (at + 1, value.len())
+                } else {
+                    (0, at)
                 };
                 let held = w.escapes_of(node);
                 let count = end.saturating_sub(first);
