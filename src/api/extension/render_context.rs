@@ -122,9 +122,10 @@ impl RenderContext<'_> {
         self.host.next_id(prefix)
     }
 
-    /// The next group id of a standard scheme, which counts apart from every other prefix (C2-X-048).
-    pub(crate) fn next_group_id(&self, prefix: &str) -> String {
-        self.host.next_group_id(prefix)
+    /// The next group id of a standard scheme that writes the ids with `suffixes`; each scheme has
+    /// its own count (C2-X-048).
+    pub(crate) fn next_group_id(&self, prefix: &str, suffixes: &[String]) -> String {
+        self.host.next_group_id(prefix, suffixes)
     }
 
     /// The `labels` render option (C2-H-125).

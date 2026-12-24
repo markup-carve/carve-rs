@@ -88,10 +88,8 @@ fn core_block(mut ext: BlockExtension) -> Children {
         move_block(&mut ext);
         return ext.fallback;
     }
-    if !writes_attribute(ext.attrs.as_deref()) && ext.lang.is_none() && ext.dir.is_none() {
-        if let Some(attrs) = ext.attrs.as_deref() {
-            keep_reserved(&mut ext.fallback, attrs);
-        }
+    let bare = !writes_attribute(ext.attrs.as_deref()) && ext.lang.is_none() && ext.dir.is_none();
+    if bare && keep_reserved(&mut ext.fallback, ext.attrs.as_deref()) {
         return ext.fallback;
     }
     one(Node::Div(Box::new(Div {
@@ -141,21 +139,22 @@ fn reserved_pairs(attrs: Option<&Attrs>) -> impl Iterator<Item = &(String, Strin
 }
 
 /// C2-H-116: the renderer reports a reserved key where it drops it, so the first block takes those
-/// of a node without an element.
-fn keep_reserved(blocks: &mut Children, attrs: &Attrs) {
-    if reserved_pairs(Some(attrs)).next().is_none() {
-        return;
+/// of a node without an element. False when there is one and no block can take it.
+fn keep_reserved(blocks: &mut Children, attrs: Option<&Attrs>) -> bool {
+    if reserved_pairs(attrs).next().is_none() {
+        return true;
     }
     let block = blocks.iter_mut().find(|block| !is_attributeless(block));
     let Some(slot) = block.and_then(Node::attrs_slot) else {
-        return;
+        return false;
     };
     let own = slot.get_or_insert_default();
-    for (key, value) in reserved_pairs(Some(attrs)) {
+    for (key, value) in reserved_pairs(attrs) {
         if own.get(key).is_none() {
             own.key_values.push((key.clone(), value.clone()));
         }
     }
+    true
 }
 
 /// Blocks that write no attributes of their own.

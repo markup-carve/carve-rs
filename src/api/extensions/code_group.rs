@@ -126,6 +126,16 @@ fn selected(attrs: Option<&owned::Attrs>) -> bool {
     attrs.is_some_and(|attrs| attrs.key_values.iter().any(|(key, _)| key == "selected"))
 }
 
+/// The ends of the ids a group of `count` panels writes for each of `parts`.
+fn suffixes(parts: &[&str], count: usize) -> Vec<String> {
+    let of = |part: &&str| {
+        (1..=count)
+            .map(|n| format!("-{part}-{n}"))
+            .collect::<Vec<_>>()
+    };
+    parts.iter().flat_map(of).collect()
+}
+
 fn panels<'a>(node: &'a owned::BlockExtension, cx: &RenderContext<'_>) -> Vec<Panel<'a>> {
     let mut out = Vec::new();
     for child in node.slot("panels").into_iter().flat_map(|slot| slot.iter()) {
@@ -248,7 +258,7 @@ impl Look {
             ));
         };
         let panels = panels(extension, cx);
-        let group = cx.next_group_id(&self.prefix);
+        let group = cx.next_group_id(&self.prefix, &suffixes(&["tab"], panels.len()));
         let mut children = Vec::new();
         for (index, panel) in panels.iter().enumerate() {
             let id = format!("{group}-tab-{}", index + 1);
@@ -290,7 +300,7 @@ impl Look {
             ));
         };
         let panels = panels(extension, cx);
-        let group = cx.next_group_id(&self.prefix);
+        let group = cx.next_group_id(&self.prefix, &suffixes(&["tab", "panel"], panels.len()));
         let mut children = Vec::new();
         for (index, panel) in panels.iter().enumerate() {
             let tab = format!("{group}-tab-{}", index + 1);

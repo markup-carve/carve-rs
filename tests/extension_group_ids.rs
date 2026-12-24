@@ -50,6 +50,16 @@ fn a_group_skips_a_number_whose_id_is_taken() {
     }
 }
 
+/// Only an id that the group writes counts.
+#[test]
+fn a_group_keeps_a_number_whose_id_it_does_not_write() {
+    let source = format!("{{#codegroup-1-note}}\np\n\n{{#toc-title-1-x}}\nq\n\n{GROUP}\n{TOC}");
+    let html = html(&source, &ALL);
+    for id in ["codegroup-1-tab-1", "toc-title-1"] {
+        assert!(html.contains(&format!("id=\"{id}\"")), "{id}: {html}");
+    }
+}
+
 #[test]
 fn a_heading_in_a_panel_opens_no_section() {
     let html = html("::::: tabs\n:::: tab \"T\"\n= H\n::::\n:::::\n", &ALL);
@@ -71,12 +81,19 @@ fn a_tab_is_named_by_what_its_title_spells() {
         &extensions,
     );
     assert!(nested.contains(alone.trim()), "{nested}");
-    // An index term shows no text, in a container as on its own.
-    let term = tabs.replace(":wiki[Page|]", ":index[Z]");
-    let extensions = ["carve.spoilerBlock", "carve.tabs", "carve.index"];
-    let nested = html(
-        &format!(":::::: spoiler \"a\"\n{term}::::::\n"),
-        &extensions,
-    );
-    assert!(!nested.contains("tabs-1"), "{nested}");
+    // These show no text, in a container as on their own.
+    let extensions = [
+        "carve.spoilerBlock",
+        "carve.spoiler",
+        "carve.tabs",
+        "carve.index",
+    ];
+    for title in [":index[Z]", ":spoiler[[]{}]"] {
+        let tabs = tabs.replace(":wiki[Page|]", title);
+        let nested = format!(":::::: spoiler \"a\"\n{tabs}::::::\n");
+        for source in [tabs, nested] {
+            let html = html(&source, &extensions);
+            assert!(!html.contains("tabs-1"), "{html}");
+        }
+    }
 }

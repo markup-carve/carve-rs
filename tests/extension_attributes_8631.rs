@@ -88,6 +88,8 @@ fn a_placement_fallback_holds_core_content() {
             "<figure id=\"m\" class=\"c\" k=\"v\">\n    <pre><code class=\"language-math\">x",
             &fallback,
         ),
+        // No block can take the reserved key, so the element of the node stays for its report.
+        ("{data-marker=x}\n::: details\n:::", "<div>", &dropped),
     ] {
         let source = json!(format!(":::: toc\n{body}\n::::\n\n= H\n"));
         let extensions = [

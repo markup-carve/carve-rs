@@ -255,6 +255,19 @@ pub(crate) fn claim_tabs(
     !*cx.failed.borrow()
 }
 
+/// Whether a claimed wiki link in `title` spells a `|`. It is text of the title, and the fallback of
+/// the link leaves it out (C2-X-057).
+fn spells_bar(title: &Value) -> bool {
+    title.as_array().into_iter().flatten().any(|node| {
+        let link = at(node, "/name") == "carve.wiki";
+        let mut parts = ["/children", "/fallback"].into_iter();
+        link && at(node, "/source/body")
+            .as_str()
+            .is_some_and(|body| body.contains('|'))
+            || at(node, "/name") != "carve.index" && parts.any(|part| spells_bar(at(node, part)))
+    })
+}
+
 struct Claim<'a> {
     opener: &'a dyn Fn(Option<&str>, usize) -> Option<String>,
     outer: &'a dyn Fn(&str) -> bool,
@@ -280,18 +293,9 @@ impl Claim<'_> {
                 .as_array()
                 .is_some_and(|t| !plain_text(t).trim().is_empty())
         };
-        // A claimed inline keeps what its author wrote, where its fallback may be empty. An index
-        // term shows no text (C2-H-143).
-        let written = |node: &Value| {
-            at(node, "/source/form") == "inline"
-                && at(node, "/source/name") != "index"
-                && at(node, "/source/body")
-                    .as_str()
-                    .is_some_and(|body| !body.trim().is_empty())
-        };
         self.name(node).as_deref() == Some("tab")
             && node.get("title").is_some_and(|title| {
-                has_text(title) || title.as_array().is_some_and(|t| t.iter().any(written)) || {
+                has_text(title) || spells_bar(title) || {
                     // The text of a node that is already claimed stands in its fallback.
                     let mut title = title.clone();
                     super::extensions::unclaim(&mut title);
@@ -682,28 +686,8 @@ pub(crate) struct UsedIds {
     ids: HashSet<String>,
     /// Every request, of a host and of a standard scheme.
     count: usize,
-    groups: HashMap<String, Groups>,
-}
-
-/// The numbers of one standard scheme, which counts its groups from 1 (C2-X-048).
-#[derive(Debug, Default)]
-struct Groups {
-    last: usize,
-    taken: HashSet<usize>,
-}
-
-impl Groups {
-    /// The scheme `prefix`, with the numbers whose ids stand in `ids`.
-    fn of(prefix: &str, ids: &HashSet<String>) -> Self {
-        let number = |id: &String| {
-            let rest = id.strip_prefix(prefix)?.strip_prefix('-')?;
-            rest.split('-').next()?.parse().ok()
-        };
-        Self {
-            last: 0,
-            taken: ids.iter().filter_map(number).collect(),
-        }
-    }
+    /// The last number of each standard scheme, which counts its groups from 1 (C2-X-048).
+    groups: HashMap<String, usize>,
 }
 
 impl UsedIds {
@@ -751,40 +735,25 @@ impl UsedIds {
         }
     }
 
-    /// The next id of the standard scheme `prefix`, whose groups have their own count.
-    pub(crate) fn next_group(&mut self, prefix: &str) -> String {
+    /// The next group of the standard scheme `prefix` none of whose written ids, the group with each
+    /// of `suffixes`, is taken.
+    pub(crate) fn next_group(&mut self, prefix: &str, suffixes: &[String]) -> String {
         self.count += 1;
-        let ids = &self.ids;
-        let groups = self
-            .groups
-            .entry(prefix.to_string())
-            .or_insert_with(|| Groups::of(prefix, ids));
+        let last = self.groups.entry(prefix.to_string()).or_default();
         loop {
-            groups.last += 1;
-            let id = format!("{prefix}-{}", groups.last);
-            if !groups.taken.contains(&groups.last) && self.ids.insert(id.clone()) {
-                return id;
+            *last += 1;
+            let group = format!("{prefix}-{last}");
+            let written = suffixes.iter().map(|suffix| format!("{group}{suffix}"));
+            if !written.clone().any(|id| self.ids.contains(&id)) {
+                self.ids.extend(written);
+                return group;
             }
         }
     }
 
     pub(crate) fn next_tabs(&mut self, count: usize, aria: bool) -> String {
-        self.count += 1;
-        let groups = self.groups.entry("tabs".to_string()).or_default();
-        loop {
-            groups.last += 1;
-            let group = format!("tabs-{}", groups.last);
-            let controls = (0..count).map(|i| format!("{group}-{i}"));
-            let panels = (0..count).map(|i| format!("{group}-{i}-panel"));
-            if controls.clone().all(|id| !self.ids.contains(&id))
-                && (!aria || panels.clone().all(|id| !self.ids.contains(&id)))
-            {
-                self.ids.extend(controls);
-                if aria {
-                    self.ids.extend(panels);
-                }
-                return group;
-            }
-        }
+        let controls = (0..count).map(|i| format!("-{i}"));
+        let panels = (0..if aria { count } else { 0 }).map(|i| format!("-{i}-panel"));
+        self.next_group("tabs", &controls.chain(panels).collect::<Vec<_>>())
     }
 }
