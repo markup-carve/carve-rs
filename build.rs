@@ -259,6 +259,7 @@ fn gen_tables(dir: &Path) -> String {
     gen_tasks(&mut out, &load(dir, "task-states.json"));
     gen_divs(&mut out, &load(dir, "div-names.json"));
     gen_smart(&mut out, &load(dir, "smart-punctuation.json"));
+    gen_quote_lookahead(&mut out, dir);
     gen_slug(&mut out, &load(dir, "heading-slug.json"));
     gen_url(&mut out, &load(dir, "url-policy.json"));
     gen_options(&mut out, &load(dir, "options.json"));
@@ -541,6 +542,26 @@ fn gen_divs(out: &mut String, v: &Value) {
         );
     }
     out.push_str("];\n\n");
+}
+
+/// C2-I-104: `closes_before` of the quote rule, a ruling newer than the pinned `spec-data`.
+fn gen_quote_lookahead(out: &mut String, dir: &Path) {
+    println!("cargo:rerun-if-changed=build/smart-punctuation-ahead.json");
+    let pointer = "/quote_opens_after/closes_before";
+    let pinned = load(dir, "smart-punctuation.json");
+    assert!(
+        pinned.pointer(pointer).is_none(),
+        "smart-punctuation-ahead.json: the pin already states closes_before"
+    );
+    let ahead = load(&dir.join("../build"), "smart-punctuation-ahead.json");
+    let rule = ahead.pointer(pointer).expect("closes_before");
+    for (name, field) in [
+        ("QUOTE_READS_NEXT_CHARS", "after_chars"),
+        ("QUOTE_CLOSES_BEFORE_CHARS", "chars"),
+    ] {
+        let chars: String = arr(rule, field).iter().filter_map(Value::as_str).collect();
+        let _ = writeln!(out, "pub const {name}: &str = {chars:?};");
+    }
 }
 
 fn gen_smart(out: &mut String, v: &Value) {

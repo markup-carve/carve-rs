@@ -1,8 +1,8 @@
 //! The punctuation scan over one run of adjacent text nodes (C2-T-061).
 
 use crate::api::extensions::QuoteCharacters;
-use crate::chars::{is_flank_space, is_word, js_space};
-use crate::tables::QUOTE_OPENS_AFTER_CHARS;
+use crate::chars::{is_word, js_space};
+use crate::quote_rule::{Next, opens_behind};
 
 /// What a quote sees before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,12 +40,12 @@ impl Context {
         }
     }
 
-    fn opens(self) -> bool {
+    fn opens(self, next: Next) -> bool {
         self.converted_opener
             || match self.previous {
                 Previous::Start => true,
                 Previous::Node => false,
-                Previous::Char(c) => is_flank_space(c) || QUOTE_OPENS_AFTER_CHARS.contains(c),
+                Previous::Char(c) => opens_behind(c, next),
             }
     }
 
@@ -67,7 +67,7 @@ pub(super) fn rewrite(
     cuts: &[usize],
     quotes: &QuoteCharacters,
     context: &mut Context,
-    following: Option<char>,
+    following: Next,
 ) -> Rewritten {
     let mut scan = Scan {
         text,
@@ -84,7 +84,7 @@ pub(super) fn rewrite(
     while let Some((start, len)) = next_token(text, end) {
         scan.copy(end, start, context);
         end = start + len;
-        let next = text[end..].chars().next().or(following);
+        let next = text[end..].chars().next().map_or(following, Next::Char);
         scan.replace(start, end, quotes, context, next);
     }
     scan.copy(end, text.len(), context);
@@ -128,7 +128,7 @@ impl Scan<'_> {
         end: usize,
         quotes: &QuoteCharacters,
         context: &mut Context,
-        next: Option<char>,
+        next: Next,
     ) {
         let token = &self.text[start..end];
         let kept = self.protected_prefix(start, token.len());
@@ -178,16 +178,17 @@ fn quote_mark(token: &str) -> Option<char> {
 fn quote_glyph(
     mark: char,
     context: Context,
-    next: Option<char>,
+    next: Next,
     quotes: &QuoteCharacters,
 ) -> (&'static str, bool) {
-    let after_word = next.is_some_and(is_word);
+    let after = next.char();
     if mark == '\''
-        && (next.is_some_and(|c| c.is_ascii_digit()) || context.word_before() && after_word)
+        && (after.is_some_and(|c| c.is_ascii_digit())
+            || context.word_before() && after.is_some_and(is_word))
     {
         return ("\u{2019}", false);
     }
-    let opens = context.opens();
+    let opens = context.opens(next);
     let [open_double, close_double, open_single, close_single] = *quotes;
     let glyph = match (mark == '"', opens) {
         (true, true) => open_double,
