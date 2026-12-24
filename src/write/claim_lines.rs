@@ -2,13 +2,12 @@
 //! level (C2-X-026).
 
 use super::entry::Spelled;
-use super::node::{children, classes, for_each_slot, is_inline_parent, kind, pos_field};
+use super::node::{children, classes, for_each_slot, has, is_inline_parent, kind, pos_field, text};
 use super::scope::SourceScope;
 use crate::ast::NodeKind;
 use crate::tables::BLOCK_DEPTH;
 use crate::view::{Arr, V};
-use crate::write::grammar;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -35,36 +34,70 @@ fn child_lists(node: V<'_>) -> Vec<Arr<'_>> {
     lists
 }
 
-/// Whether the lines of `root` give those of a div inside it. At the depth cap (C2-B-190) nothing opens, so text
-/// there is spelled without the escapes it needs in a div written alone.
-fn gives_inner_lines(root: V<'_>) -> bool {
-    let mut found = false;
-    let mut pending = vec![(root, 1, true)];
-    while let Some((node, level, outer_plain)) = pending.pop() {
-        if is_inline_parent(node) {
-            continue;
+/// Whether the spelling of `node` can depend on what stands around it: a mark in a text takes a backslash only where
+/// something reads it, a comment can leave the fences around it open, and a keyed reference can have its target
+/// outside the div.
+fn reads_context(node: V<'_>) -> bool {
+    match kind(node) {
+        NodeKind::Text => {
+            let text = text(node);
+            text.starts_with('-')
+                || text
+                    .bytes()
+                    .any(|b| b.is_ascii_punctuation() && !b",.;?()'-".contains(&b))
         }
-        if level >= BLOCK_DEPTH {
-            return false;
-        }
-        let plain = outer_plain && writes_plain(node);
-        for child in child_lists(node).into_iter().flat_map(Arr::iter) {
-            found |= plain && kind(child) == NodeKind::Div;
-            pending.push((child, level + 1, plain));
-        }
+        NodeKind::Link | NodeKind::Image => has(node, "key"),
+        NodeKind::Comment => true,
+        _ => false,
     }
-    found
 }
 
-/// Whether the last line closes the div. A comment that ends an item leaves the fences in it open.
-fn is_closed(lines: &[&str]) -> bool {
-    let opener = lines
-        .iter()
-        .find(|line| line.starts_with(grammar::DIV_FENCE.prefix));
-    opener.is_some_and(|opener| {
-        let title = opener.trim_start_matches(char::from(grammar::DIV_FENCE.mark));
-        lines.last().copied() == opener.strip_suffix(title)
-    })
+/// The levels a list opens: itself and its item.
+const LIST_LEVELS: usize = 2;
+
+/// The divs inside a claimed div whose lines its own lines give.
+#[derive(Default)]
+struct Reusable {
+    starts: HashSet<usize>,
+    /// Near the depth cap (C2-B-190) a marker opens nothing, so text there is spelled without the escapes it needs in
+    /// a div written alone.
+    capped: bool,
+}
+
+impl Reusable {
+    fn of(root: V<'_>) -> Self {
+        let mut found = Self::default();
+        found.visit(root, 1, true);
+        if found.capped {
+            found.starts.clear();
+        }
+        found
+    }
+
+    /// Visits `node`, and tells whether a spelling at or below it depends on its context.
+    fn visit(&mut self, node: V<'_>, level: usize, outer_plain: bool) -> bool {
+        let inline = is_inline_parent(node);
+        if !inline && level + LIST_LEVELS > BLOCK_DEPTH && writes_plain(node) {
+            self.capped = true;
+        }
+        if self.capped {
+            return true;
+        }
+        let plain = outer_plain && !inline && writes_plain(node);
+        let mut depends = reads_context(node);
+        for child in child_lists(node).into_iter().flat_map(Arr::iter) {
+            let child_depends = self.visit(child, level + 1, plain);
+            if plain
+                && !child_depends
+                && kind(child) == NodeKind::Div
+                && let Some((start, _)) = child.offsets()
+            {
+                self.starts.insert(start);
+            }
+            depends |= child_depends;
+        }
+        depends
+    }
 }
 
 /// A block of the claimed tree, the block read back from its lines, and the prefix of the container around it.
@@ -121,44 +154,59 @@ impl Placed<'_, '_> {
             .collect()
     }
 
-    /// The lines of the block without the prefix of its container, or `None` where one does not hold it or the
-    /// closer is left out.
-    fn text(&self, lines: &[&str]) -> Option<String> {
-        let (first, last) = self.line_range()?;
-        let prefix = self.block_prefix();
-        let blank = prefix.trim_end();
-        // The marker of an item can stand before the first line.
-        let mut own = vec![lines.get(first)?.get(prefix.len()..)?];
-        for line in lines.get(first + 1..=last)? {
-            own.push(match line.strip_prefix(prefix.as_str()) {
-                Some(rest) => rest,
-                None if *line == blank => "",
-                None => return None,
-            });
-        }
-        is_closed(&own).then(|| own.join("\n"))
+    /// Whether a line below the content closes the div. A comment that ends an item leaves the fences in it open.
+    fn is_closed(&self) -> bool {
+        let last = |node| pos_field(node, "endLine");
+        let lists = child_lists(self.read);
+        let content = lists.into_iter().flat_map(Arr::iter).filter_map(last);
+        last(self.read) > content.max().max(pos_field(self.read, "startLine"))
     }
 }
 
-/// The spelling of a div, the occurrence of the file it stands in and that file.
+/// The lines of a div inside the text of a written one, and the file the div stands in. The held occurrence keeps its
+/// address from being used again.
 struct Kept {
     occurrence: Arc<()>,
     file: Option<String>,
-    text: Rc<str>,
+    written: Rc<str>,
+    prefix: String,
+    first: usize,
+    last: usize,
 }
 
 impl Kept {
-    fn is_of(&self, node: V<'_>, scope: &SourceScope) -> bool {
-        Arc::ptr_eq(&self.occurrence, &scope.occurrence)
-            && self.file.as_deref() == node.at("pos").at("file").as_str()
+    /// The lines without the prefix of their container, or `None` where one does not hold it.
+    fn text(&self) -> Option<String> {
+        let mut lines = self.written.split('\n').skip(self.first);
+        // The marker of an item can stand before the first line.
+        let mut own = lines.next()?.get(self.prefix.len()..)?.to_owned();
+        for line in lines.take(self.last - self.first) {
+            own.push('\n');
+            match line.strip_prefix(self.prefix.as_str()) {
+                Some(rest) => own.push_str(rest),
+                None if line == self.prefix.trim_end() => {}
+                None => return None,
+            }
+        }
+        Some(own)
     }
+}
+
+/// The occurrence of the file a div stands in, and its start offset.
+type Place = (*const (), usize);
+
+fn place(node: V<'_>, scope: &SourceScope) -> Option<Place> {
+    Some((Arc::as_ptr(&scope.occurrence), node.offsets()?.0))
+}
+
+fn file(node: V<'_>) -> Option<&str> {
+    node.at("pos").at("file").as_str()
 }
 
 /// The spellings the writes of one claim pass gave for the divs inside the written ones.
 #[derive(Default)]
 pub(crate) struct ClaimLines {
-    /// By the start offset of the div.
-    known: HashMap<usize, Vec<Kept>>,
+    known: HashMap<Place, Kept>,
 }
 
 impl ClaimLines {
@@ -170,13 +218,17 @@ impl ClaimLines {
         write: impl FnOnce() -> Option<Spelled>,
     ) -> Option<Rc<str>> {
         if let Some(text) = self.kept(node, scope) {
-            return Some(text);
+            return Some(text.into());
         }
         let Spelled { text, settled, .. } = write()?;
-        if settled && gives_inner_lines(node) {
-            self.keep_inner(node, scope, &text);
+        let text: Rc<str> = text.into();
+        if settled {
+            let inner = Reusable::of(node).starts;
+            if !inner.is_empty() {
+                self.keep_inner(node, scope, &text, &inner);
+            }
         }
-        Some(text.into())
+        Some(text)
     }
 
     /// Drops every spelling: a host claim can change the nodes it is given.
@@ -184,17 +236,20 @@ impl ClaimLines {
         self.known.clear();
     }
 
-    fn kept(&self, node: V<'_>, scope: &SourceScope) -> Option<Rc<str>> {
-        let (start, _) = node.offsets()?;
-        let found = self
-            .known
-            .get(&start)?
-            .iter()
-            .find(|k| k.is_of(node, scope));
-        found.map(|k| Rc::clone(&k.text))
+    fn kept(&self, node: V<'_>, scope: &SourceScope) -> Option<String> {
+        let kept = self.known.get(&place(node, scope)?)?;
+        (Arc::ptr_eq(&kept.occurrence, &scope.occurrence) && kept.file.as_deref() == file(node))
+            .then(|| kept.text())
+            .flatten()
     }
 
-    fn keep_inner(&mut self, node: V<'_>, scope: &SourceScope, text: &str) {
+    fn keep_inner(
+        &mut self,
+        node: V<'_>,
+        scope: &SourceScope,
+        text: &Rc<str>,
+        inner: &HashSet<usize>,
+    ) {
         let arena = crate::Arena::for_input(text);
         let source = crate::source::Source::new(text);
         let events = crate::block::scan(&source).events;
@@ -209,29 +264,34 @@ impl ClaimLines {
             prefix: String::new(),
         }];
         while let Some(placed) = pending.pop() {
-            if writes_plain(placed.own) {
-                let inner = placed.children(&lines);
-                for div in inner.iter().filter(|p| kind(p.own) == NodeKind::Div) {
-                    self.keep(div, scope, &lines);
-                }
-                pending.extend(inner);
+            if !writes_plain(placed.own) {
+                continue;
             }
+            let blocks = placed.children(&lines);
+            for div in blocks.iter().filter(|b| kind(b.own) == NodeKind::Div) {
+                if place(div.own, scope).is_some_and(|(_, start)| inner.contains(&start)) {
+                    self.keep(div, scope, text);
+                }
+            }
+            pending.extend(blocks);
         }
     }
 
-    fn keep(&mut self, div: &Placed<'_, '_>, scope: &SourceScope, lines: &[&str]) {
-        let Some((start, _)) = div.own.offsets() else {
+    fn keep(&mut self, div: &Placed<'_, '_>, scope: &SourceScope, text: &Rc<str>) {
+        if !div.is_closed() {
+            return;
+        }
+        let (Some(place), Some((first, last))) = (place(div.own, scope), div.line_range()) else {
             return;
         };
-        let Some(text) = div.text(lines) else {
-            return;
-        };
-        let keys = self.known.entry(start).or_default();
-        keys.retain(|key| !key.is_of(div.own, scope));
-        keys.push(Kept {
+        let kept = Kept {
             occurrence: Arc::clone(&scope.occurrence),
-            file: div.own.at("pos").at("file").as_str().map(str::to_owned),
-            text: text.into(),
-        });
+            file: file(div.own).map(str::to_owned),
+            written: Rc::clone(text),
+            prefix: div.block_prefix(),
+            first,
+            last,
+        };
+        self.known.insert(place, kept);
     }
 }

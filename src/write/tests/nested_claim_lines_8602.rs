@@ -91,8 +91,12 @@ fn a_tabs_group_is_written_with_its_tabs() {
 
 #[test]
 fn a_div_is_written_alone_where_the_div_around_it_changes_its_spelling() {
-    let deep = "> ".repeat(198);
-    let capped = format!(":::: details\n{deep}::: details\n{deep}- x\n{deep}:::\n::::\n");
+    let capped = |quotes| {
+        let deep = "> ".repeat(quotes);
+        format!(":::: details\n{deep}::: details\n{deep}- x\n{deep}:::\n::::\n")
+    };
+    // A list needs two levels.
+    let (full, one_left) = (capped(198), capped(197));
     for (source, body) in [
         // A hard break is a bare line end only inside the hard-break block.
         (
@@ -110,10 +114,32 @@ fn a_div_is_written_alone_where_the_div_around_it_changes_its_spelling() {
             "```\nx\n```\n",
         ),
         // At the depth cap a list marker opens nothing.
-        (capped.as_str(), "\\- x\n"),
+        (full.as_str(), "\\- x\n"),
+        (one_left.as_str(), "\\- x\n"),
+        // The colon run in the code is no closer.
+        (
+            "::::: details\n- ::: details\n  ```\n  x\n  :::\n%% c\n:::::\n",
+            "```\nx\n:::\n```\n",
+        ),
+        // The prefix of the item keeps the plus from attaching.
+        (
+            ":::: details\n- ::: details\n  - +\n  :::\n::::\n",
+            "- \\+\n",
+        ),
+        // The mark takes its backslash only in the div written alone.
+        (
+            "::::::: details\n> > ::: details\n> > a *b\n> > *a _b* c_ `d\n",
+            "a \\*b\n*a _b* c_ `d\n",
+        ),
     ] {
         let (found, writes) = details(source);
         assert!(writes > 1, "{source}");
         assert_eq!(found.get(1).map(String::as_str), Some(body), "{source}");
     }
+}
+
+#[test]
+fn a_heading_reference_is_checked_in_the_div_alone() {
+    let source = ":::: details\n= Hello\n\n::: details\n[see][Hello]\n:::\n::::\n";
+    assert_eq!(details(source).0.len(), 1);
 }
