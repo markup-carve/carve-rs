@@ -36,9 +36,19 @@ static TAG: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"<(/?)([A-Za-z][\w-]*)\b[^>]*?(/?)>").expect("fixed tag regex")
 });
 
+/// An element open at the start of a line.
+struct Open {
+    name: String,
+    /// A heading below level six (C2-H-021): a `div` whose lines are inline text.
+    heading: bool,
+}
+
 /// Whether `line`, opened inside `parent`, is block layout rather than inline text or `<pre>` content.
-fn is_block_line(line: &str, parent: Option<&str>) -> bool {
-    match parent {
+fn is_block_line(line: &str, parent: Option<&Open>) -> bool {
+    if parent.is_some_and(|parent| parent.heading) {
+        return false;
+    }
+    match parent.map(|parent| parent.name.as_str()) {
         None => line.trim_start().starts_with('<'),
         Some(parent) if BLOCK_PARENTS.contains(&parent) => line.trim_start().starts_with('<'),
         Some(parent) if MIXED_PARENTS.contains(&parent) => {
@@ -54,7 +64,7 @@ fn is_block_line(line: &str, parent: Option<&str>) -> bool {
 }
 
 /// Follows the open elements through `line`; the generated `<ins>` and `<del>` belong to their parent.
-fn track_elements(line: &str, open: &mut Vec<String>) {
+fn track_elements(line: &str, open: &mut Vec<Open>) {
     for caps in TAG.captures_iter(line) {
         let name = caps
             .get(2)
@@ -65,8 +75,13 @@ fn track_elements(line: &str, open: &mut Vec<String>) {
             continue;
         }
         if caps.get(1).is_none_or(|m| m.as_str().is_empty()) {
-            open.push(name);
-        } else if let Some(at) = open.iter().rposition(|tag| *tag == name) {
+            // A container with an authored role ends its line behind the tag; a heading does not.
+            let heading = name == "div"
+                && caps.get(0).is_some_and(|tag| {
+                    tag.end() < line.len() && tag.as_str().contains(" role=\"heading\"")
+                });
+            open.push(Open { name, heading });
+        } else if let Some(at) = open.iter().rposition(|tag| tag.name == name) {
             open.truncate(at);
         }
     }
@@ -79,13 +94,13 @@ pub(super) fn indent_html(html: &str, level: i32) -> String {
     }
     let pad = "  ".repeat(usize::try_from(level).unwrap_or(0));
     let strip = usize::try_from(-2 * level).unwrap_or(0);
-    let mut open: Vec<String> = Vec::new();
+    let mut open: Vec<Open> = Vec::new();
     let mut out = String::with_capacity(html.len() + 16);
     for (i, line) in html.split('\n').enumerate() {
         if i > 0 {
             out.push('\n');
         }
-        let block = is_block_line(line, open.last().map(String::as_str));
+        let block = is_block_line(line, open.last());
         track_elements(line, &mut open);
         if !block {
             out.push_str(line);
@@ -93,7 +108,7 @@ pub(super) fn indent_html(html: &str, level: i32) -> String {
             out.push_str(&pad);
             out.push_str(line);
         } else {
-            let leading = line.len() - line.trim_start().len();
+            let leading = line.len() - line.trim_start_matches(' ').len();
             out.push_str(&line[strip.min(leading)..]);
         }
     }
@@ -112,6 +127,21 @@ mod tests {
             "  <li>a\n    <pre><code>x\n  y\n</code></pre>\n  </li>"
         );
         assert_eq!(indent_html(&indent_html(html, 1), -1), html);
+    }
+
+    #[test]
+    fn a_heading_div_holds_text_and_a_container_with_its_role_holds_blocks() {
+        let heading = "<div role=\"heading\" aria-level=\"7\">a\n\u{2003}<b>b</b></div>";
+        let html = format!("<section>\n  {heading}\n</section>");
+        assert_eq!(
+            indent_html(&html, 1),
+            format!("  <section>\n    {heading}\n  </section>")
+        );
+        assert_eq!(indent_html(&format!("  {heading}"), -1), heading);
+        assert_eq!(
+            indent_html("<div role=\"heading\">\n  <p>a</p>\n</div>", 1),
+            "  <div role=\"heading\">\n    <p>a</p>\n  </div>"
+        );
     }
 
     #[test]

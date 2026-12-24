@@ -200,3 +200,25 @@ fn a_changed_heading_below_level_six_keeps_its_element() {
         assert_eq!(diff(before, after, &opts), expected);
     }
 }
+
+/// C2-H-005: a line break inside such a heading has no indent.
+#[test]
+fn a_heading_below_level_six_keeps_its_soft_break_lines_in_place() {
+    let mut opts = RenderOptions::default();
+    opts.heading_shift = 1;
+    for lead in ["", "\u{2003}"] {
+        let lines = |word: &str| format!("====== {word}\n       {lead}*b*\n");
+        let html = diff(&lines("Old"), &lines("New"), &opts);
+        assert!(
+            html.contains(&format!("</ins>\n{lead}<strong>b</strong></div>")),
+            "{html}"
+        );
+        let html = diff("p\n", &lines("New"), &opts);
+        assert!(
+            html.contains(&format!(
+                "    <div role=\"heading\" aria-level=\"7\">New\n{lead}<strong>b</strong></div>"
+            )),
+            "{html}"
+        );
+    }
+}
