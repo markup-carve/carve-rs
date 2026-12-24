@@ -70,7 +70,7 @@ struct Written<'t> {
     source: Option<Placed<'t>>,
 }
 
-impl<'t> Written<'t> {
+impl Written<'_> {
     /// The first line of a source form. In a container the other lines stand behind its prefix.
     fn key(&self) -> Option<&str> {
         self.source.as_ref()?;
