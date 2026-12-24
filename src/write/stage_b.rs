@@ -519,14 +519,19 @@ impl<'t> StageB<'_, 't, '_> {
             }
         }
         self.write();
-        if self.may_parse() {
-            let _ = self.compare();
-            if self.round.equal {
-                return true;
+        if !self.may_parse() {
+            saved.restore(self.w, losses, self.group);
+            // C2-W-133: the refusal is reported, also where the earlier spelling stays.
+            if let Some(node) = self.group.first() {
+                refuse_repair(self.w, node);
             }
+            return false;
         }
-        saved.restore(self.w, losses, self.group);
-        false
+        let _ = self.compare();
+        if !self.round.equal {
+            saved.restore(self.w, losses, self.group);
+        }
+        self.round.equal
     }
 }
 
