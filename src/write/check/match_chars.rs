@@ -342,7 +342,7 @@ fn closed_early_in_text<'t>(
 /// Whether this round escapes in the content of `node`: a bracket of C2-W-125, or the opener of a
 /// construct the parse holds there, which already keeps `node` from reading on (C2-W-088).
 pub(super) fn repairs_inside(c: &Check<'_>, node: V<'_>) -> bool {
-    texts_below(node).into_iter().any(|t| c.escapes_in(id(t)))
+    !c.escaped.is_empty() && texts_below(node).into_iter().any(|t| c.escapes_in(id(t)))
 }
 
 pub(super) fn after_text_node<'t>(

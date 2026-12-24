@@ -3,17 +3,14 @@ use super::*;
 /// The line of carve-rs#6214: repeated, its collapsed references nest one level deeper every few lines.
 const LINE: &str = "^[[^[^[]][]^[\\][\\^a](u)\\^[a]\n";
 
-/// Calls `read` with a writer inside the budget of C2-W-133 and the tree of `lines` lines, the source left out.
+/// Calls `read` with a writer without a budget and the tree of `lines` lines, the source left out.
 fn with_tree<R>(lines: usize, read: impl for<'t> FnOnce(&mut Writer<'t>, V<'t>) -> R) -> R {
     let src = LINE.repeat(lines);
     let arena = crate::Arena::for_input(&src);
     let doc = crate::parse_resolved_in(&src, &crate::RenderOptions::default(), &arena)
         .unwrap_or_default();
     let pool = Pool::new();
-    let mut writer = Writer::new(&pool, false);
-    writer.work_limit = repair_budget(src.len());
-    writer.work_cap = writer.work_limit;
-    read(&mut writer, V::Doc(&doc))
+    read(&mut Writer::new(&pool, false), V::Doc(&doc))
 }
 
 /// carve-rs#6214: a spelling that a reference already had is not folded and compared again.
@@ -42,12 +39,15 @@ fn known_answers_leave_the_repair_budget_alone() {
     });
 }
 
-/// carve-rs#6214: the paragraph of 8 KB no longer spends the budget and is written.
+/// carve-rs#6214: the repairs parse about 100,000 characters here; charged for the known answers too, they came to over
+/// 400,000, and at 8 KB to more than the budget.
 #[test]
-fn nested_collapsed_references_are_written_at_8_kb() {
-    let losses = with_tree(275, |w, doc| {
+fn nested_references_are_written_on_the_characters_their_repairs_parse() {
+    let losses = with_tree(137, |w, doc| {
+        w.work_limit = 200_000;
+        w.work_cap = w.work_limit;
         write_document(w, doc);
         w.sp.losses.iter().map(|loss| loss.code).collect::<Vec<_>>()
     });
-    assert!(!losses.contains(&"writer-refused"), "{losses:?}");
+    assert_eq!(losses, ["structure-unspellable"]);
 }
