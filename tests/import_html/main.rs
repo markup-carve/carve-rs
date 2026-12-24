@@ -31,6 +31,7 @@ mod import_line_block_nbsp_line_feed_7424;
 mod import_marker_field_losses_5539;
 mod import_unused_heading_carrier;
 mod markdown_dialect_options;
+mod page_breaks_8617;
 mod reference_attrs_7441;
 mod reference_lang_key_8177;
 

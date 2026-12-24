@@ -3,6 +3,7 @@
 
 mod adapter;
 mod alignment_classes;
+mod page_breaks;
 mod paste;
 pub use alignment_classes::AlignmentClasses;
 mod align;
@@ -574,10 +575,10 @@ pub(crate) fn build(
         copy_budget,
         ..
     } = parsed;
-    paste::normalize(&mut dom, adapter, raw_html);
     if adapter.runs_note_pass() {
         adapter::note_pass(&mut dom);
     }
+    paste::normalize(&mut dom, adapter, raw_html);
     let mut cx = Cx::new(dom, raw_html);
     cx.group_labels = ["tabsGroup", "codeGroup"].map(|key| label(labels, key));
     cx.labels = labels.cloned().unwrap_or_default();
