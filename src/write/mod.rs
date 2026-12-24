@@ -320,6 +320,10 @@ mod chain_batch_test;
 mod rescue_rounds_test;
 
 #[cfg(test)]
+#[path = "tests/brace_sorts_test.rs"]
+mod brace_sorts_test;
+
+#[cfg(test)]
 #[path = "tests/alt_fence_8189_test.rs"]
 mod alt_fence_8189_test;
 

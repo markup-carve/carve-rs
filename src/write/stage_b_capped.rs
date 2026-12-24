@@ -269,7 +269,7 @@ impl<'t> Skip<'t> {
         let ahead = self.jump(w, at, round, &runs);
         if let Ahead::Moved(taken) = ahead {
             self.history = History::default();
-            self.braces = BraceWalk::default();
+            self.braces.restart();
             // The round `failed` itself was the first one taken.
             for k in taken.saturating_sub(MAX_ROUNDS).max(1)..taken {
                 self.strides.push_taken(runs.round(k));
@@ -303,7 +303,7 @@ impl<'t> Skip<'t> {
     fn walk(&mut self, w: &Writer<'t>, group: Arr<'t>, failed: &Check<'t>) -> Option<Runs<'t>> {
         if self.braces.goes_on(failed) {
             let braces = Runs::of_braces(if self.wait == 0 {
-                BraceWalk::streams(w, failed)
+                self.braces.streams(w, failed)
             } else {
                 Vec::new()
             });
