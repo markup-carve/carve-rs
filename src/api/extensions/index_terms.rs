@@ -11,7 +11,9 @@ use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
 use crate::api::{
     Channel, DocumentTransform, Element, Error, Extension, Output, RenderContext, Tree,
 };
+use crate::html::attrs::{El, Filter};
 use crate::options::HeadingIds;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -80,43 +82,80 @@ fn index_line(entry: &Entry, label: &str, budget: &mut i64) -> Vec<Value> {
 }
 
 impl Entry {
-    /// Counts what the authored classes and pairs of `display` add to each index that shows it.
+    /// Counts what the HTML writer adds for the attributes and languages in `display` to each index.
     fn with_attribute_bytes(mut self) -> Self {
-        let escaped = |text: &str| {
-            let mut out = String::new();
-            crate::html::esc::attr(text, &mut out);
-            out.len()
-        };
         let mut pending: Vec<_> = self.display.iter().collect();
         while let Some(value) = pending.pop() {
             pending.extend(value.as_array().into_iter().flatten());
             for (key, field) in value.as_object().into_iter().flatten() {
                 if key != "attrs" {
                     pending.push(field);
-                    continue;
                 }
-                for name in field["classes"].as_array().into_iter().flatten() {
-                    self.attribute_bytes += name.as_str().map_or(0, |name| escaped(name) + 1);
-                }
-                for pair in field["keyValues"].as_array().into_iter().flatten() {
-                    if let (Some(key), Some(value)) = (pair[0].as_str(), pair[1].as_str())
-                        && written(key)
-                    {
-                        self.attribute_bytes += key.len() + escaped(value) + 4;
-                    }
-                }
+            }
+            if let Ok(node) = Shown::deserialize(value) {
+                self.attribute_bytes += node.written_attributes();
             }
         }
         self
     }
 }
 
-/// Whether the HTML writer writes an authored attribute of this name (C2-H-116, C2-H-161).
-fn written(key: &str) -> bool {
-    !crate::html::url::dropped_name(key)
-        && !crate::html::attrs::RESERVED
-            .iter()
-            .any(|name| name.eq_ignore_ascii_case(key))
+/// The fields of a node in `display` that its element writes as attributes.
+#[derive(Deserialize)]
+struct Shown<'a> {
+    #[serde(rename = "type")]
+    kind: &'a str,
+    #[serde(default, borrow)]
+    attrs: ShownAttrs<'a>,
+    lang: Option<&'a str>,
+    dir: Option<&'a str>,
+    /// A reference without a target is written as its source, its attribute block included.
+    #[serde(alias = "src")]
+    href: Option<&'a str>,
+    tooltip: Option<&'a str>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct ShownAttrs<'a> {
+    #[serde(borrow)]
+    classes: Vec<&'a str>,
+    #[serde(borrow)]
+    key_values: Vec<(&'a str, &'a str)>,
+}
+
+impl Shown<'_> {
+    /// The bytes of the authored attributes and the language as the HTML writer writes them.
+    fn written_attributes(&self) -> usize {
+        let attrs = crate::ast::Attrs {
+            id: None,
+            classes: &self.attrs.classes,
+            key_values: &self.attrs.key_values,
+        };
+        let mut el = El::new(Some(&attrs), self.lang).with_dir(self.dir);
+        el.skip_keys = self.own_attributes();
+        if self.kind == "span" {
+            // The empty key only names an element.
+            el.skip_semantic_keys = &[("kbd", None)];
+        }
+        el.write(Filter {
+            policy: None,
+            id_prefix: "",
+        })
+        .len()
+    }
+
+    /// The attributes the node writes from its own fields, which win over an authored pair (C2-H-013).
+    fn own_attributes(&self) -> &'static [&'static str] {
+        match (self.kind, self.tooltip) {
+            _ if self.href.is_none() => &[],
+            ("link", None) => &["href"],
+            ("link", Some(_)) => &["href", "title"],
+            ("image", None) => &["src", "alt"],
+            ("image", Some(_)) => &["src", "alt", "title"],
+            _ => &[],
+        }
+    }
 }
 
 fn index_list(entries: &BTreeMap<String, Entry>, label: &str, budget: &mut i64) -> Option<Value> {

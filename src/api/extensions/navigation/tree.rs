@@ -363,6 +363,9 @@ pub(super) fn freeze_xrefs(doc: &mut owned::Document, titles: &mut Titles, owner
 
 type Entry = (u8, String, Vec<Node>);
 
+pub(super) const PLACEMENT: &str = "carve.tocPlacement";
+/// C2-X-053: a placed table also has the title and the body of the directive.
+pub(super) const PLACEMENT_SLOTS: &[&str] = &["title", "body", "list"];
 const PLACEMENT_BUDGET_BYTES: usize = 1_000_000;
 const PLACEMENT_BUDGET_FACTOR: usize = 8;
 /// What `declare` adds to the carve-js view before it measures it.
@@ -410,6 +413,16 @@ pub(super) fn place_tocs(doc: &mut owned::Document) {
     };
     for node in &mut doc.children {
         placer.node(node, 1);
+    }
+    declare_placement(doc);
+}
+
+/// C2-A-017: a later transform reads the slot order of the placed tables from the root.
+fn declare_placement(doc: &mut owned::Document) {
+    let list = doc.extensions.get_or_insert_default();
+    if !list.iter().any(|e| e.name == PLACEMENT) {
+        list.push(super::super::declaration(PLACEMENT, PLACEMENT_SLOTS));
+        list.sort_by(|a, b| a.name.cmp(&b.name));
     }
 }
 

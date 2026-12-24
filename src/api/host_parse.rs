@@ -9,6 +9,7 @@ use super::{
     parse_with_diagnostics_full, re_resolve_claimed, standard,
 };
 use crate::options::{ParseOptions, RenderOptions};
+use crate::parse_paths::duplicates::{self, Duplicates};
 
 impl Carve {
     /// `parse` with the matchers of the enabled standard extensions
@@ -64,7 +65,17 @@ impl Carve {
     ) -> Result<ParseResult, Error> {
         let input = input.into();
         let mut parsed = parse_with_diagnostics_full(input, opts)?;
+        let duplicate = |entry: &Entry| entry.code.as_str() == duplicates::CODE;
+        let before = (!self.claims_nothing() && parsed.diagnostics.iter().any(duplicate))
+            .then(|| Duplicates::of(&parsed.tree.document().in_arena(&crate::Arena::new())));
         self.claim_parsed(input, opts, &mut parsed.tree, &mut parsed.diagnostics)?;
+        if let Some(before) = before {
+            let arena = crate::Arena::new();
+            let moved = before.in_claimed(&parsed.tree.document().in_arena(&arena));
+            parsed
+                .diagnostics
+                .retain_mut(|entry| moved.keep(entry.code.as_str(), &mut entry.path));
+        }
         if !self.claims_nothing() {
             remap_includes(&parsed.tree, &mut parsed.diagnostics);
         }
@@ -388,6 +399,9 @@ fn remap_includes(tree: &Tree, diagnostics: &mut [Entry]) {
     use crate::parse_paths::IncludePaths;
     let paths = std::cell::OnceCell::new();
     for entry in diagnostics {
+        if entry.code.as_str() == duplicates::CODE {
+            continue;
+        }
         let Some(range) = entry.range else { continue };
         let Some(path) = entry.path.as_mut() else {
             continue;

@@ -5,6 +5,7 @@
 //! Every result is computed on the immutable tree, keyed by node address, and
 //! then written in one mutable pass.
 
+mod duplicates;
 pub mod files;
 pub(crate) mod fragment;
 mod hrefs;
@@ -15,6 +16,8 @@ pub mod slug;
 pub mod table;
 pub(crate) mod view;
 pub(crate) mod walk;
+pub(crate) use duplicates::duplicates_of;
+use duplicates::reserve_authored;
 pub(crate) use walk::{every_node, nodes_where};
 
 use crate::Arena;
@@ -350,22 +353,10 @@ fn heading_ids<'a>(
 ) -> (AddrMap<usize, &'a str>, Needs) {
     let mut taken = slug::Taken::default();
     let mut needs = Needs::default();
-    // C2-N-072: an include's own id is no anchor and is not reserved.
     for n in all.iter().filter(|n| !matches!(n, Node::Include(_))) {
         needs.read(n);
-        if let Some(id) = n.attrs().and_then(|a| a.id)
-            && !taken.reserve(id)
-        {
-            // C2-A-039, C2-N-058: the later occurrence is the duplicate.
-            let at = n.pos().map_or(0, |p| std::ptr::from_ref(p).addr());
-            dups.push((
-                id.to_string(),
-                n.pos().copied(),
-                at,
-                matches!(n, Node::Frontmatter(_)),
-            ));
-        }
     }
+    reserve_authored(all, &mut taken, dups);
     let mut ids = AddrMap::default();
     let parse = PARSE_IDS.with(|p| p.borrow().clone());
     let published = PUBLISHED_IDS.with(|p| p.borrow().clone());

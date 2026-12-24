@@ -3,8 +3,21 @@
 //! Only block lines move. Inline text lines, `<pre>` content included, stay at
 //! column 0 as render writes them, so a diff never changes the code it shows.
 
+use crate::scoped;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::LazyLock;
+
+thread_local! {
+    /// Whether a compared tree has an authored `role=heading`, whose container can hold raw HTML only.
+    static AUTHORED_ROLE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Notes for the layout of one diff whether the encoded `trees` have an authored `role=heading`.
+pub(super) fn heading_roles(trees: [&str; 2]) -> scoped::RestoreCell<bool> {
+    let authored = |tree: &str| tree.contains(r#"["role","heading"]"#);
+    scoped::set(&AUTHORED_ROLE, trees.into_iter().any(authored))
+}
 
 /// Elements whose content lines are all block lines.
 const BLOCK_PARENTS: &[&str] = &[
@@ -94,6 +107,8 @@ struct OpenElements<'h> {
     /// Where the `div` of a heading below level six stands (C2-H-021), which holds inline text.
     heading: Option<usize>,
     closing: Option<HashMap<Option<usize>, usize>>,
+    /// The lines that start with a space, in order.
+    indented: Option<Vec<usize>>,
 }
 
 impl<'h> OpenElements<'h> {
@@ -103,6 +118,7 @@ impl<'h> OpenElements<'h> {
             names: Vec::new(),
             heading: None,
             closing: None,
+            indented: None,
         }
     }
 
@@ -151,7 +167,8 @@ impl<'h> OpenElements<'h> {
 
     /// Whether the `div` that ends line `at` is a heading whose first line writes nothing. The
     /// blocks of a container are indented, except raw HTML, and its closing tag stands alone at
-    /// the indent of the opening one.
+    /// the indent of the opening one, as that of a heading at column 0 whose last line writes
+    /// nothing does.
     fn holds_text(&mut self, at: usize) -> bool {
         if self
             .lines
@@ -168,7 +185,22 @@ impl<'h> OpenElements<'h> {
             .copied();
         let line = self.lines[at];
         let indent = &line[..line.len() - line.trim_start_matches(' ').len()];
-        end.is_none_or(|end| end == at + 1 || self.lines[end] != format!("{indent}</div>"))
+        end.is_none_or(|end| {
+            end == at + 1
+                || self.lines[end] != format!("{indent}</div>")
+                || (indent.is_empty() && !AUTHORED_ROLE.get() && !self.holds_indented(at, end))
+        })
+    }
+
+    /// Whether a line between `at` and `end` starts with a space, which no text line does.
+    fn holds_indented(&mut self, at: usize, end: usize) -> bool {
+        let lines = &self.lines;
+        let indented = self.indented.get_or_insert_with(|| {
+            let starts = |at: &usize| lines[*at].starts_with(' ');
+            (0..lines.len()).filter(starts).collect()
+        });
+        let next = indented.partition_point(|line| *line <= at);
+        indented.get(next).is_some_and(|line| *line < end)
     }
 
     /// Whether block layout can follow line `at`: text of a heading behind a raw `div` starts at

@@ -5,12 +5,24 @@ use super::owned::{
     Attrs, BlockExtension, Children, Div, ExtensionSlot, InlineExtension, Metadata, Node, SlotMut,
     Span,
 };
+use super::{Copy, copying};
 use crate::ast::ExtensionForm;
+use crate::write::{Definition, SourceScope};
 
-/// `nodes` with each extension in its core form.
-pub(super) fn of(nodes: &[Node]) -> Vec<Node> {
+/// The field of a [`Shape`] whose content is read from the source record.
+const SOURCE: &str = "/source";
+
+/// What the expanded tree defines, its included files too.
+pub(super) fn scope(nodes: &[crate::ast::Node<'_>]) -> SourceScope {
+    let defines = |node: &crate::ast::Node<'_>| Definition::of_arena(node).is_some();
+    let found = crate::resolve::nodes_where(nodes, defines);
+    SourceScope::new(found.into_iter().filter_map(Definition::of_arena))
+}
+
+/// `nodes` with each extension in its core form; `scope` is what the document defines.
+pub(super) fn of(nodes: &[Node], scope: &SourceScope) -> Vec<Node> {
     let mut lowered = Children::from(nodes.to_vec());
-    lower_lists(&mut lowered, &forms);
+    lower_lists(&mut lowered, &|nodes| forms(nodes, scope));
     lowered.into_iter().collect()
 }
 
@@ -35,6 +47,9 @@ pub(crate) fn inline_shape(ext: &InlineExtension) -> Shape {
     if !ext.name.contains('.') {
         return Shape { field: "/children".into(), wrap: Wrap::Named };
     }
+    if keeps_only_source(ext) {
+        return Shape { field: SOURCE.into(), wrap: Wrap::Named };
+    }
     let filled = ext.fallback.as_ref().is_some_and(|list| !list.is_empty());
     // carve#8661: a text with no fallback, such as an index entry, reads as it is written there.
     if let Some(slot) = written_slot(ext).filter(|_| !filled) {
@@ -51,6 +66,41 @@ pub(crate) fn inline_shape(ext: &InlineExtension) -> Shape {
         (false, false) => Wrap::Plain,
     };
     Shape { field: "/fallback".into(), wrap }
+}
+
+/// Whether an inline-form extension holds its text in no node, as a wiki link or a citation does:
+/// its fallback has another text (carve#8682).
+fn keeps_only_source(ext: &InlineExtension) -> bool {
+    let empty = ext.children.is_empty() && ext.slots.iter().flatten().next().is_none();
+    let source = ext.source.as_ref();
+    empty && source.is_some_and(|s| s.form == ExtensionForm::Inline && !s.body.is_empty())
+}
+
+/// The content of the inline source form of `ext` as a copy of it (C2-N-092).
+fn source_content(ext: &InlineExtension, scope: &SourceScope) -> Option<Children> {
+    let source = ext.source.as_ref()?;
+    let text = format!(":{}[{}]", source.name, source.body);
+    let mut tree = crate::write::parse_in_scope(&text, &scope.of_text(&text))?;
+    // The places in `text` are none of the document.
+    let mut pending = vec![&mut tree];
+    while let Some(value) = pending.pop() {
+        if value.is_array() {
+            pending.extend(value.as_array_mut().into_iter().flatten());
+        } else if let Some(fields) = value.as_object_mut() {
+            fields.remove("pos");
+            pending.extend(fields.values_mut());
+        }
+    }
+    let [paragraph] = tree.get("children")?.as_array()?.as_slice() else {
+        return None;
+    };
+    let [node] = paragraph.get("children")?.as_array()?.as_slice() else {
+        return None;
+    };
+    let Node::InlineExtension(read) = copying::decode(Copy::default().node(node))? else {
+        return None;
+    };
+    (read.name == source.name).then_some(read.children)
 }
 
 /// The one slot that holds the text of an inline-form extension, when it has a text.
@@ -74,9 +124,9 @@ pub(crate) fn is_extension(node: &Node) -> bool {
 }
 
 /// The nodes of a list that holds an extension, each extension in its core form.
-fn forms(mut nodes: Children) -> Children {
+fn forms(mut nodes: Children, scope: &SourceScope) -> Children {
     while nodes.iter().any(is_extension) {
-        nodes = nodes.into_iter().flat_map(form).collect();
+        nodes = nodes.into_iter().flat_map(|node| form(node, scope)).collect();
     }
     nodes
 }
@@ -114,16 +164,17 @@ fn lower_metadata(metadata: &mut Metadata, core: &dyn Fn(Children) -> Children) 
 }
 
 /// What stands for `node`.
-fn form(node: Node) -> Children {
+fn form(node: Node, scope: &SourceScope) -> Children {
     match node {
-        Node::InlineExtension(ext) => inline_form(*ext),
+        Node::InlineExtension(ext) => inline_form(*ext, scope),
         Node::BlockExtension(ext) => block_form(*ext),
         other => vec![other].into(),
     }
 }
 
-fn inline_form(mut ext: InlineExtension) -> Children {
+fn inline_form(mut ext: InlineExtension, scope: &SourceScope) -> Children {
     let Shape { field, wrap } = inline_shape(&ext);
+    let read = (field == SOURCE).then(|| source_content(&ext, scope)).flatten();
     let name = match ext.source.take() {
         Some(source) if ext.name.contains('.') => source.name,
         _ => ext.name.clone(),
@@ -135,6 +186,7 @@ fn inline_form(mut ext: InlineExtension) -> Children {
             .and_then(|slots| slots.get_mut(slot))
             .map(std::mem::take)
             .unwrap_or_default(),
+        None if read.is_some() => read.unwrap_or_default(),
         None if ext.name.contains('.') => ext.fallback.take().unwrap_or_default(),
         None => std::mem::take(&mut ext.children),
     };

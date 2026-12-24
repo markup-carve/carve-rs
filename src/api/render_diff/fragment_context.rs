@@ -75,3 +75,30 @@ impl<'a> NoteNames<'a> {
         }
     }
 }
+
+/// The document fields and definitions a single-block fragment keeps.
+pub(super) fn fragment_base(doc: &Value) -> Value {
+    let mut base = serde_json::Map::new();
+    if let Some(map) = doc.as_object() {
+        for (key, value) in map {
+            if key != "children" {
+                base.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    let definitions: Vec<_> = children(doc)
+        .iter()
+        .filter(|n| {
+            matches!(
+                kind(n),
+                "link_reference_definition"
+                    | "footnote"
+                    | "citation_definition"
+                    | "abbreviation_def"
+            )
+        })
+        .cloned()
+        .collect();
+    base.insert("children".into(), definitions.into());
+    base.into()
+}

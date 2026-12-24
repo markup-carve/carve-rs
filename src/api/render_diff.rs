@@ -16,7 +16,7 @@ mod resolution;
 
 use compare::Authored;
 use compare::{Source, compatible, equal, results_differ};
-use fragment_context::FragmentContext;
+use fragment_context::{FragmentContext, fragment_base};
 use identity::stable_fragment_positions;
 use layout::indent_html;
 use old_identity::map_live_tags;
@@ -92,10 +92,15 @@ impl Carve {
         let after_view = self.diff_view(after, opts)?;
         let (before_tree, old_internal_positions) = stable_fragment_positions(before_view);
         let (after_tree, next_internal_positions) = stable_fragment_positions(after_view);
-        let mut old = super::deep_json(&super::encode_tree(&before_tree))
-            .map_err(|e| Error::option("before", e.to_string()))?;
-        let mut next = super::deep_json(&super::encode_tree(&after_tree))
-            .map_err(|e| Error::option("after", e.to_string()))?;
+        let (before_json, after_json) = (
+            super::encode_tree(&before_tree),
+            super::encode_tree(&after_tree),
+        );
+        let _headings = layout::heading_roles([&before_json, &after_json]);
+        let mut old =
+            super::deep_json(&before_json).map_err(|e| Error::option("before", e.to_string()))?;
+        let mut next =
+            super::deep_json(&after_json).map_err(|e| Error::option("after", e.to_string()))?;
         if equal(&old, &next) {
             return self.render_tree(after, opts);
         }
@@ -186,33 +191,6 @@ fn expanded(tree: &Tree, opts: &RenderOptions) -> Result<Tree, Error> {
         crate::expanded_owned(tree.document(), opts),
         tree.top.clone(),
     )
-}
-
-/// The document fields and definitions a single-block fragment keeps.
-fn fragment_base(doc: &Value) -> Value {
-    let mut base = serde_json::Map::new();
-    if let Some(map) = doc.as_object() {
-        for (key, value) in map {
-            if key != "children" {
-                base.insert(key.clone(), value.clone());
-            }
-        }
-    }
-    let definitions: Vec<_> = children(doc)
-        .iter()
-        .filter(|n| {
-            matches!(
-                kind(n),
-                "link_reference_definition"
-                    | "footnote"
-                    | "citation_definition"
-                    | "abbreviation_def"
-            )
-        })
-        .cloned()
-        .collect();
-    base.insert("children".into(), definitions.into());
-    base.into()
 }
 
 fn children(node: &Value) -> &[Value] {

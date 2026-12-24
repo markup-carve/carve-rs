@@ -2,6 +2,7 @@
 //! the one that gave the lint's parse record (carve-rs#5497).
 
 use super::{Arena, RenderOptions, parse_diagnostics, prepare, stamped_value};
+use crate::parse_paths::duplicates::Duplicates;
 use crate::{ast, diagnostic, owned_str, resolve, tree_number, view};
 
 /// The parse product of one pass, kept beyond its arena: the owned tree, the
@@ -148,12 +149,16 @@ fn claim_lint<'a>(
     doc: &ast::Document<'a>,
     files: Option<&resolve::files::Files<'_>>,
     arena: &'a Arena,
-    (diagnostics, claims): (&mut [diagnostic::Diagnostic], &mut Vec<crate::api::Entry>),
+    (diagnostics, claims): (&mut Vec<diagnostic::Diagnostic>, &mut Vec<crate::api::Entry>),
 ) -> Option<ast::Document<'a>> {
     if extensions.is_empty() {
         return None;
     }
+    let before = Duplicates::reported(doc, diagnostics);
     let claimed = crate::api::Carve::claim_lint_tree(input, opts, extensions, doc, files, arena, claims).ok()??;
+    if let Some(before) = before {
+        before.in_claimed(&claimed).apply(diagnostics);
+    }
     crate::parse_paths::IncludePaths::remap(claimed.children, diagnostics);
     Some(claimed)
 }
