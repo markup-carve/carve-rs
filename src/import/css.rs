@@ -1,20 +1,43 @@
 //! The pieces of a `style` attribute between its semicolons.
 
 use std::borrow::Cow;
-
-/// Whether `/*` outside quotes and parentheses opens a comment or is text.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Comments {
-    /// C2-M-102.
-    Text,
-    /// C2-M-122: a semicolon in a comment ends no declaration.
-    Skipped,
-}
+use std::ops::Range;
 
 pub(super) struct StylePiece<'a> {
     pub text: &'a str,
     /// The piece without its comments.
     pub bare: Cow<'a, str>,
+    /// The ranges of its comments in `text`.
+    comments: Vec<Range<usize>>,
+}
+
+impl StylePiece<'_> {
+    pub fn has_comment(&self) -> bool {
+        !self.comments.is_empty()
+    }
+
+    /// The piece as `name: value`, its comments as written and the name around them in lower case.
+    pub fn spaced(&self) -> String {
+        let Some(mut colon) = self.bare.find(':') else {
+            return self.text.trim().to_string();
+        };
+        let slice = |from: usize, to: usize| self.text.get(from..to).unwrap_or("");
+        let mut name = String::new();
+        let mut from = 0;
+        for comment in &self.comments {
+            // `colon` counts from the start of the piece once the comments in front of it are added.
+            if colon < comment.start {
+                break;
+            }
+            name.push_str(&slice(from, comment.start).to_ascii_lowercase());
+            name.push_str(slice(comment.start, comment.end));
+            colon += comment.len();
+            from = comment.end;
+        }
+        name.push_str(&slice(from, colon).to_ascii_lowercase());
+        let value = slice(colon + 1, self.text.len());
+        format!("{}: {}", name.trim(), value.trim())
+    }
 }
 
 struct Splitter<'a> {
@@ -24,6 +47,7 @@ struct Splitter<'a> {
     /// The bare text of the open piece up to `from`, once a comment was cut out of it.
     cut: Option<String>,
     from: usize,
+    comments: Vec<Range<usize>>,
 }
 
 impl<'a> Splitter<'a> {
@@ -37,7 +61,12 @@ impl<'a> Splitter<'a> {
             Some(cut) => Cow::Owned(cut + self.slice(self.from, at)),
             None => Cow::Borrowed(text),
         };
-        self.pieces.push(StylePiece { text, bare });
+        let comments = std::mem::take(&mut self.comments);
+        self.pieces.push(StylePiece {
+            text,
+            bare,
+            comments,
+        });
         self.start = at + 1;
         self.from = at + 1;
     }
@@ -51,6 +80,7 @@ impl<'a> Splitter<'a> {
             .get(at + 2..)
             .and_then(|rest| rest.find("*/"))
             .map_or(self.style.len(), |end| at + 2 + end + 2);
+        self.comments.push(at - self.start..self.from - self.start);
         self.from
     }
 }
@@ -70,8 +100,9 @@ fn quote_end(bytes: &[u8], at: usize) -> usize {
     bytes.len()
 }
 
-/// The `style` split at each semicolon outside quotes and parentheses, which data URLs hold.
-pub(super) fn style_pieces(style: &str, comments: Comments) -> Vec<StylePiece<'_>> {
+/// C2-M-102, C2-M-122: the `style` split at each semicolon outside quotes, parentheses and comments. Data URLs hold
+/// semicolons, and a comment opens only outside quotes and parentheses.
+pub(super) fn style_pieces(style: &str) -> Vec<StylePiece<'_>> {
     let bytes = style.as_bytes();
     let mut splitter = Splitter {
         style,
@@ -79,6 +110,7 @@ pub(super) fn style_pieces(style: &str, comments: Comments) -> Vec<StylePiece<'_
         start: 0,
         cut: None,
         from: 0,
+        comments: Vec::new(),
     };
     let mut depth = 0usize;
     let mut at = 0;
@@ -86,9 +118,7 @@ pub(super) fn style_pieces(style: &str, comments: Comments) -> Vec<StylePiece<'_
         let next = bytes.get(at + 1);
         at = match byte {
             b'\'' | b'"' => quote_end(bytes, at),
-            b'/' if depth == 0 && comments == Comments::Skipped && next == Some(&b'*') => {
-                splitter.cut_comment(at)
-            }
+            b'/' if depth == 0 && next == Some(&b'*') => splitter.cut_comment(at),
             b';' if depth == 0 => {
                 splitter.end_piece(at);
                 at + 1

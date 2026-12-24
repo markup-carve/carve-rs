@@ -1,7 +1,7 @@
 //! Producer-specific clipboard HTML normalization before generic mapping.
 
 use super::adapter::note_pass;
-use super::css::{Comments, style_pieces};
+use super::css::style_pieces;
 use super::dom::{Dom, Id, Kind, NodeData};
 use super::page_breaks;
 use crate::api::ImportAdapter;
@@ -49,12 +49,28 @@ pub(super) fn set_attrs(dom: &mut Dom, id: Id, attrs: Vec<(String, String)>) {
     }
 }
 
-pub(super) fn declarations(style: &str) -> Vec<(String, String)> {
-    style_pieces(style, Comments::Text)
+/// C2-M-102: a declaration compared by `name` and `value`, without comments, and written as `text`.
+/// A comment that stands alone has neither name nor value.
+pub(super) struct Entry {
+    pub name: String,
+    value: String,
+    text: String,
+}
+
+pub(super) fn declarations(style: &str) -> Vec<Entry> {
+    style_pieces(style)
         .into_iter()
         .filter_map(|piece| {
-            let (key, value) = piece.text.split_once(':')?;
-            Some((key.trim().to_ascii_lowercase(), value.trim().to_string()))
+            let (name, value) = match piece.bare.split_once(':') {
+                Some(parts) => parts,
+                None if piece.has_comment() => ("", ""),
+                None => return None,
+            };
+            Some(Entry {
+                name: name.trim().to_ascii_lowercase(),
+                value: value.trim().to_string(),
+                text: piece.spaced(),
+            })
         })
         .collect()
 }
@@ -63,14 +79,14 @@ pub(super) fn style(dom: &Dom, id: Id, key: &str) -> Option<String> {
     declarations(dom.attr(id, "style").unwrap_or(""))
         .into_iter()
         .rev()
-        .find(|(k, _)| k == key)
-        .map(|(_, v)| v)
+        .find(|entry| entry.name == key)
+        .map(|entry| entry.value)
 }
 
-pub(super) fn css_text(parts: &[(String, String)]) -> String {
+pub(super) fn css_text(parts: &[Entry]) -> String {
     parts
         .iter()
-        .map(|(key, value)| format!("{key}: {value}"))
+        .map(|entry| entry.text.as_str())
         .collect::<Vec<_>>()
         .join("; ")
 }
@@ -134,12 +150,17 @@ struct Frame {
     next: Option<usize>,
 }
 
-fn word_item(dom: &Dom, id: Id) -> Option<WordItem> {
+/// The `mso-list` of a paragraph or heading.
+fn word_list(dom: &Dom, id: Id) -> Option<String> {
     let tag = dom.tag(id)?;
     if tag != "p" && !matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6") {
         return None;
     }
-    let value = style(dom, id, "mso-list")?;
+    style(dom, id, "mso-list")
+}
+
+fn word_item(dom: &Dom, id: Id) -> Option<WordItem> {
+    let value = word_list(dom, id)?;
     let mut parts = value.split_ascii_whitespace();
     let list = parts.next()?;
     let level = parts.next()?;
@@ -411,7 +432,7 @@ fn clean_word_attrs(dom: &mut Dom, id: Id) {
             if key == "style" {
                 let kept: Vec<_> = declarations(value)
                     .into_iter()
-                    .filter(|(name, _)| !name.starts_with("mso-"))
+                    .filter(|entry| !entry.name.starts_with("mso-"))
                     .collect();
                 return if kept.is_empty() {
                     Vec::new()
@@ -591,7 +612,7 @@ fn visit_word(dom: &mut Dom, parent: Id, raw_html: bool) {
 fn is_word_clipboard(dom: &Dom) -> bool {
     let mut pending = vec![dom.root];
     while let Some(id) = pending.pop() {
-        if word_item(dom, id).is_some()
+        if word_list(dom, id).is_some()
             || matches!(&dom.node(id).kind, Kind::Comment(text) if text.contains("StartFragment"))
         {
             return true;
