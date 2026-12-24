@@ -1,5 +1,6 @@
 //! A part of a content (C2-I-074): a scan that starts at a line with the entries that are open
 //! there, and stops at a line start from which on nothing changes how a `%%` in front reads.
+use super::super::rest_record::{Closer, Front, Rest};
 use super::{BKind, Bracket, DepthMark, K, Scanner, Tok};
 
 /// The state of a scan at the start of a line, with no note open.
@@ -54,8 +55,49 @@ impl Scanner<'_, '_, '_> {
 
     /// Stops at this line start when a part ends here.
     pub(super) fn end_part(&mut self) {
-        if self.i >= self.goal && self.alts.met_percent && !self.notes_undecided() && !self.image_undecided() {
+        if self.i < self.goal || !self.alts.met_percent || self.notes_undecided() {
+            return;
+        }
+        if !self.image_undecided() || self.is_apart() {
             self.end = self.i;
+        }
+    }
+
+    /// Whether an earlier read tells that nothing behind this line start changes how the part reads.
+    fn is_apart(&mut self) -> bool {
+        let Some(record) = self.rest.filter(|_| self.images.reads_as_recorded(self.i, &self.alts)) else {
+            return false;
+        };
+        let first_image = self.brackets.iter().position(|bracket| matches!(bracket.kind, BKind::Image { .. }));
+        let depth = self.depth();
+        let front = Front {
+            to_image: self.brackets.len() - first_image.unwrap_or(self.brackets.len()),
+            room: self.env.depth_cap.saturating_sub(depth),
+        };
+        let most = match record.behind(self.i, &front) {
+            None => return false,
+            Some(Rest::Apart(most)) => most,
+            Some(Rest::TakesBrackets(most)) => {
+                self.alts.lines.forget();
+                most
+            }
+        };
+        self.alts.peak = self.alts.peak.max(depth + most);
+        true
+    }
+
+    /// A `]` closed a bracket of this kind, or none.
+    pub(super) fn record_closer(&mut self, kind: Option<BKind>) {
+        let next = self.at(self.i + 1);
+        let has_shortcuts = !self.env.link_keys.is_empty();
+        if let Some(recording) = &mut self.recording {
+            let has_tail = matches!(next, Some(b'(' | b'['));
+            let closer = Closer {
+                forms: has_tail || has_shortcuts,
+                takes_tail: matches!(kind, Some(BKind::Plain | BKind::Image { .. } | BKind::TextNote)),
+                has_tail,
+            };
+            recording.close(self.i, &closer);
         }
     }
 
@@ -65,7 +107,7 @@ impl Scanner<'_, '_, '_> {
     }
 
     fn notes_undecided(&self) -> bool {
-        self.notes_open > 0 || self.text_notes_open > 0 || self.i < self.demote_until
+        self.notes_open > 0 || self.text_notes_open > 0 || self.notes.covers(self.i)
     }
 
     pub(super) fn mark(&self) -> Mark {

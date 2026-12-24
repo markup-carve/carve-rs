@@ -24,13 +24,13 @@ fn trailing_note_opener_at_the_cap_stays_text() {
 }
 
 #[test]
-fn trailing_note_opener_behind_a_strong_span_stays_text() {
+fn trailing_note_opener_behind_a_strong_span_closes() {
     let source = format!("{}^[*{}/[^]*[]^[*^[*[]", "[*".repeat(43), "/{".repeat(110));
     let out = html(&source);
     assert!(
-        out.trim_end()
-            .ends_with("/[^]<strong>[]^[</strong>^[*[]</p>"),
+        out.contains("/[^]<strong>[]^[</strong><a id=\"fnref1\""),
         "{out}"
     );
-    assert!(!out.contains("fnref1"), "{out}");
+    // The last free entry is that of the note, so the star and the bracket in it are text.
+    assert!(out.contains("<p>*[<a href=\"#fnref1\""), "{out}");
 }

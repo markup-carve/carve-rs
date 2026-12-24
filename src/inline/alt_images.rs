@@ -68,6 +68,7 @@ pub(super) struct AltRead {
     pub(super) met_percent: bool,
     /// Each `%%` that cut a label, which is a comment behind it too.
     pub(super) cut: AddrSet<usize>,
+    last_cut: Option<usize>,
     /// The first caret pair in an open note. The notes may turn it into a bracket (C2-I-089), and
     /// an opener in its label then opens an image.
     pub(super) caret_in_note: Option<usize>,
@@ -83,6 +84,23 @@ pub(super) struct AltRead {
 }
 
 impl AltRead {
+    /// What a scan that reads a note at `start` ahead of `read` knows: it takes each `%%` as that
+    /// one does.
+    pub(super) fn ahead(read: &Self, start: usize) -> Self {
+        Self {
+            last_kept: read.last_kept,
+            // Each label that runs past `start` is cut at the first `%%` behind it.
+            cut: read.last_cut.filter(|&at| at > start).into_iter().collect(),
+            caret_in_note: read.caret_in_note,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn cut_label(&mut self, at: usize) {
+        self.cut.insert(at);
+        self.last_cut = self.last_cut.max(Some(at));
+    }
+
     pub(super) fn keep(&mut self, at: usize, in_label: bool) {
         self.kept.push(Kept { at, in_label });
         self.last_kept = Some(at);
@@ -114,6 +132,8 @@ struct Kept {
 pub(super) struct AltImages {
     /// The `%%` that the reads so far settled as comments.
     comments: AddrSet<usize>,
+    /// Behind the last one of them that was settled since the record of the rest was made.
+    settled_to: usize,
     /// Past the last read: the `%%` that are text while all others are comments.
     texts: Option<AddrSet<usize>>,
     budget: Budget,
@@ -148,6 +168,30 @@ impl AltImages {
         in_image
             || read.closing
             || caret.is_some_and(|caret| caret < at) && self.in_bounds(at, text)
+    }
+
+    fn settle_each(&mut self, percents: impl Iterator<Item = usize>) {
+        for at in percents {
+            if self.comments.insert(at) {
+                self.settled_to = self.settled_to.max(at + 1);
+            }
+        }
+    }
+
+    /// A record of the rest of the content is made with the comments settled so far.
+    pub(super) const fn start_record(&mut self) {
+        self.settled_to = 0;
+    }
+
+    /// Whether a scan that comes to `at` with an image open goes on to take each `%%` as the record
+    /// of the rest did.
+    pub(super) fn reads_as_recorded(&self, at: usize, read: &AltRead) -> bool {
+        self.texts.is_none() && self.settled_to <= at && read.last_cut.is_none_or(|cut| cut < at)
+    }
+
+    /// Whether what a read finds may be recorded: each `%%` behind an open image is text.
+    pub(super) const fn may_record(&self) -> bool {
+        self.texts.is_none()
     }
 
     fn in_bounds(&self, at: usize, text: &str) -> bool {
@@ -187,11 +231,11 @@ impl AltImages {
     /// it is a comment there too.
     pub(super) fn end_part(&mut self, part: &Range<usize>, read: &AltRead, text: &str) {
         let behind = read.cut.iter().copied().filter(|&at| at >= part.end);
-        self.comments.extend(behind);
+        self.settle_each(behind);
         if let Some(texts) = self.texts.take() {
             let percents = text.get(part.clone()).unwrap_or_default().match_indices("%%");
             let percents = percents.map(|(at, _)| part.start + at);
-            self.comments.extend(percents.filter(|at| !texts.contains(at)));
+            self.settle_each(percents.filter(|at| !texts.contains(at)));
         }
         self.start_part();
     }
@@ -236,7 +280,7 @@ impl AltImages {
         let mut room = depth_cap.checked_sub(read.peak + 1);
         let mut line_end = 0;
         for kept in misread {
-            self.comments.insert(kept.at);
+            self.settle_each(std::iter::once(kept.at));
             if kept.at < line_end {
                 continue;
             }
@@ -294,7 +338,7 @@ impl AltImages {
         let settled = || misread.iter().take(count);
         let all_in_labels = settled().all(|kept| kept.in_label);
         let free = settled().enumerate().filter(|(n, kept)| *n == 0 || all_in_labels || !kept.in_label);
-        self.comments.extend(free.map(|(_, kept)| kept.at));
+        self.settle_each(free.map(|(_, kept)| kept.at));
     }
 
     /// Each `%%` that some pass of the read kept and that stands in no image of `read`, the last

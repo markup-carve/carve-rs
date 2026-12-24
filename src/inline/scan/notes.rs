@@ -1,0 +1,182 @@
+//! Inline footnotes in the scan (C2-I-089).
+use super::super::alt_images::AltRead;
+use super::super::note_passes::TextForm;
+use super::super::note_record::{Ahead, BracketReading};
+use super::{BKind, Bufs, FORM_START, K, Kind, Node, Scanner};
+
+impl Scanner<'_, '_, '_> {
+    /// A caret pair here opens nothing: it stands in a note that may close, or in the span of one
+    /// that is text.
+    pub(super) fn carets_ordinary(&self, i: usize) -> bool {
+        self.reading.is_some() || self.notes.covers(i)
+    }
+
+    pub(super) fn open_caret(&mut self, i: usize) {
+        self.last_caret = Some(i);
+        if self.notes_open > 0 {
+            self.pass_notes.caret_in_note = true;
+            self.alts.caret_in_note.get_or_insert(i);
+        }
+    }
+
+    /// `^[`; that of a note that is text is text, both characters.
+    pub(super) fn note_open(&mut self, i: usize) -> bool {
+        self.settle_note(i);
+        if self.carets_ordinary(i) {
+            return false;
+        }
+        match self.notes.text_form(i) {
+            Some(TextForm::Closed) => {
+                self.flush();
+                self.text_from = Some(i);
+                self.i = i + 2;
+                true
+            }
+            Some(TextForm::Unclosed) => self.push_bracket(i, i + 2, BKind::TextNote),
+            None => {
+                self.open_caret(i);
+                let number = self.pass_notes.read.len();
+                self.push_bracket(i, i + 2, BKind::Footnote { number })
+            }
+        }
+    }
+
+    /// The note at `start` was pushed.
+    pub(super) fn start_note(&mut self, start: usize) {
+        self.notes_open += 1;
+        self.pass_notes.read.push((start, None));
+        if self.notes.may_close(start) {
+            self.reading = Some(BracketReading::new(start + 1, self.open_delims.len()));
+        }
+    }
+
+    /// The note with this number closed in front of `end`.
+    pub(super) fn end_note(&mut self, number: usize, end: usize) {
+        self.notes_open -= 1;
+        self.reading = None;
+        if let Some((start, note_end)) = self.pass_notes.read.get_mut(number) {
+            *note_end = Some(end);
+            self.pass_notes.nested |= !self.notes.is_first_pass() && self.last_caret > Some(*start);
+        }
+    }
+
+    /// The closer at `closer` took what stands between it and the scan as its tail.
+    pub(super) fn record_tail(&mut self, closer: usize) {
+        if let Some(reading) = &mut self.reading {
+            let tail = self.b.get(closer + 2..self.i.saturating_sub(1)).unwrap_or_default();
+            if FORM_START.find(tail).is_some() {
+                reading.tail(closer);
+            }
+        }
+    }
+
+    /// Makes the note at `i` text when it does not close, where the record of a note in front of it
+    /// can tell.
+    fn settle_note(&mut self, i: usize) {
+        if self.reading.is_some() || !self.notes.can_settle(i) {
+            return;
+        }
+        let room = self.env.depth_cap.saturating_sub(self.depth());
+        if room > 0 && self.note_closes(i, room) == Some(false) {
+            self.notes.keep_as_text(i);
+        }
+    }
+
+    /// Whether the note at `i` closes, or `None` where the reads of notes on their own are used up.
+    fn note_closes(&mut self, i: usize, room: usize) -> Option<bool> {
+        let known = self.notes.record.closes(i, room, false);
+        if known.is_some() {
+            return known;
+        }
+        // Half of the reads are kept for the notes whose answer is open even without what found no
+        // room.
+        let likely = self.notes.record.closes(i, room, true);
+        let own = self.notes.own;
+        if likely.map_or(own.is_spent(), |_| own.is_half_spent()) {
+            return likely;
+        }
+        self.closes_on_its_own(i, room, false)
+            .or_else(|| self.closes_on_its_own(i, room, true))
+    }
+
+    fn closes_on_its_own(&mut self, i: usize, room: usize, whole: bool) -> Option<bool> {
+        if self.notes.own.is_spent() {
+            return None;
+        }
+        let ahead = self.read_ahead(i, whole);
+        self.notes
+            .record
+            .learn(ahead)
+            .or_else(|| self.notes.record.closes(i, room, false))
+    }
+
+    /// Reads the note at `start` ahead of the scan, which has room for it: up to its closer, to the
+    /// end of the content or, unless it is to be read `whole`, to where the record reads alike.
+    fn read_ahead(&mut self, start: usize, whole: bool) -> Ahead {
+        let in_front = self.depth();
+        let mut bufs = Bufs {
+            memo: std::mem::take(self.memo),
+            ..Bufs::default()
+        };
+        let mut ahead = Scanner::new(self.c, self.env, Vec::new(), &mut bufs, self.images, self.notes);
+        // The entries in front only take room.
+        ahead.text_notes_gone = in_front;
+        ahead.open_images = self.open_images;
+        ahead.alts = AltRead::ahead(&self.alts, start);
+        ahead.caption_done = self.caption_done;
+        ahead.i = start;
+        ahead.push_bracket(start, start + 2, BKind::Footnote { number: 0 });
+        let outcome = ahead.read_note(whole);
+        let end = ahead.i;
+        *self.memo = bufs.memo;
+        self.notes.own.spend(end - start);
+        outcome
+    }
+
+    /// Reads on until the only note that is open closes; see `read_ahead`.
+    fn read_note(&mut self, whole: bool) -> Ahead {
+        while let Some(reading) = &self.reading {
+            let open = self.brackets.len().saturating_sub(1);
+            if !whole && let Some(number) = self.notes.record.meeting(reading, self.i, open) {
+                return self.reading.take().map_or(Ahead::Closed, |reading| Ahead::Meets(reading, number, self.i));
+            }
+            if !self.advance() {
+                return self.reading.take().map_or(Ahead::Closed, Ahead::Open);
+            }
+        }
+        Ahead::Closed
+    }
+
+    /// In the content of a note, at any depth, a caret pair is text. Only a note that first forms in
+    /// a pass has read one, and that pass stands where it is the last one within the bound.
+    pub(super) fn nested_carets_to_text(&mut self) {
+        let mut note_end = 0;
+        let mut closers = Vec::new();
+        for (number, tok) in self.toks.iter_mut().enumerate() {
+            match &tok.k {
+                K::Open {
+                    kind: Kind::InlineFootnote,
+                    close,
+                    ..
+                } => {
+                    if number < note_end {
+                        closers.push(*close);
+                        tok.make_text(true);
+                    } else {
+                        note_end = *close;
+                    }
+                }
+                K::Leaf {
+                    node: Node::FootnoteRef(_),
+                    ..
+                } if number < note_end => tok.make_text(true),
+                _ => {}
+            }
+        }
+        for closer in closers {
+            if let Some(tok) = self.toks.get_mut(closer) {
+                tok.make_text(true);
+            }
+        }
+    }
+}

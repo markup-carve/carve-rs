@@ -12,11 +12,14 @@ use crate::ast::{
 };
 use crate::chars::{ByteSet, fold_label, is_flank_space, is_joining, is_word};
 use crate::tables;
-use super::note_passes::{Notes, OwnReads, PassNotes};
+use super::note_passes::{Notes, PassNotes};
+use super::note_record::BracketReading;
+use super::rest_record::{RestReading, RestRecord};
 use super::alt_images::{AltImages, AltRead};
 use super::closed_lines::Depth;
 use super::text_memo::TextMemo;
 
+mod notes;
 mod part;
 
 pub(super) use part::Mark;
@@ -28,7 +31,10 @@ enum BKind {
     Image {
         bang: usize,
     },
-    Footnote,
+    /// `number` is its place in `PassNotes::read`.
+    Footnote {
+        number: usize,
+    },
     /// C2-I-089: a settled `^[` that never closes, read as text. It keeps
     /// its depth and delimiter floor (C2-I-118) but no `]` closes it.
     TextNote,
@@ -42,13 +48,6 @@ struct Bracket {
     kind: BKind,
     /// Offset of the opener.
     start: usize,
-    /// The caret pairs read before this opener, to see one inside it.
-    carets: usize,
-    /// C2-I-089: a note of `Notes::demote`, in which a caret pair opens nothing.
-    demotes: bool,
-    /// C2-I-089: the `[` of a `Notes::demote` note read inside a demoting note.
-    /// It closes where that note would, so it settles the note in this pass.
-    probes: Option<usize>,
     /// Offset behind the opener markup.
     inner: usize,
     delim_base: usize,
@@ -128,28 +127,25 @@ struct Scanner<'r, 'e, 'a> {
     images: &'r AltImages,
     alts: AltRead,
     open_images: usize,
-    /// The open notes in which a caret pair opens for now.
     notes_open: usize,
-    notes: &'r Notes,
-    /// Caret pairs read so far that opened.
-    carets: usize,
-    /// Open brackets with `demotes`.
-    demoting_open: usize,
-    /// C2-I-089 tie-break: caret pairs before this offset open nothing.
-    demote_until: usize,
+    notes: &'r mut Notes,
+    /// What the open note reads, while one is open that may close: in it a caret pair opens nothing.
+    reading: Option<BracketReading>,
     pass_notes: PassNotes,
-    /// Open brackets with `probes`.
-    probes_open: usize,
+    /// The last caret pair that opened.
+    last_caret: Option<usize>,
     /// Text notes a closing bracket ended; each keeps its depth (C2-I-118).
     text_notes_gone: usize,
     /// Text notes on `brackets`.
     text_notes_open: usize,
-    own: OwnReads,
     stacks: Option<Vec<OpenStack>>,
     i: usize,
     /// Where the scan ends, and from where on it may end in front of that.
     end: usize,
     goal: usize,
+    /// What stands behind this read, and what an earlier one found of it.
+    recording: Option<RestReading>,
+    rest: Option<&'r RestRecord>,
 }
 
 /// Bounds the passes that narrow the notes in which a caret pair opens nothing (C2-I-089).
@@ -160,6 +156,7 @@ pub(super) struct Read<'a> {
     pub(super) out: Scanned<'a>,
     pub(super) alts: AltRead,
     pub(super) end: Mark,
+    pub(super) rest: Option<RestReading>,
 }
 
 /// Where a pass starts, and from where on it stops at the end of a part.
@@ -168,6 +165,9 @@ pub(super) struct Span<'m> {
     pub(super) goal: usize,
     /// This many bytes from the start on hold no form start: `step` would be false on each.
     pub(super) known: usize,
+    /// Whether the read keeps what it finds of the brackets, and what an earlier one found.
+    pub(super) records: bool,
+    pub(super) rest: Option<&'m RestRecord>,
 }
 
 pub(super) fn scan_pass<'a>(
@@ -177,7 +177,7 @@ pub(super) fn scan_pass<'a>(
     bufs: &mut Bufs,
     span: &Span<'_>,
     images: &AltImages,
-    notes: &Notes,
+    notes: &mut Notes,
 ) -> (Read<'a>, PassNotes) {
     let mut stacks = bufs.stacks.take();
     if let Some(stacks) = &mut stacks {
@@ -189,6 +189,8 @@ pub(super) fn scan_pass<'a>(
     s.comments = comments;
     s.stacks = stacks;
     s.goal = span.goal;
+    s.recording = span.records.then(RestReading::default);
+    s.rest = span.rest;
     s.start_at(span.from);
     if span.known > 0 && span.known <= s.b.len() {
         s.text_from = Some(0);
@@ -198,6 +200,9 @@ pub(super) fn scan_pass<'a>(
     s.flush();
     let end = s.mark();
     s.finish_brackets();
+    if s.pass_notes.nested {
+        s.nested_carets_to_text();
+    }
     let Scanner {
         toks,
         comments,
@@ -206,13 +211,20 @@ pub(super) fn scan_pass<'a>(
         brackets,
         open_delims,
         stacks,
+        recording: rest,
         ..
     } = s;
     bufs.brackets = brackets;
     bufs.open_delims = open_delims;
     bufs.stacks = stacks;
     let out = Scanned { toks, comments };
-    (Read { out, alts, end }, pass_notes)
+    let read = Read {
+        out,
+        alts,
+        end,
+        rest,
+    };
+    (read, pass_notes)
 }
 
 /// The first bytes `Scanner::step` reads a form at.
@@ -243,7 +255,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         mut toks: Vec<Tok<'a>>,
         bufs: &'r mut Bufs,
         images: &'r AltImages,
-        notes: &'r Notes,
+        notes: &'r mut Notes,
     ) -> Self {
         let t = c.text.as_str();
         toks.clear();
@@ -270,18 +282,17 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             open_images: 0,
             notes_open: 0,
             notes,
-            carets: 0,
-            demoting_open: 0,
-            demote_until: 0,
+            reading: None,
             pass_notes: PassNotes::default(),
-            probes_open: 0,
+            last_caret: None,
             text_notes_gone: 0,
             text_notes_open: 0,
-            own: OwnReads::default(),
             stacks: None,
             i: 0,
             end: t.len(),
             goal: usize::MAX,
+            recording: None,
+            rest: None,
         }
     }
 
@@ -432,6 +443,9 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         };
         self.push(i, i + 1, k);
         self.log_stack();
+        if let Some(recording) = &mut self.recording {
+            recording.line(i + 1);
+        }
         self.end_part();
         true
     }
@@ -709,6 +723,12 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         let in_image = self.open_images > 0;
         let keeps = self.images.keeps(at, in_image, &self.alts, self.t);
         if !keeps
+            && self.images.is_new_comment(at, &self.alts)
+            && let Some(recording) = &mut self.recording
+        {
+            recording.vary(at);
+        }
+        if !keeps
             && !self.alts.lines.is_empty()
             && self.images.is_new_comment(at, &self.alts)
             && self.hides_brackets(at)
@@ -864,45 +884,11 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
 
     fn open_bracket(&mut self) -> bool {
         let i = self.i;
-        if self.at(i + 1) == Some(b'^') && !self.caret_demoted(i) {
+        if self.at(i + 1) == Some(b'^') && !self.carets_ordinary(i) {
             self.open_caret(i);
             return self.footnote_ref(i);
         }
         self.push_bracket(i, i + 1, BKind::Plain)
-    }
-
-    /// C2-I-089: a caret pair here opens nothing.
-    fn caret_demoted(&self, i: usize) -> bool {
-        self.demoting_open > 0 || i < self.demote_until
-    }
-
-    /// C2-I-089: `^[`; a tie-break opener is text, both characters.
-    fn note_open(&mut self, i: usize) -> bool {
-        if self.caret_demoted(i) {
-            if self.notes.candidates.contains_key(&i) {
-                self.pass_notes.swallowed.push(i);
-            }
-            return false;
-        }
-        if let Some(&end) = self.notes.tie.get(&i) {
-            self.demote_until = self.demote_until.max(end);
-            self.flush();
-            self.text_from = Some(i);
-            self.i = i + 2;
-            return true;
-        }
-        if self.notes.settled.contains(&i) {
-            return self.push_bracket(i, i + 2, BKind::TextNote);
-        }
-        self.open_caret(i);
-        self.push_bracket(i, i + 2, BKind::Footnote)
-    }
-
-    fn open_caret(&mut self, i: usize) {
-        self.carets += 1;
-        if self.notes_open > 0 {
-            self.alts.caret_in_note.get_or_insert(i);
-        }
     }
 
     /// C2-I-087: `[^label]`; with no label the `[` is text.
@@ -935,7 +921,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
                 // The label may end on a later line.
                 self.alts.lines.forget();
             }
-            self.alts.cut.insert(comment);
+            self.alts.cut_label(comment);
             return label;
         }
         let label = self.memo.label(self.t, at, false);
@@ -965,58 +951,47 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         let open = self.depth();
         self.alts.peak = self.alts.peak.max(open);
         let delim_base = self.open_delims.len();
-        let probes = (kind == BKind::Plain && self.demoting_open > 0)
-            .then(|| v0.wrapping_sub(1))
-            .filter(|&at| self.at(at) == Some(b'^') && self.notes.probes(at));
-        if self.own.on {
-            self.own.open();
-            // Only swallowed notes stand between it and the demoting note,
-            // so read on its own it opens where the demoting note did.
-            if let Some(at) = probes
-                && open == self.own.base + 1 + self.probes_open
-                && self.own.ceiling() > 0
-            {
-                self.own.add(at);
-            }
+        if let Some(reading) = &mut self.reading {
+            // An image opener is read at its `!`.
+            let at = v0 - usize::from(matches!(kind, BKind::Image { .. }));
+            reading.open(at, self.brackets.len());
+        }
+        if let Some(recording) = &mut self.recording {
+            recording.open();
         }
         // A settled note keeps the depth entry it took when it was pushed.
         if open >= self.env.depth_cap && kind != BKind::TextNote {
             self.alts.capped.get_or_insert(v0);
-            self.pass_notes.capped_image |= matches!(kind, BKind::Image { .. })
-                && self
-                    .brackets
-                    .iter()
-                    .filter(|b| b.kind == BKind::Footnote)
-                    .take(MAX_PASSES / 2)
-                    .count()
-                    == MAX_PASSES / 2;
+            if kind == BKind::Ext && let Some(reading) = &mut self.reading {
+                reading.refuse_extension();
+            }
+            if matches!(kind, BKind::Ext | BKind::Footnote { .. })
+                && let Some(recording) = &mut self.recording
+            {
+                // The closer it lacks takes a tail here.
+                recording.vary(self.b.len());
+            }
             self.flush();
             self.text_from = Some(v0);
             self.i = v1;
             return true;
         }
         let tok = self.push(v0, v1, K::Pending);
-        if matches!(kind, BKind::Image { .. }) {
-            self.open_images += 1;
+        match kind {
+            BKind::Image { .. } => self.open_images += 1,
+            BKind::Footnote { .. } => self.start_note(v0),
+            BKind::TextNote => self.text_notes_open += 1,
+            BKind::Ext => {
+                if let Some(reading) = &mut self.reading {
+                    reading.open_extension(self.brackets.len());
+                }
+            }
+            BKind::Plain => {}
         }
-        let demotes = kind == BKind::Footnote && self.notes.demotes(v0);
-        if kind == BKind::Footnote {
-            self.notes_open += 1;
-            self.pass_notes.read.insert(v0, None);
-        }
-        if demotes && self.demoting_open == 0 {
-            self.own.start(open, self.env.depth_cap);
-        }
-        self.demoting_open += usize::from(demotes);
-        self.probes_open += usize::from(probes.is_some());
-        self.text_notes_open += usize::from(kind == BKind::TextNote);
         self.brackets.push(Bracket {
             tok,
             kind,
             start: v0,
-            carets: self.carets,
-            demotes,
-            probes,
             inner: v1,
             delim_base,
             last_star: self.last_star.take(),
@@ -1029,6 +1004,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         // A `]` that closes no bracket leaves the text notes and their
         // bounds on the stack, as in carve-js.
         if self.brackets.len() == self.text_notes_open {
+            self.record_closer(None);
             self.alts.lines.close(None);
             return false;
         }
@@ -1036,33 +1012,21 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         let Some(top) = self.brackets.pop() else {
             return false;
         };
+        self.record_closer(Some(top.kind));
         self.alts.lines.close(Some(self.brackets.len()));
         let i = self.i;
-        if self.own.on {
-            self.own.close();
+        if let Some(reading) = &mut self.reading {
+            reading.close(i, self.brackets.len());
         }
         if matches!(top.kind, BKind::Image { .. }) {
             self.open_images -= 1;
         }
-        self.notes_open -= usize::from(top.kind == BKind::Footnote);
-        self.demoting_open -= usize::from(top.demotes);
-        self.probes_open -= usize::from(top.probes.is_some());
-        if top.demotes && self.demoting_open == 0 {
-            // Its swallowed notes would read on with caret pairs that open.
-            self.own.on = false;
-            self.own.drop_groups();
-        }
         let consumed = match top.kind {
-            BKind::Footnote => {
+            BKind::Footnote { number } => {
                 if self.alts.kept_behind(top.start) {
                     self.alts.lines.close_note();
                 }
-                self.pass_notes.read.insert(top.start, Some(i + 1));
-                if self.carets > top.carets {
-                    self.pass_notes.caret_closed.push((top.start, i + 1));
-                } else {
-                    self.pass_notes.closed.push((top.start, i + 1));
-                }
+                self.end_note(number, i + 1);
                 self.form(&top, i, i + 1, Kind::InlineFootnote, None);
                 true
             }
@@ -1076,6 +1040,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
                     matches!(top.kind, BKind::Image { .. }) && self.alts.kept_behind(top.inner);
                 self.close_pair(&top, i);
                 self.alts.closing = false;
+                self.record_tail(i);
                 true
             }
         };
@@ -1130,9 +1095,6 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             let Some(note) = self.brackets.pop() else {
                 break;
             };
-            if self.own.on {
-                self.own.close();
-            }
             if let Some(t) = self.toks.get_mut(note.tok) {
                 t.make_text(true);
             }
@@ -1331,24 +1293,8 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
     }
 
     fn finish_brackets(&mut self) {
-        if self.own.on {
-            self.own.unclosed(&mut self.pass_notes.failed);
-        }
+        self.pass_notes.reading = self.reading.take();
         for top in self.brackets.drain(..) {
-            if top.kind == BKind::Footnote && !top.demotes {
-                let open = (top.start, self.t.len());
-                if self.carets > top.carets {
-                    self.pass_notes.caret_unclosed.push(open);
-                } else {
-                    self.pass_notes.unclosed.push(open);
-                }
-            }
-            if top.demotes {
-                self.pass_notes.failed.push(top.start);
-            }
-            if let Some(start) = top.probes {
-                self.pass_notes.failed.push(start);
-            }
             if let Some(t) = self.toks.get_mut(top.tok) {
                 t.make_text(true);
             }
@@ -1443,13 +1389,6 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         true
     }
 
-    /// An open delimiter takes depth the own readings do not count.
-    fn own_delim(&mut self) {
-        if !self.own.groups.is_empty() {
-            self.own.drop_groups();
-        }
-    }
-
     fn depth_base(&self) -> usize {
         self.brackets.last().map_or(0, |b| b.delim_base)
     }
@@ -1459,10 +1398,25 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         self.brackets.len() + self.open_delims.len() + self.text_notes_gone
     }
 
-    fn depth_room(&mut self) -> bool {
+    /// Opens a delimiter where there is room for it.
+    fn push_delim(&mut self, delim: DepthMark) -> bool {
         let open = self.depth();
         self.alts.peak = self.alts.peak.max(open);
-        open < self.env.depth_cap
+        let has_room = open < self.env.depth_cap;
+        if has_room {
+            self.open_delims.push(delim);
+        }
+        if let Some(recording) = &mut self.recording {
+            recording.delimiter(self.open_delims.len(), has_room);
+        }
+        if let Some(reading) = &mut self.reading {
+            if has_room {
+                reading.delimiter(self.open_delims.len());
+            } else {
+                reading.refuse_delimiter();
+            }
+        }
+        has_room
     }
 
     fn log_stack(&mut self) {
@@ -1494,7 +1448,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             out.push_str(match bracket.kind {
                 BKind::Plain => "[a ",
                 BKind::Image { .. } => "![a ",
-                BKind::Footnote | BKind::TextNote => "^[a ",
+                BKind::Footnote { .. } | BKind::TextNote => "^[a ",
                 BKind::Ext => ":x[a ",
             });
         }
@@ -1532,17 +1486,11 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
     }
 
     fn depth_open(&mut self, mark: char, at: usize) -> bool {
-        if self.depth_room() {
-            self.own_delim();
-            self.open_delims.push(DepthMark {
-                mark,
-                braced: true,
-                at,
-            });
-            true
-        } else {
-            false
-        }
+        self.push_delim(DepthMark {
+            mark,
+            braced: true,
+            at,
+        })
     }
 
     fn depth_close(&mut self, mark: char, braced: bool, at: usize) -> bool {
@@ -1589,13 +1537,13 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         if can_close && let Some(j) = pair {
             self.close_depth_bare(base, j, at, mark);
             BareRead::Delim
-        } else if can_open && self.depth_room() {
-            self.own_delim();
-            self.open_delims.push(DepthMark {
+        } else if can_open
+            && self.push_delim(DepthMark {
                 mark,
                 braced: false,
                 at,
-            });
+            })
+        {
             BareRead::Delim
         } else if can_open && can_close {
             // C2-I-118: at the cap only the closer side is left. The delimiter

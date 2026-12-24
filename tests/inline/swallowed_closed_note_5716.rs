@@ -1,7 +1,5 @@
-//! carve-rs#5716: a note that closed with no caret pair inside, swallowed by
-//! a demoting note, is read on its own from where that note opened (C2-I-089
-//! with C2-I-118). There the cap leaves room for a `[` the swallowed reading
-//! kept as text, so the note stays open and is text.
+//! A note that takes the last free entry has no room for a bracket in it, so the next `]` closes it
+//! (C2-I-089, C2-I-118, CC-8872). The unclosed notes in front keep their entries.
 use carve::api::json::call;
 use serde_json::{Value, json};
 
@@ -26,10 +24,11 @@ fn run(n: usize) -> String {
 }
 
 #[test]
-fn note_at_the_cap_around_a_capped_bracket_is_text() {
-    for tail in ["[]", "[x]"] {
-        let source = format!("{}{tail}", run(200));
-        assert_eq!(html(&source), format!("<p>{source}</p>"), "{tail}");
+fn note_at_the_cap_closes_at_the_closer_of_a_capped_bracket() {
+    for (tail, body) in [("[]", "["), ("[x]", "[x")] {
+        let html = html(&format!("{}{tail}", run(200)));
+        let expected = format!("<p>{}{REF}</p>\n{}", run(199), note(body));
+        assert_eq!(html, expected, "{tail}");
     }
 }
 
@@ -41,16 +40,25 @@ fn neighbors_of_the_cap_keep_their_reading() {
         html(&format!("{}]", run(200))),
         format!("<p>{}{REF}</p>\n{}", run(199), note(""))
     );
-    assert_eq!(
-        html(&format!("{}]^[[a]", run(200))),
-        format!("<p>{}{REF}^[[a]</p>\n{}", run(199), note(""))
+    let html = html(&format!("{}]^[[a]", run(200)));
+    assert!(
+        html.starts_with(&format!("<p>{}{REF}<a id=\"fnref2\"", run(199))),
+        "{html}"
     );
+    assert!(html.contains("<p>[a<a href=\"#fnref2\""), "{html}");
 }
 
 #[test]
-fn later_note_behind_the_text_run_forms() {
-    assert_eq!(
-        html(&format!("{}]^^[x]^[[x]`", run(201))),
-        format!("<p>{}]^{REF}^[[x]`</p>\n{}", run(201), note("x"))
+fn later_notes_behind_the_text_run_form() {
+    let html = html(&format!("{}]^^[x]^[[x]`", run(201)));
+    assert!(
+        html.starts_with(&format!("<p>{}{REF}^<a id=\"fnref2\"", run(199))),
+        "{html}"
     );
+    for (body, number) in [("^[", 1), ("x", 2), ("[x", 3)] {
+        assert!(
+            html.contains(&format!("<p>{body}<a href=\"#fnref{number}\"")),
+            "{html}"
+        );
+    }
 }

@@ -6,12 +6,12 @@ fn html(source: &str) -> String {
 }
 
 #[test]
-fn a_capped_image_does_not_add_an_extra_sibling_note() {
+fn a_note_in_front_of_a_capped_image_takes_the_last_free_entry() {
     let source = include_str!("capped_image_sibling_390.crv");
     let rendered = html(source);
     assert_eq!(
         rendered.matches("role=\"doc-noteref\"").count(),
-        1,
+        2,
         "{rendered}"
     );
 }
