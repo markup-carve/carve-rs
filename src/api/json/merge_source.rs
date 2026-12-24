@@ -1,6 +1,8 @@
 //! JSON boundary adapters for typed merge and source patch operations.
 
-use super::{CallOptions, Carve, Error, Source, Tree, Value, input, source, tree_value};
+use super::{
+    CallOptions, Carve, Error, Source, Tree, Value, input, registered, source, tree_value,
+};
 use crate::api::{self, MergeResult, SourcePatchResult};
 use serde_json::json;
 
@@ -11,7 +13,7 @@ pub(super) fn call(
     options: &CallOptions,
 ) -> Result<Value, Error> {
     match name {
-        "mergeTree" => merge_tree(host, req, options),
+        "mergeTree" => merge_tree(host, req),
         "createSourcePatch" => create_source_patch(host, req, options),
         "applySourcePatch" => apply_source_patch(req),
         "formatSourcePatch" => format_source_patch(req, options),
@@ -25,16 +27,8 @@ fn tree_at(req: &Value, key: &str) -> Result<Tree, Error> {
         .and_then(Tree::from_value)
 }
 
-fn declarations(host: &Carve, options: &CallOptions) -> Vec<api::ExtensionDeclaration> {
-    options
-        .extensions
-        .iter()
-        .filter_map(|name| host.extensions.declaration(name))
-        .collect()
-}
-
-fn merge_tree(host: &Carve, req: &Value, options: &CallOptions) -> Result<Value, Error> {
-    let declarations = declarations(host, options);
+fn merge_tree(host: &Carve, req: &Value) -> Result<Value, Error> {
+    let declarations = registered(host);
     let result = api::merge_tree(
         &tree_at(req, "base")?,
         &tree_at(req, "ours")?,
@@ -73,7 +67,7 @@ fn create_source_patch(host: &Carve, req: &Value, options: &CallOptions) -> Resu
     let snapshot =
         api::SourceSnapshot::from_parts(bytes, parsed, &options.options.parse_options())?;
     let target = tree_at(req, "targetTree")?;
-    let declarations = declarations(host, options);
+    let declarations = registered(host);
     let read = api::TreeReadOptions {
         extensions: &declarations,
         ..Default::default()

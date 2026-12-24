@@ -718,7 +718,7 @@ fn check_reader(
     }
     check_annotation_ids(root)?;
     check_unqualified_depth(root)?;
-    registered::validate(root)?;
+    registered::validate(root, extensions)?;
     let resources = resource_ids(root)?;
     let header_ids = header_ids(root);
     check_snippet_modes(root)?;

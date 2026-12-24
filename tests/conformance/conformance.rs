@@ -10,7 +10,7 @@ use carve::include::{Cause, Includes, Request};
 use carve::options::{HeadingIds, Profile, RenderOptions, SoftBreak, UrlPolicy};
 use common::{parse_json, sorted};
 use holds::Gate;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -445,6 +445,28 @@ fn c2_t_054_render_view_clause_cases() {
     run.finish("render-view-clause-cases");
 }
 
+/// A tree case whose reader registers the extensions of `options` (C2-T-005), read by the JSON call.
+fn check_registered_tree(run: &mut Run, id: &str, c: &Value) {
+    let text = c["json"]
+        .as_str()
+        .map_or_else(|| c["tree"].to_string(), str::to_string);
+    let options = json!({"extensions": c["options"]["extensions"]});
+    let request = json!({"call": "decodeTree", "json": text, "options": options});
+    let reply = parse_json(&carve::api::json::call(&request.to_string()));
+    let got = &reply["error"];
+    let ok = match c["expected"].get("refusal") {
+        None => reply.get("ok").is_some(),
+        Some(want) => {
+            let place = got["path"].as_str().zip(want["path"].as_str());
+            place.is_some_and(|(got, want)| got.starts_with(want))
+                && (want["reason"].is_null() || want["reason"] == got["reason"])
+        }
+    };
+    run.check(id, "registered", ok, || {
+        format!("expected {}; got {reply}", c["expected"])
+    });
+}
+
 #[test]
 fn c2_t_005_tree_clause_cases() {
     let corpus = parse_json(include_str!(concat!(env!("OUT_DIR"), "/clause_cases.json")));
@@ -479,6 +501,10 @@ fn c2_t_005_tree_clause_cases() {
             } else {
                 run.check(id, "accepted", result.is_ok(), || format!("{result:?}"));
             }
+            continue;
+        }
+        if c["options"].get("extensions").is_some() {
+            check_registered_tree(&mut run, id, c);
             continue;
         }
         let result = if let Some(json) = c["json"].as_str() {

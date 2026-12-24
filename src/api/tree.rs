@@ -299,7 +299,14 @@ impl Tree {
     }
 
     pub(crate) fn from_value(value: &Value) -> Result<Self, Error> {
-        Self::read(&value.to_string(), None)
+        Self::from_value_with(value, &[])
+    }
+
+    pub(super) fn from_value_with(
+        value: &Value,
+        extensions: &[extension::ExtensionDeclaration],
+    ) -> Result<Self, Error> {
+        Self::read_with(&value.to_string(), None, extensions)
     }
 
     /// A tree the engine built from checked parts, decoded without the
