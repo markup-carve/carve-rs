@@ -31,24 +31,12 @@ const HELD: Holds = &[
         "carve#8554: a caret label beside a line-end loss takes other escapes",
     ),
     (
-        "CC-8670",
-        "carve#8524: a strong around a flattened mark stays bare",
-    ),
-    (
-        "CC-8671",
-        "carve#8524: a strong around a flattened mark stays bare",
-    ),
-    (
         "CC-8675",
         "carve#8542: the dash behind a hyphen run loses its backslash",
     ),
     (
-        "CC-8678",
-        "carve#8564: a strong beside a braced comment stays bare",
-    ),
-    (
         "CC-8679",
-        "carve#8564: a strong beside a braced comment stays bare",
+        "carve#8564: blank lines stay behind the empty last paragraph",
     ),
 ];
 
