@@ -743,7 +743,7 @@ fn an_unescaped_opener_in_a_ruby_base_consumes_the_joined_blank() -> Result<(), 
 }
 
 #[test]
-fn a_multiline_comment_restarts_the_joined_prefix() -> Result<(), Error> {
+fn a_comment_with_a_line_ending_takes_the_joined_texts() -> Result<(), Error> {
     let wire = r#"{"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","children":[
             {"type":"text","value":"A"},{"type":"comment","form":"line","value":"hi\n"},
@@ -752,7 +752,7 @@ fn a_multiline_comment_restarts_the_joined_prefix() -> Result<(), Error> {
     ]}"#;
     let tree = decode_tree(wire, &TreeReadOptions::default())?;
     let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
-    assert_eq!(result.source, "A %% hi\n   b\n");
+    assert_eq!(result.source, "A %% hi    b\n");
     let paths: Vec<_> = result
         .diagnostics
         .iter()

@@ -855,9 +855,11 @@ mod backslash;
 mod edges;
 pub(super) use edges::{empty_wrapper, invisible_text, text_suffix};
 mod image;
+mod line_comment;
 mod place;
-mod tail;
 use backslash::TrailingBackslash;
+use line_comment::{ends_with_fold, is_line_comment, open_line_comment};
+pub(super) use line_comment::{line_comment_text, write_cell_inlines, write_enclosed};
 pub(super) use place::Sources;
 
 fn collapsed_alt(w: &mut Writer<'_>, node: V<'_>, alt: String) -> String {
@@ -1169,19 +1171,6 @@ fn mention_node(w: &mut Writer<'_>, node: V<'_>) -> String {
     format!("@{}", s(node, "target").unwrap_or(""))
 }
 
-/// C2-W-022, C2-W-117: a line comment; a value that ends with a space or a tab loses it.
-pub fn line_comment_text(w: &mut Writer<'_>, node: V<'_>, value: &str) -> String {
-    let kept = trim_end(value);
-    if kept.len() != value.len() {
-        lose(w, node, Some("value"));
-    }
-    if kept.is_empty() {
-        grammar::LINE_COMMENT.into()
-    } else {
-        format!("%% {kept}")
-    }
-}
-
 fn comment_node(w: &mut Writer<'_>, node: V<'_>, flags: u32) -> String {
     let value = cell_value(w, node, text(node), flags);
     // C2-W-005, C2-A-074: where a padded line reads as a block opener, the value stands glued to the marks.
@@ -1193,7 +1182,7 @@ fn comment_node(w: &mut Writer<'_>, node: V<'_>, flags: u32) -> String {
             braced_comment(&value)
         };
     }
-    line_comment_text(w, node, &value)
+    open_line_comment(w, node, &value)
 }
 
 fn abbreviation_node(w: &mut Writer<'_>, node: V<'_>) -> String {
@@ -1783,7 +1772,9 @@ fn write_part_into<'t>(
         write_inline_into(w, node, flags, out);
     }
     // C2-W-022: no space or tab of text stands at the end of a line.
-    if kind(node) == NodeKind::Text && super::node::is(next, NodeKind::SoftBreak) {
+    if super::node::is(next, NodeKind::SoftBreak)
+        && (kind(node) == NodeKind::Text || ends_with_fold(w, node))
+    {
         let kept = trim_end(out.get(start..).unwrap_or("")).len();
         out.truncate(start + kept);
     }
@@ -1812,6 +1803,7 @@ fn glued_part_into<'t>(
         edges::flank_wrapper(w, node, before, rest);
     }
     let start = out.len();
+    let place = w.sources.list_start;
     write_part_into(w, nodes, (at, end), flags, out);
     let part = out.get(start..).unwrap_or("");
     if mark.is_none() || part.is_empty() {
@@ -1827,6 +1819,7 @@ fn glued_part_into<'t>(
         w.glued.insert(id(node));
     }
     w.brace(node);
+    w.sources.list_start = place;
     write_part_into(w, nodes, (at, end), flags, out);
 }
 
@@ -2123,7 +2116,6 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
     let mut line_start = true;
     let mut last: Option<char> = None;
     let mut place = std::mem::take(&mut w.sources.list_start);
-    let mut tail = tail::Tail::default();
     let mut pending: Option<TrailingBackslash> = None;
     let mut fragments = super::boundaries::Fragments::default();
     let mut at = 0;
@@ -2131,7 +2123,7 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
         let Some(&node) = nodes.get(at) else { break };
         let boundary = out.len();
         // C2-I-023: a line comment starts at the start of a line or after whitespace.
-        if kind(node) == NodeKind::Comment && s(node, "form") != Some("braced") && !line_start {
+        if is_line_comment(node) && !(line_start && (last.is_some() || place.starts_comment())) {
             out.push(' ');
             last = Some(' ');
             place = place.spaced();
@@ -2164,7 +2156,6 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
         if let Some(slash) = pending {
             slash.finish(w, flags, out, boundary, start);
         }
-        place = tail.behind(w, node, (out, len), trailing.as_ref(), place);
         if let Some(edges) = &mut w.boundaries {
             let part = out.get(out.len().saturating_sub(len)..).unwrap_or("");
             fragments.record(edges, node, part, out.len().saturating_sub(base));
@@ -2248,7 +2239,7 @@ pub fn write_content<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32) -> Str
         return out;
     }
     let out = write_inlines(w, nodes, flags);
-    if kind(last) == NodeKind::Text {
+    if kind(last) == NodeKind::Text || ends_with_fold(w, last) {
         return trim_end(&out).to_string();
     }
     if kind(last) != NodeKind::HardBreak || !out.ends_with('\n') {

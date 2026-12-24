@@ -683,6 +683,9 @@ pub fn compare_blocks<'t>(
     as_: Arr<'_>,
     owner: N<'t>,
 ) {
+    if super::broken_lines::compare(w, c, es, as_, owner) {
+        return;
+    }
     let before = c.changes();
     let mut at = 0;
     let mut skipped = 0;
