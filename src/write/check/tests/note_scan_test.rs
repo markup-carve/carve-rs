@@ -10,31 +10,38 @@ fn asked(check: &Check<'_>) -> Vec<(usize, usize)> {
 /// carve-rs#6207: a later node asks again only for the openers whose backslash a repair took out since.
 #[test]
 fn an_opener_is_asked_for_once_and_again_when_it_is_bare() {
-    let texts: Vec<_> = ["^[a", "b", "x^[c^[", "^[d"]
-        .iter()
-        .map(|value| serde_json::json!({"type": "text", "value": value}))
-        .collect();
-    let nodes: Vec<V<'_>> = texts.iter().map(V::Json).collect();
-    let at = |index: usize| id(nodes[index]);
+    let texts = ["^[a", "b", "x^[c^[", "^[d"]
+        .map(|value| serde_json::json!({"type": "text", "value": value}));
+    let nodes = texts.each_ref().map(V::Json);
+    let [first, _, third, last] = nodes;
+    let behind = |end: usize| nodes.get(..end).unwrap_or_default();
     let pool = Pool::new();
     let writer = Writer::new(&pool, false);
     let mut check = Check::default();
 
-    assert!(escape_text_note(&writer, &mut check, &nodes[..3]));
-    assert_eq!(asked(&check), [(at(0), 1), (at(2), 2), (at(2), 5)]);
-    assert!(!escape_text_note(&writer, &mut check, &nodes[..3]));
+    assert!(escape_text_note(&writer, &mut check, behind(3)));
+    assert_eq!(
+        asked(&check),
+        [(id(first), 1), (id(third), 2), (id(third), 5)]
+    );
+    assert!(!escape_text_note(&writer, &mut check, behind(3)));
 
-    for (index, byte) in [(2, 5), (0, 1)] {
-        assert!(check.drop_escape(at(index), byte));
-        mark(&mut check, nodes[index], byte, false);
+    for (node, byte) in [(third, 5), (first, 1)] {
+        assert!(check.drop_escape(id(node), byte));
+        mark(&mut check, node, byte, false);
     }
     // The text behind the shorter list waits for the longer one.
-    assert!(escape_text_note(&writer, &mut check, &nodes[..1]));
-    assert_eq!(asked(&check), [(at(2), 2), (at(0), 1)]);
+    assert!(escape_text_note(&writer, &mut check, behind(1)));
+    assert_eq!(asked(&check), [(id(third), 2), (id(first), 1)]);
     assert!(escape_text_note(&writer, &mut check, &nodes));
     assert_eq!(
         asked(&check),
-        [(at(2), 2), (at(0), 1), (at(2), 5), (at(3), 1)]
+        [
+            (id(third), 2),
+            (id(first), 1),
+            (id(third), 5),
+            (id(last), 1)
+        ]
     );
 }
 
@@ -56,9 +63,8 @@ fn nodes_read(lines: usize) -> usize {
 /// carve-rs#6207: a nested list between two checks does not start the scan of the paragraph over.
 #[test]
 fn the_scan_of_a_long_paragraph_is_linear() {
-    let counts = [40, 80, 160].map(nodes_read);
-    assert!(counts[0] > 0, "{counts:?}");
-    for pair in counts.windows(2) {
-        assert!(pair[1] * 2 <= pair[0] * 5, "{counts:?}");
-    }
+    let [short, middle, long] = [40, 80, 160].map(nodes_read);
+    assert!(short > 0);
+    assert!(middle * 2 <= short * 5, "{short} {middle}");
+    assert!(long * 2 <= middle * 5, "{middle} {long}");
 }
