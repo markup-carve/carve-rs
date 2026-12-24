@@ -3,6 +3,7 @@
 
 use super::node::{N, children, for_each_slot, has, id};
 use super::repair::SavedGroup;
+use super::source_places::write_group_at_place;
 use super::state::{GroupCertificate, NoteRepair, WaitingRescues, Writer};
 use super::{
     GroupReads, MAX_KEPT_READ_CHARS, Reads, blocks, memo, stage_b, state, take_authored_blocks,
@@ -79,7 +80,7 @@ pub(super) fn write_group<'t>(
     let at = if taken {
         from + 1
     } else {
-        let at = write_group_rounds(w, doc, from, out.is_empty(), reported, reads);
+        let at = write_group_at_place(w, doc, from, (out.is_empty(), reported), reads);
         if let Some(p) = pending {
             let mut memo = std::mem::take(&mut w.group_memo);
             memo.keep(w, p, at, from);

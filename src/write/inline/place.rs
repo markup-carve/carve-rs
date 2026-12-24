@@ -17,6 +17,8 @@ pub struct Sources {
     pub(super) readable: AddrMap<usize, bool>,
     /// The nodes that the last write of their block put where no source form opens.
     pub closed: AddrSet<usize>,
+    /// The nodes whose form the parse of the output did not give back at its place.
+    pub refused: AddrSet<usize>,
     /// Whether whole blocks are written. A repair probe writes a part of a list, which tells no place.
     pub settling: bool,
     /// C2-B-144: whether the content of a line block is written, where `%%` is text.
@@ -33,7 +35,12 @@ impl Sources {
     /// Whether the last write gave the fallback of the inline extension `node`. An unqualified one has none.
     pub fn gives_fallback(&self, node: V<'_>) -> bool {
         s(node, "name").is_some_and(|name| name.contains('.'))
-            && (self.closed.contains(&id(node)) || self.readable.get(&id(node)) != Some(&true))
+            && (self.is_closed(node) || self.readable.get(&id(node)) != Some(&true))
+    }
+
+    /// Whether the form of the inline extension `node` opens nothing where it stands.
+    pub(super) fn is_closed(&self, node: V<'_>) -> bool {
+        self.closed.contains(&id(node)) || self.refused.contains(&id(node))
     }
 }
 
@@ -132,7 +139,7 @@ pub(super) fn settle(w: &mut Writer<'_>, nodes: &[V<'_>], at: usize, place: Plac
     if kind(node) == NodeKind::InlineExtension {
         if place.is_closed() {
             w.sources.closed.insert(id(node));
-        } else if w.sources.closed.remove(&id(node)) {
+        } else if w.sources.closed.remove(&id(node)) && !w.sources.refused.contains(&id(node)) {
             drop_losses(w, node);
         }
     }

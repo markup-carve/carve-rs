@@ -217,6 +217,13 @@ pub(super) fn may_read_back(w: &Writer<'_>, node: V<'_>, actual: V<'_>) -> bool 
     })
 }
 
+/// Whether the core node `actual` holds the content of the inline source form of `node`.
+pub(super) fn holds_source_content(w: &Writer<'_>, node: V<'_>, actual: V<'_>) -> bool {
+    InlineProbe::of(w, node).is_some_and(|probe| {
+        s(actual, "name") == Some(probe.name) && probe.matches(w, children(actual))
+    })
+}
+
 /// C2-X-049: with its matcher enabled, the source form of an inline node reads back as the claim of `core`.
 fn is_claimed_again(w: &Writer<'_>, node: V<'_>, core: V<'_>) -> bool {
     let (source, name) = match s(node, "name") {
@@ -253,13 +260,28 @@ fn is_bundle_claim(w: &Writer<'_>, node: V<'_>, core: V<'_>, name: &str) -> bool
     let claim = claims.claim(core.to_value(), &w.scope());
     // Only the host can tell the claim of an extension in it that no bundle claims.
     is_claim(w, node, V::Json(&claim))
-        || (s(V::Json(&claim), "name") == Some(name) && holds_core_extension(&claim))
+        || (holds_core_extension(&claim)
+            && is_claim_by(w, node, V::Json(&claim), super::host_claims::agree))
 }
 
 fn is_claim(w: &Writer<'_>, node: V<'_>, claim: V<'_>) -> bool {
+    is_claim_by(w, node, claim, same_nodes)
+}
+
+pub(super) fn same_nodes(node: V<'_>, claim: V<'_>) -> bool {
     trees_equal(node, claim)
+}
+
+/// [`is_claim`] where `same` tells whether two nodes agree.
+fn is_claim_by(
+    w: &Writer<'_>,
+    node: V<'_>,
+    claim: V<'_>,
+    same: impl Fn(V<'_>, V<'_>) -> bool,
+) -> bool {
+    same(node, claim)
         || (holds_standard_data(node, w.identity_v1)
-            && trees_equal(&without_standard_data(node, w.identity_v1), claim))
+            && same(V::Json(&without_standard_data(node, w.identity_v1)), claim))
 }
 
 fn same_core_node(core: &Value, actual: V<'_>, name: &str) -> bool {
