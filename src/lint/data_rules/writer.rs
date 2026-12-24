@@ -1,12 +1,13 @@
 //! C2-W-146 runs a fixed subset of the generated lint programs on a group
 //! already parsed by the writer. Neither catalog switches nor controls apply.
 use super::{Expr, Records, Subject, compiled, run_rule};
+use crate::api::layout::ScannedTables;
 use crate::diagnostic::Diagnostic;
 use crate::lint::{Ranges, TreeNodes, data_model::TreeFacts, joined_rows, lines, walk::Walk};
 use crate::pair_marks::TextRule;
 use crate::source::Source;
 use crate::view::V;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 // The writer needs source positions only. Run the same generated programs
@@ -89,6 +90,7 @@ pub(crate) fn marks(
     writable: &crate::hash::AddrSet<SourceOffset>,
     batch: bool,
     pairs: &Schedule,
+    tables: &OnceCell<ScannedTables>,
 ) -> (Schedule, bool) {
     if writable.is_empty() {
         return (Schedule::new(), true);
@@ -108,7 +110,7 @@ pub(crate) fn marks(
     };
     let mut joined = Vec::new();
     if source.contains('|') && source.contains('+') {
-        joined_rows(source, tree, &mut positions, &values, &mut joined);
+        joined_rows(source, tree, &mut positions, &values, &mut joined, tables);
     }
     let nodes = TreeNodes {
         values: &values,

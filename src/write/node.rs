@@ -158,28 +158,89 @@ pub fn pos_field<'t>(n: impl Into<V<'t>>, field: &str) -> Option<i64> {
 
 /// `serde_json::Value::pointer` on the view: RFC 6901, `~1` and `~0` unescaped, no leading zero in an index.
 pub fn pointer<'t>(n: V<'t>, path: &str) -> Option<V<'t>> {
-    if path.is_empty() {
-        return Some(n);
-    }
-    let mut at = n;
-    let mut parts = path.strip_prefix('/')?.split('/');
-    while let Some(raw) = parts.next() {
-        // A typed children field is always a node list. Walk both
-        // segments directly, including in a deeply nested loss path.
-        if raw == "children"
-            && matches!(at, V::Doc(_) | V::Node(_))
-            && let Some(index) = parts.next()
-        {
-            at = children(at).get(pointer_index(index)?)?;
-        } else if let Some(items) = at.as_array() {
-            at = items.get(pointer_index(raw)?)?;
-        } else if raw.contains('~') {
-            at = at.get(&raw.replace("~1", "/").replace("~0", "~"))?;
-        } else {
-            at = at.get(raw)?;
-        }
+    let (mut at, mut rest) = (n, path);
+    while !rest.is_empty() {
+        (at, rest) = pointer_step(at, rest)?;
     }
     Some(at)
+}
+
+/// The value at the first segment of `path`, and the path left below it.
+fn pointer_step<'t, 'p>(at: V<'t>, path: &'p str) -> Option<(V<'t>, &'p str)> {
+    let (raw, rest) = pointer_segment(path)?;
+    // A typed children field is always a node list. Walk both
+    // segments directly, including in a deeply nested loss path.
+    if raw == "children"
+        && matches!(at, V::Doc(_) | V::Node(_))
+        && let Some((index, rest)) = pointer_segment(rest)
+    {
+        return Some((children(at).get(pointer_index(index)?)?, rest));
+    }
+    let next = if let Some(items) = at.as_array() {
+        items.get(pointer_index(raw)?)
+    } else if raw.contains('~') {
+        at.get(&raw.replace("~1", "/").replace("~0", "~"))
+    } else {
+        at.get(raw)
+    };
+    Some((next?, rest))
+}
+
+fn pointer_segment(path: &str) -> Option<(&str, &str)> {
+    let path = path.strip_prefix('/')?;
+    path.split_at_checked(memchr::memchr(b'/', path.as_bytes()).unwrap_or(path.len()))
+}
+
+/// [`pointer`] for many paths of one document: a path starts at the deepest node it shares with the
+/// path before it, so the paths of a nested document do not each walk down from the root.
+pub(super) struct Pointers<'t, 'p> {
+    root: V<'t>,
+    path: &'p str,
+    /// The nodes on `path`, each with the end of its own path.
+    passed: Vec<(usize, V<'t>)>,
+}
+
+impl<'t, 'p> Pointers<'t, 'p> {
+    pub(super) const fn new(root: V<'t>) -> Self {
+        Self {
+            root,
+            path: "",
+            passed: Vec::new(),
+        }
+    }
+
+    pub(super) fn get(&mut self, path: &'p str) -> Option<V<'t>> {
+        let shared = shared_len(self.path.as_bytes(), path.as_bytes());
+        while self.passed.last().is_some_and(|&(end, _)| {
+            end > shared || !matches!(path.as_bytes().get(end), None | Some(b'/'))
+        }) {
+            self.passed.pop();
+        }
+        self.path = path;
+        let (end, mut at) = self.passed.last().copied().unwrap_or((0, self.root));
+        let mut rest = path.get(end..)?;
+        while !rest.is_empty() {
+            (at, rest) = pointer_step(at, rest)?;
+            // A typed children list is read together with its index, never on its own.
+            if at.as_array().is_none() {
+                self.passed.push((path.len() - rest.len(), at));
+            }
+        }
+        Some(at)
+    }
+}
+
+/// The length of the common start of `a` and `b`.
+fn shared_len(a: &[u8], b: &[u8]) -> usize {
+    const STEP: usize = 32;
+    let whole = a
+        .chunks_exact(STEP)
+        .zip(b.chunks_exact(STEP))
+        .take_while(|(a, b)| a == b)
+        .count()
+        * STEP;
+    let tail = |bytes| <[u8]>::iter(bytes).skip(whole);
+    whole + tail(a).zip(tail(b)).take_while(|(a, b)| a == b).count()
 }
 
 fn pointer_index(raw: &str) -> Option<usize> {

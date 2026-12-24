@@ -301,8 +301,9 @@ impl<'t> Places<'t> {
         } else {
             Schedule::new()
         };
+        let tables = &self.tables;
         let marks = |pairs: &Schedule| {
-            crate::lint::data_rules::writer::marks(source, parsed, &writable, batch, pairs)
+            crate::lint::data_rules::writer::marks(source, parsed, &writable, batch, pairs, tables)
         };
         let (mut offsets, complete) = marks(&pairs);
         // Pair and text requests are simultaneous. An unprojected

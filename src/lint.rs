@@ -343,7 +343,7 @@ fn lint_core<'a>(
         out.retain(|finding| !data_rules::modeled_ids().contains(finding.code));
         let mut positions = positions;
         let mut joined = Vec::new();
-        joined_rows(source, tree, &mut positions, &values, &mut joined);
+        joined_rows(source, tree, &mut positions, &values, &mut joined, &std::cell::OnceCell::new());
         let nodes = TreeNodes {
             values: &values,
             joined,

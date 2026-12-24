@@ -2,7 +2,9 @@
 //! sidecar (C2-L-009), or read from the source of a `format` call by the
 //! positions of its parse.
 
-use super::node::{N, caption, children, classes, id, int, kind, list, marker, s, span, text};
+use super::node::{
+    N, Pointers, caption, children, classes, id, int, kind, list, marker, s, span, text,
+};
 use super::state::{Facts, Wrap, Writer};
 use crate::ast::NodeKind;
 use crate::hash::{AddrMap, AddrSet};
@@ -70,7 +72,11 @@ pub fn from_layout(layout: V<'_>) -> Vec<Entry> {
 }
 
 pub(super) fn node_at<'t>(doc: N<'t>, path: &str) -> Option<N<'t>> {
-    super::node::pointer(doc, path).filter(|v| v.get("type").is_some())
+    super::node::pointer(doc, path).filter(is_node)
+}
+
+fn is_node(value: &V<'_>) -> bool {
+    value.get("type").is_some()
 }
 
 /// C2-L-021: whether the wrap at offset 0 of the node at `path` can mark its start.
@@ -158,8 +164,9 @@ fn read_wraps<'t>(
 /// Takes the facts of `entries` into the writer.
 pub fn read<'t>(w: &mut Writer<'t>, doc: N<'t>, entries: &[Entry]) {
     let mut facts: AddrMap<usize, Facts> = AddrMap::default();
+    let mut nodes = Pointers::new(doc);
     for entry in entries {
-        let Some(node) = node_at(doc, &entry.path) else {
+        let Some(node) = nodes.get(&entry.path).filter(is_node) else {
             continue;
         };
         facts.insert(id(node), entry.facts.clone());

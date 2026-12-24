@@ -359,7 +359,7 @@ impl<'t> Writer<'t> {
         super::SourceScope {
             abbreviations: std::sync::Arc::clone(&self.abbreviations),
             link_keys: std::sync::Arc::clone(&self.link_keys),
-            div_matchers: self.div_matchers.clone(),
+            div_matchers: std::sync::Arc::new(self.div_matchers.clone()),
             named_divs: None,
             occurrence: std::sync::Arc::default(),
         }

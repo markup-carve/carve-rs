@@ -173,15 +173,24 @@ fn code_title(w: &mut Writer<'_>, node: V<'_>) -> Option<String> {
 
 /// How far the lead of the current line reaches past `prefix`: a task box, a label or attributes on a marker line.
 fn lead_indent(w: &Writer<'_>, prefix: &str) -> usize {
-    w.lead.as_ref().map_or(0, |l| {
-        columns(l).saturating_sub(w.lead_skip + columns(prefix))
-    })
+    w.lead
+        .as_ref()
+        .map_or(0, |l| columns_past(l, prefix).saturating_sub(w.lead_skip))
 }
 
 /// Columns count characters: a label such as `[^é]: ` is one column per character, not per byte, and a tab reaches the
 /// next tab stop, as the parser reads it.
 fn columns(text: &str) -> usize {
     text.chars().fold(0, crate::block::line::Cursor::col_after)
+}
+
+/// The columns `line` takes beyond those of `prefix`. A line that starts with the prefix counts only
+/// what follows, unless a tab there depends on the column it starts at.
+fn columns_past(line: &str, prefix: &str) -> usize {
+    match line.strip_prefix(prefix) {
+        Some(tail) if !tail.contains('\t') => tail.chars().count(),
+        _ => columns(line).saturating_sub(columns(prefix)),
+    }
 }
 
 /// C2-B-029: an opener behind a lead strips up to its indent from each line. Where a line starts with whitespace, the
@@ -1700,4 +1709,31 @@ pub fn write_blocks<'t>(w: &mut Writer<'t>, nodes: Arr<'t>, prefix: &str, flags:
         },
     );
     w.sources.settling = outer;
+}
+
+#[cfg(test)]
+mod columns_test {
+    use super::{columns, columns_past};
+
+    #[test]
+    fn a_shared_prefix_keeps_the_column_difference() {
+        let parts = ["", " ", "> ", ">", "\t", "é", "a\t", "[^é]: ", "    "];
+        for a in parts {
+            for b in parts {
+                for c in parts {
+                    for (line, prefix) in [
+                        (format!("{a}{b}{c}"), a.to_string()),
+                        (format!("{a}{b}{c}"), format!("{a}{b}")),
+                        (format!("{a}{b}"), format!("{a}{c}")),
+                    ] {
+                        assert_eq!(
+                            columns_past(&line, &prefix),
+                            columns(&line).saturating_sub(columns(&prefix)),
+                            "{line:?} {prefix:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

@@ -1,33 +1,34 @@
 //! Source records for table cells whose fragments omit public positions.
 use super::{LazyPath, Range, Ranges, walk};
-use crate::api::layout::TableEntry;
+use crate::api::layout::{ScannedTables, TableEntry};
 use crate::view::V;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 
 /// C2-W-150: a table row or cell that a continuation row joined omits `pos` (C2-A-158) and still has
 /// a block record, placed where its source layout entry is, as carve-js places every block without
-/// `pos` (carve#7117).
+/// `pos` (carve#7117). `tables` holds the scanned tables of `source`, filled on first use.
 pub(super) fn joined_rows<'t>(
     source: &str,
     tree: V<'_>,
     positions: &mut Ranges<'_>,
     values: &[V<'t>],
     joined: &mut Vec<V<'t>>,
+    tables: &OnceCell<ScannedTables>,
 ) {
     let rows = pos_less_rows(&positions.all, values);
     if rows.is_empty() {
         return;
     }
     // Only a block of a table the layout walk reaches has a span.
-    let scanned = crate::api::layout::ScannedTables::new(source);
+    let scanned = tables.get_or_init(|| ScannedTables::new(source));
     let mut spans: HashMap<usize, HashMap<SpanKey, TableEntry>> = HashMap::new();
     for &(table, ..) in &rows {
         spans
             .entry(table)
             .or_insert_with(|| match (positions.all.get(table), values.get(table)) {
                 (Some(range), Some(&value)) if layout_reaches(tree, range.path.node) => {
-                    layout_spans(source, &scanned, value, range)
+                    layout_spans(source, scanned, value, range)
                 }
                 _ => HashMap::new(),
             });
@@ -73,7 +74,7 @@ struct Place<'p, L: Fn(usize) -> usize> {
 /// rows with continuation lines and its joined cells.
 fn layout_spans(
     source: &str,
-    scanned: &crate::api::layout::ScannedTables,
+    scanned: &ScannedTables,
     table: V<'_>,
     range: &Range<'_>,
 ) -> HashMap<SpanKey, TableEntry> {

@@ -22,7 +22,7 @@ pub(crate) type Terms = Arc<Vec<(String, String)>>;
 pub(crate) struct SourceScope {
     pub abbreviations: Terms,
     pub link_keys: LinkKeys,
-    pub div_matchers: Vec<String>,
+    pub div_matchers: Arc<Vec<String>>,
     pub named_divs: Option<Arc<HashSet<usize>>>,
     /// One use of one file: an include read twice gives two.
     pub occurrence: Arc<()>,
@@ -79,7 +79,7 @@ impl SourceScope {
     }
 
     pub(crate) fn with_divs<'n>(mut self, names: impl Iterator<Item = &'n str>) -> Self {
-        self.div_matchers = names.map(str::to_owned).collect();
+        self.div_matchers = Arc::new(names.map(str::to_owned).collect());
         self
     }
 
