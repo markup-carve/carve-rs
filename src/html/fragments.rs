@@ -19,7 +19,7 @@ pub(crate) fn render_block_fragments<'r>(
     while let Some(child) = doc.children.get(index) {
         r.out.clear();
         r.started = false;
-        let run = r.template_run(index, 0).unwrap_or_else(|| {
+        let run = r.template_run(doc.children, index, 0).unwrap_or_else(|| {
             r.block(child, 0);
             1
         });

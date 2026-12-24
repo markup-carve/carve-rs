@@ -1,14 +1,12 @@
 //! Structured output of the standard tabs renderer.
 
+use crate::api::extension::places::{Places, slot};
 use crate::api::{Attribute, Element, Error, Output, RenderContext};
-use crate::ast::owned::{BlockExtension, Children, Node};
+use crate::ast::{Node, owned};
+use crate::html::NodeOrigin;
 use crate::options::Mode;
 
-fn slot<'a>(node: &'a BlockExtension, name: &str) -> &'a [Node] {
-    node.slot(name).map_or(&[], Children::as_slice)
-}
-
-fn wrapper(node: &Node, cx: &RenderContext<'_>, aria: bool) -> Vec<Attribute> {
+fn wrapper(node: &owned::Node, cx: &RenderContext<'_>, aria: bool) -> Vec<Attribute> {
     let mut attrs = cx.attributes(node);
     let authored = node.attrs();
     let mut classes = vec!["tabs".to_string()];
@@ -47,177 +45,187 @@ fn wrapper(node: &Node, cx: &RenderContext<'_>, aria: bool) -> Vec<Attribute> {
     attrs
 }
 
-fn title(tab: &BlockExtension, at: usize, cx: &RenderContext<'_>) -> (String, Output) {
-    let title = slot(tab, "title");
-    if title.is_empty() {
-        let label = format!("Tab {}", at + 1);
-        (label.clone(), Output::text(label))
-    } else {
-        (cx.plain_text(title), cx.inlines(title))
-    }
-}
-
-fn selected(tabs: &[Node]) -> usize {
+fn selected(tabs: &[Node<'_>]) -> usize {
     tabs.iter()
         .position(|tab| {
             tab.attrs()
-                .is_some_and(|attrs| attrs.key_values.iter().any(|(key, _)| key == "selected"))
+                .is_some_and(|attrs| attrs.key_values.iter().any(|(key, _)| *key == "selected"))
         })
         .unwrap_or(0)
 }
 
-fn static_tabs(tabs: &[Node], cx: &RenderContext<'_>) -> Vec<Output> {
-    tabs.iter()
-        .enumerate()
-        .filter_map(|(at, tab)| {
-            let Node::BlockExtension(tab) = tab else {
-                return None;
-            };
-            let (_, title) = title(tab, at, cx);
-            Some(
-                Element::new("section")
-                    .with_attribute("class", "tabs-panel")
-                    .with_child(
-                        Element::new("h3")
-                            .with_attribute("class", "tabs-label")
-                            .with_child(title),
-                    )
-                    .with_child(cx.blocks(slot(tab, "body")))
-                    .into(),
-            )
-        })
-        .collect()
+/// The standard tabs renderer for one node.
+pub(crate) struct Tabs<'s, 'n, 'a> {
+    pub origin: &'s NodeOrigin<'s, 's>,
+    pub places: &'s Places<'n, 'a>,
+    pub cx: &'s RenderContext<'s>,
+    pub aria: bool,
 }
 
-fn css_controls(
-    tabs: &[Node],
-    selected: usize,
-    group: &str,
-    cx: &RenderContext<'_>,
-) -> Vec<Output> {
-    let mut controls = Vec::new();
-    for (at, tab) in tabs.iter().enumerate() {
-        let Node::BlockExtension(tab) = tab else {
-            continue;
-        };
-        let (_, title) = title(tab, at, cx);
-        let id = format!("{group}-{at}");
-        let mut input = Element::new("input")
-            .with_attribute("type", "radio")
-            .with_attribute("name", group)
-            .with_attribute("id", &id);
-        if at == selected {
-            input = input.with_flag("checked");
+impl<'n, 'a> Tabs<'_, 'n, 'a> {
+    fn label(&self, tab: &Node<'_>, at: usize) -> String {
+        match slot(tab, "title") {
+            Some(title) if !title.is_empty() => self.origin.plain_text(title),
+            _ => format!("Tab {}", at + 1),
         }
-        controls.push(input.into());
-        controls.push(
-            Element::new("label")
-                .with_attribute("for", id)
-                .with_child(title)
-                .into(),
-        );
     }
-    controls
-}
 
-fn css_panels(tabs: &[Node], cx: &RenderContext<'_>) -> Vec<Output> {
-    tabs.iter()
-        .enumerate()
-        .filter_map(|(at, tab)| {
-            let Node::BlockExtension(tab) = tab else {
-                return None;
-            };
-            let (label, _) = title(tab, at, cx);
-            Some(
-                Element::new("div")
-                    .with_attribute("class", "tab-panel")
-                    .with_attribute("role", "group")
-                    .with_attribute("aria-label", label)
-                    .with_child(cx.blocks(slot(tab, "body")))
+    fn title(&self, tab: &'n Node<'a>, at: usize) -> Output {
+        match slot(tab, "title") {
+            Some(title) if !title.is_empty() => self.places.inlines(title),
+            _ => Output::text(format!("Tab {}", at + 1)),
+        }
+    }
+
+    fn body(&self, tab: &'n Node<'a>) -> Output {
+        self.places
+            .blocks(slot(tab, "body").unwrap_or_default(), None)
+    }
+
+    fn static_tabs(&self, tabs: &'n [Node<'a>]) -> Vec<Output> {
+        tabs.iter()
+            .enumerate()
+            .filter_map(|(at, tab)| {
+                if !matches!(tab, Node::BlockExtension(_)) {
+                    return None;
+                }
+                let title = self.title(tab, at);
+                Some(
+                    Element::new("section")
+                        .with_attribute("class", "tabs-panel")
+                        .with_child(
+                            Element::new("h3")
+                                .with_attribute("class", "tabs-label")
+                                .with_child(title),
+                        )
+                        .with_child(self.body(tab))
+                        .into(),
+                )
+            })
+            .collect()
+    }
+
+    fn css_controls(&self, tabs: &'n [Node<'a>], selected: usize, group: &str) -> Vec<Output> {
+        let mut controls = Vec::new();
+        for (at, tab) in tabs.iter().enumerate() {
+            if !matches!(tab, Node::BlockExtension(_)) {
+                continue;
+            }
+            let title = self.title(tab, at);
+            let id = format!("{group}-{at}");
+            let mut input = Element::new("input")
+                .with_attribute("type", "radio")
+                .with_attribute("name", group)
+                .with_attribute("id", &id);
+            if at == selected {
+                input = input.with_flag("checked");
+            }
+            controls.push(input.into());
+            controls.push(
+                Element::new("label")
+                    .with_attribute("for", id)
+                    .with_child(title)
                     .into(),
-            )
-        })
-        .collect()
-}
+            );
+        }
+        controls
+    }
 
-fn aria_controls(
-    tabs: &[Node],
-    selected: usize,
-    group: &str,
-    cx: &RenderContext<'_>,
-) -> Vec<Output> {
-    tabs.iter()
-        .enumerate()
-        .filter_map(|(at, tab)| {
-            let Node::BlockExtension(tab) = tab else {
-                return None;
-            };
-            let (_, title) = title(tab, at, cx);
-            let id = format!("{group}-{at}");
-            let mut button = Element::new("button")
-                .with_attribute("type", "button")
-                .with_attribute("role", "tab")
-                .with_attribute("id", &id)
-                .with_attribute("aria-selected", (at == selected).to_string())
-                .with_attribute("aria-controls", format!("{id}-panel"));
-            if at != selected {
-                button = button.with_attribute("tabindex", "-1");
-            }
-            Some(button.with_child(title).into())
-        })
-        .collect()
-}
+    fn css_panels(&self, tabs: &'n [Node<'a>]) -> Vec<Output> {
+        tabs.iter()
+            .enumerate()
+            .filter_map(|(at, tab)| {
+                if !matches!(tab, Node::BlockExtension(_)) {
+                    return None;
+                }
+                let label = self.label(tab, at);
+                Some(
+                    Element::new("div")
+                        .with_attribute("class", "tab-panel")
+                        .with_attribute("role", "group")
+                        .with_attribute("aria-label", label)
+                        .with_child(self.body(tab))
+                        .into(),
+                )
+            })
+            .collect()
+    }
 
-fn aria_panels(tabs: &[Node], selected: usize, group: &str, cx: &RenderContext<'_>) -> Vec<Output> {
-    tabs.iter()
-        .enumerate()
-        .filter_map(|(at, tab)| {
-            let Node::BlockExtension(tab) = tab else {
-                return None;
-            };
-            let id = format!("{group}-{at}");
-            let mut panel = Element::new("div")
-                .with_attribute("class", "tab-panel")
-                .with_attribute("role", "tabpanel")
-                .with_attribute("id", format!("{id}-panel"))
-                .with_attribute("aria-labelledby", id);
-            if at != selected {
-                panel = panel.with_flag("hidden");
-            }
-            Some(panel.with_child(cx.blocks(slot(tab, "body"))).into())
-        })
-        .collect()
-}
+    fn aria_controls(&self, tabs: &'n [Node<'a>], selected: usize, group: &str) -> Vec<Output> {
+        tabs.iter()
+            .enumerate()
+            .filter_map(|(at, tab)| {
+                if !matches!(tab, Node::BlockExtension(_)) {
+                    return None;
+                }
+                let title = self.title(tab, at);
+                let id = format!("{group}-{at}");
+                let mut button = Element::new("button")
+                    .with_attribute("type", "button")
+                    .with_attribute("role", "tab")
+                    .with_attribute("id", &id)
+                    .with_attribute("aria-selected", (at == selected).to_string())
+                    .with_attribute("aria-controls", format!("{id}-panel"));
+                if at != selected {
+                    button = button.with_attribute("tabindex", "-1");
+                }
+                Some(button.with_child(title).into())
+            })
+            .collect()
+    }
 
-pub(crate) fn render(
-    node: &Node,
-    cx: &RenderContext<'_>,
-    group: &dyn Fn() -> String,
-    aria: bool,
-) -> Result<Output, Error> {
-    let Node::BlockExtension(extension) = node else {
-        return Err(Error::option("renderer", "tabs need a block extension"));
-    };
-    let tabs = slot(extension, "tabs");
-    let children = if cx.mode() == Mode::Static {
-        static_tabs(tabs, cx)
-    } else {
-        let selected = selected(tabs);
-        let group = group();
-        let mut children = if aria {
-            aria_controls(tabs, selected, &group, cx)
+    fn aria_panels(&self, tabs: &'n [Node<'a>], selected: usize, group: &str) -> Vec<Output> {
+        tabs.iter()
+            .enumerate()
+            .filter_map(|(at, tab)| {
+                if !matches!(tab, Node::BlockExtension(_)) {
+                    return None;
+                }
+                let id = format!("{group}-{at}");
+                let mut panel = Element::new("div")
+                    .with_attribute("class", "tab-panel")
+                    .with_attribute("role", "tabpanel")
+                    .with_attribute("id", format!("{id}-panel"))
+                    .with_attribute("aria-labelledby", id);
+                if at != selected {
+                    panel = panel.with_flag("hidden");
+                }
+                Some(panel.with_child(self.body(tab)).into())
+            })
+            .collect()
+    }
+
+    pub(crate) fn render(
+        &self,
+        node: &'n Node<'a>,
+        next_group: &dyn Fn(usize) -> String,
+    ) -> Result<Output, Error> {
+        if !matches!(node, Node::BlockExtension(_)) {
+            return Err(Error::option("renderer", "tabs need a block extension"));
+        }
+        let tabs = slot(node, "tabs").unwrap_or_default();
+        let children = if self.cx.mode() == Mode::Static {
+            self.static_tabs(tabs)
         } else {
-            css_controls(tabs, selected, &group, cx)
+            let selected = selected(tabs);
+            let group = next_group(tabs.len());
+            let (mut children, panels) = if self.aria {
+                (
+                    self.aria_controls(tabs, selected, &group),
+                    self.aria_panels(tabs, selected, &group),
+                )
+            } else {
+                (
+                    self.css_controls(tabs, selected, &group),
+                    self.css_panels(tabs),
+                )
+            };
+            children.extend(panels);
+            children
         };
-        children.extend(if aria {
-            aria_panels(tabs, selected, &group, cx)
-        } else {
-            css_panels(tabs, cx)
-        });
-        children
-    };
-    Ok(Element::new("div")
-        .with_attributes(wrapper(node, cx, aria))
-        .with_children(children)
-        .into())
+        Ok(Element::new("div")
+            .with_attributes(wrapper(&self.origin.shell(node), self.cx, self.aria))
+            .with_children(children)
+            .into())
+    }
 }

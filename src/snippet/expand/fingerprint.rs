@@ -2,7 +2,7 @@
 //! lists of a node keep their hash for the parent, so a whole tree takes one pass.
 
 use super::{AddrMap, Node};
-use crate::resolve::order::{addr, slots};
+use crate::resolve::order::{addr, all_slots};
 use serde::de::value::Error;
 use serde::ser::{self, Serialize};
 use std::any::type_name;
@@ -42,7 +42,7 @@ impl<'s> Fingerprints<'s> {
                 self.add(c);
             }
         } else {
-            slots(n).for_each(|c| self.add(c));
+            all_slots(n).for_each(|c| self.add(c));
         }
         if let Ok(hash) = n.serialize(Print(self)) {
             self.nodes.insert(addr(n), hash);
@@ -309,7 +309,7 @@ mod tests {
             if let (Some(print), Ok(json)) = (prints.get(n), serde_json::to_value(n)) {
                 out.push((print, json));
             }
-            slots(n).for_each(|c| walk(c, prints, out));
+            all_slots(n).for_each(|c| walk(c, prints, out));
         }
         let prints = Fingerprints::of(nodes, state);
         let mut out = Vec::new();

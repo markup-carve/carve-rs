@@ -324,6 +324,8 @@ pub(crate) struct Renderer<'r, 'a> {
     order: Order<'r, 'a>,
     /// The anchor id of each note mark (C2-H-088).
     mark_ids: AddrMap<usize, String>,
+    /// The extensions with an expanded include below a named slot, read once a hook asks.
+    slot_includes: std::cell::OnceCell<crate::hash::AddrSet<usize>>,
     /// The anchor id of each note, in number order (C2-H-202).
     note_ids: Vec<String>,
     shared_notes: Option<ext_output::SharedNotes>,
@@ -540,6 +542,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             out: String::with_capacity(out_estimate(doc)),
             order: Order::default(),
             mark_ids: AddrMap::default(),
+            slot_includes: std::cell::OnceCell::new(),
             note_ids: Vec::new(),
             shared_notes: None,
             links: HashMap::new(),
@@ -603,7 +606,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     /// when it failed and the fallback follows without its own loss.
     fn hooked(
         &mut self,
-        n: &Node<'_>,
+        n: &'r Node<'a>,
         block: bool,
         out: Option<&mut String>,
         depth: usize,
@@ -611,24 +614,24 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let hook = self.hook?;
         let _enclosing = self.share_enclosing(hook, n);
         let captioned = self.caption_inner == Some(crate::resolve::order::addr(n));
-        let rendered =
-            match hook.render_node(n, &self.origin(), &self.mark_ids, block, depth, captioned) {
-                Some(rendered) => rendered?,
-                None => hook.render(
-                    &serde_json::to_value(n).ok()?,
-                    None,
-                    block,
-                    depth,
-                    captioned,
-                )?,
-            };
-        let Ok(hooked) = rendered else {
+        let slot_includes = self.slot_includes.get_or_init(|| {
+            let mut out = crate::hash::AddrSet::default();
+            crate::include::in_slots(&*self.doc.children, &mut out);
+            out
+        });
+        let origin = NodeOrigin {
+            slot_include: slot_includes.contains(&crate::resolve::order::addr(n)),
+            ..self.origin()
+        };
+        let Ok(hooked) = hook.render_node(n, &origin, block, depth, captioned)? else {
             return Some(false);
         };
-        let html = self.hooked_html(n, &hooked);
         match out {
-            Some(out) => out.push_str(&html),
-            None => self.line(depth, &html),
+            Some(out) => self.hooked_into(n, &hooked, out),
+            None => self.line_with(depth, |r, out| {
+                r.hooked_into(n, &hooked, out);
+                true
+            }),
         }
         Some(true)
     }
@@ -640,11 +643,13 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 
     /// What names the files of the positions host callbacks receive.
-    const fn origin(&self) -> NodeOrigin<'r, 'a> {
+    const fn origin(&self) -> NodeOrigin<'_, 'a> {
         NodeOrigin {
             arena: self.arena,
             files: self.files,
             enclosing: self.fallback_file,
+            mark_ids: Some(&self.mark_ids),
+            slot_include: false,
         }
     }
 

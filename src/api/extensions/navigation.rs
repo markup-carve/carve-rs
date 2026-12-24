@@ -1,8 +1,7 @@
 //! Opt-in navigation and link transforms carried forward from the 0.1 host.
 
 use super::{Bundle, declaration};
-use crate::api::extension::EngineTransform;
-use crate::api::extension::engine_transform;
+use crate::api::extension::{ArenaRenderer, EngineTransform, engine_transform, places::InPlace};
 use crate::api::{Channel, DocumentTransform, Error, Extension, Tree};
 use references::{Reference, frozen_xref, marked_data};
 use serde_json::{Map, Value, json};
@@ -769,6 +768,10 @@ struct TocRenderer {
     placed: bool,
 }
 
+fn toc_renderer(placed: bool) -> Box<dyn ArenaRenderer> {
+    Box::new(InPlace(TocRenderer { placed }))
+}
+
 fn toc_bundle(name: &str, transform: impl EngineTransform + 'static, placed: bool) -> Bundle {
     Bundle {
         extensions: vec![Extension {
@@ -783,8 +786,8 @@ fn toc_bundle(name: &str, transform: impl EngineTransform + 'static, placed: boo
                 },
             ),
             renderers: vec![
-                (Channel::Interactive, Box::new(TocRenderer { placed })),
-                (Channel::BuildTime, Box::new(TocRenderer { placed })),
+                (Channel::Interactive, toc_renderer(placed)),
+                (Channel::BuildTime, toc_renderer(placed)),
             ],
             transform: Some(engine_transform(Box::new(transform))),
         }],

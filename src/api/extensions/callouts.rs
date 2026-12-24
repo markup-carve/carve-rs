@@ -4,10 +4,15 @@ use super::{Bundle, declaration};
 use crate::api::extension::ArenaRenderer;
 use crate::api::extension::EngineTransform;
 use crate::api::extension::engine_transform;
+use crate::api::extension::places::{InPlace, PlaceRenderer, Places, needs_block, slot};
 use crate::api::{
     Channel, DocumentTransform, Element, Error, Extension, Output, RenderContext, Tree,
 };
-use crate::ast::owned::{self, Node};
+use crate::ast::{
+    self,
+    owned::{self, Node},
+};
+use crate::html::NodeOrigin;
 use serde_json::{Value, json};
 
 const CODE: &str = "carve.codeCallouts.code";
@@ -394,15 +399,6 @@ impl Code {
 }
 
 impl ArenaRenderer for Code {
-    fn render_arena(
-        &self,
-        node: &crate::ast::Node<'_>,
-        origin: &crate::html::NodeOrigin<'_, '_>,
-        cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
-        self.render_owned(&origin.node(node), cx)
-    }
-
     fn render_owned(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
         let Node::BlockExtension(extension) = node else {
             return Err(Error::option(
@@ -442,54 +438,37 @@ impl ArenaRenderer for Code {
 struct List;
 
 impl List {
-    fn item(line: &[Node], cx: &RenderContext<'_>) -> Option<Output> {
-        let Node::Text(first) = line.first()? else {
+    fn item<'n, 'a>(line: &'n [ast::Node<'a>], places: &Places<'n, 'a>) -> Option<Output> {
+        let ast::Node::Text(first) = line.first()? else {
             return None;
         };
-        let (number, text) = item(&first.value)?;
-        let mut rest = line.to_vec();
-        let Some(Node::Text(first)) = rest.first_mut() else {
-            return None;
-        };
-        first.value = text.to_string().into();
+        let (number, text) = item(first.value)?;
+        let marker = first.value.len() - text.len();
         Some(
             Element::new("li")
                 .with_attribute("value", number)
-                .with_child(cx.inlines(rest.as_slice()))
+                .with_child(places.inlines_cut(line, (marker, 0)))
                 .into(),
         )
     }
 }
 
-impl ArenaRenderer for List {
-    fn render_arena(
+impl PlaceRenderer for List {
+    fn render<'n, 'a>(
         &self,
-        node: &crate::ast::Node<'_>,
-        origin: &crate::html::NodeOrigin<'_, '_>,
+        node: &'n ast::Node<'a>,
+        origin: &NodeOrigin<'_, '_>,
+        places: &Places<'n, 'a>,
         cx: &RenderContext<'_>,
     ) -> Result<Output, Error> {
-        self.render_owned(&origin.node(node), cx)
-    }
-
-    fn render_owned(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
-        let Node::BlockExtension(extension) = node else {
-            return Err(Error::option(
-                "renderer",
-                "callout list needs a block extension",
-            ));
-        };
-        let items = extension
-            .slot("lines")
-            .map(|lines| {
-                lines
-                    .as_slice()
-                    .split(|child| matches!(child, Node::SoftBreak(_)))
-                    .filter_map(|line| Self::item(line, cx))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+        needs_block(node, "callout list")?;
+        let items = slot(node, "lines")
+            .unwrap_or_default()
+            .split(|child| matches!(child, ast::Node::SoftBreak(_)))
+            .filter_map(|line| Self::item(line, places));
+        let attrs = super::apparatus::output_attrs(&origin.shell(node), cx, &["callouts"], &[]);
         Ok(Element::new("ol")
-            .with_attributes(super::apparatus::output_attrs(node, cx, &["callouts"], &[]))
+            .with_attributes(attrs)
             .with_children(items)
             .into())
     }
@@ -520,8 +499,8 @@ pub fn code_callouts(_options: CodeCalloutsOptions) -> Bundle {
                 trusted_raw: false,
                 declaration: declaration(LIST, &["lines"]),
                 renderers: vec![
-                    (Channel::Interactive, Box::new(List)),
-                    (Channel::BuildTime, Box::new(List)),
+                    (Channel::Interactive, Box::new(InPlace(List))),
+                    (Channel::BuildTime, Box::new(InPlace(List))),
                 ],
                 transform: None,
             },

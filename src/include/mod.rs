@@ -501,6 +501,38 @@ pub(crate) fn has_expanded(nodes: &[Node<'_>]) -> bool {
     })
 }
 
+/// Collects the address of each extension with an expanded include below a named slot, which
+/// [`flatten`] leaves in place. Returns whether `nodes` hold an expanded include.
+pub(crate) fn in_slots(nodes: &[Node<'_>], out: &mut crate::hash::AddrSet<usize>) -> bool {
+    let mut found = false;
+    for n in nodes {
+        let (lists, slots) = match n {
+            Node::BlockExtension(e) => ([&*e.children, &*e.fallback], e.slots.as_deref()),
+            Node::InlineExtension(e) => (
+                [&*e.children, e.fallback.as_deref().unwrap_or_default()],
+                e.slots.as_deref(),
+            ),
+            _ => {
+                found |= matches!(n, Node::Include(i) if i.children.is_some());
+                n.for_each_child(&mut |c| found |= in_slots(std::slice::from_ref(c), out));
+                continue;
+            }
+        };
+        let mut held = false;
+        for slot in slots.unwrap_or_default() {
+            held |= in_slots(slot.nodes, out);
+        }
+        if held {
+            out.insert(crate::resolve::order::addr(n));
+        }
+        found |= held;
+        for list in lists {
+            found |= in_slots(list, out);
+        }
+    }
+    found
+}
+
 /// C2-N-079: one `include-expanded-roundtrip` for each expanded include that
 /// no expanded include holds.
 pub(crate) fn roundtrip_losses(nodes: &[Node<'_>]) -> Vec<&'static str> {

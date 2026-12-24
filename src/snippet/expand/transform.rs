@@ -1,12 +1,12 @@
 //! Side tables carried across document transforms.
 
-use super::fingerprint::Fingerprints;
+use super::matching::{Seen, each_node, each_seen, match_nodes};
 use super::{
     AddrMap, Arena, Budget, Carrier, Finding, Guard, Node, SIDE, SlotMut, TRANSFORMING, ast, copy_scope,
     included_side, install, owned, registry_walk, spelled, with_side,
 };
-use std::collections::{HashMap, VecDeque};
-use std::hash::{BuildHasher, RandomState};
+use std::collections::HashMap;
+use std::hash::RandomState;
 
 /// What one node carries in the side tables, kept across a document transform.
 #[derive(Debug, Clone)]
@@ -15,6 +15,22 @@ struct Carried {
     mark: Option<usize>,
     /// The include of the copy's definition by its place among the includes, 0 for the top.
     scope: Option<usize>,
+}
+
+impl Carried {
+    /// Enters what the node at `addr` carries; `includes` holds the includes of its view.
+    fn give(&self, side: &mut super::Side, addr: usize, includes: &[usize]) {
+        if let Some(c) = &self.carrier {
+            side.carriers.insert(addr, c.clone());
+        }
+        if let Some(m) = self.mark {
+            side.marks.insert(addr, m);
+        }
+        if let Some(i) = self.scope {
+            let include = i.checked_sub(1).and_then(|at| includes.get(at));
+            side.scope.insert(addr, include.copied().unwrap_or(0));
+        }
+    }
 }
 
 /// The side tables of an expanded view by the content of its nodes, to find again in the
@@ -26,62 +42,6 @@ pub(crate) struct Kept {
     /// What the fingerprints and places are hashed with.
     state: RandomState,
     budget: Option<Budget>,
-}
-
-/// What finds a node again: its place, the fingerprint of its content and its type.
-#[derive(Debug, Clone)]
-struct Seen {
-    place: u64,
-    print: u64,
-    kind: &'static str,
-}
-
-/// Visits every node in document order.
-fn each_node<'a>(nodes: &[Node<'a>], f: &mut dyn FnMut(&Node<'a>)) {
-    each_place(nodes, &mut |_, _| 0, 0, &mut |n, _| f(n));
-}
-
-/// Visits every node in document order with its place: what `below` makes of the
-/// place of its parent and its index among the nodes its parent's slots hold.
-fn each_place<'a>(
-    nodes: &[Node<'a>],
-    below: &mut dyn FnMut(u64, usize) -> u64,
-    parent: u64,
-    f: &mut dyn FnMut(&Node<'a>, u64),
-) {
-    for (i, n) in nodes.iter().enumerate() {
-        walk_place(n, i, below, parent, f);
-    }
-}
-
-fn walk_place<'a>(
-    n: &Node<'a>,
-    index: usize,
-    below: &mut dyn FnMut(u64, usize) -> u64,
-    parent: u64,
-    f: &mut dyn FnMut(&Node<'a>, u64),
-) {
-    let place = below(parent, index);
-    f(n, place);
-    if let Node::Include(inc) = n {
-        each_place(inc.children.as_deref().unwrap_or(&[]), below, place, f);
-        return;
-    }
-    for (i, c) in crate::resolve::order::slots(n).enumerate() {
-        walk_place(c, i, below, place, f);
-    }
-}
-
-/// Visits every node in document order with what finds it again.
-fn each_seen<'a>(nodes: &[Node<'a>], state: &RandomState, f: &mut dyn FnMut(&Node<'a>, Seen)) {
-    let prints = Fingerprints::of(nodes, state);
-    let below = &mut |parent, index| state.hash_one((parent, index));
-    each_place(nodes, below, 0, &mut |n, place| {
-        if let Some(print) = prints.get(n) {
-            let kind = n.type_name();
-            f(n, Seen { place, print, kind });
-        }
-    });
 }
 
 /// The side tables of the running render, keyed by the content of each node.
@@ -126,7 +86,12 @@ pub(crate) fn keep(nodes: &[Node<'_>]) -> Kept {
 
 /// Finds the kept nodes again in `nodes`, in document order, and makes their
 /// side tables those of the render until the guard drops.
-pub(crate) fn restore(nodes: &[Node<'_>], kept: Kept) -> Option<Guard> {
+pub(crate) fn restore(nodes: &[Node<'_>], mut kept: Kept) -> Option<Guard> {
+    restore_some(nodes, &mut kept)
+}
+
+/// [`restore`] of a part of the view; `kept` keeps the nodes that are not in it.
+pub(crate) fn restore_some(nodes: &[Node<'_>], kept: &mut Kept) -> Option<Guard> {
     let mut side = included_side(nodes).unwrap_or_default();
     side.budget = kept.budget;
     if kept.nodes.is_empty() {
@@ -142,27 +107,21 @@ pub(crate) fn restore(nodes: &[Node<'_>], kept: Kept) -> Option<Guard> {
         addrs.push(n.payload_addr());
         found.push(seen);
     });
-    let target = match_kept(&kept.nodes, &found);
-    for ((_, carried), at) in kept.nodes.into_iter().zip(target) {
-        let Some(&addr) = at.and_then(|at| addrs.get(at)) else {
-            continue;
-        };
-        if let Some(c) = carried.carrier {
-            side.carriers.insert(addr, c);
+    let targets = match_nodes(&kept.nodes, &found);
+    for (entry, targets) in std::mem::take(&mut kept.nodes).into_iter().zip(targets) {
+        for addr in targets.iter().filter_map(|at| addrs.get(*at)) {
+            entry.1.give(&mut side, *addr, &includes);
         }
-        if let Some(m) = carried.mark {
-            side.marks.insert(addr, m);
-        }
-        if let Some(i) = carried.scope {
-            let include = if i == 0 {
-                0
-            } else {
-                includes.get(i - 1).copied().unwrap_or(0)
-            };
-            side.scope.insert(addr, include);
+        if targets.is_empty() {
+            kept.nodes.push(entry);
         }
     }
     install(Some(side))
+}
+
+/// The side tables of the rendered view of `node`, for the copies of its nodes a renderer returns.
+pub(crate) fn keep_rendered(node: &Node<'_>) -> Kept {
+    keep(std::slice::from_ref(node))
 }
 
 /// Runs the document transforms of a view with its side tables in reach of [`copy_files`].
@@ -224,42 +183,6 @@ impl Places {
             _ => n.for_each_child(&mut |c| self.walk(c)),
         }
     }
-}
-
-/// Each kept node takes, in three passes over the nodes no earlier pass took: an equal
-/// node at its place; an equal node anywhere (a transform moved it); a node of its type
-/// at its place (a transform changed it).
-fn match_kept<C>(kept: &[(Seen, C)], found: &[Seen]) -> Vec<Option<usize>> {
-    let mut taken = vec![false; found.len()];
-    let mut target: Vec<Option<usize>> = vec![None; kept.len()];
-    let mut places = AddrMap::default();
-    let mut prints: AddrMap<u64, VecDeque<usize>> = AddrMap::default();
-    for (at, seen) in found.iter().enumerate() {
-        places.insert(seen.place, at);
-        prints.entry(seen.print).or_default().push_back(at);
-    }
-    let at_place = |k: &Seen, same: fn(&Seen, &Seen) -> bool| {
-        let at = *places.get(&k.place)?;
-        found.get(at).is_some_and(|f| same(k, f)).then_some(at)
-    };
-    let mut pass = |find: &mut dyn FnMut(&Seen, &[bool]) -> Option<usize>| {
-        for ((k, _), slot) in kept.iter().zip(&mut target) {
-            if slot.is_none()
-                && let Some(at) = find(k, &taken)
-                && let Some(free) = taken.get_mut(at)
-                && !std::mem::replace(free, true)
-            {
-                *slot = Some(at);
-            }
-        }
-    };
-    pass(&mut |k, _| at_place(k, |k, f| k.print == f.print));
-    pass(&mut |k, taken| {
-        let equal = prints.get_mut(&k.print)?;
-        std::iter::from_fn(|| equal.pop_front()).find(|at| taken.get(*at) == Some(&false))
-    });
-    pass(&mut |k, _| at_place(k, |k, f| k.kind == f.kind));
-    target
 }
 
 /// What tells a definition a document transform kept from one it added: its

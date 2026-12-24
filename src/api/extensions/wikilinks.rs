@@ -4,6 +4,7 @@
 use super::apparatus::output_attrs;
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
 use crate::api::extension::ArenaRenderer;
+use crate::api::extension::places::{InPlace, PlaceRenderer, Places, fallback};
 use crate::api::{Attribute, Channel, Element, Error, Extension, Output, RenderContext};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -120,32 +121,23 @@ struct Link {
     new_window: bool,
 }
 
-impl ArenaRenderer for Link {
-    fn render_arena(
+impl PlaceRenderer for Link {
+    fn render<'n, 'a>(
         &self,
-        node: &crate::ast::Node<'_>,
+        node: &'n crate::ast::Node<'a>,
         origin: &crate::html::NodeOrigin<'_, '_>,
+        places: &Places<'n, 'a>,
         cx: &RenderContext<'_>,
     ) -> Result<Output, Error> {
-        self.render_owned(&origin.node(node), cx)
-    }
-
-    fn render_owned(
-        &self,
-        node: &crate::ast::owned::Node,
-        cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
-        let crate::ast::owned::Node::InlineExtension(extension) = node else {
+        let shell = origin.shell(node);
+        let crate::ast::owned::Node::InlineExtension(extension) = &shell else {
             return Err(Error::option(
                 "renderer",
                 "wiki link needs an inline extension",
             ));
         };
-        let fallback = extension
-            .fallback
-            .as_ref()
-            .map_or(&[][..], crate::ast::owned::Children::as_slice);
-        let display = cx.plain_text(fallback);
+        let fallback = fallback(node);
+        let display = origin.plain_text(fallback);
         let source = extension
             .props
             .as_ref()
@@ -163,7 +155,7 @@ impl ArenaRenderer for Link {
         if (page.is_empty() && anchor.is_empty())
             || !crate::html::url::allowed(&href, &cx.options().url_policy)
         {
-            return Ok(cx.inlines(fallback));
+            return Ok(places.inlines(fallback));
         }
         let base: Vec<_> = self.classes.iter().map(String::as_str).collect();
         let drop = if self.new_window {
@@ -171,7 +163,7 @@ impl ArenaRenderer for Link {
         } else {
             &["href", "data-wikilink"][..]
         };
-        let mut attrs = output_attrs(node, cx, &base, drop);
+        let mut attrs = output_attrs(&shell, cx, &base, drop);
         let at = attrs
             .iter()
             .take_while(|attribute| matches!(attribute.name.as_str(), "id" | "class"))
@@ -214,11 +206,11 @@ pub fn wikilinks(options: WikilinksOptions) -> Bundle {
         .collect::<Vec<_>>();
     let generate = options.url_generator;
     let link = || {
-        Box::new(Link {
+        Box::new(InPlace(Link {
             generate: generate.clone(),
             classes: classes.clone(),
             new_window: options.new_window,
-        }) as Box<dyn ArenaRenderer>
+        })) as Box<dyn ArenaRenderer>
     };
     Bundle {
         extensions: vec![Extension {

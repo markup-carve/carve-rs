@@ -345,15 +345,6 @@ impl Look {
 struct Interactive(Arc<Look>);
 
 impl ArenaRenderer for Interactive {
-    fn render_arena(
-        &self,
-        node: &crate::ast::Node<'_>,
-        origin: &crate::html::NodeOrigin<'_, '_>,
-        cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
-        self.render_owned(&origin.node(node), cx)
-    }
-
     fn render_owned(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
         match self.0.mode {
             CodeGroupMode::Css => self.0.css(node, cx),
@@ -365,15 +356,6 @@ impl ArenaRenderer for Interactive {
 struct BuildTime(Arc<Look>);
 
 impl ArenaRenderer for BuildTime {
-    fn render_arena(
-        &self,
-        node: &crate::ast::Node<'_>,
-        origin: &crate::html::NodeOrigin<'_, '_>,
-        cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
-        self.render_owned(&origin.node(node), cx)
-    }
-
     fn render_owned(&self, node: &Node, cx: &RenderContext<'_>) -> Result<Output, Error> {
         self.0.build_time(node, cx)
     }

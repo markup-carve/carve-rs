@@ -18,42 +18,17 @@ impl<'r, 'a> Renderer<'r, 'a> {
             classes: &classes,
             key_values: &keys,
         };
-        let mut inner = serde_json::to_value(n).ok()?;
-        if let Some(map) = inner.as_object_mut() {
-            map.remove("attrs");
-            map.remove("lang");
-            map.remove("dir");
-            if !kept.is_empty() {
-                map.insert(
-                    "attrs".into(),
-                    serde_json::to_value(kept).unwrap_or_default(),
-                );
-            }
-            if let Some(fallback) = map
-                .get_mut("fallback")
-                .and_then(serde_json::Value::as_array_mut)
-                && let Some(code) = fallback
-                    .first_mut()
-                    .and_then(serde_json::Value::as_object_mut)
-            {
-                code.remove("caption");
-            }
-            if let Some(line) = self.caption_inner_line(n)
-                && let Some(pos) = map
-                    .get_mut("pos")
-                    .and_then(serde_json::Value::as_object_mut)
-            {
-                pos.insert("startLine".into(), line.into());
-            }
-        }
-        let origin = self.origin();
         let inner_line = self.caption_inner_line(n);
-        let typed = || crate::html::host_node::caption_free(origin.node(n), &kept, inner_line);
+        let inner = crate::html::host_node::caption_free(self.origin().node(n), &kept, inner_line);
         match self
             .hook
-            .and_then(|hook| hook.render(&inner, Some(&typed), true, depth, true))
+            .and_then(|hook| hook.render_owned(&inner, true, depth, true))
         {
-            Some(Ok(hooked)) => Some(self.hooked_html(n, &hooked)),
+            Some(Ok(hooked)) => {
+                let mut html = String::new();
+                self.hooked_into(n, &hooked, &mut html);
+                Some(html)
+            }
             Some(Err(())) => None,
             None => {
                 self.losses.push("extension-fallback-rendered");

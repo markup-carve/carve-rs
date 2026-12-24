@@ -4,6 +4,7 @@
 use crate::api::extension::ArenaRenderer;
 use crate::api::extension::EngineTransform;
 use crate::api::extension::engine_transform;
+use crate::api::extension::places::InPlace;
 
 use super::apparatus::{self as app, Body};
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
@@ -160,15 +161,6 @@ impl EngineTransform for Transform {}
 
 struct Marker;
 impl ArenaRenderer for Marker {
-    fn render_arena(
-        &self,
-        node: &crate::ast::Node<'_>,
-        origin: &crate::html::NodeOrigin<'_, '_>,
-        cx: &RenderContext<'_>,
-    ) -> Result<Output, Error> {
-        self.render_owned(&origin.node(node), cx)
-    }
-
     fn render_owned(
         &self,
         node: &crate::ast::owned::Node,
@@ -235,8 +227,8 @@ pub fn index(options: IndexOptions) -> Bundle {
                 trusted_raw: false,
                 declaration: declaration(INDEX, &["body"]),
                 renderers: vec![
-                    (Channel::Interactive, Box::new(Body)),
-                    (Channel::BuildTime, Box::new(Body)),
+                    (Channel::Interactive, Box::new(InPlace(Body))),
+                    (Channel::BuildTime, Box::new(InPlace(Body))),
                 ],
                 transform: Some(engine_transform(Box::new(Transform {
                     backref_label: label,
