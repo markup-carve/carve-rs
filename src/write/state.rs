@@ -208,7 +208,7 @@ pub struct Writer<'t> {
     /// The core readbacks of the extension sources, shared with the probe writers.
     pub core_sources: super::extension::CoreSources,
     pub sources: super::inline::Sources,
-    pub track_reference_hrefs: bool,
+    pub origin: super::Origin,
     /// One keyed link per recent key, href, and reference form for the href readback check.
     pub reference_href_sample: HashMap<&'t str, (&'t str, Option<&'t str>)>,
     /// Supplied href links whose target must be checked against the written source.
@@ -424,7 +424,7 @@ impl<'t> Writer<'t> {
             link_keys: std::sync::Arc::default(),
             core_sources: super::extension::CoreSources::default(),
             sources: super::inline::Sources::default(),
-            track_reference_hrefs: true,
+            origin: super::Origin::Supplied,
             reference_href_sample: HashMap::new(),
             keyed_link_hrefs: Vec::new(),
             prewritten: None,

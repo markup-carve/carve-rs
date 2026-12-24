@@ -226,7 +226,7 @@ pub(super) fn report<'t>(
     external_keys: Option<&HashSet<String>>,
 ) {
     let lost_definition = lost_definition(w, doc);
-    if !w.track_reference_hrefs {
+    if w.origin != super::Origin::Supplied {
         if lost_definition {
             report_definition_changes(w, doc, source);
         }

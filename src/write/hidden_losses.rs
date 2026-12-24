@@ -2,6 +2,7 @@
 //! because another loss before them leaves the tree and the parse without a common place.
 
 use super::blocks::uses_hard_break_opener;
+use super::claim_lines::class_breaks;
 use super::node::{children, has, id, s, text};
 use super::state::{Writer, lose, lose_at};
 use crate::ast::NodeKind;
@@ -38,7 +39,8 @@ pub(super) fn report(w: &mut Writer<'_>, root: V<'_>) {
                 let line = Line {
                     bare_breaks: line.bare_breaks
                         || of_block
-                        || (kind(node) == NodeKind::Div && uses_hard_break_opener(w, node)),
+                        || (kind(node) == NodeKind::Div
+                            && (uses_hard_break_opener(w, node) || class_breaks(w, node) != 0)),
                     of_block: line.of_block || of_block,
                     inline: line.inline || super::node::is_inline_parent(node),
                 };
@@ -111,9 +113,10 @@ impl<'t> Scan<'t> {
         kind(node) == NodeKind::InlineExtension && has(node, "source") && !self.is_lost(node)
     }
 
-    /// The child of `node` that holds a line comment open up to the closer of the node.
+    /// The first child of `node` that holds a line comment open up to the closer of the node.
     fn open_comment(&self, node: V<'t>) -> Option<usize> {
         let kids = children(node);
+        let mut open = None;
         for (at, child) in (0..kids.len()).rev().zip(kids.iter().rev()) {
             let opens = match kind(child) {
                 NodeKind::Comment => s(child, "form") == Some("line") && !self.is_lost(child),
@@ -125,13 +128,13 @@ impl<'t> Scan<'t> {
                 _ => self.open_comment(child).is_some(),
             };
             if opens {
-                return Some(at);
+                open = Some(at);
             }
             if ends_line(child) {
-                return None;
+                break;
             }
         }
-        None
+        open
     }
 
     /// C2-W-124: below a node that does not read back only the node is reported, unless it is written as its content or
@@ -182,7 +185,8 @@ impl<'t> Scan<'t> {
             }
             NodeKind::Text => {
                 self.text(w, node);
-                self.tail = tail(&before, text(node));
+                // The writer escapes a percent sign of a text that would open a comment with what follows it.
+                self.tail = tail(&before, &text(node).replace('%', "x"));
             }
             NodeKind::CitationGroup => self.raw(w, s(node, "raw").unwrap_or(""), &before, line),
             NodeKind::Comment if s(node, "form") == Some("line") && !line.of_block => {
@@ -347,6 +351,7 @@ fn holds_blocks(node: V<'_>) -> bool {
 fn writes_nothing(node: V<'_>) -> bool {
     match kind(node) {
         NodeKind::Ruby => super::node::list(node, "pairs").is_none_or(Arr::is_empty),
+        NodeKind::CitationGroup => s(node, "raw").is_none_or(str::is_empty),
         kind => super::grammar::delimiter(kind).is_some() && children(node).is_empty(),
     }
 }

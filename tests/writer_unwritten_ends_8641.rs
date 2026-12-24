@@ -121,6 +121,9 @@ fn a_named_div_with_hard_breaks_is_claimed_with_its_body() -> Checked {
     );
     let blocks = claimed("{.hardbreaks}\n::: spoiler \"t\"\na\nb\n:::\n")?;
     assert_eq!(source_body(blocks.first()), Some("a\\\nb\n"));
+    // A comment would take the backslash.
+    let blocks = claimed("{.hardbreaks}\n::: spoiler \"t\"\na %% hi\nb\n:::\n")?;
+    assert_eq!(source_body(blocks.first()), Some("a %% hi\nb\n"));
     for opener in ["::: box", "::: box \"t\"", "::: box [g]"] {
         formatted(
             &format!("{{.hardbreaks}}\n{opener}\na\nb\n:::\n"),
@@ -129,6 +132,7 @@ fn a_named_div_with_hard_breaks_is_claimed_with_its_body() -> Checked {
     }
     Ok(())
 }
+
 /// carve#8637, C2-B-024: a line comment takes the rest of its line, so the pair around it, the comment and each node
 /// behind it on that line are reported.
 #[test]
@@ -376,5 +380,47 @@ fn a_snippet_keeps_the_hard_break_at_its_end() -> Checked {
         &snippet(&[text("a"), hard(), text("b")]),
         "{$v}: a b\n",
         &[(STRUCTURE, "/children/0")],
+    )
+}
+
+/// carve#8637: the first comment open at the end of a pair takes the rest, a second one included.
+#[test]
+fn the_first_open_comment_of_a_pair_takes_the_rest() -> Checked {
+    let strong = node("strong", &[comment("1"), code("x"), comment("2")]);
+    written(
+        &json!([paragraph(&[strong])]),
+        "{* %% 1`x` %% 2*}\n",
+        &[
+            (STRUCTURE, "/children/0/children/0"),
+            (FIELD, "/children/0/children/0/children/0/value"),
+            (STRUCTURE, "/children/0/children/0/children/1"),
+            (STRUCTURE, "/children/0/children/0/children/2"),
+        ],
+    )
+}
+
+/// carve#8637: an escaped percent sign opens no comment with the raw text behind it, so the code is not lost.
+#[test]
+fn an_escaped_percent_sign_takes_nothing() -> Checked {
+    let raw = json!({"type": "citation_group", "raw": "% hi", "children": []});
+    written(
+        &json!([paragraph(&[text("q %"), raw, code("x")])]),
+        "q \\%% hi`x`\n",
+        &[(STRUCTURE, "/children/0/children/1")],
+    )
+}
+
+/// carve#8644: a citation group without raw text writes nothing between the carriage return and the soft break.
+#[test]
+fn an_empty_citation_group_stands_in_no_line_ending() -> Checked {
+    let raw = json!({"type": "citation_group", "raw": "", "children": []});
+    written(
+        &json!([paragraph(&[text("a\r"), raw, soft()])]),
+        "a\r\n",
+        &[
+            (FIELD, "/children/0/children/0/value"),
+            (STRUCTURE, "/children/0/children/1"),
+            (STRUCTURE, "/children/0/children/2"),
+        ],
     )
 }

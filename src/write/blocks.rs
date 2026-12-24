@@ -800,6 +800,7 @@ fn div<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
         super::extension::reserve_tab_members(w, node);
     }
     let opener = name.map_or(String::new(), |n| format!(" {n}")) + &title_tail(w, node, flags);
+    let flags = flags | super::claim_lines::class_breaks(w, node);
     fenced(w, node, prefix, &opener, true, &mut |w| {
         write_blocks(w, children(node), prefix, flags, false);
     });

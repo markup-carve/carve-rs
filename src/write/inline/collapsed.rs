@@ -24,6 +24,9 @@ impl CollapsedForms {
 
     fn keep(&mut self, node: usize, content: &str, form: Option<&String>) {
         let retained = content.len() + form.map_or(0, String::len);
+        if retained > MAX_COLLAPSED_FORM_CHARS {
+            return;
+        }
         if self.chars.saturating_add(retained) > MAX_COLLAPSED_FORM_CHARS {
             // The earlier rounds fill it, and the later ones ask for their own spellings.
             self.by_node.clear();

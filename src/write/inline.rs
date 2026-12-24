@@ -28,6 +28,9 @@ pub const IN_NOTE: u32 = 64;
 pub const TICKED_CELL: u32 = 128;
 /// C2-W-125 case one: the list ends at the closing mark of the emphasis or strong around it, not at a nested closer.
 pub const AT_PAIRED_END: u32 = 256;
+/// C2-A-068: the class of the div makes each line end a hard break, so a break behind a line comment needs no backslash,
+/// which the comment would take.
+pub const CLASS_BREAKS: u32 = 512;
 
 #[derive(Default)]
 struct BraceQuote {
@@ -650,7 +653,7 @@ pub(super) fn escape_lone_link_brackets<'t>(w: &mut Writer<'t>, link: N<'t>) {
 }
 
 fn link_node<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
-    if w.track_reference_hrefs
+    if w.origin == super::Origin::Supplied
         && let (Some(key), Some(href)) = (s(node, "key"), s(node, "href"))
     {
         let form = s(node, "refForm");
@@ -693,7 +696,7 @@ mod place;
 use backslash::TrailingBackslash;
 pub(super) use collapsed::{CollapsedCandidates, CollapsedForms};
 use collapsed::{collapsed_alt, collapsed_content, is_label_space};
-use line_comment::{ends_with_fold, is_line_comment, open_line_comment};
+use line_comment::{ends_with_fold, is_line_comment, open_line_comment, placed_break};
 pub(super) use line_comment::{line_comment_text, write_cell_inlines, write_enclosed};
 pub(super) use place::Sources;
 
@@ -1677,11 +1680,6 @@ fn cannot_pair(part: &str, mark: Option<char>, before: Option<char>, after: Opti
         || !grammar::can_close(content.chars().next_back(), after)
 }
 
-/// C2-I-102: in a hard-break block a line ending alone at the start of a line is a blank line.
-pub fn line_start_break(node: V<'_>, line_start: bool) -> Option<&'static str> {
-    (kind(node) == NodeKind::HardBreak && line_start).then_some("\\\n")
-}
-
 fn unclosed_braces(value: &str) -> Vec<usize> {
     let b = value.as_bytes();
     let mut open: Vec<(u8, usize)> = Vec::new();
@@ -2027,15 +2025,9 @@ fn inline_part_into<'t>(
     let Some(&node) = nodes.get(at) else {
         return;
     };
-    if let Some(b) = line_start_break(node, line_start) {
+    if let Some(form) = placed_break(nodes, at, flags, (line_start, last)) {
         lose_atom_attributes(w, node);
-        out.push_str(b);
-    } else if kind(node) == NodeKind::HardBreak
-        && flags & BARE_BREAKS != 0
-        && matches!(last, Some(' ' | '\t'))
-    {
-        lose_atom_attributes(w, node);
-        out.push_str("\\\n");
+        out.push_str(form);
     } else {
         glued_part_into(w, nodes, (at, end), flags, (last, seen), out);
     }
