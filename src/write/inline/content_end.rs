@@ -47,12 +47,23 @@ pub(in crate::write) fn write_content<'t>(
         } else if !in_line_block {
             // The breaks at the end of a lost wrapper.
             out.truncate(out.trim_end_matches('\n').len());
+        } else if ends_in_caps_break(last) && out.ends_with('\n') {
+            // A line of a line block ends once.
+            out.pop();
         }
         return out;
     }
     // C2-I-102: no line ending stands behind the last break of the content.
     let bare = flags & BARE_BREAKS != 0 || is_behind_comment(kept, kept.len() - 1, flags);
     end_in_hard_break(out, bare)
+}
+
+/// Whether small caps end `node`, which have no marks of their own, with a hard break.
+fn ends_in_caps_break(node: N<'_>) -> bool {
+    kind(node) == NodeKind::SmallCaps
+        && children(node)
+            .last()
+            .is_some_and(|last| kind(last) == NodeKind::HardBreak || ends_in_caps_break(last))
 }
 
 /// Drops the line that each soft break of `behind` starts at the end of `out` (C2-W-020).
