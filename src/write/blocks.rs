@@ -909,8 +909,11 @@ fn line_block<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
                 .cloned()
                 .unwrap_or_else(|| line_content(w, &refs(content), flags | BARE_BREAKS));
             emit_lines(w, prefix, "", &written);
-            for at in content.len()..kids.len() {
-                if let Some(comment) = kids.get(at) {
+            for comment in kids.iter().skip(content.len()) {
+                // C2-B-024: a lazy line joins the line above it, so it cannot stand for a line of its own.
+                if written.is_empty() {
+                    lose(w, comment, None);
+                } else {
                     lazy_comment(w, comment, prefix);
                 }
             }

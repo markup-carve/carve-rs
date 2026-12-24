@@ -81,6 +81,47 @@ fn paragraph(children: &[Value]) -> Value {
     node("paragraph", children)
 }
 
+/// carve#8649: a line of a line block that holds a line comment alone writes as an empty line and keeps the block.
+#[test]
+fn a_comment_alone_on_a_line_of_a_line_block_is_reported() -> Checked {
+    let line = |children: &[Value]| node("line", children);
+    for value in ["hi", "hi\nz"] {
+        let block = node(
+            "line_block",
+            &[
+                line(&[text("a")]),
+                line(&[comment(value)]),
+                line(&[text("b")]),
+            ],
+        );
+        written(
+            &json!([block]),
+            "::: |\na\n\nb\n:::\n",
+            &[(STRUCTURE, "/children/0/children/1/children/0")],
+        )?;
+        written(
+            &json!([node("line_block", &[line(&[comment(value)])])]),
+            "::: |\n\n:::\n",
+            &[(STRUCTURE, "/children/0/children/0/children/0")],
+        )?;
+        let list = json!([{
+            "type": "list",
+            "marker": {"char": "-", "kind": "bullet"},
+            "spacing": "tight",
+            "children": [{"type": "list_item", "children": [block]}],
+        }]);
+        written(
+            &list,
+            "- ::: |\n  a\n\n  b\n  :::\n",
+            &[(
+                STRUCTURE,
+                "/children/0/children/0/children/0/children/1/children/0",
+            )],
+        )?;
+    }
+    Ok(())
+}
+
 /// carve#8655: a hard break at the end of a snippet keeps its backslash; one in front of more content has no form.
 #[test]
 fn a_snippet_keeps_the_hard_break_at_its_end() -> Checked {
