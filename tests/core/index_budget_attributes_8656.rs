@@ -3,11 +3,20 @@
 use carve::api::extensions::{self, IndexOptions};
 use carve::api::{Carve, RenderOptions};
 
+/// `term` and `definitions` with `long` in place of each `@`.
+fn render_with(term: &str, definitions: &str, long: &str) -> String {
+    render_source(&format!(":index[{term}]\n\n{definitions}\n").replace('@', long))
+}
+
 fn render(term: &str) -> String {
+    render_source(&format!(":index[{term}]\n"))
+}
+
+fn render_source(entry: &str) -> String {
     let mut host = Carve::new();
     host.register(extensions::index(IndexOptions::default()))
         .unwrap();
-    let source = format!(":index[{term}]\n{}", "\n::: index\n:::\n".repeat(200));
+    let source = format!("{entry}{}", "\n::: index\n:::\n".repeat(200));
     host.render(&source, &RenderOptions::default()).unwrap()
 }
 
@@ -79,5 +88,60 @@ fn an_unresolved_reference_counts_its_attribute_block() {
         let html = render(&term);
         assert!(html.len() < 4_000_000, "{term:.20}: {}", html.len());
         assert!(html.matches("class=\"index-backref\"").count() < 200);
+    }
+}
+
+/// carve#8721 point 1: the destination, the title and what a definition adds are written with each index.
+#[test]
+fn a_destination_and_a_title_count_toward_the_budget() {
+    let long = "a".repeat(12_000);
+    for term in [
+        "[a](/@)",
+        "![a](/@)",
+        "[a](/u \"@\")",
+        "![a](/u \"@\")",
+        "<https://e.x/@>",
+        "[a][r]",
+        "[a][t]",
+        "[a][d]",
+        "</#@>",
+        "[a][@]",
+        "[a [b][@]](/u)",
+        "[a][i]",
+        "[a][missing]{title=javascript:@}",
+        "[a][k]{.@}",
+        "[@][]",
+    ] {
+        let html = render_with(
+            term,
+            "[r]: /@\n\n[t]: /u \"@\"\n\n[d]: /u {title=@}\n\n[i]: /u {#@}\n\n[k]: /u {.@}",
+            &long,
+        );
+        assert!(
+            (900_000..1_100_000).contains(&html.len()),
+            "{term}: {}",
+            html.len()
+        );
+        assert!(
+            html.matches("class=\"index-backref\"").count() < 200,
+            "{term}"
+        );
+    }
+}
+
+#[test]
+fn a_destination_that_is_not_written_is_not_counted() {
+    let long = "a".repeat(12_000);
+    for term in [
+        "[a](/u \"t\"){title=@}",
+        "[a [b](/@)](/u)",
+        "[a](javascript:@)",
+    ] {
+        let html = render_with(term, "", &long);
+        assert_eq!(
+            html.matches("class=\"index-backref\"").count(),
+            200,
+            "{term}"
+        );
     }
 }
