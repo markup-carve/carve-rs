@@ -6,6 +6,7 @@ use crate::ast::NodeKind;
 use crate::view::Arr;
 use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
+use std::collections::HashSet;
 
 /// The lengths of the repair lists before a comparison. Its repairs are the
 /// tails behind them.
@@ -39,10 +40,11 @@ pub(super) fn repair<'t>(
     }) {
         repair_notes(w, c, written, parsed);
     }
-    let empty_link = parsed
-        .iter()
-        .any(|n| kind(n) == NodeKind::Link && children(n).is_empty());
-    let carets = repair_siblings(w, c, written, empty_link);
+    let labels = parsed.iter().filter(|n| kind(*n) == NodeKind::Link);
+    let labels = labels
+        .map(|n| children(n).first().map_or("", text))
+        .collect();
+    let carets = repair_siblings(w, c, written, &labels);
     if !carets.is_empty() {
         for (node, at) in c.escapes.split_off(start.min(c.escapes.len())) {
             if carets.contains(&(id(node), at)) {
@@ -74,9 +76,9 @@ fn repair_siblings<'t>(
     w: &Writer<'t>,
     c: &mut Check<'t>,
     written: &[N<'t>],
-    empty_link: bool,
-) -> std::collections::HashSet<(usize, usize)> {
-    let mut carets = std::collections::HashSet::new();
+    labels: &HashSet<&str>,
+) -> HashSet<(usize, usize)> {
+    let mut carets = HashSet::new();
     for pair in written.windows(2) {
         if let [before, link] = pair
             && kind(*before) == NodeKind::Text
@@ -85,9 +87,7 @@ fn repair_siblings<'t>(
             if let Some(key) = link_caret(*before, *link) {
                 carets.insert(key);
             }
-            if empty_link {
-                displaced_link(w, c, *before, *link);
-            }
+            displaced_link(w, c, (*before, *link), labels);
         }
     }
     carets
@@ -114,13 +114,22 @@ fn repair_notes<'t>(w: &Writer<'t>, c: &mut Check<'t>, written: &[N<'t>], parsed
     }
 }
 
-fn displaced_link<'t>(w: &Writer<'t>, c: &mut Check<'t>, before: N<'t>, link: N<'t>) {
+/// The parse, whose links have these `labels`, opened the link one byte late, at the bracket that starts its label.
+fn displaced_link<'t>(
+    w: &Writer<'t>,
+    c: &mut Check<'t>,
+    (before, link): (N<'t>, N<'t>),
+    labels: &HashSet<&str>,
+) {
+    let noted = text(before).ends_with(grammar::INLINE_NOTE);
     if let Some(first) = children(link).first()
         && kind(first) == NodeKind::Text
-        && text(first) == "["
+        && let Some(rest) = text(first).strip_prefix(ch::LBRACKET)
+        && (rest.is_empty() || noted)
+        && labels.contains(rest)
     {
         report_bracket(w, c, first, 0);
-        if text(before).ends_with(grammar::INLINE_NOTE) {
+        if noted {
             escape_at(w, c, before, text(before).len() - 1);
         }
     }
@@ -135,8 +144,8 @@ fn repair_attributes<'t>(w: &Writer<'t>, c: &mut Check<'t>, written: &[N<'t>], s
     }
     // One pass over this comparison's escapes. Earlier comparisons may have
     // many pending repairs unrelated to these siblings.
-    let mut closers: std::collections::HashSet<_> = repairs.iter().map(|r| r.closer).collect();
-    let mut dropped = std::collections::HashSet::new();
+    let mut closers: HashSet<_> = repairs.iter().map(|r| r.closer).collect();
+    let mut dropped = HashSet::new();
     for (node, at) in c.escapes.split_off(start) {
         let key = (id(node), at);
         if closers.remove(&key) {

@@ -20,6 +20,7 @@ use std::collections::{HashMap, HashSet};
 mod across;
 mod brackets;
 mod broken_lines;
+mod caret_label;
 mod closer_chain;
 mod compare;
 mod escape;
@@ -46,8 +47,9 @@ use across::{
 };
 #[cfg(test)]
 pub use brackets::holds_caret_link;
-use brackets::holds_caret_pair;
 pub use brackets::{drop_dependent_trials, drop_early_trials, extend_chains};
+pub use caret_label::forms_in_pending_note;
+use caret_label::holds_caret_pair;
 pub(in crate::write) use closer_chain::later_closers;
 pub use compare::has_no_spelling;
 pub(super) use compare::with_lost_content;
@@ -59,7 +61,7 @@ use escape::{
     escape_in_content, escape_line_start, escape_owner_mark, has_other_form, is_escaped,
     joins_next, lose_value, opener_offsets, past_blanks, respell_step, text_at,
 };
-pub(super) use escape::{closing_mark, last_text, terminal_cr_loss};
+pub(super) use escape::{closing_mark, last_text, line_end_text, terminal_cr_loss};
 use match_chars::{
     Cursor, after_text_node, construct_start, ended_early, escape_closer, escape_mark, is_blank,
     match_characters, parse_ends_in_text, reads_into_closer, repairs_inside,
@@ -69,7 +71,6 @@ use note_scan::escape_text_note;
 pub use opened_line::place_opened_line_escapes;
 use opener_shape::has_opener_shape;
 use pending_note::every_caret_counts;
-pub use pending_note::forms_in_pending_note;
 pub use pending_note::seed_text_note_closers;
 use probe::{Site, Takes, probe_escapes};
 pub use probe_chain::count_open_above;
@@ -379,6 +380,8 @@ pub(super) struct InlineContext {
     pub(super) text_note_in_list: bool,
     /// C2-W-088: the parse of the leaf block holds a code span the tree does not; its opener is reported.
     pub(super) unheld_code: bool,
+    /// C2-W-022: a line lost the space and the CR at its end, so the group cannot equal its parse.
+    pub(in crate::write) lost_line_end: bool,
 }
 
 /// Which comparison a check makes: an ordinary round, or a round of the C2-W-088 kind rescue.
@@ -399,6 +402,16 @@ pub enum RepairProcedure {
 impl<'t> Check<'t> {
     pub fn changes(&self) -> usize {
         self.escapes.len() + self.forms.len() + self.retracted.len()
+    }
+
+    /// Whether the comparison found no difference.
+    pub(super) fn asks_nothing(&self) -> bool {
+        self.changes() == 0
+            && !self.misaligned
+            && self.losses.is_empty()
+            && self.trials.is_empty()
+            && self.constructs.is_empty()
+            && self.opened_lines.is_empty()
     }
 
     /// A Stage B check whose escapes are `escapes`, each once, as the reported openers of a kind pass.

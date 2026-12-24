@@ -439,7 +439,7 @@ pub(super) fn escape_opener<'t>(
 }
 
 /// The index of the last node of `es` that holds a caret pair, found once per list to keep many notes linear.
-fn last_caret_pair(c: &mut Check<'_>, es: &[N<'_>]) -> Option<usize> {
+fn last_caret_pair<'t>(w: &Writer<'t>, c: &mut Check<'t>, es: &[N<'t>]) -> Option<usize> {
     let key = (
         es.as_ptr() as usize,
         es.len(),
@@ -448,8 +448,8 @@ fn last_caret_pair(c: &mut Check<'_>, es: &[N<'_>]) -> Option<usize> {
     match c.last_caret_pair {
         Some((known, last)) if known == key => last,
         _ => {
-            let every = every_caret_counts(es.iter().copied());
-            let last = es.iter().rposition(|n| holds_caret_pair(*n, every));
+            let every = every_caret_counts(w, es.iter().copied());
+            let last = es.iter().rposition(|n| holds_caret_pair(w, *n, every));
             c.last_caret_pair = Some((key, last));
             last
         }
@@ -478,7 +478,7 @@ pub(super) fn escape_early_note_closer<'t>(
     };
     if b.get(start) != Some(&byte::CARET)
         || bracket != Some(byte::LBRACKET)
-        || last_caret_pair(c, es).is_none_or(|last| last <= i)
+        || last_caret_pair(w, c, es).is_none_or(|last| last <= i)
     {
         return false;
     }
@@ -515,7 +515,7 @@ pub(super) fn later_note_closers<'t>(
     i: usize,
     from: usize,
 ) {
-    let last = last_caret_pair(c, es).unwrap_or(0);
+    let last = last_caret_pair(w, c, es).unwrap_or(0);
     for (k, &t) in es.iter().enumerate().take(last).skip(i) {
         if kind(t) != NodeKind::Text {
             continue;

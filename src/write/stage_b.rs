@@ -15,6 +15,7 @@ use rescues::{RescueSeed, depth_rescue, kind_rescue_now_or_later, quote_rescue};
 use std::collections::{HashMap, HashSet};
 
 pub(super) use late::{LateRescue, late_rescue};
+pub(super) use note_carets::keep_lost_pairs;
 pub(super) use rescues::{DeferredKindRescue, deferred_kind_rescue};
 pub(super) use signs::{joined_head, spell_joined_signs};
 
@@ -291,7 +292,7 @@ impl<'t> StageB<'_, 't, '_> {
         if self.round.equal {
             // A lost wrapper still gets the reported-openers spelling (CC-8382).
             // Preserve the bulk repair if that spelling loses more content.
-            if original.has_lost_nodes() {
+            if original.has_lost_nodes(self.w) {
                 self.try_reported(&verified, choices, original, losses);
             }
             return;
@@ -305,7 +306,7 @@ impl<'t> StageB<'_, 't, '_> {
             .filter(|(node, at)| verified.closers.contains(&(id(*node), *at)))
             .collect();
         if !freed.is_empty() && self.exposes_closers(&freed) {
-            for (node, at) in freed {
+            for &(node, at) in &freed {
                 self.w.add_escape(node, at);
             }
             self.write();
@@ -314,6 +315,7 @@ impl<'t> StageB<'_, 't, '_> {
             }
             verified = self.compare();
             if self.round.equal {
+                self.prune_verified_carets(&freed);
                 return;
             }
         }
@@ -412,6 +414,7 @@ impl<'t> StageB<'_, 't, '_> {
         }
         let fallback = self.compare();
         if self.round.equal {
+            self.prune_verified_carets(&verified.escapes);
             return;
         }
         if self.quote_or_depth_rescue(&fallback, &bulk, bulk_losses) {
@@ -424,6 +427,7 @@ impl<'t> StageB<'_, 't, '_> {
         seed.collect_dash_repairs(self.group);
         seed.heads = signs::head_repairs(self.w, self.group);
         if kind_rescue_now_or_later(self.w, at, &mut self.round, bulk, seed) {
+            self.prune_verified_carets(&fallback.escapes);
             return;
         }
         if self.rescue_now_or_later(original, &fallback.escapes) {

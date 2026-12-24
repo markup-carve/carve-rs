@@ -53,25 +53,27 @@ pub(super) fn nested_pairing_mark(w: &mut super::Writer<'_>, node: V<'_>, mark: 
                 }
                 if marks == Marks::Bare {
                     bare.push(value, mark, |_| false);
+                } else {
+                    bare.behind.push((value, false));
                 }
-                bare.pass(value, shielded);
+                bare.pass(mark, shielded);
             }
             NodeKind::CitationGroup => {
                 let raw = super::edges::raw_text(child).unwrap_or("[");
                 bare.push(raw, mark, |at| crate::pair_marks::escaped(raw, at));
-                bare.pass(raw, shielded);
+                bare.pass(mark, shielded);
             }
             // C2-A-175: the pairs of a ruby are written as its text.
             NodeKind::Ruby => {
                 // The parentheses of the annotation stand between its text and a brace behind the ruby.
-                bare.brace_follows = false;
+                bare.end(mark);
                 pending.extend(ruby_texts(child, shielded));
             }
             NodeKind::InlineExtension => {
                 if let Some(fallback) = super::edges::written_fallback(w, child) {
                     pending.extend(first_shielded(fallback, Marks::Bare, shielded));
                 } else {
-                    bare.brace_follows = false;
+                    bare.end(mark);
                 }
             }
             NodeKind::SmallCaps => {
@@ -79,13 +81,14 @@ pub(super) fn nested_pairing_mark(w: &mut super::Writer<'_>, node: V<'_>, mark: 
             }
             _ if super::edges::empty_wrapper(child) => {}
             other => {
-                bare.brace_follows = false;
+                bare.end(mark);
                 if !grammar::bracket_barrier(other) {
                     pending.extend(first_shielded(children(child), marks.below(), true));
                 }
             }
         }
     }
+    bare.end(mark);
     bare.pairs && !bare.closes_braces
 }
 
@@ -118,30 +121,65 @@ impl Marks {
 
 /// The text below a pair that the writer leaves as it is, visited from its end.
 #[derive(Default)]
-struct BareText {
+struct BareText<'t> {
     pairs: bool,
     /// C2-I-047: a mark before a brace would close the braced form of the outer pair early.
     closes_braces: bool,
-    brace_follows: bool,
+    /// The pieces that are written directly behind the next one, the last piece first; true for a piece left bare.
+    behind: Vec<(&'t str, bool)>,
 }
 
-impl BareText {
-    fn push(&mut self, value: &str, mark: char, escaped: impl Fn(usize) -> bool) {
-        self.closes_braces |= value.match_indices(mark).any(|(at, _)| {
-            let rest = &value[at + mark.len_utf8()..];
-            let before_brace =
-                rest.starts_with(ch::RBRACE) || (rest.is_empty() && self.brace_follows);
-            before_brace && !escaped(at)
-        });
+impl<'t> BareText<'t> {
+    fn push(&mut self, value: &'t str, mark: char, escaped: impl Fn(usize) -> bool) {
         self.pairs = self.pairs || bare_mark_pairs(value, mark, escaped);
+        self.behind.push((value, true));
     }
 
     /// `shielded`: a mark of the parent stands between this text and what is written before it.
-    fn pass(&mut self, value: &str, shielded: bool) {
-        if !value.is_empty() {
-            self.brace_follows = !shielded && value.starts_with(ch::RBRACE);
+    fn pass(&mut self, mark: char, shielded: bool) {
+        if shielded {
+            self.end(mark);
         }
     }
+
+    /// A character that belongs to no piece stands before the pieces read so far.
+    fn end(&mut self, mark: char) {
+        self.closes_braces |= closes_before_brace(&self.behind, mark);
+        self.behind.clear();
+    }
+}
+
+/// Whether a bare mark of `pieces`, the last one first, stands before a `}` in their joined spelling, where a piece can
+/// escape the first character of the next one or open a code span that ends in it.
+fn closes_before_brace(pieces: &[(&str, bool)], mark: char) -> bool {
+    let holds = |ch: char| pieces.iter().any(|(value, _)| value.contains(ch));
+    if !holds(ch::RBRACE) || !holds(mark) {
+        return false;
+    }
+    let joined: String = pieces.iter().rev().map(|(value, _)| *value).collect();
+    let mut ends = Vec::with_capacity(pieces.len());
+    let mut end = 0;
+    for (value, bare) in pieces.iter().rev() {
+        end += value.len();
+        ends.push((end, *bare));
+    }
+    let mut piece = 0;
+    let mut at = 0;
+    while let Some(ch) = joined.get(at..).and_then(|rest| rest.chars().next()) {
+        while ends.get(piece).is_some_and(|(end, _)| *end <= at) {
+            piece += 1;
+        }
+        let bare = ends.get(piece).is_some_and(|(_, bare)| *bare);
+        let behind = at + ch.len_utf8();
+        let rest = joined.get(behind..).unwrap_or_default();
+        at = match ch {
+            '\\' if bare => behind + rest.chars().next().map_or(0, char::len_utf8),
+            ch::TICK if bare => super::edges::code_behind(&joined, at),
+            _ if ch == mark && bare && rest.starts_with(ch::RBRACE) => return true,
+            _ => behind,
+        };
+    }
+    false
 }
 
 /// C2-I-047 to C2-I-049: a lone mark that the writer leaves bare opens or closes a pair here, or stands

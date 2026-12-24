@@ -1,8 +1,11 @@
-//! The readback of an authored-source candidate, with the titles C2-W-040 omits left out of the comparison.
+//! The readback of an authored-source candidate, with the titles C2-W-040 omits and the CR no line end keeps left out of
+//! the comparison.
 
-use super::node::{N, children, id, span};
+use super::check::line_end_text;
+use super::node::{N, children, id, kind, span, text};
 use super::state::Writer;
 use super::{GroupReads, node, reads_as};
+use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use std::collections::HashSet;
 
@@ -20,6 +23,18 @@ pub(super) struct OmittedTitles {
     pub(super) owners: HashSet<usize>,
     ancestors: HashSet<usize>,
     quoted: Vec<std::ops::Range<usize>>,
+    /// C2-W-016: the last text of the group where it ends in a CR, and the offset of that CR.
+    pub(super) lost_cr: Option<(usize, usize)>,
+}
+
+/// The offset of the CR that ends `value`, with only blanks behind it.
+fn last_cr(value: &str) -> Option<usize> {
+    Some(
+        value
+            .trim_end_matches([' ', '\t'])
+            .strip_suffix('\r')?
+            .len(),
+    )
 }
 
 impl OmittedTitles {
@@ -28,8 +43,10 @@ impl OmittedTitles {
             owners,
             ancestors: HashSet::new(),
             quoted: Vec::new(),
+            lost_cr: line_end_text(group.last())
+                .and_then(|last| Some((id(last), last_cr(text(last))?))),
         };
-        if !titles.owners.is_empty() {
+        if !titles.owners.is_empty() || titles.lost_cr.is_some() {
             for node in group {
                 titles.collect(node);
             }
@@ -53,7 +70,8 @@ impl OmittedTitles {
                 affected |= self.collect(child);
             }
         });
-        if affected {
+        if affected || self.loses_cr(n) {
+            affected = true;
             self.ancestors.insert(id(n));
         }
         affected
@@ -77,14 +95,35 @@ impl OmittedTitles {
     }
 
     fn reads_back(&self, w: &Writer<'_>, group: Arr<'_>, doc: V<'_>) -> bool {
-        if self.owners.is_empty() {
+        if self.ancestors.is_empty() {
             return reads_as(w, group, doc);
         }
         self.list_equal(w, group, children(doc))
     }
 
+    /// Whether the CR is the one loss of the group behind `reported`.
+    pub(super) fn only_cr_lost(&self, w: &Writer<'_>, reported: usize) -> bool {
+        matches!(w.sp.losses.get(reported..), Some([loss]) if loss.node.is_some()
+            && loss.node == self.lost_cr.map(|(node, _)| node))
+    }
+
+    fn loses_cr(&self, node: V<'_>) -> bool {
+        self.lost_cr.is_some_and(|(lost, _)| lost == id(node))
+    }
+
+    /// The text that loses its CR, without the blanks before it.
+    fn without_cr<'v>(&self, node: V<'v>) -> &'v str {
+        let end = self.lost_cr.map(|(_, at)| at);
+        let kept = end.and_then(|end| text(node).get(..end));
+        kept.unwrap_or_default().trim_end_matches([' ', '\t'])
+    }
+
     fn list_equal(&self, w: &Writer<'_>, expected: Arr<'_>, actual: Arr<'_>) -> bool {
-        expected.len() == actual.len()
+        // A text of the CR alone leaves no node.
+        let gone = expected
+            .last()
+            .is_some_and(|last| self.loses_cr(last) && self.without_cr(last).is_empty());
+        expected.len() == actual.len() + usize::from(gone)
             && expected
                 .iter()
                 .zip(actual)
@@ -94,6 +133,9 @@ impl OmittedTitles {
     fn equal(&self, w: &Writer<'_>, a: V<'_>, b: V<'_>) -> bool {
         if !self.ancestors.contains(&id(a)) {
             return super::compare::writer_equal(w, a, b);
+        }
+        if self.loses_cr(a) {
+            return kind(b) == NodeKind::Text && self.without_cr(a) == text(b);
         }
         let omitted = self.owners.contains(&id(a));
         let fields = node::result_fields(a);

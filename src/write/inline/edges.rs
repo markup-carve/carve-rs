@@ -89,6 +89,13 @@ fn code_end(text: &str, run: usize) -> Option<usize> {
     None
 }
 
+/// The offset behind the code span that the backticks at `at` open, or behind those backticks where they open none.
+pub(super) fn code_behind(text: &str, at: usize) -> usize {
+    let rest = text.get(at..).unwrap_or_default();
+    let run = rest.len() - rest.trim_start_matches('`').len();
+    at + code_end(rest, run).unwrap_or(run)
+}
+
 /// C2-X-023: flanking may ask about an extension before it is written.
 /// Charge its readback once, and leave loss reporting to the actual write.
 pub(super) fn inline_source(w: &mut Writer<'_>, node: V<'_>) -> Option<String> {

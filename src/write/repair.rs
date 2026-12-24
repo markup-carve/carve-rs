@@ -74,8 +74,10 @@ pub(super) fn group_node_ids(w: &Writer<'_>, group: Arr<'_>) -> std::rc::Rc<Vec<
 }
 
 impl<'t> SavedGroup<'t> {
-    pub(super) fn has_lost_nodes(&self) -> bool {
-        !self.lost.is_empty()
+    /// Whether a node other than a line end is lost.
+    pub(super) fn has_lost_nodes(&self, w: &Writer<'_>) -> bool {
+        let line_ends = &w.sources.line_ends;
+        self.lost.iter().any(|node| !line_ends.contains(node))
     }
 
     pub(super) fn new(w: &Writer<'t>, group: Arr<'_>) -> Self {

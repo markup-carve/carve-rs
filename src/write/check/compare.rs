@@ -515,6 +515,8 @@ pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
         let stage_b = c.procedure == RepairProcedure::StageB && is_leaf_block(e);
         c.inline_context.unheld_code = stage_b && code_spans(a) > code_spans(e);
         let expected = refs(children(e));
+        let consumed =
+            consumed + lose_blank_cr_lines(w, c, e, expected.get(consumed..).unwrap_or_default());
         compare_inlines(
             w,
             c,
@@ -537,6 +539,33 @@ pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
     c.span_marks = marks;
     c.flags = flags;
     true
+}
+
+/// C2-W-016: a line of one CR at the start of the paragraph `e` is written as a blank line, so the CR is the one loss of
+/// that line. Returns the number of children those lines span.
+fn lose_blank_cr_lines<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    e: N<'t>,
+    nodes: &[N<'t>],
+) -> usize {
+    if kind(e) != NodeKind::Paragraph || has(e, "attrs") {
+        return 0;
+    }
+    let mut lines = 0;
+    for line in nodes.chunks_exact(2) {
+        let [cr, end] = line else { break };
+        if kind(*cr) != NodeKind::Text
+            || kind(*end) != NodeKind::SoftBreak
+            || text(*cr).trim_matches([' ', '\t']) != "\r"
+        {
+            break;
+        }
+        w.sources.line_ends.insert(id(*cr));
+        c.inline_context.lost_line_end = true;
+        lines += 1;
+    }
+    2 * lines
 }
 
 /// C2-A-069 and C2-W-124: an inline span cannot cross a stanza line.

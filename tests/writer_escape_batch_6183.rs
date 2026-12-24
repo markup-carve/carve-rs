@@ -251,3 +251,50 @@ fn a_brace_at_the_start_of_a_ruby_base_stands_behind_the_mark_before_it() -> Che
     assert_eq!(paragraph(&strong(json!([strike])))?.0, "*{~x*} z~}*\n");
     Ok(())
 }
+
+#[test]
+fn a_tail_split_over_several_texts_reads_as_one_behind_a_sign() -> Checked {
+    let sign = json!({
+        "type": "smart_punctuation",
+        "kind": "less_than_or_equal",
+        "glyph": "\u{2264}",
+        "source": "<=",
+    });
+    for tail in [vec!["=", "=", "=]"], vec!["=", "=", "=", "=", "]"]] {
+        let mut children = vec![text("x { "), sign.clone()];
+        // The `data` keeps the texts apart in the tree the writer reads.
+        children.extend(
+            tail.iter()
+                .map(|value| json!({"type": "text", "value": value, "data": {}})),
+        );
+        let joined = tail.concat();
+        let expected = format!("x {{ <=\\{joined}\n");
+        assert_eq!(paragraph(&json!(children))?, (expected, Vec::new()));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_bracket_that_nothing_closes_bounds_no_pending_note() -> Checked {
+    // The texts stay apart, and the `]` of the second one closes its own bracket.
+    let apart = |value: &str| json!({"type": "text", "value": value, "data": {}});
+    let link = json!({"type": "link", "href": "u", "children": [text("^")]});
+    assert_eq!(
+        paragraph(&json!([apart("^[a] [x "), apart("^[b]"), link]))?,
+        ("^[a\\] [x ^[b\\][^](u)\n".to_owned(), Vec::new())
+    );
+    assert_eq!(
+        imported(r#"<p>^[a] [x ^[b]<a href="u">^</a></p>"#)?,
+        "^[a\\] [x ^[b\\][^](u)\n"
+    );
+    assert_eq!(
+        imported(r#"<p>^[a] [x] [y ^[b]<a href="u">^</a></p>"#)?,
+        "^[a\\] [x] [y ^[b\\][^](u)\n"
+    );
+    // A `]` in a pair behind the text closes the bracket, so the scan keeps it.
+    assert_eq!(
+        imported(r#"<p>^[a ] [x ^[b]<a href="u">^</a><em>z]</em></p>"#)?,
+        "^[a \\] [x ^[b][^](u)/z]/\n"
+    );
+    Ok(())
+}

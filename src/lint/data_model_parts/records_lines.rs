@@ -94,6 +94,19 @@ impl<'a> Records<'a> {
     }
 }
 
+/// Whether `range` is the leaf of its lines. A joined row is one too, although its lines can stand apart.
+fn lines_are_leaf(range: &Range<'_>) -> bool {
+    line_leaf(range.kind)
+        && (!range.joined || range.kind == "table_row")
+        && (range.kind != "comment" || range.form_block)
+}
+
+/// C2-B-175: a comment line between the lines of a joined row is no line of that row.
+fn comment_line(line: &Line) -> bool {
+    let text = line.text.trim_start_matches([' ', '\t', '>']);
+    text.starts_with("%%")
+}
+
 struct LeafIndex {
     leaves: Vec<Option<u32>>,
     attached: Vec<bool>,
@@ -102,7 +115,8 @@ struct LeafIndex {
 }
 
 impl<'a> Records<'a> {
-    fn leaf_index(&self, count: usize) -> LeafIndex {
+    fn leaf_index(&self, model: &[&Line]) -> LeafIndex {
+        let count = model.len();
         let mut leaves: Vec<Option<u32>> = vec![None; count];
         let mut attached = vec![false; count];
         let mut has_colons = false;
@@ -119,21 +133,15 @@ impl<'a> Records<'a> {
             {
                 *slot = true;
             }
-            // The authored row remains a line leaf even where a later
-            // fragment made its public position discontinuous.
-            if (range.joined && range.kind != "table_row")
-                || !line_leaf(range.kind)
-                || (range.kind == "comment" && !range.form_block)
-            {
+            if !lines_are_leaf(range) {
                 continue;
             }
             let first = range.start_line.saturating_sub(1);
-            let end = if range.joined {
-                first + 1
-            } else {
-                range.end_line
-            };
-            for place in leaves.get_mut(first..end.min(count)).into_iter().flatten() {
+            let own = model.iter().zip(&mut leaves).skip(first);
+            for (line, place) in own.take(range.end_line.min(count).saturating_sub(first)) {
+                if range.joined && comment_line(line) {
+                    continue;
+                }
                 if place
                     .is_none_or(|known| self.ranges[known as usize].path.len() <= range.path.len())
                 {
@@ -275,7 +283,7 @@ impl<'a> Records<'a> {
             leaves,
             attached,
             has_colons,
-        } = self.leaf_index(count);
+        } = self.leaf_index(&model);
         let boundaries = if has_colons {
             self.boundaries(count)
         } else {
