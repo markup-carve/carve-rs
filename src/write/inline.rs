@@ -518,7 +518,7 @@ fn stays_bare<'t>(w: &mut Writer<'t>, pair: N<'t>) -> bool {
     if let Some(group) = w.notes.group.take() {
         w.notes.pairs = super::note_pairs::pairs_behind_note(group);
         let certain =
-            |(pair, _): &(N<'t>, N<'t>)| super::check::forms_in_pending_note(children(*pair));
+            |(pair, _): &(N<'t>, N<'t>)| super::check::forms_in_pending_note(w, children(*pair));
         if w.notes.pairs.iter().all(certain) {
             w.notes
                 .bare
@@ -692,12 +692,15 @@ mod edges;
 pub(super) use edges::{empty_wrapper, invisible_text, placed_form, source_form, text_suffix};
 mod image;
 mod line_comment;
+mod line_end;
 mod place;
 use backslash::TrailingBackslash;
 pub(super) use collapsed::{CollapsedCandidates, CollapsedForms};
 use collapsed::{collapsed_alt, collapsed_content, is_label_space};
 use line_comment::{ends_with_fold, is_line_comment, open_line_comment, placed_break};
 pub(super) use line_comment::{line_comment_text, write_cell_inlines, write_enclosed};
+use line_end::{line_end_space, loses_last_cr};
+pub(super) use line_end::{report_line_ends, with_read_line_ends};
 pub(super) use place::Sources;
 
 /// The end of the code span, braced comment, autolink or cross-reference that opens at `at` of `text` (C2-I-005):
@@ -1074,6 +1077,7 @@ fn own<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> Option<String> {
     Some(match kind(node) {
         NodeKind::SoftBreak => "\n".into(),
         NodeKind::HardBreak => if flags & BARE_BREAKS != 0 {
+            w.notes.bare_breaks.insert(id(node));
             "\n"
         } else {
             "\\\n"
@@ -1487,73 +1491,6 @@ fn code_run(nodes: &[N<'_>], from: usize, end: usize) -> String {
         .get(end.saturating_sub(1))
         .map_or(String::new(), |n| plain_block(*n));
     code_span(&value) + &last
-}
-
-fn unspelled_space(w: &mut Writer<'_>, node: V<'_>) -> String {
-    lose(w, node, None);
-    "\u{a0}".into()
-}
-
-/// C2-W-016, C2-W-022: `nodes[at]` is a no-break space, and only a CR stands between it and the line end, where the CR
-/// has no spelling, so the space ends the line. In a cell the closing pipe follows the CR.
-fn loses_last_cr(nodes: &[N<'_>], at: usize, flags: u32) -> bool {
-    flags & IN_CELL == 0
-        && super::node::is(nodes.get(at).copied(), NodeKind::NonBreakingSpace)
-        && nodes.get(at + 1).is_some_and(|&cr| {
-            kind(cr) == NodeKind::Text && text(cr).trim_matches([' ', '\t']) == "\r"
-        })
-}
-
-/// Before a soft break or at the end of the content, the form of a no-break space that ends the line, or of the CR
-/// behind one.
-fn line_end_space(w: &mut Writer<'_>, nodes: &[N<'_>], at: usize, flags: u32) -> Option<String> {
-    let &node = nodes.get(at)?;
-    let ends_content = |at: usize| {
-        w.sources.last_space.is_some()
-            && nodes
-                .get(at)
-                .is_some_and(|space| w.sources.last_space == Some(id(*space)))
-    };
-    let ends_line = |at: usize| super::node::is(nodes.get(at).copied(), NodeKind::SoftBreak);
-    match kind(node) {
-        NodeKind::NonBreakingSpace
-            if ends_content(at)
-                || ends_line(at + 1)
-                || (ends_line(at + 2) && loses_last_cr(nodes, at, flags)) =>
-        {
-            Some(unspelled_space(w, node))
-        }
-        NodeKind::Text
-            if at > 0
-                && (ends_line(at + 1) || ends_content(at - 1))
-                && loses_last_cr(nodes, at - 1, flags) =>
-        {
-            Some(lost_cr(w, node))
-        }
-        _ => None,
-    }
-}
-
-fn lost_cr(w: &mut Writer<'_>, node: V<'_>) -> String {
-    lose(w, node, Some("value"));
-    String::new()
-}
-
-/// `nodes` as their spelling reads back: without the text of each CR that [`line_end_space`] left out.
-pub(super) fn without_lost_crs<'n, 't>(
-    nodes: &'n [N<'t>],
-    flags: u32,
-) -> std::borrow::Cow<'n, [N<'t>]> {
-    let lost = |at: usize| {
-        at > 0
-            && super::node::is(nodes.get(at + 1).copied(), NodeKind::SoftBreak)
-            && loses_last_cr(nodes, at - 1, flags)
-    };
-    if !(0..nodes.len()).any(lost) {
-        return nodes.into();
-    }
-    let kept = nodes.iter().enumerate().filter(|&(at, _)| !lost(at));
-    kept.map(|(_, &node)| node).collect()
 }
 
 fn write_part_into<'t>(

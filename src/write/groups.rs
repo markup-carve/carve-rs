@@ -1,6 +1,7 @@
 //! Blank-line groups of blocks: written, reread and repaired as one unit
 //! (C2-W-089).
 
+use super::inline::report_line_ends;
 use super::node::{N, children, for_each_slot, has, id};
 use super::repair::SavedGroup;
 use super::source_places::write_group_at_place;
@@ -154,8 +155,38 @@ pub(super) fn write_group_rounds<'t>(
     {
         settle_rescued(w, group, (first, reported), reads);
     }
+    let rows_lose = !refused && w.beside_note.repair == NoteRepair::Rows;
+    if rows_lose {
+        repair_with_candidates(w, (doc, from, group), (first, reported), reads);
+    }
     take_authored_blocks(w, group, (first, reported), reads);
-    if let Some(rescue) = deferred.filter(|_| w.sp.losses.len() > reported)
+    let waiting = WaitingRescues {
+        kind: deferred,
+        late,
+    };
+    take_waiting_rescues(w, waiting, (doc, group), (first, reported), reads);
+    if rows_lose && w.authored.is_some() {
+        // The authored blocks have failed, so the steps leave nothing to them.
+        let authored = w.authored.take();
+        repair_with_candidates(w, (doc, from, group), (first, reported), reads);
+        w.authored = authored;
+    }
+    report_terminal_cr(w, group, reported);
+    report_line_ends(w, group, reported);
+    w.settlement.terminal_cr = None;
+    at
+}
+
+/// The rescues that waited for the authored blocks, for a group those did not settle.
+fn take_waiting_rescues<'t>(
+    w: &mut Writer<'t>,
+    waiting: WaitingRescues<'t>,
+    (doc, group): (N<'t>, Arr<'t>),
+    (first, reported): (bool, usize),
+    reads: GroupReads<'_>,
+) {
+    let WaitingRescues { kind, late } = waiting;
+    if let Some(rescue) = kind.filter(|_| w.sp.losses.len() > reported)
         && stage_b::deferred_kind_rescue(w, (doc, group, first), reads, rescue)
     {
         settle_rescued(w, group, (first, reported), reads);
@@ -168,12 +199,6 @@ pub(super) fn write_group_rounds<'t>(
     if w.sp.losses.len() > reported {
         stage_b::spell_joined_signs(w, (doc, group, first), reported, reads);
     }
-    if !refused {
-        repair_with_candidates(w, (doc, from, group), (first, reported), reads);
-    }
-    report_terminal_cr(w, group, reported);
-    w.settlement.terminal_cr = None;
-    at
 }
 
 /// C2-W-016, C2-W-117: a rescue that reads back but for the lone CR at the end of the group takes the losses of the
@@ -201,7 +226,7 @@ fn repair_with_candidates<'t>(
     (first, reported): (bool, usize),
     reads: GroupReads<'_>,
 ) {
-    if w.beside_note.repair != NoteRepair::Rows || w.sp.losses.len() <= reported {
+    if w.sp.losses.len() <= reported {
         return;
     }
     let settled = SavedGroup::new(w, group);
@@ -211,6 +236,12 @@ fn repair_with_candidates<'t>(
     w.beside_note.repair = NoteRepair::Candidates;
     repair_group(w, doc, from, first, reads);
     w.beside_note.repair = NoteRepair::Unused;
+    let waiting = std::mem::take(&mut w.waiting).kind;
+    if let Some(rescue) = waiting.filter(|_| w.authored.is_none())
+        && stage_b::deferred_kind_rescue(w, (doc, group, first), reads, rescue)
+    {
+        settle_rescued(w, group, (first, reported), reads);
+    }
     w.waiting = WaitingRescues::default();
     if w.sp.losses.len() > reported {
         stage_b::spell_joined_signs(w, (doc, group, first), reported, reads);
@@ -288,6 +319,7 @@ fn settle_rescued<'t>(
 ) {
     w.sp.losses.truncate(reported);
     let lost_cr = report_terminal_cr(w, group, reported);
+    report_line_ends(w, group, reported);
     super::lint_marks::finish(w, group, first, reads, lost_cr);
 }
 

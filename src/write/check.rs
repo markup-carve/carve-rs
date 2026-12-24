@@ -20,6 +20,7 @@ use std::collections::{HashMap, HashSet};
 mod across;
 mod brackets;
 mod broken_lines;
+mod caret_label;
 mod closer_chain;
 mod compare;
 mod escape;
@@ -46,8 +47,9 @@ use across::{
 };
 #[cfg(test)]
 pub use brackets::holds_caret_link;
-use brackets::holds_caret_pair;
 pub use brackets::{drop_dependent_trials, drop_early_trials, extend_chains};
+pub use caret_label::forms_in_pending_note;
+use caret_label::holds_caret_pair;
 pub(in crate::write) use closer_chain::later_closers;
 pub use compare::has_no_spelling;
 pub(super) use compare::with_lost_content;
@@ -69,7 +71,6 @@ use note_scan::escape_text_note;
 pub use opened_line::place_opened_line_escapes;
 use opener_shape::has_opener_shape;
 use pending_note::every_caret_counts;
-pub use pending_note::forms_in_pending_note;
 pub use pending_note::seed_text_note_closers;
 use probe::{Site, Takes, probe_escapes};
 pub use probe_chain::count_open_above;
@@ -242,6 +243,8 @@ pub struct Check<'t> {
     pub own_escapes: HashSet<(usize, usize)>,
     /// C2-W-088: line-start braces the parse holds as text; their escapes give no kind.
     pub text_braces: HashSet<(usize, usize)>,
+    /// C2-W-022: a line lost the space and the CR at its end, so the group cannot equal its parse.
+    pub lost_line_end: bool,
     /// The text whose start the parse read as a task box (`escape_task_box`).
     pub boxed: Option<usize>,
     /// C2-W-125: a closer inside the content under comparison took a backslash because it ended the content early.
@@ -399,6 +402,16 @@ pub enum RepairProcedure {
 impl<'t> Check<'t> {
     pub fn changes(&self) -> usize {
         self.escapes.len() + self.forms.len() + self.retracted.len()
+    }
+
+    /// Whether the comparison found no difference.
+    pub(super) fn asks_nothing(&self) -> bool {
+        self.changes() == 0
+            && !self.misaligned
+            && self.losses.is_empty()
+            && self.trials.is_empty()
+            && self.constructs.is_empty()
+            && self.opened_lines.is_empty()
     }
 
     /// A Stage B check whose escapes are `escapes`, each once, as the reported openers of a kind pass.

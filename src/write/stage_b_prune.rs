@@ -1,4 +1,4 @@
-//! Remove fallback dollar escapes that no longer change its readback tree.
+//! Remove fallback dollar and caret escapes that no longer change its readback tree.
 
 use super::super::check::Chunk;
 use super::super::node::{N, id, kind, text};
@@ -7,9 +7,30 @@ use super::StageB;
 use crate::ast::NodeKind;
 use crate::write::grammar::byte;
 
+/// C2-W-133: each pruned caret takes a parse, so their number does not grow with the group.
+const MAX_CARETS: usize = 4;
+
 impl<'t> StageB<'_, 't, '_> {
     pub(super) fn prune_dollar_escapes(&mut self) {
         let candidates = self.dollar_escapes();
+        self.prune(candidates);
+    }
+
+    /// The verify parse can report a caret that only read on because an opener behind it stood bare. Its backslash goes
+    /// again where the group, with both escaped, reads the same without it (C2-W-088). Only a text `^[` reads on that
+    /// far.
+    pub(super) fn prune_verified_carets(&mut self, reported: &[(N<'t>, usize)]) {
+        if !reported.iter().any(|(node, _)| text(node).contains("^[")) {
+            return;
+        }
+        let carets = reported.iter().copied().filter(|&(node, at)| {
+            text(node).get(at..) == Some("^") && self.w.escapes_of(node).contains(&at)
+        });
+        let candidates = carets.take(MAX_CARETS).collect();
+        self.prune(candidates);
+    }
+
+    fn prune(&mut self, candidates: Vec<(N<'t>, usize)>) {
         if candidates.is_empty() {
             return;
         }

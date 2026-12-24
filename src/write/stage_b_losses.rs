@@ -44,9 +44,21 @@ pub(super) fn report_losses<'t>(
     }
     report_line_endings(w, group);
     super::backticks::report_backtick_losses(w, group, last);
-    if w.sp.losses.len() == before {
+    if only_line_ends_lost(w, group, before) {
         report_unread(w, group, last);
     }
+}
+
+/// Whether every loss behind `before` is a line end, which no spelling keeps and which says nothing about the round.
+fn only_line_ends_lost(w: &Writer<'_>, group: Arr<'_>, before: usize) -> bool {
+    let last = super::super::check::last_text(group.last())
+        .filter(|last| super::super::node::text(last).ends_with('\r'))
+        .map(|last| id(last));
+    let losses = w.sp.losses.get(before..).unwrap_or_default();
+    losses.iter().all(|loss| {
+        loss.node
+            .is_some_and(|node| Some(node) == last || w.sources.line_ends.contains(&node))
+    })
 }
 
 /// C2-W-016: comparison can stop at the first missing line. A CR

@@ -25,6 +25,8 @@ pub struct Sources {
     pub in_line_block: bool,
     /// C2-W-022: the no-break space that ends the content being written, which is written as U+00A0.
     pub(super) last_space: Option<usize>,
+    /// C2-W-016, C2-W-022: the no-break spaces and the CRs that ended a line, where neither has a spelling.
+    pub(in crate::write) line_ends: AddrSet<usize>,
     /// Where the next inline list starts.
     pub(super) list_start: Place,
     /// Where the last inline list ended.

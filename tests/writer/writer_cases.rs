@@ -13,28 +13,10 @@ use holds::{Gate, Holds};
 use serde_json::Value;
 
 /// `(entry id, reason)` of the `write` and `format` clause cases.
-const HELD: Holds = &[
-    (
-        "CC-8651",
-        "carve#8554: a caret label beside a line-end loss takes other escapes",
-    ),
-    (
-        "CC-8653",
-        "carve#8554: a caret label beside a line-end loss takes other escapes",
-    ),
-    (
-        "CC-8666",
-        "carve#8554: a caret label beside a line-end loss takes other escapes",
-    ),
-    (
-        "CC-8667",
-        "carve#8554: a caret label beside a line-end loss takes other escapes",
-    ),
-    (
-        "CC-8675",
-        "carve#8542: the dash behind a hyphen run loses its backslash",
-    ),
-];
+const HELD: Holds = &[(
+    "CC-8675",
+    "carve#8542: the dash behind a hyphen run loses its backslash",
+)];
 
 /// `(example id, reason)` of the `write` examples.
 const EXAMPLES_HELD: Holds = &[];

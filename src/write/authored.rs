@@ -97,6 +97,9 @@ pub(super) fn take_authored_blocks<'t>(
             .filter_map(|loss| loss.node)
             .collect();
     let titles = OmittedTitles::new(group, omitted);
+    if titles.only_cr_lost(w, reported) {
+        return;
+    }
     let lost: HashSet<usize> =
         w.sp.losses
             .get(reported..)
@@ -133,6 +136,7 @@ pub(super) fn take_authored_blocks<'t>(
                 .collect();
         w.sp.losses.truncate(reported);
         w.sp.losses.extend(retained);
+        w.settlement.terminal_cr = titles.lost_cr;
     } else {
         w.sp.losses.truncate(losses);
         w.lines = lines;
@@ -213,31 +217,36 @@ const MAX_LAZY_TRIALS: usize = 8;
 fn lazy_lines(w: &Writer<'_>, leaf: N<'_>) -> Option<Vec<(usize, String)>> {
     let content = w.authored_leaves.contents.get(&id(leaf))?;
     let kids = children(leaf);
-    // The indentation inside a braced comment is its content, not a prefix of the paragraph.
-    if kind(leaf) != NodeKind::Paragraph || !braced_comment_continuation_lines(kids).is_empty() {
+    if kind(leaf) != NodeKind::Paragraph {
         return None;
     }
+    // The indentation inside a braced comment is its content, not a prefix of the paragraph. Where such a line is lazy
+    // itself, no state keeps the paragraph as authored.
+    let continuation = braced_comment_continuation_lines(kids);
+    let first_line = node::pos_field(kids.first()?, "startLine")?;
     let start = *w.authored_leaves.starts.get(&id(leaf))?;
     let source = w.authored.as_deref()?;
     let raw = source.get(span(kids.first()?)?.0..span(kids.last()?)?.1)?;
-    let lines: Vec<_> = raw
-        .lines()
-        .zip(content.lines())
-        .enumerate()
-        .skip(1)
-        .filter_map(|(at, (raw, line))| {
-            // The blanks behind a line comment without text stay in `line`.
-            let raw = without_trailing_blanks(raw);
-            let line = without_trailing_blanks(line);
-            let written = without_trailing_blanks(w.lines.get(start + at)?);
-            (!line.is_empty()
-                && raw.len() < written.len()
-                && raw.ends_with(&line)
-                && written.ends_with(&line))
-            .then_some((start + at, raw))
-        })
-        .collect();
+    let mut lines = Vec::new();
+    for (at, (raw, line)) in raw.lines().zip(content.lines()).enumerate().skip(1) {
+        let written = w.lines.get(start + at);
+        let Some(lazy) = written.and_then(|written| indented_less(raw, line, written)) else {
+            continue;
+        };
+        if continuation.contains(&(first_line + i64::try_from(at).ok()?)) {
+            return None;
+        }
+        lines.push((start + at, lazy));
+    }
     (!lines.is_empty()).then_some(lines)
+}
+
+/// The `raw` line of the source where it holds the same content `line` as the `written` one, behind fewer blanks.
+fn indented_less(raw: &str, line: &str, written: &str) -> Option<String> {
+    // The blanks behind a line comment without text stay in `line`.
+    let [raw, line, written] = [raw, line, written].map(without_trailing_blanks);
+    let same = raw.ends_with(&line) && written.ends_with(&line);
+    (!line.is_empty() && raw.len() < written.len() && same).then_some(raw)
 }
 
 /// C2-W-088 (carve-js `authoredGroupReadsBack`): where no state of authored leaf content reads back, as where a
@@ -288,7 +297,7 @@ fn authored_group_reads_back<'t>(
 }
 
 /// The source of `group` from its first byte to its last, with CRLF read as LF; `None` where a CR would end a line
-/// (C2-W-016).
+/// before the last one (C2-W-016).
 fn authored_group_source(w: &Writer<'_>, group: Arr<'_>, titles: &OmittedTitles) -> Option<String> {
     let start = span(group.first()?)?.0;
     let end = span(group.last()?)?.1;
@@ -296,7 +305,7 @@ fn authored_group_source(w: &Writer<'_>, group: Arr<'_>, titles: &OmittedTitles)
         return None;
     }
     let authored = titles.source(w.authored.as_deref()?, start, end)?;
-    (!ends_line_in_lone_cr(&authored)).then_some(authored)
+    (!loses_inner_cr(&authored)).then_some(authored)
 }
 
 /// One line of an authored group beside the line the writer wrote at its place, if the counts agree.
@@ -424,7 +433,7 @@ pub(super) fn authored_content(w: &Writer<'_>, leaf: N<'_>) -> Option<String> {
         append_authored_break(b, to, &mut at, &mut prefixes, &mut text, &decode)?;
     }
     text.push_str(&prefixes.strip(&decode(at, to)?));
-    if ends_line_in_lone_cr(&text) {
+    if loses_inner_cr(&text) {
         return None;
     }
     let host = AuthoredHost {
@@ -610,6 +619,16 @@ pub(super) fn break_parts(
         start,
         end,
     ))
+}
+
+/// Whether a lone CR ends a line of `text` before the last one. That of the last line is the one loss of its block.
+fn loses_inner_cr(text: &str) -> bool {
+    let blanks = [' ', '\t'];
+    let last = text.trim_end_matches(blanks);
+    ends_line_in_lone_cr(
+        last.strip_suffix('\r')
+            .map_or(last, |kept| kept.trim_end_matches(blanks)),
+    )
 }
 
 /// C2-W-016: a lone CR at the end of a written line has no spelling.

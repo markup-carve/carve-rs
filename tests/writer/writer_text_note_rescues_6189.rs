@@ -30,11 +30,16 @@ fn brackets_behind_a_text_note_take_no_needless_backslash() {
     for source in [
         "^[^[\\][x][^][]\n",
         "^[\\[[^[]][]-[]\n",
-        "^[\\][\\^b]()[\\^\\\n][x]\n",
         "^[ [x]^[x].c}[x] \\]} [^a[(@x)]][].\n",
     ] {
         check(source, source);
     }
+}
+
+/// carve#8554, third shape: a caret and a hard break are a footnote key, which holds a pending note open.
+#[test]
+fn a_caret_label_with_a_hard_break_escapes_the_note_before_it() {
+    check("^[\\][\\^b]()[\\^\\\n][x]\n", "^\\[][\\^b]()[\\^\\\n][x]\n");
 }
 
 #[test]
@@ -147,7 +152,7 @@ fn a_link_case_eight_loses_behind_a_text_note_is_kept() {
     let written = Carve::new()
         .write_with_diagnostics(&tree, &WriteOptions::default())
         .expect("a write");
-    assert_eq!(written.source, "^[[^[^[]][]^\\[\\][\\^a](u)^\\[a\\]\n");
+    assert_eq!(written.source, "^[[^[^[]][]^[\\][\\^a](u)^\\[a\\]\n");
     assert!(written.diagnostics.is_empty(), "{:?}", written.diagnostics);
 }
 

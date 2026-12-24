@@ -1,13 +1,16 @@
 //! C2-W-088, C2-I-089: the leading caret of link and span text behind a text `^[` stays bare where the pair forms bare.
 
 use super::super::check::forms_in_pending_note;
-use super::super::node::{N, children, descendants, id, text};
+use super::super::node::{N, children, descendants, for_each_slot, id, text};
 use super::super::{SavedGroup, group_node_ids};
-use super::{StageB, fits_budget};
+use super::{StageB, Writer, fits_budget};
 use crate::ast::NodeKind;
 use crate::write::grammar::{self, byte};
 use crate::write::node::kind;
 use std::collections::HashSet;
+
+/// C2-W-133: each turn writes and reads the whole group, so their number does not grow with the group.
+const BARE_TURNS: usize = 4;
 
 impl<'t> StageB<'_, 't, '_> {
     /// The first write of the group, with the carets bare where all form behind a text note for certain. Says whether
@@ -56,21 +59,70 @@ impl<'t> StageB<'_, 't, '_> {
             return;
         }
         // The bare candidate of C2-W-088 takes no escape at all.
-        if (self.holds_other_escapes(&pairs) && self.write_bare(&pairs, Kept::None))
-            || self.holds_closer()
-            || (self.holds_opener() && self.write_bare(&pairs, Kept::NoOpeners))
-            || self.write_bare(&pairs, Kept::Others)
+        if self.holds_other_escapes(&pairs) && self.write_bare(&pairs, &Kept::None) {
+            return;
+        }
+        let certain = self.certain_pairs(&pairs);
+        if self.holds_closer(&pairs) {
+            self.write_bare_openers(&pairs, &certain);
+            return;
+        }
+        if (holds_opener(self.w, &self.texts())
+            && self.write_bare(&pairs, &Kept::NoOpeners(self.texts())))
+            || self.write_bare(&pairs, &Kept::Others)
         {
             return;
         }
-        // The label of the others may read as a footnote key.
-        let certain: Vec<_> = pairs
+        if !certain.is_empty() && certain.len() < pairs.len() {
+            self.write_bare(&certain, &Kept::Others);
+        }
+        self.write_bare_in_turn(&pairs);
+    }
+
+    /// The pairs whose label reads as no footnote key.
+    fn certain_pairs(&self, pairs: &[(N<'t>, N<'t>)]) -> Vec<(N<'t>, N<'t>)> {
+        let forms = |pair| forms_in_pending_note(self.w, children(pair));
+        pairs
             .iter()
             .copied()
-            .filter(|&(pair, _)| forms_in_pending_note(children(pair)))
+            .filter(|&(pair, _)| forms(pair))
+            .collect()
+    }
+
+    /// C2-W-125 case eight: with its early closers escaped, a text `^[` before a caret pair needs no backslash of its
+    /// own. The carets that are `certain` lose theirs with it where the group reads back so.
+    fn write_bare_openers(&mut self, pairs: &[(N<'t>, N<'t>)], certain: &[(N<'t>, N<'t>)]) {
+        let carets = pairs.iter().map(|(pair, _)| id(*pair)).collect();
+        let mut before = Vec::new();
+        for node in self.group {
+            texts_beside(node, &carets, Beside::Before, &mut before);
+        }
+        let escaped = |(_, first): &(N<'t>, N<'t>)| self.w.escapes_of(*first).contains(&0);
+        if !pairs.iter().any(escaped) || !holds_opener(self.w, &before) {
+            return;
+        }
+        let kept = Kept::NoOpeners(before);
+        for bare in [certain, &[]] {
+            if fits_budget(self.w, self.first) && self.write_bare(bare, &kept) {
+                return;
+            }
+        }
+    }
+
+    /// C2-W-088: a pair that needs its backslash does not keep that of the others, so the first remaining pairs lose
+    /// theirs one by one where the group still reads back.
+    fn write_bare_in_turn(&mut self, pairs: &[(N<'t>, N<'t>)]) {
+        let escaped: Vec<_> = pairs
+            .iter()
+            .copied()
+            .filter(|(pair, _)| !self.w.notes.bare.contains(&id(*pair)))
+            .take(BARE_TURNS)
             .collect();
-        if !certain.is_empty() && certain.len() < pairs.len() {
-            self.write_bare(&certain, Kept::Others);
+        for pair in escaped {
+            if !fits_budget(self.w, self.first) {
+                return;
+            }
+            self.write_bare(&[pair], &Kept::Others);
         }
     }
 
@@ -83,26 +135,20 @@ impl<'t> StageB<'_, 't, '_> {
         })
     }
 
-    /// Whether a closer is escaped: beside those of a note, C2-W-125 case eight has decided which carets stay bare.
-    fn holds_closer(&self) -> bool {
-        self.escaped_texts().iter().any(|(text, escapes)| {
+    /// Whether a closer of the note is escaped: beside those, C2-W-125 case eight has decided which carets stay bare.
+    fn holds_closer(&self, pairs: &[(N<'t>, N<'t>)]) -> bool {
+        let carets = pairs.iter().map(|(pair, _)| id(*pair)).collect();
+        let mut beside = Vec::new();
+        for node in self.group {
+            texts_beside(node, &carets, Beside::Both, &mut beside);
+        }
+        beside.into_iter().any(|node| {
+            let value = text(node).as_bytes();
+            let escapes = self.w.escapes_of(node);
             escapes
                 .iter()
-                .any(|&at| text.as_bytes().get(at) == Some(&byte::RBRACKET))
+                .any(|&at| value.get(at) == Some(&byte::RBRACKET))
         })
-    }
-
-    fn holds_opener(&self) -> bool {
-        self.escaped_texts()
-            .iter()
-            .any(|(text, escapes)| escapes.iter().any(|&at| opens_note(text, at)))
-    }
-
-    fn escaped_texts(&self) -> Vec<(&'t str, &[usize])> {
-        let texts = self.texts().into_iter();
-        texts
-            .filter_map(|node| Some((text(node), self.w.sp.escapes.get(&id(node))?.as_slice())))
-            .collect()
     }
 
     fn texts(&self) -> Vec<N<'t>> {
@@ -115,7 +161,7 @@ impl<'t> StageB<'_, 't, '_> {
     }
 
     /// Writes the group with the carets of `pairs` bare and the escapes `kept`, where that reads back without a loss.
-    fn write_bare(&mut self, pairs: &[(N<'t>, N<'t>)], kept: Kept) -> bool {
+    fn write_bare(&mut self, pairs: &[(N<'t>, N<'t>)], kept: &Kept<'t>) -> bool {
         let saved = SavedGroup::new(self.w, self.group);
         let losses = self.w.sp.losses.len();
         match kept {
@@ -124,11 +170,11 @@ impl<'t> StageB<'_, 't, '_> {
                     self.w.sp.escapes.remove(node);
                 }
             }
-            Kept::Others | Kept::NoOpeners => {
-                if matches!(kept, Kept::NoOpeners) {
-                    for node in self.texts() {
-                        if let Some(escapes) = self.w.sp.escapes.get_mut(&id(node)) {
-                            escapes.retain(|&at| !opens_note(text(node), at));
+            Kept::Others | Kept::NoOpeners(_) => {
+                if let Kept::NoOpeners(texts) = kept {
+                    for node in texts {
+                        if let Some(escapes) = self.w.sp.escapes.get_mut(&id(*node)) {
+                            escapes.retain(|&at| !opens_note(text(*node), at));
                         }
                     }
                 }
@@ -158,6 +204,54 @@ impl<'t> StageB<'_, 't, '_> {
     }
 }
 
+/// Which texts of an inline list count for the pair in it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Beside {
+    Both,
+    Before,
+}
+
+/// Adds the texts beside each pair of `carets`, or beside a node that holds one, to `texts`: a note stays pending
+/// through the nodes it stands before. Says whether `node` is or holds such a pair.
+fn texts_beside<'t>(
+    node: N<'t>,
+    carets: &HashSet<usize>,
+    side: Beside,
+    texts: &mut Vec<N<'t>>,
+) -> bool {
+    if carets.contains(&id(node)) {
+        return true;
+    }
+    let mut found = false;
+    for_each_slot(node, false, &mut |slot, _, _| {
+        let mut last = None;
+        for (at, child) in slot.iter().enumerate() {
+            if texts_beside(child, carets, side, texts) {
+                last = Some(at);
+            }
+        }
+        if let Some(last) = last {
+            let end = if side == Beside::Both {
+                slot.len()
+            } else {
+                last
+            };
+            let beside = slot.iter().take(end);
+            texts.extend(beside.filter(|child| kind(*child) == NodeKind::Text));
+            found = true;
+        }
+    });
+    found
+}
+
+/// Whether a `^[` of `texts` is written as `^\[`.
+fn holds_opener(w: &Writer<'_>, texts: &[N<'_>]) -> bool {
+    texts.iter().any(|&node| {
+        let escapes = w.escapes_of(node);
+        escapes.iter().any(|&at| opens_note(text(node), at))
+    })
+}
+
 /// Whether an escape at `at` makes a `^\[`.
 fn opens_note(text: &str, at: usize) -> bool {
     let before = at.checked_sub(1).and_then(|start| text.get(start..));
@@ -165,10 +259,9 @@ fn opens_note(text: &str, at: usize) -> bool {
 }
 
 /// Which escapes of the group stand beside the bare carets.
-#[derive(Clone, Copy)]
-enum Kept {
+enum Kept<'t> {
     None,
-    /// The others without those of the note openers, which only an escaped caret may need.
-    NoOpeners,
+    /// The others without those of the note openers in these texts, which only an escaped caret may need.
+    NoOpeners(Vec<N<'t>>),
     Others,
 }

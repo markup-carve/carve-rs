@@ -1,6 +1,6 @@
 //! Comment closer repairs and the resync of a comparison after a mismatch.
 
-use super::super::inline::without_lost_crs;
+use super::super::inline::with_read_line_ends;
 use super::super::node::{
     N, children, id, is_break, newlines, s, same_type, source_newlines, span, text,
 };
@@ -347,11 +347,8 @@ pub(super) fn compare_inlines<'t>(
     as_: Arr<'_>,
     owner: N<'t>,
 ) {
-    let kept = if w.sp.lost.is_empty() {
-        written.into()
-    } else {
-        without_lost_crs(written, c.flags)
-    };
+    let kept = with_read_line_ends(w, written);
+    c.lost_line_end |= matches!(kept, std::borrow::Cow::Owned(_));
     let written = kept.as_ref();
     let outer_parsed = c.inline_context.parsed;
     let outer_text_note_in_list = c.inline_context.text_note_in_list;

@@ -1,10 +1,8 @@
 //! C2-W-125 case eight: the text notes that stay pending before a caret pair, and the closers that would end them.
 
-use super::super::node::{
-    N, attrs, children, for_each_slot, id, is_break, s, text, written_inlines,
-};
+use super::super::node::{N, children, for_each_slot, id, is_break, text, written_inlines};
 use super::super::state::{NoteRepair, Writer};
-use super::brackets::holds_caret_pair;
+use super::caret_label::{forms_in_pending_note, holds_caret_pair};
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use crate::write::grammar::{self, byte, ch};
@@ -12,64 +10,23 @@ use crate::write::inline::escape_lone_link_brackets;
 use crate::write::node::kind;
 use std::collections::HashSet;
 
-/// C2-I-087, C2-I-089: whether a pending note can let the pair of `kids`, whose text starts with a caret, form. It
-/// cannot where the label behind `[^` is a footnote key: it has content and no `]` before the closer of the pair.
-pub fn forms_in_pending_note(kids: Arr<'_>) -> bool {
-    is_blank(kids) || !spells_key(kids.iter(), &mut 0)
-}
-
-/// Whether the label is a caret alone, with blanks and breaks behind it.
-fn is_blank(kids: Arr<'_>) -> bool {
-    let blank = |text: &str| text.trim_matches([' ', '\t', '\n']).is_empty();
-    kids.iter().enumerate().all(|(at, node)| match kind(node) {
-        NodeKind::SoftBreak | NodeKind::HardBreak => true,
-        NodeKind::Text if at == 0 => text(node).strip_prefix(ch::CARET).is_some_and(blank),
-        NodeKind::Text => blank(text(node)),
-        _ => false,
-    })
-}
-
-/// Whether the written content is certain to hold neither a bare `]` nor a line comment, which leaves the label open
-/// (C2-I-077). A text `]` without its `[` takes a backslash, except in a literal attribute block.
-fn spells_key<'t>(nodes: impl IntoIterator<Item = N<'t>>, depth: &mut usize) -> bool {
-    nodes.into_iter().all(|node| {
-        let value = text(node);
-        match kind(node) {
-            _ if value.contains(grammar::LINE_COMMENT) || !attribute_free(node) => false,
-            NodeKind::Text => {
-                !(value.contains(ch::LBRACE) || value.contains(ch::RBRACE))
-                    && value.bytes().all(|b| {
-                        *depth += usize::from(b == byte::LBRACKET);
-                        b != byte::RBRACKET || *depth == 0
-                    })
-            }
-            NodeKind::Code => !value.contains(ch::RBRACKET),
-            NodeKind::SoftBreak
-            | NodeKind::HardBreak
-            | NodeKind::NonBreakingSpace
-            | NodeKind::SmartPunctuation => true,
-            mark => grammar::delimiter(mark).is_some() && spells_key(children(node), depth),
-        }
-    })
-}
-
 /// Whether every caret link among `siblings` counts, and each `]` of the outermost note is a closer. So it is beside a
 /// brace, where a literal attribute block can hold brackets that close nothing (C2-I-033), and where a footnote key
-/// label stands beside a pair that forms, and where the label of a pair may still spell a key.
-pub(super) fn every_caret_counts<'t>(siblings: impl Iterator<Item = N<'t>>) -> bool {
+/// label stands beside a pair that forms.
+pub(super) fn every_caret_counts<'t>(
+    w: &Writer<'t>,
+    siblings: impl Iterator<Item = N<'t>>,
+) -> bool {
     let (mut key, mut forms) = (false, false);
     for k in siblings {
         if kind(k) == NodeKind::Text && may_quote_brackets(text(k)) {
             return true;
         }
         if kind(k) == NodeKind::Link {
-            if holds_caret_pair(k, false) {
-                if children(k).iter().any(spelling_varies) {
-                    return true;
-                }
+            if holds_caret_pair(w, k, false) {
                 forms = true;
             } else {
-                key |= holds_caret_pair(k, true);
+                key |= holds_caret_pair(w, k, true);
             }
         }
     }
@@ -82,16 +39,6 @@ fn may_quote_brackets(value: &str) -> bool {
     value.contains(ch::LBRACE) && value.contains(['"', '\'', '='])
 }
 
-/// A hard break is a backslash or a space by its place, and `%%` a comment only behind a blank.
-fn spelling_varies(node: N<'_>) -> bool {
-    kind(node) == NodeKind::HardBreak
-        || kind(node) == NodeKind::Text && text(node).contains(grammar::LINE_COMMENT)
-}
-
-fn attribute_free(node: N<'_>) -> bool {
-    attrs(node).is_none() && s(node, "lang").is_none() && s(node, "dir").is_none()
-}
-
 pub fn seed_text_note_closers<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> usize {
     let mut found = Vec::new();
     let mut links = Vec::new();
@@ -100,7 +47,7 @@ pub fn seed_text_note_closers<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> usize {
     while let Some(node) = pending.pop() {
         for_each_slot(node, false, &mut |kids, _, _| {
             scan_text_note_closers(w, kids, &mut found, &mut links);
-            footnote_key_links(kids, &mut keys);
+            footnote_key_links(w, kids, &mut keys);
             pending.extend(kids.iter());
         });
     }
@@ -117,8 +64,8 @@ pub fn seed_text_note_closers<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> usize {
 }
 
 /// The links behind a text note whose label a pending note reads as a footnote key.
-fn footnote_key_links<'t>(kids: Arr<'t>, keys: &mut Vec<N<'t>>) {
-    if every_caret_counts(kids.iter()) {
+fn footnote_key_links<'t>(w: &Writer<'t>, kids: Arr<'t>, keys: &mut Vec<N<'t>>) {
+    if every_caret_counts(w, kids.iter()) {
         return;
     }
     let mut noted = false;
@@ -129,7 +76,7 @@ fn footnote_key_links<'t>(kids: Arr<'t>, keys: &mut Vec<N<'t>>) {
             && children(k)
                 .first()
                 .is_some_and(|n| kind(n) == NodeKind::Text && text(n).starts_with(ch::CARET))
-            && !forms_in_pending_note(children(k))
+            && !forms_in_pending_note(w, children(k))
         {
             keys.push(k);
         }
@@ -137,13 +84,13 @@ fn footnote_key_links<'t>(kids: Arr<'t>, keys: &mut Vec<N<'t>>) {
 }
 
 fn scan_text_note_closers<'t>(
-    w: &Writer<'_>,
+    w: &Writer<'t>,
     kids: Arr<'t>,
     found: &mut Vec<(N<'t>, usize)>,
     links: &mut Vec<N<'t>>,
 ) {
-    let every = every_caret_counts(kids.iter());
-    let pair = |k| kind(k) == NodeKind::Link && holds_caret_pair(k, every);
+    let every = every_caret_counts(w, kids.iter());
+    let pair = |k| kind(k) == NodeKind::Link && holds_caret_pair(w, k, every);
     if !kids.iter().any(pair) {
         return;
     }
@@ -163,7 +110,7 @@ fn scan_text_note_closers<'t>(
             // Beside such a pair a link that spells a footnote key counts too, but its caret takes a backslash.
             if !grammar::content_label(k)
                 && bare_authored_caret(w, k)
-                && (w.beside_note.repair == NoteRepair::Candidates || holds_caret_pair(k, false))
+                && (w.beside_note.repair == NoteRepair::Candidates || holds_caret_pair(w, k, false))
             {
                 links.push(k);
             }
