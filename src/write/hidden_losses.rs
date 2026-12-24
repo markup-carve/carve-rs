@@ -111,6 +111,29 @@ impl<'t> Scan<'t> {
         kind(node) == NodeKind::InlineExtension && has(node, "source") && !self.is_lost(node)
     }
 
+    /// The child of `node` that holds a line comment open up to the closer of the node.
+    fn open_comment(&self, node: V<'t>) -> Option<usize> {
+        let kids = children(node);
+        for (at, child) in (0..kids.len()).rev().zip(kids.iter().rev()) {
+            let opens = match kind(child) {
+                NodeKind::Comment => s(child, "form") == Some("line") && !self.is_lost(child),
+                NodeKind::CitationGroup => {
+                    let last_line = s(child, "raw").and_then(|raw| raw.rsplit('\n').next());
+                    last_line
+                        .is_some_and(|raw| !crate::inline::line_comment_openers(raw).is_empty())
+                }
+                _ => self.open_comment(child).is_some(),
+            };
+            if opens {
+                return Some(at);
+            }
+            if ends_line(child) {
+                return None;
+            }
+        }
+        None
+    }
+
     /// C2-W-124: below a node that does not read back only the node is reported, unless it is written as its content or
     /// a comment takes it in.
     fn push_content(&self, node: V<'t>, line: Line, pending: &mut Vec<Step<'t>>) {
@@ -122,7 +145,7 @@ impl<'t> Scan<'t> {
         }
         if self.is_lost(node) && stands_for_content {
             // C2-I-024: the comment at its end takes the closer, so the content from there on is not what is written.
-            if let Some(from) = open_comment(node) {
+            if let Some(from) = self.open_comment(node) {
                 let behind = children(node).iter().skip(from);
                 pending.extend(behind.map(|child| Step::Enter(child, line)));
                 pending.push(Step::Close(node));
@@ -293,28 +316,6 @@ impl<'t> Scan<'t> {
             self.comment = Some(Comment::Other);
         }
     }
-}
-
-/// The child of `node` that holds a line comment open up to the closer of the node.
-fn open_comment(node: V<'_>) -> Option<usize> {
-    let kids = children(node);
-    for (at, child) in (0..kids.len()).rev().zip(kids.iter().rev()) {
-        let opens = match kind(child) {
-            NodeKind::Comment => s(child, "form") == Some("line"),
-            NodeKind::CitationGroup => {
-                let last_line = s(child, "raw").and_then(|raw| raw.rsplit('\n').next());
-                last_line.is_some_and(|raw| !crate::inline::line_comment_openers(raw).is_empty())
-            }
-            _ => open_comment(child).is_some(),
-        };
-        if opens {
-            return Some(at);
-        }
-        if ends_line(child) {
-            return None;
-        }
-    }
-    None
 }
 
 /// Whether the source of the inline `node` holds a line end.

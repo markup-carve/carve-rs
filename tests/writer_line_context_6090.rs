@@ -260,16 +260,13 @@ fn a_folded_break_inside_a_wrapper_precedes_the_comment() -> Result<(), Error> {
         ]}]}]}]}"#;
     check(
         wire,
-        "|  a b  %% hi | `c` |\n",
-        &[
-            "/children/0/children/0/children/0/children/0/children/0/children/0/value",
-            "/children/0/children/0/children/0/children/0/children/0/children/1/value",
-        ],
+        "|  a b %% hi | `c` |\n",
+        &["/children/0/children/0/children/0/children/0/children/0/children/0/value"],
     )
 }
 
 #[test]
-fn an_exposed_break_consumes_padding_but_a_direct_break_normalizes_it() -> Result<(), Error> {
+fn padding_before_an_exposed_or_a_direct_break_is_dropped() -> Result<(), Error> {
     let wire = r#"{"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","children":[
             {"type":"text","value":" a"},{"type":"text","value":" b "},TAIL
@@ -279,11 +276,8 @@ fn an_exposed_break_consumes_padding_but_a_direct_break_normalizes_it() -> Resul
     let wrapped = format!(r#"{{"type":"small_caps","children":[{tail}]}}"#);
     check(
         &wire.replace("TAIL", &wrapped),
-        " a b \nz\n",
-        &[
-            "/children/0/children/0/value",
-            "/children/0/children/1/value",
-        ],
+        " a b\nz\n",
+        &["/children/0/children/0/value"],
     )?;
     check(
         &wire.replace("TAIL", tail),
@@ -312,13 +306,25 @@ fn check_exposed_end(tail: &str, source: &str, below: &[&str]) -> Result<(), Err
     )
 }
 
+/// carve#8641: an empty wrapper writes nothing, so the blank before it ends the line.
 #[test]
-fn an_empty_wrapper_interrupts_the_direct_soft_break_trim() -> Result<(), Error> {
-    check_exposed_end(
-        r#"{"type":"small_caps","children":[]},{"type":"soft_break"},{"type":"text","value":"z"}"#,
-        " a b \nz\n",
-        &[],
-    )
+fn an_empty_wrapper_leaves_the_soft_break_trim_alone() -> Result<(), Error> {
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"text","value":" a"},{"type":"text","value":" b "},TAIL
+        ]}
+    ]}"#;
+    for blank in ["", r#"{"type":"text","value":" "},"#] {
+        let tail = format!(
+            r#"{{"type":"small_caps","children":[]}},{blank}{{"type":"soft_break"}},{{"type":"text","value":"z"}}"#
+        );
+        check(
+            &wire.replace("TAIL", &tail),
+            " a b\nz\n",
+            &["/children/0/children/0/value"],
+        )?;
+    }
+    Ok(())
 }
 
 #[test]
@@ -345,15 +351,6 @@ fn a_folded_soft_break_already_trimmed_the_direct_text() -> Result<(), Error> {
         wire,
         "|  a b %% hi | `c` |\n",
         &["/children/0/children/0/children/0/children/0/children/0/children/0/value"],
-    )
-}
-
-#[test]
-fn the_soft_break_trim_stops_at_the_empty_wrapper() -> Result<(), Error> {
-    check_exposed_end(
-        r#"{"type":"small_caps","children":[]},{"type":"text","value":" "},{"type":"soft_break"},{"type":"text","value":"z"}"#,
-        " a b \nz\n",
-        &[],
     )
 }
 

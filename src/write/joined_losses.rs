@@ -6,8 +6,9 @@ use super::node::{children, kind};
 use super::{Coalesced, Settings, TEXT_AT, node, trim};
 use crate::api::{DiagnosticCode, Entry, RecordCode};
 use crate::ast::NodeKind;
-use crate::view::V;
+use crate::view::{Arr, V};
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 /// The view used for emission, with paths from before C2-W-151 trimming.
 pub(super) struct WrittenLines<'a, 't> {
@@ -57,7 +58,11 @@ pub(super) fn joined_value_losses(
         let mut position = initial;
         let blanks = std::cell::LazyCell::new(|| {
             let end = lines.pads_line_end(parent);
-            let written = |index| lines.run_end(&format!("{parent}/{index}"));
+            let written = |run: Range<usize>| {
+                let pieces = nodes.slice(run.start, run.end).unwrap_or_else(Arr::empty);
+                let len = pieces.iter().map(|piece| node::text(piece).len()).sum();
+                lines.run_end(&format!("{parent}/{}", run.start), len)
+            };
             consumed_blanks(nodes, kept, &edges, (initial, end), folded, written)
         });
         for (index, piece) in nodes.iter().enumerate() {
@@ -105,12 +110,12 @@ fn hard_break_openers(settings: &Settings) -> HashMap<&str, bool> {
 // A comment or exposed line end consumes preceding blanks across joined
 // pieces. The writer already normalizes a direct soft break (C2-W-151).
 fn consumed_blanks(
-    nodes: crate::view::Arr<'_>,
+    nodes: Arr<'_>,
     kept: &[usize],
     edges: &Boundaries,
     (initial, line_end): (Position, bool),
     folded: bool,
-    written: impl Fn(usize) -> RunEnd,
+    written: impl Fn(Range<usize>) -> RunEnd,
 ) -> HashSet<usize> {
     let mut blanks = HashSet::new();
     let mut consumed = line_end;
@@ -122,7 +127,7 @@ fn consumed_blanks(
     // restart it at each retained index from C2-A-040 coalescing.
     for &start in kept.iter().rev().filter(|&&i| i < nodes.len()) {
         // The writer trimmed the blanks of a run that ends its written line without a loss (C2-W-151).
-        let run_end = written(start);
+        let run_end = written(start..end);
         let mut exempt = run_end == RunEnd::Trimmed
             || node::is(nodes.get(follower), NodeKind::SoftBreak)
             || (follower == nodes.len() && initial != Position::Interior);
@@ -161,9 +166,7 @@ fn consumed_blanks(
 /// What is left of a joined text after the trim pass.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RunEnd {
-    /// It still ends as the pieces do.
     Kept,
-    /// It ends in no blank.
     Trimmed,
     Dropped,
 }
@@ -177,9 +180,9 @@ fn ends_in_blanks(node: V<'_>) -> bool {
 fn line_nodes<'a>(
     doc: V<'_>,
     parent: &str,
-    nodes: crate::view::Arr<'a>,
+    nodes: Arr<'a>,
     form: BreakForm,
-) -> (Position, crate::view::Arr<'a>) {
+) -> (Position, Arr<'a>) {
     let owner = parent
         .strip_suffix("/children")
         .and_then(|path| node::pointer(doc, path));
@@ -198,7 +201,7 @@ fn line_nodes<'a>(
     (position, inline)
 }
 
-fn line_children(owner: V<'_>) -> crate::view::Arr<'_> {
+fn line_children(owner: V<'_>) -> Arr<'_> {
     if kind(owner) == NodeKind::Line {
         node::line_inlines(children(owner))
     } else {
@@ -219,8 +222,8 @@ fn holds_line(owner: V<'_>) -> bool {
 }
 
 impl WrittenLines<'_, '_> {
-    /// What the trim pass left of the joined text at `path` (C2-W-151).
-    fn run_end(&self, path: &str) -> RunEnd {
+    /// What the trim pass left of the joined text at `path`, whose pieces have `len` bytes (C2-W-151).
+    fn run_end(&self, path: &str, len: usize) -> RunEnd {
         let Some(paths) = self.trimmed else {
             return RunEnd::Kept;
         };
@@ -228,7 +231,7 @@ impl WrittenLines<'_, '_> {
             return RunEnd::Dropped;
         };
         match node::pointer(self.doc, &path) {
-            Some(text) if kind(text) == NodeKind::Text && !ends_in_blanks(text) => RunEnd::Trimmed,
+            Some(text) if node::text(text).len() < len => RunEnd::Trimmed,
             _ => RunEnd::Kept,
         }
     }
