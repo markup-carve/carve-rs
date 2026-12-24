@@ -66,20 +66,25 @@ impl<K: Eq + Hash, T, const PARTS: usize> Places<K, T, PARTS> {
         near.take_while(|i| *i < end).find(same)
     }
 
-    fn find(&mut self, key: &K, same: impl Fn(&T) -> bool) -> Option<&str> {
-        let (all, next) = (&self.all, self.next);
-        let same = |i: &usize| all.get(*i).is_some_and(|(_, value)| same(value));
-        let whole = self.at.iter().enumerate().find_map(|(part, at)| {
+    /// The next whole list, with its part.
+    fn whole(&self, key: &K, same: impl Fn(&usize) -> bool) -> Option<(usize, usize)> {
+        self.at.iter().enumerate().find_map(|(part, at)| {
             let at = at.get(key)?;
             let next = if part == NESTED_SLOTS {
                 self.next_slot
             } else {
-                next
+                self.next
             };
             let (before, after) = at.split_at(at.partition_point(|i| *i < next));
             let found = after.iter().chain(before).copied().find(&same)?;
             Some((part, found))
-        });
+        })
+    }
+
+    fn find(&mut self, key: &K, same: impl Fn(&T) -> bool) -> Option<&str> {
+        let (all, next) = (&self.all, self.next);
+        let same = |i: &usize| all.get(*i).is_some_and(|(_, value)| same(value));
+        let whole = self.whole(key, same);
         let single = match whole {
             Some((part, _)) if part < CONTENT => None,
             Some((_, found)) if found >= next => self.single(key, found, same),

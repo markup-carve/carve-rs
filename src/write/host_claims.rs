@@ -27,16 +27,21 @@ pub(super) fn lost_in_slot<'t>(
         return None;
     }
     let name = s(node, "name").filter(|name| name.contains('.'))?;
-    let claim = super::extension::bundle_claim(w, actual, name)?;
-    if s(&claim, "name") != Some(name) {
-        return None;
-    }
+    let first =
+        |claim: V<'_>| first_changed(node, claim).filter(|_| s(claim, "name") == Some(name));
+    let lost = super::extension::with_bundle_claim(w, actual, name, first)??;
+    let field = (kind(lost) == NodeKind::Text).then(|| "value".to_string());
+    Some((lost, field))
+}
+
+/// The first node in a slot of `node` that `claim` holds otherwise.
+fn first_changed<'t>(node: N<'t>, claim: V<'_>) -> Option<N<'t>> {
     let mut lost = None;
     for_each_slot(node, false, &mut |nodes, slot, _| {
         if lost.is_some() || !slot.starts_with("slots/") {
             return;
         }
-        for_each_slot(V::Json(&claim), false, &mut |read, other, _| {
+        for_each_slot(claim, false, &mut |read, other, _| {
             if other == slot {
                 let differs = |(at, own): &(usize, V<'t>)| {
                     read.get(*at).is_none_or(|read| !same_nodes(*own, read))
@@ -45,9 +50,7 @@ pub(super) fn lost_in_slot<'t>(
             }
         });
     });
-    let (_, lost) = lost?;
-    let field = (kind(lost) == NodeKind::Text).then(|| "value".to_string());
-    Some((lost, field))
+    lost.map(|(_, node)| node)
 }
 
 /// The name of the core extension `node`, which a claim leaves for the host.
