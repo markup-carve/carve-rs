@@ -1,0 +1,103 @@
+//! Spellings and losses at the end of a line, of a pair and of a snippet, where the node there has no written form.
+
+use serde_json::{Value, json};
+
+type Checked = Result<(), Box<dyn std::error::Error>>;
+
+const FIELD: &str = "field-unspellable";
+const STRUCTURE: &str = "structure-unspellable";
+
+fn call(request: &Value) -> Result<Value, Box<dyn std::error::Error>> {
+    let mut reply: Value = serde_json::from_str(&carve::api::json::call(&request.to_string()))?;
+    let ok = reply.get_mut("ok").map(Value::take);
+    ok.ok_or_else(|| format!("{request}\n{reply}").into())
+}
+
+/// Compares the output and the `(code, path)` of each diagnostic of `request`.
+fn check(request: &Value, source: &str, losses: &[(&str, &str)]) -> Checked {
+    let ok = call(request)?;
+    let written = ok.get("source").or_else(|| ok.get("output"));
+    assert_eq!(written.and_then(Value::as_str), Some(source), "{request}");
+    let field = |d: &Value, name| d.get(name).and_then(Value::as_str).map(str::to_owned);
+    let found: Vec<_> = ok
+        .get("diagnostics")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|d| (field(d, "code"), field(d, "path")))
+        .collect();
+    let expected: Vec<_> = losses
+        .iter()
+        .map(|&(code, path)| (Some(code.to_owned()), Some(path.to_owned())))
+        .collect();
+    assert_eq!(found, expected, "{request}");
+    Ok(())
+}
+
+fn written(blocks: &Value, source: &str, losses: &[(&str, &str)]) -> Checked {
+    let mut tree = json!({"type": "document", "astVersion": "3.0", "children": blocks});
+    if blocks.to_string().contains("\"x.w\"")
+        && let Some(tree) = tree.as_object_mut()
+    {
+        tree.insert(
+            "extensions".into(),
+            json!([{"name": "x.w", "version": "1.0", "required": false, "slots": []}]),
+        );
+    }
+    let request = json!({"call": "writeWithDiagnostics", "tree": tree, "options": {}});
+    check(&request, source, losses)
+}
+
+fn formatted(source: &str, expected: &str) -> Checked {
+    let request = json!({"call": "formatWithDiagnostics", "source": source, "options": {}});
+    check(&request, expected, &[])
+}
+
+fn text(value: &str) -> Value {
+    json!({"type": "text", "value": value})
+}
+
+fn node(kind: &str, children: &[Value]) -> Value {
+    json!({"type": kind, "children": children})
+}
+
+fn comment(value: &str) -> Value {
+    json!({"type": "comment", "form": "line", "value": value})
+}
+
+fn code(value: &str) -> Value {
+    json!({"type": "code", "value": value})
+}
+
+fn soft() -> Value {
+    json!({"type": "soft_break"})
+}
+
+fn hard() -> Value {
+    json!({"type": "hard_break"})
+}
+
+fn paragraph(children: &[Value]) -> Value {
+    node("paragraph", children)
+}
+
+/// carve#8655: a hard break at the end of a snippet keeps its backslash; one in front of more content has no form.
+#[test]
+fn a_snippet_keeps_the_hard_break_at_its_end() -> Checked {
+    for (source, expected) in [
+        ("{$v}: a\\\n", "{$v}: a\\\n"),
+        ("{$v}: \\ \n", "{$v}: \\\n"),
+        ("{$v}: a\\\nb\n", "{$v}: a\\\n\nb\n"),
+        ("{$v .k}: a\\\\\\\n", "{$v .k}: a\\\\\\\n"),
+    ] {
+        formatted(source, expected)?;
+    }
+    let snippet = |children: &[Value]| json!([{"type": "snippet_definition", "name": "v", "children": children}]);
+    written(&snippet(&[text("a"), hard()]), "{$v}: a\\\n", &[])?;
+    written(&snippet(&[hard()]), "{$v}: \\\n", &[])?;
+    written(
+        &snippet(&[text("a"), hard(), text("b")]),
+        "{$v}: a b\n",
+        &[(STRUCTURE, "/children/0")],
+    )
+}

@@ -499,7 +499,7 @@ fn abbreviation_definition(w: &mut Writer<'_>, node: V<'_>, prefix: &str) {
 }
 
 /// C2-W-159: `{$`, the name, the attributes as the parts of one block, `}: `
-/// and the value on one line; a line break of a supplied value is one space and reported.
+/// and the value on one line; a line break inside a supplied value is one space and reported.
 fn snippet_definition<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
     let block = super::attrs::brace_block(node, &BlockParts::default());
     let name = s(node, "name").unwrap_or("");
@@ -520,23 +520,15 @@ fn snippet_definition<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: 
         return;
     }
     let mut content = write_content(w, &nodes, flags);
-    let terminal_break = children(node)
-        .last()
-        .is_some_and(|last| kind(last) == NodeKind::HardBreak);
+    // C2-I-102: a hard break at the end is a backslash and needs no line ending, so the line holds it.
     if content.contains('\n') {
         lose(w, node, None);
+        let ends_in_break = content.ends_with('\n');
         content = content.replace("\\\n", " ").replace('\n', " ");
-    }
-    // The inline writer spells a terminal hard break as a trailing backslash
-    // without a line feed. A snippet value is one line, so that break is lost.
-    if terminal_break {
-        lose(w, node, None);
-        if content.ends_with('\\') {
-            content.pop();
+        // C2-W-022: no blank stands at the end of the line.
+        if ends_in_break {
+            content.truncate(super::state::trim_end(&content).len());
         }
-    }
-    if terminal_break {
-        content.truncate(content.trim_end_matches([' ', '\t']).len());
     }
     emit(w, prefix, &content);
 }
