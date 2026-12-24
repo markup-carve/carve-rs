@@ -46,9 +46,7 @@ fn a_note_and_a_refused_opener_stay_text_past_the_draft_passes() {
     // Later passes are drafts: the nodes of the last one still reach the tree. With other text for
     // the `%%` the last label takes it, so it is a comment (carve#8616).
     let openers = "![a [^".repeat(6);
-    let shown = html(&format!(
-        "x `c` *b* {openers}![ %% ](u)\n:s: <https://e.x>"
-    ));
+    let shown = html(&format!("x `c` *b* {openers}![ %% ](u)\n:s: <https://e.x>"));
     assert_eq!(
         shown,
         format!(

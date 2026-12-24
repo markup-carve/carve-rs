@@ -14,6 +14,7 @@ use crate::chars::{ByteSet, fold_label, is_flank_space, is_joining, is_word};
 use crate::tables;
 use super::note_passes::{Notes, OwnReads, PassNotes};
 use super::alt_images::{AltImages, AltRead, Kept, Opener};
+use super::closed_lines::Depth;
 use std::ops::Range;
 
 pub(super) mod probe;
@@ -165,8 +166,8 @@ struct Scanner<'r, 'e, 'a> {
     caption_done: bool,
     images: &'r AltImages,
     alts: AltRead,
-    /// The open images that keep a `%%`.
-    keeping: usize,
+    /// The open images but those `AltImages` refused.
+    open_images: usize,
     /// The open notes in which a caret pair opens for now.
     notes_open: usize,
     notes: &'r Notes,
@@ -309,7 +310,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             caption_done: env.kind != ContentKind::Caption,
             images,
             alts: AltRead::default(),
-            keeping: 0,
+            open_images: 0,
             notes_open: 0,
             notes,
             carets: 0,
@@ -343,7 +344,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         self.comments.clear();
         self.last_star = None;
         self.last_slash = None;
-        self.keeping = 0;
+        self.open_images = 0;
         self.notes_open = 0;
         self.carets = 0;
         self.demote_until = demote_until;
@@ -490,6 +491,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
 
     fn line_break(&mut self) -> bool {
         let i = self.i;
+        self.alts.lines.end(i, self.entries());
         let k = match self.c.join_at(i) {
             Some(Join::Cell) => K::CellJoin,
             _ => K::Break {
@@ -768,13 +770,33 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
     fn in_image_alt(&mut self, at: usize) -> bool {
         let keeps = self.keeps_percent(at);
         if keeps {
-            self.alts.kept.push(Kept { at, in_label: false });
+            self.alts.kept.push(Kept {
+                at,
+                in_label: false,
+            });
+            self.alts.lines.keep(self.entries());
         }
         keeps
     }
 
-    fn keeps_percent(&self, at: usize) -> bool {
-        self.images.keeps_percent(at, self.keeping > 0, &self.alts, self.t)
+    fn keeps_percent(&mut self, at: usize) -> bool {
+        let in_image = self.open_images > 0;
+        let keeps = self.images.keeps(at, in_image, &self.alts, self.t);
+        if !keeps && !self.alts.lines.is_empty() && !self.images.is_comment(at) {
+            // An image that is open once a line above is settled may keep it.
+            let rest = self.t.get(at..).unwrap_or_default();
+            if rest.lines().next().is_some_and(|line| line.contains(']')) {
+                self.alts.lines.forget();
+            }
+        }
+        keeps
+    }
+
+    fn entries(&self) -> Depth {
+        Depth {
+            brackets: self.brackets.len(),
+            all: self.depth(),
+        }
     }
 
     fn angle(&mut self) -> bool {
@@ -983,7 +1005,11 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             if self.keeps_percent(comment) {
                 l = atoms::label(self.t, at, false);
                 if matches!(l, Label::Ok(..)) {
-                    self.alts.kept.push(Kept { at: comment, in_label: true });
+                    self.alts.kept.push(Kept {
+                        at: comment,
+                        in_label: true,
+                    });
+                    self.alts.lines.keep(Depth::default());
                 }
             } else {
                 self.alts.cut.insert(comment);
@@ -1009,20 +1035,10 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         }
     }
 
-    fn open_image(&mut self, start: usize, depth: usize) {
-        self.alts.openers.push(Opener {
-            start,
-            depth,
-            carets: self.carets,
-        });
-        if self.images.keeps(start) {
-            self.keeping += 1;
-        }
-    }
-
     /// C2-I-118: a capped opener is text and takes no closer.
     fn push_bracket(&mut self, v0: usize, v1: usize, kind: BKind) -> bool {
         let open = self.depth();
+        self.alts.peak = self.alts.peak.max(open);
         let delim_base = self.open_delims.len();
         let probes = (kind == BKind::Plain && self.demoting_open > 0)
             .then(|| v0.wrapping_sub(1))
@@ -1040,7 +1056,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         }
         // A settled note keeps the depth entry it took when it was pushed.
         if open >= self.env.depth_cap && kind != BKind::TextNote {
-            self.alts.capped = true;
+            self.alts.capped.get_or_insert(v0);
             self.pass_notes.capped_image |= matches!(kind, BKind::Image { .. })
                 && self
                     .brackets
@@ -1056,7 +1072,12 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         }
         let tok = self.push(v0, v1, K::Pending);
         if matches!(kind, BKind::Image { .. }) {
-            self.open_image(v1, open);
+            self.alts.openers.push(Opener {
+                start: v1,
+                depth: open,
+                carets: self.carets,
+            });
+            self.open_images += usize::from(self.images.may_form(v1));
         }
         let demotes = kind == BKind::Footnote && self.notes.demotes(v0);
         if kind == BKind::Footnote {
@@ -1088,18 +1109,20 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         // A `]` that closes no bracket leaves the text notes and their
         // bounds on the stack, as in carve-js.
         if self.brackets.len() == self.text_notes_open {
+            self.alts.lines.close(None);
             return false;
         }
         self.end_text_notes();
         let Some(top) = self.brackets.pop() else {
             return false;
         };
+        self.alts.lines.close(Some(self.brackets.len()));
         let i = self.i;
         if self.own.on {
             self.own.close();
         }
         if matches!(top.kind, BKind::Image { .. }) {
-            self.keeping -= usize::from(self.images.keeps(top.inner));
+            self.open_images -= usize::from(self.images.may_form(top.inner));
         }
         self.notes_open -= usize::from(top.kind == BKind::Footnote);
         self.demoting_open -= usize::from(top.demotes);
@@ -1513,8 +1536,10 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         self.brackets.len() + self.open_delims.len() + self.text_notes_gone
     }
 
-    fn depth_room(&self) -> bool {
-        self.depth() < self.env.depth_cap
+    fn depth_room(&mut self) -> bool {
+        let open = self.depth();
+        self.alts.peak = self.alts.peak.max(open);
+        open < self.env.depth_cap
     }
 
     fn log_stack(&mut self) {

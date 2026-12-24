@@ -3,7 +3,7 @@ use super::Env;
 use super::alt_images::AltImages;
 use super::content::Content;
 use super::note_passes::{Notes, PassNotes};
-use super::scan::probe::probe;
+use super::scan::probe::unclosed;
 use super::scan::{Bufs, MAX_PASSES, Read, Scanned, scan_pass};
 use super::token::Tok;
 use crate::Arena;
@@ -30,13 +30,12 @@ pub fn scan<'a>(
         env,
         bufs,
         known,
-        images: AltImages::new(!env.link_keys.is_empty()),
+        images: AltImages::default(),
         built: 0,
-        unsettled: None,
         draft: None,
     };
     let mut read = passes.settle_notes(toks);
-    while passes.refuse_images(&read) {
+    while passes.reads_again(&read) {
         read = passes.settle_notes(read.out.toks);
     }
     passes.finish(read.out)
@@ -49,21 +48,19 @@ struct Passes<'r, 'e, 'a> {
     known: usize,
     images: AltImages,
     built: usize,
-    /// The first note the last read left open to change when its passes ran out.
-    unsettled: Option<usize>,
     /// The notes the last pass read with, when that was a draft.
     draft: Option<Notes>,
 }
 
 impl<'a> Passes<'_, '_, 'a> {
     /// Whether the images `read` shows ask for another read.
-    fn refuse_images(&mut self, read: &Read<'a>) -> bool {
-        let text = &self.c.text;
+    fn reads_again(&mut self, read: &Read<'a>) -> bool {
         if !self.images.reveals() {
-            return self.images.refuse(&read.alts, text, self.unsettled);
+            let (text, depth_cap) = (&self.c.text, self.env.depth_cap);
+            return self.images.settle(&read.alts, text, depth_cap);
         }
-        let probed = probe(self.c, self.env, self.bufs, &read.alts.openers);
-        self.images.refuse_probed(&read.alts, &probed, text);
+        let unclosed = unclosed(self.c, self.env, self.bufs, &read.alts.openers);
+        self.images.refuse(unclosed);
         true
     }
 
@@ -73,19 +70,13 @@ impl<'a> Passes<'_, '_, 'a> {
         let mut notes = Notes::default();
         let (mut read, mut pass) = self.pass(toks, &notes);
         self.images.end_pass(&mut read.alts);
-        self.unsettled = None;
-        for pass_number in 1..=MAX_PASSES {
+        for _ in 0..MAX_PASSES {
             if !notes.narrow(pass, &self.c.text) {
                 break;
             }
             self.bufs.comments = std::mem::take(&mut read.out.comments);
             (read, pass) = self.pass(read.out.toks, &notes);
             self.images.end_pass(&mut read.alts);
-            if pass_number == MAX_PASSES {
-                let open = pass.failed.iter().min().copied();
-                self.unsettled = open.filter(|_| notes.narrow(pass, &self.c.text));
-                break;
-            }
         }
         read
     }

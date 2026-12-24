@@ -16,7 +16,10 @@ fn an_opener_forms_its_image_behind_a_comment() {
         "a %% ]\n[b\n] ![c](v) %% d\n",
         " %% ^[\n![ %% ^[\n](u)\n]\n",
     ] {
-        assert_html(&format!("![{alt}](u)"), &format!("<img src=\"u\" alt=\"{alt}\">"));
+        assert_html(
+            &format!("![{alt}](u)"),
+            &format!("<img src=\"u\" alt=\"{alt}\">"),
+        );
         assert_html(
             &format!("*x* [a![{alt}](u)"),
             &format!("<strong>x</strong> [a<img src=\"u\" alt=\"{alt}\">"),
