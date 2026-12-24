@@ -7,9 +7,9 @@ use super::super::inline::{
 use super::super::node::{N, children, has, id, is_break, outer_text, s, span, text};
 use super::super::state::Writer;
 use super::{
-    Built, Check, Chunk, Site, Takes, closing_mark, content_flags, escape_at, escape_run_opener,
-    every_caret_counts, exhausted, has_opener_shape, holds_caret_pair, is_escaped, lose_value,
-    probe_escapes, refs, text_at, written_texts_below,
+    Body, Built, Check, Chunk, Site, Takes, closing_mark, content_flags, escape_at,
+    escape_run_opener, every_caret_counts, exhausted, has_opener_shape, holds_caret_pair,
+    is_escaped, lose_value, probe_escapes, refs, text_at, written_texts_below,
 };
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
@@ -247,7 +247,7 @@ pub(super) fn escape_content_line<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: 
         if !is_break(Some(node))
             || kind(next) != NodeKind::Text
             || !has_opener_shape(&nodes, at + 1)
-            || !opens_block_alone(w, c, &nodes, at + 1)
+            || !interrupts_in_container(w, c, &nodes, at + 1)
         {
             continue;
         }
@@ -258,15 +258,6 @@ pub(super) fn escape_content_line<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: 
     false
 }
 
-pub(super) fn opens_block_alone<'t>(
-    w: &mut Writer<'t>,
-    c: &Check<'t>,
-    nodes: &[N<'t>],
-    from: usize,
-) -> bool {
-    opens_behind(w, c, nodes, from, "")
-}
-
 /// C2-W-092: whether the line that starts at `nodes[from]`, as a later line of a paragraph, interrupts it.
 pub(super) fn interrupts_paragraph<'t>(
     w: &mut Writer<'t>,
@@ -274,10 +265,24 @@ pub(super) fn interrupts_paragraph<'t>(
     nodes: &[N<'t>],
     from: usize,
 ) -> bool {
-    opens_behind(w, c, nodes, from, "x\n")
+    interrupts(w, c, nodes, from, "x\n")
 }
 
-fn opens_behind<'t>(
+/// [`interrupts_paragraph`] in the container under comparison: at a content column a list marker interrupts too.
+fn interrupts_in_container<'t>(
+    w: &mut Writer<'t>,
+    c: &Check<'t>,
+    nodes: &[N<'t>],
+    from: usize,
+) -> bool {
+    let before = match c.body {
+        Body::AtContentColumn => "- x\n  ",
+        Body::AtMargin => "x\n",
+    };
+    interrupts(w, c, nodes, from, before)
+}
+
+fn interrupts<'t>(
     w: &mut Writer<'t>,
     c: &Check<'t>,
     nodes: &[N<'t>],
@@ -288,7 +293,9 @@ fn opens_behind<'t>(
     while nodes.get(end).is_some_and(|n| !is_break(Some(*n))) {
         end += 1;
     }
-    let line = before.to_owned() + &write_inlines(w, nodes.get(from..end).unwrap_or(&[]), c.flags);
+    let written = write_inlines(w, nodes.get(from..end).unwrap_or(&[]), c.flags);
+    // A node of the line may hold later lines, which are not the ones asked about.
+    let line = before.to_owned() + written.split('\n').next().unwrap_or("");
     if let Some(&known) = w.line_opens.get(&line) {
         return known;
     }
@@ -296,9 +303,17 @@ fn opens_behind<'t>(
         return false;
     }
     let chunk = Chunk::new(line.clone());
-    let opens = children(chunk.parse(w))
+    let mut body = children(chunk.parse(w));
+    // The single block of each container around the paragraph.
+    while let Some(only) = body
         .single()
-        .is_none_or(|p| kind(p) != NodeKind::Paragraph);
+        .filter(|only| matches!(kind(*only), NodeKind::List | NodeKind::ListItem))
+    {
+        body = children(only);
+    }
+    let opens = body
+        .single()
+        .is_none_or(|only| kind(only) != NodeKind::Paragraph);
     w.line_opens.insert(line, opens);
     opens
 }

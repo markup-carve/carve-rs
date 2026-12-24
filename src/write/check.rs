@@ -231,6 +231,8 @@ pub struct Check<'t> {
     pub span_marks: bool,
     pub identity_v1: Option<()>,
     pub owner: Option<N<'t>>,
+    /// Where the lines of the blocks under comparison stand.
+    pub(super) body: Body,
     pub chains: Vec<(N<'t>, usize, Built)>,
     pub source: Option<String>,
     /// C2-W-088: the escapes that make a line opener text, by node and offset.
@@ -282,6 +284,26 @@ pub struct Check<'t> {
     pub(super) sign_run: Option<sign_runs::SignRun>,
     /// The last text of a list that holds a `]`, with the backing slice and first node of the list.
     pub(super) last_bracket: Option<((usize, usize), Option<usize>)>,
+}
+
+/// Where the lines of a container stand.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Body {
+    #[default]
+    AtMargin,
+    /// At a content column, where a list marker interrupts a paragraph.
+    AtContentColumn,
+}
+
+impl Body {
+    pub(super) const fn of(container: NodeKind) -> Self {
+        match container {
+            NodeKind::ListItem | NodeKind::Footnote | NodeKind::DefinitionDescription => {
+                Self::AtContentColumn
+            }
+            _ => Self::AtMargin,
+        }
+    }
 }
 
 /// What the parse of the inlines under comparison holds.
