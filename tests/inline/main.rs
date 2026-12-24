@@ -1,6 +1,7 @@
 mod alt_image_passes_6184;
 #[path = "../support/cli_stdin.rs"]
 mod cli_stdin;
+mod hidden_notes_8711;
 mod image_line_scan_8560;
 mod image_over_lines_8595;
 mod image_parts_8652;
