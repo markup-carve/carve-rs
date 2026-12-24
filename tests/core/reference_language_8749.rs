@@ -57,11 +57,21 @@ fn a_roundtrip_render_gives_the_definition_back() {
     render.roundtrip = true;
     let mut import = ImportOptions::default();
     import.raw_html = true;
-    for reference in ["[a][l]{lang=fr}", "[a][l]{lang}", "[a][l]{lang=en_US}"] {
-        let html = carve::render(&format!("{reference}\n\n[l]: /u {{:en}}\n"), &render);
+    for (reference, definition) in [
+        ("{lang=fr}", "{:en}"),
+        ("{lang}", "{:en}"),
+        ("{lang=en_US}", "{:en}"),
+        ("{lang=en_US}", "{:en lang=en_US}"),
+    ] {
+        let source = format!("[a][l]{reference}\n\n[l]: /u {definition}\n");
+        let html = carve::render(&source, &render);
         let read = api::import_document(&html, &import).unwrap();
         assert!(read.diagnostics.is_empty(), "{:?}", read.diagnostics);
-        assert!(read.source.contains("{:en}\n[l]: /u"), "{}", read.source);
+        assert!(
+            read.source.contains(&format!("{definition}\n[l]: /u")),
+            "{}",
+            read.source
+        );
         assert_eq!(carve::render(&read.source, &render), html);
     }
 }

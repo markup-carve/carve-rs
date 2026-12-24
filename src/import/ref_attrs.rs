@@ -151,10 +151,13 @@ fn own_attrs(mapped: &Mapped, read: &DefinitionAttrs) -> Mapped {
     let skip = unique_classes(&definition.classes).len();
     own.attrs.classes = element.classes.iter().skip(skip).cloned().collect();
     own.attrs.key_values.retain(|(name, value)| {
-        !definition
-            .key_values
-            .iter()
-            .any(|(key, given)| key.eq_ignore_ascii_case(name) && given == value)
+        // C2-H-013: the language part of a definition hides its own `lang` key.
+        let hidden = read.lang.is_some() && name.eq_ignore_ascii_case("lang");
+        hidden
+            || !definition
+                .key_values
+                .iter()
+                .any(|(key, given)| key.eq_ignore_ascii_case(name) && given == value)
     });
     own
 }
