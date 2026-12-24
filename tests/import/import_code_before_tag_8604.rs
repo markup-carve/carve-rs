@@ -93,3 +93,33 @@ fn an_abbreviation_expansion_keeps_math_and_code_apart() {
     let got = import("A\n\n*[A]: $x$`c`&#9;\n", ImportFormat::Gfm, true);
     assert!(got.source.contains("$`x`{%%}`c`"), "{}", got.source);
 }
+
+/// carve-js#6813: a title is no `children` list.
+#[test]
+fn a_title_parts_the_two_runs() {
+    let cases = [
+        (
+            "::: note\n{.admonition-title}\n`a`<br>\n\nbody\n:::\n",
+            "::: note \"`a`{%%}`<br>`{=html}\"\nbody\n:::\n",
+        ),
+        (
+            "::: note\n{.admonition-title}\n**`a`<br>**\n\nbody\n:::\n",
+            "::: note \"*`a`{%%}`<br>`{=html}*\"\nbody\n:::\n",
+        ),
+    ];
+    let mut options = ImportOptions::new(ImportFormat::Gfm);
+    options.dialect.fenced_divs = true;
+    options.dialect.attributes = true;
+    for (input, source) in cases {
+        let got = Carve::new()
+            .import_document(input, &options)
+            .expect("import");
+        assert_eq!(got.source, source, "{input:?}");
+        assert!(
+            got.diagnostics
+                .iter()
+                .all(|entry| entry.channel == DiagnosticChannel::ImportAssessment),
+            "{input:?}"
+        );
+    }
+}
