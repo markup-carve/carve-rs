@@ -7,11 +7,11 @@ use super::hard_break_div::uses_hard_break_opener;
 use super::inline::is_line_comment;
 use super::node::{children, has, id, s, text};
 use super::state::{Writer, lose, lose_at};
-use super::table::writes_delimited;
 use crate::ast::NodeKind;
 use crate::hash::AddrSet;
 use crate::view::{Arr, V};
 use crate::write::node::{for_each_slot, kind};
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// Reports each line comment that takes the content behind it into its value, each text that such a comment takes
@@ -43,6 +43,7 @@ pub(super) fn report<'r>(w: &mut Writer<'_>, root: V<'_>, readback: &dyn Fn() ->
         behind_cr: BehindCr::No,
         end_breaks: Vec::new(),
         in_cell: false,
+        delimited_cells: AddrSet::default(),
         quoted: Vec::new(),
     };
     let mut pending = vec![Step::Enter(root, Line::default())];
@@ -51,14 +52,7 @@ pub(super) fn report<'r>(w: &mut Writer<'_>, root: V<'_>, readback: &dyn Fn() ->
             Step::Enter(node, line) => {
                 scan.enter(w, node, line);
                 let from = pending.len();
-                let within = match kind(node) {
-                    NodeKind::Line => Within::LineBlock,
-                    NodeKind::TableCell if w.sources.joined_cells.contains(&id(node)) => {
-                        Within::Cell
-                    }
-                    NodeKind::Table if writes_delimited(node, None) => Within::Delimited,
-                    _ => line.within,
-                };
+                let within = scan.within(w, node, line);
                 let line = Line {
                     bare_breaks: line.bare_breaks
                         || within == Within::LineBlock
@@ -78,14 +72,15 @@ pub(super) fn report<'r>(w: &mut Writer<'_>, root: V<'_>, readback: &dyn Fn() ->
     lose_unread(w, &scan.quoted, readback);
 }
 
-/// C2-W-117: reports the `quoted` texts of each value that the written source does not give as often as the tree.
+/// C2-W-117: reports the `quoted` texts that read back changed, and those of each value that the written source does not
+/// give as often as the tree.
 fn lose_unread<'r>(w: &mut Writer<'_>, quoted: &[V<'_>], readback: &dyn Fn() -> Option<V<'r>>) {
     if quoted.is_empty() {
         return;
     }
-    let mut missing: HashMap<&str, usize> = HashMap::new();
+    let mut missing: HashMap<Cow<'_, str>, usize> = HashMap::new();
     for node in quoted {
-        *missing.entry(text(*node)).or_default() += 1;
+        *missing.entry(read_value(text(*node))).or_default() += 1;
     }
     let mut pending: Vec<V<'_>> = readback().into_iter().collect();
     while let Some(node) = pending.pop() {
@@ -98,10 +93,20 @@ fn lose_unread<'r>(w: &mut Writer<'_>, quoted: &[V<'_>], readback: &dyn Fn() -> 
     }
     for node in quoted {
         let value = text(*node);
-        if missing.get(value).is_some_and(|count| *count > 0) {
+        let read = read_value(value);
+        if read != value || missing.get(&read).is_some_and(|count| *count > 0) {
             lose_at(w, *node, Some("value"), value.find('\n'));
         }
     }
+}
+
+/// The value that a quoted cell with `value` reads back as: a CR is a line end and U+0000 is U+FFFD (C2-B-218).
+fn read_value(value: &str) -> Cow<'_, str> {
+    if !value.contains(['\r', '\0']) {
+        return value.into();
+    }
+    let lines = value.replace("\r\n", "\n").replace('\r', "\n");
+    lines.replace('\0', "\u{FFFD}").into()
 }
 
 /// The source line that a node stands on.
@@ -125,8 +130,8 @@ enum Within {
     LineBlock,
     /// C2-W-067: a table cell of one line, where a break is a space.
     Cell,
-    /// C2-W-066: a delimited table, where a quoted cell keeps its line feeds.
-    Delimited,
+    /// C2-W-066: a cell of a delimited table, which keeps its line feeds in quotes.
+    Quotes,
 }
 
 /// Stands in a tail for a node or a character that is neither blank nor a percent sign.
@@ -170,11 +175,28 @@ struct Scan<'t> {
     end_breaks: Vec<V<'t>>,
     /// Whether the last node entered stands in a joined cell.
     in_cell: bool,
-    /// The texts with a line feed in delimited tables.
+    /// The cells of the delimited tables entered.
+    delimited_cells: AddrSet<usize>,
+    /// The texts with a line feed in these cells.
     quoted: Vec<V<'t>>,
 }
 
 impl<'t> Scan<'t> {
+    /// What the content of `node` on `line` stands in.
+    fn within(&mut self, w: &Writer<'_>, node: V<'t>, line: Line) -> Within {
+        match kind(node) {
+            NodeKind::Table if w.sources.delimited_tables.contains(&id(node)) => {
+                let rows = children(node).iter().flat_map(children);
+                self.delimited_cells.extend(rows.flat_map(children).map(id));
+                line.within
+            }
+            NodeKind::Line => Within::LineBlock,
+            NodeKind::TableCell if w.sources.joined_cells.contains(&id(node)) => Within::Cell,
+            NodeKind::TableCell if self.delimited_cells.contains(&id(node)) => Within::Quotes,
+            _ => line.within,
+        }
+    }
+
     fn is_lost(&self, node: V<'t>) -> bool {
         self.lost_nodes.contains(&id(node))
     }
@@ -429,7 +451,7 @@ impl<'t> Scan<'t> {
         let value = text(node);
         let in_comment = self.comment.is_some();
         if let Some(at) = value.find('\n') {
-            if line.within == Within::Delimited {
+            if line.within == Within::Quotes {
                 self.quoted.push(node);
             } else {
                 lose_at(w, node, Some("value"), Some(at));

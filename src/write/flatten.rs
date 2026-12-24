@@ -562,8 +562,9 @@ impl<'t> Flat<'t> {
         let mut origins: AddrMap<usize, Option<Origin<'t>>> = AddrMap::default();
         let reported = w.sp.losses.iter().filter_map(|loss| loss.node);
         let images = w.unknown_alts.iter().chain(&w.unknown_srcs).copied();
-        let joined = w.sources.joined_cells.iter().copied();
-        origins.extend(reported.chain(images).chain(joined).map(|n| (n, None)));
+        let joined = w.sources.joined_cells.iter();
+        let tables = joined.chain(&w.sources.delimited_tables).copied();
+        origins.extend(reported.chain(images).chain(tables).map(|n| (n, None)));
         if let Some(edges) = &w.boundaries {
             origins.extend(edges.keys().map(|n| (n, None)));
         }
@@ -594,6 +595,8 @@ impl<'t> Flat<'t> {
         w.unknown_srcs = w.unknown_srcs.iter().copied().filter_map(to).collect();
         let joined = w.sources.joined_cells.iter().copied();
         w.sources.joined_cells = joined.filter_map(to).collect();
+        let tables = w.sources.delimited_tables.iter().copied();
+        w.sources.delimited_tables = tables.filter_map(to).collect();
         for &(node, field) in &self.lost {
             lose(w, node, field);
         }

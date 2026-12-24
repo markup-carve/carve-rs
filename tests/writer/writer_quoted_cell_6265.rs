@@ -102,3 +102,38 @@ fn a_text_that_a_line_comment_takes_is_reported_beside_an_equal_one() -> Result<
     assert!(losses.iter().any(|loss| loss == lost), "{losses:?}");
     Ok(())
 }
+
+#[test]
+fn a_caption_break_and_a_cell_beside_a_flattened_one_are_not_reported() -> Result<(), Failure> {
+    let mut captioned = table()?;
+    let content = json!([text("a"), {"type": "soft_break"}, text("b")]);
+    captioned["caption"] = json!({"type": "caption", "children": [paragraph(&content)]});
+    let (source, losses) = write(&json!([broken(), captioned]))?;
+    assert_eq!(losses, [CODE], "{source}");
+
+    let mut flattened = table()?;
+    flattened["children"][1]["children"][0]["children"][0]["children"] =
+        json!([paragraph(&json!([text("1")]))]);
+    let (source, losses) = write(&json!([broken(), flattened]))?;
+    assert_eq!(source, format!("`a\n\nb` x\n\n{TABLE}"));
+    let block = "structure-unspellable /children/1/children/1/children/0/children/0";
+    assert_eq!(losses, [CODE, block]);
+    Ok(())
+}
+
+#[test]
+fn a_cell_that_reads_back_changed_does_not_hide_the_loss_of_another() -> Result<(), Failure> {
+    let mut changed = table()?;
+    changed["children"][1]["children"][0]["children"][1]["children"][0]["children"][0]["value"] =
+        json!("b\r\nc");
+    // The fence in the code span takes the second table in.
+    let fence = paragraph(&json!([{"type": "code", "value": "a\n\n```\n\nb"}]));
+    let (source, losses) = write(&json!([changed, fence, table()?]))?;
+    let lost = [
+        format!("field-unspellable {}", CELL.replacen('1', "0", 1)),
+        "structure-unspellable /children/1/children/0".to_string(),
+        format!("field-unspellable {}", CELL.replacen('1', "2", 1)),
+    ];
+    assert_eq!(losses, lost, "{source}");
+    Ok(())
+}
