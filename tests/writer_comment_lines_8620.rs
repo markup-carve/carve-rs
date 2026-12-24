@@ -226,3 +226,63 @@ fn a_soft_break_in_a_line_of_a_line_block_is_the_loss() -> Result<(), Error> {
         &[(FIELD, "0/value"), (NODE, "1"), (NODE, "1/children/0")],
     )
 }
+
+/// What reads back beside a comment has no loss.
+#[test]
+fn a_text_outside_a_line_comment_is_not_reported() -> Result<(), Error> {
+    let raw = |raw: &str| format!(r#"{{"type":"citation_group","raw":"{raw}","children":[]}}"#);
+    let strong = format!(r#"{{"type":"strong","children":[{}]}}"#, text("z"));
+    // C2-I-023: percent signs behind a character are text.
+    check(
+        PARAGRAPH,
+        &[text("a"), raw("%%"), strong.clone()].join(","),
+        "a%%*z*\n",
+        &[(NODE, "1")],
+    )?;
+    check(
+        PARAGRAPH,
+        &[strong.clone(), raw("%% x"), strong.clone()].join(","),
+        "*z*%% x{*z*}\n",
+        &[(NODE, "1")],
+    )?;
+    // C2-B-135: so are those in a line block.
+    check(
+        LINE,
+        &[raw(" %% "), strong.clone()].join(","),
+        "::: |\n %% *z*\n:::\n",
+        &[(NODE, "0")],
+    )?;
+    // The line feed in the code span ends the comment.
+    let code = r#"{"type":"code","value":"a\nb"}"#.to_string();
+    check(
+        PARAGRAPH,
+        &[text("a"), HI.to_string(), code, strong].join(","),
+        "a %% hi`a\nb`*z*\n",
+        &[(FIELD, "1/value"), (NODE, "2")],
+    )?;
+    let (hard, soft) = (r#"{"type":"hard_break"}"#, r#"{"type":"soft_break"}"#);
+    check(
+        LINE,
+        &[hard, &text("a"), soft, &text("z")].join(","),
+        "::: |\n\\\na\nz\n:::\n",
+        &[(NODE, "0"), (NODE, "2")],
+    )
+}
+
+/// Blanks behind a comment do not reach the next block.
+#[test]
+fn a_block_behind_a_line_comment_changes_no_loss_before_it() -> Result<(), Error> {
+    let blank = format!(r#"{{"type":"small_caps","children":[{}]}}"#, text(" "));
+    let alone = r#"{"type":"paragraph","children":[CHILDREN]}"#;
+    let behind = r#"{"type":"paragraph","children":[CHILDREN]},{"type":"paragraph","children":[{"type":"text","value":"b"}]}"#;
+    for (block, source) in [(alone, "%% hi \n"), (behind, "%% hi \n\nb\n")] {
+        let children = format!("{HI},{blank}");
+        check(
+            (block, PARAGRAPH.1),
+            &children,
+            source,
+            &[(NODE, "0"), (NODE, "1")],
+        )?;
+    }
+    Ok(())
+}

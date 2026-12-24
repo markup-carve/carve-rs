@@ -61,11 +61,15 @@ fn written_line<'t>(w: &mut Writer<'t>, c: &Check<'t>, e: N<'t>) -> WrittenLine<
     }
 }
 
-/// Compares `e` with the parsed lines `read` as one line with a break between them.
+/// Compares `e` with the parsed lines `read` as one line with a break between them: a hard break that ends one, or a
+/// soft break.
 fn compare_joined<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, read: Arr<'_>) {
     let mut content = Vec::new();
     for (at, line) in read.iter().enumerate() {
-        if at > 0 {
+        let broken = read
+            .get(at.wrapping_sub(1))
+            .and_then(|line| children(line).last());
+        if at > 0 && broken.is_none_or(|last| kind(last) != NodeKind::HardBreak) {
             content.push(json!({"type": "soft_break"}));
         }
         content.extend(children(line).iter().map(V::to_value));

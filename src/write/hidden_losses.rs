@@ -39,6 +39,7 @@ pub(super) fn report(w: &mut Writer<'_>, root: V<'_>) {
                         || of_block
                         || (kind(node) == NodeKind::Div && uses_hard_break_opener(w, node)),
                     of_block: line.of_block || of_block,
+                    inline: line.inline || super::node::is_inline_parent(node),
                 };
                 scan.push_content(node, line, &mut pending);
                 pending.get_mut(from..).unwrap_or_default().reverse();
@@ -55,7 +56,12 @@ struct Line {
     bare_breaks: bool,
     /// C2-B-135: a line of a line block, where percent signs are text.
     of_block: bool,
+    /// The node stands in inline content, so what is behind it does not start the line.
+    inline: bool,
 }
+
+/// Stands in a tail for a node or a character that is neither blank nor a percent sign.
+const FILLED: char = 'x';
 
 enum Step<'t> {
     Enter(V<'t>, Line),
@@ -136,7 +142,7 @@ impl<'t> Scan<'t> {
                 self.text(w, node);
                 self.tail = tail(&before, text(node));
             }
-            NodeKind::CitationGroup => self.raw(w, s(node, "raw").unwrap_or(""), &before),
+            NodeKind::CitationGroup => self.raw(w, s(node, "raw").unwrap_or(""), &before, line),
             NodeKind::Comment if s(node, "form") == Some("line") && !line.of_block => {
                 if self.comment.is_some() {
                     self.continue_comment(w);
@@ -146,8 +152,16 @@ impl<'t> Scan<'t> {
                     self.comment = Some(Comment::Node(node));
                 }
             }
-            _ if self.is_transparent(node) || writes_nothing(node) => {}
-            _ => self.continue_comment(w),
+            _ if self.is_transparent(node) || writes_nothing(node) => self.tail = before,
+            _ => {
+                self.continue_comment(w);
+                if self.holds_line_feed(node) {
+                    self.end_line();
+                }
+                if line.inline {
+                    self.tail.push(FILLED);
+                }
+            }
         }
     }
 
@@ -166,13 +180,26 @@ impl<'t> Scan<'t> {
         }
     }
 
-    /// C2-I-023: raw text can open a comment, also with a percent sign at the end of the text before it.
-    fn raw(&mut self, w: &mut Writer<'_>, raw: &str, before: &str) {
+    /// Whether the source of a node without written slots goes on in the next line, where no comment is open.
+    fn holds_line_feed(&self, node: V<'t>) -> bool {
+        let body = if self.is_source(node) {
+            node.get("source").and_then(|source| s(source, "body"))
+        } else {
+            s(node, "value")
+        };
+        body.is_some_and(|body| body.contains('\n'))
+    }
+
+    /// C2-I-023: raw text can open a comment behind a blank or at the start of a line, also with a percent sign at the
+    /// end of the text before it.
+    fn raw(&mut self, w: &mut Writer<'_>, raw: &str, before: &str, line: Line) {
         self.pass(w, raw);
-        let last_line = raw.rsplit('\n').next().unwrap_or(raw);
-        let opens = |line: &str| !crate::inline::line_comment_openers(line).is_empty();
-        let split = raw.starts_with('%') && last_line.len() == raw.len();
-        if opens(last_line) || (split && opens(&format!("{before}{raw}"))) {
+        let (before, last_line) = raw
+            .rsplit_once('\n')
+            .map_or((before, raw), |(_, last)| ("", last));
+        let openers = crate::inline::line_comment_openers(&format!("{before}{last_line}"));
+        // Both percent signs of an opener inside `before` are text.
+        if !line.of_block && openers.iter().any(|at| at + 1 >= before.len()) {
             self.comment = Some(Comment::Other);
         }
         self.tail = tail(before, raw);
@@ -186,8 +213,9 @@ impl<'t> Scan<'t> {
         } else if k == NodeKind::Ruby {
             self.comment = self.comment.take().map(|_| Comment::Other);
         } else {
-            self.comment = None;
+            self.end_line();
         }
+        self.tail = FILLED.into();
     }
 
     /// The written text `value` follows. Blanks before a line end change no comment (C2-I-002).
@@ -246,5 +274,12 @@ fn tail(before: &str, value: &str) -> String {
     let line_end = |c: &char| *c != '\n';
     let last = value.chars().rev().chain(before.chars().rev());
     let kept: Vec<char> = last.take(3).take_while(line_end).collect();
-    kept.into_iter().rev().collect()
+    let plain = |c: char| {
+        if matches!(c, ' ' | '\t' | '%') {
+            c
+        } else {
+            FILLED
+        }
+    };
+    kept.into_iter().rev().map(plain).collect()
 }
