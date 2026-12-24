@@ -126,14 +126,13 @@ fn selected(attrs: Option<&owned::Attrs>) -> bool {
     attrs.is_some_and(|attrs| attrs.key_values.iter().any(|(key, _)| key == "selected"))
 }
 
-/// The ends of the ids a group of `count` panels writes for each of `parts`.
+/// The ends of the ids a group of `count` panels writes for each of `parts`, behind its bare name.
 fn suffixes(parts: &[&str], count: usize) -> Vec<String> {
-    let of = |part: &&str| {
-        (1..=count)
-            .map(|n| format!("-{part}-{n}"))
-            .collect::<Vec<_>>()
-    };
-    parts.iter().flat_map(of).collect()
+    let mut ends = vec![String::new()];
+    for part in parts {
+        ends.extend((1..=count).map(|n| format!("-{part}-{n}")));
+    }
+    ends
 }
 
 fn panels<'a>(node: &'a owned::BlockExtension, cx: &RenderContext<'_>) -> Vec<Panel<'a>> {
