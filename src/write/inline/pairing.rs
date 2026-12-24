@@ -38,7 +38,7 @@ enum Marks {
 
 /// A delimiter in the text of any nested span, as a deletion, can pair with this pair's bare closer.
 pub(super) fn nested_pairing_mark(w: &mut super::Writer<'_>, node: V<'_>, mark: char) -> bool {
-    // The last field tells a text that its parent writes a mark of its own around it.
+    // The last field tells a text that a mark of its parent stands directly before it.
     let mut pending: Vec<(V<'_>, Marks, bool)> = children(node)
         .iter()
         .map(|child| (child, Marks::Direct, false))
@@ -65,29 +65,45 @@ pub(super) fn nested_pairing_mark(w: &mut super::Writer<'_>, node: V<'_>, mark: 
             NodeKind::Ruby => {
                 // The parentheses of the annotation stand between its text and a brace behind the ruby.
                 bare.brace_follows = false;
-                let written = crate::write::node::written_inlines(child);
-                pending.extend(written.into_iter().map(|n| (n, Marks::Bare, true)));
+                pending.extend(ruby_texts(child, shielded));
             }
             NodeKind::InlineExtension => {
                 if let Some(fallback) = super::edges::written_fallback(w, child) {
-                    pending.extend(fallback.iter().map(|n| (n, Marks::Bare, shielded)));
+                    pending.extend(first_shielded(fallback, Marks::Bare, shielded));
                 } else {
                     bare.brace_follows = false;
                 }
             }
             NodeKind::SmallCaps => {
-                pending.extend(children(child).iter().map(|n| (n, marks.below(), shielded)));
+                pending.extend(first_shielded(children(child), marks.below(), shielded));
             }
             _ if super::edges::empty_wrapper(child) => {}
             other => {
                 bare.brace_follows = false;
                 if !grammar::bracket_barrier(other) {
-                    pending.extend(children(child).iter().map(|n| (n, marks.below(), true)));
+                    pending.extend(first_shielded(children(child), marks.below(), true));
                 }
             }
         }
     }
     bare.pairs && !bare.closes_braces
+}
+
+/// The nodes of a wrapper for the visit, the first of them behind what stands before the wrapper's content.
+fn first_shielded(
+    nodes: Arr<'_>,
+    marks: Marks,
+    shielded: bool,
+) -> impl Iterator<Item = (V<'_>, Marks, bool)> {
+    let below = nodes.iter().enumerate();
+    below.map(move |(at, node)| (node, marks, at == 0 && shielded))
+}
+
+/// The written nodes of a ruby: the first base has no mark before it, the rest stand behind a parenthesis.
+fn ruby_texts(ruby: V<'_>, shielded: bool) -> impl Iterator<Item = (V<'_>, Marks, bool)> {
+    let written = crate::write::node::written_inlines(ruby);
+    let below = written.into_iter().enumerate();
+    below.map(move |(at, node)| (node, Marks::Bare, shielded || at > 0))
 }
 
 impl Marks {
@@ -120,7 +136,7 @@ impl BareText {
         self.pairs = self.pairs || bare_mark_pairs(value, mark, escaped);
     }
 
-    /// `shielded`: the opener of the parent stands between this text and what is written behind it.
+    /// `shielded`: a mark of the parent stands between this text and what is written before it.
     fn pass(&mut self, value: &str, shielded: bool) {
         if !value.is_empty() {
             self.brace_follows = !shielded && value.starts_with(ch::RBRACE);

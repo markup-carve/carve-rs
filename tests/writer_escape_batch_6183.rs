@@ -221,3 +221,33 @@ fn a_brace_without_a_quoted_value_keeps_the_note_scan() -> Checked {
     );
     Ok(())
 }
+
+#[test]
+fn a_bracket_in_a_bare_attribute_value_closes_no_note() -> Checked {
+    let source = "^[a\\][^][] {x=]^[a]}\n";
+    assert_eq!(rewritten(source)?, (source.to_owned(), Vec::new()));
+    Ok(())
+}
+
+#[test]
+fn a_brace_at_the_start_of_a_ruby_base_stands_behind_the_mark_before_it() -> Checked {
+    let citation = |raw: &str| json!({"type": "citation_group", "raw": raw, "children": []});
+    let ruby = json!({"type": "ruby", "pairs": [{
+        "type": "ruby_pair",
+        "base": [text("} z")],
+        "annotation": [text("y")],
+    }]});
+    let strong = |children: Value| json!([{"type": "strong", "children": children}]);
+    // Braces around the pair would end at the `*}` the citation and the base write.
+    assert_eq!(
+        paragraph(&strong(json!([text("x*"), citation("*"), ruby])))?.0,
+        "*x**} z(y)*\n"
+    );
+    assert_eq!(
+        paragraph(&strong(json!([citation("x*"), ruby])))?.0,
+        "*x*} z(y)*\n"
+    );
+    let strike = json!({"type": "strike", "children": [citation("x*"), text("} z")]});
+    assert_eq!(paragraph(&strong(json!([strike])))?.0, "*{~x*} z~}*\n");
+    Ok(())
+}

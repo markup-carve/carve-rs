@@ -75,10 +75,10 @@ pub(super) fn every_caret_counts<'t>(siblings: impl Iterator<Item = N<'t>>) -> b
     key && forms
 }
 
-/// C2-I-033: only a quoted value of an attribute block holds brackets that close nothing, so a text with no brace or
-/// no quote has none.
+/// C2-I-033: only a value of an attribute block holds brackets that close nothing, so a text with no brace, or with
+/// neither a quote nor the `=` of a bare value, has none.
 fn may_quote_brackets(value: &str) -> bool {
-    value.contains(ch::LBRACE) && value.contains(['"', '\''])
+    value.contains(ch::LBRACE) && value.contains(['"', '\'', '='])
 }
 
 /// A hard break is a backslash or a space by its place, and `%%` a comment only behind a blank.
