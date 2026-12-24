@@ -19,6 +19,9 @@ const NARROW_READS: usize = 8;
 /// Then each read settles all it shows. After these no `%%` that is left stays text but those in
 /// front of the first one not settled.
 const HASTY_READS: usize = 8;
+/// Those of them that are left where the notes do not settle, so that no read is exact and each
+/// takes all passes.
+const UNSETTLED_READS: usize = 2;
 
 /// What one pass read of the images.
 #[derive(Default)]
@@ -82,8 +85,13 @@ pub(super) struct AltImages {
 }
 
 impl AltImages {
-    pub(super) fn is_comment(&self, at: usize) -> bool {
+    fn is_comment(&self, at: usize) -> bool {
         self.comments.contains(&at)
+    }
+
+    /// Whether a pass meets the `%%` at `at` as a comment for the first time.
+    pub(super) fn is_new_comment(&self, at: usize, read: &AltRead) -> bool {
+        !self.is_comment(at) && !read.cut.contains(&at)
     }
 
     /// Whether an image may form from the opener with the alt text at `start`.
@@ -140,6 +148,12 @@ impl AltImages {
     pub(super) fn end_pass(&mut self, read: &mut AltRead) {
         self.caret_in_note = self.caret_in_note.or(read.caret_in_note);
         self.kept.append(&mut read.kept);
+    }
+
+    /// Skips the reads that are of no use where the notes do not settle.
+    pub(super) fn shorten(&mut self, text: &str) {
+        let last = exact_reads(text) + NARROW_READS + HASTY_READS;
+        self.reads = self.reads.max(last - UNSETTLED_READS);
     }
 
     /// Settles the leftmost `%%` that stands in no image of `read`, the last pass, and those behind

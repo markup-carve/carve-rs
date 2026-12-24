@@ -223,6 +223,15 @@ fn c2_i_074_reads_for_the_images_stay_linear() {
     });
 }
 
+/// carve#8616: each label that a `%%` cuts looked at the rest of its line again.
+#[test]
+fn c2_i_074_labels_behind_a_settled_line_stay_linear() {
+    check("[^a behind a line", &|k| {
+        let n = 2000 * k;
+        format!("x ![ %% ]\ny {} %% {}", "[^a ".repeat(n), "a".repeat(5 * n))
+    });
+}
+
 /// carve-rs#6192: comments that hide the openers behind them are read one after another.
 #[test]
 fn c2_i_074_reads_from_single_openers_stay_linear() {

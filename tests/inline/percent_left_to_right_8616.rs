@@ -53,3 +53,13 @@ fn a_label_is_read_by_the_same_rule() {
         assert_html(source, html);
     }
 }
+
+/// The first comment leaves an image open, so the second `%%` is text and its `{%` takes the
+/// brackets of the third line.
+#[test]
+fn a_comment_that_a_later_read_shows_as_text_is_read_again() {
+    assert_html(
+        "x ![ %% ]\ny %% {%\nz ![[%} %% ](u)",
+        "x <img src=\"u\" alt=\" %% ]\ny %% {%\nz ![[%} %% \">",
+    );
+}

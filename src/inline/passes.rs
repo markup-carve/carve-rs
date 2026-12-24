@@ -33,6 +33,7 @@ pub fn scan<'a>(
         images: AltImages::default(),
         built: 0,
         draft: None,
+        unsettled: false,
     };
     let mut read = passes.settle_notes(toks);
     while passes.reads_again(&read) {
@@ -50,6 +51,8 @@ struct Passes<'r, 'e, 'a> {
     built: usize,
     /// The notes the last pass read with, when that was a draft.
     draft: Option<Notes>,
+    /// Whether the last read ran out of passes before the notes stayed.
+    unsettled: bool,
 }
 
 impl<'a> Passes<'_, '_, 'a> {
@@ -57,6 +60,9 @@ impl<'a> Passes<'_, '_, 'a> {
     fn reads_again(&mut self, read: &Read<'a>) -> bool {
         if !self.images.reveals() {
             let (text, depth_cap) = (&self.c.text, self.env.depth_cap);
+            if self.unsettled {
+                self.images.shorten(text);
+            }
             return self.images.settle(&read.alts, text, depth_cap);
         }
         let images = self.images.settled();
@@ -71,8 +77,10 @@ impl<'a> Passes<'_, '_, 'a> {
         let mut notes = Notes::default();
         let (mut read, mut pass) = self.pass(toks, &notes);
         self.images.end_pass(&mut read.alts);
+        self.unsettled = true;
         for _ in 0..MAX_PASSES {
             if !notes.narrow(pass, &self.c.text) {
+                self.unsettled = false;
                 break;
             }
             self.bufs.comments = std::mem::take(&mut read.out.comments);

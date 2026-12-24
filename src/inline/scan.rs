@@ -782,12 +782,14 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
     fn keeps_percent(&mut self, at: usize) -> bool {
         let in_image = self.open_images > 0;
         let keeps = self.images.keeps(at, in_image, &self.alts, self.t);
-        if !keeps && !self.alts.lines.is_empty() && !self.images.is_comment(at) {
-            // An image that is open once a line above is settled may keep it.
-            let rest = self.t.get(at..).unwrap_or_default();
-            if rest.lines().next().is_some_and(|line| line.contains(']')) {
-                self.alts.lines.forget();
-            }
+        if !keeps
+            && !self.alts.lines.is_empty()
+            && self.images.is_new_comment(at, &self.alts)
+            && comment_text_end(self.t, at).is_none()
+        {
+            // An image that is open once a line above is settled may keep it, with the markup
+            // behind it.
+            self.alts.lines.forget();
         }
         keeps
     }
