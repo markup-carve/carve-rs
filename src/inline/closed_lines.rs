@@ -35,6 +35,9 @@ pub(super) struct ClosedLines {
     /// open brackets.
     most: usize,
     fewest: usize,
+    /// Whether a note closed on the open line since its first kept `%%`: where a comment takes that
+    /// bracket, the caret pairs on later lines read in another way.
+    closes_note: bool,
 }
 
 impl ClosedLines {
@@ -47,6 +50,7 @@ impl ClosedLines {
         if self.kept == self.ended {
             self.most = 0;
             self.fewest = depth.brackets;
+            self.closes_note = false;
         }
         self.most = self.most.max(depth.all);
         self.kept += 1;
@@ -55,6 +59,10 @@ impl ClosedLines {
     /// The line ends at `end`, in no atom.
     pub(super) fn end(&mut self, end: usize, depth: Depth) {
         if self.kept == self.ended {
+            return;
+        }
+        if self.closes_note {
+            self.ended = self.kept;
             return;
         }
         self.lines.push(ClosedLine {
@@ -76,6 +84,11 @@ impl ClosedLines {
         while self.lines.last().is_some_and(|line| left.is_none_or(|left| line.brackets > left)) {
             self.lines.pop();
         }
+    }
+
+    /// A note closed on the open line.
+    pub(super) fn close_note(&mut self) {
+        self.closes_note = true;
     }
 
     pub(super) fn forget(&mut self) {

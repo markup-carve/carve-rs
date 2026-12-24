@@ -793,11 +793,12 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         keeps
     }
 
-    /// Whether the line behind `at` holds a closer or may open an atom that runs over later ones.
+    /// Whether the line behind `at` holds a closer, or may open an atom or a note label that runs
+    /// over later ones.
     fn hides_brackets(&self, at: usize) -> bool {
         let rest = self.t.get(at..).unwrap_or_default();
         let line = rest.lines().next().unwrap_or_default();
-        line.contains([']', '`', '{', '<'])
+        line.contains([']', '`', '{', '<']) || line.contains("[^")
     }
 
     fn entries(&self) -> Depth {
@@ -1020,6 +1021,10 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
                     self.alts.lines.keep(Depth::default());
                 }
             } else {
+                if self.images.is_new_comment(comment, &self.alts) {
+                    // The label may end on a later line.
+                    self.alts.lines.forget();
+                }
                 self.alts.cut.insert(comment);
             }
         }
@@ -1143,6 +1148,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         }
         let consumed = match top.kind.clone() {
             BKind::Footnote => {
+                self.alts.lines.close_note();
                 self.pass_notes.read.insert(top.start, Some(i + 1));
                 if self.carets > top.carets {
                     self.pass_notes.caret_closed.push((top.start, i + 1));
