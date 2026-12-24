@@ -31,14 +31,9 @@ fn parse(value: &str) -> Option<Carrier> {
     })
 }
 
-/// The elements whose carrier the import reads as a snippet use. `leaves` names the paragraphs that a later pass turns
-/// into something else. Of carriers with one ordinal only the first the reader comes to is a use, and only the reader
-/// knows which it reaches, so `trial` then imports a copy.
-pub(super) fn snippet_uses(
-    dom: &Dom,
-    leaves: impl Fn(&Dom, Id) -> bool,
-    trial: impl Fn(Dom) -> HashSet<Id>,
-) -> HashSet<Id> {
+/// The elements whose carrier has the mode read where it stands, and whether two carriers have one ordinal. `leaves`
+/// names the paragraphs that a later pass turns into something else.
+pub(super) fn snippet_uses(dom: &Dom, leaves: impl Fn(&Dom, Id) -> bool) -> (HashSet<Id>, bool) {
     let mut uses = HashSet::new();
     let mut ordinals = HashSet::new();
     let mut repeats = false;
@@ -56,10 +51,10 @@ pub(super) fn snippet_uses(
         }
         repeats |= !ordinals.insert(carrier.n);
     }
-    if repeats { trial(dom.clone()) } else { uses }
+    (uses, repeats)
 }
 
-/// The carriers an import of `dom` accepts.
+/// The elements whose carrier an import of `dom` reads as a snippet use.
 pub(super) fn accepted_carriers(dom: Dom, raw_html: bool) -> HashSet<Id> {
     let mut cx = Cx::new(dom, raw_html);
     let top = cx.kids(cx.dom.root);

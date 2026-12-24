@@ -26,6 +26,10 @@ fn a_carrier_in_an_inline_pre_takes_its_ordinal() {
         ),
         ("<h2><pre>USE</pre></h2>", "== [{{ $a }}]{}"),
         ("<p>USE</p>", "{{ $a }}"),
+        (
+            r#"<div><p class="div-label" style="break-before:page">USEx</p></div>"#,
+            ":::\n{.page-break}\n***\n\n{.div-label}\n{{ $a }}x\n:::",
+        ),
     ] {
         assert_eq!(
             import(html),
