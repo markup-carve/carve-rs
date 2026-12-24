@@ -103,7 +103,8 @@ fn same(node: V<'_>, claim: V<'_>, names: &[&str]) -> bool {
     }
     if let Some(name) = unclaimed(claim) {
         let source = node.get("source").and_then(|source| s(source, "name"));
-        return kind(node) == NodeKind::InlineExtension && source == Some(name);
+        let claimed = kind(node) == NodeKind::InlineExtension && source == Some(name);
+        return claimed || same_nodes(node, claim);
     }
     let mut equal = node.is_object();
     claim.each(&mut |field, value| {

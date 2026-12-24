@@ -163,3 +163,63 @@ fn a_change_in_a_slot_is_reported_there() -> Result<(), Failure> {
     assert_eq!(losses, [(Some("field-unspellable"), Some(path))]);
     Ok(())
 }
+
+/// The same form stands in a code span, and only one of the two extensions opens.
+#[test]
+fn a_form_in_a_code_span_takes_no_place_of_a_source() -> Result<(), Failure> {
+    let form = ":wiki[Page^[abc]]";
+    let note = pair("inline_footnote", &json!([wiki("Page^[abc]", "F1")]));
+    let (open, span) = (wiki("Page^[abc]", "F2"), code(form));
+    for (nodes, source) in [
+        ([&note, &open, &span], format!("^[F1]{form}`{form}`\n")),
+        ([&span, &note, &open], format!("`{form}`^[F1]{form}\n")),
+        ([&open, &span, &note], format!("{form}`{form}`^[F1]\n")),
+    ] {
+        let at = nodes.iter().position(|node| *node == &note).unwrap_or(0);
+        check(&json!(nodes), &[], &source, &[&format!("{at}/children/0")])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_source_of_two_lines_that_does_not_open_gives_its_fallback() -> Result<(), Failure> {
+    let note = pair("inline_footnote", &json!([wiki("Page\n^[abc]", "Page")]));
+    check(&json!([note]), &[], "^[Page]\n", &["0/children/0"])?;
+    let quote = pair(
+        "block_quote",
+        &json!([pair("paragraph", &json!([wiki("a\nb", "f")]))]),
+    );
+    let written = write_blocks(&json!([quote]), &[])?;
+    assert_eq!(written, ("> :wiki[a\n> b]\n".to_string(), Vec::new()));
+    Ok(())
+}
+
+#[test]
+fn a_source_in_the_caption_of_an_include_is_checked() -> Result<(), Failure> {
+    let request =
+        json!({"call": "parse", "source": "{{ part.crv @code:rust }}\n^ Cap\n", "options": {}});
+    let mut reply: Value = serde_json::from_str(&api::json::call(&request.to_string()))?;
+    let mut include = reply["ok"]["tree"]["children"][0].take();
+    let note = pair("inline_footnote", &json!([wiki("Page^[abc]", "Page")]));
+    include["caption"]["children"][0]["children"] = json!([note]);
+    let (source, losses) = write_blocks(&json!([include]), &[])?;
+    assert_eq!(source, "{{ part.crv @code:rust }}\n^ ^[Page]\n");
+    let path = "/children/0/caption/children/0/children/0/children/0";
+    assert_eq!(losses, [format!("{LOST} {path}")]);
+    Ok(())
+}
+
+/// A bundle leaves `other` and `wiki` in the spoiler, and only the second is a node of an extension in the tree.
+#[test]
+fn an_unchanged_core_extension_beside_a_claimed_one_keeps_the_source() -> Result<(), Failure> {
+    let source = ":spoiler[:other[a] :wiki[b]]\n";
+    let options = json!({"extensions": ["carve.spoiler", "carve.wiki"]});
+    let request = json!({"call": "parse", "source": source, "options": options});
+    let mut reply: Value = serde_json::from_str(&api::json::call(&request.to_string()))?;
+    let tree = reply["ok"]["tree"].take();
+    let request = json!({"call": "writeWithDiagnostics", "tree": tree, "options": options});
+    let reply: Value = serde_json::from_str(&api::json::call(&request.to_string()))?;
+    assert_eq!(reply["ok"]["output"], source, "{reply}");
+    assert_eq!(reply["ok"]["diagnostics"], json!([]));
+    Ok(())
+}

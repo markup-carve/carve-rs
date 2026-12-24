@@ -10,7 +10,8 @@ use super::{GroupReads, extension};
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use crate::write::node::kind;
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// A group is written again at most this often to settle one source per block. After that one write settles the rest.
 const MAX_ROUNDS: usize = 8;
@@ -59,9 +60,22 @@ pub(super) fn write_group_at_place<'t>(
 /// An extension that the last write gave as its source form.
 struct Placed<'t> {
     node: N<'t>,
-    form: String,
     /// The block whose content holds it.
     block: usize,
+}
+
+/// A piece of the output that the tree gives as it is: the source form of an extension, or a text that can look like one.
+struct Written<'t> {
+    text: Cow<'t, str>,
+    source: Option<Placed<'t>>,
+}
+
+impl<'t> Written<'t> {
+    /// The first line of a source form. In a container the other lines stand behind its prefix.
+    fn key(&self) -> Option<&str> {
+        self.source.as_ref()?;
+        self.text.split('\n').next()
+    }
 }
 
 /// The inline sources of `group` that open nothing in `source`, or open with other content.
@@ -71,57 +85,79 @@ fn closed_sources<'t>(
     source: String,
     reads: GroupReads<'_>,
 ) -> Vec<Placed<'t>> {
-    let mut placed = Vec::new();
+    let mut written = Vec::new();
     for node in group {
-        written_sources(w, node, (id(node), false), &mut placed);
+        written_sources(w, node, (id(node), false), &mut written);
     }
-    if placed.is_empty() {
-        return placed;
+    if written.iter().all(|piece| piece.source.is_none()) {
+        return Vec::new();
     }
     let text = source.clone();
     let open = reads.read(w, source, |w, parsed| {
         let mut found = Vec::new();
         opened(parsed, &mut found);
-        open_places(w, &placed, &found, &text)
+        open_places(w, &written, &found, &text)
     });
-    let mut open = open.into_iter();
-    placed.retain(|_| !open.next().unwrap_or(true));
-    placed
+    let placed = written.into_iter().filter_map(|piece| piece.source);
+    let closed = placed.zip(open).filter(|(_, open)| !open);
+    closed.map(|(place, _)| place).collect()
 }
 
-/// Adds the extensions below `node` that the last write gave as their source, in document order.
+/// Adds the extensions below `node` that the last write gave as their source, and the texts beside them, in document
+/// order.
 fn written_sources<'t>(
     w: &Writer<'t>,
     node: N<'t>,
     (block, in_cell): (usize, bool),
-    out: &mut Vec<Placed<'t>>,
+    out: &mut Vec<Written<'t>>,
 ) {
     let k = kind(node);
-    if k == NodeKind::Include {
-        return;
-    }
+    let literal = |text: Option<&'t str>| {
+        let text = text.filter(|text| text.contains(':'))?;
+        Some(Written {
+            text: text.into(),
+            source: None,
+        })
+    };
     let qualified = matches!(k, NodeKind::InlineExtension | NodeKind::BlockExtension)
         && s(node, "name").is_some_and(|name| name.contains('.'));
     if k == NodeKind::InlineExtension && qualified && !w.sources.gives_fallback(node) {
         if let Some(form) = super::inline::source_form(node) {
-            let form = placed_form(form, in_cell);
-            out.push(Placed { node, form, block });
+            out.push(Written {
+                text: placed_form(form, in_cell).into(),
+                source: Some(Placed { node, block }),
+            });
         }
         return;
     }
     if k == NodeKind::BlockExtension && !w.sp.lost.contains(&id(node)) {
+        let body = node.get("source").and_then(|source| s(source, "body"));
+        out.extend(literal(body));
         return;
     }
+    out.extend(
+        ["value", "raw", "href", "src"]
+            .into_iter()
+            .filter_map(|field| literal(s(node, field))),
+    );
     let block = if is_text_block(k) { id(node) } else { block };
     let in_cell = in_cell || k == NodeKind::TableCell;
     let falls_back = qualified && super::node::has(node, "fallback");
     for_each_slot(node, true, &mut |nodes, slot, _| {
-        if slot.starts_with("fallback") == falls_back && !slot.starts_with("metadata") {
+        if is_written(k, slot, falls_back) {
             for child in nodes {
                 written_sources(w, child, (block, in_cell), out);
             }
         }
     });
+}
+
+/// Whether the source holds the slot `slot` of a node of `kind`. Of an include it holds the caption alone.
+fn is_written(kind: NodeKind, slot: &str, falls_back: bool) -> bool {
+    match kind {
+        NodeKind::Include => slot == "caption",
+        _ => slot.starts_with("fallback") == falls_back && !slot.starts_with("metadata"),
+    }
 }
 
 /// Adds the core inline extensions below `node`.
@@ -136,46 +172,65 @@ fn opened<'p>(node: V<'p>, out: &mut Vec<V<'p>>) {
     });
 }
 
-/// Whether each of `placed` opens in `text`, whose parse holds the extensions `found` in document order.
-fn open_places(w: &Writer<'_>, placed: &[Placed<'_>], found: &[V<'_>], text: &str) -> Vec<bool> {
-    let mut next = 0;
-    let mut searched: HashMap<&str, usize> = HashMap::new();
-    let mut open = Vec::with_capacity(placed.len());
-    for place in placed {
-        let form = place.form.as_str();
-        // The prefixes of a container stand in a form of several lines.
-        if form.contains('\n') {
-            open.push(true);
-            continue;
-        }
-        // Where only the placed forms have this text, each stands at its own occurrence.
-        let own = placed.iter().filter(|other| other.form == form).count();
-        let start = (text.matches(form).count() == own).then(|| {
-            let from = searched.get(form).copied().unwrap_or(0);
-            let start = text.get(from..).and_then(|rest| rest.find(form));
-            from + start.unwrap_or(0)
-        });
-        if let Some(start) = start {
-            searched.insert(form, start + form.len());
-        }
-        let read = found.iter().enumerate().skip(next).find(|(_, read)| {
-            let Some((begin, end)) = span(**read) else {
-                return false;
-            };
-            start.is_none_or(|start| begin == start)
-                && end >= begin + form.len()
-                && text.get(begin..).is_some_and(|rest| rest.starts_with(form))
-                && extension::holds_source_content(w, place.node, **read)
-        });
-        open.push(read.is_some());
-        if let Some((at, read)) = read {
-            // The extensions in its content are part of the source.
-            let end = span(*read).map_or(0, |(_, end)| end);
-            let inside = |n: &&V<'_>| span(**n).is_some_and(|(begin, _)| begin < end);
-            next = at + found.iter().skip(at).take_while(inside).count();
+/// The keys of the source forms, by length: a form starts with a colon, so a text is searched only at its colons.
+struct Keys<'k> {
+    keys: HashSet<&'k str>,
+    lengths: BTreeSet<usize>,
+}
+
+impl<'k> Keys<'k> {
+    fn of(written: &'k [Written<'_>]) -> Self {
+        let keys: HashSet<_> = written.iter().filter_map(Written::key).collect();
+        let lengths = keys.iter().map(|key| key.len()).collect();
+        Self { keys, lengths }
+    }
+
+    /// Calls `visit` with each key in `text` and its place.
+    fn each_in(&self, text: &str, mut visit: impl FnMut(&'k str, usize)) {
+        for (at, _) in text.match_indices(':') {
+            let line = text.get(at..).and_then(|rest| rest.split('\n').next());
+            let line = line.unwrap_or_default();
+            for len in self.lengths.iter().take_while(|len| **len <= line.len()) {
+                if let Some(key) = line.get(..*len).and_then(|start| self.keys.get(start)) {
+                    visit(key, at);
+                }
+            }
         }
     }
-    open
+}
+
+/// Whether each source form in `written` opens in `text`, whose parse holds the extensions `found`.
+fn open_places(w: &Writer<'_>, written: &[Written<'_>], found: &[V<'_>], text: &str) -> Vec<bool> {
+    let keys = Keys::of(written);
+    let mut places: HashMap<&str, Vec<usize>> = HashMap::new();
+    keys.each_in(text, |key, at| places.entry(key).or_default().push(at));
+    // The number of each form among the occurrences of its key.
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    let mut numbers = Vec::new();
+    for piece in written {
+        if let Some(key) = piece.key() {
+            numbers.push((piece, key, seen.get(key).copied().unwrap_or(0)));
+        }
+        keys.each_in(&piece.text, |key, _| *seen.entry(key).or_default() += 1);
+    }
+    let starts = found
+        .iter()
+        .filter_map(|read| Some((span(*read)?.0, *read)));
+    let starts: HashMap<usize, V<'_>> = starts.collect();
+    let holds = |piece: &Written<'_>, at: usize| {
+        let source = piece.source.as_ref().zip(starts.get(&at));
+        source.is_some_and(|(place, read)| extension::holds_source_content(w, place.node, *read))
+    };
+    let opens = |(piece, key, number): (&Written<'_>, &str, usize)| {
+        let at = places.get(key).map_or(&[][..], Vec::as_slice);
+        if seen.get(key) == Some(&at.len()) {
+            return at.get(number).is_some_and(|at| holds(piece, *at));
+        }
+        // Another text has the form too, so its place is not known. It is refused where fewer open than were written.
+        let open = at.iter().filter(|at| starts.contains_key(at)).nth(number);
+        open.is_some_and(|at| holds(piece, *at))
+    };
+    numbers.into_iter().map(opens).collect()
 }
 
 /// Whether the content of a node of `kind` settles on its own.
