@@ -19,7 +19,7 @@ use serde_json::{Map, Value, json};
 
 mod cell_marks;
 use cell_marks::has_split_mark;
-pub(super) use cell_marks::holds_break;
+pub(super) use cell_marks::{holds_break, is_mark};
 mod spelled;
 use spelled::{spelled, with_children};
 

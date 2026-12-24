@@ -2,6 +2,7 @@
 //! backslash, and any other line end of the content is a space.
 
 use super::Writer;
+use super::flatten::is_mark;
 use super::grammar::LINE_COMMENT;
 use super::inline::{is_line_comment, written_breaks};
 use super::node::{N, children, for_each_slot, id, kind, list, s, text};
@@ -26,13 +27,15 @@ pub(super) fn note_held_breaks(w: &mut Writer<'_>, cell: N<'_>) {
     };
     let mut held = Vec::new();
     collect_held(children(block), false, &mut held);
-    w.sources.held_breaks.extend(held);
+    if !held.is_empty() {
+        w.sources.held_breaks.extend(held);
+    }
 }
 
 fn collect_held(nodes: Arr<'_>, inside: bool, held: &mut Vec<usize>) {
     for node in nodes {
         match kind(node) {
-            NodeKind::Text => {}
+            NodeKind::Text | NodeKind::Code => {}
             NodeKind::HardBreak if inside => held.push(id(node)),
             NodeKind::Ruby => {
                 for pair in list(node, "pairs").unwrap_or_else(Arr::empty) {
@@ -40,6 +43,10 @@ fn collect_held(nodes: Arr<'_>, inside: bool, held: &mut Vec<usize>) {
                         collect_held(list(pair, slot).unwrap_or_else(Arr::empty), inside, held);
                     }
                 }
+            }
+            // C2-A-175: small caps are written as their content.
+            k if is_mark(k) => {
+                collect_held(children(node), inside || k != NodeKind::SmallCaps, held);
             }
             _ => {
                 let inside = inside || !is_unmarked(node);
@@ -51,18 +58,17 @@ fn collect_held(nodes: Arr<'_>, inside: bool, held: &mut Vec<usize>) {
     }
 }
 
-/// C2-A-175, C2-X-023: whether the content of `node` is written with no mark around it.
+/// C2-X-023: whether `node` is an extension whose content is written with no mark around it.
 fn is_unmarked(node: V<'_>) -> bool {
-    match kind(node) {
-        NodeKind::SmallCaps => true,
-        NodeKind::InlineExtension => s(node, "name").is_some_and(|name| name.contains('.')),
-        _ => false,
-    }
+    kind(node) == NodeKind::InlineExtension
+        && s(node, "name").is_some_and(|name| name.contains('.'))
 }
 
 /// Reports each soft break of `cell`, which was written as `content`, and whether there is one.
 pub(super) fn lose_soft_breaks(w: &mut Writer<'_>, cell: N<'_>, content: &str) -> bool {
-    if !content.contains('\n') && !content.contains(LINE_COMMENT) {
+    // The single character rules a comment out faster than its opener.
+    let commented = content.contains('%') && content.contains(LINE_COMMENT);
+    if !commented && !content.contains('\n') {
         return false;
     }
     let mut lost = false;

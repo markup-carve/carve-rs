@@ -6,10 +6,10 @@ use crate::ast::NodeKind;
 use crate::view::V;
 use crate::write::node::{N, attrs, children, kind, text};
 
-/// Whether `node` can close before a break and open again behind it. A note or an extension would become two.
-fn is_mark(node: V<'_>) -> bool {
+/// Whether a node of `kind` can close before a break and open again behind it. A note or an extension would become two.
+pub(in crate::write) const fn is_mark(kind: NodeKind) -> bool {
     matches!(
-        kind(node),
+        kind,
         NodeKind::Emphasis
             | NodeKind::Strong
             | NodeKind::Underline
@@ -27,7 +27,7 @@ fn is_mark(node: V<'_>) -> bool {
 
 /// Whether a hard break stands below the mark `node`, with only marks between the two.
 pub(in crate::write) fn holds_break(node: V<'_>) -> bool {
-    is_mark(node)
+    is_mark(kind(node))
         && children(node)
             .iter()
             .any(|child| kind(child) == NodeKind::HardBreak || holds_break(child))
@@ -68,7 +68,7 @@ impl<'t> Flat<'t> {
 
     /// Appends `node`, or its parts and the hard breaks between them.
     fn split_mark(&mut self, node: N<'t>, out: &mut Vec<Out<'t>>) {
-        if !is_mark(node) {
+        if !is_mark(kind(node)) {
             out.push(Out::Kept(node));
             return;
         }

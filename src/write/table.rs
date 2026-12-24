@@ -439,6 +439,14 @@ fn written_cell<'t>(
     note_held_breaks(w, cell);
     let content = terminal_break(cell, cell_content(w, cell, flags));
     let soft = lose_soft_breaks(w, cell, &content);
+    if !soft && !content.contains('\n') {
+        return WrittenCell {
+            prefix: cell_prefix(w, cell, bare),
+            first: literal_fragment(content),
+            extra: Vec::new(),
+            places: Vec::new(),
+        };
+    }
     let parts: Vec<String> = content.split('\n').map(str::to_string).collect();
     let recorded = (parts.len() > 1)
         .then(|| fragment_places(w, row, cell, parts.len() - 1))
