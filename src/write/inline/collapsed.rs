@@ -25,7 +25,9 @@ impl CollapsedForms {
     fn keep(&mut self, node: usize, content: &str, form: Option<&String>) {
         let retained = content.len() + form.map_or(0, String::len);
         if self.chars.saturating_add(retained) > MAX_COLLAPSED_FORM_CHARS {
-            return;
+            // The earlier rounds fill it, and the later ones ask for their own spellings.
+            self.by_node.clear();
+            self.chars = 0;
         }
         self.chars += retained;
         let entry = (content.to_string(), form.cloned());
@@ -33,11 +35,11 @@ impl CollapsedForms {
     }
 }
 
-/// Bounds the kept spellings; a larger or later one is worked out again.
+/// Bounds the kept spellings, which start over where it is reached.
 const MAX_COLLAPSED_FORM_CHARS: usize = 1 << 22;
 
 /// C2-W-075: the content of a collapsed reference folds to its key (C2-I-079).
-pub(super) fn collapsed_content(
+pub(in crate::write) fn collapsed_content(
     w: &mut Writer<'_>,
     node: V<'_>,
     content: String,

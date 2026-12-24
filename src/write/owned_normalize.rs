@@ -736,16 +736,23 @@ fn starts_with_line_end(node: &Node) -> Option<bool> {
     if let Some((_, content)) = unwritten_wrapper(node) {
         return content.iter().find_map(starts_with_line_end);
     }
-    macro_rules! is_empty_pair {
-        ($pair:expr) => {
-            $pair.children.is_empty() && $pair.attrs.is_none() && $pair.lang.is_none()
-        };
-    }
     let writes_nothing = match node {
         Node::SoftBreak(_) => return Some(true),
         Node::Text(text) => text.value.is_empty(),
         Node::CitationGroup(group) => group.raw.is_empty(),
         Node::Ruby(ruby) => ruby.pairs.is_empty(),
+        _ => is_empty_pair(node),
+    };
+    (!writes_nothing).then_some(false)
+}
+
+fn is_empty_pair(node: &Node) -> bool {
+    macro_rules! is_empty_pair {
+        ($pair:expr) => {
+            $pair.children.is_empty() && $pair.attrs.is_none() && $pair.lang.is_none()
+        };
+    }
+    match node {
         Node::Strong(pair) => is_empty_pair!(pair),
         Node::Emphasis(pair) => is_empty_pair!(pair),
         Node::Underline(pair) => is_empty_pair!(pair),
@@ -756,8 +763,7 @@ fn starts_with_line_end(node: &Node) -> Option<bool> {
         Node::Delete(pair) => is_empty_pair!(pair),
         Node::Strike(pair) => is_empty_pair!(pair),
         _ => false,
-    };
-    (!writes_nothing).then_some(false)
+    }
 }
 
 fn is_line_holder(node: &Node) -> bool {

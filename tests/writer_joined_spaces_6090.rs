@@ -607,7 +607,14 @@ fn the_final_trim_crosses_blank_siblings_without_a_written_suffix() -> Result<()
         ]}}"#
         )
     };
-    for tail in [blank.to_string(), format!("{blank},{blank}")] {
+    // A space from a wrapper is dropped the same way.
+    let nested = r#"{"type":"small_caps","children":[{"type":"text","value":" "}]}"#;
+    let tails = [
+        blank.to_string(),
+        format!("{blank},{blank}"),
+        format!("{nested},{blank}"),
+    ];
+    for tail in tails {
         check_boundary(
             &paragraph(&tail),
             &WriteOptions::default(),
@@ -615,19 +622,6 @@ fn the_final_trim_crosses_blank_siblings_without_a_written_suffix() -> Result<()
             "/children/0/children",
         )?;
     }
-    // A space from a wrapper is dropped the same way.
-    let nested = r#"{"type":"small_caps","children":[{"type":"text","value":" "}]}"#;
-    let wire = paragraph(&format!("{nested},{blank}"));
-    let tree = decode_tree(&wire, &TreeReadOptions::default())?;
-    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
-    assert_eq!(result.source, " a b\r\n");
-    let lost = "/children/0/children/1/value";
-    assert!(
-        result
-            .diagnostics
-            .iter()
-            .any(|d| d.path.as_deref() == Some(lost))
-    );
     Ok(())
 }
 

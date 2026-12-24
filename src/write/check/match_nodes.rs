@@ -15,6 +15,7 @@ use super::{
     repairs_inside, respell, same_value, stage_b_table, text_at,
 };
 use crate::ast::NodeKind;
+use crate::hash::AddrMap;
 use crate::view::{Arr, V};
 use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
@@ -198,23 +199,39 @@ pub(super) fn intact_inline_structure(
         read.get(0).map_or(0, id),
         read.len(),
     );
-    *c.inline_structure
-        .entry(key)
-        .or_insert_with(|| same_inline_structure(expected, read))
-}
-
-fn same_inline_structure(expected: &[N<'_>], read: Arr<'_>) -> bool {
-    expected.len() == read.len()
+    if let Some(&same) = c.inline_structure.get(&key) {
+        return same;
+    }
+    let nodes = &mut c.node_structure;
+    let same = expected.len() == read.len()
         && expected
             .iter()
             .zip(read)
-            .all(|(&node, other)| same_node_structure(node, other))
+            .all(|(&node, other)| same_node_structure(nodes, node, other));
+    c.inline_structure.insert(key, same);
+    same
 }
 
-fn same_node_structure(expected: N<'_>, read: V<'_>) -> bool {
+/// The answers for the pairs of nodes asked so far: every level of a nest asks for the whole nest below it.
+pub(super) type NodeStructure = AddrMap<(usize, usize), bool>;
+
+fn same_node_structure(known: &mut NodeStructure, expected: N<'_>, read: V<'_>) -> bool {
     if !same_type(expected, read) {
         return false;
     }
+    if matches!(kind(expected), NodeKind::Text | NodeKind::SoftBreak) {
+        return true;
+    }
+    let key = (id(expected), id(read));
+    if let Some(&same) = known.get(&key) {
+        return same;
+    }
+    let same = same_slots(known, expected, read);
+    known.insert(key, same);
+    same
+}
+
+fn same_slots(known: &mut NodeStructure, expected: N<'_>, read: V<'_>) -> bool {
     let mut slots = std::collections::HashMap::new();
     for_each_slot(read, false, &mut |nodes, path, _| {
         slots.insert(path.to_string(), nodes);
@@ -227,7 +244,7 @@ fn same_node_structure(expected: N<'_>, read: V<'_>) -> bool {
                     && nodes
                         .iter()
                         .zip(other)
-                        .all(|(node, read)| same_node_structure(node, read))
+                        .all(|(node, read)| same_node_structure(known, node, read))
             });
     });
     same && slots.is_empty()

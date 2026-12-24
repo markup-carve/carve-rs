@@ -684,7 +684,7 @@ fn link_node<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
 }
 
 mod backslash;
-mod collapsed;
+pub(super) mod collapsed;
 mod edges;
 pub(super) use edges::{empty_wrapper, invisible_text, placed_form, source_form, text_suffix};
 mod image;

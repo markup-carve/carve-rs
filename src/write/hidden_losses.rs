@@ -187,27 +187,27 @@ impl<'t> Scan<'t> {
             NodeKind::CitationGroup => self.raw(w, s(node, "raw").unwrap_or(""), &before, line),
             NodeKind::Comment if s(node, "form") == Some("line") && !line.of_block => {
                 if self.comment.is_some() {
-                    self.continue_comment(w);
-                    // The open comment holds the marks of this one, so the node is gone.
-                    lose(w, node, None);
+                    self.take_node(w, node);
                 } else {
                     self.comment = Some(Comment::Node(node));
                 }
             }
             _ if self.is_transparent(node) || writes_nothing(node) => self.tail = before,
-            _ => {
-                if line.inline {
-                    self.take_node(w, node);
-                } else {
-                    self.continue_comment(w);
-                }
-                if self.holds_line_feed(node) {
-                    self.end_line();
-                }
-                if line.inline {
-                    self.tail.push(FILLED);
-                }
-            }
+            _ => self.enter_written(w, node, line),
+        }
+    }
+
+    fn enter_written(&mut self, w: &mut Writer<'_>, node: V<'t>, line: Line) {
+        if line.inline {
+            self.take_node(w, node);
+        } else {
+            self.continue_comment(w);
+        }
+        if self.holds_line_feed(node) {
+            self.end_line();
+        }
+        if line.inline {
+            self.tail.push(FILLED);
         }
     }
 

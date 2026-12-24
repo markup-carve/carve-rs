@@ -133,12 +133,7 @@ fn consumed_blanks(
             || (follower == nodes.len() && initial != Position::Interior);
         for index in (start..end).rev() {
             let Some(n) = nodes.get(index) else { continue };
-            // Percent signs are literal in a line block (C2-B-135).
-            let start = if initial == Position::LineBlock {
-                edges.start(n)
-            } else {
-                edges.comment_start(n, initial, folded)
-            };
+            let start = edges.start_at(n, initial, folded);
             if consumed && !exempt && ends_in_blanks(n) {
                 blanks.insert(index);
             }
