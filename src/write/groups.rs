@@ -53,11 +53,11 @@ pub(super) fn write_document<'t>(w: &mut Writer<'t>, doc: N<'t>) -> String {
             at = write_group(w, doc, at, (&mut out, &mut before, &mut list), reads);
         }
     }
-    if out.is_empty() {
-        "\n".into()
-    } else {
-        out.join("\n") + "\n"
+    // C2-W-022: a last paragraph that lost its content, or ends in a break, leaves empty lines behind.
+    while out.last().is_some_and(String::is_empty) {
+        out.pop();
     }
+    out.join("\n") + "\n"
 }
 
 /// Writes the group that starts at `from` onto `out`, and returns where the next group starts.
