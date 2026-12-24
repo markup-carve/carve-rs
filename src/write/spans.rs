@@ -9,9 +9,16 @@ use crate::shared_value::{Map, Value};
 use crate::view::{Arr, V};
 use crate::write::node::kind;
 
+/// The marked copy in the form of the supplied tree. The importer's tree keeps its prepared projection; another tree is
+/// written from its JSON, which every reader of a supplied tree with extensions or a layout takes.
+enum Marked {
+    Imported(Value),
+    Json(serde_json::Value),
+}
+
 /// The copy of the tree with the marks, and how its rows map back to the supplied ones.
 pub(super) struct Spans {
-    pub(super) doc: Value,
+    doc: Marked,
     /// For each changed row, by its path: the path in the supplied tree of each cell of the copy.
     rows: Vec<(String, Vec<String>)>,
     /// The paths of the cells whose row span has no spelling.
@@ -356,7 +363,12 @@ pub(super) fn add(doc: V<'_>, counts: Option<bool>) -> Option<Spans> {
     let mut rows_out = Vec::new();
     let mut unspelled = Vec::new();
     mark_tables(&mut copy, &mut String::new(), &mut rows_out, &mut unspelled);
-    copy.prepare_projection();
+    let copy = if matches!(doc, V::Imp(_)) {
+        copy.prepare_projection();
+        Marked::Imported(copy)
+    } else {
+        Marked::Json(V::Imp(&copy).to_value())
+    };
     rows_out.sort_by_key(|(row, _)| std::cmp::Reverse(row.len()));
     (!rows_out.is_empty() || !unspelled.is_empty()).then_some(Spans {
         doc: copy,
@@ -418,6 +430,13 @@ pub(super) fn json_has_counts(value: &serde_json::Value) -> bool {
 }
 
 impl Spans {
+    pub(super) const fn doc(&self) -> V<'_> {
+        match &self.doc {
+            Marked::Imported(value) => V::Imp(value),
+            Marked::Json(value) => V::Json(value),
+        }
+    }
+
     /// The path in the supplied tree of a path of the copy: a cell behind an added mark moves back,
     /// and an added mark names its covering cell.
     pub(super) fn remap(&self, path: &str) -> String {
