@@ -1,5 +1,6 @@
 use crate::holds;
 
+use carve::api::TreeErrorReason;
 use carve::reader::{TreeError, read_tree_value};
 use holds::{Gate, Holds};
 use serde::Deserialize as _;
@@ -85,17 +86,21 @@ fn c2_x_046_a_missing_slot_of_tabs_and_a_tab_names_the_node() {
     let empty = serde_json::json!({});
     let tabs = |tab: Value| Some(serde_json::json!({"tabs": [tab]}));
     for (slots, expected, reason) in [
-        (None, "/children/0", "invalid-extension"),
-        (Some(empty), "/children/0/slots", "invalid-value"),
+        (None, "/children/0", TreeErrorReason::InvalidExtension),
+        (
+            Some(empty),
+            "/children/0/slots",
+            TreeErrorReason::InvalidValue,
+        ),
         (
             tabs(tab(None)),
             "/children/0/slots/tabs/0",
-            "invalid-extension",
+            TreeErrorReason::InvalidExtension,
         ),
         (
             tabs(tab(Some(title))),
             "/children/0/slots/tabs/0",
-            "invalid-extension",
+            TreeErrorReason::InvalidExtension,
         ),
     ] {
         let tree = serde_json::json!({"type": "document", "astVersion": "3.0", "extensions": [
@@ -105,7 +110,7 @@ fn c2_x_046_a_missing_slot_of_tabs_and_a_tab_names_the_node() {
         let result = read_tree_value(tree);
         assert!(
             matches!(&result, Err(TreeError { path, reason: code, .. })
-                if path == expected && code.to_string() == reason),
+                if path == expected && *code == reason),
             "{expected}: {result:?}"
         );
     }
