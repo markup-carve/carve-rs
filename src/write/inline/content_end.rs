@@ -1,8 +1,8 @@
 //! The content of a leaf block or a title, whose last nodes stand at a line end.
 
 use super::{
-    Arr, BARE_BREAKS, N, NodeKind, V, Writer, children, empty_wrapper, ends_with_fold, id,
-    invisible_text, kind, loses_last_cr, trim_end, write_inlines,
+    Arr, BARE_BREAKS, CLASS_BREAKS, N, NodeKind, V, Writer, children, empty_wrapper,
+    ends_with_fold, id, invisible_text, kind, loses_last_cr, trim_end, write_inlines,
 };
 
 /// The source of the content of a text leaf: no space or tab of text stands at its end (C2-W-022).
@@ -92,4 +92,19 @@ pub(in crate::write) fn is_blank_content(nodes: Arr<'_>) -> bool {
         NodeKind::SmallCaps => is_blank_content(children(node)),
         _ => empty_wrapper(node),
     })
+}
+
+/// The source of the quoted title `nodes`. C2-I-102: a hard break that ends it is a backslash and one space, which
+/// needs no line ending.
+pub(in crate::write) fn write_title<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32) -> String {
+    let mut out = write_inlines(w, nodes, flags & !(BARE_BREAKS | CLASS_BREAKS));
+    let ends_in_break = nodes
+        .iter()
+        .rfind(|node| !invisible_text(**node))
+        .is_some_and(|last| kind(*last) == NodeKind::HardBreak);
+    if ends_in_break && out.ends_with('\n') {
+        out.pop();
+        out.push(' ');
+    }
+    out
 }

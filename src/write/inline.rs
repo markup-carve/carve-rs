@@ -698,7 +698,7 @@ mod place;
 use backslash::TrailingBackslash;
 pub(super) use collapsed::{CollapsedCandidates, CollapsedForms};
 use collapsed::{collapsed_alt, collapsed_content, is_label_space};
-pub(super) use content_end::{is_blank_content, write_content};
+pub(super) use content_end::{is_blank_content, write_content, write_title};
 use line_comment::{
     cell_comment, ends_with_fold, is_line_comment, open_line_comment, placed_break,
 };
