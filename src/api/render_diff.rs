@@ -108,10 +108,7 @@ impl Carve {
         if equal(&old, &next) {
             return self.render_tree(after, opts);
         }
-        let with_notes = children(&old)
-            .iter()
-            .chain(children(&next))
-            .any(|n| kind(n) == "footnote");
+        let with_notes = link::has_notes(&before_json) || link::has_notes(&after_json);
         let fragment_host = self.extensions.has_transforms().then(|| {
             let mut host = self.clone();
             host.diff_transformed_view = true;

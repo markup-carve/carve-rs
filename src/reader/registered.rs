@@ -110,10 +110,13 @@ impl<'a> Claim<'a> {
             .iter()
             .find(|rule| rule["name"] == name && rule["version"] == node["version"])?;
         // A member such as `carve.tab` is known with its parent, too.
-        let parent = rule.pointer("/parent/name").and_then(Value::as_str);
+        let parent = rule.pointer("/parent/name");
         extensions
             .iter()
-            .any(|known| known.name == name || parent == Some(known.name.as_str()))
+            .any(|known| {
+                rule["version"] == known.version
+                    && (known.name == name || parent.is_some_and(|parent| *parent == known.name))
+            })
             .then_some(Self { node, rule })
     }
 }
@@ -255,10 +258,11 @@ mod tests {
             "version": "1",
             "slots": {"tabs": [], "extra": []}
         });
-        let claim = Claim::of(&node, &[ExtensionDeclaration::new("carve.tabs", "1")]).expect("a registered extension");
+        let known = [ExtensionDeclaration::new("carve.tabs", "1")];
+        let checked = Claim::of(&node, &known).map(|claim| check_node(claim, "/node", None));
         assert!(matches!(
-            check_node(claim, "/node", None),
-            Err(TreeError { path, message, .. })
+            checked,
+            Some(Err(TreeError { path, message, .. }))
                 if path == "/node/slots/extra" && message == "unregistered extension slot"
         ));
     }

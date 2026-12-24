@@ -53,6 +53,13 @@ pub(super) struct Pair<'a> {
     pub(super) next: &'a Value,
 }
 
+/// Whether an encoded tree defines a note, in a block of its own or at its place. A text value escapes its quotes.
+pub(super) fn has_notes(tree: &str) -> bool {
+    [r#""type":"footnote""#, r#""type":"inline_footnote""#]
+        .iter()
+        .any(|note| tree.contains(note))
+}
+
 /// Splits a rendered carrier link into its text and the marks behind it.
 fn split(carrier: &str) -> InlineHtml {
     let mut end = carrier.len();

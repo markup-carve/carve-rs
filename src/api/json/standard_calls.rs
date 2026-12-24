@@ -1,7 +1,7 @@
 //! JSON facade calls for source lint, format, parse, and tree operations.
 
 use super::{CallOptions, Carve, EncodeOptions, Error, Map, Reply, Value};
-use super::{dependencies, entries, input, registered, source, tree, tree_value};
+use super::{dependencies, entries, input, source, tree, tree_value};
 use serde_json::json;
 
 pub(super) fn lint_call(req: &Value, opts: &CallOptions) -> Result<Value, Error> {
@@ -28,7 +28,7 @@ pub(super) fn format_call(
 }
 
 pub(super) fn tree_call(host: &Carve, name: &str, req: &Value) -> Result<Value, Error> {
-    let extensions = registered(host);
+    let extensions = host.declarations();
     if name == "decodeTree" {
         let annotations = parse_annotations(req)?;
         let text = req

@@ -144,6 +144,12 @@ fn a_changed_inline_footnote_keeps_its_mark() {
     ] {
         let html = diff(before, after);
         assert!(html.contains(&expected), "{after}: {html}");
+        let note = |id: &str, text: &str| {
+            format!("<li{id}>\n        <p>{text}<a href=\"#fnref1\" role=\"doc-backlink\"")
+        };
+        let (old, new) = (note("", "old"), note(" id=\"fn1\"", "new"));
+        let old = html.find(&old).unwrap_or_else(|| panic!("{html}"));
+        assert!(html.find(&new).is_some_and(|new| old < new), "{html}");
     }
 }
 

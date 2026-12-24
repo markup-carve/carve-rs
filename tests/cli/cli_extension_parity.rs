@@ -61,6 +61,31 @@ fn supplied_tree_refuses_an_unregistered_required_extension_for_both_commands() 
     }
 }
 
+/// C2-X-038
+#[test]
+fn a_supplied_tree_is_checked_against_the_extensions_of_the_command() {
+    let tree = json!({"type": "document", "astVersion": "3.0",
+        "extensions": [{"name": "carve.details", "version": "1", "required": false, "slots": ["title", "body"]}],
+        "children": [{"type": "block_extension", "name": "carve.details", "version": "1", "children": [],
+            "fallback": [{"type": "paragraph", "children": [{"type": "text", "value": "x"}]}]}]})
+    .to_string();
+    // Without a registration both read the tree; `fmt` then has no source form for the node.
+    for (command, unknown) in [("fmt", 1), ("render", 0)] {
+        let (status, _, stderr) = run(&[command, "--from-ast", "-"], &tree);
+        assert_eq!(status, unknown, "{command}: {stderr}");
+        let known = [
+            command,
+            "--from-ast",
+            "--extensions",
+            r#"["carve.details"]"#,
+            "-",
+        ];
+        let (status, stdout, stderr) = run(&known, &tree);
+        assert_eq!((status, stdout.as_str()), (2, ""), "{command}: {stderr}");
+        assert!(stderr.contains("/children/0"), "{command}: {stderr}");
+    }
+}
+
 #[test]
 fn either_spoiler_name_claims_both_forms_and_inline_has_no_slot() {
     let source = "A :spoiler[secret] word.\n\n::: spoiler \"Hint\"\nHidden body.\n:::\n";

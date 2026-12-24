@@ -534,19 +534,22 @@ fn input(s: &Source) -> Input<'_> {
     }
 }
 
-/// The declarations of every extension the host knows, those of its own settings among them.
-fn registered(host: &Carve) -> Vec<super::ExtensionDeclaration> {
-    let mut known = host.extensions.declarations();
-    known.extend(host.standard.declarations());
-    known
-}
-
 /// The tree of a request, read with the extensions of the call as the registered ones (C2-T-005).
 fn tree(host: &Carve, req: &Value) -> Result<Tree, Error> {
     let value = req
         .get("tree")
         .ok_or_else(|| Error::option("tree", "the call takes a tree"))?;
-    Tree::from_value_with(value, &registered(host))
+    Tree::from_value_with(value, &host.declarations())
+}
+
+/// The trees `a` and `b` of a request.
+fn tree_pair(req: &Value, known: &[super::ExtensionDeclaration]) -> Result<(Tree, Tree), Error> {
+    let a = req.get("a").ok_or_else(|| Error::option("a", "required"))?;
+    let b = req.get("b").ok_or_else(|| Error::option("b", "required"))?;
+    Ok((
+        Tree::from_value_with(a, known)?,
+        Tree::from_value_with(b, known)?,
+    ))
 }
 
 fn tree_value(tree: &Tree) -> Value {
@@ -579,14 +582,10 @@ fn dependencies(tree: &Tree) -> Value {
 /// `diffTree` (`a`, `b`), `applyPatch` (`tree`, `patch`, `fingerprint`),
 /// `sourceFingerprint` (`source` or `sourceBytes`) and `treeFingerprint`.
 fn patch_call(host: &Carve, name: &str, req: &Value) -> Result<Value, Error> {
-    let tree_at = |key: &str| {
-        req.get(key)
-            .ok_or_else(|| Error::option(key, format!("{name} takes a tree as {key}")))
-            .and_then(Tree::from_value)
-    };
     Ok(match name {
         "diffTree" => {
-            let patch = super::diff_tree(&tree_at("a")?, &tree_at("b")?)?;
+            let (a, b) = tree_pair(req, &host.declarations())?;
+            let patch = super::diff_tree(&a, &b)?;
             Value::Object(std::iter::once(("patch".to_owned(), patch.into_value())).collect())
         }
         "applyPatch" => apply_patch_call(host, req)?,
@@ -606,19 +605,18 @@ fn patch_call(host: &Carve, name: &str, req: &Value) -> Result<Value, Error> {
 }
 
 fn reversible_patch_call(host: &Carve, name: &str, req: &Value) -> Result<Value, Error> {
-    let pair = || -> Result<(Tree, Tree), Error> {
-        let a = req.get("a").ok_or_else(|| Error::option("a", "required"))?;
-        let b = req.get("b").ok_or_else(|| Error::option("b", "required"))?;
-        Ok((Tree::from_value(a)?, Tree::from_value(b)?))
+    let extensions = host.declarations();
+    let read = super::TreeReadOptions {
+        extensions: &extensions,
+        ..super::TreeReadOptions::default()
     };
-    let read = super::TreeReadOptions::default();
     match name {
         "createReversibleTreePatch" => {
-            let (a, b) = pair()?;
+            let (a, b) = tree_pair(req, &extensions)?;
             Ok(json!({"patch": super::create_reversible_tree_patch(&a, &b, &read)?}))
         }
         "summarizeTreeChanges" => {
-            let (a, b) = pair()?;
+            let (a, b) = tree_pair(req, &extensions)?;
             Ok(json!({"changes": super::summarize_tree_changes(&a, &b, &read)?}))
         }
         _ => reversible::apply(host, req),
@@ -633,12 +631,16 @@ fn apply_patch_call(host: &Carve, req: &Value) -> Result<Value, Error> {
                 .ok_or_else(|| Error::option("fingerprint", "not text"))?,
         ),
     };
+    let extensions = host.declarations();
     let patched = super::patch::apply_operations(
         &tree(host, req)?,
         super::patch::operations(req.get("patch"))?,
         &super::PatchOptions {
             fingerprint,
-            ..super::PatchOptions::default()
+            read: super::TreeReadOptions {
+                extensions: &extensions,
+                ..super::TreeReadOptions::default()
+            },
         },
     )?;
     Ok(json!({ "tree": tree_value(&patched) }))

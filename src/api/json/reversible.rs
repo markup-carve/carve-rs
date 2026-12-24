@@ -13,11 +13,15 @@ pub(super) fn apply(host: &Carve, req: &Value) -> Result<Value, Error> {
         Some("inverse") => PatchDirection::Inverse,
         _ => return Err(Error::option("direction", "expected forward or inverse")),
     };
+    let extensions = host.declarations();
     let result = api::apply_reversible_tree_patch(
         &tree(host, req)?,
         &patch,
         direction,
-        &api::TreeReadOptions::default(),
+        &api::TreeReadOptions {
+            extensions: &extensions,
+            ..api::TreeReadOptions::default()
+        },
     )?;
     Ok(json!({"tree": tree_value(&result)}))
 }
