@@ -9,6 +9,7 @@ mod copying;
 pub(crate) mod core_form;
 mod extension;
 mod fingerprint;
+mod matching;
 mod transform;
 mod work;
 pub(crate) use copying::copy_cost;

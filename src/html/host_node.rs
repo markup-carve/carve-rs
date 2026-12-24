@@ -17,6 +17,8 @@ pub(crate) struct NodeOrigin<'s, 'a> {
     pub(crate) enclosing: Option<&'s str>,
     /// The anchor ids of the note marks, which a copy takes with it.
     pub(crate) mark_ids: Option<&'s AddrMap<usize, String>>,
+    /// Whether a named slot of the node holds an expanded include.
+    pub(crate) slot_include: bool,
 }
 
 impl NodeOrigin<'_, '_> {

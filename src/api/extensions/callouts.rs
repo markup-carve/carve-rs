@@ -4,7 +4,7 @@ use super::{Bundle, declaration};
 use crate::api::extension::ArenaRenderer;
 use crate::api::extension::EngineTransform;
 use crate::api::extension::engine_transform;
-use crate::api::extension::places::{InPlace, PlaceRenderer, Places, slot};
+use crate::api::extension::places::{InPlace, PlaceRenderer, Places, needs_block, slot};
 use crate::api::{
     Channel, DocumentTransform, Element, Error, Extension, Output, RenderContext, Tree,
 };
@@ -461,6 +461,7 @@ impl PlaceRenderer for List {
         places: &Places<'n, 'a>,
         cx: &RenderContext<'_>,
     ) -> Result<Output, Error> {
+        needs_block(node, "callout list")?;
         let items = slot(node, "lines")
             .unwrap_or_default()
             .split(|child| matches!(child, ast::Node::SoftBreak(_)))

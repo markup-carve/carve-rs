@@ -76,7 +76,7 @@ impl crate::html::ExtensionHook for Host<'_> {
             _ => return None,
         };
         // C2-N-075: a slot keeps its include nodes, which only an owned copy takes apart.
-        if origin.files.is_some() && slots_include(node) {
+        if origin.slot_include {
             return self.render_owned(&origin.node(node), block, depth, captioned);
         }
         let cx = self.context(block, depth, captioned);
@@ -91,15 +91,6 @@ impl crate::html::ExtensionHook for Host<'_> {
         };
         Some(self.finished(name, output, places.into_inner(), trusted_raw))
     }
-}
-
-/// Whether a named slot of the node holds an expanded include.
-fn slots_include(node: &Node<'_>) -> bool {
-    let Node::BlockExtension(ext) = node else {
-        return false;
-    };
-    let mut slots = ext.slots.as_deref().unwrap_or_default().iter();
-    slots.any(|slot| crate::include::has_expanded(slot.nodes))
 }
 
 /// The renderer that takes a node.

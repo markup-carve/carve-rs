@@ -188,3 +188,73 @@ fn the_long_description_of_an_image_in_a_slot_follows_the_paragraph() {
         "<p><span class=\"term\">p<img src=\"x\" alt=\"h\"></span></p>\n<p>description</p>"
     );
 }
+
+#[test]
+fn a_heading_keeps_its_carrier_and_its_copy_in_a_table_of_contents_has_none() {
+    for (extensions, renderers) in [
+        (&["carve.toc"][..], false),
+        (&["carve.toc", "carve.headingNumbers"][..], true),
+    ] {
+        let mut options = options(extensions, true);
+        if !renderers {
+            options["renderers"] = json!({});
+        }
+        let reply = call(
+            &json!({"call": "render", "source": "{$s}: API\n\n= H {{ $s }}", "options": options}),
+        );
+        let html = reply["html"].as_str().expect("HTML");
+        let carrier = "H <span data-carve-snippet=\"1:inline:$s\">API</span></h1>";
+        assert!(html.contains(carrier), "{html}");
+        assert_eq!(html.matches("data-carve-snippet=").count(), 1, "{html}");
+    }
+}
+
+#[test]
+fn an_expanded_include_in_a_slot_renders_its_content() {
+    let include = json!({"type": "include", "path": "part.crv", "file": "part.crv", "children": [
+        {"type": "paragraph", "children": [{"type": "text", "value": "inside"}]}]});
+    let block = |name: &str, slots: Value| {
+        json!({"type": "block_extension", "name": name, "version": "1",
+            "children": [], "fallback": [], "slots": slots})
+    };
+    let title = json!([{"type": "text", "value": "t"}]);
+    let tab = block(
+        "carve.tab",
+        json!({"title": title.clone(), "body": [include.clone()]}),
+    );
+    for (name, extension) in [
+        (
+            "carve.details",
+            block("carve.details", json!({"title": title, "body": [include]})),
+        ),
+        ("carve.tabs", block("carve.tabs", json!({"tabs": [tab]}))),
+    ] {
+        let declared = |name: &str, slots: Value| json!({"name": name, "version": "1", "required": false, "slots": slots});
+        let tree = json!({"type": "document", "astVersion": "3.0", "children": [extension],
+            "extensions": [declared("carve.details", json!(["title", "body"])),
+                declared("carve.tabs", json!(["tabs"])), declared("carve.tab", json!(["title", "body"]))]});
+        let report = call(&json!({"call": "renderWithDiagnostics", "tree": tree,
+            "options": options(&[name], false)}));
+        let html = report["html"].as_str().expect("HTML");
+        assert!(html.contains("<p>inside</p>"), "{name}: {report}");
+        assert!(!html.contains("{{"), "{name}: {html}");
+    }
+}
+
+#[test]
+fn an_inline_node_with_the_name_of_a_block_extension_writes_its_fallback() {
+    let text = json!([{"type": "text", "value": "z"}]);
+    let node = json!({"type": "inline_extension", "name": "carve.details", "version": "1",
+        "children": [], "slots": {"title": text, "body": []}, "fallback": text});
+    let tree = json!({"type": "document", "astVersion": "3.0",
+        "extensions": [{"name": "carve.details", "version": "1", "required": false,
+            "slots": ["title", "body"]}],
+        "children": [{"type": "paragraph", "children": [node]}]});
+    let report = call(&json!({"call": "renderWithDiagnostics", "tree": tree,
+        "options": options(&["carve.details"], false)}));
+    assert_eq!(report["html"], "<p>z</p>");
+    assert_eq!(
+        report["diagnostics"][0]["code"],
+        "extension-renderer-failed"
+    );
+}

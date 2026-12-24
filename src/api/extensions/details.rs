@@ -2,7 +2,7 @@
 
 use super::apparatus::output_attrs;
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
-use crate::api::extension::places::{InPlace, PlaceRenderer, Places, slot};
+use crate::api::extension::places::{InPlace, PlaceRenderer, Places, needs_block, slot};
 use crate::api::{Channel, Element, Error, Extension, Output, RenderContext};
 use crate::ast::{self, Node};
 use crate::html::NodeOrigin;
@@ -148,6 +148,7 @@ impl PlaceRenderer for Details {
         places: &Places<'n, 'a>,
         cx: &RenderContext<'_>,
     ) -> Result<Output, Error> {
+        needs_block(node, "disclosure")?;
         let label = cx.label("carve.details").unwrap_or("Details");
         Ok(disclosure_output(node, origin, places, cx, (label, &[])))
     }
@@ -227,6 +228,7 @@ impl PlaceRenderer for SpoilerBlock {
         places: &Places<'n, 'a>,
         cx: &RenderContext<'_>,
     ) -> Result<Output, Error> {
+        needs_block(node, "disclosure")?;
         let label = cx.label("carve.spoilerBlock").unwrap_or("Spoiler");
         if !self.0 {
             let look = (label, &["spoiler"][..]);

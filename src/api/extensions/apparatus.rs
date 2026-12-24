@@ -1,6 +1,6 @@
 //! Shared document-view operations for glossary, index and citations.
 
-use crate::api::extension::places::{PlaceRenderer, Places, slot};
+use crate::api::extension::places::{PlaceRenderer, Places, needs_block, slot};
 use crate::api::{Error, RenderContext, Tree};
 use crate::ast::extension::DeclaredSlots;
 use serde_json::{Value, json};
@@ -239,6 +239,7 @@ impl PlaceRenderer for Body {
         places: &Places<'n, 'a>,
         _cx: &RenderContext<'_>,
     ) -> Result<crate::api::Output, Error> {
+        needs_block(node, "body")?;
         Ok(places.blocks(slot(node, "body").unwrap_or_default(), None))
     }
 }

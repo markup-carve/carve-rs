@@ -157,6 +157,15 @@ fn cut_texts(nodes: &mut [owned::Node], (lead, trail): (usize, usize)) {
     }
 }
 
+/// Refuses a node that is no block extension, so that its fallback is written.
+pub(crate) fn needs_block(node: &Node<'_>, what: &str) -> Result<(), Error> {
+    if matches!(node, Node::BlockExtension(_)) {
+        return Ok(());
+    }
+    let reason = format!("{what} needs a block extension");
+    Err(Error::option("renderer", reason))
+}
+
 /// The nodes of slot `name` of an arena extension node.
 pub(crate) fn slot<'n, 'a>(node: &'n Node<'a>, name: &str) -> Option<&'n [Node<'a>]> {
     let slots: &'n [ast::ExtensionSlot<'a>] = match node {
