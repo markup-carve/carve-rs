@@ -214,13 +214,15 @@ pub fn kinds_below(w: &mut Writer<'_>, node: V<'_>) -> u8 {
         return k;
     }
     let mut kinds = 0;
-    for c in children(node) {
+    // C2-W-070: where the fallback of an extension is written, its nodes count.
+    let content = edges::written_fallback(w, node).unwrap_or_else(|| children(node));
+    for c in content {
         match kind(c) {
             NodeKind::Emphasis => kinds |= 1,
             NodeKind::Strong => kinds |= 2,
             _ => {}
         }
-        if has(c, "children") {
+        if has(c, "children") || has(c, "fallback") {
             kinds |= kinds_below(w, c);
         }
     }
@@ -853,7 +855,7 @@ fn label_char(
 
 mod backslash;
 mod edges;
-pub(super) use edges::{empty_wrapper, invisible_text, text_suffix};
+pub(super) use edges::{empty_wrapper, invisible_text, placed_form, source_form, text_suffix};
 mod image;
 mod line_comment;
 mod place;
@@ -1250,7 +1252,7 @@ fn inline_extension<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
         return format!(":{name}[{content}]");
     }
     if let Some(form) = edges::inline_source(w, node) {
-        return form;
+        return placed_form(form, flags & IN_CELL != 0);
     }
     lose(w, node, None);
     mark_lost_content(w, node);

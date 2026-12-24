@@ -24,10 +24,14 @@ struct Places<K, T, const PARTS: usize> {
     /// The entries by their key, in the parts that are searched one after the other. The last part is
     /// for a fallback, which mostly holds the same nodes.
     at: [HashMap<K, Vec<usize>>; PARTS],
+    /// The entries for one node of a longer list, which stand between the lists.
+    singles: HashMap<K, Vec<usize>>,
     /// The entry after the last one found: a renderer mostly returns nodes in their order.
     next: usize,
     /// The entry behind the last one found and all in it, where the slots of the next extension stand.
     next_slot: usize,
+    /// The last one found is one node of a longer list, and its path that of the node.
+    is_single: bool,
 }
 
 impl<K: Eq + Hash, T, const PARTS: usize> Places<K, T, PARTS> {
@@ -35,8 +39,10 @@ impl<K: Eq + Hash, T, const PARTS: usize> Places<K, T, PARTS> {
         Self {
             all: Vec::new(),
             at: std::array::from_fn(|_| HashMap::new()),
+            singles: HashMap::new(),
             next: 0,
             next_slot: 0,
+            is_single: false,
         }
     }
 
@@ -47,20 +53,44 @@ impl<K: Eq + Hash, T, const PARTS: usize> Places<K, T, PARTS> {
         self.all.push((path, value));
     }
 
-    fn find(&mut self, key: &K, same: impl Fn(&T) -> bool) -> Option<&str> {
-        let (all, next) = (&self.all, self.next);
-        let same = |i: &usize| all.get(*i).is_some_and(|(_, value)| same(value));
-        let (part, mut found) = self.at.iter().enumerate().find_map(|(part, at)| {
+    fn push_single(&mut self, key: K, path: String, value: T) {
+        self.singles.entry(key).or_default().push(self.all.len());
+        self.all.push((path, value));
+    }
+
+    /// The first entry for one node behind all that was found, and before `end`.
+    fn single(&self, key: &K, end: usize, same: impl Fn(&usize) -> bool) -> Option<usize> {
+        let at = self.singles.get(key)?;
+        let from = at.partition_point(|i| *i < self.next_slot);
+        let near = at.iter().skip(from).copied();
+        near.take_while(|i| *i < end).find(same)
+    }
+
+    /// The next whole list, with its part.
+    fn whole(&self, key: &K, same: impl Fn(&usize) -> bool) -> Option<(usize, usize)> {
+        self.at.iter().enumerate().find_map(|(part, at)| {
             let at = at.get(key)?;
             let next = if part == NESTED_SLOTS {
                 self.next_slot
             } else {
-                next
+                self.next
             };
             let (before, after) = at.split_at(at.partition_point(|i| *i < next));
             let found = after.iter().chain(before).copied().find(&same)?;
             Some((part, found))
-        })?;
+        })
+    }
+
+    fn find(&mut self, key: &K, same: impl Fn(&T) -> bool) -> Option<&str> {
+        let (all, next) = (&self.all, self.next);
+        let same = |i: &usize| all.get(*i).is_some_and(|(_, value)| same(value));
+        let whole = self.whole(key, same);
+        let single = match whole {
+            Some((part, _)) if part < CONTENT => None,
+            Some((_, found)) if found >= next => self.single(key, found, same),
+            _ => self.single(key, all.len(), same),
+        };
+        let (part, mut found) = single.map(|at| (CONTENT, at)).or(whole)?;
         // Equal content on the way to a nested slot is returned first, unless it stands deeper: titles come before bodies.
         if part == NESTED_SLOTS
             && let Some(at) = self.at.get(CONTENT).and_then(|at| at.get(key))
@@ -83,6 +113,10 @@ impl<K: Eq + Hash, T, const PARTS: usize> Places<K, T, PARTS> {
         };
         self.next = found + 1;
         self.next_slot = self.next + all.iter().skip(self.next).take_while(is_below).count();
+        self.is_single = single.is_some();
+        if self.is_single {
+            self.next = self.next_slot;
+        }
         Some(path)
     }
 }
@@ -106,7 +140,8 @@ fn key(node: V<'_>) -> Key<'_> {
 
 enum Below<'t> {
     List(Arr<'t>),
-    Node(V<'t>),
+    /// A node, and the list of it alone where it stands beside others.
+    Node(V<'t>, Option<Arr<'t>>),
 }
 
 /// Calls `visit` for each node list below `node` and each node in it, with its part and its path.
@@ -134,7 +169,8 @@ fn each_below<'t>(
                 path.push('/');
                 path.push_str(&i.to_string());
             }
-            visit(part, path, Below::Node(child));
+            let alone = (nodes.len() > 1).then(|| nodes.slice(i, i + 1)).flatten();
+            visit(part, path, Below::Node(child, alone));
             each_below(child, path, fallback, visit);
             path.truncate(list);
         }
@@ -151,12 +187,19 @@ impl<'t> Returned<'t> {
                 V::Node(node),
                 &mut String::new(),
                 false,
-                &mut |part, path, below| {
-                    if let Below::List(nodes) = below
-                        && let Some(first) = nodes.iter().next()
-                    {
-                        lists.push(part, (nodes.len(), key(first)), path.to_string(), nodes);
+                &mut |part, path, below| match below {
+                    Below::List(nodes) => {
+                        if let Some(first) = nodes.iter().next() {
+                            lists.push(part, (nodes.len(), key(first)), path.to_string(), nodes);
+                        }
                     }
+                    // A position already tells equal nodes apart.
+                    Below::Node(node, Some(alone))
+                        if part <= CONTENT && node.offsets().is_none() =>
+                    {
+                        lists.push_single((1, key(node)), path.to_string(), alone);
+                    }
+                    Below::Node(..) => {}
                 },
             );
         }
@@ -175,7 +218,7 @@ impl<'t> Returned<'t> {
                 &mut String::new(),
                 false,
                 &mut |part, path, below| {
-                    if let Below::Node(node) = below {
+                    if let Below::Node(node, _) = below {
                         found.push(part / 3, key(node), path.to_string(), node);
                     }
                 },
@@ -220,7 +263,9 @@ impl<'t> Returned<'t> {
         };
         let losses = losses.iter();
         let losses = losses.filter_map(|(site, path)| Some((*site, path.strip_prefix(top)?)));
-        if let Some(list) = self.find_list(Arr::Nodes(nodes)) {
+        if let Some(list) = self.find_list(Arr::Nodes(nodes)).map(str::to_string) {
+            let below = if self.lists.is_single { "/0" } else { "" };
+            let losses = losses.filter_map(|(site, path)| Some((site, path.strip_prefix(below)?)));
             return losses
                 .map(|(site, path)| (site, format!("{list}{path}")))
                 .collect();

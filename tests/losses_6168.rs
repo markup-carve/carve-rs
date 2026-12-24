@@ -254,6 +254,29 @@ fn equal_content_without_positions_is_found_at_its_own_place() -> Result<(), Fai
     article(&format!(
         "::: list-table\n- - {raw}\n  - x\n\n    y\n  - {raw}\n  - x\n:::\n"
     ))?;
+    // carve-rs#6188: one block of the first cell equals the whole second cell.
+    let losses = article(&format!(
+        "::: list-table\n- - first\n\n    {raw}\n  - {raw}\n:::\n"
+    ))?;
+    assert_eq!(
+        losses,
+        [
+            format!("{cells}/0/children/1/children/0"),
+            format!("{cells}/1/children/0/children/0"),
+        ]
+    );
+    for cells in [
+        "- - a\n\n    RAW\n\n    b RAW\n  - RAW\n",
+        "- - RAW\n\n    b\n  - RAW\n  - a\n\n    RAW\n",
+        "- - RAW\n\n    RAW\n  - RAW\n",
+        "- - RAW\n  - a\n\n    RAW\n- - RAW\n",
+    ] {
+        let losses = article(&format!(
+            "::: list-table\n{}:::\n",
+            cells.replace("RAW", raw)
+        ))?;
+        assert_eq!(losses.len(), cells.matches("RAW").count(), "{losses:?}");
+    }
     // Behind content without a loss, and behind a whole slot that holds the same content.
     article(&format!(
         "::: list-table\n- - a\n  - {raw}\n  - a\n- - {raw}\n  - a {raw}\n  - {raw}\n:::\n"

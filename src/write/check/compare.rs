@@ -197,6 +197,10 @@ pub(super) fn compare_inline<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>
         compare_raw(w, c, e, a);
         return;
     }
+    if let Some(loss) = super::super::host_claims::lost_in_slot(w, e, a) {
+        c.losses.push(loss);
+        return;
+    }
     compare_fields(w, c, e, a);
     if !has(e, "children") {
         return;

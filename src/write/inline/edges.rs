@@ -39,20 +39,63 @@ pub(in crate::write) fn empty_wrapper(node: V<'_>) -> bool {
         && !text_suffix(node)
 }
 
-/// C2-X-023: flanking may ask about an extension before it is written.
-/// Charge its readback once, and leave loss reporting to the actual write.
-pub(super) fn inline_source(w: &mut Writer<'_>, node: V<'_>) -> Option<String> {
+/// The inline source form of an extension, or `None` where it has none.
+pub(in crate::write) fn source_form(node: V<'_>) -> Option<String> {
     let source = node
         .get("source")
         .filter(|src| s(*src, "form") == Some("inline"))?;
-    if w.sources.closed.contains(&id(node)) {
+    let part = |field| s(source, field).unwrap_or("");
+    Some(format!(":{}[{}]", part("name"), part("body")))
+}
+
+/// `form` as it is written. C2-W-098: in a cell each pipe outside a code span takes a backslash.
+pub(in crate::write) fn placed_form(form: String, in_cell: bool) -> String {
+    if !in_cell || !form.contains('|') {
+        return form;
+    }
+    let mut out = String::with_capacity(form.len() + 1);
+    let mut rest = form.as_str();
+    while let Some(first) = rest.chars().next() {
+        let part = match first {
+            '\\' => first.len_utf8() + rest.chars().nth(1).map_or(0, char::len_utf8),
+            '`' => {
+                let run = rest.len() - rest.trim_start_matches('`').len();
+                code_end(rest, run).unwrap_or(run)
+            }
+            _ => first.len_utf8(),
+        };
+        if first == '|' {
+            out.push('\\');
+        }
+        let (written, behind) = rest.split_at(part);
+        out.push_str(written);
+        rest = behind;
+    }
+    out
+}
+
+/// The end of the code span that the first `run` backticks of `text` open.
+fn code_end(text: &str, run: usize) -> Option<usize> {
+    let mut at = run;
+    while let Some(found) = text.get(at..)?.find('`') {
+        let start = at + found;
+        let behind = text.get(start..)?;
+        let len = behind.len() - behind.trim_start_matches('`').len();
+        at = start + len;
+        if len == run {
+            return Some(at);
+        }
+    }
+    None
+}
+
+/// C2-X-023: flanking may ask about an extension before it is written.
+/// Charge its readback once, and leave loss reporting to the actual write.
+pub(super) fn inline_source(w: &mut Writer<'_>, node: V<'_>) -> Option<String> {
+    if w.sources.is_closed(node) {
         return None;
     }
-    let form = format!(
-        ":{}[{}]",
-        s(source, "name").unwrap_or(""),
-        s(source, "body").unwrap_or("")
-    );
+    let form = source_form(node)?;
     let accepted = if let Some(&known) = w.sources.readable.get(&id(node)) {
         known
     } else {
