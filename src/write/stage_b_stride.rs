@@ -5,19 +5,19 @@
 use super::super::check::Check;
 use super::super::node::{N, for_each_slot, id, text};
 use super::super::state::Writer;
-use super::scan::{self, MAX_ROUNDS};
+use super::scan::{self, Look, MAX_ROUNDS};
 use super::walk::Stream;
 use crate::ast::NodeKind;
 use crate::hash::AddrMap;
 use crate::view::Arr;
 use crate::write::node::kind;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 /// The kind of the node above a text, and the depth of that text.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(super) struct Above {
     kind: Option<NodeKind>,
-    pub(super) depth: usize,
+    depth: usize,
 }
 
 /// The texts of a group in source order.
@@ -81,11 +81,16 @@ pub(super) type Asked = (usize, usize);
 pub(super) struct StrideWalk<'t> {
     texts: Option<Texts<'t>>,
     rounds: VecDeque<Vec<Asked>>,
+    /// The looks of the characters that parsed rounds asked for one at a time.
+    known: HashSet<Look>,
 }
 
 impl<'t> StrideWalk<'t> {
     pub(super) fn push(&mut self, group: Arr<'t>, failed: &Check<'t>) {
         let now = self.places(group, failed);
+        if let ([one], Some(texts)) = (now.as_slice(), &self.texts) {
+            self.known.extend(Look::of(texts, *one));
+        }
         self.keep(now);
     }
 
@@ -150,7 +155,9 @@ impl<'t> StrideWalk<'t> {
             return None;
         }
         let now = *self.places(group, failed).first()?;
-        scan::turns(w, self.texts.as_ref()?, &self.rounds, now)
+        let texts = self.texts.as_ref()?;
+        self.known.extend(Look::of(texts, now));
+        scan::turns(w, texts, &self.known, &self.rounds, now)
     }
 }
 

@@ -236,3 +236,23 @@ fn a_walk_from_node_to_node_takes_a_few_rescue_rounds() -> Result<(), Box<dyn st
     assert_eq!(source, expected);
     Ok(())
 }
+
+/// A character no round asks for stays bare inside such a walk: a backslash too many would read back as well.
+#[test]
+fn a_walk_leaves_other_characters_bare() -> Result<(), Box<dyn std::error::Error>> {
+    let item = "{=x <b>*}</b> ";
+    for loose in ["*", "* *", "<b>q * r</b>", "a*b"] {
+        for (before, behind) in [(3, 2), (7, 9), (20, 20)] {
+            let src = format!(
+                "<span class=k>.\n{}{loose} {}\n||\nx</span>",
+                item.repeat(before),
+                item.repeat(behind)
+            );
+            let (source, _, _) = import(&src, ImportFormat::Html)?;
+            let asked = source.matches("{*\\*}*}").count();
+            assert_eq!(asked, before + behind, "{source}");
+            assert_eq!(source.matches("\\*").count(), asked, "{source}");
+        }
+    }
+    Ok(())
+}
