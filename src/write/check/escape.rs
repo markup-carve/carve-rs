@@ -28,7 +28,7 @@ pub fn escape_at<'t>(w: &Writer<'t>, c: &mut Check<'t>, node: N<'t>, at: usize) 
     let b = text(node).as_bytes();
     if !b.get(at).is_some_and(u8::is_ascii_punctuation)
         || is_escaped(w, c, node, at)
-        || !takes_backslash(w, node, at)
+        || !takes_backslash(w, node)
     {
         return false;
     }
@@ -37,14 +37,10 @@ pub fn escape_at<'t>(w: &Writer<'t>, c: &mut Check<'t>, node: N<'t>, at: usize) 
     true
 }
 
-/// C2-A-175: only ruby pair text is restricted to bracket repairs.
-/// Small caps write their actual children, including any C2-W-088 escapes.
-pub(super) fn takes_backslash(w: &Writer<'_>, node: N<'_>, at: usize) -> bool {
-    w.lost_content.get(&id(node)) != Some(&NodeKind::Ruby)
-        || text(node)
-            .as_bytes()
-            .get(at)
-            .is_some_and(|&b| grammar::is_bracket(b))
+/// C2-A-175: the content of a lost wrapper takes the escapes of any other text. The parentheses the writer puts around
+/// a ruby annotation are no text of the tree.
+pub(super) fn takes_backslash(w: &Writer<'_>, node: N<'_>) -> bool {
+    w.lost_content.get(&id(node)) != Some(&NodeKind::RubyPair)
 }
 
 pub(super) fn escape_at_opt<'t>(
