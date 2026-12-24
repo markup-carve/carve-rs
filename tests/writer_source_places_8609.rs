@@ -95,7 +95,8 @@ fn a_source_in_a_code_span_gives_its_fallback() -> Result<(), Failure> {
     let emphasis = pair("emphasis", &json!([code(""), wiki("a", "z")]));
     let children = json!([text("A "), emphasis, wiki("a", "y"), code("")]);
     let (source, losses) = write_blocks(&json!([pair("paragraph", &children)]), &[])?;
-    assert_eq!(source, "A /``z/y``\n");
+    // A slash before a letter closes nothing, so the emphasis takes its braced form.
+    assert_eq!(source, "A {/``z/}y``\n");
     for path in ["1/children/1", "2"] {
         let loss = format!("{LOST} /children/0/children/{path}");
         assert!(losses.contains(&loss), "{path} {losses:?}");
