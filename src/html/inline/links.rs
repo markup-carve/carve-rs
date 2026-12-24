@@ -134,7 +134,10 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let def = l.key.and_then(|k| self.link_definition(n, k));
         let merged = merge_def(def.and_then(|d| d.attrs), l.attrs);
         let merged = merged.as_ref().map(Merged::attrs);
-        let mut el = El::new(merged.as_ref(), l.lang.or(def.and_then(|d| d.lang))).with_dir(l.dir);
+        let lang = l
+            .lang
+            .or_else(|| definition_lang(def.and_then(|d| d.lang), &[l.attrs]));
+        let mut el = El::new(merged.as_ref(), lang).with_dir(l.dir);
         el.element = Some("a");
         el.structural
             .push(("href", Some(self.destination(href, n))));
@@ -238,7 +241,9 @@ impl<'r, 'a> Renderer<'r, 'a> {
         let merged = merge_image_attrs(def.and_then(|d| d.attrs), paragraph_attrs, i.attrs);
         let merged = merged.as_ref().map(Merged::attrs);
         // C2-H-141: the definition's language, as its attributes, under the image's and the paragraph's.
-        let lang = i.lang.or(paragraph_lang).or(def.and_then(|d| d.lang));
+        let lang = i.lang.or(paragraph_lang).or_else(|| {
+            definition_lang(def.and_then(|d| d.lang), &[i.attrs, paragraph_attrs])
+        });
         let mut el = El::new(merged.as_ref(), lang).with_dir(i.dir);
         el.element = Some("img");
         el.structural.push(("src", Some(self.destination(src, n))));
@@ -365,6 +370,11 @@ impl Merged<'_> {
             key_values: &self.key_values,
         }
     }
+}
+
+/// C2-H-141: the language of a definition, unless a `lang` key of the reference replaces it.
+fn definition_lang<'a>(lang: Option<&'a str>, own: &[Option<&Attrs<'_>>]) -> Option<&'a str> {
+    lang.filter(|_| own.iter().flatten().all(|attrs| attrs.get("lang").is_none()))
 }
 
 /// C2-H-141: the definition's attributes, then the reference's.

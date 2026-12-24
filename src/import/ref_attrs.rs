@@ -95,7 +95,13 @@ fn holds_merge(mapped: &Mapped, read: &DefinitionAttrs) -> bool {
     if read.attrs.id.is_some() && mapped.attrs.id.is_none() {
         return false;
     }
-    read.lang.is_none() || mapped.lang.is_some()
+    read.lang.is_none() || mapped.lang.is_some() || has_language_key(&mapped.attrs)
+}
+
+/// C2-M-052: a `lang` that is no language tag, such as `en_US`, is held as a key.
+fn has_language_key(attrs: &Attrs) -> bool {
+    let mut names = attrs.key_values.iter().map(|(name, _)| name);
+    names.any(|name| name.eq_ignore_ascii_case("lang"))
 }
 
 /// C2-H-225: a key the element does not hold, as one the render drops (C2-H-116, C2-H-161), is not the definition's.
@@ -301,6 +307,7 @@ fn give_back(map: &mut Map, read: &DefinitionAttrs) {
         map.insert("attrs".into(), attrs);
     }
     if !map.contains_key("lang")
+        && !has_language_key(&own)
         && let Some(lang) = &read.lang
     {
         map.insert("lang".into(), lang.clone().into());
