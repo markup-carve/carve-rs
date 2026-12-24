@@ -575,9 +575,6 @@ pub(crate) fn build(
         copy_budget,
         ..
     } = parsed;
-    if adapter.runs_note_pass() {
-        adapter::note_pass(&mut dom);
-    }
     paste::normalize(&mut dom, adapter, raw_html);
     let mut cx = Cx::new(dom, raw_html);
     cx.group_labels = ["tabsGroup", "codeGroup"].map(|key| label(labels, key));

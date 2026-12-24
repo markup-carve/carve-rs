@@ -378,7 +378,8 @@ impl PagePass<'_> {
     }
 }
 
-fn declares_break(dom: &Dom) -> bool {
+/// Whether any `style` gives a page break.
+pub(super) fn declared(dom: &Dom) -> bool {
     let mut pending = vec![dom.root];
     while let Some(id) = pending.pop() {
         if breaks_of(dom, id).is_some() {
@@ -390,12 +391,10 @@ fn declares_break(dom: &Dom) -> bool {
 }
 
 pub(super) fn read(dom: &mut Dom) {
-    if declares_break(dom) {
-        let root = dom.root;
-        PagePass {
-            dom,
-            contents: HashMap::new(),
-        }
-        .flow(root);
+    let root = dom.root;
+    PagePass {
+        dom,
+        contents: HashMap::new(),
     }
+    .flow(root);
 }

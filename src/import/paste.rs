@@ -1,5 +1,6 @@
 //! Producer-specific clipboard HTML normalization before generic mapping.
 
+use super::adapter::note_pass;
 use super::dom::{Dom, Id, Kind, NodeData};
 use super::page_breaks;
 use crate::api::ImportAdapter;
@@ -107,22 +108,29 @@ pub(super) fn css_text(parts: &[(String, String)]) -> String {
         .join("; ")
 }
 
-/// C2-M-122: a page break ends a run of Word list paragraphs, and Google Docs wraps its blocks in a `<b>`.
+/// The passes of `word` and `google-docs`, C2-M-102 and C2-M-122. The page pass stands behind the note pass and in front of
+/// the Word lists. Input without a page break has its lists built first, so a note in a Word list keeps the items below it.
 pub(crate) fn normalize(dom: &mut Dom, adapter: ImportAdapter, raw_html: bool) {
-    match adapter {
-        ImportAdapter::Word => {
-            // Read first: the page pass can drop the paragraph that marks the clipboard.
-            let clipboard = is_word_clipboard(dom);
-            page_breaks::read(dom);
-            if clipboard {
-                visit_word(dom, dom.root, raw_html);
-            }
-        }
-        ImportAdapter::GoogleDocs => {
-            super::docs_paste::normalize(dom);
-            page_breaks::read(dom);
-        }
-        _ => {}
+    if !adapter.runs_note_pass() {
+        return;
+    }
+    // Read first: the other passes can drop the paragraph that marks the clipboard.
+    let clipboard = adapter == ImportAdapter::Word && is_word_clipboard(dom);
+    let breaks = page_breaks::declared(dom);
+    if breaks {
+        note_pass(dom);
+    }
+    if adapter == ImportAdapter::GoogleDocs {
+        super::docs_paste::normalize(dom);
+    }
+    if breaks {
+        page_breaks::read(dom);
+    }
+    if clipboard {
+        visit_word(dom, dom.root, raw_html);
+    }
+    if !breaks {
+        note_pass(dom);
     }
 }
 

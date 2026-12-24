@@ -259,6 +259,18 @@ fn sibling_shapes() {
 }
 
 #[test]
+fn a_note_in_a_word_list_keeps_its_items() {
+    let html = concat!(
+        r##"<p>x<a href="#_ftn1" name="_ftnref1">[1]</a></p>"##,
+        r##"<p style="mso-list:l0 level1 lfo1"><span style="mso-list:Ignore">1.</span>"##,
+        r##"<a href="#_ftnref1" name="_ftn1">[1]</a> Note.</p>"##,
+        r##"<p style="mso-list:l0 level2 lfo1"><span style="mso-list:Ignore">a.</span>Sub</p>"##,
+    );
+    let got = source(html, ImportAdapter::Word);
+    assert_eq!(got, "x[^1]\n\n[^1]: Note.\n\n  a. Sub\n");
+}
+
+#[test]
 fn flows_of_descriptions_and_sections() {
     let html = concat!(
         r#"<dl><dt>t</dt><dd><p>a</p><p style="break-before:page">b</p></dd></dl>"#,
