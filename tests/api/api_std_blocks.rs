@@ -524,6 +524,23 @@ fn wikilinks_write_lang_and_dir_after_the_class() {
     );
 }
 
+/// carve#8658 (ruled option 2): a dropped attribute keeps the element of the fallback.
+#[test]
+fn wikilinks_fallback_keeps_its_element_when_every_attribute_is_dropped() {
+    for source in [":wiki[|x]{onclick=x}", ":wiki[|x]{data-marker=x}"] {
+        assert_eq!(html(source, wiki()), "<p><span>x</span></p>", "{source}");
+    }
+}
+
+/// carve#8656 point 1, C2-X-035: a chosen fallback at the start of a line-block line keeps its space.
+#[test]
+fn wikilinks_chosen_fallback_keeps_a_leading_space_in_a_line_block() {
+    assert_eq!(
+        html("::: |\n:wiki[| x]{.k}\n:::\n", wiki()),
+        "<div class=\"line-block\">\n  <p><span class=\"k\"> x</span></p>\n</div>"
+    );
+}
+
 #[test]
 fn wikilinks_options_and_url_policy() {
     let opts = || {
