@@ -278,6 +278,15 @@ pub(super) fn starts_with_closer(node: V<'_>, next: Option<V<'_>>) -> bool {
     })
 }
 
+/// C2-W-117: whether the parse holds all of the last text `t` of the leaf block `owner` but the line feeds at its end,
+/// which are a loss of the text and not of the block.
+fn only_line_feeds_left(t: N<'_>, es: &[N<'_>], at: &Cursor, owner: N<'_>) -> bool {
+    at.vi > 0
+        && at.i + 1 == es.len()
+        && super::compare::is_leaf_block(owner)
+        && (text(t).get(at.vi..)).is_some_and(|rest| rest.bytes().all(|b| b == b'\n'))
+}
+
 pub(super) fn parse_ends_in_text<'t>(
     w: &Writer<'t>,
     c: &mut Check<'t>,
@@ -295,14 +304,7 @@ pub(super) fn parse_ends_in_text<'t>(
         lose_value(c, t, past_blanks(text(t), at.vi));
         return false;
     }
-    // C2-W-117: line feeds that end a content are a loss of the text that holds them.
-    let only_line_feeds =
-        |t: &N<'t>| (text(*t).get(at.vi..)).is_some_and(|rest| rest.bytes().all(|b| b == b'\n'));
-    if at.vi > 0
-        && at.i + 1 == es.len()
-        && super::compare::is_leaf_block(owner)
-        && let Some(t) = cur.filter(only_line_feeds)
-    {
+    if let Some(t) = cur.filter(|t| only_line_feeds_left(*t, es, at, owner)) {
         lose_value(c, t, at.vi);
         return false;
     }

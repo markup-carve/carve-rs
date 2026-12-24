@@ -44,12 +44,9 @@ pub(in crate::write) fn write_content<'t>(
     if kind(last) != NodeKind::HardBreak {
         if kind(last) == NodeKind::Text || ends_with_fold(w, last) {
             out.truncate(trim_end(&out).len());
-            if !in_line_block {
-                // A line feed that ends a supplied text starts no line of its own (C2-W-020).
-                out.truncate(out.trim_end_matches('\n').len());
-            }
-        } else if !in_line_block {
-            // The breaks at the end of a lost wrapper.
+        }
+        if !in_line_block {
+            // C2-W-020: the line feeds of a text and the breaks of a lost wrapper start no line at the end.
             out.truncate(out.trim_end_matches('\n').len());
         } else if ends_in_caps_break(last) && out.ends_with('\n') {
             // A line of a line block ends once.
