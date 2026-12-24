@@ -16,12 +16,12 @@ struct Mode {
 }
 
 impl Mode {
-    fn of(pass: &PassNotes, text: &str) -> Self {
+    fn of(pass: &PassNotes, has_percents: bool) -> Self {
         let closed = !pass.caret_closed.is_empty() || !pass.closed.is_empty();
         let group = if pass.capped_image {
             closed
         } else {
-            !pass.read.is_empty() && text.contains("%%")
+            !pass.read.is_empty() && has_percents
         };
         let open = pass.caret_unclosed.len() + pass.unclosed.len();
         Self {
@@ -84,14 +84,6 @@ pub(super) struct PassNotes {
 }
 
 impl Notes {
-    /// Every `^[` of `text` settled as text.
-    pub(super) fn all_text(text: &str) -> Self {
-        Self {
-            settled: text.match_indices("^[").map(|(at, _)| at).collect(),
-            ..Self::default()
-        }
-    }
-
     pub(super) fn probes(&self, start: usize) -> bool {
         self.demote.contains_key(&start)
             || self.closed.contains_key(&start)
@@ -261,14 +253,14 @@ impl Notes {
         changed | (first && self.narrowed && self.retry_unclosed(unclosed.into_iter(), false))
     }
 
-    /// Takes what a pass over `text` read; returns whether the next pass reads otherwise.
-    pub(super) fn narrow(&mut self, pass: PassNotes, text: &str) -> bool {
+    /// Takes what a pass read of a content with or without `%%`; returns whether the next pass reads otherwise.
+    pub(super) fn narrow(&mut self, pass: PassNotes, has_percents: bool) -> bool {
         let mode = match self.mode {
             Some(mode) => mode,
             // C2-I-074: the passes before may read a `%%` as the alt text of an image that never
             // forms, which hides or closes notes; nothing they read of the notes is kept.
             None if pass.caret_closed.is_empty() && pass.caret_unclosed.is_empty() => return false,
-            None => *self.mode.insert(Mode::of(&pass, text)),
+            None => *self.mode.insert(Mode::of(&pass, has_percents)),
         };
         if mode.group {
             return self.narrow_ordered(pass);

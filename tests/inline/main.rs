@@ -3,6 +3,7 @@ mod alt_image_passes_6184;
 mod cli_stdin;
 mod image_line_scan_8560;
 mod image_over_lines_8595;
+mod image_parts_8652;
 // Integration tests grouped by area to share one Cargo test executable.
 mod capped_image_note_5917;
 mod capped_image_siblings_5981;

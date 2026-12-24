@@ -13,13 +13,15 @@ use crate::ast::{
 use crate::chars::{ByteSet, fold_label, is_flank_space, is_joining, is_word};
 use crate::tables;
 use super::note_passes::{Notes, OwnReads, PassNotes};
-use super::alt_images::{AltImages, AltRead, Kept, Opener};
+use super::alt_images::{AltImages, AltRead};
 use super::closed_lines::Depth;
-use std::ops::Range;
+use super::text_memo::TextMemo;
 
-pub(super) mod probe;
+mod part;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) use part::Mark;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BKind {
     Plain,
     /// `![`; `bang` is the token of the `!`.
@@ -30,9 +32,11 @@ enum BKind {
     /// C2-I-089: a settled `^[` that never closes, read as text. It keeps
     /// its depth and delimiter floor (C2-I-118) but no `]` closes it.
     TextNote,
-    Ext(String),
+    /// The name stands between the `:` and the `[`.
+    Ext,
 }
 
+#[derive(Clone)]
 struct Bracket {
     tok: usize,
     kind: BKind,
@@ -76,7 +80,8 @@ const STACK_GAP: usize = 256;
 pub struct Bufs {
     brackets: Vec<Bracket>,
     open_delims: Vec<DepthMark>,
-    barriers: Vec<usize>,
+    /// Shared by the passes over one content.
+    pub(super) memo: TextMemo,
     pub comments: Vec<(usize, usize)>,
     /// The open entries at line starts in the last pass; `None` keeps no log.
     pub stacks: Option<Vec<OpenStack>>,
@@ -94,42 +99,8 @@ impl Bufs {
     pub(super) fn exceeds(&self, cap: usize) -> bool {
         self.brackets.capacity() > cap
             || self.open_delims.capacity() > cap
-            || self.barriers.capacity() > cap
+            || self.memo.capacity() > cap
             || self.comments.capacity() > cap
-    }
-}
-
-/// Finds the closer of a braced atom. What a failed search passed is not searched again, so the
-/// searches stay linear.
-struct CloserSearch {
-    closer: &'static str,
-    /// The last closer of the text, searched when the first opener asks.
-    last: Option<Option<usize>>,
-    without: Range<usize>,
-}
-
-impl CloserSearch {
-    const fn new(closer: &'static str) -> Self {
-        Self {
-            closer,
-            last: None,
-            without: 0..0,
-        }
-    }
-
-    fn find(&mut self, text: &str, range: Range<usize>) -> Option<usize> {
-        let last = *self.last.get_or_insert_with(|| text.rfind(self.closer));
-        if last? < range.start
-            || self.without.contains(&range.start) && range.end <= self.without.end
-        {
-            return None;
-        }
-        let at = range.start;
-        let found = text.get(range.clone())?.find(self.closer);
-        if found.is_none() {
-            self.without = range;
-        }
-        found.map(|k| k + at)
     }
 }
 
@@ -151,22 +122,11 @@ struct Scanner<'r, 'e, 'a> {
     open_delims: Vec<DepthMark>,
     last_star: Option<usize>,
     last_slash: Option<usize>,
-    /// No unescaped `]` follows this offset.
-    no_label_from: Option<usize>,
-    /// What the last failed search for a link destination left open.
-    unclosed_parens: Vec<usize>,
-    /// The last label a `%%` cut: from its start to the `%%` no `]` ends one.
-    cut_label: Range<usize>,
-    attr_blocks: crate::attr::BlockMemo,
+    memo: &'r mut TextMemo,
     comments: Vec<(usize, usize)>,
-    /// A comment-only line ends an atom opened above it (C2-B-138).
-    barriers: Vec<usize>,
-    percent_closers: CloserSearch,
-    hash_closers: CloserSearch,
     caption_done: bool,
     images: &'r AltImages,
     alts: AltRead,
-    /// The open images but those `AltImages` refused.
     open_images: usize,
     /// The open notes in which a caret pair opens for now.
     notes_open: usize,
@@ -187,6 +147,9 @@ struct Scanner<'r, 'e, 'a> {
     own: OwnReads,
     stacks: Option<Vec<OpenStack>>,
     i: usize,
+    /// Where the scan ends, and from where on it may end in front of that.
+    end: usize,
+    goal: usize,
 }
 
 /// Bounds the passes that narrow the notes in which a caret pair opens nothing (C2-I-089).
@@ -196,6 +159,15 @@ pub(super) const MAX_PASSES: usize = 8;
 pub(super) struct Read<'a> {
     pub(super) out: Scanned<'a>,
     pub(super) alts: AltRead,
+    pub(super) end: Mark,
+}
+
+/// Where a pass starts, and from where on it stops at the end of a part.
+pub(super) struct Span<'m> {
+    pub(super) from: &'m Mark,
+    pub(super) goal: usize,
+    /// This many bytes from the start on hold no form start: `step` would be false on each.
+    pub(super) known: usize,
 }
 
 pub(super) fn scan_pass<'a>(
@@ -203,7 +175,7 @@ pub(super) fn scan_pass<'a>(
     env: &Env<'_, 'a>,
     toks: Vec<Tok<'a>>,
     bufs: &mut Bufs,
-    known: usize,
+    span: &Span<'_>,
     images: &AltImages,
     notes: &Notes,
 ) -> (Read<'a>, PassNotes) {
@@ -211,43 +183,36 @@ pub(super) fn scan_pass<'a>(
     if let Some(stacks) = &mut stacks {
         stacks.clear();
     }
+    let mut comments = std::mem::take(&mut bufs.comments);
+    comments.clear();
     let mut s = Scanner::new(c, env, toks, bufs, images, notes);
-    s.comments = std::mem::take(&mut bufs.comments);
-    s.comments.clear();
+    s.comments = comments;
     s.stacks = stacks;
-    // `known` bytes hold no form start: `step` would be false on each of them.
-    if known > 0 && known <= s.b.len() {
+    s.goal = span.goal;
+    s.start_at(span.from);
+    if span.known > 0 && span.known <= s.b.len() {
         s.text_from = Some(0);
-        s.i = known;
+        s.i = span.known;
     }
     while s.advance() {}
     s.flush();
+    let end = s.mark();
     s.finish_brackets();
-    bufs.stacks = s.stacks.take();
-    let read = Read {
-        out: Scanned {
-            toks: std::mem::take(&mut s.toks),
-            comments: std::mem::take(&mut s.comments),
-        },
-        alts: std::mem::take(&mut s.alts),
-    };
-    let notes = std::mem::take(&mut s.pass_notes);
-    s.hand_back(bufs);
-    (read, notes)
-}
-
-fn comment_only_starts(text: &str, starts: &mut Vec<usize>) {
-    starts.clear();
-    if !text.contains("%%") {
-        return;
-    }
-    let mut at = 0;
-    for line in text.split_inclusive('\n') {
-        if crate::syntax::comment_only(line.trim_start_matches([' ', '\t'])) {
-            starts.push(at);
-        }
-        at += line.len();
-    }
+    let Scanner {
+        toks,
+        comments,
+        alts,
+        pass_notes,
+        brackets,
+        open_delims,
+        stacks,
+        ..
+    } = s;
+    bufs.brackets = brackets;
+    bufs.open_delims = open_delims;
+    bufs.stacks = stacks;
+    let out = Scanned { toks, comments };
+    (Read { out, alts, end }, pass_notes)
 }
 
 /// The first bytes `Scanner::step` reads a form at.
@@ -270,13 +235,13 @@ pub(super) fn comment_text_end(text: &str, at: usize) -> Option<usize> {
 }
 
 impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
-    /// A scanner at the start of `c`, with the buffers `hand_back` returns.
+    /// A scanner at the start of `c`, with the buffers of the last one.
     #[inline]
     fn new(
         c: &'r Content<'e, 'a>,
         env: &'r Env<'e, 'a>,
         mut toks: Vec<Tok<'a>>,
-        bufs: &mut Bufs,
+        bufs: &'r mut Bufs,
         images: &'r AltImages,
         notes: &'r Notes,
     ) -> Self {
@@ -286,8 +251,6 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         brackets.clear();
         let mut open_delims = std::mem::take(&mut bufs.open_delims);
         open_delims.clear();
-        let mut barriers = std::mem::take(&mut bufs.barriers);
-        comment_only_starts(t, &mut barriers);
         Self {
             c,
             t,
@@ -299,14 +262,8 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             open_delims,
             last_star: None,
             last_slash: None,
-            no_label_from: None,
-            unclosed_parens: Vec::new(),
-            cut_label: 0..0,
-            attr_blocks: crate::attr::BlockMemo::default(),
+            memo: &mut bufs.memo,
             comments: Vec::new(),
-            barriers,
-            percent_closers: CloserSearch::new("%}"),
-            hash_closers: CloserSearch::new("#}"),
             caption_done: env.kind != ContentKind::Caption,
             images,
             alts: AltRead::default(),
@@ -323,40 +280,15 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             own: OwnReads::default(),
             stacks: None,
             i: 0,
+            end: t.len(),
+            goal: usize::MAX,
         }
-    }
-
-    #[inline]
-    fn hand_back(&mut self, bufs: &mut Bufs) {
-        bufs.brackets = std::mem::take(&mut self.brackets);
-        bufs.open_delims = std::mem::take(&mut self.open_delims);
-        bufs.barriers = std::mem::take(&mut self.barriers);
-    }
-
-    /// Starts over at `at` with `depth` constructs open around it. What earlier reads found out
-    /// about the text itself stays.
-    fn restart(&mut self, at: usize, depth: usize, demote_until: usize) {
-        self.i = at;
-        self.text_from = None;
-        self.toks.clear();
-        self.brackets.clear();
-        self.open_delims.clear();
-        self.comments.clear();
-        self.last_star = None;
-        self.last_slash = None;
-        self.open_images = 0;
-        self.notes_open = 0;
-        self.carets = 0;
-        self.demote_until = demote_until;
-        self.pass_notes = PassNotes::default();
-        self.text_notes_gone = depth;
-        self.text_notes_open = 0;
     }
 
     /// Reads the next form or text; false at the end.
     #[inline]
     fn advance(&mut self) -> bool {
-        if self.i >= self.b.len() {
+        if self.i >= self.end {
             return false;
         }
         if !self.step() {
@@ -500,11 +432,12 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         };
         self.push(i, i + 1, k);
         self.log_stack();
+        self.end_part();
         true
     }
 
     fn code(&mut self, v0: usize, at: usize, kind: CodeKind) -> bool {
-        let span = atoms::code_span(self.t.get(..self.atom_limit(at)).unwrap_or(self.t), at);
+        let span = atoms::code_span(self.t.get(..self.memo.atom_limit(self.t, at)).unwrap_or(self.t), at);
         if !span.closed {
             // C2-I-017: an unclosed run is text in every content.
             let run = self
@@ -584,7 +517,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
     }
 
     fn attr_block(&mut self, i: usize) -> Option<(crate::attr::AttrBlock, usize)> {
-        self.attr_blocks.parse(self.t, i)
+        self.memo.attr_blocks.parse(self.t, i)
     }
 
     /// C2-I-043: the opening brace, first rule that matches.
@@ -660,8 +593,8 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
 
     /// The `%}` that closes the braced comment at `i`.
     fn comment_closer(&mut self, i: usize) -> Option<usize> {
-        let limit = self.atom_limit(i);
-        self.percent_closers.find(self.t, i + 2..limit)
+        let limit = self.memo.atom_limit(self.t, i);
+        self.memo.percent_closers.find(self.t, i + 2..limit)
     }
 
     /// The offset behind the braced comments that start at `i` (C2-I-026);
@@ -702,15 +635,10 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         true
     }
 
-    fn atom_limit(&self, at: usize) -> usize {
-        let i = self.barriers.partition_point(|&start| start <= at);
-        self.barriers.get(i).copied().unwrap_or(self.t.len())
-    }
-
     fn editorial(&mut self) -> bool {
         let i = self.i;
-        let limit = self.atom_limit(i);
-        let Some(k) = self.hash_closers.find(self.t, i + 2..limit) else {
+        let limit = self.memo.atom_limit(self.t, i);
+        let Some(k) = self.memo.hash_closers.find(self.t, i + 2..limit) else {
             return false;
         };
         if k == i + 2 {
@@ -770,16 +698,14 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
     fn in_image_alt(&mut self, at: usize) -> bool {
         let keeps = self.keeps_percent(at);
         if keeps {
-            self.alts.kept.push(Kept {
-                at,
-                in_label: false,
-            });
+            self.alts.keep(at, false);
             self.alts.lines.keep(self.entries());
         }
         keeps
     }
 
     fn keeps_percent(&mut self, at: usize) -> bool {
+        self.alts.met_percent = true;
         let in_image = self.open_images > 0;
         let keeps = self.images.keeps(at, in_image, &self.alts, self.t);
         if !keeps
@@ -906,8 +832,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         if (self.char_before(i) != Some(':') || self.escaped_colon_before(i))
             && let Some(br) = atoms::extension(self.t, i)
         {
-            let name = self.t.get(i + 1..br).unwrap_or("").to_string();
-            return self.push_bracket(i, br + 1, BKind::Ext(name));
+            return self.push_bracket(i, br + 1, BKind::Ext);
         }
         false
     }
@@ -999,39 +924,26 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         true
     }
 
-    /// A label from `at`; once no `]` follows, none follows later either.
+    /// The label from `at`, over a `%%` in it that is alt text.
     fn label(&mut self, at: usize) -> Label {
-        if self.no_label_from.is_some_and(|n| n <= at) {
-            return Label::End;
-        }
-        let mut l = if self.cut_label.contains(&at) {
-            Label::Unclosed(self.cut_label.end)
-        } else {
-            atoms::label(self.t, at, self.comments_on())
+        let label = self.memo.label(self.t, at, self.comments_on());
+        let Label::Unclosed(comment) = label else {
+            return label;
         };
-        if let Label::Unclosed(comment) = l {
-            self.cut_label = at..comment;
-            if self.keeps_percent(comment) {
-                l = atoms::label(self.t, at, false);
-                if matches!(l, Label::Ok(..)) {
-                    self.alts.kept.push(Kept {
-                        at: comment,
-                        in_label: true,
-                    });
-                    self.alts.lines.keep(Depth::default());
-                }
-            } else {
-                if self.images.is_new_comment(comment, &self.alts) {
-                    // The label may end on a later line.
-                    self.alts.lines.forget();
-                }
-                self.alts.cut.insert(comment);
+        if !self.keeps_percent(comment) {
+            if self.images.is_new_comment(comment, &self.alts) {
+                // The label may end on a later line.
+                self.alts.lines.forget();
             }
+            self.alts.cut.insert(comment);
+            return label;
         }
-        if matches!(l, Label::End) {
-            self.no_label_from = Some(at);
+        let label = self.memo.label(self.t, at, false);
+        if matches!(label, Label::Ok(..)) {
+            self.alts.keep(comment, true);
+            self.alts.lines.keep(Depth::default());
         }
-        l
+        label
     }
 
     fn comments_on(&self) -> bool {
@@ -1085,12 +997,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         }
         let tok = self.push(v0, v1, K::Pending);
         if matches!(kind, BKind::Image { .. }) {
-            self.alts.openers.push(Opener {
-                start: v1,
-                depth: open,
-                carets: self.carets,
-            });
-            self.open_images += usize::from(self.images.may_form(v1));
+            self.open_images += 1;
         }
         let demotes = kind == BKind::Footnote && self.notes.demotes(v0);
         if kind == BKind::Footnote {
@@ -1135,8 +1042,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             self.own.close();
         }
         if matches!(top.kind, BKind::Image { .. }) {
-            self.alts.closed.push((top.inner, i));
-            self.open_images -= usize::from(self.images.may_form(top.inner));
+            self.open_images -= 1;
         }
         self.notes_open -= usize::from(top.kind == BKind::Footnote);
         self.demoting_open -= usize::from(top.demotes);
@@ -1146,9 +1052,11 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             self.own.on = false;
             self.own.drop_groups();
         }
-        let consumed = match top.kind.clone() {
+        let consumed = match top.kind {
             BKind::Footnote => {
-                self.alts.lines.close_note();
+                if self.alts.kept_behind(top.start) {
+                    self.alts.lines.close_note();
+                }
                 self.pass_notes.read.insert(top.start, Some(i + 1));
                 if self.carets > top.carets {
                     self.pass_notes.caret_closed.push((top.start, i + 1));
@@ -1158,14 +1066,14 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
                 self.form(&top, i, i + 1, Kind::InlineFootnote, None);
                 true
             }
-            BKind::Ext(name) => {
+            BKind::Ext => {
+                let name = self.t.get(top.start + 1..top.inner - 1).unwrap_or("").to_string();
                 self.form(&top, i, i + 1, Kind::Extension(name), None);
                 true
             }
             BKind::Plain | BKind::Image { .. } | BKind::TextNote => {
-                let kept = self.alts.kept.last();
-                self.alts.closing = matches!(top.kind, BKind::Image { .. })
-                    && kept.is_some_and(|kept| kept.at > top.inner);
+                self.alts.closing =
+                    matches!(top.kind, BKind::Image { .. }) && self.alts.kept_behind(top.inner);
                 self.close_pair(&top, i);
                 self.alts.closing = false;
                 true
@@ -1267,7 +1175,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
 
     fn link_tail(&mut self, i: usize) -> Option<atoms::Tail> {
         let cell = self.env.kind == ContentKind::Cell;
-        atoms::link_tail(self.t, i, cell, &mut self.unclosed_parens)
+        atoms::link_tail(self.t, i, cell, &mut self.memo.unclosed_parens)
     }
 
     fn reference(&mut self, top: &Bracket, i: usize) {
@@ -1378,7 +1286,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
     /// An image is one leaf; its alt is the source of the bracket content.
     fn image(&mut self, top: &Bracket, bang: usize, i: usize, end: usize, target: Target) {
         self.flush();
-        self.alts.formed.push(top.inner..i);
+        self.alts.form(top.inner..i);
         let alt = self.t.get(top.inner..i).unwrap_or("");
         let alt = if alt.contains('\\') {
             self.c.arena().str(&unescape_alt(alt))
@@ -1587,7 +1495,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
                 BKind::Plain => "[a ",
                 BKind::Image { .. } => "![a ",
                 BKind::Footnote | BKind::TextNote => "^[a ",
-                BKind::Ext(_) => ":x[a ",
+                BKind::Ext => ":x[a ",
             });
         }
         let words = [("x*y ", self.last_star), ("x/y ", self.last_slash)];
