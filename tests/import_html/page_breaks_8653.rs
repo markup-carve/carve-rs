@@ -60,6 +60,15 @@ fn snippet_copies_are_content() {
             r#"<p style="break-before:page"><span data-carve-snippet="1:inline:$g"></span></p>"#,
             "{.page-break}\n***\n\n{{ $g }}\n",
         ),
+        (
+            r#"<br data-carve-snippet="1:inline:$a" style="break-before:page">"#,
+            "{.page-break}\n***\n\n{{ $a }}\n",
+        ),
+        // No carrier is read in code, so it claims no ordinal.
+        (
+            r#"<pre><span data-carve-snippet="1:inline:$a">c</span></pre><p data-carve-snippet="1:block:$g" style="break-before:page"></p>"#,
+            "```\nc\n```\n\n{.page-break}\n***\n\n{{ $g }}\n",
+        ),
         // A carrier the importer does not read.
         (
             r#"<p data-carve-snippet="1:inline:$g" style="break-before:page"></p>"#,

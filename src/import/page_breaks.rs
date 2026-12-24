@@ -256,7 +256,7 @@ impl<L: Fn(&Dom, Id) -> bool> PagePass<'_, L> {
     }
 
     fn read_content(&mut self, id: Id) -> Content {
-        if self.dom.has(id, "id") || self.dom.has(id, "name") {
+        if self.dom.has(id, "id") || self.dom.has(id, "name") || self.is_snippet_use(id) {
             return Content::Filled;
         }
         let breaks = breaks_of(self.dom, id).is_some();
@@ -267,7 +267,7 @@ impl<L: Fn(&Dom, Id) -> bool> PagePass<'_, L> {
                 Content::Filled
             };
         }
-        if !is_layout(self.dom, id) || self.is_snippet_use(id) {
+        if !is_layout(self.dom, id) {
             return Content::Filled;
         }
         match self.held_by(id) {
