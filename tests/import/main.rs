@@ -27,3 +27,5 @@ mod import_reference_tag_label_6212;
 mod import_section_carrier_loss_7550;
 mod import_unclosed_math_4734;
 mod table_import_g1;
+#[path = "../support/written_source.rs"]
+mod written_source;
