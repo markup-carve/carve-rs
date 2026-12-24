@@ -344,7 +344,13 @@ impl<'n, 'a> Table<'_, 'n, 'a> {
             .collect()
     }
 
-    fn cell(&self, cell: &Cell<'n, 'a>, col: usize, row: usize, cx: &RenderContext<'_>) -> Option<Output> {
+    fn cell(
+        &self,
+        cell: &Cell<'n, 'a>,
+        col: usize,
+        row: usize,
+        cx: &RenderContext<'_>,
+    ) -> Option<Output> {
         if cell.skip {
             return None;
         }
@@ -420,10 +426,7 @@ impl<'n, 'a> Table<'_, 'n, 'a> {
         Some(
             Element::new(name)
                 .with_attributes(source_attrs(
-                    self.rows
-                        .get(start)
-                        .and_then(|r| r.first())
-                        .map(|c| c.item),
+                    self.rows.get(start).and_then(|r| r.first()).map(|c| c.item),
                     cx,
                 ))
                 .with_children(children)

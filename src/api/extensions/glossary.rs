@@ -1,9 +1,9 @@
 //! The glossary bundle of the 0.2 reference.
 
 #![allow(clippy::indexing_slicing)]
-use crate::api::extension::places::{InPlace, PlaceRenderer, Places, slot};
 use crate::api::extension::EngineTransform;
 use crate::api::extension::engine_transform;
+use crate::api::extension::places::{InPlace, PlaceRenderer, Places, slot};
 
 use super::apparatus::output_attrs;
 use super::apparatus::{self as app, Body};

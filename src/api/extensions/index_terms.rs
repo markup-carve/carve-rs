@@ -2,9 +2,9 @@
 
 #![allow(clippy::indexing_slicing)]
 use crate::api::extension::ArenaRenderer;
-use crate::api::extension::places::InPlace;
 use crate::api::extension::EngineTransform;
 use crate::api::extension::engine_transform;
+use crate::api::extension::places::InPlace;
 
 use super::apparatus::{self as app, Body};
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};

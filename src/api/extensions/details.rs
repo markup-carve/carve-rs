@@ -82,7 +82,10 @@ fn blank_title_edge(node: &Node<'_>) -> bool {
 fn title_output<'n, 'a>(node: &'n Node<'a>, label: &str, places: &Places<'n, 'a>) -> Output {
     let title = slot(node, "title").unwrap_or_default();
     let shown = |node: &Node<'_>| !blank_title_edge(node);
-    let range = title.iter().position(shown).zip(title.iter().rposition(shown));
+    let range = title
+        .iter()
+        .position(shown)
+        .zip(title.iter().rposition(shown));
     let Some(title) = range.and_then(|(start, end)| title.get(start..=end)) else {
         return Output::text(label);
     };
@@ -258,7 +261,10 @@ pub fn spoiler(_options: SpoilerOptions) -> Bundle {
                 trusted_raw: false,
                 declaration: declaration("carve.spoiler", &[]),
                 renderers: vec![
-                    (Channel::Interactive, Box::new(InPlace(SpoilerInline(false)))),
+                    (
+                        Channel::Interactive,
+                        Box::new(InPlace(SpoilerInline(false))),
+                    ),
                     (Channel::BuildTime, Box::new(InPlace(SpoilerInline(true)))),
                 ],
                 transform: None,

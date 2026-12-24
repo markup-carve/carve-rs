@@ -17,6 +17,22 @@ struct Carried {
     scope: Option<usize>,
 }
 
+impl Carried {
+    /// Enters what the node at `addr` carries; `includes` holds the includes of its view.
+    fn give(&self, side: &mut super::Side, addr: usize, includes: &[usize]) {
+        if let Some(c) = &self.carrier {
+            side.carriers.insert(addr, c.clone());
+        }
+        if let Some(m) = self.mark {
+            side.marks.insert(addr, m);
+        }
+        if let Some(i) = self.scope {
+            let include = i.checked_sub(1).and_then(|at| includes.get(at));
+            side.scope.insert(addr, include.copied().unwrap_or(0));
+        }
+    }
+}
+
 /// The side tables of an expanded view by the content of its nodes, to find again in the
 /// view a document transform returns: its nodes have new addresses there (C2-H-215, C2-N-092).
 #[derive(Debug, Default, Clone)]
@@ -34,53 +50,97 @@ struct Seen {
     place: u64,
     print: u64,
     kind: &'static str,
+    /// The fingerprint of its parent with its index there.
+    within: u64,
+    /// Whether it stands in the fallback of an extension that holds the same content in a slot.
+    spare: bool,
 }
+
+/// Where a walk stands: [`Seen::place`], [`Seen::within`] and [`Seen::spare`].
+#[derive(Clone, Copy, Default)]
+struct At {
+    place: u64,
+    within: u64,
+    spare: bool,
+}
+
+/// Makes the place of a node from that of its parent, its parent and its index there.
+type Below<'f, 'a> = dyn FnMut(At, Option<&Node<'a>>, usize) -> At + 'f;
 
 /// Visits every node in document order.
 fn each_node<'a>(nodes: &[Node<'a>], f: &mut dyn FnMut(&Node<'a>)) {
-    each_place(nodes, &mut |_, _| 0, 0, &mut |n, _| f(n));
+    each_place(nodes, &mut |at, _, _| at, (At::default(), None), &mut |n, _| f(n));
 }
 
-/// Visits every node in document order with its place: what `below` makes of the
-/// place of its parent and its index among the nodes its parent's slots hold.
+/// Visits every node in document order with its place. `parent` is the place of the
+/// parent and the parent, whose slots hold `nodes`.
 fn each_place<'a>(
     nodes: &[Node<'a>],
-    below: &mut dyn FnMut(u64, usize) -> u64,
-    parent: u64,
-    f: &mut dyn FnMut(&Node<'a>, u64),
+    below: &mut Below<'_, 'a>,
+    parent: (At, Option<&Node<'a>>),
+    f: &mut dyn FnMut(&Node<'a>, At),
 ) {
     for (i, n) in nodes.iter().enumerate() {
-        walk_place(n, i, below, parent, f);
+        let at = below(parent.0, parent.1, i);
+        walk_place(n, at, below, f);
     }
 }
 
 fn walk_place<'a>(
     n: &Node<'a>,
-    index: usize,
-    below: &mut dyn FnMut(u64, usize) -> u64,
-    parent: u64,
-    f: &mut dyn FnMut(&Node<'a>, u64),
+    at: At,
+    below: &mut Below<'_, 'a>,
+    f: &mut dyn FnMut(&Node<'a>, At),
 ) {
-    let place = below(parent, index);
-    f(n, place);
+    f(n, at);
     if let Node::Include(inc) = n {
-        each_place(inc.children.as_deref().unwrap_or(&[]), below, place, f);
+        let children = inc.children.as_deref().unwrap_or(&[]);
+        each_place(children, below, (at, Some(n)), f);
         return;
     }
-    for (i, c) in crate::resolve::order::slots(n).enumerate() {
-        walk_place(c, i, below, place, f);
+    let fallback = spare_fallback(n);
+    for (i, c) in crate::resolve::order::all_slots(n).enumerate() {
+        let mut inner = below(at, Some(n), i);
+        inner.spare = at.spare || fallback.contains(&std::ptr::from_ref(c));
+        walk_place(c, inner, below, f);
     }
+}
+
+/// The fallback of an extension that has its content in `children` or a slot as well.
+fn spare_fallback<'a>(n: &Node<'a>) -> std::ops::Range<*const Node<'a>> {
+    let (held, slots, fallback): (_, _, &[Node<'a>]) = match n {
+        Node::BlockExtension(x) => (&*x.children, x.slots.as_deref(), &*x.fallback),
+        Node::InlineExtension(x) => (
+            &*x.children,
+            x.slots.as_deref(),
+            x.fallback.as_deref().unwrap_or_default(),
+        ),
+        _ => return [].as_ptr_range(),
+    };
+    if held.is_empty() && slots.is_none_or(<[_]>::is_empty) {
+        return [].as_ptr_range();
+    }
+    fallback.as_ptr_range()
 }
 
 /// Visits every node in document order with what finds it again.
 fn each_seen<'a>(nodes: &[Node<'a>], state: &RandomState, f: &mut dyn FnMut(&Node<'a>, Seen)) {
     let prints = Fingerprints::of(nodes, state);
-    let below = &mut |parent, index| state.hash_one((parent, index));
-    each_place(nodes, below, 0, &mut |n, place| {
-        if let Some(print) = prints.get(n) {
-            let kind = n.type_name();
-            f(n, Seen { place, print, kind });
-        }
+    let below = &mut |at: At, parent: Option<&Node<'a>>, index: usize| At {
+        place: state.hash_one((at.place, index)),
+        within: state.hash_one((parent.and_then(|n| prints.get(n)), index)),
+        spare: at.spare,
+    };
+    each_place(nodes, below, (At::default(), None), &mut |n, at| {
+        let Some(print) = prints.get(n) else { return };
+        let seen = Seen {
+            place: at.place,
+            print,
+            kind: n.type_name(),
+            within: at.within,
+            spare: at.spare,
+        };
+        f(n, seen);
     });
 }
 
@@ -147,25 +207,16 @@ pub(crate) fn restore_some(nodes: &[Node<'_>], kept: &mut Kept) -> Option<Guard>
         addrs.push(n.payload_addr());
         found.push(seen);
     });
-    let target = match_kept(&kept.nodes, &found);
-    for ((seen, carried), at) in std::mem::take(&mut kept.nodes).into_iter().zip(target) {
-        let Some(&addr) = at.and_then(|at| addrs.get(at)) else {
-            kept.nodes.push((seen, carried));
+    let targets = match_groups(&kept.nodes, &found);
+    for (entry, targets) in std::mem::take(&mut kept.nodes).into_iter().zip(targets) {
+        let mut addrs = targets.into_iter().flatten().filter_map(|at| addrs.get(at));
+        let Some(first) = addrs.next() else {
+            kept.nodes.push(entry);
             continue;
         };
-        if let Some(c) = carried.carrier {
-            side.carriers.insert(addr, c);
-        }
-        if let Some(m) = carried.mark {
-            side.marks.insert(addr, m);
-        }
-        if let Some(i) = carried.scope {
-            let include = if i == 0 {
-                0
-            } else {
-                includes.get(i - 1).copied().unwrap_or(0)
-            };
-            side.scope.insert(addr, include);
+        entry.1.give(&mut side, *first, &includes);
+        if let Some(second) = addrs.next() {
+            entry.1.give(&mut side, *second, &includes);
         }
     }
     install(Some(side))
@@ -173,7 +224,6 @@ pub(crate) fn restore_some(nodes: &[Node<'_>], kept: &mut Kept) -> Option<Guard>
 
 /// The side tables of the rendered view of `node`, for the copies of its nodes a renderer returns.
 pub(crate) fn keep_rendered(node: &Node<'_>) -> Kept {
-    let _view = crate::resolve::view::scope();
     keep(std::slice::from_ref(node))
 }
 
@@ -238,26 +288,66 @@ impl Places {
     }
 }
 
-/// Each kept node takes, in three passes over the nodes no earlier pass took: an equal
-/// node at its place; an equal node anywhere (a transform moved it); a node of its type
-/// at its place (a transform changed it).
-fn match_kept<C>(kept: &[(Seen, C)], found: &[Seen]) -> Vec<Option<usize>> {
+/// Matches the nodes of [`Seen::spare`] apart from the others, since both hold equal
+/// nodes. A claim made by a transform adds a second copy in its fallback, which takes the
+/// entry of the first; an entry of a fallback without a match may have moved out of it.
+fn match_groups<C>(kept: &[(Seen, C)], found: &[Seen]) -> Vec<[Option<usize>; 2]> {
     let mut taken = vec![false; found.len()];
+    let mut targets = vec![[None; 2]; kept.len()];
+    for (from, to, copy) in [
+        (false, false, false),
+        (true, true, false),
+        (false, true, true),
+        (true, false, false),
+    ] {
+        let open: Vec<bool> = kept
+            .iter()
+            .zip(&targets)
+            .map(|((k, _), [first, _])| k.spare == from && (copy || first.is_none()))
+            .collect();
+        let group = match_kept(kept, found, &open, to, &mut taken);
+        for ([first, second], at) in targets.iter_mut().zip(group) {
+            if first.is_none() {
+                *first = at;
+            } else if copy {
+                *second = at;
+            }
+        }
+    }
+    targets
+}
+
+/// Each `open` kept node takes, in four passes over the nodes no earlier pass took: an equal
+/// node at its place; an equal node in an equal parent (a transform moved the parent); an equal
+/// node anywhere (a transform moved it); a node of its type at its place (a transform changed
+/// it). `spare` picks the group of the found nodes.
+fn match_kept<C>(
+    kept: &[(Seen, C)],
+    found: &[Seen],
+    open: &[bool],
+    spare: bool,
+    taken: &mut [bool],
+) -> Vec<Option<usize>> {
     let mut target: Vec<Option<usize>> = vec![None; kept.len()];
     let mut places = AddrMap::default();
     let mut prints: AddrMap<u64, VecDeque<usize>> = AddrMap::default();
-    for (at, seen) in found.iter().enumerate() {
+    let mut moved: HashMap<(u64, u64), VecDeque<usize>> = HashMap::new();
+    let free = found.iter().enumerate().zip(&*taken).filter(|(_, taken)| !**taken);
+    for ((at, seen), _) in free.filter(|((_, seen), _)| seen.spare == spare) {
         places.insert(seen.place, at);
         prints.entry(seen.print).or_default().push_back(at);
+        let parent = moved.entry((seen.within, seen.print)).or_default();
+        parent.push_back(at);
     }
     let at_place = |k: &Seen, same: fn(&Seen, &Seen) -> bool| {
         let at = *places.get(&k.place)?;
         found.get(at).is_some_and(|f| same(k, f)).then_some(at)
     };
     let mut pass = |find: &mut dyn FnMut(&Seen, &[bool]) -> Option<usize>| {
-        for ((k, _), slot) in kept.iter().zip(&mut target) {
-            if slot.is_none()
-                && let Some(at) = find(k, &taken)
+        for (((k, _), open), slot) in kept.iter().zip(open).zip(&mut target) {
+            if *open
+                && slot.is_none()
+                && let Some(at) = find(k, taken)
                 && let Some(free) = taken.get_mut(at)
                 && !std::mem::replace(free, true)
             {
@@ -266,10 +356,12 @@ fn match_kept<C>(kept: &[(Seen, C)], found: &[Seen]) -> Vec<Option<usize>> {
         }
     };
     pass(&mut |k, _| at_place(k, |k, f| k.print == f.print));
-    pass(&mut |k, taken| {
-        let equal = prints.get_mut(&k.print)?;
+    let next = |equal: Option<&mut VecDeque<usize>>, taken: &[bool]| {
+        let equal = equal?;
         std::iter::from_fn(|| equal.pop_front()).find(|at| taken.get(*at) == Some(&false))
-    });
+    };
+    pass(&mut |k, taken| next(moved.get_mut(&(k.within, k.print)), taken));
+    pass(&mut |k, taken| next(prints.get_mut(&k.print), taken));
     pass(&mut |k, _| at_place(k, |k, f| k.kind == f.kind));
     target
 }

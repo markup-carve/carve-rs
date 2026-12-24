@@ -448,6 +448,23 @@ pub fn slots<'r, 'a>(n: &'r Node<'a>) -> impl Iterator<Item = &'r Node<'a>> {
     title.iter().chain(main).chain(caption).chain(a).chain(b)
 }
 
+/// [`slots`] of either view: an extension node gives every list it holds, as resolution may visit
+/// one and the core write another.
+pub(crate) fn all_slots<'r, 'a>(n: &'r Node<'a>) -> impl Iterator<Item = &'r Node<'a>> {
+    let (held, named) = match n {
+        Node::BlockExtension(x) => ([&*x.children, &*x.fallback], x.slots.as_deref()),
+        Node::InlineExtension(x) => (
+            [&*x.children, x.fallback.as_deref().unwrap_or_default()],
+            x.slots.as_deref(),
+        ),
+        _ => ([&[][..]; 2], None),
+    };
+    let extension = matches!(n, Node::BlockExtension(_) | Node::InlineExtension(_));
+    let named = named.into_iter().flatten().flat_map(|slot| &*slot.nodes);
+    let other = (!extension).then(|| slots(n)).into_iter().flatten();
+    held.into_iter().flatten().chain(named).chain(other)
+}
+
 /// The slots of [`slots`] as lists, in the same order.
 #[must_use]
 pub fn slot_lists<'r, 'a>(n: &'r Node<'a>) -> [&'r [Node<'a>]; 5] {

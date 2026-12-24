@@ -235,7 +235,7 @@ impl Carve {
     /// The render of a source in one arena: parse, claims, transforms and
     /// render, with no owned or JSON copy of the whole tree (carve-rs#4366).
     /// `None` when the parse refuses the source, which the general path reports,
-    /// and for snippet uses beside document transforms, which it renders.
+    /// and for snippet uses beside document transforms or with `roundtrip`, which it renders.
     fn render_text(
         &self,
         text: &str,
@@ -243,8 +243,8 @@ impl Carve {
         refuse_loss: bool,
         claim_before_resolve: bool,
     ) -> Option<Result<RenderResult, Error>> {
-        // C2-N-091: snippet uses meet document transforms on the general path, which keeps their carriers.
-        if self.has_document_transforms() && text.contains("{{") {
+        // C2-N-091: a claim or a transform copies the nodes of an expanded use; the general path keeps their carriers.
+        if (self.has_document_transforms() || opts.roundtrip) && text.contains("{{") {
             return None;
         }
         let arena = crate::Arena::for_input(text);

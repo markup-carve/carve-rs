@@ -1,9 +1,9 @@
 //! The citations bundle of the 0.2 reference.
 
 #![allow(clippy::indexing_slicing)]
-use crate::api::extension::places::{InPlace, PlaceRenderer, Places, fallback};
 use crate::api::extension::EngineTransform;
 use crate::api::extension::engine_transform;
+use crate::api::extension::places::{InPlace, PlaceRenderer, Places, fallback};
 use crate::option_names::option_names;
 
 use super::apparatus::{self as app, Body};
@@ -627,8 +627,14 @@ pub fn citations(options: CitationsOptions) -> Bundle {
                 trusted_raw: false,
                 declaration: declaration(CITE, &[]),
                 renderers: vec![
-                    (Channel::Interactive, Box::new(InPlace(Cite { mode: options.mode }))),
-                    (Channel::BuildTime, Box::new(InPlace(Cite { mode: options.mode }))),
+                    (
+                        Channel::Interactive,
+                        Box::new(InPlace(Cite { mode: options.mode })),
+                    ),
+                    (
+                        Channel::BuildTime,
+                        Box::new(InPlace(Cite { mode: options.mode })),
+                    ),
                 ],
                 transform: None,
             },

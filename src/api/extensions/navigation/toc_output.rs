@@ -79,10 +79,7 @@ fn plain_toc(toc: &Toc<'_, '_, '_>, cx: &RenderContext<'_>) -> Output {
         .into()
 }
 
-fn placement_head(
-    toc: &Toc<'_, '_, '_>,
-    cx: &RenderContext<'_>,
-) -> (Vec<Output>, Vec<Attribute>) {
+fn placement_head(toc: &Toc<'_, '_, '_>, cx: &RenderContext<'_>) -> (Vec<Output>, Vec<Attribute>) {
     let (node, extension) = (toc.node, toc.extension);
     let mut head = Vec::new();
     let mut name = nav_name(node, cx);

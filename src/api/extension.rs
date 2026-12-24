@@ -67,8 +67,8 @@ mod returned;
 pub(crate) use harness::{InsertTransform, SetLevelTransform, SetValueTransform};
 pub(crate) use output::is_void as is_void_element;
 pub use output::{Attribute, AttributeValue, Content, Element, MAX_OUTPUT_DEPTH, Output};
-pub use render_context::{RenderContext, RenderNodes};
 use places::{Place, Places};
+pub use render_context::{RenderContext, RenderNodes};
 pub(crate) use returned::Returned;
 
 /// A host renderer of extension nodes (C2-X-033, C2-X-034).

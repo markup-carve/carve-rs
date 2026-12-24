@@ -1,7 +1,7 @@
 //! Structured output of the standard tabs renderer.
 
-use crate::api::{Attribute, Element, Error, Output, RenderContext};
 use crate::api::extension::places::{Places, slot};
+use crate::api::{Attribute, Element, Error, Output, RenderContext};
 use crate::ast::{Node, owned};
 use crate::html::NodeOrigin;
 use crate::options::Mode;
@@ -78,7 +78,8 @@ impl<'n, 'a> Tabs<'_, 'n, 'a> {
     }
 
     fn body(&self, tab: &'n Node<'a>) -> Output {
-        self.places.blocks(slot(tab, "body").unwrap_or_default(), None)
+        self.places
+            .blocks(slot(tab, "body").unwrap_or_default(), None)
     }
 
     fn static_tabs(&self, tabs: &'n [Node<'a>]) -> Vec<Output> {
