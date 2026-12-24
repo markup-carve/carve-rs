@@ -40,6 +40,8 @@ fn claim_marker(claim: &Claim<'_>) -> Option<Value> {
 
 struct Entry {
     display: Vec<Value>,
+    /// What the attributes of `display` add to each index that shows it.
+    attribute_bytes: usize,
     ids: Vec<String>,
 }
 struct Transform {
@@ -77,10 +79,62 @@ fn index_line(entry: &Entry, label: &str, budget: &mut i64) -> Vec<Value> {
     line
 }
 
+/// What the authored classes and pairs of `display` add to each index that shows it.
+fn attribute_bytes(display: &[Value]) -> usize {
+    let mut bytes = 0;
+    let mut pending: Vec<&Value> = display.iter().collect();
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Array(items) => pending.extend(items),
+            Value::Object(fields) => {
+                for (key, field) in fields {
+                    if key == "attrs" {
+                        bytes += written_attribute_bytes(field);
+                    } else {
+                        pending.push(field);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    bytes
+}
+
+fn written_attribute_bytes(attrs: &Value) -> usize {
+    let escaped = |text: &str| {
+        let mut out = String::new();
+        crate::html::esc::attr(text, &mut out);
+        out.len()
+    };
+    let classes = attrs
+        .get("classes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|name| escaped(name) + 1);
+    let pairs = attrs
+        .get("keyValues")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|pair| Some((pair.get(0)?.as_str()?, pair.get(1)?.as_str()?)))
+        .filter(|(key, _)| {
+            !crate::html::url::dropped_name(key)
+                && !crate::html::attrs::RESERVED
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(key))
+        })
+        .map(|(key, value)| key.len() + escaped(value) + 4);
+    classes.chain(pairs).sum()
+}
+
 fn index_list(entries: &BTreeMap<String, Entry>, label: &str, budget: &mut i64) -> Option<Value> {
     let mut items = Vec::new();
     for entry in entries.values() {
-        *budget -= i64::try_from(app::plain(&entry.display).len() + 10).unwrap_or(i64::MAX);
+        *budget -= i64::try_from(app::plain(&entry.display).len() + entry.attribute_bytes + 10)
+            .unwrap_or(i64::MAX);
         if *budget < 0 {
             break;
         }
@@ -116,9 +170,13 @@ impl DocumentTransform for Transform {
                 .map_or(&[][..], Vec::as_slice);
             let slug = crate::resolve::slug::slug(&app::plain(term), HeadingIds::Lower);
             // C2-N-092: an entry is a copy of its term, which keeps its ids.
-            let entry = entries.entry(slug.clone()).or_insert_with(|| Entry {
-                display: app::without_ids(app::core_nodes(term)),
-                ids: Vec::new(),
+            let entry = entries.entry(slug.clone()).or_insert_with(|| {
+                let display = app::without_ids(app::core_nodes(term));
+                Entry {
+                    attribute_bytes: attribute_bytes(&display),
+                    display,
+                    ids: Vec::new(),
+                }
             });
             let id = app::fresh_id(&format!("idx-{slug}-{}", entry.ids.len() + 1), &mut taken);
             entry.ids.push(id.clone());
