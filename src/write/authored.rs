@@ -258,7 +258,8 @@ fn indented_less(raw: &str, line: &str, written: &str) -> Option<String> {
         let marks = quote_marks(&raw, &line).zip(quote_marks(&written, &line));
         marks.is_some_and(|(raw, written)| raw < written)
     };
-    let lazy = raw.trim_start_matches(blanks) == written.trim_start_matches(blanks) || fewer_marks();
+    let lazy =
+        raw.trim_start_matches(blanks) == written.trim_start_matches(blanks) || fewer_marks();
     lazy.then_some(raw)
 }
 

@@ -4,25 +4,22 @@ use crate::ast::owned::{Children, Node};
 
 /// `inline::edges::holds_nothing` on the owned tree, without a pair that keeps its attribute block.
 pub(super) fn is_empty_pair(node: &Node) -> bool {
-    pair(node).is_some_and(|(content, bare)| bare && content.iter().all(holds_nothing))
+    bare_pair(node).is_some_and(|content| content.iter().all(writes_nothing))
 }
 
-fn holds_nothing(node: &Node) -> bool {
+fn writes_nothing(node: &Node) -> bool {
     match node {
         Node::Text(text) => text.value.is_empty(),
-        Node::SmallCaps(caps) => caps.children.iter().all(holds_nothing),
-        _ => pair(node).is_some_and(|(content, _)| content.iter().all(holds_nothing)),
+        Node::SmallCaps(caps) => caps.children.iter().all(writes_nothing),
+        _ => false,
     }
 }
 
-/// The content of a pair of delimiters, and whether the pair has no attribute block.
-fn pair(node: &Node) -> Option<(&Children, bool)> {
+/// The content of a pair of delimiters without an attribute block.
+fn bare_pair(node: &Node) -> Option<&Children> {
     macro_rules! pair {
         ($pair:expr) => {
-            Some((
-                &$pair.children,
-                $pair.attrs.is_none() && $pair.lang.is_none(),
-            ))
+            ($pair.attrs.is_none() && $pair.lang.is_none()).then_some(&$pair.children)
         };
     }
     match node {

@@ -692,7 +692,9 @@ mod backslash;
 pub(super) mod collapsed;
 mod content_end;
 mod edges;
-pub(super) use edges::{empty_wrapper, holds_nothing, invisible_text, placed_form, source_form, text_suffix};
+pub(super) use edges::{
+    empty_wrapper, holds_nothing, invisible_text, placed_form, source_form, text_suffix,
+};
 mod image;
 mod line_comment;
 mod line_end;

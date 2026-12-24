@@ -46,7 +46,7 @@ fn writes_nothing(node: V<'_>) -> bool {
     match kind(node) {
         NodeKind::Text => text(node).is_empty(),
         NodeKind::SmallCaps => children(node).iter().all(writes_nothing),
-        _ => holds_nothing(node),
+        _ => false,
     }
 }
 
