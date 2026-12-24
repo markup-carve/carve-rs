@@ -32,6 +32,7 @@ pub struct Snapshot {
     open_above: Vec<(usize, usize)>,
     link_brackets: Vec<(usize, (usize, usize))>,
     case_eight_links: Vec<usize>,
+    note_carets: Vec<usize>,
     unknown_alts: Vec<usize>,
     unknown_srcs: Vec<usize>,
     collapsed_reads: Vec<(usize, Vec<(String, bool)>)>,
@@ -184,7 +185,8 @@ fn snapshot(w: &Writer<'_>, ids: &[usize]) -> Option<Snapshot> {
         top_blocks: members(&w.top_blocks, ids),
         open_above: entries(&w.open_above, ids),
         link_brackets: entries(&w.link_brackets, ids),
-        case_eight_links: members(&w.case_eight_links, ids),
+        case_eight_links: members(&w.notes.case_eight, ids),
+        note_carets: members(&w.notes.bare, ids),
         unknown_alts: members(&w.unknown_alts, ids),
         unknown_srcs: members(&w.unknown_srcs, ids),
         collapsed_reads: entries(&w.collapsed_reads, ids),
@@ -245,7 +247,8 @@ fn restore<'t>(w: &mut Writer<'t>, ids: &[usize], nodes: &[N<'t>], s: Snapshot) 
     put_set(&mut w.top_blocks, ids, s.top_blocks);
     put(&mut w.open_above, ids, s.open_above);
     put(&mut w.link_brackets, ids, s.link_brackets);
-    put_set(&mut w.case_eight_links, ids, s.case_eight_links);
+    put_set(&mut w.notes.case_eight, ids, s.case_eight_links);
+    put_set(&mut w.notes.bare, ids, s.note_carets);
     put_set(&mut w.unknown_alts, ids, s.unknown_alts);
     put_set(&mut w.unknown_srcs, ids, s.unknown_srcs);
     put(&mut w.collapsed_reads, ids, s.collapsed_reads);

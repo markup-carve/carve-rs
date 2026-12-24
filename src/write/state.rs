@@ -3,7 +3,7 @@
 
 use super::node::{N, id, ty};
 use crate::hash::{AddrMap, AddrSet};
-use crate::view::V;
+use crate::view::{Arr, V};
 use crate::write::grammar;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -140,6 +140,20 @@ pub(super) struct BesideNote {
     pub table_notes: AddrSet<usize>,
 }
 
+/// C2-W-088, C2-I-089: the pairs behind a text `^[` whose leading caret may stay bare.
+#[derive(Clone, Default)]
+pub struct NoteCarets<'t> {
+    /// C2-W-125 case eight: the links whose caret stays bare, as the early closers of a text note before them took
+    /// the backslash.
+    pub case_eight: AddrSet<usize>,
+    /// The pairs written with a bare caret.
+    pub bare: AddrSet<usize>,
+    /// The group Stage B writes for the first time, until its first leading caret.
+    pub group: Option<Arr<'t>>,
+    /// The pairs of that group behind a text `^[`, each with the text its caret starts.
+    pub pairs: Vec<(N<'t>, N<'t>)>,
+}
+
 #[derive(Clone)]
 #[allow(clippy::struct_excessive_bools)] // Independent switches of one write.
 pub struct Writer<'t> {
@@ -253,9 +267,7 @@ pub struct Writer<'t> {
     pub caret_links: Option<bool>,
     /// No table cell of the written JSON tree holds a span mark.
     pub unmarked: bool,
-    /// C2-W-125 case eight: the links whose caret stays bare, as the early closers of a text note before them took
-    /// the backslash.
-    pub case_eight_links: AddrSet<usize>,
+    pub notes: NoteCarets<'t>,
     pub node_ids: AddrMap<usize, usize>,
     pub stand_ins: AddrMap<usize, HashMap<String, N<'t>>>,
     /// C2-A-175: which lost wrapper supplied each piece of text, including ruby parentheses.
@@ -437,7 +449,7 @@ impl<'t> Writer<'t> {
             saw_link: false,
             caret_links: None,
             unmarked: false,
-            case_eight_links: AddrSet::default(),
+            notes: NoteCarets::default(),
             node_ids: AddrMap::default(),
             stand_ins: AddrMap::default(),
             lost_content: AddrMap::default(),
