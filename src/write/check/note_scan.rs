@@ -8,6 +8,12 @@ use crate::hash::AddrMap;
 use crate::write::grammar;
 use crate::write::node::kind;
 
+#[cfg(test)]
+thread_local! {
+    /// The nodes the scans read.
+    pub(super) static NODES_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// How far the texts of one inline list are scanned. Every `^[` in front of `end` takes a backslash, except those whose
 /// backslash was taken out again since.
 #[derive(Default)]
@@ -51,6 +57,8 @@ impl NoteScan {
             .filter(|&(node, at)| opens_note(node, at))
             .collect();
         for (index, &node) in before.iter().enumerate().skip(self.end) {
+            #[cfg(test)]
+            NODES_READ.with(|read| read.set(read.get() + 1));
             if kind(node) != NodeKind::Text {
                 continue;
             }

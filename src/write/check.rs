@@ -737,3 +737,7 @@ mod caret_link_test;
 #[cfg(test)]
 #[path = "check/tests/map_written_once_test.rs"]
 mod map_written_once_test;
+
+#[cfg(test)]
+#[path = "check/tests/note_scan_test.rs"]
+mod note_scan_test;
