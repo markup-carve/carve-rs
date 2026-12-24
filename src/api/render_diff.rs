@@ -688,7 +688,7 @@ impl Diff<'_> {
                 Kind::Old => removed
                     .push_str(&self.inline_fragment(Source::Deleted, step.old.expect("old"))?),
                 Kind::New => {
-                    added.push_str(&self.inline_fragment(Source::Next, step.next.expect("new"))?)
+                    added.push_str(&self.inline_fragment(Source::Next, step.next.expect("new"))?);
                 }
                 Kind::Pair => {}
             }

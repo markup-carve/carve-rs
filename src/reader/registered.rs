@@ -110,9 +110,10 @@ impl<'a> Claim<'a> {
             .iter()
             .find(|rule| rule["name"] == name && rule["version"] == node["version"])?;
         // A member such as `carve.tab` is known with its parent, too.
+        let parent = rule.pointer("/parent/name").and_then(Value::as_str);
         extensions
             .iter()
-            .any(|known| known.name == name || rule["parent"]["name"] == known.name)
+            .any(|known| known.name == name || parent == Some(known.name.as_str()))
             .then_some(Self { node, rule })
     }
 }
@@ -241,7 +242,8 @@ fn in_ast_category(kind: &str, host: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::check_node;
+    use super::{Claim, check_node};
+    use crate::api::extension::ExtensionDeclaration;
     use crate::reader::TreeError;
     use serde_json::json;
 
@@ -253,8 +255,9 @@ mod tests {
             "version": "1",
             "slots": {"tabs": [], "extra": []}
         });
+        let claim = Claim::of(&node, &[ExtensionDeclaration::new("carve.tabs", "1")]).expect("a registered extension");
         assert!(matches!(
-            check_node(&node, "/node", None),
+            check_node(claim, "/node", None),
             Err(TreeError { path, message, .. })
                 if path == "/node/slots/extra" && message == "unregistered extension slot"
         ));
