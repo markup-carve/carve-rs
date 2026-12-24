@@ -31,6 +31,8 @@ pub struct Sources {
     pub(in crate::write) line_ends: AddrSet<usize>,
     /// The cells of pipe tables written on one line, where a break is a space.
     pub joined_cells: AddrSet<usize>,
+    /// C2-W-066: the tables written in a delimited form, where a cell keeps its line feeds in quotes.
+    pub delimited_tables: AddrSet<usize>,
     /// Where the next inline list starts.
     pub(super) list_start: Place,
     /// Where the last inline list ended.
