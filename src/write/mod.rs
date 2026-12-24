@@ -348,6 +348,10 @@ mod authored_fallback_test;
 mod repair_limit_test;
 
 #[cfg(test)]
+#[path = "tests/closer_chain_work_test.rs"]
+mod closer_chain_work_test;
+
+#[cfg(test)]
 #[path = "tests/json_facts_tests.rs"]
 mod json_facts_tests;
 

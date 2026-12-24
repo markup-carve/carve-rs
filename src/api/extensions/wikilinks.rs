@@ -4,7 +4,7 @@
 use super::apparatus::output_attrs;
 use super::{Bundle, Claim, Engine, Form, Matcher, declaration};
 use crate::api::extension::ArenaRenderer;
-use crate::api::extension::places::{InPlace, PlaceRenderer, Places, fallback};
+use crate::api::extension::places::{InPlace, PlaceRenderer, Places, fallback, node_fallback};
 use crate::api::{Attribute, Channel, Element, Error, Extension, Output, RenderContext};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -136,8 +136,7 @@ impl PlaceRenderer for Link {
                 "wiki link needs an inline extension",
             ));
         };
-        let fallback = fallback(node);
-        let display = origin.plain_text(fallback);
+        let display = origin.plain_text(fallback(node));
         let source = extension
             .props
             .as_ref()
@@ -155,7 +154,7 @@ impl PlaceRenderer for Link {
         if (page.is_empty() && anchor.is_empty())
             || !crate::html::url::allowed(&href, &cx.options().url_policy)
         {
-            return Ok(places.inlines(fallback));
+            return Ok(node_fallback(node, origin, places, cx));
         }
         let base: Vec<_> = self.classes.iter().map(String::as_str).collect();
         let drop = if self.new_window {

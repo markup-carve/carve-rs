@@ -3,6 +3,7 @@
 use crate::api::extension::places::{PlaceRenderer, Places, needs_block, slot};
 use crate::api::{Error, RenderContext, Tree};
 use crate::ast::extension::DeclaredSlots;
+use crate::ast::owned;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -166,55 +167,57 @@ pub(super) fn attr<'a>(node: &'a Value, key: &str) -> Option<&'a str> {
         })
 }
 
+/// C2-X-022: a copy of `nodes` with each extension in its core form.
 pub(super) fn core_nodes(nodes: &[Value]) -> Vec<Value> {
-    fn strip(node: &Value) -> Vec<Value> {
-        if ty(node) == "block_extension" {
-            return core_nodes(
-                node.get("fallback")
-                    .and_then(Value::as_array)
-                    .map_or(&[], Vec::as_slice),
-            );
-        }
-        if ty(node) == "inline_extension" {
-            if node
-                .get("name")
-                .and_then(Value::as_str)
-                .is_some_and(|name| name.contains('.'))
-            {
-                return core_nodes(
-                    node.get("fallback")
-                        .and_then(Value::as_array)
-                        .map_or(&[], Vec::as_slice),
-                );
-            }
-            let mut span = json!({});
-            if let Some(map) = span.as_object_mut() {
-                let fields = node.as_object().into_iter().flatten();
-                let own = fields.filter(|(key, _)| *key != "children");
-                map.extend(own.map(|(key, value)| (key.clone(), value.clone())));
-            }
-            super::lower_core_extensions(&mut span);
-            if let Some(map) = span.as_object_mut() {
-                map.insert("children".into(), core_nodes(children(node)).into());
-            }
-            return vec![span];
-        }
-        let mut copy = node.clone();
-        if let Some(body) = copy.get_mut("children").and_then(Value::as_array_mut) {
-            *body = core_nodes(body);
-        }
-        if let Some(slots) = copy.get_mut("slots")
-            && let Some(map) = slots.as_object_mut()
-        {
-            for part in map.values_mut() {
-                if let Some(list) = part.as_array_mut() {
-                    *list = core_nodes(list);
-                }
-            }
-        }
-        vec![copy]
+    if !nodes.iter().any(holds_extension) {
+        return nodes.to_vec();
     }
-    nodes.iter().flat_map(strip).collect()
+    let typed = owned::from_value::<owned::Children>(nodes.into());
+    let core = typed.and_then(|mut nodes| {
+        super::core_fallback::lower(&mut nodes);
+        owned::to_value(&nodes)
+    });
+    match core {
+        Ok(Value::Array(core)) => core,
+        _ => nodes.to_vec(),
+    }
+}
+
+fn holds_extension(value: &Value) -> bool {
+    if let Some(items) = value.as_array() {
+        return items.iter().any(holds_extension);
+    }
+    let Some(map) = value.as_object() else {
+        return false;
+    };
+    super::is_extension(map)
+        || map
+            .iter()
+            .any(|(key, child)| super::descends(key, false) && holds_extension(child))
+}
+
+/// A copy of content without its ids, which stay where it was written (C2-X-055).
+pub(super) fn without_ids(mut nodes: Vec<Value>) -> Vec<Value> {
+    nodes.iter_mut().for_each(drop_ids);
+    nodes
+}
+
+fn drop_ids(nodes: &mut Value) {
+    if let Some(items) = nodes.as_array_mut() {
+        items.iter_mut().for_each(drop_ids);
+    } else if let Some(map) = nodes.as_object_mut() {
+        if let Some(attrs) = map.get_mut("attrs").and_then(|attrs| attrs.as_object_mut()) {
+            attrs.remove("id");
+            if attrs.is_empty() {
+                map.remove("attrs");
+            }
+        }
+        for (key, child) in map {
+            if super::descends(key, false) {
+                drop_ids(child);
+            }
+        }
+    }
 }
 
 pub(super) fn claim_directive(name: &str, authored: &Value, body: &[Value]) -> Value {

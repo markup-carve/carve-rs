@@ -45,6 +45,21 @@ fn wrapper(node: &owned::Node, cx: &RenderContext<'_>, aria: bool) -> Vec<Attrib
     attrs
 }
 
+/// The language and the direction of a tab, for each element that writes a part of it (C2-X-044).
+fn locale(tab: &Node<'_>) -> Vec<Attribute> {
+    let lang = match tab {
+        Node::BlockExtension(ext) => ext.lang,
+        _ => None,
+    };
+    let fields = [("lang", lang), ("dir", tab.dir())];
+    let written = fields
+        .into_iter()
+        .filter_map(|(name, value)| Some((name, value?)));
+    written
+        .map(|(name, value)| Attribute::new(name, crate::html::url::filter_value(name, value)))
+        .collect()
+}
+
 fn selected(tabs: &[Node<'_>]) -> usize {
     tabs.iter()
         .position(|tab| {
@@ -93,6 +108,7 @@ impl<'n, 'a> Tabs<'_, 'n, 'a> {
                 Some(
                     Element::new("section")
                         .with_attribute("class", "tabs-panel")
+                        .with_attributes(locale(tab))
                         .with_child(
                             Element::new("h3")
                                 .with_attribute("class", "tabs-label")
@@ -124,6 +140,7 @@ impl<'n, 'a> Tabs<'_, 'n, 'a> {
             controls.push(
                 Element::new("label")
                     .with_attribute("for", id)
+                    .with_attributes(locale(tab))
                     .with_child(title)
                     .into(),
             );
@@ -144,6 +161,7 @@ impl<'n, 'a> Tabs<'_, 'n, 'a> {
                         .with_attribute("class", "tab-panel")
                         .with_attribute("role", "group")
                         .with_attribute("aria-label", label)
+                        .with_attributes(locale(tab))
                         .with_child(self.body(tab))
                         .into(),
                 )
@@ -165,7 +183,8 @@ impl<'n, 'a> Tabs<'_, 'n, 'a> {
                     .with_attribute("role", "tab")
                     .with_attribute("id", &id)
                     .with_attribute("aria-selected", (at == selected).to_string())
-                    .with_attribute("aria-controls", format!("{id}-panel"));
+                    .with_attribute("aria-controls", format!("{id}-panel"))
+                    .with_attributes(locale(tab));
                 if at != selected {
                     button = button.with_attribute("tabindex", "-1");
                 }
@@ -186,7 +205,8 @@ impl<'n, 'a> Tabs<'_, 'n, 'a> {
                     .with_attribute("class", "tab-panel")
                     .with_attribute("role", "tabpanel")
                     .with_attribute("id", format!("{id}-panel"))
-                    .with_attribute("aria-labelledby", id);
+                    .with_attribute("aria-labelledby", id)
+                    .with_attributes(locale(tab));
                 if at != selected {
                     panel = panel.with_flag("hidden");
                 }

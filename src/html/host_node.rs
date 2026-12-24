@@ -141,3 +141,13 @@ pub(crate) fn caption_free(
     }
     node
 }
+
+/// C2-X-035: whether the fallback of an extension node stands inside an element. An empty `lang` counts.
+pub(crate) fn wraps_fallback(node: &Node<'_>) -> bool {
+    let lang = match node {
+        Node::BlockExtension(ext) => ext.lang,
+        Node::InlineExtension(ext) => ext.lang,
+        _ => None,
+    };
+    node.attrs().is_some_and(|attrs| !attrs.is_empty()) || lang.is_some() || node.dir().is_some()
+}

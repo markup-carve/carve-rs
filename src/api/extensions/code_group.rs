@@ -110,6 +110,12 @@ fn code_of(node: &Node) -> Option<Cow<'_, owned::CodeBlock>> {
             if let Some(attrs) = &extension.attrs {
                 code.attrs = Some(attrs.clone());
             }
+            if extension.lang.is_some() {
+                code.lang.clone_from(&extension.lang);
+            }
+            if extension.dir.is_some() {
+                code.dir.clone_from(&extension.dir);
+            }
             Some(Cow::Owned(code))
         }
         _ => None,
@@ -118,6 +124,15 @@ fn code_of(node: &Node) -> Option<Cow<'_, owned::CodeBlock>> {
 
 fn selected(attrs: Option<&owned::Attrs>) -> bool {
     attrs.is_some_and(|attrs| attrs.key_values.iter().any(|(key, _)| key == "selected"))
+}
+
+/// The ends of the ids a group of `count` panels writes for each of `parts`, behind its bare name.
+fn suffixes(parts: &[&str], count: usize) -> Vec<String> {
+    let mut ends = vec![String::new()];
+    for part in parts {
+        ends.extend((1..=count).map(|n| format!("-{part}-{n}")));
+    }
+    ends
 }
 
 fn panels<'a>(node: &'a owned::BlockExtension, cx: &RenderContext<'_>) -> Vec<Panel<'a>> {
@@ -242,7 +257,7 @@ impl Look {
             ));
         };
         let panels = panels(extension, cx);
-        let group = cx.next_id(&self.prefix);
+        let group = cx.next_group_id(&self.prefix, &suffixes(&["tab"], panels.len()));
         let mut children = Vec::new();
         for (index, panel) in panels.iter().enumerate() {
             let id = format!("{group}-tab-{}", index + 1);
@@ -284,7 +299,7 @@ impl Look {
             ));
         };
         let panels = panels(extension, cx);
-        let group = cx.next_id(&self.prefix);
+        let group = cx.next_group_id(&self.prefix, &suffixes(&["tab", "panel"], panels.len()));
         let mut children = Vec::new();
         for (index, panel) in panels.iter().enumerate() {
             let tab = format!("{group}-tab-{}", index + 1);

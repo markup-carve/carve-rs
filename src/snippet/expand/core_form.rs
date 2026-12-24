@@ -9,7 +9,7 @@ use crate::ast::ExtensionForm;
 /// `nodes` with each extension in its core form.
 pub(super) fn of(nodes: &[Node]) -> Vec<Node> {
     let mut lowered = Children::from(nodes.to_vec());
-    lower(&mut lowered);
+    lower_lists(&mut lowered, &forms);
     lowered.into_iter().collect()
 }
 
@@ -56,29 +56,40 @@ pub(crate) fn block_shape(ext: &BlockExtension) -> Shape {
     Shape { field: "/fallback", wrap }
 }
 
-fn is_extension(node: &Node) -> bool {
+pub(crate) fn is_extension(node: &Node) -> bool {
     matches!(node, Node::InlineExtension(_) | Node::BlockExtension(_))
 }
 
-fn lower(nodes: &mut Children) {
+/// The nodes of a list that holds an extension, each extension in its core form.
+fn forms(mut nodes: Children) -> Children {
     while nodes.iter().any(is_extension) {
-        *nodes = std::mem::take(nodes).into_iter().flat_map(form).collect();
+        nodes = nodes.into_iter().flat_map(form).collect();
     }
-    nodes.iter_mut().for_each(lower_slots);
+    nodes
 }
 
-fn lower_slots(node: &mut Node) {
+/// Rewrites with `core` each list at and below `nodes` that holds an extension.
+pub(crate) fn lower_lists(nodes: &mut Children, core: &dyn Fn(Children) -> Children) {
+    if nodes.iter().any(is_extension) {
+        *nodes = core(std::mem::take(nodes));
+    }
+    for node in nodes {
+        lower_slots(node, core);
+    }
+}
+
+fn lower_slots(node: &mut Node, core: &dyn Fn(Children) -> Children) {
     node.for_each_slot_mut(&mut |slot| match slot {
-        SlotMut::List(nodes) => lower(nodes),
-        SlotMut::One(node) => lower_slots(node),
-        SlotMut::Locator(locator) => lower(&mut locator.children),
-        SlotMut::Metadata(metadata) => lower_metadata(metadata),
+        SlotMut::List(nodes) => lower_lists(nodes, core),
+        SlotMut::One(node) => lower_slots(node, core),
+        SlotMut::Locator(locator) => lower_lists(&mut locator.children, core),
+        SlotMut::Metadata(metadata) => lower_metadata(metadata, core),
         SlotMut::Json(..) => {}
     });
 }
 
 /// The titles of a node; the other node lists of metadata belong to a document.
-fn lower_metadata(metadata: &mut Metadata) {
+fn lower_metadata(metadata: &mut Metadata, core: &dyn Fn(Children) -> Children) {
     let bibliography = metadata.bibliography.as_mut();
     let [title, container] = bibliography.map_or([None, None], |b| {
         [b.title.as_mut(), b.container_title.as_mut()]
@@ -86,7 +97,7 @@ fn lower_metadata(metadata: &mut Metadata) {
     [metadata.title.as_mut(), metadata.subtitle.as_mut(), title, container]
         .into_iter()
         .flatten()
-        .for_each(lower);
+        .for_each(|nodes| lower_lists(nodes, core));
 }
 
 /// What stands for `node`.
@@ -149,7 +160,7 @@ fn block_form(mut ext: BlockExtension) -> Children {
 }
 
 /// C2-X-082: the figure of a claimed fence takes the attributes, language and direction of the extension.
-fn move_block(ext: &mut BlockExtension) {
+pub(crate) fn move_block(ext: &mut BlockExtension) {
     let Some(Node::CodeBlock(code)) = ext.fallback.iter_mut().next() else {
         return;
     };
@@ -170,7 +181,7 @@ fn is_bare(attrs: Option<&Attrs>) -> bool {
 }
 
 /// C2-X-082, as `resolve::order::captioned_fence` tells it of an arena node.
-fn is_captioned_fence(ext: &BlockExtension) -> bool {
+pub(crate) fn is_captioned_fence(ext: &BlockExtension) -> bool {
     let claimed = ext.source.as_ref().map_or_else(
         || ext.children.is_empty() && ext.slots.is_none(),
         |source| source.form == ExtensionForm::Fence,

@@ -616,6 +616,12 @@ impl<'a> Host<'a> {
         ids.get_or_insert_with(self.used_ids).next(prefix)
     }
 
+    fn next_group_id(&self, prefix: &str, suffixes: &[String]) -> String {
+        let mut ids = self.ids.borrow_mut();
+        ids.get_or_insert_with(self.used_ids)
+            .next_group(prefix, suffixes)
+    }
+
     fn next_tabs_id(&self, count: usize, aria: bool) -> String {
         let mut ids = self.ids.borrow_mut();
         ids.get_or_insert_with(self.used_ids).next_tabs(count, aria)

@@ -1,6 +1,6 @@
 //! `codeCallouts` (carve-js#5068): a document transform (C2-X-053).
 
-use super::{Bundle, declaration};
+use super::{Bundle, core_fallback, declaration};
 use crate::api::extension::ArenaRenderer;
 use crate::api::extension::EngineTransform;
 use crate::api::extension::engine_transform;
@@ -62,10 +62,14 @@ fn is_list(node: &Node) -> bool {
 fn code_node(block: &owned::CodeBlock) -> Node {
     let mut fallback = block.clone();
     fallback.attrs = None;
+    fallback.lang = None;
+    fallback.dir = None;
     Node::BlockExtension(Box::new(owned::BlockExtension {
         name: CODE.into(),
         version: "1".into(),
         attrs: block.attrs.clone(),
+        lang: block.lang.clone(),
+        dir: block.dir.clone(),
         pos: block.pos.clone(),
         payload: Some(vec![owned::ExtensionPayload::new(
             "text/plain",
@@ -78,19 +82,25 @@ fn code_node(block: &owned::CodeBlock) -> Node {
 }
 
 fn list_node(paragraph: &owned::Paragraph) -> Node {
-    let mut fallback = paragraph.clone();
-    fallback.attrs = None;
+    let mut bare = paragraph.clone();
+    bare.attrs = None;
+    bare.lang = None;
+    bare.dir = None;
+    let mut fallback: owned::Children = std::iter::once(Node::Paragraph(Box::new(bare))).collect();
+    core_fallback::lower(&mut fallback);
     Node::BlockExtension(Box::new(owned::BlockExtension {
         name: LIST.into(),
         version: "1".into(),
         attrs: paragraph.attrs.clone(),
+        lang: paragraph.lang.clone(),
+        dir: paragraph.dir.clone(),
         pos: paragraph.pos.clone(),
         slots: Some(
             [("lines", paragraph.children.clone())]
                 .into_iter()
                 .collect(),
         ),
-        fallback: std::iter::once(Node::Paragraph(Box::new(fallback))).collect(),
+        fallback,
         ..Default::default()
     }))
 }
@@ -296,6 +306,8 @@ mod arena {
             name: super::CODE,
             version: "1",
             attrs: code.attrs,
+            lang: code.lang,
+            dir: code.dir,
             pos: code.pos,
             payload: Some(arena.slice(std::iter::once(ExtensionPayload {
                 format: "text/plain",
@@ -307,7 +319,7 @@ mod arena {
             ..Default::default()
         };
         let ext = arena.alloc(ext);
-        ext.fallback = crate::api::extensions::moved_fallback(node, arena, false);
+        ext.fallback = crate::api::extensions::moved_fallback(node, arena);
         *node = Node::BlockExtension(ext);
     }
 
@@ -317,10 +329,17 @@ mod arena {
             return;
         };
         let lines = crate::ast::owned_nodes(paragraph.children, &crate::owned_str::Texts::NONE);
+        if super::core_fallback::holds_extension(&lines) {
+            let mut core = lines.clone();
+            super::core_fallback::lower(&mut core);
+            paragraph.children = arena.nodes_from(&core);
+        }
         let ext = crate::ast::BlockExtension {
             name: super::LIST,
             version: "1",
             attrs: paragraph.attrs,
+            lang: paragraph.lang,
+            dir: paragraph.dir,
             pos: paragraph.pos,
             slots: Some(arena.slice(std::iter::once(ExtensionSlot {
                 name: "lines",
@@ -329,7 +348,7 @@ mod arena {
             ..Default::default()
         };
         let ext = arena.alloc(ext);
-        ext.fallback = crate::api::extensions::moved_fallback(node, arena, false);
+        ext.fallback = crate::api::extensions::moved_fallback(node, arena);
         *node = Node::BlockExtension(ext);
     }
 
