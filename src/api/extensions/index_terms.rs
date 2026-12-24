@@ -83,35 +83,47 @@ fn index_line(entry: &Entry, label: &str, budget: &mut i64) -> Vec<Value> {
     line
 }
 
-/// The first link definition of each key, whose attributes a resolved reference takes too (C2-I-085).
+/// What a link definition adds to the element of each reference that resolves through it (C2-I-085).
+#[derive(Deserialize)]
+struct Definition {
+    key: String,
+    lang: Option<String>,
+    #[serde(default)]
+    attrs: DefinitionAttrs,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct DefinitionAttrs {
+    id: Option<String>,
+    classes: Vec<String>,
+    key_values: Vec<(String, String)>,
+}
+
+/// The first link definition of each key.
 #[derive(Default)]
-struct Definitions(BTreeMap<String, Value>);
+struct Definitions(BTreeMap<String, Definition>);
 
 impl Definitions {
-    fn add(&mut self, node: &Value) {
-        if let Some(key) = node.get("key").and_then(Value::as_str)
-            && !self.0.contains_key(key)
-        {
-            self.0.insert(key.to_owned(), node.clone());
-        }
+    fn add(&mut self, definition: Definition) {
+        self.0.entry(definition.key.clone()).or_insert(definition);
     }
 
-    fn of(&self, node: &Shown<'_>) -> Option<Shown<'_>> {
+    fn of(&self, node: &Shown<'_>) -> Option<&Definition> {
         let reference = matches!(node.kind, "link" | "image") && node.href.is_some();
-        let definition = self.0.get(node.key.filter(|_| reference)?)?;
-        Shown::deserialize(definition).ok()
+        self.0.get(node.key.filter(|_| reference)?)
     }
 
-    /// What the HTML writer adds for the attributes, languages and destinations in `display` to each index.
-    fn attribute_bytes(&self, display: &[Value]) -> usize {
+    /// What the HTML writer adds for the attributes, languages and destinations of an entry to each index.
+    fn attribute_bytes(&self, entry: &Entry) -> usize {
         let mut bytes = 0;
-        let mut pending: Vec<_> = display.iter().map(|value| (value, false)).collect();
+        let mut pending: Vec<_> = entry.display.iter().map(|value| (value, false)).collect();
         while let Some((value, in_link)) = pending.pop() {
             let mut below = in_link;
             if let Ok(node) = Shown::deserialize(value) {
                 // C2-H-081: a link inside link text writes no element. An unresolved reference is written there too.
                 if !in_link || !node.is_anchor() {
-                    bytes += node.written_bytes(self.of(&node).as_ref());
+                    bytes += node.written_bytes(self.of(&node));
                 }
                 below |= node.kind == "link" && node.href.is_some();
             }
@@ -126,7 +138,7 @@ impl Definitions {
     }
 }
 
-/// The fields of a node in `display` that its element writes, and those of a link definition.
+/// The fields of a node in `display` that its element writes.
 #[derive(Deserialize)]
 struct Shown<'a> {
     #[serde(rename = "type")]
@@ -147,7 +159,6 @@ struct Shown<'a> {
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 struct ShownAttrs<'a> {
-    id: Option<&'a str>,
     #[serde(borrow)]
     classes: Vec<&'a str>,
     #[serde(borrow)]
@@ -156,33 +167,34 @@ struct ShownAttrs<'a> {
 
 impl Shown<'_> {
     /// The bytes of the attributes as the HTML writer writes them, or of the source of an unresolved reference.
-    fn written_bytes(&self, definition: Option<&Shown<'_>>) -> usize {
+    fn written_bytes(&self, definition: Option<&Definition>) -> usize {
         if self.is_unresolved() {
             return self.literal_bytes();
         }
         let mut classes = self.attrs.classes.clone();
         let mut key_values = self.attrs.key_values.clone();
         if let Some(definition) = definition {
-            classes.extend(&definition.attrs.classes);
+            classes.extend(definition.attrs.classes.iter().map(String::as_str));
             let own = |key: &str| {
                 let mut pairs = self.attrs.key_values.iter();
                 pairs.any(|(k, _)| k.eq_ignore_ascii_case(key))
             };
+            let added = definition.attrs.key_values.iter();
             key_values.extend(
-                definition
-                    .attrs
-                    .key_values
-                    .iter()
-                    .filter(|(key, _)| !own(key)),
+                added
+                    .filter(|(k, _)| !own(k))
+                    .map(|(k, v)| (k.as_str(), v.as_str())),
             );
         }
         let attrs = crate::ast::Attrs {
             // A copy of the term drops its own id, never that of the definition.
-            id: definition.and_then(|d| d.attrs.id),
+            id: definition.and_then(|d| d.attrs.id.as_deref()),
             classes: &classes,
             key_values: &key_values,
         };
-        let lang = self.lang.or_else(|| definition.and_then(|d| d.lang));
+        let lang = self
+            .lang
+            .or_else(|| definition.and_then(|d| d.lang.as_deref()));
         let mut el = El::new(Some(&attrs), lang).with_dir(self.dir);
         el.structural = self.own_attributes();
         if self.kind == "image" && self.href.is_some() {
@@ -253,9 +265,9 @@ fn index_list(
     let mut items = Vec::new();
     for entry in entries.values_mut() {
         // Measured only for an entry the budget still reaches: many entries may share one long definition.
-        let attribute_bytes = *entry
-            .attribute_bytes
-            .get_or_insert_with(|| definitions.attribute_bytes(&entry.display));
+        let measured = entry.attribute_bytes;
+        let attribute_bytes = measured.unwrap_or_else(|| definitions.attribute_bytes(entry));
+        entry.attribute_bytes = Some(attribute_bytes);
         *budget -= i64::try_from(app::plain(&entry.display).len() + attribute_bytes + 10)
             .unwrap_or(i64::MAX);
         if *budget < 0 {
@@ -283,8 +295,10 @@ impl DocumentTransform for Transform {
             if matches!(app::ty(node), "footnote" | "inline_footnote") {
                 return false;
             }
-            if app::ty(node) == "link_reference_definition" {
-                definitions.add(node);
+            if app::ty(node) == "link_reference_definition"
+                && let Ok(definition) = Definition::deserialize(&*node)
+            {
+                definitions.add(definition);
             }
             if app::ty(node) != "inline_extension"
                 || node.get("name").and_then(Value::as_str) != Some(MARKER)
