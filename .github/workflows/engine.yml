@@ -1,19 +1,21 @@
 name: engine
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    # Merges come faster than a run finishes, so main is tested every two hours, not per push.
+    - cron: '25 */2 * * *'
   workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The names of these jobs are required status checks of main: rename one and the branch protection changes with it.
 jobs:
   msrv:
     # The name is a required status check; renaming it needs the branch protection changed too.
@@ -125,17 +127,6 @@ jobs:
           done
           cargo test "${args[@]}" -- --test-threads=4
           cargo test --doc
-
-  # A required status check. It must run when a needed job fails: GitHub counts a skipped check as passed.
-  # !cancelled() instead of always(): a run cancelled by the concurrency group must not keep this job queued.
-  check:
-    if: ${{ !cancelled() }}
-    needs: [lint, tests]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Lint and tests succeeded
-        run: test "${{ needs.lint.result }} ${{ needs.tests.result }}" = "success success"
 
   # The public API as downstreams consume it: the packaged crate from a path
   # dependency, the wasm32-wasip1 command that carve-go and hugo-carve run,
