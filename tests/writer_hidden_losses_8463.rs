@@ -73,6 +73,7 @@ fn a_fallback_is_flattened_like_small_caps() -> Result<(), Error> {
         &[
             (STRUCTURE, "/children/0/children/0"),
             (FIELD, "/children/0/children/0/fallback/0/value"),
+            (FIELD, "/children/0/children/0/fallback/1/children/0/value"),
             (FIELD, "/children/0/children/0/fallback/2/value"),
         ],
     )

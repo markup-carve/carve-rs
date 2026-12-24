@@ -334,7 +334,8 @@ fn record_skipped_losses<'t>(
         }) {
             actual_at = found + 1;
         } else {
-            c.losses.push((node, None));
+            let field = (kind(node) == NodeKind::Text).then(|| "value".to_string());
+            c.losses.push((node, field));
         }
     }
 }

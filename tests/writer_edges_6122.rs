@@ -175,7 +175,12 @@ fn a_line_block_drops_padding_before_a_wrapped_line_feed() -> Result<(), Error> 
             r#"{"type":"small_caps","children":[{"type":"soft_break"}]},{"type":"text","value":"z"}"#,
         ),
         "::: |\na\r\nb c \nz\n:::\n",
-        &[first, second, wrapper],
+        &[
+            first,
+            second,
+            wrapper,
+            (STRUCTURE, "/children/0/children/0/children/2/children/0"),
+        ],
     )?;
     check(
         &line(r#"{"type":"small_caps","children":[]}"#),

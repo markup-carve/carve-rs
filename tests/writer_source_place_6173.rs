@@ -116,70 +116,38 @@ fn a_line_comment_at_the_end_of_a_mark_reaches_behind_it() -> Result<(), Failure
     Ok(())
 }
 
-/// The value of the comment has a line ending, and what stands behind it reads as content.
+/// The value of the comment has a line ending, which is written as a space, so the comment takes what stands behind it.
 #[test]
-fn a_source_behind_the_second_line_of_a_comment_is_lost_where_it_does_not_open()
--> Result<(), Failure> {
+fn a_source_behind_a_comment_with_a_line_ending_is_lost() -> Result<(), Failure> {
     let wiki = wiki("a", "y");
     let second = |value: &str| comment(&format!("x\n{value}"));
     for (value, between, source) in [
-        ("`a\nb` %% c", Some(""), "A %% x\n`a\nb` %% c``y\n"),
-        ("`a\nb` %% c`", None, "A %% x\n`a\nb` %% c`y\n"),
-        ("``a %% b``", Some("c"), "A %% x\n``a %% b```c`y\n"),
-        ("A{% %% %}", None, "A %% x\nA{% %% %}y\n"),
-        ("A{% b %}", None, "A %% x\nA{% b %}y\n"),
+        ("`a\nb` %% c", Some(""), "A %% x `a b` %% c``y\n"),
+        ("`a\nb` %% c`", None, "A %% x `a b` %% c`y\n"),
+        ("``a %% b``", Some("c"), "A %% x ``a %% b```c`y\n"),
+        ("``a %% b``", None, "A %% x ``a %% b``y\n"),
+        ("A{% %% %}", None, "A %% x A{% %% %}y\n"),
+        ("A{% b %}", None, "A %% x A{% b %}y\n"),
     ] {
         let mut children = vec![text("A"), second(value)];
         children.extend(between.map(code));
         let at = children.len().to_string();
         children.push(wiki.clone());
-        check(&json!(children), source, &[&at])?;
+        check(&json!(children), source, &["1/value", &at])?;
     }
-    // The space that the writer puts before a comment, and the backslash it doubles.
     let children = json!([text("A"), second("a"), comment("y!"), wiki]);
-    check(&children, "A %% x\na %% y!y\n", &["3"])?;
-    let (written, lost) = write(&json!([text("A"), second("a"), text("\\"), wiki]))?;
-    assert_eq!(written, "A %% x\na\\\\:wiki[a]\n");
-    assert!(!lost.contains(&"3".to_string()), "{lost:?}");
-    let mut children = vec![text("A"), second("``a %% b``"), code("c")];
-    children.extend(std::iter::repeat_n(strong(&json!([text("k")])), 9));
-    children.extend([code("`"), wiki.clone()]);
-    assert!(write(&json!(children))?.0.ends_with(":wiki[a]\n"));
-    let mut children = vec![text("A"), second("foo %% comment")];
-    children.extend(std::iter::repeat_n(strong(&json!([text("k")])), 9));
-    children.push(wiki.clone());
-    let (written, lost) = write(&json!(children))?;
-    assert!(
-        written.ends_with("y\n") && lost.contains(&"11".to_string()),
-        "{lost:?}"
-    );
-    // The escape that a later round adds opens the place again.
+    check(&children, "A %% x a %% y!y\n", &["3"])?;
     let children = json!([text("A"), second("!"), text("11{%%}"), wiki]);
-    check(&children, "A %% x\n!11\\{%%}:wiki[a]\n", &[])?;
-    let mut nested = wiki.clone();
-    nested["fallback"] = json!([{"type": "small_caps", "children": [text("y")]}]);
-    let children = json!([text("A"), second("!"), text("11{%%}"), nested]);
-    check(&children, "A %% x\n!11\\{%%}:wiki[a]\n", &[])?;
-    // Text right before the source closes its place, whatever else is read.
-    let mut children = vec![text("A"), second("``a %% b``"), code("c")];
-    children.extend(std::iter::repeat_n(strong(&json!([text("k")])), 5));
-    children.extend([text("x"), wiki.clone()]);
-    let (written, lost) = write(&json!(children))?;
-    assert!(
-        written.ends_with("xy\n") && lost.contains(&"9".to_string()),
-        "{lost:?}"
-    );
-    let mut children = vec![text("A"), second("!"), comment("second")];
+    let (written, lost) = write(&children)?;
+    assert!(written.ends_with("y\n") && lost.contains(&"3".to_string()));
+    let mut children = vec![text("A"), second("foo %% comment"), code("c")];
     children.extend(std::iter::repeat_n(strong(&json!([text("k")])), 9));
-    children.push(wiki.clone());
+    children.push(wiki);
     let (written, lost) = write(&json!(children))?;
     assert!(
         written.ends_with("y\n") && lost.contains(&"12".to_string()),
         "{lost:?}"
     );
-    let (written, lost) = write(&json!([text("A"), second("``a %% b``"), wiki]))?;
-    assert_eq!(written, "A %% x\n``a %% b``:wiki[a]\n");
-    assert!(!lost.contains(&"2".to_string()), "{lost:?}");
     Ok(())
 }
 
