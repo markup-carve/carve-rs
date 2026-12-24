@@ -329,6 +329,8 @@ pub struct Writer<'t> {
     pub collapsed_candidates: HashMap<String, HashMap<String, Option<Value>>>,
     /// Sum of the candidate and key characters retained by `collapsed_candidates`.
     pub collapsed_candidate_chars: usize,
+    /// The spelling each content of a collapsed reference took (carve-rs#6214).
+    pub collapsed_forms: super::inline::CollapsedForms,
     /// C2-W-091: the results of earlier groups that an equal later group takes.
     pub group_memo: super::memo::GroupMemo<'t>,
 }
@@ -487,6 +489,7 @@ impl<'t> Writer<'t> {
             collapsed_reads: AddrMap::default(),
             collapsed_candidates: HashMap::new(),
             collapsed_candidate_chars: 0,
+            collapsed_forms: super::inline::CollapsedForms::default(),
             group_memo: super::memo::GroupMemo::default(),
         }
     }

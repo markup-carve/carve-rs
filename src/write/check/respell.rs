@@ -144,36 +144,34 @@ pub(super) fn respell_iterative<'t>(
 }
 
 pub(super) fn texts_below(node: V<'_>) -> Vec<V<'_>> {
-    let mut out = Vec::new();
-    for c in children(node) {
-        if kind(c) == NodeKind::Text {
-            out.push(c);
-        } else {
-            out.extend(texts_below(c));
+    // One list for the whole subtree: a list per level copies the texts of a deep nest once for each level.
+    fn collect<'t>(node: V<'t>, out: &mut Vec<V<'t>>) {
+        for c in children(node) {
+            if kind(c) == NodeKind::Text {
+                out.push(c);
+            } else {
+                collect(c, out);
+            }
         }
     }
+    let mut out = Vec::new();
+    collect(node, &mut out);
     out
-}
-
-pub(super) fn holds_ruby(node: V<'_>) -> bool {
-    children(node)
-        .iter()
-        .any(|c| kind(c) == NodeKind::Ruby || holds_ruby(c))
 }
 
 /// `texts_below` with ruby pair text too, which only brackets reach (C2-A-175).
 pub(super) fn written_texts_below(node: V<'_>) -> Vec<V<'_>> {
-    if kind(node) != NodeKind::Ruby && !holds_ruby(node) {
-        return texts_below(node);
-    }
-    let mut out = Vec::new();
-    for c in written_inlines(node) {
-        if kind(c) == NodeKind::Text {
-            out.push(c);
-        } else {
-            out.extend(written_texts_below(c));
+    fn collect<'t>(node: V<'t>, out: &mut Vec<V<'t>>) {
+        for c in written_inlines(node) {
+            if kind(c) == NodeKind::Text {
+                out.push(c);
+            } else {
+                collect(c, out);
+            }
         }
     }
+    let mut out = Vec::new();
+    collect(node, &mut out);
     out
 }
 

@@ -46,7 +46,7 @@ pub(super) const MAP_DEPTH: usize = 64;
 mod children;
 mod lines;
 mod spellings;
-use children::{pair_flags, written_children};
+use children::{content_spelling_flags, written_children};
 use lines::{content_lines, to_content};
 #[cfg(test)]
 pub(super) use spellings::map_written;
@@ -93,7 +93,7 @@ fn map_level<'t>(
                 out.held.insert((t, start));
                 if depth < MAP_DEPTH && is_inline_parent(n) {
                     let kids = refs(children(n));
-                    let flags = pair_flags(n, flags);
+                    let flags = content_spelling_flags(n, flags);
                     map_level(w, n, &kids, content, (start, end), (flags, depth + 1), out);
                 }
             }

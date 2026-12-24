@@ -4,7 +4,7 @@ use super::super::attrs::{BlockParts, brace_block};
 use super::super::inline::IN_CELL;
 use super::super::inline::{spelled_end, write_inlines};
 use super::super::node::{
-    N, dash_width, for_each_slot, has, id, result_fields, s, same_type, span, text,
+    N, children, dash_width, for_each_slot, has, id, result_fields, s, same_type, span, text,
 };
 use super::super::stage_b::joined_head;
 use super::super::state::Writer;
@@ -568,8 +568,19 @@ fn read_on_or_ended_early<'t>(w: &mut Writer<'t>, c: &Check<'t>, e: N<'t>, a: V<
     if !grammar::bracket_barrier(kind(e)) && !super::match_chars::ends_in_own_opener(e) {
         return false;
     }
+    let Some((start, end)) = span(a) else {
+        return false;
+    };
+    // The spelling of a link with a line break in its own text holds that line ending: no need to write it.
+    if kind(e) == NodeKind::Link
+        && c.flags & IN_CELL == 0
+        && w.recorded_raw(e).is_none()
+        && children(e).iter().any(|n| kind(n) == NodeKind::SoftBreak)
+    {
+        return false;
+    }
     let own = write_inlines(w, &[e], c.flags);
-    span(a).is_some_and(|(start, end)| !own.contains('\n') && end - start != own.len())
+    !own.contains('\n') && end - start != own.len()
 }
 
 #[derive(Default)]
