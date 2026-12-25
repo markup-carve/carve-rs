@@ -37,7 +37,7 @@ fn report_only_pieces_with_lost_bytes() -> Result<(), Box<dyn std::error::Error>
     check(&[" a", " b\r", ""], " a b\r\n", &[0, 1])?;
     check(&[" a", " b\r", " "], " a b\r\n", &[0, 1])?;
     check(&[" a", " b\r \t"], " a b\r\n", &[0, 1])?;
-    check(&[" a", " b\r ", "\n"], " a b\r \n", &[0, 2])?;
+    check(&[" a", " b\r ", "\n"], " a b\r\n", &[0, 1, 2])?;
     check(&[" a", " "], " a\n", &[0])?;
     check(&[" ", " b", " c"], "  b c\n", &[0, 1])?;
     check(&["a\n", " b"], "a\n b\n", &[0, 1])?;
@@ -726,7 +726,7 @@ fn the_selected_fallback_survives_narrowing_to_a_child_loss() -> Result<(), Erro
 }
 
 #[test]
-fn an_unescaped_opener_in_a_ruby_base_consumes_the_joined_blank() -> Result<(), Error> {
+fn an_escaped_opener_in_a_ruby_base_keeps_the_joined_blank() -> Result<(), Error> {
     let wire = r#"{"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","children":[
             {"type":"text","value":" a"},{"type":"text","value":" b "},
@@ -735,12 +735,19 @@ fn an_unescaped_opener_in_a_ruby_base_consumes_the_joined_blank() -> Result<(), 
               "annotation":[{"type":"text","value":"y"}]}]}
         ]}
     ]}"#;
-    check_boundary(
-        wire,
-        &WriteOptions::default(),
-        " a b %% hi(y)\n",
-        "/children/0/children",
-    )
+    let tree = decode_tree(wire, &TreeReadOptions::default())?;
+    let result = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    assert_eq!(result.source, " a b \\%% hi(y)\n");
+    let paths: Vec<_> = result
+        .diagnostics
+        .iter()
+        .filter_map(|entry| entry.path.as_deref())
+        .collect();
+    assert_eq!(
+        paths,
+        ["/children/0/children/0/value", "/children/0/children/2"]
+    );
+    Ok(())
 }
 
 #[test]

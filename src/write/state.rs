@@ -174,6 +174,10 @@ pub struct NoteCarets<'t> {
     pub group: Option<Arr<'t>>,
     /// The pairs of that group behind a text `^[`, each with the text its caret starts.
     pub pairs: Vec<(N<'t>, N<'t>)>,
+    /// The images whose alt text took another form than the one C2-W-097 names, as that form misreads on its own.
+    pub other_alts: Vec<usize>,
+    /// The images whose alt text keeps the form of C2-W-097, as it reads back behind a text `^[`.
+    pub clause_alts: AddrSet<usize>,
 }
 
 #[derive(Clone)]

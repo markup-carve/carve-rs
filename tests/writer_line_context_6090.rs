@@ -286,26 +286,6 @@ fn padding_before_an_exposed_or_a_direct_break_is_dropped() -> Result<(), Error>
     )
 }
 
-fn check_exposed_end(tail: &str, source: &str, below: &[&str]) -> Result<(), Error> {
-    let wire = r#"{"type":"document","astVersion":"3.0","children":[
-        {"type":"paragraph","children":[
-            {"type":"text","value":" a"},{"type":"text","value":" b "},TAIL
-        ]}
-    ]}"#;
-    check(
-        &wire.replace("TAIL", tail),
-        source,
-        &[
-            &[
-                "/children/0/children/0/value",
-                "/children/0/children/1/value",
-            ],
-            below,
-        ]
-        .concat(),
-    )
-}
-
 /// carve#8641: an empty wrapper writes nothing, so the blank before it ends the line.
 #[test]
 fn an_empty_wrapper_leaves_the_soft_break_trim_alone() -> Result<(), Error> {
@@ -329,10 +309,19 @@ fn an_empty_wrapper_leaves_the_soft_break_trim_alone() -> Result<(), Error> {
 
 #[test]
 fn padding_before_a_wrapped_line_feed_still_ends_the_line() -> Result<(), Error> {
-    check_exposed_end(
-        r#"{"type":"small_caps","children":[{"type":"text","value":" \nz"}]}"#,
-        " a b  \nz\n",
-        &["/children/0/children/2/children/0/value"],
+    let wire = r#"{"type":"document","astVersion":"3.0","children":[
+        {"type":"paragraph","children":[
+            {"type":"text","value":" a"},{"type":"text","value":" b "},
+            {"type":"small_caps","children":[{"type":"text","value":" \nz"}]}
+        ]}
+    ]}"#;
+    check(
+        wire,
+        " a b\nz\n",
+        &[
+            "/children/0/children/0/value",
+            "/children/0/children/2/children/0/value",
+        ],
     )
 }
 
@@ -371,7 +360,7 @@ fn a_directional_text_owns_the_trim_before_its_soft_break() -> Result<(), Error>
 }
 
 #[test]
-fn an_embedded_lf_exempts_only_its_own_text_run() -> Result<(), Error> {
+fn an_embedded_lf_ends_the_line_of_the_text_before_it() -> Result<(), Error> {
     let wire = r#"{"type":"document","astVersion":"3.0","children":[
         {"type":"paragraph","children":[
             {"type":"text","value":" a"},{"type":"text","value":" b "},
@@ -380,10 +369,9 @@ fn an_embedded_lf_exempts_only_its_own_text_run() -> Result<(), Error> {
     ]}"#;
     check(
         wire,
-        " a b \nz\n",
+        " a b\nz\n",
         &[
             "/children/0/children/0/value",
-            "/children/0/children/1/value",
             "/children/0/children/3/value",
         ],
     )

@@ -692,7 +692,9 @@ mod backslash;
 pub(super) mod collapsed;
 mod content_end;
 mod edges;
-pub(super) use edges::{empty_wrapper, invisible_text, placed_form, source_form, text_suffix};
+pub(super) use edges::{
+    empty_wrapper, holds_nothing, invisible_text, placed_form, source_form, text_suffix,
+};
 mod image;
 mod line_comment;
 mod line_end;
@@ -928,49 +930,6 @@ fn alt_fence_line(alt: &str, start: usize, line: &str) -> bool {
         return div_opener(&Cursor::new(&format!("{line}]"), 0)).is_some();
     }
     div_opener(&Cursor::new(line, 0)).is_some()
-}
-
-/// C2-W-089, C2-W-097: the alt text of an image. The clause's bracket count cannot see every atom (a reference label
-/// after `[^` is taken whole, C2-I-076), so where its spelling does not read back as the image with its alt, the first
-/// of the bare, unswapped and every-bracket forms that does is taken.
-fn image_alt(w: &mut Writer<'_>, node: V<'_>) -> String {
-    let alt = s(node, "alt").unwrap_or("");
-    // C2-W-075: a collapsed or shortcut alt is checked against its key by `collapsed_alt`.
-    let keyed = grammar::content_label(node);
-    // The folded alt itself is the key for these forms; an added escape changes lookup.
-    let spelled = alt_source(alt, AltForm::Clause, !keyed);
-    if keyed || !may_misread(alt) {
-        return spelled;
-    }
-    let tail = if has(node, "key") { "[k]" } else { "()" };
-    if reads_back_alt(w, &spelled, alt, tail) {
-        return spelled;
-    }
-    for form in [AltForm::Bare, AltForm::Unswapped, AltForm::Every] {
-        let candidate = alt_source(alt, form, !keyed);
-        if candidate != spelled && reads_back_alt(w, &candidate, alt, tail) {
-            return candidate;
-        }
-    }
-    spelled
-}
-
-/// Whether `alt` holds a bracket beside a form that changes how brackets pair: a caret (C2-I-087, C2-I-089), a tail or
-/// label glued to a closing bracket (C2-I-066, C2-I-072), or the opener of an atom (C2-I-005).
-fn may_misread(alt: &str) -> bool {
-    alt.contains([ch::LBRACKET, ch::RBRACKET])
-        && (grammar::ALT_OPENERS.find(alt.as_bytes()).is_some()
-            || alt.contains(grammar::ADJACENT_BRACKETS))
-}
-
-/// Whether `![spelled]` with `tail` reads as one image whose alt is `alt` (C2-I-074).
-fn reads_back_alt(w: &mut Writer<'_>, spelled: &str, alt: &str, tail: &str) -> bool {
-    let keys = std::iter::once("k".to_string()).collect();
-    let chunk = super::check::Chunk::new(format!("![{spelled}]{tail}\n"));
-    children(chunk.parse_keys(w, Some(&keys)))
-        .single()
-        .and_then(|p| children(p).single())
-        .is_some_and(|img| kind(img) == NodeKind::Image && s(img, "alt") == Some(alt))
 }
 
 fn autolink_node(w: &mut Writer<'_>, node: V<'_>) -> String {
@@ -1416,7 +1375,7 @@ fn own_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut String) -
         return true;
     };
     let c = children(node);
-    if c.is_empty() {
+    if holds_nothing(node) {
         lose(w, node, None);
         return true;
     }
@@ -1445,7 +1404,7 @@ fn paired_into<'t>(
     out: &mut String,
 ) -> bool {
     let c = children(node);
-    if c.is_empty() {
+    if holds_nothing(node) {
         lose(w, node, None);
         return true;
     }
@@ -1551,7 +1510,7 @@ fn glued_part_into<'t>(
     };
     // paired_into emits no delimiter for an empty pair. Looking ahead
     // from every such node would scan a run of empty siblings repeatedly.
-    let mark = grammar::bare_mark(kind(node)).filter(|_| !children(node).is_empty());
+    let mark = grammar::bare_mark(kind(node)).filter(|_| !holds_nothing(node));
     let rest = nodes.get(end..).unwrap_or_default();
     let after = mark.and_then(|_| edges::following(w, rest));
     if let Some(m) = mark {
