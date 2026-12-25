@@ -329,8 +329,8 @@ fn a_line_comment_stays_within_its_paragraph_and_line_block() -> Result<(), Fail
     check_blocks(
         &json!([{"type": "line_block", "children": [line]}]),
         &[],
-        "::: |\n%%  x :wiki[a]\n:::\n",
-        &["field-unspellable 0/children/0/value"],
+        "::: |\n :wiki[a]\n:::\n",
+        &["structure-unspellable 0/children/0"],
     )?;
     // A line ending in the value is written as a space, so the comment goes on.
     for (last, source) in [
