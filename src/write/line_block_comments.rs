@@ -35,15 +35,6 @@ pub(crate) struct LineBlockComments {
     refused: HashSet<String>,
 }
 
-/// C2-A-175: whether `node` is written as its content alone, so a comment at its end ends the line.
-fn is_unmarked(node: V<'_>) -> bool {
-    match kind(node) {
-        NodeKind::SmallCaps => true,
-        NodeKind::InlineExtension => s(node, "name").is_some_and(|name| name.contains('.')),
-        _ => false,
-    }
-}
-
 /// Whether `node` is a container whose lines have a prefix, so that a line without it is not theirs.
 fn is_prefixed(node: V<'_>) -> bool {
     matches!(
@@ -73,10 +64,9 @@ fn is_blank(value: &str) -> bool {
     value.trim_matches([' ', '\t']).is_empty()
 }
 
-/// Where the comments and blanks that end `nodes` start.
-fn content_end(nodes: Arr<'_>) -> usize {
-    let passed = |node: &V<'_>| is_line_comment(*node) || plain_value(*node).is_some_and(is_blank);
-    nodes.len() - nodes.iter().rev().take_while(passed).count()
+/// Whether `node` is a mark that is not written without content (C2-W-116).
+fn is_bare_mark(node: V<'_>) -> bool {
+    delimiter(kind(node)).is_some() && node.get("attrs").is_none() && node.get("lang").is_none()
 }
 
 impl LineBlockComments {
@@ -94,6 +84,46 @@ impl LineBlockComments {
         };
         found.blocks(doc, "", false);
         (!found.lists.is_empty() || !found.trimmed.is_empty()).then_some(found)
+    }
+
+    /// Where the comments, the blanks and the nodes without a source that end the list `nodes` at `slot` start.
+    fn content_end(&self, nodes: Arr<'_>, slot: &str) -> usize {
+        let passed = |(at, node): &Step<'_>| {
+            plain_value(*node).is_some_and(is_blank)
+                || self.writes_nothing(*node, &format!("{slot}/{at}"))
+        };
+        nodes.len() - numbered(nodes).rev().take_while(passed).count()
+    }
+
+    /// Whether nothing is left to write of the node at `path` without its comments: a mark without content, or an
+    /// unmarked node of such.
+    fn writes_nothing(&self, node: V<'_>, path: &str) -> bool {
+        if is_line_comment(node) {
+            return true;
+        }
+        if let Some(value) = plain_value(node) {
+            return value.is_empty();
+        }
+        if is_bare_mark(node) {
+            return children(node).iter().all(is_line_comment);
+        }
+        self.is_unmarked(node, path)
+            && (self.written_lists(node, path).into_iter()).all(|(nodes, step)| {
+                numbered(nodes)
+                    .all(|(at, child)| self.writes_nothing(child, &format!("{path}/{step}/{at}")))
+            })
+    }
+
+    /// C2-A-175: whether `node` is written as its content alone, so a comment at its end ends the line.
+    fn is_unmarked(&self, node: V<'_>, path: &str) -> bool {
+        match kind(node) {
+            NodeKind::SmallCaps => true,
+            NodeKind::InlineExtension => {
+                s(node, "name").is_some_and(|name| name.contains('.'))
+                    && (node.get("source").is_none() || self.refused.contains(path))
+            }
+            _ => false,
+        }
     }
 
     /// The lists of the nodes that are written where `node` stands, each with the step to it.
@@ -142,7 +172,11 @@ impl LineBlockComments {
     }
 
     fn line(&mut self, nodes: Arr<'_>, slot: String, contained: bool) {
-        let end = if contained { content_end(nodes) } else { 0 };
+        let end = if contained {
+            self.content_end(nodes, &slot)
+        } else {
+            0
+        };
         let (mut kept, late) = self.content(nodes, &slot, end > 0);
         // The writer takes the blanks of a text that ends the content itself.
         let last = end.checked_sub(1).and_then(|at| nodes.get(at));
@@ -162,7 +196,7 @@ impl LineBlockComments {
     /// The steps to what stays of `nodes`, and apart from them to the comments at its end where they are `lazy` lines.
     fn content(&mut self, nodes: Arr<'_>, slot: &str, lazy: bool) -> (Vec<String>, Vec<String>) {
         let end = if lazy {
-            content_end(nodes)
+            self.content_end(nodes, slot)
         } else {
             nodes.len()
         };
@@ -174,9 +208,10 @@ impl LineBlockComments {
                 } else {
                     late.push(at.to_string());
                 }
-            } else if at < end || late.is_empty() {
+            } else if at < end || late.is_empty() || plain_value(node).is_none_or(|v| !is_blank(v))
+            {
                 kept.push(at.to_string());
-                let ends = lazy && at + 1 == end;
+                let ends = lazy && at + 1 >= end;
                 let inner = self.inside(node, &format!("{slot}/{at}"), ends);
                 late.extend(inner.into_iter().map(|step| format!("{at}/{step}")));
             }
@@ -189,7 +224,7 @@ impl LineBlockComments {
         let mut moved = Vec::new();
         for (nodes, step) in self.written_lists(node, path) {
             let slot = format!("{path}/{step}");
-            let (kept, late) = self.content(nodes, &slot, lazy && is_unmarked(node));
+            let (kept, late) = self.content(nodes, &slot, lazy && self.is_unmarked(node, path));
             moved.extend(late.into_iter().map(|below| format!("{step}/{below}")));
             self.keep(nodes, slot, kept);
         }
@@ -215,7 +250,7 @@ impl LineBlockComments {
             let is_empty = match plain_value(node) {
                 _ if is_line_comment(node) || !self.holds(slot, at) => true,
                 Some(value) => self.trim_text(node, value, path),
-                None if is_unmarked(node) => self
+                None if self.is_unmarked(node, &path) => self
                     .written_lists(node, &path)
                     .into_iter()
                     .all(|(inner, step)| self.trim_end(numbered(inner), &format!("{path}/{step}"))),
@@ -239,10 +274,7 @@ impl LineBlockComments {
 
     /// Whether `node` is a mark that holds nothing without its comments, so it is not written (C2-W-116).
     fn is_emptied(&self, node: V<'_>, path: &str) -> bool {
-        let is_bare = delimiter(kind(node)).is_some()
-            && node.get("attrs").is_none()
-            && node.get("lang").is_none();
-        is_bare
+        is_bare_mark(node)
             && self
                 .steps(&format!("{path}/children"))
                 .map_or(children(node).is_empty(), <[_]>::is_empty)
@@ -383,7 +415,12 @@ impl LineBlockComments {
                 entry.path = Some(self.supplied_path(path));
             }
         }
-        entries.extend(self.losses.iter().cloned());
+        let reported: HashSet<_> = (entries.iter())
+            .filter(|entry| entry.code == "field-unspellable")
+            .filter_map(|entry| entry.path.clone())
+            .collect();
+        let is_new = |entry: &&Entry| (entry.path.as_ref()).is_none_or(|p| !reported.contains(p));
+        entries.extend(self.losses.iter().filter(is_new).cloned());
         in_document_order(doc, entries)
     }
 }
