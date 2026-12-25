@@ -22,6 +22,7 @@ mod empty_reference_form_7341;
 mod image_alt_lines_7516;
 mod image_alt_states_6804;
 mod image_src_unknown_6975;
+mod images_open_delimiters_8743;
 mod images_open_notes_8723;
 mod inline_diff;
 mod inline_footnote_ref_label_4868;
