@@ -14,6 +14,7 @@ mod export_markdown_counted_headings_8792;
 mod export_markdown_dropped_first_line_8789;
 mod export_markdown_edge_space_flanking_7182;
 mod export_markdown_empty_caption_8791;
+mod export_markdown_extension_headings_8736;
 mod export_markdown_gfm_escapes_7216;
 mod export_markdown_heading_footnote_8788;
 mod export_markdown_inline_footnote_6129;

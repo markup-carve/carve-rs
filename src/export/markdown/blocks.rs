@@ -563,7 +563,7 @@ pub(super) fn carrier_markers(m: &State<'_, '_>, node: &Value) -> Option<Markers
         return None;
     }
     let carries = match ty(node) {
-        "div" => !is_list_table_div(node),
+        "div" => list_table_rows(node).is_none(),
         "admonition" | "directive" | "line_block" | "figure_group" => true,
         _ => false,
     };

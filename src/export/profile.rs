@@ -12,7 +12,7 @@ use super::common::{children, list, sv, ty};
 use super::kinds::{
     is_block_type, is_container_kind, is_structural, is_unwritten, writes_fallback,
 };
-use super::list_table::is_list_table_div;
+use super::list_table::list_table_rows;
 use super::notes::{live_notes, written_losses};
 use super::order::{Kind, Order, Reached};
 use super::places::Around;
@@ -174,7 +174,9 @@ impl Filter<'_> {
     fn walk(&mut self, node: &mut Value, parent: Parent, depth: usize) {
         let include = parent.include.then(|| Around::include_site(node)).flatten();
         let mut in_children = 0..0;
-        let kind = parent.kind.at(self.target, || is_list_table_div(node));
+        let kind = parent
+            .kind
+            .at(self.target, || list_table_rows(node).is_some());
         let Some(fields) = node.as_object_mut() else {
             return;
         };
