@@ -1,6 +1,6 @@
 //! A changed link: its text holds no anchor (C2-H-081), and its note marks stand behind it (C2-H-088).
 
-use super::{Diff, Error, Kind, Source, Value, children, inside, json, kind, marker, with_inside};
+use super::{Diff, Error, Kind, Source, Value, children, inside, json, kind, marker};
 
 /// Each note mark ends so (C2-H-088).
 const MARK_END: &str = "</sup></a>";
@@ -135,21 +135,37 @@ impl Diff<'_> {
         let outer = self.link_notes.take();
         let html = self.inline_fragment(Source::Next, b)?;
         let anchor = html.starts_with("<a ");
-        if outer.is_some() {
-            self.link_notes.replace(outer);
-            return if anchor {
-                self.inlines(children(a), children(b))
-            } else {
-                self.replaced_inline(pair)
-            };
-        }
+        let nested = outer.is_some();
+        self.link_notes.replace(outer);
         if !anchor {
-            return Ok(with_inside(&html, &self.inlines(children(a), children(b))?));
+            let html = if nested {
+                self.inline_fragment(Source::Next, b)?
+            } else {
+                html
+            };
+            return self.plain_link(pair, &html);
+        }
+        if nested {
+            return self.inlines(children(a), children(b));
         }
         self.link_notes.replace(Some(LinkNotes::default()));
         let text = self.inlines(children(a), children(b));
         let notes = self.link_notes.take().unwrap_or_default().into_html();
         let open = html.find('>').map_or(0, |at| at + 1);
         Ok(format!("{}{}</a>{notes}", &html[..open], text?))
+    }
+
+    /// A link that writes no anchor: a refused one writes its text alone, an unresolved reference its source.
+    fn plain_link(&self, pair: Pair<'_>, html: &str) -> Result<String, Error> {
+        let Pair { old: a, next: b } = pair;
+        let mut text = String::new();
+        for child in children(b) {
+            text.push_str(&self.inline_fragment(Source::Next, child)?);
+        }
+        if html == text {
+            self.inlines(children(a), children(b))
+        } else {
+            self.replaced_inline(pair)
+        }
     }
 }
