@@ -268,6 +268,9 @@ pub struct Entry {
     /// The fields of a GFM import assessment (carve#7059).
     #[serde(flatten)]
     pub assessment: Option<Assessment>,
+    /// Whether the writer wrote the fallback of the extension that it lost here.
+    #[serde(skip)]
+    pub(crate) holds_fallback: bool,
 }
 
 impl Entry {
@@ -289,6 +292,7 @@ impl Entry {
             file: None,
             foreign_type: None,
             included_by: Vec::new(),
+            holds_fallback: false,
             assessment: None,
         }
     }

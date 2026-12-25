@@ -123,6 +123,41 @@ fn holds_line_comment(node: V<'_>) -> bool {
     holds
 }
 
+/// The lists of the nodes that are written where `node` stands, each with the step to it.
+/// `drops_source` tells whether an extension leaves its source.
+pub(super) fn written_lists<'t>(
+    node: V<'t>,
+    drops_source: impl Fn() -> bool,
+) -> Vec<(Arr<'t>, String)> {
+    let own = match kind(node) {
+        // C2-W-012: a caption and a cell hold the text of a block, not the block.
+        NodeKind::Table | NodeKind::CitationGroup | NodeKind::Include => return Vec::new(),
+        // The source of an extension stands for all of it, and one without a source is written as its fallback.
+        NodeKind::BlockExtension | NodeKind::InlineExtension
+            if node.get("source").is_some() && !drops_source() =>
+        {
+            return Vec::new();
+        }
+        NodeKind::BlockExtension | NodeKind::InlineExtension => Some(
+            list(node, "fallback")
+                .map_or("children", |_| "fallback")
+                .to_string(),
+        ),
+        _ => None,
+    };
+    let mut lists = Vec::new();
+    for_each_slot(node, true, &mut |nodes, step, single| {
+        let written = own.as_ref().map_or_else(
+            || !step.starts_with("metadata") && step != "longDescription" && step != "short",
+            |own| own == step,
+        );
+        if written && !single {
+            lists.push((nodes, step.to_string()));
+        }
+    });
+    lists
+}
+
 impl LineBlockComments {
     /// [`LineBlockComments::of`] of a tree whose sources all read back.
     pub(crate) fn in_tree(doc: V<'_>) -> Option<Self> {
@@ -220,35 +255,8 @@ impl LineBlockComments {
         }
     }
 
-    /// The lists of the nodes that are written where `node` stands, each with the step to it.
     fn written_lists<'t>(&self, node: V<'t>, path: &str) -> Vec<(Arr<'t>, String)> {
-        let own = match kind(node) {
-            // C2-W-012: a caption and a cell hold the text of a block, not the block.
-            NodeKind::Table | NodeKind::CitationGroup | NodeKind::Include => return Vec::new(),
-            // The source of an extension stands for all of it, and one without a source is written as its fallback.
-            NodeKind::BlockExtension | NodeKind::InlineExtension
-                if node.get("source").is_some() && !self.refused.contains(path) =>
-            {
-                return Vec::new();
-            }
-            NodeKind::BlockExtension | NodeKind::InlineExtension => Some(
-                list(node, "fallback")
-                    .map_or("children", |_| "fallback")
-                    .to_string(),
-            ),
-            _ => None,
-        };
-        let mut lists = Vec::new();
-        for_each_slot(node, true, &mut |nodes, step, single| {
-            let written = own.as_ref().map_or_else(
-                || !step.starts_with("metadata") && step != "longDescription" && step != "short",
-                |own| own == step,
-            );
-            if written && !single {
-                lists.push((nodes, step.to_string()));
-            }
-        });
-        lists
+        written_lists(node, || self.refused.contains(path))
     }
 
     fn blocks(&mut self, node: V<'_>, path: &str, in_container: bool) {

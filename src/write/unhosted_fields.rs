@@ -161,6 +161,37 @@ impl Unhosted {
     }
 }
 
+/// The losses of the fields below the nodes at the paths `hosts`, which the write never meets. `structures` holds the
+/// paths of the extensions that are lost there.
+pub(super) fn losses_below(
+    doc: V<'_>,
+    hosts: &HashSet<String>,
+    structures: &HashSet<String>,
+) -> Vec<Entry> {
+    let found = Unhosted::of(doc, &[]);
+    let (mut losses, mut host) = (Vec::new(), None::<String>);
+    if found.texts.is_empty() {
+        return losses;
+    }
+    walk((doc, None), &mut String::new(), &mut |node, path, step| {
+        if hosts.contains(path) {
+            host = Some(path.to_string());
+            return true;
+        }
+        if !host.as_ref().is_some_and(|host| is_below(path, host)) {
+            return true;
+        }
+        if !step.is_written(structures, &HashSet::new()) {
+            return false;
+        }
+        if let Some(fields) = found.texts.get(path) {
+            losses.extend(field_losses(node, path, fields));
+        }
+        true
+    });
+    losses
+}
+
 fn field_losses(node: V<'_>, path: &str, fields: &[&str]) -> impl Iterator<Item = Entry> {
     let range = span(node).map(|(start_offset, end_offset)| ByteRange {
         start_offset,

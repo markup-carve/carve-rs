@@ -3,7 +3,8 @@
 
 use super::Value;
 use super::{
-    flatten, is_plain_imp_text, is_plain_text, loss_entry, markers, node, pairs, unhosted_fields,
+    empty_bodies, flatten, is_plain_imp_text, is_plain_text, loss_entry, markers, node, pairs,
+    unhosted_fields,
 };
 use crate::api::Entry;
 use crate::ast::NodeKind;
@@ -38,6 +39,10 @@ pub(crate) struct JsonFacts {
     pub(super) estimate: usize,
     /// [`unhosted_fields::holds`]
     pub(crate) unhosted_fields: bool,
+    /// An item, a description or a term holds nothing that is written.
+    pub(super) empty_bodies: bool,
+    /// An extension has a source, whose fallback may leave such a body.
+    extension_sources: bool,
     /// The tree holds a line block.
     line_blocks: bool,
     /// The tree holds a line comment.
@@ -155,6 +160,8 @@ impl JsonFacts {
             block_slots: false,
             marker_nodes: false,
             unhosted_fields: false,
+            empty_bodies: false,
+            extension_sources: false,
             line_blocks: false,
             comments: false,
             estimate: 0,
@@ -187,6 +194,18 @@ impl JsonFacts {
     /// The facts of a tree from which those comments are gone.
     pub(crate) const fn without_line_comments(mut self) -> Self {
         self.comments = false;
+        self
+    }
+
+    /// Whether [`super::empty_bodies`] may change the tree.
+    pub(crate) const fn may_fill(&self) -> bool {
+        self.empty_bodies || self.extension_sources
+    }
+
+    /// The facts of a tree whose empty bodies are filled.
+    pub(crate) const fn filled(mut self) -> Self {
+        self.empty_bodies = false;
+        self.extension_sources = false;
         self
     }
 
@@ -237,6 +256,12 @@ impl JsonFacts {
             }
             NodeKind::LineBlock => self.line_blocks = true,
             NodeKind::Comment => self.comments = true,
+            NodeKind::ListItem | NodeKind::DefinitionDescription | NodeKind::DefinitionTerm => {
+                self.empty_bodies = self.empty_bodies || empty_bodies::is_empty_body(node);
+            }
+            NodeKind::BlockExtension | NodeKind::InlineExtension => {
+                self.extension_sources |= field("source").is_some();
+            }
             NodeKind::TableCell => {
                 let counted = |v: Option<V<'_>>| v.and_then(V::as_i64).unwrap_or(1) > 1;
                 self.counts |= counted(field("colspan")) || counted(field("rowspan"));
