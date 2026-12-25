@@ -1040,7 +1040,7 @@ fn definition_at(
         (rest, end)
     };
     let following = title_lines(lines, value_at + 1, literal_lines);
-    let (mut definition, title_lines) = definition_value(key, authored_key, rest, &following)?;
+    let (mut definition, title_lines) = definition_value(key, authored_key, rest, following)?;
     let last = value_at + title_lines;
     definition.source = std::iter::once(text)
         .chain(
@@ -1052,13 +1052,18 @@ fn definition_at(
 }
 
 /// The lines a title may continue over: up to a blank line or a block start.
-fn title_lines<'a>(lines: &[&'a str], from: usize, literal_lines: &HashSet<usize>) -> Vec<&'a str> {
+///
+/// Read on demand: every definition has such lines below it, and only an open title needs them.
+fn title_lines<'a>(
+    lines: &[&'a str],
+    from: usize,
+    literal_lines: &HashSet<usize>,
+) -> impl Iterator<Item = &'a str> {
     (from..)
         .map_while(|line| definition_source_line(lines, line, literal_lines))
         .take_while(|line| {
             !line.is_empty() && list_marker(line).is_none() && !interrupts_paragraph(line)
         })
-        .collect()
 }
 
 /// A link label holds text and no unescaped bracket.
@@ -1107,11 +1112,11 @@ fn definition_source_line<'a>(
 }
 
 /// The definition and how many lines below the destination line its title takes.
-fn definition_value(
+fn definition_value<'a>(
     key: String,
     authored_key: String,
-    rest: &str,
-    following: &[&str],
+    rest: &'a str,
+    mut following: impl Iterator<Item = &'a str>,
 ) -> Option<(Definition, usize)> {
     if rest.is_empty() {
         return None;
@@ -1130,8 +1135,8 @@ fn definition_value(
     };
     let (tooltip, title_lines) = if tail.trim().is_empty() {
         // A title below that does not parse leaves the definition without one.
-        match following.split_first() {
-            Some((first, more)) => title(first, more).map_or((None, 0), |(t, n)| (Some(t), n + 1)),
+        match following.next() {
+            Some(first) => title(first, following).map_or((None, 0), |(t, n)| (Some(t), n + 1)),
             None => (None, 0),
         }
     } else if tail.starts_with(char::is_whitespace) {
@@ -1171,7 +1176,7 @@ pub(super) fn list_marker(text: &str) -> Option<&str> {
 
 /// A link title that opens `first` and may continue over `more`, with only
 /// whitespace after its closer; also the number of `more` lines it takes.
-fn title(first: &str, more: &[&str]) -> Option<(String, usize)> {
+fn title<'a>(first: &'a str, more: impl Iterator<Item = &'a str>) -> Option<(String, usize)> {
     let (open, close) = match first.chars().next()? {
         '"' => ('"', '"'),
         '\'' => ('\'', '\''),
@@ -1180,10 +1185,7 @@ fn title(first: &str, more: &[&str]) -> Option<(String, usize)> {
     };
     let mut value = String::new();
     let mut escaped = false;
-    for (index, line) in std::iter::once(&first[1..])
-        .chain(more.iter().copied())
-        .enumerate()
-    {
+    for (index, line) in std::iter::once(&first[1..]).chain(more).enumerate() {
         if index > 0 {
             value.push('\n');
         }
