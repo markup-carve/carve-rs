@@ -493,13 +493,17 @@ pub(super) fn footnote_section<'v>(m: &mut State<'_, 'v>, document: &'v Value) -
         }
         let mut next = Vec::new();
         if let Some(map) = node.as_object() {
-            for key in ["title", "children"] {
+            // The slots of a list table: its caption is written behind its rows.
+            for key in ["title", "rows", "children"] {
                 if let Some(value) = map.get(key) {
                     note_children(value, &mut next);
                 }
             }
             for (key, value) in map {
-                if !matches!(key.as_str(), "title" | "children" | "pos" | "attrs") {
+                if !matches!(
+                    key.as_str(),
+                    "title" | "rows" | "children" | "pos" | "attrs"
+                ) {
                     note_children(value, &mut next);
                 }
             }
@@ -556,20 +560,6 @@ pub(super) fn frontmatter(document: &Value) -> String {
     )
 }
 
-pub(super) const SLUG_CONTAINERS: [&str; 11] = [
-    "section",
-    "include",
-    "block_quote",
-    "div",
-    "admonition",
-    "directive",
-    "list",
-    "list_item",
-    "figure_group",
-    "definition_list",
-    "definition_description",
-];
-
 /// GFM's slug of the text of a heading: lower case, punctuation dropped, spaces as hyphens.
 fn gfm_slug(x: &Exporter<'_>, heading: &Value) -> String {
     static DROP: Re = LazyLock::new(|| Regex::new(r"[^\p{L}\p{M}\p{N}\p{Pc} -]").ok());
@@ -582,20 +572,59 @@ fn gfm_slug(x: &Exporter<'_>, heading: &Value) -> String {
     }
 }
 
+/// What a block extension that is no list table writes.
+pub(super) fn extension_blocks(node: &Value) -> &[Value] {
+    match list(node, "fallback") {
+        [] => children(node),
+        fallback => fallback,
+    }
+}
+
+/// The blocks below `node` that the export writes, and whether they are the cells of a table.
+fn slug_blocks(node: &Value) -> Option<(&[Value], bool)> {
+    match ty(node) {
+        "block_extension" => Some(
+            list_table_rows(node)
+                .map_or_else(|| (extension_blocks(node), false), |rows| (rows, true)),
+        ),
+        "div" => Some((children(node), is_list_table_div(node))),
+        "table" => Some((children(node), true)),
+        "section"
+        | "include"
+        | "block_quote"
+        | "admonition"
+        | "directive"
+        | "list"
+        | "list_item"
+        | "figure_group"
+        | "definition_list"
+        | "definition_description"
+        | "table_body"
+        | "table_row"
+        | "table_cell" => Some((children(node), false)),
+        _ => None,
+    }
+}
+
+fn caption_blocks(node: &Value) -> &[Value] {
+    slot(node, "caption").map_or(&[], children)
+}
+
 pub(super) fn holds_slug_heading(nodes: &[Value]) -> bool {
     nodes.iter().any(|child| {
         ty(child) == "heading"
-            || (SLUG_CONTAINERS.contains(&ty(child)) && holds_slug_heading(children(child)))
+            || slug_blocks(child).is_some_and(|(blocks, _)| holds_slug_heading(blocks))
+            || holds_slug_heading(caption_blocks(child))
     })
 }
 
-/// Where the export writes a heading. The cells of a list table are one line
-/// each: their headings keep their ids and get no anchor.
+/// Where the export writes a heading. A cell and a caption are one line each:
+/// their headings keep their ids and get no anchor.
 #[derive(Clone, Copy)]
 enum Place {
     Body,
     Note,
-    Cell,
+    Line,
 }
 
 /// The headings whose containing block contributes to the rendered document.
@@ -616,16 +645,18 @@ impl<'v> SlugHeadings<'v, '_> {
                 match place {
                     Place::Body => self.body.push(child),
                     Place::Note => self.noted.push(child),
-                    Place::Cell => {}
+                    Place::Line => {}
                 }
             } else if ty(child) == "footnote" {
                 let key = sv(child, "key").unwrap_or("");
                 if self.used.contains(key) && self.defined.insert(key) {
                     self.visit(children(child), Place::Note);
                 }
-            } else if SLUG_CONTAINERS.contains(&ty(child)) {
-                let is_table = ty(child) == "div" && is_list_table_div(child);
-                self.visit(children(child), if is_table { Place::Cell } else { place });
+            } else {
+                if let Some((blocks, is_table)) = slug_blocks(child) {
+                    self.visit(blocks, if is_table { Place::Line } else { place });
+                }
+                self.visit(caption_blocks(child), Place::Line);
             }
         }
     }

@@ -367,12 +367,22 @@ fn grid_table<'a>(
     Some(converted)
 }
 
+fn is_list_table_extension(node: &Value) -> bool {
+    sv(node, "name") == Some("carve.listTable") && sv(node, "version") == Some("1")
+}
+
+/// The rows that [`list_table_as_table`] makes a table of, without making it.
+pub(super) fn list_table_rows(node: &Value) -> Option<&[Value]> {
+    let outer = node.pointer("/slots/rows/0")?;
+    (is_list_table_extension(node) && is_grid(outer)).then(|| children(outer))
+}
+
 /// The table a recognized list table writes as; `None` for any other node.
 pub(super) fn list_table_as_table<'v>(
     x: &mut Exporter<'v>,
     node: &'v Value,
 ) -> Option<Converted<'v>> {
-    if sv(node, "name") != Some("carve.listTable") || sv(node, "version") != Some("1") {
+    if !is_list_table_extension(node) {
         return None;
     }
     let slots = node.get("slots")?;
@@ -384,14 +394,9 @@ pub(super) fn list_table_as_table<'v>(
     )
 }
 
-/// Whether [`list_table_div_as_table`] gives a table, without making it: each row has cells and starts with a list.
-pub(super) fn is_list_table_div(node: &Value) -> bool {
-    let named = node.pointer("/attrs/classes/0");
-    let [outer] = children(node) else {
-        return false;
-    };
-    named.is_some_and(|name| name == "list-table")
-        && ty(outer) == "list"
+/// Whether `outer` gives the rows of a table: each row has cells and starts with a list.
+fn is_grid(outer: &Value) -> bool {
+    ty(outer) == "list"
         && !children(outer).is_empty()
         && children(outer).iter().all(|row| {
             let mut found = false;
@@ -402,6 +407,15 @@ pub(super) fn is_list_table_div(node: &Value) -> bool {
                 found || is_list
             }) && found
         })
+}
+
+/// Whether [`list_table_div_as_table`] gives a table, without making it.
+pub(super) fn is_list_table_div(node: &Value) -> bool {
+    let named = node.pointer("/attrs/classes/0");
+    let [outer] = children(node) else {
+        return false;
+    };
+    named.is_some_and(|name| name == "list-table") && is_grid(outer)
 }
 
 /// A div named `list-table` (C2-W-039) that the extension did not claim, read

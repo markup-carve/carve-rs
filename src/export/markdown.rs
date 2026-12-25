@@ -13,6 +13,7 @@ use super::common::{
 };
 use super::list_table::{
     Content, Converted, Source, is_list_table_div, list_table_as_table, list_table_div_as_table,
+    list_table_rows,
 };
 use super::markdown_autolinks::{Escapes, autolink_escapes};
 use super::markdown_carriers::{Markers, markers};
@@ -108,8 +109,8 @@ mod pairing;
 use blank_lines::collapse_blank_lines;
 use blocks::{BlockRun, blocks, captioned, fence, fence_info, paragraph_text, write_block};
 use blocks_more::{
-    code_block, converted_table, each_owned_node, footnote_section, frontmatter, heading_slugs,
-    holds_slug_heading, list_block, quote, table, visible_footnotes, with_marker,
+    code_block, converted_table, each_owned_node, extension_blocks, footnote_section, frontmatter,
+    heading_slugs, holds_slug_heading, list_block, quote, table, visible_footnotes, with_marker,
 };
 pub use entry::export_markdown;
 use escape::{

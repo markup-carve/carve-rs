@@ -257,13 +257,7 @@ pub(super) fn flatten<'v>(
                 write_text(run, &format!("{label}{table}"));
                 return Ok(());
             }
-            let fallback = list(node, "fallback");
-            let nodes = if fallback.is_empty() {
-                children(node)
-            } else {
-                fallback
-            };
-            write_blocks(m, run, nodes)
+            write_blocks(m, run, extension_blocks(node))
         }
         _ => write_blocks(m, run, children(node)),
     }
