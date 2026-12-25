@@ -211,3 +211,42 @@ fn a_long_list_behind_a_lost_entry() -> Result<(), Error> {
     let source = format!("> :: k\n> :\n{}", "> : \\*b*\n".repeat(count));
     check_lost(block("block_quote", &json!([definitions])), &source, &lost)
 }
+
+/// The content of a list that no term opens is still written, so what its lines lose is reported beside the list.
+#[test]
+fn losses_inside_a_list_that_no_term_opens() -> Result<(), Error> {
+    let list = |content: &Value| {
+        let entry = block("definition_description", &json!([content]));
+        block("definition_list", &json!([entry]))
+    };
+    let cell = |content: &Value| {
+        let cell = json!({"type": "table_cell", "header": false, "children": [block("cell_paragraph", content)]});
+        let body = block("table_body", &json!([block("table_row", &json!([cell]))]));
+        json!({"type": "table", "columns": [{"type": "table_column"}], "children": [body]})
+    };
+    let lines = block(
+        "line_block",
+        &json!([block(
+            "line",
+            &json!([text("a"), soft(), block("highlight", &json!([]))])
+        )]),
+    );
+    check_lost(
+        list(&lines),
+        ": ::: |\n  a\n\n  :::\n",
+        &["/0", "/0/0/0/0/1", "/0/0/0/0/2"],
+    )?;
+    let value = "/0/0/0/0/0/0/0/1/value";
+    check(
+        &[list(&cell(&json!([hard(), text("a\r\nb")])))],
+        ": | \\ |\n  + a\r b |\n",
+        &[(NODE, "/0"), (FIELD, value)],
+    )?;
+    // The writer writes this cell from a copy of the tree.
+    let strong = block("strong", &json!([hard()]));
+    check(
+        &[list(&cell(&json!([strong, text("a\r\nb")])))],
+        ": | \\ |\n  + a\r b |\n",
+        &[(NODE, "/0"), (NODE, "/0/0/0/0/0/0/0/0"), (FIELD, value)],
+    )
+}

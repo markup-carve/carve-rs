@@ -28,6 +28,8 @@ pub(super) fn report<'r>(w: &mut Writer<'_>, root: V<'_>, readback: &dyn Fn() ->
             .iter()
             .filter(|loss| loss.code == "structure-unspellable")
             .filter_map(|loss| loss.node)
+            // The writer still writes the content of a definition list that does not read back, so the scan enters it.
+            .filter(|node| !w.read_forms.unread.contains(node))
             .collect();
     let lost_titles =
         w.sp.losses
