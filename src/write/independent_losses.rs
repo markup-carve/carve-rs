@@ -81,7 +81,7 @@ pub(crate) fn merge(
     }
     blocks.retain(|path, _| !above.contains(path));
     let mut readback = Readback { source, tree: None };
-    let gone = missing_nodes(doc, &mut readback, &blocks, true);
+    let gone = missing_nodes(original, &mut readback, &blocks, true);
     let mut kept = written;
     kept.retain(|entry| {
         let path = path_of(entry);
@@ -165,9 +165,9 @@ fn is_compared(node: V<'_>) -> bool {
     )
 }
 
-/// Adds the compared blocks from `node` down that stand in no other one.
+/// Adds the blocks from `node` down that hold no other block.
 fn compared_blocks<'t>(node: V<'t>, path: String, blocks: &mut BTreeMap<String, V<'t>>) {
-    if is_compared(node) {
+    if is_compared(node) || children(node).is_empty() {
         blocks.insert(path, node);
         return;
     }

@@ -98,7 +98,11 @@ fn lose_unread<'t, 'r>(
             read != value || is_missing(&read)
         })
         .partition(|quoted| read_value(text(quoted.node)) != text(quoted.node));
-    let whole = whole_tables(&unread, read);
+    let whole = if unread.is_empty() {
+        AddrSet::default()
+    } else {
+        whole_tables(quoted, read)
+    };
     let lost = unread
         .into_iter()
         .filter(|quoted| !whole.contains(&id(quoted.table)));
@@ -108,15 +112,12 @@ fn lose_unread<'t, 'r>(
 }
 
 /// The tables of `quoted` that `readback` gives as often as they stand there.
-fn whole_tables(quoted: &[&Quoted<'_>], readback: Option<V<'_>>) -> AddrSet<usize> {
+fn whole_tables(quoted: &[Quoted<'_>], readback: Option<V<'_>>) -> AddrSet<usize> {
     let mut tables: AddrMap<usize, String> = AddrMap::default();
     for Quoted { table, .. } in quoted {
         tables
             .entry(id(*table))
             .or_insert_with(|| node_key(*table, true));
-    }
-    if tables.is_empty() {
-        return AddrSet::default();
     }
     let mut missing: HashMap<&str, usize> = HashMap::new();
     for key in tables.values() {

@@ -128,6 +128,23 @@ fn a_node_that_only_the_write_without_the_span_loses_is_not_reported() {
     );
 }
 
+/// The fence in the second span takes the break in, and the word `x` in a span of its own reads back.
+#[test]
+fn a_break_that_a_code_span_takes_in_is_reported_and_a_code_span_x_is_not() {
+    let fence = paragraph("code", "a\n\n```\n\nb");
+    let found = losses(json!([quote(json!([
+        code(),
+        quote(json!([fence, { "type": "thematic_break" }])),
+    ]))]));
+    let block = "structure-unspellable /children/0/children/1/children/1".to_string();
+    assert!(found.contains(&block), "{found:?}");
+    let found = losses(json!([quote(json!([
+        code(),
+        quote(json!([code(), paragraph("code", "x")])),
+    ]))]));
+    assert_eq!(found.len(), 2, "{found:?}");
+}
+
 /// A blank line ends the paragraph, so the mark does not read back either.
 #[test]
 fn a_mark_around_a_code_span_is_reported_itself() {
