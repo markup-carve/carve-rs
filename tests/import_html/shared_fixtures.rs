@@ -273,6 +273,23 @@ const CORRECTED_AHEAD_OF_PIN: &[(&str, &str)] = &[
         "test-gfm-a8f0db2a02",
         "= Install Steps\n\n[steps][go]\n\n[go]: #Install-Steps\n",
     ),
+    // carve#8811: the link to the second of two equal headings takes the Carve id of that heading.
+    (
+        "test-gfm-581a7ba594",
+        "= constructoq\n\n= constructoq\n\n[a](#constructoq-2)\n",
+    ),
+    (
+        "test-gfm-7363c28e14",
+        "= constructor\n\n= constructor\n\n[a](#constructor-2)\n",
+    ),
+    (
+        "test-gfm-a0d2e749d7",
+        "= prototype\n\n= prototype\n\n[a](#prototype-2)\n",
+    ),
+    (
+        "test-gfm-a1fa4c5b20",
+        "= prototypq\n\n= prototypq\n\n[a](#prototypq-2)\n",
+    ),
 ];
 
 fn check_case(case: &Case, format: ImportFormat) -> Vec<String> {
@@ -288,7 +305,7 @@ fn check_case(case: &Case, format: ImportFormat) -> Vec<String> {
             carve: Some((*carve).to_owned()),
             losses: Vec::new(),
             // The fragment fixup is a hint, not a loss.
-            losses_complete: case.id != "test-gfm-a8f0db2a02",
+            losses_complete: false,
         };
         return check_expected(case, &corrected, format);
     }

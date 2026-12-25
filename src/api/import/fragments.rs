@@ -1,9 +1,48 @@
 //! The single-file GFM heading fragment fixup of carve#3323 and carve#7024.
 
+use super::heading_anchors::{Numbered, number, of_tree};
 use crate::api::{Carve, Entry, RenderOptions, Tree};
+use crate::gfm_anchors::composed;
 use crate::import::value::{Map, Value};
+use std::cell::LazyCell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+
+type Anchors<'a> =
+    LazyCell<HashMap<String, String>, Box<dyn FnOnce() -> HashMap<String, String> + 'a>>;
+
+/// What a local fragment can name.
+struct Targets<'a> {
+    /// The one heading id by its lower case; none where several differ in case only, which stay as written (carve#3323).
+    aliases: HashMap<String, Option<String>>,
+    /// The heading ids by GitHub anchor (carve#8811), read once a fragment is no id.
+    anchors: Anchors<'a>,
+    ids: HashSet<String>,
+}
+
+impl Targets<'_> {
+    /// The heading a fragment names that is no id itself, and why.
+    fn heading(&self, fragment: &str) -> Option<(&str, &'static str)> {
+        if self.ids.contains(fragment) {
+            return None;
+        }
+        let alias = match self.aliases.get(&fragment.to_lowercase()) {
+            Some(None) => return None,
+            alias => alias.and_then(Option::as_deref),
+        };
+        let id = self
+            .anchors
+            .get(&*composed(fragment))
+            .map(String::as_str)
+            .or(alias)?;
+        let reason = if Some(id) == alias {
+            "the one heading id it matches without regard to case"
+        } else {
+            "the id of the heading with that GitHub anchor"
+        };
+        Some((id, reason))
+    }
+}
 
 struct LinkSite {
     path: String,
@@ -33,7 +72,8 @@ pub(super) fn possible(input: &str, html: &str) -> bool {
     html.contains("href=\"#") || (input.contains("]:") && input.contains(['#', '&']))
 }
 
-/// Rewrite only local links with a unique case-only heading target. The HTML
+/// Rewrite only local links that name a heading by its GitHub anchor or in
+/// another case. The HTML
 /// renderer supplies all actual ids, including generated footnote ids, so an
 /// exact target always wins over a heading alias.
 pub(super) fn rewrite(host: &Carve, value: &mut Value) -> Vec<Entry> {
@@ -44,8 +84,21 @@ pub(super) fn rewrite(host: &Carve, value: &mut Value) -> Vec<Entry> {
     let stamp = sites.stamp_ids || sites.heading_count > 1;
     // A simple tree holds no result field but the heading ids.
     if sites.simple {
-        let (aliases, ids, generated) = simple_targets(&sites.headings);
-        let diagnostics = rewrite_links(value, sites.links, &aliases, &ids);
+        let headings = sites.headings;
+        let (aliases, ids, generated) = simple_targets(&headings);
+        let anchors = || {
+            number(headings.into_iter().zip(&generated).map(|(text, id)| {
+                let id = Some(id.clone());
+                Numbered { text, id }
+            }))
+        };
+        let targets = Targets {
+            aliases,
+            anchors: LazyCell::new(Box::new(anchors)),
+            ids,
+        };
+        let diagnostics = rewrite_links(value, sites.links, &targets);
+        drop(targets);
         if stamp {
             stamp_generated_ids(value, generated);
         }
@@ -64,13 +117,15 @@ pub(super) fn rewrite(host: &Carve, value: &mut Value) -> Vec<Entry> {
     for node in &*resolved.children {
         collect_headings(node, &mut aliases, 0);
     }
-    let results = stamp.then(|| resolved_value(&resolved));
+    let results = LazyCell::new(|| resolved_value(&resolved));
     let diagnostics = if sites.links.is_empty() {
         Vec::new()
     } else {
-        rewrite_resolved(host, value, &tree, sites.links, &aliases)
+        rewrite_resolved(host, value, &tree, sites.links, aliases, || {
+            of_tree(&results)
+        })
     };
-    if let Some(results) = results {
+    if stamp {
         keep_results(value, &results, 0);
     }
     diagnostics
@@ -137,7 +192,8 @@ fn rewrite_resolved(
     value: &mut Value,
     tree: &Tree,
     links: Vec<LinkSite>,
-    aliases: &HashMap<String, Option<String>>,
+    aliases: HashMap<String, Option<String>>,
+    anchors: impl FnOnce() -> HashMap<String, String>,
 ) -> Vec<Entry> {
     if aliases.is_empty() {
         return Vec::new();
@@ -147,18 +203,18 @@ fn rewrite_resolved(
     };
     let mut ids = rendered_ids(&html);
     authored_ids(value, &mut ids);
-    rewrite_links(value, links, aliases, &ids)
+    let targets = Targets {
+        aliases,
+        anchors: LazyCell::new(Box::new(anchors)),
+        ids,
+    };
+    rewrite_links(value, links, &targets)
 }
 
-fn rewrite_links(
-    value: &mut Value,
-    links: Vec<LinkSite>,
-    aliases: &HashMap<String, Option<String>>,
-    ids: &HashSet<String>,
-) -> Vec<Entry> {
+fn rewrite_links(value: &mut Value, links: Vec<LinkSite>, targets: &Targets<'_>) -> Vec<Entry> {
     let mut diagnostics = Vec::new();
     for link in links {
-        if let Some(entry) = rewrite_link(value, &link, aliases, ids) {
+        if let Some(entry) = rewrite_link(value, &link, targets) {
             diagnostics.push(entry);
         }
     }
@@ -446,20 +502,9 @@ fn authored_ids(value: &Value, ids: &mut HashSet<String>) {
     }
 }
 
-fn rewrite_link(
-    value: &mut Value,
-    link: &LinkSite,
-    aliases: &HashMap<String, Option<String>>,
-    ids: &HashSet<String>,
-) -> Option<Entry> {
+fn rewrite_link(value: &mut Value, link: &LinkSite, targets: &Targets<'_>) -> Option<Entry> {
     let fragment = decode_fragment(link.href.strip_prefix('#')?)?;
-    if ids.contains(&fragment) {
-        return None;
-    }
-    let target = aliases.get(&fragment.to_lowercase())?.as_deref()?;
-    if target == fragment {
-        return None;
-    }
+    let (target, reason) = targets.heading(&fragment)?;
     let encoded = encode_fragment(target);
     let node = value.pointer_mut(&link.path)?.as_object_mut()?;
     node.insert(
@@ -474,9 +519,7 @@ fn rewrite_link(
         code: "link-fragment-case-rewritten".into(),
         severity: "hint".into(),
         channel: "parse".into(),
-        message: format!(
-            "Rewrote link fragment #{fragment} to #{encoded}, the one heading id it matches without regard to case."
-        ),
+        message: format!("Rewrote link fragment #{fragment} to #{encoded}, {reason}."),
         path: Some(link.path.clone()),
         range: None,
         file: None,

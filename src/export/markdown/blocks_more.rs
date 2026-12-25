@@ -1,6 +1,11 @@
 //! Private Markdown export blocks more stage.
 
-use super::*;
+use super::{
+    BlockRun, Content, Converted, Converting, Error, Exporter, HashMap, HashSet, LazyLock, NodeId,
+    R, Re, Regex, Source, State, Value, blocks, captioned, children, clean, escape_html,
+    escape_text, fence, fence_info, flag, footnote_definitions, gfm_heading_text, hit, inlines,
+    int, list, list_table_rows, single_line, slot, sv, trim_end_line, trim_line, ty, write_block,
+};
 
 pub(super) fn code_block<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> String {
     let content = clean(sv(node, "value").unwrap_or(""));
@@ -633,18 +638,10 @@ pub(super) fn visible_footnotes<'v>(
     found
 }
 
-/// GFM's slug of the text of a heading: lower case, punctuation dropped, spaces as hyphens.
+/// The anchor of a heading before repeats are numbered.
 fn gfm_slug(x: &Exporter<'_>, heading: NodeId<'_>) -> String {
-    static DROP: Re = LazyLock::new(|| Regex::new(r"[^\p{L}\p{M}\p{N}\p{Pc} -]").ok());
-    use unicode_normalization::UnicodeNormalization as _;
-    let text: String = gfm_heading_text(x, children(heading.node()))
-        .nfc()
-        .collect();
-    let lower = text.trim_matches([' ', '\t', '\n']).to_lowercase();
-    match DROP.as_ref() {
-        Some(r) => r.replace_all(&lower, "").replace(' ', "-"),
-        None => lower.replace(' ', "-"),
-    }
+    let text = gfm_heading_text(x, children(heading.node()));
+    crate::gfm_anchors::anchor(text.trim_matches([' ', '\t', '\n']))
 }
 
 /// Whether the export writes a heading in `nodes`.
@@ -774,32 +771,6 @@ impl<'v> SlugHeadings<'v> {
     }
 }
 
-/// The anchors the written headings hold so far.
-#[derive(Default)]
-struct Anchors {
-    taken: HashSet<String>,
-    /// The last number tried for a repeated text.
-    counts: HashMap<String, usize>,
-}
-
-impl Anchors {
-    /// The anchor of the next heading: a repeat counts up until the anchor is free, as in 0.1.
-    fn claim(&mut self, base: String) -> String {
-        if self.taken.insert(base.clone()) {
-            return base;
-        }
-        let count = self.counts.entry(base.clone()).or_default();
-        loop {
-            *count += 1;
-            let mut anchor = base.clone();
-            let _ = write!(anchor, "-{count}");
-            if self.taken.insert(anchor.clone()) {
-                return anchor;
-            }
-        }
-    }
-}
-
 /// The GFM slug of each heading with an id, with GFM's numbering of repeats in
 /// written order: the notes stand behind the body. An id used twice belongs to
 /// the first heading of the source (C2-H-024).
@@ -825,7 +796,7 @@ pub(super) fn heading_slugs(
         noted: Vec::new(),
     };
     found.visit(children(x.document), Place::BODY);
-    let mut given = Anchors::default();
+    let mut given = crate::gfm_anchors::Anchors::default();
     let mut anchors = HashMap::new();
     for &heading in found.body.iter().chain(&found.noted) {
         anchors.insert(heading, given.claim(gfm_slug(x, heading)));
