@@ -18,10 +18,21 @@ impl Renderer<'_, '_> {
         let nodes = list.get(index..)?;
         let first = nodes.first()?;
         match first {
-            Node::AbbreviationDef(_) => Some(self.abbreviation_run(nodes, depth)),
+            Node::AbbreviationDef(_) => {
+                let run = nodes
+                    .iter()
+                    .enumerate()
+                    .take_while(|(at, node)| {
+                        matches!(node, Node::AbbreviationDef(_))
+                            && self.document_index(list, index + at, node).is_some()
+                    })
+                    .count();
+                // C2-N-079: a definition of an included file gets no template.
+                (run > 0).then(|| self.abbreviation_run(nodes.get(..run).unwrap_or(nodes), depth))
+            }
             Node::SnippetDefinition(_) => Some(self.snippet_run(nodes, depth)),
             Node::Frontmatter(_) if self.body_depth.is_none() => {
-                let authored = self.frontmatter_index(list, index, first)?;
+                let authored = self.document_index(list, index, first)?;
                 self.frontmatter_template(first, authored, depth);
                 Some(1)
             }
@@ -29,8 +40,9 @@ impl Renderer<'_, '_> {
         }
     }
 
+    /// The place of `node` among the children of the document, `None` for one of an included file.
     /// Flattened includes retain origins even when the supplied tree has no positions.
-    fn frontmatter_index(&self, list: &[Node], index: usize, node: &Node) -> Option<usize> {
+    fn document_index(&self, list: &[Node], index: usize, node: &Node) -> Option<usize> {
         let origin = self
             .files
             .and_then(|files| files.flat.get(list)?.get(index))
