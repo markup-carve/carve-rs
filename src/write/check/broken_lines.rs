@@ -1,9 +1,9 @@
 //! C2-W-117, C2-W-124: a line of a line block that holds a line ending. It reads back as several lines, so it is compared
 //! with all of them, and the lines behind it with their own.
 
-use super::super::hidden_losses::keeps_backslash_behind;
+use super::super::hidden_losses::{keeps_backslash_behind, writes_anything};
 use super::super::inline::line_nodes;
-use super::super::node::{N, children, id, is_break, line_inlines, span, text};
+use super::super::node::{N, children, id, is_break, line_inlines, span};
 use super::super::state::Writer;
 use super::{Check, compare_block, refs, with_lost_content, written_newlines};
 use crate::ast::NodeKind;
@@ -78,7 +78,7 @@ fn lost_breaks<'t>(e: N<'t>, nodes: &[N<'t>]) -> Vec<N<'t>> {
         {
             breaks.push(node);
         }
-        if kind(node) != NodeKind::Text || !text(node).is_empty() {
+        if writes_anything(node) {
             before = Some(node);
         }
     }

@@ -58,7 +58,7 @@ pub(super) fn report<'r>(w: &mut Writer<'_>, root: V<'_>, readback: &dyn Fn() ->
                 scan.enter(w, node, line);
                 let from = pending.len();
                 let line = scan.below(w, node, line);
-                scan.lost_wrapper(w, node, line);
+                scan.lose_crossed(w, node);
                 scan.push_content(node, line, &mut pending);
                 pending.get_mut(from..).unwrap_or_default().reverse();
             }
@@ -485,28 +485,33 @@ impl<'t> Scan<'t> {
         }
     }
 
-    /// A pair or a bracket over two lines of a line block is gone, and so is each pair in it that holds a break and
-    /// each of its breaks (C2-W-124).
-    fn lost_wrapper(&self, w: &mut Writer<'_>, node: V<'t>, line: Line) {
-        if line.within != Within::LineBlock
-            || !line.inline
-            || !self.is_lost(node)
-            || self.is_transparent(node)
-        {
+    /// A pair or a bracket over two lines of a line block is gone, and so is each pair in it that holds a break or a
+    /// line feed and each of its breaks (C2-W-124). `line` holds them.
+    fn lose_crossed(&mut self, w: &mut Writer<'_>, line: V<'t>) {
+        if kind(line) != NodeKind::Line {
             return;
         }
         // The pairs around the current place, `None` where a pair is reported.
         let mut around: Vec<Option<V<'t>>> = Vec::new();
         let mut escaped = AddrSet::default();
-        let mut pending = vec![Some(node)];
+        let mut pending = Vec::new();
+        self.push_written(line, &mut pending, &mut escaped);
         while let Some(step) = pending.pop() {
             let Some(node) = step else {
                 around.pop();
                 continue;
             };
-            if super::node::is_break(Some(node)) {
-                let unreported = around.iter_mut().rev().map_while(Option::take);
-                unreported.for_each(|pair| lose(w, pair, None));
+            let is_break = super::node::is_break(Some(node));
+            if is_break || (kind(node) == NodeKind::Text && text(node).contains('\n')) {
+                for pair in around.iter_mut().rev().map_while(Option::take) {
+                    lose(w, pair, None);
+                    self.lost_nodes.insert(id(pair));
+                }
+            }
+            if is_break {
+                if around.is_empty() {
+                    continue;
+                }
                 // C2-A-069: a hard break that keeps its backslash reads back at the end of its line.
                 if !escaped.contains(&id(node)) {
                     lose(w, node, None);
@@ -721,14 +726,18 @@ fn keeps_backslash(nodes: Arr<'_>, at: usize) -> bool {
     let before = (0..at)
         .rev()
         .filter_map(|i| nodes.get(i))
-        .find(|n| kind(*n) != NodeKind::Text || !text(*n).is_empty());
+        .find(|n| writes_anything(*n));
     keeps_backslash_behind(before)
+}
+
+pub(super) fn writes_anything(node: V<'_>) -> bool {
+    !writes_nothing(node) && (kind(node) != NodeKind::Text || !text(node).is_empty())
 }
 
 /// [`keeps_backslash`] by the last node that writes anything before the break.
 pub(super) fn keeps_backslash_behind(before: Option<V<'_>>) -> bool {
     before.is_none_or(|n| match kind(n) {
-        NodeKind::Text => text(n).ends_with([' ', '\t']),
+        NodeKind::Text => text(n).ends_with([' ', '\t', '\n']),
         NodeKind::SmallCaps => keeps_backslash(children(n), children(n).len()),
         NodeKind::NonBreakingSpace => true,
         NodeKind::Comment => super::inline::is_line_comment(n),

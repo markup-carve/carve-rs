@@ -1,6 +1,6 @@
 //! Comparing written and read-back inlines and blocks.
 
-use super::super::inline::{IN_CELL, empty_wrapper, invisible_text, write_inlines};
+use super::super::inline::{IN_CELL, empty_wrapper, text_suffix, write_inlines};
 use super::super::node::{
     N, caption, children, descendants, has, id, is_break, is_inline_parent, pos_field,
     result_fields, same_type, text, title, written_inlines,
@@ -380,13 +380,22 @@ pub(super) fn compare_regrouped<'t>(
     false
 }
 
+/// Whether `node` is a text of blanks alone, which a title does not keep.
+fn blank_text(node: V<'_>) -> bool {
+    let is_blank = || text(node).bytes().all(|byte| matches!(byte, b' ' | b'\t'));
+    kind(node) == NodeKind::Text && !text_suffix(node) && is_blank()
+}
+
 pub(super) fn compare_slots<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
     match (title(e), title(a)) {
         // C2-W-040: an omitted multiline title is already lost at its field.
         (Some(t), None) if t.iter().any(|n| super::super::node::is_break(Some(n))) => {}
-        // C2-W-124: the empty text is what did not read back, not the block.
-        (Some(t), Some(parsed)) if parsed.is_empty() && t.iter().all(invisible_text) => {
-            c.losses.extend(t.iter().map(|text| (text, None)));
+        // C2-W-124: the text without content is what did not read back, not the block.
+        (Some(t), Some(parsed)) if parsed.is_empty() && t.iter().all(blank_text) => {
+            c.losses.extend(t.iter().map(|node| {
+                let is_value = !text(node).is_empty();
+                (node, is_value.then(|| "value".into()))
+            }));
         }
         (Some(t), parsed) => compare_inlines(w, c, &refs(t), parsed.unwrap_or_else(Arr::empty), e),
         (None, Some(_)) => c.losses.push((e, Some("title".into()))),
