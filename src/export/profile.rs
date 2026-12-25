@@ -136,7 +136,15 @@ pub fn apply(
         owner: None,
         blocks_only: matches!(scope, Scope::Blocks),
     };
+    // C2-H-094 drops a note with its last reference. An export keeps a note that never had one.
+    let referenced = matches!(scope, Scope::Export(_)).then(|| referenced_notes(document));
     filter.node(document, 0);
+    if let Some(referenced) = referenced {
+        let keys = filter.notes.iter().map(|(key, _)| key);
+        filter
+            .live
+            .extend(keys.filter(|key| !referenced.contains(*key)).cloned());
+    }
     let keys = filter.notes.iter().map(|(key, _)| key.clone()).collect();
     let live = live_notes(filter.live, filter.notes);
     Applied {
@@ -144,6 +152,17 @@ pub fn apply(
         live_notes: Some(live),
         origins: filter.origins,
     }
+}
+
+/// The keys that the note references of `document` name.
+fn referenced_notes(document: &Value) -> HashSet<String> {
+    let mut keys = HashSet::new();
+    super::common::each_node(document, &mut |node| {
+        if ty(node) == "footnote_ref" {
+            keys.extend(sv(node, "key").map(str::to_string));
+        }
+    });
+    keys
 }
 
 /// carve-js `comment` profile: a resolved link whose destination the URL
@@ -295,6 +314,8 @@ impl Filter<'_> {
                 (false, _) => Step::Note,
                 (true, "abbreviation_def") => Step::Drop,
                 (true, "comment") => Step::Flag,
+                // The links of an export that name a definition still read its title.
+                (true, "link_reference_definition") if !self.blocks_only => Step::Flag,
                 (true, _) => Step::Report,
             };
         }
