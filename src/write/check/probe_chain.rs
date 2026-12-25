@@ -427,14 +427,13 @@ pub(super) fn probe_round_in<'t>(
         open_above,
     );
     let parsed = chunk.parse(w);
-    let source = chunk.text().to_string();
     let block = children(parsed).single()?;
     if kind(block) != NodeKind::Paragraph {
         return None;
     }
     let mut probe = Check {
         flags,
-        source: Some(source),
+        source: Some(chunk.text().into()),
         identity_v1: w.identity_v1.then_some(()),
         ..Check::default()
     };

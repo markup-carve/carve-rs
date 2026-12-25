@@ -88,7 +88,7 @@ pub(super) fn repair_opened_line<'t>(
     let mut probe = Check {
         procedure: RepairProcedure::StageB,
         flags: c.flags,
-        source: Some(chunk.text().to_string()),
+        source: Some(chunk.text().into()),
         identity_v1: c.identity_v1,
         ..Check::default()
     };
