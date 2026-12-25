@@ -75,6 +75,7 @@ fn a_heading_in_a_used_note_counts() {
     let unused_key = "[^n]: note\n\n  {#short}\n  = @\n\n:index[[a][@]]\n\nINDEXES";
     for (source, child) in [
         (&format!("x[^n]\n\n{used}"), CHILD),
+        (&format!("= x[^n]\n\n{used}"), CHILD),
         (&format!("x[^m]\n\n[^m]: y[^n]\n\n{used}"), CHILD),
         (&costliest, CHILD),
         (&own, ""),

@@ -180,6 +180,7 @@ impl Found {
                 "heading" => {
                     let text = folded_label(&app::plain(app::children(inside)));
                     part.heading(text, &Read::of(&*inside), place);
+                    return true;
                 }
                 _ => return true,
             }
