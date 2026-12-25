@@ -278,14 +278,14 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
             notes::keep_label_carets(self.group, &mut bare);
         }
         let choices = self.prepare(&mut bare, case_eight_row);
-        self.bulk_and_fallback(&bare, &choices, original, original_losses);
+        self.bulk_and_fallback(&bare, &choices, &original, original_losses);
     }
 
     fn bulk_and_fallback(
         &mut self,
         bare: &Check<'t>,
         choices: &Choices<'t>,
-        original: SavedGroup<'t>,
+        original: &SavedGroup<'t>,
         losses: usize,
     ) {
         self.write();
@@ -307,7 +307,7 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
             super::check::drop_early_trials(&mut verified);
             super::check::drop_dependent_trials(&mut verified);
         }
-        self.fallback(bare, &verified, choices, &original, losses);
+        self.fallback(bare, &verified, choices, original, losses);
     }
 
     fn exposed_closers_read_back(&mut self, verified: &Check<'t>) -> bool {

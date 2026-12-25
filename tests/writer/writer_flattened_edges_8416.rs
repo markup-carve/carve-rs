@@ -103,6 +103,19 @@ fn nested_highlight_takes_the_slash_escape_cc_8382() -> Result<(), Error> {
     )
 }
 
+/// The text of a lost wrapper takes the backslashes it takes without the wrapper (carve#8612).
+#[test]
+fn a_mark_at_the_end_of_a_lost_wrapper_opens_nothing() -> Result<(), Error> {
+    for (value, source) in [("*x* *", "\\*x* *\n"), ("/a/ /", "\\/a/ /\n")] {
+        check(
+            &format!(r#"{{"type":"small_caps","children":[{{"type":"text","value":"{value}"}}]}}"#),
+            source,
+            &["/children/0/children/0"],
+        )?;
+    }
+    Ok(())
+}
+
 #[test]
 fn an_earlier_wrapper_does_not_change_the_next_paragraph() -> Result<(), Error> {
     let first = r#"{"type":"paragraph","children":[{"type":"small_caps","children":[{"type":"text","value":"word"}]}]},"#;

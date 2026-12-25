@@ -127,7 +127,7 @@ fn in_cell_comment(c: &Check<'_>, nodes: &[N<'_>], from: usize) -> bool {
             .take(from)
             .rev()
             .take_while(|&&node| kind(node) != NodeKind::HardBreak)
-            .any(|&node| is_line_comment(node.into()))
+            .any(|&node| is_line_comment(node))
 }
 
 /// A line can open a block inside its first inline node, as `*[e]: x*` does: the first text of that node takes the

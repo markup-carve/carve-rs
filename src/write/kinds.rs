@@ -241,6 +241,12 @@ fn collect<'t>(
 ) {
     let mut prev: Option<N<'t>> = None;
     for node in nodes {
+        // C2-A-175: small caps are written as their content, so no markup stands at their edges.
+        if kind(node) == NodeKind::SmallCaps {
+            collect(children(node), runs, edge, joined, bare_breaks);
+            prev = Some(node);
+            continue;
+        }
         let after_dash = prev.is_some_and(grammar::is_dash);
         prev = Some(node);
         if kind(node) == NodeKind::Text {
