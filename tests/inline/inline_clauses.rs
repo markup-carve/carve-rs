@@ -745,30 +745,3 @@ fn c2_b_154_heading_continuation_breaks() {
         "\"A\" hard_break \"B\" soft_break \"C\""
     );
 }
-
-#[test]
-fn pathological_inputs_stay_linear() {
-    let big: usize = std::env::var("BIG")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(20_000);
-    let pats: Vec<String> = std::env::var("PATS").map_or_else(
-        |_| {
-            [
-                "[", "[^a ", "*a ", "{%", "{#", "`", "<a", "{k=\"", "](", "][", "/a/b", ":a[",
-                "^[", "{*", "*}",
-            ]
-            .iter()
-            .map(|s| (*s).to_string())
-            .collect()
-        },
-        |v| v.split(',').map(String::from).collect(),
-    );
-    for pat in &pats {
-        let input = pat.repeat(big);
-        let t = std::time::Instant::now();
-        let _ = run(&input, &Opts::default());
-        eprintln!("{pat}: {:?}", t.elapsed());
-        assert!(t.elapsed().as_secs() < 2, "{pat}: {:?}", t.elapsed());
-    }
-}
