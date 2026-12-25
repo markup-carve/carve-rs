@@ -135,6 +135,47 @@ fn c2_n_077_a_profile_without_include_writes_the_directive() {
 }
 
 #[test]
+fn c2_n_079_the_loss_names_the_path_and_the_place_of_each_include() {
+    let mut opts = with(&[("a.crv", "A\n"), ("b.crv", "{{ a.crv }}\n")]);
+    opts.roundtrip = true;
+    let out = carve::render_with_diagnostics("x\n\n{{ a.crv }}\n\n> {{ b.crv }}\n", &opts);
+    let found: Vec<_> = out
+        .diagnostics
+        .iter()
+        .map(|d| (d.pos.map(|p| (p.start_line, p.start_column)), &*d.message))
+        .collect();
+    let message = |path: &str| {
+        format!(
+            "Include \"{path}\" was expanded, so the roundtrip HTML holds the included content and not the directive."
+        )
+    };
+    assert_eq!(
+        found,
+        [
+            (Some((3, 1)), &*message("a.crv")),
+            (Some((5, 3)), &*message("b.crv")),
+        ]
+    );
+}
+
+#[test]
+fn c2_n_079_only_the_definitions_of_the_document_get_a_template() {
+    let mut opts = with(&[("a.crv", "*[AB]: inner\n\nAB\n")]);
+    opts.roundtrip = true;
+    assert_eq!(
+        carve::render("{{ a.crv }}\n", &opts),
+        "<p><abbr title=\"inner\">AB</abbr></p>"
+    );
+    // The run of the document ends where the included file starts.
+    assert_eq!(
+        carve::render("*[CD]: own\n\n{{ a.crv }}\n\n*[EF]: last\n", &opts),
+        "<template data-carve-abbreviations>*[CD]: own</template>\n\
+         <p><abbr title=\"inner\">AB</abbr></p>\n\
+         <template data-carve-abbreviations>*[EF]: last</template>"
+    );
+}
+
+#[test]
 fn c2_n_078_c2_n_079_losses_of_expanded_and_unexpanded_includes() {
     let mut opts = with(&[("a.crv", "{{ b.crv }}\n")]);
     opts.roundtrip = true;
