@@ -321,8 +321,10 @@ impl CarveWriter {
             return written;
         };
         let arena = crate::Arena::new();
+        let original = tree.document().in_arena(&arena);
         let document = plain.document().in_arena(&arena);
         written.diagnostics = merge(
+            crate::view::V::Doc(&original),
             crate::view::V::Doc(&document),
             &spans,
             &written.output,

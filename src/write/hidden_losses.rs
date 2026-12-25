@@ -6,7 +6,7 @@ use super::cell_rows::{CellRows, ends_in_backslash};
 use super::claim_lines::class_breaks;
 use super::flatten::holds_break;
 use super::hard_break_div::uses_hard_break_opener;
-use super::independent_losses::block_key;
+use super::independent_losses::node_key;
 use super::inline::is_line_comment;
 use super::node::{children, has, id, s, text};
 use super::state::{Writer, lose, lose_at};
@@ -83,7 +83,7 @@ fn lose_unread<'t, 'r>(
         *missing.entry(read_value(text(*node))).or_default() += 1;
         tables
             .entry(id(*table))
-            .or_insert_with(|| block_key(*table));
+            .or_insert_with(|| node_key(*table, true));
     }
     let mut missing_tables: HashMap<&str, usize> = HashMap::new();
     for key in tables.values() {
@@ -97,7 +97,7 @@ fn lose_unread<'t, 'r>(
             *count = count.saturating_sub(1);
         }
         if kind(node) == NodeKind::Table
-            && let Some(count) = missing_tables.get_mut(block_key(node).as_str())
+            && let Some(count) = missing_tables.get_mut(node_key(node, false).as_str())
         {
             *count = count.saturating_sub(1);
         }

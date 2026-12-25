@@ -101,6 +101,33 @@ fn a_block_that_a_code_span_takes_in_keeps_its_report() {
     }
 }
 
+#[test]
+fn a_block_is_not_taken_for_one_with_another_target() {
+    let holder = paragraph("code", "a\n\n[l](a)\n\n```\n\nb");
+    let link =
+        json!({ "type": "link", "href": "b", "children": [{ "type": "text", "value": "l" }] });
+    let taken = json!({ "type": "paragraph", "children": [link] });
+    let found = losses(json!([quote(json!([
+        code(),
+        quote(json!([holder, taken]))
+    ]))]));
+    let block = "structure-unspellable /children/0/children/1/children/1/children/0".to_string();
+    assert!(found.contains(&block), "{found:?}");
+}
+
+#[test]
+fn a_node_that_only_the_write_without_the_span_loses_is_not_reported() {
+    let strong = json!({ "type": "strong", "children": [{ "type": "text", "value": "hi" }] });
+    let children = json!([{ "type": "comment", "form": "line", "value": "c" }, { "type": "code", "value": "a\n\nb" }, strong]);
+    assert_eq!(
+        losses(json!([{ "type": "paragraph", "children": children }])),
+        [
+            "structure-unspellable /children/0/children/0",
+            "structure-unspellable /children/0/children/1"
+        ]
+    );
+}
+
 /// A blank line ends the paragraph, so the mark does not read back either.
 #[test]
 fn a_mark_around_a_code_span_is_reported_itself() {

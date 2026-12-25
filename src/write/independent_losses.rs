@@ -3,12 +3,13 @@
 //! do not follow from them.
 
 use super::inline::is_inline_node;
-use super::node::{children, kind, pointer, span, text, ty};
+use super::node::{children, kind, pointer, result_fields, skipped_in, span, ty};
 use super::{Entry, for_each_owned_node_mut, in_document_order, loss_entry, parse_plain};
 use crate::api::ByteRange;
 use crate::ast::NodeKind;
 use crate::ast::owned::{Document, Node};
 use crate::view::V;
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const STRUCTURE: &str = "structure-unspellable";
@@ -58,17 +59,15 @@ fn holds_blank_line(value: &str) -> bool {
 }
 
 /// The losses `written` of the write that gave `source`, with those in `alone`, the losses of `doc`, that they do not
-/// cover. `doc` is the written tree after [`replace_spans`] gave `spans`.
+/// cover. `doc` is the written tree `original` after [`replace_spans`] gave `spans`.
 pub(crate) fn merge(
+    original: V<'_>,
     doc: V<'_>,
     spans: &BTreeSet<String>,
     source: &str,
     written: Vec<Entry>,
     alone: Vec<Entry>,
 ) -> Vec<Entry> {
-    let Some(readback) = parse_plain(source) else {
-        return written;
-    };
     let above = paths_above(spans.iter().map(String::as_str));
     let lost_alone = structural(&alone);
     let mut follows = HashSet::new();
@@ -81,7 +80,8 @@ pub(crate) fn merge(
         }
     }
     blocks.retain(|path, _| !above.contains(path));
-    let gone = gone_blocks(doc, V::Json(&readback), &blocks);
+    let mut readback = Readback { source, tree: None };
+    let gone = missing_nodes(doc, &mut readback, &blocks, true);
     let mut kept = written;
     kept.retain(|entry| {
         let path = path_of(entry);
@@ -98,7 +98,7 @@ pub(crate) fn merge(
         .iter()
         .filter_map(|path| Some(lost_node(pointer(doc, path)?, path)));
     add_uncovered(&mut kept, replaced.collect(), true);
-    add_uncovered(&mut kept, alone, true);
+    add_uncovered(&mut kept, unheld(original, &mut readback, alone), true);
     in_document_order(doc, kept)
 }
 
@@ -176,50 +176,121 @@ fn compared_blocks<'t>(node: V<'t>, path: String, blocks: &mut BTreeMap<String, 
     }
 }
 
-/// The paths of those `blocks` that `readback` gives less often than `doc` holds them.
-fn gone_blocks(doc: V<'_>, readback: V<'_>, blocks: &BTreeMap<String, V<'_>>) -> HashSet<String> {
-    let mut missing: HashMap<String, isize> =
-        blocks.values().map(|node| (block_key(*node), 0)).collect();
+/// The written source, read only where there is a node to look for.
+struct Readback<'s> {
+    source: &'s str,
+    tree: Option<Value>,
+}
+
+impl Readback<'_> {
+    fn tree(&mut self) -> Option<V<'_>> {
+        if self.tree.is_none() {
+            self.tree = parse_plain(self.source);
+        }
+        self.tree.as_ref().map(V::Json)
+    }
+}
+
+/// The entries of `alone` whose node the source does not hold. Other content in the place of a span can change what
+/// its neighbors need.
+fn unheld(doc: V<'_>, readback: &mut Readback<'_>, alone: Vec<Entry>) -> Vec<Entry> {
+    let node_of = |entry: &Entry| {
+        let path = path_of(entry);
+        let node = std::iter::once(path)
+            .chain(ancestors(path))
+            .filter(|at| !at.is_empty())
+            .find_map(|at| pointer(doc, at).filter(|node| kind(*node) != NodeKind::Unknown));
+        node.filter(|node| is_compared(*node) || is_inline_node(kind(*node)))
+            .map(|node| (path.to_string(), node))
+    };
+    let nodes: BTreeMap<_, _> = alone.iter().filter_map(node_of).collect();
+    let missing = missing_nodes(doc, readback, &nodes, false);
+    let mut unheld = alone;
+    unheld.retain(|entry| !nodes.contains_key(path_of(entry)) || missing.contains(path_of(entry)));
+    unheld
+}
+
+/// The paths of those `nodes` that the source gives less often than `doc` holds them. With `as_read`, a value of `doc`
+/// counts as what it reads back as.
+fn missing_nodes(
+    doc: V<'_>,
+    readback: &mut Readback<'_>,
+    nodes: &BTreeMap<String, V<'_>>,
+    as_read: bool,
+) -> HashSet<String> {
+    let mut missing: HashMap<String, isize> = nodes
+        .values()
+        .map(|node| (node_key(*node, as_read), 0))
+        .collect();
     if missing.is_empty() {
         return HashSet::new();
     }
-    count_blocks(doc, 1, &mut missing);
-    count_blocks(readback, -1, &mut missing);
-    let is_gone = |node: V<'_>| {
-        missing
-            .get(&block_key(node))
-            .is_some_and(|count| *count > 0)
-    };
-    let gone = blocks.iter().filter(|(_, node)| is_gone(**node));
+    let kinds: HashSet<&str> = nodes.values().map(|node| ty(*node)).collect();
+    count_nodes(doc, 1, as_read, &kinds, &mut missing);
+    if let Some(tree) = readback.tree() {
+        count_nodes(tree, -1, false, &kinds, &mut missing);
+    }
+    let gone = nodes.iter().filter(|(_, node)| {
+        let count = missing.get(&node_key(**node, as_read));
+        count.is_some_and(|count| *count > 0)
+    });
     gone.map(|(path, _)| path.clone()).collect()
 }
 
-fn count_blocks(root: V<'_>, by: isize, missing: &mut HashMap<String, isize>) {
-    let mut nodes = Vec::new();
-    super::node::descendants(root, &mut nodes);
-    for node in nodes.into_iter().filter(|node| is_compared(*node)) {
-        if let Some(count) = missing.get_mut(&block_key(node)) {
+/// Adds `by` to the count of each key in `missing` for every node of one of `kinds` in `root` with it.
+fn count_nodes(
+    root: V<'_>,
+    by: isize,
+    as_read: bool,
+    kinds: &HashSet<&str>,
+    missing: &mut HashMap<String, isize>,
+) {
+    let mut found = Vec::new();
+    super::node::descendants(root, &mut found);
+    for node in found.into_iter().filter(|node| kinds.contains(ty(*node))) {
+        if let Some(count) = missing.get_mut(&node_key(node, as_read)) {
             *count += by;
         }
     }
 }
 
-/// What a block reads back as: its kind and the values below it.
-pub(super) fn block_key(node: V<'_>) -> String {
+/// The fields of `node` that tree equality compares, for a count of equal nodes.
+pub(super) fn node_key(node: V<'_>, as_read: bool) -> String {
     let mut key = String::new();
-    push_key(node, &mut key);
+    push_key(node, as_read, &mut key);
     key
 }
 
-fn push_key(node: V<'_>, key: &mut String) {
-    let value = super::hidden_losses::read_value(text(node));
-    key.push_str(ty(node));
-    key.push_str(&value.len().to_string());
-    key.push(':');
-    key.push_str(&value);
-    for child in children(node) {
-        key.push('(');
-        push_key(child, key);
-        key.push(')');
+fn push_key(value: V<'_>, as_read: bool, key: &mut String) {
+    if let Some(text) = value.as_str() {
+        let text = if as_read {
+            super::hidden_losses::read_value(text)
+        } else {
+            text.into()
+        };
+        key.push_str(&text.len().to_string());
+        key.push(':');
+        key.push_str(&text);
+    } else if let Some(items) = value.as_array() {
+        key.push('[');
+        for item in items {
+            push_key(item, as_read, key);
+            key.push(',');
+        }
+        key.push(']');
+    } else if value.is_object() {
+        let fields = value.get("type").and_then(|_| result_fields(value));
+        key.push('{');
+        value.each(&mut |name, field| {
+            if !field.is_null() && !skipped_in(value, fields, name, false) {
+                key.push_str(name);
+                key.push('=');
+                push_key(field, as_read, key);
+                key.push(';');
+            }
+        });
+        key.push('}');
+    } else {
+        key.push_str(&value.to_string());
     }
 }
