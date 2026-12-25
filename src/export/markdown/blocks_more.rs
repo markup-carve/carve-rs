@@ -556,7 +556,7 @@ pub(super) fn frontmatter(document: &Value) -> String {
     )
 }
 
-pub(super) const SLUG_CONTAINERS: [&str; 8] = [
+pub(super) const SLUG_CONTAINERS: [&str; 11] = [
     "section",
     "include",
     "block_quote",
@@ -565,6 +565,9 @@ pub(super) const SLUG_CONTAINERS: [&str; 8] = [
     "directive",
     "list",
     "list_item",
+    "figure_group",
+    "definition_list",
+    "definition_description",
 ];
 
 /// GFM's slug of the text of a heading: lower case, punctuation dropped, spaces as hyphens.
@@ -586,6 +589,15 @@ pub(super) fn holds_slug_heading(nodes: &[Value]) -> bool {
     })
 }
 
+/// Where the export writes a heading. The cells of a list table are one line
+/// each: their headings keep their ids and get no anchor.
+#[derive(Clone, Copy)]
+enum Place {
+    Body,
+    Note,
+    Cell,
+}
+
 /// The headings whose containing block contributes to the rendered document.
 struct SlugHeadings<'v, 'k> {
     used: &'k HashSet<&'v str>,
@@ -597,22 +609,23 @@ struct SlugHeadings<'v, 'k> {
 }
 
 impl<'v> SlugHeadings<'v, '_> {
-    fn visit(&mut self, nodes: &'v [Value], noted: bool) {
+    fn visit(&mut self, nodes: &'v [Value], place: Place) {
         for child in nodes {
             if ty(child) == "heading" {
                 self.source.push(child);
-                if noted {
-                    self.noted.push(child);
-                } else {
-                    self.body.push(child);
+                match place {
+                    Place::Body => self.body.push(child),
+                    Place::Note => self.noted.push(child),
+                    Place::Cell => {}
                 }
             } else if ty(child) == "footnote" {
                 let key = sv(child, "key").unwrap_or("");
                 if self.used.contains(key) && self.defined.insert(key) {
-                    self.visit(children(child), true);
+                    self.visit(children(child), Place::Note);
                 }
             } else if SLUG_CONTAINERS.contains(&ty(child)) {
-                self.visit(children(child), noted);
+                let is_table = ty(child) == "div" && is_list_table_div(child);
+                self.visit(children(child), if is_table { Place::Cell } else { place });
             }
         }
     }
@@ -633,28 +646,30 @@ pub(super) fn heading_slugs(
         noted: Vec::new(),
         defined: HashSet::new(),
     };
-    found.visit(children(document), false);
+    found.visit(children(document), Place::Body);
     let mut counts: HashMap<String, usize> = HashMap::new();
     let mut anchors = HashMap::new();
     for &heading in found.body.iter().chain(&found.noted) {
-        let base = gfm_slug(x, heading);
-        let seen = counts.entry(base.clone()).or_default();
-        let anchor = if *seen == 0 {
-            base
-        } else {
-            format!("{base}-{seen}")
-        };
+        let mut anchor = gfm_slug(x, heading);
+        let seen = counts.entry(anchor.clone()).or_default();
+        if *seen > 0 {
+            let _ = write!(anchor, "-{seen}");
+        }
         *seen += 1;
         anchors.insert(NodeId::of(heading), anchor);
     }
     let mut slugs = HashMap::new();
+    let mut claimed = HashSet::new();
     for heading in found.source {
         let id = heading
             .get("attrs")
             .and_then(|a| sv(a, "id"))
             .or_else(|| sv(heading, "generatedId"));
-        if let (Some(id), Some(anchor)) = (id, anchors.remove(&NodeId::of(heading))) {
-            slugs.entry(id.to_string()).or_insert(anchor);
+        if let Some(id) = id
+            && claimed.insert(id)
+            && let Some(anchor) = anchors.remove(&NodeId::of(heading))
+        {
+            slugs.insert(id.to_string(), anchor);
         }
     }
     slugs

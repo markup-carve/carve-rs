@@ -10,6 +10,7 @@ mod export_markdown_8039;
 mod export_markdown_8057;
 mod export_markdown_8190;
 mod export_markdown_carriers_7244;
+mod export_markdown_counted_headings_8792;
 mod export_markdown_dropped_first_line_8789;
 mod export_markdown_edge_space_flanking_7182;
 mod export_markdown_empty_caption_8791;
