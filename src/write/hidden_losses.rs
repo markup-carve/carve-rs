@@ -77,41 +77,69 @@ fn lose_unread<'t, 'r>(
     if quoted.is_empty() {
         return;
     }
+    let read = readback();
     let mut missing: HashMap<Cow<'_, str>, usize> = HashMap::new();
-    let mut tables: AddrMap<usize, String> = AddrMap::default();
-    for Quoted { node, table } in quoted {
+    for Quoted { node, .. } in quoted {
         *missing.entry(read_value(text(*node))).or_default() += 1;
-        tables
-            .entry(id(*table))
-            .or_insert_with(|| node_key(*table, true));
     }
-    let mut missing_tables: HashMap<&str, usize> = HashMap::new();
-    for key in tables.values() {
-        *missing_tables.entry(key).or_default() += 1;
-    }
-    let mut pending: Vec<V<'_>> = readback().into_iter().collect();
-    while let Some(node) = pending.pop() {
+    for_each_below(read, &mut |node| {
         if kind(node) == NodeKind::Text
             && let Some(count) = missing.get_mut(text(node))
         {
             *count = count.saturating_sub(1);
         }
+    });
+    let is_missing = |value: &str| missing.get(value).is_some_and(|count| *count > 0);
+    let (changed, unread): (Vec<_>, Vec<_>) = quoted
+        .iter()
+        .filter(|quoted| {
+            let value = text(quoted.node);
+            let read = read_value(value);
+            read != value || is_missing(&read)
+        })
+        .partition(|quoted| read_value(text(quoted.node)) != text(quoted.node));
+    let whole = whole_tables(&unread, read);
+    let lost = unread
+        .into_iter()
+        .filter(|quoted| !whole.contains(&id(quoted.table)));
+    for Quoted { node, .. } in changed.into_iter().chain(lost) {
+        lose_at(w, *node, Some("value"), text(*node).find('\n'));
+    }
+}
+
+/// The tables of `quoted` that `readback` gives as often as they stand there.
+fn whole_tables(quoted: &[&Quoted<'_>], readback: Option<V<'_>>) -> AddrSet<usize> {
+    let mut tables: AddrMap<usize, String> = AddrMap::default();
+    for Quoted { table, .. } in quoted {
+        tables
+            .entry(id(*table))
+            .or_insert_with(|| node_key(*table, true));
+    }
+    if tables.is_empty() {
+        return AddrSet::default();
+    }
+    let mut missing: HashMap<&str, usize> = HashMap::new();
+    for key in tables.values() {
+        *missing.entry(key).or_default() += 1;
+    }
+    for_each_below(readback, &mut |node| {
         if kind(node) == NodeKind::Table
-            && let Some(count) = missing_tables.get_mut(node_key(node, false).as_str())
+            && let Some(count) = missing.get_mut(node_key(node, false).as_str())
         {
             *count = count.saturating_sub(1);
         }
+    });
+    let whole = tables
+        .iter()
+        .filter(|(_, key)| missing.get(key.as_str()) == Some(&0));
+    whole.map(|(table, _)| *table).collect()
+}
+
+fn for_each_below<'r>(root: Option<V<'r>>, visit: &mut dyn FnMut(V<'r>)) {
+    let mut pending: Vec<V<'r>> = root.into_iter().collect();
+    while let Some(node) = pending.pop() {
+        visit(node);
         for_each_slot(node, false, &mut |nodes, _, _| pending.extend(nodes.iter()));
-    }
-    for Quoted { node, table } in quoted {
-        let value = text(*node);
-        let read = read_value(value);
-        let table_reads = tables
-            .get(&id(*table))
-            .is_some_and(|key| missing_tables.get(key.as_str()) == Some(&0));
-        if read != value || !table_reads && missing.get(&read).is_some_and(|count| *count > 0) {
-            lose_at(w, *node, Some("value"), value.find('\n'));
-        }
     }
 }
 
