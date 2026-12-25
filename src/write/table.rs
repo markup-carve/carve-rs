@@ -3,9 +3,9 @@
 
 use super::attrs::{BlockParts, brace_block, plain_block};
 use super::cell_rows::{
-    CellRows, broken_rows, lose_leading_blanks, lose_soft_breaks, note_held_breaks, terminal_break,
+    CellRows, broken_rows, lose_leading_blanks, lose_soft_breaks, note_held_breaks,
+    recorded_places, terminal_break,
 };
-use super::grammar::fragment_key;
 use super::inline::{
     BARE_BREAKS, CLASS_BREAKS, PIPED_CELL, TICKED_CELL, line_comment_text, refs, write_cell_inlines,
 };
@@ -377,60 +377,6 @@ fn segment(prefix: &str, content: &str) -> String {
     out
 }
 
-/// For each fragment of `cell` behind the first, in content order, its continuation row and
-/// covered column as the record gives them (C2-W-067). C2-L-006: a wrap past the continuation
-/// rows of its row or the columns of its cell, or not behind the one before it in the order the
-/// reader joins fragments (C2-B-184), contradicts the record.
-fn fragment_places(
-    w: &Writer<'_>,
-    row: V<'_>,
-    cell: V<'_>,
-    count: usize,
-) -> Option<Vec<(i64, i64)>> {
-    let wraps = w.fact(cell)?.wraps.as_ref()?;
-    let below = w.fact(row).and_then(|f| f.continuation_lines).unwrap_or(0);
-    if wraps.len() != count {
-        return None;
-    }
-    let columns = int(cell, "colspan").unwrap_or(1);
-    let mut places: Vec<(i64, i64)> = Vec::with_capacity(count);
-    for wrap in super::state::content_order(wraps).iter() {
-        let (line, col) = (wrap.line, wrap.col.unwrap_or(0));
-        let (last_line, last_col) = places.last().copied().unwrap_or((0, 0));
-        if wrap.row.unwrap_or(0) != 0
-            || line < 1
-            || line > below
-            || col < 0
-            || col >= columns
-            || fragment_key(0, col, line) <= fragment_key(0, last_col, last_line)
-        {
-            return None;
-        }
-        places.push((line, col));
-    }
-    Some(places)
-}
-
-/// The line of each of the `count` fragments of `cell` in its row, or `None` where no record fits.
-pub(super) fn fragment_lines(
-    w: &Writer<'_>,
-    row: V<'_>,
-    cell: V<'_>,
-    count: usize,
-) -> Option<Vec<usize>> {
-    let places = fragment_places(
-        w,
-        row,
-        cell,
-        count.checked_sub(1).filter(|below| *below > 0)?,
-    )?;
-    let below = places.into_iter().map(|(line, _)| usize::try_from(line));
-    std::iter::once(Ok(0))
-        .chain(below)
-        .collect::<Result<_, _>>()
-        .ok()
-}
-
 struct WrittenCell {
     prefix: String,
     first: String,
@@ -476,10 +422,8 @@ fn written_cell<'t>(
             places: Vec::new(),
         };
     }
-    let parts: Vec<String> = content.split('\n').map(str::to_string).collect();
-    let recorded = (parts.len() > 1)
-        .then(|| fragment_places(w, row, cell, parts.len() - 1))
-        .flatten();
+    let mut parts: Vec<String> = content.split('\n').map(str::to_string).collect();
+    let recorded = recorded_places(w, (row, cell), &mut parts, soft);
     let count = parts.len();
     if count > 1 {
         lose_leading_blanks(w, cell);

@@ -53,6 +53,7 @@ mod writer_cases;
 mod writer_cell_and_field_loss_8763;
 mod writer_cell_breaks_8668;
 mod writer_cell_comment_pipes_8671;
+mod writer_cell_comment_rows_8759;
 mod writer_cell_destination_7061;
 mod writer_cell_line_breaks_8724;
 mod writer_cell_wrap_text_brace_5185;
