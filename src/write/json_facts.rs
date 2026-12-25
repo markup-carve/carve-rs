@@ -38,6 +38,10 @@ pub(crate) struct JsonFacts {
     pub(super) estimate: usize,
     /// [`unhosted_fields::holds`]
     pub(crate) unhosted_fields: bool,
+    /// The tree holds a line block.
+    line_blocks: bool,
+    /// The tree holds a line comment.
+    comments: bool,
     /// The count of each [`COUNTED`] node type, for the GFM import assessments (carve#7059).
     nodes: [u32; COUNTED.len()],
 }
@@ -151,6 +155,8 @@ impl JsonFacts {
             block_slots: false,
             marker_nodes: false,
             unhosted_fields: false,
+            line_blocks: false,
+            comments: false,
             estimate: 0,
             nodes: [0; COUNTED.len()],
         }
@@ -173,10 +179,26 @@ impl JsonFacts {
         self.nodes.get(at).map(|&n| n as usize)
     }
 
+    /// Whether a line block may hold a line comment, as in `LineBlockComments`.
+    pub(crate) const fn line_comments(&self) -> bool {
+        self.line_blocks && self.comments
+    }
+
+    /// The facts of a tree from which those comments are gone.
+    pub(crate) const fn without_line_comments(mut self) -> Self {
+        self.comments = false;
+        self
+    }
+
     pub(crate) fn has_code(&self) -> bool {
         counted_at(NodeKind::Code)
             .and_then(|at| self.nodes.get(at))
             .is_some_and(|&n| n != 0)
+    }
+
+    fn read_text(&mut self, text: &str) {
+        self.spaced_text = self.spaced_text || super::trim::spaced(text);
+        self.mark_text = self.mark_text || pairs::marked_text(text);
     }
 
     /// The checks on one object, its type returned. Only the keys its type needs are looked up: each key
@@ -211,28 +233,31 @@ impl JsonFacts {
         self.unhosted_fields = self.unhosted_fields || unhosted_fields::holds(node, nk);
         match nk {
             NodeKind::Text => {
-                if let Some(text) = field("value").and_then(V::as_str) {
-                    self.spaced_text = self.spaced_text || super::trim::spaced(text);
-                    self.mark_text = self.mark_text || pairs::marked_text(text);
-                }
+                self.read_text(field("value").and_then(V::as_str).unwrap_or(""));
             }
+            NodeKind::LineBlock => self.line_blocks = true,
+            NodeKind::Comment => self.comments = true,
             NodeKind::TableCell => {
                 let counted = |v: Option<V<'_>>| v.and_then(V::as_i64).unwrap_or(1) > 1;
                 self.counts |= counted(field("colspan")) || counted(field("rowspan"));
                 self.span_marks |= field("span").is_some();
             }
             NodeKind::Link => {
-                self.caret_link |= field("children")
-                    .and_then(V::as_array)
-                    .and_then(Arr::first)
-                    .and_then(|t| t.get("value"))
-                    .and_then(V::as_str)
-                    .is_some_and(|t| t.starts_with(ch::CARET));
+                self.caret_link |= opens_with_caret(field("children"));
             }
             _ => {}
         }
         kind
     }
+}
+
+fn opens_with_caret(children: Option<V<'_>>) -> bool {
+    children
+        .and_then(V::as_array)
+        .and_then(Arr::first)
+        .and_then(|t| t.get("value"))
+        .and_then(V::as_str)
+        .is_some_and(|t| t.starts_with(ch::CARET))
 }
 
 /// C2-W-050: a key value cannot carry a line feed in its one-line brace block.

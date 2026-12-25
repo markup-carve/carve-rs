@@ -42,7 +42,7 @@ pub(in crate::write) fn holds_nothing(node: V<'_>) -> bool {
     super::grammar::delimiter(kind(node)).is_some() && children(node).iter().all(writes_nothing)
 }
 
-fn writes_nothing(node: V<'_>) -> bool {
+pub(in crate::write) fn writes_nothing(node: V<'_>) -> bool {
     match kind(node) {
         NodeKind::Text => text(node).is_empty(),
         NodeKind::SmallCaps => children(node).iter().all(writes_nothing),

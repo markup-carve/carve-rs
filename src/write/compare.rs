@@ -196,7 +196,7 @@ pub(super) fn compare_group<'t>(
     round.source = Some(source);
     let mut c = Check {
         procedure: check::RepairProcedure::StageB,
-        source: Some(source.to_string()),
+        source: Some(source.into()),
         identity_v1: w.identity_v1.then_some(()),
         round: if round.repeated {
             check::RoundKind::Repeated

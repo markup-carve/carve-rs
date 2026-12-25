@@ -5,6 +5,7 @@
 
 use super::{Entry, Error, RenderOptions, Tree};
 use crate::options::HeadingIds;
+use crate::write::line_block_comments::{LineBlockComments, without_line_comments};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -413,11 +414,53 @@ impl CarveWriter {
             let document = spelled.document().in_arena(&arena);
             let view = crate::view::V::Doc(&document);
             let facts = crate::write::JsonFacts::of_view(view);
-            let mut result = Self::write_spelled(&spelled, (view, &pool), &settings, facts);
+            let mut result = Self::write_lines(&spelled, (view, &pool), &settings, facts);
             result.diagnostics = unhosted.with_losses(original, result.diagnostics);
             return Ok(result);
         }
-        Ok(Self::write_spelled(tree, (view, &pool), &settings, facts))
+        Ok(Self::write_lines(tree, (view, &pool), &settings, facts))
+    }
+
+    /// [`CarveWriter::write_spelled`] of `tree` without the line comments that its line blocks cannot hold.
+    fn write_lines<'t>(
+        tree: &Tree,
+        (view, pool): (crate::view::V<'t>, &'t crate::write::Pool),
+        settings: &crate::write::Settings,
+        facts: crate::write::JsonFacts,
+    ) -> WriterResult {
+        if !facts.line_comments() {
+            return Self::write_spelled(tree, (view, pool), settings, facts);
+        }
+        let write = |comments: Option<&LineBlockComments>| {
+            let result = match comments {
+                Some(comments) => Self::write_stripped(tree, comments, settings),
+                None => Self::write_spelled(tree, (view, pool), settings, facts),
+            };
+            (result.output, result.diagnostics)
+        };
+        let (output, diagnostics) = without_line_comments(view, write);
+        WriterResult {
+            suppressed_diagnostics: 0,
+            output,
+            diagnostics,
+        }
+    }
+
+    fn write_stripped(
+        tree: &Tree,
+        comments: &LineBlockComments,
+        settings: &crate::write::Settings,
+    ) -> WriterResult {
+        let mut stripped = tree.clone_for_write_repair();
+        stripped
+            .document
+            .with_mut(|document| crate::write::strip_line_comments(document, comments));
+        let (arena, pool) = (crate::Arena::new(), crate::write::Pool::new());
+        let document = stripped.document().in_arena(&arena);
+        let view = crate::view::V::Doc(&document);
+        let facts = crate::write::JsonFacts::of_view(view);
+        let settings = comments.moved_settings(settings);
+        Self::write_spelled(&stripped, (view, &pool), &settings, facts)
     }
 
     /// The write of `tree`, whose view is `view` and which holds no field that has no spelling.

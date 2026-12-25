@@ -6,6 +6,7 @@ use super::Value;
 use super::WRITTEN_BLOCKS;
 use super::boundaries::Boundaries;
 use super::joined_losses::{WrittenLines, append_new_losses, joined_value_losses};
+use super::line_block_comments::without_line_comments;
 use super::node::children;
 use super::snippet_lines::SnippetLines;
 use super::state::Writer;
@@ -38,10 +39,22 @@ pub(crate) fn write_value_with(
     facts: JsonFacts,
 ) -> (String, Vec<Entry>) {
     let pool = Pool::new();
+    let editable = || doc.clone();
+    if !facts.unhosted_fields && facts.line_comments() {
+        return without_line_comments(V::Json(doc), |comments| {
+            let Some(comments) = comments else {
+                return write_value_with(doc, settings, facts.without_line_comments());
+            };
+            let mut copy = editable();
+            comments.strip_json(&mut copy);
+            let facts = JsonFacts::of(&copy).without_line_comments();
+            write_value_with(&copy, &comments.moved_settings(settings), facts)
+        });
+    }
     if !facts.unhosted_fields && !facts.attribute_lines && !facts.adjacent_plain_text {
         return write_trimmed(V::Json(doc), &pool, settings, None, Some(&facts));
     }
-    let mut normalized = doc.clone();
+    let mut normalized = editable();
     if facts.unhosted_fields {
         let unhosted = Unhosted::of(V::Json(doc), &settings.extensions);
         unhosted.for_each_removal(|path, fields| {
@@ -120,6 +133,7 @@ pub(crate) fn write_imported(
     if facts.attribute_lines
         || facts.adjacent_plain_text
         || facts.unhosted_fields
+        || facts.line_comments()
         || (facts.spaced_text && trim::has_trim_target(doc))
     {
         return write_value_with(&doc.to_json(), settings, facts);
@@ -149,7 +163,11 @@ pub(crate) struct Spelled {
 /// The spelling of the tree `doc`.
 pub(crate) fn spell_value(doc: &Value, settings: &Settings) -> Spelled {
     let facts = JsonFacts::of(doc);
-    if facts.unhosted_fields || facts.attribute_lines || facts.adjacent_plain_text {
+    if facts.unhosted_fields
+        || facts.line_comments()
+        || facts.attribute_lines
+        || facts.adjacent_plain_text
+    {
         let (text, entries) = write_value_with(doc, settings, facts);
         return Spelled {
             text,
