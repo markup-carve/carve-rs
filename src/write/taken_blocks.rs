@@ -50,25 +50,24 @@ pub(super) fn read_blocks<'t>(
     let tells =
         |lines: &HashMap<String, usize>| lines.get("").is_some_and(|all| signed(*all) == added);
     let lines = Some(added_lines(spans, is_apart))
-        .filter(&tells)
-        .or_else(|| Some(added_lines(spans, is_joined)).filter(&tells))
+        .filter(tells)
+        .or_else(|| Some(added_lines(spans, is_joined)).filter(tells))
         .or_else(|| {
             let mut spans = spans.clone();
             spans.extend(broken.clone());
-            Some(added_lines(&spans, |path| is_on_one_line(doc, path))).filter(&tells)
+            Some(added_lines(&spans, |path| is_on_one_line(doc, path))).filter(tells)
         });
     let Some(lines) = lines else {
         return BlockReadback::default();
     };
-    let mut blocks = HashMap::new();
-    collect(written.tree, &mut blocks);
     let mut walk = Walk {
-        blocks,
+        blocks: HashMap::new(),
         lines,
         lost,
         added: start,
         found: BlockReadback::default(),
     };
+    walk.collect(written.tree);
     walk.visit(doc, Some(control.tree), "");
     walk.found
 }
@@ -220,24 +219,27 @@ fn first_places<T: PartialEq>(
     })
 }
 
-/// The blocks of a read-back by type and first line. No two blocks of one type that hold no block start on one line.
-fn collect<'r>(node: V<'r>, blocks: &mut HashMap<(&'r str, i64), V<'r>>) {
-    let children = child_blocks(node);
-    if let (true, Some(line)) = (children.is_empty(), pos_field(node, "startLine")) {
-        blocks.insert((ty(node), line), node);
-    }
-    for child in children {
-        collect(child, blocks);
-    }
-}
-
 struct Walk<'a, 'r, 't> {
+    /// The blocks of the read-back by type and first line. No two blocks of one type that hold no block start on one
+    /// line.
     blocks: HashMap<(&'r str, i64), V<'r>>,
     lines: HashMap<String, usize>,
     lost: &'a HashSet<String>,
     /// The lines that the spans before the current block add.
     added: i64,
     found: BlockReadback<'t>,
+}
+
+impl<'r> Walk<'_, 'r, '_> {
+    fn collect(&mut self, node: V<'r>) {
+        let children = child_blocks(node);
+        if let (true, Some(line)) = (children.is_empty(), pos_field(node, "startLine")) {
+            self.blocks.insert((ty(node), line), node);
+        }
+        for child in children {
+            self.collect(child);
+        }
+    }
 }
 
 impl<'t> Walk<'_, '_, 't> {
