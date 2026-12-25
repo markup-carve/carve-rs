@@ -3,7 +3,7 @@
 use super::place::Place;
 use super::{
     Arr, BARE_BREAKS, CLASS_BREAKS, IN_CELL, N, NodeKind, PIPED_CELL, TICKED_CELL, V, Writer,
-    cell_value, ch, kind, lose, s, text, trim_end, write_inlines,
+    cell_value, ch, id, kind, lose, s, text, trim_end, write_inlines,
 };
 use crate::write::grammar::LINE_COMMENT;
 
@@ -99,22 +99,35 @@ pub(in crate::write) fn write_cell_inlines<'t>(
     out
 }
 
-/// The spelling of the hard break `nodes[at]` where its place decides it.
+/// The spelling of the break `nodes[at]` where its place decides it.
 pub(super) fn placed_break(
+    w: &mut Writer<'_>,
     nodes: &[N<'_>],
     at: usize,
     flags: u32,
     (line_start, last): (bool, Option<char>),
 ) -> Option<&'static str> {
-    nodes.get(at).filter(|&&n| kind(n) == NodeKind::HardBreak)?;
+    let &node = nodes.get(at)?;
+    let in_cell = flags & IN_CELL != 0;
+    if kind(node) != NodeKind::HardBreak {
+        // The comment may end in a backslash, which is no hard break of the row.
+        let behind_comment = in_cell
+            && kind(node) == NodeKind::SoftBreak
+            && at
+                .checked_sub(1)
+                .and_then(|before| nodes.get(before))
+                .is_some_and(|&before| is_line_comment(before));
+        return behind_comment.then_some(" ");
+    }
+    if in_cell && w.sources.held_breaks.contains(&id(node)) {
+        lose(w, node, None);
+        return Some("\\ ");
+    }
     // C2-I-102: in a hard-break block a line ending alone at the start of a line is a blank line.
     if line_start || (flags & BARE_BREAKS != 0 && matches!(last, Some(' ' | '\t'))) {
         return Some("\\\n");
     }
-    // A cell has one line, so nothing behind its last break ends the comment.
-    let bare =
-        is_behind_comment(nodes, at, flags) && (flags & IN_CELL == 0 || at + 1 < nodes.len());
-    bare.then_some("\n")
+    is_behind_comment(nodes, at, flags).then_some("\n")
 }
 
 /// Whether the hard break `nodes[at]` is a bare line end in the class form, as the line comment before it would take a

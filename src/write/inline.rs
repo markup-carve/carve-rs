@@ -1929,7 +1929,7 @@ fn inline_part_into<'t>(
     let Some(&node) = nodes.get(at) else {
         return;
     };
-    if let Some(form) = placed_break(nodes, at, flags, (line_start, last)) {
+    if let Some(form) = placed_break(w, nodes, at, flags, (line_start, last)) {
         lose_atom_attributes(w, node);
         out.push_str(form);
     } else {

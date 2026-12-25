@@ -393,7 +393,7 @@ fn joined_marks(
         return Vec::new();
     };
     let kids: Vec<_> = children(para).iter().collect();
-    let (content, starts) = super::facts::wrap_content(source, pieces);
+    let (content, starts) = super::facts::wrap_content(source, pieces, &kids);
     let ranges = super::facts::child_ranges(&content, &starts, pieces, &kids);
     let mut out = Vec::new();
     for (node, range) in kids.into_iter().zip(ranges) {

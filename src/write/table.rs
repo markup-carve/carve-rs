@@ -2,9 +2,12 @@
 //! a pipe table, with the continuation rows the sidecar records, or a delimited table.
 
 use super::attrs::{BlockParts, brace_block, plain_block};
+use super::cell_rows::{
+    CellRows, broken_rows, lose_leading_blanks, lose_soft_breaks, note_held_breaks, terminal_break,
+};
 use super::grammar::fragment_key;
 use super::inline::{
-    PIPED_CELL, TICKED_CELL, line_comment_text, refs, write_cell_inlines, written_breaks,
+    BARE_BREAKS, CLASS_BREAKS, PIPED_CELL, TICKED_CELL, line_comment_text, refs, write_cell_inlines,
 };
 use super::node::{N, children, has, id, int, kind, list, s, text, width};
 use super::state::{Writer, emit, lose, lose_key};
@@ -296,7 +299,8 @@ fn cell_content<'t>(w: &mut Writer<'t>, cell: N<'t>, flags: u32) -> String {
     // C2-W-088: the authored-block fallback writes the cell's content as authored.
     match w.authored_leaves.contents.get(&id(block)) {
         Some(authored) => authored.clone(),
-        None => write_cell_inlines(w, &nodes, flags),
+        // C2-B-184: a hard-break block turns no row of a table into a break, so its cells write the backslash.
+        None => write_cell_inlines(w, &nodes, flags & !(BARE_BREAKS | CLASS_BREAKS)),
     }
 }
 
@@ -306,32 +310,6 @@ fn literal_fragment(mut text: String) -> String {
         text.insert(0, '\\');
     }
     text
-}
-
-/// C2-I-102: a hard break that ends the cell is its backslash before the closing pad; its line ending is no line of
-/// the cell, which would put a continuation row where the record has none (C2-W-067). A cell holding only a hard
-/// break has no first line to break from, so it is written joined.
-fn terminal_break(cell: N<'_>, content: String) -> String {
-    if !content.ends_with("\\\n") {
-        return content;
-    }
-    let Some(block) = children(cell).first() else {
-        return content;
-    };
-    let nodes = children(block);
-    if nodes
-        .last()
-        .is_none_or(|last| kind(last) != NodeKind::HardBreak)
-    {
-        return content;
-    }
-    if nodes.len() == 1 {
-        return "\\ ".into();
-    }
-    let mut content = content;
-    content.pop();
-    content.push(' ');
-    content
 }
 
 fn cell_marks(w: &mut Writer<'_>, cell: V<'_>) -> String {
@@ -458,8 +436,10 @@ fn written_cell<'t>(
             places: Vec::new(),
         };
     }
+    note_held_breaks(w, cell);
     let content = terminal_break(cell, cell_content(w, cell, flags));
-    if !content.contains('\n') {
+    let soft = lose_soft_breaks(w, cell, &content);
+    if !soft && !content.contains('\n') {
         return WrittenCell {
             prefix: cell_prefix(w, cell, bare),
             first: literal_fragment(content),
@@ -467,36 +447,54 @@ fn written_cell<'t>(
             places: Vec::new(),
         };
     }
-    let mut parts: Vec<String> = content.split('\n').map(str::to_string).collect();
-    if let Some(places) = fragment_places(w, row, cell, parts.len() - 1) {
-        return WrittenCell {
-            prefix: cell_prefix(w, cell, bare),
-            first: literal_fragment(parts.remove(0)),
-            extra: parts,
-            places,
-        };
+    let parts: Vec<String> = content.split('\n').map(str::to_string).collect();
+    let recorded = (parts.len() > 1)
+        .then(|| fragment_places(w, row, cell, parts.len() - 1))
+        .flatten();
+    let count = parts.len();
+    if count > 1 {
+        lose_leading_blanks(w, cell);
+    }
+    let is_recorded = recorded.is_some();
+    let (mut rows, places) = match recorded {
+        Some(places) => (parts, places),
+        None => own_rows(w, cell, parts),
+    };
+    let form = CellRows {
+        recorded: is_recorded,
+        joined: soft || rows.len() < count,
+    };
+    if form.recorded || form.joined {
+        w.sources.cell_rows.insert(id(cell), form);
+    }
+    if form.joined
+        && let Some(edges) = &mut w.boundaries
+    {
+        edges.record_joined_cell(cell);
+    }
+    WrittenCell {
+        prefix: cell_prefix(w, cell, bare),
+        first: literal_fragment(rows.remove(0)),
+        extra: rows,
+        places,
+    }
+}
+
+/// C2-L-035: the fragments of a cell without a record that fits, each behind the first in the next row, and their places.
+fn own_rows(w: &Writer<'_>, cell: V<'_>, parts: Vec<String>) -> (Vec<String>, Vec<(i64, i64)>) {
+    if parts.len() == 1 {
+        return (parts, Vec::new());
     }
     let wraps = w
         .fact(cell)
         .and_then(|f| f.wraps.as_ref())
         .map_or(0, Vec::len);
+    // C2-L-021: a fragment that starts an empty cell came without a joining space.
     let skip = usize::from(wraps == parts.len() - 1 && parts.first().is_some_and(String::is_empty));
-    let joined = parts.get(skip..).unwrap_or(&[]).join(" ");
-    w.sources.joined_cells.insert(id(cell));
-    for node in written_breaks(w, children(cell)) {
-        if kind(node) == NodeKind::SoftBreak {
-            lose(w, node, None);
-        }
-    }
-    if let Some(edges) = &mut w.boundaries {
-        edges.record_joined_cell(cell);
-    }
-    WrittenCell {
-        prefix: cell_prefix(w, cell, bare),
-        first: literal_fragment(joined),
-        extra: Vec::new(),
-        places: Vec::new(),
-    }
+    let rows = broken_rows(parts.get(skip..).unwrap_or_default());
+    let places = (1..).zip(rows.iter().skip(1)).map(|(line, _)| (line, 0));
+    let places = places.collect();
+    (rows, places)
 }
 
 fn written_cells<'t>(

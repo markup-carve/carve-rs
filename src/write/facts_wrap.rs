@@ -1,12 +1,13 @@
 //! Source coordinates of the physical pieces of a joined table cell.
 use super::{NodeKind, V, children, kind, span, text, unescaped_len};
+use std::collections::HashMap;
 
 /// C2-L-020, C2-L-021: where each fragment of a cell behind its first starts among `kids`, the
 /// inline children of the cell's paragraph. `pieces` are the source ranges of the fragments that
-/// are not empty, in the order the reader joins them with one space each (C2-B-184), so the
-/// content is read in those coordinates and a node other than text is placed by its position.
-/// Gives, for each piece behind the first, the index of the text child that holds the joining
-/// space and the byte offset behind it, or `None` where no text child among `kids` holds it.
+/// are not empty, in the order the reader joins them (C2-B-184), so the content is read in those
+/// coordinates and a node other than text is placed by its position. Gives, for each piece behind
+/// the first, the index of the text child that holds the joining space and the byte offset behind
+/// it, the index of the child behind a hard break and 0, or `None` where `kids` holds neither.
 pub(crate) fn locate_wraps(
     src: &str,
     pieces: &[(usize, usize)],
@@ -15,13 +16,18 @@ pub(crate) fn locate_wraps(
     if pieces.len() < 2 {
         return Vec::new();
     }
-    let (content, starts) = wrap_content(src, pieces);
+    let breaks = HardBreaks::of(kids);
+    let (content, starts) = wrap_content(src, pieces, kids);
     let ranges = child_ranges(&content, &starts, pieces, kids);
     let mut child = 0;
-    starts
+    let mut measured: Option<(usize, usize)> = None;
+    pieces
         .iter()
-        .skip(1)
-        .map(|&c| {
+        .zip(starts.iter().skip(1))
+        .map(|(&before, &c)| {
+            if let Some(at) = breaks.at_end(before) {
+                return kids.get(at + 1).map(|_| (at + 1, 0));
+            }
             let space = c - 1;
             while ranges
                 .get(child)
@@ -34,19 +40,53 @@ pub(crate) fn locate_wraps(
             if kind(kid) != NodeKind::Text || !(a <= space && space < b) {
                 return None;
             }
-            let offset = unescaped_len(content.get(a..space)?) + 1;
+            // No escape crosses a joining space, so the length goes on from the last one of the same child.
+            let (from, len) = measured.filter(|&(from, _)| from >= a).unwrap_or((a, 0));
+            let len = len + unescaped_len(content.get(from..space)?);
+            measured = Some((space, len));
+            let offset = len + 1;
             (text(kid).as_bytes().get(offset - 1) == Some(&b' ')).then_some((child, offset))
         })
         .collect()
 }
 
-pub(crate) fn wrap_content(src: &str, pieces: &[(usize, usize)]) -> (String, Vec<usize>) {
+/// The hard breaks among the children of a cell: the index of each by the source offset of its backslash.
+struct HardBreaks(HashMap<usize, usize>);
+
+impl HardBreaks {
+    fn of(kids: &[V<'_>]) -> Self {
+        let breaks = kids
+            .iter()
+            .enumerate()
+            .filter(|(_, kid)| kind(**kid) == NodeKind::HardBreak);
+        Self(
+            breaks
+                .filter_map(|(at, kid)| Some((span(*kid)?.0, at)))
+                .collect(),
+        )
+    }
+
+    /// The hard break that ends `piece`, behind which no space joins the next one (C2-B-184).
+    fn at_end(&self, (_, end): (usize, usize)) -> Option<usize> {
+        self.0.get(&end.checked_sub(1)?).copied()
+    }
+}
+
+/// The joined content of a cell and where each piece starts in it. `kids` are the inline children read from it.
+pub(crate) fn wrap_content(
+    src: &str,
+    pieces: &[(usize, usize)],
+    kids: &[V<'_>],
+) -> (String, Vec<usize>) {
+    let breaks = HardBreaks::of(kids);
     let mut content = String::new();
     let mut starts = Vec::with_capacity(pieces.len());
-    for (k, &(a, b)) in pieces.iter().enumerate() {
-        if k > 0 {
+    let mut before = None;
+    for &(a, b) in pieces {
+        if before.is_some_and(|piece| breaks.at_end(piece).is_none()) {
             content.push(' ');
         }
+        before = Some((a, b));
         starts.push(content.len());
         content.push_str(src.get(a..b).unwrap_or(""));
     }
@@ -119,7 +159,7 @@ pub(crate) fn joined_text_ranges(
     paragraph: V<'_>,
 ) -> Vec<JoinedTextRange> {
     let kids: Vec<_> = children(paragraph).iter().collect();
-    let (content, starts) = wrap_content(source, pieces);
+    let (content, starts) = wrap_content(source, pieces, &kids);
     let ranges = child_ranges(&content, &starts, pieces, &kids);
     let mut out = Vec::new();
     for (index, (node, range)) in kids.into_iter().zip(ranges).enumerate() {

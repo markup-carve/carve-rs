@@ -612,6 +612,15 @@ const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
     ("ticket-carve-rs-5377", "carve#8376"),
 ];
 
+/// `(fixture id, its cause)` of the pinned fixtures that a later ruling changes, until the pin moves past them.
+const SUPERSEDED: &[(&str, &str)] = &[
+    ("example-17", "carve#8724"),
+    ("test-html-8484e8b355", "carve#8724"),
+    ("test-html-a0453a2faf", "carve#8724"),
+    ("test-html-e530b3a080", "carve#8724"),
+    ("test-html-e84c849526-joined", "carve#8724"),
+];
+
 fn run_shared_import_cases() {
     let manifest: Manifest = fixture("manifest.json");
     let all_held: BTreeSet<&str> = manifest
@@ -628,6 +637,10 @@ fn run_shared_import_cases() {
     for (name, entry) in &manifest.formats {
         let from_name = entry.from_name.as_deref().unwrap_or(name);
         let format = ImportFormat::from_name(from_name).expect("supported fixture format");
+        let superseded = SUPERSEDED
+            .iter()
+            .map(|(id, _)| *id)
+            .filter(|_| name == "html");
         let held: Vec<&str> = entry
             .expected_fails
             .rs
@@ -638,6 +651,7 @@ fn run_shared_import_cases() {
                     .iter()
                     .any(|(retired, _)| retired == id)
             })
+            .chain(superseded)
             .collect();
         let mut gate = Gate::by_id(&format!("shared {name} import"), &held);
         let mut seen = BTreeSet::new();

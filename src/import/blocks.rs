@@ -4,7 +4,7 @@ use super::alt::{is_block_image, is_wrapped_image};
 use super::attrs::{
     self, Attrs, Mapped, Treatment, class_list, dropped_attribute, is_carrier, is_raw_span,
 };
-use super::cell_breaks::flatten_breaks;
+use super::cell_breaks::{drop_leading_breaks, flatten_soft_breaks};
 use super::declarations::{CellStyle, cell_style};
 use super::dom::{Id, Kind};
 use super::figure_repair::FIGURE_ORIGIN;
@@ -1967,9 +1967,8 @@ impl Cx {
 
     fn cell_inline(&mut self, id: Id) -> Vec<Value> {
         let mut children = self.inline_children(id);
-        let mut dropped = Vec::new();
-        let changed = flatten_breaks(&mut children, &mut dropped);
-        if changed {
+        let dropped = drop_leading_breaks(&mut children);
+        if flatten_soft_breaks(&mut children) || !dropped.is_empty() {
             self.report(
                 id,
                 Code::WhitespaceNormalized,

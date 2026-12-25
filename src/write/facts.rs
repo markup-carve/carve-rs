@@ -98,9 +98,9 @@ fn starts_fragment(doc: V<'_>, cell: V<'_>, path: &str) -> bool {
         return false;
     };
     at == 0
-        || children(parent)
-            .get(at - 1)
-            .is_some_and(|b| kind(b) == NodeKind::Text && text(b).ends_with(' '))
+        || children(parent).get(at - 1).is_some_and(|b| {
+            kind(b) == NodeKind::HardBreak || (kind(b) == NodeKind::Text && text(b).ends_with(' '))
+        })
 }
 
 /// C2-L-020, C2-L-021, C2-L-006: the wrap places of a cell; a contradiction drops all of its wraps.
@@ -137,7 +137,7 @@ fn read_wraps<'t>(
                 return false;
             }
             let fits = if at == 0 {
-                points.is_empty()
+                points.is_empty() && starts_fragment(doc, cell, &wrap.path)
             } else {
                 at > points.last().copied().unwrap_or(0)
                     && value.as_bytes().get(at - 1) == Some(&b' ')

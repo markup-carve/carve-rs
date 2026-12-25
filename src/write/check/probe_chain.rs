@@ -354,6 +354,7 @@ pub(super) fn isolated_probe_writer<'t>(w: &Writer<'t>, probe: &Spelling<'t>) ->
     trial.core_sources.clone_from(&w.core_sources);
     trial.sources.closed.clone_from(&w.sources.closed);
     trial.sources.refused.clone_from(&w.sources.refused);
+    trial.sources.held_breaks.clone_from(&w.sources.held_breaks);
     trial.kind_escapes = w.kind_escapes;
     trial.closer_kinds = w.closer_kinds;
     trial.whole_trials = w.whole_trials;

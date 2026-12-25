@@ -139,10 +139,25 @@ fn break_attributes_are_left_out_in_containers() {
 }
 
 #[test]
-fn cell_breaks_read_as_spaces_report_their_attributes() {
+fn cell_breaks_keep_their_attributes_and_report_them_at_the_write() {
     let out =
         import("<table><tr><td>a<br title=\"x\">b<em>c<br class=\"z\">d</em></td></tr></table>");
-    assert_eq!(out.source, "| a b{/c d/} |\n");
+    assert_eq!(out.source, "| a\\ |\n+ b{/c/}\\ |\n+ /d/ |\n");
+    let cell = "/children/0/children/0/children/0/children/0/children/0/children";
+    assert_eq!(
+        codes(&out),
+        pairs(&[
+            ("field-unspellable", &format!("{cell}/1/attrs")),
+            ("structure-unspellable", &format!("{cell}/3")),
+            ("field-unspellable", &format!("{cell}/3/children/1/attrs")),
+        ])
+    );
+}
+
+#[test]
+fn a_break_dropped_at_the_start_of_a_cell_reports_its_attributes() {
+    let out = import("<table><tr><td><br title=\"x\">b</td></tr></table>");
+    assert_eq!(out.source, "| b |\n");
     let messages: Vec<_> = out
         .diagnostics
         .iter()
@@ -156,7 +171,6 @@ fn cell_breaks_read_as_spaces_report_their_attributes() {
                 "HTML table cell line break read as a space"
             ),
             ("import-attribute-dropped", "Attribute title of br dropped"),
-            ("import-attribute-dropped", "Attribute class of br dropped"),
         ]
     );
 }
@@ -213,13 +227,13 @@ fn a_cell_break_inside_code_is_not_reported() {
     let out = import(
         "<table><tr><td>a<br title=\"x\"><code>c<br title=\"y\">d</code>b</td></tr></table>",
     );
-    let dropped: Vec<_> = out
-        .diagnostics
-        .iter()
-        .filter(|e| e.code == "import-attribute-dropped")
-        .map(|e| e.message.as_str())
-        .collect();
-    assert_eq!(dropped, ["Attribute title of br dropped"]);
+    let of_code = |code: &str| -> Vec<_> {
+        let found = out.diagnostics.iter().filter(|e| e.code == code);
+        found.map(|e| e.path.clone().unwrap_or_default()).collect()
+    };
+    assert!(of_code("import-attribute-dropped").is_empty());
+    let cell = "/children/0/children/0/children/0/children/0/children/0/children";
+    assert_eq!(of_code("field-unspellable"), [format!("{cell}/1/attrs")]);
 }
 
 #[test]

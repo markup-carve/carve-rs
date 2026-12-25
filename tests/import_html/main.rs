@@ -1,3 +1,4 @@
+mod cell_line_breaks_8724;
 #[path = "../support/cli_stdin.rs"]
 mod cli_stdin;
 mod clipboard_comments_8687;

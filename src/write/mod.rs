@@ -12,6 +12,7 @@ mod blocks;
 mod boundaries;
 mod captions;
 mod carets;
+mod cell_rows;
 mod check;
 mod claim_lines;
 mod controls;

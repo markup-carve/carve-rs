@@ -16,8 +16,8 @@ fn every_break_in_a_cell_is_reported() -> Result<(), Error> {
         ),
         (
             vec![json!([a, soft(), b, hard(), c])],
-            "| a b\\ c |\n",
-            vec![(NODE, "/1"), (NODE, "/3")],
+            "| a b\\ |\n+ c |\n",
+            vec![(NODE, "/1")],
         ),
         (
             vec![json!([a, soft(), code, soft(), c, soft(), text("d")])],
@@ -98,12 +98,8 @@ fn a_flattened_cell_beside_it_hides_no_break() -> Result<(), Error> {
     table["children"][0]["children"][0]["children"][1]["children"] = json!(paragraphs);
     check(
         &[table],
-        "| a b\\ c | a b |\n",
-        &[
-            (NODE, "/0/0/0/0/0/1"),
-            (NODE, "/0/0/0/0/0/3"),
-            (NODE, "/0/0/0/1"),
-        ],
+        "| a b\\ | a b |\n+ c | |\n",
+        &[(NODE, "/0/0/0/0/0/1"), (NODE, "/0/0/0/1")],
     )
 }
 

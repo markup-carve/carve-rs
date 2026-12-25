@@ -15,7 +15,10 @@ pub(super) fn report_losses<'t>(
     last: Option<V<'_>>,
     before: usize,
 ) {
-    let relevant = if verified.losses.is_empty() {
+    // C2-W-117: a verified spelling that asks for nothing differs only at the losses its write reported, so what the
+    // bare spelling loses says nothing about it.
+    let explained = verified.asks_nothing() && w.sp.losses.len() > before;
+    let relevant = if verified.losses.is_empty() && !explained {
         bare
     } else {
         verified

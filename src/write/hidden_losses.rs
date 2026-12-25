@@ -2,7 +2,9 @@
 //! because another loss before them leaves the tree and the parse without a common place.
 
 use super::blocks::is_unopened_list;
+use super::cell_rows::{CellRows, ends_in_backslash};
 use super::claim_lines::class_breaks;
+use super::flatten::holds_break;
 use super::hard_break_div::uses_hard_break_opener;
 use super::inline::is_line_comment;
 use super::node::{children, has, id, s, text};
@@ -42,6 +44,7 @@ pub(super) fn report<'r>(w: &mut Writer<'_>, root: V<'_>, readback: &dyn Fn() ->
         tail: String::new(),
         behind_cr: BehindCr::No,
         end_breaks: Vec::new(),
+        behind_slash: false,
         delimited_cells: AddrSet::default(),
         quoted: Vec::new(),
     };
@@ -51,16 +54,7 @@ pub(super) fn report<'r>(w: &mut Writer<'_>, root: V<'_>, readback: &dyn Fn() ->
             Step::Enter(node, line) => {
                 scan.enter(w, node, line);
                 let from = pending.len();
-                let within = scan.within(w, node, line);
-                let line = Line {
-                    bare_breaks: line.bare_breaks
-                        || within == Within::LineBlock
-                        || (kind(node) == NodeKind::Div && uses_hard_break_opener(w, node)),
-                    class_breaks: line.class_breaks
-                        || (kind(node) == NodeKind::Div && class_breaks(node) != 0),
-                    within,
-                    inline: line.inline || super::node::is_inline_parent(node),
-                };
+                let line = scan.below(w, node, line);
                 scan.lost_wrapper(w, node, line);
                 scan.push_content(node, line, &mut pending);
                 pending.get_mut(from..).unwrap_or_default().reverse();
@@ -108,6 +102,45 @@ fn read_value(value: &str) -> Cow<'_, str> {
     lines.replace('\0', "\u{FFFD}").into()
 }
 
+/// The line that the content of `node` stands on, which itself stands on `line`.
+fn line_below(w: &mut Writer<'_>, node: V<'_>, line: Line) -> Line {
+    let inline = line.inline || super::node::is_inline_parent(node);
+    match kind(node) {
+        NodeKind::Line => Line {
+            bare_breaks: true,
+            within: Within::LineBlock,
+            inline,
+            ..line
+        },
+        // C2-B-184: a hard-break block turns no row of a table into a break.
+        NodeKind::TableCell => {
+            let rows = w.sources.cell_rows.get(&id(node)).copied();
+            let CellRows { recorded, joined } = rows.unwrap_or_default();
+            let paragraph = children(node)
+                .single()
+                .is_some_and(|block| kind(block) == NodeKind::CellParagraph);
+            let rows = match (paragraph, recorded) {
+                (false, _) => Rows::None,
+                (true, false) => Rows::Broken,
+                (true, true) => Rows::Recorded,
+            };
+            Line {
+                within: if joined { Within::Cell } else { Within::Flow },
+                rows,
+                inline,
+                ..Line::default()
+            }
+        }
+        NodeKind::Div => Line {
+            bare_breaks: line.bare_breaks || uses_hard_break_opener(w, node),
+            class_breaks: line.class_breaks || class_breaks(node) != 0,
+            inline,
+            ..line
+        },
+        _ => Line { inline, ..line },
+    }
+}
+
 /// The source line that a node stands on.
 #[derive(Clone, Copy, Default)]
 struct Line {
@@ -116,6 +149,7 @@ struct Line {
     /// C2-A-068: a hard break directly behind a line comment is written as a line feed alone.
     class_breaks: bool,
     within: Within,
+    rows: Rows,
     /// The node stands in inline content, so what is behind it does not start the line.
     inline: bool,
 }
@@ -127,10 +161,22 @@ enum Within {
     Flow,
     /// C2-B-135: a line block, where percent signs are text and a soft break starts another line.
     LineBlock,
-    /// C2-W-067: a table cell of one line, where a break is a space.
+    /// C2-W-067: a table cell with a row that holds two lines of its content, where a soft break is a space.
     Cell,
     /// C2-W-066: a cell of a delimited table, which keeps its line feeds in quotes.
     Quotes,
+}
+
+/// The rows of the table cell that a line stands in.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Rows {
+    /// No cell, or one whose blocks are written as one line of text.
+    #[default]
+    None,
+    /// C2-L-035: a hard break ends a row and splits the marks around it.
+    Broken,
+    /// C2-W-067: as `Broken`, and a row also ends where the sidecar says so.
+    Recorded,
 }
 
 /// Stands in a tail for a node or a character that is neither blank nor a percent sign.
@@ -172,6 +218,9 @@ struct Scan<'t> {
     behind_cr: BehindCr<'t>,
     /// The breaks with nothing written behind them yet, which the end of the content takes.
     end_breaks: Vec<V<'t>>,
+    /// Whether the node before this place is a line comment that ends in a backslash, which takes the one of a hard
+    /// break behind it.
+    behind_slash: bool,
     /// The cells of the delimited tables entered.
     delimited_cells: AddrSet<usize>,
     /// The texts with a line feed in these cells.
@@ -179,19 +228,24 @@ struct Scan<'t> {
 }
 
 impl<'t> Scan<'t> {
-    /// What the content of `node` on `line` stands in.
-    fn within(&mut self, w: &Writer<'_>, node: V<'t>, line: Line) -> Within {
+    /// The line that the content of `node` stands on, which itself stands on `line`.
+    fn below(&mut self, w: &mut Writer<'_>, node: V<'t>, line: Line) -> Line {
         match kind(node) {
             NodeKind::Table if w.sources.delimited_tables.contains(&id(node)) => {
                 let rows = children(node).iter().flat_map(children);
                 self.delimited_cells.extend(rows.flat_map(children).map(id));
-                line.within
             }
-            NodeKind::Line => Within::LineBlock,
-            NodeKind::TableCell if w.sources.joined_cells.contains(&id(node)) => Within::Cell,
-            NodeKind::TableCell if self.delimited_cells.contains(&id(node)) => Within::Quotes,
-            _ => line.within,
+            NodeKind::TableCell if self.delimited_cells.contains(&id(node)) => {
+                let inline = line.inline || super::node::is_inline_parent(node);
+                return Line {
+                    within: Within::Quotes,
+                    inline,
+                    ..line
+                };
+            }
+            _ => {}
         }
+        line_below(w, node, line)
     }
 
     fn is_lost(&self, node: V<'t>) -> bool {
@@ -247,12 +301,7 @@ impl<'t> Scan<'t> {
             return;
         }
         if self.is_lost(node) && stands_for_content {
-            // C2-I-024: the comment at its end takes the closer, so the content from there on is not what is written.
-            if let Some(from) = self.open_comment(node) {
-                let behind = children(node).iter().skip(from);
-                pending.extend(behind.map(|child| Step::Enter(child, line)));
-                pending.push(Step::Close(node));
-            }
+            self.push_lost(node, line, pending);
             return;
         }
         let falls_back = transparent && has(node, "fallback");
@@ -272,8 +321,25 @@ impl<'t> Scan<'t> {
         });
     }
 
+    /// The content of the lost `node` that the writer still wrote.
+    fn push_lost(&self, node: V<'t>, line: Line, pending: &mut Vec<Step<'t>>) {
+        if line.rows != Rows::None && holds_break(node) {
+            push_split_mark(node, line, pending);
+            return;
+        }
+        // C2-I-024: the comment at its end takes the closer, so the content from there on is not what is written.
+        if let Some(from) = self.open_comment(node) {
+            let behind = children(node).iter().skip(from);
+            pending.extend(behind.map(|child| Step::Enter(child, line)));
+            pending.push(Step::Close(node));
+        }
+    }
+
     fn enter(&mut self, w: &mut Writer<'_>, node: V<'t>, line: Line) {
         let before = std::mem::take(&mut self.tail);
+        if line.rows == Rows::Recorded && starts_row(w, node) {
+            self.end_line();
+        }
         self.pass_cr(node);
         self.pass_break(w, node, line);
         if is_unopened_list(node) {
@@ -300,6 +366,7 @@ impl<'t> Scan<'t> {
             _ => self.enter_written(w, node, line),
         }
         self.behind_comment = is_line_comment(node);
+        self.behind_slash = ends_in_backslash(node);
     }
 
     /// A comment takes the backslash of a hard break, and ends with the line that the break ends.
@@ -310,11 +377,19 @@ impl<'t> Scan<'t> {
         {
             self.take_node(w, node);
         }
-        if line.within == Within::Cell {
+        if line.within == Within::Cell && !self.ends_row(w, node, line) {
             self.tail = " ".into();
         } else {
             self.end_line();
         }
+    }
+
+    /// C2-L-035: whether the break `node` of a cell ends its row.
+    fn ends_row(&self, w: &Writer<'_>, node: V<'t>, line: Line) -> bool {
+        line.rows != Rows::None
+            && kind(node) == NodeKind::HardBreak
+            && !self.behind_slash
+            && !w.sources.held_breaks.contains(&id(node))
     }
 
     fn enter_written(&mut self, w: &mut Writer<'_>, node: V<'t>, line: Line) {
@@ -339,41 +414,28 @@ impl<'t> Scan<'t> {
         }
     }
 
-    /// Reports a break that the written line holds as a space (C2-W-067) or as a new line of a line block (C2-W-124).
-    /// A soft break at the end of the content writes nothing. A hard break there reads back in a cell too (C2-I-102).
+    /// Reports a soft break that the written line holds as a space (C2-W-067) or as a new line of a line block
+    /// (C2-W-124). At the end of the content it writes nothing.
     fn pass_break(&mut self, w: &mut Writer<'_>, node: V<'t>, line: Line) {
         match kind(node) {
             NodeKind::SoftBreak if line.within != Within::Flow => lose(w, node, None),
             NodeKind::SoftBreak => self.end_breaks.push(node),
-            NodeKind::HardBreak if line.within == Within::Cell => {
-                self.lose_cell_break(w);
-                self.end_breaks.push(node);
-            }
             NodeKind::Text if crate::chars::is_blank_line(text(node)) => {}
             _ if self.is_transparent(node) || writes_nothing(node) => {}
-            _ if line.within == Within::Cell => self.lose_cell_break(w),
             _ => self.end_breaks.clear(),
         }
     }
 
-    /// The hard break of a cell has content behind it.
-    fn lose_cell_break(&mut self, w: &mut Writer<'_>) {
-        for node in std::mem::take(&mut self.end_breaks) {
-            lose(w, node, None);
-        }
-    }
-
-    /// A pair or a bracket over two lines of a line block, or in a cell, is gone, and so are its breaks. In a line block
-    /// each pair in it that holds a break is gone too (C2-W-124).
+    /// A pair or a bracket over two lines of a line block is gone, and so is each pair in it that holds a break and
+    /// each of its breaks (C2-W-124).
     fn lost_wrapper(&self, w: &mut Writer<'_>, node: V<'t>, line: Line) {
-        if line.within == Within::Flow
+        if line.within != Within::LineBlock
             || !line.inline
             || !self.is_lost(node)
             || self.is_transparent(node)
         {
             return;
         }
-        let in_line_block = line.within == Within::LineBlock;
         // The pairs around the current place, `None` where a pair is reported.
         let mut around: Vec<Option<V<'t>>> = Vec::new();
         let mut escaped = AddrSet::default();
@@ -384,10 +446,6 @@ impl<'t> Scan<'t> {
                 continue;
             };
             if super::node::is_break(Some(node)) {
-                if !in_line_block {
-                    lose(w, node, None);
-                    continue;
-                }
                 let unreported = around.iter_mut().rev().map_while(Option::take);
                 unreported.for_each(|pair| lose(w, pair, None));
                 // C2-A-069: a hard break that keeps its backslash reads back at the end of its line.
@@ -493,10 +551,8 @@ impl<'t> Scan<'t> {
         let k = kind(node);
         let breaks = std::mem::take(&mut self.end_breaks);
         let closes = super::grammar::delimiter(k).is_some() || super::grammar::bracket_barrier(k);
-        for node in breaks {
-            if closes == (kind(node) == NodeKind::HardBreak) {
-                lose(w, node, None);
-            }
+        for node in breaks.into_iter().filter(|_| !closes) {
+            lose(w, node, None);
         }
         if closes {
             // C2-I-024: the pair is gone too, which a loss inside it hides from the read-back comparison.
@@ -504,6 +560,7 @@ impl<'t> Scan<'t> {
                 lose(w, node, None);
             }
             self.continue_comment(w);
+            self.behind_slash = false;
             self.behind_cr = BehindCr::No;
         } else if k == NodeKind::Ruby {
             self.behind_cr = BehindCr::No;
@@ -542,6 +599,33 @@ impl<'t> Scan<'t> {
             self.comment = Some(Comment::Other);
         }
     }
+}
+
+/// C2-W-067: the content of a mark that the writer closed before each hard break in it.
+fn push_split_mark<'t>(node: V<'t>, line: Line, pending: &mut Vec<Step<'t>>) {
+    let mut open = false;
+    for child in children(node) {
+        let breaks = kind(child) == NodeKind::HardBreak;
+        if breaks && open {
+            pending.push(Step::Close(node));
+        }
+        open = !breaks;
+        pending.push(Step::Enter(child, line));
+    }
+    if open {
+        pending.push(Step::Close(node));
+    }
+}
+
+/// Whether a recorded continuation row starts at or inside `node`.
+fn starts_row(w: &Writer<'_>, node: V<'_>) -> bool {
+    let node = id(node);
+    w.wrap_starts
+        .as_ref()
+        .is_some_and(|starts| starts.contains(&node))
+        || w.wrap_points
+            .as_ref()
+            .is_some_and(|points| points.contains_key(&node))
 }
 
 /// Whether the source of the inline `node` holds a line end.

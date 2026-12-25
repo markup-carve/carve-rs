@@ -1,5 +1,5 @@
 //! Physical fragments and wrap records of a joined cell.
-use super::{Row, V, Wrap, continuation_lines, line_end};
+use super::{Row, V, Wrap, continuation_lines, line_end, line_start};
 
 /// Each fragment of a joined cell that is not empty: its source range, line, row and covered
 /// column.
@@ -11,6 +11,7 @@ fn cell_fragments(
 ) -> Vec<((usize, usize), usize, usize, usize)> {
     let mut kept = Vec::new();
     let mut at = home;
+    let mut counted: Option<(usize, usize, usize)> = None;
     for (index, piece) in origin.pieces.iter().enumerate() {
         // A piece moved in from a span mark can stand in a row below the cell's own.
         if rows[at].start > piece.start {
@@ -26,7 +27,13 @@ fn cell_fragments(
         if start == end {
             continue;
         }
-        let line = continuation_lines(source, rows[at].start, piece.start);
+        // The pieces of one row mostly stand in source order, so each count goes on from the line of the last piece.
+        let (from, before) = match counted {
+            Some((row, start, line)) if row == at && start <= piece.start => (start, line),
+            _ => (rows[at].start, 0),
+        };
+        let line = before + continuation_lines(source, from, piece.start);
+        counted = Some((at, line_start(source, piece.start), line));
         let col = origin.piece_cols.get(index).copied().unwrap_or(0);
         kept.push(((start, end), line, at - home, col));
     }

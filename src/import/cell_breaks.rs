@@ -1,17 +1,26 @@
-//! The cell pass of HTML import: line breaks in a table cell become spaces.
+//! The cell pass of HTML import: a soft break in a table cell becomes a space, and a `<br>` stays a hard break.
 
 use super::alt::join_alt_lines;
 use super::inline::{coalesce, ty};
 use super::value::{Key, Value, obj};
 
-/// C2-M-038: breaks in a cell become spaces, through every inline container; C2-M-015 joins the
+/// C2-M-038: the hard breaks at the start of a cell are dropped. Those at its end go with the edge of the content (C2-M-019).
+pub(super) fn drop_leading_breaks(children: &mut Vec<Value>) -> Vec<Value> {
+    let leading = children
+        .iter()
+        .take_while(|child| ty(child) == "hard_break")
+        .count();
+    children.drain(..leading).collect()
+}
+
+/// C2-M-038: soft breaks in a cell become spaces, through every inline container; C2-M-015 joins the
 /// text of each list a break was flattened in.
-pub(super) fn flatten_breaks(children: &mut Vec<Value>, dropped: &mut Vec<Value>) -> bool {
+pub(super) fn flatten_soft_breaks(children: &mut Vec<Value>) -> bool {
     let mut changed = false;
     // Groups in carve-js order: each group front to back, nested groups last in, first out.
     let mut pending: Vec<&mut Vec<Value>> = vec![children];
     while let Some(group) = pending.pop() {
-        if replace_breaks(group, dropped) {
+        if replace_soft_breaks(group) {
             *group = coalesce(std::mem::take(group));
             changed = true;
         }
@@ -31,12 +40,11 @@ pub(super) fn flatten_breaks(children: &mut Vec<Value>, dropped: &mut Vec<Value>
     changed
 }
 
-fn replace_breaks(group: &mut [Value], dropped: &mut Vec<Value>) -> bool {
+fn replace_soft_breaks(group: &mut [Value]) -> bool {
     let mut replaced = false;
     for child in group.iter_mut() {
-        if matches!(ty(child), "soft_break" | "hard_break") {
-            let text = obj! { "type" => "text", "value" => " " };
-            dropped.push(std::mem::replace(child, text));
+        if ty(child) == "soft_break" {
+            *child = obj! { "type" => "text", "value" => " " };
             replaced = true;
         }
     }
