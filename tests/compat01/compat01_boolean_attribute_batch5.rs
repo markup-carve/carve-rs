@@ -1,0 +1,1 @@
+../compat01_boolean_attribute_batch5.rs

@@ -37,6 +37,7 @@ mod pairs;
 mod reference_href;
 mod scope;
 mod smart;
+mod snippet_lines;
 mod spans;
 mod stage_b;
 pub(crate) use spans::{RowSlot, table_slots};

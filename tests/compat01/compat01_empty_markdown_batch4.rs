@@ -1,0 +1,1 @@
+../compat01_empty_markdown_batch4.rs

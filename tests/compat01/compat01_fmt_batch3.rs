@@ -1,0 +1,1 @@
+../compat01_fmt_batch3.rs

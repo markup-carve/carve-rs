@@ -1,5 +1,7 @@
 // Integration tests grouped by area to share one Cargo test executable.
 mod dropped_attribute_ranges_6260;
+mod duplicate_targets_6139;
+mod hidden_block_diagnostics;
 mod html_admonition_authored_name_5193;
 mod html_anchor_image_7343;
 mod html_br_attributes_7250;
@@ -24,9 +26,14 @@ mod html_text_span_7333;
 mod id_prefix_7301;
 mod image_definition_merge_5533;
 mod include_id_note_5663;
+mod profile_block_values;
+mod profile_paths_6006;
 mod raw_format_dropped_path_6233;
+mod render_cost_5829;
 mod render_loss_included_by_4862;
 mod snippet_finding_paths_7791;
 mod supplied_span_counts_7738;
 mod supplied_span_no_join_7745;
 mod svg_sanitize;
+mod table_preservation;
+mod url_policy_5990;
