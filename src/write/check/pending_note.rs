@@ -40,6 +40,15 @@ fn may_quote_brackets(value: &str) -> bool {
     value.contains(ch::LBRACE) && value.contains(['"', '\'', '='])
 }
 
+/// [`every_caret_counts`], but a label before the first text note is in none.
+fn every_caret_behind_note<'t>(w: &Writer<'t>, kids: Arr<'t>) -> bool {
+    let is_text = |k: &N<'t>| kind(*k) == NodeKind::Text;
+    let opens = |k: &N<'t>| is_text(k) && text(*k).contains(grammar::INLINE_NOTE);
+    kids.iter()
+        .any(|k| is_text(&k) && may_quote_brackets(text(k)))
+        || every_caret_counts(w, kids.iter().skip_while(|k| !opens(k)))
+}
+
 pub fn seed_text_note_closers<'t>(w: &mut Writer<'t>, group: Arr<'t>) -> usize {
     let mut found = Vec::new();
     let mut links = Vec::new();
@@ -88,12 +97,16 @@ fn scan_text_note_closers<'t>(
     found: &mut Vec<(N<'t>, usize)>,
     links: &mut Vec<N<'t>>,
 ) {
-    let every = every_caret_counts(w, kids.iter());
+    let every = every_caret_behind_note(w, kids);
     let pair = |k| kind(k) == NodeKind::Link && holds_caret_pair(w, k, every);
     if !kids.iter().any(pair) {
         return;
     }
-    let mut scan = NoteScan::new(kids);
+    let mut scan = NoteScan {
+        opaque: every,
+        lone: lone_openers(kids).into_iter().collect(),
+        ..NoteScan::default()
+    };
     for k in kids {
         if kind(k) == NodeKind::Text {
             scan.text(k, found);
@@ -160,22 +173,13 @@ struct NoteScan<'t> {
     inside: bool,
     /// A caret link stands behind the notes, so they stay pending.
     kept: bool,
-    /// A literal attribute block beside the notes can hold brackets that close nothing (C2-I-033).
+    /// `every_caret_behind_note` holds for the siblings.
     opaque: bool,
     /// The brackets that nothing closes, each by its text and offset.
     lone: HashSet<(usize, usize)>,
 }
 
 impl<'t> NoteScan<'t> {
-    fn new(kids: Arr<'t>) -> Self {
-        let mut texts = kids.iter().filter(|k| kind(*k) == NodeKind::Text);
-        Self {
-            opaque: texts.any(|k| may_quote_brackets(text(k))),
-            lone: lone_openers(kids).into_iter().collect(),
-            ..Self::default()
-        }
-    }
-
     fn text(&mut self, node: N<'t>, found: &mut Vec<(N<'t>, usize)>) {
         let b = text(node).as_bytes();
         for (at, &byte) in b.iter().enumerate() {
