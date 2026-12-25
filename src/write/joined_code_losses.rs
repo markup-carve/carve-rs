@@ -57,7 +57,7 @@ pub(super) fn suppress_carrier_losses(w: &mut Writer<'_>, root: V<'_>) {
             || !loss.node.is_some_and(|node| carriers.contains(&node))
     });
     for carrier in carriers {
-        w.sp.lost.remove(&carrier);
+        w.sp.lost.remove_place(carrier, None);
     }
 }
 
@@ -114,7 +114,7 @@ fn report_empty_value_losses(
 fn carrier_survives(w: &Writer<'_>, nodes: &[V<'_>], at: usize, second: V<'_>) -> bool {
     if (at > 0 && joins_next_code(nodes, at - 1))
         || !joins_next_code(nodes, at)
-        || !w.sp.lost.contains(&id(second))
+        || !w.sp.lost.contains(id(second))
     {
         return false;
     }
