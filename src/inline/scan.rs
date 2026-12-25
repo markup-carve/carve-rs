@@ -14,15 +14,18 @@ use crate::chars::{ByteSet, fold_label, is_flank_space, is_joining, is_word};
 use crate::tables;
 use super::note_passes::{Notes, PassNotes};
 use super::note_record::BracketReading;
-use super::rest_record::{RestReading, RestRecord};
+use super::rest_record::RestReading;
 use super::alt_images::{AltImages, AltRead};
+use super::open_entries::EntryTree;
+use super::open_lines::OpenLines;
 use super::closed_lines::Depth;
 use super::text_memo::TextMemo;
 
 mod notes;
 mod part;
 
-pub(super) use part::Mark;
+use part::InPart;
+pub(super) use part::{KnownRest, Mark};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum BKind {
@@ -81,6 +84,8 @@ pub struct Bufs {
     open_delims: Vec<DepthMark>,
     /// Shared by the passes over one content.
     pub(super) memo: TextMemo,
+    /// The entries open at the line starts of the content, where it is read in parts.
+    pub(super) entries: EntryTree,
     pub comments: Vec<(usize, usize)>,
     /// The open entries at line starts in the last pass; `None` keeps no log.
     pub stacks: Option<Vec<OpenStack>>,
@@ -126,7 +131,6 @@ struct Scanner<'r, 'e, 'a> {
     caption_done: bool,
     images: &'r AltImages,
     alts: AltRead,
-    open_images: usize,
     notes_open: usize,
     notes: &'r mut Notes,
     /// What the open note reads, while one is open that may close: in it a caret pair opens nothing.
@@ -143,9 +147,10 @@ struct Scanner<'r, 'e, 'a> {
     /// Where the scan ends, and from where on it may end in front of that.
     end: usize,
     goal: usize,
-    /// What stands behind this read, and what an earlier one found of it.
+    /// What stands behind this read.
     recording: Option<RestReading>,
-    rest: Option<&'r RestRecord>,
+    /// What the scan of a part keeps of its lines and knows from earlier ones.
+    in_part: Option<InPart<'r>>,
 }
 
 /// Bounds the passes that narrow the notes in which a caret pair opens nothing (C2-I-089).
@@ -157,6 +162,7 @@ pub(super) struct Read<'a> {
     pub(super) alts: AltRead,
     pub(super) end: Mark,
     pub(super) rest: Option<RestReading>,
+    pub(super) lines: Option<OpenLines>,
 }
 
 /// Where a pass starts, and from where on it stops at the end of a part.
@@ -165,9 +171,10 @@ pub(super) struct Span<'m> {
     pub(super) goal: usize,
     /// This many bytes from the start on hold no form start: `step` would be false on each.
     pub(super) known: usize,
-    /// Whether the read keeps what it finds of the brackets, and what an earlier one found.
+    /// Whether the read keeps what it finds of the brackets.
     pub(super) records: bool,
-    pub(super) rest: Option<&'m RestRecord>,
+    /// What the earlier reads tell, for the read of a part.
+    pub(super) known_rest: Option<KnownRest<'m>>,
 }
 
 pub(super) fn scan_pass<'a>(
@@ -185,18 +192,22 @@ pub(super) fn scan_pass<'a>(
     }
     let mut comments = std::mem::take(&mut bufs.comments);
     comments.clear();
+    let mut entries = std::mem::take(&mut bufs.entries);
+    let in_part = span.known_rest.map(|known| InPart::new(known, &mut entries));
     let mut s = Scanner::new(c, env, toks, bufs, images, notes);
     s.comments = comments;
     s.stacks = stacks;
     s.goal = span.goal;
     s.recording = span.records.then(RestReading::default);
-    s.rest = span.rest;
+    s.in_part = in_part;
     s.start_at(span.from);
     if span.known > 0 && span.known <= s.b.len() {
         s.text_from = Some(0);
         s.i = span.known;
     }
-    while s.advance() {}
+    while s.advance() {
+        s.end_in_line();
+    }
     s.flush();
     let end = s.mark();
     s.finish_brackets();
@@ -212,8 +223,11 @@ pub(super) fn scan_pass<'a>(
         open_delims,
         stacks,
         recording: rest,
+        in_part,
         ..
     } = s;
+    let lines = in_part.map(|part| part.lines);
+    bufs.entries = entries;
     bufs.brackets = brackets;
     bufs.open_delims = open_delims;
     bufs.stacks = stacks;
@@ -223,6 +237,7 @@ pub(super) fn scan_pass<'a>(
         alts,
         end,
         rest,
+        lines,
     };
     (read, pass_notes)
 }
@@ -279,7 +294,6 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             caption_done: env.kind != ContentKind::Caption,
             images,
             alts: AltRead::default(),
-            open_images: 0,
             notes_open: 0,
             notes,
             reading: None,
@@ -292,7 +306,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
             end: t.len(),
             goal: usize::MAX,
             recording: None,
-            rest: None,
+            in_part: None,
         }
     }
 
@@ -447,7 +461,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         if let Some(recording) = &mut self.recording {
             recording.line(i + 1);
         }
-        self.end_part();
+        self.start_line();
         true
     }
 
@@ -721,13 +735,10 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
 
     fn keeps_percent(&mut self, at: usize) -> bool {
         self.alts.met_percent = true;
-        let in_image = self.open_images > 0;
+        let in_image = self.alts.open > 0;
         let keeps = self.images.keeps(at, in_image, &self.alts, self.t);
-        if !keeps
-            && self.images.is_new_comment(at, &self.alts)
-            && let Some(recording) = &mut self.recording
-        {
-            recording.vary(at);
+        if !keeps && self.images.is_new_comment(at, &self.alts) {
+            self.doubt_percent(at);
         }
         if !keeps
             && !self.alts.lines.is_empty()
@@ -979,7 +990,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         }
         let tok = self.push(v0, v1, K::Pending);
         match kind {
-            BKind::Image { .. } => self.open_images += 1,
+            BKind::Image { .. } => self.alts.open_image(v0),
             BKind::Footnote { .. } => self.start_note(v0),
             BKind::TextNote => self.text_notes_open += 1,
             BKind::Ext => {
@@ -1007,6 +1018,7 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         if self.brackets.len() == self.text_notes_open {
             self.record_closer(None);
             self.alts.lines.close(None);
+            self.close_line(None);
             return false;
         }
         self.end_text_notes();
@@ -1015,12 +1027,13 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
         };
         self.record_closer(Some(top.kind));
         self.alts.lines.close(Some(self.brackets.len()));
+        self.close_line(Some(self.brackets.len() - self.text_notes_open));
         let i = self.i;
         if let Some(reading) = &mut self.reading {
             reading.close(i, self.brackets.len());
         }
         if matches!(top.kind, BKind::Image { .. }) {
-            self.open_images -= 1;
+            self.alts.close_image();
         }
         let consumed = match top.kind {
             BKind::Footnote { number } => {

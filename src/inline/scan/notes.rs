@@ -102,8 +102,10 @@ impl<'e, 'a> Scanner<'_, 'e, 'a> {
         }
         ahead.notes.ahead = false;
         let read_to = ahead.i;
+        let unsure = ahead.alts.unsure;
         *self.memo = ahead_bufs.memo;
         self.notes.own.spend(read_to - start);
+        self.alts.unsure = self.alts.unsure.max(unsure);
         end
     }
 
@@ -112,7 +114,6 @@ impl<'e, 'a> Scanner<'_, 'e, 'a> {
         let in_front = self.depth();
         let mut ahead = Scanner::new(self.c, self.env, Vec::new(), bufs, self.images, self.notes);
         ahead.text_notes_gone = in_front;
-        ahead.open_images = self.open_images;
         ahead.alts = AltRead::ahead(&self.alts, start);
         ahead.caption_done = self.caption_done;
         ahead.i = start;
@@ -158,8 +159,10 @@ impl<'e, 'a> Scanner<'_, 'e, 'a> {
         let mut ahead = self.ahead_of(start, &mut bufs);
         let outcome = ahead.read_note(whole);
         let end = ahead.i;
+        let unsure = ahead.alts.unsure;
         *self.memo = bufs.memo;
         self.notes.own.spend(end - start);
+        self.alts.unsure = self.alts.unsure.max(unsure);
         outcome
     }
 

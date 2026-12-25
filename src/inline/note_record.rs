@@ -35,6 +35,8 @@ struct Row {
 /// The brackets that were read from the `[` of a note on, those that found no room included.
 pub(super) struct BracketReading {
     rows: Vec<Row>,
+    /// The reading holds from this offset on.
+    holds_from: usize,
     /// Behind the last bracket.
     rest: Course,
     /// The places of the open extension brackets on the bracket stack.
@@ -58,6 +60,7 @@ impl BracketReading {
     pub(super) fn new(note_bracket: usize, delimiters_in_front: usize) -> Self {
         let mut reading = Self {
             rows: Vec::new(),
+            holds_from: 0,
             rest: Course::default(),
             extensions: Vec::new(),
             delimiters_in_front,
@@ -118,6 +121,9 @@ impl BracketReading {
 
     /// The number of the bracket at `at`.
     fn number(&self, at: usize) -> Option<usize> {
+        if at < self.holds_from {
+            return None;
+        }
         self.rows.binary_search_by_key(&at, |row| row.at).ok()
     }
 
@@ -188,6 +194,13 @@ pub(super) struct NoteRecord {
 }
 
 impl NoteRecord {
+    /// The content reads as it did from `at` on.
+    pub(super) fn hold_from(&mut self, at: usize) {
+        for reading in self.joined.iter_mut().chain(&mut self.whole) {
+            reading.holds_from = reading.holds_from.max(at);
+        }
+    }
+
     pub(super) fn is_empty(&self) -> bool {
         self.whole.is_empty()
     }
