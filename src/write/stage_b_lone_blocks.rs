@@ -4,76 +4,63 @@
 use super::super::node::{self, N, children, for_each_slot, is_inline_parent, kind};
 use super::super::repair::{SavedGroup, refuse_repair};
 use super::super::state::Writer;
-use super::super::{Round, blocks, group_source, line_end_crs, reset_lines, writer_equal};
+use super::super::{Round, blocks, group_source, line_end_crs, reads_back, reset_lines};
 use super::fits_budget;
 use super::plain::texts_below;
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 
-/// Where a block is written and read alone.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Place {
-    Document,
-    /// For a block of any container: `[a]: /u!` is text there and a definition in the document (C2-B-081).
-    Quote,
-}
+#[path = "stage_b_lone_place.rs"]
+mod place;
+use place::{Block, in_container, read_in, without_blocks};
 
-impl Place {
-    fn write<'t>(self, w: &mut Writer<'t>, block: Arr<'t>) {
-        reset_lines(w);
-        if self == Self::Document {
-            blocks::write_blocks(w, block, "", 0, false);
-        } else {
-            w.lead = Some("> ".to_string());
-            blocks::write_blocks(w, block, "> ", 0, false);
-        }
-    }
-
-    /// The blocks that `parsed` holds here, and whether it holds nothing beside them.
-    fn read(self, parsed: Arr<'_>) -> (Arr<'_>, bool) {
-        if self == Self::Document {
-            return (parsed, true);
-        }
-        let quote = parsed
-            .first()
-            .filter(|node| kind(*node) == NodeKind::BlockQuote);
-        (quote.map_or_else(Arr::empty, children), parsed.len() == 1)
-    }
+/// How [`failing_texts`] reads a group.
+#[derive(Clone, Copy)]
+pub(super) struct Reading {
+    /// Whether the group starts the document.
+    pub first: bool,
+    /// Whether lines of the group end with a CR, which no spelling keeps (C2-W-016).
+    pub line_ends: bool,
+    /// Whether each table cell is read in a table of its own.
+    pub cells: bool,
 }
 
 struct Lone<'t, 'r, 's> {
-    /// The group and whether it starts the document.
-    group: (Arr<'t>, bool),
-    /// Whether the lines of the group end with a CR, which no spelling keeps (C2-W-016).
-    line_ends: bool,
+    group: Arr<'t>,
+    how: Reading,
     round: &'r Round<'s>,
     /// The blocks still to read.
-    blocks: Vec<(N<'t>, Place)>,
+    blocks: Vec<Block<'t>>,
     texts: Vec<N<'t>>,
 }
 
-/// The texts of each leaf block, title and caption of the group that does not read back. `None` where the work budget
-/// is spent, which is reported.
+/// The texts of each leaf block, table cell, title and caption of the group that does not read back. `None` where the
+/// work budget is spent, which is reported.
 pub(super) fn failing_texts<'t>(
     w: &mut Writer<'t>,
-    group: (Arr<'t>, bool),
-    line_ends: bool,
+    group: Arr<'t>,
+    how: Reading,
     round: &Round<'_>,
 ) -> Option<Vec<N<'t>>> {
     let losses = w.sp.losses.len();
-    let saved = SavedGroup::new(w, group.0);
+    let saved = SavedGroup::new(w, group);
+    let top = |node| Block {
+        node,
+        parent: None,
+        at: 0,
+    };
     let mut lone = Lone {
         group,
-        line_ends,
+        how,
         round,
-        blocks: group.0.iter().map(|node| (node, Place::Document)).collect(),
+        blocks: group.iter().map(top).collect(),
         texts: Vec::new(),
     };
     let read = lone.read_all(w);
     let texts = lone.texts;
-    saved.restore(w, losses, group.0);
+    saved.restore(w, losses, group);
     if read.is_none()
-        && let Some(node) = group.0.first()
+        && let Some(node) = group.first()
     {
         refuse_repair(w, node);
     }
@@ -82,41 +69,56 @@ pub(super) fn failing_texts<'t>(
 
 impl<'t> Lone<'t, '_, '_> {
     fn read_all(&mut self, w: &mut Writer<'t>) -> Option<()> {
-        while let Some((node, place)) = self.blocks.pop() {
-            if is_plain_container(node) {
-                self.push_inside(children(node));
-            } else {
-                self.read(w, node, place)?;
+        while let Some(block) = self.blocks.pop() {
+            let is_table = kind(block.node) == NodeKind::Table;
+            let is_alone = is_container(block.node) || (self.how.cells && is_table);
+            if is_alone {
+                self.push_inside(w, block);
+            }
+            if !is_alone || has_own_text(block.node) {
+                self.read(w, block, without_blocks(w.pool, block.node, is_alone))?;
             }
         }
         Some(())
     }
 
-    fn push_inside(&mut self, nodes: Arr<'t>) {
+    fn push_inside(&mut self, w: &Writer<'t>, block: Block<'t>) {
+        let nodes = if kind(block.node) == NodeKind::Table {
+            filled_cells(block.node)
+        } else {
+            children(block.node).iter().collect()
+        };
+        let parent = Some(&*w.pool.alloc(block));
+        let inside = nodes.into_iter().enumerate();
         self.blocks
-            .extend(nodes.iter().map(|node| (node, Place::Quote)));
+            .extend(inside.map(|(at, node)| Block { node, parent, at }));
     }
 
     /// `None` where the budget is spent.
-    fn read(&mut self, w: &mut Writer<'t>, node: N<'t>, place: Place) -> Option<()> {
-        let block = Arr::one(node)?;
-        place.write(w, block);
-        let (group, first) = self.group;
-        let starts = first
-            && place == Place::Document
-            && group
-                .first()
-                .is_some_and(|head| node::id(head) == node::id(node));
+    fn read(&mut self, w: &mut Writer<'t>, block: Block<'t>, node: N<'t>) -> Option<()> {
+        let tree = in_container(w.pool, node, block);
+        reset_lines(w);
+        let slot = Arr::Views(w.pool.slice(std::iter::once(tree)));
+        blocks::write_blocks(w, slot, "", 0, false);
+        let is_first = self
+            .group
+            .first()
+            .is_some_and(|head| node::id(head) == node::id(tree));
+        let starts = self.how.first && is_first;
         // The sole block of a group was read with it.
-        let known = group.len() == 1 && place == Place::Document;
-        if !known && !fits_budget(w, starts) {
+        let is_known = is_first && self.group.len() == 1;
+        if !is_known && !fits_budget(w, starts) {
             return None;
         }
         let source = group_source(w, starts);
         self.round.read(w, source, |w, _, parsed| {
-            let (read, alone) = place.read(children(parsed));
-            if !alone || !slot_equal(w, (block, read), false, self.line_ends) {
-                self.add_failing(w, node, read.first());
+            let read = read_in(node, tree, children(parsed));
+            let line_ends = self.how.line_ends;
+            let reads = |read| {
+                reads_back(w, node, read) || (line_ends && line_end_crs::nodes_equal(node, read))
+            };
+            if !read.is_some_and(reads) {
+                self.add_failing(w, node, read);
             }
         });
         Some(())
@@ -137,13 +139,14 @@ impl<'t> Lone<'t, '_, '_> {
                 let found = slots.iter().find(|(name, _)| name == path).map(|s| s.1);
                 let content = path == "children";
                 if content && is_block_parent(node) {
-                    self.push_inside(slot);
-                } else if let Some(found) = found.filter(|_| content && !inline) {
+                    return;
+                }
+                if let Some(found) = found.filter(|_| content && !inline) {
                     let places = slot.iter().enumerate();
                     pending.extend(places.map(|(at, node)| (node, found.get(at))));
                 } else if !found.is_some_and(|found| {
                     let inline = (content && inline) || path == "title";
-                    slot_equal(w, (slot, found), inline, self.line_ends)
+                    slot_equal(w, (slot, found), inline, self.how.line_ends)
                 }) {
                     texts_below(slot, &mut self.texts);
                 }
@@ -169,11 +172,31 @@ fn is_block_parent(node: N<'_>) -> bool {
     )
 }
 
-/// Whether only the blocks inside `node` can fail: a container without a title or caption.
-fn is_plain_container(node: N<'_>) -> bool {
+fn is_container(node: N<'_>) -> bool {
+    is_block_parent(node)
+        || matches!(
+            kind(node),
+            NodeKind::List | NodeKind::DefinitionList | NodeKind::LineBlock
+        )
+}
+
+/// Whether a container has a title or caption, which can fail beside its blocks.
+fn has_own_text(node: N<'_>) -> bool {
     let mut own = false;
-    for_each_slot(node, false, &mut |_, path, _| own |= path != "children");
-    !own && (is_block_parent(node) || kind(node) == NodeKind::List)
+    for_each_slot(node, false, &mut |_, path, _| {
+        own |= !matches!(path, "children" | "columns");
+    });
+    own
+}
+
+/// The cells of `table` that hold content.
+fn filled_cells(table: N<'_>) -> Vec<N<'_>> {
+    children(table)
+        .iter()
+        .flat_map(children)
+        .flat_map(children)
+        .filter(|cell| kind(*cell) == NodeKind::TableCell && !children(*cell).is_empty())
+        .collect()
 }
 
 /// Whether `slot` reads back as `read`, but for the CRs that its line ends lose (C2-W-016).
@@ -192,6 +215,6 @@ fn slot_equal(
         && slot
             .iter()
             .zip(read)
-            .all(|(node, read)| writer_equal(w, node, read)))
+            .all(|(node, read)| reads_back(w, node, read)))
         || (line_ends && line_end_crs::equal_without(slot, read, inline))
 }

@@ -402,6 +402,26 @@ fn fragment_places(
     Some(places)
 }
 
+/// The line of each of the `count` fragments of `cell` in its row, or `None` where no record fits.
+pub(super) fn fragment_lines(
+    w: &Writer<'_>,
+    row: V<'_>,
+    cell: V<'_>,
+    count: usize,
+) -> Option<Vec<usize>> {
+    let places = fragment_places(
+        w,
+        row,
+        cell,
+        count.checked_sub(1).filter(|below| *below > 0)?,
+    )?;
+    let below = places.into_iter().map(|(line, _)| usize::try_from(line));
+    std::iter::once(Ok(0))
+        .chain(below)
+        .collect::<Result<_, _>>()
+        .ok()
+}
+
 struct WrittenCell {
     prefix: String,
     first: String,

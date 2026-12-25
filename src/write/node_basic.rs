@@ -28,6 +28,7 @@ pub fn kind<'t>(n: impl Into<V<'t>>) -> NodeKind {
         V::Doc(_) => NodeKind::Document,
         V::Imp(crate::shared_value::Value::Object(map)) => map.kind(),
         V::Imp(_) => NodeKind::Unknown,
+        V::Frame(frame) => kind(frame.node),
         _ => unknown_kind(n),
     }
 }

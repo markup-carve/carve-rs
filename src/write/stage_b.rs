@@ -25,6 +25,8 @@ mod alts;
 mod backticks;
 #[path = "stage_b_brackets.rs"]
 mod brackets;
+#[path = "stage_b_cell_backticks.rs"]
+mod cell_backticks;
 #[path = "stage_b_choices.rs"]
 mod choices;
 #[path = "stage_b_first_line.rs"]

@@ -746,7 +746,7 @@ pub fn flatten<'t>(doc: N<'t>, pool: &'t Pool) -> Option<(Flat<'t>, N<'t>)> {
     for slot in found {
         flat.add(slot);
     }
-    let copy = V::Json(pool.alloc(flat.copy(doc)));
+    let copy = V::Json(pool.json(flat.copy(doc)));
     Some((flat, copy))
 }
 

@@ -19,6 +19,11 @@ pub(super) fn equal_without(nodes: Arr<'_>, read: Arr<'_>, leaf: bool) -> bool {
     nodes.len() == read.len() && nodes.iter().zip(&read).all(|(a, b)| same(a, b))
 }
 
+/// [`equal_without`] of two blocks.
+pub(super) fn nodes_equal(node: V<'_>, read: V<'_>) -> bool {
+    same(&Item::Node(node), &Item::Node(read))
+}
+
 fn same(a: &Item<'_>, b: &Item<'_>) -> bool {
     match (a, b) {
         (Item::Text(a), Item::Text(b)) => a == b,

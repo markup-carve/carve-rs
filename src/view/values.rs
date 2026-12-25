@@ -70,6 +70,7 @@ impl Arr<'_> {
             Self::Payload(items) => Self::Payload(items.get(range)?),
             Self::Json(items) => Self::Json(items.get(range)?),
             Self::Imp(items) => Self::Imp(items.get(range)?),
+            Self::Views(items) => Self::Views(items.get(range)?),
             _ => return None,
         })
     }

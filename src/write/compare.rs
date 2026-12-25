@@ -214,22 +214,8 @@ pub(super) fn compare_group<'t>(
     );
     let known = round.reads.equal.borrow().get(&asked).copied();
     round.equal = known.unwrap_or_else(|| {
-        let same = |expected: V<'_>, read_back: V<'_>| {
-            if !w.sp.lost.is_empty() {
-                node::written_equal(expected, read_back, w.unmarked)
-            } else if w.unmarked {
-                node::unmarked_trees_equal(expected, read_back)
-            } else {
-                node::trees_equal(expected, read_back)
-            }
-        };
         let equal = group.len() == actual.len()
-            && group.iter().zip(actual).all(|(expected, read_back)| {
-                // C2-X-023: a source form reads back as the core node it spells.
-                same(expected, read_back)
-                    || extension::with_core_sources(w, expected, read_back)
-                        .is_some_and(|core| same(V::Json(&core), read_back))
-            });
+            && (group.iter().zip(actual)).all(|(node, read)| same_as_written(w, node, read));
         round.reads.equal.borrow_mut().insert(asked, equal);
         equal
     });
@@ -266,6 +252,27 @@ pub(super) fn compare_group<'t>(
     check::place_opened_line_escapes(w, &mut c);
     round.equal = round.equal || misses_only_line_ends(w, &c, group);
     c
+}
+
+/// Whether `read` is the node that the spelling of `node` stands for, whose losses are reported.
+fn same_as_written(w: &Writer<'_>, node: V<'_>, read: V<'_>) -> bool {
+    let same = |node: V<'_>| {
+        if !w.sp.lost.is_empty() {
+            node::written_equal(node, read, w.unmarked)
+        } else if w.unmarked {
+            node::unmarked_trees_equal(node, read)
+        } else {
+            node::trees_equal(node, read)
+        }
+    };
+    // C2-X-023: a source form reads back as the core node it spells.
+    same(node)
+        || extension::with_core_sources(w, node, read).is_some_and(|core| same(V::Json(&core)))
+}
+
+/// [`same_as_written`], or equal but for what the writer reports on every spelling.
+pub(super) fn reads_back(w: &Writer<'_>, node: V<'_>, read: V<'_>) -> bool {
+    same_as_written(w, node, read) || writer_equal(w, node, read)
 }
 
 /// Whether the candidate misses nothing but line ends, which no spelling keeps.

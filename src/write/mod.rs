@@ -71,7 +71,7 @@ use coalesce::has_adjacent_plain_text;
 use coalesce::{Coalesced, coalesce_plain_text, is_plain_imp_text, is_plain_text};
 use compare::{
     GroupReads, MAX_KEPT_READ_CHARS, Reads, Round, compare_group, escape_kinds, reads_as,
-    writer_equal, written_text,
+    reads_back, writer_equal, written_text,
 };
 use entry::write_trimmed;
 pub use entry::write_value;
@@ -177,7 +177,7 @@ pub fn has_loss(entries: &[Entry]) -> bool {
 /// `normalize` (C2-W-127), and written. Returns the source and the writer's record.
 #[must_use]
 pub fn format_tree(doc: &Value, src: Option<&str>, settings: &Settings) -> (String, Vec<Entry>) {
-    let pool = typed_arena::Arena::new();
+    let pool = Pool::new();
     format_view(V::Json(doc), &pool, src, settings)
 }
 
@@ -205,7 +205,7 @@ pub(crate) fn format_view<'t>(
 }
 
 /// The nodes the writer makes while it writes a tree (C2-W-089 stand-ins).
-pub(crate) type Pool = typed_arena::Arena<Value>;
+pub(crate) type Pool = crate::Arena;
 
 /// `format` of a body with every default, or `None` where the writer reports a loss.
 pub(crate) fn format_plain(body: &str) -> Option<String> {

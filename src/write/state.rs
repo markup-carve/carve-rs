@@ -191,7 +191,7 @@ pub struct AttributeLines {
 #[derive(Clone)]
 #[allow(clippy::struct_excessive_bools)] // Independent switches of one write.
 pub struct Writer<'t> {
-    pub pool: &'t typed_arena::Arena<Value>,
+    pub pool: &'t super::Pool,
     pub div_matchers: Vec<String>,
     pub tab_members: AddrSet<usize>,
     pub named_divs: Option<std::sync::Arc<std::collections::HashSet<usize>>>,
@@ -410,7 +410,7 @@ impl<'t> Writer<'t> {
         self.beside_note.repair == NoteRepair::Candidates
     }
 
-    pub fn new(pool: &'t typed_arena::Arena<Value>, align_tables: bool) -> Self {
+    pub fn new(pool: &'t super::Pool, align_tables: bool) -> Self {
         Self {
             pool,
             div_matchers: Vec::new(),
@@ -585,7 +585,7 @@ impl<'t> Writer<'t> {
         if let Some(&known) = roles.get(&name) {
             return known;
         }
-        let node: &'t Value = pool.alloc(serde_json::json!({"type": "text", "value": value}));
+        let node: &'t Value = pool.json(serde_json::json!({"type": "text", "value": value}));
         let node = V::Json(node);
         roles.insert(name, node);
         node
