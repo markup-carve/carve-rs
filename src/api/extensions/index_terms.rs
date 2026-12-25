@@ -202,7 +202,7 @@ impl ArenaRenderer for Marker {
             .props
             .as_ref()
             .and_then(|props| props.get("id"))
-            .and_then(Value::as_str);
+            .and_then(|id| id.as_str());
         let mut element = Element::new("span");
         if let Some(id) = id {
             element = element.with_attribute("id", id);

@@ -4,6 +4,7 @@ use super::apparatus as app;
 use crate::Arena;
 use crate::html::esc;
 use crate::resolve::{folded_label, heading_key_plain};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,7 +30,24 @@ impl IndexHeadings {
         if keys.is_empty() {
             return Self::default();
         }
-        let by_text = Found::read(doc).fallbacks();
+        let mut notes = Vec::new();
+        app::walk(doc, &mut |node| {
+            let is_note = app::ty(node) == "footnote";
+            if is_note {
+                notes.push(node.clone());
+            }
+            !is_note
+        });
+        let mut found = Found::default();
+        found.body.collect(doc, true);
+        for mut note in notes {
+            let mut own = Part::default();
+            own.collect(&mut note, true);
+            let key = Read::deserialize(&note).ok().and_then(|note| note.key);
+            let same = found.notes.entry(key.unwrap_or_default().to_string());
+            same.or_default().push(own);
+        }
+        let by_text = found.fallbacks();
         if by_text.is_empty() {
             return Self::default();
         }
@@ -72,34 +90,34 @@ impl Part {
         app::walk(node, &mut |inside| {
             match app::ty(inside) {
                 "footnote" | "snippet_definition" => return false,
-                "footnote_ref" => self.marks.extend(key_of(inside)),
+                "footnote_ref" => {
+                    let mark = Read::deserialize(&*inside).ok().and_then(|mark| mark.key);
+                    self.marks.extend(mark.map(str::to_string));
+                }
                 "heading" => {
-                    if let Some((text, id)) = target(inside) {
-                        self.add(text, id, certain);
+                    let text = folded_label(&app::plain(app::children(inside)));
+                    let read = Read::deserialize(&*inside).ok();
+                    let id = read.and_then(|heading| heading.attrs.id.or(heading.generated_id));
+                    if let Some(id) = id.filter(|_| !text.is_empty()) {
+                        self.add(text, id.to_string(), certain);
                     }
                 }
                 "block_extension" | "inline_extension" | "leaf_extension" => {
-                    self.collect_extension(inside);
+                    for field in ["children", "slots", "fallback"] {
+                        // The walk leaves a fallback out, so each field stands in for the children.
+                        let Some(held) = inside.get_mut(field).map(|held| held.take()) else {
+                            continue;
+                        };
+                        let mut holder = json!({"children": held});
+                        self.collect(&mut holder, false);
+                        inside[field] = holder["children"].take();
+                    }
                     return false;
                 }
                 _ => {}
             }
             true
         });
-    }
-
-    /// The walk leaves a fallback out.
-    fn collect_extension(&mut self, node: &mut Value) {
-        for field in ["children", "slots", "fallback"] {
-            let Some(held) = node.get_mut(field) else {
-                continue;
-            };
-            let mut holder = json!({"children": held.take()});
-            self.collect(&mut holder, false);
-            if let (Some(held), Some(back)) = (node.get_mut(field), holder.get_mut("children")) {
-                *held = back.take();
-            }
-        }
     }
 
     fn add(&mut self, text: String, id: String, certain: bool) {
@@ -133,26 +151,6 @@ struct Found {
 }
 
 impl Found {
-    fn read(doc: &mut Value) -> Self {
-        let mut found = Self::default();
-        let mut notes = Vec::new();
-        app::walk(doc, &mut |node| {
-            let is_note = app::ty(node) == "footnote";
-            if is_note {
-                notes.push(node.clone());
-            }
-            !is_note
-        });
-        found.body.collect(doc, true);
-        for mut note in notes {
-            let mut own = Part::default();
-            own.collect(&mut note, true);
-            let key = key_of(&note).unwrap_or_default();
-            found.notes.entry(key).or_default().push(own);
-        }
-        found
-    }
-
     /// Adds the headings of the used notes, any of which may come first.
     fn fallbacks(self) -> BTreeMap<String, Rc<Fallback>> {
         let Self {
@@ -179,23 +177,23 @@ impl Found {
     }
 }
 
-fn key_of(node: &Value) -> Option<String> {
-    Some(node.get("key")?.as_str()?.to_string())
-}
-
 fn attribute_len(value: &str) -> usize {
     let mut out = String::new();
     esc::attr(value, &mut out);
     out.len()
 }
 
-/// The folded text and the id of a heading that a reference can name.
-fn target(node: &Value) -> Option<(String, String)> {
-    if app::ty(node) != "heading" {
-        return None;
-    }
-    let authored = node.pointer("/attrs/id");
-    let id = authored.or_else(|| node.get("generatedId"))?.as_str()?;
-    let text = folded_label(&app::plain(app::children(node)));
-    (!text.is_empty()).then(|| (text, id.to_string()))
+/// The fields of a heading or a footnote mark that decide what a reference resolves to.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Read<'a> {
+    #[serde(default, borrow)]
+    attrs: ReadAttrs<'a>,
+    generated_id: Option<&'a str>,
+    key: Option<&'a str>,
+}
+
+#[derive(Default, Deserialize)]
+struct ReadAttrs<'a> {
+    id: Option<&'a str>,
 }
