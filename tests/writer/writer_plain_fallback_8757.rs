@@ -92,6 +92,21 @@ fn blocks_that_split_or_pair_with_the_next_one_lose_nothing() {
     }
 }
 
+/// The first write has no source to go by, the format of what it wrote has.
+#[test]
+fn a_second_format_changes_nothing() {
+    for source in [
+        "- . 1{/\\`/}\\`{\\\"`\\\\[`\n  . - \\*a\n",
+        "| $ | | |\n| \\`}`a` | \\$\\` `` ` `` | *\\`\\\\`` ` |\n",
+        "| `c`-`` ```$\\`\\  | ` |\n",
+    ] {
+        assert_eq!(format(source), source);
+        let (written, losses) = write(source);
+        assert_eq!(losses, Vec::<String>::new(), "{source:?} -> {written:?}");
+        assert_eq!(format(&written), written, "{source:?}");
+    }
+}
+
 /// Each cell reads back alone, and the backticks of two cells still pair.
 #[test]
 fn a_table_whose_cells_pair_with_each_other_is_kept() {

@@ -440,7 +440,10 @@ impl<'t> StageB<'_, 't, '_> {
             self.round.last,
             self.reported,
         );
-        self.prune_dollar_escapes();
+        // The authored blocks start from the candidate as it is.
+        if self.w.authored.is_none() {
+            self.prune_dollar_escapes();
+        }
     }
 
     /// The plain fallback of C2-W-088, or its state for after the authored-block fallback. True where the group is
