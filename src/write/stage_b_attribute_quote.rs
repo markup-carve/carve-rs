@@ -40,7 +40,7 @@ pub(in crate::write) fn restore_attribute_quotes<'t>(
 }
 
 /// The texts that end in `{key="{` before a smart quote.
-fn quoted_texts<'t>(group: Arr<'t>) -> Vec<N<'t>> {
+fn quoted_texts(group: Arr<'_>) -> Vec<N<'_>> {
     let mut found = Vec::new();
     let mut pending = vec![group];
     while let Some(slot) = pending.pop() {

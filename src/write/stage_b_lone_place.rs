@@ -2,7 +2,10 @@
 //! lines read as they do in place.
 
 use super::is_block_parent;
-use crate::ast::{self, Node, NodeKind};
+use crate::ast::{
+    self, BlockQuote, DefinitionDescription, DefinitionList, LineBlock, Node, NodeKind, Table,
+    TableBody, TableRow,
+};
 use crate::view::{Arr, Frame, V};
 use crate::write::Pool;
 use crate::write::node::{N, children, id, kind, task, task_mark};
@@ -46,28 +49,29 @@ pub(super) fn in_container<'t>(pool: &'t Pool, node: N<'t>, block: Block<'t>) ->
     let table_row = |node| {
         let row = holder(
             pool,
-            Node::TableRow(pool.alloc(Default::default())),
+            Node::TableRow(pool.alloc(TableRow::default())),
             &[node],
         );
         holder(
             pool,
-            Node::TableBody(pool.alloc(Default::default())),
+            Node::TableBody(pool.alloc(TableBody::default())),
             &[row],
         )
     };
     let inner = match kind(parent.node) {
         NodeKind::Table => {
-            let table = Node::Table(pool.alloc(Default::default()));
+            let table = Node::Table(pool.alloc(Table::default()));
             holder(pool, table, &[table_row(node)])
         }
         NodeKind::LineBlock => {
-            let lines = Node::LineBlock(pool.alloc(Default::default()));
+            let lines = Node::LineBlock(pool.alloc(LineBlock::default()));
             holder(pool, lines, &[node])
         }
         NodeKind::DefinitionList => {
-            let description = Node::DefinitionDescription(pool.alloc(Default::default()));
+            let description =
+                Node::DefinitionDescription(pool.alloc(DefinitionDescription::default()));
             let description = holder(pool, description, &[filler(pool)]);
-            let list = Node::DefinitionList(pool.alloc(Default::default()));
+            let list = Node::DefinitionList(pool.alloc(DefinitionList::default()));
             holder(pool, list, &[node, description])
         }
         _ => return in_blocks(pool, node, parent, block.at),
@@ -81,7 +85,7 @@ fn in_blocks<'t>(pool: &'t Pool, node: N<'t>, parent: &Block<'t>, at: usize) -> 
     let outer = kind(parent.node);
     let is_item = outer == NodeKind::ListItem;
     if !is_item && !matches!(outer, NodeKind::DefinitionDescription | NodeKind::Footnote) {
-        let quote = Node::BlockQuote(pool.alloc(Default::default()));
+        let quote = Node::BlockQuote(pool.alloc(BlockQuote::default()));
         return holder(pool, quote, &[node]);
     }
     let first = is_item && at == 0;

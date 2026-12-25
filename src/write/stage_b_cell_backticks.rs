@@ -146,7 +146,7 @@ fn runs(value: &str) -> impl Iterator<Item = Range<usize>> {
     let is_tick = |byte: &u8| *byte == byte::TICK;
     let mut from = 0;
     std::iter::from_fn(move || {
-        let start = from + bytes.get(from..)?.iter().position(|byte| is_tick(byte))?;
+        let start = from + bytes.get(from..)?.iter().position(is_tick)?;
         let rest = bytes.get(start..)?.iter();
         from = start + rest.take_while(|byte| is_tick(byte)).count();
         Some(start..from)
