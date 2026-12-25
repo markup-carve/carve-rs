@@ -10,13 +10,12 @@ ALLOWED = {
     "extension_slots_6211.rs",
     "the_library_opens_no_file_without_the_fs_feature.rs",
 }
-# The 0.1 ledger of markup-carve/carve still names these files here; tests/compat01/ links to them until it names the group.
-PENDING = "compat01"
 # The path of a redirected module and the name of a module.
 MODULE = re.compile(r'^(?:#\[path = "([^"]+)"\]\n)?mod (\w+);', re.M)
 GROUPS = {
     "api": "the public API, typed trees, JSON requests and streaming",
     "cli": "the command line",
+    "compat01": "outputs of 0.1.14 that 0.2 keeps",
     "conformance": "the conformance corpus of the specification",
     "core": "rules that span several stages",
     "export": "Markdown, plain-text and ANSI exports",
@@ -44,9 +43,9 @@ def main() -> int:
     failures = [
         f"tests/{path.name}: move it into a group, tests/<group>/{path.name}, and add `mod {path.stem};` to its main.rs"
         for path in sorted(TESTS.glob("*.rs"))
-        if path.name not in ALLOWED and not path.name.startswith(PENDING)
+        if path.name not in ALLOWED
     ]
-    groups = sorted({path.parent for path in TESTS.glob("*/*.rs")} - {TESTS / "support", TESTS / PENDING})
+    groups = sorted({path.parent for path in TESTS.glob("*/*.rs")} - {TESTS / "support"})
     for group in groups:
         name = f"tests/{group.name}"
         main_file = group / "main.rs"
