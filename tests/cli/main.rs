@@ -22,12 +22,14 @@ mod cli_surface_7840;
 mod cli_top_level_help_5101;
 #[path = "../support/common.rs"]
 mod common;
+mod content_kept_in_views;
 mod fix_keeps_lint_default_6523;
 mod fix_snippet_heading_id_7619;
 #[path = "../support/holds.rs"]
 mod holds;
 mod id_prefix_7301;
 mod include_root_7871;
+mod label_fix_8810;
 mod lint_included_from_7929;
 mod output_alias_5839;
 mod render_view_7414;

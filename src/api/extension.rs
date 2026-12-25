@@ -724,7 +724,8 @@ impl Host<'_> {
     /// The core render of the nodes of a content output node (C2-X-083).
     fn content(&self, content: &Content, kept: Option<&mut Kept>) -> crate::html::TreeParts {
         if content.block {
-            return self.render_parts(&content.nodes, content.depth, kept);
+            // No heading of a slot opens a section (C2-H-026).
+            return self.render_parts(&content.nodes, Some(content.depth.unwrap_or(0)), kept);
         }
         let paragraph =
             crate::ast::owned::Node::Paragraph(Box::new(crate::ast::owned::Paragraph {
