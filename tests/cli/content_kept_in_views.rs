@@ -141,6 +141,13 @@ fn a_profile_keeps_the_notes_that_never_had_a_reference() {
         export("markdown", cycle),
         "a\n\n[^c]: one [^d]\n[^d]: two [^c]\n"
     );
+    // No export writes the named slots of an extension, so a reference there keeps no note and drops none.
+    let slot = r#"{"type":"document","astVersion":"3.0","extensions":[{"name":"x.y","version":"1.0.0","required":false,"slots":["s"]}],"children":[{"type":"block_extension","name":"x.y","version":"1.0.0","children":[],"slots":{"s":[{"type":"paragraph","children":[{"type":"footnote_ref","key":"a","namespace":"footnote"}]}]},"fallback":[{"type":"paragraph","children":[{"type":"text","value":"fb"}]}]},{"type":"footnote","key":"a","namespace":"footnote","children":[{"type":"paragraph","children":[{"type":"text","value":"note a"}]}]}]}"#;
+    let args = ["render", "--from-ast", "--to", "markdown"];
+    assert_eq!(
+        run(&[&args[..], &["--profile", "article"]].concat(), slot),
+        "fb\n\n[^a]: note a\n"
+    );
     // The heading degrades with its reference, so its note is not written (C2-H-094).
     let degraded = run(
         &["render", "--to", "markdown", "--profile", "comment"],
@@ -213,7 +220,9 @@ fn text_behind_a_break_in_a_cell_stays_text() {
         let html = format!("<table><tr><td>{cell}</td></tr></table>");
         let carve = run(&["import", "--from", "html"], &html);
         assert_eq!(carve.lines().last(), Some(last), "{carve}");
-        assert_eq!(run(&["fmt"], &carve), carve);
+        let read = run(&["render"], &carve);
+        assert!(read.contains("*x*"), "{read}");
+        assert_eq!(run(&["render"], &run(&["fmt"], &carve)), read);
     }
 }
 

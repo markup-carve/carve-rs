@@ -170,7 +170,9 @@ fn reached_notes(document: &Value) -> HashSet<String> {
             }
         }
         let items = value.as_array().into_iter().flatten();
-        let fields = value.as_object().into_iter().flat_map(|map| map.values());
+        // As the filter, this does not enter the named slots of an extension, which no export writes.
+        let node = value.as_object().filter(|map| map.contains_key("type"));
+        let fields = node.into_iter().flat_map(|map| map.values());
         let below = items
             .chain(fields)
             .filter(|v| v.is_array() || v.is_object());
