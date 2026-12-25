@@ -12,6 +12,7 @@ mod export_markdown_8190;
 mod export_markdown_carriers_7244;
 mod export_markdown_edge_space_flanking_7182;
 mod export_markdown_gfm_escapes_7216;
+mod export_markdown_heading_footnote_8788;
 mod export_markdown_inline_footnote_6129;
 mod export_markdown_intraword_combined_7215;
 mod export_markdown_invisible_paragraph;

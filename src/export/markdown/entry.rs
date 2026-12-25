@@ -1,9 +1,9 @@
 //! Private Markdown export entry stage.
 
 use super::{
-    Exporter, HashMap, HashSet, NodeId, R, State, VerseMode, blocks, children,
-    collapse_blank_lines, each_owned_node, footnote_section, frontmatter, heading_slugs,
-    holds_slug_heading, is_unresolved, strip_bidi, sv, trim_end_line, ty, visible_footnotes,
+    Exporter, HashMap, HashSet, R, State, VerseMode, blocks, children, collapse_blank_lines,
+    each_owned_node, footnote_section, frontmatter, heading_slugs, holds_slug_heading,
+    is_unresolved, strip_bidi, sv, trim_end_line, ty, visible_footnotes,
 };
 
 struct Initial<'v> {
@@ -45,21 +45,7 @@ fn collect<'v>(x: &Exporter<'v>) -> Initial<'v> {
     } else {
         HashSet::new()
     };
-    let mut slug_note_keys = HashMap::new();
-    let mut slug_reserved = reserved_footnote_keys.clone();
-    let mut slug_next = 1;
-    each_owned_node(document, &mut |node, _| {
-        if ty(node) == "inline_footnote" {
-            while slug_reserved.contains(&slug_next.to_string()) {
-                slug_next += 1;
-            }
-            let key = slug_next.to_string();
-            slug_reserved.insert(key.clone());
-            slug_note_keys.insert(NodeId::of(node), key);
-            slug_next += 1;
-        }
-    });
-    let slugs = heading_slugs(x, document, &referenced_footnotes, &slug_note_keys);
+    let slugs = heading_slugs(x, document, &referenced_footnotes);
     Initial {
         footnotes,
         reserved_footnote_keys,

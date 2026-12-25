@@ -642,8 +642,9 @@ pub fn plain_inline_text(x: &Exporter<'_>, nodes: &[Value]) -> String {
     out
 }
 
-/// The text GFM slugs for a heading: `<br>` adds none, a no-break space and
-/// an emoji shortcode are dropped, as 0.1 slugged them (carve#7143).
+/// The text GFM slugs for a heading: `<br>` and a footnote add none, a
+/// no-break space and an emoji shortcode are dropped, as 0.1 slugged them
+/// (carve#7143, carve#8788).
 pub fn gfm_heading_text(x: &Exporter<'_>, nodes: &[Value]) -> String {
     let mut out = String::new();
     plain_into(x, nodes, true, &mut out);
@@ -652,7 +653,7 @@ pub fn gfm_heading_text(x: &Exporter<'_>, nodes: &[Value]) -> String {
 
 fn gfm_heading_atom(node: &Value) -> Option<&'static str> {
     match ty(node) {
-        "hard_break" | "symbol" => Some(""),
+        "hard_break" | "symbol" | "footnote_ref" | "inline_footnote" => Some(""),
         "non_breaking_space" => Some("\u{a0}"),
         _ => None,
     }

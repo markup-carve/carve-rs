@@ -44,7 +44,7 @@ fn links_to_the_slug_of_a_heading_with_an_inline_note() {
         .unwrap()
         .output;
     assert!(output.contains("# Head [^1]"), "{output}");
-    assert!(output.contains("#head-1"), "{output}");
+    assert!(output.contains("](#head)"), "{output}");
 }
 
 #[test]

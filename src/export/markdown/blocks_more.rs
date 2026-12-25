@@ -556,7 +556,7 @@ pub(super) fn frontmatter(document: &Value) -> String {
     )
 }
 
-pub(super) const SLUG_CONTAINERS: [&str; 9] = [
+pub(super) const SLUG_CONTAINERS: [&str; 8] = [
     "section",
     "include",
     "block_quote",
@@ -565,44 +565,13 @@ pub(super) const SLUG_CONTAINERS: [&str; 9] = [
     "directive",
     "list",
     "list_item",
-    "footnote",
 ];
 
 /// GFM's slug of the text of a heading: lower case, punctuation dropped, spaces as hyphens.
-pub(super) fn slug_text(
-    x: &Exporter<'_>,
-    nodes: &[Value],
-    note_keys: &HashMap<NodeId<'_>, String>,
-) -> String {
-    let mut out = String::new();
-    for node in nodes {
-        if ty(node) == "inline_footnote" {
-            if let Some(key) = note_keys.get(&NodeId::of(node)) {
-                let _ = write!(out, "[^{key}]");
-            }
-        } else if contains_inline_note(children(node)) {
-            out.push_str(&slug_text(x, children(node), note_keys));
-        } else {
-            out.push_str(&gfm_heading_text(x, std::slice::from_ref(node)));
-        }
-    }
-    out
-}
-
-pub(super) fn contains_inline_note(nodes: &[Value]) -> bool {
-    nodes
-        .iter()
-        .any(|node| ty(node) == "inline_footnote" || contains_inline_note(children(node)))
-}
-
-pub(super) fn gfm_slug(
-    x: &Exporter<'_>,
-    heading: &Value,
-    note_keys: &HashMap<NodeId<'_>, String>,
-) -> String {
+fn gfm_slug(x: &Exporter<'_>, heading: &Value) -> String {
     static DROP: Re = LazyLock::new(|| Regex::new(r"[^\p{L}\p{M}\p{N}\p{Pc} -]").ok());
     use unicode_normalization::UnicodeNormalization as _;
-    let text: String = slug_text(x, children(heading), note_keys).nfc().collect();
+    let text: String = gfm_heading_text(x, children(heading)).nfc().collect();
     let lower = text.trim_matches([' ', '\t', '\n']).to_lowercase();
     match DROP.as_ref() {
         Some(r) => r.replace_all(&lower, "").replace(' ', "-"),
@@ -617,72 +586,77 @@ pub(super) fn holds_slug_heading(nodes: &[Value]) -> bool {
     })
 }
 
-/// The GFM slug of each heading with an id, in document order, with GFM's numbering of repeats.
-pub(super) fn heading_slugs(
-    x: &Exporter<'_>,
-    document: &Value,
-    referenced_footnotes: &HashSet<&str>,
-    note_keys: &HashMap<NodeId<'_>, String>,
-) -> HashMap<String, String> {
-    fn visit(
-        x: &Exporter<'_>,
-        nodes: &[Value],
-        referenced_footnotes: &HashSet<&str>,
-        note_keys: &HashMap<NodeId<'_>, String>,
-        seen_footnotes: &mut HashSet<String>,
-        slugs: &mut HashMap<String, String>,
-        counts: &mut HashMap<String, usize>,
-    ) {
+/// The headings whose containing block contributes to the rendered document.
+struct SlugHeadings<'v, 'k> {
+    used: &'k HashSet<&'v str>,
+    /// Every heading in source order.
+    source: Vec<&'v Value>,
+    body: Vec<&'v Value>,
+    noted: Vec<&'v Value>,
+    defined: HashSet<&'v str>,
+}
+
+impl<'v> SlugHeadings<'v, '_> {
+    fn visit(&mut self, nodes: &'v [Value], noted: bool) {
         for child in nodes {
-            if ty(child) == "footnote"
-                && (!referenced_footnotes.contains(sv(child, "key").unwrap_or(""))
-                    || !seen_footnotes.insert(sv(child, "key").unwrap_or("").to_string()))
-            {
-                continue;
-            }
             if ty(child) == "heading" {
-                let id = child
-                    .get("attrs")
-                    .and_then(|a| sv(a, "id"))
-                    .or_else(|| sv(child, "generatedId"));
-                let base = gfm_slug(x, child, note_keys);
-                let seen = *counts.get(&base).unwrap_or(&0);
-                counts.insert(base.clone(), seen + 1);
-                if let Some(id) = id
-                    && !slugs.contains_key(id)
-                {
-                    slugs.insert(
-                        id.to_string(),
-                        if seen == 0 {
-                            base
-                        } else {
-                            format!("{base}-{seen}")
-                        },
-                    );
+                self.source.push(child);
+                if noted {
+                    self.noted.push(child);
+                } else {
+                    self.body.push(child);
+                }
+            } else if ty(child) == "footnote" {
+                let key = sv(child, "key").unwrap_or("");
+                if self.used.contains(key) && self.defined.insert(key) {
+                    self.visit(children(child), true);
                 }
             } else if SLUG_CONTAINERS.contains(&ty(child)) {
-                visit(
-                    x,
-                    children(child),
-                    referenced_footnotes,
-                    note_keys,
-                    seen_footnotes,
-                    slugs,
-                    counts,
-                );
+                self.visit(children(child), noted);
             }
         }
     }
+}
+
+/// The GFM slug of each heading with an id, with GFM's numbering of repeats in
+/// written order: the notes stand behind the body. An id used twice belongs to
+/// the first heading of the source (C2-H-024).
+pub(super) fn heading_slugs(
+    x: &Exporter<'_>,
+    document: &Value,
+    used: &HashSet<&str>,
+) -> HashMap<String, String> {
+    let mut found = SlugHeadings {
+        used,
+        source: Vec::new(),
+        body: Vec::new(),
+        noted: Vec::new(),
+        defined: HashSet::new(),
+    };
+    found.visit(children(document), false);
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    let mut anchors = HashMap::new();
+    for &heading in found.body.iter().chain(&found.noted) {
+        let base = gfm_slug(x, heading);
+        let seen = counts.entry(base.clone()).or_default();
+        let anchor = if *seen == 0 {
+            base
+        } else {
+            format!("{base}-{seen}")
+        };
+        *seen += 1;
+        anchors.insert(NodeId::of(heading), anchor);
+    }
     let mut slugs = HashMap::new();
-    visit(
-        x,
-        children(document),
-        referenced_footnotes,
-        note_keys,
-        &mut HashSet::new(),
-        &mut slugs,
-        &mut HashMap::new(),
-    );
+    for heading in found.source {
+        let id = heading
+            .get("attrs")
+            .and_then(|a| sv(a, "id"))
+            .or_else(|| sv(heading, "generatedId"));
+        if let (Some(id), Some(anchor)) = (id, anchors.remove(&NodeId::of(heading))) {
+            slugs.entry(id.to_string()).or_insert(anchor);
+        }
+    }
     slugs
 }
 
