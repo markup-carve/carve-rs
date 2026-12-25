@@ -110,12 +110,6 @@ pub(super) fn parse_call(
 }
 
 pub(super) fn with_extensions(host: &Carve, opts: &CallOptions) -> Result<Carve, Error> {
-    if let Some(ext) = opts.renderers.iter().find(|r| !opts.extensions.contains(r)) {
-        return Err(Error::option(
-            "renderers",
-            format!("{ext} is not among the enabled extensions"),
-        ));
-    }
     let mut enabled = host.clone();
     for ext in &opts.extensions {
         if ext == "carve.tab" {
@@ -146,5 +140,24 @@ pub(super) fn with_extensions(host: &Carve, opts: &CallOptions) -> Result<Carve,
             enabled.enable_standard(ext.parse()?, standard)?;
         }
     }
+    enable_member_renderers(&mut enabled, opts)?;
     Ok(enabled)
+}
+
+/// C2-X-072: `carve.glossary` registers `carve.term` with it, so `renderers`
+/// may name a member that an enabled extension brought.
+fn enable_member_renderers(enabled: &mut Carve, opts: &CallOptions) -> Result<(), Error> {
+    for ext in &opts.renderers {
+        if opts.extensions.contains(ext) {
+            continue;
+        }
+        let standard = ext.parse::<super::super::StandardExtension>().is_ok();
+        if !standard || !enabled.enable_member_renderer(ext) {
+            return Err(Error::option(
+                "renderers",
+                format!("{ext} is not among the enabled extensions"),
+            ));
+        }
+    }
+    Ok(())
 }
