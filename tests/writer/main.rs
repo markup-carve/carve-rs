@@ -181,6 +181,7 @@ mod writer_stage_b_forest;
 mod writer_stage_b_opened_lines_7973;
 mod writer_strong_abbreviation_6143;
 mod writer_supplied_finds_8713;
+mod writer_supplied_shapes_8760;
 mod writer_supplied_text_ends_8878;
 mod writer_table_comment_typed_opener_7367;
 mod writer_table_nul_wrap_6677;
