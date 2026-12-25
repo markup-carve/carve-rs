@@ -45,6 +45,7 @@ mod reference_key_7492;
 mod reference_lang_fmt;
 mod reference_ranges_8272;
 mod reference_rounds_6772;
+mod reopened_notes_8710;
 mod settled_note_text_5704;
 mod social_ranges_5997;
 #[path = "../support/inline.rs"]
