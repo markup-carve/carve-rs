@@ -3,6 +3,7 @@
 //! content places the lines.
 
 use super::attrs::{BlockParts, brace_block, plain_block, quoted_ticks};
+use super::code_value::{code_value, join_blank_lines};
 use super::node::{N, attrs, children, has, id, s, text, written_inlines};
 use super::state::{Writer, lose, trim_end};
 use crate::ast::NodeKind;
@@ -339,7 +340,12 @@ fn unspellable_code(value: &str) -> bool {
 }
 
 fn span_value(w: &mut Writer<'_>, node: V<'_>, flags: u32) -> String {
-    let spelled = cell_value(w, node, text(node), flags);
+    let value = if kind(node) == NodeKind::Code {
+        code_value(w, node)
+    } else {
+        text(node).into()
+    };
+    let spelled = cell_value(w, node, &value, flags);
     if unspellable_code(&spelled) {
         lose(w, node, Some("value"));
     }
@@ -1454,17 +1460,20 @@ fn part_end(w: &mut Writer<'_>, nodes: &[N<'_>], at: usize) -> usize {
 }
 
 /// C2-W-112: code spans with nothing between them are written as one span.
-fn code_run(nodes: &[N<'_>], from: usize, end: usize) -> String {
+fn code_run(w: &mut Writer<'_>, nodes: &[N<'_>], from: usize, end: usize) -> String {
     let mut value = String::new();
-    for n in nodes.get(from..end).unwrap_or(&[]) {
-        if kind(n) == NodeKind::Code {
+    for (at, &n) in nodes.get(from..end).unwrap_or(&[]).iter().enumerate() {
+        if at == 0 {
+            value.push_str(&code_value(w, n));
+        } else if kind(n) == NodeKind::Code {
+            // The spans behind the first are reported as a whole.
             value.push_str(text(n));
         }
     }
     let last = nodes
         .get(end.saturating_sub(1))
         .map_or(String::new(), |n| plain_block(*n));
-    code_span(&value) + &last
+    code_span(&join_blank_lines(&value)) + &last
 }
 
 fn write_part_into<'t>(
@@ -1490,7 +1499,7 @@ fn write_part_into<'t>(
     }
     let start = out.len();
     if end > at + 1 {
-        out.push_str(&code_run(nodes, at, end));
+        out.push_str(&code_run(w, nodes, at, end));
     } else {
         write_inline_into(w, node, flags, out);
     }

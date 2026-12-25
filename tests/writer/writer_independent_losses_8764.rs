@@ -20,11 +20,15 @@ fn losses(children: &Value) -> Vec<String> {
 }
 
 fn paragraph(kind: &str, value: &str) -> Value {
-    json!({ "type": "paragraph", "children": [{ "type": kind, "value": value }] })
+    let mut leaf = json!({ "type": kind, "value": value });
+    if kind == "math" {
+        leaf["display"] = json!(false);
+    }
+    json!({ "type": "paragraph", "children": [leaf] })
 }
 
-fn code() -> Value {
-    paragraph("code", "a\n\nb")
+fn math() -> Value {
+    paragraph("math", "a\n\nb")
 }
 
 fn quote(children: &Value) -> Value {
@@ -51,11 +55,11 @@ fn table(first: &str, last: &str) -> Value {
 }
 
 #[test]
-fn a_changed_cell_in_a_nested_quote_is_reported_beside_the_code_spans() {
+fn a_changed_cell_in_a_nested_quote_is_reported_beside_the_math_spans() {
     for value in ["b\r\nc", "b\r\n\u{FFFD}"] {
-        let inner = quote(&json!([code(), table("1", value)]));
+        let inner = quote(&json!([math(), table("1", value)]));
         assert_eq!(
-            losses(&json!([quote(&json!([code(), inner]))])),
+            losses(&json!([quote(&json!([math(), inner]))])),
             [
                 "structure-unspellable /children/0/children/0/children/0".to_string(),
                 "structure-unspellable /children/0/children/1/children/0/children/0".to_string(),
@@ -66,18 +70,18 @@ fn a_changed_cell_in_a_nested_quote_is_reported_beside_the_code_spans() {
 }
 
 #[test]
-fn a_block_that_reads_back_beside_a_code_span_is_not_reported() {
+fn a_block_that_reads_back_beside_a_math_span_is_not_reported() {
     let span = "structure-unspellable /children/0/children/0/children/0";
     for block in [
         table("1", "b\nc"),
         table("1", "b\n\u{FFFD}"),
         table("1", "b"),
     ] {
-        assert_eq!(losses(&json!([quote(&json!([code(), block]))])), [span]);
+        assert_eq!(losses(&json!([quote(&json!([math(), block]))])), [span]);
         assert_eq!(
             losses(&json!([quote(&json!([
-                code(),
-                quote(&json!([code(), block]))
+                math(),
+                quote(&json!([math(), block]))
             ]))])),
             [
                 span,
@@ -89,10 +93,10 @@ fn a_block_that_reads_back_beside_a_code_span_is_not_reported() {
 
 /// The fence in the first span takes the blocks behind it in.
 #[test]
-fn a_block_that_a_code_span_takes_in_keeps_its_report() {
-    let fence = paragraph("code", "a\n\n```\n\nb");
+fn a_block_that_a_math_span_takes_in_keeps_its_report() {
+    let fence = paragraph("math", "a\n\n```\n\nb");
     let found = losses(&json!([quote(&json!([
-        code(),
+        math(),
         quote(&json!([fence, table("1", "b c"), paragraph("text", "p")])),
     ]))]));
     for path in [1, 2] {
@@ -103,12 +107,12 @@ fn a_block_that_a_code_span_takes_in_keeps_its_report() {
 
 #[test]
 fn a_block_is_not_taken_for_one_with_another_target() {
-    let holder = paragraph("code", "a\n\n[l](a)\n\n```\n\nb");
+    let holder = paragraph("math", "a\n\n[l](a)\n\n```\n\nb");
     let link =
         json!({ "type": "link", "href": "b", "children": [{ "type": "text", "value": "l" }] });
     let taken = json!({ "type": "paragraph", "children": [link] });
     let found = losses(&json!([quote(&json!([
-        code(),
+        math(),
         quote(&json!([holder, taken]))
     ]))]));
     let block = "structure-unspellable /children/0/children/1/children/1".to_string();
@@ -118,7 +122,7 @@ fn a_block_is_not_taken_for_one_with_another_target() {
 #[test]
 fn a_node_that_only_the_write_without_the_span_loses_is_not_reported() {
     let strong = json!({ "type": "strong", "children": [{ "type": "text", "value": "hi" }] });
-    let children = json!([{ "type": "comment", "form": "line", "value": "c" }, { "type": "code", "value": "a\n\nb" }, strong]);
+    let children = json!([{ "type": "comment", "form": "line", "value": "c" }, { "type": "math", "display": false, "value": "a\n\nb" }, strong]);
     assert_eq!(
         losses(&json!([{ "type": "paragraph", "children": children }])),
         [
@@ -130,26 +134,26 @@ fn a_node_that_only_the_write_without_the_span_loses_is_not_reported() {
 
 /// The fence in the second span takes the break in, and the word `x` in a span of its own reads back.
 #[test]
-fn a_break_that_a_code_span_takes_in_is_reported_and_a_code_span_x_is_not() {
-    let fence = paragraph("code", "a\n\n```\n\nb");
+fn a_break_that_a_math_span_takes_in_is_reported_and_a_math_span_x_is_not() {
+    let fence = paragraph("math", "a\n\n```\n\nb");
     let found = losses(&json!([quote(&json!([
-        code(),
+        math(),
         quote(&json!([fence, { "type": "thematic_break" }])),
     ]))]));
     let block = "structure-unspellable /children/0/children/1/children/1".to_string();
     assert!(found.contains(&block), "{found:?}");
     let found = losses(&json!([quote(&json!([
-        code(),
-        quote(&json!([code(), paragraph("code", "x")])),
+        math(),
+        quote(&json!([math(), paragraph("math", "x")])),
     ]))]));
     assert_eq!(found.len(), 2, "{found:?}");
 }
 
 /// C2-W-124: the loss is that of the span, not of the mark around it.
 #[test]
-fn a_code_span_in_a_mark_is_reported_and_not_the_mark() {
+fn a_math_span_in_a_mark_is_reported_and_not_the_mark() {
     let strong = json!({ "type": "strong", "children": [
-        { "type": "code", "value": "b\n\nc" }, { "type": "text", "value": "{" },
+        { "type": "math", "display": false, "value": "b\n\nc" }, { "type": "text", "value": "{" },
     ] });
     let paragraph =
         json!({ "type": "paragraph", "children": [{ "type": "text", "value": "a" }, strong] });
@@ -164,7 +168,7 @@ fn a_code_span_in_a_mark_is_reported_and_not_the_mark() {
 fn a_lone_cr_in_a_data_table_cell_is_no_loss() {
     for value in ["x\ry\nz", "b\n\rc", "\rb\nc", "b\r\rc\n"] {
         assert_eq!(
-            losses(&json!([code(), quote(&json!([table("1", value)]))])),
+            losses(&json!([math(), quote(&json!([table("1", value)]))])),
             ["structure-unspellable /children/0/children/0"],
             "{value:?}"
         );
@@ -174,7 +178,7 @@ fn a_lone_cr_in_a_data_table_cell_is_no_loss() {
 #[test]
 fn data_tables_with_an_equal_cell_are_told_apart() {
     for (first, last) in [(" 1", "1"), ("1", " 1"), ("1", "2")] {
-        let fence = paragraph("code", "a\n\n```\n\nb");
+        let fence = paragraph("math", "a\n\n```\n\nb");
         assert_eq!(
             losses(&json!([table(first, "b\nc"), fence, table(last, "b\nc")])),
             [

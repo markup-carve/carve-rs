@@ -22,6 +22,7 @@ mod facts;
 pub(crate) mod format_fields;
 pub(crate) use facts::{joined_text_ranges, locate_wraps};
 mod code_loss_alignment;
+pub(crate) mod code_value;
 mod flatten;
 mod inline;
 mod joined_code_losses;

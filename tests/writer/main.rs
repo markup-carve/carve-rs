@@ -61,6 +61,7 @@ mod writer_cell_wrap_text_brace_5185;
 mod writer_closer_chain_8023;
 mod writer_closer_children_8031;
 mod writer_closer_repairs_rs41;
+mod writer_code_blank_line_8806;
 mod writer_code_span_sibling_7749;
 mod writer_code_value_line_feed_7991;
 mod writer_comment_closer_4757;

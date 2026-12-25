@@ -1,5 +1,6 @@
 //! C2-W-112: the first node of an adjacent code run carries the joined value.
 
+use super::code_value::join_blank_lines;
 use super::inline::{holds_nothing, joins_next_code};
 use super::node::{for_each_slot, has, id, text, ty};
 use super::state::{Loss, Writer};
@@ -125,7 +126,7 @@ fn carrier_survives(w: &Writer<'_>, nodes: &[V<'_>], at: usize, second: V<'_>) -
         .take_while(|node| kind(**node) == NodeKind::Code)
         .map(|node| text(*node))
         .collect::<String>();
-    !joined.is_empty() && !has_blank_line(&joined)
+    !joined.is_empty() && !has_blank_line(&join_blank_lines(&joined))
 }
 
 fn has_blank_line(value: &str) -> bool {

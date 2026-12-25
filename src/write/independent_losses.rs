@@ -2,6 +2,7 @@
 //! such a span, and it keeps the read-back from being compared around it. The losses of the tree without these spans
 //! do not follow from them.
 
+use super::code_value::holds_blank_line;
 use super::inline::is_inline_node;
 use super::node::{for_each_slot, kind, pointer, result_fields, skipped_in, span, ty};
 use super::taken_blocks::{BlockReadback, Readback, broken_spans, line_feeds, read_blocks};
@@ -14,7 +15,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 const STRUCTURE: &str = "structure-unspellable";
 
-/// Puts a word in the place of each verbatim span of `doc` over a blank line and returns the line feeds of these spans
+/// Puts a word in the place of each math or literal span of `doc` over a blank line and returns the line feeds of these spans
 /// by path.
 pub(crate) fn replace_spans(doc: &mut Document) -> BTreeMap<String, usize> {
     let mut spans = BTreeMap::new();
@@ -25,7 +26,6 @@ pub(crate) fn replace_spans(doc: &mut Document) -> BTreeMap<String, usize> {
         }
         skipped = None;
         let value = match node {
-            Node::Code(n) => &mut n.value,
             Node::LiteralInline(n) => &mut n.value,
             Node::Math(n) => &mut n.value,
             // These write their source.
@@ -42,18 +42,6 @@ pub(crate) fn replace_spans(doc: &mut Document) -> BTreeMap<String, usize> {
         false
     });
     spans
-}
-
-fn holds_blank_line(value: &str) -> bool {
-    let inner = value
-        .split_once('\n')
-        .and_then(|(_, rest)| rest.rsplit_once('\n'));
-    inner.is_some_and(|(inner, _)| {
-        inner.split('\n').any(|line| {
-            let line = line.strip_suffix('\r').unwrap_or(line);
-            line.trim_matches([' ', '\t']).is_empty()
-        })
-    })
 }
 
 /// A write of a tree: its source and its losses.
