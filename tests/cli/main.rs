@@ -22,6 +22,7 @@ mod cli_surface_7840;
 mod cli_top_level_help_5101;
 #[path = "../support/common.rs"]
 mod common;
+mod content_kept_in_views;
 mod fix_keeps_lint_default_6523;
 mod fix_snippet_heading_id_7619;
 #[path = "../support/holds.rs"]

@@ -385,7 +385,8 @@ impl Degrade<'_> {
                     out.push_str(&c.n.map_or_else(|| "#".to_string(), |n| n.to_string()));
                 }
                 other => {
-                    pending.extend(other.children().unwrap_or_default().iter().rev());
+                    let shown = crate::resolve::plain::shown_children(other);
+                    pending.extend(shown.unwrap_or_default().iter().rev());
                 }
             }
         }

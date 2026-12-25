@@ -121,20 +121,13 @@ fn key(attrs: &mut Map<String, Value>, name: &str, value: &str) {
     keys.push(json!([name, value]));
 }
 
+/// [`tree::derived`] of the title of a heading on the JSON view.
 fn derived(nodes: &[Value]) -> Vec<Value> {
-    nodes
+    let title: Vec<crate::ast::owned::Node> =
+        crate::ast::owned::from_value(Value::Array(nodes.to_vec())).unwrap_or_default();
+    tree::derived(&title)
         .iter()
-        .filter(|node| {
-            !node
-                .get("data")
-                .and_then(Value::as_object)
-                .is_some_and(|data| data.values().any(|v| v.as_str() == Some("chrome")))
-                && !matches!(
-                    node.get("type").and_then(Value::as_str),
-                    Some("footnote_ref" | "inline_footnote")
-                )
-        })
-        .cloned()
+        .filter_map(|node| crate::ast::owned::to_value(node).ok())
         .collect()
 }
 

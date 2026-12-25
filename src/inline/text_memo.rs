@@ -47,6 +47,8 @@ pub(super) struct TextMemo {
     no_label_from: Option<usize>,
     /// The last label a `%%` cut: from its start to the `%%` no `]` ends one.
     cut_label: Range<usize>,
+    /// The last searched id of a cross-reference, up to the byte that ends it.
+    xref_id: Range<usize>,
     /// What the last failed search for a link destination left open.
     pub(super) unclosed_parens: Vec<usize>,
     pub(super) attr_blocks: BlockMemo,
@@ -60,6 +62,7 @@ impl Default for TextMemo {
             hash_closers: CloserSearch::new("#}"),
             no_label_from: None,
             cut_label: 0..0,
+            xref_id: 0..0,
             unclosed_parens: Vec::new(),
             attr_blocks: BlockMemo::default(),
         }
@@ -88,6 +91,19 @@ impl TextMemo {
     pub(super) fn atom_limit(&self, text: &str, at: usize) -> usize {
         let i = self.barriers.partition_point(|&start| start <= at);
         self.barriers.get(i).copied().unwrap_or(text.len())
+    }
+
+    /// Whether the text at `at` is no `</#`, or one whose id ends at a `>` (C2-I-096).
+    pub(super) fn closes_xref(&mut self, text: &str, at: usize) -> bool {
+        let Some(id) = text.get(at..).and_then(|rest| rest.strip_prefix("</#")) else {
+            return true;
+        };
+        let start = at + "</#".len();
+        if !self.xref_id.contains(&start) {
+            let len = id.find(['>', ' ', '\n']).unwrap_or(id.len());
+            self.xref_id = start..start + len;
+        }
+        text.as_bytes().get(self.xref_id.end) == Some(&b'>')
     }
 
     /// The label from `at`; once no `]` follows, none follows later either.
