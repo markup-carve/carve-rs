@@ -187,6 +187,15 @@ pub struct NoteCarets<'t> {
     pub clause_alts: AddrSet<usize>,
 }
 
+/// The marks that the comparison reported, by node and place.
+#[derive(Clone, Default)]
+pub struct ReportedMarks {
+    /// Potential openers placed by a reported kind in the current group.
+    pub openers: AddrSet<(usize, usize)>,
+    /// C2-W-088, C2-W-091: star escapes of a reported `*` kind outside a reference block, which the prune keeps.
+    pub stars: AddrSet<(usize, usize)>,
+}
+
 /// Which nodes write no attribute line where they stand, or write it elsewhere.
 #[derive(Clone, Copy, Default)]
 pub struct AttributeLines {
@@ -262,10 +271,7 @@ pub struct Writer<'t> {
     pub kind_escapes: bool,
     /// A bracket kind reported in this group's kind pass; its potential openers survive pruning.
     pub bracket_kind_reported: bool,
-    /// Potential openers placed by a reported kind in the current group.
-    pub reported_openers: AddrSet<(usize, usize)>,
-    /// C2-W-088, C2-W-091: star escapes of a reported `*` kind outside a reference block, which the prune keeps.
-    pub reported_stars: AddrSet<(usize, usize)>,
+    pub reported: ReportedMarks,
     /// Trials kept before later repairs that may become idle once the group settles.
     pub kept_trials: Vec<(N<'t>, usize)>,
     /// No text of a JSON tree holds a C2-W-146 mark byte, so no group asks for a pair escape.
@@ -313,6 +319,7 @@ pub struct Writer<'t> {
     pub stand_ins: AddrMap<usize, HashMap<String, N<'t>>>,
     /// C2-A-175: which lost wrapper supplied each piece of text, including ruby parentheses.
     pub lost_content: AddrMap<usize, crate::ast::NodeKind>,
+    pub(super) read_forms: super::read_form::ReadForms<'t>,
     pub line_opens: HashMap<String, bool>,
     pub work_chars: usize,
     pub work_limit: usize,
@@ -466,8 +473,7 @@ impl<'t> Writer<'t> {
             open_colons: crate::hash::AddrSet::default(),
             kind_escapes: true,
             bracket_kind_reported: false,
-            reported_openers: AddrSet::default(),
-            reported_stars: AddrSet::default(),
+            reported: ReportedMarks::default(),
             kept_trials: Vec::new(),
             no_mark_text: false,
             closer_kinds: false,
@@ -494,6 +500,7 @@ impl<'t> Writer<'t> {
             node_ids: AddrMap::default(),
             stand_ins: AddrMap::default(),
             lost_content: AddrMap::default(),
+            read_forms: super::read_form::ReadForms::default(),
             line_opens: HashMap::new(),
             work_chars: 0,
             work_limit: usize::MAX,

@@ -6,6 +6,7 @@ use super::super::node::{
     result_fields, same_type, text, title, written_inlines,
 };
 use super::super::state::Writer;
+use super::unheld::written_children;
 use super::{
     Check, Cursor, RepairProcedure, RoundKind, change_form, compare_blocks, compare_inlines,
     content_flags, differing_field, ends_line_with_cr, escape_at, escape_line_start, field_differs,
@@ -17,6 +18,7 @@ use crate::ast::NodeKind;
 use crate::view::{Arr, V};
 use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
+use std::borrow::Cow;
 
 /// C2-A-175, C2-X-023: a lost ruby, small caps or extension, which the writer writes as its content, or a pair without
 /// content, which it writes as nothing (C2-W-116).
@@ -556,31 +558,10 @@ pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
     // A content that ended early in another block keeps nothing of this one from being compared.
     c.cut = false;
     if is_inline_parent(e) {
-        let prior_losses = c.losses.len();
-        let outer_node = c.stop_node.take();
-        let outer_code = c.inline_context.unheld_code;
-        let stage_b = c.procedure == RepairProcedure::StageB && is_leaf_block(e);
-        c.inline_context.unheld_code = stage_b && code_spans(a) > code_spans(e);
-        let outer_leaf = c.inline_context.leaf.replace(kind(e));
         let expected = refs(children(e));
-        let consumed =
-            consumed + lose_blank_cr_lines(w, c, e, expected.get(consumed..).unwrap_or_default());
-        compare_inlines(
-            w,
-            c,
-            expected.get(consumed..).unwrap_or_default(),
-            children(a),
-            e,
-        );
-        // C2-W-088: Stage B reports every construct the parse holds and the tree does not; the rounds of the
-        // reported escapes only keep to the comparison's own reports.
-        if stage_b || w.report_behind && w.kind_escapes && is_leaf_block(e) {
-            report_unheld(w, c, e, a);
-        }
-        locate_stanza_losses(c, e, prior_losses);
-        c.inline_context.unheld_code = outer_code;
-        c.inline_context.leaf = outer_leaf;
-        c.stop_node = outer_node.or(c.stop_node);
+        let written = expected.get(consumed..).unwrap_or_default();
+        let blank = lose_blank_cr_lines(w, c, e, written);
+        compare_leaf_content(w, c, e, (written.get(blank..).unwrap_or_default(), None), a);
     } else {
         compare_children(w, c, e, a);
     }
@@ -588,6 +569,35 @@ pub(super) fn compare_block<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
     c.span_marks = marks;
     c.flags = flags;
     true
+}
+
+/// Compares the inlines `written` of `e` with the content of `a`. `line` holds them where they are not the content of
+/// `e` as the tree has it.
+pub(super) fn compare_leaf_content<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    e: N<'t>,
+    (written, line): (&[N<'t>], Option<&[N<'t>]>),
+    a: V<'_>,
+) {
+    let prior_losses = c.losses.len();
+    let outer_node = c.stop_node.take();
+    let outer_code = c.inline_context.unheld_code;
+    let is_leaf = is_leaf_block(e);
+    let stage_b = c.procedure == RepairProcedure::StageB && is_leaf;
+    c.inline_context.unheld_code = stage_b && code_spans(a) > code_spans(e);
+    let outer_leaf = c.inline_context.leaf.replace(kind(e));
+    compare_inlines(w, c, written, children(a), e);
+    // C2-W-088: Stage B reports every construct the parse holds and the tree does not; the rounds of the
+    // reported escapes only keep to the comparison's own reports.
+    if stage_b || w.report_behind && w.kind_escapes && is_leaf {
+        let kids = line.map_or_else(|| written_children(e).into(), Cow::Borrowed);
+        report_unheld(w, c, e, &kids, a);
+    }
+    locate_stanza_losses(c, e, prior_losses);
+    c.inline_context.unheld_code = outer_code;
+    c.inline_context.leaf = outer_leaf;
+    c.stop_node = outer_node.or(c.stop_node);
 }
 
 /// C2-W-016: a line of one CR at the start of the paragraph `e` is written as a blank line, so the CR is the one loss of

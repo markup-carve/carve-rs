@@ -1,7 +1,6 @@
 //! C2-W-117: values that a line comment or a line feed changes where the read-back comparison does not reach them,
 //! because another loss before them leaves the tree and the parse without a common place.
 
-use super::blocks::is_unopened_list;
 use super::cell_rows::{CellRows, ends_in_backslash};
 use super::claim_lines::class_breaks;
 use super::flatten::holds_break;
@@ -403,9 +402,6 @@ impl<'t> Scan<'t> {
         }
         self.pass_cr(node);
         self.pass_break(w, node, line);
-        if is_unopened_list(node) {
-            lose(w, node, None);
-        }
         match kind(node) {
             NodeKind::SoftBreak | NodeKind::HardBreak => self.enter_break(w, node, line),
             NodeKind::Text => {
@@ -724,6 +720,11 @@ fn keeps_backslash(nodes: Arr<'_>, at: usize) -> bool {
         .rev()
         .filter_map(|i| nodes.get(i))
         .find(|n| kind(*n) != NodeKind::Text || !text(*n).is_empty());
+    keeps_backslash_behind(before)
+}
+
+/// [`keeps_backslash`] by the last node that writes anything before the break.
+pub(super) fn keeps_backslash_behind(before: Option<V<'_>>) -> bool {
     before.is_none_or(|n| match kind(n) {
         NodeKind::Text => text(n).ends_with([' ', '\t']),
         NodeKind::SmallCaps => keeps_backslash(children(n), children(n).len()),

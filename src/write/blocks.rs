@@ -10,12 +10,13 @@ use super::backtick_kind::escape_backtick_kind;
 use super::hard_break_div::uses_hard_break_opener;
 use super::inline::{
     BARE_BREAKS, IN_FIGURE_GROUP, braced_comment, is_blank_content, label_text, line_comment_text,
-    write_content, write_inlines, write_title,
+    line_nodes, write_content, write_inlines, write_title,
 };
 use super::node::{
     N, caption, children, classes, has, id, int, list, marker, marker_start, s, task, task_mark,
     text,
 };
+use super::read_form::lose_unread_entries;
 use super::state::{Below, Writer, emit, emit_lines, lose, note_place};
 use super::table::{table_attribute, write_table};
 use crate::ast::NodeKind;
@@ -684,15 +685,6 @@ fn write_list<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
     }
 }
 
-/// C2-B-067: whether `node` is a definition list whose terms all write nothing, so no line opens the list.
-pub(super) fn is_unopened_list(node: V<'_>) -> bool {
-    kind(node) == NodeKind::DefinitionList
-        && children(node)
-            .iter()
-            .filter(|entry| kind(*entry) == NodeKind::DefinitionTerm)
-            .all(|term| is_blank_content(children(term)))
-}
-
 /// The term that `node`, a definition list, is written with first, where no description stands above it.
 fn opening_term(node: V<'_>) -> Option<V<'_>> {
     children(node)
@@ -715,6 +707,7 @@ fn definition_list<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32
     // body column such as a task box.
     let inner = format!("{prefix}{}", " ".repeat(lead_indent(w, prefix)));
     write_siblings(w, children(node), &inner, flags, Layout::Entries);
+    lose_unread_entries(w, node);
 }
 
 /// A block between an opener and a closer of one colon run. C2-W-032: an empty body is one blank line.
@@ -954,6 +947,13 @@ fn lazy_comment(w: &mut Writer<'_>, node: V<'_>, prefix: &str) {
 
 fn line_content<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32) -> String {
     escape_backtick_kind(w, nodes);
+    let written = line_nodes(nodes);
+    for &caps in nodes.get(written.len()..).unwrap_or_default() {
+        if kind(caps) == NodeKind::SmallCaps {
+            lose(w, caps, None);
+        }
+    }
+    let nodes = written;
     match nodes.last() {
         Some(last) if kind(last) == NodeKind::HardBreak => {
             let head = write_inlines(w, nodes.get(..nodes.len() - 1).unwrap_or(&[]), flags);

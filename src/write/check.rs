@@ -34,6 +34,7 @@ mod opener_shape;
 mod pending_note;
 mod probe;
 mod probe_chain;
+mod read_blocks;
 mod respell;
 mod resume;
 mod resync;

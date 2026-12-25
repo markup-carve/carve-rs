@@ -92,21 +92,36 @@ fn end_in_hard_break(out: String, bare: bool) -> String {
 }
 
 /// `nodes` without the soft breaks and the empty texts at their end, which write nothing that reads back.
-fn without_end_breaks<'a, 'v>(nodes: &'a [V<'v>]) -> &'a [V<'v>] {
+pub(in crate::write) fn without_end_breaks<'a, 'v>(nodes: &'a [V<'v>]) -> &'a [V<'v>] {
     let kept = nodes
         .iter()
         .rposition(|n| kind(*n) != NodeKind::SoftBreak && !invisible_text(*n));
     nodes.get(..kept.map_or(0, |at| at + 1)).unwrap_or(nodes)
 }
 
+/// The `nodes` of a line of a line block that are written: behind the hard break that ends it, nothing starts a line.
+pub(in crate::write) fn line_nodes<'a, 'v>(nodes: &'a [V<'v>]) -> &'a [V<'v>] {
+    let last = nodes.iter().rposition(|node| !is_blank(*node));
+    match last.and_then(|at| nodes.get(at)) {
+        Some(node) if kind(*node) == NodeKind::HardBreak => {
+            nodes.get(..=last.unwrap_or(0)).unwrap_or(nodes)
+        }
+        _ => nodes,
+    }
+}
+
 /// Whether `nodes` write nothing but line ends, so a marker before them would stand alone and read as text.
 pub(in crate::write) fn is_blank_content(nodes: Arr<'_>) -> bool {
-    nodes.iter().all(|node| match kind(node) {
+    nodes.iter().all(is_blank)
+}
+
+fn is_blank(node: V<'_>) -> bool {
+    match kind(node) {
         NodeKind::Text => invisible_text(node),
         NodeKind::SoftBreak => true,
         NodeKind::SmallCaps => is_blank_content(children(node)),
         _ => empty_wrapper(node),
-    })
+    }
 }
 
 /// The source of the quoted title `nodes`. C2-I-102: a hard break that ends it is a backslash and one space, which

@@ -34,7 +34,7 @@ fn loses_closer(n: N<'_>) -> bool {
 }
 
 /// C2-B-024: line comments at the end of a line block write below its content.
-pub(super) fn written_children(e: N<'_>) -> Vec<N<'_>> {
+pub(in crate::write::check) fn written_children(e: N<'_>) -> Vec<N<'_>> {
     let mut kids = refs(children(e));
     if kind(e) == NodeKind::Line {
         while kids.len() > 1

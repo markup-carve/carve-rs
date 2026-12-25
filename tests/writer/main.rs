@@ -125,6 +125,7 @@ mod writer_lint_8355;
 mod writer_lint_controls;
 mod writer_list_comment_opener_6673;
 mod writer_loss_followers;
+mod writer_lost_break_text_8742;
 mod writer_marker_openers_6450_6451;
 mod writer_multiline_opener_5797;
 mod writer_named_hard_break_div_8684;
