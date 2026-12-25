@@ -615,10 +615,10 @@ pub(super) fn compare_leaf_content<'t>(
 /// C2-W-124: a soft break at the start of the paragraph `e` is written as a blank line, which no paragraph holds. The
 /// text behind it is compared in the same round. Returns the number of children those lines span.
 fn lose_blank_lines<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>, nodes: &[N<'t>]) -> usize {
-    if kind(e) != NodeKind::Paragraph || has(e, "attrs") {
+    let blank = blank_lines(nodes);
+    if blank == 0 || kind(e) != NodeKind::Paragraph || has(e, "attrs") || has(e, "lang") {
         return 0;
     }
-    let blank = blank_lines(nodes);
     let breaks = nodes.iter().take(blank).copied();
     let lost = breaks.filter(|node| kind(*node) == NodeKind::SoftBreak && !w.is_lost(*node));
     c.losses.extend(lost.map(|node| (node, None)));
@@ -633,7 +633,7 @@ fn lose_blank_cr_lines<'t>(
     e: N<'t>,
     nodes: &[N<'t>],
 ) -> usize {
-    if kind(e) != NodeKind::Paragraph || has(e, "attrs") {
+    if kind(e) != NodeKind::Paragraph || has(e, "attrs") || has(e, "lang") {
         return 0;
     }
     let mut lines = 0;
