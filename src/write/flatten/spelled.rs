@@ -6,19 +6,15 @@ use crate::view::V;
 use crate::write::node::{kind, s, text};
 use serde_json::{Map, Value, json};
 
-pub(super) fn with_children(node: V<'_>, nodes: Value) -> Value {
-    with_field(node, "children", nodes)
-}
-
 /// Whether a full reference in a cell spells `key`. C2-B-169: the cell takes the backslash that escapes a pipe.
 fn has_full_label(key: &str) -> bool {
-    !crate::import::unspellable_key(key)
+    !crate::label_keys::unspellable_key(key)
         && !key
             .match_indices('|')
             .any(|(at, _)| crate::pair_marks::escaped(key, at))
 }
 
-fn with_field(node: V<'_>, name: &str, nodes: Value) -> Value {
+pub(super) fn with_field(node: V<'_>, name: &str, nodes: Value) -> Value {
     let mut map = Map::new();
     node.each(&mut |key, field| {
         if key != name {
@@ -38,20 +34,19 @@ pub(super) fn spelled(content: &[Out<'_>]) -> Value {
             let format = s(*node, "format").unwrap_or("");
             json!({ "type": "raw_inline", "format": format, "value": one_line(text(*node)) })
         }
-        Out::Parent(node, inner) => with_children(*node, spelled(inner)),
+        Out::Parent(node, inner) => with_field(*node, "children", spelled(inner)),
         Out::Part {
             node,
             content,
             first,
         } => {
-            let mut part = with_children(*node, spelled(content));
+            let mut part = with_field(*node, "children", spelled(content));
             if let Some(map) = part.as_object_mut() {
                 // The part does not stand at the range of the mark.
                 map.remove("pos");
                 // The text of a part is not the label of a collapsed or shortcut reference. A key that no full
                 // label of a cell spells keeps its form.
-                let key = map.get("key").and_then(Value::as_str);
-                if kind(*node) == NodeKind::Link && key.is_some_and(has_full_label) {
+                if kind(*node) == NodeKind::Link && s(*node, "key").is_some_and(has_full_label) {
                     map.insert("refForm".into(), "full".into());
                 }
                 let attrs = map.get_mut("attrs").and_then(|a| a.as_object_mut());

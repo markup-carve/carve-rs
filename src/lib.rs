@@ -133,6 +133,7 @@ mod heading_shift;
 mod import;
 #[rustfmt::skip]
 mod jotdown;
+mod label_keys;
 mod labels;
 mod option_names;
 mod owned_str;

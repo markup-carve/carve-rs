@@ -3,15 +3,14 @@
 
 use super::attrs::{self, Mapped, Treatment, class_list, is_key, is_raw_format, is_raw_span};
 use super::dom::{Dom, Id};
-use super::keys::{
-    BRACKET_KEY, UNSPELLABLE_KEY, undefinable_key, unspellable_key, unspelled_label,
-};
+use super::keys::{BRACKET_KEY, UNSPELLABLE_KEY, undefinable_key, unspelled_label};
 use super::line_ends::{CopyBudget, LineEnds, line_children};
 use super::node_kind::{NodeKind, node, parent, with};
 use super::notes;
 use super::value::{Map, Value, arr, obj};
 use super::{Code, Cx};
 use crate::chars::{fold_label, js_space};
+use crate::label_keys::unspellable_key;
 
 pub(crate) fn ty(v: &Value) -> &str {
     v["type"].as_str().unwrap_or("")

@@ -23,7 +23,7 @@ pub(super) use cell_marks::{holds_break, is_mark};
 mod line_feeds;
 use line_feeds::{LineFeeds, line_feed_node, lose_line_feeds};
 mod spelled;
-use spelled::{spelled, with_children};
+use spelled::{spelled, with_field};
 
 /// A node of the paragraph that stands in a slot.
 enum Out<'t> {
@@ -474,8 +474,8 @@ impl<'t> Flat<'t> {
     fn copy(&self, value: V<'t>) -> Value {
         if let Some(slot) = self.slot(value) {
             if let Some(block) = children(value).single().filter(|_| slot.split) {
-                let block = with_children(block, spelled(&slot.content));
-                return with_children(value, json!([block]));
+                let block = with_field(block, "children", spelled(&slot.content));
+                return with_field(value, "children", json!([block]));
             }
             let paragraph = if is_table_cell(value) {
                 "cell_paragraph"
@@ -487,7 +487,7 @@ impl<'t> Flat<'t> {
             } else {
                 json!([{ "type": paragraph, "children": spelled(&slot.content) }])
             };
-            return with_children(value, nodes);
+            return with_field(value, "children", nodes);
         }
         if let Some(items) = value.as_array() {
             return Value::Array(items.iter().map(|item| self.copy(item)).collect());
