@@ -16,7 +16,7 @@ use crate::api::{
 };
 use crate::options::HeadingIds;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MARKER: &str = "carve.indexTerm";
 const INDEX: &str = "carve.index";
@@ -118,6 +118,22 @@ impl DocumentTransform for Transform {
     }
 }
 
+/// The keys of the footnote marks that the entries show.
+fn note_keys(entries: &BTreeMap<String, Entry>) -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    let displays = entries.values().flat_map(|entry| &entry.display);
+    let mut shown = json!({"children": displays.collect::<Vec<_>>()});
+    app::walk(&mut shown, &mut |node| {
+        if app::ty(node) == "footnote_ref"
+            && let Some(key) = node.get("key").and_then(|key| key.as_str())
+        {
+            keys.insert(key.to_string());
+        }
+        true
+    });
+    keys
+}
+
 impl EngineTransform for Transform {
     fn transform_for(&self, view: Tree, opts: &RenderOptions) -> Result<Tree, Error> {
         let mut doc = app::view(&view)?;
@@ -155,7 +171,7 @@ impl EngineTransform for Transform {
         let mut budget = 1_000_000_i64.max(src_bytes.saturating_mul(8));
         let files = IndexFiles::read(&mut doc);
         let keys = files.open_keys(entries.values().flat_map(|entry| &entry.display));
-        let headings = IndexHeadings::read(&mut doc, keys);
+        let headings = IndexHeadings::read(&view, &mut doc, keys, note_keys(&entries))?;
         let mut indexes = files.indexes();
         let mut claimed = false;
         app::walk(&mut doc, &mut |node| {
