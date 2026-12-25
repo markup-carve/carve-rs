@@ -29,6 +29,10 @@ const CLAUSE_HELD: &[(&str, &str)] = &[
     ("CC-1284", "html"),
     ("CC-1286", "html"),
     ("CC-2228", "html"),
+    // carve#8723, carve#8743: images behind notes and delimiters that stay open.
+    ("CC-9087", "html"),
+    ("CC-9088", "html"),
+    ("CC-9089", "html"),
 ];
 
 /// `(entry id, checked field)` of `c2_t_005_parse_and_render_clause_diagnostics` held.

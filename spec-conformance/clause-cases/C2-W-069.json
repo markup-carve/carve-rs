@@ -431,12 +431,12 @@
     "C2-W-125"
    ],
    "why": "C2-W-088: In text written by this procedure, a backslash it does not place is a defect, and so is a missing one",
-   "summary": "the text behind an emphasis that read on past its closer takes no backslash (carve#8487)",
+   "summary": "an emphasis that read on past its closer keeps its braces, and the plain fallback escapes the text behind it (carve#8487)",
    "kind": "import",
    "html": "<p><em>{/</em>}/\n= A</p>",
    "options": {},
    "expected": {
-    "carve": "{/\\{//}}/\n= A\n"
+    "carve": "{/\\{\\//}\\}\\/\n\\= A\n"
    },
    "from": []
   },
@@ -661,6 +661,17 @@
     ],
     "diagnosticsComplete": true
    },
+   "from": []
+  },
+  {
+   "id": "CC-9068",
+   "clauses": ["C2-W-069", "C2-I-048", "C2-I-055"],
+   "why": "C2-W-069: Where the bare delimiter would not open or close at that position (C2-I-047, C2-I-048), or the content holds the same delimiter in a position that would pair, the braced form is written",
+   "summary": "a strong keeps its braces around a key that holds a braced strong and ends in the mark (carve-rs#6144)",
+   "kind": "write",
+   "tree": {"type": "document", "astVersion": "3.0", "children": [{"type": "paragraph", "children": [{"type": "strong", "children": [{"type": "abbreviation", "namespace": "abbr", "key": "x{*abc*}b*", "lang": "fr"}]}]}]},
+   "options": {},
+   "expected": {"carve": "{*x{*abc*}b*{:fr}*}\n", "diagnostics": [{"code": "structure-unspellable", "path": "/children/0/children/0/children/0", "channel": "render-loss"}], "diagnosticsComplete": true},
    "from": []
   }
  ]
