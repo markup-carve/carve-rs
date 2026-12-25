@@ -85,7 +85,8 @@ pub(super) fn protect_lines(text: &str, reset_on_blank: bool) -> Vec<String> {
                     written.insert(0, '\\');
                 }
             }
-            first = reset_on_blank && line.trim_matches([' ', '\t']).is_empty();
+            first = (first && written.is_empty())
+                || (reset_on_blank && line.trim_matches([' ', '\t']).is_empty());
             previous = line;
             written
         })
@@ -103,7 +104,7 @@ pub(super) fn paragraph_text(text: &str) -> String {
     lines
         .iter()
         .enumerate()
-        .filter(|(at, line)| !line.is_empty() || *at == 0 || *at == last)
+        .filter(|(at, line)| !line.is_empty() || *at == last)
         .map(|(_, line)| line.as_str())
         .collect::<Vec<_>>()
         .join("\n")
@@ -436,6 +437,9 @@ pub(super) fn block_raw_block<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
     } else {
         trim_end_line(&text)
     };
+    if text.is_empty() {
+        return Ok(String::new());
+    }
     Ok(format!("{text}\n\n"))
 }
 
@@ -651,11 +655,9 @@ pub(super) fn captioned<'v>(
         "Flattened a caption in Markdown",
     );
     // CARVE-P11-025: the flattened caption starts a line, so it is protected like a paragraph line.
-    Ok(format!(
-        "{}{separator}{}\n\n",
-        trim_end_line(&written),
-        protect_line(&caption_text(m, caption)?, true)
-    ))
+    let text = protect_line(&caption_text(m, caption)?, true);
+    let separator = if text.is_empty() { "" } else { separator };
+    Ok(format!("{}{separator}{text}\n\n", trim_end_line(&written)))
 }
 
 /// A panel of a figure group: the host, then its caption emphasized,
