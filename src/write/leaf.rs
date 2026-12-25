@@ -1,7 +1,7 @@
 //! C2-B-238: a leaf extension written on one line, `::name[label]` and its glued attribute blocks.
 
 use super::attrs::{BlockParts, brace_block};
-use super::inline::{escape_offsets, write_inlines};
+use super::inline::{escape_offsets, space_before_closer, write_inlines};
 use super::node::{N, children, is_inline_parent, s, text};
 use super::state::{Writer, emit, lose};
 use crate::ast::NodeKind;
@@ -26,10 +26,12 @@ pub fn leaf_extension<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: 
         .get(&super::node::id(node))
         .cloned()
         .unwrap_or_else(|| write_inlines(w, &kids, flags));
+    space_before_closer(&mut label, Some(children(node)));
     // Another escape rule can take one bracket of a pair, as in `[a](b)`; then every text bracket takes one.
     if !closes_label(name, &label) {
         escape_text_brackets(w, &kids);
         label = write_inlines(w, &kids, flags);
+        space_before_closer(&mut label, Some(children(node)));
     }
     if label.contains('\n') {
         lose(w, node, Some("field-unspellable"));

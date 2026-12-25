@@ -705,7 +705,7 @@ use line_comment::{
     cell_comment, ends_with_fold, is_behind_comment, open_line_comment, placed_break,
 };
 pub(super) use line_comment::{
-    is_line_comment, line_comment_text, write_cell_inlines, write_enclosed,
+    is_line_comment, line_comment_text, space_before_closer, write_cell_inlines, write_enclosed,
 };
 use line_end::{line_end_space, loses_last_cr};
 pub(super) use line_end::{report_line_ends, with_read_line_ends};

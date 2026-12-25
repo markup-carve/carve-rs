@@ -10,7 +10,8 @@ use super::backtick_kind::escape_backtick_kind;
 use super::hard_break_div::uses_hard_break_opener;
 use super::inline::{
     BARE_BREAKS, IN_FIGURE_GROUP, braced_comment, empty_wrapper, is_blank_content, label_text,
-    line_comment_text, write_content, write_inlines, write_title, writes_nothing,
+    line_comment_text, space_before_closer, write_content, write_inlines, write_title,
+    writes_nothing,
 };
 use super::node::{
     N, caption, children, classes, has, id, int, list, marker, marker_start, s, task, task_mark,
@@ -747,7 +748,8 @@ fn title_tail<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
         escape_backtick_kind(w, &nodes);
         write_title(w, &nodes, flags)
     });
-    let spelled = title.as_deref().map_or(String::new(), title_quotes);
+    let mut spelled = title.as_deref().map_or(String::new(), title_quotes);
+    space_before_closer(&mut spelled, list(node, "title"));
     opener_tail(w, node, title.as_deref(), &spelled)
 }
 

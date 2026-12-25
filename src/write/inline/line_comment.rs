@@ -3,7 +3,7 @@
 use super::place::Place;
 use super::{
     Arr, BARE_BREAKS, CLASS_BREAKS, IN_CELL, N, NodeKind, PIPED_CELL, TICKED_CELL, V, Writer,
-    cell_value, ch, id, kind, lose, s, text, trim_end, write_inlines,
+    cell_value, ch, id, invisible_text, kind, lose, s, text, trim_end, write_inlines,
 };
 use crate::write::grammar::LINE_COMMENT;
 
@@ -74,6 +74,15 @@ pub(super) fn ends_with_fold(w: &mut Writer<'_>, node: V<'_>) -> bool {
 
 pub(in crate::write) fn is_line_comment(node: V<'_>) -> bool {
     kind(node) == NodeKind::Comment && s(node, "form") != Some("braced")
+}
+
+/// C2-W-059: a space behind the content `out` of `nodes` where the backslash that ends its last line comment would
+/// escape the quote or the bracket after it.
+pub(in crate::write) fn space_before_closer(out: &mut String, nodes: Option<Arr<'_>>) {
+    let last = nodes.and_then(|nodes| nodes.iter().rfind(|&node| !invisible_text(node)));
+    if last.is_some_and(is_line_comment) && crate::pair_marks::escaped(out, out.len()) {
+        out.push(' ');
+    }
 }
 
 /// The source of the content of a pair or a bracket, which stands behind its opener.

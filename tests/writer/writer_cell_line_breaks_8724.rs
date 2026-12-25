@@ -294,7 +294,7 @@ fn a_break_behind_a_line_comment_is_reported() -> Result<(), Error> {
         (
             json!([comment("line", "x\\"), soft(), b]),
             "| %% x\\ b |\n",
-            vec![(FIELD, "0/value"), (NODE, "1"), (NODE, "2")],
+            vec![(FIELD, "0/value"), (NODE, "1"), (FIELD, "2/value")],
         ),
         (
             json!([comment("line", "x\\"), hard(), a, soft(), b]),
