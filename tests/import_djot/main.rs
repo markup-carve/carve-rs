@@ -93,6 +93,7 @@ mod djot_raw_only_list_8156;
 mod djot_rejected_multiline_comment_5157;
 mod djot_remaining_fixture_cases_5573;
 mod djot_scheme_autolinks_7213;
+mod djot_shared_fixtures_6292;
 mod djot_span_edges_5303;
 mod djot_tab_bullet_5160;
 mod djot_task_first_line_column_5695;

@@ -1,8 +1,9 @@
 //! `BBCode` reader feeding the shared HTML import and 0.2 writer pipeline.
 
 use super::{Built, ImportOptions, Imported, LossOptions, RunExtras, run};
+use crate::api::deep_view::on_deep_stack;
 use crate::api::{Entry, Error, ImportFormat, ImportInputReason};
-use crate::import::Edges;
+use crate::import::{Edges, MAX_FOREIGN_DEPTH};
 use containers::{is_digits, list, list_start, table};
 use options::{check_options, tighten_lists};
 use std::collections::HashMap;
@@ -13,7 +14,8 @@ mod options;
 mod quote;
 
 const MAX_BYTES: usize = 262_144;
-const MAX_NESTING: usize = 128;
+/// The nesting the caller's stack holds; the conversion of deeper input recurses on its own.
+const SHALLOW_DEPTH: usize = 128;
 
 #[derive(Debug)]
 enum Item {
@@ -44,6 +46,7 @@ struct Reader {
     diagnostics: Vec<Entry>,
     /// Open unknown tags per name; they never enter the stack (carve-js `unknownTag`).
     unknown: HashMap<String, usize>,
+    deepest: usize,
 }
 
 impl Reader {
@@ -266,11 +269,13 @@ impl Reader {
         if marker.name == "hr" {
             self.complete(tag);
         } else {
-            if self.stack.len() >= MAX_NESTING {
+            if self.stack.len() >= MAX_FOREIGN_DEPTH {
                 return Err(Error::import_input(
                     ImportFormat::Bbcode,
                     ImportInputReason::TooDeep,
-                    format!("BBCode nesting exceeds {MAX_NESTING}"),
+                    format!(
+                        "Foreign input exceeds the engine tree depth limit of {MAX_FOREIGN_DEPTH}"
+                    ),
                 ));
             }
             self.stack.push(Open {
@@ -278,11 +283,12 @@ impl Reader {
                 spelling: marker.spelling.into(),
                 diagnostics_before: self.diagnostics.len(),
             });
+            self.deepest = self.deepest.max(self.stack.len());
         }
         Ok(())
     }
 
-    fn read(mut self, input: &str) -> Result<(Vec<Item>, Vec<Entry>), Error> {
+    fn read(mut self, input: &str) -> Result<Self, Error> {
         let mut at = 0;
         while let Some(found) = input.get(at..).and_then(|tail| tail.find('[')) {
             let start = at + found;
@@ -307,7 +313,7 @@ impl Reader {
         let mut mapped = losses::flattened_blocks(&self.root);
         mapped.append(&mut self.diagnostics);
         self.diagnostics = mapped;
-        Ok((self.root, self.diagnostics))
+        Ok(self)
     }
 }
 
@@ -709,9 +715,22 @@ pub(super) fn import(
         .replace('\r', "\n")
         .replace('\0', "\u{fffd}");
     opts.check_budget_format(super::super::ImportFormat::Bbcode)?;
-    let (items, diagnostics) = Reader::default().read(input)?;
+    let read = Reader::default().read(input)?;
+    if read.deepest > SHALLOW_DEPTH {
+        return on_deep_stack(|| convert(host, read, &normalized, opts, limits));
+    }
+    convert(host, read, &normalized, opts, limits)
+}
+
+fn convert(
+    host: &super::super::Carve,
+    read: Reader,
+    normalized: &str,
+    opts: &ImportOptions,
+    limits: &LossOptions,
+) -> Result<Imported, Error> {
     let mut html = String::new();
-    block(&items, &mut html);
+    block(&read.root, &mut html);
     let mut imported = run(
         &html,
         false,
@@ -721,14 +740,14 @@ pub(super) fn import(
         Edges::Html,
         RunExtras {
             from: ImportFormat::Bbcode,
-            source: &normalized,
+            source: normalized,
             labels: None,
             alignment_classes: None,
             carrier: None,
         },
     )?;
     tighten_lists(&mut imported.tree);
-    let mut all = diagnostics;
+    let mut all = read.diagnostics;
     // The HTML is written here: its whitespace is not the caller's (carve-js `withoutHtmlRanges`).
     for mut entry in imported.diagnostics {
         if entry.code == "import-whitespace-normalized"

@@ -1023,7 +1023,8 @@ fn definition_at(
     let close = closing_bracket(&candidate)?;
     let key = candidate.get(1..close)?;
     let rest = candidate.get(close + 1..)?.strip_prefix(':')?.trim_start();
-    if !link_label(key) {
+    // comrak reads a longer label as text.
+    if key.len() > 1000 || !link_label(key) {
         return None;
     }
     let authored_key = label_key(key);

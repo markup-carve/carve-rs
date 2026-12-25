@@ -16,6 +16,9 @@ use Container::*;
 use Leaf::*;
 use ListType::*;
 
+mod open_divs;
+use open_divs::OpenDivs;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Event<'s> {
     pub kind: EventKind<'s>,
@@ -1328,7 +1331,7 @@ enum Kind<'s> {
 /// carve-rs: what the last line of a container leaves open. djot.js continues a container
 /// lazily only into an open paragraph, so a line after an attribute block that starts the
 /// container's content, or follows a blank line, is not lazy.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Lazy {
     /// The markers before the open paragraph, if one is open, which of them are quotes, and the
     /// column of the innermost one.
@@ -1342,6 +1345,10 @@ struct Lazy {
     fence: Option<LazyFence>,
     /// The containers a closed fence leaves open, which the next line goes on in by their markers.
     open: Option<Path>,
+    /// The divs still open; a line that closes one closes the paragraph in it too.
+    divs: Option<Box<OpenDivs>>,
+    /// The containers and the column of a link definition, whose later lines hold its destination.
+    definition: Option<Box<(Path, usize)>>,
 }
 
 impl Lazy {
@@ -1376,6 +1383,9 @@ impl Lazy {
     /// `base` is the column of `content` in the line the container measures.
     fn step_at(&mut self, mut content: &str, base: usize) {
         let len = content.len();
+        if self.closes_div(content, base) || self.goes_on_in_definition(content, base) {
+            return;
+        }
         let Some((path, at)) = self.resume(content, base) else {
             return;
         };
@@ -1417,12 +1427,22 @@ impl Lazy {
         self.para = matches!(kind, Kind::Paragraph).then_some((depth, quotes, col));
         self.heading = matches!(kind, Kind::Heading { .. });
         let path = Path { depth, quotes, cols };
-        if let Kind::Fenced { kind: FenceKind::CodeBlock(marker), fence_length, .. } = kind {
-            self.fence = Some(LazyFence {
-                marker,
-                width: fence_length,
-                path,
-            });
+        match kind {
+            Kind::Fenced { kind: FenceKind::CodeBlock(marker), fence_length, .. } => {
+                self.fence = Some(LazyFence {
+                    marker,
+                    width: fence_length,
+                    path,
+                });
+            }
+            Kind::Fenced { kind: FenceKind::Div, fence_length, .. } => {
+                self.divs.get_or_insert_default().push(fence_length, path);
+            }
+            Kind::Definition { footnote: false, .. } => {
+                let text = content.trim_start_matches([' ', '\t']);
+                self.definition = Some(Box::new((path, base + len - text.len())));
+            }
+            _ => {}
         }
         self.open = (matches!(kind, Kind::Atom(Blankline)) && depth > 0).then_some(path);
     }
@@ -1466,7 +1486,7 @@ impl Lazy {
         depth <= d && quotes == all(depth) && path & all(depth) == quotes && path & all(d) & !all(depth) == 0
     }
 
-    fn allows(self) -> bool {
+    fn allows(&self) -> bool {
         (self.para.is_some() || self.heading) && !self.attributes
     }
 }

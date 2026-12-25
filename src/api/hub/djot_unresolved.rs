@@ -21,6 +21,28 @@ struct Reference {
     plain_text: bool,
 }
 
+impl Reference {
+    /// Whether djot.js import reports the element as lost: a link whose key spells a link
+    /// was no element to lose.
+    fn loses_element(&self, image: bool) -> bool {
+        image || !self.plain_text || !spells_link(&self.key)
+    }
+}
+
+/// Whether `key` holds `[text](destination)` on one line (carve-js `reportUnresolvedLoss`).
+fn spells_link(key: &str) -> bool {
+    key.lines().any(|line| {
+        let last_close = line.rfind(')').unwrap_or_default();
+        line.match_indices("](").any(|(at, _)| {
+            let text = line
+                .get(..at)
+                .and_then(|before| before.rsplit(']').next())
+                .is_some_and(|text| text.find('[').is_some_and(|open| open + 1 < text.len()));
+            text && last_close > at + 2 && line.as_bytes().get(at + 2) != Some(&b')')
+        })
+    })
+}
+
 /// The events with each unresolved reference rewritten; only a reference is buffered.
 pub(super) struct Stream<'a, 's, I> {
     events: I,
@@ -200,6 +222,12 @@ fn rewrite(
             let reference = events
                 .get(index..=close)
                 .and_then(|node| spelling(node, image, &tag, input));
+            if reference
+                .as_ref()
+                .map_or(!image, |r| r.loses_element(image))
+            {
+                losses.push(image);
+            }
             if !image && reference.as_ref().is_some_and(|r| r.plain_text) && around.images == 0 {
                 flatten_plain_reference(events, input, index..=close);
                 if let Some(&link) = around.links.last() {
@@ -207,10 +235,6 @@ fn rewrite(
                 }
                 index += 1;
                 continue;
-            }
-            if (!image || reference.is_some()) && !reference.as_ref().is_some_and(|r| r.plain_text)
-            {
-                losses.push(image);
             }
             // The alt text of the image around it is the plain text of the reference.
             if let Some(reference) = reference.filter(|_| around.images == 0) {
@@ -392,9 +416,9 @@ fn nest(events: &mut [Spanned<'_>], input: &str, marker: &str, textual: &HashSet
 /// The reference djot.js reads for the link `node`: its label, or for a
 /// collapsed reference its text.
 fn reference_key(node: &[Spanned<'_>], input: &str) -> Option<String> {
-    let close = node.last()?.1.start;
-    let end = label_close(input.as_bytes(), close)?;
-    let label = input.get(close + 2..end)?;
+    let close = &node.last()?.1;
+    let end = label_close(input, close)?;
+    let label = input.get(close.start + 2..end)?;
     let key = if label.is_empty() {
         djot_reference(&plain_text(node, input, NoteText::All))
     } else {
@@ -520,10 +544,10 @@ fn collapsed_label(
 
 /// The written key and form of a reference, from its source span.
 fn spelling(node: &[Spanned<'_>], image: bool, tag: &str, input: &str) -> Option<Reference> {
-    let bytes = input.as_bytes();
     let start = node.first()?.1.start;
-    let end = label_close(bytes, node.last()?.1.start)?;
-    let collapsed = end > 0 && bytes.get(end - 1) == Some(&b'[');
+    let close = &node.last()?.1;
+    let end = label_close(input, close)?;
+    let collapsed = end == close.start + 2;
     // Carve keys a collapsed link by its label as written and a collapsed image by its alt text.
     let key = if collapsed {
         fold_label(&collapsed_label(node, input, image, start, end)?)
@@ -610,32 +634,36 @@ fn kept_brackets(key: &str, collapsed: Option<&str>, image: bool) -> Option<Stri
     crate::import::unspellable_key(key).then(|| format!("][{key}]"))
 }
 
-/// The closing `]` of the reference label after the text's `]` at `close`;
-/// the end event's span also covers attributes after it.
-fn label_close(bytes: &[u8], close: usize) -> Option<usize> {
-    let mut at = close + 2;
-    let mut depth = 1usize;
-    while let Some(byte) = bytes.get(at) {
-        match byte {
-            b'\\' => {
-                at += 2;
-                continue;
-            }
-            b'[' => depth += 1,
-            b']' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(at);
-                }
-            }
-            _ => {}
+/// The closing `]` of the reference label in the end event's `span`, which also covers the
+/// attributes after it. A `]` in code, an autolink or a destination of the label closes nothing.
+fn label_close(input: &str, span: &Range<usize>) -> Option<usize> {
+    let label = span.start + 2;
+    let text = input.get(label..span.end)?;
+    // The attributes may go on over quoted lines, whose markers jotdown does not see.
+    let read = if text.contains('\n') {
+        let lines = text
+            .split('\n')
+            .map(|line| line.trim_start_matches([' ', '\t', '>']));
+        std::borrow::Cow::Owned(lines.collect::<Vec<_>>().join("\n"))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    };
+    let closer = read
+        .match_indices(']')
+        .position(|(at, _)| read.get(at + 1..).is_some_and(only_attributes))?;
+    let (at, _) = text.match_indices(']').nth(closer)?;
+    Some(label + at)
+}
+
+fn only_attributes(mut rest: &str) -> bool {
+    while rest.starts_with('{') {
+        let len = crate::jotdown::attribute_block_len(rest);
+        if len == 0 {
+            return false;
         }
-        if at >= bytes.len() {
-            break;
-        }
-        at += 1;
+        rest = rest.get(len..).unwrap_or_default();
     }
-    None
+    rest.is_empty()
 }
 
 /// The text djot.js reads from a reference: note labels kept (`notes`) or dropped,

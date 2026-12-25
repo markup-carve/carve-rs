@@ -7,8 +7,8 @@ use super::{
     control_url, definition_items, dialect, drop_repeated_notes, enclosing, escape,
     flatten_nested_links, gfm_directives, keep_image_notes, label_fold, lazy_html, lf_endings,
     list_cap, mapped_shields, mark_tight, markdown_body_options, node_id, note_definition_labels,
-    numeric_refs, orphan_thematic, placeholder, read_document, recovery, reference_tasks,
-    rewrite_math, scope_task, semantic_tags, split_frontmatter, tabbed_break, text_emails,
+    orphan_thematic, placeholder, read_document, recovery, reference_tasks, rewrite_math,
+    scope_task, semantic_tags, source_masks, split_frontmatter, tabbed_break, text_emails,
     title_positions, www_hosts,
 };
 
@@ -78,14 +78,12 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     let (input, mut fences) = dialect::mask_fences(input, &mut options, sink);
     let input =
         gfm_directives::escape_invalid_titles(&input).map_or(input, std::borrow::Cow::Owned);
-    let repair = numeric_refs::Repair::new(&input);
-    let input = repair.as_ref().map_or(input, |repair| {
-        std::borrow::Cow::Owned(repair.source().to_owned())
-    });
+    let masks = source_masks::Masks::new(&input, gfm);
+    let input = masks.source().unwrap_or(&input);
     let arena = comrak::Arena::new();
-    let (mut text, mut shields) = recovered_source(&input, &options, gfm);
+    let (mut text, mut shields) = recovered_source(input, &options, gfm);
     let mut reread = read_document(&arena, &text, &options, &sink.marker, gfm);
-    let lazy = lazy_html::rewrite(reread.root, &input, &options);
+    let lazy = lazy_html::rewrite(reread.root, input, &options);
     if let Some(lazy) = &lazy {
         (text, shields) = recovered_source(lazy, &options, gfm);
         reread = read_document(&arena, &text, &options, &sink.marker, gfm);
@@ -135,7 +133,9 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
     // Uncalled notes are only in the tree that leaves them in place.
     let notes = super::note_spacing::notes(noted.unwrap_or(root), read);
     let tight = transform_markdown_nodes(&arena, root, read, gfm, sink, &notes);
-    restore_numeric_evidence(sink, repair.as_ref());
+    if masks.source().is_some() {
+        restore_evidence(sink, &|text| masks.restore_text(text));
+    }
     if sink.math == Math::On {
         rewrite_math(&arena, root, read, &options);
     }
@@ -156,10 +156,7 @@ pub(super) fn markdown_html(input: &str, gfm: bool, sink: &mut Sink) -> Result<S
         assessed.read_back(|key| sink.cell_notes.label(key));
     }
     let out = destinations.restore(&format_read(root, &options, gfm)?);
-    let out = repair
-        .as_ref()
-        .and_then(|r| r.restore_text(&out))
-        .unwrap_or(out);
+    let out = masks.restore_text(&out).unwrap_or(out);
     Ok(mark_tight(&out, &tight))
 }
 
@@ -381,21 +378,20 @@ pub(super) fn recovered_source<'t>(
     }
 }
 
-pub(super) fn restore_numeric_evidence(sink: &mut Sink, repair: Option<&numeric_refs::Repair>) {
-    let Some(repair) = repair else { return };
-    sink.references.read_back(|text| repair.restore_text(text));
-    sink.references
-        .restore_decoded_hrefs(|text| repair.restore_text(text));
+/// Reads the evidence taken from a rewritten source back to the authored text.
+fn restore_evidence(sink: &mut Sink, restore: &dyn Fn(&str) -> Option<String>) {
+    sink.references.read_back(restore);
+    sink.references.restore_decoded_hrefs(restore);
     for evidence in &mut sink.abbreviations {
-        evidence.read_back(|text| repair.restore_text(text));
+        evidence.read_back(restore);
     }
     for (_, value) in &mut sink.raw {
-        if let Some(restored) = repair.restore_text(value) {
+        if let Some(restored) = restore(value) {
             *value = restored;
         }
     }
     for assessed in &mut sink.assessments {
-        assessed.read_back(|text| repair.restore_text(text));
+        assessed.read_back(restore);
     }
 }
 
