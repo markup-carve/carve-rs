@@ -384,16 +384,21 @@ pub(super) fn list_table_as_table<'v>(
     )
 }
 
-/// Whether [`list_table_div_as_table`] gives a table, without making it: each row has cells and starts with a list.
-pub(super) fn is_list_table_div(node: &Value) -> bool {
-    let named = node.pointer("/attrs/classes/0");
-    let [outer] = children(node) else {
-        return false;
+/// The list that [`list_table_as_table`] or [`list_table_div_as_table`] makes a table of, without making it: each row has
+/// cells and starts with a list.
+pub(super) fn list_table_rows(node: &Value) -> Option<NodeId<'_>> {
+    let outer = if ty(node) == "block_extension" {
+        let named = sv(node, "name") == Some("carve.listTable") && sv(node, "version") == Some("1");
+        node.pointer("/slots/rows/0").filter(|_| named)?
+    } else {
+        let named = node.pointer("/attrs/classes/0")?;
+        let [outer] = children(node) else { return None };
+        (named == "list-table").then_some(outer)?
     };
-    named.is_some_and(|name| name == "list-table")
-        && ty(outer) == "list"
-        && !children(outer).is_empty()
-        && children(outer).iter().all(|row| {
+    let rows = children(outer);
+    let is_grid = ty(outer) == "list"
+        && !rows.is_empty()
+        && rows.iter().all(|row| {
             let mut found = false;
             let mut blocks = children(row).iter();
             blocks.all(|block| {
@@ -401,7 +406,8 @@ pub(super) fn is_list_table_div(node: &Value) -> bool {
                 found |= is_list && !children(block).is_empty();
                 found || is_list
             }) && found
-        })
+        });
+    is_grid.then(|| NodeId::of(outer))
 }
 
 /// A div named `list-table` (C2-W-039) that the extension did not claim, read
@@ -410,9 +416,7 @@ pub(super) fn list_table_div_as_table<'v>(
     x: &mut Exporter<'v>,
     node: &'v Value,
 ) -> Option<Converted<'v>> {
-    if !is_list_table_div(node) {
-        return None;
-    }
+    list_table_rows(node)?;
     let [outer] = children(node) else { return None };
     grid_table(x, outer, node.get("attrs"), list(node, "title"))
 }

@@ -12,7 +12,7 @@ use super::common::{
     strip_bidi, sv, ty,
 };
 use super::list_table::{
-    Content, Converted, Source, is_list_table_div, list_table_as_table, list_table_div_as_table,
+    Content, Converted, Source, list_table_as_table, list_table_div_as_table, list_table_rows,
 };
 use super::markdown_autolinks::{Escapes, autolink_escapes};
 use super::markdown_carriers::{Markers, markers};
