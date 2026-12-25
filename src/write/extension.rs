@@ -498,6 +498,9 @@ fn reads_back_claimed(w: &Writer<'_>, node: V<'_>) -> bool {
 /// `tree` with each extension that has a source form replaced by the core
 /// node it reads back as, or `None` when it has none.
 pub fn with_core_sources(w: &Writer<'_>, tree: V<'_>, actual: V<'_>) -> Option<Value> {
+    if !holds_extension(tree) {
+        return None;
+    }
     let mut result = None;
     visit_sources(tree, &mut String::new(), &mut |node, path| {
         let core = match kind(node) {
@@ -525,6 +528,23 @@ pub fn with_core_sources(w: &Writer<'_>, tree: V<'_>, actual: V<'_>) -> Option<V
         true
     });
     result
+}
+
+/// Whether [`visit_sources`] meets an extension below `node`.
+fn holds_extension(node: V<'_>) -> bool {
+    let mut pending: Vec<V<'_>> = node
+        .as_array()
+        .map_or_else(|| vec![node], |nodes| nodes.iter().collect());
+    while let Some(node) = pending.pop() {
+        match kind(node) {
+            NodeKind::BlockExtension | NodeKind::InlineExtension => return true,
+            NodeKind::Text => {}
+            _ => super::node::for_each_slot(node, false, &mut |nodes, _, _| {
+                pending.extend(nodes.iter().filter(|child| kind(*child) != NodeKind::Text));
+            }),
+        }
+    }
+    false
 }
 
 /// C2-A-024: source replacement follows declared child slots. An opaque

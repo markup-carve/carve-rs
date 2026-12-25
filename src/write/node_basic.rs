@@ -28,7 +28,6 @@ pub fn kind<'t>(n: impl Into<V<'t>>) -> NodeKind {
         V::Doc(_) => NodeKind::Document,
         V::Imp(crate::shared_value::Value::Object(map)) => map.kind(),
         V::Imp(_) => NodeKind::Unknown,
-        V::Frame(frame) => kind(frame.node),
         _ => unknown_kind(n),
     }
 }
@@ -36,6 +35,8 @@ pub fn kind<'t>(n: impl Into<V<'t>>) -> NodeKind {
 #[cold]
 fn unknown_kind(n: V<'_>) -> NodeKind {
     let name = match n {
+        // Here and not in `kind`, which a call of itself keeps from being inlined.
+        V::Frame(frame) => return kind(frame.node),
         V::Json(value) => crate::view::json_field(value, "type")
             .and_then(|field| field.as_str())
             .unwrap_or(""),

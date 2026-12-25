@@ -128,7 +128,7 @@ pub(super) fn take_authored_blocks<'t>(
     let mut tested = None;
     let by_leaf = authored_reads_back(w, (group, first), &failing, &mut tested, cache, &titles)
         || authored_reads_back(w, (group, first), &rest, &mut tested, cache, &titles);
-    if by_leaf {
+    if by_leaf && holds_text_outside(w, group) {
         // C2-W-146: the blocks beside the restored ones were not linted in a group that reads back.
         super::lint_marks::finish(w, group, first, cache, true);
     }
@@ -437,6 +437,20 @@ pub(super) fn authored_leaves<'t>(group: Arr<'t>, lost: Option<&HashSet<usize>>)
         pending.extend(kids.into_iter().rev().map(|k| (k, inside)));
     }
     found
+}
+
+/// Whether a text of `group` stands outside the leaf blocks written as authored.
+fn holds_text_outside(w: &Writer<'_>, group: Arr<'_>) -> bool {
+    let mut pending: Vec<N<'_>> = group.iter().collect();
+    while let Some(n) = pending.pop() {
+        if kind(n) == NodeKind::Text {
+            return true;
+        }
+        if !w.authored_leaves.contents.contains_key(&id(n)) {
+            node::for_each_slot(n, false, &mut |slot, _, _| pending.extend(slot.iter()));
+        }
+    }
+    false
 }
 
 /// Whether `block` or a node below it is one of `lost`.

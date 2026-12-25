@@ -405,6 +405,7 @@ pub(super) fn reported_comment_closer(
 // invariant before copying an entire rejected group for normalization.
 // Source extensions may substitute a core tree, and include children
 // are resolution results, so those subtrees require the full comparison.
+// The joined value of the text children is as invariant.
 fn different_children(expected: V<'_>, actual: V<'_>) -> bool {
     use crate::ast::NodeKind;
     let host = kind(expected);
@@ -430,7 +431,18 @@ fn different_children(expected: V<'_>, actual: V<'_>) -> bool {
             return true;
         }
     }
-    read.next().is_some()
+    if read.next().is_some() || !text_bytes(expected).eq(text_bytes(actual)) {
+        return true;
+    }
+    matches!((node::caption(expected), node::caption(actual)),
+        (Some(own), Some(other)) if different_children(own, other))
+}
+
+fn text_bytes(parent: V<'_>) -> impl Iterator<Item = u8> {
+    let texts = children(parent)
+        .iter()
+        .filter(|n| kind(*n) == crate::ast::NodeKind::Text);
+    texts.flat_map(|n| text(n).bytes())
 }
 
 pub(super) fn writer_equal(w: &Writer<'_>, expected: V<'_>, actual: V<'_>) -> bool {
