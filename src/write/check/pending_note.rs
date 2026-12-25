@@ -1,6 +1,7 @@
 //! C2-W-125 case eight: the text notes that stay pending before a caret pair, and the closers that would end them.
 
-use super::super::node::{N, children, for_each_slot, id, is_break, text, written_inlines};
+use super::super::node::{N, for_each_slot, id, is_break, text, written_inlines};
+use super::super::note_pairs::leading_caret_text;
 use super::super::state::{NoteRepair, Writer};
 use super::caret_label::{forms_in_pending_note, holds_caret_pair};
 use crate::ast::NodeKind;
@@ -73,10 +74,8 @@ fn footnote_key_links<'t>(w: &Writer<'t>, kids: Arr<'t>, keys: &mut Vec<N<'t>>) 
         noted |= kind(k) == NodeKind::Text && text(k).contains(grammar::INLINE_NOTE);
         if noted
             && kind(k) == NodeKind::Link
-            && children(k)
-                .first()
-                .is_some_and(|n| kind(n) == NodeKind::Text && text(n).starts_with(ch::CARET))
-            && !forms_in_pending_note(w, children(k))
+            && leading_caret_text(k).is_some()
+            && !forms_in_pending_note(w, k)
         {
             keys.push(k);
         }

@@ -180,6 +180,14 @@ pub struct NoteCarets<'t> {
     pub clause_alts: AddrSet<usize>,
 }
 
+/// Which nodes write no attribute line where they stand, or write it elsewhere.
+#[derive(Clone, Copy, Default)]
+pub struct AttributeLines {
+    pub prewritten: Option<usize>,
+    /// The term that opens the description list written last: its attribute line stands above the list (C2-W-117).
+    pub opening_term: Option<usize>,
+}
+
 #[derive(Clone)]
 #[allow(clippy::struct_excessive_bools)] // Independent switches of one write.
 pub struct Writer<'t> {
@@ -227,7 +235,7 @@ pub struct Writer<'t> {
     pub reference_href_sample: HashMap<&'t str, (&'t str, Option<&'t str>)>,
     /// Supplied href links whose target must be checked against the written source.
     pub keyed_link_hrefs: Vec<V<'t>>,
-    pub prewritten: Option<usize>,
+    pub attribute_lines: AttributeLines,
     /// The first document child when it is frontmatter without attributes: the
     /// one block that may use the bare opener (C2-W-052).
     pub leading_frontmatter: Option<usize>,
@@ -441,7 +449,7 @@ impl<'t> Writer<'t> {
             origin: super::Origin::Supplied,
             reference_href_sample: HashMap::new(),
             keyed_link_hrefs: Vec::new(),
-            prewritten: None,
+            attribute_lines: AttributeLines::default(),
             leading_frontmatter: None,
             top_blocks: crate::hash::AddrSet::default(),
             below_list: crate::hash::AddrMap::default(),
