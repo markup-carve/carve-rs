@@ -768,6 +768,10 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
 
     fn angle(&mut self) -> bool {
         let i = self.i;
+        // An unclosed cross-reference is no autolink either.
+        if !self.memo.closes_xref(self.t, i) {
+            return false;
+        }
         match atoms::angle(self.t, i) {
             Some(Angle::Xref { key, end }) => {
                 let node = Node::Xref(self.c.arena().alloc(Xref {
