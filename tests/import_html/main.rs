@@ -6,6 +6,7 @@ mod clipboard_finds_8718;
 // Integration tests grouped by area to share one Cargo test executable.
 #[path = "../support/common.rs"]
 mod common;
+mod footnote_carrier_report;
 mod frontmatter_7369;
 #[path = "../support/holds.rs"]
 mod holds;
