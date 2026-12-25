@@ -35,8 +35,8 @@ fn refs(nodes: Arr<'_>) -> Vec<V<'_>> {
 
 /// C2-W-047: the attributes of a block, as one brace block on the line above it.
 fn attribute_line(w: &mut Writer<'_>, node: V<'_>, prefix: &str, extra: &BlockParts) {
-    if w.prewritten == Some(id(node)) {
-        w.prewritten = None;
+    if w.attribute_lines.prewritten == Some(id(node)) {
+        w.attribute_lines.prewritten = None;
         return;
     }
     let block = brace_block(node, extra);
@@ -279,6 +279,13 @@ fn frontmatter(w: &mut Writer<'_>, node: V<'_>, prefix: &str) {
     emit(w, prefix, grammar::FRONTMATTER);
 }
 
+/// C2-W-117: below another entry of its list, the attribute line of a term reads back as text or ends the list.
+fn leaf_attribute_line(w: &mut Writer<'_>, node: N<'_>, prefix: &str) {
+    if kind(node) != NodeKind::DefinitionTerm || w.attribute_lines.opening_term == Some(id(node)) {
+        attribute_line(w, node, prefix, &BlockParts::default());
+    }
+}
+
 fn text_leaf<'t>(
     w: &mut Writer<'t>,
     node: N<'t>,
@@ -293,7 +300,7 @@ fn text_leaf<'t>(
         lose(w, node, None);
         return;
     }
-    attribute_line(w, node, prefix, &BlockParts::default());
+    leaf_attribute_line(w, node, prefix);
     if kind(node) == NodeKind::Paragraph {
         note_place(w, node, prefix);
     }
@@ -656,8 +663,8 @@ fn write_list<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
     }
     let ListMarkers { markers, start } = list_markers(w, node);
     let block = list_attributes(node, start.as_ref());
-    if w.prewritten == Some(id(node)) {
-        w.prewritten = None;
+    if w.attribute_lines.prewritten == Some(id(node)) {
+        w.attribute_lines.prewritten = None;
     } else if !block.is_empty() {
         emit(w, prefix, &block);
     }
@@ -686,12 +693,24 @@ pub(super) fn is_unopened_list(node: V<'_>) -> bool {
             .all(|term| is_blank_content(children(term)))
 }
 
+/// The term that `node`, a definition list, is written with first, where no description stands above it.
+fn opening_term(node: V<'_>) -> Option<V<'_>> {
+    children(node)
+        .iter()
+        .find(|entry| match kind(*entry) {
+            NodeKind::DefinitionTerm => !is_blank_content(children(*entry)),
+            other => other == NodeKind::DefinitionDescription,
+        })
+        .filter(|entry| kind(*entry) == NodeKind::DefinitionTerm)
+}
+
 fn definition_list<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
     if children(node).is_empty() {
         lose(w, node, None);
         return;
     }
     attribute_line(w, node, prefix, &BlockParts::default());
+    w.attribute_lines.opening_term = opening_term(node).map(id);
     // C2-B-067, C2-B-229: opened on a marker line, its entries stand at its own column, past a lead wider than the
     // body column such as a task box.
     let inner = format!("{prefix}{}", " ".repeat(lead_indent(w, prefix)));
@@ -783,7 +802,7 @@ fn div<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
         return;
     }
     let named = div_name(w, node);
-    let name = if w.prewritten == Some(id(node))
+    let name = if w.attribute_lines.prewritten == Some(id(node))
         && named.is_some()
         && brace_block(node, &skip_first()).is_empty()
     {
@@ -1297,6 +1316,8 @@ pub fn following_attributes(w: &Writer<'_>, node: Option<V<'_>>) -> String {
         return String::new();
     };
     match kind(node) {
+        // C2-W-117: no attribute line stands between the entries of a description list.
+        NodeKind::DefinitionTerm => String::new(),
         NodeKind::List => list_attributes(node, list_markers(w, node).start.as_ref()),
         NodeKind::Div => {
             let count = classes(node).len();
@@ -1606,7 +1627,7 @@ fn before_sibling<'t>(
         Some(b)
             if is_comment_line(Some(node))
                 && is_open_container(w, b)
-                && w.prewritten != following.map(id) =>
+                && w.attribute_lines.prewritten != following.map(id) =>
         {
             following_attributes(w, following)
         }
@@ -1617,7 +1638,7 @@ fn before_sibling<'t>(
             || (layout == Layout::TightItem && is_nested_list(w, b, node, at));
         let blanks = if !attributes.is_empty() {
             1
-        } else if w.prewritten == Some(id(node)) {
+        } else if w.attribute_lines.prewritten == Some(id(node)) {
             0
         } else {
             blank_lines_between(w, b, list_before, node, nested)
@@ -1628,7 +1649,7 @@ fn before_sibling<'t>(
     }
     if let (false, Some(f)) = (attributes.is_empty(), following) {
         emit(w, prefix, &attributes);
-        w.prewritten = Some(id(f));
+        w.attribute_lines.prewritten = Some(id(f));
     }
 }
 
@@ -1667,7 +1688,7 @@ fn write_siblings<'t>(
         } else if let Some(&column_0) = w.indented.get(&id(node)) {
             // C2-W-155: one space in; an attribute line at column 0 closes the container above. C2-W-122: one written
             // above a comment line already stands there.
-            let prewritten = w.prewritten == Some(id(node));
+            let prewritten = w.attribute_lines.prewritten == Some(id(node));
             write_block(w, node, &format!("{prefix} "), flags);
             if column_0
                 && !prewritten

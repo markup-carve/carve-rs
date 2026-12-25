@@ -2,24 +2,23 @@
 
 use super::super::attrs::plain_block;
 use super::super::node::{N, children, id, s, text, written_inlines};
+use super::super::note_pairs::{leading_caret_text, unmarked_content};
 use super::super::state::Writer;
 use crate::ast::NodeKind;
 use crate::chars::is_flank_space;
-use crate::view::{Arr, V};
+use crate::view::V;
 use crate::write::grammar::{self, byte, ch};
 use crate::write::node::kind;
 
-/// Whether a pending note can let the pair of `kids`, whose text starts with a caret, form. The label behind `[^` runs
+/// Whether a pending note can let the link or span `pair`, whose text starts with a caret, form. The label behind `[^` runs
 /// to the next `]`, so it can where the label is blank or where the content spells a `]` before its own closer.
-pub fn forms_in_pending_note(w: &Writer<'_>, kids: Arr<'_>) -> bool {
+pub fn forms_in_pending_note(w: &Writer<'_>, pair: N<'_>) -> bool {
+    let first = leading_caret_text(pair).map(id);
     let mut label = Label {
         blank: true,
         depth: 0,
     };
-    kids.iter()
-        .enumerate()
-        .any(|(at, node)| label.ends(w, node, at == 0))
-        || label.blank
+    children(pair).iter().any(|node| label.ends(w, node, first)) || label.blank
 }
 
 struct Label {
@@ -29,13 +28,16 @@ struct Label {
 }
 
 impl Label {
-    /// Whether `node` ends the label early. `leads`: the first text starts with the caret of the label.
-    fn ends(&mut self, w: &Writer<'_>, node: N<'_>, leads: bool) -> bool {
+    /// Whether `node` ends the label early. `first`: the text that starts with the caret of the label.
+    fn ends(&mut self, w: &Writer<'_>, node: N<'_>, first: Option<usize>) -> bool {
+        if let Some(content) = unmarked_content(node) {
+            return content.iter().any(|child| self.ends(w, child, first));
+        }
         match kind(node) {
             NodeKind::Text => {
                 let value = text(node);
                 self.text_ends(match value.strip_prefix(ch::CARET) {
-                    Some(rest) if leads => rest,
+                    Some(rest) if first == Some(id(node)) => rest,
                     _ => value,
                 })
             }
@@ -50,7 +52,7 @@ impl Label {
                 atom_ends(node)
                     || written_inlines(node)
                         .into_iter()
-                        .any(|child| self.ends(w, child, false))
+                        .any(|child| self.ends(w, child, first))
             }
         }
     }
@@ -71,11 +73,8 @@ impl Label {
 pub(super) fn holds_caret_pair(w: &Writer<'_>, node: V<'_>, every: bool) -> bool {
     let kids = children(node);
     let leading = matches!(kind(node), NodeKind::Link | NodeKind::Span)
-        && kids.first().is_some_and(|f| {
-            kind(f) == NodeKind::Text
-                && text(f).starts_with(ch::CARET)
-                && (every || forms_in_pending_note(w, kids))
-        });
+        && leading_caret_text(node).is_some()
+        && (every || forms_in_pending_note(w, node));
     leading
         || (kind(node) != NodeKind::InlineFootnote
             && kids.iter().any(|k| holds_caret_pair(w, k, every)))

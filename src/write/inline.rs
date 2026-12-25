@@ -519,8 +519,7 @@ pub fn leading_caret(node: V<'_>) -> bool {
 fn stays_bare<'t>(w: &mut Writer<'t>, pair: N<'t>) -> bool {
     if let Some(group) = w.notes.group.take() {
         w.notes.pairs = super::note_pairs::pairs_behind_note(group);
-        let certain =
-            |(pair, _): &(N<'t>, N<'t>)| super::check::forms_in_pending_note(w, children(*pair));
+        let certain = |(pair, _): &(N<'t>, N<'t>)| super::check::forms_in_pending_note(w, *pair);
         if w.notes.pairs.iter().all(certain) {
             w.notes
                 .bare
@@ -531,13 +530,11 @@ fn stays_bare<'t>(w: &mut Writer<'t>, pair: N<'t>) -> bool {
 }
 
 /// C2-W-125 case five: an unescaped leading caret of link or span text reads as a footnote reference.
-fn escape_leading_caret(w: &mut Writer<'_>, kids: Arr<'_>, flags: u32) {
+fn escape_leading_caret(w: &mut Writer<'_>, pair: N<'_>, flags: u32) {
     if flags & IN_NOTE != 0 {
         return;
     }
-    if let Some(first) = kids.first()
-        && kind(first) == NodeKind::Text
-        && text(first).starts_with(ch::CARET)
+    if let Some(first) = super::note_pairs::leading_caret_text(pair)
         && w.escapes_of(first).first() != Some(&0)
     {
         w.add_escape(first, 0);
@@ -672,7 +669,7 @@ fn link_node<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
     if super::note_pairs::leading_caret_text(node).is_some() && !key_is_content(node) {
         // C2-W-125 case eight: the caret behind a text note whose closers took the backslash stays bare.
         if !w.notes.case_eight.contains(&id(node)) && !stays_bare(w, node) {
-            escape_leading_caret(w, children(node), flags);
+            escape_leading_caret(w, node, flags);
         }
     }
     w.saw_link = true;
@@ -1785,7 +1782,7 @@ fn place_escapes<'t>(
         && !w.notes.case_eight.contains(&id(node))
         && !stays_bare(w, node)
     {
-        escape_leading_caret(w, children(node), flags);
+        escape_leading_caret(w, node, flags);
     }
     None
 }

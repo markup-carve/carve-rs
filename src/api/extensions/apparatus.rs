@@ -12,12 +12,14 @@ mod typed_attrs;
 pub(super) use typed_attrs::output_attrs;
 
 pub(super) fn ty(node: &Value) -> &str {
-    node.get("type").and_then(Value::as_str).unwrap_or("")
+    node.get("type")
+        .and_then(|name| name.as_str())
+        .unwrap_or("")
 }
 
 pub(super) fn children(node: &Value) -> &[Value] {
     node.get("children")
-        .and_then(Value::as_array)
+        .and_then(|nodes| nodes.as_array())
         .map_or(&[], Vec::as_slice)
 }
 

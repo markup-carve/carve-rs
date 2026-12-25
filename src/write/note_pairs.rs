@@ -1,7 +1,7 @@
 //! C2-I-089: link and span text that starts with a caret and stands behind a text `^[`.
 
 use super::inline::is_inline_node;
-use super::node::{N, children, for_each_slot, text};
+use super::node::{N, children, for_each_slot, has, list, s, text};
 use crate::ast::NodeKind;
 use crate::view::Arr;
 use crate::write::grammar::{self, ch};
@@ -50,8 +50,56 @@ pub(super) fn pairs_behind_note(group: Arr<'_>) -> Vec<(N<'_>, N<'_>)> {
     found
 }
 
+/// The text that the link or span `pair` starts with, where that is a caret (C2-W-125 case five).
 pub(super) fn leading_caret_text(pair: N<'_>) -> Option<N<'_>> {
-    children(pair)
-        .first()
-        .filter(|n| kind(*n) == NodeKind::Text && text(*n).starts_with(ch::CARET))
+    leading_text(children(pair))
+        .flatten()
+        .filter(|n| text(*n).starts_with(ch::CARET))
+}
+
+/// Whether the extension `node` is written as its fallback, because it has no source (C2-X-023).
+fn writes_fallback(node: N<'_>) -> bool {
+    !has(node, "source") && s(node, "name").is_some_and(|name| name.contains('.'))
+}
+
+/// Whether a node inside `n` is written as its content, because it has no spelling (C2-A-175, C2-X-023).
+pub(super) fn holds_lost_wrapper(n: N<'_>) -> bool {
+    let mut found = false;
+    for_each_slot(n, false, &mut |slot, _, _| {
+        found = found
+            || slot.iter().any(|child| {
+                matches!(kind(child), NodeKind::Ruby | NodeKind::SmallCaps)
+                    || (kind(child) == NodeKind::InlineExtension && writes_fallback(child))
+                    || holds_lost_wrapper(child)
+            });
+    });
+    found
+}
+
+/// The text that `nodes` are written with first, also in a ruby, small caps or the fallback of an extension, which
+/// have no mark of their own (C2-A-175, C2-X-023). `Some(None)` where something else is written first, `None` where nothing is.
+fn leading_text(nodes: Arr<'_>) -> Option<Option<N<'_>>> {
+    nodes.iter().find_map(|node| match kind(node) {
+        NodeKind::Text => (!text(node).is_empty()).then_some(Some(node)),
+        // A parenthesis stands behind the base.
+        NodeKind::Ruby => Some(
+            list(node, "pairs")
+                .and_then(Arr::first)
+                .and_then(|pair| list(pair, "base"))
+                .and_then(leading_text)
+                .flatten(),
+        ),
+        _ => unmarked_content(node).map_or(Some(None), leading_text),
+    })
+}
+
+/// The content of small caps or of an extension without a source, which are written as it, with no mark of their own.
+pub(super) fn unmarked_content(node: N<'_>) -> Option<Arr<'_>> {
+    match kind(node) {
+        NodeKind::SmallCaps => Some(children(node)),
+        NodeKind::InlineExtension if writes_fallback(node) => {
+            Some(list(node, "fallback").unwrap_or_else(|| children(node)))
+        }
+        _ => None,
+    }
 }

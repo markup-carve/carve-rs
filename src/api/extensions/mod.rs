@@ -26,6 +26,7 @@ mod details;
 mod fenced;
 mod glossary;
 mod index_cost;
+mod index_headings;
 mod index_terms;
 mod inline_claims;
 mod list_table;
