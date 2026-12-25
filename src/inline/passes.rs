@@ -122,7 +122,7 @@ impl Records {
 #[derive(Default)]
 struct PartEnds {
     notes: Vec<usize>,
-    /// Whether one of them closes in the last pass after all, since a `%%` behind it was settled.
+    /// Whether the last read closed one of them after all, since a `%%` behind it was settled.
     reopened: bool,
     /// Whether that happened before, so that no part ends in a note.
     outside_notes: bool,
@@ -135,11 +135,6 @@ impl PartEnds {
     fn add(&mut self, end: &Mark) {
         let last = self.notes.last().copied();
         self.notes.extend(end.text_notes().filter(|&start| last < Some(start)));
-    }
-
-    fn check(&mut self, pass: &PassNotes) {
-        let closes = |&(start, end): &(usize, Option<usize>)| end.is_some() && self.notes.binary_search(&start).is_ok();
-        self.reopened = !self.notes.is_empty() && pass.read.iter().any(closes);
     }
 }
 
@@ -194,7 +189,6 @@ impl<'a> Passes<'_, '_, 'a> {
         self.images.end_pass(&mut read.alts);
         self.unsettled = true;
         for _ in 0..MAX_PASSES {
-            self.ends.check(&found);
             if !notes.narrow(found) {
                 self.unsettled = false;
                 break;
@@ -206,6 +200,7 @@ impl<'a> Passes<'_, '_, 'a> {
                 break;
             }
         }
+        self.ends.reopened = self.ends.notes.iter().any(|&start| notes.has_closed(start));
         self.own = notes.own;
         if let Some(records) = &mut self.records {
             records.notes = std::mem::take(&mut notes.record);
@@ -279,6 +274,10 @@ impl<'a> Passes<'_, '_, 'a> {
             let range = part.from.at..read.end.at;
             self.images.end_part(&range, &read.alts, &self.c.text);
             self.ends.add(&read.end);
+            // Behind a note that may close after all, each `%%` has to show that once more.
+            if self.ends.notes.is_empty() {
+                self.images.settle_rest(&range, &self.c.text);
+            }
             part.end(read.end);
         }
         read.out.toks

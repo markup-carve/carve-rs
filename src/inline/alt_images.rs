@@ -299,19 +299,28 @@ impl AltImages {
         self.texts = None;
     }
 
-    /// The part `part` is settled; `read` is its last pass. Each `%%` in it that no pass kept is a
-    /// comment, also where a read of the whole content cannot tell, and so is one behind it that cut
-    /// a label in it.
+    /// The part `part` is settled; `read` is its last pass. A `%%` behind it that cut a label in
+    /// it is a comment there too.
     pub(super) fn end_part(&mut self, part: &Range<usize>, read: &AltRead, text: &str) {
         let behind = read.cut.iter().copied().filter(|&at| at >= part.end);
         self.settle_each(behind);
-        let texts = self.texts.take();
-        let kept: AddrSet<usize> = self.kept.iter().map(|kept| kept.at).collect();
-        let is_text = |at: &usize| texts.as_ref().unwrap_or(&kept).contains(at);
+        if let Some(texts) = self.texts.take() {
+            self.settle_others(part, &texts, text);
+        }
+        self.start_part();
+    }
+
+    /// Each `%%` in the settled part that no pass kept is a comment, also where a read of the whole
+    /// content cannot tell.
+    pub(super) fn settle_rest(&mut self, part: &Range<usize>, text: &str) {
+        let kept = self.kept.iter().map(|kept| kept.at).collect();
+        self.settle_others(part, &kept, text);
+    }
+
+    fn settle_others(&mut self, part: &Range<usize>, texts: &AddrSet<usize>, text: &str) {
         let percents = text.get(part.clone()).unwrap_or_default().match_indices("%%");
         let percents = percents.map(|(at, _)| part.start + at);
-        self.settle_each(percents.filter(|at| !is_text(at)));
-        self.start_part();
+        self.settle_each(percents.filter(|at| !texts.contains(at)));
     }
 
     /// Settles the leftmost `%%` that stands in no image of `read`, the last pass over `part`, and

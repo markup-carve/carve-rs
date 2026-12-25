@@ -149,6 +149,12 @@ impl Notes {
         Some(note.end.map_or(TextForm::Unclosed, |_| TextForm::Closed))
     }
 
+    /// Whether some pass closed the note at `start`.
+    pub(super) fn has_closed(&self, start: usize) -> bool {
+        let candidate = self.candidates.as_ref().and_then(|notes| notes.get(&start));
+        candidate.is_some_and(Option::is_some) || matches!(self.text_form(start), Some(TextForm::Closed))
+    }
+
     /// Whether the caret pair at `at` stands in the span of a note that is text.
     pub(super) fn covers(&self, at: usize) -> bool {
         self.texts.covers(at) || self.added.covers(at)
