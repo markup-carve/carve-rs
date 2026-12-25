@@ -372,6 +372,7 @@ fn schema_include(node: &Value, path: &str) -> Result<(), TreeError> {
 /// # Errors
 ///
 /// A typed syntax, schema, reader or owned-type error.
+#[cfg(carve_internal)]
 pub fn read_tree_json(input: &str) -> Result<ReadTree, TreeError> {
     read_tree_json_with(input, &[])
 }
@@ -718,7 +719,7 @@ fn check_reader(
     }
     check_annotation_ids(root)?;
     check_unqualified_depth(root)?;
-    registered::validate(root)?;
+    registered::validate(root, extensions)?;
     let resources = resource_ids(root)?;
     let header_ids = header_ids(root);
     check_snippet_modes(root)?;

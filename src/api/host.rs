@@ -74,6 +74,13 @@ impl Carve {
         self.extensions.declaration(name).is_some()
     }
 
+    /// The declarations of every extension this host knows, those of its own settings among them.
+    pub(crate) fn declarations(&self) -> Vec<super::ExtensionDeclaration> {
+        let mut known = self.extensions.declarations();
+        known.extend(self.standard.declarations());
+        known
+    }
+
     /// Adds a writer; see [`Writers::register`].
     ///
     /// # Errors

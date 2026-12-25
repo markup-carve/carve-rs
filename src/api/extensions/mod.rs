@@ -1195,7 +1195,7 @@ fn reads_back(node: &Value, decl: &ExtensionDeclaration, form: Form) -> bool {
         "extensions": [{"name": decl.name, "version": decl.version, "required": false, "slots": decl.slots}],
         "children": [child],
     });
-    crate::reader::read_tree_json(&doc.to_string()).is_ok()
+    crate::reader::read_tree_json_with(&doc.to_string(), std::slice::from_ref(decl)).is_ok()
 }
 
 /// [`remaining_attrs`] of typed attributes.

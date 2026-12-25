@@ -1,7 +1,8 @@
-//! C2-X-031, C2-X-038 and C2-X-046: the registered extension schema is
-//! checked in addition to the tree's own declaration of slot names.
+//! C2-X-031, C2-X-038 and C2-X-046: the catalog rules of an extension the caller registers, checked in
+//! addition to the tree's own declaration of slot names. Another extension is unknown (C2-X-004).
 
 use super::{TreeError, TreeErrorReason, definitions, refuse};
+use crate::api::extension::ExtensionDeclaration;
 use serde_json::Value;
 use std::sync::OnceLock;
 
@@ -19,7 +20,10 @@ fn catalog() -> &'static Value {
     })
 }
 
-pub(super) fn validate(root: &Value) -> Result<(), TreeError> {
+pub(super) fn validate(
+    root: &Value,
+    extensions: &[ExtensionDeclaration],
+) -> Result<(), TreeError> {
     let mut pending = vec![Visit {
         value: root,
         path: String::new(),
@@ -50,7 +54,9 @@ pub(super) fn validate(root: &Value) -> Result<(), TreeError> {
                     ));
                 }
                 if qualified {
-                    check_node(visit.value, &visit.path, visit.parent_slot)?;
+                    if let Some(claim) = Claim::of(visit.value, extensions) {
+                        check_node(claim, &visit.path, visit.parent_slot)?;
+                    }
                     push_slots(visit.value, &visit.path, depth, &mut pending);
                 }
                 for (key, value) in fields {
@@ -89,20 +95,38 @@ fn push_slots<'a>(node: &'a Value, path: &str, depth: usize, pending: &mut Vec<V
     }
 }
 
+/// An extension node and the catalog rule of its registered extension.
+#[derive(Clone, Copy)]
+struct Claim<'a> {
+    node: &'a Value,
+    rule: &'a Value,
+}
+
+impl<'a> Claim<'a> {
+    fn of(node: &'a Value, extensions: &[ExtensionDeclaration]) -> Option<Self> {
+        let name = node["name"].as_str()?;
+        let rule = catalog()["extensions"]
+            .as_array()?
+            .iter()
+            .find(|rule| rule["name"] == name && rule["version"] == node["version"])?;
+        // A member such as `carve.tab` is known with its parent, too.
+        let parent = rule.pointer("/parent/name");
+        extensions
+            .iter()
+            .any(|known| {
+                rule["version"] == known.version
+                    && (known.name == name || parent.is_some_and(|parent| *parent == known.name))
+            })
+            .then_some(Self { node, rule })
+    }
+}
+
 fn check_node(
-    node: &Value,
+    claim: Claim<'_>,
     path: &str,
     parent_slot: Option<(&str, &str)>,
 ) -> Result<(), TreeError> {
-    let name = node["name"].as_str().unwrap_or("");
-    let Some(rule) = catalog()["extensions"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|rule| rule["name"] == name && rule["version"] == node["version"])
-    else {
-        return Ok(());
-    };
+    let Claim { node, rule } = claim;
     if let Some(parent) = rule.get("parent")
         && parent_slot
             != Some((
@@ -115,8 +139,8 @@ fn check_node(
             TreeErrorReason::InvalidExtension, "extension is outside its registered parent slot",
         ));
     }
-    check_props(node, path, rule)?;
-    check_slot_names(node, path, rule)?;
+    check_props(claim, path)?;
+    check_slot_names(claim, path)?;
     for (slot, spec) in rule["slots"]
         .as_object()
         .into_iter()
@@ -151,7 +175,7 @@ fn check_node(
     Ok(())
 }
 
-fn check_props(node: &Value, path: &str, rule: &Value) -> Result<(), TreeError> {
+fn check_props(Claim { node, rule }: Claim<'_>, path: &str) -> Result<(), TreeError> {
     let name = node["name"].as_str().unwrap_or("");
     for key in node["props"]
         .as_object()
@@ -179,7 +203,7 @@ fn standard_inline_prop(name: &str, key: &str) -> bool {
     )
 }
 
-fn check_slot_names(node: &Value, path: &str, rule: &Value) -> Result<(), TreeError> {
+fn check_slot_names(Claim { node, rule }: Claim<'_>, path: &str) -> Result<(), TreeError> {
     for slot in node["slots"]
         .as_object()
         .into_iter()
@@ -221,7 +245,8 @@ fn in_ast_category(kind: &str, host: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::check_node;
+    use super::{Claim, check_node};
+    use crate::api::extension::ExtensionDeclaration;
     use crate::reader::TreeError;
     use serde_json::json;
 
@@ -233,9 +258,11 @@ mod tests {
             "version": "1",
             "slots": {"tabs": [], "extra": []}
         });
+        let known = [ExtensionDeclaration::new("carve.tabs", "1")];
+        let checked = Claim::of(&node, &known).map(|claim| check_node(claim, "/node", None));
         assert!(matches!(
-            check_node(&node, "/node", None),
-            Err(TreeError { path, message, .. })
+            checked,
+            Some(Err(TreeError { path, message, .. }))
                 if path == "/node/slots/extra" && message == "unregistered extension slot"
         ));
     }

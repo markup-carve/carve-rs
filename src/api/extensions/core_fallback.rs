@@ -3,7 +3,6 @@
 
 use super::semantic_span::SEMANTIC_SPAN_KEYS;
 use crate::ast::owned::{Attrs, BlockExtension, Children, Div, InlineExtension, Node, Span, Text};
-use crate::html::{attrs::RESERVED, url};
 use crate::snippet::expand::core_form::{
     is_captioned_fence, is_extension, lower_lists, move_block,
 };
@@ -57,11 +56,11 @@ const fn is_unseen(node: &Node) -> bool {
 
 fn core_inline(mut ext: InlineExtension) -> Children {
     let children = if ext.name.contains('.') {
-        // C2-H-116: a span with only reserved keys stays, since the renderer reports them there.
-        let attrs = ext.attrs.as_deref();
-        let bare = !writes_attribute(attrs) && reserved_pairs(attrs).next().is_none();
         let children = ext.fallback.take().unwrap_or(ext.children);
-        if bare && ext.lang.is_none() && ext.dir.is_none() {
+        if !carries(
+            ext.attrs.as_deref(),
+            ext.lang.is_some() || ext.dir.is_some(),
+        ) {
             return children;
         }
         children
@@ -88,8 +87,10 @@ fn core_block(mut ext: BlockExtension) -> Children {
         move_block(&mut ext);
         return ext.fallback;
     }
-    let bare = !writes_attribute(ext.attrs.as_deref()) && ext.lang.is_none() && ext.dir.is_none();
-    if bare && keep_reserved(&mut ext.fallback, ext.attrs.as_deref()) {
+    if !carries(
+        ext.attrs.as_deref(),
+        ext.lang.is_some() || ext.dir.is_some(),
+    ) {
         return ext.fallback;
     }
     one(Node::Div(Box::new(Div {
@@ -120,54 +121,10 @@ fn plain_keys(attrs: &mut Attrs) {
     }
 }
 
-fn is_reserved(key: &str) -> bool {
-    RESERVED.iter().any(|name| name.eq_ignore_ascii_case(key))
-}
-
-fn writes_attribute(attrs: Option<&Attrs>) -> bool {
-    attrs.is_some_and(|attrs| {
-        let mut keys = attrs.key_values.iter().map(|(key, _)| key);
-        attrs.id.is_some()
-            || !attrs.classes.is_empty()
-            || keys.any(|key| !is_reserved(key) && !url::dropped_name(key))
-    })
-}
-
-fn reserved_pairs(attrs: Option<&Attrs>) -> impl Iterator<Item = &(String, String)> {
-    let pairs = attrs.into_iter().flat_map(|attrs| &attrs.key_values);
-    pairs.filter(|(key, _)| is_reserved(key))
-}
-
-/// C2-H-116: the renderer reports a reserved key where it drops it, so the first block takes those
-/// of a node without an element. False when there is one and no block can take it.
-fn keep_reserved(blocks: &mut Children, attrs: Option<&Attrs>) -> bool {
-    if reserved_pairs(attrs).next().is_none() {
-        return true;
-    }
-    let block = blocks.iter_mut().find(|block| !is_attributeless(block));
-    let Some(slot) = block.and_then(Node::attrs_slot) else {
-        return false;
-    };
-    let own = slot.get_or_insert_default();
-    for (key, value) in reserved_pairs(attrs) {
-        if own.get(key).is_none() {
-            own.key_values.push((key.clone(), value.clone()));
-        }
-    }
-    true
-}
-
-/// Blocks that write no attributes of their own.
-const fn is_attributeless(node: &Node) -> bool {
-    matches!(
-        node,
-        Node::Comment(_)
-            | Node::RawBlock(_)
-            | Node::Frontmatter(_)
-            | Node::Footnote(_)
-            | Node::LinkReferenceDefinition(_)
-            | Node::AbbreviationDef(_)
-            | Node::SnippetDefinition(_)
-            | Node::CitationDefinition(_)
-    )
+/// C2-X-035: an attribute that the renderer drops counts, as does an empty `lang`.
+fn carries(attrs: Option<&Attrs>, locale: bool) -> bool {
+    locale
+        || attrs.is_some_and(|attrs| {
+            attrs.id.is_some() || !attrs.classes.is_empty() || !attrs.key_values.is_empty()
+        })
 }

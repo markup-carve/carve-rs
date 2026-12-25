@@ -93,11 +93,11 @@ impl Call {
         options.export = export_target.as_write_options();
         let result = match self.operation {
             TableOperation::Assess => {
-                let report = assess_table_preservation(&tree(req)?, self.target, options)?;
+                let report = assess_table_preservation(&tree(host, req)?, self.target, options)?;
                 return Ok(json!({ "report": report }));
             }
             TableOperation::RenderTree => {
-                host.render_with_table_preservation(&tree(req)?, self.target, options)?
+                host.render_with_table_preservation(&tree(host, req)?, self.target, options)?
             }
             TableOperation::RenderSource => {
                 let bytes = source(req)?;

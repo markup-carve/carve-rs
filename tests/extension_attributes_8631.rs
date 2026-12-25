@@ -39,7 +39,7 @@ fn a_tab_keeps_its_language() {
         "<div class=\"tabs\" lang=\"en\" role=\"group\" aria-label=\"Tabs\">\
          <input type=\"radio\" name=\"tabs-1\" id=\"tabs-1-0\" checked>\
          <label for=\"tabs-1-0\" lang=\"fr\">Titre</label>\
-         <div class=\"tab-panel\" role=\"group\" aria-label=\"Titre\" lang=\"fr\"><p>corps</p></div></div>"
+         <div class=\"tab-panel\" lang=\"fr\" role=\"group\" aria-label=\"Titre\"><p>corps</p></div></div>"
     );
     let tabs = ["carve.tabs"];
     let (html, _) = render(&json!(source), &tabs, &tabs, &json!({"mode": "static"}));
@@ -54,6 +54,12 @@ fn a_tab_keeps_its_language() {
 fn a_placement_fallback_holds_core_content() {
     let fallback = json!(["extension-fallback-rendered"]);
     let dropped = json!(["carrier-attribute-dropped", "extension-fallback-rendered"]);
+    // The outer and the inner element each report their own key.
+    let dropped_twice = json!([
+        "carrier-attribute-dropped",
+        "carrier-attribute-dropped",
+        "extension-fallback-rendered"
+    ]);
     for (body, html, codes) in [
         (
             "q :spoiler[*b*]{#s .c lang=de}",
@@ -62,7 +68,7 @@ fn a_placement_fallback_holds_core_content() {
         ),
         (
             "q :spoiler[*b*]{onclick=x}",
-            "<p>q <strong>b</strong></p>",
+            "<p>q <span><strong>b</strong></span></p>",
             &fallback,
         ),
         (
@@ -76,12 +82,20 @@ fn a_placement_fallback_holds_core_content() {
             "<div class=\"c\">\n    <p>d</p>\n  </div>",
             &fallback,
         ),
-        ("{onclick=x}\n::: details\nd\n:::", "<p>d</p>", &fallback),
-        ("{data-marker=x}\n::: details\nd\n:::", "<p>d</p>", &dropped),
+        (
+            "{onclick=x}\n::: details\nd\n:::",
+            "<div>\n    <p>d</p>\n  </div>",
+            &fallback,
+        ),
+        (
+            "{data-marker=x}\n::: details\nd\n:::",
+            "<div>\n    <p>d</p>\n  </div>",
+            &dropped,
+        ),
         (
             "{data-marker=x}\n::: details\n{DATA-MARKER=y}\nd\n:::",
-            "<p>d</p>",
-            &dropped,
+            "<div>\n    <p>d</p>\n  </div>",
+            &dropped_twice,
         ),
         (
             "{#m .c k=v}\n```math\nx\n```\n^ cap",

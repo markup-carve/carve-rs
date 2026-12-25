@@ -4,7 +4,8 @@
 
 use super::Error;
 pub(crate) mod tabs_output;
-use super::extensions::included_scope;
+use super::extension::ExtensionDeclaration;
+use super::extensions::{declaration, included_scope};
 use crate::ast::owned;
 use crate::view::V;
 use crate::write::{ClaimLines, Definition, SourceScope, Spelled};
@@ -68,6 +69,21 @@ impl Standard {
 
     pub(crate) const fn is_empty(self) -> bool {
         !(self.tabs || self.wiki || self.cite || self.img || self.image)
+    }
+
+    /// The declarations of the enabled extensions, with the tabs of `carve.tabs`.
+    pub(crate) fn declarations(self) -> impl Iterator<Item = ExtensionDeclaration> {
+        [
+            (self.tabs, "carve.tabs", &["tabs"][..]),
+            (self.tabs, "carve.tab", &["title", "body"]),
+            (self.wiki, "carve.wiki", &[]),
+            (self.cite, "carve.cite", &[]),
+            (self.img, "carve.imgFence.img", &[]),
+            (self.image, "carve.imgFence.image", &[]),
+        ]
+        .into_iter()
+        .filter(|(on, ..)| *on)
+        .map(|(_, name, slots)| declaration(name, slots))
     }
 
     /// The fence matchers enabled: language and qualified name.
