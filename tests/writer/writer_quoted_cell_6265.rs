@@ -132,6 +132,7 @@ fn a_cell_that_reads_back_changed_does_not_hide_the_loss_of_another() -> Result<
     let lost = [
         format!("field-unspellable {}", CELL.replacen('1', "0", 1)),
         "structure-unspellable /children/1/children/0".to_string(),
+        "structure-unspellable /children/2".to_string(),
         format!("field-unspellable {}", CELL.replacen('1', "2", 1)),
     ];
     assert_eq!(losses, lost, "{source}");

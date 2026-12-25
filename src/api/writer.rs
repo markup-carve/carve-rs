@@ -301,7 +301,7 @@ impl CarveWriter {
         opts: &WriteOptions,
         mut written: WriterResult,
     ) -> WriterResult {
-        use crate::write::independent_losses::{merge, replace_spans};
+        use crate::write::independent_losses::{Written, merge, replace_spans};
         if !written
             .diagnostics
             .iter()
@@ -328,9 +328,14 @@ impl CarveWriter {
             crate::view::V::Doc(&original),
             crate::view::V::Doc(&document),
             &spans,
-            &written.output,
-            written.diagnostics,
-            alone.diagnostics,
+            Written {
+                source: &written.output,
+                losses: written.diagnostics,
+            },
+            Written {
+                source: &alone.output,
+                losses: alone.diagnostics,
+            },
         );
         written
     }

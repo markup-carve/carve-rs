@@ -111,7 +111,7 @@ fn a_block_is_not_taken_for_one_with_another_target() {
         code(),
         quote(&json!([holder, taken]))
     ]))]));
-    let block = "structure-unspellable /children/0/children/1/children/1/children/0".to_string();
+    let block = "structure-unspellable /children/0/children/1/children/1".to_string();
     assert!(found.contains(&block), "{found:?}");
 }
 
@@ -145,9 +145,9 @@ fn a_break_that_a_code_span_takes_in_is_reported_and_a_code_span_x_is_not() {
     assert_eq!(found.len(), 2, "{found:?}");
 }
 
-/// A blank line ends the paragraph, so the mark does not read back either.
+/// C2-W-124: the loss is that of the span, not of the mark around it.
 #[test]
-fn a_mark_around_a_code_span_is_reported_itself() {
+fn a_code_span_in_a_mark_is_reported_and_not_the_mark() {
     let strong = json!({ "type": "strong", "children": [
         { "type": "code", "value": "b\n\nc" }, { "type": "text", "value": "{" },
     ] });
@@ -155,7 +155,7 @@ fn a_mark_around_a_code_span_is_reported_itself() {
         json!({ "type": "paragraph", "children": [{ "type": "text", "value": "a" }, strong] });
     assert_eq!(
         losses(&json!([paragraph])),
-        ["structure-unspellable /children/0/children/1"]
+        ["structure-unspellable /children/0/children/1/children/0"]
     );
 }
 
@@ -179,6 +179,7 @@ fn data_tables_with_an_equal_cell_are_told_apart() {
             losses(&json!([table(first, "b\nc"), fence, table(last, "b\nc")])),
             [
                 "structure-unspellable /children/1/children/0".to_string(),
+                "structure-unspellable /children/2".to_string(),
                 format!("field-unspellable /children/2/{CELL}"),
             ],
         );
