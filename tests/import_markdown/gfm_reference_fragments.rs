@@ -69,3 +69,18 @@ fn a_published_heading_id_is_the_one_that_fragments_match() {
         "{#hello}\n= Hello\n\n[go][r] [in](#hello)\n\n[r]: #hello\n"
     );
 }
+
+#[test]
+fn inline_notes_and_abbreviations_of_the_finished_tree_count() {
+    let mut options = ImportOptions::new(ImportFormat::Gfm);
+    options.dialect.inline_footnotes = true;
+    let result = Carve::new()
+        .import_document("# Fn1\n\ntext^[note] [go][r]\n\n[r]: #fn1\n", &options)
+        .unwrap();
+    assert_eq!(result.source, "= Fn1\n\ntext^[note] [go][r]\n\n[r]: #fn1\n");
+    check(
+        "# Hello\n\nABC [a](#hello)\n\n*[ABC]: x\n",
+        "= Hello\n\nABC [a](#Hello)\n\n*[ABC]: x\n",
+        &["/children/1/children/2"],
+    );
+}

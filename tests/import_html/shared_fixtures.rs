@@ -301,7 +301,8 @@ fn check_case(case: &Case, format: ImportFormat) -> Vec<String> {
             refusal: None,
             carve: Some((*carve).to_owned()),
             losses: Vec::new(),
-            losses_complete: case.expected.losses_complete,
+            // The fragment fixup is a hint, not a loss.
+            losses_complete: case.id != "test-gfm-a8f0db2a02",
         };
         return check_expected(case, &corrected, format);
     }

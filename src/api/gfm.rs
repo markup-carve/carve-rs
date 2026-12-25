@@ -108,15 +108,6 @@ impl Evidence {
             .collect()
     }
 
-    /// The folded label and the source of each reference definition, first of each label.
-    pub(super) fn labeled_sources(&self) -> impl Iterator<Item = (String, &str)> {
-        self.definitions.iter().filter_map(|definition| {
-            let source = definition.source.as_str();
-            let label = source.get(1..closing_bracket(source)?)?;
-            Some((label_key(label), source))
-        })
-    }
-
     /// Applies `back` to the definition sources only, which keep escapes
     /// that their keys decode.
     pub(super) fn read_back_sources(&mut self, back: impl Fn(&str) -> Option<String>) {

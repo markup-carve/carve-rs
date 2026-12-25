@@ -47,3 +47,26 @@ fn an_abbreviation_expansion_finds_the_definition_too() {
         assert_eq!(imported(input), source, "{input:?}");
     }
 }
+
+#[test]
+fn comrak_decides_what_a_definition_is() {
+    // Code in an uncalled note is no definition.
+    assert_eq!(
+        imported("ı\n\n[go][i]\n\n[^n]:\n\n        [i]: /url\n"),
+        "ı\n\n\\[go]\\[i]\n\n[^n]: ```\n  [i]: /url\n  ```\n"
+    );
+    // Two labels that decode to one key stay two definitions.
+    assert_eq!(
+        imported("[go][ı&amp;]\n\n[i&]: /a\n[i&amp;]: /b\n"),
+        "[go](/b)\n\n[i&]: /a\n"
+    );
+    assert_eq!(
+        imported("[i\\|d]: /e\n\n| [x][ı\\\\|d] |\n|---|\n"),
+        "|= [x](/e) |\n\n[i|d]: /e\n"
+    );
+    assert_eq!(imported("[go][ı]\r\r[i]: /url\r"), "[go][i]\n\n[i]: /url\n");
+    assert_eq!(
+        imported("[a][ı b]\n\n> [i\n> b]: /u\n"),
+        "[a][i b]\n\n>\n\n[i b]: /u\n"
+    );
+}
