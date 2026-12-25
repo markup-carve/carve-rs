@@ -375,6 +375,20 @@ fn a_comment_behind_an_empty_last_line_is_left_out() -> Result<(), Error> {
             "- ::: |\n\n\n  :::\n",
             &["s 0", "s 1", "s 2"],
         ),
+        // The emptied strong leaves a line of its own behind a break in small caps.
+        (
+            "quote",
+            json!([
+                text("a"),
+                block(
+                    "small_caps",
+                    &json!([hard(), block("strong", &json!([comment("z")]))])
+                ),
+                comment("x")
+            ]),
+            "> ::: |\n> a\\\n>\n> :::\n",
+            &["s 1", "s 1/children/1", "s 1/children/1/children/0", "s 2"],
+        ),
     ])
 }
 

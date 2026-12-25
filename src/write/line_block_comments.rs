@@ -78,6 +78,13 @@ fn leaves_nothing(node: V<'_>) -> bool {
     }
 }
 
+/// Whether the writer passes `node` to find the break that ends a line, once its comments are gone.
+fn is_skipped(node: V<'_>) -> bool {
+    let is_empty_mark = is_bare_mark(node) && children(node).iter().all(leaves_nothing);
+    let is_caps = kind(node) == NodeKind::SmallCaps && children(node).iter().all(is_skipped);
+    is_empty_mark || is_caps || leaves_nothing(node)
+}
+
 impl LineBlockComments {
     /// [`LineBlockComments::of`] of a tree whose sources all read back.
     pub(crate) fn in_tree(doc: V<'_>) -> Option<Self> {
@@ -104,21 +111,44 @@ impl LineBlockComments {
         nodes.len() - numbered(nodes).rev().take_while(passed).count()
     }
 
-    /// Whether the last line that is written of the list `nodes` at `slot` is empty. A line below it is not lazy.
-    fn ends_in_empty_line(&self, nodes: Arr<'_>, slot: &str) -> bool {
-        let last = self.content_end(nodes, slot).checked_sub(1);
-        let Some((at, node)) = last.and_then(|at| Some((at, nodes.get(at)?))) else {
-            return false;
-        };
-        let path = format!("{slot}/{at}");
-        if self.is_unmarked(node, &path) {
+    /// Whether the last line that is written of the list `nodes` at `slot` is empty, or `None` where nothing is written.
+    /// A line below an empty one is not lazy. `host` is the unmarked node that holds the list, an extension before others.
+    fn ends_in_empty_line(
+        &self,
+        nodes: Arr<'_>,
+        slot: &str,
+        host: Option<NodeKind>,
+    ) -> Option<bool> {
+        let in_extension = host == Some(NodeKind::InlineExtension);
+        // The writer keeps the backslash of a break before these only where it finds them in the line itself, and no
+        // backslash of a break that ends a fallback.
+        let mut is_behind = false;
+        for (at, node) in numbered(nodes).rev() {
+            let path = format!("{slot}/{at}");
+            let value = plain_value(node).map(|value| value.trim_end_matches([' ', '\t']));
+            if is_line_comment(node) || value.is_some_and(str::is_empty) {
+                continue;
+            }
+            if kind(node) == NodeKind::HardBreak {
+                return Some(is_behind || in_extension);
+            }
+            let is_nothing = self.writes_nothing(node, &path);
+            if !is_nothing && !self.is_unmarked(node, &path) {
+                let is_break = kind(node) == NodeKind::SoftBreak;
+                return Some(is_break || value.is_some_and(|value| value.ends_with('\n')));
+            }
             let lists = self.written_lists(node, &path);
-            return (lists.last()).is_some_and(|(inner, step)| {
-                self.ends_in_empty_line(*inner, &format!("{path}/{step}"))
+            let inner = lists.last().filter(|_| !is_nothing);
+            let ends = inner.and_then(|(inner, step)| {
+                let host = if in_extension { host } else { Some(kind(node)) };
+                self.ends_in_empty_line(*inner, &format!("{path}/{step}"), host)
             });
+            if ends.is_some() {
+                return ends;
+            }
+            is_behind = is_behind || host.is_some() || !is_skipped(node);
         }
-        let value = plain_value(node).map(|value| value.trim_end_matches([' ', '\t']));
-        kind(node) == NodeKind::SoftBreak || value.is_some_and(|value| value.ends_with('\n'))
+        None
     }
 
     /// Whether nothing is left to write of the node at `path` without its comments: a mark without content, or an
@@ -203,7 +233,7 @@ impl LineBlockComments {
         } else {
             0
         };
-        let lazy = end > 0 && !self.ends_in_empty_line(nodes, &slot);
+        let lazy = end > 0 && self.ends_in_empty_line(nodes, &slot, None) == Some(false);
         let (mut kept, late) = self.content(nodes, &slot, lazy);
         // The writer takes the blanks of a text that ends the content itself, where nothing else stays behind it.
         let last = end.checked_sub(1).and_then(|at| nodes.get(at));
