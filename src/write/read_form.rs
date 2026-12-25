@@ -5,7 +5,7 @@
 use super::Pool;
 use super::attrs::plain_block;
 use super::blocks::heading_mark;
-use super::inline::{invisible_text, is_blank_content, without_end_breaks};
+use super::inline::{invisible_text, is_blank_content, is_line_comment, without_end_breaks};
 use super::node::{N, children, id, is_break};
 use super::state::{Writer, lose};
 use crate::ast::NodeKind;
@@ -31,8 +31,19 @@ pub(super) struct ReadForm<'t> {
     /// None where the blocks depend on more than the paragraphs of the list, or where the list reads back.
     pub(super) blocks: Option<Vec<ReadBlock<'t>>>,
     lost: Vec<N<'t>>,
+    /// Whether every entry opens in the list and stays whole.
+    keeps_entries: bool,
     /// The markers and line ends that the parse reads as text.
     pub(super) stand_ins: AddrSet<usize>,
+}
+
+impl ReadForm<'_> {
+    /// Whether a lost list is read as more than the text of its paragraphs: as other blocks, or with a comment in a
+    /// line.
+    pub(super) fn is_mixed(&self) -> bool {
+        !self.keeps_entries
+            && (self.blocks.is_none() || self.lost.iter().any(|node| is_comment(*node)))
+    }
 }
 
 /// What the lists of a tree read back as.
@@ -70,12 +81,24 @@ pub(super) fn form<'t>(w: &mut Writer<'t>, list: N<'t>) -> Rc<ReadForm<'t>> {
         return Rc::clone(known);
     }
     let form = Rc::new(if keeps_entries(list) {
-        ReadForm::default()
+        ReadForm {
+            keeps_entries: true,
+            ..ReadForm::default()
+        }
     } else {
         EntryReader::read(w.pool, list)
     });
     w.read_forms.by_list.insert(id(list), Rc::clone(&form));
     form
+}
+
+/// Whether `node` is a lost list whose lines are read as blocks that its form does not give.
+pub(super) fn has_unknown_form<'t>(w: &mut Writer<'t>, node: N<'t>) -> bool {
+    if kind(node) != NodeKind::DefinitionList || children(node).is_empty() {
+        return false;
+    }
+    let form = form(w, node);
+    form.blocks.is_none() && !form.keeps_entries
 }
 
 fn is_term(entry: N<'_>) -> bool {
@@ -96,9 +119,9 @@ fn written_entries(list: N<'_>) -> impl Iterator<Item = N<'_>> {
     children(list).iter().filter(|entry| !is_empty_term(*entry))
 }
 
-/// The first entry that is written, past comments.
+/// The first entry that is written, past line comments.
 fn first_entry(list: N<'_>) -> Option<N<'_>> {
-    written_entries(list).find(|entry| !is_comment(*entry))
+    written_entries(list).find(|entry| !is_line_comment(*entry))
 }
 
 fn is_opened(list: N<'_>) -> bool {
@@ -107,6 +130,9 @@ fn is_opened(list: N<'_>) -> bool {
 
 /// Whether every entry of `list` opens in it and stays whole.
 fn keeps_entries(list: N<'_>) -> bool {
+    if first_entry(list).is_some_and(is_comment) {
+        return false;
+    }
     let mut entries = written_entries(list)
         .filter(|entry| !is_comment(*entry))
         .peekable();
@@ -240,6 +266,7 @@ impl<'t> EntryReader<'t> {
         ReadForm {
             blocks: Some(reader.blocks),
             lost: reader.lost,
+            keeps_entries: false,
             stand_ins: reader.stand_ins,
         }
     }
@@ -264,7 +291,11 @@ impl<'t> EntryReader<'t> {
             return false;
         }
         if is_comment(entry) {
-            self.block(entry);
+            if is_line_comment(entry) {
+                self.block(entry);
+            } else {
+                self.comment_line(entry);
+            }
             return true;
         }
         if is_term(entry) && self.lines.is_none() && !is_unformed(entry) {
@@ -358,6 +389,19 @@ impl<'t> EntryReader<'t> {
         let rest = rest.into_iter().filter(|part| !part.is_empty());
         blocks.extend(rest.map(|part| ReadBlock::Leaf(entry, part)));
         true
+    }
+
+    /// A braced comment starts a paragraph, which the next entry goes on, or stands in the line below another one.
+    fn comment_line(&mut self, comment: N<'t>) {
+        self.lost.push(comment);
+        let above = self.lines.take_if(|(_, lines)| {
+            !self.is_whole && lines.last().is_some_and(|last| is_comment(*last))
+        });
+        let Some((owner, mut lines)) = above else {
+            return self.paragraph(comment, vec![comment]);
+        };
+        lines.extend([self.stand_in(None), comment]);
+        self.lines = Some((owner, lines));
     }
 
     fn entry_line(&mut self, entry: N<'t>) -> bool {

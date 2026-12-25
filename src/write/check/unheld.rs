@@ -701,9 +701,20 @@ pub fn compare_blocks<'t>(
     as_: Arr<'_>,
     owner: N<'t>,
 ) {
-    if compare_unlike(w, c, es, as_, owner) {
-        return;
+    let forms = c.forms.len();
+    if !compare_unlike(w, c, es, as_, owner) {
+        compare_aligned(w, c, es, as_, owner);
     }
+    super::placed_lines::compare(w, c, es, as_, forms);
+}
+
+fn compare_aligned<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    es: Arr<'t>,
+    as_: Arr<'_>,
+    owner: N<'t>,
+) {
     let before = c.changes();
     let mut at = 0;
     let mut skipped = 0;

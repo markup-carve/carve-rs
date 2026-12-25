@@ -1,8 +1,9 @@
 //! C2-W-117: compares blocks that the source loses as nodes with what the parse gives for them, so that the texts in and
 //! behind them are still compared.
 
+use super::super::attrs::plain_block;
 use super::super::inline::is_blank_content;
-use super::super::node::{children, id};
+use super::super::node::{N, children, id};
 use super::super::read_form::{ReadBlock, form};
 use super::super::state::Writer;
 use super::compare::{compare_block, compare_leaf_content, missing_block};
@@ -34,6 +35,7 @@ pub(super) fn compare<'t>(
         }
         if kind(e) == NodeKind::DefinitionList {
             let read = form(w, e);
+            c.has_mixed_list |= read.is_mixed();
             if let Some(read_blocks) = &read.blocks {
                 differs = true;
                 blocks.extend(read_blocks.iter().cloned());
@@ -46,9 +48,9 @@ pub(super) fn compare<'t>(
     if !differs {
         return false;
     }
-    let losses = c.losses.len();
+    let asked = Asked::of(c);
     compare_read(w, c, &blocks, as_);
-    drop_stand_ins(c, &stand_ins, losses);
+    drop_stand_ins(c, &stand_ins, &asked);
     true
 }
 
@@ -62,15 +64,29 @@ fn is_left_out(w: &Writer<'_>, node: V<'_>) -> bool {
     is_blank && w.is_lost(node)
 }
 
+/// Reports `node` where the parse holds no block for it. False where it holds one.
+fn lose_unread_block<'t>(w: &Writer<'t>, c: &mut Check<'t>, node: N<'t>) -> bool {
+    if disappears_at_lf(node) {
+        missing_block(w, c, node);
+        return true;
+    }
+    let writes_text = kind(node) != NodeKind::Paragraph
+        || !plain_block(node).is_empty()
+        || !is_blank_content(children(node));
+    if !writes_text {
+        c.losses.push((node, None));
+    }
+    !writes_text
+}
+
 fn compare_read<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, blocks: &[ReadBlock<'t>], as_: Arr<'_>) {
     let mut read = as_.iter();
     let mut skipped = 0;
     for block in blocks {
         if let ReadBlock::Whole(e) = block
             && blocks.len() > as_.len() + skipped
-            && disappears_at_lf(*e)
+            && lose_unread_block(w, c, *e)
         {
-            missing_block(w, c, *e);
             skipped += 1;
             continue;
         }
@@ -112,17 +128,44 @@ fn compare_read<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, blocks: &[ReadBlock<'
     c.misaligned |= blocks.len() != as_.len() + skipped;
 }
 
-/// Takes back what the comparison asked of the nodes that stand for a marker, which is lost already.
-fn drop_stand_ins(c: &mut Check<'_>, stand_ins: &AddrSet<usize>, losses: usize) {
+/// The counts of what a check asks for, taken before a comparison.
+pub(super) struct Asked {
+    pub(super) losses: usize,
+    escapes: usize,
+    forms: usize,
+    trials: usize,
+    constructs: usize,
+}
+
+impl Asked {
+    pub(super) fn of(c: &Check<'_>) -> Self {
+        Self {
+            losses: c.losses.len(),
+            escapes: c.escapes.len(),
+            forms: c.forms.len(),
+            trials: c.trials.len(),
+            constructs: c.constructs.len(),
+        }
+    }
+}
+
+/// Takes back what a comparison since `before` asked of the nodes that stand for a marker, which is lost already.
+pub(super) fn drop_stand_ins(c: &mut Check<'_>, stand_ins: &AddrSet<usize>, before: &Asked) {
     if stand_ins.is_empty() {
         return;
     }
-    let kept = c.losses.split_off(losses.min(c.losses.len()));
-    let own = |node: V<'_>| !stand_ins.contains(&id(node));
-    c.losses
-        .extend(kept.into_iter().filter(|(node, _)| own(*node)));
-    c.take_escapes_if(|node, _| !own(node));
-    c.forms.retain(|node| own(*node));
-    c.trials.retain(|(node, _)| own(*node));
-    c.constructs.retain(|(node, _)| own(*node));
+    let is_made = |node: V<'_>| stand_ins.contains(&id(node));
+    retain_from(&mut c.losses, before.losses, |(node, _)| !is_made(*node));
+    retain_from(&mut c.forms, before.forms, |node| !is_made(*node));
+    retain_from(&mut c.trials, before.trials, |(node, _)| !is_made(*node));
+    retain_from(&mut c.constructs, before.constructs, |(node, _)| {
+        !is_made(*node)
+    });
+    c.take_escapes_from(before.escapes, |node, _| is_made(node));
+}
+
+fn retain_from<T>(items: &mut Vec<T>, from: usize, keep: impl FnMut(&T) -> bool) {
+    let mut added = items.split_off(from.min(items.len()));
+    added.retain(keep);
+    items.append(&mut added);
 }

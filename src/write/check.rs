@@ -32,6 +32,7 @@ mod note_scan;
 mod opened_line;
 mod opener_shape;
 mod pending_note;
+mod placed_lines;
 mod probe;
 mod probe_chain;
 mod read_blocks;
@@ -223,6 +224,8 @@ pub struct Check<'t> {
     pub forms: Vec<N<'t>>,
     pub respelled: AddrSet<usize>,
     pub misaligned: bool,
+    /// C2-B-067: the blocks hold a lost list that is read back as more than the text of its paragraphs.
+    pub has_mixed_list: bool,
     pub losses: Vec<(N<'t>, Option<String>)>,
     /// For a text in `losses`: the offset in its value of the first character that does not read back.
     pub value_at: AddrMap<usize, usize>,
@@ -500,11 +503,21 @@ impl<'t> Check<'t> {
     /// Take every escape `take` is true for out in one pass and return them. Their marks stay.
     pub(super) fn take_escapes_if(
         &mut self,
+        take: impl FnMut(N<'t>, usize) -> bool,
+    ) -> Vec<(N<'t>, usize)> {
+        self.take_escapes_from(0, take)
+    }
+
+    /// `take_escapes_if` among the escapes from `from` on.
+    pub(super) fn take_escapes_from(
+        &mut self,
+        from: usize,
         mut take: impl FnMut(N<'t>, usize) -> bool,
     ) -> Vec<(N<'t>, usize)> {
+        let from = from.min(self.escapes.len());
         let taken: Vec<_> = self
             .escapes
-            .extract_if(.., |(node, at)| take(*node, *at))
+            .extract_if(from.., |(node, at)| take(*node, *at))
             .collect();
         for (node, _) in &taken {
             self.removed_escape(id(*node));

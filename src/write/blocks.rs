@@ -745,7 +745,7 @@ fn title_tail<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32) -> String {
 
 /// C2-W-040: a double quote the title reader would take as the closing one takes a backslash.
 /// Markup such as a link title or an attribute value writes it bare; an escaped one stays.
-fn title_quotes(spelled: &str) -> String {
+pub(super) fn title_quotes(spelled: &str) -> String {
     let mut out = String::with_capacity(spelled.len());
     let mut escaped = false;
     for c in spelled.chars() {

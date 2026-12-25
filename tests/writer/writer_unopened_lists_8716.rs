@@ -95,7 +95,7 @@ fn a_comment_between_the_entries_keeps_its_value() -> Result<(), Error> {
 #[test]
 fn a_text_behind_a_braced_comment_keeps_its_escape() -> Result<(), Error> {
     let entries = [described("x"), comment("braced", "c"), described("*b*")];
-    let lost = [LIST, (NODE, "/0/1"), (NODE, "/0/2/0/0")];
+    let lost = [LIST, (NODE, "/0/1")];
     check(&[list(&entries)], ": x\n\n{% c %}\n: \\*b*\n", &lost)
 }
 
