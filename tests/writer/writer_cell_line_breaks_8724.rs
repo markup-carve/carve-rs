@@ -572,12 +572,19 @@ fn the_parts_of_a_split_reference_name_its_key() -> Result<(), Error> {
     Ok(())
 }
 
-/// The cell takes the backslash of an escaped pipe, so such a key has no full form there (C2-B-169).
+/// The cell takes the backslash of an escaped pipe (C2-B-169), and a comment or a bracket ends the label.
 #[test]
 fn a_split_reference_whose_key_has_no_full_form_keeps_its_form() {
-    let link = json!({"type": "link", "key": "a\\|b c", "namespace": "link", "refForm": "collapsed", "href": "/x",
+    for key in ["a\\|b c", "a %% c", "a]c"] {
+        keeps_its_form(key);
+    }
+}
+
+fn keeps_its_form(key: &str) {
+    let link = json!({"type": "link", "key": key, "namespace": "link", "refForm": "collapsed", "href": "/x",
         "children": [text("a|b"), hard(), text("c")]});
-    let definition = json!({"type": "link_reference_definition", "key": "a\\|b c", "namespace": "link", "href": "/x"});
+    let definition =
+        json!({"type": "link_reference_definition", "key": key, "namespace": "link", "href": "/x"});
     let tree = json!({"type": "document", "astVersion": "3.0", "children": [row(&[json!([link])]), definition]});
     let tree = decode_tree(&tree.to_string(), &TreeReadOptions::default()).unwrap();
     let written = Carve::new()
@@ -599,5 +606,48 @@ fn a_mark_at_the_start_of_a_ruby_base_is_flanked() -> Result<(), Error> {
         &[block("paragraph", &content)],
         "p{*a*}(c)\n",
         &[(NODE, "/0/1")],
+    )
+}
+
+/// C2-I-026: a braced comment leaves the character before it in front of the mark.
+#[test]
+fn a_ruby_base_behind_a_braced_comment_is_flanked() -> Result<(), Error> {
+    let base = json!([strong(&json!([text("z"), hard()]))]);
+    let content = json!([
+        text("a"),
+        comment("braced", "hi"),
+        ruby(&base, &json!([text("c")]))
+    ]);
+    lossy(
+        &content,
+        "| a{% hi %}{*z*}\\ |\n+ (c) |\n",
+        &[(NODE, "2"), (NODE, "2/pairs/0/base/0")],
+    )
+}
+
+#[test]
+fn a_space_at_the_start_of_a_row_in_a_ruby_base_is_reported() -> Result<(), Error> {
+    let base = json!([strong(&json!([text("a"), hard()])), text(" z")]);
+    lossy(
+        &json!([ruby(&base, &json!([text("c")]))]),
+        "| *a*\\ |\n+ z(c) |\n",
+        &[
+            (NODE, "0"),
+            (NODE, "0/pairs/0/base/0"),
+            (FIELD, "0/pairs/0/base/1/value"),
+        ],
+    )
+}
+
+/// The id of a split mark stands at the first part that is written.
+#[test]
+fn an_empty_pair_is_no_part_of_a_split_mark() -> Result<(), Error> {
+    let empty = block("emphasis", &json!([]));
+    let mut mark = strong(&json!([empty, hard(), text("z")]));
+    mark["attrs"] = json!({"id": "i"});
+    lossy(
+        &json!([mark]),
+        "| \\ |\n+ *z*{#i} |\n",
+        &[(NODE, "0"), (NODE, "0/0")],
     )
 }

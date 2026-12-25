@@ -4,6 +4,7 @@
 use super::{Flat, Out, is_table_cell};
 use crate::ast::NodeKind;
 use crate::view::{Arr, V};
+use crate::write::inline::holds_nothing;
 use crate::write::node::{N, attrs, children, kind, list, text};
 
 /// Whether a node of `kind` can close before a break and open again behind it. A note or an extension would become two.
@@ -69,9 +70,11 @@ fn is_hard_break(node: &Out<'_>) -> bool {
 /// Whether `nodes` write nothing but spaces, which the edge of a fragment drops.
 fn is_blank(nodes: &[Out<'_>]) -> bool {
     nodes.iter().all(|node| {
-        matches!(node, Out::Kept(node) if kind(*node) == NodeKind::Text
-            && attrs(*node).is_none()
-            && text(*node).trim_matches([' ', '\t']).is_empty())
+        let Out::Kept(node) = node else { return false };
+        holds_nothing(*node)
+            || (kind(*node) == NodeKind::Text
+                && attrs(*node).is_none()
+                && text(*node).trim_matches([' ', '\t']).is_empty())
     })
 }
 
@@ -125,9 +128,15 @@ impl<'t> Flat<'t> {
         self.lost.push((node, None));
         let mut first = true;
         let mut part = Vec::new();
+        let lost = &mut self.lost;
         let mut close = |part: &mut Vec<Out<'t>>, out: &mut Vec<Out<'t>>| {
             let content = std::mem::take(part);
-            if !is_blank(&content) {
+            if is_blank(&content) {
+                lost.extend(content.iter().filter_map(|node| match node {
+                    Out::Kept(node) if holds_nothing(*node) => Some((*node, None)),
+                    _ => None,
+                }));
+            } else {
                 out.push(Out::Part {
                     node,
                     content,

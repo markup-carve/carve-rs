@@ -10,10 +10,12 @@ pub(super) fn with_children(node: V<'_>, nodes: Value) -> Value {
     with_field(node, "children", nodes)
 }
 
-/// Whether a pipe in `key` stands behind a backslash that escapes it.
-fn has_escaped_pipe(key: &str) -> bool {
-    key.match_indices('|')
-        .any(|(at, _)| crate::pair_marks::escaped(key, at))
+/// Whether a full reference in a cell spells `key`. C2-B-169: the cell takes the backslash that escapes a pipe.
+fn has_full_label(key: &str) -> bool {
+    !crate::import::unspellable_key(key)
+        && !key
+            .match_indices('|')
+            .any(|(at, _)| crate::pair_marks::escaped(key, at))
 }
 
 fn with_field(node: V<'_>, name: &str, nodes: Value) -> Value {
@@ -46,10 +48,10 @@ pub(super) fn spelled(content: &[Out<'_>]) -> Value {
             if let Some(map) = part.as_object_mut() {
                 // The part does not stand at the range of the mark.
                 map.remove("pos");
-                // The text of a part is not the label of a collapsed or shortcut reference. A key with an escaped pipe has
-                // no full form in a cell, which takes that backslash (C2-B-169), so such a link keeps its form.
+                // The text of a part is not the label of a collapsed or shortcut reference. A key that no full
+                // label of a cell spells keeps its form.
                 let key = map.get("key").and_then(Value::as_str);
-                if kind(*node) == NodeKind::Link && key.is_some_and(|key| !has_escaped_pipe(key)) {
+                if kind(*node) == NodeKind::Link && key.is_some_and(has_full_label) {
                     map.insert("refForm".into(), "full".into());
                 }
                 let attrs = map.get_mut("attrs").and_then(|a| a.as_object_mut());

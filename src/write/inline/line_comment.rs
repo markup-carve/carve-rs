@@ -79,7 +79,11 @@ pub(in crate::write) fn is_line_comment(node: V<'_>) -> bool {
 /// C2-W-059: a space behind the content `out` of `nodes` where the backslash that ends its last line comment would
 /// escape the quote or the bracket after it.
 pub(in crate::write) fn space_before_closer(out: &mut String, nodes: Option<Arr<'_>>) {
-    let last = nodes.and_then(|nodes| nodes.iter().rfind(|&node| !invisible_text(node)));
+    let last = nodes.and_then(|nodes| {
+        nodes
+            .iter()
+            .rfind(|&node| !invisible_text(node) && !super::holds_nothing(node))
+    });
     if last.is_some_and(is_line_comment) && crate::pair_marks::escaped(out, out.len()) {
         out.push(' ');
     }

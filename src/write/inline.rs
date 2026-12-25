@@ -1532,7 +1532,7 @@ fn glued_part_into<'t>(
         kind(node),
         NodeKind::SmallCaps | NodeKind::InlineExtension | NodeKind::Ruby
     ) {
-        edges::flank_wrapper(w, node, before, rest);
+        edges::flank_wrapper(w, node, (before, seen), rest);
     }
     let start = out.len();
     let place = w.sources.list_start;
@@ -1838,7 +1838,31 @@ pub fn write_inlines<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32) -> Str
     out
 }
 
+/// C2-W-117: `nodes` without the pairs that are left out, so each written node sees the neighbor it has in the source.
+fn without_empty_pairs<'n, 't>(
+    w: &mut Writer<'t>,
+    nodes: &'n [N<'t>],
+    flags: u32,
+) -> std::borrow::Cow<'n, [N<'t>]> {
+    if !nodes.iter().any(|&node| holds_nothing(node)) {
+        return nodes.into();
+    }
+    let mut written = Vec::with_capacity(nodes.len());
+    for &node in nodes {
+        if holds_nothing(node) && !wraps_at(w, node, flags) {
+            lose(w, node, None);
+            if let Some(edges) = &mut w.boundaries {
+                edges.record_left_out(node);
+            }
+        } else {
+            written.push(node);
+        }
+    }
+    written.into()
+}
+
 fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: &mut String) {
+    let nodes = &*without_empty_pairs(w, nodes, flags);
     let base = out.len();
     let mut line_start = true;
     let mut last: Option<char> = None;

@@ -1,6 +1,6 @@
 //! carve#8772: a pair around a pair without content has no content either, and a pair that is left out takes its
 //! attributes with it (C2-W-117).
-use crate::tree_losses::{NODE, block, check, text};
+use crate::tree_losses::{NODE, block, check, comment, soft, text};
 use carve::api::Error;
 use serde_json::{Value, json};
 
@@ -73,4 +73,34 @@ fn other_leaves_hold_no_marks_of_empty_pairs() -> Result<(), Error> {
     let quote = json!({"type": "block_quote", "children": [pair("paragraph", &[text("q")])], "caption": caption});
     let losses = [(NODE, "/0/caption"), (NODE, "/0/caption/0/0")];
     check(&[quote], "> q\n", &losses)
+}
+
+/// The nodes on both sides of a pair that is left out stand next to each other in the source.
+#[test]
+fn the_neighbors_of_an_empty_pair_meet() -> Result<(), Error> {
+    let nested = french(pair("strong", &[empty()]));
+    let code = |value: &str| json!({"type": "code", "value": value});
+    written(
+        &[code("a"), nested.clone(), code("b")],
+        "`ab`\n",
+        &["1", "2"],
+    )?;
+    let space = json!({"type": "non_breaking_space"});
+    written(
+        &[text("a"), space.clone(), nested.clone()],
+        "a\u{a0}\n",
+        &["1", "2"],
+    )?;
+    written(
+        &[text("a"), space, nested.clone(), soft(), text("b")],
+        "a\u{a0}\nb\n",
+        &["1", "2"],
+    )?;
+    let div = json!({"type": "div", "attrs": {"classes": ["x"]}, "title": [text("a"), comment("line", "b\\"), nested],
+        "children": [pair("paragraph", &[text("p")])]});
+    check(
+        &[div],
+        "::: x \"a %% b\\ \"\np\n:::\n",
+        &[(NODE, "/0/title/2")],
+    )
 }

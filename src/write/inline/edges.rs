@@ -207,7 +207,12 @@ impl InlineEdges<'_, '_> {
 
 /// A pair written at the edge of a transparent wrapper sees the
 /// neighbors outside that wrapper as well as its own siblings.
-pub(super) fn flank_wrapper(w: &mut Writer<'_>, node: V<'_>, before: Option<char>, rest: &[V<'_>]) {
+pub(super) fn flank_wrapper(
+    w: &mut Writer<'_>,
+    node: V<'_>,
+    (before, seen): (Option<char>, Option<char>),
+    rest: &[V<'_>],
+) {
     let mut edges = InlineEdges { writer: w };
     let Some(content) = edges.content(node) else {
         return;
@@ -228,6 +233,10 @@ pub(super) fn flank_wrapper(w: &mut Writer<'_>, node: V<'_>, before: Option<char
             w.brace(first);
         } else {
             super::mark_form(w, first, mark, None, before);
+            // C2-I-026: a braced comment before the wrapper counts as nothing.
+            if seen != before {
+                super::mark_form(w, first, mark, None, seen);
+            }
         }
     }
     if let Some(last) = last
