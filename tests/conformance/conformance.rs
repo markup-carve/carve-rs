@@ -648,12 +648,9 @@ fn c2_t_005_parse_and_render_clause_diagnostics() {
                 .iter()
                 .filter(|got| kind != "parse" || got.channel == "parse")
                 .count();
-            run.check(
-                id,
-                "diagnosticsComplete",
-                found == wanted,
-                || format!("expected {wanted} findings; got {:?}", out.diagnostics),
-            );
+            run.check(id, "diagnosticsComplete", found == wanted, || {
+                format!("expected {wanted} findings; got {:?}", out.diagnostics)
+            });
         }
         if expected["diagnosticsOrdered"] == true {
             let wanted = expected["diagnostics"].as_array().into_iter().flatten();
