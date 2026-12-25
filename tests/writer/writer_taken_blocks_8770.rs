@@ -138,3 +138,56 @@ fn a_block_beside_a_code_span_in_a_title_is_reported() {
         assert!(found.iter().any(|entry| entry == lost), "{found:?}");
     }
 }
+
+#[test]
+fn a_line_of_a_line_block_that_is_taken_in_is_reported() {
+    let line = |node: Value| json!({ "type": "line", "children": [node] });
+    let lines = json!([
+        line(json!({ "type": "code", "value": "a\n\nb" })),
+        line(json!({ "type": "text", "value": "second" }))
+    ]);
+    let block = json!({ "type": "line_block", "children": lines });
+    assert_eq!(
+        losses(&json!([code(FENCE), block])),
+        [
+            "structure-unspellable /0/0",
+            "structure-unspellable /1/0/0",
+            "structure-unspellable /1/1"
+        ]
+    );
+}
+
+#[test]
+fn fields_and_line_feeds_that_a_lost_block_loses_by_itself_are_reported() {
+    let lost = ["structure-unspellable /0/0", "structure-unspellable /1"];
+    let heading =
+        json!({ "type": "heading", "level": 7, "children": [{ "type": "text", "value": "h" }] });
+    let found = losses(&json!([code(FENCE), heading]));
+    assert_eq!(found, [lost[0], lost[1], "field-unspellable /1/level"]);
+    let mut captioned = quote(&json!([text("q")]));
+    captioned["caption"] = json!({ "type": "caption", "children": [text("x\ny")] });
+    let found = losses(&json!([code(FENCE), captioned]));
+    let value = "field-unspellable /1/caption/0/0/value";
+    assert_eq!(found, [lost[0], lost[1], value]);
+}
+
+#[test]
+fn blocks_beside_one_that_gives_no_block_or_two_are_found() {
+    let breaks = paragraph(&json!([{ "type": "soft_break" }, { "type": "soft_break" }]));
+    let found = losses(&json!([text(""), text("same"), code("a\n\nb"), breaks]));
+    assert!(!found.contains(&"structure-unspellable /1".to_string()));
+    let behind = quote(&json!([code(FENCE), text("hi")]));
+    let found = losses(&json!([breaks, behind]));
+    assert!(found.contains(&"structure-unspellable /1/1".to_string()));
+}
+
+/// The code repair writes `x`, line feed, `y` on one line.
+#[test]
+fn a_repaired_code_span_elsewhere_hides_no_loss() {
+    let inner = quote(&json!([code(FENCE), text("same")]));
+    let found = losses(&json!([
+        quote(&json!([code("a\n\nb"), inner])),
+        code("x \ny")
+    ]));
+    assert!(found.contains(&"structure-unspellable /0/1/1".to_string()));
+}

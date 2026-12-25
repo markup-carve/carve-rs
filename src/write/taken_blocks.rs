@@ -64,10 +64,10 @@ pub(super) fn read_blocks<'t>(
     walk.found
 }
 
-/// Whether the node at `path` stands in a title or a table cell, whose source is one line.
+/// Whether the source of the node at `path` has no line of its own: in a title, a table cell or an unwritten caption.
 fn is_on_one_line(doc: V<'_>, path: &str) -> bool {
     let is_cell = |at: &str| pointer(doc, at).is_some_and(|node| kind(node) == NodeKind::TableCell);
-    path.contains("/title/") || ancestors(path).any(is_cell)
+    path.contains("/title/") || path.contains("/short/") || ancestors(path).any(is_cell)
 }
 
 pub(super) fn line_feeds(text: &str) -> usize {
@@ -101,6 +101,86 @@ fn child_blocks(node: V<'_>) -> Vec<V<'_>> {
     blocks
 }
 
+/// Whether `node` has no content, so that no source holds it.
+fn is_empty(node: V<'_>) -> bool {
+    let is_blank = |child: V<'_>| match kind(child) {
+        NodeKind::SoftBreak => true,
+        NodeKind::Text => (child.get("value")).is_none_or(|value| value.as_str() == Some("")),
+        _ => false,
+    };
+    matches!(kind(node), NodeKind::Paragraph | NodeKind::Heading)
+        && children(node).iter().all(is_blank)
+}
+
+fn is_same_leaf(node: V<'_>, part: V<'_>) -> bool {
+    ty(node) == ty(part)
+        && child_blocks(node).is_empty()
+        && node_key(node, false) == node_key(part, false)
+}
+
+/// The pairs of a node and of the part it reads back as, by index. Where a node gives no part or more than one, equal
+/// blocks at both ends are paired, and between them the nodes whose order leaves one choice.
+fn places(nodes: &[V<'_>], parts: &[V<'_>]) -> Vec<(usize, usize)> {
+    let pairs = nodes.iter().zip(parts);
+    if nodes.len() == parts.len() {
+        return (pairs.enumerate())
+            .filter(|(_, (node, part))| ty(**node) == ty(**part))
+            .map(|(at, _)| (at, at))
+            .collect();
+    }
+    let same = |(node, part): &(&V<'_>, &V<'_>)| is_same_leaf(**node, **part);
+    let start = pairs.take_while(same).count();
+    let left = nodes.get(start..).unwrap_or_default();
+    let read = parts.get(start..).unwrap_or_default();
+    let behind = left.iter().rev().zip(read.iter().rev());
+    let end = behind.take_while(same).count();
+    let left = left.get(..left.len() - end).unwrap_or_default();
+    let read = read.get(..read.len() - end).unwrap_or_default();
+    let between: Vec<_> = if left.len() < read.len() {
+        only_places(left, read)
+    } else {
+        let places = only_places(read, left);
+        places
+            .into_iter()
+            .map(|(part, node)| (node, part))
+            .collect()
+    };
+    let between = (between.into_iter()).map(|(node, part)| (start + node, start + part));
+    (0..start)
+        .map(|at| (at, at))
+        .chain(between)
+        .chain((1..=end).map(|at| (nodes.len() - at, parts.len() - at)))
+        .collect()
+}
+
+/// The place in `many` of each of `few` whose type and order leave one choice.
+fn only_places(few: &[V<'_>], many: &[V<'_>]) -> Vec<(usize, usize)> {
+    let few: Vec<_> = few.iter().map(|node| ty(*node)).collect();
+    let many: Vec<_> = many.iter().map(|node| ty(*node)).collect();
+    let first = first_places(few.iter(), many.iter());
+    let last = first_places(few.iter().rev(), many.iter().rev());
+    let (Some(first), Some(last)) = (first, last) else {
+        return Vec::new();
+    };
+    let last = last.into_iter().rev().map(|at| many.len() - 1 - at);
+    (first.into_iter().zip(last).enumerate())
+        .filter(|(_, (first, last))| first == last)
+        .map(|(at, (place, _))| (at, place))
+        .collect()
+}
+
+/// The places in `many` where the types `few` stand in order, each the first that fits.
+fn first_places<T: PartialEq>(
+    mut few: impl Iterator<Item = T>,
+    many: impl Iterator<Item = T>,
+) -> Option<Vec<usize>> {
+    let mut many = many.enumerate();
+    few.try_fold(Vec::new(), |mut places, ty| {
+        places.push(many.find(|(_, part)| *part == ty)?.0);
+        Some(places)
+    })
+}
+
 /// The blocks of a read-back by type and first line. No two blocks of one type that hold no block start on one line.
 fn collect<'r>(node: V<'r>, blocks: &mut HashMap<(&'r str, i64), V<'r>>) {
     let children = child_blocks(node);
@@ -131,12 +211,20 @@ impl<'t> Walk<'_, '_, 't> {
         let steps: Vec<_> = (0..blocks.len())
             .map(|at| format!("{path}/children/{at}"))
             .collect();
-        let parts = self.parts(&steps, read);
+        let standing = steps.iter().zip(&blocks).enumerate();
+        let (places_of, nodes): (Vec<_>, Vec<_>) = standing
+            .filter(|(_, (step, child))| !self.lost.contains(*step) && !is_empty(**child))
+            .map(|(at, (_, child))| (at, *child))
+            .unzip();
+        let read = read.map(child_blocks).unwrap_or_default();
+        let part_at: HashMap<_, _> = places(&nodes, &read)
+            .into_iter()
+            .filter_map(|(node, part)| Some((*places_of.get(node)?, *read.get(part)?)))
+            .collect();
         let before = self.added;
         let mut gone = Vec::new();
-        for ((step, child), part) in steps.iter().zip(&blocks).zip(parts) {
-            let part = part.filter(|part| ty(*part) == ty(*child));
-            if self.visit(*child, part, step) {
+        for (at, (step, child)) in steps.iter().zip(&blocks).enumerate() {
+            if self.visit(*child, part_at.get(&at).copied(), step) {
                 gone.push((step.clone(), *child));
             }
         }
@@ -151,18 +239,6 @@ impl<'t> Walk<'_, '_, 't> {
         }
         found.taken.extend(gone);
         false
-    }
-
-    /// The node that the child at each of `steps` reads back as without the spans, where that write tells.
-    fn parts<'c>(&self, steps: &[String], read: Option<V<'c>>) -> Vec<Option<V<'c>>> {
-        let parts = read.map(child_blocks).unwrap_or_default();
-        let standing = steps.iter().filter(|step| !self.lost.contains(*step));
-        if standing.count() != parts.len() {
-            return vec![None; steps.len()];
-        }
-        let mut parts = parts.into_iter();
-        let part = |step: &String| (!self.lost.contains(step)).then(|| parts.next()).flatten();
-        steps.iter().map(part).collect()
     }
 
     fn visit_block(&mut self, node: V<'t>, read: Option<V<'_>>, path: &str) -> bool {

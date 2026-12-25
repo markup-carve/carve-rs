@@ -321,6 +321,8 @@ impl CarveWriter {
         let Ok(alone) = Self::write_base(&plain, &options) else {
             return written;
         };
+        // The repair can change the lines of `written`, so the control takes it too.
+        let alone = Self::repair_code(&plain, &options, alone);
         let arena = crate::Arena::new();
         let original = tree.document().in_arena(&arena);
         let document = plain.document().in_arena(&arena);

@@ -3,7 +3,7 @@
 //! do not follow from them.
 
 use super::inline::is_inline_node;
-use super::node::{children, kind, pointer, result_fields, skipped_in, span, ty};
+use super::node::{for_each_slot, kind, pointer, result_fields, skipped_in, span, ty};
 use super::taken_blocks::{BlockReadback, Readback, line_feeds, read_blocks};
 use super::{Entry, for_each_owned_node_mut, in_document_order, loss_entry, parse_plain};
 use crate::api::ByteRange;
@@ -28,11 +28,8 @@ pub(crate) fn replace_spans(doc: &mut Document) -> BTreeMap<String, usize> {
             Node::Code(n) => &mut n.value,
             Node::LiteralInline(n) => &mut n.value,
             Node::Math(n) => &mut n.value,
-            // These write their source, and a line of a line block has rules of its own (C2-A-069).
-            Node::BlockExtension(_)
-            | Node::InlineExtension(_)
-            | Node::Include(_)
-            | Node::Line(_) => {
+            // These write their source.
+            Node::BlockExtension(_) | Node::InlineExtension(_) | Node::Include(_) => {
                 skipped = Some(format!("{path}/"));
                 return false;
             }
@@ -110,18 +107,29 @@ fn line_feed_losses(node: V<'_>, path: &str, losses: &mut Vec<Entry>) {
                 "field-unspellable",
                 message,
                 format!("{path}/value"),
-                None,
+                range_of(node),
             ));
         }
         return;
     }
-    for (at, child) in children(node).iter().enumerate() {
-        line_feed_losses(child, &format!("{path}/children/{at}"), losses);
-    }
+    for_each_slot(node, false, &mut |nodes, step, single| {
+        if !super::hidden_losses::is_written_slot(node, step) {
+            return;
+        }
+        for (at, child) in nodes.iter().enumerate() {
+            let below = if single {
+                format!("{path}/{step}")
+            } else {
+                format!("{path}/{step}/{at}")
+            };
+            line_feed_losses(child, &below, losses);
+        }
+    });
 }
 
-/// `entries` with the highest nodes that a span takes in. Below such a node only the texts with a line feed are named
-/// too. A block that reads back has the losses it has in `alone`, and a node above a span is not lost for the span.
+/// `entries` with the highest nodes that a span takes in. Below such a node the texts with a line feed and the
+/// fields that `alone` loses are named too. A block that reads back has the losses it has in `alone`, and a node above a
+/// span is not lost for the span.
 fn with_taken_blocks(
     mut entries: Vec<Entry>,
     alone: &[Entry],
@@ -153,6 +161,14 @@ fn with_taken_blocks(
         lost.push(lost_node(*node, path));
         line_feed_losses(*node, path, &mut lost);
     }
+    // A field that a lost node cannot spell is lost for a reason of its own.
+    let fields = alone.iter().filter(|entry| {
+        let path = path_of(entry);
+        entry.code == "field-unspellable"
+            && !path.ends_with("/value")
+            && ancestors(path).any(|at| blocks.taken.contains_key(at))
+    });
+    lost.extend(fields.cloned());
     add_uncovered(&mut entries, lost, false);
     entries
 }
@@ -168,11 +184,14 @@ fn structural(entries: &[Entry]) -> HashSet<String> {
 
 fn lost_node(node: V<'_>, path: &str) -> Entry {
     let message = format!("Carve source cannot spell a {} node here", ty(node));
-    let range = span(node).map(|(start_offset, end_offset)| ByteRange {
+    loss_entry(STRUCTURE, message, path.to_string(), range_of(node))
+}
+
+fn range_of(node: V<'_>) -> Option<ByteRange> {
+    span(node).map(|(start_offset, end_offset)| ByteRange {
         start_offset,
         end_offset,
-    });
-    loss_entry(STRUCTURE, message, path.to_string(), range)
+    })
 }
 
 /// The paths that `path` stands below, the nearest first.
