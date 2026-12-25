@@ -12,8 +12,6 @@ fn codes(source: &str) -> Vec<&'static str> {
 
 #[test]
 fn unattached_brace_blocks_carry_no_attribute_records() {
-    // This integration test has one test process, so the internal switch is isolated.
-    unsafe { std::env::set_var("CARVE_LINT_RULES", "data") };
     let semantic = "semantic-attribute-outside-span";
     for source in [
         "foo {abbr=\"x\"}\n",

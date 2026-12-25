@@ -4,8 +4,6 @@
 use carve::lint::{LintOptions, lint};
 
 fn reports(source: &str) -> usize {
-    // This integration test has one test process, so the internal switch is isolated.
-    unsafe { std::env::set_var("CARVE_LINT_RULES", "data") };
     lint(source, &LintOptions::default())
         .into_iter()
         .filter(|finding| finding.code == "block-marker-as-text")

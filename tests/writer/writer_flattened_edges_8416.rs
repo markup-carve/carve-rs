@@ -1,10 +1,7 @@
 //! A wrapper without source delimiters exposes its content to a surrounding pair.
 
+use crate::text_language::check_language;
 use carve::api::{Carve, Error, RenderOptions, TreeReadOptions, WriteOptions, decode_tree};
-use text_language::check_language;
-
-#[path = "support/text_language.rs"]
-mod text_language;
 
 fn check(nodes: &str, expected: &str, paths: &[&str]) -> Result<(), Error> {
     let source = format!(

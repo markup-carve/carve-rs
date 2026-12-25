@@ -2,13 +2,11 @@
 //! for the benchmark documents (tests/data/bench, from carve-js `next2`) and
 //! for stress shapes. Each doubling may take at most 2.6 times as long.
 
+use crate::serial;
 use std::fmt::Write as _;
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const LIMIT: f64 = 2.6;
-/// The shapes are timed one at a time: parallel tests would time each other.
-static SERIAL: Mutex<()> = Mutex::new(());
 /// Below this a timing is mostly noise: the document is repeated until 1n takes longer.
 const FLOOR: Duration = Duration::from_millis(4);
 
@@ -38,9 +36,7 @@ fn ratios(make: &dyn Fn(usize) -> String) -> Vec<f64> {
 }
 
 fn check(name: &str, make: &dyn Fn(usize) -> String) {
-    let _serial = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _serial = serial();
     // A loaded machine can slow one run down: a shape fails only when two
     // measurements in a row exceed the limit.
     let first = ratios(make);
@@ -67,7 +63,7 @@ macro_rules! document {
     ($test:ident, $file:literal) => {
         #[test]
         fn $test() {
-            let unit = include_str!(concat!("data/bench/", $file));
+            let unit = include_str!(concat!("../data/bench/", $file));
             check($file, &|k| repeat(unit, k));
         }
     };
@@ -82,10 +78,10 @@ document!(reference_heavy, "reference-heavy.crv");
 #[test]
 fn all_four() {
     let unit = [
-        include_str!("data/bench/commonmark-core.crv"),
-        include_str!("data/bench/prose.crv"),
-        include_str!("data/bench/lists-tables.crv"),
-        include_str!("data/bench/reference-heavy.crv"),
+        include_str!("../data/bench/commonmark-core.crv"),
+        include_str!("../data/bench/prose.crv"),
+        include_str!("../data/bench/lists-tables.crv"),
+        include_str!("../data/bench/reference-heavy.crv"),
     ]
     .join("\n");
     check("all four", &|k| repeat(&unit, k));

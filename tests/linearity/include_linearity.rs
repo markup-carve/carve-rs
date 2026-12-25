@@ -3,14 +3,14 @@
 //! 2.6 times as long, as in `linearity.rs`.
 #![allow(clippy::format_push_string, clippy::format_collect)]
 
+use crate::serial;
 use carve::include::{Cause, Includes, Request};
 use carve::options::RenderOptions;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const LIMIT: f64 = 2.6;
-static SERIAL: Mutex<()> = Mutex::new(());
 const FLOOR: Duration = Duration::from_millis(4);
 
 /// An entry document and the files it reads.
@@ -56,9 +56,7 @@ fn ratios(make: &dyn Fn(usize) -> Shape) -> Vec<f64> {
 }
 
 fn check(name: &str, make: &dyn Fn(usize) -> Shape) {
-    let _serial = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _serial = serial();
     let first = ratios(make);
     if first.iter().all(|&r| r < LIMIT) {
         return;

@@ -10,7 +10,6 @@ fn ranges(source: &str, code: &str) -> Vec<(u32, u32)> {
 
 #[test]
 fn corrected_rows_follow_the_pinned_spec() {
-    unsafe { std::env::set_var("CARVE_LINT_RULES", "data") };
     let equal = "{table header-rows=0 body-rows=0,2}\n```csv\na,b\nc,d\n```\n";
     assert!(ranges(equal, "delimited-table-wide-row").is_empty());
     let wide = "{table header-rows=0 body-rows=0,2}\n```csv\na,b\nc,d,e\n```\n";
@@ -26,7 +25,6 @@ fn corrected_rows_follow_the_pinned_spec() {
 
 #[test]
 fn corrected_data_rows_hold_across_5000_values() {
-    unsafe { std::env::set_var("CARVE_LINT_RULES", "data") };
     for n in 0..1000 {
         let word = format!("v{n}");
         let equal = format!("{{table header-rows=0 body-rows=0,2}}\n```csv\n{word},b\nc,d\n```\n");

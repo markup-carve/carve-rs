@@ -1,7 +1,5 @@
 //! Containment and limits of include expansion with the file resolver
 //! (C2-N-011 to C2-N-014, C2-N-064 to C2-N-068).
-#[path = "support/cli_stdin.rs"]
-mod cli_stdin;
 use crate::cli_stdin::WriteStdin;
 use carve::include::{Includes, fs};
 use carve::options::RenderOptions;

@@ -1,6 +1,7 @@
 //! fmt time linear in the input: the shapes are repeated at n, 2n, 4n and 8n,
 //! and each doubling may take at most 2.6 times as long, as in `linearity.rs`.
 
+use crate::serial;
 use carve::api::{Carve, FormatOptions};
 use std::time::{Duration, Instant};
 
@@ -35,6 +36,7 @@ fn ratios(carve: &Carve, unit: &str) -> Vec<f64> {
 /// used to walk the whole run again for every comment.
 #[test]
 fn comment_lines() {
+    let _serial = serial();
     let carve = Carve::new();
     let first = ratios(&carve, "%%\n");
     if first.iter().all(|&r| r < LIMIT) {
@@ -61,6 +63,7 @@ fn ratios_with_tail(carve: &Carve, unit: &str, tail: &str) -> Vec<f64> {
 }
 
 fn assert_linear(carve: &Carve, name: &str, unit: &str, tail: &str) {
+    let _serial = serial();
     let first = ratios_with_tail(carve, unit, tail);
     if first.iter().all(|&r| r < LIMIT) {
         return;

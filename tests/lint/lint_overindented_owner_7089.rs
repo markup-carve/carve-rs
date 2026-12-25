@@ -26,9 +26,6 @@ fn warnings(source: &str) -> Vec<(u32, String)> {
 
 #[test]
 fn overindented_opener_names_its_owner() {
-    // One test process for this file, so the internal switch is isolated.
-    unsafe { std::env::set_var("CARVE_LINT_RULES", "data") };
-
     assert_eq!(
         warnings("  ***\n"),
         [(

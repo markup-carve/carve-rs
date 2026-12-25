@@ -83,7 +83,8 @@ fn closed_names_and_migrated_envelope_are_typed() {
 #[test]
 fn writer_names_round_trip_the_catalog_and_their_writer() {
     let catalog: serde_json::Value =
-        serde_json::from_str(include_str!("../spec-data/extensions.json")).expect("catalog JSON");
+        serde_json::from_str(include_str!("../../spec-data/extensions.json"))
+            .expect("catalog JSON");
     let tree = api::parse("= Title\n", &ParseOptions::default()).expect("valid source");
     for row in catalog["extensions"].as_array().expect("catalog rows") {
         if row.get("parent").is_some() {

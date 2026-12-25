@@ -9,7 +9,7 @@ fn reply(text: &str) -> Value {
 }
 
 fn catalog_ids(wanted: impl Fn(Option<&str>) -> bool) -> Vec<String> {
-    let catalog = reply(include_str!("../spec-data/lint-rules.json"));
+    let catalog = reply(include_str!("../../spec-data/lint-rules.json"));
     catalog["rules"]
         .as_array()
         .expect("rules")

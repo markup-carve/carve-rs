@@ -51,7 +51,7 @@ fn mark_tree(source: &str) -> Vec<String> {
 #[test]
 fn shared_markdown_rows_8039() {
     let rows: Vec<Row> =
-        serde_json::from_str(include_str!("data/markdown-nested-separated-8039.json"))
+        serde_json::from_str(include_str!("../data/markdown-nested-separated-8039.json"))
             .expect("valid test data");
     assert_eq!(rows.len(), 9);
     for row in rows {

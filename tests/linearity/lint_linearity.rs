@@ -1,12 +1,11 @@
 //! Lint time linear in the input (carve-rs#4359): the shapes are repeated at
 //! n, 2n, 4n and 8n, and each doubling may take at most 2.6 times as long.
 
+use crate::serial;
 use carve::lint::{LintOptions, lint};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const LIMIT: f64 = 2.6;
-static SERIAL: Mutex<()> = Mutex::new(());
 const FLOOR: Duration = Duration::from_millis(4);
 
 fn time_of(src: &str, opts: &LintOptions) -> Duration {
@@ -36,9 +35,7 @@ fn ratios(unit: &str, opts: &LintOptions) -> Vec<f64> {
 }
 
 fn check(name: &str, unit: &str) {
-    let _serial = SERIAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _serial = serial();
     let opts = {
         let mut value = LintOptions::default();
         value.platforms = vec![carve::api::Platform::Github];
@@ -114,9 +111,7 @@ fn bracket_runs() {
 fn unmatched_quoted_attribute_candidates_on_one_line() {
     for unit in ["{\"a", "{\"}"] {
         check(unit, unit);
-        let _serial = SERIAL
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _serial = serial();
         let opts = LintOptions::default();
         let line = |bytes: usize| format!("x {}\n", unit.repeat(bytes / unit.len()));
         let scale = || {

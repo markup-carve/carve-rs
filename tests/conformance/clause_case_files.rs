@@ -1,5 +1,5 @@
 //! `build/clause_cases.rs` reads both layouts of the clause cases of a specification.
-#[path = "../build/clause_cases.rs"]
+#[path = "../../build/clause_cases.rs"]
 mod clause_cases;
 
 use std::path::{Path, PathBuf};

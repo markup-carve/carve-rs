@@ -3,7 +3,7 @@ use serde_json::Value;
 
 #[test]
 fn staged_bbcode_cases() {
-    let pack: Value = serde_json::from_str(include_str!("data/restore-bbcode.json")).unwrap();
+    let pack: Value = serde_json::from_str(include_str!("../data/restore-bbcode.json")).unwrap();
     let mut checked = 0;
     for case in pack["cases"].as_array().unwrap() {
         let expected = &case["expected"];

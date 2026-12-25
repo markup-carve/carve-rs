@@ -49,9 +49,10 @@ fn marks(source: &str) -> Vec<String> {
 
 #[test]
 fn shared_punctuation_rows_8057() {
-    let rows: Vec<Row> =
-        serde_json::from_str(include_str!("data/markdown-nested-punctuation-8057.json"))
-            .expect("valid test data");
+    let rows: Vec<Row> = serde_json::from_str(include_str!(
+        "../data/markdown-nested-punctuation-8057.json"
+    ))
+    .expect("valid test data");
     assert_eq!(rows.len(), 10);
     for row in rows {
         assert_eq!(md(&row.source), row.markdown, "{}", row.name);

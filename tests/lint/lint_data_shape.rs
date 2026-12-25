@@ -2,8 +2,6 @@ use carve::lint::{LintOptions, lint};
 
 #[test]
 fn data_shape_uses_the_attribute_grammar() {
-    // This integration test has one test process, so the internal switch is isolated.
-    unsafe { std::env::set_var("CARVE_LINT_RULES", "data") };
     let options = LintOptions::default();
     for source in ["{}\n\n", "{^}\n\n"] {
         let findings = lint(source, &options);
@@ -46,7 +44,6 @@ fn data_shape_uses_the_attribute_grammar() {
 
 #[test]
 fn data_shape_keeps_paragraph_only_delimiter_diagnostics() {
-    unsafe { std::env::set_var("CARVE_LINT_RULES", "data") };
     let findings = lint("*a {/b*/} c\n", &LintOptions::default());
     assert!(
         findings

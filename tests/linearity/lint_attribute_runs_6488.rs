@@ -2,6 +2,7 @@
 //! brace and enclosing node: lint of nested brace-dense inline nodes is linear in the nesting depth
 //! (carve#6488), and the records the rules read stay the same.
 
+use crate::serial;
 use carve::lint::{LintOptions, lint};
 use std::time::{Duration, Instant};
 
@@ -45,6 +46,7 @@ fn time_of(source: &str) -> Duration {
 }
 
 fn assert_linear(name: &str, sizes: [usize; 3], shape: impl Fn(usize) -> String) {
+    let _serial = serial();
     let ratios = || -> Vec<f64> {
         let times: Vec<f64> = sizes
             .iter()

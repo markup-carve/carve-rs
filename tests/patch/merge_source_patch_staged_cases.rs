@@ -63,7 +63,10 @@ struct CaseOptions {
 }
 
 fn cases() -> Cases {
-    serde_json::from_str(include_str!("../spec-conformance/merge-source-patch.json")).unwrap()
+    serde_json::from_str(include_str!(
+        "../../spec-conformance/merge-source-patch.json"
+    ))
+    .unwrap()
 }
 
 #[test]

@@ -1,12 +1,9 @@
 //! The Markdown, plain-text and ANSI exports (`carve::export`), with the
 //! cases of carve-js `test/export.test.ts`.
 
-#[path = "support/holds.rs"]
-mod holds;
-
+use crate::holds::{Gate, Holds};
 use carve::api::{self, Carve, Error, ParseOptions, UrlPolicy, WriteOptions, Writer, WriterResult};
 use carve::export::{self, ExportOptions, ExportWriter, Target};
-use holds::{Gate, Holds};
 use std::sync::Arc;
 
 const ESC: &str = "\x1b";

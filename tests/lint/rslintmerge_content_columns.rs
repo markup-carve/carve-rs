@@ -18,8 +18,6 @@ fn found(source: &str, code: &str) -> Vec<(u32, u32)> {
 
 #[test]
 fn attributes_leave_the_content_column_at_the_marker() {
-    // This integration test has one test process, so the internal switch is isolated.
-    unsafe { std::env::set_var("CARVE_LINT_RULES", "data") };
     let overindented = "block-opener-overindented";
     assert_eq!(found("{#id}\n[^f]: :: term\n", overindented), []);
     assert_eq!(found("{#id .c k=v}\n[^f]: | A | B |\n", overindented), []);

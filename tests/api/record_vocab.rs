@@ -6,7 +6,7 @@ use carve::api::{
 #[test]
 fn pinned_codes_have_typed_round_trips() -> Result<(), Box<dyn std::error::Error>> {
     let catalog: serde_json::Value =
-        serde_json::from_str(include_str!("../spec-data/lint-rules.json"))?;
+        serde_json::from_str(include_str!("../../spec-data/lint-rules.json"))?;
     let rows = catalog["rules"].as_array().ok_or("catalog has no rules")?;
     for row in rows {
         let code = row["id"].as_str().ok_or("catalog row has no id")?;

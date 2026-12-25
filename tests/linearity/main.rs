@@ -1,0 +1,16 @@
+//! Time linear in the input. The tests compare times, so only one of them measures at a time.
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn serial() -> MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+mod format_linearity;
+mod import_linearity_5397;
+mod include_linearity;
+mod linearity;
+mod lint_attribute_runs_6488;
+mod lint_linearity;

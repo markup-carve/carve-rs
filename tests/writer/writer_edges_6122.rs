@@ -1,9 +1,6 @@
 //! Matching marks before a suffix, and padding dropped at a line end behind a wrapper.
+use crate::text_language::check_language;
 use carve::api::{Carve, Error, FormatOptions, TreeReadOptions, WriteOptions, decode_tree};
-use text_language::check_language;
-
-#[path = "support/text_language.rs"]
-mod text_language;
 
 const FIELD: &str = "field-unspellable";
 const STRUCTURE: &str = "structure-unspellable";

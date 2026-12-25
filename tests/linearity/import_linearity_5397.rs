@@ -1,6 +1,7 @@
 //! GFM import time linear in the input where inline elements nest deeply: four
 //! times the input may take at most six and a half times as long.
 
+use crate::serial;
 use carve::api::{Carve, ImportFormat, ImportOptions};
 use std::time::{Duration, Instant};
 
@@ -19,6 +20,7 @@ fn time_of(input: &str) -> Duration {
 }
 
 fn assert_linear(name: &str, document: impl Fn(usize) -> String) {
+    let _serial = serial();
     let ratio = || {
         let [small, large] = [16 * 1024, 64 * 1024].map(|n| time_of(&document(n)).as_secs_f64());
         large / small

@@ -19,7 +19,7 @@ struct Code {
 
 #[test]
 fn html_import_codes_have_typed_record_fields() -> Result<(), Box<dyn std::error::Error>> {
-    let catalog: Catalog = serde_json::from_str(include_str!("../spec-data/import-html.json"))?;
+    let catalog: Catalog = serde_json::from_str(include_str!("../../spec-data/import-html.json"))?;
     for row in &catalog.codes {
         let code = DiagnosticCode::from_catalog(&row.id).ok_or("catalog code is not typed")?;
         assert_eq!(code.as_str(), row.id);
