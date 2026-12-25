@@ -3,6 +3,7 @@
 //! The writers report the first level the shift raised above 6.
 
 use crate::ast::{Node, Pos, owned};
+use crate::resolve::{view, walk::Slots};
 
 /// The loss of a shift that raises a heading above level 6.
 pub const ABOVE_6: &str = "heading-shift-above-6";
@@ -38,41 +39,25 @@ fn walk(n: &mut Node<'_>, by: i64, first: &mut Found) {
     }
 }
 
-/// The first heading above level 6 in document order, the loss a set shift
-/// reports once (C2-H-208, C2-H-209): its position and `file_of` it.
+/// The first heading above level 6 of the rendered view in document order, the
+/// loss a set shift reports once (C2-H-208, C2-H-209): its position and `file_of` it.
 pub(crate) fn first_above_6(nodes: &[Node<'_>], file_of: &dyn Fn(&Pos) -> Option<String>) -> Found {
-    let mut found = None;
-    for n in nodes {
-        find(n, file_of, &mut found);
-        if found.is_some() {
-            break;
+    // C2-X-032: the side of an extension node that its renderer writes.
+    let _view = view::scope();
+    let mut walk = Slots::new(nodes, ());
+    while let Some((n, ())) = walk.next() {
+        if let Node::Heading(h) = n {
+            if h.level > 6 {
+                return Some((h.pos, h.pos.as_ref().and_then(file_of)));
+            }
+        } else {
+            walk.descend(n, ());
         }
     }
-    found
+    None
 }
 
 pub(crate) type Found = Option<(Option<Pos>, Option<String>)>;
-
-fn find(n: &Node<'_>, file_of: &dyn Fn(&Pos) -> Option<String>, found: &mut Found) {
-    if found.is_some() {
-        return;
-    }
-    if let Node::Heading(h) = n {
-        if h.level > 6 {
-            *found = Some((h.pos, h.pos.as_ref().and_then(file_of)));
-        }
-        return;
-    }
-    n.for_each_child(&mut |c| find(c, file_of, found));
-    let slots = match n {
-        Node::BlockExtension(e) => e.slots.as_deref(),
-        Node::InlineExtension(e) => e.slots.as_deref(),
-        _ => None,
-    };
-    for slot in slots.unwrap_or_default() {
-        slot.nodes.iter().for_each(|c| find(c, file_of, found));
-    }
-}
 
 /// [`apply`] on an owned tree, the view the transforms of a host receive.
 pub(crate) fn apply_owned(nodes: &mut [owned::Node], shift: u8) -> Found {

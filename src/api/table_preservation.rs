@@ -367,10 +367,7 @@ impl super::Carve {
         let mut source_text = None;
         let tree = match source.into() {
             TableSource::Source(text) => {
-                source_text = match text {
-                    super::Input::Text(value) => Some(value),
-                    super::Input::Bytes(value) => std::str::from_utf8(value).ok(),
-                };
+                source_text = Some(text.bytes());
                 let parsed =
                     self.parse_with_diagnostics(text, options.parse.unwrap_or(&default_parse))?;
                 parse_diagnostics = parsed.diagnostics;

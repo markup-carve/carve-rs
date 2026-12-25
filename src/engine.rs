@@ -329,7 +329,7 @@ pub(crate) fn render_arena_hooked<'a>(
     files: Option<&resolve::files::Files<'a>>,
     hook: &dyn html::ExtensionHook,
     shift_override: Option<&heading_shift::Found>,
-    source: Option<&str>,
+    source: Option<&[u8]>,
 ) -> Rendered {
     let mut parts = html::render_tree_parts(
         doc,
@@ -338,7 +338,7 @@ pub(crate) fn render_arena_hooked<'a>(
         files,
         Some(hook),
         shift_override.cloned(),
-        source,
+        source.and_then(|bytes| std::str::from_utf8(bytes).ok()),
     );
     let mut diagnostics = tree_losses::collect(doc, &mut parts, files, opts, source);
     let html = parts.html;

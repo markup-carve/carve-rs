@@ -125,6 +125,20 @@ pub(crate) struct Located<'n, 'a> {
     pub stand_in: StandIn<'n, 'a>,
 }
 
+impl<'a> Located<'_, 'a> {
+    /// The range and the file of the authored node, `None` where the node is authored itself.
+    fn moved(
+        &self,
+        file_of: &impl Fn(&ast::Node<'a>) -> Option<String>,
+    ) -> Option<(Option<ast::Pos>, Option<String>)> {
+        match &self.stand_in {
+            StandIn::Itself => None,
+            StandIn::Use { pos, file } => Some((*pos, file.clone())),
+            StandIn::Node(node) => Some((node.pos().copied(), file_of(node))),
+        }
+    }
+}
+
 enum PathItem<'n, 'a> {
     Array(&'n [ast::Node<'a>], Place),
     One(&'n ast::Node<'a>, Place),
@@ -493,11 +507,13 @@ pub(crate) fn locate_losses(
             .map(str::to_string)
     };
     for loss in &mut losses.profiles {
-        loss.path = found.get(&loss.site).map(|located| located.path.clone());
+        let located = found.get(&loss.site);
+        loss.path = located.map(|located| located.path.clone());
+        if let Some((pos, file)) = located.and_then(|located| located.moved(&file_of)) {
+            (loss.pos, loss.file) = (pos, file);
+        }
     }
-    for loss in &mut losses.raws {
-        loss.path = found.get(&loss.site).map(|located| located.path.clone());
-    }
+    locate_raws(&mut losses.raws, &found, &file_of);
     for loss in &mut losses.destinations {
         let Some((located, field)) = loss
             .site
@@ -546,22 +562,31 @@ pub(crate) fn locate_losses(
     }
 }
 
+fn locate_raws<'a>(
+    losses: &mut [crate::html::RawLoss],
+    found: &HashMap<usize, Located<'_, 'a>>,
+    file_of: &impl Fn(&ast::Node<'a>) -> Option<String>,
+) {
+    for loss in losses {
+        let located = found.get(&loss.site);
+        loss.path = located.map(|located| located.path.clone());
+        if let Some((pos, file)) = located.and_then(|located| located.moved(file_of)) {
+            (loss.pos, loss.file) = (pos, file);
+        }
+    }
+}
+
 fn locate_extensions<'a>(
     losses: &mut [crate::html::ExtensionLoss],
     found: &HashMap<usize, Located<'_, 'a>>,
     file_of: &impl Fn(&ast::Node<'a>) -> Option<String>,
 ) {
     for loss in losses {
-        match found.get(&loss.site).map(|located| &located.stand_in) {
-            None | Some(StandIn::Itself) => {}
-            Some(StandIn::Use { pos, file }) => {
-                loss.pos = *pos;
-                loss.file.clone_from(file);
-            }
-            Some(StandIn::Node(node)) => {
-                loss.pos = node.pos().copied();
-                loss.file = file_of(node);
-            }
+        if let Some((pos, file)) = found
+            .get(&loss.site)
+            .and_then(|located| located.moved(file_of))
+        {
+            (loss.pos, loss.file) = (pos, file);
         }
     }
 }

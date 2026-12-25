@@ -9,13 +9,13 @@ pub(super) fn collect(
     parts: &mut html::TreeParts,
     files: Option<&resolve::files::Files<'_>>,
     opts: &RenderOptions,
-    source: Option<&str>,
+    source: Option<&[u8]>,
 ) -> Vec<diagnostic::Diagnostic> {
     let codes = std::mem::take(&mut parts.losses);
     locate_extensions(doc, parts, files);
     let mut entries = super::tree_loss_diagnostics(doc, codes, parts, files, opts);
     let nodes = source.filter(|_| !entries.is_empty()).map_or_else(Vec::new, |text| {
-        locate(&mut entries, doc, parts, files, &source::Source::new(text))
+        locate(&mut entries, doc, parts, files, &source::Source::from_bytes(text))
     });
     if let Some(files) = files {
         name_includes(&mut entries, &nodes, files);
@@ -85,6 +85,7 @@ fn locate(
     let mut losses = html::LossDetails {
         destinations: std::mem::take(&mut parts.destinations),
         raws: std::mem::take(&mut parts.raws),
+        profiles: std::mem::take(&mut parts.profiles),
         carriers: std::mem::take(&mut parts.carriers),
         ..html::LossDetails::default()
     };
@@ -98,6 +99,7 @@ fn locate(
     let mut locations = LossLocations::default();
     let mut destinations = losses.destinations.iter();
     let mut raws = losses.raws.iter();
+    let mut profiles = losses.profiles.iter();
     let mut carriers = losses.carriers.iter();
     let mut includes = IncludeLosses::new(&parts.includes, &parts.expanded);
     let mut nodes = Vec::with_capacity(entries.len());
@@ -110,6 +112,9 @@ fn locate(
                 (&loss.file, pos.or(loss.pos), loss.pos)
             }),
             "raw-format-dropped" => raws.next().map(|loss| (&loss.file, loss.pos, loss.pos)),
+            "profile-construct-degraded" => profiles
+                .next()
+                .map(|loss| (&loss.file, loss.pos, loss.pos)),
             "carrier-attribute-dropped" => carriers.next().map(|loss| {
                 let pos = sources
                     .of(loss.file.as_deref())
@@ -128,6 +133,7 @@ fn locate(
     }
     parts.destinations = losses.destinations;
     parts.raws = losses.raws;
+    parts.profiles = losses.profiles;
     parts.carriers = losses.carriers;
     nodes
 }

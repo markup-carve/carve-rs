@@ -179,10 +179,7 @@ impl Carve {
         {
             return rendered;
         }
-        let source = match input {
-            Input::Text(text) => Some(text),
-            Input::Bytes(bytes) => std::str::from_utf8(bytes).ok(),
-        };
+        let source = Some(input.bytes());
         if refuse_loss {
             let tree = self.parse_tree_claiming(input, opts)?;
             return self.render_deep(tree, opts, true, source);
@@ -327,7 +324,7 @@ impl Carve {
                 RenderInput {
                     arena: &arena,
                     shift_override: shift_override.as_ref(),
-                    source: Some(text),
+                    source: Some(text.as_bytes()),
                 },
             )
             .map(|mut rendered| {
@@ -407,7 +404,7 @@ impl Carve {
         tree: Tree,
         opts: &RenderOptions,
         refuse_loss: bool,
-        source: Option<&str>,
+        source: Option<&[u8]>,
     ) -> Result<RenderResult, Error> {
         options::validate_render_options(opts)?;
         crate::resolve::view::with_renderers(
@@ -480,7 +477,7 @@ impl Carve {
         tree: Tree,
         opts: &RenderOptions,
         refuse_loss: bool,
-        source: Option<&str>,
+        source: Option<&[u8]>,
     ) -> Result<RenderResult, Error> {
         let mut tree = tree;
         let sources = std::mem::take(&mut tree.sources);
