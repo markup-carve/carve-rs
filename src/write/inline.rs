@@ -1461,19 +1461,15 @@ fn part_end(w: &mut Writer<'_>, nodes: &[N<'_>], at: usize) -> usize {
 
 /// C2-W-112: code spans with nothing between them are written as one span.
 fn code_run(w: &mut Writer<'_>, nodes: &[N<'_>], from: usize, end: usize) -> String {
-    let mut value = String::new();
-    for (at, &n) in nodes.get(from..end).unwrap_or(&[]).iter().enumerate() {
-        if at == 0 {
-            value.push_str(&code_value(w, n));
-        } else if kind(n) == NodeKind::Code {
-            // The spans behind the first are reported as a whole.
-            value.push_str(text(n));
-        }
-    }
-    let last = nodes
-        .get(end.saturating_sub(1))
-        .map_or(String::new(), |n| plain_block(*n));
-    code_span(&join_blank_lines(&value)) + &last
+    let run = nodes.get(from..end).unwrap_or(&[]);
+    let spans = run.iter().filter(|n| kind(**n) == NodeKind::Code);
+    let value: String = spans.map(|n| text(*n)).collect();
+    let value = match run.first() {
+        Some(first) => run_value(w, *first, &value),
+        None => value,
+    };
+    let last = run.last().map_or(String::new(), |n| plain_block(*n));
+    code_span(&value) + &last
 }
 
 fn write_part_into<'t>(

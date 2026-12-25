@@ -265,7 +265,7 @@ fn empty_code_run_reports_each_unspellable_node() {
 }
 
 #[test]
-fn joined_code_with_blank_line_keeps_first_structure_loss() {
+fn joined_code_with_blank_line_keeps_the_first_span() {
     let json = r#"{"type":"document","astVersion":"3.0","children":[{"type":"paragraph","children":[{"type":"code","value":"\n"},{"type":"code","value":"\n"}]}]}"#;
     let tree = api::decode_tree(json, &api::TreeReadOptions::default()).expect("tree");
     let result = Carve::new()
@@ -277,7 +277,7 @@ fn joined_code_with_blank_line_keeps_first_structure_loss() {
         .filter(|entry| entry.code == "structure-unspellable")
         .map(|entry| entry.path.as_deref().unwrap_or(""))
         .collect();
-    assert_eq!(paths, ["/children/0/children/0", "/children/0/children/1"]);
+    assert_eq!(paths, ["/children/0/children/1"]);
 }
 
 #[test]

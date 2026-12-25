@@ -24,13 +24,26 @@ pub(crate) fn join_blank_lines(value: &str) -> Cow<'_, str> {
     Cow::Owned(joined)
 }
 
-/// The value of the code span `node` as it is written, which is reported where a blank line is joined.
+/// The value of the code span `node` as it is written, which is reported where a blank line is joined. C2-W-124: in a line
+/// block a line feed that stays loses the whole span.
 pub(super) fn code_value<'v>(w: &mut Writer<'_>, node: V<'v>) -> Cow<'v, str> {
     let value = join_blank_lines(text(node));
     if matches!(value, Cow::Owned(_)) {
-        lose(w, node, Some("value"));
+        let is_lost = w.sources.in_line_block && value.contains('\n');
+        lose(w, node, (!is_lost).then_some("value"));
     }
     value
+}
+
+/// The value `run` of the code spans that `first` starts, written as one span. The spans behind it are reported.
+pub(super) fn run_value(w: &mut Writer<'_>, first: V<'_>, run: &str) -> String {
+    let value = join_blank_lines(run);
+    if w.sources.in_line_block && value.contains('\n') {
+        lose(w, first, None);
+    } else {
+        code_value(w, first);
+    }
+    value.into_owned()
 }
 
 /// Whether a line of `value` between its first and its last one is blank.

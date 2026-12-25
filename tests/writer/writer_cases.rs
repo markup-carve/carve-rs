@@ -23,6 +23,26 @@ const HELD: Holds = &[
         "CC-9081",
         "carve#8736: comment lines above a lazy line move right",
     ),
+    (
+        "CC-9034",
+        "carve#8806: pins the broken code span, until the pin has the spaces",
+    ),
+    (
+        "CC-9082",
+        "carve#8806: pins the broken code span, until the pin has the spaces",
+    ),
+    (
+        "CC-9115",
+        "carve#8806: pins the broken code span, until the pin has the spaces",
+    ),
+    (
+        "CC-9116",
+        "carve#8806: pins the broken code span, until the pin has the spaces",
+    ),
+    (
+        "CC-9117",
+        "carve#8806: pins the broken code span, until the pin has the spaces",
+    ),
 ];
 
 /// `(example id, reason)` of the `write` examples.

@@ -89,6 +89,15 @@ fn the_span_stays_in_each_block() {
 }
 
 #[test]
+fn adjacent_spans_in_a_line_block_with_another_line_feed_are_both_lost() {
+    let line = block("line", &json!([code("a\n\nb"), code("c\nd")]));
+    let (source, losses) = write(&json!([block("line_block", &json!([line]))]));
+    assert_eq!(source, "::: |\n`a  bc\nd`\n:::\n");
+    let node = "structure-unspellable /0/0";
+    assert_eq!(losses, [format!("{node}/0"), format!("{node}/1")]);
+}
+
+#[test]
 fn adjacent_spans_are_joined_as_one_value() {
     let node = "structure-unspellable /0/1";
     let value = "field-unspellable /0/0/value";
