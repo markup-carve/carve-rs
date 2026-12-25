@@ -79,6 +79,7 @@ mod writer_highlight_8109;
 mod writer_hyphen_runs;
 mod writer_image_alt_6443;
 mod writer_image_src_tracking_5011;
+mod writer_independent_losses_8764;
 mod writer_inline_brace_variants_5709;
 mod writer_inline_brace_variants_5728;
 mod writer_joined_text_losses;

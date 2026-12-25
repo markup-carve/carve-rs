@@ -6,11 +6,12 @@ use super::cell_rows::{CellRows, ends_in_backslash};
 use super::claim_lines::class_breaks;
 use super::flatten::holds_break;
 use super::hard_break_div::uses_hard_break_opener;
+use super::independent_losses::block_key;
 use super::inline::is_line_comment;
 use super::node::{children, has, id, s, text};
 use super::state::{Writer, lose, lose_at};
 use crate::ast::NodeKind;
-use crate::hash::AddrSet;
+use crate::hash::{AddrMap, AddrSet};
 use crate::view::{Arr, V};
 use crate::write::node::{for_each_slot, kind};
 use std::borrow::Cow;
@@ -46,6 +47,7 @@ pub(super) fn report<'r>(w: &mut Writer<'_>, root: V<'_>, readback: &dyn Fn() ->
         end_breaks: Vec::new(),
         behind_slash: false,
         delimited_cells: AddrSet::default(),
+        delimited: None,
         quoted: Vec::new(),
     };
     let mut pending = vec![Step::Enter(root, Line::default())];
@@ -66,14 +68,26 @@ pub(super) fn report<'r>(w: &mut Writer<'_>, root: V<'_>, readback: &dyn Fn() ->
 }
 
 /// C2-W-117: reports the `quoted` texts that read back changed, and those of each value that the written source does not
-/// give as often as the tree.
-fn lose_unread<'r>(w: &mut Writer<'_>, quoted: &[V<'_>], readback: &dyn Fn() -> Option<V<'r>>) {
+/// give as often as the tree, except in a table that it gives as often.
+fn lose_unread<'t, 'r>(
+    w: &mut Writer<'_>,
+    quoted: &[Quoted<'t>],
+    readback: &dyn Fn() -> Option<V<'r>>,
+) {
     if quoted.is_empty() {
         return;
     }
     let mut missing: HashMap<Cow<'_, str>, usize> = HashMap::new();
-    for node in quoted {
+    let mut tables: AddrMap<usize, String> = AddrMap::default();
+    for Quoted { node, table } in quoted {
         *missing.entry(read_value(text(*node))).or_default() += 1;
+        tables
+            .entry(id(*table))
+            .or_insert_with(|| block_key(*table));
+    }
+    let mut missing_tables: HashMap<&str, usize> = HashMap::new();
+    for key in tables.values() {
+        *missing_tables.entry(key).or_default() += 1;
     }
     let mut pending: Vec<V<'_>> = readback().into_iter().collect();
     while let Some(node) = pending.pop() {
@@ -82,23 +96,32 @@ fn lose_unread<'r>(w: &mut Writer<'_>, quoted: &[V<'_>], readback: &dyn Fn() -> 
         {
             *count = count.saturating_sub(1);
         }
+        if kind(node) == NodeKind::Table
+            && let Some(count) = missing_tables.get_mut(block_key(node).as_str())
+        {
+            *count = count.saturating_sub(1);
+        }
         for_each_slot(node, false, &mut |nodes, _, _| pending.extend(nodes.iter()));
     }
-    for node in quoted {
+    for Quoted { node, table } in quoted {
         let value = text(*node);
         let read = read_value(value);
-        if read != value || missing.get(&read).is_some_and(|count| *count > 0) {
+        let table_reads = tables
+            .get(&id(*table))
+            .is_some_and(|key| missing_tables.get(key.as_str()) == Some(&0));
+        if read != value || !table_reads && missing.get(&read).is_some_and(|count| *count > 0) {
             lose_at(w, *node, Some("value"), value.find('\n'));
         }
     }
 }
 
-/// The value that a quoted cell with `value` reads back as: a CR is a line end and U+0000 is U+FFFD (C2-B-218).
-fn read_value(value: &str) -> Cow<'_, str> {
+/// The value that a quoted cell with `value` reads back as: a CR LF is a line end, a lone CR is not (C2-B-010), and
+/// U+0000 is U+FFFD (C2-B-218).
+pub(super) fn read_value(value: &str) -> Cow<'_, str> {
     if !value.contains(['\r', '\0']) {
         return value.into();
     }
-    let lines = value.replace("\r\n", "\n").replace('\r', "\n");
+    let lines = value.replace("\r\n", "\n");
     lines.replace('\0', "\u{FFFD}").into()
 }
 
@@ -223,8 +246,16 @@ struct Scan<'t> {
     behind_slash: bool,
     /// The cells of the delimited tables entered.
     delimited_cells: AddrSet<usize>,
+    /// The last of these tables, which holds no other table.
+    delimited: Option<V<'t>>,
     /// The texts with a line feed in these cells.
-    quoted: Vec<V<'t>>,
+    quoted: Vec<Quoted<'t>>,
+}
+
+/// A text of a delimited table.
+struct Quoted<'t> {
+    node: V<'t>,
+    table: V<'t>,
 }
 
 impl<'t> Scan<'t> {
@@ -234,6 +265,7 @@ impl<'t> Scan<'t> {
             NodeKind::Table if w.sources.delimited_tables.contains(&id(node)) => {
                 let rows = children(node).iter().flat_map(children);
                 self.delimited_cells.extend(rows.flat_map(children).map(id));
+                self.delimited = Some(node);
             }
             NodeKind::TableCell if self.delimited_cells.contains(&id(node)) => {
                 let inline = line.inline || super::node::is_inline_parent(node);
@@ -505,8 +537,10 @@ impl<'t> Scan<'t> {
         let value = text(node);
         let in_comment = self.comment.is_some();
         if let Some(at) = value.find('\n') {
-            if line.within == Within::Quotes {
-                self.quoted.push(node);
+            if line.within == Within::Quotes
+                && let Some(table) = self.delimited
+            {
+                self.quoted.push(Quoted { node, table });
             } else {
                 lose_at(w, node, Some("value"), Some(at));
             }

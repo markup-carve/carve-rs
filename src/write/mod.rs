@@ -50,6 +50,7 @@ mod groups;
 mod hard_break_div;
 mod hidden_losses;
 mod host_claims;
+pub(crate) mod independent_losses;
 mod json_facts;
 mod located;
 mod repair;
