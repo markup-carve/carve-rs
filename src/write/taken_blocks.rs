@@ -35,8 +35,11 @@ pub(super) fn read_blocks<'t>(
     spans: &BTreeMap<String, usize>,
     lost: &HashSet<String>,
     named: &HashSet<&str>,
+    broken: &BTreeMap<String, usize>,
 ) -> BlockReadback<'t> {
-    let added = line_feeds(written.source).checked_sub(line_feeds(control.source));
+    // Text at the start can take other blank lines.
+    let start = blank_start(written.source) - blank_start(control.source);
+    let added = signed(line_feeds(written.source)) - signed(line_feeds(control.source)) - start;
     let one_line: HashSet<_> = spans
         .keys()
         .filter(|path| is_on_one_line(doc, path))
@@ -44,10 +47,16 @@ pub(super) fn read_blocks<'t>(
     let is_apart = |path: &String| one_line.contains(path);
     let is_joined =
         |path: &String| is_apart(path) || named.contains(format!("{path}/value").as_str());
-    let tells = |lines: &HashMap<String, usize>| lines.get("").copied() == added;
+    let tells =
+        |lines: &HashMap<String, usize>| lines.get("").is_some_and(|all| signed(*all) == added);
     let lines = Some(added_lines(spans, is_apart))
         .filter(&tells)
-        .or_else(|| Some(added_lines(spans, is_joined)).filter(&tells));
+        .or_else(|| Some(added_lines(spans, is_joined)).filter(&tells))
+        .or_else(|| {
+            let mut spans = spans.clone();
+            spans.extend(broken.clone());
+            Some(added_lines(&spans, |path| is_on_one_line(doc, path))).filter(&tells)
+        });
     let Some(lines) = lines else {
         return BlockReadback::default();
     };
@@ -57,7 +66,7 @@ pub(super) fn read_blocks<'t>(
         blocks,
         lines,
         lost,
-        added: 0,
+        added: start,
         found: BlockReadback::default(),
     };
     walk.visit(doc, Some(control.tree), "");
@@ -68,6 +77,30 @@ pub(super) fn read_blocks<'t>(
 fn is_on_one_line(doc: V<'_>, path: &str) -> bool {
     let is_cell = |at: &str| pointer(doc, at).is_some_and(|node| kind(node) == NodeKind::TableCell);
     path.contains("/title/") || path.contains("/short/") || ancestors(path).any(is_cell)
+}
+
+fn signed(count: usize) -> i64 {
+    i64::try_from(count).unwrap_or(i64::MAX)
+}
+
+fn blank_start(source: &str) -> i64 {
+    signed(source.bytes().take_while(|byte| *byte == b'\n').count())
+}
+
+/// The line feeds of the verbatim spans that are `named` as lost, which the write without the spans can have on one
+/// line.
+pub(super) fn broken_spans(doc: V<'_>, named: &HashSet<&str>) -> BTreeMap<String, usize> {
+    let lines = |path: &&str| {
+        let path = path.strip_suffix("/value").unwrap_or(path);
+        let node = pointer(doc, path)?;
+        let verbatim = matches!(
+            kind(node),
+            NodeKind::Code | NodeKind::LiteralInline | NodeKind::Math
+        );
+        let count = verbatim.then(|| node.get("value")?.as_str().map(line_feeds))??;
+        (count > 0).then(|| (path.to_string(), count))
+    };
+    named.iter().filter_map(lines).collect()
 }
 
 pub(super) fn line_feeds(text: &str) -> usize {
@@ -137,9 +170,10 @@ fn places(nodes: &[V<'_>], parts: &[V<'_>]) -> Vec<(usize, usize)> {
     let left = left.get(..left.len() - end).unwrap_or_default();
     let read = read.get(..read.len() - end).unwrap_or_default();
     let between: Vec<_> = if left.len() < read.len() {
-        only_places(left, read)
+        // Of a node that reads back as two, the first one has its first block.
+        only_places(left, read, |node| !child_blocks(node).is_empty())
     } else {
-        let places = only_places(read, left);
+        let places = only_places(read, left, |_| false);
         places
             .into_iter()
             .map(|(part, node)| (node, part))
@@ -153,9 +187,14 @@ fn places(nodes: &[V<'_>], parts: &[V<'_>]) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// The place in `many` of each of `few` whose type and order leave one choice.
-fn only_places(few: &[V<'_>], many: &[V<'_>]) -> Vec<(usize, usize)> {
-    let few: Vec<_> = few.iter().map(|node| ty(*node)).collect();
+/// The place in `many` of each of `few` whose type and order leave one choice, and the first place of each that
+/// `takes_first`.
+fn only_places(
+    nodes: &[V<'_>],
+    many: &[V<'_>],
+    takes_first: impl Fn(V<'_>) -> bool,
+) -> Vec<(usize, usize)> {
+    let few: Vec<_> = nodes.iter().map(|node| ty(*node)).collect();
     let many: Vec<_> = many.iter().map(|node| ty(*node)).collect();
     let first = first_places(few.iter(), many.iter());
     let last = first_places(few.iter().rev(), many.iter().rev());
@@ -163,9 +202,9 @@ fn only_places(few: &[V<'_>], many: &[V<'_>]) -> Vec<(usize, usize)> {
         return Vec::new();
     };
     let last = last.into_iter().rev().map(|at| many.len() - 1 - at);
-    (first.into_iter().zip(last).enumerate())
-        .filter(|(_, (first, last))| first == last)
-        .map(|(at, (place, _))| (at, place))
+    (first.into_iter().zip(last).zip(nodes).enumerate())
+        .filter(|(_, ((first, last), node))| first == last || takes_first(**node))
+        .map(|(at, ((place, _), _))| (at, place))
         .collect()
 }
 
@@ -197,7 +236,7 @@ struct Walk<'a, 'r, 't> {
     lines: HashMap<String, usize>,
     lost: &'a HashSet<String>,
     /// The lines that the spans before the current block add.
-    added: usize,
+    added: i64,
     found: BlockReadback<'t>,
 }
 
@@ -211,12 +250,16 @@ impl<'t> Walk<'_, '_, 't> {
         let steps: Vec<_> = (0..blocks.len())
             .map(|at| format!("{path}/children/{at}"))
             .collect();
+        let read = read.map(child_blocks).unwrap_or_default();
+        let written = blocks.iter().filter(|child| !is_empty(**child)).count();
+        let is_each = written == read.len();
         let standing = steps.iter().zip(&blocks).enumerate();
         let (places_of, nodes): (Vec<_>, Vec<_>) = standing
-            .filter(|(_, (step, child))| !self.lost.contains(*step) && !is_empty(**child))
+            .filter(|(_, (step, child))| {
+                !is_empty(**child) && (is_each || !self.lost.contains(*step))
+            })
             .map(|(at, (_, child))| (at, *child))
             .unzip();
-        let read = read.map(child_blocks).unwrap_or_default();
         let part_at: HashMap<_, _> = places(&nodes, &read)
             .into_iter()
             .filter_map(|(node, part)| Some((*places_of.get(node)?, *read.get(part)?)))
@@ -229,7 +272,7 @@ impl<'t> Walk<'_, '_, 't> {
             }
         }
         // The caption of a block stands behind its children.
-        self.added = before + self.lines.get(path).copied().unwrap_or(0);
+        self.added = before + signed(self.lines.get(path).copied().unwrap_or(0));
         if gone.len() == blocks.len() {
             return true;
         }
@@ -242,9 +285,9 @@ impl<'t> Walk<'_, '_, 't> {
     }
 
     fn visit_block(&mut self, node: V<'t>, read: Option<V<'_>>, path: &str) -> bool {
-        let before = i64::try_from(self.added).unwrap_or(i64::MAX);
+        let before = self.added;
         let own = self.lines.get(path).copied();
-        self.added += own.unwrap_or(0);
+        self.added += signed(own.unwrap_or(0));
         let line = read.and_then(|read| pos_field(read, "startLine"));
         let (Some(read), Some(line), None) = (read, line, own) else {
             return false;

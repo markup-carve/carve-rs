@@ -4,7 +4,7 @@
 
 use super::inline::is_inline_node;
 use super::node::{for_each_slot, kind, pointer, result_fields, skipped_in, span, ty};
-use super::taken_blocks::{BlockReadback, Readback, line_feeds, read_blocks};
+use super::taken_blocks::{BlockReadback, Readback, broken_spans, line_feeds, read_blocks};
 use super::{Entry, for_each_owned_node_mut, in_document_order, loss_entry, parse_plain};
 use crate::api::ByteRange;
 use crate::ast::NodeKind;
@@ -86,8 +86,16 @@ pub(crate) fn merge(
     };
     let lost = structural(&alone.losses);
     let named: HashSet<_> = written.losses.iter().map(path_of).collect();
-    let blocks = read_blocks(original, &source, &control, spans, &lost, &named);
-    let mut kept = with_taken_blocks(written.losses, &alone.losses, spans, &blocks);
+    let broken = broken_spans(original, &named);
+    let blocks = read_blocks(original, &source, &control, spans, &lost, &named, &broken);
+    let mut kept = with_taken_blocks(
+        original,
+        written.losses,
+        &alone.losses,
+        spans,
+        &blocks,
+        &broken,
+    );
     let replaced = spans
         .keys()
         .filter_map(|path| Some(lost_node(pointer(doc, path)?, path)));
@@ -131,10 +139,12 @@ fn line_feed_losses(node: V<'_>, path: &str, losses: &mut Vec<Entry>) {
 /// fields that `alone` loses are named too. A block that reads back has the losses it has in `alone`, and a node above a
 /// span is not lost for the span.
 fn with_taken_blocks(
+    doc: V<'_>,
     mut entries: Vec<Entry>,
     alone: &[Entry],
     spans: &BTreeMap<String, usize>,
     blocks: &BlockReadback<'_>,
+    broken: &BTreeMap<String, usize>,
 ) -> Vec<Entry> {
     let lost_alone: HashSet<_> = alone.iter().map(path_of).collect();
     let above_spans = paths_above(spans.keys().map(String::as_str));
@@ -148,7 +158,8 @@ fn with_taken_blocks(
         if taken(path) || ancestors(path).any(taken) {
             return false;
         }
-        if lost_alone.contains(path) {
+        let is_broken = |path: &str| broken.contains_key(path);
+        if lost_alone.contains(path) || path.strip_suffix("/value").is_some_and(is_broken) {
             return true;
         }
         let held = std::iter::once(path)
@@ -161,11 +172,15 @@ fn with_taken_blocks(
         lost.push(lost_node(*node, path));
         line_feed_losses(*node, path, &mut lost);
     }
-    // A field that a lost node cannot spell is lost for a reason of its own.
+    // A field that a lost node cannot spell is lost for a reason of its own, but a text goes with its block.
+    let is_text = |path: &str| {
+        let node = path.strip_suffix("/value").and_then(|at| pointer(doc, at));
+        node.is_some_and(|node| kind(node) == NodeKind::Text)
+    };
     let fields = alone.iter().filter(|entry| {
         let path = path_of(entry);
         entry.code == "field-unspellable"
-            && !path.ends_with("/value")
+            && !is_text(path)
             && ancestors(path).any(|at| blocks.taken.contains_key(at))
     });
     lost.extend(fields.cloned());

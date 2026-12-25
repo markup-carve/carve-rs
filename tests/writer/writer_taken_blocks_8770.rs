@@ -191,3 +191,20 @@ fn a_repaired_code_span_elsewhere_hides_no_loss() {
     ]));
     assert!(found.contains(&"structure-unspellable /0/1/1".to_string()));
 }
+
+#[test]
+fn blocks_of_a_list_that_an_empty_paragraph_splits_are_found() {
+    let item = |children: Value| json!({ "type": "list_item", "children": children });
+    let items = json!([
+        item(json!([text("one"), text("")])),
+        item(json!([text("two")]))
+    ]);
+    let marker = json!({ "kind": "bullet", "char": "-" });
+    let list = json!({ "type": "list", "marker": marker, "spacing": "loose", "children": items });
+    let block = quote(&json!([list]));
+    let found = losses(&json!([block, code(FENCE), block]));
+    assert!(
+        found.contains(&"structure-unspellable /2/0/0/0".to_string()),
+        "{found:?}"
+    );
+}
