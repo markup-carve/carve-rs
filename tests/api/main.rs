@@ -35,6 +35,7 @@ mod render_diff_7955;
 mod render_diff_7965;
 mod render_diff_7966;
 mod render_diff_link_8697;
+mod render_diff_notes_6280;
 mod render_view_7414;
 mod review_5660;
 mod rsapi3_api;

@@ -380,23 +380,17 @@ fn heading_section(html: &str) -> Option<(String, String)> {
     Some((html[..first].to_string(), body))
 }
 
-fn note_section(html: &str) -> String {
+/// The section ends at the closing lines of its own column, as raw HTML in a note can hold a tag of any kind.
+fn note_section(html: &str) -> &str {
     let Some(start) = html.find("<section role=\"doc-endnotes\"") else {
-        return String::new();
+        return "";
     };
-    let re = regex::Regex::new(r"</?section\b[^>]*>").expect("fixed section regex");
-    let mut depth = 0i32;
-    for tag in re.find_iter(&html[start..]) {
-        depth += if tag.as_str().starts_with("</") {
-            -1
-        } else {
-            1
-        };
-        if depth == 0 {
-            return html[start..start + tag.end()].to_string();
-        }
-    }
-    String::new()
+    let line = html[..start].rfind('\n').map_or(0, |at| at + 1);
+    let indent = &html[line..start];
+    let close = format!("\n{indent}  </ol>\n{indent}</section>");
+    html[start..]
+        .find(&close)
+        .map_or("", |at| &html[start..start + at + close.len()])
 }
 
 fn identity_pattern() -> regex::Regex {
@@ -551,22 +545,44 @@ impl Diff<'_> {
     }
 
     fn notes(&self, before: &Tree, after: &Tree) -> Result<String, Error> {
-        let mut old_options = self.old_options();
-        old_options.heading_shift = self.live_opts.heading_shift;
-        let old = note_section(&self.old_host().render_tree(before, &old_options)?);
-        let next = note_section(&self.host.render_tree(after, self.live_opts)?);
-        if old == next {
-            return Ok(next);
+        let deleted = || {
+            let mut options = self.old_options();
+            options.heading_shift = self.live_opts.heading_shift;
+            self.old_host().render_tree(before, &options)
+        };
+        // The old side reports its losses under `strict_losses`, whether its notes changed or not.
+        let strict = self.live_opts.strict_losses.then(deleted).transpose()?;
+        let next = self.host.render_tree(after, self.live_opts)?;
+        let next = note_section(&next);
+        if self.same_notes(before, after, next)? {
+            return Ok(next.to_string());
         }
+        let old = strict.map_or_else(deleted, Ok)?;
+        let old = note_section(&old);
         Ok([
-            block_marker(Kind::Old, &inert(&old)),
-            block_marker(Kind::New, &next),
+            block_marker(Kind::Old, &inert(old)),
+            block_marker(Kind::New, next),
         ]
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join("\n"))
     }
+
+    /// C2-H-220: both sides under the same options, as a deleted region omits what a live one writes.
+    fn same_notes(&self, before: &Tree, after: &Tree, next: &str) -> Result<bool, Error> {
+        let mut options = self.live_opts.clone();
+        options.strict_losses = false;
+        options.roundtrip = false;
+        options.source_lines = false;
+        let old = self.host.render_tree(before, &options)?;
+        let old = note_section(&old);
+        if self.live_opts.roundtrip || self.live_opts.source_lines {
+            return Ok(old == note_section(&self.host.render_tree(after, &options)?));
+        }
+        Ok(old == next)
+    }
+
     fn document(&self, old: &[Value], next: &[Value]) -> Result<String, Error> {
         if !self.opts.sections {
             return self.blocks(old, next);
