@@ -186,7 +186,11 @@ pub(super) fn lose_soft_breaks(w: &mut Writer<'_>, cell: N<'_>, content: &str) -
 
 /// C2-W-117: reports each text of `cell` whose leading spaces end up as the padding of a continuation row.
 pub(super) fn lose_leading_blanks(w: &mut Writer<'_>, cell: N<'_>) {
-    let nodes = children(cell).first().map_or_else(Arr::empty, children);
+    let mut nodes = Vec::new();
+    row_nodes(
+        children(cell).first().map_or_else(Arr::empty, children),
+        &mut nodes,
+    );
     let mut before = None;
     let mut ends_row = false;
     for node in nodes {
@@ -198,6 +202,21 @@ pub(super) fn lose_leading_blanks(w: &mut Writer<'_>, cell: N<'_>) {
         }
         ends_row = kind(node) == NodeKind::HardBreak && !before.is_some_and(ends_in_backslash);
         before = Some(node);
+    }
+}
+
+/// The nodes of the row, with each ruby behind the nodes of its bases. C2-A-175: a base is written flat into the row, and
+/// the annotation behind it ends no row.
+fn row_nodes<'v>(nodes: Arr<'v>, out: &mut Vec<V<'v>>) {
+    for node in nodes {
+        if kind(node) == NodeKind::Ruby {
+            for pair in list(node, "pairs").unwrap_or_else(Arr::empty) {
+                row_nodes(list(pair, "base").unwrap_or_else(Arr::empty), out);
+                out.push(pair);
+            }
+        } else {
+            out.push(node);
+        }
     }
 }
 

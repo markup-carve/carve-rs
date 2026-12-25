@@ -10,7 +10,6 @@ use super::line_block_comments::without_line_comments;
 use super::node::children;
 use super::snippet_lines::SnippetLines;
 use super::state::Writer;
-use super::typed::report_nested_empty_captions;
 use super::unhosted_fields::Unhosted;
 use super::{
     Coalesced, JsonFacts, Pool, Settings, captions, coalesce_plain_text, controls, facts, flatten,
@@ -29,7 +28,7 @@ use crate::write::node::kind;
 #[must_use]
 pub fn write_value(doc: &Value, settings: &Settings) -> (String, Vec<Entry>) {
     let (source, entries) = write_value_with(doc, settings, JsonFacts::of(doc));
-    (source, report_nested_empty_captions(V::Json(doc), entries))
+    (source, entries)
 }
 
 /// [`write_value`] with the [`JsonFacts`] of `doc`.

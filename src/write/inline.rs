@@ -222,6 +222,10 @@ pub fn kinds_below(w: &mut Writer<'_>, node: V<'_>) -> u8 {
     // C2-W-070: where the fallback of an extension is written, its nodes count.
     let content = edges::written_fallback(w, node).unwrap_or_else(|| children(node));
     for c in content {
+        // C2-W-117: a pair without content writes no mark.
+        if holds_nothing(c) {
+            continue;
+        }
         match kind(c) {
             NodeKind::Emphasis => kinds |= 1,
             NodeKind::Strong => kinds |= 2,
@@ -1294,6 +1298,7 @@ fn write_node_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut St
         text_into(w, node, flags, out);
         return;
     }
+    let start = out.len();
     let spelled = own_into(w, node, flags & !AT_PAIRED_END, out);
     if !spelled {
         out.push_str(&children_only(w, node, flags));
@@ -1302,6 +1307,8 @@ fn write_node_into<'t>(w: &mut Writer<'t>, node: N<'t>, flags: u32, out: &mut St
     if !spelled
         || matches!(kind(node), NodeKind::Ruby | NodeKind::CitationGroup)
         || (kind(node) == NodeKind::InlineExtension && edges::written_fallback(w, node).is_some())
+        // C2-W-117: the attributes of a pair that is left out would be read at the node before it.
+        || (out.len() == start && holds_nothing(node))
     {
         return;
     }
@@ -1521,8 +1528,11 @@ fn glued_part_into<'t>(
             let after = edges::following(w, past).filter(|c| *c != m);
             mark_form(w, node, m, after, seen);
         }
-    } else if matches!(kind(node), NodeKind::SmallCaps | NodeKind::InlineExtension) {
-        edges::flank_wrapper(w, node, before, rest);
+    } else if matches!(
+        kind(node),
+        NodeKind::SmallCaps | NodeKind::InlineExtension | NodeKind::Ruby
+    ) {
+        edges::flank_wrapper(w, node, (before, seen), rest);
     }
     let start = out.len();
     let place = w.sources.list_start;
@@ -1828,7 +1838,31 @@ pub fn write_inlines<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32) -> Str
     out
 }
 
+/// C2-W-117: `nodes` without the pairs that are left out, so each written node sees the neighbor it has in the source.
+fn without_empty_pairs<'n, 't>(
+    w: &mut Writer<'t>,
+    nodes: &'n [N<'t>],
+    flags: u32,
+) -> std::borrow::Cow<'n, [N<'t>]> {
+    if !nodes.iter().any(|&node| holds_nothing(node)) {
+        return nodes.into();
+    }
+    let mut written = Vec::with_capacity(nodes.len());
+    for &node in nodes {
+        if holds_nothing(node) && !wraps_at(w, node, flags) {
+            lose(w, node, None);
+            if let Some(edges) = &mut w.boundaries {
+                edges.record_left_out(node);
+            }
+        } else {
+            written.push(node);
+        }
+    }
+    written.into()
+}
+
 fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: &mut String) {
+    let nodes = &*without_empty_pairs(w, nodes, flags);
     let base = out.len();
     let mut line_start = true;
     let mut last: Option<char> = None;

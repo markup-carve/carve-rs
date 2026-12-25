@@ -1,6 +1,6 @@
 //! C2-W-112: the first node of an adjacent code run carries the joined value.
 
-use super::inline::joins_next_code;
+use super::inline::{holds_nothing, joins_next_code};
 use super::node::{for_each_slot, has, id, text, ty};
 use super::state::{Loss, Writer};
 use crate::ast::NodeKind;
@@ -38,7 +38,8 @@ pub(super) fn suppress_carrier_losses(w: &mut Writer<'_>, root: V<'_>) {
     let mut pending = vec![root];
     while let Some(parent) = pending.pop() {
         for_each_slot(parent, false, &mut |slot, _, _| {
-            let nodes: Vec<_> = slot.iter().collect();
+            // A pair that is left out stands between no two spans.
+            let nodes: Vec<_> = slot.iter().filter(|node| !holds_nothing(*node)).collect();
             report_empty_value_losses(w, &nodes, &mut attrs_lost, &mut values_lost);
             for (at, pair) in nodes.windows(2).enumerate() {
                 let [first, second] = pair else { continue };

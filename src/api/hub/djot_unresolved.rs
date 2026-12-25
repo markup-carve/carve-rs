@@ -628,10 +628,10 @@ fn keyed_reference(
 /// C2-I-077: where no Carve label holds the key, the brackets stay text.
 fn kept_brackets(key: &str, collapsed: Option<&str>, image: bool) -> Option<String> {
     if let Some(text) = collapsed {
-        let comment = !image && crate::import::holds_comment(&fold_label(text));
+        let comment = !image && crate::label_keys::holds_comment(&fold_label(text));
         return comment.then(|| "][]".to_string());
     }
-    crate::import::unspellable_key(key).then(|| format!("][{key}]"))
+    crate::label_keys::unspellable_key(key).then(|| format!("][{key}]"))
 }
 
 /// The closing `]` of the reference label in the end event's `span`, which also covers the

@@ -1,6 +1,6 @@
 //! Comparing written and read-back inlines and blocks.
 
-use super::super::inline::{IN_CELL, empty_wrapper, text_suffix, write_inlines};
+use super::super::inline::{IN_CELL, empty_wrapper, holds_nothing, text_suffix, write_inlines};
 use super::super::node::{
     N, caption, children, descendants, has, id, is_break, is_inline_parent, pos_field,
     result_fields, same_type, text, title, written_inlines,
@@ -40,8 +40,11 @@ pub(in crate::write) fn with_lost_content<'t>(w: &mut Writer<'t>, es: &[N<'t>]) 
             out.push(node);
             continue;
         }
-        let content = lost_content(w, node);
-        out.extend(with_lost_content(w, &content));
+        // C2-W-117: the loss of a pair without content covers what it holds.
+        if !holds_nothing(node) {
+            let content = lost_content(w, node);
+            out.extend(with_lost_content(w, &content));
+        }
     }
     out
 }

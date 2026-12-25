@@ -3,8 +3,9 @@
 
 use super::{Flat, Out, is_table_cell};
 use crate::ast::NodeKind;
-use crate::view::V;
-use crate::write::node::{N, attrs, children, kind, text};
+use crate::view::{Arr, V};
+use crate::write::inline::holds_nothing;
+use crate::write::node::{N, attrs, children, kind, list, text};
 
 /// Whether a node of `kind` can close before a break and open again behind it. A note or an extension would become two.
 pub(in crate::write) const fn is_mark(kind: NodeKind) -> bool {
@@ -37,8 +38,29 @@ pub(in crate::write) fn holds_break(node: V<'_>) -> bool {
 pub(super) fn has_split_mark(slot: V<'_>) -> bool {
     is_table_cell(slot)
         && children(slot).single().is_some_and(|block| {
-            kind(block) == NodeKind::CellParagraph && children(block).iter().any(holds_break)
+            kind(block) == NodeKind::CellParagraph && children(block).iter().any(is_split)
         })
+}
+
+/// Whether `node`, which stands in the row, is a mark around a hard break or a ruby with one in a base.
+fn is_split(node: V<'_>) -> bool {
+    holds_break(node)
+        || ruby_pairs(node)
+            .iter()
+            .any(|pair| slot(pair, "base").iter().any(is_split))
+}
+
+/// The pairs of the ruby `node`; any other node has none.
+pub(super) fn ruby_pairs(node: V<'_>) -> Arr<'_> {
+    if kind(node) == NodeKind::Ruby {
+        slot(node, "pairs")
+    } else {
+        Arr::empty()
+    }
+}
+
+pub(super) fn slot<'v>(node: V<'v>, field: &str) -> Arr<'v> {
+    list(node, field).unwrap_or_else(Arr::empty)
 }
 
 fn is_hard_break(node: &Out<'_>) -> bool {
@@ -48,9 +70,11 @@ fn is_hard_break(node: &Out<'_>) -> bool {
 /// Whether `nodes` write nothing but spaces, which the edge of a fragment drops.
 fn is_blank(nodes: &[Out<'_>]) -> bool {
     nodes.iter().all(|node| {
-        matches!(node, Out::Kept(node) if kind(*node) == NodeKind::Text
-            && attrs(*node).is_none()
-            && text(*node).trim_matches([' ', '\t']).is_empty())
+        let Out::Kept(node) = node else { return false };
+        holds_nothing(*node)
+            || (kind(*node) == NodeKind::Text
+                && attrs(*node).is_none()
+                && text(*node).trim_matches([' ', '\t']).is_empty())
     })
 }
 
@@ -60,10 +84,31 @@ impl<'t> Flat<'t> {
         let mut out = Vec::new();
         for block in children(slot) {
             for node in children(block) {
-                self.split_mark(node, &mut out);
+                self.split_in_row(node, &mut out);
             }
         }
         out
+    }
+
+    /// Appends `node` of the row, split. C2-A-175: a ruby base is written flat into the row, so a mark in it splits as
+    /// one of the cell does. A ruby inside a mark stays whole, since the mark around it would cross the row.
+    fn split_in_row(&mut self, node: N<'t>, out: &mut Vec<Out<'t>>) {
+        if ruby_pairs(node).is_empty() || !is_split(node) {
+            self.split_mark(node, out);
+            return;
+        }
+        let bases = ruby_pairs(node).iter().map(|pair| {
+            let base = slot(pair, "base");
+            base.iter().any(is_split).then(|| {
+                let mut content = Vec::new();
+                for child in base {
+                    self.split_in_row(child, &mut content);
+                }
+                content
+            })
+        });
+        let bases = bases.collect();
+        out.push(Out::Ruby(node, bases));
     }
 
     /// Appends `node`, or its parts and the hard breaks between them.
@@ -83,9 +128,15 @@ impl<'t> Flat<'t> {
         self.lost.push((node, None));
         let mut first = true;
         let mut part = Vec::new();
+        let lost = &mut self.lost;
         let mut close = |part: &mut Vec<Out<'t>>, out: &mut Vec<Out<'t>>| {
             let content = std::mem::take(part);
-            if !is_blank(&content) {
+            if is_blank(&content) {
+                lost.extend(content.iter().filter_map(|node| match node {
+                    Out::Kept(node) if holds_nothing(*node) => Some((*node, None)),
+                    _ => None,
+                }));
+            } else {
                 out.push(Out::Part {
                     node,
                     content,

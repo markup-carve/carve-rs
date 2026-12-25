@@ -4,9 +4,10 @@
 use super::Cx;
 use super::dom::Id;
 use super::inline::ty;
-use super::keys::{BRACKET_KEY, Inliner, UNSPELLABLE_KEY, unspellable_key};
+use super::keys::{BRACKET_KEY, Inliner, UNSPELLABLE_KEY};
 use super::value::{Map, Value};
 use crate::chars::fold_label;
+use crate::label_keys::unspellable_key;
 use std::collections::{HashMap, HashSet};
 
 struct Candidate {
