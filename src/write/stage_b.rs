@@ -124,7 +124,6 @@ fn repair_group_stage_b<'t>(
 struct Choices<'t> {
     direct: Vec<(N<'t>, usize)>,
     reported: Vec<(N<'t>, usize)>,
-    kind_openers: Vec<(N<'t>, usize)>,
     /// Bare-round trials no C2-W-125 row asked for, which the fallback leaves to the authored block.
     rowless: HashSet<(usize, usize)>,
 }
@@ -260,6 +259,7 @@ impl<'t> StageB<'_, 't, '_> {
         if self.round.equal {
             return;
         }
+        choices::dump("compared", &bare);
         self.keep_restart(&bare);
         if self.try_leading_blank() {
             return;
@@ -293,6 +293,8 @@ impl<'t> StageB<'_, 't, '_> {
             return;
         }
         let mut verified = self.compare();
+        choices::dump("verified", &verified);
+        if std::env::var("DBG").is_ok() {eprintln!("RS bulk {} {:?}", self.round.equal, self.w.lines);}
         if self.round.equal {
             // A lost wrapper still gets the reported-openers spelling (CC-8382).
             // Preserve the bulk repair if that spelling loses more content.
@@ -422,6 +424,7 @@ impl<'t> StageB<'_, 't, '_> {
             return;
         }
         let fallback = self.compare();
+        if std::env::var("DBG").is_ok() {eprintln!("RS reported {} {:?}", self.round.equal, self.w.lines);}
         if self.round.equal {
             self.prune_verified_carets(&verified.escapes);
             return;
@@ -576,7 +579,7 @@ fn collapsed_reference_texts(group: Arr<'_>) -> HashSet<usize> {
 }
 
 /// The texts of the group with an ancestor for which `holds` is true.
-fn texts_inside<'t>(group: Arr<'t>, holds: impl Fn(N<'t>) -> bool) -> HashSet<usize> {
+pub(super) fn texts_inside<'t>(group: Arr<'t>, holds: impl Fn(N<'t>) -> bool) -> HashSet<usize> {
     let mut texts = HashSet::new();
     let mut pending: Vec<_> = group.iter().map(|node| (node, false)).collect();
     while let Some((node, inside)) = pending.pop() {

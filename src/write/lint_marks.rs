@@ -460,10 +460,22 @@ fn requests<'t>(
         requests.schedule_singles(&requests.rounds());
     }
     requests.keep_openers();
+    requests.drop_authored(w, group);
     requests
 }
 
 impl<'t> pairs::Requests<'t> {
+    /// C2-W-088: a leaf block taken from its source keeps its bytes.
+    fn drop_authored(&mut self, w: &Writer<'_>, group: Arr<'t>) {
+        let leaves = &w.authored_leaves.contents;
+        if leaves.is_empty() {
+            return;
+        }
+        let texts = stage_b::texts_inside(group, |node| leaves.contains_key(&id(node)));
+        self.asked.retain(|(node, _)| !texts.contains(&id(*node)));
+        self.later.retain(|item| !texts.contains(&id(item.place.0)));
+    }
+
     fn schedule_singles(&mut self, rounds: &crate::hash::AddrMap<(usize, TextOffset), Round>) {
         for run in &self.singles {
             run.schedule(rounds, &mut self.later);

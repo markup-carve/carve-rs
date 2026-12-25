@@ -94,7 +94,9 @@ fn scan_text_note_closers<'t>(
         return;
     }
     let mut scan = NoteScan {
-        opaque: every,
+        opaque: kids
+            .iter()
+            .any(|k| kind(k) == NodeKind::Text && may_quote_brackets(text(k))),
         lone: lone_openers(kids).into_iter().collect(),
         ..NoteScan::default()
     };
@@ -164,7 +166,7 @@ struct NoteScan<'t> {
     inside: bool,
     /// A caret link stands behind the notes, so they stay pending.
     kept: bool,
-    /// `every_caret_counts` holds for the siblings.
+    /// A literal attribute block beside the notes can hold brackets that close nothing (C2-I-033).
     opaque: bool,
     /// The brackets that nothing closes, each by its text and offset.
     lone: HashSet<(usize, usize)>,
