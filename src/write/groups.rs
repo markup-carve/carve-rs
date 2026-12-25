@@ -5,7 +5,7 @@ use super::inline::report_line_ends;
 use super::node::{N, children, for_each_slot, has, id};
 use super::repair::SavedGroup;
 use super::source_places::write_group_at_place;
-use super::state::{GroupCertificate, NoteRepair, WaitingRescues, Writer};
+use super::state::{AttributeLines, GroupCertificate, NoteRepair, WaitingRescues, Writer};
 use super::{
     GroupReads, MAX_KEPT_READ_CHARS, Reads, blocks, memo, stage_b, state, take_authored_blocks,
     take_verbatim_references,
@@ -408,7 +408,7 @@ pub(super) fn reset_lines(w: &mut Writer<'_>) {
     w.lead = None;
     w.lead_skip = 0;
     w.bare_dot_head = None;
-    w.prewritten = None;
+    w.attribute_lines = AttributeLines::default();
     w.clear_starts();
     w.raw_refs.clear();
 }

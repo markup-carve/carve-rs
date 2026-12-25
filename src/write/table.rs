@@ -707,8 +707,8 @@ fn ends_with_group_comment(table: V<'_>) -> bool {
 fn pipe_table<'t>(w: &mut Writer<'t>, table: N<'t>, prefix: &str, flags: u32) {
     let parts = table_keys(Some(w), table, pipe_header_rows(table));
     let block = brace_block(table, &parts);
-    if w.prewritten == Some(id(table)) {
-        w.prewritten = None;
+    if w.attribute_lines.prewritten == Some(id(table)) {
+        w.attribute_lines.prewritten = None;
     } else if !block.is_empty() {
         emit(w, prefix, &block);
     }
@@ -969,8 +969,8 @@ fn delimited_table(w: &mut Writer<'_>, table: V<'_>, prefix: &str, format: &str)
     let declared = header_rows(w, table);
     let parts = delimited_keys(Some(w), table, declared);
     let block = brace_block(table, &parts);
-    if w.prewritten == Some(id(table)) {
-        w.prewritten = None;
+    if w.attribute_lines.prewritten == Some(id(table)) {
+        w.attribute_lines.prewritten = None;
     } else {
         emit(w, prefix, &block);
     }

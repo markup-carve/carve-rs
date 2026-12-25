@@ -1,7 +1,7 @@
 //! C2-W-088, C2-I-089: the leading caret of link and span text behind a text `^[` stays bare where the pair forms bare.
 
 use super::super::check::forms_in_pending_note;
-use super::super::node::{N, children, descendants, for_each_slot, id, text};
+use super::super::node::{N, descendants, for_each_slot, id, text};
 use super::super::note_pairs::pairs_behind_note;
 use super::super::{SavedGroup, group_node_ids};
 use super::{GroupReads, Round, StageB, Writer, fits_budget};
@@ -83,7 +83,7 @@ impl<'t> StageB<'_, 't, '_> {
 
     /// The pairs whose label reads as no footnote key.
     fn certain_pairs(&self, pairs: &[(N<'t>, N<'t>)]) -> Vec<(N<'t>, N<'t>)> {
-        let forms = |pair| forms_in_pending_note(self.w, children(pair));
+        let forms = |pair| forms_in_pending_note(self.w, pair);
         pairs
             .iter()
             .copied()

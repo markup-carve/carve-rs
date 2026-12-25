@@ -21,6 +21,7 @@ const LINE_HOLDERS: &[&str] = &[
     "cell_paragraph",
     "line",
     "citation_definition",
+    "snippet_definition",
 ];
 
 /// The fields that an inline node writes behind its content.

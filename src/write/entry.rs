@@ -8,6 +8,7 @@ use super::boundaries::Boundaries;
 use super::joined_losses::{WrittenLines, append_new_losses, joined_value_losses};
 use super::line_block_comments::without_line_comments;
 use super::node::children;
+use super::snippet_lines::SnippetLines;
 use super::state::Writer;
 use super::typed::report_nested_empty_captions;
 use super::unhosted_fields::Unhosted;
@@ -260,6 +261,9 @@ pub(super) fn write_sized<'t>(
     source_len: Option<usize>,
     facts: Option<&JsonFacts>,
 ) -> Written {
+    if let Some(lines) = SnippetLines::of(doc) {
+        return write_snippet_lines(doc, &lines, settings, source_len);
+    }
     let estimate = || facts.map_or_else(|| written_estimate(doc), |f| f.estimate);
     let budget = repair_budget(source_len.unwrap_or_else(estimate));
     let Some(marks) = spans::add(doc, facts.map(|f| f.counts)) else {
@@ -298,6 +302,26 @@ pub(super) fn write_sized<'t>(
         entries = in_document_order(doc, entries);
     }
     result.entries = entries;
+    result
+}
+
+/// [`write_sized`] of the copy whose snippet values stand on one line, with the losses of `doc`.
+fn write_snippet_lines(
+    doc: V<'_>,
+    lines: &SnippetLines,
+    settings: &Settings,
+    source_len: Option<usize>,
+) -> Written {
+    let pool = Pool::new();
+    let copy = lines.doc.doc();
+    let (mut result, trimmed) = write_with_trim_map(copy, &pool, settings, source_len, None);
+    if let Some(edges) = &mut result.boundaries {
+        **edges = match &trimmed {
+            Some(trimmed) => edges.mapped(V::Json(&trimmed.doc), doc, |path| trimmed.remap(path)),
+            None => edges.mapped(copy, doc, str::to_string),
+        };
+    }
+    result.entries = lines.with_losses(doc, result.entries, settings.text_at);
     result
 }
 

@@ -50,6 +50,8 @@ pub fn scan<'a>(
         drafted: false,
         last_notes: Notes::default(),
         unsettled: false,
+        overran: false,
+        short_reads: 0,
         rest: None,
     };
     let start = Mark::default();
@@ -82,6 +84,10 @@ struct Passes<'r, 'e, 'a> {
     last_notes: Notes,
     /// Whether the last read ran out of passes before the notes stayed.
     unsettled: bool,
+    /// Whether a later pass of the last read ran on past the part that the first one found.
+    overran: bool,
+    /// The bytes that passes may still read in vain behind a first pass that stopped short.
+    short_reads: usize,
     /// What the last read of a part that came to the end of the content tells of the parts behind.
     rest: Option<RestRecord>,
 }
@@ -106,6 +112,7 @@ impl<'a> Passes<'_, '_, 'a> {
         mut pass: impl FnMut(&mut Self, Vec<Tok<'d>>, &mut Notes) -> (Read<'d>, PassNotes),
     ) -> Read<'d> {
         self.images.start_read();
+        self.overran = false;
         let mut notes = Notes::new(self.own);
         let (mut read, mut found) = pass(self, toks, &mut notes);
         self.images.end_pass(&mut read.alts);
@@ -113,6 +120,9 @@ impl<'a> Passes<'_, '_, 'a> {
         for _ in 0..MAX_PASSES {
             if !notes.narrow(found) {
                 self.unsettled = false;
+                break;
+            }
+            if self.overran {
                 break;
             }
             self.bufs.comments = std::mem::take(&mut read.out.comments);
@@ -140,6 +150,7 @@ impl<'a> Passes<'_, '_, 'a> {
         Span {
             from: start,
             goal: usize::MAX,
+            may_stop_short: false,
             known: self.known,
             records: false,
             rest: None,
@@ -159,10 +170,32 @@ impl<'a> Passes<'_, '_, 'a> {
 
     /// Settles the content part by part (C2-I-074), so that the bound on the reads of one part
     /// does not depend on what stands in front of it. What is settled by then stays.
+    ///
+    /// Where a part takes too many reads to settle each `%%` exactly, the parts are read once more
+    /// from the start, and may then end behind a first pass that stops in an open note. That settles
+    /// notes which each stay open in the first pass, but it makes more parts, which may take more
+    /// reads. So it counts only as far as its reads are exact.
     fn read_parts(&mut self) {
+        let (own, comments) = (self.own, self.images.comments());
+        self.short_reads = 0;
+        if self.read_each_part().is_none() {
+            return;
+        }
+        let first_own = std::mem::replace(&mut self.own, own);
+        let first = self.images.start_exact(comments);
+        self.short_reads = self.c.text.len();
+        let exact_to = self.read_each_part().unwrap_or(usize::MAX);
+        self.images.end_exact(&first, exact_to);
+        self.own = self.own.max(first_own);
+    }
+
+    /// Reads the content part by part. Returns where the first part starts that exact reads did not
+    /// settle.
+    fn read_each_part(&mut self) -> Option<usize> {
         let length = self.c.text.len();
         let full = DRAFT_BYTES.max(DRAFT_PER_BYTE * length);
         let mut part = Part::new(length);
+        self.rest = None;
         self.images.start_part();
         while part.from.at < length {
             let arena = Arena::new();
@@ -174,6 +207,7 @@ impl<'a> Passes<'_, '_, 'a> {
             }
         }
         self.images.start_part();
+        part.inexact_from
     }
 
     /// Reads the part once, and goes on to the next one when nothing in it is left to settle.
@@ -182,13 +216,22 @@ impl<'a> Passes<'_, '_, 'a> {
         'a: 'd,
     {
         let goal = if part.ahead == 0 { usize::MAX } else { part.from.goal() };
-        let (mut read, same_end) = self.scan_part(c, toks, part, goal);
-        if !same_end {
+        let mut read = self.scan_part(c, toks, part, goal);
+        if self.overran {
             // Most often a note is left open: the part takes the rest of the content.
-            (read, _) = self.scan_part(c, read.out.toks, part, usize::MAX);
+            read = self.scan_part(c, read.out.toks, part, usize::MAX);
         }
         self.bufs.comments = std::mem::take(&mut read.out.comments);
-        if !self.reads_again(&read, part.from.at) {
+        self.images.use_up(part.is_used_up(read.end.at));
+        let reads_again = self.reads_again(&read, part.from.at);
+        if self.images.is_hasty() || !reads_again && self.unsettled {
+            part.inexact_from.get_or_insert(part.from.at);
+            if self.images.is_exact_only() {
+                part.from = Mark::end(self.c.text.len());
+                return read.out.toks;
+            }
+        }
+        if !reads_again {
             let range = part.from.at..read.end.at;
             self.images.end_part(&range, &read.alts, &self.c.text);
             part.end(read.end);
@@ -196,27 +239,29 @@ impl<'a> Passes<'_, '_, 'a> {
         read.out.toks
     }
 
-    /// One read of a part; tells whether each pass ended where the first one did.
+    /// One read of a part. It `overran` where a pass ended behind the part that the first one found.
     fn scan_part<'d>(
         &mut self,
         c: &Content<'_, 'd>,
         toks: Vec<Tok<'d>>,
         part: &mut Part,
         goal: usize,
-    ) -> (Read<'d>, bool)
+    ) -> Read<'d>
     where
         'a: 'd,
     {
         let mut goal = goal;
-        let mut first_end = None;
-        let mut same_end = true;
+        let mut is_first = true;
+        let mut is_short = false;
         let mut spent = 0;
+        let own = self.own;
         let read = self.narrow_notes(toks, |passes, toks, notes| {
             let span = Span {
                 from: &part.from,
                 goal,
+                may_stop_short: is_first && goal != usize::MAX && passes.short_reads > 0,
                 known: 0,
-                records: first_end.is_none() && passes.images.may_record(),
+                records: is_first && passes.images.may_record(),
                 rest: passes.rest.as_ref(),
             };
             let (mut read, found) = scan_pass(c, passes.env, toks, passes.bufs, &span, &passes.images, notes);
@@ -228,13 +273,28 @@ impl<'a> Passes<'_, '_, 'a> {
                 passes.rest = Some(rest.finish());
                 passes.images.start_record();
             }
-            // The later passes read the part that the first one found.
-            goal = *first_end.get_or_insert(read.end.at);
-            same_end &= read.end.at == goal;
+            // The later passes read the part that the first one found, or grow it where that one
+            // stopped short.
+            if is_first {
+                is_short = read.is_short;
+            } else if !is_short {
+                passes.overran |= read.end.at != goal;
+            } else {
+                passes.overran = read.end.at == c.text.len();
+            }
+            is_first = false;
+            goal = read.end.at;
             (read, found)
         });
-        part.spent += spent;
-        (read, same_end)
+        self.overran |= is_short && self.unsettled;
+        if is_short && self.overran {
+            // The part is read as if this had not been: it takes nothing from the other allowances.
+            let own = std::mem::replace(&mut self.own, own);
+            self.short_reads = self.short_reads.saturating_sub(spent + own.spent_since(self.own));
+        } else {
+            part.spent += spent;
+        }
+        read
     }
 
     /// Reads a content that ended on a draft once more, for its nodes.
@@ -259,6 +319,8 @@ struct Part {
     /// The bytes its passes read so far.
     spent: usize,
     ahead: usize,
+    /// Where the first part starts that exact reads did not settle.
+    inexact_from: Option<usize>,
 }
 
 impl Part {
@@ -267,13 +329,22 @@ impl Part {
             from: Mark::default(),
             spent: 0,
             ahead: FREE_AHEAD + READS_AHEAD * length,
+            inexact_from: None,
         }
+    }
+
+    /// What the reads of the part take of the allowance when it ends at `end`.
+    const fn spent_ahead(&self, end: usize) -> usize {
+        self.spent.saturating_sub(READS_OF_PART * (end - self.from.at))
+    }
+
+    const fn is_used_up(&self, end: usize) -> bool {
+        self.spent_ahead(end) >= self.ahead
     }
 
     /// Goes on behind the part, which ended at `end`.
     fn end(&mut self, end: Mark) {
-        let covered = READS_OF_PART * (end.at - self.from.at);
-        self.ahead = self.ahead.saturating_sub(self.spent.saturating_sub(covered));
+        self.ahead = self.ahead.saturating_sub(self.spent_ahead(end.at));
         self.spent = 0;
         self.from = end;
     }
