@@ -196,3 +196,26 @@ fn a_fallback_that_empties_an_item_leaves_the_other_sources() -> Result<(), Erro
     let blocks = [list(&json!([block(":::\nq\n"), block("q\n")]))];
     check_stable(&blocks, "- %%\n- ::: foo\n  q\n  :::\n", losses)
 }
+
+/// A loss in the fallback of a block extension does not show that its source was refused.
+#[test]
+fn an_empty_item_leaves_the_source_of_an_extension_with_a_lost_field() -> Result<(), Error> {
+    let mut entry = term(&json!([text("t")]));
+    entry["attrs"] = json!({"id": "t"});
+    let kept = json!({
+        "type": "block_extension", "name": "x.y", "version": "1", "children": [],
+        "fallback": [definitions(&json!([entry]))], "source": {"form": "div", "name": "foo", "body": "q\n"},
+    });
+    let refused = json!([paragraph(&json!([{
+        "type": "inline_extension", "name": "x.y", "version": "1", "children": [], "fallback": [soft()],
+        "source": {"form": "inline", "name": "kbd", "body": "a]"},
+    }]))]);
+    let blocks = [kept, list(&json!([item(&refused), full()]))];
+    let losses = &[
+        (FIELD, "/0/fallback/0/0/attrs"),
+        (NODE, "/1/0"),
+        (NODE, "/1/0/0/0"),
+        (NODE, "/1/0/0/0/fallback/0"),
+    ];
+    check_stable(&blocks, "::: foo\nq\n:::\n\n- %%\n- a\n", losses)
+}

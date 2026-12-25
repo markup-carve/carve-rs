@@ -304,16 +304,6 @@ impl EmptyBodies {
     }
 }
 
-/// The paths of the extensions whose fallback was written, as `entry` shows. A lost item before an inline extension
-/// shifts the comparison, so a loss at it or in its fallback proves nothing without the mark of the entry.
-fn written_fallbacks<'e>(doc: V<'e>, entry: &'e Entry) -> impl Iterator<Item = &'e str> {
-    let path = entry.path.as_deref().unwrap_or("");
-    let is_block =
-        move |at: &&str| pointer(doc, at).is_some_and(|n| kind(n) == NodeKind::BlockExtension);
-    let above = (path.match_indices("/fallback/")).filter_map(move |(at, _)| path.get(..at));
-    (above.filter(is_block)).chain(entry.holds_fallback.then_some(path))
-}
-
 /// Whether an extension with a source stands at `path`.
 fn has_source(doc: V<'_>, path: &str) -> bool {
     pointer(doc, path).is_some_and(|node| {
@@ -332,11 +322,12 @@ pub(crate) fn with_filled_bodies<S>(
 ) -> (S, Vec<Entry>) {
     let mut bodies = EmptyBodies::of(doc, HashSet::new());
     loop {
-        let (source, entries) = write(bodies.changes().then_some(&bodies));
+        let (source, mut entries) = write(bodies.changes().then_some(&bodies));
         let mut refused = bodies.refused.clone();
-        for entry in &entries {
-            let written = written_fallbacks(doc, entry).filter(|path| has_source(doc, path));
-            refused.extend(written.map(str::to_string));
+        // A lost item shifts the comparison, so the loss of an extension behind it is no proof without the mark.
+        for entry in entries.iter_mut().filter(|entry| entry.holds_fallback) {
+            entry.holds_fallback = false;
+            refused.extend(entry.path.clone().filter(|path| has_source(doc, path)));
         }
         if refused.len() > bodies.refused.len() {
             let next = EmptyBodies::of(doc, refused);
