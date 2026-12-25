@@ -46,6 +46,11 @@ mod shared_fixtures;
 
 mod paste_adapters_6273;
 
+mod docs_style_8233;
+mod html_implied_range_7119;
+mod import_alignment_classes_7609;
+mod import_cell_align_style_8195;
+mod import_html_raw_line_8156;
 mod paste_spec_6273;
 #[path = "../support/written_source.rs"]
 mod written_source;

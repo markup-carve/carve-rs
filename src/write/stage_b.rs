@@ -620,8 +620,13 @@ fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
                 .iter()
                 .any(|child| within.get(&id(child)) == Some(&true));
         });
-        // C2-A-175 wrappers lose their own structure independently of their children.
-        if lost.contains(&id(node)) && below && !super::check::has_no_spelling(w, node) {
+        // C2-A-175 wrappers and a snippet without a value (C2-B-236) lose their own structure independently of their
+        // children.
+        if lost.contains(&id(node))
+            && below
+            && !super::check::has_no_spelling(w, node)
+            && !super::snippet_lines::is_unwritten(node)
+        {
             drop.insert(id(node));
         }
         within.insert(id(node), below || lost.contains(&id(node)));

@@ -6,6 +6,7 @@ mod image_line_scan_8560;
 mod image_over_lines_8595;
 mod image_parts_8652;
 // Integration tests grouped by area to share one Cargo test executable.
+mod arrow_runs_8096;
 mod capped_image_note_5917;
 mod capped_image_siblings_5981;
 mod capped_image_siblings_8170;
@@ -17,11 +18,14 @@ mod comment_before_joining_mark_8453;
 mod comment_behind_image_6171;
 #[path = "../support/common.rs"]
 mod common;
+mod comparison_runs_8098;
+mod destination_range_6002;
 mod empty_reference_7510;
 mod empty_reference_form_7341;
 mod image_alt_lines_7516;
 mod image_alt_states_6804;
 mod image_src_unknown_6975;
+mod inline_clauses;
 mod inline_diff;
 mod inline_footnote_ref_label_4868;
 mod inline_percent_in_image_4623;
@@ -39,8 +43,10 @@ mod reference_attribute_brackets_5366;
 mod reference_form_readback_7358;
 mod reference_key_7492;
 mod reference_lang_fmt;
+mod reference_ranges_8272;
 mod reference_rounds_6772;
 mod settled_note_text_5704;
+mod social_ranges_5997;
 #[path = "../support/inline.rs"]
 mod support;
 mod swallowed_closed_note_5716;

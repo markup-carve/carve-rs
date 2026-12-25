@@ -133,7 +133,7 @@ pub(super) fn nested_empty_losses(caption: V<'_>, path: &str) -> Vec<(String, St
 }
 
 /// Whether the writer writes nothing for `node` but a blank.
-fn is_blank(node: V<'_>) -> bool {
+pub(super) fn is_blank(node: V<'_>) -> bool {
     match kind(node) {
         NodeKind::Text => attrs(node).is_none() && is_blank_text(text(node)),
         NodeKind::SoftBreak => attrs(node).is_none(),

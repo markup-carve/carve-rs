@@ -778,6 +778,7 @@ fn is_line_holder(node: &Node) -> bool {
             | Node::CellParagraph(_)
             | Node::Line(_)
             | Node::CitationDefinition(_)
+            | Node::SnippetDefinition(_)
     )
 }
 

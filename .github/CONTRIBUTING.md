@@ -24,6 +24,13 @@ cargo test -- --skip c2_fixed_oracle_corpus_and_clause_differences
 cargo test --test conformance -- conformance::
 ```
 
+Each file directly in `tests/` links a program of its own with a copy of the
+library, so the tests live in groups: one directory and one program per area,
+such as `tests/writer/`. Put a new test file into the group that fits and add its
+`mod` line to the `main.rs` there. `cargo test --test writer writer_alt_8321` runs
+one file. `tools/check_test_programs.py` lists the groups and the few files that
+need a program of their own.
+
 The README examples run as doctests, so `cargo test --doc` covers them.
 
 ## The other gates
@@ -36,6 +43,7 @@ CI (`.github/workflows/engine.yml`) runs each of these:
 | `cargo clippy --all-targets --all-features -- -D warnings -W clippy::pedantic -W clippy::cognitive_complexity` | lints |
 | `cargo clippy --lib --no-default-features` and `cargo test --no-default-features --test the_library_opens_no_file_without_the_fs_feature` | without `fs` the library holds no code that opens a file |
 | `python3 tools/check_complexity.py` | at most 15 cyclomatic complexity per hand-written function (needs `lizard`) |
+| `python3 tools/check_test_programs.py` | every test file is in a group of `tests/` |
 | `sh tools/consumer-smoke.sh` | the packaged crate in a downstream consumer |
 | `cargo build --release --target wasm32-wasip1 --bin carve` and `node tools/wasi-smoke.mjs` | the WASI command that carve-go and hugo-carve run |
 
