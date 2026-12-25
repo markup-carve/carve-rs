@@ -90,7 +90,11 @@ fn walk_owned(n: &mut owned::Node, by: i64, first: &mut Found) {
     if let owned::Node::Heading(h) = n {
         h.level = h.level.saturating_add(by);
         if first.is_none() && h.level > 6 {
-            *first = Some((h.pos.as_ref().map(owned::Pos::range), None));
+            let file = h.pos.as_ref().and_then(|pos| pos.file.as_ref());
+            *first = Some((
+                h.pos.as_ref().map(owned::Pos::range),
+                file.map(ToString::to_string),
+            ));
         }
         return;
     }

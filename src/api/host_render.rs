@@ -483,6 +483,7 @@ impl Carve {
         source: Option<&str>,
     ) -> Result<RenderResult, Error> {
         let mut tree = tree;
+        let sources = std::mem::take(&mut tree.sources);
         let mut shifted = None;
         if opts.heading_shift != 0 {
             // C2-H-208: the shift comes before the first document transform.
@@ -554,7 +555,7 @@ impl Carve {
             entries.append(&mut transform_entries);
             transform_entries = entries;
         }
-        let files = crate::resolve::fragment::resolve_for_render(&mut doc, opts, &arena);
+        let files = crate::resolve::fragment::resolve_for_render(&mut doc, opts, &arena, &sources);
         self.render_arena(
             &doc,
             files.as_ref(),
