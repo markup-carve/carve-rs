@@ -109,7 +109,7 @@ fn the_loss_of_an_empty_term_covers_what_it_held() -> Result<(), Error> {
 fn an_empty_item_keeps_its_marker_and_the_blocks_around_it() -> Result<(), Error> {
     let mut ordered = list(&json!([item(&json!([])), full()]));
     ordered["marker"] = json!({"kind": "ordered", "style": "1", "delimiter": ".", "start": 2});
-    check_stable(&[ordered], "2. %%\n3. a\n", &[(NODE, "/0/0")])?;
+    check_stable(&[ordered], "{start=2}\n. %%\n. a\n", &[(NODE, "/0/0")])?;
     let mut task = item(&json!([]));
     task["task"] = json!({"mark": "x"});
     let task = list(&json!([task, full()]));

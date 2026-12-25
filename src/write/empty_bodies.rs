@@ -304,12 +304,14 @@ impl EmptyBodies {
     }
 }
 
-/// The paths of the nodes whose fallback was written, as `entry` shows. A lost item before an extension shifts the
-/// comparison, so a loss of the extension alone proves nothing.
-fn written_fallbacks(entry: &Entry) -> impl Iterator<Item = &str> {
+/// The paths of the extensions whose fallback was written, as `entry` shows. A lost item before an inline extension
+/// shifts the comparison, so a loss at it or in its fallback proves nothing without the mark of the entry.
+fn written_fallbacks<'e>(doc: V<'e>, entry: &'e Entry) -> impl Iterator<Item = &'e str> {
     let path = entry.path.as_deref().unwrap_or("");
-    let above = (path.match_indices("/fallback/")).filter_map(|(at, _)| path.get(..at));
-    above.chain(entry.holds_fallback.then_some(path))
+    let is_block =
+        move |at: &&str| pointer(doc, at).is_some_and(|n| kind(n) == NodeKind::BlockExtension);
+    let above = (path.match_indices("/fallback/")).filter_map(move |(at, _)| path.get(..at));
+    (above.filter(is_block)).chain(entry.holds_fallback.then_some(path))
 }
 
 /// Whether an extension with a source stands at `path`.
@@ -333,7 +335,7 @@ pub(crate) fn with_filled_bodies<S>(
         let (source, entries) = write(bodies.changes().then_some(&bodies));
         let mut refused = bodies.refused.clone();
         for entry in &entries {
-            let written = written_fallbacks(entry).filter(|path| has_source(doc, path));
+            let written = written_fallbacks(doc, entry).filter(|path| has_source(doc, path));
             refused.extend(written.map(str::to_string));
         }
         if refused.len() > bodies.refused.len() {

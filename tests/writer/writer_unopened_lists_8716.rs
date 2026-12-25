@@ -1,6 +1,6 @@
 //! C2-B-067, C2-W-088, C2-W-117 (carve#8716): the texts in and behind a description list that no term opens, or behind a
 //! blank line of their own paragraph, take the escapes that keep them text.
-use crate::tree_losses::{NODE, block, check, comment, soft, text};
+use crate::tree_losses::{FIELD, NODE, block, check, comment, soft, text};
 use carve::api::Error;
 use serde_json::{Value, json};
 
@@ -46,7 +46,8 @@ fn a_list_without_a_first_term_keeps_its_texts() -> Result<(), Error> {
     ] {
         let one = format!(": {escaped}\n");
         check(&[list(&[described(value)])], &one, &[LIST])?;
-        let opened = format!(":: %%\n{one}");
+        // The term opens the list, so a hash behind the marker would open a heading.
+        let opened = format!(":: %%\n: {}\n", escaped.replace('#', "\\#"));
         check(&[list(&[term(""), described(value)])], &opened, &[TERM])?;
         let entries = [described(value), term(value), described(value)];
         let lines = format!(": {escaped}\n:: {escaped}\n: {escaped}\n");
@@ -87,8 +88,8 @@ fn a_line_behind_blank_lines_or_breaks_stays_text() -> Result<(), Error> {
 #[test]
 fn a_comment_between_the_entries_keeps_its_value() -> Result<(), Error> {
     let entries = [comment("line", "c"), term(""), described("*b*")];
-    let lost = [(NODE, "/0/1")];
-    check(&[list(&entries)], "%% c\n:: %%\n: \\*b*\n", &lost)?;
+    let lost = [LIST, (FIELD, "/0/0/value"), (NODE, "/0/1")];
+    check(&[list(&entries)], "%% c\n:: %%\n: *b*\n", &lost)?;
     check(&[list(&entries[..2])], "%% c\n:: %%\n", &lost)
 }
 

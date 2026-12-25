@@ -125,10 +125,10 @@ fn holds_line_comment(node: V<'_>) -> bool {
 
 /// The lists of the nodes that are written where `node` stands, each with the step to it.
 /// `drops_source` tells whether an extension leaves its source.
-pub(super) fn written_lists<'t>(
-    node: V<'t>,
+pub(super) fn written_lists(
+    node: V<'_>,
     drops_source: impl Fn() -> bool,
-) -> Vec<(Arr<'t>, String)> {
+) -> Vec<(Arr<'_>, String)> {
     let own = match kind(node) {
         // C2-W-012: a caption and a cell hold the text of a block, not the block.
         NodeKind::Table | NodeKind::CitationGroup | NodeKind::Include => return Vec::new(),
