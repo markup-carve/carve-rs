@@ -10,13 +10,14 @@ use super::backtick_kind::escape_backtick_kind;
 use super::hard_break_div::uses_hard_break_opener;
 use super::inline::{
     BARE_BREAKS, IN_FIGURE_GROUP, braced_comment, empty_wrapper, is_blank_content, label_text,
-    line_comment_text, space_before_closer, write_content, write_inlines, write_title,
+    line_comment_text, line_nodes, space_before_closer, write_content, write_inlines, write_title,
     writes_nothing,
 };
 use super::node::{
     N, caption, children, classes, has, id, int, list, marker, marker_start, s, task, task_mark,
     text,
 };
+use super::read_form::lose_unread_entries;
 use super::state::{Below, Writer, emit, emit_lines, lose, note_place};
 use super::table::{table_attribute, write_table};
 use crate::ast::NodeKind;
@@ -685,15 +686,6 @@ fn write_list<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
     }
 }
 
-/// C2-B-067: whether `node` is a definition list whose terms all write nothing, so no line opens the list.
-pub(super) fn is_unopened_list(node: V<'_>) -> bool {
-    kind(node) == NodeKind::DefinitionList
-        && children(node)
-            .iter()
-            .filter(|entry| kind(*entry) == NodeKind::DefinitionTerm)
-            .all(|term| is_blank_content(children(term)))
-}
-
 /// The term that `node`, a definition list, is written with first, where no description stands above it.
 fn opening_term(node: V<'_>) -> Option<V<'_>> {
     children(node)
@@ -716,6 +708,7 @@ fn definition_list<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32
     // body column such as a task box.
     let inner = format!("{prefix}{}", " ".repeat(lead_indent(w, prefix)));
     write_siblings(w, children(node), &inner, flags, Layout::Entries);
+    lose_unread_entries(w, node);
 }
 
 /// A block between an opener and a closer of one colon run. C2-W-032: an empty body is one blank line.
@@ -962,6 +955,11 @@ fn is_left_out(node: V<'_>) -> bool {
 
 fn line_content<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32) -> String {
     escape_backtick_kind(w, nodes);
+    let (nodes, cut) = nodes.split_at(line_nodes(nodes).len());
+    if !cut.is_empty() {
+        // Only for the losses it records: nothing of these nodes stands in the source.
+        let _ = write_inlines(w, cut, flags);
+    }
     let end = nodes.iter().rposition(|node| !is_left_out(*node));
     match end.and_then(|at| nodes.split_at_checked(at)) {
         Some((head, [last, rest @ ..])) if kind(last) == NodeKind::HardBreak => {

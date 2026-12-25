@@ -700,7 +700,9 @@ mod place;
 use backslash::TrailingBackslash;
 pub(super) use collapsed::{CollapsedCandidates, CollapsedForms};
 use collapsed::{collapsed_alt, collapsed_content, is_label_space};
-pub(super) use content_end::{is_blank_content, write_content, write_title};
+pub(super) use content_end::{
+    is_blank_content, line_nodes, without_end_breaks, write_content, write_title,
+};
 use line_comment::{
     cell_comment, ends_with_fold, is_behind_comment, open_line_comment, placed_break,
 };
@@ -1864,7 +1866,7 @@ fn write_inlines_into<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32, out: 
         place::enter(w, node, place);
         let start = out.len();
         inline_part_into(w, nodes, (at, end), flags, (line_start, last, seen), out);
-        after_line_end(out, start, flags, last);
+        after_line_end(out, start, flags, last, follows_soft_break(nodes, at));
         let part = out.get(start..).unwrap_or("");
         let len = part.len();
         place = place.behind(w, node, part);
@@ -1899,9 +1901,22 @@ fn fragment_start(out: &mut String, base: usize) {
     }
 }
 
+/// C2-W-067: whether the soft break at `at` stands behind another one. In a cell each is written as its own space.
+fn follows_soft_break(nodes: &[N<'_>], at: usize) -> bool {
+    let is_soft = |at: usize| super::node::is(nodes.get(at).copied(), NodeKind::SoftBreak);
+    is_soft(at) && at > 0 && is_soft(at - 1)
+}
+
 /// The same for a wrap inside a text node: in a cell its line break follows the line ending of a hard break.
-fn after_line_end(out: &mut String, start: usize, flags: u32, last: Option<char>) {
+fn after_line_end(
+    out: &mut String,
+    start: usize,
+    flags: u32,
+    last: Option<char>,
+    is_own_line: bool,
+) {
     if flags & IN_CELL != 0
+        && !is_own_line
         && last == Some('\n')
         && out.get(start..).is_some_and(|p| p.starts_with('\n'))
     {

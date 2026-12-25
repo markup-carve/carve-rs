@@ -1,10 +1,13 @@
 //! C2-W-117, C2-W-124: a line of a line block that holds a line ending. It reads back as several lines, so it is compared
 //! with all of them, and the lines behind it with their own.
 
-use super::super::node::{N, children, is_break, line_inlines, span};
+use super::super::hidden_losses::{keeps_backslash_behind, writes_anything};
+use super::super::inline::line_nodes;
+use super::super::node::{N, children, id, is_break, line_inlines, span};
 use super::super::state::Writer;
 use super::{Check, compare_block, refs, with_lost_content, written_newlines};
 use crate::ast::NodeKind;
+use crate::hash::AddrSet;
 use crate::view::{Arr, V};
 use crate::write::node::kind;
 use serde_json::json;
@@ -47,7 +50,7 @@ struct WrittenLine<'t> {
 }
 
 fn written_line<'t>(w: &mut Writer<'t>, c: &Check<'t>, e: N<'t>) -> WrittenLine<'t> {
-    let mut nodes = with_lost_content(w, &refs(line_inlines(children(e))));
+    let mut nodes = with_lost_content(w, line_nodes(&refs(line_inlines(children(e)))));
     // A hard break at the end of a line is the backslash that ends it.
     if nodes.last().is_some_and(|n| kind(n) == NodeKind::HardBreak) {
         nodes.pop();
@@ -57,8 +60,29 @@ fn written_line<'t>(w: &mut Writer<'t>, c: &Check<'t>, e: N<'t>) -> WrittenLine<
             .iter()
             .map(|&n| written_newlines(w, c.flags, n))
             .sum::<usize>(),
-        breaks: nodes.into_iter().filter(|n| is_break(Some(*n))).collect(),
+        breaks: lost_breaks(e, &nodes),
     }
+}
+
+/// The breaks of `nodes` with a loss of their own. A hard break that keeps its backslash inside lost small caps is part
+/// of that loss.
+fn lost_breaks<'t>(e: N<'t>, nodes: &[N<'t>]) -> Vec<N<'t>> {
+    let own: AddrSet<usize> = children(e).iter().map(id).collect();
+    let mut before = None;
+    let mut breaks = Vec::new();
+    for &node in nodes {
+        if is_break(Some(node))
+            && (kind(node) == NodeKind::SoftBreak
+                || !keeps_backslash_behind(before)
+                || own.contains(&id(node)))
+        {
+            breaks.push(node);
+        }
+        if writes_anything(node) {
+            before = Some(node);
+        }
+    }
+    breaks
 }
 
 /// Compares `e` with the parsed lines `read` as one line with a break between them: a hard break that ends one, or a

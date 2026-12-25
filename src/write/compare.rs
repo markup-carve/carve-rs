@@ -361,9 +361,9 @@ pub(super) fn escape_kinds<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, group: Arr
         bracket_reported |= key == "[";
         let star = key.starts_with(ch::STRONG) && key.len() == 1 && !blocks.has_reference(block);
         for (n, offset) in blocks.openers(block, &key) {
-            w.reported_openers.insert((id(n), offset));
+            w.reported.openers.insert((id(n), offset));
             if star {
-                w.reported_stars.insert((id(n), offset));
+                w.reported.stars.insert((id(n), offset));
             }
             if escape_at(w, c, n, offset) && behind_row {
                 c.line_kinds.insert((id(n), offset));

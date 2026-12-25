@@ -47,7 +47,8 @@ mod children;
 mod lines;
 mod spellings;
 use super::super::inline::AT_PAIRED_END;
-use children::{content_spelling_flags, written_children};
+use children::content_spelling_flags;
+pub(super) use children::written_children;
 use lines::{content_lines, to_content};
 #[cfg(test)]
 pub(super) use spellings::map_written;
@@ -127,14 +128,19 @@ fn value_offset(map: &WrittenMap<'_>, content: &str, k: usize, at: usize) -> Opt
 }
 
 /// Reports the openers `unheld` of an earlier comparison of the same round in `c`.
-pub(super) fn report_unheld<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>, a: V<'_>) {
+pub(super) fn report_unheld<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    e: N<'t>,
+    kids: &[N<'t>],
+    a: V<'_>,
+) {
     let (Some(source), Some((start, _))) = (c.source.clone(), span(a)) else {
         return;
     };
-    let kids = written_children(e);
     // The write of the content records the spellings the map takes, so no node is written twice.
-    let saved = record_spellings(w, &kids, 0);
-    let content = super::super::inline::write_content(w, &kids, c.flags);
+    let saved = record_spellings(w, kids, 0);
+    let content = super::super::inline::write_content(w, kids, c.flags);
     let lines = content_lines(&source, start, &content).or_else(|| {
         // An attribute line can hide an unheld code span. In that case the
         // first parsed inline locates the content line behind the attribute.
@@ -149,7 +155,7 @@ pub(super) fn report_unheld<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>,
         map_level(
             w,
             e,
-            &kids,
+            kids,
             &content,
             (0, content.len()),
             (c.flags, 0),
@@ -665,7 +671,7 @@ pub(super) fn holds_lost_break(w: &Writer<'_>, e: V<'_>) -> bool {
 
 /// A paragraph made solely of a CR joins the line ending (C2-W-016).
 /// Its successor still owns the next actual block.
-fn disappears_at_lf(node: V<'_>) -> bool {
+pub(super) fn disappears_at_lf(node: V<'_>) -> bool {
     if kind(node) != NodeKind::Paragraph {
         return false;
     }
@@ -676,6 +682,17 @@ fn disappears_at_lf(node: V<'_>) -> bool {
             .is_some_and(|n| kind(n) == NodeKind::Text && text(n) == "\r")
 }
 
+/// Compares `es` where they do not read back in their own blocks. False where they do.
+fn compare_unlike<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    es: Arr<'t>,
+    as_: Arr<'_>,
+    owner: N<'t>,
+) -> bool {
+    super::broken_lines::compare(w, c, es, as_, owner) || super::read_blocks::compare(w, c, es, as_)
+}
+
 /// Compares the blocks `es` of `owner`, as they were written, with their parse `as_`.
 pub fn compare_blocks<'t>(
     w: &mut Writer<'t>,
@@ -684,7 +701,7 @@ pub fn compare_blocks<'t>(
     as_: Arr<'_>,
     owner: N<'t>,
 ) {
-    if super::broken_lines::compare(w, c, es, as_, owner) {
+    if compare_unlike(w, c, es, as_, owner) {
         return;
     }
     let before = c.changes();

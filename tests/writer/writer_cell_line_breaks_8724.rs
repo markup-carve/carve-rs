@@ -302,7 +302,7 @@ fn a_break_behind_a_line_comment_is_reported() -> Result<(), Error> {
             vec![
                 (FIELD, "0/value"),
                 (NODE, "1"),
-                (NODE, "2"),
+                (FIELD, "2/value"),
                 (NODE, "3"),
                 (FIELD, "4/value"),
             ],

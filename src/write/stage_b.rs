@@ -88,8 +88,8 @@ fn repair_group_stage_b<'t>(
     w.settlement.authored_counter = false;
     w.group_certificate = GroupCertificate::None;
     w.bracket_kind_reported = false;
-    w.reported_openers.clear();
-    w.reported_stars.clear();
+    w.reported.openers.clear();
+    w.reported.stars.clear();
     w.kept_trials.clear();
     w.beside_note.table_notes.clear();
     w.kind_failed = false;
@@ -336,7 +336,7 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
     /// repair belongs to the reported-openers-only fallback.
     fn exposes_closers(&self, freed: &[(N<'_>, usize)]) -> bool {
         let mut first = HashMap::new();
-        for &(node, at) in &self.w.reported_openers {
+        for &(node, at) in &self.w.reported.openers {
             let start = first.entry(node).or_insert(at);
             *start = (*start).min(at);
         }
@@ -601,6 +601,7 @@ fn narrow_losses(w: &mut Writer<'_>, group: Arr<'_>, before: usize) {
             && below
             && !super::check::has_no_spelling(w, node)
             && !super::snippet_lines::is_unwritten(node)
+            && !w.read_forms.unread.contains(&id(node))
         {
             drop.insert(id(node));
         }

@@ -1,0 +1,488 @@
+//! C2-B-067, C2-W-117: what a definition list reads back as where its source loses entries: a marker with nothing behind
+//! it opens no entry, and what no term opens is read as the lines of paragraphs. The texts in and behind lost entries are
+//! still compared, so they keep their escapes.
+
+use super::Pool;
+use super::attrs::plain_block;
+use super::inline::{invisible_text, is_blank_content, without_end_breaks};
+use super::node::{N, children, id, is_break};
+use super::state::{Writer, lose};
+use crate::ast::NodeKind;
+use crate::hash::{AddrMap, AddrSet};
+use crate::write::node::kind;
+use serde_json::json;
+use std::rc::Rc;
+
+/// A block of the parse, by the nodes of the tree it holds.
+#[derive(Clone)]
+pub(super) enum ReadBlock<'t> {
+    Whole(N<'t>),
+    /// A paragraph or a term of these inlines. The node owns the first of them.
+    Leaf(N<'t>, Vec<N<'t>>),
+    /// A description or a quote of these blocks.
+    Container(N<'t>, Vec<Self>),
+    /// The entries of the list that stay in one list.
+    List(Vec<Self>),
+}
+
+#[derive(Default)]
+pub(super) struct ReadForm<'t> {
+    /// None where the blocks depend on more than the paragraphs of the list, or where the list reads back.
+    pub(super) blocks: Option<Vec<ReadBlock<'t>>>,
+    lost: Vec<N<'t>>,
+    /// The markers and line ends that the parse reads as text.
+    pub(super) stand_ins: AddrSet<usize>,
+}
+
+/// What the lists of a tree read back as.
+#[derive(Clone, Default)]
+pub(super) struct ReadForms<'t> {
+    by_list: AddrMap<usize, Rc<ReadForm<'t>>>,
+    /// The lists and entries that do not read back, whatever is lost in them.
+    pub(super) unread: AddrSet<usize>,
+}
+
+/// Reports `list` where no term opens it, and each entry that is read as a line of a paragraph.
+pub(super) fn lose_unread_entries<'t>(w: &mut Writer<'t>, list: N<'t>) {
+    // Each list of a parse reads back.
+    if w.origin == super::Origin::Format || keeps_entries(list) {
+        return;
+    }
+    let form = form(w, list);
+    if !is_opened(list) {
+        w.read_forms.unread.insert(id(list));
+        if form.blocks.is_some() || !first_entry(list).is_some_and(is_term) {
+            lose(w, list, None);
+        }
+    }
+    for &node in &form.lost {
+        w.read_forms.unread.insert(id(node));
+        if !w.is_lost(node) {
+            lose(w, node, None);
+        }
+    }
+}
+
+/// The form of `list`, kept for all rounds: a repair settles only where it meets the same nodes again.
+pub(super) fn form<'t>(w: &mut Writer<'t>, list: N<'t>) -> Rc<ReadForm<'t>> {
+    if let Some(known) = w.read_forms.by_list.get(&id(list)) {
+        return Rc::clone(known);
+    }
+    let form = Rc::new(if keeps_entries(list) {
+        ReadForm::default()
+    } else {
+        EntryReader::read(w.pool, list)
+    });
+    w.read_forms.by_list.insert(id(list), Rc::clone(&form));
+    form
+}
+
+fn is_term(entry: N<'_>) -> bool {
+    kind(entry) == NodeKind::DefinitionTerm
+}
+
+fn is_comment(entry: N<'_>) -> bool {
+    kind(entry) == NodeKind::Comment
+}
+
+/// Whether the writer leaves `entry` out as a term without content.
+fn is_empty_term(entry: N<'_>) -> bool {
+    is_term(entry) && is_blank_content(children(entry))
+}
+
+/// The entries of `list` that write anything.
+fn written_entries(list: N<'_>) -> impl Iterator<Item = N<'_>> {
+    children(list).iter().filter(|entry| !is_empty_term(*entry))
+}
+
+/// The first entry that is written, past comments.
+fn first_entry(list: N<'_>) -> Option<N<'_>> {
+    written_entries(list).find(|entry| !is_comment(*entry))
+}
+
+fn is_opened(list: N<'_>) -> bool {
+    first_entry(list).is_some_and(|first| is_term(first) && !is_unformed(first))
+}
+
+/// Whether every entry of `list` opens in it and stays whole.
+fn keeps_entries(list: N<'_>) -> bool {
+    let mut entries = written_entries(list)
+        .filter(|entry| !is_comment(*entry))
+        .peekable();
+    entries.peek().is_some_and(|first| is_term(*first))
+        && entries.all(|entry| !(is_unformed(entry) || is_term(entry) && holds_blank_line(entry)))
+}
+
+fn holds_blank_line(leaf: N<'_>) -> bool {
+    let nodes = children(leaf);
+    (1..nodes.len()).any(|at| {
+        nodes
+            .get(at)
+            .is_some_and(|n| kind(n) == NodeKind::SoftBreak)
+            && is_break(nodes.get(at - 1))
+    })
+}
+
+/// Whether the first of `nodes` that writes anything is a soft break, so nothing stands before the line ending.
+fn starts_blank<'t>(nodes: impl IntoIterator<Item = N<'t>>) -> bool {
+    nodes
+        .into_iter()
+        .find(|node| !invisible_text(*node))
+        .is_some_and(|first| kind(first) == NodeKind::SoftBreak)
+}
+
+/// The blocks that the writer writes of `entry`: a paragraph without children and an empty heading are left out.
+fn written_blocks(entry: N<'_>) -> impl Iterator<Item = N<'_>> {
+    let blocks = (!is_term(entry)).then(|| children(entry));
+    (blocks.into_iter().flatten()).filter(|block| match kind(*block) {
+        NodeKind::Heading => !is_blank_content(children(*block)),
+        NodeKind::Paragraph => !children(*block).is_empty(),
+        _ => true,
+    })
+}
+
+/// Whether nothing stands on the line of the marker of `entry`, which opens an entry only with content.
+fn is_unformed(entry: N<'_>) -> bool {
+    if is_term(entry) {
+        return starts_blank(children(entry));
+    }
+    written_blocks(entry).next().is_none_or(|first| {
+        kind(first) == NodeKind::Paragraph
+            && (starts_blank(children(first)) || is_blank_content(children(first)))
+            && plain_block(first).is_empty()
+    })
+}
+
+fn inlines(leaf: N<'_>) -> Vec<N<'_>> {
+    children(leaf).iter().collect()
+}
+
+/// The parts of `nodes` between its blank lines: a soft break behind a break is lost, and its line ending ends the block.
+fn blank_line_parts<'t>(nodes: &[N<'t>]) -> Vec<Vec<N<'t>>> {
+    let mut parts = Vec::new();
+    let mut part = Vec::new();
+    let mut before = None;
+    for &node in without_end_breaks(nodes) {
+        if kind(node) != NodeKind::SoftBreak || !is_break(before) {
+            part.push(node);
+        } else if !part.is_empty() {
+            parts.push(std::mem::take(&mut part));
+        }
+        before = Some(node);
+    }
+    parts.push(part);
+    for part in &mut parts {
+        part.truncate(without_end_breaks(part).len());
+    }
+    parts
+}
+
+/// The blocks that later lines are read into, so what follows them in the list is not known here.
+fn is_container(block: &ReadBlock<'_>) -> bool {
+    match block {
+        ReadBlock::Whole(node) => matches!(
+            kind(*node),
+            NodeKind::List | NodeKind::BlockQuote | NodeKind::DefinitionList
+        ),
+        ReadBlock::List(..) | ReadBlock::Container(..) => true,
+        ReadBlock::Leaf(..) => false,
+    }
+}
+
+/// Reads the entries of a list as entries while a term has opened it, and as the lines of paragraphs otherwise.
+struct EntryReader<'t> {
+    pool: &'t Pool,
+    blocks: Vec<ReadBlock<'t>>,
+    /// The entries of the list that is open.
+    entries: Option<Vec<ReadBlock<'t>>>,
+    opened: bool,
+    /// The lines of the paragraph that the next line goes on, and the node that owns them.
+    lines: Option<(N<'t>, Vec<N<'t>>)>,
+    /// Whether these lines are a paragraph of the tree.
+    is_whole: bool,
+    lost: Vec<N<'t>>,
+    stand_ins: AddrSet<usize>,
+}
+
+impl<'t> EntryReader<'t> {
+    fn read(pool: &'t Pool, list: N<'t>) -> ReadForm<'t> {
+        let mut reader = Self {
+            pool,
+            blocks: Vec::new(),
+            entries: None,
+            opened: false,
+            lines: None,
+            is_whole: false,
+            lost: Vec::new(),
+            stand_ins: AddrSet::default(),
+        };
+        if !written_entries(list).all(|entry| reader.entry(entry)) {
+            // The comparison takes the list as it stands then, which repairs its texts only where none of it is lost.
+            return ReadForm::default();
+        }
+        reader.end_list();
+        reader.end_lines();
+        ReadForm {
+            blocks: Some(reader.blocks),
+            lost: reader.lost,
+            stand_ins: reader.stand_ins,
+        }
+    }
+
+    /// A text of `value`, or a soft break.
+    fn stand_in(&mut self, value: Option<String>) -> N<'t> {
+        let node = value.map_or_else(
+            || json!({"type": "soft_break"}),
+            |value| json!({"type": "text", "value": value}),
+        );
+        let node = N::Json(self.pool.alloc(node));
+        self.stand_ins.insert(id(node));
+        node
+    }
+
+    /// Reads one entry. False where what it is read as is not known.
+    fn entry(&mut self, entry: N<'t>) -> bool {
+        if self.entries.is_some() {
+            return self.entry_of_list(entry);
+        }
+        if self.lines.is_none() && self.blocks.last().is_some_and(is_container) {
+            return false;
+        }
+        if is_comment(entry) {
+            self.block(entry);
+            return true;
+        }
+        if is_term(entry) && self.lines.is_none() && !is_unformed(entry) {
+            self.opened = true;
+            self.entries = Some(Vec::new());
+            return self.entry_of_list(entry);
+        }
+        self.entry_line(entry)
+    }
+
+    fn entry_of_list(&mut self, entry: N<'t>) -> bool {
+        if is_comment(entry) || !is_unformed(entry) {
+            self.formed_entry(entry);
+            return true;
+        }
+        match self.entries.as_ref().and_then(|entries| entries.last()) {
+            Some(ReadBlock::Container(..)) => self.lazy_line(entry),
+            Some(ReadBlock::Whole(above)) if kind(*above) == NodeKind::DefinitionDescription => {
+                self.lazy_line(entry)
+            }
+            Some(ReadBlock::Whole(above)) if is_term(*above) => {
+                self.end_list();
+                self.entry_line(entry)
+            }
+            _ => false,
+        }
+    }
+
+    fn formed_entry(&mut self, entry: N<'t>) {
+        let mut parts = if is_term(entry) {
+            blank_line_parts(&inlines(entry))
+        } else {
+            Vec::new()
+        }
+        .into_iter();
+        let first = parts.next().unwrap_or_default();
+        let is_split = parts.as_slice().iter().any(|part| !part.is_empty());
+        let read = if is_split {
+            ReadBlock::Leaf(entry, first)
+        } else {
+            ReadBlock::Whole(entry)
+        };
+        self.entries.get_or_insert_default().push(read);
+        if is_split {
+            self.end_list();
+            for part in parts {
+                self.paragraph(entry, part);
+            }
+        }
+    }
+
+    /// C2-B-024: a bare marker goes on the paragraph that ends the description above it, and the list stays open.
+    fn lazy_line(&mut self, entry: N<'t>) -> bool {
+        self.lost.push(entry);
+        self.lose_end_breaks(entry);
+        let above = self.entries.as_mut().and_then(Vec::pop);
+        let Some((above, mut blocks)) = above.and_then(container) else {
+            return false;
+        };
+        if !self.lazily(&mut blocks, entry) {
+            return false;
+        }
+        blocks.extend(written_blocks(entry).skip(1).map(ReadBlock::Whole));
+        (self.entries.get_or_insert_default()).push(ReadBlock::Container(above, blocks));
+        true
+    }
+
+    /// Adds the marker of `entry` to the paragraph that ends `blocks`, also at the end of quotes. False without one.
+    fn lazily(&mut self, blocks: &mut Vec<ReadBlock<'t>>, entry: N<'t>) -> bool {
+        let (owner, mut lines) = match blocks.pop() {
+            Some(ReadBlock::Leaf(owner, lines)) => (owner, lines),
+            Some(ReadBlock::Whole(last)) if kind(last) == NodeKind::Paragraph => {
+                (last, inlines(last))
+            }
+            last => {
+                let Some((quote, mut inner)) = last.and_then(container) else {
+                    return false;
+                };
+                let is_read = kind(quote) == NodeKind::BlockQuote && self.lazily(&mut inner, entry);
+                blocks.push(ReadBlock::Container(quote, inner));
+                return is_read;
+            }
+        };
+        lines.truncate(without_end_breaks(&lines).len());
+        if lines.is_empty() {
+            return false;
+        }
+        let rest = self.marker_line(entry, &mut lines);
+        blocks.push(ReadBlock::Leaf(owner, lines));
+        let rest = rest.into_iter().filter(|part| !part.is_empty());
+        blocks.extend(rest.map(|part| ReadBlock::Leaf(entry, part)));
+        true
+    }
+
+    fn entry_line(&mut self, entry: N<'t>) -> bool {
+        if self.opened {
+            self.lost.push(entry);
+        }
+        self.lose_end_breaks(entry);
+        if marker_content(entry).is_none() {
+            return false;
+        }
+        let (owner, mut lines) = self.lines.take().unwrap_or((entry, Vec::new()));
+        let rest = self.marker_line(entry, &mut lines);
+        self.lines = Some((owner, lines));
+        self.is_whole = false;
+        for part in rest {
+            self.paragraph(entry, part);
+        }
+        for child in written_blocks(entry).skip(1) {
+            self.block(child);
+        }
+        true
+    }
+
+    /// The soft breaks at the end of its line are lost: nothing of them stands in the source.
+    fn lose_end_breaks(&mut self, entry: N<'t>) {
+        let leaf = if is_term(entry) {
+            Some(entry)
+        } else {
+            written_blocks(entry)
+                .next()
+                .filter(|first| kind(*first) == NodeKind::Paragraph)
+        };
+        let nodes = leaf.map(inlines).unwrap_or_default();
+        let behind = nodes
+            .get(without_end_breaks(&nodes).len()..)
+            .unwrap_or_default();
+        let breaks = behind.iter().filter(|n| kind(**n) == NodeKind::SoftBreak);
+        self.lost.extend(breaks);
+    }
+
+    /// Adds the marker of `entry` and the content behind it to `lines`. Returns the content behind its blank lines.
+    fn marker_line(&mut self, entry: N<'t>, lines: &mut Vec<N<'t>>) -> Vec<Vec<N<'t>>> {
+        let (lead, mut content) = marker_content(entry).unwrap_or_default();
+        if lead.starts_with(" {") {
+            // The content stands in the line below its attributes.
+            content.insert(0, self.stand_in(None));
+        }
+        let mut parts = blank_line_parts(&content);
+        let written = parts.remove(0);
+        let mark = if is_term(entry) { "::" } else { ":" };
+        let pad = if written.is_empty() || starts_blank(written.iter().copied()) {
+            ""
+        } else {
+            " "
+        };
+        // A hard break at the end of the line above is its line ending.
+        if lines
+            .last()
+            .is_some_and(|last| kind(*last) != NodeKind::HardBreak)
+        {
+            lines.push(self.stand_in(None));
+        }
+        lines.push(self.stand_in(Some(format!("{mark}{lead}{pad}"))));
+        lines.extend(written);
+        parts
+    }
+
+    /// Starts a paragraph of the lines `part`, which the next entry goes on.
+    fn paragraph(&mut self, owner: N<'t>, part: Vec<N<'t>>) {
+        self.end_lines();
+        if !part.is_empty() {
+            self.lines = Some((owner, part));
+            self.is_whole = false;
+        }
+    }
+
+    fn block(&mut self, node: N<'t>) {
+        self.end_lines();
+        if kind(node) != NodeKind::Paragraph {
+            self.blocks.push(ReadBlock::Whole(node));
+        } else if !is_blank_content(children(node)) {
+            self.lines = Some((node, without_end_breaks(&inlines(node)).to_vec()));
+            self.is_whole = true;
+        }
+    }
+
+    fn end_list(&mut self) {
+        if let Some(entries) = self.entries.take() {
+            self.blocks.push(ReadBlock::List(entries));
+        }
+    }
+
+    fn end_lines(&mut self) {
+        if let Some((owner, lines)) = self.lines.take() {
+            self.blocks.push(if self.is_whole {
+                ReadBlock::Whole(owner)
+            } else {
+                ReadBlock::Leaf(owner, lines)
+            });
+        }
+    }
+}
+
+/// What `entry` writes on the line of its marker: quote marks or an attribute block, and the content behind them. None
+/// where that line is no text of a paragraph, or where a quote goes on in the next line, which opens it.
+fn marker_content(entry: N<'_>) -> Option<(String, Vec<N<'_>>)> {
+    if is_term(entry) {
+        return Some((String::new(), inlines(entry)));
+    }
+    let Some(mut first) = written_blocks(entry).next() else {
+        return Some(Default::default());
+    };
+    let mut lead = String::new();
+    while kind(first) == NodeKind::BlockQuote
+        && children(first).len() == 1
+        && plain_block(first).is_empty()
+    {
+        first = children(first).first()?;
+        lead.push_str(" >");
+    }
+    if kind(first) != NodeKind::Paragraph {
+        return None;
+    }
+    let block = plain_block(first);
+    let content = inlines(first);
+    if !lead.is_empty() {
+        let is_line = block.is_empty() && !content.iter().any(|node| is_break(Some(*node)));
+        return is_line.then_some((lead, content));
+    }
+    if !block.is_empty() {
+        lead = format!(" {block}");
+    }
+    Some((lead, content))
+}
+
+fn container(entry: ReadBlock<'_>) -> Option<(N<'_>, Vec<ReadBlock<'_>>)> {
+    match entry {
+        ReadBlock::Container(node, blocks) => Some((node, blocks)),
+        ReadBlock::Whole(node) => {
+            Some((node, written_blocks(node).map(ReadBlock::Whole).collect()))
+        }
+        _ => None,
+    }
+}
