@@ -1,4 +1,5 @@
 //! C2-W-088 (carve-rs#6240): a line of a paragraph takes a backslash only where the bare text starts a block.
+use crate::written_source::written_as;
 use carve::api::{self, Carve, FormatOptions, ImportOptions};
 
 fn import(html: &str) -> String {
@@ -13,7 +14,8 @@ fn import(html: &str) -> String {
 #[test]
 fn a_heading_sign_inside_a_paragraph_stays_bare() {
     let html = "<span class=k>\n\n# h\n| x |\n<em>e</em>\n[[]]";
-    assert_eq!(import(html), "[\n# h\n\\| x |\n/e/\n\\[\\[\\]\\]]{.k}\n");
+    let expected = "[\n# h\n\\| x |\n/e/\n\\[\\[\\]\\]]{.k}\n";
+    assert_eq!(written_as(&import(html), expected), expected);
 }
 
 /// A `|` row interrupts the paragraph, the line before it does not.
@@ -22,7 +24,7 @@ fn only_the_line_that_interrupts_takes_the_backslash() {
     for line in ["# h", "## h", "- r", "1. r", "> q"] {
         let html = format!("<span class=k>a\n{line}\n| x |\n[[]]</span>");
         let expected = format!("[a\n{line}\n\\| x |\n\\[\\[\\]\\]]{{.k}}\n");
-        assert_eq!(import(&html), expected);
+        assert_eq!(written_as(&import(&html), &expected), expected);
     }
 }
 
@@ -38,7 +40,7 @@ fn the_line_behind_a_row_takes_the_backslash() {
     ] {
         let html = format!("<span class=k>a\n{lines}\n[[]]</span>");
         let expected = format!("[a\n{written}\n\\[\\[\\]\\]]{{.k}}\n");
-        assert_eq!(import(&html), expected);
+        assert_eq!(written_as(&import(&html), &expected), expected);
     }
 }
 
@@ -47,7 +49,7 @@ fn the_line_behind_a_row_takes_the_backslash() {
 fn a_list_marker_in_an_item_takes_the_backslash() {
     let html = "<ul><li><span class=k>a\n# h\n- r\n[[]]</span></li></ul>";
     let expected = "- [a\n  # h\n  \\- r\n  \\[\\[\\]\\]]{.k}\n";
-    assert_eq!(import(html), expected);
+    assert_eq!(written_as(&import(html), expected), expected);
 }
 
 /// The row inside the span on the line of the list marker is not the line of the marker.

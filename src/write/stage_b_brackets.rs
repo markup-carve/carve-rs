@@ -1,4 +1,4 @@
-//! Bracket scans shared by the Stage B candidate and bounded depth rescue.
+//! Bracket scans of the Stage B candidates.
 
 use super::super::check::{Check, escape_at};
 use super::super::node::{N, children, id, text};
@@ -172,51 +172,6 @@ pub(super) fn repair_nested_closers<'t>(w: &Writer<'t>, check: &mut Check<'t>, g
             }
         });
     }
-}
-
-/// C2-I-118: whether the texts of the group hold as many `[` as the reader's depth cap, the least a capped
-/// opener needs.
-pub(super) fn reaches_cap(group: Arr<'_>) -> bool {
-    let mut count = 0;
-    let mut pending: Vec<_> = group.iter().collect();
-    while let Some(node) = pending.pop() {
-        if kind(node) == NodeKind::Text {
-            count += text(node)
-                .bytes()
-                .filter(|&byte| byte == byte::LBRACKET)
-                .count();
-            if count >= crate::tables::INLINE_DEPTH {
-                return true;
-            }
-            continue;
-        }
-        super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
-            pending.extend(slot.iter());
-        });
-    }
-    false
-}
-
-pub(super) fn capped(group: Arr<'_>) -> Vec<(N<'_>, usize)> {
-    let mut out = Vec::new();
-    let mut pending: Vec<_> = group.iter().collect();
-    while let Some(node) = pending.pop() {
-        if kind(node) == NodeKind::Text {
-            let value = text(node).as_bytes();
-            let mut run = 0;
-            for (at, &byte) in value.iter().enumerate() {
-                run = if byte == byte::LBRACKET { run + 1 } else { 0 };
-                if run > 200 {
-                    out.push((node, at));
-                }
-            }
-            continue;
-        }
-        super::super::node::for_each_slot(node, false, &mut |slot, _, _| {
-            pending.extend(slot.iter());
-        });
-    }
-    out
 }
 
 pub(super) fn confirm_form_repairs(check: &mut Check<'_>, forms: &[N<'_>]) {

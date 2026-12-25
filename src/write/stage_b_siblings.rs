@@ -1,11 +1,10 @@
 //! Repairs for text pairs around following siblings.
 
 use super::super::check::Check;
-use super::super::node::{N, id, span, text};
+use super::super::node::{N, id, text};
 use super::super::state::Writer;
 use crate::ast::NodeKind;
 use crate::view::Arr;
-use crate::write::grammar::ch;
 use crate::write::node::kind;
 use std::collections::{HashMap, HashSet};
 
@@ -68,44 +67,4 @@ fn collect_before_pairs<'t>(node: N<'t>, out: &mut Vec<(N<'t>, NodeKind)>) {
             }
         }
     });
-}
-
-/// Preserve the escaped backticks of a text node whose authored span is still available.
-pub(super) fn authored_backticks(w: &Writer<'_>, node: N<'_>) -> Vec<usize> {
-    let Some((from, to)) = span(node) else {
-        return Vec::new();
-    };
-    let Some(raw) = w
-        .authored
-        .as_deref()
-        .and_then(|source| source.get(from..to))
-    else {
-        return Vec::new();
-    };
-    let positions: Vec<_> = text(node)
-        .match_indices(ch::TICK)
-        .map(|(at, _)| at)
-        .collect();
-    let escaped: Vec<_> = raw
-        .match_indices(ch::TICK)
-        .map(|(at, _)| {
-            raw.as_bytes()
-                .get(..at)
-                .unwrap_or_default()
-                .iter()
-                .rev()
-                .take_while(|&&ch| ch == b'\\')
-                .count()
-                % 2
-                == 1
-        })
-        .collect();
-    if positions.len() != escaped.len() {
-        return Vec::new();
-    }
-    positions
-        .into_iter()
-        .zip(escaped)
-        .filter_map(|(at, escaped)| escaped.then_some(at))
-        .collect()
 }

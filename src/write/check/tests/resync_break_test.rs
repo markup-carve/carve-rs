@@ -14,7 +14,7 @@ fn aligned_break_fields_are_checked_after_an_earlier_loss() {
     ];
     let owner = serde_json::json!({"type":"paragraph"});
     let nodes: Vec<_> = expected.iter().map(V::Json).collect();
-    let pool = typed_arena::Arena::new();
+    let pool = crate::Arena::new();
     let mut writer = Writer::new(&pool, false);
     let mut check = Check::default();
     compare_inlines(

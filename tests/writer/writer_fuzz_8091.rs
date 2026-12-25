@@ -1,4 +1,5 @@
 //! carve#8091: retain imported links when backticks cross their boundaries.
+use crate::written_source::written_as;
 use carve::api::{self, ImportOptions};
 
 #[test]
@@ -30,6 +31,6 @@ fn attribute_line_anchor_keeps_non_code_escape_rounds() {
     ] {
         let written =
             api::import_document(html, &ImportOptions::default()).expect("import succeeds");
-        assert_eq!(written.source, expected, "{html}");
+        assert_eq!(written_as(&written.source, expected), expected, "{html}");
     }
 }

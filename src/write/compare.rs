@@ -19,7 +19,7 @@ pub(super) struct GroupReads<'s> {
 }
 
 impl<'s> GroupReads<'s> {
-    fn round(self) -> Round<'s> {
+    pub(super) const fn round(self) -> Round<'s> {
         Round {
             chunks: self.kept,
             reads: self.reads,
@@ -27,7 +27,7 @@ impl<'s> GroupReads<'s> {
             try_authored: false,
             source: None,
             equal: false,
-            rescue: false,
+            repeated: false,
         }
     }
 
@@ -85,7 +85,7 @@ impl<'k> Reads<'k> {
         self.chars.get() - self.base.get()
     }
 
-    fn get(&self, text: &str) -> Option<(&'k str, V<'k>)> {
+    pub(super) fn get(&self, text: &str) -> Option<(&'k str, V<'k>)> {
         let list = self.list.borrow();
         if list.len() <= LISTED_READS {
             return list.iter().find(|(source, _)| *source == text).copied();
@@ -123,8 +123,8 @@ pub(super) struct Round<'s> {
     pub(super) source: Option<&'s str>,
     /// The last read-back parse was already proved equal to the group.
     pub(super) equal: bool,
-    /// C2-W-088: the rounds of the kind rescue, whose comparison goes on where the parse realigns (carve#7899).
-    pub(super) rescue: bool,
+    /// Whether this is a round that adds what the parse before asked for. Its comparison goes on where the parse realigns (carve#7899).
+    pub(super) repeated: bool,
 }
 
 impl<'s> Round<'s> {
@@ -157,7 +157,7 @@ impl<'s> Round<'s> {
     }
 
     /// `then` of the parse of `text`; past the kept characters the parse is dropped behind it.
-    fn read<R>(
+    pub(super) fn read<R>(
         &self,
         w: &mut Writer<'_>,
         text: String,
@@ -198,8 +198,8 @@ pub(super) fn compare_group<'t>(
         procedure: check::RepairProcedure::StageB,
         source: Some(source.to_string()),
         identity_v1: w.identity_v1.then_some(()),
-        round: if round.rescue {
-            check::RoundKind::KindRescue
+        round: if round.repeated {
+            check::RoundKind::Repeated
         } else {
             check::RoundKind::Ordinary
         },
@@ -214,22 +214,8 @@ pub(super) fn compare_group<'t>(
     );
     let known = round.reads.equal.borrow().get(&asked).copied();
     round.equal = known.unwrap_or_else(|| {
-        let same = |expected: V<'_>, read_back: V<'_>| {
-            if !w.sp.lost.is_empty() {
-                node::written_equal(expected, read_back, w.unmarked)
-            } else if w.unmarked {
-                node::unmarked_trees_equal(expected, read_back)
-            } else {
-                node::trees_equal(expected, read_back)
-            }
-        };
         let equal = group.len() == actual.len()
-            && group.iter().zip(actual).all(|(expected, read_back)| {
-                // C2-X-023: a source form reads back as the core node it spells.
-                same(expected, read_back)
-                    || extension::with_core_sources(w, expected, read_back)
-                        .is_some_and(|core| same(V::Json(&core), read_back))
-            });
+            && (group.iter().zip(actual)).all(|(node, read)| same_as_written(w, node, read));
         round.reads.equal.borrow_mut().insert(asked, equal);
         equal
     });
@@ -266,6 +252,27 @@ pub(super) fn compare_group<'t>(
     check::place_opened_line_escapes(w, &mut c);
     round.equal = round.equal || misses_only_line_ends(w, &c, group);
     c
+}
+
+/// Whether `read` is the node that the spelling of `node` stands for, whose losses are reported.
+fn same_as_written(w: &Writer<'_>, node: V<'_>, read: V<'_>) -> bool {
+    let same = |node: V<'_>| {
+        if !w.sp.lost.is_empty() {
+            node::written_equal(node, read, w.unmarked)
+        } else if w.unmarked {
+            node::unmarked_trees_equal(node, read)
+        } else {
+            node::trees_equal(node, read)
+        }
+    };
+    // C2-X-023: a source form reads back as the core node it spells.
+    same(node)
+        || extension::with_core_sources(w, node, read).is_some_and(|core| same(V::Json(&core)))
+}
+
+/// [`same_as_written`], or equal but for what the writer reports on every spelling.
+pub(super) fn reads_back(w: &Writer<'_>, node: V<'_>, read: V<'_>) -> bool {
+    same_as_written(w, node, read) || writer_equal(w, node, read)
 }
 
 /// Whether the candidate misses nothing but line ends, which no spelling keeps.
@@ -398,6 +405,7 @@ pub(super) fn reported_comment_closer(
 // invariant before copying an entire rejected group for normalization.
 // Source extensions may substitute a core tree, and include children
 // are resolution results, so those subtrees require the full comparison.
+// The joined value of the text children is as invariant.
 fn different_children(expected: V<'_>, actual: V<'_>) -> bool {
     use crate::ast::NodeKind;
     let host = kind(expected);
@@ -423,7 +431,18 @@ fn different_children(expected: V<'_>, actual: V<'_>) -> bool {
             return true;
         }
     }
-    read.next().is_some()
+    if read.next().is_some() || !text_bytes(expected).eq(text_bytes(actual)) {
+        return true;
+    }
+    matches!((node::caption(expected), node::caption(actual)),
+        (Some(own), Some(other)) if different_children(own, other))
+}
+
+fn text_bytes(parent: V<'_>) -> impl Iterator<Item = u8> {
+    let texts = children(parent)
+        .iter()
+        .filter(|n| kind(*n) == crate::ast::NodeKind::Text);
+    texts.flat_map(|n| text(n).bytes())
 }
 
 pub(super) fn writer_equal(w: &Writer<'_>, expected: V<'_>, actual: V<'_>) -> bool {

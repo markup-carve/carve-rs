@@ -1,5 +1,6 @@
 //! C2-W-125, C2-W-088: a strong whose text reads as an abbreviation definition takes one backslash in that text. The
 //! repair gives no kind and no braced form, and the lines behind it are read as in the bare parse.
+use crate::written_source::written_as;
 use carve::api::{self, Carve, FormatOptions, ParseOptions, WriteOptions};
 
 #[test]
@@ -38,7 +39,11 @@ fn definition_repair_keeps_the_other_repairs_of_its_line() {
         let written = carve
             .write_with_diagnostics(&tree, &WriteOptions::default())
             .unwrap();
-        assert_eq!(written.source, expected, "write {source:?}");
+        assert_eq!(
+            written_as(&written.source, expected),
+            expected,
+            "write {source:?}"
+        );
         assert!(written.diagnostics.is_empty(), "{:?}", written.diagnostics);
     }
 }

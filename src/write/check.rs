@@ -18,7 +18,6 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 mod across;
-mod brace_stream;
 mod brackets;
 mod broken_lines;
 mod caret_label;
@@ -47,7 +46,6 @@ use across::{
     escape_across_closer, escape_content_construct, escape_content_line, escape_opener,
     opener_shift, run_offset,
 };
-pub use brace_stream::{BraceSort, BraceStream};
 #[cfg(test)]
 pub use brackets::holds_caret_link;
 pub use brackets::{drop_dependent_trials, drop_early_trials, extend_chains};
@@ -84,7 +82,7 @@ use respell::{
     respell, scan_lone_brackets, texts_below, written_texts_below,
 };
 use resync::{
-    compare_inlines, repair_comment_closer, resync, resync_next_line, resync_rescue_line,
+    compare_inlines, repair_comment_closer, resync, resync_next_line, resync_repeated_line,
     set_anchor, step_over_lost_text, written_newlines,
 };
 pub use unheld::{compare_blocks, escape_openers};
@@ -211,8 +209,6 @@ pub struct Check<'t> {
     pub behind: HashMap<(usize, usize), N<'t>>,
     /// A trailing text repair before a tree node; a construct in that text can replace it.
     pub before_node: Vec<(N<'t>, usize)>,
-    /// The rows that placed the brace escapes of a kind rescue round, by node and offset.
-    pub brace_streams: HashMap<(usize, usize), BraceStream<'t>>,
     /// C2-W-125: escapes an earlier case placed in the text a brace of case one now repairs; they come
     /// out when the text reads back without them.
     pub ousted: Vec<(N<'t>, usize)>,
@@ -257,13 +253,10 @@ pub struct Check<'t> {
     pub boxed: Option<usize>,
     /// C2-W-125: a closer inside the content under comparison took a backslash because it ended the content early.
     pub cut: bool,
-    /// C2-W-088: a round of the kind rescue asks again behind a cut where the parse realigns (carve#7899).
+    /// C2-W-088: a repeated round asks again behind a cut where the parse realigns (carve#7899).
     pub round: RoundKind,
     /// C2-W-088: the lone `[` of bracketed content that reported its kind; the repairs beside it stay in the candidate.
     pub lone_kinds: HashSet<(usize, usize)>,
-    /// C2-I-118: the `[` openers this round escaped where the parse read a construct over text, each with its
-    /// text and the end of the construct there.
-    pub capped: Vec<(N<'t>, usize, usize)>,
     /// C2-W-125 case eight: the text `^[` kept bare in this round while their early closers took the backslash.
     pub early_closers: usize,
     /// C2-W-125 case eight: the text `^[` whose early closer this round already escaped, by node and offset.
@@ -422,12 +415,13 @@ pub(super) struct InlineContext {
     pub(in crate::write) lost_line_end: bool,
 }
 
-/// Which comparison a check makes: an ordinary round, or a round of the C2-W-088 kind rescue.
+/// Which comparison a check makes: an ordinary round, or one of the rounds that each add
+/// what the parse before asked for.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum RoundKind {
     #[default]
     Ordinary,
-    KindRescue,
+    Repeated,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]

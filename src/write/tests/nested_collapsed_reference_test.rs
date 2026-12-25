@@ -97,7 +97,7 @@ fn a_full_cache_keeps_the_later_forms() {
     assert_eq!(folded(padded((1 << 20) + 4)), 0);
 }
 
-/// carve-rs#6214: past the depth cap the kind rescue settled one level of the nest per parse of the group, 125 in all.
+/// carve-rs#6214: a nest past the depth cap took one parse of the group per level, 125 in all.
 #[test]
 fn the_levels_of_a_nest_take_a_few_rescue_rounds() {
     let before = REPAIR_PARSES.with(std::cell::Cell::get);

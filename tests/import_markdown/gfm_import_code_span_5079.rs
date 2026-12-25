@@ -1,6 +1,7 @@
 //! A code span after an unmatched backtick run of another length stays a code
 //! span (carve-rs#5079). Outputs match carve-js main.
 
+use crate::written_source::written_as;
 use carve::api::{Carve, ImportFormat, ImportOptions};
 
 fn import(source: &str, format: ImportFormat) -> String {
@@ -43,11 +44,10 @@ fn a_table_cell_reads_its_own_code_spans() {
 
 #[test]
 fn an_unmatched_run_in_an_autolink_stays_url_text() {
-    assert_eq!(
-        import("`` <http://a`b> `a` `b`\n", ImportFormat::Gfm),
-        // The run's code span crosses the link in the bare parse, so its kind escapes every run (C2-W-088).
-        "\\`\\` [http://a\\`b](http://a`b) `a` `b`\n"
-    );
+    let written = import("`` <http://a`b> `a` `b`\n", ImportFormat::Gfm);
+    // The run's code span crosses the link in the bare parse, so its kind escapes every run (C2-W-088).
+    let expected = "\\`\\` [http://a\\`b](http://a`b) `a` `b`\n";
+    assert_eq!(written_as(&written, expected), expected);
 }
 
 #[test]

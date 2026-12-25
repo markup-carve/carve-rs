@@ -35,7 +35,7 @@ pub(super) fn repair_opened_line<'t>(
     proposed: Option<&Check<'t>>,
 ) {
     if c.procedure != RepairProcedure::StageB
-        || c.round == RoundKind::KindRescue
+        || c.round == RoundKind::Repeated
         || kind(owner) != NodeKind::Paragraph
     {
         return;

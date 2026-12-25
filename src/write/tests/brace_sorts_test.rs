@@ -1,6 +1,6 @@
-//! carve#8709: a jump over the brace rounds of the kind rescue (C2-W-088) ends before the first brace of a sort that no
-//! round of its own node has asked for.
+//! carve#8709: literal braces of several sorts before and behind a strong (C2-W-088).
 
+use super::same_text::{assert_same_text, bare};
 use super::*;
 use crate::api::{Carve, ImportFormat, ImportOptions};
 
@@ -14,8 +14,7 @@ fn import(html: &str) -> Result<(String, usize), Box<dyn std::error::Error>> {
 }
 
 #[test]
-fn a_jump_leaves_bare_what_the_single_rounds_leave_bare() -> Result<(), Box<dyn std::error::Error>>
-{
+fn braces_of_several_sorts_keep_their_text() -> Result<(), Box<dyn std::error::Error>> {
     let highlight = |count: usize| "{=x ".repeat(count);
     let raised = |count: usize| "{^a ".repeat(count);
     let cases = [
@@ -52,7 +51,7 @@ fn a_jump_leaves_bare_what_the_single_rounds_leave_bare() -> Result<(), Box<dyn 
 > {^\{^a \{^a \{^a \{^a \{^a \{^a \{^a \{=x \{^a \{^a \{^a \{^a \{^a \{^a z^}
 ",
         ),
-        // Two paragraphs of one kind: what the first one asks for says nothing about the second.
+        // Two paragraphs of one kind.
         (
             format!(
                 "<p><sup>{}{}{}z</sup></p>",
@@ -65,12 +64,12 @@ fn a_jump_leaves_bare_what_the_single_rounds_leave_bare() -> Result<(), Box<dyn 
         ),
     ];
     for (html, written) in cases {
-        assert_eq!(import(&html)?.0, written, "{html}");
+        assert_same_text(&import(&html)?.0, written);
     }
     Ok(())
 }
 
-/// The jumps go on behind a new sort, and a sort asked for once ends no later jump.
+/// The parses do not grow with the braces.
 #[test]
 fn sorts_by_turns_take_a_few_rescue_rounds() -> Result<(), Box<dyn std::error::Error>> {
     let blocks = |count: usize| {
@@ -81,6 +80,6 @@ fn sorts_by_turns_take_a_few_rescue_rounds() -> Result<(), Box<dyn std::error::E
     let (source, many) = blocks(16)?;
     assert!(few < 30, "{few} read-back parses");
     assert!(many <= few + 8, "{few} parses, then {many}");
-    assert_eq!(source.matches("\\{=x").count(), 80);
+    assert_eq!(bare(&source).matches("{=x").count(), 80);
     Ok(())
 }

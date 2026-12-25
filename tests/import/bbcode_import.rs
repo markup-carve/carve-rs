@@ -123,15 +123,27 @@ fn multibyte_crossing_input_limit_is_refused() {
     ));
 }
 
-#[test]
-fn nesting_is_bounded_before_recursive_conversion() {
-    let input = format!("{}x{}", "[b]".repeat(129), "[/b]".repeat(129));
+fn nested_bold(depth: usize) -> Result<api::Imported, Error> {
     let mut options = ImportOptions::default();
     options.from = ImportFormat::Bbcode;
-    assert!(matches!(
-        api::import_document(&input, &options),
-        Err(Error::ImportInput { .. })
-    ));
+    let input = format!("{}x{}", "[b]".repeat(depth), "[/b]".repeat(depth));
+    api::import_document(&input, &options)
+}
+
+#[test]
+fn nesting_is_bounded_before_recursive_conversion() {
+    for depth in [617, 40_000] {
+        assert!(matches!(nested_bold(depth), Err(Error::ImportInput { .. })));
+    }
+}
+
+#[test]
+fn deep_nesting_needs_no_more_than_the_default_thread_stack() {
+    let thread = std::thread::Builder::new().stack_size(2 * 1024 * 1024);
+    let import = || [129, 200].map(|depth| nested_bold(depth).map(|got| got.source));
+    for source in thread.spawn(import).unwrap().join().unwrap() {
+        assert!(source.unwrap().contains('x'));
+    }
 }
 
 #[test]

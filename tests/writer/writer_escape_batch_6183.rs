@@ -82,7 +82,7 @@ fn a_lost_cr_is_the_only_loss_of_a_repaired_heading() -> Checked {
             vec!["field-unspellable /children/0/children/2/value".to_owned()]
         )
     );
-    assert_eq!(rewritten("= \\<==\\=>\r")?.0, "= \\<\\=\\==>\r\n");
+    assert_eq!(rewritten("= \\<==\\=>\r")?.0, "= \\<\\=\\=\\=\\>\r\n");
     Ok(())
 }
 

@@ -1,12 +1,15 @@
 //! C2-W-090: signs of the tree that the text before them joins to a longer run.
 
-use super::super::node::{N, dash_width, for_each_slot, kind, text};
+use super::super::check::{Check, later_closers};
+use super::super::node::{N, dash_width, for_each_slot, id, kind, text};
 use super::super::smart::source;
 use super::super::state::{Loss, Writer};
-use super::super::{GroupReads, Round, SavedGroup, blocks, compare_group, reset_lines};
-use super::{fits_budget, losses::report_losses, narrow_losses, rescues::add_requested};
+use super::super::{
+    GroupReads, Round, SavedGroup, blocks, compare_group, escape_kinds, reset_lines,
+};
+use super::{fits_budget, losses::report_losses, narrow_losses};
 use crate::ast::{Node, NodeKind};
-use crate::view::Arr;
+use crate::view::{Arr, V};
 use std::collections::HashSet;
 
 /// One bar more than the longest arrow has decides whether a run stays text (C2-I-115).
@@ -146,7 +149,7 @@ fn escaped_form<'t>(
         try_authored: false,
         source: None,
         equal: false,
-        rescue: true,
+        repeated: true,
     };
     for left in (0..MAX_ROUNDS).rev() {
         roll_back_losses(w, reported);
@@ -175,4 +178,57 @@ fn roll_back_losses(w: &mut Writer<'_>, reported: usize) {
             w.sp.lost_keys.remove(&node);
         }
     }
+}
+
+/// The repairs a failed parse asks for, without the escapes of its constructs, which give a kind.
+fn requested_escapes<'c, 't>(check: &'c Check<'t>) -> impl Iterator<Item = (N<'t>, usize)> + 'c {
+    let constructs: HashSet<_> = check
+        .constructs
+        .iter()
+        .map(|(node, at)| (id(*node), *at))
+        .collect();
+    check
+        .escapes
+        .iter()
+        .copied()
+        .filter(move |(node, at)| !constructs.contains(&(id(*node), *at)))
+}
+
+/// Adds the repairs, forms and kinds a failed parse asks for; false where it asks for nothing the candidate
+/// lacks. A kind it reports newly is escaped at every potential opener of its leaf block (carve-js#6427).
+fn add_requested<'t>(
+    w: &mut Writer<'t>,
+    group: Arr<'t>,
+    failed: &Check<'t>,
+    parsed: Option<V<'_>>,
+) -> bool {
+    // Read against the escapes the failed parse was written with, before this round adds any.
+    let later = later_closers(w, failed, parsed, group);
+    let mut added = false;
+    let mut kinds = Check::seeded(&failed.constructs);
+    escape_kinds(w, &mut kinds, group);
+    for (node, at) in kinds
+        .escapes
+        .iter()
+        .copied()
+        .chain(requested_escapes(failed))
+    {
+        if w.escapes_of(node).binary_search(&at).is_err() {
+            w.add_escape(node, at);
+            added = true;
+        }
+    }
+    for node in &failed.forms {
+        if w.form(*node) == 0 {
+            w.add_form(id(*node));
+            added = true;
+        }
+    }
+    for (node, at) in later {
+        if w.escapes_of(node).binary_search(&at).is_err() {
+            w.add_escape(node, at);
+            added = true;
+        }
+    }
+    added
 }

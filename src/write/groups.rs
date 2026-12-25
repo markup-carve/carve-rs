@@ -5,7 +5,7 @@ use super::inline::report_line_ends;
 use super::node::{N, children, for_each_slot, has, id};
 use super::repair::SavedGroup;
 use super::source_places::write_group_at_place;
-use super::state::{AttributeLines, GroupCertificate, NoteRepair, WaitingRescues, Writer};
+use super::state::{AttributeLines, GroupCertificate, NoteRepair, WaitingSteps, Writer};
 use super::{
     GroupReads, MAX_KEPT_READ_CHARS, Reads, blocks, memo, stage_b, state, take_authored_blocks,
     take_verbatim_references,
@@ -123,10 +123,7 @@ pub(super) fn write_group_rounds<'t>(
     let nodes = children(doc);
     w.beside_note.repair = NoteRepair::Unused;
     let at = repair_group(w, doc, from, first, reads);
-    let WaitingRescues {
-        kind: mut deferred,
-        late,
-    } = std::mem::take(&mut w.waiting);
+    let WaitingSteps { plain, late } = std::mem::take(&mut w.waiting);
     let group = nodes.slice(from, at).unwrap_or_else(Arr::empty);
     report_line_ends(w, group, reported);
     // A refused verification already charged this group its diagnostic.
@@ -142,30 +139,13 @@ pub(super) fn write_group_rounds<'t>(
     }
     let first = first && !w.blank_first;
     take_verbatim_references(w, group, (first, reported), reads);
-    // Stanza lines have a pinned kind rescue (CC-3478 through CC-3482).
-    // Only a line still lost after that pass needs source recovery.
-    if w.sp.losses.len() > reported
-        && deferred
-            .as_ref()
-            .is_some_and(|rescue| !rescue.spells_joined_signs())
-        && super::authored::authored_leaves(group, None)
-            .iter()
-            .any(|n| kind(*n) == NodeKind::Line)
-        && let Some(rescue) = deferred.take()
-        && stage_b::deferred_kind_rescue(w, (doc, group, first), reads, rescue)
-    {
-        settle_rescued(w, group, (first, reported), reads);
-    }
     let rows_lose = !refused && w.beside_note.repair == NoteRepair::Rows;
     if rows_lose {
         repair_with_candidates(w, (doc, from, group), (first, reported), reads);
     }
-    take_authored_blocks(w, group, (first, reported), reads);
-    let waiting = WaitingRescues {
-        kind: deferred,
-        late,
-    };
-    take_waiting_rescues(w, waiting, (doc, group), (first, reported), reads);
+    take_authored_blocks(w, (doc, group), (first, reported), reads);
+    let waiting = WaitingSteps { plain, late };
+    take_waiting_steps(w, waiting, (doc, group), (first, reported), reads);
     if rows_lose && w.authored.is_some() {
         // The authored blocks have failed, so the steps leave nothing to them.
         let authored = w.authored.take();
@@ -175,7 +155,7 @@ pub(super) fn write_group_rounds<'t>(
     if w.sp.losses.len() > reported
         && stage_b::keep_lost_pairs(w, (doc, group, first), reported, reads)
     {
-        settle_rescued(w, group, (first, reported), reads);
+        settle_kept(w, group, (first, reported), reads);
     }
     report_terminal_cr(w, group, reported);
     report_line_ends(w, group, reported);
@@ -183,31 +163,34 @@ pub(super) fn write_group_rounds<'t>(
     at
 }
 
-/// The rescues that waited for the authored blocks, for a group those did not settle.
-fn take_waiting_rescues<'t>(
+/// The steps that waited for the authored blocks, for a group those did not settle.
+fn take_waiting_steps<'t>(
     w: &mut Writer<'t>,
-    waiting: WaitingRescues<'t>,
+    waiting: WaitingSteps<'t>,
     (doc, group): (N<'t>, Arr<'t>),
     (first, reported): (bool, usize),
     reads: GroupReads<'_>,
 ) {
-    let WaitingRescues { kind, late } = waiting;
-    if let Some(rescue) = kind.filter(|_| w.sp.losses.len() > reported)
-        && stage_b::deferred_kind_rescue(w, (doc, group, first), reads, rescue)
+    let WaitingSteps { plain, late } = waiting;
+    if let Some(plain) = plain.filter(|_| w.sp.losses.len() > reported)
+        && plain.settle(w, (doc, group, first), reads)
     {
-        settle_rescued(w, group, (first, reported), reads);
+        settle_kept(w, group, (first, reported), reads);
     }
-    if let Some(rescue) = late.filter(|_| w.sp.losses.len() > reported)
-        && stage_b::late_rescue(w, (doc, group, first), reads, rescue)
+    if w.sp.losses.len() > reported {
+        stage_b::restore_attribute_quotes(w, (doc, group, first), reported, reads);
+    }
+    if let Some(note) = late.filter(|_| w.sp.losses.len() > reported)
+        && stage_b::late_note(w, (doc, group, first), reads, note)
     {
-        settle_rescued(w, group, (first, reported), reads);
+        settle_kept(w, group, (first, reported), reads);
     }
     if w.sp.losses.len() > reported {
         stage_b::spell_joined_signs(w, (doc, group, first), reported, reads);
     }
 }
 
-/// C2-W-016, C2-W-117: a rescue that reads back but for the lone CR at the end of the group takes the losses of the
+/// C2-W-016, C2-W-117: a step that reads back but for the lone CR at the end of the group takes the losses of the
 /// group back, and the CR is still lost.
 fn report_terminal_cr(w: &mut Writer<'_>, group: Arr<'_>, reported: usize) {
     let Some((lost, at)) = w.settlement.terminal_cr else {
@@ -241,13 +224,13 @@ fn repair_with_candidates<'t>(
     w.beside_note.repair = NoteRepair::Candidates;
     repair_group(w, doc, from, first, reads);
     w.beside_note.repair = NoteRepair::Unused;
-    let waiting = std::mem::take(&mut w.waiting).kind;
-    if let Some(rescue) = waiting.filter(|_| w.authored.is_none())
-        && stage_b::deferred_kind_rescue(w, (doc, group, first), reads, rescue)
+    let waiting = std::mem::take(&mut w.waiting).plain;
+    if let Some(plain) = waiting.filter(|_| w.authored.is_none())
+        && plain.settle(w, (doc, group, first), reads)
     {
-        settle_rescued(w, group, (first, reported), reads);
+        settle_kept(w, group, (first, reported), reads);
     }
-    w.waiting = WaitingRescues::default();
+    w.waiting = WaitingSteps::default();
     if w.sp.losses.len() > reported {
         stage_b::spell_joined_signs(w, (doc, group, first), reported, reads);
     }
@@ -316,8 +299,8 @@ fn node_changes(w: &mut Writer<'_>, group: Arr<'_>, source: String, reads: Group
     counts.values().map(|count| count.unsigned_abs()).sum()
 }
 
-/// C2-W-146: a rescue that reads back takes the losses of its group back and gets the pair rounds of any other form.
-fn settle_rescued<'t>(
+/// C2-W-146: a step that reads back takes the losses of its group back and gets the pair rounds of any other form.
+pub(super) fn settle_kept<'t>(
     w: &mut Writer<'t>,
     group: Arr<'t>,
     (first, reported): (bool, usize),

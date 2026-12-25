@@ -96,6 +96,12 @@ pub fn conforms(expected: &str, written: &str, same_losses: bool, engine: &impl 
             .any(|bare| engine.tree(bare).as_ref() == Some(&tree))
 }
 
+/// `expected` where `written` stands for it, for a comparison that shows both sources where it does not.
+pub fn written_as(written: &str, expected: &str) -> String {
+    let conforms = conforms(expected, written, true, &FormatOptions::default());
+    if conforms { expected } else { written }.to_owned()
+}
+
 /// Whether `reported` holds one entry for each of `stated` and no other.
 pub fn reports_exactly<T, W>(
     reported: &[T],

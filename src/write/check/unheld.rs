@@ -180,7 +180,6 @@ pub(super) fn report_unheld<'t>(
             c.closers.remove(&(id(x.node), offset));
             c.constructs.push((x.node, offset));
             c.unheld.push((x.node, offset));
-            super::match_nodes::record_unheld_capped(c, x.node, offset);
         }
     }
 }

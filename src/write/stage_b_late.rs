@@ -1,83 +1,56 @@
-//! C2-W-088: the rescues of a group beyond the fixed steps, which wait for its authored-block fallback.
+//! C2-W-088: the note repair of a group, which waits for its authored-block fallback.
 
+use super::super::GroupReads;
 use super::super::node::{N, id};
 use super::super::repair::SavedGroup;
 use super::super::state::Writer;
-use super::super::{GroupReads, Round};
 use super::StageB;
 use crate::view::Arr;
 
-/// What the late rescues of a group start from.
+/// What the late note repair of a group starts from.
 #[derive(Clone)]
-pub(in crate::write) struct LateRescue<'t> {
+pub(in crate::write) struct LateNote<'t> {
     host: usize,
     /// The group before any repair.
     bare: SavedGroup<'t>,
-    /// The group as the failed fallback left it, and the escapes its parse asked for.
+    /// The group as the failed fallback left it.
     failed: SavedGroup<'t>,
-    asked: Vec<(N<'t>, usize)>,
 }
 
 impl<'t> StageB<'_, 't, '_> {
-    /// With an authored source the group keeps its own bytes where they read back, so its rescues wait. True where
-    /// one settles the group here.
-    pub(super) fn rescue_now_or_later(
-        &mut self,
-        bare: &SavedGroup<'t>,
-        asked: &[(N<'t>, usize)],
-    ) -> bool {
+    /// With an authored source the group keeps its own bytes where they read back, so its note repair waits. True
+    /// where it settles the group here.
+    pub(super) fn note_now_or_later(&mut self, bare: &SavedGroup<'t>) -> bool {
         if self.w.authored.is_none() {
-            return self.pair_rescue(asked)
-                || self.settle_pending_note(bare)
+            return self.settle_pending_note(bare)
                 || self.restart_behind_definitions()
                 || self.escape_caret_links();
         }
-        self.w.waiting.late = self.group.first().map(|host| LateRescue {
+        self.w.waiting.late = self.group.first().map(|host| LateNote {
             host: id(host),
             bare: bare.clone(),
             failed: SavedGroup::new(self.w, self.group),
-            asked: asked.to_vec(),
         });
         false
     }
 }
 
-/// The rescues of a group whose authored-block fallback did not read back either. True where one reads back; the
+/// The note repair of a group whose authored-block fallback did not read back either. True where it reads back; the
 /// caller takes the losses of the group back.
-pub(in crate::write) fn late_rescue<'t>(
+pub(in crate::write) fn late_note<'t>(
     w: &mut Writer<'t>,
     (doc, group, first): (N<'t>, Arr<'t>, bool),
     reads: GroupReads<'_>,
-    rescue: LateRescue<'t>,
+    note: LateNote<'t>,
 ) -> bool {
-    if group.first().map(id) != Some(rescue.host) {
+    if group.first().map(id) != Some(note.host) {
         return false;
     }
     let losses = w.sp.losses.len();
     let settled = SavedGroup::new(w, group);
-    rescue.failed.restore(w, losses, group);
-    let round = Round {
-        chunks: reads.kept,
-        reads: reads.reads,
-        last: None,
-        try_authored: false,
-        source: None,
-        equal: false,
-        rescue: false,
-    };
-    let mut stage = StageB {
-        reported: losses,
-        w,
-        doc,
-        group,
-        first,
-        round,
-        restart: None,
-        restarted: false,
-        context_blank: false,
-    };
-    let kept = (stage.pair_rescue(&rescue.asked) || stage.settle_pending_note(&rescue.bare))
-        && stage.round.equal;
+    note.failed.restore(w, losses, group);
+    let mut stage = StageB::new(w, (doc, group, first), reads);
+    let kept = stage.settle_pending_note(&note.bare) && stage.round.equal;
     if !kept {
         // A refused parse is a reported loss of the group (C2-W-133), also where the earlier spelling stays.
         let refused: Vec<_> = (w.sp.losses.drain(losses..))

@@ -43,6 +43,7 @@ mod note_spacing;
 mod numeric_refs;
 mod recovery;
 mod semantic_tags;
+mod source_masks;
 mod text_emails;
 mod tildes;
 mod title_positions;

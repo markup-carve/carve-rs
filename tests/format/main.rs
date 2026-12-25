@@ -9,3 +9,5 @@ mod plus_open_fence_7873;
 mod row_continuation_fmt;
 mod table_wraps_6101;
 mod writer_brace_5765;
+#[path = "../support/written_source.rs"]
+mod written_source;

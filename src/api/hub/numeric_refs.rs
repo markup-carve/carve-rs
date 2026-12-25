@@ -192,7 +192,7 @@ fn simple_marker_is_safe(source: &str, affected: usize) -> bool {
 /// A one-pass view of text Comrak can make by decoding entities. It keeps
 /// marker-like strings assembled from multiple references out of the marker
 /// choice as well as strings already literal in the source.
-fn decoded_source(source: &str) -> String {
+pub(super) fn decoded_source(source: &str) -> String {
     let mut output = String::with_capacity(source.len());
     let mut cursor = 0;
     for (at, _) in source.match_indices('&') {
