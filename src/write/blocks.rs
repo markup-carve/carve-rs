@@ -529,15 +529,15 @@ fn snippet_definition<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: 
         return;
     }
     let mut content = write_content(w, &nodes, flags);
-    // C2-I-102: a hard break at the end is a backslash and needs no line ending, so the line holds it.
+    // `SnippetLines` replaced the line breaks; an atom of a supplied tree may still hold a line feed.
     if content.contains('\n') {
         lose(w, node, None);
-        let ends_in_break = content.ends_with('\n');
         content = content.replace("\\\n", " ").replace('\n', " ");
-        // C2-W-022: no blank stands at the end of the line.
-        if ends_in_break {
-            content.truncate(super::state::trim_end(&content).len());
-        }
+    }
+    // C2-B-236: a marker with no value is text.
+    if super::state::trim_end(&content).is_empty() {
+        lose(w, node, None);
+        content.clear();
     }
     emit(w, prefix, &content);
 }
