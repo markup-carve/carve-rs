@@ -1,9 +1,13 @@
 //! C2-I-084: the destinations of the references of index entries that only a heading resolves.
 
 use super::apparatus as app;
+use super::navigation::unplace_copied_marks;
 use crate::Arena;
+use crate::api::{Error, Tree};
 use crate::html::esc;
 use crate::resolve::{folded_label, heading_key_plain};
+use crate::snippet::expand::has_copies;
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 use std::collections::btree_map::Entry;
@@ -25,26 +29,47 @@ pub(super) struct IndexHeadings {
 }
 
 impl IndexHeadings {
-    /// Looks up the `keys`; without one the headings are not read.
-    pub(super) fn read(doc: &mut Value, keys: BTreeSet<String>) -> Self {
+    /// Looks up the `keys` in `view`, whose JSON is `doc`; without one the headings are not read. The entries of the
+    /// index show the notes of the keys `shown`.
+    pub(super) fn read(
+        view: &Tree,
+        doc: &mut Value,
+        keys: BTreeSet<String>,
+        shown: BTreeSet<String>,
+    ) -> Result<Self, Error> {
         if keys.is_empty() {
-            return Self::default();
+            return Ok(Self::default());
         }
-        let mut found = Found::default();
-        let mut body = Part::default();
-        found.collect(&mut body, doc, Place::default());
+        let copies = has_copies();
+        let mut found = Found {
+            copies,
+            ..Found::default()
+        };
+        // An entry may come from a snippet definition, whose other marks are written only by its copies.
+        let mut body = Part {
+            copied: shown,
+            ..Part::default()
+        };
+        if copies {
+            let mut marked = view.document().clone();
+            unplace_copied_marks(&mut marked);
+            let mut marked = app::view(&Tree::lazy_view(marked, None))?;
+            found.collect(&mut body, &mut marked, Place::default());
+        } else {
+            found.collect(&mut body, doc, Place::default());
+        }
         let by_text = found.fallbacks(body);
         if by_text.is_empty() {
-            return Self::default();
+            return Ok(Self::default());
         }
         let arena = Arena::new();
         let fallbacks = keys.into_iter().filter_map(|key| {
             let found = by_text.get(&heading_key_plain(&key, &arena))?;
             Some((key, Rc::clone(found)))
         });
-        Self {
+        Ok(Self {
             fallbacks: fallbacks.collect(),
-        }
+        })
     }
 
     pub(super) fn fallback(&self, key: &str) -> Option<&Fallback> {
@@ -78,17 +103,18 @@ struct Part {
     headings: BTreeMap<String, Choice>,
     /// The key and the file of each mark.
     marks: Vec<(String, usize)>,
-    /// The keys of marks that may be copied into another file, as an index entry is.
+    /// The keys of marks that may resolve in another file: an index entry is copied there, and a snippet copy came
+    /// from there.
     copied: BTreeSet<String>,
 }
 
 impl Part {
-    fn mark(&mut self, key: Option<&str>, place: Place) {
-        let Some(key) = key else {
+    fn mark(&mut self, read: &Read<'_>, place: Place, copied: bool) {
+        let Some(key) = read.key else {
             return;
         };
         self.marks.push((key.to_string(), place.file));
-        if place.held {
+        if place.held || copied {
             self.copied.insert(key.to_string());
         }
     }
@@ -130,7 +156,10 @@ struct Found {
     outer: Vec<usize>,
     /// The first note of each key in each file.
     notes: BTreeMap<(String, usize), Part>,
-    snippets: bool,
+    /// The copied keys that have named their notes.
+    named: BTreeSet<String>,
+    /// The view holds snippet copies, whose marks have no position (C2-N-092). Their definitions may be gone.
+    copies: bool,
 }
 
 impl Found {
@@ -138,7 +167,7 @@ impl Found {
     fn collect(&mut self, part: &mut Part, node: &mut Value, place: Place) {
         app::walk(node, &mut |inside| {
             match app::ty(inside) {
-                "snippet_definition" => self.snippets = true,
+                "snippet_definition" => {}
                 "footnote" => {
                     let mut own = Part::default();
                     self.collect(
@@ -176,7 +205,11 @@ impl Found {
                         }
                     }
                 }
-                "footnote_ref" => part.mark(Read::of(&*inside).key, place),
+                "footnote_ref" => {
+                    let read = Read::of(&*inside);
+                    let copied = self.copies && read.pos.is_none();
+                    part.mark(&read, place, copied);
+                }
                 "heading" => {
                     let text = folded_label(&app::plain(app::children(inside)));
                     part.heading(text, &Read::of(&*inside), place);
@@ -214,20 +247,20 @@ impl Found {
     }
 
     /// The notes that the marks of `part` name.
-    fn named(&self, part: &mut Part) -> Vec<(String, usize)> {
+    fn named(&mut self, part: &mut Part) -> Vec<(String, usize)> {
         let mut named = Vec::new();
         for (key, mut file) in std::mem::take(&mut part.marks) {
-            // C2-N-092: a snippet copy reads the file of its definition.
-            if self.snippets {
-                part.copied.insert(key.clone());
-            }
             // C2-N-055: the file of the mark, then each file around it.
             while file > 0 && !self.notes.contains_key(&(key.clone(), file)) {
                 file = self.outer.get(file - 1).copied().unwrap_or_default();
             }
             named.push((key, file));
         }
-        for key in &part.copied {
+        for key in std::mem::take(&mut part.copied) {
+            // Each key gives its notes once: many files may use the same key.
+            if !self.named.insert(key.clone()) {
+                continue;
+            }
             let same = (key.clone(), 0)..=(key.clone(), usize::MAX);
             named.extend(self.notes.range(same).map(|(place, _)| place.clone()));
         }
@@ -249,6 +282,7 @@ struct Read<'a> {
     attrs: ReadAttrs<'a>,
     generated_id: Option<&'a str>,
     key: Option<&'a str>,
+    pos: Option<IgnoredAny>,
 }
 
 impl<'a> Read<'a> {
