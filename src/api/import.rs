@@ -294,7 +294,8 @@ impl super::Carve {
         let mut sink = super::hub::Sink::with_math(opts.math);
         sink.dialect = opts.dialect;
         let html = super::hub::to_html(input, format, &mut sink)?;
-        let has_local_fragment = format == super::ImportFormat::Gfm && html.contains("href=\"#");
+        let has_local_fragment =
+            format == super::ImportFormat::Gfm && fragments::possible(input, &html);
         let edges = if format == super::ImportFormat::Djot {
             crate::import::Edges::Djot
         } else {

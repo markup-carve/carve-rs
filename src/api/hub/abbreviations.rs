@@ -548,6 +548,7 @@ fn marked_expansion_html(source: &str, expansion: &str) -> (String, String) {
     let mut options = comrak::Options::default();
     options.extension.strikethrough = true;
     options.render.r#unsafe = true;
+    options.parse.broken_link_callback = super::dotless_labels::resolver(source, true);
     let mut authored = String::from('\u{E500}');
     loop {
         while expansion.contains(&authored) {

@@ -380,6 +380,189 @@
       "after": "====== New\n\nbody\n",
       "options": {"headingShift": 1},
       "expected": {"html": "<section id=\"New\">\n  <div role=\"heading\" aria-level=\"7\"><del class=\"carve-diff\">Old</del><ins class=\"carve-diff\">New</ins></div>\n  <p>body</p>\n</section>"}
+    },
+    {
+      "id": "DR-043",
+      "summary": "a link whose title changed is deleted and inserted as a whole",
+      "clauses": ["C2-H-219", "C2-H-221"],
+      "before": "See [x](/u \"a\").\n",
+      "after": "See [x](/u \"b\").\n",
+      "options": {},
+      "expected": {"html": "<p>See <del class=\"carve-diff\"><a href=\"/u\" title=\"a\">x</a></del><ins class=\"carve-diff\"><a href=\"/u\" title=\"b\">x</a></ins>.</p>"}
+    },
+    {
+      "id": "DR-044",
+      "summary": "a note reference and a glossary term in a changed link keep their targets",
+      "clauses": [
+        "C2-H-219",
+        "C2-H-081",
+        "C2-H-088"
+      ],
+      "before": "[l x[^1] :term[API]](/v)\n\n[^1]: n\n\n::: glossary\n:: API\n: An.\n:::\n",
+      "after": "[l n x[^1] :term[API]](/v)\n\n[^1]: n\n\n::: glossary\n:: API\n: An.\n:::\n",
+      "options": {
+        "extensions": [
+          "carve.glossary"
+        ],
+        "renderers": {
+          "carve.glossary": "standard",
+          "carve.term": "standard"
+        }
+      },
+      "expected": {
+        "html": "<p><a href=\"/v\">l <ins class=\"carve-diff\">n </ins>x <a href=\"#gloss-API\" class=\"term\">API</a></a><a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a></p>\n<div class=\"glossary\">\n  <dl class=\"glossary\">\n    <dt id=\"gloss-API\">API</dt>\n    <dd>An.</dd>\n  </dl>\n</div>\n<section role=\"doc-endnotes\" aria-label=\"Footnotes\">\n  <hr>\n  <ol>\n    <li id=\"fn1\">\n      <p>n<a href=\"#fnref1\" role=\"doc-backlink\" aria-label=\"Back to reference\">↩</a></p>\n    </li>\n  </ol>\n</section>"
+      }
+    },
+    {
+      "id": "DR-045",
+      "summary": "a heading shifted below level six keeps its soft-break line unindented (carve#8635)",
+      "clauses": [
+        "C2-H-219",
+        "C2-H-005",
+        "C2-H-021",
+        "C2-H-208"
+      ],
+      "before": "p\n",
+      "after": "====== New\n       *b*\n",
+      "options": {
+        "headingShift": 1
+      },
+      "expected": {
+        "html": "<del class=\"carve-diff\">\n  <p>p</p>\n</del>\n<section id=\"New-b\">\n  <ins class=\"carve-diff\">\n    <div role=\"heading\" aria-level=\"7\">New\n<strong>b</strong></div>\n  </ins>\n</section>"
+      }
+    },
+    {
+      "id": "DR-046",
+      "summary": "a heading shifted below level six whose first line writes nothing keeps its next line unindented (carve#8656)",
+      "clauses": [
+        "C2-H-219",
+        "C2-H-005",
+        "C2-H-021",
+        "C2-H-208"
+      ],
+      "before": "p\n",
+      "after": "====== `x`{=tex}\n       *New*\n",
+      "options": {
+        "headingShift": 1
+      },
+      "expected": {
+        "html": "<del class=\"carve-diff\">\n  <p>p</p>\n</del>\n<section id=\"New\">\n  <ins class=\"carve-diff\">\n    <div role=\"heading\" aria-level=\"7\">\n<strong>New</strong></div>\n  </ins>\n</section>"
+      }
+    },
+    {
+      "id": "DR-047",
+      "summary": "a heading shifted below level six whose first and last lines write nothing keeps its lines unindented (carve#8682)",
+      "clauses": [
+        "C2-H-219",
+        "C2-H-005",
+        "C2-H-021"
+      ],
+      "before": "p\n",
+      "after": "====== `x`{=tex}\n       *b*\n       `y`{=tex}\n",
+      "options": {
+        "headingShift": 1
+      },
+      "expected": {
+        "html": "<del class=\"carve-diff\">\n  <p>p</p>\n</del>\n<section id=\"b\">\n  <ins class=\"carve-diff\">\n    <div role=\"heading\" aria-level=\"7\">\n<strong>b</strong>\n</div>\n  </ins>\n</section>"
+      }
+    },
+    {
+      "id": "DR-048",
+      "summary": "an empty div with the attributes of a heading below level six stays a block",
+      "clauses": [
+        "C2-H-219",
+        "C2-H-005",
+        "C2-H-021"
+      ],
+      "before": "p\n",
+      "after": "{role=heading aria-level=7}\n:::\n:::\n",
+      "options": {
+        "headingShift": 1
+      },
+      "expected": {
+        "html": "<del class=\"carve-diff\">\n  <p>p</p>\n</del>\n<ins class=\"carve-diff\">\n  <div role=\"heading\" aria-level=\"7\">\n\n  </div>\n</ins>"
+      }
+    },
+    {
+      "id": "DR-049",
+      "summary": "a note reference in a changed link in a list item stands behind the link",
+      "clauses": [
+        "C2-H-219",
+        "C2-H-088"
+      ],
+      "before": "- [l x[^1]](/v)\n\n[^1]: n\n",
+      "after": "- [l n x[^1]](/v)\n\n[^1]: n\n",
+      "options": {},
+      "expected": {
+        "html": "<ul>\n  <li><a href=\"/v\">l <ins class=\"carve-diff\">n </ins>x</a><a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a></li>\n</ul>\n<section role=\"doc-endnotes\" aria-label=\"Footnotes\">\n  <hr>\n  <ol>\n    <li id=\"fn1\">\n      <p>n<a href=\"#fnref1\" role=\"doc-backlink\" aria-label=\"Back to reference\">↩</a></p>\n    </li>\n  </ol>\n</section>"
+      }
+    },
+    {
+      "id": "DR-050",
+      "summary": "a note reference in a changed link in a quote stands behind the link",
+      "clauses": [
+        "C2-H-219",
+        "C2-H-088"
+      ],
+      "before": "> [l x[^1]](/v)\n\n[^1]: n\n",
+      "after": "> [l n x[^1]](/v)\n\n[^1]: n\n",
+      "options": {},
+      "expected": {
+        "html": "<blockquote><p><a href=\"/v\">l <ins class=\"carve-diff\">n </ins>x</a><a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a></p></blockquote>\n<section role=\"doc-endnotes\" aria-label=\"Footnotes\">\n  <hr>\n  <ol>\n    <li id=\"fn1\">\n      <p>n<a href=\"#fnref1\" role=\"doc-backlink\" aria-label=\"Back to reference\">↩</a></p>\n    </li>\n  </ol>\n</section>"
+      }
+    },
+    {
+      "id": "DR-051",
+      "summary": "a note reference in a changed link in a table cell stands behind the link",
+      "clauses": [
+        "C2-H-219",
+        "C2-H-088"
+      ],
+      "before": "|= H |\n| [l x[^1]](/v) |\n\n[^1]: n\n",
+      "after": "|= H |\n| [l n x[^1]](/v) |\n\n[^1]: n\n",
+      "options": {},
+      "expected": {
+        "html": "<table>\n  <thead>\n    <tr><th scope=\"col\">H</th></tr>\n  </thead>\n  <tbody>\n    <tr><td><a href=\"/v\">l <ins class=\"carve-diff\">n </ins>x</a><a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\"><sup>1</sup></a></td></tr>\n  </tbody>\n</table>\n<section role=\"doc-endnotes\" aria-label=\"Footnotes\">\n  <hr>\n  <ol>\n    <li id=\"fn1\">\n      <p>n<a href=\"#fnref1\" role=\"doc-backlink\" aria-label=\"Back to reference\">↩</a></p>\n    </li>\n  </ol>\n</section>"
+      }
+    },
+    {
+      "id": "DR-052",
+      "summary": "a changed link in a changed link writes its text and no second anchor",
+      "clauses": [
+        "C2-H-219",
+        "C2-H-081"
+      ],
+      "before": "[a [b](/w)](/v)\n",
+      "after": "[a [c](/w)](/v)\n",
+      "options": {},
+      "expected": {
+        "html": "<p><a href=\"/v\">a <del class=\"carve-diff\">b</del><ins class=\"carve-diff\">c</ins></a></p>"
+      }
+    },
+    {
+      "id": "DR-053",
+      "summary": "an unchanged footnote section is not marked under roundtrip",
+      "clauses": [
+        "C2-H-220",
+        "C2-H-222"
+      ],
+      "before": "a x[^1]\n\n[^1]: n\n\n[^2]: m\n",
+      "after": "n a x[^1]\n\n[^1]: n\n\n[^2]: m\n",
+      "options": {
+        "roundtrip": true
+      },
+      "expected": {
+        "html": "<p><ins class=\"carve-diff\">n </ins>a x<a id=\"fnref1\" href=\"#fn1\" role=\"doc-noteref\" data-carve-footnote-label=\"1\"><sup>1</sup></a></p>\n<section role=\"doc-endnotes\" aria-label=\"Footnotes\">\n  <hr>\n  <ol>\n    <li id=\"fn1\" data-carve-footnote-label=\"1\">\n      <p>n<a href=\"#fnref1\" role=\"doc-backlink\" aria-label=\"Back to reference\">↩</a></p>\n    </li>\n  </ol>\n</section>"
+      }
+    },
+    {
+      "id": "DR-054",
+      "summary": "snippet copies nested past the inline limit of one content, with an extension",
+      "clauses": ["C2-H-220", "C2-N-093"],
+      "before": "{$s0}: [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[{{ $s1 }}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}\n{$s1}: [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[{{ $s2 }}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}\n{$s2}: [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[x]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}]{.x}\n\n{{ $s0 }}\n",
+      "after": "x\n",
+      "options": {"extensions": ["carve.glossary"], "renderers": {"carve.glossary": "standard", "carve.term": "standard"}},
+      "expected": {"html": "<p><del class=\"carve-diff\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\"><span class=\"x\">x</span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></span></del><ins class=\"carve-diff\">x</ins></p>"}
     }
   ]
 }

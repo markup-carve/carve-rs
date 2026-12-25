@@ -4,7 +4,7 @@
 use super::super::{Error, ImportFormat, ImportInputReason};
 use super::{
     Destinations, Math, Sink, abbreviations, alert, alert_eligible, assess, caret_images,
-    control_url, definition_items, dialect, drop_repeated_notes, enclosing, escape,
+    control_url, definition_items, dialect, dotless_labels, drop_repeated_notes, enclosing, escape,
     flatten_nested_links, gfm_directives, keep_image_notes, label_fold, lazy_html, lf_endings,
     list_cap, mapped_shields, mark_tight, markdown_body_options, node_id, note_definition_labels,
     orphan_thematic, placeholder, read_document, recovery, reference_tasks, rewrite_math,
@@ -24,6 +24,13 @@ pub(super) fn wants_reference_scan(read: &str, gfm: bool) -> bool {
 }
 
 pub(in crate::api) fn markdown_options(input: &str, gfm: bool) -> comrak::Options<'static> {
+    let mut options = plain_options(input, gfm);
+    options.parse.broken_link_callback = dotless_labels::resolver(input, gfm);
+    options
+}
+
+/// `markdown_options` without the references that need a read of their own.
+pub(super) fn plain_options(input: &str, gfm: bool) -> comrak::Options<'static> {
     let mut o = comrak::Options::default();
     // comrak skips a leading U+FEFF before its frontmatter scan (carve#6447).
     let start = input.strip_prefix('\u{feff}').unwrap_or(input);

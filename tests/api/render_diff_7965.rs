@@ -19,7 +19,24 @@ fn options(case: &Value) -> RenderOptions {
     if let Some(shift) = case.pointer("/options/headingShift") {
         opts.heading_shift = serde_json::from_value(shift.clone()).unwrap();
     }
+    if let Some(on) = case.pointer("/options/roundtrip").and_then(Value::as_bool) {
+        opts.roundtrip = on;
+    }
     opts
+}
+
+fn host(case: &Value) -> api::Carve {
+    let mut host = api::Carve::new();
+    let names = case
+        .pointer("/options/extensions")
+        .and_then(Value::as_array);
+    for name in names.into_iter().flatten().map(|n| n.as_str().unwrap()) {
+        let renderer = case.pointer("/options/renderers").and_then(|r| r.get(name));
+        let options = api::StandardOptions::new().with_renderer(renderer.is_some());
+        host.enable_standard(name.parse().unwrap(), options)
+            .unwrap();
+    }
+    host
 }
 
 #[test]
@@ -44,14 +61,27 @@ fn every_staged_diff_render_case_passes() {
         );
         for key in case["options"].as_object().unwrap().keys() {
             assert!(
-                matches!(key.as_str(), "profile" | "rawHtml" | "headingShift"),
+                matches!(
+                    key.as_str(),
+                    "profile"
+                        | "rawHtml"
+                        | "headingShift"
+                        | "roundtrip"
+                        | "extensions"
+                        | "renderers"
+                ),
                 "{id}: option {key}"
             );
         }
         let opts = options(case);
-        let old = api::parse(case["before"].as_str().unwrap(), &opts.parse_options()).unwrap();
-        let next = api::parse(case["after"].as_str().unwrap(), &opts.parse_options()).unwrap();
-        let actual = api::render_diff(&old, &next, &opts).unwrap();
+        let host = host(case);
+        let parse = |side: &str| {
+            host.parse(case[side].as_str().unwrap(), &opts.parse_options())
+                .unwrap()
+        };
+        let actual = host
+            .render_diff(&parse("before"), &parse("after"), &opts)
+            .unwrap();
         gate.check(
             id,
             actual == case["expected"]["html"].as_str().unwrap(),

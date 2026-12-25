@@ -104,6 +104,10 @@ pub(super) fn read_document<'a>(
     let first = tilde.as_deref().unwrap_or(first);
     let keys = reread::Keys::new(marker);
     let second = keys.rewrite(first, root, gfm, pipes.as_ref().map(|&(_, key)| key));
+    let respelled = second
+        .as_ref()
+        .and_then(|text| super::dotless_labels::for_reading(text, options, gfm));
+    let options = respelled.as_ref().unwrap_or(options);
     if let Some(text) = &second {
         root = comrak::parse_document(arena, text, options);
     }

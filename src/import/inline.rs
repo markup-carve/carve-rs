@@ -862,9 +862,6 @@ impl Cx {
         if !notes::is_note_ref(&self.dom, id) {
             return None;
         }
-        if self.dropped_mark(id) {
-            return Some(Vec::new());
-        }
         let href = self.dom.attr(id, "href").unwrap_or("").to_string();
         let target = href.strip_prefix('#').unwrap_or(&href).to_string();
         let note = self.notes.get(&target).cloned();
@@ -879,12 +876,21 @@ impl Cx {
                 Some(_) => {}
             }
         }
+        if self.dropped_mark(id) {
+            return Some(Vec::new());
+        }
         let label = self
             .dom
             .attr(id, "data-carve-footnote-label")
             .map(str::to_string);
         let generated = is_generated_ref_id(self.dom.attr(id, "id"), &href, &self.dom.plain(id));
-        let mut omit = vec!["href", "role", "data-footnote-ref"];
+        let mut omit = vec![
+            "href",
+            "role",
+            "data-footnote-ref",
+            "data-carve-footnote-label",
+            "data-carve-snippet-mark",
+        ];
         if generated {
             omit.push("id");
         }
