@@ -44,6 +44,7 @@ mod gfm_ports_7096_7098;
 mod gfm_ports_batch6;
 mod gfm_private_use_5162;
 mod gfm_reference_key_case_5123;
+mod gfm_reference_fragments;
 mod gfm_reference_spelling_7445;
 mod gfm_references_7070;
 mod gfm_repeated_notes_5747;
