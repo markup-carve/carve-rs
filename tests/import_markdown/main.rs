@@ -78,3 +78,5 @@ mod markdown_unicode_space_6438;
 mod fence_meta_7851;
 mod gfm_definition_collision_5767;
 mod gfm_www_control_5771;
+#[path = "../support/written_source.rs"]
+mod written_source;

@@ -6,3 +6,5 @@ mod multiline_comment_repair_8059;
 mod plus_open_fence_7873;
 mod row_continuation_fmt;
 mod writer_brace_5765;
+#[path = "../support/written_source.rs"]
+mod written_source;
