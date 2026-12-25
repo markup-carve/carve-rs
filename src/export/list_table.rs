@@ -367,22 +367,12 @@ fn grid_table<'a>(
     Some(converted)
 }
 
-fn is_list_table_extension(node: &Value) -> bool {
-    sv(node, "name") == Some("carve.listTable") && sv(node, "version") == Some("1")
-}
-
-/// The rows that [`list_table_as_table`] makes a table of, without making it.
-pub(super) fn list_table_rows(node: &Value) -> Option<&[Value]> {
-    let outer = node.pointer("/slots/rows/0")?;
-    (is_list_table_extension(node) && is_grid(outer)).then(|| children(outer))
-}
-
 /// The table a recognized list table writes as; `None` for any other node.
 pub(super) fn list_table_as_table<'v>(
     x: &mut Exporter<'v>,
     node: &'v Value,
 ) -> Option<Converted<'v>> {
-    if !is_list_table_extension(node) {
+    if sv(node, "name") != Some("carve.listTable") || sv(node, "version") != Some("1") {
         return None;
     }
     let slots = node.get("slots")?;
@@ -394,11 +384,21 @@ pub(super) fn list_table_as_table<'v>(
     )
 }
 
-/// Whether `outer` gives the rows of a table: each row has cells and starts with a list.
-fn is_grid(outer: &Value) -> bool {
-    ty(outer) == "list"
-        && !children(outer).is_empty()
-        && children(outer).iter().all(|row| {
+/// The rows that [`list_table_as_table`] or [`list_table_div_as_table`] makes a table of, without making it: each has
+/// cells and starts with a list.
+pub(super) fn list_table_rows(node: &Value) -> Option<&[Value]> {
+    let outer = if ty(node) == "block_extension" {
+        let named = sv(node, "name") == Some("carve.listTable") && sv(node, "version") == Some("1");
+        node.pointer("/slots/rows/0").filter(|_| named)?
+    } else {
+        let named = node.pointer("/attrs/classes/0")?;
+        let [outer] = children(node) else { return None };
+        (named == "list-table").then_some(outer)?
+    };
+    let rows = children(outer);
+    let is_grid = ty(outer) == "list"
+        && !rows.is_empty()
+        && rows.iter().all(|row| {
             let mut found = false;
             let mut blocks = children(row).iter();
             blocks.all(|block| {
@@ -406,16 +406,8 @@ fn is_grid(outer: &Value) -> bool {
                 found |= is_list && !children(block).is_empty();
                 found || is_list
             }) && found
-        })
-}
-
-/// Whether [`list_table_div_as_table`] gives a table, without making it.
-pub(super) fn is_list_table_div(node: &Value) -> bool {
-    let named = node.pointer("/attrs/classes/0");
-    let [outer] = children(node) else {
-        return false;
-    };
-    named.is_some_and(|name| name == "list-table") && is_grid(outer)
+        });
+    is_grid.then_some(rows)
 }
 
 /// A div named `list-table` (C2-W-039) that the extension did not claim, read
@@ -424,9 +416,7 @@ pub(super) fn list_table_div_as_table<'v>(
     x: &mut Exporter<'v>,
     node: &'v Value,
 ) -> Option<Converted<'v>> {
-    if !is_list_table_div(node) {
-        return None;
-    }
+    list_table_rows(node)?;
     let [outer] = children(node) else { return None };
     grid_table(x, outer, node.get("attrs"), list(node, "title"))
 }

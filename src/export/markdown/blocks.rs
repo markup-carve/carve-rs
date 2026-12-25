@@ -257,7 +257,13 @@ pub(super) fn flatten<'v>(
                 write_text(run, &format!("{label}{table}"));
                 return Ok(());
             }
-            write_blocks(m, run, extension_blocks(node))
+            let fallback = list(node, "fallback");
+            let nodes = if fallback.is_empty() {
+                children(node)
+            } else {
+                fallback
+            };
+            write_blocks(m, run, nodes)
         }
         _ => write_blocks(m, run, children(node)),
     }
@@ -557,7 +563,7 @@ pub(super) fn carrier_markers(m: &State<'_, '_>, node: &Value) -> Option<Markers
         return None;
     }
     let carries = match ty(node) {
-        "div" => !is_list_table_div(node),
+        "div" => list_table_rows(node).is_none(),
         "admonition" | "directive" | "line_block" | "figure_group" => true,
         _ => false,
     };

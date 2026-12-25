@@ -2,7 +2,7 @@
 
 use super::Target;
 use super::common::{sv, ty};
-use super::list_table::is_list_table_div;
+use super::list_table::list_table_rows;
 use super::order::{Kind, Order};
 use crate::api::{ByteRange, IncludedBy};
 use serde_json::Value;
@@ -151,7 +151,7 @@ fn locate<'v>(node: &'v Value, pointer: &mut String, around: &mut Around, seek: 
     let is_node = node.is_object();
     if is_node {
         seek.kinds
-            .push(Kind::of(ty(node)).at(seek.target, || is_list_table_div(node)));
+            .push(Kind::of(ty(node)).at(seek.target, || list_table_rows(node).is_some()));
     }
     if seek.wanted.contains(&id) {
         seek.place(id, pointer, around);

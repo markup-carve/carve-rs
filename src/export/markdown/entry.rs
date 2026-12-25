@@ -20,6 +20,7 @@ fn collect<'v>(x: &Exporter<'v>) -> Initial<'v> {
     let mut referenced = HashSet::new();
     let mut notes_hold_headings = false;
     let mut note_refs = Vec::new();
+    let mut line_blocks = false;
     each_owned_node(document, &mut |node, owner| match ty(node) {
         "footnote" => {
             let key = sv(node, "key").unwrap_or("");
@@ -37,6 +38,8 @@ fn collect<'v>(x: &Exporter<'v>) -> Initial<'v> {
                 referenced.insert(key);
             }
         }
+        "table_cell" => line_blocks |= children(node).iter().any(|c| ty(c) != "cell_paragraph"),
+        "caption" => line_blocks |= children(node).iter().any(|c| ty(c) != "paragraph"),
         _ => {}
     });
     // Only a footnote with a heading can shift the slug numbering.
@@ -45,7 +48,7 @@ fn collect<'v>(x: &Exporter<'v>) -> Initial<'v> {
     } else {
         HashSet::new()
     };
-    let slugs = heading_slugs(x, document, &referenced_footnotes);
+    let slugs = heading_slugs(x, document, &referenced_footnotes, line_blocks);
     Initial {
         footnotes,
         reserved_footnote_keys,
