@@ -65,10 +65,20 @@ pub(crate) fn write_value_with(
     if !facts.unhosted_fields && !facts.attribute_lines && !facts.adjacent_plain_text {
         return write_trimmed(V::Json(doc), &pool, settings, None, Some(&facts));
     }
-    if facts.unhosted_fields {
-        return write_stripped(doc, settings);
-    }
     let mut normalized = editable();
+    if facts.unhosted_fields {
+        let unhosted = Unhosted::of(V::Json(doc), &settings.extensions);
+        unhosted.for_each_removal(|path, field| {
+            let node = normalized.pointer_mut(path);
+            if let Some(node) = node.and_then(|node| node.as_object_mut()) {
+                node.remove(field);
+            }
+        });
+        let mut facts = JsonFacts::of(&normalized);
+        facts.unhosted_fields = false;
+        let (source, entries) = write_value_with(&normalized, settings, facts);
+        return (source, unhosted.with_losses(V::Json(doc), entries));
+    }
     let mut losses = Vec::new();
     let mut kept = std::collections::HashMap::new();
     let mut offsets = std::collections::HashMap::new();
@@ -99,24 +109,6 @@ pub(crate) fn write_value_with(
     }
     written_losses.extend(losses);
     (source, in_document_order(V::Json(doc), written_losses))
-}
-
-/// The write of `doc` without the fields that have no spelling.
-fn write_stripped(doc: &Value, settings: &Settings) -> (String, Vec<Entry>) {
-    let mut stripped = doc.clone();
-    let unhosted = Unhosted::of(V::Json(doc), &settings.extensions);
-    unhosted.for_each_removal(|path, fields| {
-        let node = stripped.pointer_mut(path);
-        if let Some(node) = node.and_then(|node| node.as_object_mut()) {
-            for field in fields {
-                node.remove(*field);
-            }
-        }
-    });
-    let mut facts = JsonFacts::of(&stripped);
-    facts.unhosted_fields = false;
-    let (source, entries) = write_value_with(&stripped, settings, facts);
-    (source, unhosted.with_losses(V::Json(doc), entries))
 }
 
 /// `settings` with the layout at the paths of the coalesced tree.

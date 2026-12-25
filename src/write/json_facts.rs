@@ -282,21 +282,8 @@ fn opens_with_caret(children: Option<V<'_>>) -> bool {
 pub(super) fn has_attribute_lines(value: &Value) -> bool {
     match value {
         Value::Object(map) => {
-            if map
-                .get("attrs")
-                .and_then(|a| a.get("keyValues"))
-                .and_then(Value::as_array)
-                .is_some_and(|pairs| {
-                    pairs.iter().any(|pair| {
-                        pair.get(1)
-                            .and_then(Value::as_str)
-                            .is_some_and(|v| v.contains('\n'))
-                    })
-                })
-            {
-                return true;
-            }
-            map.values().any(has_attribute_lines)
+            holds_value_line_feed(map.get("attrs").map(V::Json))
+                || map.values().any(has_attribute_lines)
         }
         Value::Array(items) => items.iter().any(has_attribute_lines),
         _ => false,

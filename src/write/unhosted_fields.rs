@@ -125,13 +125,15 @@ impl Unhosted {
         });
     }
 
-    /// [`Unhosted::strip`] of the JSON form: calls `remove` with the path of each node and its fields to take out.
-    pub(super) fn for_each_removal(&self, mut remove: impl FnMut(&str, &[&str])) {
+    /// [`Unhosted::strip`] of the JSON form: calls `remove` with the path of a node and each of its fields to take out.
+    pub(super) fn for_each_removal(&self, mut remove: impl FnMut(&str, &str)) {
         for (path, fields) in &self.texts {
-            remove(path, fields);
+            for field in fields {
+                remove(path, field);
+            }
         }
         for path in &self.unread {
-            remove(path, &["source"]);
+            remove(path, "source");
         }
     }
 

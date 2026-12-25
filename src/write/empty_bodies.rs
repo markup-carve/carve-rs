@@ -229,7 +229,8 @@ impl EmptyBodies {
     /// Makes the supplied tree `doc` the copy.
     pub(super) fn fill_json(&self, doc: &mut Value) {
         for path in &self.refused {
-            if let Some(node) = doc.pointer_mut(path).and_then(Value::as_object_mut) {
+            let node = doc.pointer_mut(path);
+            if let Some(node) = node.and_then(|node| node.as_object_mut()) {
                 node.remove("source");
             }
         }
