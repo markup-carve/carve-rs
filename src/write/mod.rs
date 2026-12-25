@@ -196,7 +196,13 @@ pub(crate) fn format_view<'t>(
             settings.fallback_source = Some(src.to_string());
         }
     }
-    let (output, mut entries) = write_trimmed(doc, pool, &settings, src.map(str::len), None);
+    // C2-W-016, C2-W-022: only a copy can lose the blanks that a parse keeps before a CR.
+    let written = if src.is_some_and(trim::holds_spaced_cr) {
+        V::Json(pool.alloc(doc.to_value()))
+    } else {
+        doc
+    };
+    let (output, mut entries) = write_trimmed(written, pool, &settings, src.map(str::len), None);
     if !entries.is_empty()
         && let Some(source) = settings.source.as_deref().or(src)
     {

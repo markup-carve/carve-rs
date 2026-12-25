@@ -4,7 +4,8 @@
 mod empty_pair;
 
 use super::super::{
-    Coalesced, Entry, JsonFacts, Value, facts, loss_entry, table, trim::PathMap, trim::TrimmedText,
+    Coalesced, Entry, JsonFacts, Value, facts, loss_entry, table,
+    trim::{self, Behind, LineEnds, PathMap, TrimmedText},
 };
 use crate::ast::owned::{
     Attrs, Children, CitationLocator, Document, ExtensionPayload, ExtensionSlots, Node,
@@ -424,7 +425,7 @@ pub(super) fn trim(doc: &mut Document, layout: Option<&[facts::Entry]>) -> PathM
         paths: PathMap::default(),
         content: Content::default(),
         skip: None,
-        cell: false,
+        line_ends: LineEnds::Text,
     };
     visit_document_json(doc, &mut visitor);
     visitor.list(&mut doc.children, "/children");
@@ -589,15 +590,14 @@ struct Trimmer<'a> {
     paths: PathMap,
     content: Content,
     skip: Option<String>,
-    /// The content stands in a table cell.
-    cell: bool,
+    line_ends: LineEnds,
 }
 
 /// The slot of the node being visited whose content can end a source line.
 #[derive(Clone, Copy, Default)]
 struct Content {
     slot: &'static str,
-    line_end: bool,
+    line_end: Behind,
 }
 
 impl Trimmer<'_> {
@@ -613,11 +613,8 @@ impl Trimmer<'_> {
             let original = format!("{parent}{at}");
             table::writes_delimited(V::Json(table), self.recorded(&original))
         };
-        let (trimmed, paths) = super::super::trim::trim_with(&wrapper, &delimited, None)
-            .map_or_else(
-                || (wrapper, PathMap::default()),
-                super::super::trim::Trimmed::into_parts,
-            );
+        let (trimmed, paths) = trim::trim_with(&wrapper, &delimited, None)
+            .map_or_else(|| (wrapper, PathMap::default()), trim::Trimmed::into_parts);
         if let Value::Object(mut fields) = trimmed {
             *value = fields.remove(field).unwrap_or(Value::Null);
         }
@@ -675,9 +672,11 @@ impl Visit for Trimmer<'_> {
         let original_len = nodes.len();
         let mut removed = vec![false; original_len];
         let Content { slot, line_end } = self.content;
-        let mut behind = line_end && path.rsplit('/').next() == Some(slot);
+        let is_slot = path.rsplit('/').next() == Some(slot);
+        let mut behind = if is_slot { line_end } else { Behind::Content };
         for (index, node) in nodes.iter_mut().enumerate().rev() {
-            if let Some(TrimmedText { value: kept, cuts }) = trimmable_text(node, behind, self.cell)
+            if let Some(TrimmedText { value: kept, cuts }) =
+                trimmable_text(node, behind, self.line_ends)
             {
                 if !cuts.is_empty() {
                     self.paths.cuts.insert(format!("{path}/{index}"), cuts);
@@ -698,7 +697,7 @@ impl Visit for Trimmer<'_> {
                 self.node(node, &format!("{path}/{index}"));
                 self.content = Content { slot, line_end };
             }
-            behind = starts_with_line_end(node, self.cell).unwrap_or(behind);
+            behind = start_of(node, behind, self.line_ends).unwrap_or(behind);
         }
         if removed.contains(&true) {
             let kept = removed
@@ -714,12 +713,16 @@ impl Visit for Trimmer<'_> {
 
     fn node(&mut self, node: &mut Node, path: &str) {
         let prior = self.content;
-        let cell = self.cell;
-        self.cell |= matches!(node, Node::TableCell(_));
+        let above = self.line_ends;
+        self.line_ends = match node {
+            Node::TableCell(_) => LineEnds::Cell,
+            Node::SnippetDefinition(_) => LineEnds::Snippet,
+            _ => above,
+        };
         if is_line_holder(node) {
             self.content = Content {
                 slot: "children",
-                line_end: true,
+                line_end: Behind::Line,
             };
         } else if unwritten_wrapper(node).is_none() {
             self.content = Content::default();
@@ -730,7 +733,7 @@ impl Visit for Trimmer<'_> {
             visit_fields(node, path, self);
         }
         self.content = prior;
-        self.cell = cell;
+        self.line_ends = above;
     }
 }
 
@@ -750,23 +753,21 @@ fn unwritten_wrapper(node: &Node) -> Option<(&'static str, &Children)> {
     }
 }
 
-/// Whether `node` starts with a line end, or `None` where it writes nothing.
-fn starts_with_line_end(node: &Node, cell: bool) -> Option<bool> {
+/// What the start of `node` is for the text before it, or `None` where it writes nothing.
+fn start_of(node: &Node, behind: Behind, at: LineEnds) -> Option<Behind> {
     if let Some((_, content)) = unwritten_wrapper(node) {
-        return content
-            .iter()
-            .find_map(|child| starts_with_line_end(child, cell));
+        return trim::start_of_content(content, behind, |n, b| start_of(n, b, at));
     }
     let writes_nothing = match node {
-        Node::SoftBreak(_) => return Some(true),
+        Node::SoftBreak(_) => return Some(Behind::Line),
         Node::Text(text) => {
-            return super::super::trim::text_starts_with_line_end(&text.value, cell);
+            return trim::start_of_text(&text.value, behind, at);
         }
         Node::CitationGroup(group) => group.raw.is_empty(),
         Node::Ruby(ruby) => ruby.pairs.is_empty(),
         _ => is_empty_pair(node),
     };
-    (!writes_nothing).then_some(false)
+    (!writes_nothing).then_some(Behind::Content)
 }
 
 fn is_line_holder(node: &Node) -> bool {
@@ -782,7 +783,7 @@ fn is_line_holder(node: &Node) -> bool {
     )
 }
 
-fn trimmable_text(node: &Node, ends: bool, cell: bool) -> Option<TrimmedText> {
+fn trimmable_text(node: &Node, behind: Behind, at: LineEnds) -> Option<TrimmedText> {
     let Node::Text(text) = node else {
         return None;
     };
@@ -794,5 +795,5 @@ fn trimmable_text(node: &Node, ends: bool, cell: bool) -> Option<TrimmedText> {
     {
         return None;
     }
-    super::super::trim::trimmed_text(&text.value, ends, cell)
+    trim::trimmed_text(&text.value, behind, at)
 }
