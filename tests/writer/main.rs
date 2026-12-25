@@ -40,6 +40,7 @@ mod writer_caption_kinds_7513;
 mod writer_caption_leading_break_8215;
 mod writer_caption_line_feed_5371;
 mod writer_caption_losses_5380;
+mod writer_caret_in_lost_wrapper_8755;
 mod writer_caret_lines_6585;
 mod writer_cases;
 mod writer_cell_breaks_8668;

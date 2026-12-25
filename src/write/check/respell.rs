@@ -12,7 +12,7 @@ use super::{
 };
 use crate::ast::NodeKind;
 use crate::view::V;
-use crate::write::grammar::{self, byte, ch};
+use crate::write::grammar::{self, byte};
 use crate::write::node::kind;
 
 pub(super) fn take_attempt<'t>(w: &mut Writer<'t>, n: usize) -> Attempt<'t> {
@@ -181,12 +181,8 @@ pub(super) fn escape_key_caret<'t>(w: &Writer<'t>, c: &mut Check<'t>, e: N<'t>) 
     if kind(e) != NodeKind::Link || c.flags & IN_NOTE != 0 || !key_is_content(e) {
         return false;
     }
-    children(e).first().is_some_and(|f| {
-        kind(f) == NodeKind::Text
-            && text(f).starts_with(ch::CARET)
-            && !is_escaped(w, c, f, 0)
-            && escape_at(w, c, f, 0)
-    })
+    super::super::note_pairs::leading_caret_text(e)
+        .is_some_and(|first| !is_escaped(w, c, first, 0) && escape_at(w, c, first, 0))
 }
 
 /// carve#6331: an opener `{^` in superscript text mixed with other content can take the superscript's closer.
