@@ -344,20 +344,17 @@ fn text_leaf<'t>(
 }
 
 fn heading<'t>(w: &mut Writer<'t>, node: N<'t>, prefix: &str, flags: u32) {
-    let mut level = int(node, "level").unwrap_or(1).max(1);
-    if level > MAX_HEADING_LEVEL {
+    if int(node, "level").is_some_and(|level| level > MAX_HEADING_LEVEL) {
         lose(w, node, Some("level"));
-        level = MAX_HEADING_LEVEL;
     }
-    let n = usize::try_from(level).unwrap_or(1);
-    text_leaf(
-        w,
-        node,
-        prefix,
-        flags,
-        &format!("{} ", "=".repeat(n)),
-        &" ".repeat(n + 1),
-    );
+    let mark = heading_mark(node);
+    let indent = " ".repeat(mark.len() + 1);
+    text_leaf(w, node, prefix, flags, &format!("{mark} "), &indent);
+}
+
+pub(super) fn heading_mark(node: V<'_>) -> String {
+    let level = int(node, "level").unwrap_or(1).clamp(1, MAX_HEADING_LEVEL);
+    "=".repeat(usize::try_from(level).unwrap_or(1))
 }
 
 fn path_quoted(value: &str) -> String {
