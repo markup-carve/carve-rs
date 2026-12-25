@@ -173,12 +173,7 @@ fn node_text(
                 | Node::Comment(_)
                 | Node::CitationGroup(_) => {}
                 other => {
-                    let shown = if degraded.is_some() {
-                        shown_children(other)
-                    } else {
-                        other.children()
-                    };
-                    if let Some(children) = shown {
+                    if let Some(children) = text_children(other, degraded.is_some()) {
                         if !tail.is_empty() {
                             pending.push(TextStep::List(tail));
                         }
@@ -192,6 +187,15 @@ fn node_text(
             Some(TextStep::Punctuation(ch)) => out.push(ch),
             None => break,
         }
+    }
+}
+
+/// The children that [`node_text`] reads: a degraded block shows the fallback, a slug or a label does not.
+fn text_children<'r, 'a>(node: &'r Node<'a>, degraded: bool) -> Option<&'r [Node<'a>]> {
+    if degraded {
+        shown_children(node)
+    } else {
+        node.children()
     }
 }
 
