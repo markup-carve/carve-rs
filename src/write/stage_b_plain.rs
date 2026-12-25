@@ -222,7 +222,7 @@ fn add_forms(w: &mut Writer<'_>, nodes: &[N<'_>]) {
     }
 }
 
-fn read_back<'t>(
+pub(super) fn read_back<'t>(
     w: &mut Writer<'t>,
     (doc, group, first): (N<'t>, Arr<'t>, bool),
     round: &mut Round<'_>,

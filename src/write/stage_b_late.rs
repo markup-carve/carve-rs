@@ -1,9 +1,9 @@
 //! C2-W-088: the note repair of a group, which waits for its authored-block fallback.
 
+use super::super::GroupReads;
 use super::super::node::{N, id};
 use super::super::repair::SavedGroup;
 use super::super::state::Writer;
-use super::super::{GroupReads, Round};
 use super::StageB;
 use crate::view::Arr;
 
@@ -49,26 +49,7 @@ pub(in crate::write) fn late_note<'t>(
     let losses = w.sp.losses.len();
     let settled = SavedGroup::new(w, group);
     note.failed.restore(w, losses, group);
-    let round = Round {
-        chunks: reads.kept,
-        reads: reads.reads,
-        last: None,
-        try_authored: false,
-        source: None,
-        equal: false,
-        repeated: false,
-    };
-    let mut stage = StageB {
-        reported: losses,
-        w,
-        doc,
-        group,
-        first,
-        round,
-        restart: None,
-        restarted: false,
-        context_blank: false,
-    };
+    let mut stage = StageB::new(w, (doc, group, first), reads);
     let kept = stage.settle_pending_note(&note.bare) && stage.round.equal;
     if !kept {
         // A refused parse is a reported loss of the group (C2-W-133), also where the earlier spelling stays.

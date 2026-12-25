@@ -128,10 +128,6 @@ pub(super) fn take_authored_blocks<'t>(
     let mut tested = None;
     let by_leaf = authored_reads_back(w, (group, first), &failing, &mut tested, cache, &titles)
         || authored_reads_back(w, (group, first), &rest, &mut tested, cache, &titles);
-    if by_leaf && holds_text_outside(w, group) {
-        // C2-W-146: the blocks beside the restored ones were not linted in a group that reads back.
-        super::lint_marks::finish(w, group, first, cache, true);
-    }
     if by_leaf
         || lazy_lines_read_back(w, (group, first), &[failing, rest].concat(), cache, &titles)
         || authored_group_reads_back(w, (group, first), cache, &titles)
@@ -144,6 +140,11 @@ pub(super) fn take_authored_blocks<'t>(
         w.sp.losses.truncate(reported);
         w.sp.losses.extend(retained);
         w.settlement.terminal_cr = titles.lost_cr;
+        if by_leaf && holds_text_outside(w, group) {
+            // The steps of a group that reads back, which the blocks beside the restored ones have not had yet.
+            super::stage_b::bare_carets_beside_authored(w, (doc, group, first), cache);
+            super::lint_marks::finish(w, group, first, cache, true);
+        }
     } else {
         w.sp.losses.truncate(losses);
         w.lines = lines;

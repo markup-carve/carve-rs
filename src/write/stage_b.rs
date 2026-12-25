@@ -14,13 +14,16 @@ use crate::write::node::kind;
 use plain::Outcome;
 use std::collections::{HashMap, HashSet};
 
+pub(super) use attribute_quote::restore_attribute_quotes;
 pub(super) use late::{LateNote, late_note};
-pub(super) use note_carets::keep_lost_pairs;
+pub(super) use note_carets::{bare_carets_beside_authored, keep_lost_pairs};
 pub(super) use plain::PlainFallback;
 pub(super) use signs::{joined_head, spell_joined_signs};
 
 #[path = "stage_b_alts.rs"]
 mod alts;
+#[path = "stage_b_attribute_quote.rs"]
+mod attribute_quote;
 #[path = "stage_b_backticks.rs"]
 mod backticks;
 #[path = "stage_b_brackets.rs"]
@@ -97,27 +100,7 @@ fn repair_group_stage_b<'t>(
     w.waiting = WaitingSteps::default();
     let end = group_end(w, children(doc), from);
     let group = children(doc).slice(from, end).unwrap_or_else(Arr::empty);
-    let round = Round {
-        chunks: reads.kept,
-        reads: reads.reads,
-        last: None,
-        try_authored: false,
-        source: None,
-        equal: false,
-        repeated: false,
-    };
-    StageB {
-        reported: w.sp.losses.len(),
-        w,
-        doc,
-        group,
-        first,
-        round,
-        restart: None,
-        restarted: false,
-        context_blank: false,
-    }
-    .run();
+    StageB::new(w, (doc, group, first), reads).run();
     end
 }
 
@@ -141,7 +124,25 @@ struct StageB<'w, 't, 'r> {
     context_blank: bool,
 }
 
-impl<'t> StageB<'_, 't, '_> {
+impl<'w, 't, 'r> StageB<'w, 't, 'r> {
+    fn new(
+        w: &'w mut Writer<'t>,
+        (doc, group, first): (N<'t>, Arr<'t>, bool),
+        reads: GroupReads<'r>,
+    ) -> Self {
+        Self {
+            reported: w.sp.losses.len(),
+            w,
+            doc,
+            group,
+            first,
+            round: reads.round(),
+            restart: None,
+            restarted: false,
+            context_blank: false,
+        }
+    }
+
     fn write(&mut self) {
         reset_lines(self.w);
         blocks::write_blocks(self.w, self.group, "", 0, false);

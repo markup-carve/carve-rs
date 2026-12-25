@@ -105,12 +105,13 @@ impl<'t> Lone<'t, '_, '_> {
             .first()
             .is_some_and(|head| node::id(head) == node::id(tree));
         let starts = self.how.first && is_first;
-        // The sole block of a group was read with it.
-        let is_known = is_first && self.group.len() == 1;
+        let source = group_source(w, starts);
+        // The sole block of a group was read with it, and that parse is not charged again.
+        let is_known = is_first && self.group.len() == 1 && self.round.reads.get(&source).is_some();
         if !is_known && !fits_budget(w, starts) {
             return None;
         }
-        let source = group_source(w, starts);
+        let spent = (w.parses, w.work_chars);
         self.round.read(w, source, |w, _, parsed| {
             let read = read_in(node, tree, children(parsed));
             let line_ends = self.how.line_ends;
@@ -121,6 +122,9 @@ impl<'t> Lone<'t, '_, '_> {
                 self.add_failing(w, node, read);
             }
         });
+        if is_known {
+            (w.parses, w.work_chars) = spent;
+        }
         Some(())
     }
 

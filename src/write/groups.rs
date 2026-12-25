@@ -177,6 +177,9 @@ fn take_waiting_steps<'t>(
     {
         settle_kept(w, group, (first, reported), reads);
     }
+    if w.sp.losses.len() > reported {
+        stage_b::restore_attribute_quotes(w, (doc, group, first), reported, reads);
+    }
     if let Some(note) = late.filter(|_| w.sp.losses.len() > reported)
         && stage_b::late_note(w, (doc, group, first), reads, note)
     {
@@ -297,7 +300,7 @@ fn node_changes(w: &mut Writer<'_>, group: Arr<'_>, source: String, reads: Group
 }
 
 /// C2-W-146: a step that reads back takes the losses of its group back and gets the pair rounds of any other form.
-fn settle_kept<'t>(
+pub(super) fn settle_kept<'t>(
     w: &mut Writer<'t>,
     group: Arr<'t>,
     (first, reported): (bool, usize),

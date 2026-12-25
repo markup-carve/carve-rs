@@ -99,12 +99,21 @@ fn a_second_format_changes_nothing() {
         "- . 1{/\\`/}\\`{\\\"`\\\\[`\n  . - \\*a\n",
         "| $ | | |\n| \\`}`a` | \\$\\` `` ` `` | *\\`\\\\`` ` |\n",
         "| `c`-`` ```$\\`\\  | ` |\n",
+        "| ^[^[\\]\\[\\][^]{} | \\<\\---- |\n",
     ] {
         assert_eq!(format(source), source);
         let (written, losses) = write(source);
         assert_eq!(losses, Vec::<String>::new(), "{source:?} -> {written:?}");
         assert_eq!(format(&written), written, "{source:?}");
     }
+}
+
+/// The text's own quote opens the attribute shape, so its backslash frees the smart quote behind it.
+#[test]
+fn a_smart_quote_in_an_attribute_shape_is_kept() {
+    let written = write("[]{k=\\\"{\"}^[[^][]\n");
+    let expected = "\\[]{k=\\\"{\"}^[[^][]\n";
+    assert_eq!(written, (expected.to_owned(), Vec::new()));
 }
 
 /// Each cell reads back alone, and the backticks of two cells still pair.

@@ -85,7 +85,7 @@ impl<'k> Reads<'k> {
         self.chars.get() - self.base.get()
     }
 
-    fn get(&self, text: &str) -> Option<(&'k str, V<'k>)> {
+    pub(super) fn get(&self, text: &str) -> Option<(&'k str, V<'k>)> {
         let list = self.list.borrow();
         if list.len() <= LISTED_READS {
             return list.iter().find(|(source, _)| *source == text).copied();
