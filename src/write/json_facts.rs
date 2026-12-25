@@ -38,6 +38,10 @@ pub(crate) struct JsonFacts {
     pub(super) estimate: usize,
     /// [`unhosted_fields::holds`]
     pub(crate) unhosted_fields: bool,
+    /// The tree holds a line block.
+    line_blocks: bool,
+    /// The tree holds a line comment.
+    comments: bool,
     /// The count of each [`COUNTED`] node type, for the GFM import assessments (carve#7059).
     nodes: [u32; COUNTED.len()],
 }
@@ -151,6 +155,8 @@ impl JsonFacts {
             block_slots: false,
             marker_nodes: false,
             unhosted_fields: false,
+            line_blocks: false,
+            comments: false,
             estimate: 0,
             nodes: [0; COUNTED.len()],
         }
@@ -171,6 +177,17 @@ impl JsonFacts {
     pub(crate) fn nodes(&self, kind: &str) -> Option<usize> {
         let at = counted_at(NodeKind::from_name(kind))?;
         self.nodes.get(at).map(|&n| n as usize)
+    }
+
+    /// Whether a line block may hold a line comment, as in `LineBlockComments`.
+    pub(crate) const fn line_comments(&self) -> bool {
+        self.line_blocks && self.comments
+    }
+
+    /// The facts of a tree from which those comments are gone.
+    pub(crate) const fn without_line_comments(mut self) -> Self {
+        self.comments = false;
+        self
     }
 
     pub(crate) fn has_code(&self) -> bool {
@@ -216,6 +233,8 @@ impl JsonFacts {
                     self.mark_text = self.mark_text || pairs::marked_text(text);
                 }
             }
+            NodeKind::LineBlock => self.line_blocks = true,
+            NodeKind::Comment => self.comments = true,
             NodeKind::TableCell => {
                 let counted = |v: Option<V<'_>>| v.and_then(V::as_i64).unwrap_or(1) > 1;
                 self.counts |= counted(field("colspan")) || counted(field("rowspan"));

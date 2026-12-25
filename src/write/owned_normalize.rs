@@ -2,6 +2,9 @@
 
 #[path = "owned_empty_pair.rs"]
 mod empty_pair;
+#[path = "owned_line_comments.rs"]
+mod line_comments;
+pub(crate) use line_comments::strip_line_comments;
 
 use super::super::{
     Coalesced, Entry, JsonFacts, Value, facts, loss_entry, table, trim::PathMap, trim::TrimmedText,

@@ -514,24 +514,28 @@ impl PathMap {
 
     /// The sidecar entries with their paths in the copy; an entry or wrap of a removed node is gone.
     pub fn forward_layout(&self, layout: &[Entry]) -> Vec<Entry> {
-        layout
-            .iter()
-            .filter_map(|entry| {
-                let mut entry = Entry {
-                    path: self.forward(&entry.path)?,
-                    ..entry.clone()
-                };
-                if let Some(wraps) = &mut entry.facts.wraps {
-                    wraps.retain_mut(|wrap| {
-                        self.forward(&wrap.path)
-                            .map(|path| wrap.path = path)
-                            .is_some()
-                    });
-                }
-                Some(entry)
-            })
-            .collect()
+        moved_layout(layout, |path| self.forward(path))
     }
+}
+
+/// The sidecar entries at the paths `forward` gives; an entry or wrap of a removed node is gone.
+pub(super) fn moved_layout(
+    layout: &[Entry],
+    forward: impl Fn(&str) -> Option<String>,
+) -> Vec<Entry> {
+    layout
+        .iter()
+        .filter_map(|entry| {
+            let mut entry = Entry {
+                path: forward(&entry.path)?,
+                ..entry.clone()
+            };
+            if let Some(wraps) = &mut entry.facts.wraps {
+                wraps.retain_mut(|wrap| forward(&wrap.path).map(|path| wrap.path = path).is_some());
+            }
+            Some(entry)
+        })
+        .collect()
 }
 
 impl Trimmed {
