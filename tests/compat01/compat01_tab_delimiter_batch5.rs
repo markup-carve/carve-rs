@@ -1,0 +1,1 @@
+../compat01_tab_delimiter_batch5.rs

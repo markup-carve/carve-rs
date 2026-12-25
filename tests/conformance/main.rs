@@ -1,4 +1,5 @@
 // Integration tests grouped by area to share one Cargo test executable.
+mod clause_case_files;
 mod clause_cases;
 #[path = "../support/common.rs"]
 mod common;

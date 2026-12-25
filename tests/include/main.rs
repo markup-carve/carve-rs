@@ -1,4 +1,6 @@
 // Integration tests grouped by area to share one Cargo test executable.
+#[path = "../support/cli_stdin.rs"]
+mod cli_stdin;
 #[path = "../support/common.rs"]
 mod common;
 #[path = "../support/holds.rs"]
@@ -7,6 +9,7 @@ mod include_absolute_option;
 mod include_clauses;
 mod include_findings_rs_pa;
 mod include_reference_scope;
+mod include_security;
 mod include_vectors;
 mod included_by_6812;
 mod resolve_examples;

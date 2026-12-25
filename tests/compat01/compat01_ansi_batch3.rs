@@ -1,0 +1,1 @@
+../compat01_ansi_batch3.rs

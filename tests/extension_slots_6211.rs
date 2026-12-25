@@ -1,5 +1,6 @@
 //! The core writes the slots of a standard extension where they stand in the tree: no level
 //! copies its body, and a slot keeps its snippet carriers and the paths of its findings.
+//! A program of its own: it counts allocations with a global allocator.
 use serde_json::{Value, json};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

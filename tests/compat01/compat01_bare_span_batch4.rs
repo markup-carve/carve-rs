@@ -1,0 +1,1 @@
+../compat01_bare_span_batch4.rs

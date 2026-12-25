@@ -2,6 +2,7 @@
 //! A `#[cfg]` is only as good as the next person remembering it, so the
 //! library's filesystem call sites are an inventory: a new one has to be put on
 //! one side of the `fs` feature on purpose.
+//! A program of its own: CI runs it alone, with `--no-default-features`.
 
 use std::path::{Path, PathBuf};
 
