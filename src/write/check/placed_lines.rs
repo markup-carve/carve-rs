@@ -2,20 +2,21 @@
 //! depend on more than its paragraphs, each line of the tree is found in the written source and compared with what the
 //! parse holds there. What stands between these lines, as the marker of a list or a quote, is taken as the parse has it.
 
-use super::super::blocks::title_quotes;
-use super::super::inline::{IN_CELL, write_inlines};
-use super::super::node::{N, children, id, is_break, is_inline_parent, outer_text, span};
+use super::super::blocks::{claimed_fence, title_quotes};
+use super::super::inline::{IN_CELL, without_breaks_around, write_inlines};
+use super::super::node::{N, children, id, is_break, is_inline_parent, outer_text, s, span, text};
 use super::super::read_form::has_unknown_form;
 use super::super::state::Writer;
 use super::compare::compare_leaf_content;
 use super::read_blocks::{Asked, drop_stand_ins};
-use super::{Check, escape_line_start, refs};
+use super::{Check, Meeting, escape_line_start, refs};
 use crate::ast::NodeKind;
 use crate::hash::AddrSet;
 use crate::view::{Arr, V};
 use crate::write::Pool;
 use crate::write::node::kind;
 use serde_json::json;
+use std::borrow::Cow;
 
 /// Searches without a result before no further line is looked for, so that the search stays linear (C2-W-010).
 const MAX_MISSES: usize = 8;
@@ -39,8 +40,23 @@ impl Slot {
         matches!(
             (self, rest),
             (_, [b'\n', ..]) | (Self::Line, [b'\\', b'\n', ..]) | (Self::Cell, [b'|', ..])
-        )
+        ) || self == Self::Cell && ends_in_hard_break(rest)
     }
+}
+
+/// C2-L-035: whether `rest` is the backslash of a hard break at the end of its cell.
+fn ends_in_hard_break(rest: &[u8]) -> bool {
+    let [b'\\', rest @ ..] = rest else {
+        return false;
+    };
+    let end = rest.iter().find(|b| !matches!(b, b' ' | b'\t'));
+    matches!(end, Some(b'\n' | b'|'))
+}
+
+/// A line of the tree with its slot, or the text of a block that holds no inlines, which is only passed over.
+enum TreeLine<'t> {
+    Inlines(Vec<N<'t>>, Slot),
+    Opaque(Cow<'t, str>),
 }
 
 /// The inlines of one line of the tree, and the bytes they take in the source.
@@ -78,6 +94,7 @@ pub(super) fn compare<'t>(
     let losses = std::mem::take(&mut c.losses);
     let value_at = std::mem::take(&mut c.value_at);
     let misaligned = c.misaligned;
+    c.meeting = Meeting::ByPlace;
     let mut asked = Asked::of(c);
     let mut comparison = Comparison {
         pool: w.pool,
@@ -88,9 +105,10 @@ pub(super) fn compare<'t>(
     for leaf in parsed_leaves(w.pool, as_) {
         match leaf {
             ParsedLeaf::Block(block) => comparison.leaf(w, c, block),
-            ParsedLeaf::Title(title) => comparison.leaf(w, c, title),
+            ParsedLeaf::Made(_, paragraph) => comparison.leaf(w, c, paragraph),
         }
     }
+    c.meeting = Meeting::InOrder;
     c.losses = losses;
     c.value_at = value_at;
     c.misaligned = misaligned;
@@ -98,8 +116,8 @@ pub(super) fn compare<'t>(
     drop_stand_ins(c, &comparison.stand_ins, &asked);
 }
 
-/// The lines of `blocks` in the order of the source, each with its slot.
-fn tree_lines(blocks: Arr<'_>) -> Vec<(Vec<N<'_>>, Slot)> {
+/// The lines of `blocks` in the order of the source.
+fn tree_lines(blocks: Arr<'_>) -> Vec<TreeLine<'_>> {
     let mut lines = Vec::new();
     let mut pending: Vec<_> = blocks.iter().rev().map(|node| (node, Slot::Line)).collect();
     while let Some((node, slot)) = pending.pop() {
@@ -108,12 +126,16 @@ fn tree_lines(blocks: Arr<'_>) -> Vec<(Vec<N<'_>>, Slot)> {
             continue;
         }
         let (title, caption) = outer_text(node);
-        lines.extend(title.map(|title| (refs(title), Slot::Title)));
+        lines.extend(title.map(|title| TreeLine::Inlines(refs(title), Slot::Title)));
         pending.extend(caption.map(|caption| (caption, Slot::Line)));
-        if is_inline_parent(node) {
+        if let Some(text) = opaque_text(node) {
+            lines.push(TreeLine::Opaque(text));
+        } else if holds_only_text_cells(node) {
+            lines.extend(row_lines(node));
+        } else if is_inline_parent(node) {
             let nodes = refs(children(node));
             let broken = nodes.split(|node| is_break(Some(*node)));
-            lines.extend(broken.map(|line| (line.to_vec(), slot)));
+            lines.extend(broken.map(|line| TreeLine::Inlines(line.to_vec(), slot)));
         } else {
             let slot = if kind(node) == NodeKind::TableCell {
                 Slot::Cell
@@ -126,6 +148,51 @@ fn tree_lines(blocks: Arr<'_>) -> Vec<(Vec<N<'_>>, Slot)> {
     lines
 }
 
+/// The text of a block that the parse reads no inlines in.
+fn opaque_text(node: N<'_>) -> Option<Cow<'_, str>> {
+    let block = claimed_fence(node).unwrap_or(node);
+    match (kind(block), s(block, "form")) {
+        (NodeKind::Comment, Some("braced")) => None,
+        (NodeKind::Comment, Some("line")) => Some(Cow::Owned(text(block).replace('\n', " "))),
+        (NodeKind::CodeBlock | NodeKind::RawBlock | NodeKind::Comment, _) => {
+            Some(Cow::Borrowed(text(block)))
+        }
+        _ => None,
+    }
+}
+
+fn is_cell_text(block: N<'_>) -> bool {
+    kind(block) == NodeKind::CellParagraph
+}
+
+fn holds_only_text_cells(node: N<'_>) -> bool {
+    kind(node) == NodeKind::TableRow
+        && (children(node).iter()).all(|cell| children(cell).iter().all(is_cell_text))
+}
+
+/// C2-L-035: a cell breaks only at a hard break, and what follows the break stands in the next row of the source.
+fn row_lines(row: N<'_>) -> Vec<TreeLine<'_>> {
+    let mut rows: Vec<Vec<TreeLine<'_>>> = Vec::new();
+    for cell in children(row) {
+        let nodes: Vec<_> = (children(cell).iter())
+            .flat_map(|b| refs(children(b)))
+            .collect();
+        for (at, line) in nodes.split(is_row_end).enumerate() {
+            if rows.len() == at {
+                rows.push(Vec::new());
+            }
+            if let Some(row) = rows.get_mut(at) {
+                row.push(TreeLine::Inlines(line.to_vec(), Slot::Cell));
+            }
+        }
+    }
+    rows.into_iter().flatten().collect()
+}
+
+fn is_row_end(node: &N<'_>) -> bool {
+    kind(*node) == NodeKind::HardBreak
+}
+
 /// The lines of `blocks` that `source` holds from its byte `from` on.
 fn placed_lines<'t>(
     w: &mut Writer<'t>,
@@ -134,17 +201,26 @@ fn placed_lines<'t>(
     mut from: usize,
 ) -> Vec<PlacedLine<'t>> {
     let mut placed = Vec::new();
+    // A body that is not found does not end the search: the texts behind it can still be found.
     let mut misses = 0;
-    for (nodes, slot) in tree_lines(blocks) {
-        let flags = if slot == Slot::Cell { IN_CELL } else { 0 };
-        let mut spelled = write_inlines(w, &nodes, flags);
-        if slot == Slot::Title {
-            spelled = title_quotes(&spelled);
-        }
-        if without_blank_ends(&spelled).is_empty() {
+    let mut missed_bodies = 0;
+    for line in tree_lines(blocks) {
+        let (nodes, slot, spelled) = match line {
+            TreeLine::Opaque(_) if missed_bodies == MAX_MISSES => continue,
+            TreeLine::Opaque(text) => (None, Slot::Line, text),
+            TreeLine::Inlines(nodes, slot) => {
+                let spelled = spelled_line(w, &nodes, slot);
+                (Some(nodes), slot, Cow::Owned(spelled))
+            }
+        };
+        if spelled.trim().is_empty() {
             continue;
         }
         let Some((start, end)) = find_spelled(source, &spelled, from, slot) else {
+            if nodes.is_none() {
+                missed_bodies += 1;
+                continue;
+            }
             misses += 1;
             if misses == MAX_MISSES {
                 break;
@@ -152,9 +228,25 @@ fn placed_lines<'t>(
             continue;
         };
         from = end;
-        placed.push(PlacedLine { nodes, start, end });
+        placed.extend(nodes.map(|nodes| PlacedLine {
+            nodes: match slot {
+                Slot::Cell => without_breaks_around(&nodes).to_vec(),
+                Slot::Line | Slot::Title => nodes,
+            },
+            start,
+            end,
+        }));
     }
     placed
+}
+
+fn spelled_line<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], slot: Slot) -> String {
+    match slot {
+        Slot::Line => write_inlines(w, nodes, 0),
+        // C2-L-035: a cell writes a soft break as a space.
+        Slot::Cell => write_inlines(w, nodes, IN_CELL).replace('\n', " "),
+        Slot::Title => title_quotes(&write_inlines(w, nodes, 0)),
+    }
 }
 
 /// `line` without the blanks around it, which the source or its parse may not hold (C2-B-027).
@@ -200,21 +292,31 @@ fn is_repaired(c: &Check<'_>, forms: &AddrSet<usize>, node: N<'_>) -> bool {
             .any(|child| is_repaired(c, forms, child))
 }
 
-/// A block of the parse without blocks of its own, or the inlines of a title as a paragraph.
+/// A block of the parse without blocks of its own, or the inlines of a title or of a row of a cell as a paragraph.
 enum ParsedLeaf<'a, 't> {
     Block(V<'a>),
-    Title(V<'t>),
+    /// With the offset where it starts.
+    Made(usize, V<'t>),
 }
 
-/// The inlines of a parsed title as a paragraph. It lives in `pool`: what a comparison learns of a node is kept by
+impl ParsedLeaf<'_, '_> {
+    fn start(&self) -> usize {
+        match self {
+            Self::Block(node) => span(*node).map_or(0, |at| at.0),
+            Self::Made(start, _) => *start,
+        }
+    }
+}
+
+/// `content` of the parse as a paragraph. It lives in `pool`: what a comparison learns of a node is kept by
 /// address.
-fn title_paragraph<'t>(pool: &'t Pool, title: Arr<'_>) -> Option<V<'t>> {
-    let (start, _) = span(title.first()?)?;
-    let (_, end) = span(title.last()?)?;
-    let inlines: Vec<_> = title.iter().map(V::to_value).collect();
+fn made_leaf<'a, 't>(pool: &'t Pool, content: &[N<'_>]) -> Option<ParsedLeaf<'a, 't>> {
+    let (start, _) = span(*content.first()?)?;
+    let (_, end) = span(*content.last()?)?;
+    let inlines: Vec<_> = content.iter().map(|node| node.to_value()).collect();
     let pos = json!({"startOffset": start, "endOffset": end});
     let paragraph = json!({"type": "paragraph", "children": inlines, "pos": pos});
-    Some(V::Json(pool.alloc(paragraph)))
+    Some(ParsedLeaf::Made(start, V::Json(pool.alloc(paragraph))))
 }
 
 /// The leaves of the parsed `blocks` in the order of the source.
@@ -223,15 +325,19 @@ fn parsed_leaves<'a, 't>(pool: &'t Pool, blocks: Arr<'a>) -> Vec<ParsedLeaf<'a, 
     let mut pending: Vec<_> = blocks.iter().rev().collect();
     while let Some(node) = pending.pop() {
         let (title, caption) = outer_text(node);
-        let title = title.and_then(|title| title_paragraph(pool, title));
-        leaves.extend(title.map(ParsedLeaf::Title));
+        leaves.extend(title.and_then(|title| made_leaf(pool, &refs(title))));
         pending.extend(caption);
-        if is_inline_parent(node) || children(node).is_empty() {
+        if is_inline_parent(node) && span(node).is_none() {
+            // C2-L-035: a cell across rows has no position, and the lines of the next cell stand between its own.
+            let content = refs(children(node));
+            leaves.extend((content.split(is_row_end)).filter_map(|line| made_leaf(pool, line)));
+        } else if is_inline_parent(node) || children(node).is_empty() {
             leaves.push(ParsedLeaf::Block(node));
         } else {
             pending.extend(children(node).iter().rev());
         }
     }
+    leaves.sort_by_key(ParsedLeaf::start);
     leaves
 }
 

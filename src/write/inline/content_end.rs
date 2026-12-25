@@ -100,6 +100,15 @@ pub(in crate::write) fn without_end_breaks<'a, 'v>(nodes: &'a [V<'v>]) -> &'a [V
     nodes.get(..kept.map_or(0, |at| at + 1)).unwrap_or(nodes)
 }
 
+/// `nodes` without the soft breaks and the empty texts at both ends.
+pub(in crate::write) fn without_breaks_around<'a, 'v>(nodes: &'a [V<'v>]) -> &'a [V<'v>] {
+    let nodes = without_end_breaks(nodes);
+    let start = nodes
+        .iter()
+        .position(|n| kind(*n) != NodeKind::SoftBreak && !invisible_text(*n));
+    nodes.get(start.unwrap_or(0)..).unwrap_or(nodes)
+}
+
 /// The `nodes` of a line of a line block that are written: behind the hard break that ends it, nothing starts a line.
 pub(in crate::write) fn line_nodes<'a, 'v>(nodes: &'a [V<'v>]) -> &'a [V<'v>] {
     let last = nodes.iter().rposition(|node| !is_blank(*node));

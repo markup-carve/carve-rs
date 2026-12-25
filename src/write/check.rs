@@ -21,6 +21,7 @@ mod across;
 mod brackets;
 mod broken_lines;
 mod caret_label;
+mod cell_spaces;
 mod closer_chain;
 mod compare;
 mod escape;
@@ -187,6 +188,15 @@ pub struct Built {
     holds_closer: bool,
 }
 
+/// How the comparison met the lines that it compares.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Meeting {
+    #[default]
+    InOrder,
+    /// C2-W-088: the lines of a list that no term opens are found by their text.
+    ByPlace,
+}
+
 /// One comparison of written blocks with their parse: what it asks the next write to change.
 #[derive(Default)]
 pub struct Check<'t> {
@@ -226,6 +236,7 @@ pub struct Check<'t> {
     pub misaligned: bool,
     /// C2-B-067: how many lost lists are read back as more than the text of their paragraphs.
     pub mixed_lists: usize,
+    pub(super) meeting: Meeting,
     pub losses: Vec<(N<'t>, Option<String>)>,
     /// For a text in `losses`: the offset in its value of the first character that does not read back.
     pub value_at: AddrMap<usize, usize>,
