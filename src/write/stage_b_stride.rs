@@ -57,9 +57,11 @@ impl<'t> Texts<'t> {
     }
 
     fn places(&self, asked: impl Iterator<Item = (N<'t>, usize)>) -> Option<Vec<Asked>> {
-        asked
+        let mut places: Vec<Asked> = asked
             .map(|(node, at)| Some((*self.places.get(&id(node))?, at)))
-            .collect()
+            .collect::<Option<_>>()?;
+        places.sort_unstable();
+        Some(places)
     }
 
     pub(super) fn get(&self, place: usize) -> Option<N<'t>> {
@@ -76,21 +78,19 @@ impl<'t> Texts<'t> {
 /// One escape of a round: the place of its text and its offset there.
 pub(super) type Asked = (usize, usize);
 
-/// The last rounds, the latest one last, each empty where it asked for more than escapes.
+/// The last rounds, the latest one last, each in source order and empty where it asked for more than escapes.
 #[derive(Default)]
 pub(super) struct StrideWalk<'t> {
     texts: Option<Texts<'t>>,
     rounds: VecDeque<Vec<Asked>>,
-    /// The looks of the characters that parsed rounds asked for one at a time.
+    /// The looks of the characters that parsed rounds asked for.
     known: HashSet<Look>,
 }
 
 impl<'t> StrideWalk<'t> {
     pub(super) fn push(&mut self, group: Arr<'t>, failed: &Check<'t>) {
         let now = self.places(group, failed);
-        if let ([one], Some(texts)) = (now.as_slice(), &self.texts) {
-            self.known.extend(Look::of(texts, *one));
-        }
+        self.learn(&now);
         self.keep(now);
     }
 
@@ -98,6 +98,13 @@ impl<'t> StrideWalk<'t> {
     pub(super) fn push_taken(&mut self, asked: impl Iterator<Item = (N<'t>, usize)>) {
         let now = self.texts.as_ref().and_then(|texts| texts.places(asked));
         self.keep(now.unwrap_or_default());
+    }
+
+    fn learn(&mut self, asked: &[Asked]) {
+        if let Some(texts) = &self.texts {
+            self.known
+                .extend(asked.iter().filter_map(|&one| Look::of(texts, one)));
+        }
     }
 
     fn keep(&mut self, round: Vec<Asked>) {
@@ -144,20 +151,19 @@ impl<'t> StrideWalk<'t> {
         Some((latest.next()?, last))
     }
 
-    /// The streams of the turns the last rounds and `failed` take, each of which asks for one character.
+    /// The streams of the turns the last rounds and `failed` take.
     pub(super) fn turns(
         &mut self,
         w: &Writer<'t>,
         group: Arr<'t>,
         failed: &Check<'t>,
     ) -> Option<Vec<Vec<Stream<'t>>>> {
-        if failed.escapes.len() != 1 || self.rounds.len() < 2 {
+        if self.rounds.len() < 2 {
             return None;
         }
-        let now = *self.places(group, failed).first()?;
-        let texts = self.texts.as_ref()?;
-        self.known.extend(Look::of(texts, now));
-        scan::turns(w, texts, &self.known, &self.rounds, now)
+        let now = self.places(group, failed);
+        self.learn(&now);
+        scan::turns(w, self.texts.as_ref()?, &self.known, &self.rounds, &now)
     }
 }
 

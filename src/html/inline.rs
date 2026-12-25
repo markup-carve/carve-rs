@@ -7,7 +7,7 @@ mod walk;
 
 pub(super) use lines::hide_comment_lines;
 use links::attr_text;
-pub(crate) use links::bare_or_quoted;
+pub(crate) use links::{bare_or_quoted, block_text};
 pub(super) use walk::Step;
 use walk::Work;
 

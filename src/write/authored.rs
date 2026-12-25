@@ -244,12 +244,33 @@ fn paragraph_span(kids: Arr<'_>) -> Option<std::ops::Range<usize>> {
     Some(span(kids.first()?)?.0..span(kids.last()?)?.1)
 }
 
-/// The `raw` line of the source where it holds the same content `line` as the `written` one, behind fewer blanks.
+/// The `raw` line of the source where it holds the same content `line` as the `written` one, behind fewer blanks or
+/// fewer quote marks. A line with all its quote marks takes the content column (C2-W-024).
 fn indented_less(raw: &str, line: &str, written: &str) -> Option<String> {
     // The blanks behind a line comment without text stay in `line`.
     let [raw, line, written] = [raw, line, written].map(without_trailing_blanks);
     let same = raw.ends_with(&line) && written.ends_with(&line);
-    (!line.is_empty() && raw.len() < written.len() && same).then_some(raw)
+    if line.is_empty() || raw.len() >= written.len() || !same {
+        return None;
+    }
+    let blanks = [' ', '\t'];
+    let fewer_marks = || {
+        let marks = quote_marks(&raw, &line).zip(quote_marks(&written, &line));
+        marks.is_some_and(|(raw, written)| raw < written)
+    };
+    let lazy =
+        raw.trim_start_matches(blanks) == written.trim_start_matches(blanks) || fewer_marks();
+    lazy.then_some(raw)
+}
+
+/// The quote marks before `content` on `line`, or `None` where more than marks and blanks stands there.
+fn quote_marks(line: &str, content: &str) -> Option<usize> {
+    let prefix = line.strip_suffix(content)?;
+    let marks = prefix.bytes().filter(|b| *b == b'>').count();
+    prefix
+        .bytes()
+        .all(|b| matches!(b, b' ' | b'\t' | b'>'))
+        .then_some(marks)
 }
 
 /// C2-W-088 (carve-js `authoredGroupReadsBack`): where no state of authored leaf content reads back, as where a

@@ -274,6 +274,7 @@ fn a_line_comment_ends_with_its_line_and_reaches_into_marks() -> Result<(), Fail
         &[],
         "{* %%  x y*}\n",
         &[
+            "structure-unspellable 0",
             "field-unspellable 0/children/0/value",
             "field-unspellable 0/children/1/value",
             "structure-unspellable 0/children/2",

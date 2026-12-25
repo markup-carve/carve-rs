@@ -50,7 +50,7 @@ const CASES: &[(&str, &str, &[&str])] = &[
     // sp(r([[t("q]r")],[t("*a*")]]), t("p["))
     (
         r#"[{"type":"span","children":[{"type":"ruby","pairs":[{"type":"ruby_pair","base":[{"type":"text","value":"q]r"}],"annotation":[{"type":"text","value":"*a*"}]}]},{"type":"text","value":"p["}]}]"#,
-        "[q\\]r(*a*)p\\[]{}\n",
+        "[q\\]r(\\*a*)p\\[]{}\n",
         &["/children/0/children/0/children/0"],
     ),
     // sp(r([[ln(t("[y"))],[t("x]")]]), t("a\\]"))
@@ -62,7 +62,7 @@ const CASES: &[(&str, &str, &[&str])] = &[
     // sp(t("x]"), r([[t("*a*")],[t("[")]]))
     (
         r#"[{"type":"span","children":[{"type":"text","value":"x]"},{"type":"ruby","pairs":[{"type":"ruby_pair","base":[{"type":"text","value":"*a*"}],"annotation":[{"type":"text","value":"["}]}]}]}]"#,
-        "[x\\]*a*(\\[)]{}\n",
+        "[x\\]\\*a*(\\[)]{}\n",
         &["/children/0/children/0/children/1"],
     ),
     // sp(t("x]"), r([[r([[t("q]r")],[t("[")]])],[]], [[t("[y")],[t("[y")]]))
@@ -104,7 +104,7 @@ const CASES: &[(&str, &str, &[&str])] = &[
     // sp(r([[t("`c`")],[t("x]")]]))
     (
         r#"[{"type":"span","children":[{"type":"ruby","pairs":[{"type":"ruby_pair","base":[{"type":"text","value":"`c`"}],"annotation":[{"type":"text","value":"x]"}]}]}]}]"#,
-        "[`c`(x\\])]{}\n",
+        "[\\`c`(x\\])]{}\n",
         &["/children/0/children/0/children/0"],
     ),
     // r([[sp(t("*a*"))],[t("x")]])

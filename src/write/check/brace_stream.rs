@@ -66,7 +66,7 @@ impl<'t> BraceStream<'t> {
                 .filter(move |&(node, at)| {
                     self.takes(node, at)
                         && held.binary_search(&at).is_err()
-                        && takes_backslash(w, node, at)
+                        && takes_backslash(w, node)
                 })
         })
     }

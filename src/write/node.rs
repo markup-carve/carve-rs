@@ -453,6 +453,15 @@ pub fn for_each_slot<'t>(n: V<'t>, source_order: bool, f: &mut dyn FnMut(Arr<'t>
             }
             continue;
         }
+        // The name of a slot holds no character that a pointer step escapes.
+        if let [only] = p.as_slice()
+            && only != "*"
+        {
+            if let Some(slot) = n.get(only.as_str()) {
+                visit_value(slot, only, f);
+            }
+            continue;
+        }
         visit_path(n, p, "", f);
     }
 }

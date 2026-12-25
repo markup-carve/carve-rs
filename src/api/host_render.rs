@@ -455,9 +455,8 @@ impl Carve {
                 return Ok(Tree::render_view(resolved, tree.top.clone()));
             }
             let view = Tree::lazy_view(resolved, tree.top.clone());
-            let mut view =
-                crate::snippet::expand::transforming(&mut kept, || self.extensions.transform(view))
-                    .0;
+            let apply = || self.extensions.transform(view, opts);
+            let mut view = crate::snippet::expand::transforming(&mut kept, apply).0;
             view.document.with_mut(|doc| {
                 crate::resolve::fragment::restore_internal_positions(doc, &positions);
             });
@@ -509,36 +508,35 @@ impl Carve {
         let mut snippets = Vec::new();
         let mut authored = None;
         let mut kept = crate::snippet::expand::Kept::default();
-        let (view, mut transform_entries) = if self.has_document_transforms()
-            && self.extensions.owned_transforms_only()
-        {
-            let (mut resolved, marks, carried) =
-                crate::resolved_owned_expanded(tree.document(), opts, &mut snippets);
-            authored = Some(marks);
-            kept = carried;
-            let positions = crate::resolve::fragment::take_internal_positions(&mut resolved);
-            crate::snippet::expand::transforming(&mut kept, || {
-                self.extensions.transform_owned(&mut resolved);
-            });
-            crate::resolve::fragment::restore_internal_positions(&mut resolved, &positions);
-            (Tree::render_view(resolved, tree.top), Vec::new())
-        } else if self.has_document_transforms() {
-            let (mut resolved, marks, carried) =
-                crate::resolved_owned_expanded(tree.document(), opts, &mut snippets);
-            authored = Some(marks);
-            kept = carried;
-            let positions = crate::resolve::fragment::take_internal_positions(&mut resolved);
-            let view = Tree::lazy_view(resolved, tree.top);
-            let (mut view, entries) =
-                crate::snippet::expand::transforming(&mut kept, || self.extensions.transform(view));
-            view.document.with_mut(|doc| {
-                crate::resolve::fragment::restore_internal_positions(doc, &positions);
-            });
-            view.json = std::sync::OnceLock::new();
-            (view, entries)
-        } else {
-            (tree, Vec::new())
-        };
+        let (view, mut transform_entries) =
+            if self.has_document_transforms() && self.extensions.owned_transforms_only() {
+                let (mut resolved, marks, carried) =
+                    crate::resolved_owned_expanded(tree.document(), opts, &mut snippets);
+                authored = Some(marks);
+                kept = carried;
+                let positions = crate::resolve::fragment::take_internal_positions(&mut resolved);
+                crate::snippet::expand::transforming(&mut kept, || {
+                    self.extensions.transform_owned(&mut resolved);
+                });
+                crate::resolve::fragment::restore_internal_positions(&mut resolved, &positions);
+                (Tree::render_view(resolved, tree.top), Vec::new())
+            } else if self.has_document_transforms() {
+                let (mut resolved, marks, carried) =
+                    crate::resolved_owned_expanded(tree.document(), opts, &mut snippets);
+                authored = Some(marks);
+                kept = carried;
+                let positions = crate::resolve::fragment::take_internal_positions(&mut resolved);
+                let view = Tree::lazy_view(resolved, tree.top);
+                let apply = || self.extensions.transform(view, opts);
+                let (mut view, entries) = crate::snippet::expand::transforming(&mut kept, apply);
+                view.document.with_mut(|doc| {
+                    crate::resolve::fragment::restore_internal_positions(doc, &positions);
+                });
+                view.json = std::sync::OnceLock::new();
+                (view, entries)
+            } else {
+                (tree, Vec::new())
+            };
         let arena = crate::Arena::new();
         let mut doc = view.document().in_arena(&arena);
         let _guard = match &authored {

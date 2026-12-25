@@ -20,7 +20,7 @@ pub(crate) struct JsonFacts {
     pub(super) attribute_lines: bool,
     /// [`has_adjacent_plain_text`]
     pub(super) adjacent_plain_text: bool,
-    /// A text value ends in a space or tab, as in `trim::has_spaced_text`.
+    /// A text value holds a space or tab that can end a line, as in `trim::has_spaced_text`.
     pub(super) spaced_text: bool,
     /// [`pairs::json_has_mark_text`]
     pub(super) mark_text: bool,
@@ -161,6 +161,12 @@ impl JsonFacts {
         Self::checked(doc, usize::MAX, |_| (false, false)).unwrap_or_else(Self::of_parts)
     }
 
+    /// The facts of the copy of the tree with the marks of [`spans::add`]: empty cells, each with a `span`.
+    pub(super) const fn with_marks(mut self) -> Self {
+        self.span_marks = true;
+        self
+    }
+
     /// The number of `kind` nodes in the tree, where `kind` is one of [`COUNTED`].
     pub(crate) fn nodes(&self, kind: &str) -> Option<usize> {
         let at = counted_at(NodeKind::from_name(kind))?;
@@ -206,7 +212,7 @@ impl JsonFacts {
         match nk {
             NodeKind::Text => {
                 if let Some(text) = field("value").and_then(V::as_str) {
-                    self.spaced_text |= text.ends_with([' ', '\t']);
+                    self.spaced_text = self.spaced_text || super::trim::spaced(text);
                     self.mark_text = self.mark_text || pairs::marked_text(text);
                 }
             }

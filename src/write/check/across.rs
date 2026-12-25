@@ -232,14 +232,79 @@ pub(super) fn escape_across_closer<'t>(
     probe_escapes(w, c, e, &behind, flags, Site::Across, &takes) == Some(true)
 }
 
-pub(super) fn escape_content_line<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>) -> bool {
+pub(super) fn escape_content_line<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    es: &[N<'t>],
+    i: usize,
+) -> bool {
+    let Some(&e) = es.get(i) else { return false };
+    if c.inline_context.leaf == Some(NodeKind::Paragraph) {
+        escape_paragraph_line(w, c, e)
+    } else {
+        escape_lines_inside(w, c, e, through_line_end(es, i), false)
+    }
+}
+
+/// In a heading or a term, whose bare parse reports only the first line: the block of that line hides the openers behind
+/// it. `whole` starts with the outermost node whose source ends with that of `e` and goes to the end of the line.
+/// Returns `asked`, or true where a line inside `e` takes an escape.
+fn escape_lines_inside<'t>(
+    w: &mut Writer<'t>,
+    c: &mut Check<'t>,
+    e: N<'t>,
+    whole: &[N<'t>],
+    mut asked: bool,
+) -> bool {
+    if !has(e, "children") {
+        return asked;
+    }
+    let nodes = refs(children(e));
+    for (at, &node) in nodes.iter().enumerate() {
+        let line = through_line_end(&nodes, at);
+        let ends = at + line.len() == nodes.len();
+        asked = escape_lines_inside(w, c, node, if ends { whole } else { line }, asked);
+        let from = at + 1;
+        if !is_break(Some(node))
+            || nodes.get(from).is_none_or(|n| kind(*n) != NodeKind::Text)
+            || !has_opener_shape(&nodes, from)
+        {
+            continue;
+        }
+        // The parse reports the first line, so it opens a block, whatever the nodes around `e` put behind it.
+        let opens = if asked {
+            let line = through_line_end(&nodes, from);
+            let ends = from + line.len() == nodes.len();
+            ends_content(w, c, &nodes, from, if ends { whole } else { line })
+        } else {
+            interrupts_in_container(w, c, &nodes, from)
+        };
+        asked |= opens && escape_run_opener(w, c, &nodes, from);
+    }
+    asked
+}
+
+/// The nodes from `from` to the end of its line, with a hard break there, which writes a backslash.
+fn through_line_end<'a, 't>(nodes: &'a [N<'t>], from: usize) -> &'a [N<'t>] {
+    let rest = nodes.get(from..).unwrap_or(&[]);
+    let len = rest.iter().skip(1).position(|n| is_break(Some(*n)));
+    let len = len.map_or(rest.len(), |at| {
+        let hard = rest
+            .get(at + 1)
+            .is_some_and(|n| kind(*n) == NodeKind::HardBreak);
+        at + 1 + usize::from(hard)
+    });
+    rest.get(..len).unwrap_or(rest)
+}
+
+fn escape_paragraph_line<'t>(w: &mut Writer<'t>, c: &mut Check<'t>, e: N<'t>) -> bool {
     if !has(e, "children") {
         return false;
     }
     let nodes = refs(children(e));
     let mut asked = false;
     for (at, &node) in nodes.iter().enumerate() {
-        if !asked && has(node, "children") && escape_content_line(w, c, node) {
+        if !asked && has(node, "children") && escape_paragraph_line(w, c, node) {
             return true;
         }
         if !is_break(Some(node)) {
@@ -285,11 +350,32 @@ fn interrupts_in_container<'t>(
     nodes: &[N<'t>],
     from: usize,
 ) -> bool {
-    let before = match c.body {
+    interrupts(w, c, nodes, from, before_line(c))
+}
+
+const fn before_line(c: &Check<'_>) -> &'static str {
+    match c.body {
         Body::AtContentColumn => IN_ITEM,
         Body::AtMargin => "x\n",
-    };
-    interrupts(w, c, nodes, from, before)
+    }
+}
+
+/// [`interrupts_in_container`] with all that stands behind the line where `whole` ends with it: a closer can keep the
+/// line from opening a block, and a pipe behind the closer makes it a row.
+fn ends_content<'t>(
+    w: &mut Writer<'t>,
+    c: &Check<'t>,
+    nodes: &[N<'t>],
+    from: usize,
+    whole: &[N<'t>],
+) -> bool {
+    let mut line = first_written_line(w, c, nodes, from);
+    let written = write_inlines(w, whole, c.flags);
+    let last = written.trim_end_matches('\n').rsplit('\n').next();
+    if let Some((_, behind)) = last.and_then(|last| last.split_once(&line)) {
+        line += behind;
+    }
+    opens_behind(w, &line, before_line(c))
 }
 
 fn interrupts<'t>(
@@ -299,8 +385,12 @@ fn interrupts<'t>(
     from: usize,
     before: &str,
 ) -> bool {
-    let line = before.to_owned() + &first_written_line(w, c, nodes, from);
-    probe_line(w, line, before == IN_ITEM, |body| {
+    let line = first_written_line(w, c, nodes, from);
+    opens_behind(w, &line, before)
+}
+
+fn opens_behind(w: &mut Writer<'_>, line: &str, before: &str) -> bool {
+    probe_line(w, before.to_owned() + line, before == IN_ITEM, |body| {
         body.single()
             .is_none_or(|only| kind(only) != NodeKind::Paragraph)
     })

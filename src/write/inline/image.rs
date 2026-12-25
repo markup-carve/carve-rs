@@ -1,11 +1,15 @@
 use super::{
-    IN_CELL, V, Writer, collapsed_alt, escape_pipes, has, id, image_alt, lose_broken_title,
-    raw_reference, s, target,
+    AltForm, IN_CELL, V, Writer, alt_source, children, collapsed_alt, escape_pipes, has, id,
+    lose_broken_title, raw_reference, s, target,
 };
+use crate::ast::NodeKind;
 use crate::block::{
     line::Cursor,
     shapes::{table_row_shape, thematic_break},
 };
+use crate::write::check::Chunk;
+use crate::write::grammar::{self, ch};
+use crate::write::node::kind;
 
 pub(super) fn image_node(w: &mut Writer<'_>, node: V<'_>, flags: u32) -> String {
     if !has(node, "alt") && !crate::write::node::flag(node, "decorative") {
@@ -54,4 +58,48 @@ fn protect_lines(alt: String) -> String {
     }
     out.push_str(tail);
     out
+}
+
+/// C2-W-089, C2-W-097: the alt text of an image. The clause's bracket count cannot see every atom (a reference label
+/// after `[^` is taken whole, C2-I-076), so where its spelling does not read back as the image with its alt, the first
+/// of the bare, unswapped and every-bracket forms that does is taken.
+fn image_alt(w: &mut Writer<'_>, node: V<'_>) -> String {
+    let alt = s(node, "alt").unwrap_or("");
+    // C2-W-075: a collapsed or shortcut alt is checked against its key by `collapsed_alt`.
+    let keyed = grammar::content_label(node);
+    // The folded alt itself is the key for these forms; an added escape changes lookup.
+    let spelled = alt_source(alt, AltForm::Clause, !keyed);
+    if keyed || !may_misread(alt) {
+        return spelled;
+    }
+    let tail = if has(node, "key") { "[k]" } else { "()" };
+    if w.notes.clause_alts.contains(&id(node)) || reads_back_alt(w, &spelled, alt, tail) {
+        return spelled;
+    }
+    for form in [AltForm::Bare, AltForm::Unswapped, AltForm::Every] {
+        let candidate = alt_source(alt, form, !keyed);
+        if candidate != spelled && reads_back_alt(w, &candidate, alt, tail) {
+            w.notes.other_alts.push(id(node));
+            return candidate;
+        }
+    }
+    spelled
+}
+
+/// Whether `alt` holds a bracket beside a form that changes how brackets pair: a caret (C2-I-087, C2-I-089), a tail or
+/// label glued to a closing bracket (C2-I-066, C2-I-072), or the opener of an atom (C2-I-005).
+fn may_misread(alt: &str) -> bool {
+    alt.contains([ch::LBRACKET, ch::RBRACKET])
+        && (grammar::ALT_OPENERS.find(alt.as_bytes()).is_some()
+            || alt.contains(grammar::ADJACENT_BRACKETS))
+}
+
+/// Whether `![spelled]` with `tail` reads as one image whose alt is `alt` (C2-I-074).
+fn reads_back_alt(w: &mut Writer<'_>, spelled: &str, alt: &str, tail: &str) -> bool {
+    let keys = std::iter::once("k".to_string()).collect();
+    let chunk = Chunk::new(format!("![{spelled}]{tail}\n"));
+    children(chunk.parse_keys(w, Some(&keys)))
+        .single()
+        .and_then(|p| children(p).single())
+        .is_some_and(|img| kind(img) == NodeKind::Image && s(img, "alt") == Some(alt))
 }

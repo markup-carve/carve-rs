@@ -41,7 +41,7 @@ impl<'t> StageB<'_, 't, '_> {
     }
 
     /// Whether the written group reads back without a new loss.
-    fn reads_back(&mut self, losses: usize) -> bool {
+    pub(super) fn reads_back(&mut self, losses: usize) -> bool {
         self.round.equal = false;
         if self.w.sp.losses.len() == losses && fits_budget(self.w, self.first) {
             self.compare();
@@ -151,7 +151,7 @@ impl<'t> StageB<'_, 't, '_> {
         })
     }
 
-    fn texts(&self) -> Vec<N<'t>> {
+    pub(super) fn texts(&self) -> Vec<N<'t>> {
         let mut nodes = Vec::new();
         for node in self.group {
             descendants(node, &mut nodes);
