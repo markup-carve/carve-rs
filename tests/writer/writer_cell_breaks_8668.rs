@@ -83,7 +83,7 @@ fn an_empty_text_behind_a_comment_in_a_line_block_is_no_loss() -> Result<(), Err
     let line = block("line", &json!([text("a"), comment("line", "x"), text("")]));
     check(
         &[block("line_block", &json!([line]))],
-        "::: |\na %% x\n:::\n",
+        "::: |\na\n:::\n",
         &[(NODE, "/0/0/1")],
     )
 }

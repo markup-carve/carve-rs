@@ -9,8 +9,8 @@ use super::attrs::{
 use super::backtick_kind::escape_backtick_kind;
 use super::hard_break_div::uses_hard_break_opener;
 use super::inline::{
-    BARE_BREAKS, IN_FIGURE_GROUP, braced_comment, is_blank_content, label_text, line_comment_text,
-    write_content, write_inlines, write_title,
+    BARE_BREAKS, IN_FIGURE_GROUP, braced_comment, empty_wrapper, is_blank_content, label_text,
+    line_comment_text, write_content, write_inlines, write_title, writes_nothing,
 };
 use super::node::{
     N, caption, children, classes, has, id, int, list, marker, marker_start, s, task, task_mark,
@@ -952,12 +952,19 @@ fn lazy_comment(w: &mut Writer<'_>, node: V<'_>, prefix: &str) {
     emit(w, "", &line);
 }
 
+/// Whether nothing is written for `node`: a node without content, or small caps of such.
+fn is_left_out(node: V<'_>) -> bool {
+    let caps = kind(node) == NodeKind::SmallCaps && children(node).iter().all(is_left_out);
+    caps || writes_nothing(node) || empty_wrapper(node)
+}
+
 fn line_content<'t>(w: &mut Writer<'t>, nodes: &[N<'t>], flags: u32) -> String {
     escape_backtick_kind(w, nodes);
-    match nodes.last() {
-        Some(last) if kind(last) == NodeKind::HardBreak => {
-            let head = write_inlines(w, nodes.get(..nodes.len() - 1).unwrap_or(&[]), flags);
-            format!("{head}\\")
+    let end = nodes.iter().rposition(|node| !is_left_out(*node));
+    match end.and_then(|at| nodes.split_at_checked(at)) {
+        Some((head, [last, rest @ ..])) if kind(last) == NodeKind::HardBreak => {
+            let head = write_inlines(w, head, flags);
+            format!("{head}\\{}", write_inlines(w, rest, flags))
         }
         _ => write_content(w, nodes, flags),
     }

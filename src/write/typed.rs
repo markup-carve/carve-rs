@@ -5,15 +5,21 @@ use super::{
     write_trimmed,
 };
 use crate::ast::NodeKind;
+use crate::write::line_block_comments::LineBlockComments;
 use crate::write::node::kind;
 use crate::write::unhosted_fields::Unhosted;
 
 #[path = "owned_normalize.rs"]
 mod owned_normalize;
-pub(crate) use owned_normalize::{for_each_owned_node, for_each_owned_node_mut};
+pub(crate) use owned_normalize::{
+    for_each_owned_node, for_each_owned_node_mut, strip_line_comments,
+};
 
 /// Paths in the tree actually offered to the source writer after owned normalization.
+#[derive(Default)]
 pub(crate) struct NormalizedPaths {
+    /// The comments that left the tree before the normalization.
+    lines: Option<LineBlockComments>,
     state: Option<NormalizedPathState>,
 }
 
@@ -25,36 +31,48 @@ struct NormalizedPathState {
 impl NormalizedPaths {
     pub(crate) fn of_tree(tree: &crate::api::Tree, normalizes: bool) -> Self {
         if !normalizes {
-            return Self { state: None };
+            return Self::default();
         }
         let arena = crate::Arena::new();
         let document = tree.document().in_arena(&arena);
         let mut facts = JsonFacts::of_view(V::Doc(&document));
-        if !facts.unhosted_fields && !facts.needs_normalizing() {
-            return Self { state: None };
+        if !facts.unhosted_fields && !facts.line_comments() && !facts.needs_normalizing() {
+            return Self::default();
         }
         let mut normalized = tree.document().clone();
         if facts.unhosted_fields {
             Unhosted::of(V::Doc(&document), &[]).strip(&mut normalized);
             facts = JsonFacts::of_view(V::Doc(&normalized.in_arena(&arena)));
-            if !facts.needs_normalizing() {
-                return Self { state: None };
-            }
+        }
+        let lines = (facts.line_comments())
+            .then(|| LineBlockComments::in_tree(V::Doc(&normalized.in_arena(&arena))))
+            .flatten();
+        if let Some(lines) = &lines {
+            strip_line_comments(&mut normalized, lines);
+            facts = JsonFacts::of_view(V::Doc(&normalized.in_arena(&arena)));
+        }
+        if !facts.needs_normalizing() {
+            return Self { lines, state: None };
         }
         let (coalesced, _) = owned_normalize::normalize(&mut normalized);
         let trimmed = facts
             .spaced_text
             .then(|| owned_normalize::trim(&mut normalized, None));
         Self {
+            lines,
             state: Some(NormalizedPathState { coalesced, trimmed }),
         }
     }
 
     pub(crate) fn forward(&self, path: &str) -> Option<String> {
+        let path = match &self.lines {
+            None => path.to_string(),
+            Some(lines) => lines.forward(path)?,
+        };
         match &self.state {
-            None => Some(path.to_string()),
+            None => Some(path),
             Some(NormalizedPathState { coalesced, trimmed }) => {
-                let path = coalesced.forward(path);
+                let path = coalesced.forward(&path);
                 trimmed
                     .as_ref()
                     .map_or(Some(path.clone()), |map| map.forward(&path))

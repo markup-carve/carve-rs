@@ -28,6 +28,7 @@ mod joined_code_losses;
 mod joined_losses;
 mod kinds;
 mod leaf;
+pub(crate) mod line_block_comments;
 mod line_end_crs;
 mod lint_marks;
 mod markers;
@@ -106,7 +107,7 @@ use serde_json::Value;
 use state::{GroupCertificate, Writer};
 use std::collections::HashSet;
 pub(crate) use typed::NormalizedPaths;
-pub(crate) use typed::{for_each_owned_node, for_each_owned_node_mut};
+pub(crate) use typed::{for_each_owned_node, for_each_owned_node_mut, strip_line_comments};
 pub(crate) use typed::{write_owned_normalized, write_owned_view};
 
 pub(crate) use scope::{Definition, SourceScope};
