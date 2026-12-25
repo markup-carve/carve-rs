@@ -71,19 +71,20 @@ pub(crate) fn merge(
     let above = paths_above(spans.iter().map(String::as_str));
     let lost_alone = structural(&alone);
     let mut follows = HashSet::new();
-    let mut blocks = BTreeMap::new();
+    let mut found = Vec::new();
     for path in structural(&written).difference(&lost_alone) {
         // A mark around such a span is lost with it, since the blank line ends its paragraph.
         if let Some(node) = pointer(doc, path).filter(|node| !is_inline_node(kind(*node))) {
-            compared_blocks(node, path.clone(), &mut blocks);
+            compared_blocks(node, path.clone(), &mut found);
             follows.insert(path.clone());
         }
     }
-    blocks.retain(|path, _| !above.contains(path));
     // Parsed only where there is a node to look for.
     let parsed = LazyCell::new(|| parse_plain(source));
     let readback = || parsed.as_ref().map(V::Json);
-    let gone = missing_nodes(original, &readback, &blocks, true);
+    found.retain(|(path, _)| !above.contains(path));
+    let gone = missing_nodes(original, &readback, &found, true);
+    let blocks: BTreeMap<_, _> = found.into_iter().collect();
     let mut kept = written;
     kept.retain(|entry| {
         let path = path_of(entry);
@@ -168,9 +169,9 @@ fn is_compared(node: V<'_>) -> bool {
 }
 
 /// Adds the blocks from `node` down that hold no other block.
-fn compared_blocks<'t>(node: V<'t>, path: String, blocks: &mut BTreeMap<String, V<'t>>) {
+fn compared_blocks<'t>(node: V<'t>, path: String, blocks: &mut Vec<(String, V<'t>)>) {
     if is_compared(node) || children(node).is_empty() {
-        blocks.insert(path, node);
+        blocks.push((path, node));
         return;
     }
     for (at, child) in children(node).iter().enumerate() {
@@ -190,10 +191,11 @@ fn unheld<'r>(doc: V<'_>, readback: &dyn Fn() -> Option<V<'r>>, alone: Vec<Entry
         node.filter(|node| is_compared(*node) || is_inline_node(kind(*node)))
             .map(|node| (path.to_string(), node))
     };
-    let nodes: BTreeMap<_, _> = alone.iter().filter_map(node_of).collect();
+    let nodes: Vec<_> = alone.iter().filter_map(node_of).collect();
     let missing = missing_nodes(doc, readback, &nodes, false);
+    let nodes: HashSet<_> = nodes.into_iter().map(|(path, _)| path).collect();
     let mut unheld = alone;
-    unheld.retain(|entry| !nodes.contains_key(path_of(entry)) || missing.contains(path_of(entry)));
+    unheld.retain(|entry| !nodes.contains(path_of(entry)) || missing.contains(path_of(entry)));
     unheld
 }
 
@@ -202,23 +204,23 @@ fn unheld<'r>(doc: V<'_>, readback: &dyn Fn() -> Option<V<'r>>, alone: Vec<Entry
 fn missing_nodes<'r>(
     doc: V<'_>,
     readback: &dyn Fn() -> Option<V<'r>>,
-    nodes: &BTreeMap<String, V<'_>>,
+    nodes: &[(String, V<'_>)],
     as_read: bool,
 ) -> HashSet<String> {
     let mut missing: HashMap<String, isize> = nodes
-        .values()
-        .map(|node| (node_key(*node, as_read), 0))
+        .iter()
+        .map(|(_, node)| (node_key(*node, as_read), 0))
         .collect();
     if missing.is_empty() {
         return HashSet::new();
     }
-    let kinds: HashSet<&str> = nodes.values().map(|node| ty(*node)).collect();
+    let kinds: HashSet<&str> = nodes.iter().map(|(_, node)| ty(*node)).collect();
     count_nodes(doc, 1, as_read, &kinds, &mut missing);
     if let Some(tree) = readback() {
         count_nodes(tree, -1, false, &kinds, &mut missing);
     }
     let gone = nodes.iter().filter(|(_, node)| {
-        let count = missing.get(&node_key(**node, as_read));
+        let count = missing.get(&node_key(*node, as_read));
         count.is_some_and(|count| *count > 0)
     });
     gone.map(|(path, _)| path.clone()).collect()
