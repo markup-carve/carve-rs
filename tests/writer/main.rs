@@ -152,6 +152,7 @@ mod writer_tag_brace_tail_6687;
 mod writer_task_box_lead_5045;
 mod writer_task_pair_7442_7464;
 mod writer_task_term_6512;
+mod writer_term_attributes_8754;
 mod writer_text_field_losses;
 mod writer_text_note_closer_link_6557;
 mod writer_text_note_opener_4671;
