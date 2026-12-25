@@ -2,12 +2,12 @@
 
 use super::escape::escape_at_opt;
 use super::{
-    Check, N, ParsedInlines, ParsedSpan, RoundKind, Writer, children, closing_mark, escape_after,
-    escape_at, escape_attribute_key, escape_before, escape_before_extension,
+    Check, ListKey, N, ParsedInlines, ParsedSpan, RoundKind, Writer, children, closing_mark,
+    escape_after, escape_at, escape_attribute_key, escape_before, escape_before_extension,
     escape_closer_before_brace, escape_in_content, escape_key_caret, escape_lone_bracket,
-    escape_owner_mark, escape_text_note, id, is_break, is_escaped, last_text, lost_or_split,
-    reads_on, s, scan_lone_brackets, sign_runs, text, text_at, texts_below, write_inlines,
-    written_newlines, written_texts_below,
+    escape_owner_mark, escape_text_note, id, is_break, is_escaped, last_text, list_key,
+    lost_or_split, reads_on, s, scan_lone_brackets, sign_runs, text, text_at, texts_below,
+    write_inlines, written_newlines, written_texts_below,
 };
 use crate::ast::NodeKind;
 use crate::view::V;
@@ -94,7 +94,7 @@ pub(in crate::write) struct LineBrace {
 }
 
 /// The inline list and index the last search for a brace on the line stopped at, and what it found.
-pub(in crate::write) type LineSearch = ((usize, usize, usize), usize, Option<LineBrace>);
+pub(in crate::write) type LineSearch = (ListKey, usize, Option<LineBrace>);
 
 struct Repair<'a, 't> {
     w: &'a mut Writer<'t>,
@@ -228,7 +228,7 @@ impl<'t> Repair<'_, 't> {
     /// The last brace of the texts before the node on its line. A later node of the list searches only the nodes
     /// behind the earlier one, so many nodes on one line stay linear.
     fn find_line_brace(&mut self) -> Option<LineBrace> {
-        let list = self.list_key();
+        let list = list_key(self.nodes);
         let (start, known) = self
             .check
             .line_brace
@@ -261,14 +261,6 @@ impl<'t> Repair<'_, 't> {
         found
     }
 
-    fn list_key(&self) -> (usize, usize, usize) {
-        (
-            self.nodes.as_ptr() as usize,
-            self.nodes.len(),
-            self.nodes.first().map_or(0, |n| id(*n)),
-        )
-    }
-
     /// Row one across the lines of the leaf block, before any later repair row places a backslash.
     fn brace_across_breaks(&mut self) -> bool {
         let reads_past = text_at(self.nodes, self.index + 1)
@@ -285,7 +277,7 @@ impl<'t> Repair<'_, 't> {
     /// The line each node of the list starts on, counted once per list: counting again for every repair would
     /// write the nodes before it each time.
     fn line_starts(&mut self) -> &[usize] {
-        let key = self.list_key();
+        let key = list_key(self.nodes);
         if self
             .check
             .node_lines

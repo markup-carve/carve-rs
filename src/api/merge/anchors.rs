@@ -11,6 +11,10 @@ pub(super) struct Anchors<'a, T> {
     originals: HashMap<usize, &'a [T]>,
     children: HashMap<usize, &'a T>,
     decisions: HashMap<[usize; 3], Decision<T>>,
+    trees: [&'a T; 3],
+    written: &'a [T; 3],
+    /// The containers of all trees by address, read once a retry copies one that `children` does not hold.
+    containers: Option<HashMap<usize, &'a T>>,
 }
 
 enum Decision<T> {
@@ -58,12 +62,30 @@ fn container<T: JsonTree>(node: &T) -> bool {
     !matches!(kind(node), NodeKind::Text | NodeKind::SoftBreak)
 }
 
+fn containers<'a, T: JsonTree>(value: &'a T, found: &mut HashMap<usize, &'a T>) {
+    if let Some(items) = value.items() {
+        for item in items {
+            if container(item) {
+                found.insert(std::ptr::from_ref(item).addr(), item);
+            }
+            containers(item, found);
+        }
+    } else if let Some(fields) = value.entries() {
+        for (_, field) in fields {
+            containers(field, found);
+        }
+    }
+}
+
 impl<'a, T: JsonTree> Anchors<'a, T> {
     pub(super) fn new(trees: [&'a T; 3], originals: &'a [T; 3]) -> Self {
         let mut index = Self {
             originals: HashMap::new(),
             children: HashMap::new(),
             decisions: HashMap::new(),
+            trees,
+            written: originals,
+            containers: None,
         };
         for (tree, original) in trees.into_iter().zip(originals) {
             index.visit(tree, original);
@@ -107,7 +129,9 @@ impl<'a, T: JsonTree> Anchors<'a, T> {
     }
 
     // Alignment changes only plain runs. Rebind the temporary copies of
-    // containers to their original folded children for the duration of a retry.
+    // containers to their original folded children, or else to what they were
+    // copied from, for the duration of a retry: `decisions` then never holds
+    // the address of a copy, and later retries find what is decided.
     fn bind(&mut self, source: &[T], aligned: Option<&[T]>, bound: &mut Vec<usize>) {
         let Some(items) = aligned else { return };
         let containers = |node: &&T| container(*node);
@@ -116,16 +140,26 @@ impl<'a, T: JsonTree> Anchors<'a, T> {
             .filter(containers)
             .zip(items.iter().filter(containers))
         {
-            if let Some(child) = self
-                .children
-                .get(&std::ptr::from_ref(original).addr())
-                .copied()
-            {
+            let source = std::ptr::from_ref(original).addr();
+            let folded = self.children.get(&source).copied();
+            if let Some(child) = folded.or_else(|| self.container_at(source)) {
                 let address = std::ptr::from_ref(copy).addr();
                 self.children.insert(address, child);
                 bound.push(address);
             }
         }
+    }
+
+    fn container_at(&mut self, address: usize) -> Option<&'a T> {
+        let (trees, written) = (self.trees, self.written);
+        let known = self.containers.get_or_insert_with(|| {
+            let mut found = HashMap::new();
+            for tree in trees.into_iter().chain(written) {
+                containers(tree, &mut found);
+            }
+            found
+        });
+        known.get(&address).copied()
     }
 
     pub(super) fn wrapped(&self, list: &[T]) -> bool {
@@ -444,3 +478,7 @@ impl SequencePlan<'_> {
         None
     }
 }
+
+#[cfg(test)]
+#[path = "anchors_test.rs"]
+mod tests;

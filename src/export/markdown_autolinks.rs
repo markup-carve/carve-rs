@@ -6,11 +6,12 @@
 //! `src/export/markdown-autolinks.ts`; positions are char indices.
 
 use super::common::{children, ty};
+use super::places::NodeId;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
 /// The escaped positions of each node's literal text, keyed on the node.
-pub(super) type Escapes = HashMap<*const Value, HashSet<usize>>;
+pub(super) type Escapes<'v> = HashMap<NodeId<'v>, HashSet<usize>>;
 
 /// The literal text a node writes without a Markdown or HTML boundary.
 pub(super) type Literal = fn(&Value) -> Option<String>;
@@ -30,15 +31,15 @@ fn colon_candidate(value: &str) -> bool {
     })
 }
 
-struct Spot {
-    node: *const Value,
+struct Spot<'v> {
+    node: NodeId<'v>,
     local: usize,
     global: usize,
 }
 
-struct LineView {
+struct LineView<'v> {
     view: Vec<char>,
-    spots: Vec<Spot>,
+    spots: Vec<Spot<'v>>,
     literal: Literal,
     flattened: Flattened,
 }
@@ -60,13 +61,13 @@ fn has_candidate(list: &[Value], literal: Literal, flattened: Flattened) -> bool
     })
 }
 
-fn add_literal(line: &mut LineView, node: &Value, value: &str) {
+fn add_literal<'v>(line: &mut LineView<'v>, node: &'v Value, value: &str) {
     // A symbol keeps its colons: 0.1 wrote `:name:` as it stands.
     if ty(node) != "symbol" && is_candidate(value) {
         for (local, ch) in value.chars().enumerate() {
             if matches!(ch, ':' | '.' | '@') {
                 line.spots.push(Spot {
-                    node: std::ptr::from_ref(node),
+                    node: NodeId::of(node),
                     local,
                     global: line.view.len() + local,
                 });
@@ -81,7 +82,7 @@ fn is_opaque(node: &Value) -> bool {
     matches!(ty(node), "link" | "image" | "autolink")
 }
 
-fn add_inline(line: &mut LineView, node: &Value) {
+fn add_inline<'v>(line: &mut LineView<'v>, node: &'v Value) {
     if let Some(value) = (line.literal)(node) {
         add_literal(line, node, &value);
         return;
@@ -122,7 +123,7 @@ pub(super) fn autolink_escapes(
     list: &[Value],
     literal: Literal,
     flattened: Flattened,
-) -> Option<Escapes> {
+) -> Option<Escapes<'_>> {
     if !has_candidate(list, literal, flattened) {
         return None;
     }

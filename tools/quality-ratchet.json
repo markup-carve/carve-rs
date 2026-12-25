@@ -1,5 +1,5 @@
 {
-  "non_boundary_serde_value_uses": 2595,
+  "non_boundary_serde_value_uses": 2585,
   "expect_calls": 32,
   "whole_tree_clones": 10
 }

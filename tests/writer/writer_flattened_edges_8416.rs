@@ -95,12 +95,25 @@ fn a_wrapper_needs_no_direct_text_for_verification() -> Result<(), Error> {
 }
 
 #[test]
-fn nested_highlight_keeps_only_the_reported_escape_cc_8382() -> Result<(), Error> {
+fn nested_highlight_takes_the_slash_escape_cc_8382() -> Result<(), Error> {
     check(
         r#"{"type":"small_caps","children":[{"type":"text","value":"a"},{"type":"underline","children":[{"type":"text","value":"a"},{"type":"highlight","children":[{"type":"text","value":"/"},{"type":"underline","children":[{"type":"text","value":"/"},{"type":"code","value":"x"}]}]}]}]}"#,
-        "a{_a{=\\/{_/`x`_}=}_}\n",
+        "a{_a{=\\/{_\\/`x`_}=}_}\n",
         &["/children/0/children/0"],
     )
+}
+
+/// The text of a lost wrapper takes the backslashes it takes without the wrapper (carve#8612).
+#[test]
+fn a_mark_at_the_end_of_a_lost_wrapper_opens_nothing() -> Result<(), Error> {
+    for (value, source) in [("*x* *", "\\*x* *\n"), ("/a/ /", "\\/a/ /\n")] {
+        check(
+            &format!(r#"{{"type":"small_caps","children":[{{"type":"text","value":"{value}"}}]}}"#),
+            source,
+            &["/children/0/children/0"],
+        )?;
+    }
+    Ok(())
 }
 
 #[test]

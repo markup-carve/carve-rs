@@ -2,13 +2,16 @@
 //! of the tree, the loss record and the text of the nodes whose output does
 //! not depend on the target.
 
+use super::definitions::ScopedDefinitions;
+use super::list_table::Converted;
 use super::order::{Order, Reached, merged};
-use super::places::{At, Place, locations, range_of};
+use super::places::{NodeId, Place, locations, range_of};
 use super::{ExportOptions, Target};
 use crate::api::{ByteRange, Entry, Error};
 use crate::options::UrlPolicy;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use typed_arena::Arena;
 
 /// The bound of a recursive walk, above the parser's own nesting limit, for supplied trees.
 pub const MAX_EXPORT_DEPTH: usize = 1000;
@@ -44,13 +47,13 @@ pub fn slot<'v>(node: &'v Value, key: &str) -> Option<&'v Value> {
     node.get(key).filter(|v| v.is_object())
 }
 
-struct Loss {
+struct Loss<'v> {
     code: &'static str,
     severity: &'static str,
     message: String,
-    node: At,
+    node: NodeId<'v>,
     /// The type of a `node` that is not in the tree, and what it was made of.
-    source: Option<(Converting, String)>,
+    source: Option<(Converting<'v>, String)>,
     stand: Stand,
     range: Option<ByteRange>,
 }
@@ -65,12 +68,12 @@ pub(super) enum Stand {
 
 /// The list table that is written as the table made of it, and the item of the cell being written.
 #[derive(Clone, Copy)]
-pub(super) struct Converting {
-    pub table: At,
-    pub cell: Option<At>,
+pub(super) struct Converting<'v> {
+    pub table: NodeId<'v>,
+    pub cell: Option<NodeId<'v>>,
 }
 
-impl Loss {
+impl Loss<'_> {
     /// Where the export reported the loss, at the place of its node or, if that is not `known`, of what the node
     /// was made of.
     fn order(&self, place: &Place, known: bool) -> Order {
@@ -117,7 +120,9 @@ pub struct Exporter<'v> {
     /// The top-level link reference definitions, first of each key.
     definitions: HashMap<&'v str, &'v Value>,
     /// C2-N-053: the definition a reference inside an expanded include resolves to.
-    scoped_definitions: HashMap<*const Value, &'v Value>,
+    scoped_definitions: ScopedDefinitions<'v>,
+    /// The nodes made for the export, which live as long as those of the document.
+    pub made: &'v Arena<Value>,
     /// The expansion of each top-level abbreviation definition, first of each key.
     abbreviations: HashMap<String, String>,
     pub smart_typography: bool,
@@ -125,8 +130,8 @@ pub struct Exporter<'v> {
     pub url_policy: UrlPolicy,
     pub heading_shift: u8,
     pub shift_reported: bool,
-    losses: Vec<Loss>,
-    pub converting: Option<Converting>,
+    losses: Vec<Loss<'v>>,
+    pub converting: Option<Converting<'v>>,
     /// Bytes of derived text still allowed in this run.
     pub derived_left: usize,
     pub derived_limit: usize,
@@ -155,95 +160,10 @@ pub fn derived_budget(document: &Value, json_source_len: Option<usize>) -> usize
     crate::tables::DERIVED_TEXT_BYTES.max(bytes.saturating_mul(crate::tables::DERIVED_TEXT_FACTOR))
 }
 
-/// C2-N-053: each reference inside an expanded include, with the definition
-/// its file's scope chain resolves it to.
-fn scoped_definitions(document: &Value) -> HashMap<*const Value, &Value> {
-    let mut walk = ScopeWalk::default();
-    for child in children(document) {
-        walk.visit(child);
-    }
-    walk.found
-}
-
-#[derive(Default)]
-struct ScopeWalk<'v> {
-    /// The definitions of each expanded include around the node, innermost last.
-    scopes: Vec<HashMap<&'v str, &'v Value>>,
-    found: HashMap<*const Value, &'v Value>,
-}
-
-impl<'v> ScopeWalk<'v> {
-    fn visit(&mut self, node: &'v Value) {
-        let kind = ty(node);
-        if kind == "include"
-            && let Some(list) = node.get("children").and_then(Value::as_array)
-        {
-            self.scopes.push(file_definitions(list));
-            for child in list {
-                self.visit(child);
-            }
-            self.scopes.pop();
-            return;
-        }
-        // Outside an include only blocks can hold one.
-        if self.scopes.is_empty() && matches!(kind, "paragraph" | "heading" | "definition_term") {
-            return;
-        }
-        if matches!(kind, "link" | "image") {
-            self.resolve(node);
-        }
-        self.visit_slots(node);
-    }
-
-    /// A key no file defines falls back to the top level, as `definition_of` does.
-    fn resolve(&mut self, node: &'v Value) {
-        let Some(key) = sv(node, "key") else {
-            return;
-        };
-        let definition = self
-            .scopes
-            .iter()
-            .rev()
-            .find_map(|scope| scope.get(key).copied());
-        if let Some(definition) = definition {
-            self.found.insert(std::ptr::from_ref(node), definition);
-        }
-    }
-
-    fn visit_slots(&mut self, node: &'v Value) {
-        let Some(map) = node.as_object() else {
-            return;
-        };
-        for (key, value) in map {
-            if key == "pos" || key == "attrs" {
-                continue;
-            }
-            match value {
-                Value::Array(items) => items.iter().for_each(|item| self.visit(item)),
-                Value::Object(_) => self.visit(value),
-                _ => {}
-            }
-        }
-    }
-}
-
-/// The link reference definitions of an included file, first of each key.
-fn file_definitions(list: &[Value]) -> HashMap<&str, &Value> {
-    let mut scope = HashMap::new();
-    for child in list {
-        if ty(child) == "link_reference_definition"
-            && let Some(key) = sv(child, "key")
-        {
-            scope.entry(key).or_insert(child);
-        }
-    }
-    scope
-}
-
 impl<'v> Exporter<'v> {
     /// The definition a link or image reference resolves to.
     pub fn definition_of(&self, node: &Value) -> Option<&'v Value> {
-        if let Some(&definition) = self.scoped_definitions.get(&std::ptr::from_ref(node)) {
+        if let Some(definition) = self.scoped_definitions.get(node) {
             return Some(definition);
         }
         self.definitions.get(sv(node, "key")?).copied()
@@ -252,6 +172,7 @@ impl<'v> Exporter<'v> {
     pub fn new(
         target: Target,
         document: &'v Value,
+        made: &'v Arena<Value>,
         xref_text: HashMap<String, String>,
         options: &ExportOptions,
     ) -> Self {
@@ -276,7 +197,8 @@ impl<'v> Exporter<'v> {
             document,
             xref_text,
             definitions,
-            scoped_definitions: scoped_definitions(document),
+            scoped_definitions: ScopedDefinitions::of(document),
+            made,
             abbreviations,
             smart_typography: options.smart_typography,
             quote_glyphs: options.glyphs(),
@@ -310,16 +232,27 @@ impl<'v> Exporter<'v> {
             .map(str::to_string)
     }
 
-    pub fn loss(&mut self, node: &Value, code: &'static str, message: impl Into<String>) {
+    /// The references in the copies that `converted` made resolve as their originals do.
+    pub fn copy_definitions(&mut self, converted: &Converted<'v>) {
+        self.scoped_definitions.copy(converted);
+    }
+
+    pub fn loss(&mut self, node: &'v Value, code: &'static str, message: impl Into<String>) {
         self.push(node, code, "warning", message.into());
     }
 
-    fn push(&mut self, node: &Value, code: &'static str, severity: &'static str, message: String) {
+    fn push(
+        &mut self,
+        node: &'v Value,
+        code: &'static str,
+        severity: &'static str,
+        message: String,
+    ) {
         self.losses.push(Loss {
             code,
             severity,
             message,
-            node: std::ptr::from_ref(node),
+            node: NodeId::of(node),
             source: self.converting.map(|at| (at, ty(node).to_string())),
             stand: Stand::Nothing,
             range: range_of(node),
@@ -331,7 +264,7 @@ impl<'v> Exporter<'v> {
     pub fn reported_on_copies(
         &mut self,
         first: usize,
-        originals: impl FnOnce(&HashSet<At>) -> HashMap<At, At>,
+        originals: impl FnOnce(&HashSet<NodeId<'v>>) -> HashMap<NodeId<'v>, NodeId<'v>>,
     ) {
         let losses = self.losses.get_mut(first..).unwrap_or_default();
         if losses.is_empty() {
@@ -351,7 +284,7 @@ impl<'v> Exporter<'v> {
     }
 
     /// The losses at `host` from `first` on were reported behind its caption.
-    pub fn reported_past_caption(&mut self, first: usize, host: At) {
+    pub fn reported_past_caption(&mut self, first: usize, host: NodeId<'v>) {
         let losses = self.losses.iter_mut().skip(first);
         for loss in losses.filter(|loss| loss.node == host) {
             if loss.stand == Stand::Nothing {
@@ -361,7 +294,7 @@ impl<'v> Exporter<'v> {
     }
 
     /// The item that the next losses on a made row or cell stand at.
-    pub fn converting_cell(&mut self, item: Option<At>) {
+    pub fn converting_cell(&mut self, item: Option<NodeId<'v>>) {
         if let Some(converting) = &mut self.converting {
             converting.cell = item;
         }
@@ -394,7 +327,12 @@ impl<'v> Exporter<'v> {
     /// Takes `text` from the budget of derived text (C2-H-201). Past the
     /// budget the caller writes the plain form, and the first such
     /// occurrence is reported.
-    pub fn draw_derived(&mut self, node: &Value, text: &str) -> bool {
+    pub fn draw_derived(&mut self, node: &'v Value, text: &str) -> bool {
+        self.draw_derived_at(text, |_| NodeId::of(node))
+    }
+
+    /// As [`Self::draw_derived`], with the node made only where it is reported.
+    pub fn draw_derived_at(&mut self, text: &str, node: impl FnOnce(&Self) -> NodeId<'v>) -> bool {
         let cost = text.len();
         if cost <= self.derived_left {
             self.derived_left -= cost;
@@ -404,7 +342,7 @@ impl<'v> Exporter<'v> {
         if !self.derived_reported {
             self.derived_reported = true;
             self.loss(
-                node,
+                node(self).node(),
                 "derived-text-budget",
                 format!(
                     "Wrote an abbreviation or a cross-reference in its plain form: the derived text of this render reached its budget of {} bytes",
@@ -417,7 +355,7 @@ impl<'v> Exporter<'v> {
 
     /// The destination of a link or an image, empty where the URL policy
     /// denies its scheme (reported on `node`).
-    pub fn allowed_destination(&mut self, url: &str, node: &Value) -> String {
+    pub fn allowed_destination(&mut self, url: &str, node: &'v Value) -> String {
         if crate::html::url::allowed(url, &self.url_policy) {
             return url.to_string();
         }
@@ -432,7 +370,7 @@ impl<'v> Exporter<'v> {
 
     /// carve-js `commentDeniedLink`: reports the destination and gives the
     /// degraded text of the link's children, or `None` for any other link.
-    pub fn comment_link_text(&mut self, node: &Value) -> Option<String> {
+    pub fn comment_link_text(&mut self, node: &'v Value) -> Option<String> {
         if self.profile != crate::options::Profile::Comment
             || !super::profile::comment_denied_link(node, &self.url_policy)
         {
@@ -448,7 +386,7 @@ impl<'v> Exporter<'v> {
         Some(text.inlines(children(node), true))
     }
 
-    pub fn raw_dropped(&mut self, node: &Value, block: bool) {
+    pub fn raw_dropped(&mut self, node: &'v Value, block: bool) {
         let message = format!(
             "Dropped {} raw format \"{}\" while rendering {}",
             if block { "block" } else { "inline" },
@@ -477,7 +415,7 @@ impl<'v> Exporter<'v> {
     }
 
     /// The text a cross-reference stands for, or its source where it found no target.
-    pub fn xref_text(&mut self, node: &Value) -> (String, bool) {
+    pub fn xref_text(&mut self, node: &'v Value) -> (String, bool) {
         let key = sv(node, "key").unwrap_or("");
         let text = sv(node, "href")
             .and_then(|href| self.xref_text.get(href.strip_prefix('#').unwrap_or(href)))
@@ -493,7 +431,7 @@ impl<'v> Exporter<'v> {
     }
 
     /// C2-H-133: an include that was not expanded is written as its source line, and reported.
-    pub fn unexpanded_include(&mut self, node: &Value) -> String {
+    pub fn unexpanded_include(&mut self, node: &'v Value) -> String {
         let path = sv(node, "path").unwrap_or("");
         self.loss(
             node,
@@ -520,7 +458,7 @@ impl<'v> Exporter<'v> {
         let targets: Vec<_> = nodes.chain(sources).collect();
         let found = locations(self.document, &targets, &self.origins, self.target);
         let written = self.losses.iter().map(|loss| {
-            let node = |at: At| found.get(&at);
+            let node = |at: NodeId<'v>| found.get(&at);
             let place = node(loss.node);
             let reached = place.or_else(|| {
                 let made = loss.source.as_ref()?.0;

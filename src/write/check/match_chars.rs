@@ -2,7 +2,7 @@
 //! its character steps.
 
 use super::super::attrs::{BlockParts, brace_block};
-use super::super::inline::{IN_CELL, is_line_comment};
+use super::super::inline::IN_CELL;
 use super::super::node::{N, children, id, is_break, text, written_inlines};
 use super::super::state::Writer;
 use super::{
@@ -168,14 +168,6 @@ pub(super) fn ended_early<'t>(
         return;
     }
     let prev = i.checked_sub(1).and_then(|p| es.get(p)).copied();
-    // C2-I-024: a break ends no line of a cell, so the comment before it takes the text behind it.
-    if c.flags & IN_CELL != 0
-        && prev.is_some_and(is_line_comment)
-        && let Some(l) = line.filter(|l| kind(l) == NodeKind::Text)
-    {
-        lose_value(c, l, 0);
-        return;
-    }
     if i > 0 && !is_break(es.get(i).copied()) && escape_end(w, c, last_text(prev), false) {
         return;
     }

@@ -278,14 +278,14 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
             notes::keep_label_carets(self.group, &mut bare);
         }
         let choices = self.prepare(&mut bare, case_eight_row);
-        self.bulk_and_fallback(&bare, &choices, original, original_losses);
+        self.bulk_and_fallback(&bare, &choices, &original, original_losses);
     }
 
     fn bulk_and_fallback(
         &mut self,
         bare: &Check<'t>,
         choices: &Choices<'t>,
-        original: SavedGroup<'t>,
+        original: &SavedGroup<'t>,
         losses: usize,
     ) {
         self.write();
@@ -294,11 +294,6 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         }
         let mut verified = self.compare();
         if self.round.equal {
-            // A lost wrapper still gets the reported-openers spelling (CC-8382).
-            // Preserve the bulk repair if that spelling loses more content.
-            if original.has_lost_nodes(self.w) {
-                self.try_reported(&verified, choices, original, losses);
-            }
             return;
         }
         // A proposed bulk opener escape can expose a closer of its enclosing pair. That closer belongs to the
@@ -312,7 +307,7 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
             super::check::drop_early_trials(&mut verified);
             super::check::drop_dependent_trials(&mut verified);
         }
-        self.fallback(bare, &verified, choices, &original, losses);
+        self.fallback(bare, &verified, choices, original, losses);
     }
 
     fn exposed_closers_read_back(&mut self, verified: &Check<'t>) -> bool {
@@ -377,31 +372,6 @@ impl<'w, 't, 'r> StageB<'w, 't, 'r> {
         self.w.blank_first = true;
         self.round.equal = true;
         true
-    }
-
-    fn try_reported(
-        &mut self,
-        verified: &Check<'t>,
-        choices: &Choices<'t>,
-        original: SavedGroup<'t>,
-        losses: usize,
-    ) {
-        let bulk = SavedGroup::new(self.w, self.group);
-        let saved = self.w.sp.losses.get(losses..).unwrap_or_default().to_vec();
-        let parsed = (self.round.last, self.round.source);
-        original.restore(self.w, losses, self.group);
-        self.apply_fallback(verified, choices);
-        self.write();
-        if self.may_parse() {
-            self.compare();
-            if self.round.equal {
-                return;
-            }
-        }
-        bulk.restore(self.w, losses, self.group);
-        self.w.sp.losses.extend(saved);
-        (self.round.last, self.round.source) = parsed;
-        self.round.equal = true;
     }
 
     fn fallback(

@@ -18,6 +18,7 @@
 //! ```
 
 mod common;
+mod definitions;
 mod kinds;
 mod list_table;
 mod markdown;
@@ -410,7 +411,8 @@ pub(crate) fn export_to_flat(
         &options.url_policy,
         profile::Scope::Export(target),
     );
-    let mut x = common::Exporter::new(target, &value, xref_text, options);
+    let made = typed_arena::Arena::new();
+    let mut x = common::Exporter::new(target, &value, &made, xref_text, options);
     x.live_notes = applied.live_notes;
     x.origins = applied.origins;
     if tree.json_source_len().is_some() {

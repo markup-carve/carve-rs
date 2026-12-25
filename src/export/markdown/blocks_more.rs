@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn code_block(m: &mut State<'_, '_>, node: &Value) -> String {
+pub(super) fn code_block<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> String {
     let content = clean(sv(node, "value").unwrap_or(""));
     let info = fence_info(m, node);
     let delimiter = fence(&content, if info.contains('`') { '~' } else { '`' });
@@ -55,7 +55,7 @@ pub(super) fn with_marker(marker: &str, content: &str, pad: usize) -> String {
     format!("{}\n", lines.join("\n"))
 }
 
-pub(super) fn list_block(m: &mut State<'_, '_>, node: &Value, mark: &str) -> R {
+pub(super) fn list_block<'v>(m: &mut State<'_, 'v>, node: &'v Value, mark: &str) -> R {
     let marker = node.get("marker").unwrap_or(&Value::Null);
     let ordered = sv(marker, "kind") == Some("ordered");
     if ordered && let Some(style) = sv(marker, "style").filter(|st| *st != "1") {
@@ -158,7 +158,12 @@ pub(super) fn separator_can_go(written: &str, above: Option<&str>, above_written
 
 /// The blocks of an item; a tight item drops the blank line between two
 /// blocks wherever the second interrupts.
-pub(super) fn item_content(m: &mut State<'_, '_>, nodes: &[Value], tight: bool, mark: &str) -> R {
+pub(super) fn item_content<'v>(
+    m: &mut State<'_, 'v>,
+    nodes: &'v [Value],
+    tight: bool,
+    mark: &str,
+) -> R {
     let mut out = String::new();
     let mut above: Option<&str> = None;
     let mut above_written = String::new();
@@ -193,35 +198,45 @@ pub(super) fn item_content(m: &mut State<'_, '_>, nodes: &[Value], tight: bool, 
     Ok(out)
 }
 
-pub(super) fn cell_text(m: &mut State<'_, '_>, cell: &Value) -> R {
-    let text = single_line(m, |m| {
-        let mut parts = Vec::new();
-        for child in children(cell) {
-            if ty(child) == "cell_paragraph" {
-                parts.push(inlines(m, children(child))?);
-            } else if ty(child) == "code_block" {
-                parts.push(cell_code_text(child));
-            } else {
-                let written = blocks(m, std::slice::from_ref(child))?;
-                let mut folded = String::new();
-                let mut breaks = false;
-                for c in trim_line(&written).chars() {
-                    if c == '\n' {
-                        breaks = true;
-                        continue;
-                    }
-                    if breaks {
-                        folded.push(' ');
-                        breaks = false;
-                    }
-                    folded.push(c);
-                }
-                parts.push(folded);
-            }
-        }
-        Ok(parts.join(" "))
+pub(super) fn cell_text<'v>(
+    m: &mut State<'_, 'v>,
+    cell: &'v Value,
+    content: Option<&Content<'v>>,
+) -> R {
+    let text = single_line(m, |m| match content {
+        Some(Content::Inlines(nodes)) => inlines(m, nodes),
+        Some(Content::Blocks(blocks)) => cell_blocks(m, blocks.iter().copied()),
+        _ => cell_blocks(m, children(cell)),
     })?;
     Ok(escape_pipes(trim_line(&text.replace(['\r', '\n'], " "))))
+}
+
+fn cell_blocks<'v>(m: &mut State<'_, 'v>, nodes: impl IntoIterator<Item = &'v Value>) -> R {
+    let mut parts = Vec::new();
+    for child in nodes {
+        if ty(child) == "cell_paragraph" {
+            parts.push(inlines(m, children(child))?);
+        } else if ty(child) == "code_block" {
+            parts.push(cell_code_text(child));
+        } else {
+            let written = blocks(m, std::slice::from_ref(child))?;
+            let mut folded = String::new();
+            let mut breaks = false;
+            for c in trim_line(&written).chars() {
+                if c == '\n' {
+                    breaks = true;
+                    continue;
+                }
+                if breaks {
+                    folded.push(' ');
+                    breaks = false;
+                }
+                folded.push(c);
+            }
+            parts.push(folded);
+        }
+    }
+    Ok(parts.join(" "))
 }
 
 /// A cell holds one line of inline content, so a code block gives its text without the fence (carve-js#5814).
@@ -260,27 +275,26 @@ pub(super) fn escape_pipes(cell: &str) -> String {
     out
 }
 
-pub(super) fn table_cells(
-    m: &mut State<'_, '_>,
-    row: &Value,
+pub(super) fn table_cells<'v>(
+    m: &mut State<'_, 'v>,
+    row: &'v Value,
     is_header: bool,
-    span_sources: &[Option<&Value>],
-    items: &[At],
+    converted: Option<&Converted<'v>>,
+    sources: &[Source<'v>],
 ) -> Result<Vec<String>, Error> {
     let mut cells = Vec::new();
     for (column, cell) in children(row).iter().enumerate() {
-        if let Some(item) = items.get(column) {
-            m.x.converting_cell(Some(*item));
+        let source = sources.get(column);
+        if let Some(source) = source.filter(|_| places_cells(converted)) {
+            m.x.converting_cell(Some(NodeId::of(source.item)));
         }
-        let source = cell
-            .get("span")
-            .and_then(|_| span_sources.get(column).copied().flatten());
-        if source.is_some()
+        let merged = source.filter(|source| matches!(source.content, Content::Span));
+        if merged.is_some()
             || int(cell, "colspan").unwrap_or(1) > 1
             || int(cell, "rowspan").unwrap_or(1) > 1
         {
             m.x.loss(
-                source.unwrap_or(cell),
+                merged.map_or(cell, |source| source.item),
                 "table-span-flattened",
                 "Flattened a spanned table cell while rendering markdown",
             );
@@ -293,7 +307,7 @@ pub(super) fn table_cells(
             );
         }
         cells.push(if cell.get("span").is_none() {
-            cell_text(m, cell)?
+            cell_text(m, cell, source.map(|source| &source.content))?
         } else {
             String::new()
         });
@@ -340,46 +354,55 @@ pub(super) fn align_cell(column: Option<&Value>, fallback: Option<&str>) -> &'st
     }
 }
 
-pub(super) fn table(m: &mut State<'_, '_>, node: &Value) -> R {
-    table_with_sources(m, node, &[], &[])
+pub(super) fn table<'v>(m: &mut State<'_, 'v>, node: &'v Value) -> R {
+    table_with_sources(m, node, None)
 }
 
 /// The table that the list table `node` was converted to.
-pub(super) fn converted_table(m: &mut State<'_, '_>, node: &Value, converted: &Converted<'_>) -> R {
+pub(super) fn converted_table<'v>(
+    m: &mut State<'_, 'v>,
+    node: &'v Value,
+    converted: Converted<'v>,
+) -> R {
     let first = m.x.loss_count();
+    let notes = m.inline_note_order.len();
     let outer = m.x.converting;
-    let items = if outer.is_some() {
-        // The items of this list table are copies themselves.
-        &[]
-    } else {
+    if !converted.nested {
         m.x.converting = Some(Converting {
-            table: std::ptr::from_ref(node),
+            table: NodeId::of(node),
             cell: None,
         });
-        converted.items.as_slice()
-    };
-    let table = table_with_sources(m, &converted.table, &converted.span_sources, items);
+    }
+    let table = table_with_sources(m, converted.table, Some(&converted));
     m.x.converting = outer;
     m.x.reported_on_copies(first, |copies| converted.originals(copies));
+    if m.inline_note_order.len() > notes {
+        m.noted_tables.push(converted);
+    }
     table
+}
+
+/// Whether losses stand at the cells of the list table; one in a cell reports at the cell around it.
+fn places_cells(converted: Option<&Converted<'_>>) -> bool {
+    converted.is_some_and(|table| !table.nested)
 }
 
 /// The first header row and the other rows, as the texts of their cells.
 type Rows = (Option<Vec<String>>, Vec<Vec<String>>);
 
-fn written_rows(
-    m: &mut State<'_, '_>,
-    node: &Value,
-    span_sources: &[Vec<Option<&Value>>],
-    items: &[Vec<At>],
+fn written_rows<'v>(
+    m: &mut State<'_, 'v>,
+    node: &'v Value,
+    converted: Option<&Converted<'v>>,
 ) -> Result<Rows, Error> {
     let mut header: Option<Vec<String>> = None;
     let mut rows: Vec<Vec<String>> = Vec::new();
     for (index, row) in rows_of(node).enumerate() {
         let cells_of = children(row);
-        let items = items.get(index).map_or(&[][..], Vec::as_slice);
-        if let Some(item) = items.first() {
-            m.x.converting_cell(Some(*item));
+        let sources = converted.and_then(|table| table.sources.get(index));
+        let sources = sources.map_or(&[][..], Vec::as_slice);
+        if let Some(source) = sources.first().filter(|_| places_cells(converted)) {
+            m.x.converting_cell(Some(NodeId::of(source.item)));
         }
         let is_header = !cells_of.is_empty()
             && cells_of
@@ -392,13 +415,7 @@ fn written_rows(
                 "Wrote a header row as an ordinary row in Markdown",
             );
         }
-        let cells = table_cells(
-            m,
-            row,
-            is_header,
-            span_sources.get(index).map_or(&[], Vec::as_slice),
-            items,
-        )?;
+        let cells = table_cells(m, row, is_header, converted, sources)?;
         if is_header && header.is_none() && rows.is_empty() {
             header = Some(cells);
         } else {
@@ -408,14 +425,13 @@ fn written_rows(
     Ok((header, rows))
 }
 
-fn table_with_sources(
-    m: &mut State<'_, '_>,
-    node: &Value,
-    span_sources: &[Vec<Option<&Value>>],
-    items: &[Vec<At>],
+fn table_with_sources<'v>(
+    m: &mut State<'_, 'v>,
+    node: &'v Value,
+    converted: Option<&Converted<'v>>,
 ) -> R {
-    let (header, rows) = written_rows(m, node, span_sources, items)?;
-    if !items.is_empty() {
+    let (header, rows) = written_rows(m, node, converted)?;
+    if places_cells(converted) {
         m.x.converting_cell(None);
     }
     let columns = list(node, "columns");
@@ -450,7 +466,7 @@ fn table_with_sources(
     captioned(m, node, out, caption, "\n\n")
 }
 
-pub(super) fn footnote_section(m: &mut State<'_, '_>, document: &Value) -> R {
+pub(super) fn footnote_section<'v>(m: &mut State<'_, 'v>, document: &'v Value) -> R {
     let mut definitions = HashMap::new();
     let live = m.x.live_notes.clone();
     for child in footnote_definitions(document, live.as_ref()) {
@@ -458,16 +474,17 @@ pub(super) fn footnote_section(m: &mut State<'_, '_>, document: &Value) -> R {
         let body = blocks(m, children(child));
         m.x.link_depth = depth;
         let marker = format!("[^{}]: ", escape_html(sv(child, "key").unwrap_or("")));
-        definitions.insert(std::ptr::from_ref(child), with_marker(&marker, &body?, 4));
+        definitions.insert(NodeId::of(child), with_marker(&marker, &body?, 4));
     }
     if definitions.is_empty() && m.inline_notes.is_empty() {
         return Ok(String::new());
     }
+    place_table_notes(m);
     let mut out = String::new();
     let mut written_inline_notes = HashSet::new();
     let mut pending = vec![document];
     while let Some(node) = pending.pop() {
-        let id = std::ptr::from_ref(node);
+        let id = NodeId::of(node);
         if let Some(definition) = definitions.get(&id) {
             out.push_str(definition);
         } else if let Some((key, definition)) = m.inline_notes.get(&id) {
@@ -493,12 +510,25 @@ pub(super) fn footnote_section(m: &mut State<'_, '_>, document: &Value) -> R {
     Ok(out)
 }
 
+/// A note written from the copy in a list table stands where its original does.
+fn place_table_notes(m: &mut State<'_, '_>) {
+    for converted in std::mem::take(&mut m.noted_tables) {
+        converted.each_copy(&mut |copy, original| {
+            if ty(copy.node()) == "inline_footnote"
+                && let Some(note) = m.inline_notes.remove(&copy)
+            {
+                m.inline_notes.insert(original, note);
+            }
+        });
+    }
+}
+
 pub(super) fn append_unseen_inline_notes(
     m: &State<'_, '_>,
     written: &HashSet<String>,
     out: &mut String,
 ) {
-    for (_, key, definition) in &m.inline_note_order {
+    for (key, definition) in &m.inline_note_order {
         if !written.contains(key) {
             out.push_str(definition);
         }
@@ -542,12 +572,12 @@ pub(super) const SLUG_CONTAINERS: [&str; 9] = [
 pub(super) fn slug_text(
     x: &Exporter<'_>,
     nodes: &[Value],
-    note_keys: &HashMap<*const Value, String>,
+    note_keys: &HashMap<NodeId<'_>, String>,
 ) -> String {
     let mut out = String::new();
     for node in nodes {
         if ty(node) == "inline_footnote" {
-            if let Some(key) = note_keys.get(&std::ptr::from_ref(node)) {
+            if let Some(key) = note_keys.get(&NodeId::of(node)) {
                 let _ = write!(out, "[^{key}]");
             }
         } else if contains_inline_note(children(node)) {
@@ -568,7 +598,7 @@ pub(super) fn contains_inline_note(nodes: &[Value]) -> bool {
 pub(super) fn gfm_slug(
     x: &Exporter<'_>,
     heading: &Value,
-    note_keys: &HashMap<*const Value, String>,
+    note_keys: &HashMap<NodeId<'_>, String>,
 ) -> String {
     static DROP: Re = LazyLock::new(|| Regex::new(r"[^\p{L}\p{M}\p{N}\p{Pc} -]").ok());
     use unicode_normalization::UnicodeNormalization as _;
@@ -592,13 +622,13 @@ pub(super) fn heading_slugs(
     x: &Exporter<'_>,
     document: &Value,
     referenced_footnotes: &HashSet<&str>,
-    note_keys: &HashMap<*const Value, String>,
+    note_keys: &HashMap<NodeId<'_>, String>,
 ) -> HashMap<String, String> {
     fn visit(
         x: &Exporter<'_>,
         nodes: &[Value],
         referenced_footnotes: &HashSet<&str>,
-        note_keys: &HashMap<*const Value, String>,
+        note_keys: &HashMap<NodeId<'_>, String>,
         seen_footnotes: &mut HashSet<String>,
         slugs: &mut HashMap<String, String>,
         counts: &mut HashMap<String, usize>,
@@ -705,7 +735,7 @@ pub(super) fn visible_footnotes<'v>(
     }
     let mut found = HashSet::new();
     let mut pending = Vec::new();
-    let mut inside: HashMap<*const Value, Vec<&str>> = HashMap::new();
+    let mut inside: HashMap<NodeId<'_>, Vec<&str>> = HashMap::new();
     for &(owner, key) in refs {
         match owner {
             None => {
@@ -713,21 +743,14 @@ pub(super) fn visible_footnotes<'v>(
                     pending.push(key);
                 }
             }
-            Some(owner) => inside
-                .entry(std::ptr::from_ref(owner))
-                .or_default()
-                .push(key),
+            Some(owner) => inside.entry(NodeId::of(owner)).or_default().push(key),
         }
     }
     while let Some(key) = pending.pop() {
         let Some(&definition) = definitions.get(key) else {
             continue;
         };
-        for &key in inside
-            .get(&std::ptr::from_ref(definition))
-            .into_iter()
-            .flatten()
-        {
+        for &key in inside.get(&NodeId::of(definition)).into_iter().flatten() {
             if found.insert(key) {
                 pending.push(key);
             }
