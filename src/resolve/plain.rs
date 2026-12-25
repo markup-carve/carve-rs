@@ -173,7 +173,7 @@ fn node_text(
                 | Node::Comment(_)
                 | Node::CitationGroup(_) => {}
                 other => {
-                    if let Some(children) = other.children() {
+                    if let Some(children) = shown_children(other) {
                         if !tail.is_empty() {
                             pending.push(TextStep::List(tail));
                         }
@@ -187,6 +187,14 @@ fn node_text(
             Some(TextStep::Punctuation(ch)) => out.push(ch),
             None => break,
         }
+    }
+}
+
+/// The children of a node; a claimed extension without any holds its text in the fallback.
+pub(crate) fn shown_children<'r, 'a>(node: &'r Node<'a>) -> Option<&'r [Node<'a>]> {
+    match node {
+        Node::InlineExtension(e) if e.children.is_empty() => e.fallback.as_deref(),
+        _ => node.children(),
     }
 }
 
