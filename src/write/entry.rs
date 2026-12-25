@@ -248,9 +248,17 @@ pub(super) fn write_sized<'t>(
     let Some(marks) = spans::add(doc, facts.map(|f| f.counts)) else {
         return write_tree(doc, pool, settings, budget, facts);
     };
-    let mut result = write_tree(V::Json(&marks.doc), pool, settings, budget, None);
+    let copy = marks.doc();
+    let facts = match copy {
+        V::Imp(imported) => Some(facts.map_or_else(
+            || JsonFacts::of_imported(imported),
+            |facts| facts.with_marks(),
+        )),
+        _ => None,
+    };
+    let mut result = write_tree(copy, pool, settings, budget, facts.as_ref());
     if let Some(edges) = &mut result.boundaries {
-        **edges = edges.mapped(V::Json(&marks.doc), doc, |path| marks.remap(path));
+        **edges = edges.mapped(copy, doc, |path| marks.remap(path));
     }
     let mut entries = result.entries;
     for entry in &mut entries {

@@ -161,6 +161,12 @@ impl JsonFacts {
         Self::checked(doc, usize::MAX, |_| (false, false)).unwrap_or_else(Self::of_parts)
     }
 
+    /// The facts of the copy of the tree with the marks of [`spans::add`]: empty cells, each with a `span`.
+    pub(super) const fn with_marks(mut self) -> Self {
+        self.span_marks = true;
+        self
+    }
+
     /// The number of `kind` nodes in the tree, where `kind` is one of [`COUNTED`].
     pub(crate) fn nodes(&self, kind: &str) -> Option<usize> {
         let at = counted_at(NodeKind::from_name(kind))?;
