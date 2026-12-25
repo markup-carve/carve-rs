@@ -196,6 +196,11 @@ impl JsonFacts {
             .is_some_and(|&n| n != 0)
     }
 
+    fn read_text(&mut self, text: &str) {
+        self.spaced_text = self.spaced_text || super::trim::spaced(text);
+        self.mark_text = self.mark_text || pairs::marked_text(text);
+    }
+
     /// The checks on one object, its type returned. Only the keys its type needs are looked up: each key
     /// compared is a read of its own allocation.
     pub(super) fn read<'v>(&mut self, node: V<'v>) -> &'v str {
@@ -228,10 +233,7 @@ impl JsonFacts {
         self.unhosted_fields = self.unhosted_fields || unhosted_fields::holds(node, nk);
         match nk {
             NodeKind::Text => {
-                if let Some(text) = field("value").and_then(V::as_str) {
-                    self.spaced_text = self.spaced_text || super::trim::spaced(text);
-                    self.mark_text = self.mark_text || pairs::marked_text(text);
-                }
+                self.read_text(field("value").and_then(V::as_str).unwrap_or(""));
             }
             NodeKind::LineBlock => self.line_blocks = true,
             NodeKind::Comment => self.comments = true,
@@ -241,17 +243,21 @@ impl JsonFacts {
                 self.span_marks |= field("span").is_some();
             }
             NodeKind::Link => {
-                self.caret_link |= field("children")
-                    .and_then(V::as_array)
-                    .and_then(Arr::first)
-                    .and_then(|t| t.get("value"))
-                    .and_then(V::as_str)
-                    .is_some_and(|t| t.starts_with(ch::CARET));
+                self.caret_link |= opens_with_caret(field("children"));
             }
             _ => {}
         }
         kind
     }
+}
+
+fn opens_with_caret(children: Option<V<'_>>) -> bool {
+    children
+        .and_then(V::as_array)
+        .and_then(Arr::first)
+        .and_then(|t| t.get("value"))
+        .and_then(V::as_str)
+        .is_some_and(|t| t.starts_with(ch::CARET))
 }
 
 /// C2-W-050: a key value cannot carry a line feed in its one-line brace block.
