@@ -69,6 +69,15 @@ fn is_bare_mark(node: V<'_>) -> bool {
     delimiter(kind(node)).is_some() && node.get("attrs").is_none() && node.get("lang").is_none()
 }
 
+/// `inline::edges::writes_nothing` of a node in a mark, without its comments.
+fn leaves_nothing(node: V<'_>) -> bool {
+    match kind(node) {
+        NodeKind::Text => text(node).is_empty(),
+        NodeKind::SmallCaps => children(node).iter().all(leaves_nothing),
+        _ => is_line_comment(node),
+    }
+}
+
 impl LineBlockComments {
     /// [`LineBlockComments::of`] of a tree whose sources all read back.
     pub(crate) fn in_tree(doc: V<'_>) -> Option<Self> {
@@ -95,6 +104,23 @@ impl LineBlockComments {
         nodes.len() - numbered(nodes).rev().take_while(passed).count()
     }
 
+    /// Whether the last line that is written of the list `nodes` at `slot` is empty. A line below it is not lazy.
+    fn ends_in_empty_line(&self, nodes: Arr<'_>, slot: &str) -> bool {
+        let last = self.content_end(nodes, slot).checked_sub(1);
+        let Some((at, node)) = last.and_then(|at| Some((at, nodes.get(at)?))) else {
+            return false;
+        };
+        let path = format!("{slot}/{at}");
+        if self.is_unmarked(node, &path) {
+            let lists = self.written_lists(node, &path);
+            return (lists.last()).is_some_and(|(inner, step)| {
+                self.ends_in_empty_line(*inner, &format!("{path}/{step}"))
+            });
+        }
+        let value = plain_value(node).map(|value| value.trim_end_matches([' ', '\t']));
+        kind(node) == NodeKind::SoftBreak || value.is_some_and(|value| value.ends_with('\n'))
+    }
+
     /// Whether nothing is left to write of the node at `path` without its comments: a mark without content, or an
     /// unmarked node of such.
     fn writes_nothing(&self, node: V<'_>, path: &str) -> bool {
@@ -105,7 +131,7 @@ impl LineBlockComments {
             return value.is_empty();
         }
         if is_bare_mark(node) {
-            return children(node).iter().all(is_line_comment);
+            return children(node).iter().all(leaves_nothing);
         }
         self.is_unmarked(node, path)
             && (self.written_lists(node, path).into_iter()).all(|(nodes, step)| {
@@ -177,7 +203,8 @@ impl LineBlockComments {
         } else {
             0
         };
-        let (mut kept, late) = self.content(nodes, &slot, end > 0);
+        let lazy = end > 0 && !self.ends_in_empty_line(nodes, &slot);
+        let (mut kept, late) = self.content(nodes, &slot, lazy);
         // The writer takes the blanks of a text that ends the content itself, where nothing else stays behind it.
         let last = end.checked_sub(1).and_then(|at| nodes.get(at));
         let is_text = last.is_some_and(|last| plain_value(last).is_some());
@@ -259,7 +286,7 @@ impl LineBlockComments {
                     .written_lists(node, &path)
                     .into_iter()
                     .all(|(inner, step)| self.trim_end(numbered(inner), &format!("{path}/{step}"))),
-                None => self.is_emptied(node, &path),
+                None => self.writes_nothing(node, &path),
             };
             if !is_empty {
                 return false;
@@ -275,14 +302,6 @@ impl LineBlockComments {
             self.lose(node, Some("value"), path);
         }
         left == 0
-    }
-
-    /// Whether `node` is a mark that holds nothing without its comments, so it is not written (C2-W-116).
-    fn is_emptied(&self, node: V<'_>, path: &str) -> bool {
-        is_bare_mark(node)
-            && self
-                .steps(&format!("{path}/children"))
-                .map_or(children(node).is_empty(), <[_]>::is_empty)
     }
 
     /// The indices of the nodes that stay in the list at `slot`, where it changes.

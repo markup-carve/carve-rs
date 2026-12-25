@@ -340,6 +340,41 @@ fn a_node_that_writes_nothing_does_not_end_the_content() -> Result<(), Error> {
             "> ::: |\n> a\\\n%% y\n> :::\n",
             &["s 2", "s 2/children/0"],
         ),
+        // A hard break before small caps that hold an emptied strong.
+        (
+            "quote",
+            json!([
+                text("a"),
+                hard(),
+                block(
+                    "small_caps",
+                    &json!([block("strong", &json!([comment("x")]))])
+                ),
+                comment("y")
+            ]),
+            "> ::: |\n> a\\\n%% y\n> :::\n",
+            &["s 2", "s 2/children/0", "s 2/children/0/children/0"],
+        ),
+    ])
+}
+
+/// C2-B-024: a line below an empty one is not lazy.
+#[test]
+fn a_comment_behind_an_empty_last_line_is_left_out() -> Result<(), Error> {
+    let soft = json!({"type": "soft_break"});
+    check_lines(&[
+        (
+            "quote",
+            json!([text("a"), soft, comment("x")]),
+            "> ::: |\n> a\n>\n> :::\n",
+            &["s 1", "s 2"],
+        ),
+        (
+            "item",
+            json!([soft, comment("x"), comment("y")]),
+            "- ::: |\n\n\n  :::\n",
+            &["s 0", "s 1", "s 2"],
+        ),
     ])
 }
 
