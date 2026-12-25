@@ -617,8 +617,8 @@ fn check_template(template: &str) -> Result<(), String> {
 }
 
 /// `includes` in JSON: `null`, or `{"root": DIR}` with optional `file` (the
-/// id of the top-level document), `depth` and `bytes` (C2-N-003). The root
-/// reads the file system.
+/// id of the top-level document), `depth`, `bytes` and `count` (C2-N-003). The
+/// root reads the file system.
 fn includes(v: &Value) -> Result<Option<crate::include::Includes>, Error> {
     if v.is_null() {
         return Ok(None);
@@ -650,6 +650,7 @@ fn includes(v: &Value) -> Result<Option<crate::include::Includes>, Error> {
             ("file", Value::String(s)) => inc.file = Some(s.clone()),
             ("depth", n) => inc.depth = limit(n)?,
             ("bytes", n) => inc.bytes = limit(n)?,
+            ("count", n) => inc.count = limit(n)?,
             _ => {
                 return Err(Error::option(
                     "includes",

@@ -19,6 +19,8 @@ pub(super) struct Exp<'c, 'a> {
     pub arena: &'a Arena,
     /// C2-N-065: the bytes of the texts the cap accepted.
     spent: usize,
+    /// C2-N-067: the includes tested so far, refused ones too.
+    tested: usize,
     pub diags: &'c mut Vec<Diagnostic>,
     owners: Option<crate::parse_paths::Owners>,
     shifts: bool,
@@ -47,6 +49,9 @@ impl Exp<'_, '_> {
         }
     }
 }
+
+/// The cause of an include past the count cap (C2-N-067).
+const COUNT_SPENT: &str = "count-spent";
 
 /// The file whose includes are expanded.
 struct Frame<'f> {
@@ -102,6 +107,7 @@ pub(crate) fn expand<'a>(
         opts,
         arena,
         spent: 0,
+        tested: 0,
         owners: diags.is_some().then(crate::parse_paths::Owners::default),
         diags: diags.unwrap_or(&mut discarded),
         shifts: false,
@@ -199,7 +205,9 @@ fn fail(exp: &mut Exp<'_, '_>, node: &ast::Include<'_>, frame: &Frame<'_>, f: &F
     values.extend(f.values.iter().map(|(k, v)| (*k, v.as_str())));
     // C2-N-063: a finding names an included file only; the top level has no file.
     let file = frame.file.filter(|_| frame.depth > 0);
-    let mut diag = Diagnostic::new(code, &values, file, node.pos);
+    // The second message of `include-budget` names the count cap (C2-N-067).
+    let message = usize::from(f.cause == COUNT_SPENT);
+    let mut diag = Diagnostic::nth(code, message, &values, file, node.pos);
     if file.is_some() {
         diag.included_by.clone_from(&frame.chain);
     }
@@ -207,6 +215,7 @@ fn fail(exp: &mut Exp<'_, '_>, node: &ast::Include<'_>, frame: &Frame<'_>, f: &F
 }
 
 fn expand_one<'a>(node: &mut ast::Include<'a>, exp: &mut Exp<'_, 'a>, frame: &Frame<'_>) {
+    exp.tested += 1;
     if let Some(f) = before_resolver(exp, node, frame) {
         return fail(exp, node, frame, &f);
     }
@@ -365,6 +374,10 @@ fn before_resolver(
     let bytes = exp.cfg.bytes_limit();
     if exp.spent >= bytes {
         return Some(Failure::with("size-spent", "limit", bytes.to_string()));
+    }
+    let count = exp.cfg.count_limit();
+    if exp.tested > count {
+        return Some(Failure::with(COUNT_SPENT, "limit", count.to_string()));
     }
     None
 }

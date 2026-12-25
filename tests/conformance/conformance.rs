@@ -642,10 +642,16 @@ fn c2_t_005_parse_and_render_clause_diagnostics() {
         }
         if expected["diagnosticsComplete"] == true {
             let wanted = expected["diagnostics"].as_array().map_or(0, Vec::len);
+            // The record of a parse case holds no render losses, which this render adds.
+            let found = out
+                .diagnostics
+                .iter()
+                .filter(|got| kind != "parse" || got.channel == "parse")
+                .count();
             run.check(
                 id,
                 "diagnosticsComplete",
-                out.diagnostics.len() == wanted,
+                found == wanted,
                 || format!("expected {wanted} findings; got {:?}", out.diagnostics),
             );
         }

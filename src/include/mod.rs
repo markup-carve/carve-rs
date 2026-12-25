@@ -282,6 +282,9 @@ pub struct Includes {
     pub depth: usize,
     /// C2-N-065: lowered, never raised, past `include_bytes`.
     pub bytes: usize,
+    /// C2-N-067: how many includes one expansion tests, refused ones too;
+    /// lowered, never raised, past `include_count`.
+    pub count: usize,
 }
 
 impl Includes {
@@ -293,6 +296,7 @@ impl Includes {
             file: None,
             depth: crate::tables::INCLUDE_DEPTH,
             bytes: crate::tables::INCLUDE_BYTES,
+            count: crate::tables::INCLUDE_COUNT,
         }
     }
 
@@ -303,6 +307,10 @@ impl Includes {
     fn bytes_limit(&self) -> usize {
         self.bytes.min(crate::tables::INCLUDE_BYTES)
     }
+
+    fn count_limit(&self) -> usize {
+        self.count.min(crate::tables::INCLUDE_COUNT)
+    }
 }
 
 impl std::fmt::Debug for Includes {
@@ -311,6 +319,7 @@ impl std::fmt::Debug for Includes {
             .field("file", &self.file)
             .field("depth", &self.depth)
             .field("bytes", &self.bytes)
+            .field("count", &self.count)
             .finish_non_exhaustive()
     }
 }
