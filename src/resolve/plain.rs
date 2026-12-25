@@ -173,7 +173,7 @@ fn node_text(
                 | Node::Comment(_)
                 | Node::CitationGroup(_) => {}
                 other => {
-                    if let Some(children) = other.children() {
+                    if let Some(children) = text_children(other, degraded.is_some()) {
                         if !tail.is_empty() {
                             pending.push(TextStep::List(tail));
                         }
@@ -187,6 +187,25 @@ fn node_text(
             Some(TextStep::Punctuation(ch)) => out.push(ch),
             None => break,
         }
+    }
+}
+
+/// The children that [`node_text`] reads: a degraded block shows the fallback, a slug or a label does not.
+fn text_children<'r, 'a>(node: &'r Node<'a>, degraded: bool) -> Option<&'r [Node<'a>]> {
+    if degraded {
+        shown_children(node)
+    } else {
+        node.children()
+    }
+}
+
+/// C2-X-032, C2-H-165: a qualified inline extension degrades to the text of its fallback.
+pub(crate) fn shown_children<'r, 'a>(node: &'r Node<'a>) -> Option<&'r [Node<'a>]> {
+    match node {
+        Node::InlineExtension(e) if e.name.contains('.') => {
+            e.fallback.as_deref().or(node.children())
+        }
+        _ => node.children(),
     }
 }
 
