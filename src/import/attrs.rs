@@ -177,9 +177,12 @@ fn reads_carrier(tag: &str, name: &str, heading: impl FnOnce() -> bool) -> bool 
         | "data-carve-ref-collapsed"
         | "data-carve-ref-shortcut"
         | "data-carve-ref-attrs" => &["a", "img"],
-        "data-carve-autolink" | "data-carve-xref" | "data-carve-snippet-mark" => &["a"],
-        "data-carve-footnote-label" => &["a", "li"],
-        "data-carve-inline-footnote" => &["li"],
+        "data-carve-autolink" | "data-carve-xref" => &["a"],
+        // Only a footnote reference and a note of the footnote section read
+        // these, and their readers omit them here.
+        "data-carve-footnote-label" | "data-carve-inline-footnote" | "data-carve-snippet-mark" => {
+            &[]
+        }
         "data-carve-raw" | "data-carve-caption-number" => &["span"],
         "data-carve-abbreviations" | "data-carve-frontmatter" | "data-carve-snippets" => {
             &["template"]
@@ -446,6 +449,7 @@ impl Cx {
         let mut entries = Vec::new();
         for (name, value) in list {
             if is_carrier(&name)
+                && !omit.contains(&name.as_str())
                 && !reads_carrier(&tag, &name, || heading_level(&self.dom, id).is_some())
             {
                 let why = if name == SOURCE_LEVEL || name.ends_with("-id") {
