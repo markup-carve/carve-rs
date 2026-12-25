@@ -29,6 +29,7 @@ mod line_block_comment_opener;
 mod list_loose_carrier_6844;
 mod list_table_6835;
 mod list_table_align_6858;
+mod list_table_hint_6869;
 mod list_table_import_6853;
 mod list_table_markdown_5829;
 mod list_table_markdown_7167;

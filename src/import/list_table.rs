@@ -17,7 +17,7 @@ fn children(v: &Value) -> &[Value] {
 }
 
 /// C2-M-112: a cell of two or more blocks, or of one block that is not a paragraph.
-fn holds_blocks(cell: &Value) -> bool {
+pub(super) fn holds_blocks(cell: &Value) -> bool {
     match children(cell) {
         [only] => !matches!(kind(only), "cell_paragraph" | "paragraph"),
         _ => true,

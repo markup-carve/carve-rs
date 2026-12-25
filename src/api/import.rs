@@ -1,6 +1,7 @@
 //! `importDocument` (C2-M-001, C2-T-005): HTML to a 0.2 tree and the record.
 
 use super::{Entry, Error, ImportInputReason, ImportLimitOption, Tree};
+use crate::import::list_table_hint;
 #[cfg(carve_internal)]
 use serde_json::Value;
 
@@ -370,8 +371,15 @@ impl super::Carve {
         mut imported: Built,
         assessed: Vec<super::hub::assess::Assessed>,
         djot: bool,
+        list_table: bool,
     ) -> Result<Imported, Error> {
         let (mut written, facts) = self.write_import(&mut imported);
+        // Only HTML input reads `listTable`.
+        let hinted = if list_table || imported.from != super::ImportFormat::Html {
+            std::collections::HashSet::new()
+        } else {
+            list_table_hint::hinted_cells(&imported.tree, &written.diagnostics)
+        };
         let mut diagnostics = imported.diagnostics;
         let keys = djot.then(|| djot_keys::collapsed_keys(&imported.tree));
         let counts = |kind: &str| facts.nodes(kind).unwrap_or(0);
@@ -409,6 +417,7 @@ impl super::Carve {
             let losses = djot_keys::missing(keys, &written.output, &diagnostics);
             diagnostics.extend(losses);
         }
+        list_table_hint::name_option(&hinted, &mut diagnostics);
         entries.append(&mut diagnostics);
         Ok(Imported {
             tree,
@@ -446,7 +455,7 @@ impl super::Carve {
             source,
             mut diagnostics,
             ..
-        } = self.import_result(imported, assessed, djot)?;
+        } = self.import_result(imported, assessed, djot, opts.list_table)?;
         // An allowed loss still lowers the fidelity of its construct (carve#7059).
         diagnostics.retain(|e| {
             e.channel != "render-loss"
