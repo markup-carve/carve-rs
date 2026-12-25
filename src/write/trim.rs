@@ -443,7 +443,7 @@ fn trim_list(list: &mut Value, at: &str, line_end: bool, run: &mut Run<'_>) {
                 continue;
             }
             if let Some(value) = item.get_mut("value") {
-                *value = Value::String(kept);
+                *value = kept.into();
             }
         }
         behind = starts_with_line_end(&*item, run.cell).unwrap_or(behind);

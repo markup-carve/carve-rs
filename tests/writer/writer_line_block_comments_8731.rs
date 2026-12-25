@@ -286,3 +286,115 @@ fn a_lazy_line_follows_the_content_that_is_written() -> Result<(), Error> {
         ),
     ])
 }
+
+#[test]
+fn a_node_that_writes_nothing_does_not_end_the_content() -> Result<(), Error> {
+    check_lines(&[
+        // A comment before an empty strong.
+        (
+            "quote",
+            json!([text("a"), comment("x"), block("strong", &json!([]))]),
+            "> ::: |\n> a\n%% x\n> :::\n",
+            &["s 2"],
+        ),
+        // A comment before small caps that hold another one.
+        (
+            "quote",
+            json!([
+                text("a"),
+                comment("x"),
+                block("small_caps", &json!([comment("y")]))
+            ]),
+            "> ::: |\n> a\n%% x\n%% y\n> :::\n",
+            &["s 2"],
+        ),
+        // A blank and an emptied node in small caps.
+        (
+            "quote",
+            json!([block(
+                "small_caps",
+                &json!([text("a "), block("small_caps", &json!([comment("x")]))])
+            )]),
+            "> ::: |\n> a\n%% x\n> :::\n",
+            &["s 0", "f 0/children/0/value", "s 0/children/1"],
+        ),
+        // An empty text with a language beside a comment.
+        (
+            "quote",
+            json!([
+                json!({"type": "text", "value": "", "lang": "fr"}),
+                comment("x")
+            ]),
+            "> ::: |\n>\n> :::\n",
+            &["f 0/lang", "s 1"],
+        ),
+        // A hard break before an emptied strong.
+        (
+            "quote",
+            json!([
+                text("a"),
+                hard(),
+                block("strong", &json!([comment("x")])),
+                comment("y")
+            ]),
+            "> ::: |\n> a\\\n%% y\n> :::\n",
+            &["s 2", "s 2/children/0"],
+        ),
+    ])
+}
+
+/// The source of `children` in a document that declares `name`, and the paths of its losses.
+fn written_with(name: &str, children: &Value) -> Result<(String, Vec<String>), Error> {
+    let tree = json!({
+        "type": "document", "astVersion": "3.0", "children": children,
+        "extensions": [{"name": name, "version": "1", "required": false, "slots": []}],
+    });
+    let tree = decode_tree(&tree.to_string(), &TreeReadOptions::default())?;
+    let written = Carve::new().write_with_diagnostics(&tree, &WriteOptions::default())?;
+    let paths = written.diagnostics.iter().filter_map(|e| e.path.clone());
+    Ok((written.source.to_string(), paths.collect()))
+}
+
+#[test]
+fn a_comment_leaves_the_fallback_of_a_source_that_does_not_read_back() -> Result<(), Error> {
+    let line = block("line", &json!([text("p"), comment("x"), text("q")]));
+    let div = json!({
+        "type": "block_extension", "name": "carve.div", "version": "1", "children": [],
+        "source": {"form": "div", "name": "div", "body": "x  \n"},
+        "fallback": [block("line_block", &json!([line]))],
+    });
+    let (source, losses) = written_with("carve.div", &json!([div]))?;
+    assert_eq!(source, "::: |\npq\n:::\n");
+    assert_eq!(
+        losses,
+        [
+            "/children/0",
+            "/children/0/fallback/0/children/0/children/1"
+        ]
+    );
+    Ok(())
+}
+
+/// The second source does not open behind the comment of the first fallback, and opens once that comment is gone.
+#[test]
+fn a_source_behind_a_refused_one_is_read_again() -> Result<(), Error> {
+    let wiki = |fallback: Value| {
+        json!({
+            "type": "inline_extension", "name": "carve.wiki", "version": "1", "children": [],
+            "source": {"form": "inline", "name": "wiki", "body": "a"}, "fallback": fallback,
+        })
+    };
+    for second in [json!([text("y")]), json!([text("y"), comment("z")])] {
+        let nodes = json!([
+            text("A"),
+            wiki(json!([text("x "), comment("x")])),
+            wiki(second)
+        ]);
+        let block = block("line_block", &json!([block("line", &nodes)]));
+        let (source, losses) = written_with("carve.wiki", &json!([block]))?;
+        assert_eq!(source, "::: |\nAx :wiki[a]\n:::\n");
+        let first = "/children/0/children/0/children/1";
+        assert_eq!(losses, [first.to_string(), format!("{first}/fallback/1")]);
+    }
+    Ok(())
+}

@@ -39,12 +39,13 @@ pub(crate) fn write_value_with(
     facts: JsonFacts,
 ) -> (String, Vec<Entry>) {
     let pool = Pool::new();
+    let editable = || doc.clone();
     if !facts.unhosted_fields && facts.line_comments() {
         return without_line_comments(V::Json(doc), |comments| {
             let Some(comments) = comments else {
                 return write_value_with(doc, settings, facts.without_line_comments());
             };
-            let mut copy = doc.clone();
+            let mut copy = editable();
             comments.strip_json(&mut copy);
             let facts = JsonFacts::of(&copy).without_line_comments();
             write_value_with(&copy, &comments.moved_settings(settings), facts)
@@ -53,7 +54,7 @@ pub(crate) fn write_value_with(
     if !facts.unhosted_fields && !facts.attribute_lines && !facts.adjacent_plain_text {
         return write_trimmed(V::Json(doc), &pool, settings, None, Some(&facts));
     }
-    let mut normalized = doc.clone();
+    let mut normalized = editable();
     if facts.unhosted_fields {
         let unhosted = Unhosted::of(V::Json(doc), &settings.extensions);
         unhosted.for_each_removal(|path, fields| {

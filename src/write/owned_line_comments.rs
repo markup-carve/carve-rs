@@ -1,6 +1,6 @@
 //! [`LineBlockComments`] taken out of the owned tree.
 
-use super::{Children, Document, Node, Value, Visit, visit_fields};
+use super::{Children, Document, Node, Visit, visit_fields};
 use crate::ast::owned::Attrs;
 use crate::write::line_block_comments::LineBlockComments;
 use std::collections::HashMap;
@@ -12,8 +12,6 @@ struct Strip<'a> {
 
 impl Visit for Strip<'_> {
     fn attrs(&mut self, _: Option<&mut Attrs>, _: &str) {}
-
-    fn json(&mut self, _: &mut Value, _: &str, _: &str) {}
 
     fn list(&mut self, nodes: &mut Children, path: &str) {
         for (index, node) in nodes.iter_mut().enumerate() {

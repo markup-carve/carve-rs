@@ -178,10 +178,12 @@ impl LineBlockComments {
             0
         };
         let (mut kept, late) = self.content(nodes, &slot, end > 0);
-        // The writer takes the blanks of a text that ends the content itself.
+        // The writer takes the blanks of a text that ends the content itself, where nothing else stays behind it.
         let last = end.checked_sub(1).and_then(|at| nodes.get(at));
-        if !late.is_empty() && last.is_some_and(|last| plain_value(last).is_none()) {
-            self.trim_end(numbered(nodes).take(end), &slot);
+        let is_text = last.is_some_and(|last| plain_value(last).is_some());
+        let ends = kept.last().and_then(|step| step.parse().ok()) < Some(end);
+        if !late.is_empty() && last.is_some() && !(is_text && ends) {
+            self.trim_end(numbered(nodes), &slot);
         }
         if is_emptied(nodes) {
             kept.clear();
@@ -245,10 +247,12 @@ impl LineBlockComments {
         nodes: impl DoubleEndedIterator<Item = Step<'t>>,
         slot: &str,
     ) -> bool {
+        let kept = self.kept(slot);
         for (at, node) in nodes.rev() {
             let path = format!("{slot}/{at}");
+            let left = kept.as_ref().is_some_and(|kept| !kept.contains(&at));
             let is_empty = match plain_value(node) {
-                _ if is_line_comment(node) || !self.holds(slot, at) => true,
+                _ if left || is_line_comment(node) => true,
                 Some(value) => self.trim_text(node, value, path),
                 None if self.is_unmarked(node, &path) => self
                     .written_lists(node, &path)
@@ -280,10 +284,10 @@ impl LineBlockComments {
                 .map_or(children(node).is_empty(), <[_]>::is_empty)
     }
 
-    /// Whether the node `at` of the list at `slot` stays there.
-    fn holds(&self, slot: &str, at: usize) -> bool {
+    /// The indices of the nodes that stay in the list at `slot`, where it changes.
+    fn kept(&self, slot: &str) -> Option<HashSet<usize>> {
         self.steps(slot)
-            .is_none_or(|steps| steps.iter().any(|step| step.parse() == Ok(at)))
+            .map(|steps| steps.iter().filter_map(|step| step.parse().ok()).collect())
     }
 
     fn lose(&mut self, node: V<'_>, field: Option<&str>, path: String) {
@@ -316,13 +320,14 @@ impl LineBlockComments {
     /// Makes the supplied tree `doc` the copy.
     pub(super) fn strip_json(&self, doc: &mut Value) {
         for path in &self.refused {
-            if let Some(Value::Object(node)) = doc.pointer_mut(path) {
+            if let Some(node) = doc.pointer_mut(path).and_then(|node| node.as_object_mut()) {
                 node.remove("source");
             }
         }
         for (path, len) in &self.trimmed {
-            if let Some(Value::String(value)) = doc.pointer_mut(&format!("{path}/value")) {
-                value.truncate(*len);
+            if let Some(value) = doc.pointer_mut(&format!("{path}/value")) {
+                let left = value.as_str().and_then(|text| text.get(..*len));
+                *value = left.unwrap_or_default().into();
             }
         }
         // A list below another one is changed while its path still leads to it.
@@ -330,7 +335,7 @@ impl LineBlockComments {
         lists.sort_by_key(|(path, _)| std::cmp::Reverse(path.len()));
         let mut moved = HashMap::new();
         for (path, steps) in lists {
-            if let Some(Value::Array(nodes)) = doc.pointer_mut(path) {
+            if let Some(nodes) = doc.pointer_mut(path).and_then(|list| list.as_array_mut()) {
                 *nodes = self.changed(std::mem::take(nodes), path, steps, &mut moved);
             }
         }
@@ -425,6 +430,9 @@ impl LineBlockComments {
     }
 }
 
+/// How many writes may refuse one source of each list. A later one refuses all that are left, so the count is bounded.
+const SOURCE_ROUNDS: usize = 4;
+
 /// Writes the tree `doc` with `write`, which gets the comments that leave its line blocks. The fallback of a source that
 /// does not read back may hold more of them, so the tree is then written again.
 pub(crate) fn without_line_comments<S>(
@@ -432,12 +440,15 @@ pub(crate) fn without_line_comments<S>(
     mut write: impl FnMut(Option<&LineBlockComments>) -> (S, Vec<Entry>),
 ) -> (S, Vec<Entry>) {
     let mut comments = LineBlockComments::of(doc, HashSet::new());
+    let mut refused = HashSet::new();
+    let mut round = 0;
     loop {
         let (source, mut entries) = write(comments.as_ref());
         if let Some(comments) = &comments {
             entries = comments.with_losses(doc, entries);
         }
-        let next = LineBlockComments::of(doc, refused_sources(doc, &entries));
+        refuse_sources(doc, &entries, round < SOURCE_ROUNDS, &mut refused);
+        let next = LineBlockComments::of(doc, refused.clone());
         let changes = |found: &Option<LineBlockComments>| {
             (found.as_ref()).map(|found| (found.lists.clone(), found.trimmed.clone()))
         };
@@ -445,19 +456,33 @@ pub(crate) fn without_line_comments<S>(
             return (source, entries);
         }
         comments = next;
+        round += 1;
     }
 }
 
-/// The paths of the lost extensions in `doc` that have a source.
-fn refused_sources(doc: V<'_>, entries: &[Entry]) -> HashSet<String> {
+/// Adds the paths of the lost extensions in `doc` whose source hides a line comment. The source behind a refused one
+/// may read back once the comments are gone, so with `first` only the first of each list is refused.
+fn refuse_sources(doc: V<'_>, entries: &[Entry], first: bool, refused: &mut HashSet<String>) {
+    let mut lists = HashSet::new();
     let lost = entries.iter().filter(|e| e.code == "structure-unspellable");
-    lost.filter_map(|entry| entry.path.clone())
-        .filter(|path| {
-            pointer(doc, path).is_some_and(|node| {
-                let kind = kind(node);
-                (kind == NodeKind::InlineExtension || kind == NodeKind::BlockExtension)
-                    && node.get("source").is_some()
-            })
-        })
-        .collect()
+    for path in lost.filter_map(|entry| entry.path.as_ref()) {
+        let hides = pointer(doc, path).is_some_and(|node| {
+            let kind = kind(node);
+            (kind == NodeKind::InlineExtension || kind == NodeKind::BlockExtension)
+                && node.get("source").is_some()
+                && holds_line_comment(node)
+        });
+        let list = path.rsplit_once('/').map(|(list, _)| list);
+        if hides && !refused.contains(path) && (lists.insert(list) || !first) {
+            refused.insert(path.clone());
+        }
+    }
+}
+
+fn holds_line_comment(node: V<'_>) -> bool {
+    let mut holds = is_line_comment(node);
+    for_each_slot(node, true, &mut |nodes, _, _| {
+        holds = holds || nodes.iter().any(holds_line_comment);
+    });
+    holds
 }

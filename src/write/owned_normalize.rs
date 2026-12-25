@@ -18,7 +18,7 @@ use std::collections::HashMap;
 
 trait Visit {
     fn attrs(&mut self, attrs: Option<&mut Attrs>, path: &str);
-    fn json(&mut self, value: &mut Value, path: &str, owner: &str);
+    fn json(&mut self, _: &mut Value, _: &str, _: &str) {}
     fn locator(&mut self, value: &mut CitationLocator, path: &str) {
         crate::ast::owned::with_typed_json_mut(value, |json| self.json(json, path, "citation"));
     }
@@ -38,8 +38,6 @@ struct NodeWalk<'a> {
 
 impl Visit for NodeWalk<'_> {
     fn attrs(&mut self, _: Option<&mut Attrs>, _: &str) {}
-
-    fn json(&mut self, _: &mut Value, _: &str, _: &str) {}
 
     fn locator(&mut self, value: &mut CitationLocator, path: &str) {
         self.list(&mut value.children, &format!("{path}/children"));
@@ -609,7 +607,7 @@ impl Trimmer<'_> {
             return;
         };
         let mut fields = serde_json::Map::new();
-        fields.insert("type".into(), Value::String(owner.into()));
+        fields.insert("type".into(), owner.into());
         fields.insert(field.into(), std::mem::take(value));
         let wrapper = Value::Object(fields);
         let delimited = |table: &Value, at: &str| {
