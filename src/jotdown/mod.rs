@@ -2187,6 +2187,8 @@ struct Heading {
     text: String,
     /// Overriding id from an explicit attribute on the heading.
     id_override: Option<String>,
+    /// carve-rs: the heading stands in a footnote.
+    in_note: bool,
 }
 
 /// Because of potential future references, an initial pass is required to obtain all definitions.
@@ -2258,6 +2260,11 @@ fn reserve_inline_ids<'s>(
     }
 }
 
+/// carve-rs: the length of the attribute block `src` starts with, 0 for none.
+pub(crate) fn attribute_block_len(src: &str) -> usize {
+    attr::valid(src)
+}
+
 impl<'s> PrePass<'s> {
     #[must_use]
     fn new(
@@ -2273,7 +2280,17 @@ impl<'s> PrePass<'s> {
         let mut next_suffix: Map<String, usize> = Map::new();
 
         let mut attr_prev: Vec<Vec<std::ops::Range<usize>>> = Vec::new();
+        let mut note_depth = 0usize;
         while let Some(e) = blocks.next() {
+            match e.kind {
+                block::EventKind::Enter(block::Node::Container(block::Container::Footnote { .. })) => {
+                    note_depth += 1;
+                }
+                block::EventKind::Exit(block::Node::Container(block::Container::Footnote { .. })) => {
+                    note_depth = note_depth.saturating_sub(1);
+                }
+                _ => {}
+            }
             match e.kind {
                 block::EventKind::Enter(block::Node::Leaf(block::Leaf::LinkDefinition {
                     label,
@@ -2408,6 +2425,7 @@ impl<'s> PrePass<'s> {
                         id_auto,
                         text: normalize_label(&text).into_owned(),
                         id_override,
+                        in_note: note_depth > 0,
                     });
                     attr_prev = Vec::new();
                 }
@@ -2617,9 +2635,9 @@ impl<'s> Parser<'s> {
     ///     ],
     /// ));
     /// ```
-    /// The text of each heading, formatting stripped and whitespace folded.
+    /// The text of each heading outside notes, formatting stripped and whitespace folded.
     pub(crate) fn heading_texts(&self) -> Vec<String> {
-        self.pre_pass.headings.iter().map(|h| h.text.clone()).collect()
+        self.pre_pass.headings.iter().filter(|h| !h.in_note).map(|h| h.text.clone()).collect()
     }
 
     #[must_use]

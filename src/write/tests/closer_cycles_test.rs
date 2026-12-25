@@ -1,3 +1,4 @@
+use super::same_text::bare;
 use super::*;
 use crate::api::{Carve, ImportFormat, ImportOptions};
 
@@ -15,8 +16,7 @@ fn import(html: &str) -> Result<(String, usize, usize), Box<dyn std::error::Erro
 
 const LABEL: &str = "\n|= A |= B |\n|={>^} A |\n\n> ![a](a.png)";
 
-/// carve#8746: the rounds behind one literal brace and several closers repeat with a cycle, whose rounds may ask for a
-/// different number of characters each.
+/// carve#8746: one literal brace and several closers per item. The parses do not grow with the items.
 #[test]
 fn a_brace_with_several_closers_takes_a_few_rescue_rounds() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -39,11 +39,10 @@ fn a_brace_with_several_closers_takes_a_few_rescue_rounds() -> Result<(), Box<dy
             assert_eq!(losses, 0, "{source}");
             assert!(few < 60, "{few} read-back parses for {item:?}");
             assert!(many <= few + 12, "{few} parses, then {many} for {item:?}");
-            for (closer, bare) in [("*", "{**}*}"), ("~", "{~~}~}"), ("/", "{//}/}")] {
+            for (closer, pair) in [("*", "{**}*}"), ("~", "{~~}~}"), ("/", "{//}/}")] {
                 let asked = html(80).matches(&format!("{closer}}}")).count();
-                let placed = format!("{{{closer}\\{closer}}}{closer}}}");
-                assert_eq!(source.matches(&placed).count(), asked, "{item:?}");
-                assert!(!source.contains(bare), "{item:?}");
+                assert_eq!(bare(&source).matches(pair).count(), asked, "{item:?}");
+                assert!(!source.contains(pair), "{item:?}");
             }
         }
     }

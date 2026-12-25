@@ -52,3 +52,5 @@ mod import_alignment_classes_7609;
 mod import_cell_align_style_8195;
 mod import_html_raw_line_8156;
 mod paste_spec_6273;
+#[path = "../support/written_source.rs"]
+mod written_source;

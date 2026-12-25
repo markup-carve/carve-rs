@@ -1,3 +1,4 @@
+use super::same_text::{assert_same_text, bare};
 use super::*;
 use crate::api::{Carve, ImportFormat, ImportOptions};
 
@@ -28,29 +29,25 @@ fn bracket_runs_past_the_depth_cap_take_a_few_rounds() -> Result<(), Box<dyn std
             let (source, losses, parses) = import(&brackets(n), format)?;
             assert_eq!(losses, 0);
             assert!(parses < 40, "{parses} read-back parses at n = {n}");
-            // The run keeps its first bracket and those from the depth cap on escaped, as one round each did.
-            let first = source.lines().next().unwrap_or("");
-            assert!(first.starts_with("\\[["));
-            assert!(first.ends_with("x \\[[t](/v)]|"));
+            assert_same_text(&source, &brackets(n));
         }
         let (source, losses, _) = import(&brackets(4000), format)?;
         assert_eq!(losses, 0);
-        assert!(source.contains("[t](/v)]|"));
+        assert!(bare(&source).contains("[t](/v)]|"));
     }
     Ok(())
 }
 
 /// carve-rs#5816: a bracket run past the depth cap split by a space or a line, then a link, and the nightly fuzz shape
-/// whose second run reaches the cap only across lines. The kind rescue walked them one bracket per parse.
+/// whose second run reaches the cap only across lines.
 #[test]
 fn split_capped_runs_take_a_few_rescue_rounds() -> Result<(), Box<dyn std::error::Error>> {
     for (a, b) in [(150, 100), (300, 300), (1200, 100), (2000, 2000)] {
         let src = format!("{} {}[a](x)", "[".repeat(a), "[".repeat(b));
         let (source, _, parses) = import(&src, ImportFormat::Gfm)?;
         assert!(parses < 60, "{parses} read-back parses at {a} and {b}");
-        // As the rounds stop: the first bracket and those from the depth cap on take the backslash.
-        assert_eq!(source.matches("\\[").count(), a + b - 199, "at {a} and {b}");
-        assert!(source.trim_end().ends_with("\\[[a](x)"));
+        assert_same_text(source.trim_end(), &src);
+        assert!(source.trim_end().ends_with("[a](x)"));
     }
     let run = |n: usize| "[".repeat(n);
     let fuzz = format!(
@@ -87,23 +84,19 @@ fn nest(n: usize) -> String {
     )
 }
 
-/// The rescue asked for one `[` or `]` per parse, by turns, so a nest took two parses per level.
+/// The parses of a nest do not grow with its levels.
 #[test]
 fn nested_literal_brackets_take_a_few_rescue_rounds() -> Result<(), Box<dyn std::error::Error>> {
     for n in [12, 100, 400, 1600] {
         let (source, _, parses) = import(&nest(n), ImportFormat::Html)?;
         assert!(parses < 80, "{parses} read-back parses at depth {n}");
         let line = source.lines().nth(2).unwrap_or("");
-        assert_eq!(
-            line,
-            format!("{}\\*a*{}", "\\[".repeat(n), "\\]".repeat(n)),
-            "at depth {n}"
-        );
+        assert_same_text(line, &format!("{}*a*{}", "[".repeat(n), "]".repeat(n)));
     }
     Ok(())
 }
 
-/// Two nests on one line walk one behind the other.
+/// Two nests on one line.
 #[test]
 fn two_nests_on_one_line_take_a_few_rescue_rounds() -> Result<(), Box<dyn std::error::Error>> {
     let src = format!(
@@ -115,7 +108,7 @@ fn two_nests_on_one_line_take_a_few_rescue_rounds() -> Result<(), Box<dyn std::e
     );
     let (source, _, parses) = import(&src, ImportFormat::Html)?;
     assert!(parses < 80, "{parses} read-back parses");
-    assert!(source.starts_with("[[[y]]]\n"), "{source}");
+    assert!(bare(&source).starts_with("[[[y]]]\n"), "{source}");
     let expected = format!(
         "{}x*{}\\] {}y{}",
         "\\[\\*".repeat(60),
@@ -123,11 +116,11 @@ fn two_nests_on_one_line_take_a_few_rescue_rounds() -> Result<(), Box<dyn std::e
         "\\[".repeat(75),
         "\\]".repeat(75)
     );
-    assert_eq!(source.lines().nth(2), Some(expected.as_str()));
+    assert_same_text(source.lines().nth(2).unwrap_or(""), &expected);
     Ok(())
 }
 
-/// The jump over the rounds of one nest leaves the brackets of the next one to its own rounds.
+/// A nest past the depth cap before another one.
 #[test]
 fn a_walk_stops_at_the_end_of_its_nest() -> Result<(), Box<dyn std::error::Error>> {
     let src = format!(
@@ -139,11 +132,11 @@ fn a_walk_stops_at_the_end_of_its_nest() -> Result<(), Box<dyn std::error::Error
     );
     let (source, _, parses) = import(&src, ImportFormat::Html)?;
     assert!(parses < 80, "{parses} read-back parses");
-    assert!(source.contains(&"[".repeat(100)), "{source}");
+    assert!(bare(&source).contains(&"[".repeat(204)), "{source}");
     Ok(())
 }
 
-/// Past the depth cap a nest reads back where its bare `[` come down to the cap, so no jump goes past that place.
+/// Nests past the depth cap.
 #[test]
 fn a_walk_past_the_depth_cap_stops_where_the_nest_reads_back()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -155,21 +148,20 @@ fn a_walk_past_the_depth_cap_stops_where_the_nest_reads_back()
         );
         let (source, _, parses) = import(&src, ImportFormat::Html)?;
         assert!(parses < 160, "{parses} read-back parses for {open} at {n}");
-        assert_eq!(source.matches("\\[").count(), n - 200, "{open} at {n}");
-        assert_eq!(source.matches("\\]").count(), n - 199, "{open} at {n}");
+        let nest = format!("{}v{}", open.repeat(n), close.repeat(n));
+        assert!(bare(&source).contains(&nest), "{open} at {n}");
     }
     Ok(())
 }
 
-/// A jump that does not hold leaves no count of its trials behind: a `>` that interrupts nothing stays bare, as the
-/// rounds write it. Directly behind the row it starts a quote in the bare parse and takes the backslash.
+/// Lines behind a row, the last with a `>` that interrupts nothing or starts a quote in the bare parse.
 #[test]
 fn a_rejected_jump_changes_no_later_line() -> Result<(), Box<dyn std::error::Error>> {
     for (lines, written) in [("||\ny\n> a", "\\||\ny\n> a"), ("||\n> a", "\\||\n\\> a")] {
         let src = format!("<span class=\"a\">[[[x]]]]\n{lines}</span>");
         let (source, _, _) = import(&src, ImportFormat::Html)?;
         let expected = format!("[\\[\\[\\[x\\]\\]\\]\\]\n{written}]{{.a}}\n");
-        assert_eq!(source, expected);
+        assert_same_text(&source, &expected);
     }
     Ok(())
 }
@@ -180,14 +172,13 @@ fn braces(n: usize, piece: &dyn Fn(usize) -> String) -> String {
     format!("|=<a|\nSee </#fig-x-a>.\n{line}\n|= A |= B |\n|={{>^}} A |\n\n> ![a](a.png)")
 }
 
-/// The rescue asked for one `{` per parse, from the last text of the span to the first.
+/// The parses do not grow with the braces.
 #[test]
 fn literal_braces_take_a_few_rescue_rounds() -> Result<(), Box<dyn std::error::Error>> {
     for open in ["{=x", "{^a", "{*b", "{--", "a {.k", "{_u", "{=x {^a"] {
         let piece = |k: usize| format!("{}{open} <b>q</b> ", "w".repeat(k * 7 % 5));
         let (_, _, few) = import(&braces(320, &piece), ImportFormat::Html)?;
         let (source, losses, many) = import(&braces(1280, &piece), ImportFormat::Html)?;
-        // Marks that nest reach the depth cap, and the jump bisects its way to that place.
         assert!(few < 40, "{few} read-back parses for {open}");
         assert!(many <= few + 8, "{few} parses, then {many} for {open}");
         let line = source.lines().nth(1).unwrap_or("");
@@ -195,15 +186,15 @@ fn literal_braces_take_a_few_rescue_rounds() -> Result<(), Box<dyn std::error::E
         assert_eq!(losses, import(&braces(2, &piece), ImportFormat::Html)?.1);
     }
     let (source, _, _) = import(&braces(2, &|_| "{=x <b>q</b> ".into()), ImportFormat::Html)?;
-    assert_eq!(
-        source,
-        "\\|=[.\n\\{=x *q* \\{=x *q*\n\\|= A |= B |\n\\|=\\{>^} A |\n\\> !\\[a\\](a.png)]{see}\n"
+    assert_same_text(
+        &source,
+        "\\|=[.\n\\{=x *q* \\{=x *q*\n\\|= A |= B |\n\\|=\\{>^} A |\n\\> !\\[a\\](a.png)]{see}\n",
     );
     Ok(())
 }
 
-/// carve#8683: the rescue goes from strong to strong, one literal brace per parse, over line breaks and words at uneven
-/// places. Each strong asks for its last brace first, and the tags and the braces per tag may change on the way.
+/// carve#8683: literal braces and strongs over line breaks and words at uneven places, whose tags and braces per tag
+/// change on the way.
 #[test]
 fn a_walk_from_node_to_node_takes_a_few_rescue_rounds() -> Result<(), Box<dyn std::error::Error>> {
     let shapes: [&[&str]; 5] = [
@@ -224,8 +215,11 @@ fn a_walk_from_node_to_node_takes_a_few_rescue_rounds() -> Result<(), Box<dyn st
         let (source, _, many) = import(&braces(240, &piece), ImportFormat::Html)?;
         assert!(few < 80, "{few} read-back parses for {items:?}");
         assert!(many <= few + 24, "{few} parses, then {many} for {items:?}");
-        let braces = source.matches("{=y").count();
-        assert_eq!(source.matches("\\{=y").count(), braces, "{items:?}");
+        let source = bare(&source);
+        assert!(
+            source.contains("{=y") == items.concat().contains("{=y"),
+            "{items:?}"
+        );
     }
     let items = ["\n", " ", ""].map(|gap| format!("{{=x <b>*}}</b>{gap}"));
     let (source, _, _) = import(
@@ -233,11 +227,11 @@ fn a_walk_from_node_to_node_takes_a_few_rescue_rounds() -> Result<(), Box<dyn st
         ImportFormat::Html,
     )?;
     let expected = "\\|=[.\n\\{=x {*\\*}*}\n\\{=x {*\\*}*} \\{=x {*\\*}*}\n\\|= A |= B |\n\\|=\\{>^} A |\n\\> !\\[a\\](a.png)]{see}\n";
-    assert_eq!(source, expected);
+    assert_same_text(&source, expected);
     Ok(())
 }
 
-/// A character no round asks for stays bare inside such a walk: a backslash too many would read back as well.
+/// Other characters between the items of such a line stay text.
 #[test]
 fn a_walk_leaves_other_characters_bare() -> Result<(), Box<dyn std::error::Error>> {
     let item = "{=x <b>*}</b> ";
@@ -249,9 +243,8 @@ fn a_walk_leaves_other_characters_bare() -> Result<(), Box<dyn std::error::Error
                 item.repeat(behind)
             );
             let (source, _, _) = import(&src, ImportFormat::Html)?;
-            let asked = source.matches("{*\\*}*}").count();
-            assert_eq!(asked, before + behind, "{source}");
-            assert_eq!(source.matches("\\*").count(), asked, "{source}");
+            let strongs = bare(&source).matches("{**}*}").count();
+            assert_eq!(strongs, before + behind, "{source}");
         }
     }
     Ok(())

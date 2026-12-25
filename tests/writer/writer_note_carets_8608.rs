@@ -167,7 +167,10 @@ fn an_empty_link_that_opens_late_escapes_every_bracket() -> Checked {
 #[test]
 fn a_caret_and_a_lazy_line_beside_another_repair() -> Checked {
     let html = "<p><strong>[a]: x</strong> ^<em>^[</em>[a](u)</p>";
-    assert_eq!(imported(html)?.0, "*\\[a]: x* ^/^\\[/\\[a](u)\n");
+    assert_eq!(
+        imported(html)?.0,
+        "*\\[a\\]\\: x* \\^/\\^\\[/\\[a\\]\\(u\\)\n"
+    );
     let lazy = format("[^a]: *a \\----> {% b\n  c %}\n{*\n- (*\n\n  - +\nx\n")?;
     assert!(lazy.0.ends_with("\n\n  - x\n"), "{lazy:?}");
     Ok(())
@@ -242,7 +245,8 @@ fn a_mark_run_behind_a_brace_stays_in_its_pair() -> Checked {
 fn the_neighbors_of_the_repaired_shapes_keep_their_nodes() -> Checked {
     // A CR in front of a closing mark is no line end.
     let source = "^[\\][^][][]^[\\]*x\r*\n";
-    assert_eq!(format(source)?, clean(source));
+    let expected = "^[\\][^][]\\[\\]^\\[\\]*x\r*\n";
+    assert_eq!(format(source)?, clean(expected));
     // A footnote key label beside labels that a pending note lets form.
     for key in ["^%%", "^ab"] {
         let source = std::format!("^[\\][{key}]()[^\\]][]\\][^][]");

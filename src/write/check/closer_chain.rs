@@ -1,4 +1,4 @@
-//! C2-W-088: the chain of later braced closers that one repeated round of the kind rescue escapes (carve#8014,
+//! C2-W-088: the chain of later braced closers that one repeated sign round escapes (carve#8014,
 //! carve#8023).
 
 use super::super::inline::{IN_CELL, escape_offsets};

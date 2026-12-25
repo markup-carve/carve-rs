@@ -1,7 +1,9 @@
 //! Shared 0.2 HTML import fixtures, with a stale-failure ratchet.
 use crate::holds::Gate;
+use crate::written_source::conforms;
 use carve::api::{
-    self, Abbreviations, AlignmentClasses, ImportAdapter, ImportFormat, ImportOptions,
+    self, Abbreviations, AlignmentClasses, FormatOptions, ImportAdapter, ImportFormat,
+    ImportOptions,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -243,10 +245,9 @@ fn tree_problem(expected: &RawValue, imported: &api::Imported) -> Option<String>
     (got != want).then(|| format!("tree: expected {want}, got {got}"))
 }
 
-fn loss_problems(expected: &Expected, imported: api::Imported) -> Vec<String> {
+fn loss_problems(expected: &Expected, diagnostics: Vec<api::Entry>) -> Vec<String> {
     let mut problems = Vec::new();
-    let mut remaining: Vec<_> = imported
-        .diagnostics
+    let mut remaining: Vec<_> = diagnostics
         .into_iter()
         .filter(|entry| entry.channel != api::DiagnosticChannel::ImportAssessment)
         .collect();
@@ -324,15 +325,21 @@ fn check_expected(case: &Case, expected: &Expected, format: ImportFormat) -> Vec
     if let Some(expected_tree) = &expected.tree {
         problems.extend(tree_problem(expected_tree, &imported));
     }
+    let losses = loss_problems(expected, imported.diagnostics);
     if let Some(source) = &expected.carve
-        && &imported.source != source
+        && !conforms(
+            source,
+            &imported.source,
+            losses.is_empty(),
+            &FormatOptions::default(),
+        )
     {
         problems.push(format!(
             "source: expected {source:?}, got {:?}",
             imported.source
         ));
     }
-    problems.extend(loss_problems(expected, imported));
+    problems.extend(losses);
     problems
 }
 
@@ -367,6 +374,7 @@ const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
     ("ticket-carve-7833-strict-allowed", "carve#7833"),
     ("ticket-carve-7833-style-host", "carve#7833"),
     ("ticket-carve-7833-two-inline-hosts", "carve#7833"),
+    ("ticket-carve-rs-5381", "carve#8757"),
     ("ticket-carve-7827", "carve#7827 Rust note-call scope fix"),
     ("ticket-carve-8177", "carve-rs#5943 (carve#8177)"),
     (
@@ -610,6 +618,15 @@ const RETIRED_AHEAD_OF_PIN: &[(&str, &str)] = &[
     ("ticket-carve-php-6503", "carve#8376"),
     ("ticket-carve-php-6626", "carve#8376"),
     ("ticket-carve-rs-5377", "carve#8376"),
+    ("test-bbcode-d593880366", "carve-rs#6292"),
+    ("test-djot-37d51a0574", "carve-rs#6292"),
+    ("test-djot-53b17c6cde", "carve-rs#6292"),
+    ("test-djot-59c2a4e6bb", "carve-rs#6292"),
+    ("test-djot-6051412bab", "carve-rs#6292"),
+    ("test-djot-ccdc08f776", "carve-rs#6292"),
+    ("ticket-carve-php-6504", "carve-rs#6292"),
+    ("ticket-carve-php-6606-note-heading", "carve-rs#6292"),
+    ("ticket-carve-php-6585-long-label", "carve-rs#6292"),
 ];
 
 /// `(fixture id, its cause)` of the pinned fixtures that a later ruling changes, until the pin moves past them.

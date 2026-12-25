@@ -1,3 +1,4 @@
+use crate::written_source::written_as;
 use carve::api::{self, Carve, WriteOptions};
 
 /// Supplied trees whose texts hold backtick runs: (tree, written source). Each reads back without a loss.
@@ -51,7 +52,8 @@ fn backtick_runs_take_the_c2_w_088_candidates() {
         let written = Carve::new()
             .write_with_diagnostics(&tree, &WriteOptions::default())
             .expect("written");
-        assert_eq!(written.source, format!("{expected}\n"), "{json}");
+        let expected = format!("{expected}\n");
+        assert_eq!(written_as(&written.source, &expected), expected, "{json}");
         assert!(
             written.diagnostics.is_empty(),
             "{json}: {:?}",

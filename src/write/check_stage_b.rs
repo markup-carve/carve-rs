@@ -1,6 +1,5 @@
 //! Ordered, parse-free repairs for a missing Stage B inline node (C2-W-125).
 
-use super::brace_stream::{BraceRow, BraceStream, opens_braced};
 use super::escape::escape_at_opt;
 use super::{
     Check, N, ParsedInlines, ParsedSpan, RoundKind, Writer, children, closing_mark, escape_after,
@@ -137,7 +136,7 @@ impl<'t> Repair<'_, 't> {
     fn next_text_prevents_node(&mut self) -> bool {
         text_at(self.nodes, self.index + 1)
             .is_some_and(|next| !text(next).starts_with(ch::RBRACE) && reads_on(self.node, next))
-            || (self.check.round != RoundKind::KindRescue
+            || (self.check.round != RoundKind::Repeated
                 && sign_runs::joined_run_end(self.w, self.check, self.nodes, self.index).is_some())
     }
 
@@ -148,7 +147,7 @@ impl<'t> Repair<'_, 't> {
         if parsed.text_only() {
             return self.last_brace_on_line();
         }
-        if self.check.attribute_text.holds && self.check.round != RoundKind::KindRescue {
+        if self.check.attribute_text.holds && self.check.round != RoundKind::Repeated {
             return self.last_brace_on_line();
         }
         let glued = self
@@ -310,10 +309,10 @@ impl<'t> Repair<'_, 't> {
     }
 
     /// The parse of the lines the node spans: the brace row one looks for stands on its first line, so a construct
-    /// on another line of the leaf takes no part. A rescue round keeps the parse of the whole list.
+    /// on another line of the leaf takes no part. A repeated round keeps the parse of the whole list.
     fn parsed_on_lines(&mut self) -> ParsedInlines {
         let whole = self.check.inline_context.parsed;
-        if self.check.round == RoundKind::KindRescue || whole != ParsedInlines::Other {
+        if self.check.round == RoundKind::Repeated || whole != ParsedInlines::Other {
             return whole;
         }
         let Some(spans) = self.check.parsed_lines.take() else {
@@ -403,14 +402,12 @@ impl<'t> Repair<'_, 't> {
         if closing_mark(kind(self.node)).is_none() {
             return false;
         }
-        let rescue = self.check.round == RoundKind::KindRescue;
+        let repeated = self.check.round == RoundKind::Repeated;
         for node in texts_below(self.node).into_iter().rev() {
             let value = text(node);
             for (at, _) in value.match_indices(ch::LBRACE).rev() {
-                if (rescue || brace_opens(value, at)) && escape_at(self.w, self.check, node, at) {
-                    if rescue {
-                        self.record_stream(self.node, BraceRow::Content, (id(node), at));
-                    } else {
+                if (repeated || brace_opens(value, at)) && escape_at(self.w, self.check, node, at) {
+                    if !repeated {
                         self.check.bare_rows.insert((id(node), at));
                     }
                     return true;
@@ -433,18 +430,7 @@ impl<'t> Repair<'_, 't> {
             .rev()
             .filter(|&at| opens_braced(node, last, at))
             .find(|&at| !is_escaped(self.w, self.check, last, at));
-        let placed = escape_at_opt(self.w, self.check, last, found);
-        if let Some(at) = found.filter(|_| placed) {
-            self.record_stream(node, BraceRow::Opening, (id(last), at));
-        }
-        placed
-    }
-
-    fn record_stream(&mut self, owner: N<'t>, row: BraceRow, asked: (usize, usize)) {
-        if self.check.round == RoundKind::KindRescue {
-            let stream = BraceStream::new(owner, row);
-            self.check.brace_streams.insert(asked, stream);
-        }
+        escape_at_opt(self.w, self.check, last, found)
     }
 
     fn smart_quote_right_neighbor(&mut self) -> bool {
@@ -771,4 +757,16 @@ impl<'t> LastTexts<'t> {
         }
         found
     }
+}
+
+/// Whether the byte at `at` of the last text of `owner` is a brace that a braced mark follows, or the closing mark of
+/// `owner` at the end of the text.
+fn opens_braced(owner: N<'_>, last: N<'_>, at: usize) -> bool {
+    let value = text(last).as_bytes();
+    value.get(at) == Some(&byte::LBRACE)
+        && value
+            .get(at + 1)
+            .copied()
+            .or(closing_mark(kind(owner)))
+            .is_some_and(grammar::is_braced_mark)
 }

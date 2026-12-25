@@ -10,7 +10,7 @@ use super::{
     Check, Cursor, RepairProcedure, RoundKind, change_form, compare_blocks, compare_inlines,
     content_flags, differing_field, ends_line_with_cr, escape_at, escape_line_start, field_differs,
     has_other_form, is_blank, is_compared, lone_brackets, lose_value, match_node, match_text,
-    past_blanks, refs, report_unheld, resync, resync_next_line, resync_rescue_line,
+    past_blanks, refs, report_unheld, resync, resync_next_line, resync_repeated_line,
     scan_lone_brackets, set_anchor, stage_b_table, step_over_lost_text,
 };
 use crate::ast::NodeKind;
@@ -97,8 +97,8 @@ pub(super) fn behind_box(c: &Check<'_>, es: &[N<'_>]) -> Cursor {
 }
 
 /// Moves the cursor behind a difference to where the run and its parse can be compared again; false where there is
-/// no such place. C2-W-125: behind a content that ended early a difference asks for nothing in this run. A round of the
-/// kind rescue asks again where they align, so that one round repairs every place (C2-W-088, carve#7899).
+/// no such place. C2-W-125: behind a content that ended early a difference asks for nothing in this run. A
+/// repeated sign round asks again where they align, so that one round repairs every place (C2-W-088, carve#7899).
 fn resume_behind<'t>(
     w: &mut Writer<'t>,
     c: &mut Check<'t>,
@@ -108,12 +108,12 @@ fn resume_behind<'t>(
 ) -> bool {
     if !resync(w, c, es, as_, at)
         && !step_over_lost_text(es, as_, at)
-        && (c.round != RoundKind::KindRescue || !resync_rescue_line(w, c.flags, es, as_, at))
+        && (c.round != RoundKind::Repeated || !resync_repeated_line(w, c.flags, es, as_, at))
         && !resync_next_line(w, c, es, as_, at)
     {
         return false;
     }
-    if c.round == RoundKind::KindRescue {
+    if c.round == RoundKind::Repeated {
         c.cut = false;
     }
     true
@@ -133,7 +133,7 @@ pub(super) fn compare_written<'t>(
     let mut done = false;
     while at.i < es.len() {
         // Behind a content that ended early both cursors can stand at a node start without standing at the same byte.
-        if !(c.round == RoundKind::KindRescue && c.cut) {
+        if !(c.round == RoundKind::Repeated && c.cut) {
             set_anchor(es, as_, &mut at);
         }
         let Some(&e) = es.get(at.i) else { break };

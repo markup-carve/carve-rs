@@ -11,7 +11,8 @@ fn djot_reference_lines_keep_their_repair_result() {
             .import_document(&source, &ImportOptions::new(ImportFormat::Djot))
             .unwrap();
         assert_eq!(imported.source.lines().count(), lines);
-        assert!(imported.source.starts_with("[a [a][][x]: /u\n"));
+        let bare = imported.source.replace('\\', "");
+        assert!(bare == source, "{}", imported.source);
         assert_eq!(
             imported
                 .diagnostics

@@ -98,6 +98,9 @@ pub(crate) enum V<'a> {
     Map(&'a serde_json::Map<String, Value>),
     /// The importer's tree, read as [`V::Json`] reads the same JSON (carve-rs#5011).
     Imp(&'a Imp),
+    /// A node the writer reads alone, with other children than its own.
+    Frame(&'a Frame<'a>),
+    Views(&'a [V<'a>]),
 }
 
 impl<'a> From<&'a Value> for V<'a> {
@@ -110,6 +113,13 @@ impl<'a> From<&'a Imp> for V<'a> {
     fn from(value: &'a Imp) -> Self {
         Self::Imp(value)
     }
+}
+
+/// `node` with `children` in place of its own. `node` holds the field `children`.
+#[derive(Debug)]
+pub(crate) struct Frame<'a> {
+    pub(crate) node: V<'a>,
+    pub(crate) children: &'a [V<'a>],
 }
 
 /// The read API the writer's fast paths take from a JSON value, the same for `serde_json` and the
@@ -235,7 +245,9 @@ impl<'a> V<'a> {
             | Self::Payload(_)
             | Self::Source(_)
             | Self::PayloadEntry(_)
-            | Self::Map(_) => self.extension_addr(),
+            | Self::Map(_)
+            | Self::Frame(_)
+            | Self::Views(_) => self.extension_addr(),
             Self::Null | Self::Str(_) | Self::Int(_) | Self::Num(_) | Self::Bool(_) => 0,
         }
     }
@@ -265,12 +277,20 @@ impl<'a> V<'a> {
             Self::Pos(pos) => pos_field(pos, key).map(|n| Self::Int(i64::from(n))),
             Self::Attrs(attrs) => attrs_field(attrs, key),
             Self::Null | Self::Str(_) | Self::Int(_) | Self::Num(_) | Self::Bool(_) => None,
-            _ => self
-                .value_fields()?
-                .into_iter()
-                .find(|(name, _)| *name == key)
-                .and_then(|(_, value)| value),
+            _ => self.field_or_child(key),
         }
+    }
+
+    fn field_or_child(self, key: &str) -> Option<Self> {
+        if let Self::Frame(frame) = self {
+            return if key == "children" {
+                Some(Self::Views(frame.children))
+            } else {
+                frame.node.get(key)
+            };
+        }
+        let mut fields = self.value_fields()?.into_iter();
+        fields.find(|(name, _)| *name == key)?.1
     }
 
     /// Whether a walk can meet a node below this value: positions, attrs, markers, tasks and
@@ -287,6 +307,8 @@ impl<'a> V<'a> {
                 | Self::Map(_)
                 | Self::Json(Value::Object(_) | Value::Array(_))
                 | Self::Imp(Imp::Object(_) | Imp::Array(_))
+                | Self::Frame(_)
+                | Self::Views(_)
         )
     }
 
@@ -406,6 +428,7 @@ impl<'a> V<'a> {
             Self::Payload(items) => Some(Arr::Payload(items)),
             Self::Json(Value::Array(items)) => Some(Arr::Json(items)),
             Self::Imp(Imp::Array(items)) => Some(Arr::Imp(items)),
+            Self::Views(items) => Some(Arr::Views(items)),
             _ => None,
         }
     }
@@ -513,6 +536,7 @@ impl<'a> V<'a> {
                 | Self::Map(_)
                 | Self::Json(Value::Object(_))
                 | Self::Imp(Imp::Object(_))
+                | Self::Frame(_)
         )
     }
 
@@ -540,6 +564,14 @@ impl<'a> V<'a> {
                     f(slot.name, Self::Nodes(slot.nodes));
                 }
             }
+            Self::Frame(frame) => frame.node.each(&mut |key, value| {
+                let own = if key == "children" {
+                    Self::Views(frame.children)
+                } else {
+                    value
+                };
+                f(key, own);
+            }),
             Self::Imp(Imp::Object(map)) => {
                 for (key, value) in map.iter() {
                     f(key.as_str(), Self::Imp(value));
@@ -580,6 +612,7 @@ pub(crate) enum Arr<'a> {
     Payload(&'a [ExtensionPayload<'a>]),
     Json(&'a [Value]),
     Imp(&'a [Imp]),
+    Views(&'a [V<'a>]),
 }
 
 impl<'a> Arr<'a> {
@@ -597,6 +630,7 @@ impl<'a> Arr<'a> {
             Self::Payload(items) => items.len(),
             Self::Json(items) => items.len(),
             Self::Imp(items) => items.len(),
+            Self::Views(items) => items.len(),
         }
     }
 
@@ -619,6 +653,7 @@ impl<'a> Arr<'a> {
             Self::Payload(items) => items.get(at).map(V::PayloadEntry),
             Self::Json(items) => items.get(at).map(V::Json),
             Self::Imp(items) => items.get(at).map(V::Imp),
+            Self::Views(items) => items.get(at).copied(),
         }
     }
 

@@ -298,10 +298,19 @@ fn cell_content<'t>(w: &mut Writer<'t>, cell: N<'t>, flags: u32) -> String {
     super::backtick_kind::escape_backtick_kind(w, &nodes);
     // C2-W-088: the authored-block fallback writes the cell's content as authored.
     match w.authored_leaves.contents.get(&id(block)) {
+        Some(authored) if ends_in_break(&nodes, authored) => [authored, " "].concat(),
         Some(authored) => authored.clone(),
         // C2-B-184: a hard-break block turns no row of a table into a break, so its cells write the backslash.
         None => write_cell_inlines(w, &nodes, flags & !(BARE_BREAKS | CLASS_BREAKS)),
     }
+}
+
+/// C2-I-102: a hard break that ends the cell keeps the blank behind its backslash, before the closing pad.
+fn ends_in_break(nodes: &[N<'_>], authored: &str) -> bool {
+    authored.ends_with('\\')
+        && nodes
+            .last()
+            .is_some_and(|n| kind(*n) == NodeKind::HardBreak)
 }
 
 /// C2-W-063: only the first physical fragment can stand for a span.
@@ -400,6 +409,26 @@ fn fragment_places(
         places.push((line, col));
     }
     Some(places)
+}
+
+/// The line of each of the `count` fragments of `cell` in its row, or `None` where no record fits.
+pub(super) fn fragment_lines(
+    w: &Writer<'_>,
+    row: V<'_>,
+    cell: V<'_>,
+    count: usize,
+) -> Option<Vec<usize>> {
+    let places = fragment_places(
+        w,
+        row,
+        cell,
+        count.checked_sub(1).filter(|below| *below > 0)?,
+    )?;
+    let below = places.into_iter().map(|(line, _)| usize::try_from(line));
+    std::iter::once(Ok(0))
+        .chain(below)
+        .collect::<Result<_, _>>()
+        .ok()
 }
 
 struct WrittenCell {

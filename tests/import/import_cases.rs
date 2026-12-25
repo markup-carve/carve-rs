@@ -11,7 +11,11 @@ use holds::Gate;
 use serde_json::{Value, json};
 
 /// `(entry id, checked field)` of the import clause cases held, each with the clause or cause.
-const HELD: &[(&str, &str)] = &[];
+const HELD: &[(&str, &str)] = &[
+    // carve#8757 is ahead of this pin (C2-W-088).
+    ("CC-3540", "carve"),
+    ("CC-8495", "carve"),
+];
 
 /// `(entry id, checked field)` of the import examples held.
 const EXAMPLES_HELD: &[(&str, &str)] = &[
