@@ -34,6 +34,8 @@ pub struct Sources {
     pub cell_rows: AddrMap<usize, CellRows>,
     /// C2-W-117: the hard breaks inside a form of a cell that no row crosses, where they have no spelling.
     pub held_breaks: AddrSet<usize>,
+    /// C2-W-066: the tables written in a delimited form, where a cell keeps its line feeds in quotes.
+    pub delimited_tables: AddrSet<usize>,
     /// Where the next inline list starts.
     pub(super) list_start: Place,
     /// Where the last inline list ended.

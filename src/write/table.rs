@@ -979,6 +979,7 @@ fn delimited_table(w: &mut Writer<'_>, table: V<'_>, prefix: &str, format: &str)
     let lines: Vec<&str> = joined.split('\n').collect();
     let run = grammar::CODE_FENCE.around(lines.iter().copied());
     emit(w, prefix, &format!("{run}{format}"));
+    w.sources.delimited_tables.insert(id(table));
     if !body.is_empty() {
         for line in lines {
             emit(w, prefix, line);

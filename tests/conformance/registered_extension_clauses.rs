@@ -1,6 +1,7 @@
 use crate::holds;
 
-use carve::api::TreeErrorReason;
+use carve::api::extension::ExtensionDeclaration;
+use carve::api::{Error, TreeErrorReason, TreeReadOptions, decode_tree};
 use carve::reader::{TreeError, read_tree_value};
 use holds::{Gate, Holds};
 use serde::Deserialize as _;
@@ -8,6 +9,26 @@ use serde_json::Value;
 
 /// `(case id, cause)`.
 const HELD: Holds = &[];
+
+/// Reads `tree` with the declarations of the tabs extension registered.
+fn read_with_tabs(tree: &Value) -> Result<(), TreeError> {
+    let declare = |name: &str, slots: &[&str]| {
+        let mut declaration = ExtensionDeclaration::new(name, "1");
+        declaration.slots = slots.iter().map(ToString::to_string).collect();
+        declaration
+    };
+    let registered = [
+        declare("carve.tab", &["title", "body"]),
+        declare("carve.tabs", &["tabs"]),
+    ];
+    let mut options = TreeReadOptions::default();
+    options.extensions = &registered;
+    match decode_tree(&tree.to_string(), &options) {
+        Ok(_) => Ok(()),
+        Err(Error::Tree(error)) => Err(error),
+        Err(error) => panic!("{error:?}"),
+    }
+}
 
 #[test]
 fn c2_x_031_038_046_registered_extension_refusals_name_the_node() {
@@ -27,7 +48,7 @@ fn c2_x_031_038_046_registered_extension_refusals_name_the_node() {
             let expected = case["expected"]["refusal"]["path"]
                 .as_str()
                 .expect("refusal path");
-            let result = read_tree_value(case["tree"].clone());
+            let result = read_with_tabs(&case["tree"]);
             assert!(
                 matches!(&result, Err(TreeError { path, .. }) if path.starts_with(expected)),
                 "{id}: {result:?}"
@@ -54,16 +75,13 @@ fn c2_x_038_rejects_a_slot_outside_the_registered_schema() {
         .as_object_mut()
         .expect("tabs node")
         .remove("props");
-    assert!(
-        read_tree_value(tree.clone()).is_ok(),
-        "base tree must be valid"
-    );
+    assert!(read_with_tabs(&tree).is_ok(), "base tree must be valid");
     tree["extensions"][1]["slots"]
         .as_array_mut()
         .expect("declared slots")
         .push(Value::String("extra".into()));
     tree["children"][0]["slots"]["extra"] = Value::Array(vec![]);
-    let result = read_tree_value(tree);
+    let result = read_with_tabs(&tree);
     assert!(
         matches!(&result, Err(TreeError { path, .. }) if path == "/children/0/slots/extra"),
         "{result:?}"
@@ -90,7 +108,7 @@ fn c2_x_046_a_missing_slot_of_tabs_and_a_tab_names_the_node() {
         (
             Some(empty),
             "/children/0/slots",
-            TreeErrorReason::InvalidValue,
+            TreeErrorReason::InvalidExtension,
         ),
         (
             tabs(tab(None)),

@@ -13,11 +13,13 @@ use crate::ast::NodeKind;
 use crate::hash::AddrSet;
 use crate::view::{Arr, V};
 use crate::write::node::{for_each_slot, kind};
+use std::borrow::Cow;
+use std::collections::HashMap;
 
 /// Reports each line comment that takes the content behind it into its value, each text that such a comment takes
 /// (C2-I-024), each text that holds a line feed, which reads back as two nodes, and each break that the written source
-/// holds as a space, as another line or not at all.
-pub(super) fn report(w: &mut Writer<'_>, root: V<'_>) {
+/// holds as a space, as another line or not at all. `readback` gives the tree that the written source reads back as.
+pub(super) fn report<'r>(w: &mut Writer<'_>, root: V<'_>, readback: &dyn Fn() -> Option<V<'r>>) {
     if w.sp.losses.is_empty() {
         return;
     }
@@ -44,6 +46,8 @@ pub(super) fn report(w: &mut Writer<'_>, root: V<'_>) {
         end_breaks: Vec::new(),
         in_cell: false,
         behind_slash: false,
+        delimited_cells: AddrSet::default(),
+        quoted: Vec::new(),
     };
     let mut pending = vec![Step::Enter(root, Line::default())];
     while let Some(step) = pending.pop() {
@@ -51,7 +55,7 @@ pub(super) fn report(w: &mut Writer<'_>, root: V<'_>) {
             Step::Enter(node, line) => {
                 scan.enter(w, node, line);
                 let from = pending.len();
-                let line = line_below(w, node, line);
+                let line = scan.below(w, node, line);
                 scan.lost_wrapper(w, node, line);
                 scan.push_content(node, line, &mut pending);
                 pending.get_mut(from..).unwrap_or_default().reverse();
@@ -59,6 +63,44 @@ pub(super) fn report(w: &mut Writer<'_>, root: V<'_>) {
             Step::Close(node) => scan.close(w, node),
         }
     }
+    lose_unread(w, &scan.quoted, readback);
+}
+
+/// C2-W-117: reports the `quoted` texts that read back changed, and those of each value that the written source does not
+/// give as often as the tree.
+fn lose_unread<'r>(w: &mut Writer<'_>, quoted: &[V<'_>], readback: &dyn Fn() -> Option<V<'r>>) {
+    if quoted.is_empty() {
+        return;
+    }
+    let mut missing: HashMap<Cow<'_, str>, usize> = HashMap::new();
+    for node in quoted {
+        *missing.entry(read_value(text(*node))).or_default() += 1;
+    }
+    let mut pending: Vec<V<'_>> = readback().into_iter().collect();
+    while let Some(node) = pending.pop() {
+        if kind(node) == NodeKind::Text
+            && let Some(count) = missing.get_mut(text(node))
+        {
+            *count = count.saturating_sub(1);
+        }
+        for_each_slot(node, false, &mut |nodes, _, _| pending.extend(nodes.iter()));
+    }
+    for node in quoted {
+        let value = text(*node);
+        let read = read_value(value);
+        if read != value || missing.get(&read).is_some_and(|count| *count > 0) {
+            lose_at(w, *node, Some("value"), value.find('\n'));
+        }
+    }
+}
+
+/// The value that a quoted cell with `value` reads back as: a CR is a line end and U+0000 is U+FFFD (C2-B-218).
+fn read_value(value: &str) -> Cow<'_, str> {
+    if !value.contains(['\r', '\0']) {
+        return value.into();
+    }
+    let lines = value.replace("\r\n", "\n").replace('\r', "\n");
+    lines.replace('\0', "\u{FFFD}").into()
 }
 
 /// The line that the content of `node` stands on, which itself stands on `line`.
@@ -122,6 +164,8 @@ enum Within {
     LineBlock,
     /// C2-W-067: a table cell with a row that holds two lines of its content, where a soft break is a space.
     Cell,
+    /// C2-W-066: a cell of a delimited table, which keeps its line feeds in quotes.
+    Quotes,
 }
 
 /// The rows of the table cell that a line stands in.
@@ -180,9 +224,33 @@ struct Scan<'t> {
     /// Whether the node before this place is a line comment that ends in a backslash, which takes the one of a hard
     /// break behind it.
     behind_slash: bool,
+    /// The cells of the delimited tables entered.
+    delimited_cells: AddrSet<usize>,
+    /// The texts with a line feed in these cells.
+    quoted: Vec<V<'t>>,
 }
 
 impl<'t> Scan<'t> {
+    /// The line that the content of `node` stands on, which itself stands on `line`.
+    fn below(&mut self, w: &mut Writer<'_>, node: V<'t>, line: Line) -> Line {
+        match kind(node) {
+            NodeKind::Table if w.sources.delimited_tables.contains(&id(node)) => {
+                let rows = children(node).iter().flat_map(children);
+                self.delimited_cells.extend(rows.flat_map(children).map(id));
+            }
+            NodeKind::TableCell if self.delimited_cells.contains(&id(node)) => {
+                let inline = line.inline || super::node::is_inline_parent(node);
+                return Line {
+                    within: Within::Quotes,
+                    inline,
+                    ..line
+                };
+            }
+            _ => {}
+        }
+        line_below(w, node, line)
+    }
+
     fn is_lost(&self, node: V<'t>) -> bool {
         self.lost_nodes.contains(&id(node))
     }
@@ -284,7 +352,7 @@ impl<'t> Scan<'t> {
         match kind(node) {
             NodeKind::SoftBreak | NodeKind::HardBreak => self.enter_break(w, node, line),
             NodeKind::Text => {
-                self.text(w, node);
+                self.text(w, node, line);
                 // The writer escapes a percent sign of a text that would open a comment with what follows it.
                 self.tail = tail(&before, &text(node).replace('%', "x"));
             }
@@ -437,11 +505,15 @@ impl<'t> Scan<'t> {
         };
     }
 
-    fn text(&mut self, w: &mut Writer<'_>, node: V<'t>) {
+    fn text(&mut self, w: &mut Writer<'_>, node: V<'t>, line: Line) {
         let value = text(node);
         let in_comment = self.comment.is_some();
         if let Some(at) = value.find('\n') {
-            lose_at(w, node, Some("value"), Some(at));
+            if line.within == Within::Quotes {
+                self.quoted.push(node);
+            } else {
+                lose_at(w, node, Some("value"), Some(at));
+            }
         } else if in_comment && crate::chars::is_blank_line(value) {
             self.blanks.push(node);
             return;

@@ -625,7 +625,8 @@ impl<'t> Flat<'t> {
             .iter()
             .flat_map(|points| points.keys().copied());
         let held = w.sources.held_breaks.iter().copied();
-        let rows = cells.chain(held).chain(starts).chain(points);
+        let tables = w.sources.delimited_tables.iter().copied();
+        let rows = cells.chain(held).chain(starts).chain(points).chain(tables);
         origins.extend(reported.chain(images).chain(rows).map(|n| (n, None)));
         if let Some(edges) = &w.boundaries {
             origins.extend(edges.keys().map(|n| (n, None)));
@@ -679,6 +680,8 @@ impl<'t> Flat<'t> {
                 .filter_map(|(text, points)| Some((to(text)?, points)))
                 .collect();
         }
+        let tables = w.sources.delimited_tables.iter().copied();
+        w.sources.delimited_tables = tables.filter_map(to).collect();
         for &(node, field) in &self.lost {
             lose(w, node, field);
         }

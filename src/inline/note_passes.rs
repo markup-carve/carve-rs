@@ -2,7 +2,7 @@
 //! pair is an ordinary bracket. The notes that close while every caret pair opens are tried first;
 //! one that closed only because a caret pair in it opened, or never, is text.
 use super::note_record::{BracketReading, NoteRecord};
-use crate::hash::AddrMap;
+use crate::hash::{AddrMap, AddrSet};
 
 /// The bytes the notes of one content may be read on their own: this many, and this many times its
 /// length.
@@ -82,10 +82,15 @@ pub(super) struct Notes {
     /// Those of the passes before, and those of the current one.
     texts: TextNotes,
     added: TextNotes,
+    /// The notes an atom hid from the first pass that stay open as a later one reads them.
+    unclosed: AddrSet<usize>,
     pub(super) record: NoteRecord,
     pub(super) own: OwnReads,
     /// Whether the last pass is only read once more, so that nothing is left to settle.
     replays: bool,
+    /// Whether a hidden note is read ahead of the pass, which settles nothing: the pass settles
+    /// the notes in source order.
+    pub(super) ahead: bool,
 }
 
 /// What one pass read of the notes.
@@ -133,6 +138,28 @@ impl Notes {
     /// Whether the caret pair at `at` stands in the span of a note that is text.
     pub(super) fn covers(&self, at: usize) -> bool {
         self.texts.covers(at) || self.added.covers(at)
+    }
+
+    /// Whether no pass read the note at `start` so far: an atom hid it from the first one, in which
+    /// every caret pair opens.
+    pub(super) fn is_hidden(&self, start: usize) -> bool {
+        !self.replays
+            && self.candidates.as_ref().is_some_and(|notes| !notes.contains_key(&start))
+            && !self.unclosed.contains(&start)
+            && self.text_form(start).is_none()
+            && !self.covers(start)
+    }
+
+    /// The hidden note at `start` closed in front of `end` as the pass reads it, or never.
+    pub(super) fn found_hidden(&mut self, start: usize, end: Option<usize>) {
+        match (&mut self.candidates, end) {
+            (Some(notes), Some(_)) => {
+                notes.insert(start, end);
+            }
+            _ => {
+                self.unclosed.insert(start);
+            }
+        }
     }
 
     /// The note at `start` does not close. A pass tells so in source order.

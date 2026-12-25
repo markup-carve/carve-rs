@@ -297,7 +297,8 @@ impl<'r, 'e, 'a> Scanner<'r, 'e, 'a> {
     }
 
     /// Reads the next form or text; false at the end.
-    #[inline]
+    #[allow(clippy::inline_always)] // The reads ahead of a note call it too; out of line it costs every scan.
+    #[inline(always)]
     fn advance(&mut self) -> bool {
         if self.i >= self.end {
             return false;

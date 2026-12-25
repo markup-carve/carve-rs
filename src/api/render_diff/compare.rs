@@ -300,32 +300,35 @@ impl Diff<'_> {
 
     /// An anchored inline: reuse the after render that tests an anchored pair.
     pub(super) fn same_inline(&self, step: Step<'_>) -> Result<String, Error> {
-        let inline = |source: Source, node| {
-            let doc = if source == Source::Next {
-                self.next
-            } else {
-                self.old
-            };
-            self.inline_fragment(doc, node, source == Source::Deleted)
-        };
         let (Some(old), Some(next)) = (step.old, step.next) else {
             return Ok(String::new());
         };
-        let after = inline(Source::Next, next)?;
+        let after = self.inline_html(Source::Next, next)?;
         if !results_differ(old, next) && !self.changed.used_by(old, next) {
-            return Ok(after);
+            self.add_notes(Kind::Same, &after.notes);
+            return Ok(after.html);
         }
-        let before = inline(Source::LiveOld, old)?;
-        if same_rendered(
-            &number_notes(old, before),
-            &number_notes(next, after.clone()),
-        ) {
-            return Ok(after);
+        let before = self.inline_html(Source::LiveOld, old)?;
+        let same = |a: String, b: &str| {
+            same_rendered(&number_notes(old, a), &number_notes(next, b.to_string()))
+        };
+        let same_html = same(before.html, &after.html);
+        let same_notes = same(before.notes, &after.notes);
+        if same_notes {
+            self.add_notes(Kind::Same, &after.notes);
+            if same_html {
+                return Ok(after.html);
+            }
         }
-        Ok(format!(
-            "{}{}",
-            marker(Kind::Old, &inline(Source::Deleted, old)?),
-            marker(Kind::New, &after)
-        ))
+        let deleted = self.inline_html(Source::Deleted, old)?;
+        if !same_notes {
+            self.add_notes(Kind::Old, &deleted.notes);
+            self.add_notes(Kind::New, &after.notes);
+        }
+        Ok(if same_html {
+            after.html
+        } else {
+            marker(Kind::Old, &deleted.html) + &marker(Kind::New, &after.html)
+        })
     }
 }

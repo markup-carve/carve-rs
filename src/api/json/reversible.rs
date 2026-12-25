@@ -1,9 +1,9 @@
 //! `applyReversibleTreePatch` at the JSON boundary (C2-T-071).
 
-use super::{Error, Value, json, tree, tree_value};
+use super::{Carve, Error, Value, json, tree, tree_value};
 use crate::api::{self, PatchDirection};
 
-pub(super) fn apply(req: &Value) -> Result<Value, Error> {
+pub(super) fn apply(host: &Carve, req: &Value) -> Result<Value, Error> {
     let wire = req
         .get("patch")
         .ok_or_else(|| Error::option("patch", "a reversible patch is required"))?;
@@ -13,11 +13,15 @@ pub(super) fn apply(req: &Value) -> Result<Value, Error> {
         Some("inverse") => PatchDirection::Inverse,
         _ => return Err(Error::option("direction", "expected forward or inverse")),
     };
+    let extensions = host.declarations();
     let result = api::apply_reversible_tree_patch(
-        &tree(req)?,
+        &tree(host, req)?,
         &patch,
         direction,
-        &api::TreeReadOptions::default(),
+        &api::TreeReadOptions {
+            extensions: &extensions,
+            ..api::TreeReadOptions::default()
+        },
     )?;
     Ok(json!({"tree": tree_value(&result)}))
 }

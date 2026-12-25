@@ -11,7 +11,7 @@ pub(super) fn call(
     options: &CallOptions,
 ) -> Result<Value, Error> {
     match name {
-        "mergeTree" => merge_tree(host, req, options),
+        "mergeTree" => merge_tree(host, req),
         "createSourcePatch" => create_source_patch(host, req, options),
         "applySourcePatch" => apply_source_patch(req),
         "formatSourcePatch" => format_source_patch(req, options),
@@ -19,26 +19,18 @@ pub(super) fn call(
     }
 }
 
-fn tree_at(req: &Value, key: &str) -> Result<Tree, Error> {
+fn tree_at(req: &Value, key: &str, known: &[api::ExtensionDeclaration]) -> Result<Tree, Error> {
     req.get(key)
         .ok_or_else(|| Error::option(key, "a tree is required"))
-        .and_then(Tree::from_value)
+        .and_then(|tree| Tree::from_value_with(tree, known))
 }
 
-fn declarations(host: &Carve, options: &CallOptions) -> Vec<api::ExtensionDeclaration> {
-    options
-        .extensions
-        .iter()
-        .filter_map(|name| host.extensions.declaration(name))
-        .collect()
-}
-
-fn merge_tree(host: &Carve, req: &Value, options: &CallOptions) -> Result<Value, Error> {
-    let declarations = declarations(host, options);
+fn merge_tree(host: &Carve, req: &Value) -> Result<Value, Error> {
+    let declarations = host.declarations();
     let result = api::merge_tree(
-        &tree_at(req, "base")?,
-        &tree_at(req, "ours")?,
-        &tree_at(req, "theirs")?,
+        &tree_at(req, "base", &declarations)?,
+        &tree_at(req, "ours", &declarations)?,
+        &tree_at(req, "theirs", &declarations)?,
         &api::TreeReadOptions {
             extensions: &declarations,
             ..Default::default()
@@ -63,17 +55,17 @@ fn create_source_patch(host: &Carve, req: &Value, options: &CallOptions) -> Resu
         Source::Text(text) => text.as_bytes(),
         Source::Bytes(bytes) => bytes,
     };
+    let declarations = host.declarations();
     let mut parsed = api::parse_with_layout(input(&source), &options.options.parse_options())?;
     if let Some(tree) = raw.get("tree") {
-        parsed.tree = Tree::from_value(tree)?;
+        parsed.tree = Tree::from_value_with(tree, &declarations)?;
     }
     if let Some(layout) = raw.get("layout") {
         parsed.layout = api::SourceLayout::from(layout.clone());
     }
     let snapshot =
         api::SourceSnapshot::from_parts(bytes, parsed, &options.options.parse_options())?;
-    let target = tree_at(req, "targetTree")?;
-    let declarations = declarations(host, options);
+    let target = tree_at(req, "targetTree", &declarations)?;
     let read = api::TreeReadOptions {
         extensions: &declarations,
         ..Default::default()

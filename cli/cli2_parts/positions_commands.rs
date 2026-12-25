@@ -221,7 +221,12 @@ impl StandardExtensions {
     }
 
     fn decode_tree(&self, input: &str) -> Result<api::Tree, i32> {
-        let tree = api::decode_tree(input, &api::TreeReadOptions::default()).map_err(api_fail)?;
+        let extensions = self.host.declarations();
+        let read = api::TreeReadOptions {
+            extensions: &extensions,
+            ..api::TreeReadOptions::default()
+        };
+        let tree = api::decode_tree(input, &read).map_err(api_fail)?;
         let header: RequiredExtensions =
             serde_json::from_str(input).map_err(|e| fail("ast-json-invalid", e))?;
         let mut headers = vec![(&header, "")];

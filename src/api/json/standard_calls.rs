@@ -27,7 +27,8 @@ pub(super) fn format_call(
     Ok(json!({ "source": written.source, "diagnostics": entries(&written.diagnostics) }))
 }
 
-pub(super) fn tree_call(name: &str, req: &Value) -> Result<Value, Error> {
+pub(super) fn tree_call(host: &Carve, name: &str, req: &Value) -> Result<Value, Error> {
+    let extensions = host.declarations();
     if name == "decodeTree" {
         let annotations = parse_annotations(req)?;
         let text = req
@@ -37,11 +38,11 @@ pub(super) fn tree_call(name: &str, req: &Value) -> Result<Value, Error> {
         return Ok(
             json!({ "tree": tree_value(&super::super::decode_tree(text, &super::super::TreeReadOptions {
             annotations: annotations.as_ref(),
-            ..super::super::TreeReadOptions::default()
+            extensions: &extensions,
         })?) }),
         );
     }
-    let mut tree = tree(req)?;
+    let mut tree = tree(host, req)?;
     tree.set_file(req.get("file").and_then(Value::as_str).map(str::to_string));
     Ok(match name {
         "validateTree" => {
@@ -50,7 +51,7 @@ pub(super) fn tree_call(name: &str, req: &Value) -> Result<Value, Error> {
                 &tree,
                 &super::super::TreeReadOptions {
                     annotations: annotations.as_ref(),
-                    ..super::super::TreeReadOptions::default()
+                    extensions: &extensions,
                 },
             )?;
             json!({})
