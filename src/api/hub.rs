@@ -28,6 +28,7 @@ mod djot_unresolved;
 mod djot_whitespace_loss;
 mod djot_words;
 mod dollar_math;
+mod dotless_labels;
 mod enclosing;
 mod escaped_note_brackets;
 pub(crate) mod fence_meta;
