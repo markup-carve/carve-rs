@@ -17,7 +17,7 @@ pub(in crate::inline) struct Mark {
 }
 
 impl Mark {
-    pub(super) fn end(at: usize) -> Self {
+    pub(in crate::inline) fn end(at: usize) -> Self {
         Self {
             at,
             ..Self::default()
@@ -55,12 +55,18 @@ impl Scanner<'_, '_, '_> {
 
     /// Stops at this line start when a part ends here.
     pub(super) fn end_part(&mut self) {
-        if self.i < self.goal || !self.alts.met_percent || self.notes_undecided() {
+        if self.i < self.goal || !self.alts.met_percent {
             return;
         }
-        if !self.image_undecided() || self.is_apart() {
+        if self.stops_short() || !self.notes_undecided() && (!self.image_undecided() || self.is_apart()) {
             self.end = self.i;
         }
+    }
+
+    /// Whether the pass stops in a note that is open here (C2-I-089). The next pass reads a note that
+    /// holds a caret pair anew, and where it closes there, nothing behind that matters.
+    const fn stops_short(&self) -> bool {
+        self.may_stop_short && self.notes_open > 0 && self.pass_notes.caret_in_note
     }
 
     /// Whether an earlier read tells that nothing behind this line start changes how the part reads.

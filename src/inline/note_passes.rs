@@ -26,6 +26,15 @@ impl OwnReads {
         self.left = self.left.saturating_sub(bytes);
     }
 
+    pub(super) fn max(self, other: Self) -> Self {
+        if self.left < other.left { other } else { self }
+    }
+
+    /// How much was spent since there was as much left as in `before`.
+    pub(super) const fn spent_since(self, before: Self) -> usize {
+        before.left.saturating_sub(self.left)
+    }
+
     pub(super) const fn is_spent(self) -> bool {
         self.left == 0
     }

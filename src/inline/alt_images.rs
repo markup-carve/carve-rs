@@ -69,6 +69,8 @@ pub(super) struct AltRead {
     /// Each `%%` that cut a label, which is a comment behind it too.
     pub(super) cut: AddrSet<usize>,
     last_cut: Option<usize>,
+    /// Each `%%` that the pass took as a comment though it is not settled.
+    pub(super) passed: Vec<usize>,
     /// The first caret pair in an open note. The notes may turn it into a bracket (C2-I-089), and
     /// an opener in its label then opens an image.
     pub(super) caret_in_note: Option<usize>,
@@ -137,6 +139,12 @@ pub(super) struct AltImages {
     /// Past the last read: the `%%` that are text while all others are comments.
     texts: Option<AddrSet<usize>>,
     budget: Budget,
+    /// Whether only exact reads settle, as many as an allowance of the content has bytes for, and
+    /// whether that is used up.
+    exact_only: bool,
+    is_used_up: bool,
+    /// The first `%%` that stood in no image when it was.
+    exact_to: usize,
     /// What the passes of this read kept, as each settles the notes for the next.
     kept: Vec<Kept>,
     /// The first caret pair in an open note that a pass of this read met.
@@ -221,6 +229,39 @@ impl AltImages {
         self.budget.reads >= WHOLE_READS && self.budget.exceeds(WHOLE_READS, charge(text))
     }
 
+    /// Whether a read of this part was no exact one.
+    pub(super) const fn is_hasty(&self) -> bool {
+        if self.exact_only { self.is_used_up } else { self.budget.hasty > 0 }
+    }
+
+    pub(super) const fn use_up(&mut self, is_used_up: bool) {
+        self.is_used_up = is_used_up;
+    }
+
+    pub(super) fn comments(&self) -> AddrSet<usize> {
+        self.comments.clone()
+    }
+
+    pub(super) const fn is_exact_only(&self) -> bool {
+        self.exact_only
+    }
+
+    /// Goes back to where only `comments` were settled, and settles only what exact reads show.
+    /// Returns what was settled.
+    pub(super) const fn start_exact(&mut self, comments: AddrSet<usize>) -> AddrSet<usize> {
+        self.exact_only = true;
+        self.exact_to = 0;
+        std::mem::replace(&mut self.comments, comments)
+    }
+
+    /// The exact reads settled the parts up to `exact_to`, and what stands in front of the first `%%`
+    /// they left. From there on stands what `first` settled.
+    pub(super) fn end_exact(&mut self, first: &AddrSet<usize>, exact_to: usize) {
+        self.exact_only = false;
+        let exact_to = exact_to.max(self.exact_to);
+        self.settle_each(first.iter().copied().filter(|&at| at >= exact_to));
+    }
+
     /// Goes on with a part that has a bound of its own.
     pub(super) fn start_part(&mut self) {
         self.budget = Budget::default();
@@ -228,10 +269,11 @@ impl AltImages {
     }
 
     /// The part `part` is settled; `read` is its last pass. A `%%` behind it that cut a label in
-    /// it is a comment there too.
+    /// it is a comment there too. One that the part took as a comment is settled, since a read of the
+    /// whole content may ask for it behind a note in front of the part.
     pub(super) fn end_part(&mut self, part: &Range<usize>, read: &AltRead, text: &str) {
         let behind = read.cut.iter().copied().filter(|&at| at >= part.end);
-        self.settle_each(behind);
+        self.settle_each(behind.chain(read.passed.iter().copied()));
         if let Some(texts) = self.texts.take() {
             let percents = text.get(part.clone()).unwrap_or_default().match_indices("%%");
             let percents = percents.map(|(at, _)| part.start + at);
@@ -260,6 +302,14 @@ impl AltImages {
             let settled = texts.is_empty();
             texts.clear();
             return !settled;
+        }
+        if self.exact_only {
+            if self.is_used_up {
+                self.exact_to = first.at;
+                return false;
+            }
+            self.settle_run(&misread, read, text, depth_cap);
+            return true;
         }
         let charge = charge(text.get(part.clone()).unwrap_or_default());
         if self.budget.take(charge, notes_settled) {
