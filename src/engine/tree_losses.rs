@@ -12,9 +12,13 @@ pub(super) fn collect(
     source: Option<&str>,
 ) -> Vec<diagnostic::Diagnostic> {
     let codes = std::mem::take(&mut parts.losses);
+    locate_extensions(doc, parts, files);
     let mut entries = super::tree_loss_diagnostics(doc, codes, parts, files, opts, shift);
     if let Some(text) = source.filter(|_| !entries.is_empty()) {
         locate(&mut entries, doc, parts, files, &source::Source::new(text));
+    }
+    if let Some(files) = files {
+        name_includes(&mut entries, files);
     }
     // Ordinals refer to the unfiltered record, including losses the host allows.
     for (index, spelling) in parts.spellings.drain(..) {
@@ -27,6 +31,41 @@ pub(super) fn collect(
         entries.retain(|entry| !opts.allows_code(entry.code));
     }
     entries
+}
+
+/// C2-N-087: a loss with a position in an included file names the includes that reach it.
+fn name_includes(entries: &mut [diagnostic::Diagnostic], files: &resolve::files::Files<'_>) {
+    let place = |entry: &diagnostic::Diagnostic| {
+        let (file, pos) = (entry.file.clone()?, entry.pos?);
+        Some((file, pos.start(), pos.end()))
+    };
+    let wanted: Vec<_> = entries.iter().map(place).collect();
+    let keys = wanted.iter().flatten().map(|(file, start, end)| (file.as_str(), *start, *end));
+    let chains = files.included_by(keys);
+    for (entry, place) in entries.iter_mut().zip(&wanted) {
+        if let Some((file, start, end)) = place
+            && let Some(chain) = chains.get(&(file.as_str(), *start, *end))
+        {
+            entry.included_by.clone_from(chain);
+        }
+    }
+}
+
+/// The position of an extension node in a snippet copy is the one of the node it stands for.
+fn locate_extensions(doc: &ast::Document<'_>, parts: &mut html::TreeParts, files: Option<&resolve::files::Files<'_>>) {
+    // Without a copy every node stands for itself, and the walk over the tree finds nothing.
+    let copied = crate::snippet::expand::with_side(|side| side.is_some_and(|side| !side.kept.is_empty()));
+    if !copied || parts.extensions.is_empty() && !parts.destinations.iter().any(html::DestinationLoss::of_output) {
+        return;
+    }
+    let mut losses = html::LossDetails {
+        extensions: std::mem::take(&mut parts.extensions),
+        destinations: std::mem::take(&mut parts.destinations),
+        ..html::LossDetails::default()
+    };
+    crate::tree_paths::locate_losses(doc.children, &mut losses, files);
+    parts.extensions = losses.extensions;
+    parts.destinations = losses.destinations;
 }
 
 /// C2-W-138: gives the losses about an attribute, a destination or raw content the range of that place. The text of an

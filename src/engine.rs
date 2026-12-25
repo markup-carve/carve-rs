@@ -337,6 +337,20 @@ fn unallowed(mut losses: Vec<&'static str>, opts: &RenderOptions) -> Vec<&'stati
     losses
 }
 
+/// The place of a loss of an extension node. A denied entry of a list in the output has none here, since it can stand in
+/// the source of the node.
+fn extension_place<'l>(
+    extension: Option<&'l html::ExtensionLoss>,
+    destination: Option<&'l html::DestinationLoss>,
+) -> (Option<ast::Pos>, Option<&'l str>) {
+    if let Some(loss) = extension {
+        return (loss.pos, loss.file.as_deref());
+    }
+    destination
+        .filter(|loss| loss.of_output() && (loss.whole_node() || loss.file.is_some()))
+        .map_or((None, None), |loss| (loss.pos, loss.file.as_deref()))
+}
+
 fn tree_loss_diagnostics(
     doc: &ast::Document<'_>,
     losses: Vec<&'static str>,
@@ -346,12 +360,12 @@ fn tree_loss_diagnostics(
     shift_override: Option<&heading_shift::Found>,
 ) -> Vec<diagnostic::Diagnostic> {
     let derived = records.derived;
-    let (extension_nodes, destination_losses) = (&records.extension_nodes, &records.destinations);
+    let destination_losses = &records.destinations;
     let shift = opts.heading_shift.to_string();
     let budget = records.derived_budget.map(|b| b.to_string());
     let paths = crate::tree_paths::render_paths(doc.children, records, files);
     let node_path = |target: usize| paths.get(&target).cloned();
-    let mut extensions = extension_nodes.iter();
+    let mut extensions = records.extensions.iter();
     let mut destinations = destination_losses.iter();
     let mut profiles = records.profiles.iter();
     let mut raws = records.raws.iter();
@@ -360,11 +374,9 @@ fn tree_loss_diagnostics(
     losses
         .into_iter()
         .map(|code| {
-            let name = if code == "extension-fallback-rendered" {
-                extensions.next()
-            } else {
-                None
-            };
+            let extension = html::ExtensionLoss::is(code)
+                .then(|| extensions.next())
+                .flatten();
             let profile = if code == "profile-construct-degraded" {
                 profiles.next()
             } else {
@@ -373,6 +385,7 @@ fn tree_loss_diagnostics(
             let destination = (code == "destination-denied")
                 .then(|| destinations.next())
                 .flatten();
+            let (place, place_file) = extension_place(extension, destination);
             let raw = (code == "raw-format-dropped")
                 .then(|| raws.next())
                 .flatten();
@@ -381,8 +394,8 @@ fn tree_loss_diagnostics(
                 .flatten();
             let (raw_variant, raw_values) =
                 loss_message(code, raw, destination, carrier, None, opts, None);
-            let values = match (name, profile, code) {
-                (Some((_, name)), _, _) => vec![("name", name.as_str())],
+            let values = match (extension, profile, code) {
+                (Some(loss), _, _) => vec![("name", loss.name.as_str())],
                 (None, Some(p), _) => vec![("profile", profile_name), ("construct", p.construct)],
                 (None, None, heading_shift::ABOVE_6) => vec![("shift", shift.as_str())],
                 (None, None, "derived-text-budget") => {
@@ -401,15 +414,23 @@ fn tree_loss_diagnostics(
                 })
                 .flatten()
                 .and_then(|(pos, _)| pos)
-                .or_else(|| profile.and_then(|p| p.pos));
+                .or_else(|| profile.and_then(|p| p.pos))
+                .or(place);
             let variant = usize::from(profile.is_some_and(|p| p.nesting)).max(raw_variant);
-            let file = profile.and_then(|p| p.file.as_deref());
+            let file = profile
+                .and_then(|p| p.file.as_deref())
+                .or(place_file);
             let mut finding = diagnostic::Diagnostic::nth(code, variant, &values, file, pos);
             if code == heading_shift::ABOVE_6 {
                 finding.message = heading_shift::message(opts.heading_shift);
             }
+            if let Some(message) = extension.and_then(|loss| loss.failure(code)) {
+                finding.message = message;
+            }
             finding.path = match code {
-                "extension-fallback-rendered" => name.and_then(|(target, _)| node_path(*target)),
+                code if html::ExtensionLoss::is(code) => {
+                    extension.and_then(|loss| node_path(loss.site))
+                }
                 "destination-denied" => {
                     destination
                         .and_then(|loss| loss.site.as_ref())

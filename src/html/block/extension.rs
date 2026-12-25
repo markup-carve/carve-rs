@@ -1,6 +1,6 @@
 //! Rendering a block extension and its unwrapped core fallback.
-use super::{Node, Renderer, addr, ast};
-use crate::html::wraps_fallback;
+use super::{Node, Renderer, ast};
+use crate::html::{extension_loss::FALLBACK, wraps_fallback};
 
 impl<'r, 'a> Renderer<'r, 'a> {
     pub(super) fn extension_block(
@@ -12,11 +12,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
         match self.hooked(n, true, None, depth) {
             Some(true) => return,
             Some(false) => {}
-            None => {
-                self.losses.push("extension-fallback-rendered");
-                self.extension_loss_nodes
-                    .push((addr(n), e.name.to_string()));
-            }
+            None => self.extension_loss(FALLBACK, n),
         }
         let wrapped = wraps_fallback(n);
         if wrapped {

@@ -53,12 +53,12 @@ fn a_tab_keeps_its_language() {
 #[test]
 fn a_placement_fallback_holds_core_content() {
     let fallback = json!(["extension-fallback-rendered"]);
-    let dropped = json!(["carrier-attribute-dropped", "extension-fallback-rendered"]);
+    let dropped = json!(["extension-fallback-rendered", "carrier-attribute-dropped"]);
     // The outer and the inner element each report their own key.
     let dropped_twice = json!([
+        "extension-fallback-rendered",
         "carrier-attribute-dropped",
-        "carrier-attribute-dropped",
-        "extension-fallback-rendered"
+        "carrier-attribute-dropped"
     ]);
     for (body, html, codes) in [
         (

@@ -12,6 +12,8 @@ mod derived;
 mod destination;
 mod document;
 mod dropped_attribute;
+mod extension_loss;
+pub(crate) use extension_loss::ExtensionLoss;
 pub(crate) use destination::{DestinationLoss, DestinationOrigin};
 pub mod esc;
 pub(crate) mod ext_output;
@@ -77,7 +79,7 @@ pub(crate) struct TreeParts {
     pub derived: Option<usize>,
     /// The budget the render had when `derived` did not fit (C2-H-201).
     pub derived_budget: Option<usize>,
-    pub extension_nodes: Vec<(usize, String)>,
+    pub extensions: Vec<ExtensionLoss>,
     pub destinations: Vec<DestinationLoss>,
     pub profiles: Vec<ProfileLoss>,
     pub raws: Vec<RawLoss>,
@@ -131,12 +133,13 @@ pub(crate) fn render_body_parts<'a>(
     r.shift_override = shift_override;
     r.body_depth = body_depth;
     r.document();
-    TreeParts {
+    let (notes, placing) = (std::mem::take(&mut r.order.notes), r.placing);
+    let mut parts = TreeParts {
         html: r.out,
         losses: r.losses,
         derived: r.derived.failure(),
         derived_budget: r.derived_loss.map(|d| d.budget),
-        extension_nodes: r.extension_loss_nodes,
+        extensions: r.extension_losses,
         destinations: r.destination_losses,
         profiles: r.profile_losses,
         raws: r.raw_losses,
@@ -145,7 +148,9 @@ pub(crate) fn render_body_parts<'a>(
         returned: r.returned_losses,
         paths: HashMap::new(),
         pending: r.pending,
-    }
+    };
+    extension_loss::attributes_behind_extensions(&mut parts, doc.children, &notes, placing);
+    parts
 }
 
 /// Renders with losses while retaining the matching UTF-8 source text for
@@ -267,6 +272,8 @@ pub(crate) struct LossDetails {
     pub raws: Vec<RawLoss>,
     pub carriers: Vec<CarrierLoss>,
     pub profiles: Vec<ProfileLoss>,
+    /// The extension nodes a tree render wrote through their fallback.
+    pub extensions: Vec<ExtensionLoss>,
     /// C2-H-208: the first heading a shift raised above 6, as a position and a file.
     pub shift: Option<(Option<crate::ast::Pos>, Option<String>)>,
     /// C2-H-201: the first node past the derived-text budget.
@@ -371,7 +378,7 @@ pub(crate) struct Renderer<'r, 'a> {
     /// Inside a node that stays while its children are degraded.
     degrading: usize,
     losses: Vec<&'static str>,
-    extension_loss_nodes: Vec<(usize, String)>,
+    extension_losses: Vec<ExtensionLoss>,
     destination_losses: Vec<DestinationLoss>,
     raw_losses: Vec<RawLoss>,
     carrier_losses: Vec<CarrierLoss>,
@@ -574,7 +581,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             started: false,
             degrading: 0,
             losses: Vec::new(),
-            extension_loss_nodes: Vec::new(),
+            extension_losses: Vec::new(),
             destination_losses: Vec::new(),
             raw_losses: Vec::new(),
             carrier_losses: Vec::new(),
@@ -608,7 +615,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
     }
 
     /// C2-X-050: `Some(true)` when a host renderer wrote the node, `Some(false)`
-    /// when it failed and the fallback follows without its own loss.
+    /// when it failed, which is reported, and the fallback follows.
     fn hooked(
         &mut self,
         n: &'r Node<'a>,
@@ -629,6 +636,7 @@ impl<'r, 'a> Renderer<'r, 'a> {
             ..self.origin()
         };
         let Ok(hooked) = hook.render_node(n, &origin, block, depth, captioned)? else {
+            self.extension_loss(extension_loss::FAILED, n);
             return Some(false);
         };
         match out {

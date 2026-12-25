@@ -59,7 +59,7 @@ impl crate::html::ExtensionHook for Host<'_> {
                 (output, trusted_raw)
             }
         };
-        Some(self.finished(name, output, Vec::new(), trusted_raw))
+        Some(self.finished(output, Vec::new(), trusted_raw))
     }
 
     fn render_node<'n, 'a>(
@@ -89,7 +89,7 @@ impl crate::html::ExtensionHook for Host<'_> {
                 (output, trusted_raw)
             }
         };
-        Some(self.finished(name, output, places.into_inner(), trusted_raw))
+        Some(self.finished(output, places.into_inner(), trusted_raw))
     }
 }
 
@@ -137,12 +137,10 @@ impl Host<'_> {
 
     fn finished<'n, 'a>(
         &self,
-        name: &str,
         output: Result<Output, Error>,
         places: Vec<Place<'n, 'a>>,
         trusted_raw: bool,
     ) -> Result<Hooked<'n, 'a>, ()> {
-        self.checked(name, output, &places, trusted_raw)
-            .map(|output| self.hooked(output, places))
+        Self::checked(output, &places, trusted_raw).map(|output| self.hooked(output, places))
     }
 }

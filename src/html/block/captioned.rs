@@ -1,5 +1,6 @@
 //! Rendering a claimed code block inside a figure.
-use super::{Attrs, Node, Renderer, addr, captioned_fence, extension_options, line_options};
+use super::{Attrs, Node, Renderer, captioned_fence, extension_options, line_options};
+use crate::html::extension_loss::{FAILED, FALLBACK};
 
 impl<'r, 'a> Renderer<'r, 'a> {
     /// C2-X-082: the renderer writes only the inside of the core figure.
@@ -29,13 +30,12 @@ impl<'r, 'a> Renderer<'r, 'a> {
                 self.hooked_into(n, &hooked, &mut html);
                 Some(html)
             }
-            Some(Err(())) => None,
+            Some(Err(())) => {
+                self.extension_loss(FAILED, n);
+                None
+            }
             None => {
-                self.losses.push("extension-fallback-rendered");
-                if let Node::BlockExtension(ext) = n {
-                    self.extension_loss_nodes
-                        .push((addr(n), ext.name.to_string()));
-                }
+                self.extension_loss(FALLBACK, n);
                 None
             }
         }
