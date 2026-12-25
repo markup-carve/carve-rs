@@ -379,7 +379,7 @@ fn backlinks(ids: &[String]) -> Vec<Value> {
 fn list_item(entry: &Entry, id: &str, uses: &[String], repeated: bool) -> Value {
     let mut blocks = app::core_nodes(&entry.blocks);
     if repeated {
-        blocks = app::without_ids(blocks);
+        blocks = app::copied(blocks, true);
     }
     let mut links = backlinks(uses);
     if blocks.len() == 1 && app::ty(&blocks[0]) == "paragraph" {

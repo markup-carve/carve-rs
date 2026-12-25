@@ -155,7 +155,7 @@ impl EngineTransform for Transform {
             let slug = crate::resolve::slug::slug(&app::plain(term), HeadingIds::Lower);
             // C2-N-092: an entry is a copy of its term, which keeps its ids.
             let entry = entries.entry(slug.clone()).or_insert_with(|| Entry {
-                display: app::without_ids(app::core_nodes(term)),
+                display: app::copied(app::core_nodes(term), false),
                 costs: BTreeMap::new(),
                 ids: Vec::new(),
             });
